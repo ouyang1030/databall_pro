@@ -1,0 +1,233 @@
+import { useEffect, useState } from 'react'
+import { useTrackingStore } from '@/shared/stores/trackingStore'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import {
+  ChevronsLeft,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsRight,
+  Link,
+  Save,
+  Crosshair,
+} from 'lucide-react'
+import { cn } from '@/lib/utils'
+
+const SyncInspector = () => {
+  const { syncOffset, driftRate, frames } = useTrackingStore()
+  const [relativeTime, setRelativeTime] = useState(0)
+
+  // Get base timestamp from first frame (for normalizing Unix timestamps)
+  const baseTimestamp = frames[0]?.timestamp ?? 0
+
+  useEffect(() => {
+    let id: number
+    const update = () => {
+      const video = document.querySelector('video')
+      if (video) {
+        // T_data = (T_video * Drift) + Offset
+        const absoluteDataTime = video.currentTime * driftRate + syncOffset
+        // Convert to relative time (from start of tracking data)
+        const relative = absoluteDataTime - baseTimestamp
+        setRelativeTime(relative)
+      }
+      id = requestAnimationFrame(update)
+    }
+    update()
+    return () => cancelAnimationFrame(id)
+  }, [syncOffset, driftRate, baseTimestamp])
+
+  return (
+    <span className="font-mono text-emerald-400 w-16 text-right">
+      {relativeTime.toFixed(2)}s
+    </span>
+  )
+}
+
+export function SyncControls({ className }: { className?: string }) {
+  const {
+    syncOffset,
+    setSyncOffset,
+    driftRate,
+    setDriftRate,
+    saveSyncParams,
+    alignToCurrentVideoTime,
+    frames,
+  } = useTrackingStore()
+
+  // Get base timestamp for normalizing Unix timestamps to relative display
+  const baseTimestamp = frames[0]?.timestamp ?? 0
+
+  // Display offset as relative (offset from tracking data start)
+  // relativeOffset = syncOffset - baseTimestamp
+  // When baseTimestamp is Unix (e.g., 1699725600), and syncOffset is also Unix,
+  // relativeOffset will be small (e.g., 0.5s)
+  const relativeOffset = syncOffset - baseTimestamp
+
+  // Local state for input editing to avoid jitter
+  const [offsetInput, setOffsetInput] = useState(relativeOffset.toFixed(3))
+
+  useEffect(() => {
+    setOffsetInput(relativeOffset.toFixed(3))
+  }, [relativeOffset])
+
+  const handleOffsetChange = (val: string) => {
+    setOffsetInput(val)
+    const num = parseFloat(val)
+    if (!isNaN(num)) {
+      // Convert relative input back to absolute offset
+      setSyncOffset(num + baseTimestamp)
+    }
+  }
+
+  const adjustOffset = (delta: number) => {
+    // Adjusting relative offset = adjusting absolute offset by same delta
+    const newOffset = syncOffset + delta
+    setSyncOffset(parseFloat(newOffset.toFixed(3)))
+  }
+
+  return (
+    <div
+      className={cn(
+        'flex items-center gap-4 bg-zinc-900/90 backdrop-blur border border-zinc-800 rounded-lg p-2 shadow-xl',
+        className
+      )}
+    >
+      {/* Indicator */}
+      <div className="flex items-center gap-2 border-r border-zinc-800 pr-4 mr-2">
+        <Link className="h-4 w-4 text-emerald-500" />
+        <span className="font-semibold text-zinc-200">Sync</span>
+
+        {/* Inspector: Show T_data */}
+        <div className="hidden xl:flex items-center gap-1 ml-2 text-xs text-zinc-500">
+          <span>T(data):</span>
+          <SyncInspector />
+        </div>
+      </div>
+
+      {/* Nudge Controls */}
+      <div className="flex items-center gap-1">
+        <Label className="mr-2 text-zinc-400">Offsets:</Label>
+
+        <Button
+          variant="outline"
+          size="icon"
+          className="h-6 w-6"
+          onClick={() => adjustOffset(-1.0)}
+          title="-1.0s"
+        >
+          <ChevronsLeft className="h-3 w-3" />
+        </Button>
+        <Button
+          variant="outline"
+          size="icon"
+          className="h-6 w-6"
+          onClick={() => adjustOffset(-0.1)}
+          title="-0.1s"
+        >
+          <ChevronLeft className="h-3 w-3" />
+        </Button>
+
+        <Input
+          className="h-6 w-20 text-center font-mono text-xs bg-zinc-950 border-zinc-700"
+          value={offsetInput}
+          onChange={e => handleOffsetChange(e.target.value)}
+        />
+
+        <Button
+          variant="outline"
+          size="icon"
+          className="h-6 w-6"
+          onClick={() => adjustOffset(0.1)}
+          title="+0.1s"
+        >
+          <ChevronRight className="h-3 w-3" />
+        </Button>
+        <Button
+          variant="outline"
+          size="icon"
+          className="h-6 w-6"
+          onClick={() => adjustOffset(1.0)}
+          title="+1.0s"
+        >
+          <ChevronsRight className="h-3 w-3" />
+        </Button>
+      </div>
+
+      {/* Drift Controls (Compact) */}
+      {/* Drift Controls */}
+      <div className="flex items-center gap-1 border-l border-zinc-800 pl-3 ml-2">
+        <Label className="text-zinc-400 mr-1">Drift:</Label>
+        <Button
+          variant="outline"
+          size="icon"
+          className="h-5 w-5"
+          onClick={() =>
+            setDriftRate(parseFloat((driftRate - 0.001).toFixed(3)))
+          }
+          title="-0.001"
+        >
+          <span className="text-[10px]">-</span>
+        </Button>
+        <span className="font-mono text-zinc-200 min-w-12 text-center">
+          {driftRate.toFixed(3)}
+        </span>
+        <Button
+          variant="outline"
+          size="icon"
+          className="h-5 w-5"
+          onClick={() =>
+            setDriftRate(parseFloat((driftRate + 0.001).toFixed(3)))
+          }
+          title="+0.001"
+        >
+          <span className="text-[10px]">+</span>
+        </Button>
+      </div>
+
+      {/* Reset Action */}
+      <div className="ml-auto flex gap-2">
+        {/* Sync Now */}
+        <Button
+          size="sm"
+          variant="ghost"
+          className="h-7 w-7 px-0 text-zinc-400 hover:text-emerald-400"
+          onClick={() => {
+            const video = document.querySelector('video')
+            if (video) alignToCurrentVideoTime(video.currentTime)
+          }}
+          title="Sync Now (Align Data Start to Current Video Time)"
+        >
+          <Crosshair className="h-4 w-4" />
+        </Button>
+
+        {/* Save */}
+        <Button
+          size="sm"
+          variant="ghost"
+          className="h-7 w-7 px-0 text-zinc-400 hover:text-zinc-100"
+          onClick={() => saveSyncParams()}
+          title="Save Sync to Project"
+        >
+          <Save className="h-4 w-4" />
+        </Button>
+
+        {/* Reset */}
+        <Button
+          size="sm"
+          variant="secondary"
+          className="h-7 text-xs"
+          onClick={() => {
+            // Reset to aligned state: relative offset = 0
+            setSyncOffset(baseTimestamp)
+            setDriftRate(1.0)
+            setTimeout(() => saveSyncParams(), 100) // Auto-save on reset
+          }}
+        >
+          Reset
+        </Button>
+      </div>
+    </div>
+  )
+}

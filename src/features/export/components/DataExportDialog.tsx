@@ -1,0 +1,223 @@
+import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import { Button } from '@/components/ui/button'
+import { Label } from '@/components/ui/label'
+import { Input } from '@/components/ui/input'
+import { save } from '@tauri-apps/plugin-dialog'
+import { useProjectStore } from '@/shared/stores/projectStore'
+import { toast } from 'sonner'
+import { Folder, Loader2 } from 'lucide-react'
+import { usePlaybackStore } from '@/shared/stores/playbackStore'
+
+interface DataExportDialogProps {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+}
+
+type ExportFormat = 'fused' | 'annotations_only'
+type FileType = 'csv' | 'json'
+
+export function DataExportDialog({
+  open,
+  onOpenChange,
+}: DataExportDialogProps) {
+  const { t } = useTranslation()
+  const [isExporting, setIsExporting] = useState(false)
+  const [outputPath, setOutputPath] = useState<string>('')
+  const [format, setFormat] = useState<ExportFormat>('fused')
+  const [fileType, setFileType] = useState<FileType>('csv')
+
+  const currentProject = useProjectStore(state => state.currentProject)
+  const fps = usePlaybackStore(state => state.fps)
+  const duration = usePlaybackStore(state => state.duration)
+
+  const handleSelectPath = async () => {
+    try {
+      if (!currentProject) return
+
+      const suffix =
+        format === 'fused' ? `_fused.${fileType}` : `_annotations.${fileType}`
+      const suggestedName = `${currentProject.name.replace(/\s+/g, '_')}${suffix}`
+
+      const filterName = fileType === 'json' ? 'JSON File' : 'CSV File'
+      const path = await save({
+        filters: [
+          {
+            name: filterName,
+            extensions: [fileType],
+          },
+        ],
+        defaultPath: suggestedName,
+      })
+
+      if (path) {
+        setOutputPath(path)
+      }
+    } catch (error) {
+      console.error('Failed to select path:', error)
+      toast.error(t('export.pathError', 'Failed to select output path'))
+    }
+  }
+
+  const handleExport = async () => {
+    if (!currentProject || !outputPath) return
+
+    setIsExporting(true)
+    try {
+      const { invoke } = await import('@tauri-apps/api/core')
+
+      if (format === 'fused') {
+        await invoke('export_fused_data', {
+          projectDir: currentProject.projectDir,
+          outputPath: outputPath,
+          videoFps: fps,
+        })
+      } else {
+        const totalFrames = Math.ceil((duration || 0) * fps)
+
+        if (totalFrames <= 0) {
+          throw new Error('Invalid video duration or FPS for frame calculation')
+        }
+
+        await invoke('export_annotations_only', {
+          projectDir: currentProject.projectDir,
+          outputPath: outputPath,
+          totalFrames: totalFrames,
+          videoFps: fps,
+        })
+      }
+
+      toast.success(t('export.success', 'Data exported successfully'), {
+        description: `${t('export.savedTo', 'Saved to')} ${outputPath}`,
+      })
+      onOpenChange(false)
+    } catch (error) {
+      console.error('Export failed:', error)
+      toast.error(t('export.failed', 'Export failed'), {
+        description: String(error),
+      })
+    } finally {
+      setIsExporting(false)
+    }
+  }
+
+  // Reset output path when file type changes
+  const handleFileTypeChange = (v: string) => {
+    setFileType(v as FileType)
+    setOutputPath('')
+  }
+
+  // Reset output path when format changes
+  const handleFormatChange = (v: string) => {
+    setFormat(v as ExportFormat)
+    setOutputPath('')
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={isExporting ? undefined : onOpenChange}>
+      <DialogContent className="sm:max-w-[425px]">
+        <DialogHeader>
+          <DialogTitle>{t('export.title', 'Export Data')}</DialogTitle>
+          <DialogDescription>
+            {t(
+              'export.description',
+              'Export data to CSV or JSON. Choose "Fused Data" for tracking + annotations, or "Annotations Only" for a simple frame-by-frame annotation list.'
+            )}
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="grid gap-4 py-4">
+          <div className="grid gap-2">
+            <Label>{t('export.format', 'Export Format')}</Label>
+            <Select value={format} onValueChange={handleFormatChange}>
+              <SelectTrigger>
+                <SelectValue
+                  placeholder={t('export.selectFormat', 'Select format')}
+                />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="fused">
+                  {t('export.fused', 'Fused Data (Tracking + Annotations)')}
+                </SelectItem>
+                <SelectItem value="annotations_only">
+                  {t(
+                    'export.annotationsOnly',
+                    'Annotations Only (Video Frames)'
+                  )}
+                </SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="grid gap-2">
+            <Label>{t('export.fileType', 'File Type')}</Label>
+            <Select value={fileType} onValueChange={handleFileTypeChange}>
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="csv">CSV (.csv)</SelectItem>
+                <SelectItem value="json">JSON (.json)</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="grid gap-2">
+            <Label>{t('export.outputFile', 'Output File')}</Label>
+            <div className="flex gap-2">
+              <Input
+                value={outputPath}
+                readOnly
+                placeholder={t(
+                  'export.selectLocation',
+                  'Select output location...'
+                )}
+                className="flex-1"
+              />
+              <Button
+                variant="outline"
+                size="icon"
+                onClick={handleSelectPath}
+                disabled={isExporting}
+                aria-label="Select output path"
+              >
+                <Folder className="h-4 w-4" />
+              </Button>
+            </div>
+          </div>
+        </div>
+
+        <DialogFooter>
+          <Button
+            variant="outline"
+            onClick={() => onOpenChange(false)}
+            disabled={isExporting}
+          >
+            {t('common.cancel', 'Cancel')}
+          </Button>
+          <Button onClick={handleExport} disabled={!outputPath || isExporting}>
+            {isExporting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+            {isExporting
+              ? t('export.exporting', 'Exporting...')
+              : t('export.exportButton', `Export ${fileType.toUpperCase()}`)}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}

@@ -1,0 +1,310 @@
+import type {
+  TrackingFrame,
+  PlayerPosition,
+  BallPosition,
+} from '@/shared/types'
+
+export interface InterpolationOptions {
+  smoothing?: boolean
+  playerWindow?: number // seconds, default 0.2
+  ballWindow?: number // seconds, default 0.3
+}
+
+/**
+ * Linear interpolation between two values
+ */
+function lerp(start: number, end: number, alpha: number): number {
+  return start + (end - start) * alpha
+}
+
+/**
+ * Linear interpolation for a single player's position
+ */
+function lerpPlayer(
+  p1: PlayerPosition,
+  p2: PlayerPosition,
+  alpha: number
+): PlayerPosition {
+  return {
+    ...p1, // Copy ID, team, etc.
+    x: lerp(p1.x, p2.x, alpha),
+    y: lerp(p1.y, p2.y, alpha),
+  }
+}
+
+/**
+ * Linear interpolation for ball position
+ */
+function lerpBall(
+  b1: BallPosition,
+  b2: BallPosition,
+  alpha: number
+): BallPosition {
+  return {
+    x: lerp(b1.x, b2.x, alpha),
+    y: lerp(b1.y, b2.y, alpha),
+    z: b1.z !== null && b2.z !== null ? lerp(b1.z, b2.z, alpha) : b1.z,
+  }
+}
+
+export type InterpolatedPlayer = PlayerPosition & { isGhost?: boolean }
+export type InterpolatedFrame = Omit<TrackingFrame, 'players'> & {
+  players: InterpolatedPlayer[]
+}
+
+// Cast helper
+const castFrame = (f: TrackingFrame): InterpolatedFrame =>
+  f as unknown as InterpolatedFrame
+
+/**
+ * Standard Linear Interpolation (Original Logic)
+ */
+function getLinearFrame(
+  frames: TrackingFrame[],
+  targetTime: number
+): InterpolatedFrame | null {
+  if (frames.length === 0) return null
+
+  // Binary Search
+  let low = 0
+  let high = frames.length - 1
+  let idx = -1
+
+  while (low <= high) {
+    const mid = Math.floor((low + high) / 2)
+    const frame = frames[mid]
+    if (frame && frame.timestamp <= targetTime) {
+      idx = mid
+      low = mid + 1
+    } else {
+      high = mid - 1
+    }
+  }
+
+  const firstFrame = frames[0]
+  const lastFrame = frames[frames.length - 1]
+
+  if (idx === -1) return firstFrame ? castFrame(firstFrame) : null
+  if (idx >= frames.length - 1) return lastFrame ? castFrame(lastFrame) : null
+
+  const frameA = frames[idx]
+  const frameB = frames[idx + 1]
+
+  if (!frameA || !frameB) return null
+
+  const totalDuration = frameB.timestamp - frameA.timestamp
+  if (totalDuration <= 0.001) return castFrame(frameA)
+
+  // Gap Handling
+  if (totalDuration > 0.5) return null // Macro Gap
+  if (totalDuration > 0.15) {
+    // Minor Gap / Ghost
+    return {
+      ...frameA,
+      timestamp: targetTime,
+      players: frameA.players.map(p => ({ ...p, isGhost: true })),
+    }
+  }
+
+  const alpha = (targetTime - frameA.timestamp) / totalDuration
+
+  // Initializing result
+  const interpolatedPlayers: InterpolatedPlayer[] = []
+
+  // Map Frame B for O(1) lookup
+  const mapB = new Map<string, PlayerPosition>()
+  frameB.players.forEach(p => mapB.set(`${p.teamId}_${p.playerId}`, p))
+
+  frameA.players.forEach(pA => {
+    const pB = mapB.get(`${pA.teamId}_${pA.playerId}`)
+    if (pB) {
+      interpolatedPlayers.push(lerpPlayer(pA, pB, alpha))
+    }
+  })
+
+  let interpolatedBall: BallPosition | null = null
+  if (frameA.ball && frameB.ball) {
+    interpolatedBall = lerpBall(frameA.ball, frameB.ball, alpha)
+  } else if (frameA.ball && alpha < 0.5) {
+    interpolatedBall = frameA.ball
+  }
+
+  return {
+    frameId: frameA.frameId,
+    timestamp: targetTime,
+    players: interpolatedPlayers,
+    ball: interpolatedBall,
+  }
+}
+
+/**
+ * Kernel Regression Smoothing
+ */
+function getSmoothedFrame(
+  frames: TrackingFrame[],
+  targetTime: number,
+  options: InterpolationOptions
+): InterpolatedFrame | null {
+  if (frames.length === 0) return null
+
+  // Config
+  const playerWindow = options.playerWindow ?? 0.2
+  const ballWindow = options.ballWindow ?? 0.3
+
+  // Find frames in max window
+  const maxWindow = Math.max(playerWindow, ballWindow)
+
+  // Filter relevant frames (Optimization: use binary search to find range)
+  // Reuse logic: find starIndex
+  let startIndex = 0
+  let endIndex = frames.length - 1
+
+  // Binary search for start of window
+  let low = 0
+  let high = frames.length - 1
+  while (low <= high) {
+    const mid = Math.floor((low + high) / 2)
+    const midFrame = frames[mid]
+    if (midFrame && midFrame.timestamp < targetTime - maxWindow) {
+      low = mid + 1
+    } else {
+      startIndex = mid
+      high = mid - 1
+    }
+  }
+
+  // Binary search for end of window
+  low = startIndex
+  high = frames.length - 1
+  while (low <= high) {
+    const mid = Math.floor((low + high) / 2)
+    const midFrame = frames[mid]
+    if (midFrame && midFrame.timestamp > targetTime + maxWindow) {
+      high = mid - 1
+    } else {
+      endIndex = mid
+      low = mid + 1
+    }
+  }
+
+  const windowFrames = frames.slice(startIndex, endIndex + 1)
+  if (windowFrames.length === 0) return null
+
+  // Ensure we check for gaps. If the closest frames are too far, return null.
+  // Find closest frame to targetTime
+  let closestDist = Infinity
+  let closestFrame: TrackingFrame | null = null
+  for (const f of windowFrames) {
+    const d = Math.abs(f.timestamp - targetTime)
+    if (d < closestDist) {
+      closestDist = d
+      closestFrame = f
+    }
+  }
+
+  if (!closestFrame) return null
+
+  // If closest frame is excessively far (Macro Gap logic), we shouldn't show anything?
+  // Current logic uses 0.5s for macro gap.
+  // We'll trust the weighting to handle small gaps, but if EVERYTHING is excessively far, it's a gap.
+  // User suggestion: maxGap = 2 * windowSize.
+  // Let's use max(playerWindow, ballWindow) * 2 for general "no data" check.
+  if (closestDist > maxWindow * 2) {
+    return null
+  }
+
+  // Helper for Kernel Weight
+  const getWeight = (t: number, t0: number, sigma: number) => {
+    const d = t - t0
+    return Math.exp(-(d * d) / (2 * sigma * sigma))
+  }
+
+  // --- Smooth Players ---
+  const playerSigma = playerWindow / 3
+  const playerMap = new Map<
+    string,
+    { x: number; y: number; w: number; base: PlayerPosition }
+  >()
+
+  // --- Smooth Ball ---
+  const ballSigma = ballWindow / 2
+  let ballSumX = 0,
+    ballSumY = 0,
+    ballSumZ = 0,
+    ballWeight = 0,
+    ballBase: BallPosition | null = null
+
+  // Iterate over frames in window
+  for (const f of windowFrames) {
+    const dist = Math.abs(f.timestamp - targetTime)
+
+    // Players
+    if (dist <= playerWindow) {
+      const w = getWeight(f.timestamp, targetTime, playerSigma)
+      for (const p of f.players) {
+        const key = `${p.teamId}_${p.playerId}`
+        const entry = playerMap.get(key) || { x: 0, y: 0, w: 0, base: p }
+        entry.x += p.x * w
+        entry.y += p.y * w
+        entry.w += w
+        // Update base to closest frame's metadata?
+        // Actually we just need ANY metadata (teamId/playerId is constant).
+        // But sorting out who is visible: if weight is too low, maybe hide?
+        playerMap.set(key, entry)
+      }
+    }
+
+    // Ball
+    if (f.ball && dist <= ballWindow) {
+      const w = getWeight(f.timestamp, targetTime, ballSigma)
+      ballSumX += f.ball.x * w
+      ballSumY += f.ball.y * w
+      if (f.ball.z != null) ballSumZ += f.ball.z * w
+      ballWeight += w
+      if (!ballBase) ballBase = f.ball // Take first available as base structure
+    }
+  }
+
+  // Construct Result
+  const smoothedPlayers: InterpolatedPlayer[] = []
+  for (const [_key, entry] of playerMap.entries()) {
+    if (entry.w > 0.0001) {
+      // Avoid div by zero / negligible contribution
+      smoothedPlayers.push({
+        ...entry.base,
+        x: entry.x / entry.w,
+        y: entry.y / entry.w,
+      })
+    }
+  }
+
+  let smoothedBall: BallPosition | null = null
+  if (ballWeight > 0.0001 && ballBase) {
+    smoothedBall = {
+      x: ballSumX / ballWeight,
+      y: ballSumY / ballWeight,
+      z: ballSumZ / ballWeight, // If mixed undefined, this might be weird, but usually valid
+    }
+  }
+
+  return {
+    frameId: closestFrame.frameId, // Best approximation
+    timestamp: targetTime,
+    players: smoothedPlayers,
+    ball: smoothedBall,
+  } as unknown as InterpolatedFrame
+}
+
+/**
+ * Main Interpolation Entry Point
+ */
+export function getInterpolatedFrame(
+  frames: TrackingFrame[],
+  targetTime: number,
+  options?: InterpolationOptions
+): InterpolatedFrame | null {
+  if (options?.smoothing) {
+    return getSmoothedFrame(frames, targetTime, options)
+  }
+  return getLinearFrame(frames, targetTime)
+}

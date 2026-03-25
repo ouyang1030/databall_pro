@@ -1,0 +1,189 @@
+//! Tauri application library entry point.
+//!
+//! This module serves as the main entry point for the Tauri application.
+//! Command implementations are organized in the `commands` module,
+//! and shared types are in the `types` module.
+
+mod bindings;
+mod commands;
+pub mod db;
+mod error;
+pub mod models;
+mod parsers;
+mod types;
+mod utils;
+
+use tauri::Manager;
+
+// Re-export only what's needed externally
+pub use types::DEFAULT_QUICK_PANE_SHORTCUT;
+
+/// Recreate the main window from config (used when the window was closed but the app is still running)
+fn recreate_main_window(handle: &tauri::AppHandle) {
+    let Some(config) = handle.config().app.windows.first().cloned() else {
+        log::error!("No main window config found, cannot recreate window");
+        return;
+    };
+
+    let _ = tauri::webview::WebviewWindowBuilder::new(handle, "main", config.url)
+        .inner_size(config.width, config.height)
+        .min_inner_size(
+            config.min_width.unwrap_or(1024.0),
+            config.min_height.unwrap_or(700.0),
+        )
+        .resizable(config.resizable)
+        .fullscreen(config.fullscreen)
+        .maximized(config.maximized)
+        .center()
+        .decorations(config.decorations)
+        .shadow(config.shadow)
+        .build();
+}
+
+/// Application entry point. Sets up all plugins and initializes the app.
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let builder = bindings::generate_bindings();
+
+    // Export TypeScript bindings in debug builds
+    #[cfg(debug_assertions)]
+    bindings::export_ts_bindings();
+
+    // Build with common plugins
+    let mut app_builder = tauri::Builder::default();
+
+    // Single instance plugin must be registered FIRST
+    // When user tries to open a second instance, focus the existing window instead
+    #[cfg(desktop)]
+    {
+        app_builder = app_builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.set_focus();
+                let _ = window.unminimize();
+            } else {
+                recreate_main_window(app);
+            }
+        }));
+    }
+
+    // Window state plugin - saves/restores window position and size
+
+    // Note: Only applies to windows listed in capabilities (main window only, not quick-pane)
+    #[cfg(desktop)]
+    {
+        app_builder = app_builder.plugin(
+            tauri_plugin_window_state::Builder::new()
+                .with_state_flags(tauri_plugin_window_state::StateFlags::all())
+                .build(),
+        );
+    }
+
+    app_builder = app_builder
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(
+            tauri_plugin_log::Builder::new()
+                // Use Debug level in development, Info in production
+                .level(if cfg!(debug_assertions) {
+                    log::LevelFilter::Debug
+                } else {
+                    log::LevelFilter::Info
+                })
+                .targets([
+                    // Always log to stdout for development
+                    tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::Stdout),
+                    // Log to webview console for development
+                    tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::Webview),
+                    // Log to file on desktop platforms (Console.app on macOS, AppData on Windows)
+                    #[cfg(desktop)]
+                    tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::LogDir {
+                        file_name: None,
+                    }),
+                ])
+                .build(),
+        );
+
+    // macOS: Add NSPanel plugin for native panel behavior
+    #[cfg(target_os = "macos")]
+    {
+        app_builder = app_builder.plugin(tauri_nspanel::init());
+    }
+
+    app_builder
+        .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_persisted_scope::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_os::init())
+        .manage(db::DuckDb::new())
+        .setup(|app| {
+            log::info!("Application starting up");
+            log::debug!(
+                "App handle initialized for package: {}",
+                app.package_info().name
+            );
+
+            // Set up global shortcut plugin (without any shortcuts - we register them separately)
+            #[cfg(desktop)]
+            {
+                use tauri_plugin_global_shortcut::Builder;
+
+                app.handle().plugin(Builder::new().build())?;
+            }
+
+            // Load saved preferences and register the quick pane shortcut
+            #[cfg(desktop)]
+            {
+                let saved_shortcut = commands::preferences::load_quick_pane_shortcut(app.handle());
+                let shortcut_to_register = saved_shortcut
+                    .as_deref()
+                    .unwrap_or(DEFAULT_QUICK_PANE_SHORTCUT);
+
+                log::info!("Registering quick pane shortcut: {shortcut_to_register}");
+                commands::quick_pane::register_quick_pane_shortcut(
+                    app.handle(),
+                    shortcut_to_register,
+                )?;
+            }
+
+            // Create the quick pane window (hidden) - must be done on main thread
+            if let Err(e) = commands::quick_pane::init_quick_pane(app.handle()) {
+                log::error!("Failed to create quick pane: {e}");
+                // Non-fatal: app can still run without quick pane
+            }
+
+            // NOTE: Application menu is built from JavaScript for i18n support
+            // See src/lib/menu.ts for the menu implementation
+
+            Ok(())
+        })
+        .invoke_handler(builder.invoke_handler())
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app_handle, event| match event {
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen { .. } => {
+                if let Some(window) = app_handle.get_webview_window("main") {
+                    let _ = window.set_focus();
+                    let _ = window.unminimize();
+                } else {
+                    recreate_main_window(app_handle);
+                }
+            }
+            tauri::RunEvent::ExitRequested { api, .. } => {
+                log::info!("Exit requested, performing clean shutdown...");
+
+                // Close DuckDB connection
+                if let Some(db) = app_handle.try_state::<db::DuckDb>() {
+                    db.close();
+                }
+
+                let _ = api;
+            }
+            tauri::RunEvent::Exit => {
+                log::info!("App exiting");
+            }
+            _ => {}
+        });
+}

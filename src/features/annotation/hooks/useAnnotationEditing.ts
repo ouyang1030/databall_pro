@@ -1,0 +1,118 @@
+import { useEffect } from 'react'
+import { useAnnotationStore } from '@/shared/stores/annotationStore'
+import { usePlaybackStore } from '@/shared/stores/playbackStore'
+import { useProjectStore } from '@/shared/stores/projectStore'
+import { logger } from '@/lib/logger'
+import { toast } from 'sonner' // Assuming sonner is available based on previous context
+
+export function useAnnotationEditing() {
+  const selectedId = useAnnotationStore(state => state.selectedAnnotationId)
+  const updateAnnotation = useAnnotationStore(state => state.updateAnnotation)
+
+  const currentProject = useProjectStore(state => state.currentProject)
+
+  const currentFrame = usePlaybackStore(state => state.currentFrame)
+
+  useEffect(() => {
+    // Register window-level event listener
+    const handleKeyDown = async (e: KeyboardEvent) => {
+      const isInput =
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement
+
+      // Undo/Redo (Cmd+Z / Ctrl+Z) - Global, even if in input? Usually yes for app state
+      // But standard inputs have their own undo.
+      // Let's allow global undo if NOT in input, OR if modifier used that overrides (hard to say).
+      // Safest: Only if not in input.
+
+      const isMac = navigator.platform.toUpperCase().indexOf('MAC') >= 0
+      const cmdKey = isMac ? e.metaKey : e.ctrlKey
+
+      // Undo: Cmd+Z
+      if (cmdKey && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+        if (!isInput) {
+          e.preventDefault()
+          const undo = await import('@/shared/stores/undoStore').then(
+            m => m.useUndoStore.getState().undo
+          )
+          await undo()
+          return
+        }
+      }
+
+      // Redo: Cmd+Shift+Z
+      if (cmdKey && e.key.toLowerCase() === 'z' && e.shiftKey) {
+        if (!isInput) {
+          e.preventDefault()
+          const redo = await import('@/shared/stores/undoStore').then(
+            m => m.useUndoStore.getState().redo
+          )
+          await redo()
+          return
+        }
+      }
+
+      if (isInput) return
+
+      // --- Selection Scope actions below ---
+
+      if (!selectedId || !currentProject) return
+
+      // Delete (Backspace / Delete)
+      if (e.key === 'Backspace' || e.key === 'Delete') {
+        e.preventDefault()
+        // Confirm? Maybe not for shortcut speed, or toast undoable.
+        // Since we have Undo, we can skip confirm or make it soft.
+        // Let's do direct delete with Toast "Deleted (Undo)"
+        try {
+          await useAnnotationStore
+            .getState()
+            .deleteAnnotation(currentProject.projectDir, selectedId)
+          toast.success('Annotation Deleted')
+        } catch (err) {
+          logger.error('Failed to delete annotation', { error: err })
+        }
+      }
+
+      // [ : Set Start
+      if (e.key === '[') {
+        e.preventDefault()
+        try {
+          await updateAnnotation(currentProject.projectDir, {
+            id: selectedId,
+            projectId: currentProject.id,
+            startFrame: currentFrame,
+            endFrame: null,
+            label: null,
+            notes: null,
+          })
+          toast.success(`Set Start Frame: ${currentFrame}`)
+        } catch (err) {
+          logger.error('Failed to set start frame', { error: err })
+        }
+      }
+
+      // ] : Set End
+      if (e.key === ']') {
+        e.preventDefault()
+        try {
+          await updateAnnotation(currentProject.projectDir, {
+            id: selectedId,
+            projectId: currentProject.id,
+            startFrame: null,
+            endFrame: currentFrame,
+            label: null,
+            notes: null,
+          })
+          toast.success(`Set End Frame: ${currentFrame}`)
+        } catch (err) {
+          logger.error('Failed to set end frame', { error: err })
+        }
+      }
+    }
+
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [selectedId, currentProject, currentFrame, updateAnnotation])
+}

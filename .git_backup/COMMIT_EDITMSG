@@ -1,0 +1,7 @@
+feat: add video progress bar, fix macOS quit crash, sync timeline playhead
+
+Add a hover-visible progress bar to VideoPanel with click-to-seek and
+elapsed/total time display. Fix macOS SIGABRT on quit by destroying the
+NSPanel and force-exiting before the terminate notification sequence.
+Move Settings/Export buttons to the right side of the header on macOS.
+Auto-scroll the timeline to keep the playhead visible when seeking.

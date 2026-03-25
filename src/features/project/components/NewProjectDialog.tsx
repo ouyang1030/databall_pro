@@ -1,0 +1,213 @@
+import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { FolderOpen, Film, FileJson, Loader2 } from 'lucide-react'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { useProjectStore } from '@/shared/stores/projectStore'
+import { useCreateProject } from '../hooks/useCreateProject'
+import { getPlatform } from '@/hooks/use-platform'
+
+export function NewProjectDialog() {
+  const { t } = useTranslation()
+  const { newProjectDialogOpen, setNewProjectDialogOpen } = useProjectStore()
+  const {
+    isCreating,
+    selectVideoFile,
+    selectSchemeFile,
+    selectProjectDir,
+    createProject,
+  } = useCreateProject()
+
+  const [name, setName] = useState('')
+  const [videoPath, setVideoPath] = useState('')
+  const [schemePath, setSchemePath] = useState('')
+  const [projectDir, setProjectDir] = useState('')
+
+  const handleSelectVideo = async () => {
+    const path = await selectVideoFile()
+    if (path) {
+      setVideoPath(path)
+      // Auto-fill project name from video filename if empty
+      if (!name) {
+        const filename =
+          path
+            .split(/[\\/]/)
+            .pop()
+            ?.replace(/\.[^.]+$/, '') ?? ''
+        setName(filename)
+      }
+    }
+  }
+
+  const handleSelectScheme = async () => {
+    const path = await selectSchemeFile()
+    if (path) {
+      setSchemePath(path)
+    }
+  }
+
+  const handleSelectProjectDir = async () => {
+    const path = await selectProjectDir()
+    if (path) {
+      // Append project name to selected directory using platform separator
+      const separator = getPlatform() === 'windows' ? '\\' : '/'
+      const dir = name ? `${path}${separator}${name}` : path
+      setProjectDir(dir)
+    }
+  }
+
+  const handleCreate = async () => {
+    if (!name.trim() || !videoPath || !projectDir) {
+      return
+    }
+
+    await createProject({
+      name: name.trim(),
+      videoPath,
+      schemePath: schemePath || null,
+      projectDir,
+    })
+
+    // Reset form
+    setName('')
+    setVideoPath('')
+    setSchemePath('')
+    setProjectDir('')
+  }
+
+  const isValid = name.trim() && videoPath && projectDir
+
+  return (
+    <Dialog open={newProjectDialogOpen} onOpenChange={setNewProjectDialogOpen}>
+      <DialogContent className="sm:max-w-[500px]">
+        <DialogHeader>
+          <DialogTitle>{t('newProject.title')}</DialogTitle>
+          <DialogDescription>{t('newProject.description')}</DialogDescription>
+        </DialogHeader>
+
+        <div className="grid gap-4 py-4">
+          {/* Project Name */}
+          <div className="grid gap-2">
+            <Label htmlFor="name">{t('newProject.projectName')}</Label>
+            <Input
+              id="name"
+              value={name}
+              onChange={e => setName(e.target.value)}
+              placeholder={t('newProject.projectNamePlaceholder')}
+              disabled={isCreating}
+            />
+          </div>
+
+          {/* Video File */}
+          <div className="grid gap-2">
+            <Label htmlFor="video">{t('newProject.videoFile')}</Label>
+            <div className="flex gap-2">
+              <Input
+                id="video"
+                value={videoPath}
+                onChange={e => setVideoPath(e.target.value)}
+                placeholder={t('newProject.videoFilePlaceholder')}
+                className="flex-1"
+                disabled={isCreating}
+                readOnly
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="icon"
+                onClick={handleSelectVideo}
+                disabled={isCreating}
+              >
+                <Film className="h-4 w-4" />
+              </Button>
+            </div>
+          </div>
+
+          {/* Coding Scheme (Optional) */}
+          <div className="grid gap-2">
+            <Label htmlFor="scheme">
+              {t('newProject.codingScheme')}{' '}
+              <span className="text-muted-foreground">
+                ({t('newProject.optional')})
+              </span>
+            </Label>
+            <div className="flex gap-2">
+              <Input
+                id="scheme"
+                value={schemePath}
+                onChange={e => setSchemePath(e.target.value)}
+                placeholder={t('newProject.schemePlaceholder')}
+                className="flex-1"
+                disabled={isCreating}
+                readOnly
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="icon"
+                onClick={handleSelectScheme}
+                disabled={isCreating}
+              >
+                <FileJson className="h-4 w-4" />
+              </Button>
+            </div>
+          </div>
+
+          {/* Project Location */}
+          <div className="grid gap-2">
+            <Label htmlFor="location">{t('newProject.projectLocation')}</Label>
+            <div className="flex gap-2">
+              <Input
+                id="location"
+                value={projectDir}
+                onChange={e => setProjectDir(e.target.value)}
+                placeholder={t('newProject.locationPlaceholder')}
+                className="flex-1"
+                disabled={isCreating}
+                readOnly
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="icon"
+                onClick={handleSelectProjectDir}
+                disabled={isCreating}
+              >
+                <FolderOpen className="h-4 w-4" />
+              </Button>
+            </div>
+          </div>
+        </div>
+
+        <DialogFooter>
+          <Button
+            variant="outline"
+            onClick={() => setNewProjectDialogOpen(false)}
+            disabled={isCreating}
+          >
+            {t('common.cancel')}
+          </Button>
+          <Button onClick={handleCreate} disabled={!isValid || isCreating}>
+            {isCreating ? (
+              <>
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                {t('newProject.creating')}
+              </>
+            ) : (
+              t('newProject.createProject')
+            )}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}

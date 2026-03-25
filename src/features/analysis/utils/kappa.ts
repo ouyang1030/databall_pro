@@ -1,0 +1,183 @@
+export interface AnnotationRow {
+  Frame: number
+  Timestamp: number
+  Annotation_Category: string
+  Annotation_Subcategory: string
+  Annotation_Label: string
+}
+
+export interface ReliabilityResult {
+  kappa: number
+  agreement: number // Observed Agreement (Po)
+  expected: number // Expected Agreement (Pe)
+  totalFrames: number
+  conflicts: number
+  matrix: Record<string, Record<string, number>> // Confusion Matrix [RaterA][RaterB] -> count
+  labels: string[]
+}
+
+/**
+ * Parse a standard CSV string into AnnotationRows
+ * Assumes header: Frame,Timestamp,Annotation_Category,Annotation_Subcategory,Annotation_Label,...
+ */
+export function parseAnnotationCSV(csvContent: string): AnnotationRow[] {
+  const lines = csvContent.split(/\r?\n/).filter(l => l.trim().length > 0)
+  if (lines.length < 2) return []
+
+  const headerLine = lines[0]
+  if (!headerLine) return []
+
+  const header = headerLine.split(',')
+  const frameIdx = header.findIndex(h => h.trim() === 'Frame')
+  const catIdx = header.findIndex(h => h.trim() === 'Annotation_Category')
+  const subIdx = header.findIndex(h => h.trim() === 'Annotation_Subcategory')
+  const lblIdx = header.findIndex(h => h.trim() === 'Annotation_Label')
+  const timeIdx = header.findIndex(h => h.trim() === 'Timestamp')
+
+  if (frameIdx === -1 || lblIdx === -1) {
+    throw new Error('CSV missing required columns: Frame, Annotation_Label')
+  }
+
+  return lines
+    .slice(1)
+    .map(line => {
+      // Handle potential quotes in CSV? For now simple split.
+      // If we need robust parsing, we might need a library, but this should suffice for the export format.
+      const cols = line.split(',')
+      return {
+        Frame: parseInt(cols[frameIdx] ?? '0'),
+        Timestamp: timeIdx >= 0 ? parseFloat(cols[timeIdx] ?? '0') : 0,
+        Annotation_Category: catIdx >= 0 ? (cols[catIdx] ?? '') : '',
+        Annotation_Subcategory: subIdx >= 0 ? (cols[subIdx] ?? '') : '',
+        Annotation_Label: cols[lblIdx] ?? '',
+      } as AnnotationRow
+    })
+    .filter(r => !isNaN(r.Frame))
+}
+
+/**
+ * Calculate Cohen's Kappa between two sets of annotations
+ * Strategy: Frame-by-frame comparison.
+ */
+export function calculateKappa(
+  fileA: string,
+  fileB: string,
+  targetColumn: keyof AnnotationRow = 'Annotation_Label',
+  targetCategory?: string
+): ReliabilityResult {
+  const rowsA = parseAnnotationCSV(fileA)
+  const rowsB = parseAnnotationCSV(fileB)
+
+  // Filter by category if requested
+  const filterFn = (r: AnnotationRow) =>
+    !targetCategory || r.Annotation_Category === targetCategory
+  const filteredA = rowsA.filter(filterFn)
+  const filteredB = rowsB.filter(filterFn)
+
+  if (filteredA.length === 0 || filteredB.length === 0) {
+    return {
+      kappa: 0,
+      agreement: 0,
+      expected: 0,
+      totalFrames: 0,
+      conflicts: 0,
+      matrix: {},
+      labels: [],
+    }
+  }
+
+  // 2. Build Frame Maps using dynamic column
+  const mapA = new Map<number, string>()
+  const mapB = new Map<number, string>()
+
+  // Explicitly cast or access safely
+  filteredA.forEach(r => mapA.set(r.Frame, String(r[targetColumn] || '')))
+  filteredB.forEach(r => mapB.set(r.Frame, String(r[targetColumn] || '')))
+
+  // Collect all unique labels from the target column
+  const allLabels = new Set<string>(['No Annotation'])
+
+  filteredA.forEach(r => allLabels.add(String(r[targetColumn] || '')))
+  filteredB.forEach(r => allLabels.add(String(r[targetColumn] || '')))
+
+  const labels = Array.from(allLabels).sort()
+
+  // Matrix initialization
+  const matrix: Record<string, Record<string, number>> = {}
+  labels.forEach(r => {
+    matrix[r] = {}
+    const matrixRow = matrix[r]
+    if (matrixRow) {
+      labels.forEach(c => (matrixRow[c] = 0))
+    }
+  })
+
+  // 3. Iterate over the union of frames (or range min..max?)
+  // If we only care about frames where *at least one* rater marked something:
+  // (Segment-based usually ignores pure background-background agreement to avoid inflating kappa)
+  // BUT Standard Cohen's Kappa usually includes True Negatives (Background).
+  // However, in video, background is 99% of frames. Including it makes Kappa ~0.99 artificially.
+  // "segment-by-segment" usually implies we align the segments.
+
+  // Let's stick to the frames present in the files for now (Sparse Approach).
+  // If File A has frame 100, and File B doesn't, Frame 100 is (Label A vs "No Annotation").
+
+  const framesToCheck = new Set<number>([...mapA.keys(), ...mapB.keys()])
+  let N = 0
+
+  framesToCheck.forEach(f => {
+    const labelA = mapA.get(f) || 'No Annotation' // Or should we treat missing as specific label?
+    const labelB = mapB.get(f) || 'No Annotation'
+
+    // If both are "No Annotation", we skip?
+    // framesToCheck union ensures at least one is NOT "No Annotation" (unless CSV has rows with empty label).
+
+    if (!matrix[labelA]) matrix[labelA] = {}
+    if (!matrix[labelA][labelB]) matrix[labelA][labelB] = 0
+
+    matrix[labelA][labelB]++
+    N++
+  })
+
+  // 4. Calculate Stats
+  if (N === 0)
+    return {
+      kappa: 0,
+      agreement: 0,
+      expected: 0,
+      totalFrames: 0,
+      conflicts: 0,
+      matrix,
+      labels,
+    }
+
+  let sumPo = 0
+  labels.forEach(l => {
+    sumPo += matrix[l]?.[l] ?? 0
+  })
+  const Po = sumPo / N
+
+  let sumPe = 0
+  labels.forEach(l => {
+    let rowTotal = 0
+    let colTotal = 0
+    labels.forEach(k => {
+      rowTotal += matrix[l]?.[k] ?? 0
+      colTotal += matrix[k]?.[l] ?? 0
+    })
+    sumPe += rowTotal * colTotal
+  })
+  const Pe = sumPe / (N * N)
+
+  const kappa = (Po - Pe) / (1 - Pe)
+
+  return {
+    kappa,
+    agreement: Po,
+    expected: Pe,
+    totalFrames: N,
+    conflicts: N - sumPo,
+    matrix,
+    labels,
+  }
+}

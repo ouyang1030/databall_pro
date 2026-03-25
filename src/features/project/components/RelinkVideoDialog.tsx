@@ -1,0 +1,113 @@
+import { useState } from 'react'
+import { AlertTriangle, FolderOpen } from 'lucide-react'
+import { open as openDialog } from '@tauri-apps/plugin-dialog'
+import { invoke } from '@tauri-apps/api/core'
+import { toast } from 'sonner'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { Button } from '@/components/ui/button'
+import { useProjectStore } from '@/shared/stores/projectStore'
+import type { Project } from '../types'
+
+interface RelinkVideoDialogProps {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  projectDir: string
+  missingVideoPath: string
+  projectName: string
+}
+
+export function RelinkVideoDialog({
+  open,
+  onOpenChange,
+  projectDir,
+  missingVideoPath,
+  projectName,
+}: RelinkVideoDialogProps) {
+  const [isRelinking, setIsRelinking] = useState(false)
+  const { setCurrentProject, addRecentProject, removeRecentProject } =
+    useProjectStore()
+
+  const handleRelink = async () => {
+    const result = await openDialog({
+      multiple: false,
+      title: 'Select Video File',
+      filters: [
+        {
+          name: 'Video Files',
+          extensions: ['mp4', 'mov', 'avi', 'mkv', 'webm'],
+        },
+      ],
+    })
+
+    if (!result) return
+
+    setIsRelinking(true)
+    try {
+      const project = await invoke<Project>('update_project_video_path', {
+        projectDir,
+        newVideoPath: result,
+      })
+
+      setCurrentProject(project)
+      addRecentProject(projectDir)
+      toast.success(`Video relinked for "${projectName}"`)
+      onOpenChange(false)
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Failed to relink video'
+      toast.error(message)
+    } finally {
+      setIsRelinking(false)
+    }
+  }
+
+  const handleCancel = () => {
+    // Remove from recent projects since we couldn't open it
+    removeRecentProject(projectDir)
+    onOpenChange(false)
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <AlertTriangle className="h-5 w-5 text-yellow-500" />
+            Video File Not Found
+          </DialogTitle>
+          <DialogDescription className="space-y-2">
+            <p>
+              The video file for project <strong>{projectName}</strong> could
+              not be found at its original location:
+            </p>
+            <p className="rounded bg-zinc-800 px-2 py-1 font-mono text-xs text-zinc-400 break-all">
+              {missingVideoPath}
+            </p>
+            <p>Please locate the video file to continue.</p>
+          </DialogDescription>
+        </DialogHeader>
+
+        <DialogFooter className="flex-col gap-2 sm:flex-row">
+          <Button
+            variant="outline"
+            onClick={handleCancel}
+            disabled={isRelinking}
+          >
+            Cancel
+          </Button>
+          <Button onClick={handleRelink} disabled={isRelinking}>
+            <FolderOpen className="mr-2 h-4 w-4" />
+            {isRelinking ? 'Relinking...' : 'Locate Video'}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}

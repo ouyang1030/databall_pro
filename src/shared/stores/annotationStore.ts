@@ -1,0 +1,383 @@
+import { create } from 'zustand'
+import { devtools } from 'zustand/middleware'
+import { commands } from '@/lib/bindings'
+import type {
+  Annotation,
+  CreateAnnotation,
+  UpdateAnnotation,
+} from '@/lib/bindings'
+import { logger } from '@/lib/logger'
+
+interface AnnotationState {
+  annotations: Annotation[]
+  selectedAnnotationId: string | null
+  isLoading: boolean
+  error: string | null
+}
+
+interface AnnotationActions {
+  loadAnnotations: (projectPath: string, projectId: string) => Promise<void>
+  addAnnotation: (
+    projectPath: string,
+    input: CreateAnnotation,
+    skipUndo?: boolean
+  ) => Promise<void>
+  updateAnnotation: (
+    projectPath: string,
+    input: UpdateAnnotation,
+    skipUndo?: boolean
+  ) => Promise<void>
+  deleteAnnotation: (
+    projectPath: string,
+    annotationId: string,
+    skipUndo?: boolean
+  ) => Promise<void>
+  selectAnnotation: (id: string | null) => void
+  clearAnnotations: () => void
+  generateClipForAnnotation: (
+    projectPath: string,
+    videoPath: string,
+    annotationId: string,
+    category: string,
+    startFrame: number,
+    endFrame: number,
+    fps: number
+  ) => Promise<string | null>
+}
+
+export const useAnnotationStore = create<AnnotationState & AnnotationActions>()(
+  devtools(
+    (set, get) => ({
+      annotations: [],
+      selectedAnnotationId: null,
+      isLoading: false,
+      error: null,
+
+      clearAnnotations: () => {
+        set({ annotations: [], selectedAnnotationId: null, error: null })
+      },
+
+      loadAnnotations: async (projectPath, projectId) => {
+        set({ isLoading: true, error: null })
+        try {
+          const result = await commands.getProjectAnnotations(
+            projectPath,
+            projectId
+          )
+          if (result.status === 'ok') {
+            set({ annotations: result.data })
+            logger.info('Annotations loaded', { count: result.data.length })
+          } else {
+            set({ error: result.error.message })
+            logger.error('Failed to load annotations', { error: result.error })
+          }
+        } catch (e) {
+          set({ error: 'Unexpected error loading annotations' })
+          logger.error('Unexpected error loading annotations', { error: e })
+        } finally {
+          set({ isLoading: false })
+        }
+      },
+
+      addAnnotation: async (projectPath, input, skipUndo = false) => {
+        set({ isLoading: true, error: null })
+        try {
+          // Calculate endFrame if not provided (Continuity Logic)
+          const finalInput = { ...input }
+          if (finalInput.endFrame === null) {
+            const state = get()
+            const sortedAnnotations = [...state.annotations].sort(
+              (a, b) => a.startFrame - b.startFrame
+            )
+            const nextAnnotation = sortedAnnotations.find(
+              a => a.startFrame > finalInput.startFrame
+            )
+
+            if (nextAnnotation) {
+              finalInput.endFrame = nextAnnotation.startFrame
+            }
+          }
+
+          const result = await commands.createAnnotation(
+            projectPath,
+            finalInput
+          )
+          if (result.status === 'ok') {
+            const newAnnotation = result.data
+
+            // Find the previous annotation (latest one before this one)
+            // We want to "close" it by setting its endFrame to the new annotation's startFrame
+            const state = get() // Refresh state in case it changed (unlikely in microtask but safe)
+            const sortedAnnotations = [...state.annotations].sort(
+              (a, b) => a.startFrame - b.startFrame
+            )
+            const previousAnnotation = sortedAnnotations
+              .filter(a => a.startFrame < newAnnotation.startFrame)
+              .pop()
+
+            if (previousAnnotation && !previousAnnotation.endFrame) {
+              // Update the previous annotation to end where the new one starts
+              // We do this silently (fire and forget update, but update local state)
+              await get().updateAnnotation(
+                projectPath,
+                {
+                  id: previousAnnotation.id,
+                  projectId: previousAnnotation.projectId,
+                  startFrame: null, // No change
+                  endFrame: newAnnotation.startFrame,
+                  label: null,
+                  notes: null,
+                },
+                true
+              ) // Skip undo for this side-effect (or bundle it? ideally bundle, but for now separate)
+            }
+
+            set(state => ({
+              annotations: [...state.annotations, newAnnotation],
+              selectedAnnotationId: newAnnotation.id,
+            }))
+            logger.info('Annotation created', {
+              id: newAnnotation.id,
+              label: newAnnotation.label,
+            })
+
+            if (!skipUndo) {
+              const { pushCommand } = await import('./undoStore').then(m =>
+                m.useUndoStore.getState()
+              )
+              pushCommand({
+                id: `create-${newAnnotation.id}`,
+                description: `Add ${newAnnotation.label}`,
+                execute: async () => {
+                  await get().addAnnotation(
+                    projectPath,
+                    { ...input, id: newAnnotation.id },
+                    true
+                  )
+                },
+                undo: async () => {
+                  await get().deleteAnnotation(
+                    projectPath,
+                    newAnnotation.id,
+                    true
+                  )
+                  // Note: We aren't reverting the previous annotation's endFrame here.
+                  // That would require a complex transaction-like undo.
+                  // For now accepting this limitation.
+                },
+              })
+            }
+          } else {
+            set({ error: result.error.message })
+            logger.error('Failed to create annotation', { error: result.error })
+          }
+        } catch (e) {
+          set({ error: 'Unexpected error creating annotation' })
+          logger.error('Unexpected error creating annotation', { error: e })
+        } finally {
+          set({ isLoading: false })
+        }
+      },
+
+      updateAnnotation: async (projectPath, input, skipUndo = false) => {
+        try {
+          // Fetch previous state for undo
+          const prevAnnotation = get().annotations.find(a => a.id === input.id)
+          if (!prevAnnotation) {
+            logger.warn('Update failed: Annotation not found in store', {
+              id: input.id,
+            })
+            return
+          }
+
+          const result = await commands.updateAnnotation(projectPath, input)
+          if (result.status === 'ok') {
+            const updated = result.data
+            set(state => ({
+              annotations: state.annotations.map(a =>
+                a.id === updated.id ? updated : a
+              ),
+            }))
+            logger.info('Annotation updated', { id: updated.id })
+
+            if (!skipUndo) {
+              const { pushCommand } = await import('./undoStore').then(m =>
+                m.useUndoStore.getState()
+              )
+              pushCommand({
+                id: `update-${updated.id}-${Date.now()}`,
+                description: `Update ${updated.label}`,
+                execute: async () => {
+                  await get().updateAnnotation(projectPath, input, true)
+                },
+                undo: async () => {
+                  // Revert to previous state
+                  // We need to map Annotation back to UpdateAnnotation
+                  // Or at least restore the fields we changed.
+                  // Ideally we'd restore ALL fields.
+                  // UpdateAnnotation struct has optional fields.
+                  // To fully restore, we should probably set ALL fields in UpdateAnnotation.
+                  const restoreInput: UpdateAnnotation = {
+                    id: prevAnnotation.id,
+                    projectId: prevAnnotation.projectId,
+                    startFrame: prevAnnotation.startFrame,
+                    endFrame: prevAnnotation.endFrame, // Note: backend handles Option.
+                    label: prevAnnotation.label,
+                    notes: prevAnnotation.notes,
+                  }
+                  await get().updateAnnotation(projectPath, restoreInput, true)
+                },
+              })
+            }
+          } else {
+            set({ error: result.error.message })
+            logger.error('Failed to update annotation', { error: result.error })
+          }
+        } catch (e) {
+          set({ error: 'Unexpected error updating annotation' })
+          logger.error('Unexpected error updating annotation', { error: e })
+        }
+      },
+
+      deleteAnnotation: async (projectPath, annotationId, skipUndo = false) => {
+        set({ isLoading: true, error: null })
+        try {
+          // Get annotation before deleting for Undo
+          const noteToDelete = get().annotations.find(
+            a => a.id === annotationId
+          )
+          if (!noteToDelete) {
+            logger.warn('Delete failed: Annotation local state missing', {
+              id: annotationId,
+            })
+            return
+          }
+
+          const result = await commands.deleteAnnotation(
+            projectPath,
+            annotationId
+          )
+          if (result.status === 'ok') {
+            set(state => ({
+              annotations: state.annotations.filter(a => a.id !== annotationId),
+              selectedAnnotationId:
+                state.selectedAnnotationId === annotationId
+                  ? null
+                  : state.selectedAnnotationId,
+            }))
+            logger.info('Annotation deleted', { id: annotationId })
+
+            if (!skipUndo) {
+              const { pushCommand } = await import('./undoStore').then(m =>
+                m.useUndoStore.getState()
+              )
+              pushCommand({
+                id: `delete-${annotationId}`,
+                description: `Delete ${noteToDelete.label}`,
+                execute: async () => {
+                  await get().deleteAnnotation(projectPath, annotationId, true)
+                },
+                undo: async () => {
+                  // Re-create
+                  await get().addAnnotation(
+                    projectPath,
+                    {
+                      id: noteToDelete.id,
+                      projectId: noteToDelete.projectId,
+                      category: noteToDelete.category,
+                      subcategory: noteToDelete.subcategory,
+                      label: noteToDelete.label,
+                      startFrame: noteToDelete.startFrame,
+                      endFrame: noteToDelete.endFrame,
+                      coderId: noteToDelete.coderId,
+                      schemeVersion: noteToDelete.schemeVersion,
+                      notes: noteToDelete.notes,
+                      tags: noteToDelete.tags,
+                    },
+                    true
+                  )
+                },
+              })
+            }
+          } else {
+            set({ error: result.error.message })
+          }
+        } catch {
+          // ignore parsing errors
+        } finally {
+          set({ isLoading: false })
+        }
+      },
+
+      selectAnnotation: id => {
+        set({ selectedAnnotationId: id })
+      },
+
+      generateClipForAnnotation: async (
+        projectPath,
+        videoPath,
+        annotationId,
+        category,
+        startFrame,
+        endFrame,
+        fps
+      ) => {
+        try {
+          logger.info('Generating clip for annotation', {
+            annotationId,
+            startFrame,
+            endFrame,
+          })
+
+          // Call backend to generate clip
+          const result = await commands.autoClipAnnotation(
+            projectPath,
+            videoPath,
+            annotationId,
+            category,
+            startFrame,
+            endFrame,
+            fps
+          )
+
+          if (result.status === 'ok') {
+            const clipPath = result.data
+
+            // Update annotation with clip path
+            await commands.updateAnnotationClipPath(
+              projectPath,
+              annotationId,
+              clipPath
+            )
+
+            // Update local state
+            set(state => ({
+              annotations: state.annotations.map(a =>
+                a.id === annotationId ? { ...a, clipPath } : a
+              ),
+            }))
+
+            logger.info('Clip generated successfully', {
+              annotationId,
+              clipPath,
+            })
+            return clipPath // Return the path
+          } else {
+            // Throw error with backend message so UI can display it
+            const errorMessage =
+              result.error.message || 'Failed to generate clip'
+            logger.error('Failed to generate clip', { error: result.error })
+            throw new Error(errorMessage)
+          }
+        } catch (err) {
+          logger.error('Unexpected error generating clip', { error: err })
+          // Re-throw the error so UI can display it
+          throw err instanceof Error
+            ? err
+            : new Error('Unexpected error generating clip')
+        }
+      },
+    }),
+    { name: 'annotation-store' }
+  )
+)

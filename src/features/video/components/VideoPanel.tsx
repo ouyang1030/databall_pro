@@ -1,0 +1,457 @@
+/**
+ * VideoPanel Component
+ *
+ * Renders the video player panel in the workspace using HTML5 video.
+ * Shows placeholder when no project is open.
+ */
+import { useEffect, useRef, useCallback, useMemo, useState } from 'react'
+import { Play, Pause, Film } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { showContextMenu } from '@/lib/context-menu'
+import { useTranslation } from 'react-i18next'
+import i18n from '@/i18n/config'
+import { usePlaybackStore } from '@/shared/stores/playbackStore'
+import { useProjectStore } from '@/shared/stores/projectStore'
+import { convertFileSrc } from '@tauri-apps/api/core'
+import { logger } from '@/lib/logger'
+import { VideoTrimDialog } from './VideoTrimDialog'
+
+// Format duration in HH:MM:SS or MM:SS
+const formatDurationDisplay = (seconds: number): string => {
+  const h = Math.floor(seconds / 3600)
+  const m = Math.floor((seconds % 3600) / 60)
+  const s = Math.floor(seconds % 60)
+  return h > 0
+    ? `${h}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`
+    : `${m}:${s.toString().padStart(2, '0')}`
+}
+
+export function VideoPanel() {
+  const { t } = useTranslation()
+  const videoRef = useRef<HTMLVideoElement>(null)
+  const currentProject = useProjectStore(state => state.currentProject)
+
+  const isPlaying = usePlaybackStore(state => state.isPlaying)
+  const setPlaying = usePlaybackStore(state => state.setPlaying)
+  const playbackSpeed = usePlaybackStore(state => state.playbackSpeed)
+  const setPlaybackSpeed = usePlaybackStore(state => state.setPlaybackSpeed)
+  const setCurrentFrame = usePlaybackStore(state => state.setCurrentFrame)
+  const setVideoInfo = usePlaybackStore(state => state.setVideoInfo)
+
+  const seekTrigger = usePlaybackStore(state => state.seekTrigger)
+  const stepForward = usePlaybackStore(state => state.stepForward)
+  const stepBackward = usePlaybackStore(state => state.stepBackward)
+  const seekToFrame = usePlaybackStore(state => state.seekToFrame)
+
+  const fps = usePlaybackStore(state => state.fps)
+  const currentFrame = usePlaybackStore(state => state.currentFrame)
+  const totalFrames = usePlaybackStore(state => state.totalFrames)
+  const duration = usePlaybackStore(state => state.duration)
+
+  const progressRef = useRef<HTMLDivElement>(null)
+
+  // Dialog states
+  const [trimDialogOpen, setTrimDialogOpen] = useState(false)
+  const [videoError, setVideoError] = useState<string | null>(null)
+
+  // Memoized video path
+  const videoPath = currentProject?.videoPath
+
+  // Convert file path to asset URL (memoized computation, not effect)
+  const videoSrc = useMemo(() => {
+    if (!videoPath) return null
+    try {
+      const src = convertFileSrc(videoPath)
+      logger.info('Video source converted', { src, path: videoPath })
+      return src
+    } catch (err) {
+      logger.error('Failed to convert video path', { error: err })
+      return null
+    }
+  }, [videoPath])
+
+  // Sync playback speed
+  useEffect(() => {
+    if (videoRef.current) {
+      videoRef.current.playbackRate = playbackSpeed
+    }
+  }, [playbackSpeed])
+
+  // Handle seek trigger
+  useEffect(() => {
+    if (!seekTrigger || !videoRef.current) return
+    const video = videoRef.current
+    const targetTime = seekTrigger.frame / fps
+    if (Math.abs(video.currentTime - targetTime) > 0.001) {
+      video.currentTime = targetTime
+    }
+  }, [seekTrigger, fps])
+
+  const togglePlayPause = useCallback(() => {
+    const video = videoRef.current
+    if (!video) return
+
+    if (video.paused) {
+      video.play().catch(err => {
+        logger.error('Failed to play video', { error: err })
+      })
+    } else {
+      video.pause()
+    }
+  }, [])
+
+  // Event handlers
+  const handlePlay = useCallback(() => setPlaying(true), [setPlaying])
+  const handlePause = useCallback(() => setPlaying(false), [setPlaying])
+
+  const handleTimeUpdate = useCallback(() => {
+    if (!videoRef.current) return
+    const currentFps = usePlaybackStore.getState().fps || 25
+    const frame = Math.floor(videoRef.current.currentTime * currentFps)
+    setCurrentFrame(frame)
+  }, [setCurrentFrame])
+
+  const handleVideoError = useCallback(() => {
+    const video = videoRef.current
+    const mediaError = video?.error
+    const message = mediaError
+      ? `Video error ${mediaError.code}: ${mediaError.message || 'Unknown error'}`
+      : 'Failed to load video'
+    logger.error('Video element error', {
+      code: mediaError?.code,
+      message: mediaError?.message,
+      src: videoSrc,
+    })
+    setVideoError(message)
+  }, [videoSrc])
+
+  const handleProgressClick = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      const bar = progressRef.current
+      if (!bar || totalFrames <= 0) return
+      const rect = bar.getBoundingClientRect()
+      const ratio = Math.max(
+        0,
+        Math.min(1, (e.clientX - rect.left) / rect.width)
+      )
+      seekToFrame(Math.round(ratio * totalFrames))
+    },
+    [totalFrames, seekToFrame]
+  )
+
+  const handleLoadedMetadata = useCallback(() => {
+    const video = videoRef.current
+    if (!video) return
+    setVideoError(null)
+    logger.info('Video metadata loaded', {
+      duration: video.duration,
+      width: video.videoWidth,
+      height: video.videoHeight,
+    })
+    setVideoInfo({
+      duration: video.duration,
+      fps: 25,
+      filename: currentProject?.videoPath?.split(/[\\/]/).pop() || 'video',
+    })
+  }, [setVideoInfo, currentProject?.videoPath])
+
+  // Handle video events
+  useEffect(() => {
+    const video = videoRef.current
+    if (!video) return
+
+    video.addEventListener('play', handlePlay)
+    video.addEventListener('pause', handlePause)
+    video.addEventListener('timeupdate', handleTimeUpdate)
+    video.addEventListener('loadedmetadata', handleLoadedMetadata)
+    video.addEventListener('error', handleVideoError)
+
+    return () => {
+      video.removeEventListener('play', handlePlay)
+      video.removeEventListener('pause', handlePause)
+      video.removeEventListener('timeupdate', handleTimeUpdate)
+      video.removeEventListener('loadedmetadata', handleLoadedMetadata)
+      video.removeEventListener('error', handleVideoError)
+    }
+  }, [
+    videoPath,
+    handlePlay,
+    handlePause,
+    handleTimeUpdate,
+    handleLoadedMetadata,
+    handleVideoError,
+  ])
+
+  // Handle Keyboard Shortcuts
+  useEffect(() => {
+    if (!videoSrc) return
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      // Ignore if typing in an input
+      if (
+        ['INPUT', 'TEXTAREA'].includes((e.target as HTMLElement).tagName) ||
+        (e.target as HTMLElement).closest('[role="dialog"]')
+      ) {
+        return
+      }
+
+      switch (e.code) {
+        case 'Space':
+        case 'KeyK':
+          e.preventDefault()
+          togglePlayPause()
+          break
+        case 'ArrowRight':
+          e.preventDefault()
+          stepForward()
+          break
+        case 'ArrowLeft':
+          e.preventDefault()
+          stepBackward()
+          break
+        case 'KeyL':
+          e.preventDefault()
+          seekToFrame(currentFrame + 10) // +10 frames
+          break
+        case 'KeyJ':
+          e.preventDefault()
+          seekToFrame(currentFrame - 10) // -10 frames
+          break
+      }
+    }
+
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [
+    videoSrc,
+    togglePlayPause,
+    stepForward,
+    stepBackward,
+    seekToFrame,
+    currentFrame,
+  ])
+
+  // Handle Context Menu
+  const handleContextMenu = async (e: React.MouseEvent) => {
+    e.preventDefault()
+
+    // Determine dynamic labels
+    const isMuted = videoRef.current?.muted ?? false
+    const isLooping = videoRef.current?.loop ?? false
+
+    const ct = i18n.t.bind(i18n)
+    await showContextMenu([
+      {
+        id: 'play-pause',
+        label: isPlaying
+          ? ct('video.contextMenu.pause')
+          : ct('video.contextMenu.play'),
+        accelerator: 'Space',
+        action: togglePlayPause,
+      },
+      {
+        id: 'loop',
+        label: isLooping
+          ? ct('video.contextMenu.disableLoop')
+          : ct('video.contextMenu.enableLoop'),
+        action: () => {
+          if (videoRef.current) {
+            videoRef.current.loop = !videoRef.current.loop
+          }
+        },
+      },
+      {
+        id: 'pip',
+        label: ct('video.contextMenu.pip'),
+        action: () => {
+          if (document.pictureInPictureElement) {
+            document.exitPictureInPicture()
+          } else if (videoRef.current) {
+            videoRef.current.requestPictureInPicture()
+          }
+        },
+      },
+      {
+        id: 'mute',
+        label: isMuted
+          ? ct('video.contextMenu.unmute')
+          : ct('video.contextMenu.mute'),
+        action: () => {
+          if (videoRef.current) {
+            videoRef.current.muted = !videoRef.current.muted
+          }
+        },
+      },
+      { type: 'separator' },
+      {
+        id: 'trim',
+        label: ct('video.contextMenu.trim'),
+        action: () => setTrimDialogOpen(true),
+      },
+      { type: 'separator' },
+      {
+        id: 'info-resolution',
+        label: ct('video.contextMenu.resolution', {
+          width: videoRef.current?.videoWidth ?? 0,
+          height: videoRef.current?.videoHeight ?? 0,
+        }),
+        disabled: true,
+        action: () => {
+          /* Info display only */
+        },
+      },
+      {
+        id: 'info-duration',
+        label: ct('video.contextMenu.duration', {
+          duration: formatDurationDisplay(videoRef.current?.duration ?? 0),
+        }),
+        disabled: true,
+        action: () => {
+          /* Info display only */
+        },
+      },
+      {
+        id: 'info-fps',
+        label: ct('video.contextMenu.frameRate', { fps }),
+        disabled: true,
+        action: () => {
+          /* Info display only */
+        },
+      },
+    ])
+  }
+
+  // No project open - show placeholder
+  if (!videoPath) {
+    return (
+      <div className="flex h-full w-full flex-col items-center justify-center bg-zinc-900 text-zinc-400">
+        <Film className="h-12 w-12 mb-4 opacity-30" />
+        <p className="text-sm font-medium">{t('video.panel.title')}</p>
+        <p className="mt-1 text-xs opacity-60">
+          {t('video.panel.openProject')}
+        </p>
+      </div>
+    )
+  }
+
+  // Error state - couldn't convert video path
+  if (!videoSrc) {
+    return (
+      <div className="flex h-full w-full flex-col items-center justify-center bg-zinc-900 text-zinc-400">
+        <p className="text-sm font-medium text-red-400">
+          {t('video.panel.error')}
+        </p>
+        <p className="mt-1 text-xs text-zinc-500">
+          {t('video.panel.failedToLoad')}
+        </p>
+        <p className="mt-2 text-xs text-zinc-600 max-w-xs text-center truncate">
+          {videoPath}
+        </p>
+      </div>
+    )
+  }
+
+  return (
+    <>
+      <div
+        className="group/video relative h-full w-full bg-black flex items-center justify-center"
+        onContextMenu={handleContextMenu}
+      >
+        <video
+          ref={videoRef}
+          data-testid="video-player"
+          src={videoSrc}
+          className="max-h-full max-w-full object-contain"
+          playsInline
+          preload="metadata"
+        />
+
+        {videoError && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/80 text-zinc-400">
+            <p className="text-sm font-medium text-red-400">
+              {t('video.panel.loadError')}
+            </p>
+            <p className="mt-1 text-xs text-zinc-500 max-w-sm text-center">
+              {videoError}
+            </p>
+            <p className="mt-2 text-xs text-zinc-600 max-w-xs text-center truncate">
+              {videoPath}
+            </p>
+          </div>
+        )}
+
+        {/* Play/Speed controls - centered, show on hover */}
+        <div className="absolute bottom-10 left-1/2 -translate-x-1/2 flex items-center gap-2 bg-black/50 rounded-lg px-3 py-2 z-10 opacity-0 group-hover/video:opacity-100 transition-opacity">
+          <Button
+            size="icon"
+            variant="ghost"
+            onClick={togglePlayPause}
+            className="h-8 w-8 text-white hover:bg-white/20 shrink-0"
+          >
+            {isPlaying ? (
+              <Pause className="h-4 w-4" />
+            ) : (
+              <Play className="h-4 w-4" />
+            )}
+          </Button>
+
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="ghost"
+                className="h-8 text-xs font-mono text-white hover:bg-white/20 px-2 min-w-12 shrink-0"
+              >
+                {playbackSpeed}x
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="center" className="min-w-16">
+              {[0.25, 0.5, 1, 1.5, 2].map(speed => (
+                <DropdownMenuItem
+                  key={speed}
+                  onClick={() => setPlaybackSpeed(speed)}
+                  className="justify-center font-mono text-xs"
+                >
+                  {speed}x
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+
+        {/* Progress bar - full width at bottom, show on hover */}
+        <div className="absolute bottom-0 left-0 right-0 z-10 px-3 pb-2 pt-4 bg-gradient-to-t from-black/60 to-transparent opacity-0 group-hover/video:opacity-100 transition-opacity">
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-mono text-white/70 shrink-0">
+              {formatDurationDisplay(fps > 0 ? currentFrame / fps : 0)}
+            </span>
+
+            <div
+              ref={progressRef}
+              className="group/bar relative flex-1 h-1 bg-zinc-600 rounded-full cursor-pointer hover:h-2 transition-all"
+              onClick={handleProgressClick}
+            >
+              <div
+                className="absolute inset-y-0 left-0 bg-white rounded-full"
+                style={{
+                  width: `${totalFrames > 0 ? (currentFrame / totalFrames) * 100 : 0}%`,
+                }}
+              />
+            </div>
+
+            <span className="text-xs font-mono text-white/70 shrink-0">
+              {formatDurationDisplay(duration)}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <VideoTrimDialog open={trimDialogOpen} onOpenChange={setTrimDialogOpen} />
+    </>
+  )
+}

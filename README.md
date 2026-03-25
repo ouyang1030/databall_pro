@@ -1,0 +1,77 @@
+# Video Annotation & Tracking Data Analysis Tool
+
+A high-performance desktop application for **Sport Science Video Analysis**, integrating manual event annotation with varying-frequency tracking data (GPS/Optical). Built with **Tauri v2**, **React**, and **Rust**.
+
+## Core Functionality
+
+This application is designed to bridge the gap between qualitative video analysis and quantitative tracking data, creating a unified dataset for performance analysis.
+
+### 🎥 Video Annotation (Qualitative)
+
+- **High-Performance Playback**: Frame-accurate seeking, multi-speed playback (0.25x - 2.0x), and instant frame stepping.
+- **Custom Coding Schemes**: JSON-based coding schemes (Phases -> Subphases -> Formations) for structured event logging.
+- **Timeline Interface**: Visual annotation timeline with drag-and-drop editing, duration adjustments, and keyboard shortcuts.
+- **Quick Annotation**: One-key shortcuts for rapid event tagging during playback.
+
+### 📍 Tracking Data Integration (Quantitative)
+
+- **Multi-Format Import**: Native support for **Metrica Sports**, **SkillCorner**, and generic CSV tracking data formats.
+- **2D Pitch Visualization**: Synchronized 2D tactical view rendering player positions alongside video.
+- **Automatic Synchronization**: Tools to align video time with tracking data timestamps using visual cues (kickoff, etc.).
+- **Physical Metrics**: Real-time calculation of **Velocity**, **Distance Covered**, **Acceleration**, and **Metabolic Power** using a Rust-based backend.
+
+### 📊 Advanced Analysis Tools
+
+- **Player Heatmaps**: Generate 2D Gaussian Kernel Density Estimation (KDE) heatmaps to visualize player positioning hotspots.
+  - Configurable bandwidth (smoothing) and date/event filtering.
+  - High-resolution export (PNG) and clipboard support.
+- **Reliability Analysis**: Built-in **Cohen's Kappa** calculator to verify inter-rater reliability between annotators.
+- **Data Export**: Export fused datasets (Video Events + Derived Physical Metrics) to CSV/JSON for external analysis (Python/R).
+
+## Technology Stack
+
+| Layer               | Technologies                                                                |
+| ------------------- | --------------------------------------------------------------------------- |
+| **Frontend**        | React 19, TypeScript, **Shadcn UI**, Zustand, TanStack Query                |
+| **Backend**         | **Tauri v2 (Rust)**, **DuckDB** (Analytical SQL), SQLite (Project Metadata) |
+| **Visualization**   | **Konva.js** (2D Pitch), Recharts                                           |
+| **Data Processing** | Rust-native parsers (CSV/JSON), Polars/ndarray (for performance metrics)    |
+
+## Getting Started
+
+### Prerequisites
+
+- **Node.js**: 18+
+- **Rust**: Latest stable
+- **OS**: macOS, Windows, or Linux (AppImage)
+
+### Installation & Run
+
+```bash
+# 1. Clone the repository
+git clone <your-repo>
+cd Research
+
+# 2. Install dependencies
+npm install
+
+# 3. Run Development Server
+npm run tauri:dev
+```
+
+### Verification
+
+Run the full test suite (Frontend + Backend) to ensure system stability:
+
+```bash
+npm run test:all
+```
+
+## Documentation
+
+- **[Standard Operating Procedure (SOP)](docs/SOP.md)**: User guide for workflows (Import, Annotation, Analysis, Export).
+- **[Developer Docs](docs/developer/)**: Architecture overview and pattern guides.
+
+## License
+
+MIT
