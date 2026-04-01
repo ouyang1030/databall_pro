@@ -3,44 +3,59 @@ use specta::specta;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// Resolve the full path to ffmpeg binary.
-///
+/// Returns a list of platform-specific potential installation paths for ffmpeg.
+fn get_ffmpeg_candidates() -> Vec<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        let mut paths = vec![
+            PathBuf::from(r"C:\ffmpeg\bin\ffmpeg.exe"),
+            PathBuf::from(r"C:\Program Files\ffmpeg\bin\ffmpeg.exe"),
+            PathBuf::from(r"C:\ProgramData\chocolatey\bin\ffmpeg.exe"),
+        ];
+
+        if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
+            paths.push(PathBuf::from(format!(
+                "{local_app_data}\\ffmpeg\\bin\\ffmpeg.exe"
+            )));
+            // Winget creates shims here
+            paths.push(PathBuf::from(format!(
+                "{local_app_data}\\Microsoft\\WinGet\\Links\\ffmpeg.exe"
+            )));
+        }
+
+        if let Ok(user_profile) = std::env::var("USERPROFILE") {
+            // Scoop creates shims here
+            paths.push(PathBuf::from(format!(
+                "{user_profile}\\scoop\\shims\\ffmpeg.exe"
+            )));
+        }
+
+        paths
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        vec![
+            // macOS Homebrew (Apple Silicon)
+            PathBuf::from("/opt/homebrew/bin/ffmpeg"),
+            // macOS Homebrew (Intel) / Linux common
+            PathBuf::from("/usr/local/bin/ffmpeg"),
+            // Linux system
+            PathBuf::from("/usr/bin/ffmpeg"),
+            // MacPorts
+            PathBuf::from("/opt/local/bin/ffmpeg"),
+            // Nix
+            PathBuf::from("/run/current-system/sw/bin/ffmpeg"),
+        ]
+    }
+}
+
 /// GUI apps often have a minimal PATH that does NOT include common installation
 /// directories. This function searches platform-specific locations to find ffmpeg
 /// regardless of how the app was launched.
 fn get_ffmpeg_path() -> AppResult<PathBuf> {
-    // Platform-specific ffmpeg installation paths
-    #[cfg(target_os = "windows")]
-    let candidates: Vec<PathBuf> = {
-        let mut paths = vec![
-            PathBuf::from(r"C:\ffmpeg\bin\ffmpeg.exe"),
-            PathBuf::from(r"C:\Program Files\ffmpeg\bin\ffmpeg.exe"),
-        ];
-        // Check LOCALAPPDATA\ffmpeg\bin\ffmpeg.exe
-        if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
-            paths.insert(
-                0,
-                PathBuf::from(format!("{local_app_data}\\ffmpeg\\bin\\ffmpeg.exe")),
-            );
-        }
-        paths
-    };
-
-    #[cfg(not(target_os = "windows"))]
-    let candidates: Vec<PathBuf> = vec![
-        // macOS Homebrew (Apple Silicon)
-        PathBuf::from("/opt/homebrew/bin/ffmpeg"),
-        // macOS Homebrew (Intel) / Linux common
-        PathBuf::from("/usr/local/bin/ffmpeg"),
-        // Linux system
-        PathBuf::from("/usr/bin/ffmpeg"),
-        // MacPorts
-        PathBuf::from("/opt/local/bin/ffmpeg"),
-        // Nix
-        PathBuf::from("/run/current-system/sw/bin/ffmpeg"),
-    ];
-
     // First, check well-known paths
+    let candidates = get_ffmpeg_candidates();
     for candidate in &candidates {
         if candidate.exists() {
             log::info!("Found ffmpeg at: {}", candidate.display());
@@ -56,14 +71,22 @@ fn get_ffmpeg_path() -> AppResult<PathBuf> {
         }
     }
 
+    // Fallback 2: On Windows, explicitly try "ffmpeg.exe" in case of Command::new behavior differences
+    #[cfg(target_os = "windows")]
+    if let Ok(output) = Command::new("ffmpeg.exe").arg("-version").output() {
+        if output.status.success() {
+            log::info!("Found ffmpeg.exe in PATH");
+            return Ok(PathBuf::from("ffmpeg.exe"));
+        }
+    }
+
     log::error!("ffmpeg not found in any known location");
     Err(AppError::Validation(
-        "FFmpeg is not installed. Please install FFmpeg to use video clip features.\n\n\
+         "FFmpeg is not installed or not found. Please install FFmpeg to use video clip features.\n\n\
         Installation instructions:\n\
         • macOS: brew install ffmpeg\n\
-        • Windows: Download from https://ffmpeg.org/download.html\n\
-        • Linux: sudo apt install ffmpeg"
-            .to_string(),
+        • Windows: Download ffmpeg and extract it to C:\\ffmpeg\\bin\\ffmpeg.exe, or install via winget: winget install ffmpeg. (If recently added to PATH, please restart your computer)\n\
+        • Linux: sudo apt install ffmpeg".to_string()
     ))
 }
 
@@ -423,4 +446,45 @@ pub async fn merge_video_segments(input_paths: Vec<String>, output_path: String)
 
     log::info!("Merged {} clips into {}", input_paths.len(), output_path);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_get_ffmpeg_candidates() {
+        let candidates = get_ffmpeg_candidates();
+        assert!(!candidates.is_empty(), "Should return at least one candidate");
+
+        #[cfg(target_os = "windows")]
+        {
+            // Should contain hardcoded paths
+            assert!(candidates.contains(&PathBuf::from(r"C:\ffmpeg\bin\ffmpeg.exe")));
+            assert!(candidates.contains(&PathBuf::from(r"C:\ProgramData\chocolatey\bin\ffmpeg.exe")));
+
+            // Should contain ENV based paths if EV is set during test
+            if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
+                assert!(candidates.contains(&PathBuf::from(format!(
+                    "{local_app_data}\\Microsoft\\WinGet\\Links\\ffmpeg.exe"
+                ))));
+                assert!(candidates.contains(&PathBuf::from(format!(
+                    "{local_app_data}\\ffmpeg\\bin\\ffmpeg.exe"
+                ))));
+            }
+            if let Ok(user_profile) = std::env::var("USERPROFILE") {
+                assert!(candidates.contains(&PathBuf::from(format!(
+                    "{user_profile}\\scoop\\shims\\ffmpeg.exe"
+                ))));
+            }
+        }
+
+        #[cfg(not(target_os = "windows"))]
+        {
+            // Should contain macos paths
+            assert!(candidates.contains(&PathBuf::from("/opt/homebrew/bin/ffmpeg")));
+            assert!(candidates.contains(&PathBuf::from("/usr/local/bin/ffmpeg")));
+            assert!(candidates.contains(&PathBuf::from("/usr/bin/ffmpeg")));
+        }
+    }
 }

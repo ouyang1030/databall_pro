@@ -51,3 +51,4 @@ sgconfig.yml
 knip.json
 .claude/
 .ast-grep/
+.git_backup/
