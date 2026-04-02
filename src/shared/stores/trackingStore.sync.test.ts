@@ -128,4 +128,70 @@ describe('TrackingStore Sync Logic', () => {
     const frame = result.current.getFrameAtTime(5.0)
     expect(frame?.timestamp).toBeCloseTo(10.0)
   })
+
+  describe('initFromProject', () => {
+    it('restores sync offset from project (small normalized offset)', () => {
+      const { result } = renderHook(() => useTrackingStore())
+
+      // Simulate a project where sync offset was saved as 500ms
+      act(() => {
+        result.current.initFromProject({ syncOffsetMs: 500, driftRate: 1.0 })
+      })
+
+      // 500ms = 0.5s
+      expect(result.current.syncOffset).toBeCloseTo(0.5)
+      expect(result.current.driftRate).toBe(1.0)
+    })
+
+    it('restores sync offset with drift rate', () => {
+      const { result } = renderHook(() => useTrackingStore())
+
+      act(() => {
+        result.current.initFromProject({ syncOffsetMs: 1000, driftRate: 1.002 })
+      })
+
+      expect(result.current.syncOffset).toBeCloseTo(1.0)
+      expect(result.current.driftRate).toBeCloseTo(1.002)
+    })
+
+    it('defaults to 0 offset when syncOffsetMs is undefined', () => {
+      const { result } = renderHook(() => useTrackingStore())
+
+      act(() => {
+        result.current.initFromProject({
+          syncOffsetMs: undefined as unknown as number,
+          driftRate: 1.0,
+        })
+      })
+
+      expect(result.current.syncOffset).toBe(0)
+    })
+
+    it('getFrameAtTime works after initFromProject with normalized data', () => {
+      // Simulate normalized tracking data (starts at 0, not Unix epoch)
+      const normalizedFrames: TrackingFrame[] = [
+        { frameId: 0, timestamp: 0.0, players: [], ball: null },
+        { frameId: 1, timestamp: 0.04, players: [], ball: null },
+        { frameId: 2, timestamp: 0.08, players: [], ball: null },
+      ]
+
+      const { result } = renderHook(() => useTrackingStore())
+
+      act(() => {
+        useTrackingStore.setState({
+          frames: normalizedFrames,
+          hasData: true,
+        })
+        // Sync offset 0.5s means video t=0 maps to data t=0.5
+        // But our data starts at 0, so video needs negative offset
+        // to see the data start: offset = 0 means video 0 → data 0
+        result.current.initFromProject({ syncOffsetMs: 0, driftRate: 1.0 })
+      })
+
+      // Video at 0s → data at 0s → should find first frame
+      const frame = result.current.getFrameAtTime(0.0)
+      expect(frame).not.toBeNull()
+      expect(frame?.timestamp).toBeCloseTo(0.0, 1)
+    })
+  })
 })

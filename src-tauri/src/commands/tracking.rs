@@ -71,19 +71,19 @@ pub async fn import_tracking_csv(
     let parse_duration = start.elapsed();
     log::info!("Parsed {} frames in {:.2?}", frames.len(), parse_duration);
 
-    // 2. Insert into DB (bulk)
+    // 2. Insert into DB (bulk) — timestamps are normalized, returns base epoch
     let db_start = std::time::Instant::now();
-    project_db.insert_tracking_data(&project.id, &frames)?;
+    let epoch = project_db.insert_tracking_data(&project.id, &frames)?;
 
     let db_duration = db_start.elapsed();
     log::info!("Inserted tracking data into DB in {:.2?}", db_duration);
 
-    // 3. Update Hash in SQLite
+    // 3. Update Hash and tracking_epoch in SQLite
     if sqlite_path.exists() {
         if let Ok(sqlite) = SqliteDb::open(&sqlite_path) {
             let _ = sqlite.connection().execute(
-                "UPDATE projects SET tracking_file_hash = ? WHERE id = ?",
-                [&current_hash, &project.id],
+                "UPDATE projects SET tracking_file_hash = ?, tracking_epoch = ? WHERE id = ?",
+                rusqlite::params![current_hash, epoch, project.id],
             );
         }
     }

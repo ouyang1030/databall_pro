@@ -14,8 +14,8 @@ pub struct Project {
     pub video_path: String,
     pub project_dir: String,
     pub scheme_path: Option<String>,
-    /// Sync offset in milliseconds (i32 supports up to ~24 days)
-    pub sync_offset_ms: i32,
+    /// Sync offset in milliseconds (f64 to support Unix epoch-based tracking timestamps)
+    pub sync_offset_ms: f64,
     /// Drift rate for sync correction (1.0 = no drift)
     pub drift_rate: f64,
     pub created_at: String,
@@ -31,6 +31,9 @@ pub struct Project {
     pub description: Option<String>,
     /// Keywords/Tags for the project
     pub keywords: Option<String>,
+    /// Base epoch (seconds) subtracted from tracking timestamps during import.
+    /// Add this back to get original absolute timestamps (e.g., for export).
+    pub tracking_epoch: f64,
 }
 
 /// Input for creating a new project

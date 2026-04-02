@@ -96,7 +96,7 @@ pub async fn create_project(
         video_path: input.video_path,
         project_dir: input.project_dir,
         scheme_path: scheme_dest,
-        sync_offset_ms: 0i32,
+        sync_offset_ms: 0.0,
         drift_rate: 1.0,
         created_at: now.clone(),
         updated_at: now,
@@ -105,6 +105,7 @@ pub async fn create_project(
         author: None,
         description: None,
         keywords: None,
+        tracking_epoch: 0.0,
     })
 }
 
@@ -158,7 +159,7 @@ pub async fn open_project(
     // Load project metadata
     log::info!("Loading project metadata from SQLite...");
     let project: Project = sqlite_db.connection().query_row(
-        "SELECT id, name, video_path, scheme_path, sync_offset_ms, drift_rate, created_at, updated_at, last_video_time, last_zoom, author, description, keywords
+        "SELECT id, name, video_path, scheme_path, sync_offset_ms, drift_rate, created_at, updated_at, last_video_time, last_zoom, author, description, keywords, tracking_epoch
          FROM projects LIMIT 1",
         [],
         |row| {
@@ -177,6 +178,7 @@ pub async fn open_project(
                 author: row.get(10).ok(),
                 description: row.get(11).ok(),
                 keywords: row.get(12).ok(),
+                tracking_epoch: row.get(13).unwrap_or(0.0),
             })
         },
     )?;
@@ -255,7 +257,7 @@ pub async fn update_project_video_path(
 
     // Load updated project metadata
     let project: Project = sqlite_db.connection().query_row(
-        "SELECT id, name, video_path, scheme_path, sync_offset_ms, drift_rate, created_at, updated_at, last_video_time, last_zoom, author, description, keywords
+        "SELECT id, name, video_path, scheme_path, sync_offset_ms, drift_rate, created_at, updated_at, last_video_time, last_zoom, author, description, keywords, tracking_epoch
          FROM projects LIMIT 1",
         [],
         |row| {
@@ -274,6 +276,7 @@ pub async fn update_project_video_path(
                 author: row.get(10).ok(),
                 description: row.get(11).ok(),
                 keywords: row.get(12).ok(),
+                tracking_epoch: row.get(13).unwrap_or(0.0),
             })
         },
     )?;
@@ -292,7 +295,7 @@ pub async fn update_project_video_path(
 #[specta::specta]
 pub async fn update_project_sync_offset(
     project_dir: String,
-    offset_ms: i32,
+    offset_ms: f64,
     drift_rate: Option<f64>,
 ) -> AppResult<Project> {
     let project_dir = PathBuf::from(&project_dir);
@@ -325,7 +328,7 @@ pub async fn update_project_sync_offset(
 
     // Load updated project metadata
     let project: Project = sqlite_db.connection().query_row(
-        "SELECT id, name, video_path, scheme_path, sync_offset_ms, drift_rate, created_at, updated_at, last_video_time, last_zoom, author, description, keywords
+        "SELECT id, name, video_path, scheme_path, sync_offset_ms, drift_rate, created_at, updated_at, last_video_time, last_zoom, author, description, keywords, tracking_epoch
          FROM projects LIMIT 1",
         [],
         |row| {
@@ -344,6 +347,7 @@ pub async fn update_project_sync_offset(
                 author: row.get(10).ok(),
                 description: row.get(11).ok(),
                 keywords: row.get(12).ok(),
+                tracking_epoch: row.get(13).unwrap_or(0.0),
             })
         },
     )?;
@@ -415,7 +419,7 @@ pub async fn update_project_metadata(
     let project_dir_str = project_dir.to_string_lossy().to_string();
 
     let project: Project = sqlite_db.connection().query_row(
-        "SELECT id, name, video_path, scheme_path, sync_offset_ms, drift_rate, created_at, updated_at, last_video_time, last_zoom, author, description, keywords
+        "SELECT id, name, video_path, scheme_path, sync_offset_ms, drift_rate, created_at, updated_at, last_video_time, last_zoom, author, description, keywords, tracking_epoch
          FROM projects LIMIT 1",
         [],
         |row| {
@@ -434,6 +438,7 @@ pub async fn update_project_metadata(
                 author: row.get(10).ok(),
                 description: row.get(11).ok(),
                 keywords: row.get(12).ok(),
+                tracking_epoch: row.get(13).unwrap_or(0.0),
             })
         },
     )?;
@@ -444,16 +449,7 @@ pub async fn update_project_metadata(
 
 /// Get current ISO 8601 timestamp
 fn chrono_now() -> String {
-    // Using a simple format since we don't have chrono crate
-    // In production, use chrono::Utc::now().to_rfc3339()
-    use std::time::{SystemTime, UNIX_EPOCH};
-    let duration = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default();
-    let secs = duration.as_secs();
-    // Simple ISO-like format: seconds since epoch as string
-    // TODO: Add chrono crate for proper formatting
-    format!("{}", secs)
+    chrono::Utc::now().to_rfc3339()
 }
 
 #[cfg(test)]
@@ -505,7 +501,7 @@ mod tests {
                         video_path: "".to_string(),
                         project_dir: "".to_string(),
                         scheme_path: None,
-                        sync_offset_ms: 0,
+                        sync_offset_ms: 0.0,
                         drift_rate: 1.0,
                         created_at: "".to_string(),
                         updated_at: "".to_string(),
@@ -514,6 +510,7 @@ mod tests {
                         author: row.get(0).ok(),
                         description: row.get(1).ok(),
                         keywords: row.get(2).ok(),
+                        tracking_epoch: 0.0,
                     })
                 },
             )

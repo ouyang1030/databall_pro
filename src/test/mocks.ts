@@ -15,6 +15,7 @@ export const mockProject: Project = {
   author: null,
   description: null,
   keywords: null,
+  trackingEpoch: 0,
 }
 
 export const mockAnnotation: Annotation = {

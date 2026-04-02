@@ -1,5 +1,5 @@
 [package]
-name = "Annotation"
+name = "Databallpro"
 version = "0.1.0"
 description = "Football video annotation tool for sports science research"
 authors = ["krystal"]
@@ -51,6 +51,7 @@ sha2 = "0.10"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-single-instance = "2"
+tauri-plugin-updater = "2"
 tauri-plugin-window-state = "2"
 
 # macOS-only: NSPanel for native panel behavior (fullscreen overlay, click-outside dismiss)

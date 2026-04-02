@@ -1,7 +1,7 @@
 import { Share, FileJson, Video, Settings, Activity, Flame } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
-import { MacOSWindowControls } from '@/components/titlebar/MacOSWindowControls'
+
 import { WindowsWindowControls } from '@/components/titlebar/WindowsWindowControls'
 import { usePlatform } from '@/hooks/use-platform'
 import { useProjectStore } from '@/shared/stores/projectStore'
@@ -39,9 +39,12 @@ export function AppHeader() {
     >
       {/* Left Group */}
       <div className="flex items-center" data-tauri-drag-region>
-        {/* macOS: Window Controls on left */}
+        {/* macOS: Native traffic lights are handled by titleBarStyle overlay.
+            no-drag applies -webkit-app-region: no-drag (via App.css rule) to
+            punch a hole in the header's drag region, letting macOS receive
+            click events for the native traffic light buttons. */}
         {platform === 'macos' && (
-          <MacOSWindowControls className="pt-1 z-50 no-drag" />
+          <div className="w-[72px] shrink-0 no-drag" />
         )}
 
         {/* Windows/Linux: Settings & Export on left */}

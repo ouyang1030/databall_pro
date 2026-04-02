@@ -266,11 +266,194 @@ impl SqliteDb {
             log::info!("Migration: Added 'drift_rate' column to projects table");
         }
 
+        // Migration: Add tracking_epoch column for timestamp normalization
+        let has_tracking_epoch: bool = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*) > 0 FROM pragma_table_info('projects') WHERE name = 'tracking_epoch'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap_or(false);
+
+        if !has_tracking_epoch {
+            self.conn.execute(
+                "ALTER TABLE projects ADD COLUMN tracking_epoch REAL DEFAULT 0.0",
+                [],
+            )?;
+            log::info!("Migration: Added 'tracking_epoch' column to projects table");
+        }
+
         Ok(())
     }
 
     /// Get a reference to the underlying connection
     pub fn connection(&self) -> &Connection {
         &self.conn
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn test_schema_has_tracking_epoch_column() {
+        let dir = tempdir().unwrap();
+        let db_path = dir.path().join("test.sqlite");
+        let db = SqliteDb::open(&db_path).unwrap();
+        db.init_schema().unwrap();
+
+        // Insert a project and verify tracking_epoch defaults to 0.0
+        db.connection()
+            .execute(
+                "INSERT INTO projects (id, name, video_path, created_at, updated_at) VALUES ('p1', 'Test', '/v.mp4', '2024', '2024')",
+                [],
+            )
+            .unwrap();
+
+        let epoch: f64 = db
+            .connection()
+            .query_row(
+                "SELECT COALESCE(tracking_epoch, 0.0) FROM projects WHERE id = 'p1'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+
+        assert!((epoch - 0.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn test_migration_adds_tracking_epoch_to_existing_db() {
+        let dir = tempdir().unwrap();
+        let db_path = dir.path().join("test.sqlite");
+
+        // Create DB with old schema (no tracking_epoch)
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute(
+                r#"CREATE TABLE projects (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    video_path TEXT NOT NULL,
+                    scheme_path TEXT,
+                    sync_offset_ms INTEGER DEFAULT 0,
+                    last_video_time REAL DEFAULT 0.0,
+                    last_zoom REAL DEFAULT 20.0,
+                    author TEXT,
+                    description TEXT,
+                    keywords TEXT,
+                    tracking_file_hash TEXT,
+                    drift_rate REAL DEFAULT 1.0,
+                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+                )"#,
+                [],
+            )
+            .unwrap();
+            // Also create annotations table so init_schema doesn't fail
+            conn.execute(
+                r#"CREATE TABLE annotations (
+                    id TEXT PRIMARY KEY,
+                    project_id TEXT NOT NULL,
+                    category TEXT NOT NULL,
+                    subcategory TEXT,
+                    label TEXT NOT NULL,
+                    start_frame INTEGER NOT NULL,
+                    end_frame INTEGER,
+                    notes TEXT,
+                    coder_id TEXT NOT NULL DEFAULT 'default',
+                    scheme_version TEXT NOT NULL DEFAULT '1.0.0',
+                    tags TEXT DEFAULT '[]',
+                    clip_path TEXT,
+                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+                )"#,
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO projects (id, name, video_path) VALUES ('p1', 'Old Project', '/v.mp4')",
+                [],
+            )
+            .unwrap();
+        }
+
+        // Re-open with migrations
+        let db = SqliteDb::open(&db_path).unwrap();
+        db.init_schema().unwrap();
+
+        // tracking_epoch should now exist with default 0.0
+        let epoch: f64 = db
+            .connection()
+            .query_row(
+                "SELECT COALESCE(tracking_epoch, 0.0) FROM projects WHERE id = 'p1'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+
+        assert!((epoch - 0.0).abs() < 0.001);
+
+        // Should be writable
+        db.connection()
+            .execute(
+                "UPDATE projects SET tracking_epoch = 1699725600.0 WHERE id = 'p1'",
+                [],
+            )
+            .unwrap();
+
+        let epoch: f64 = db
+            .connection()
+            .query_row(
+                "SELECT tracking_epoch FROM projects WHERE id = 'p1'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+
+        assert!((epoch - 1699725600.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn test_sync_offset_stores_as_f64() {
+        let dir = tempdir().unwrap();
+        let db_path = dir.path().join("test.sqlite");
+        let db = SqliteDb::open(&db_path).unwrap();
+        db.init_schema().unwrap();
+
+        db.connection()
+            .execute(
+                "INSERT INTO projects (id, name, video_path, created_at, updated_at) VALUES ('p1', 'Test', '/v.mp4', '2024', '2024')",
+                [],
+            )
+            .unwrap();
+
+        // Store a large sync offset that would overflow i32 ms
+        let large_offset_ms: f64 = 1_699_725_570_000.0; // ~1.7 trillion ms
+        db.connection()
+            .execute(
+                "UPDATE projects SET sync_offset_ms = ?1 WHERE id = 'p1'",
+                rusqlite::params![large_offset_ms],
+            )
+            .unwrap();
+
+        let loaded: f64 = db
+            .connection()
+            .query_row(
+                "SELECT sync_offset_ms FROM projects WHERE id = 'p1'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+
+        assert!(
+            (loaded - large_offset_ms).abs() < 1.0,
+            "Large offset should round-trip correctly: expected {}, got {}",
+            large_offset_ms,
+            loaded
+        );
     }
 }

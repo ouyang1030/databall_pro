@@ -21,9 +21,10 @@ pub fn execute_export(
     sqlite_db: &SqliteDb,
     output_path: &Path,
     project_id: &str,
-    sync_offset_ms: i32,
+    sync_offset_ms: f64,
     drift_rate: f64,
     video_fps: f64,
+    tracking_epoch: f64,
 ) -> AppResult<()> {
     // 1. Fetch frames
     let frames = project_db.get_all_tracking_frames(project_id)?;
@@ -86,6 +87,8 @@ pub fn execute_export(
 
     let offset_sec = sync_offset_ms as f64 / 1000.0;
     let effective_drift = if drift_rate > 0.0 { drift_rate } else { 1.0 };
+    // Restore original absolute timestamps for export by adding epoch back
+    let epoch = tracking_epoch;
 
     if !frames.is_empty() {
         let first_frame = &frames[0];
@@ -160,7 +163,7 @@ pub fn execute_export(
         for frame in &frames {
             let mut obj = serde_json::Map::new();
             obj.insert("Frame".into(), json!(frame.frame_id));
-            obj.insert("Timestamp".into(), json!(frame.timestamp));
+            obj.insert("Timestamp".into(), json!(frame.timestamp + epoch));
 
             // Ball
             if let Some(ball) = &frame.ball {
@@ -261,7 +264,7 @@ pub fn execute_export(
 
             // Frame Info
             record.push(frame.frame_id.to_string());
-            record.push(frame.timestamp.to_string());
+            record.push((frame.timestamp + epoch).to_string());
 
             // Ball
             if let Some(ball) = &frame.ball {
@@ -336,12 +339,12 @@ pub async fn export_fused_data(
     }
     let sqlite_db = SqliteDb::open(&sqlite_path)?;
 
-    // Get Project ID, Sync Offset, and Drift Rate
-    let (project_id, sync_offset_ms, drift_rate): (String, i32, f64) =
+    // Get Project ID, Sync Offset, Drift Rate, and Tracking Epoch
+    let (project_id, sync_offset_ms, drift_rate, tracking_epoch): (String, f64, f64, f64) =
         sqlite_db.connection().query_row(
-            "SELECT id, sync_offset_ms, COALESCE(drift_rate, 1.0) FROM projects LIMIT 1",
+            "SELECT id, sync_offset_ms, COALESCE(drift_rate, 1.0), COALESCE(tracking_epoch, 0.0) FROM projects LIMIT 1",
             [],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )?;
 
     // Execute
@@ -353,6 +356,7 @@ pub async fn export_fused_data(
         sync_offset_ms,
         drift_rate,
         video_fps,
+        tracking_epoch,
     )?;
 
     log::info!(
@@ -592,9 +596,10 @@ mod tests {
 
         // 3. Execute
         execute_export(
-            &duck, &sqlite, &csv_path, project_id, 0,    // sync_offset
+            &duck, &sqlite, &csv_path, project_id, 0.0,  // sync_offset
             1.0,  // drift_rate (no drift)
             25.0, // fps (so frame 5 at 0.2s aligns: 0.2*25 = 5)
+            0.0,  // tracking_epoch (no normalization in test)
         )
         .expect("Export failed");
 
@@ -683,7 +688,7 @@ mod tests {
         duck.insert_tracking_data(project_id, &[frame]).unwrap();
 
         // 3. Execute
-        execute_export(&duck, &sqlite, &json_path, project_id, 0, 1.0, 25.0)
+        execute_export(&duck, &sqlite, &json_path, project_id, 0.0, 1.0, 25.0, 0.0)
             .expect("Export failed");
 
         // 4. Verify JSON Content
@@ -699,5 +704,181 @@ mod tests {
         assert_eq!(row["Home_p1_X"], 10.0);
         assert_eq!(row["Annotation_Label"], "Attack");
         assert_eq!(row["Annotation_Category"], "Phase");
+    }
+
+    #[test]
+    fn test_export_restores_epoch_in_csv() {
+        // Verify that exported CSV timestamps include the tracking_epoch offset
+        let dir = tempdir().unwrap();
+        let db_path = dir.path().join("project.sqlite");
+        let csv_path = dir.path().join("output.csv");
+        let project_id = "test_epoch";
+
+        let sqlite = SqliteDb::open(&db_path).unwrap();
+        sqlite.init_schema().unwrap();
+
+        let duck = DuckDb::new();
+        duck.connect(":memory:").unwrap();
+        duck.init_schema().unwrap();
+
+        sqlite
+            .connection()
+            .execute(
+                "INSERT INTO projects (id, name, video_path) VALUES (?, ?, ?)",
+                [project_id, "Epoch Test", "/tmp/vid.mp4"],
+            )
+            .unwrap();
+
+        // Insert a frame with normalized timestamp (0.2s)
+        // but the original epoch was 1699725600.0
+        let frame = TrackingFrame {
+            frame_id: 5,
+            timestamp: 0.2,
+            players: vec![PlayerPosition {
+                player_id: "p1".into(),
+                team_id: "Home".into(),
+                x: 10.0,
+                y: 20.0,
+            }],
+            ball: None,
+            attributes: HashMap::new(),
+        };
+        duck.insert_tracking_data(project_id, &[frame]).unwrap();
+
+        let epoch = 1699725600.0;
+        execute_export(
+            &duck,
+            &sqlite,
+            &csv_path,
+            project_id,
+            0.0,   // sync_offset_ms
+            1.0,   // drift_rate
+            25.0,  // fps
+            epoch, // tracking_epoch — should be added back
+        )
+        .expect("Export failed");
+
+        // Read CSV and check timestamp column
+        let mut rdr = csv::Reader::from_path(&csv_path).unwrap();
+        let headers = rdr.headers().unwrap().clone();
+        let ts_idx = headers.iter().position(|h| h == "Timestamp").unwrap();
+
+        let record = rdr.records().next().unwrap().unwrap();
+        let ts: f64 = record[ts_idx].parse().unwrap();
+
+        // Timestamp should be epoch + normalized = 1699725600.0 + 0.2 = 1699725600.2
+        // But insert_tracking_data normalizes again, so the stored value is 0.0 (only 1 frame).
+        // After normalization: stored = 0.0, exported = 0.0 + epoch = 1699725600.0
+        assert!(
+            (ts - epoch).abs() < 1.0,
+            "Exported timestamp should be ~{}, got {}",
+            epoch,
+            ts
+        );
+    }
+
+    #[test]
+    fn test_export_restores_epoch_in_json() {
+        let dir = tempdir().unwrap();
+        let db_path = dir.path().join("project.sqlite");
+        let json_path = dir.path().join("output.json");
+        let project_id = "test_epoch_json";
+
+        let sqlite = SqliteDb::open(&db_path).unwrap();
+        sqlite.init_schema().unwrap();
+
+        let duck = DuckDb::new();
+        duck.connect(":memory:").unwrap();
+        duck.init_schema().unwrap();
+
+        sqlite
+            .connection()
+            .execute(
+                "INSERT INTO projects (id, name, video_path) VALUES (?, ?, ?)",
+                [project_id, "Epoch JSON Test", "/tmp/vid.mp4"],
+            )
+            .unwrap();
+
+        let frame = TrackingFrame {
+            frame_id: 1,
+            timestamp: 0.5,
+            players: vec![PlayerPosition {
+                player_id: "p1".into(),
+                team_id: "Home".into(),
+                x: 5.0,
+                y: 5.0,
+            }],
+            ball: None,
+            attributes: HashMap::new(),
+        };
+        duck.insert_tracking_data(project_id, &[frame]).unwrap();
+
+        let epoch = 1000000.0;
+        execute_export(&duck, &sqlite, &json_path, project_id, 0.0, 1.0, 25.0, epoch)
+            .expect("Export failed");
+
+        let file = File::open(&json_path).unwrap();
+        let json: Value = serde_json::from_reader(file).unwrap();
+        let rows = json.as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+
+        let ts = rows[0]["Timestamp"].as_f64().unwrap();
+        // Stored normalized = 0.0 (single frame), export = 0.0 + epoch = 1000000.0
+        assert!(
+            (ts - epoch).abs() < 1.0,
+            "JSON timestamp should be ~{}, got {}",
+            epoch,
+            ts
+        );
+    }
+
+    #[test]
+    fn test_export_zero_epoch_preserves_timestamps() {
+        // When epoch is 0 (already relative data), export should not alter timestamps
+        let dir = tempdir().unwrap();
+        let db_path = dir.path().join("project.sqlite");
+        let csv_path = dir.path().join("output.csv");
+        let project_id = "test_zero_epoch";
+
+        let sqlite = SqliteDb::open(&db_path).unwrap();
+        sqlite.init_schema().unwrap();
+
+        let duck = DuckDb::new();
+        duck.connect(":memory:").unwrap();
+        duck.init_schema().unwrap();
+
+        sqlite
+            .connection()
+            .execute(
+                "INSERT INTO projects (id, name, video_path) VALUES (?, ?, ?)",
+                [project_id, "Zero Epoch", "/tmp/vid.mp4"],
+            )
+            .unwrap();
+
+        let frame = TrackingFrame {
+            frame_id: 5,
+            timestamp: 0.2,
+            players: vec![PlayerPosition {
+                player_id: "p1".into(),
+                team_id: "Home".into(),
+                x: 1.0,
+                y: 2.0,
+            }],
+            ball: None,
+            attributes: HashMap::new(),
+        };
+        duck.insert_tracking_data(project_id, &[frame]).unwrap();
+
+        execute_export(&duck, &sqlite, &csv_path, project_id, 0.0, 1.0, 25.0, 0.0)
+            .expect("Export failed");
+
+        let mut rdr = csv::Reader::from_path(&csv_path).unwrap();
+        let headers = rdr.headers().unwrap().clone();
+        let ts_idx = headers.iter().position(|h| h == "Timestamp").unwrap();
+        let record = rdr.records().next().unwrap().unwrap();
+        let ts: f64 = record[ts_idx].parse().unwrap();
+
+        // With epoch=0, timestamp should remain as stored (normalized to 0.0 for single frame)
+        assert!(ts.abs() < 0.001, "Timestamp should be ~0, got {}", ts);
     }
 }

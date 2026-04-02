@@ -139,7 +139,9 @@ export function ProjectSettingsDialog({
             <br />
             {t('projectSettings.created')}{' '}
             {currentProject?.createdAt
-              ? new Date(currentProject.createdAt).toLocaleString()
+              ? (/^\d+$/.test(currentProject.createdAt) 
+                  ? new Date(parseInt(currentProject.createdAt, 10) * 1000).toLocaleString() 
+                  : new Date(currentProject.createdAt).toLocaleString())
               : 'N/A'}
           </div>
         </div>

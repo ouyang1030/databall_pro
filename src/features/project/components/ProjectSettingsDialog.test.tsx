@@ -35,6 +35,7 @@ describe('ProjectSettingsDialog', () => {
     author: null,
     description: null,
     keywords: null,
+    trackingEpoch: 0,
   }
 
   beforeEach(() => {

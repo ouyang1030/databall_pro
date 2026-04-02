@@ -54,15 +54,26 @@ export function ThemeProvider({
     applyTheme(theme === 'dark')
   }, [theme])
 
+  const setThemeValue = (newTheme: Theme) => {
+    localStorage.setItem(storageKey, newTheme)
+    setTheme(newTheme)
+    // Notify other windows (e.g., quick pane) of theme change
+    emit('theme-changed', { theme: newTheme })
+  }
+
   const value = {
     theme,
-    setTheme: (newTheme: Theme) => {
-      localStorage.setItem(storageKey, newTheme)
-      setTheme(newTheme)
-      // Notify other windows (e.g., quick pane) of theme change
-      emit('theme-changed', { theme: newTheme })
-    },
+    setTheme: setThemeValue,
   }
+
+  useEffect(() => {
+    const handleSetTheme = (e: Event) => {
+      const customEvent = e as CustomEvent<Theme>
+      setThemeValue(customEvent.detail)
+    }
+    window.document.addEventListener('app:set-theme', handleSetTheme)
+    return () => window.document.removeEventListener('app:set-theme', handleSetTheme)
+  }, [])
 
   return (
     <ThemeProviderContext.Provider {...props} value={value}>

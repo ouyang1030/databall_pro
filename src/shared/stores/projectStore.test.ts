@@ -32,6 +32,7 @@ describe('projectStore', () => {
       author: null,
       description: null,
       keywords: null,
+      trackingEpoch: 0,
     }
 
     useProjectStore.getState().setCurrentProject(project)
@@ -54,6 +55,7 @@ describe('projectStore', () => {
       author: null,
       description: null,
       keywords: null,
+      trackingEpoch: 0,
     }
 
     useProjectStore.getState().setCurrentProject(project)

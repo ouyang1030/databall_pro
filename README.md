@@ -41,7 +41,7 @@ This application is designed to bridge the gap between qualitative video analysi
 
 ### Prerequisites
 
-- **Node.js**: 18+
+- **Node.js**: 20+
 - **Rust**: Latest stable
 - **OS**: macOS, Windows, or Linux (AppImage)
 

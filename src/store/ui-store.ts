@@ -4,12 +4,15 @@ import { devtools } from 'zustand/middleware'
 interface UIState {
   commandPaletteOpen: boolean
   preferencesOpen: boolean
+  aboutOpen: boolean
   lastQuickPaneEntry: string | null
 
   toggleCommandPalette: () => void
   setCommandPaletteOpen: (open: boolean) => void
   togglePreferences: () => void
   setPreferencesOpen: (open: boolean) => void
+  toggleAbout: () => void
+  setAboutOpen: (open: boolean) => void
   setLastQuickPaneEntry: (text: string) => void
 }
 
@@ -18,6 +21,7 @@ export const useUIStore = create<UIState>()(
     set => ({
       commandPaletteOpen: false,
       preferencesOpen: false,
+      aboutOpen: false,
       lastQuickPaneEntry: null,
 
       toggleCommandPalette: () =>
@@ -39,6 +43,16 @@ export const useUIStore = create<UIState>()(
 
       setPreferencesOpen: open =>
         set({ preferencesOpen: open }, undefined, 'setPreferencesOpen'),
+
+      toggleAbout: () =>
+        set(
+          state => ({ aboutOpen: !state.aboutOpen }),
+          undefined,
+          'toggleAbout'
+        ),
+
+      setAboutOpen: open =>
+        set({ aboutOpen: open }, undefined, 'setAboutOpen'),
 
       setLastQuickPaneEntry: text =>
         set({ lastQuickPaneEntry: text }, undefined, 'setLastQuickPaneEntry'),

@@ -10,8 +10,10 @@ import { Trash2, Film, Play, Loader2 } from 'lucide-react'
 import { ImportSchemeDialog } from './ImportSchemeDialog'
 import { ClipPreviewDialog } from './ClipPreviewDialog'
 import { toast } from 'sonner'
+import { useTranslation } from 'react-i18next'
 
 export function DetailsPanel() {
+  const { t } = useTranslation()
   const selectedId = useAnnotationStore(state => state.selectedAnnotationId)
   const annotations = useAnnotationStore(state => state.annotations)
   const updateAnnotation = useAnnotationStore(state => state.updateAnnotation)
@@ -52,8 +54,8 @@ export function DetailsPanel() {
 
   const handleDelete = async () => {
     if (annotation && currentProject) {
-      const confirmed = await ask('Delete this annotation?', {
-        title: 'Confirm Deletion',
+      const confirmed = await ask(t('details.deleteConfirm'), {
+        title: t('details.deleteTitle'),
         kind: 'warning',
       })
 
@@ -68,8 +70,8 @@ export function DetailsPanel() {
 
     const endFrame = annotation.endFrame ?? annotation.startFrame
     if (endFrame <= annotation.startFrame) {
-      toast.error('Cannot generate clip', {
-        description: 'Annotation needs a time range (end frame > start frame)',
+      toast.error(t('details.clipFailed'), {
+        description: t('details.clipNeedsRange'),
       })
       return
     }
@@ -85,11 +87,11 @@ export function DetailsPanel() {
         endFrame,
         fps
       )
-      toast.success('Clip generated successfully')
+      toast.success(t('details.clipSuccess'))
     } catch (error) {
       const message =
-        error instanceof Error ? error.message : 'Failed to generate clip'
-      toast.error('Failed to generate clip', {
+        error instanceof Error ? error.message : t('details.clipFailed')
+      toast.error(t('details.clipFailed'), {
         description: message,
       })
     } finally {
@@ -103,7 +105,7 @@ export function DetailsPanel() {
     <div className="h-full flex flex-col bg-zinc-950 border-t border-zinc-800">
       <div className="px-4 py-2 border-b border-zinc-900 bg-zinc-900/50 flex justify-between items-center shrink-0">
         <h3 className="text-xs font-semibold text-zinc-400 uppercase tracking-wider">
-          Details
+          {t('details.title')}
         </h3>
         <div className="flex items-center gap-1">
           {/* Clip Actions - moved to header */}
@@ -114,7 +116,7 @@ export function DetailsPanel() {
                 size="icon"
                 className="h-6 w-6 text-zinc-500 hover:text-blue-400"
                 onClick={() => setClipPreviewOpen(true)}
-                title="Preview Clip"
+                title={t('details.previewClip')}
               >
                 <Play className="h-3 w-3" />
               </Button>
@@ -126,7 +128,7 @@ export function DetailsPanel() {
                 onClick={handleGenerateClip}
                 disabled={isGeneratingClip || !annotation.endFrame}
                 title={
-                  annotation.endFrame ? 'Generate Clip' : 'Needs end frame'
+                  annotation.endFrame ? t('details.generateClip') : t('details.needsEndFrame')
                 }
               >
                 {isGeneratingClip ? (
@@ -143,7 +145,7 @@ export function DetailsPanel() {
               size="icon"
               className="h-6 w-6 text-zinc-500 hover:text-red-400"
               onClick={handleDelete}
-              title="Delete Annotation (Backspace)"
+              title={t('details.deleteTooltip')}
             >
               <Trash2 className="h-3 w-3" />
             </Button>
@@ -154,9 +156,9 @@ export function DetailsPanel() {
       <div className="flex-1 overflow-y-auto relative">
         {!annotation ? (
           <div className="absolute inset-0 flex flex-col items-center justify-center p-4 text-sm text-zinc-500 text-center">
-            <p>Select an annotation to view details</p>
+            <p>{t('details.empty')}</p>
             <p className="text-xs mt-2 text-zinc-600">
-              or import a coding scheme to start
+              {t('details.emptyHint')}
             </p>
           </div>
         ) : (
@@ -164,25 +166,25 @@ export function DetailsPanel() {
             {/* Info Grid */}
             <div className="grid grid-cols-2 gap-4 text-sm">
               <div>
-                <Label className="text-zinc-500 text-xs">Label</Label>
+                <Label className="text-zinc-500 text-xs">{t('details.label')}</Label>
                 <div className="font-medium text-zinc-200">
                   {annotation.label}
                 </div>
               </div>
               <div>
-                <Label className="text-zinc-500 text-xs">Subphase</Label>
+                <Label className="text-zinc-500 text-xs">{t('details.subphase')}</Label>
                 <div className="text-zinc-300">
                   {annotation.subcategory || '-'}
                 </div>
               </div>
               <div>
-                <Label className="text-zinc-500 text-xs">Start Frame</Label>
+                <Label className="text-zinc-500 text-xs">{t('details.startFrame')}</Label>
                 <div className="text-zinc-300 font-mono">
                   {annotation.startFrame}
                 </div>
               </div>
               <div>
-                <Label className="text-zinc-500 text-xs">End Frame</Label>
+                <Label className="text-zinc-500 text-xs">{t('details.endFrame')}</Label>
                 <div className="text-zinc-300 font-mono">
                   {annotation.endFrame ?? '-'}
                 </div>
@@ -191,12 +193,12 @@ export function DetailsPanel() {
 
             {/* Notes */}
             <div className="space-y-2">
-              <Label className="text-zinc-500 text-xs">Notes</Label>
+              <Label className="text-zinc-500 text-xs">{t('details.notes')}</Label>
               <Textarea
                 value={notes || ''}
                 onChange={handleNotesChange}
                 onBlur={handleNotesBlur}
-                placeholder="Add notes..."
+                placeholder={t('details.notesPlaceholder')}
                 className="bg-zinc-900 border-zinc-800 text-sm resize-none h-24 focus:ring-zinc-700"
               />
             </div>

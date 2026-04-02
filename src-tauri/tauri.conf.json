@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Annotation",
+  "productName": "Databallpro",
   "version": "0.1.0",
   "identifier": "com.annotation.tool",
   "build": {
@@ -13,7 +13,7 @@
   "app": {
     "windows": [
       {
-        "title": "Annotation",
+        "title": "databallpro",
         "width": 1280,
         "height": 800,
         "minWidth": 1024,
@@ -22,7 +22,13 @@
         "fullscreen": false,
         "maximized": false,
         "center": true,
-        "decorations": false,
+        "decorations": true,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "trafficLightPosition": {
+          "x": 16,
+          "y": 22
+        },
         "alwaysOnTop": false,
         "transparent": false,
         "shadow": true,
@@ -39,7 +45,7 @@
     "macOSPrivateApi": true
   },
   "bundle": {
-    "createUpdaterArtifacts": false,
+    "createUpdaterArtifacts": true,
     "active": true,
     "targets": "all",
     "icon": [
@@ -49,7 +55,7 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "publisher": "Research",
+    "publisher": "Databallpro",
     "category": "DeveloperTool",
     "shortDescription": "Football video annotation tool for sports science research",
     "longDescription": "A desktop application for sports science researchers to annotate football match video with synchronized tracking data visualization and fused data export.",
@@ -63,5 +69,16 @@
       "exceptionDomain": ""
     }
   },
-  "plugins": {}
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDA2NDY1MjkxQzUxNDdCOUEKUldTYWV4VEZrVkpHQmlZbkltY3JtcUxkZFlMZEN2UUxxd1pZTzFIQ1F0VHVWZS9wa0RLK2tZSGoK",
+      "endpoints": [
+        "https://github.com/ouyang1030/databallpro/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installerArgs": [],
+        "installMode": "passive"
+      }
+    }
+  }
 }

@@ -494,7 +494,7 @@ export type PlayerPosition = { playerId: string; teamId: string; x: number; y: n
  */
 export type Project = { id: string; name: string; videoPath: string; projectDir: string; schemePath: string | null; 
 /**
- * Sync offset in milliseconds (i32 supports up to ~24 days)
+ * Sync offset in milliseconds (f64 to support Unix epoch-based tracking timestamps)
  */
 syncOffsetMs: number; 
 /**
@@ -521,7 +521,12 @@ description: string | null;
 /**
  * Keywords/Tags for the project
  */
-keywords: string | null }
+keywords: string | null; 
+/**
+ * Base epoch (seconds) subtracted from tracking timestamps during import.
+ * Add this back to get original absolute timestamps (e.g., for export).
+ */
+trackingEpoch: number }
 /**
  * Error types for recovery operations (typed for frontend matching)
  */

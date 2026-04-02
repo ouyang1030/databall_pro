@@ -18,7 +18,7 @@ import { logger } from '@/lib/logger'
 import { notifications } from '@/lib/notifications'
 import { getPlatform } from '@/hooks/use-platform'
 
-const APP_NAME = 'Tauri Template'
+const APP_NAME = 'Databallpro'
 
 /**
  * Build and set the application menu with translated labels.
@@ -27,6 +27,65 @@ export async function buildAppMenu(): Promise<Menu> {
   const t = i18n.t.bind(i18n)
 
   try {
+    const themeSubmenu = await Submenu.new({
+      text: t('menu.theme', { defaultValue: 'Theme' }),
+      items: [
+        await MenuItem.new({
+          id: 'theme-light',
+          text: t('menu.light', { defaultValue: 'Light' }),
+          action: () => window.document.dispatchEvent(new CustomEvent('app:set-theme', { detail: 'light' })),
+        }),
+        await MenuItem.new({
+          id: 'theme-dark',
+          text: t('menu.dark', { defaultValue: 'Dark' }),
+          action: () => window.document.dispatchEvent(new CustomEvent('app:set-theme', { detail: 'dark' })),
+        }),
+        await MenuItem.new({
+          id: 'theme-system',
+          text: t('menu.system', { defaultValue: 'System' }),
+          action: () => window.document.dispatchEvent(new CustomEvent('app:set-theme', { detail: 'system' })),
+        }),
+      ],
+    })
+
+    const LANG_NAMES: Record<string, string> = {
+      en: 'English',
+      zh: '简体中文',
+      de: 'Deutsch',
+      es: 'Español',
+      fr: 'Français',
+    }
+
+    const languageItems = await Promise.all(
+      Object.entries(LANG_NAMES).map(([code, name]) =>
+        MenuItem.new({
+          id: `lang-${code}`,
+          text: name,
+          action: () => i18n.changeLanguage(code),
+        })
+      )
+    )
+
+    const languageSubmenu = await Submenu.new({
+      text: t('menu.language', { defaultValue: 'Language' }),
+      items: languageItems,
+    })
+
+    const settingsSubmenu = await Submenu.new({
+      text: t('menu.settings', { defaultValue: 'Settings' }),
+      items: [
+        await MenuItem.new({
+          id: 'preferences',
+          text: t('menu.preferences', { defaultValue: 'Settings...' }),
+          accelerator: 'CmdOrCtrl+,',
+          action: handleOpenPreferences,
+        }),
+        await PredefinedMenuItem.new({ item: 'Separator' }),
+        themeSubmenu,
+        languageSubmenu,
+      ],
+    })
+
     // Build the main application submenu (appears as app name on macOS)
     const appSubmenu = await Submenu.new({
       text: APP_NAME,
@@ -43,12 +102,7 @@ export async function buildAppMenu(): Promise<Menu> {
           action: handleCheckForUpdates,
         }),
         await PredefinedMenuItem.new({ item: 'Separator' }),
-        await MenuItem.new({
-          id: 'preferences',
-          text: t('menu.preferences'),
-          accelerator: 'CmdOrCtrl+,',
-          action: handleOpenPreferences,
-        }),
+        settingsSubmenu,
         await PredefinedMenuItem.new({ item: 'Separator' }),
         await PredefinedMenuItem.new({
           item: 'Hide',
@@ -160,9 +214,7 @@ export function setupMenuLanguageListener(): () => void {
 
 function handleAbout(): void {
   logger.info('About menu item clicked')
-  alert(
-    `${APP_NAME}\n\nVersion: ${__APP_VERSION__}\n\nBuilt with Tauri v2 + React + TypeScript`
-  )
+  useUIStore.getState().setAboutOpen(true)
 }
 
 async function handleCheckForUpdates(): Promise<void> {

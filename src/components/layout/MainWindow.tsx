@@ -1,4 +1,8 @@
 import { CommandPalette } from '@/components/command-palette/CommandPalette'
+import { AboutDialog } from '@/components/AboutDialog'
+import { useEffect } from 'react'
+import { getCurrentWindow } from '@tauri-apps/api/window'
+import { getPlatform } from '@/hooks/use-platform'
 
 import { WorkspaceLayout } from '@/components/layout/WorkspaceLayout'
 import { AppHeader } from '@/components/layout/AppHeader'
@@ -21,6 +25,14 @@ export function MainWindow() {
   // Set up global event listeners (keyboard shortcuts, etc.)
   useMainWindowEventListeners()
 
+  // Make sure decorations are set on macOS via Rust or JS
+  // tauri_plugin_window_state sometimes caches the decorations: false state internally
+  useEffect(() => {
+    if (getPlatform() === 'macos') {
+      getCurrentWindow().setDecorations(true).catch(console.error)
+    }
+  }, [])
+
   return (
     <div className="flex h-screen w-full flex-col overflow-hidden bg-background">
       {/* App Header */}
@@ -36,7 +48,7 @@ export function MainWindow() {
 
       {/* Global UI Components (hidden until triggered) */}
       <CommandPalette />
-
+      <AboutDialog />
       <NewProjectDialog />
       <Toaster
         position="bottom-right"

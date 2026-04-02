@@ -1,4 +1,4 @@
-name: 'Release Annotation Tool'
+name: 'Release Databallpro'
 
 on:
   push:
@@ -13,6 +13,7 @@ on:
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
   publish-tauri:
@@ -23,9 +24,9 @@ jobs:
       matrix:
         include:
           - platform: 'macos-latest'
-            args: '--bundles app,dmg'
+            args: '--target universal-apple-darwin'
           - platform: 'windows-latest'
-            args: '--bundles msi'
+            args: '--bundles msi,nsis'
           - platform: 'ubuntu-22.04'
             args: '--bundles appimage'
 
@@ -41,6 +42,8 @@ jobs:
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
       - name: Rust cache
         uses: swatinem/rust-cache@v2
@@ -57,21 +60,24 @@ jobs:
         run: npm ci
 
       - name: Build and release
-        uses: tauri-apps/tauri-action@dev
+        uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: ${{ github.ref_name || inputs.version }}
-          releaseName: 'Annotation ${{ github.ref_name || inputs.version }}'
+          releaseName: 'Databallpro ${{ github.ref_name || inputs.version }}'
           releaseBody: |
-            ## Annotation ${{ github.ref_name || inputs.version }}
+            ## Databallpro ${{ github.ref_name || inputs.version }}
 
             ### Installation Instructions
             - **macOS**: Download the `.dmg` file and drag to Applications folder
-            - **Windows**: Download the `.msi` file and run the installer
+            - **Windows**: Download the `.msi` or `.exe` installer and run it
             - **Linux**: Download the `.AppImage` file, make it executable (`chmod +x`), and run
 
             **Full Changelog**: https://github.com/${{ github.repository }}/commits/${{ github.ref_name || inputs.version }}
-          releaseDraft: true
+          releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}
+

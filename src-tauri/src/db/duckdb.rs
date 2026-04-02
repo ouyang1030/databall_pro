@@ -146,13 +146,14 @@ impl DuckDb {
         Ok(())
     }
 
-    /// Insert tracking frames in bulk using DuckDB Appender for performance
-    /// Significantly faster than prepared statements for millions of rows
+    /// Insert tracking frames in bulk using DuckDB Appender for performance.
+    /// Timestamps are normalized: the minimum timestamp is subtracted so data starts at ~0.
+    /// Returns the base epoch (seconds) that was subtracted, so it can be stored for later restoration.
     pub fn insert_tracking_data(
         &self,
         project_id: &str,
         frames: &[crate::models::TrackingFrame],
-    ) -> AppResult<()> {
+    ) -> AppResult<f64> {
         let mut guard = self
             .conn
             .lock()
@@ -186,14 +187,22 @@ impl DuckDb {
 
         tx.commit().map_err(|e| AppError::Database(e.to_string()))?;
 
-        // 2. Use Appender for tracking_frames
+        // 2. Compute base epoch for normalization
+        let epoch = frames
+            .iter()
+            .map(|f| f.timestamp)
+            .fold(f64::INFINITY, f64::min);
+        let epoch = if epoch.is_finite() { epoch } else { 0.0 };
+        log::info!("Tracking epoch (base timestamp): {:.3}s", epoch);
+
+        // 3. Use Appender for tracking_frames (timestamps normalized by subtracting epoch)
         {
             let mut appender = conn
                 .appender("tracking_frames")
                 .map_err(|e| AppError::Database(e.to_string()))?;
 
             for frame in frames {
-                let timestamp_ms = (frame.timestamp * 1000.0) as i64;
+                let timestamp_ms = ((frame.timestamp - epoch) * 1000.0) as i64;
 
                 for player in &frame.players {
                     appender
@@ -271,7 +280,7 @@ impl DuckDb {
             })?;
         }
 
-        Ok(())
+        Ok(epoch)
     }
 
     /// Query tracking frame at a specific timestamp (in seconds)
@@ -749,5 +758,133 @@ impl DuckDb {
         tx.commit().map_err(|e| AppError::Database(e.to_string()))?;
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::{BallPosition, PlayerPosition, TrackingFrame};
+    use std::collections::HashMap;
+
+    fn make_frame(frame_id: i32, timestamp: f64) -> TrackingFrame {
+        TrackingFrame {
+            frame_id,
+            timestamp,
+            players: vec![PlayerPosition {
+                player_id: "p1".into(),
+                team_id: "Home".into(),
+                x: 10.0,
+                y: 20.0,
+            }],
+            ball: Some(BallPosition {
+                x: 50.0,
+                y: 50.0,
+                z: None,
+            }),
+            attributes: HashMap::new(),
+        }
+    }
+
+    fn setup_duckdb() -> DuckDb {
+        let db = DuckDb::new();
+        db.connect(":memory:").unwrap();
+        db.init_schema().unwrap();
+        db
+    }
+
+    #[test]
+    fn test_insert_normalizes_unix_timestamps() {
+        let db = setup_duckdb();
+
+        // Simulate Unix epoch timestamps (e.g., 2023-11-11 19:00:00 UTC)
+        let epoch_base = 1699725600.0;
+        let frames = vec![
+            make_frame(0, epoch_base),
+            make_frame(1, epoch_base + 0.04),
+            make_frame(2, epoch_base + 0.08),
+        ];
+
+        let epoch = db.insert_tracking_data("p1", &frames).unwrap();
+
+        // Epoch should be the minimum timestamp
+        assert!((epoch - epoch_base).abs() < 0.001);
+
+        // Load back — timestamps should be normalized (starting near 0)
+        let loaded = db.get_all_tracking_frames("p1").unwrap();
+        assert_eq!(loaded.len(), 3);
+        assert!(loaded[0].timestamp.abs() < 0.002, "First frame should be ~0, got {}", loaded[0].timestamp);
+        // Tolerance of 2ms due to f64→i64 ms truncation during storage
+        assert!((loaded[1].timestamp - 0.04).abs() < 0.002, "Second frame should be ~0.04, got {}", loaded[1].timestamp);
+        assert!((loaded[2].timestamp - 0.08).abs() < 0.002, "Third frame should be ~0.08, got {}", loaded[2].timestamp);
+    }
+
+    #[test]
+    fn test_insert_already_relative_timestamps() {
+        let db = setup_duckdb();
+
+        // Already relative timestamps (starting at 0)
+        let frames = vec![
+            make_frame(0, 0.0),
+            make_frame(1, 0.04),
+            make_frame(2, 0.08),
+        ];
+
+        let epoch = db.insert_tracking_data("p1", &frames).unwrap();
+
+        // Epoch should be 0
+        assert!(epoch.abs() < 0.001);
+
+        let loaded = db.get_all_tracking_frames("p1").unwrap();
+        assert!((loaded[0].timestamp - 0.0).abs() < 0.001);
+        assert!((loaded[1].timestamp - 0.04).abs() < 0.001);
+    }
+
+    #[test]
+    fn test_insert_empty_frames_returns_zero_epoch() {
+        let db = setup_duckdb();
+
+        let epoch = db.insert_tracking_data("p1", &[]).unwrap();
+        assert!((epoch - 0.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn test_get_frame_at_timestamp_uses_normalized_time() {
+        let db = setup_duckdb();
+
+        let epoch_base = 1699725600.0;
+        let frames = vec![
+            make_frame(0, epoch_base),
+            make_frame(1, epoch_base + 1.0),
+        ];
+
+        db.insert_tracking_data("p1", &frames).unwrap();
+
+        // Query with normalized time (0.5s), not Unix time
+        let frame = db.get_frame_at_timestamp("p1", 0.5).unwrap();
+        assert!(frame.is_some());
+        let frame = frame.unwrap();
+        // Should match one of the two frames (closest to 0.5)
+        assert!(frame.timestamp < 2.0, "Timestamp should be normalized, got {}", frame.timestamp);
+    }
+
+    #[test]
+    fn test_reimport_replaces_data() {
+        let db = setup_duckdb();
+
+        // First import
+        let frames1 = vec![make_frame(0, 100.0), make_frame(1, 100.04)];
+        let epoch1 = db.insert_tracking_data("p1", &frames1).unwrap();
+        assert!((epoch1 - 100.0).abs() < 0.001);
+
+        // Second import with different data
+        let frames2 = vec![make_frame(0, 200.0), make_frame(1, 200.04)];
+        let epoch2 = db.insert_tracking_data("p1", &frames2).unwrap();
+        assert!((epoch2 - 200.0).abs() < 0.001);
+
+        // Should only have the second import's data
+        let loaded = db.get_all_tracking_frames("p1").unwrap();
+        assert_eq!(loaded.len(), 2);
+        assert!(loaded[0].timestamp.abs() < 0.001); // Normalized to ~0
     }
 }

@@ -55,6 +55,7 @@ describe('App', () => {
           author: null,
           description: null,
           keywords: null,
+          trackingEpoch: 0,
         },
       })
     })

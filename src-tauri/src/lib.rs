@@ -25,7 +25,7 @@ fn recreate_main_window(handle: &tauri::AppHandle) {
         return;
     };
 
-    let _ = tauri::webview::WebviewWindowBuilder::new(handle, "main", config.url)
+    let mut builder = tauri::webview::WebviewWindowBuilder::new(handle, "main", config.url)
         .inner_size(config.width, config.height)
         .min_inner_size(
             config.min_width.unwrap_or(1024.0),
@@ -36,8 +36,24 @@ fn recreate_main_window(handle: &tauri::AppHandle) {
         .maximized(config.maximized)
         .center()
         .decorations(config.decorations)
-        .shadow(config.shadow)
-        .build();
+        .transparent(config.transparent)
+        .shadow(config.shadow);
+
+    // macOS: Apply title bar overlay style for native traffic lights + rounded corners
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder
+            .title_bar_style(tauri::TitleBarStyle::Overlay)
+            .hidden_title(true);
+    }
+
+    // Windows: disable decorations for custom title bar
+    #[cfg(target_os = "windows")]
+    {
+        builder = builder.decorations(false);
+    }
+
+    let _ = builder.build();
 }
 
 /// Application entry point. Sets up all plugins and initializes the app.
@@ -50,7 +66,8 @@ pub fn run() {
     bindings::export_ts_bindings();
 
     // Build with common plugins
-    let mut app_builder = tauri::Builder::default();
+    let mut app_builder =
+        tauri::Builder::default().plugin(tauri_plugin_updater::Builder::new().build());
 
     // Single instance plugin must be registered FIRST
     // When user tries to open a second instance, focus the existing window instead
@@ -67,13 +84,21 @@ pub fn run() {
     }
 
     // Window state plugin - saves/restores window position and size
-
+    // NOTE: Explicitly exclude DECORATIONS so the config value is always respected.
+    // macOS needs decorations:true for native traffic lights + rounded corners.
     // Note: Only applies to windows listed in capabilities (main window only, not quick-pane)
     #[cfg(desktop)]
     {
+        use tauri_plugin_window_state::StateFlags;
         app_builder = app_builder.plugin(
             tauri_plugin_window_state::Builder::new()
-                .with_state_flags(tauri_plugin_window_state::StateFlags::all())
+                .with_state_flags(
+                    StateFlags::POSITION
+                        | StateFlags::SIZE
+                        | StateFlags::MAXIMIZED
+                        | StateFlags::VISIBLE
+                        | StateFlags::FULLSCREEN,
+                )
                 .build(),
         );
     }
@@ -155,6 +180,16 @@ pub fn run() {
 
             // NOTE: Application menu is built from JavaScript for i18n support
             // See src/lib/menu.ts for the menu implementation
+
+            // Windows: disable native decorations so custom window controls are used.
+            // Config has decorations: true for macOS native traffic lights + rounded corners,
+            // but Windows needs decorations off for the custom title bar.
+            #[cfg(target_os = "windows")]
+            {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.set_decorations(false);
+                }
+            }
 
             Ok(())
         })

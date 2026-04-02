@@ -455,13 +455,18 @@ mod tests {
     #[test]
     fn test_get_ffmpeg_candidates() {
         let candidates = get_ffmpeg_candidates();
-        assert!(!candidates.is_empty(), "Should return at least one candidate");
+        assert!(
+            !candidates.is_empty(),
+            "Should return at least one candidate"
+        );
 
         #[cfg(target_os = "windows")]
         {
             // Should contain hardcoded paths
             assert!(candidates.contains(&PathBuf::from(r"C:\ffmpeg\bin\ffmpeg.exe")));
-            assert!(candidates.contains(&PathBuf::from(r"C:\ProgramData\chocolatey\bin\ffmpeg.exe")));
+            assert!(
+                candidates.contains(&PathBuf::from(r"C:\ProgramData\chocolatey\bin\ffmpeg.exe"))
+            );
 
             // Should contain ENV based paths if EV is set during test
             if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
