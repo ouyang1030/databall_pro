@@ -57,6 +57,9 @@ npm install
 
 # 3. Run Development Server
 npm run tauri:dev
+
+# 4. Build Development software
+npm run tauri:build
 ```
 
 ### Verification

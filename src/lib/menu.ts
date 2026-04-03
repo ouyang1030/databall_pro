@@ -14,6 +14,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import { check } from '@tauri-apps/plugin-updater'
 import i18n from '@/i18n/config'
 import { useUIStore } from '@/store/ui-store'
+import { useProjectStore } from '@/shared/stores/projectStore'
 import { logger } from '@/lib/logger'
 import { notifications } from '@/lib/notifications'
 import { getPlatform } from '@/hooks/use-platform'
@@ -124,6 +125,31 @@ export async function buildAppMenu(): Promise<Menu> {
       ],
     })
 
+    // File Menu
+    const fileSubmenu = await Submenu.new({
+      text: t('menu.file', { defaultValue: 'File' }),
+      items: [
+        await MenuItem.new({
+          id: 'new-project',
+          text: t('menu.newProject', { defaultValue: 'New Project' }),
+          accelerator: 'CmdOrCtrl+N',
+          action: handleNewProject,
+        }),
+        await MenuItem.new({
+          id: 'open-project',
+          text: t('menu.openProject', { defaultValue: 'Open Project...' }),
+          accelerator: 'CmdOrCtrl+O',
+          action: handleOpenProject,
+        }),
+        await PredefinedMenuItem.new({ item: 'Separator' }),
+        await MenuItem.new({
+          id: 'close-project',
+          text: t('menu.closeProject', { defaultValue: 'Close Project' }),
+          action: handleCloseProject,
+        }),
+      ],
+    })
+
     // Edit Menu
     const editSubmenu = await Submenu.new({
       text: t('menu.edit'),
@@ -179,7 +205,7 @@ export async function buildAppMenu(): Promise<Menu> {
 
     // Build the complete menu
     const menu = await Menu.new({
-      items: [appSubmenu, editSubmenu, windowSubmenu],
+      items: [appSubmenu, fileSubmenu, editSubmenu, windowSubmenu],
     })
 
     // Set as the application menu
@@ -238,4 +264,56 @@ async function handleCheckForUpdates(): Promise<void> {
 function handleOpenPreferences(): void {
   logger.info('Preferences menu item clicked')
   useUIStore.getState().setPreferencesOpen(true)
+}
+
+function handleNewProject(): void {
+  logger.info('New Project menu item clicked')
+  useProjectStore.getState().setNewProjectDialogOpen(true)
+}
+
+async function handleOpenProject(): Promise<void> {
+  logger.info('Open Project menu item clicked')
+  const { open: openDialog } = await import('@tauri-apps/plugin-dialog')
+  const { invoke } = await import('@tauri-apps/api/core')
+  const { toast } = await import('sonner')
+
+  const result = await openDialog({
+    directory: true,
+    multiple: false,
+    title: 'Select Project Folder',
+  })
+  if (!result) return
+
+  try {
+    const project = await invoke<import('@/lib/bindings').Project>('open_project', {
+      projectDir: result,
+    })
+    useProjectStore.getState().setCurrentProject(project)
+    useProjectStore.getState().addRecentProject(result)
+
+    const { useTrackingStore } = await import('@/shared/stores/trackingStore')
+    const { reset: resetTracking, initFromProject, loadFullTrackingData } =
+      useTrackingStore.getState()
+    resetTracking()
+    initFromProject(project)
+
+    const { useAnnotationStore } = await import('@/shared/stores/annotationStore')
+    const { loadAnnotations, clearAnnotations } = useAnnotationStore.getState()
+    clearAnnotations()
+    await loadAnnotations(result, project.id)
+    await loadFullTrackingData()
+
+    toast.success(`Opened "${project.name}"`)
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Failed to open project'
+    const { toast } = await import('sonner')
+    toast.error(message)
+  }
+}
+
+async function handleCloseProject(): Promise<void> {
+  logger.info('Close Project menu item clicked')
+  useProjectStore.getState().clearProject()
+  const { useTrackingStore } = await import('@/shared/stores/trackingStore')
+  useTrackingStore.getState().reset()
 }

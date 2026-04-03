@@ -5,7 +5,15 @@
  * Shows placeholder when no project is open.
  */
 import { useEffect, useRef, useCallback, useMemo, useState } from 'react'
-import { Play, Pause, Film } from 'lucide-react'
+import {
+  Play,
+  Pause,
+  Film,
+  ChevronsLeft,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsRight,
+} from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -63,7 +71,7 @@ export function VideoPanel() {
   // Memoized video path
   const videoPath = currentProject?.videoPath
 
-  // Convert file path to asset URL (memoized computation, not effect)
+  // Convert file path to asset URL
   const videoSrc = useMemo(() => {
     if (!videoPath) return null
     try {
@@ -386,8 +394,28 @@ export function VideoPanel() {
           </div>
         )}
 
-        {/* Play/Speed controls - centered, show on hover */}
-        <div className="absolute bottom-10 left-1/2 -translate-x-1/2 flex items-center gap-2 bg-black/50 rounded-lg px-3 py-2 z-10 opacity-0 group-hover/video:opacity-100 transition-opacity">
+        {/* Play/Speed controls with skip buttons - centered, show on hover */}
+        <div className="absolute bottom-10 left-1/2 -translate-x-1/2 flex items-center gap-1 bg-black/50 rounded-lg px-2 py-2 z-10 opacity-0 group-hover/video:opacity-100 transition-opacity">
+          <Button
+            size="icon"
+            variant="ghost"
+            onClick={() => { if (videoRef.current) videoRef.current.currentTime = Math.max(0, videoRef.current.currentTime - 15) }}
+            className="h-8 w-8 text-white hover:bg-white/20 shrink-0"
+            title={t('video.controls.back15')}
+          >
+            <ChevronsLeft className="h-4 w-4" />
+          </Button>
+
+          <Button
+            size="icon"
+            variant="ghost"
+            onClick={() => { if (videoRef.current) videoRef.current.currentTime = Math.max(0, videoRef.current.currentTime - 1) }}
+            className="h-8 w-8 text-white hover:bg-white/20 shrink-0"
+            title={t('video.controls.back1')}
+          >
+            <ChevronLeft className="h-4 w-4" />
+          </Button>
+
           <Button
             size="icon"
             variant="ghost"
@@ -399,6 +427,26 @@ export function VideoPanel() {
             ) : (
               <Play className="h-4 w-4" />
             )}
+          </Button>
+
+          <Button
+            size="icon"
+            variant="ghost"
+            onClick={() => { if (videoRef.current) videoRef.current.currentTime = Math.min(videoRef.current.duration, videoRef.current.currentTime + 1) }}
+            className="h-8 w-8 text-white hover:bg-white/20 shrink-0"
+            title={t('video.controls.forward1')}
+          >
+            <ChevronRight className="h-4 w-4" />
+          </Button>
+
+          <Button
+            size="icon"
+            variant="ghost"
+            onClick={() => { if (videoRef.current) videoRef.current.currentTime = Math.min(videoRef.current.duration, videoRef.current.currentTime + 15) }}
+            className="h-8 w-8 text-white hover:bg-white/20 shrink-0"
+            title={t('video.controls.forward15')}
+          >
+            <ChevronsRight className="h-4 w-4" />
           </Button>
 
           <DropdownMenu>
