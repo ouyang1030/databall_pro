@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { renderHook, act } from '@testing-library/react'
 import { useAnnotationShortcuts } from './useAnnotationShortcuts'
-import { useCodeStore } from '@/shared/stores/codeStore'
+import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
 import { useProjectStore } from '@/shared/stores/projectStore'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
@@ -11,24 +11,30 @@ vi.mock('sonner', () => ({
   toast: { success: vi.fn(), error: vi.fn() },
 }))
 
+const makeButton = (label: string, shortcut: string, category: string, subcategory: string) => ({
+  id: crypto.randomUUID(),
+  label,
+  shortcut,
+  color: '#fff',
+  category,
+  subcategory,
+  x: 0, y: 0, width: 18, height: 8,
+  parentId: null,
+  zIndex: 0,
+})
+
 describe('useAnnotationShortcuts', () => {
   beforeEach(() => {
     vi.resetAllMocks()
 
-    // Setup initial store state
-    useCodeStore.setState({
-      activeScheme: { name: 'Scheme', version: '1.0', phases: [] } as any,
+    const btnQ = makeButton('Form 1', 'q', 'Phase A', 'Sub A')
+    const btnW = makeButton('Form 2', 'w', 'Phase B', 'Sub B')
+
+    useCodeWindowStore.setState({
+      layout: { version: '1.0', buttons: [btnQ, btnW] },
       shortcuts: {
-        q: {
-          formation: { name: 'Form 1', shortcut: 'q', color: 'red' },
-          phase: { name: 'Phase A', subphases: [] },
-          subphase: { name: 'Sub A', formations: [] },
-        } as any,
-        w: {
-          formation: { name: 'Form 2', shortcut: 'w', color: 'blue' },
-          phase: { name: 'Phase B', subphases: [] },
-          subphase: { name: 'Sub B', formations: [] },
-        } as any,
+        q: btnQ as any,
+        w: btnW as any,
       },
     })
 
@@ -40,7 +46,6 @@ describe('useAnnotationShortcuts', () => {
       currentFrame: 300,
     })
 
-    // Mock annotation actions
     useAnnotationStore.setState({
       annotations: [],
       addAnnotation: vi.fn(),
@@ -64,7 +69,9 @@ describe('useAnnotationShortcuts', () => {
         category: 'Phase A',
         subcategory: 'Sub A',
         schemeVersion: '1.0',
-      })
+      }),
+      false,
+      true
     )
   })
 
@@ -80,18 +87,15 @@ describe('useAnnotationShortcuts', () => {
   it('ignores input fields', () => {
     renderHook(() => useAnnotationShortcuts())
 
-    // Simulate input target
     const input = document.createElement('input')
     const event = new KeyboardEvent('keydown', { key: 'q' })
     Object.defineProperty(event, 'target', { value: input })
 
     window.dispatchEvent(event)
-    // Input targets are ignored by the hook
   })
 
   describe('Toggle Mark End', () => {
     it('closes annotation when same key is pressed twice', async () => {
-      // Setup: add a pending annotation to the store
       const mockAnnotation = {
         id: 'ann-1',
         projectId: 'p1',
@@ -117,7 +121,6 @@ describe('useAnnotationShortcuts', () => {
 
       renderHook(() => useAnnotationShortcuts())
 
-      // First press: creates annotation (mocked)
       await act(async () => {
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'q' }))
       })
@@ -152,7 +155,6 @@ describe('useAnnotationShortcuts', () => {
 
       renderHook(() => useAnnotationShortcuts())
 
-      // Press q, then w
       await act(async () => {
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'q' }))
       })
@@ -162,7 +164,6 @@ describe('useAnnotationShortcuts', () => {
       })
 
       const addSpy = useAnnotationStore.getState().addAnnotation
-      // Should have been called twice (once for q, once for w)
       expect(addSpy).toHaveBeenCalledTimes(2)
     })
   })

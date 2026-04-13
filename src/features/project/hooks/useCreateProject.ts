@@ -8,7 +8,7 @@ import type { Project, CreateProjectInput } from '../types'
 interface UseCreateProjectReturn {
   isCreating: boolean
   selectVideoFile: () => Promise<string | null>
-  selectSchemeFile: () => Promise<string | null>
+  selectLayoutFile: () => Promise<string | null>
   selectProjectDir: () => Promise<string | null>
   createProject: (input: CreateProjectInput) => Promise<Project | null>
 }
@@ -31,12 +31,12 @@ export function useCreateProject(): UseCreateProjectReturn {
     return result ?? null
   }
 
-  const selectSchemeFile = async (): Promise<string | null> => {
+  const selectLayoutFile = async (): Promise<string | null> => {
     const result = await openDialog({
       multiple: false,
       filters: [
         {
-          name: 'Coding Scheme',
+          name: 'Code Window Layout',
           extensions: ['json'],
         },
       ],
@@ -68,10 +68,28 @@ export function useCreateProject(): UseCreateProjectReturn {
       ).useTrackingStore.getState()
       initFromProject(project)
 
-      const { fetchActiveScheme } = (
-        await import('@/shared/stores/codeStore')
-      ).useCodeStore.getState()
-      await fetchActiveScheme(project.projectDir)
+      // If a layout file was provided, detect its format and load accordingly
+      if (input.schemePath) {
+        try {
+          const { readTextFile } = await import('@tauri-apps/plugin-fs')
+          const content = await readTextFile(input.schemePath)
+          const parsed = JSON.parse(content)
+
+          if (Array.isArray(parsed.buttons)) {
+            // code-window.json format — save as the project's layout
+            const { useCodeWindowStore } = await import('@/shared/stores/codeWindowStore')
+            const store = useCodeWindowStore.getState()
+            store.setLayout(parsed)
+            await store.saveLayout(project.projectDir)
+          }
+        } catch {
+          // Non-fatal — app works fine without a pre-loaded layout
+        }
+      }
+
+      // Load code window layout (picks up what we just saved, or existing)
+      const { useCodeWindowStore } = await import('@/shared/stores/codeWindowStore')
+      await useCodeWindowStore.getState().loadLayout(project.projectDir)
 
       const { loadAnnotations, clearAnnotations } = (
         await import('@/shared/stores/annotationStore')
@@ -94,7 +112,7 @@ export function useCreateProject(): UseCreateProjectReturn {
   return {
     isCreating,
     selectVideoFile,
-    selectSchemeFile,
+    selectLayoutFile,
     selectProjectDir,
     createProject,
   }

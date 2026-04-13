@@ -9,11 +9,42 @@ import './App.css'
 import { MainWindow } from './components/layout/MainWindow'
 import { ThemeProvider } from './components/ThemeProvider'
 import { ErrorBoundary } from './components/ErrorBoundary'
+import { CodeWindowPanel } from './features/codewindow/components/CodeWindowPanel'
+
+/** Check if this webview is the Code Window (opened with ?window=codewindow) */
+const isCodeWindow = new URLSearchParams(window.location.search).get('window') === 'codewindow'
 
 function App() {
   // Initialize command system and cleanup on app startup
   useEffect(() => {
     logger.info('🚀 Frontend application starting up')
+
+    if (isCodeWindow) {
+      // Code Window needs language + project initialization
+      const initCodeWindow = async () => {
+        try {
+          const result = await commands.loadPreferences()
+          const savedLanguage = result.status === 'ok' ? result.data.language : null
+          await initializeLanguage(savedLanguage)
+
+          // Load project from URL param so stores have context
+          const projectDir = new URLSearchParams(window.location.search).get('projectDir')
+          if (projectDir) {
+            const { useProjectStore } = await import('./shared/stores/projectStore')
+            const projectResult = await commands.openProject(projectDir)
+            if (projectResult.status === 'ok') {
+              useProjectStore.getState().setCurrentProject(projectResult.data)
+              logger.info('Code Window loaded project', { name: projectResult.data.name })
+            }
+          }
+        } catch (error) {
+          logger.warn('Failed to initialize code window', { error })
+        }
+      }
+      initCodeWindow()
+      return
+    }
+
     initializeCommandSystem()
     logger.debug('Command system initialized')
 
@@ -32,28 +63,6 @@ function App() {
         await buildAppMenu()
         logger.debug('Application menu built')
         setupMenuLanguageListener()
-
-        // 3. Auto-Restore Session - Disabled per user request (and for debugging crash)
-        /*
-        if (result.status === 'ok' && result.data.last_project_path) {
-            const lastPath = result.data.last_project_path
-            logger.info('Restoring last session', { path: lastPath })
-            
-            try {
-                // Open project directly
-                const project = await commands.openProject(lastPath)
-                if (project.status === 'ok') {
-                     // Lazy import to set store
-                     const { useProjectStore } = await import('./shared/stores/projectStore')
-                     useProjectStore.getState().setCurrentProject(project.data)
-                     
-                     toast.success(`Restored session: ${project.data.name}`)
-                }
-            } catch (restoreError) {
-                logger.warn('Failed to restore last session', { error: restoreError })
-            }
-        }
-        */
       } catch (error) {
         logger.warn('Failed to initialize language or menu', { error })
       }
@@ -66,21 +75,23 @@ function App() {
       logger.warn('Failed to cleanup old recovery files', { error })
     })
 
-    // Example of logging with context
     logger.info('App environment', {
       isDev: import.meta.env.DEV,
       mode: import.meta.env.MODE,
     })
-
-    // Check for updates disabled temporarily to prevent crash
-    /*
-    const checkForUpdates = async () => {
-       // ... code removed ...
-    }
-    const updateTimer = setTimeout(checkForUpdates, 5000)
-    return () => clearTimeout(updateTimer)
-    */
   }, [])
+
+  if (isCodeWindow) {
+    return (
+      <ErrorBoundary>
+        <ThemeProvider>
+          <div className="h-screen w-screen overflow-hidden">
+            <CodeWindowPanel />
+          </div>
+        </ThemeProvider>
+      </ErrorBoundary>
+    )
+  }
 
   return (
     <ErrorBoundary>

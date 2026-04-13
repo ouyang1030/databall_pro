@@ -3,6 +3,7 @@ import { devtools } from 'zustand/middleware'
 import { commands, type TrackingFrame, type GapInterval } from '@/shared/types'
 import { useProjectStore } from './projectStore'
 import { getInterpolatedFrame } from '@/features/sync/utils/interpolation'
+import { logger } from '@/lib/logger'
 
 interface TrackingState {
   isImporting: boolean
@@ -76,7 +77,7 @@ export const useTrackingStore = create<TrackingState>()(
           // Automatically load data after import
           get().loadFullTrackingData()
         } catch (error) {
-          console.error('Failed to import tracking data:', error)
+          logger.error('Failed to import tracking data', { error })
           set({ isImporting: false, error: String(error) })
         }
       },
@@ -90,7 +91,7 @@ export const useTrackingStore = create<TrackingState>()(
             set({ gaps: result.data })
           }
         } catch (e) {
-          console.error('Failed to load gaps', e)
+          logger.error('Failed to load gaps', { error: e })
         }
       },
 
@@ -112,13 +113,9 @@ export const useTrackingStore = create<TrackingState>()(
             useProjectStore.getState().setCurrentProject(result.data)
           }
 
-          console.log(
-            'Saved sync params: offset=%dms, drift=%f',
-            offsetMs,
-            driftRate
-          )
+          logger.info('Saved sync params', { offsetMs, driftRate })
         } catch (error) {
-          console.error('Failed to save sync params:', error)
+          logger.error('Failed to save sync params', { error })
         }
       },
 
@@ -169,7 +166,7 @@ export const useTrackingStore = create<TrackingState>()(
             isLoading: false,
           })
         } catch (error) {
-          console.error('Failed to load tracking data:', error)
+          logger.error('Failed to load tracking data', { error })
           set({ isLoading: false, error: String(error) })
         }
       },
@@ -217,12 +214,13 @@ export const useTrackingStore = create<TrackingState>()(
         set({ syncOffset: newOffset })
         saveSyncParams()
 
-        console.log(
-          `Aligned video=${videoTimestamp.toFixed(3)} to data=${dataTime.toFixed(3)}. New Offset=${newOffset.toFixed(3)}`
-        )
+        logger.info('Aligned sync', {
+          video: videoTimestamp.toFixed(3),
+          data: dataTime.toFixed(3),
+          offset: newOffset.toFixed(3),
+        })
       },
 
-      resetError: () => set({ error: null }),
     }),
     { name: 'tracking-store' }
   )

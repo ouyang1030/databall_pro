@@ -22,14 +22,14 @@ export function NewProjectDialog() {
   const {
     isCreating,
     selectVideoFile,
-    selectSchemeFile,
+    selectLayoutFile,
     selectProjectDir,
     createProject,
   } = useCreateProject()
 
   const [name, setName] = useState('')
   const [videoPath, setVideoPath] = useState('')
-  const [schemePath, setSchemePath] = useState('')
+  const [layoutPath, setLayoutPath] = useState('')
   const [projectDir, setProjectDir] = useState('')
 
   const handleSelectVideo = async () => {
@@ -48,10 +48,10 @@ export function NewProjectDialog() {
     }
   }
 
-  const handleSelectScheme = async () => {
-    const path = await selectSchemeFile()
+  const handleSelectLayout = async () => {
+    const path = await selectLayoutFile()
     if (path) {
-      setSchemePath(path)
+      setLayoutPath(path)
     }
   }
 
@@ -73,14 +73,14 @@ export function NewProjectDialog() {
     await createProject({
       name: name.trim(),
       videoPath,
-      schemePath: schemePath || null,
+      schemePath: layoutPath || null,
       projectDir,
     })
 
     // Reset form
     setName('')
     setVideoPath('')
-    setSchemePath('')
+    setLayoutPath('')
     setProjectDir('')
   }
 
@@ -132,20 +132,20 @@ export function NewProjectDialog() {
             </div>
           </div>
 
-          {/* Coding Scheme (Optional) */}
+          {/* Code Window Layout (Optional) */}
           <div className="grid gap-2">
-            <Label htmlFor="scheme">
-              {t('newProject.codingScheme')}{' '}
+            <Label htmlFor="layout">
+              {t('newProject.codeWindowLayout')}{' '}
               <span className="text-muted-foreground">
                 ({t('newProject.optional')})
               </span>
             </Label>
             <div className="flex gap-2">
               <Input
-                id="scheme"
-                value={schemePath}
-                onChange={e => setSchemePath(e.target.value)}
-                placeholder={t('newProject.schemePlaceholder')}
+                id="layout"
+                value={layoutPath}
+                onChange={e => setLayoutPath(e.target.value)}
+                placeholder={t('newProject.layoutPlaceholder')}
                 className="flex-1"
                 disabled={isCreating}
                 readOnly
@@ -154,7 +154,7 @@ export function NewProjectDialog() {
                 type="button"
                 variant="outline"
                 size="icon"
-                onClick={handleSelectScheme}
+                onClick={handleSelectLayout}
                 disabled={isCreating}
               >
                 <FileJson className="h-4 w-4" />

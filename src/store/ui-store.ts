@@ -6,6 +6,7 @@ interface UIState {
   preferencesOpen: boolean
   aboutOpen: boolean
   lastQuickPaneEntry: string | null
+  codeWindowOpen: boolean
 
   toggleCommandPalette: () => void
   setCommandPaletteOpen: (open: boolean) => void
@@ -14,6 +15,7 @@ interface UIState {
   toggleAbout: () => void
   setAboutOpen: (open: boolean) => void
   setLastQuickPaneEntry: (text: string) => void
+  setCodeWindowOpen: (open: boolean) => void
 }
 
 export const useUIStore = create<UIState>()(
@@ -23,6 +25,7 @@ export const useUIStore = create<UIState>()(
       preferencesOpen: false,
       aboutOpen: false,
       lastQuickPaneEntry: null,
+      codeWindowOpen: false,
 
       toggleCommandPalette: () =>
         set(
@@ -56,6 +59,9 @@ export const useUIStore = create<UIState>()(
 
       setLastQuickPaneEntry: text =>
         set({ lastQuickPaneEntry: text }, undefined, 'setLastQuickPaneEntry'),
+
+      setCodeWindowOpen: open =>
+        set({ codeWindowOpen: open }, undefined, 'setCodeWindowOpen'),
     }),
     {
       name: 'ui-store',

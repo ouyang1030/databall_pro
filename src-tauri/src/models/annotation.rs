@@ -9,9 +9,9 @@ use specta::Type;
 pub struct Annotation {
     pub id: String,
     pub project_id: String,
-    pub category: String,            // Phase
-    pub subcategory: Option<String>, // Subphase
-    pub label: String,               // Formation/Action
+    pub category: String,
+    pub subcategory: Option<String>,
+    pub label: String,
     pub start_frame: i32,
     pub end_frame: Option<i32>,
     pub coder_id: String,

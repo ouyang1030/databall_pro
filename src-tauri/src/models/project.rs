@@ -1,6 +1,6 @@
 //! Project model
 //!
-//! Represents a research project containing video, coding scheme, and annotations.
+//! Represents a research project containing video, code window layout, and annotations.
 
 use serde::{Deserialize, Serialize};
 use specta::Type;

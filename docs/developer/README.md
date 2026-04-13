@@ -1,6 +1,6 @@
 # Developer Documentation
 
-Technical documentation for building and extending this app. These docs describe established patterns and are intended for both human developers and AI coding agents.
+Technical documentation for building and extending Research — a Tauri-based video annotation desktop application. These docs describe established patterns and are intended for both human developers and AI coding agents.
 
 ## Architecture & Patterns
 
@@ -8,7 +8,7 @@ Technical documentation for building and extending this app. These docs describe
 | --------------------------------------------- | ------------------------------------------------------- |
 | [Architecture Guide](./architecture-guide.md) | High-level overview, mental models, system architecture |
 | [Rust Architecture](./rust-architecture.md)   | Rust module organization and patterns                   |
-| [State Management](./state-management.md)     | Three-layer state onion, Zustand, TanStack Query        |
+| [State Management](./state-management.md)     | Three-layer state onion, Zustand stores catalog         |
 | [Error Handling](./error-handling.md)         | Error propagation, user feedback, retry patterns        |
 
 ## Core Systems
@@ -18,9 +18,18 @@ Technical documentation for building and extending this app. These docs describe
 | [Command System](./command-system.md)         | Unified action dispatch, command registration   |
 | [Keyboard Shortcuts](./keyboard-shortcuts.md) | Global shortcut handling, platform modifiers    |
 | [Menus](./menus.md)                           | Native menu building with i18n                  |
-| [Quick Panes](./quick-panes.md)               | Multi-window quick entry pattern                |
+| [Cross-Window Sync](./cross-window-sync.md)   | Multi-window event system (Main ↔ Code Window)  |
 | [Tauri Commands](./tauri-commands.md)         | Type-safe Rust-TypeScript bridge (tauri-specta) |
 | [Tauri Plugins](./tauri-plugins.md)           | Plugin usage and configuration                  |
+
+## Feature Systems
+
+| Document                                      | Description                                           |
+| --------------------------------------------- | ----------------------------------------------------- |
+| [Code Window](./code-window.md)               | Button-based annotation window, unified data model    |
+| [Export System](./export-system.md)            | Fused data export, annotations-only export, CSV/JSON  |
+| [Tracking Data](./tracking-data.md)           | CSV import, epoch normalization, sync/drift, DuckDB   |
+| [Quick Panes](./quick-panes.md)               | Multi-window quick entry pattern                      |
 
 ## UI & UX
 

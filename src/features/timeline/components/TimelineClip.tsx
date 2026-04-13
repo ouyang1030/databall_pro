@@ -1,6 +1,7 @@
 import type { Annotation } from '@/lib/bindings'
 import { useMemo } from 'react'
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
+import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
 import { cn } from '@/lib/utils'
 import { Video } from 'lucide-react'
 
@@ -33,24 +34,21 @@ export function TimelineClip({
     onDoubleClick?.(annotation)
   }
 
-  // Try to find formation color from shortcuts map
-  // Note: shortcuts map is Key -> Context. We need to find by Label/Formation Name unfortunately
-  // if we don't store formation info in annotation.
-  // Annotation has `label` which is formation name.
-  // Ideally annotation should store color or we lookup.
-  // For now, let's just pick a color or look up if possible.
-  // Optimization: Create a lookup map (Name -> Color) in codeStore or compute it here memoized?
-  // Let's just generate a color hash from label for now if not found.
-
+  // Look up the real button color from codeWindowStore by matching label.
+  // Falls back to a stable hash-based color if no matching button is found.
+  const buttons = useCodeWindowStore(state => state.layout?.buttons)
   const color = useMemo(() => {
-    // Basic hash to color
+    const match = buttons?.find(b => b.label === annotation.label)
+    if (match) return match.color
+
+    // Fallback: deterministic hash color from label
     let hash = 0
     for (let i = 0; i < annotation.label.length; i++) {
       hash = annotation.label.charCodeAt(i) + ((hash << 5) - hash)
     }
     const c = (hash & 0x00ffffff).toString(16).toUpperCase()
     return '#' + '00000'.substring(0, 6 - c.length) + c
-  }, [annotation.label])
+  }, [annotation.label, buttons])
 
   const left = (annotation.startFrame / actualFps) * zoomLevel
   const width = annotation.endFrame

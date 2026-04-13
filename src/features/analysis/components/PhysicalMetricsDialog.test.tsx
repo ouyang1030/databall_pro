@@ -95,8 +95,8 @@ vi.mock('@/shared/stores/annotationStore', () => ({
   useAnnotationStore: vi.fn(selector => selector({ annotations: [] })),
 }))
 
-vi.mock('@/shared/stores/codeStore', () => ({
-  useCodeStore: vi.fn(selector => selector({ activeScheme: null })),
+vi.mock('@/shared/stores/codeWindowStore', () => ({
+  useCodeWindowStore: vi.fn(selector => selector({ layout: null })),
 }))
 
 vi.mock('@/shared/stores/playbackStore', () => ({

@@ -1,5 +1,4 @@
 import { useState } from 'react'
-import { invoke } from '@tauri-apps/api/core'
 import { open as openDialog } from '@tauri-apps/plugin-dialog'
 import { toast } from 'sonner'
 import { useProjectStore } from '@/shared/stores/projectStore'
@@ -33,7 +32,11 @@ export function useOpenProject(): UseOpenProjectReturn {
   const openProject = async (projectDir: string): Promise<Project | null> => {
     setIsOpening(true)
     try {
-      const project = await invoke<Project>('open_project', { projectDir })
+      const result = await commands.openProject(projectDir)
+      if (result.status === 'error') {
+        throw new Error(result.error.message)
+      }
+      const project = result.data
 
       // Check if video file exists
       const videoExists = await commands.checkVideoExists(project.videoPath)
@@ -63,11 +66,11 @@ export function useOpenProject(): UseOpenProjectReturn {
       resetTracking()
       initFromProject(project)
 
-      // Load Coding Scheme
-      const { fetchActiveScheme } = (
-        await import('@/shared/stores/codeStore')
-      ).useCodeStore.getState()
-      await fetchActiveScheme(projectDir)
+      // Load Code Window layout → builds keyboard shortcuts
+      const codeWindowStore = (
+        await import('@/shared/stores/codeWindowStore')
+      ).useCodeWindowStore.getState()
+      await codeWindowStore.loadLayout(projectDir)
 
       // Load annotations for this project
       const { loadAnnotations, clearAnnotations } = (

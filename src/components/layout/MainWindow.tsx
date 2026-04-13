@@ -1,17 +1,19 @@
 import { CommandPalette } from '@/components/command-palette/CommandPalette'
 import { AboutDialog } from '@/components/AboutDialog'
-import { useEffect } from 'react'
-import { getCurrentWindow } from '@tauri-apps/api/window'
-import { getPlatform } from '@/hooks/use-platform'
+import { useEffect, useRef } from 'react'
 
 import { WorkspaceLayout } from '@/components/layout/WorkspaceLayout'
 import { AppHeader } from '@/components/layout/AppHeader'
 import { StatusBar } from '@/shared/components/StatusBar'
 import { NewProjectDialog, WelcomeScreen } from '@/features/project'
 import { useProjectStore } from '@/shared/stores/projectStore'
+import { usePlaybackStore } from '@/shared/stores/playbackStore'
+import { useAnnotationStore } from '@/shared/stores/annotationStore'
 import { Toaster } from 'sonner'
 import { useTheme } from '@/hooks/use-theme'
 import { useMainWindowEventListeners } from '@/hooks/useMainWindowEventListeners'
+import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
+import { emitPlaybackSync, onAnnotationChanged, onLayoutChanged } from '@/lib/cross-window-sync'
 
 /**
  * Main application window - Research video annotation tool
@@ -25,12 +27,39 @@ export function MainWindow() {
   // Set up global event listeners (keyboard shortcuts, etc.)
   useMainWindowEventListeners()
 
-  // Make sure decorations are set on macOS via Rust or JS
-  // tauri_plugin_window_state sometimes caches the decorations: false state internally
+  // Broadcast playback frame to Code Window
+  const lastEmittedFrame = useRef(-1)
+  const currentFrame = usePlaybackStore(state => state.currentFrame)
+  const isPlaying = usePlaybackStore(state => state.isPlaying)
   useEffect(() => {
-    if (getPlatform() === 'macos') {
-      getCurrentWindow().setDecorations(true).catch(console.error)
+    if (currentFrame !== lastEmittedFrame.current) {
+      lastEmittedFrame.current = currentFrame
+      emitPlaybackSync({ currentFrame, isPlaying })
     }
+  }, [currentFrame, isPlaying])
+
+  // Listen for annotation changes from Code Window → reload annotations
+  useEffect(() => {
+    let unlisten: (() => void) | null = null
+    let cancelled = false
+    onAnnotationChanged(({ projectDir, projectId }) => {
+      useAnnotationStore.getState().loadAnnotations(projectDir, projectId)
+    }).then(fn => {
+      if (cancelled) fn(); else unlisten = fn
+    }).catch(() => {})
+    return () => { cancelled = true; unlisten?.() }
+  }, [])
+
+  // Listen for layout changes from Code Window → reload shortcuts
+  useEffect(() => {
+    let unlisten: (() => void) | null = null
+    let cancelled = false
+    onLayoutChanged(({ projectDir }) => {
+      useCodeWindowStore.getState().loadLayout(projectDir)
+    }).then(fn => {
+      if (cancelled) fn(); else unlisten = fn
+    }).catch(() => {})
+    return () => { cancelled = true; unlisten?.() }
   }, [])
 
   return (

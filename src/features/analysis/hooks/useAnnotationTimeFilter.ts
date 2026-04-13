@@ -2,13 +2,13 @@
  * Shared hook for annotation-based time range filtering.
  *
  * Used by PhysicalMetricsDialog and PlayerHeatmapDialog to filter analysis
- * by coding scheme annotations (Category → Subcategory → Label).
+ * by code window button annotations (Category → Subcategory → Label).
  *
  * Returns time ranges in **seconds** (data time, after sync transform).
  */
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useMemo } from 'react'
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
-import { useCodeStore } from '@/shared/stores/codeStore'
+import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import { useTrackingStore } from '@/shared/stores/trackingStore'
 
@@ -19,7 +19,7 @@ export interface AnnotationTimeFilter {
   setCategoryFilter: (v: string) => void
   setSubcategoryFilter: (v: string) => void
   setLabelFilter: (v: string) => void
-  /** Available category names from the active coding scheme */
+  /** Available category names from the code window buttons */
   categories: string[]
   /** Subcategories for the selected category */
   subcategories: string[]
@@ -36,7 +36,7 @@ export interface AnnotationTimeFilter {
 
 export function useAnnotationTimeFilter(): AnnotationTimeFilter {
   const annotations = useAnnotationStore(state => state.annotations)
-  const activeScheme = useCodeStore(state => state.activeScheme)
+  const buttons = useCodeWindowStore(state => state.layout?.buttons)
   const fps = usePlaybackStore(state => state.fps)
   const syncOffset = useTrackingStore(state => state.syncOffset)
   const driftRate = useTrackingStore(state => state.driftRate)
@@ -45,23 +45,29 @@ export function useAnnotationTimeFilter(): AnnotationTimeFilter {
   const [subcategoryFilter, setSubcategoryFilter] = useState<string>('all')
   const [labelFilter, setLabelFilter] = useState<string>('all')
 
-  // Derive filter options from coding scheme
-  const categories = activeScheme?.phases.map(p => p.name) ?? []
+  // Derive filter options from code window buttons
+  const categories = useMemo(() => {
+    if (!buttons) return []
+    const unique = new Set(buttons.map(b => b.category))
+    return [...unique]
+  }, [buttons])
 
-  const subcategories =
-    categoryFilter !== 'all'
-      ? (activeScheme?.phases
-          .find(p => p.name === categoryFilter)
-          ?.subphases.map(s => s.name) ?? [])
-      : []
+  const subcategories = useMemo(() => {
+    if (!buttons || categoryFilter === 'all') return []
+    const filtered = buttons.filter(b => b.category === categoryFilter)
+    const unique = new Set(
+      filtered.map(b => b.subcategory).filter((s): s is string => s !== null)
+    )
+    return [...unique]
+  }, [buttons, categoryFilter])
 
-  const labels =
-    subcategoryFilter !== 'all'
-      ? (activeScheme?.phases
-          .find(p => p.name === categoryFilter)
-          ?.subphases.find(s => s.name === subcategoryFilter)
-          ?.formations.map(f => f.name) ?? [])
-      : []
+  const labels = useMemo(() => {
+    if (!buttons || subcategoryFilter === 'all') return []
+    const filtered = buttons.filter(
+      b => b.category === categoryFilter && b.subcategory === subcategoryFilter
+    )
+    return filtered.map(b => b.label)
+  }, [buttons, categoryFilter, subcategoryFilter])
 
   const computeTimeRanges = useCallback((): [number, number][] | null => {
     if (

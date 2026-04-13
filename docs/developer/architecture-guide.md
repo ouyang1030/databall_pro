@@ -1,6 +1,6 @@
 # Architecture Guide
 
-High-level architectural overview and mental models for this app.
+High-level architectural overview and mental models for Research — a Tauri-based video annotation desktop application.
 
 ## Philosophy
 
@@ -9,6 +9,10 @@ High-level architectural overview and mental models for this app.
 3. **Performance by Design** - Patterns that prevent common performance pitfalls
 4. **Security First** - Built-in security patterns for file system operations
 5. **Extensible Foundation** - Easy to add new features without refactoring
+
+## Application Overview
+
+Research is a multi-window desktop app for video annotation and movement data analysis. The main window provides video playback, timeline editing, pitch visualization, and annotation management. A separate Code Window provides a button-based annotation interface.
 
 ## Mental Models
 
@@ -64,8 +68,6 @@ This decouples UI triggers from implementations and enables consistent behavior.
 
 ## Pattern Dependencies
 
-Understanding how patterns work together:
-
 ```
 Command System
 ├── Depends on: State Management (context)
@@ -81,6 +83,11 @@ Event-Driven Bridge
 ├── Enables: Rust-React communication
 ├── Supports: Security (validation in Rust)
 └── Foundation for: Menus, Updates, Notifications
+
+Cross-Window Sync
+├── Enables: Code Window ↔ Main Window communication
+├── Uses: Tauri global events (emit/listen)
+└── Foundation for: Annotation sync, playback control
 ```
 
 ## Core Systems
@@ -90,67 +97,228 @@ Event-Driven Bridge
 | Command System       | [command-system.md](./command-system.md)         |
 | Keyboard Shortcuts   | [keyboard-shortcuts.md](./keyboard-shortcuts.md) |
 | Native Menus         | [menus.md](./menus.md)                           |
-| Quick Panes          | [quick-panes.md](./quick-panes.md)               |
+| Cross-Window Sync    | [cross-window-sync.md](./cross-window-sync.md)   |
 | Data Persistence     | [data-persistence.md](./data-persistence.md)     |
+| Export System        | [export-system.md](./export-system.md)           |
 | Internationalization | [i18n-patterns.md](./i18n-patterns.md)           |
 | Cross-Platform       | [cross-platform.md](./cross-platform.md)         |
 
 ## Component Hierarchy
 
+### Main Window
+
 ```
 MainWindow (Top-level orchestrator)
-├── TitleBar (Window controls + toolbar)
-├── LeftSidebar (Collapsible panel)
-├── MainWindowContent (Primary content area)
-├── RightSidebar (Collapsible panel)
+├── AppHeader (Title bar + toolbar)
+│   ├── MacOSWindowControls / WindowsWindowControls
+│   ├── Settings dropdown (Project Settings, Import Scheme, Import Tracking, Preferences)
+│   ├── Export dropdown (Fused Data, Annotations Only)
+│   └── Code Window button (opens independent window)
+├── WelcomeScreen (shown when no project open)
+│   ├── RecentProjectsList
+│   ├── New Project button
+│   └── Open Project button
+├── WorkspaceLayout (shown when project is open)
+│   ├── Top Zone (horizontal split)
+│   │   ├── VideoPanel (video player + controls)
+│   │   └── PitchPanel (2D pitch visualization)
+│   ├── Timeline Zone
+│   │   └── TimelinePanel
+│   │       ├── TimelineRuler (frame/time scale)
+│   │       ├── TrackLabels (annotation category labels)
+│   │       ├── TimelineTracks (annotation clips per track)
+│   │       ├── GapLayer (tracking data gaps overlay)
+│   │       └── Playhead (current frame indicator)
+│   └── Details Zone (collapsible)
+│       └── DetailsPanel (annotation editing)
+├── StatusBar (application state display)
 └── Global Overlays
-    ├── PreferencesDialog (Settings)
     ├── CommandPalette (Cmd+K)
-    └── Toaster (Notifications)
+    ├── AboutDialog
+    ├── NewProjectDialog
+    └── Toaster (notifications)
+```
+
+### Code Window (Independent Window)
+
+```
+CodeWindowPanel (standalone window)
+├── Toolbar
+│   ├── Edit/Use mode toggle
+│   ├── Add button (edit mode only)
+│   └── Template button (edit mode only)
+├── Canvas
+│   ├── CodeButton[] (draggable, percentage-positioned)
+│   └── ButtonPropertiesPanel (edit mode overlay)
+└── Keyboard listeners (Space, Arrow keys → cross-window events)
 ```
 
 ## File Organization
 
 ```
-locales/                  # Translation JSON files
+locales/                      # Translation JSON files (en, zh, de, fr, es)
 src/
+├── app/
+│   ├── providers/            # React context providers
+│   └── routes/               # App routing
 ├── components/
-│   ├── layout/          # Layout components (MainWindow, sidebars)
-│   ├── command-palette/ # Command palette system
-│   ├── preferences/     # Preferences dialog system
-│   └── ui/              # Shadcn UI components
-├── hooks/               # Custom React hooks
-├── i18n/                # Internationalization config
+│   ├── layout/               # MainWindow, WorkspaceLayout, AppHeader
+│   ├── command-palette/      # Command palette system
+│   ├── titlebar/             # Window controls (macOS, Windows)
+│   └── ui/                   # Shadcn UI components
+├── features/                 # Feature-based modules
+│   ├── annotation/           # Annotation system
+│   │   ├── components/       #   DetailsPanel, ImportSchemeDialog, ClipPreviewDialog
+│   │   ├── hooks/            #   useAnnotationShortcuts, useAnnotationEditing
+│   │   ├── types/
+│   │   └── utils/
+│   ├── codewindow/           # Code Window system
+│   │   ├── components/       #   CodeWindowPanel, CodeButton, ButtonPropertiesPanel
+│   │   └── hooks/
+│   ├── video/                # Video playback
+│   │   ├── components/       #   VideoPanel
+│   │   ├── hooks/
+│   │   └── utils/
+│   ├── timeline/             # Timeline display and interaction
+│   │   ├── components/       #   TimelinePanel, TimelineClip, Playhead, etc.
+│   │   ├── hooks/
+│   │   ├── stores/
+│   │   └── utils/
+│   ├── pitch/                # Pitch/field visualization
+│   │   ├── components/       #   PitchPanel, PitchCanvas
+│   │   ├── hooks/
+│   │   ├── stores/
+│   │   └── utils/
+│   ├── sync/                 # Tracking data sync
+│   │   ├── components/       #   SyncControls
+│   │   └── utils/            #   Interpolation algorithms
+│   ├── export/               # Data export
+│   │   ├── components/       #   DataExportDialog, VideoExportDialog
+│   │   └── types/
+│   ├── analysis/             # Analysis tools
+│   │   ├── components/       #   ReliabilityDialog, PlayerHeatmapDialog, PhysicalMetricsDialog
+│   │   ├── hooks/
+│   │   └── utils/
+│   ├── project/              # Project management
+│   │   ├── components/       #   NewProjectDialog, ProjectSettingsDialog, WelcomeScreen
+│   │   ├── hooks/            #   useOpenProject, useCreateProject
+│   │   └── types/
+│   └── import/               # Data import
+├── hooks/                    # Global custom React hooks
+├── i18n/                     # Internationalization config
 ├── lib/
-│   ├── commands/        # Command system implementation
-│   └── menu.ts          # Native menu builder with i18n
-├── services/            # TanStack Query + Tauri integration
-├── store/               # Zustand stores
-└── types/               # Shared TypeScript types
+│   ├── commands/             # Command system implementation
+│   ├── cross-window-sync.ts  # Cross-window event system
+│   ├── bindings.ts           # tauri-specta generated bindings
+│   ├── logger.ts             # Logging utility
+│   └── menu.ts               # Native menu builder
+├── shared/
+│   ├── stores/               # Zustand global stores
+│   │   ├── projectStore.ts
+│   │   ├── playbackStore.ts
+│   │   ├── annotationStore.ts
+│   │   ├── codeWindowStore.ts
+│   │   ├── trackingStore.ts
+│   │   └── undoStore.ts
+│   └── components/           # Shared UI components (StatusBar, etc.)
+├── store/
+│   └── ui-store.ts           # UI state (dialogs, panels)
+└── types/                    # Shared TypeScript types
+
+src-tauri/
+├── src/
+│   ├── commands/             # Tauri command handlers
+│   │   ├── annotation.rs     #   CRUD annotations (SQLite)
+│   │   ├── code_window.rs    #   Load/save code-window.json
+│   │   ├── export.rs         #   Fused data & annotations export
+│   │   ├── gaps.rs           #   Tracking data gap detection
+│   │   ├── project.rs        #   Project create/open/update
+│   │   ├── tracking.rs       #   CSV import, data loading
+│   │   ├── video.rs          #   Video file operations
+│   │   └── ...
+│   ├── models/               # Data models (Rust structs + specta)
+│   │   ├── annotation.rs
+│   │   ├── code_window.rs
+│   │   ├── project.rs
+│   │   └── tracking.rs
+│   ├── db/
+│   │   ├── sqlite.rs         #   SQLite (annotations, project metadata)
+│   │   └── duckdb.rs         #   DuckDB (tracking data — high-performance analytics)
+│   ├── parsers/              # CSV parsers for tracking data
+│   └── lib.rs                # App setup, command registration
+├── capabilities/             # Tauri v2 permission capabilities
+└── tauri.conf.json           # Tauri configuration
 ```
 
 ## Multi-Window Architecture
 
-Tauri applications can have multiple windows, each running a separate JavaScript context. Windows cannot share React state directly.
+This app uses two windows:
 
-**Key patterns:**
+1. **Main Window** (`main`) — Full workspace with video, timeline, pitch, details
+2. **Code Window** (`code-window`) — Independent annotation button panel
 
-1. **Separate entry points** - Each window has its own HTML file and React root
-2. **Event-based communication** - Use Tauri events to communicate between windows
-3. **Window reuse** - Create windows once at startup, then show/hide as needed
-4. **Theme synchronization** - Emit theme changes so all windows stay in sync
+### Key Constraints
+
+- **Zustand stores are NOT shared** across Tauri webview windows — each window has its own JavaScript context
+- **Tauri global events** bridge the gap via `emit()` / `listen()`
+- Each window has its own HTML entry point and React root
+
+### Cross-Window Communication
+
+Defined in `src/lib/cross-window-sync.ts`:
+
+| Event | Direction | Purpose |
+|-------|-----------|---------|
+| `cross:playback-sync` | Main → Code Window | Broadcast current frame and playing state |
+| `cross:toggle-playback` | Code Window → Main | Request play/pause toggle |
+| `cross:step-frame` | Code Window → Main | Request frame step (forward/backward) |
+| `cross:annotation-changed` | Code Window → Main | Notify annotation created/ended |
+| `cross:layout-changed` | Code Window → Main | Notify button layout changed (shortcuts updated) |
+
+### Async Listener Cleanup Pattern
+
+All cross-window event listeners use a `cancelled` flag pattern to handle the race condition where the component unmounts before the async `listen()` promise resolves:
 
 ```typescript
-// Window A: emit event
-await emit('data-updated', { value: 'new data' })
-
-// Window B: listen and react
-listen('data-updated', ({ payload }) => {
-  setData(payload.value)
-})
+useEffect(() => {
+  let unlisten: (() => void) | null = null
+  let cancelled = false
+  onSomeEvent((payload) => {
+    // handle event
+  }).then(fn => {
+    if (cancelled) fn(); else unlisten = fn
+  }).catch(() => {})
+  return () => { cancelled = true; unlisten?.() }
+}, [])
 ```
 
-See [quick-panes.md](./quick-panes.md) for a complete implementation example.
+## Data Architecture
+
+### Dual Database Strategy
+
+| Database | Engine | Purpose |
+|----------|--------|---------|
+| `project.sqlite` | SQLite | Annotations, project metadata, coding scheme |
+| DuckDB (in-memory) | DuckDB | Tracking data (high-performance columnar analytics) |
+
+### Tracking Data Flow
+
+```
+CSV File → parse_csv_tracking() → Normalize (subtract epoch) → DuckDB
+                                                                  ↓
+Export ← Add epoch back ← DuckDB query ← Interpolation ← Video time conversion
+```
+
+### Annotation Data Flow
+
+```
+User Action (button/keyboard)
+  → annotationStore.addAnnotation()
+    → commands.createAnnotation() [Tauri IPC]
+      → SQLite INSERT
+        → Emit cross-window event (if from Code Window)
+          → Main window reloads annotations
+```
 
 ## Security Architecture
 
@@ -160,39 +328,11 @@ Tauri v2 uses a permission-based capabilities system. Each window only gets the 
 
 **Location:** `src-tauri/capabilities/default.json`
 
-```json
-{
-  "identifier": "main-capability",
-  "windows": ["main"],
-  "permissions": ["core:window:allow-minimize", "fs:default"]
-}
-```
-
 **Key rules:**
 
 - Use specific window labels, not `["*"]`
 - Only add permissions actually needed
 - Remote content (if any) should have minimal permissions
-
-### Content Security Policy
-
-CSP prevents XSS attacks. Configuration is in `src-tauri/tauri.conf.json`.
-
-**Rules:**
-
-- Never load scripts from CDNs - bundle everything locally
-- Avoid `'unsafe-eval'` unless absolutely necessary
-- Images: restrict to specific domains when possible
-
-### Secure Storage
-
-| Data Type       | Storage                       | Security Level |
-| --------------- | ----------------------------- | -------------- |
-| API tokens/keys | OS keychain (`keyring` crate) | High           |
-| App preferences | App data directory (JSON)     | Medium         |
-| User content    | App data directory/SQLite     | Medium         |
-
-Never store sensitive tokens in `tauri-plugin-store` (plain JSON on disk). See [external-apis.md](./external-apis.md) for keychain patterns.
 
 ### Rust-First Security
 
@@ -202,16 +342,6 @@ All file operations happen in Rust with built-in validation:
 fn is_blocked_directory(path: &Path) -> bool {
     let blocked_patterns = ["/System/", "/usr/", "/etc/", "/.ssh/"];
     blocked_patterns.iter().any(|pattern| path.starts_with(pattern))
-}
-```
-
-### Input Sanitization
-
-```rust
-pub fn sanitize_filename(filename: &str) -> String {
-    filename.chars()
-        .filter(|c| !['/', '\\', ':', '*', '?', '"', '<', '>', '|'].contains(c))
-        .collect()
 }
 ```
 
@@ -233,7 +363,7 @@ All Tauri commands use [tauri-specta](https://github.com/specta-rs/tauri-specta)
 
 ```typescript
 // ✅ GOOD: Type-safe with autocomplete
-import { commands } from '@/lib/tauri-bindings'
+import { commands } from '@/lib/bindings'
 
 const result = await commands.loadPreferences()
 if (result.status === 'ok') {
@@ -265,12 +395,15 @@ See [static-analysis.md](./static-analysis.md) for all tools included.
 | Store subscription in callbacks | Causes render cascades              | Use `getState()` pattern      |
 | Skipping input validation       | Security vulnerabilities            | Always validate in Rust       |
 | Magic/implicit patterns         | Hard for AI and humans to follow    | Prefer explicit, clear code   |
+| Sharing Zustand across windows  | JS contexts are isolated            | Use cross-window events       |
+| Missing cancelled flag          | Race condition in async listeners   | Use cancelled flag pattern    |
 
 ## Adding New Features
 
 1. **Commands** - Add to appropriate command group file
 2. **State** - Choose appropriate layer (useState/Zustand/TanStack Query)
-3. **UI** - Follow component architecture
+3. **UI** - Follow component architecture, place in appropriate `features/` module
 4. **Persistence** - Use established [data-persistence.md](./data-persistence.md) patterns
-5. **Testing** - Add tests following [testing.md](./testing.md) patterns
-6. **Documentation** - Update relevant docs
+5. **Cross-Window** - If the feature spans windows, add events to `cross-window-sync.ts`
+6. **Testing** - Add tests following [testing.md](./testing.md) patterns
+7. **Documentation** - Update relevant docs

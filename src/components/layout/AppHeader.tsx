@@ -1,4 +1,4 @@
-import { Share, FileJson, Video, Settings, Activity, Flame } from 'lucide-react'
+import { Share, FileJson, Video, Settings, Activity, Flame, LayoutGrid } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 
@@ -20,6 +20,7 @@ import { ReliabilityDialog } from '@/features/analysis/components/ReliabilityDia
 import { PhysicalMetricsDialog } from '@/features/analysis/components/PhysicalMetricsDialog'
 import { PlayerHeatmapDialog } from '@/features/analysis/components/PlayerHeatmapDialog'
 import { useState } from 'react'
+import { openCodeWindow } from '@/lib/code-window'
 
 export function AppHeader() {
   const { t } = useTranslation()
@@ -146,6 +147,15 @@ export function AppHeader() {
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-8 w-8 text-zinc-400 hover:text-zinc-100"
+              title={t('menu.codeWindow', { defaultValue: 'Code Window' })}
+              onClick={() => openCodeWindow()}
+            >
+              <LayoutGrid className="h-4 w-4" />
+            </Button>
           </div>
         )}
 

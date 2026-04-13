@@ -72,19 +72,19 @@ export function MacOSWindowControls({
     }
 
     let tauriUnlisten: (() => void) | null = null
+    let cancelled = false
     setupTauriFocusListener().then(unlisten => {
-      tauriUnlisten = unlisten
+      if (cancelled) unlisten?.(); else tauriUnlisten = unlisten
     })
 
     // Cleanup event listeners
     return () => {
+      cancelled = true
       window.removeEventListener('keydown', handleAltKeyDown)
       window.removeEventListener('keyup', handleAltKeyUp)
       window.removeEventListener('focus', handleWindowFocus)
       window.removeEventListener('blur', handleWindowBlur)
-      if (tauriUnlisten) {
-        tauriUnlisten()
-      }
+      tauriUnlisten?.()
     }
   }, [])
 

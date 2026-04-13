@@ -9,6 +9,7 @@ use uuid::Uuid;
 use crate::db::{DuckDb, SqliteDb};
 use crate::error::{AppError, AppResult};
 use crate::models::{CreateProjectInput, Project};
+use crate::utils::path::validate_path;
 
 /// Marker file name to identify research project folders
 const PROJECT_MARKER: &str = ".research-project";
@@ -54,21 +55,9 @@ pub async fn create_project(
     let marker_path = project_dir.join(PROJECT_MARKER);
     fs::write(&marker_path, &project_id)?;
 
-    // Copy coding scheme if provided
-    let scheme_dest = if let Some(ref scheme_path) = input.scheme_path {
-        let src_path = PathBuf::from(scheme_path);
-        if !src_path.exists() {
-            return Err(AppError::FileNotFound(format!(
-                "Coding scheme not found: {}",
-                scheme_path
-            )));
-        }
-        let dest_path = project_dir.join("coding-scheme.json");
-        fs::copy(&src_path, &dest_path)?;
-        Some(dest_path.to_string_lossy().to_string())
-    } else {
-        None
-    };
+    // scheme_path column kept for backward compatibility but no longer used.
+    // Code window layout is now managed entirely via code-window.json on the frontend.
+    let scheme_dest: Option<String> = None;
 
     // Initialize SQLite database
     let sqlite_path = project_dir.join("project.sqlite");
@@ -117,7 +106,7 @@ pub async fn open_project(
     duckdb: State<'_, DuckDb>,
     project_dir: String,
 ) -> AppResult<Project> {
-    let project_dir = PathBuf::from(&project_dir);
+    let project_dir = validate_path(&project_dir)?;
 
     log::info!("Attempting to open project at: {:?}", project_dir);
 
@@ -220,10 +209,11 @@ pub async fn update_project_video_path(
     project_dir: String,
     new_video_path: String,
 ) -> AppResult<Project> {
-    let project_dir = PathBuf::from(&project_dir);
+    let project_dir = validate_path(&project_dir)?;
+    let new_video_canonical = validate_path(&new_video_path)?;
 
     // Validate new video path exists
-    if !PathBuf::from(&new_video_path).exists() {
+    if !new_video_canonical.exists() {
         return Err(AppError::FileNotFound(format!(
             "Video file not found: {}",
             new_video_path
@@ -298,7 +288,7 @@ pub async fn update_project_sync_offset(
     offset_ms: f64,
     drift_rate: Option<f64>,
 ) -> AppResult<Project> {
-    let project_dir = PathBuf::from(&project_dir);
+    let project_dir = validate_path(&project_dir)?;
 
     // Check for marker file
     let marker_path = project_dir.join(PROJECT_MARKER);
@@ -372,7 +362,7 @@ pub async fn update_project_state(
     video_time: f64,
     zoom: f64,
 ) -> AppResult<()> {
-    let project_dir = PathBuf::from(&project_dir);
+    let project_dir = validate_path(&project_dir)?;
 
     // Open SQLite database
     let sqlite_path = project_dir.join("project.sqlite");
@@ -401,7 +391,7 @@ pub async fn update_project_metadata(
     description: Option<String>,
     keywords: Option<String>,
 ) -> AppResult<Project> {
-    let project_dir = PathBuf::from(&project_dir);
+    let project_dir = validate_path(&project_dir)?;
     let sqlite_path = project_dir.join("project.sqlite");
 
     if !sqlite_path.exists() {

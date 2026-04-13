@@ -1,15 +1,17 @@
 import { Button } from '@/components/ui/button'
 import { FileUp, Loader2 } from 'lucide-react'
-import { useCodeStore } from '@/shared/stores/codeStore'
+import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
 import { useProjectStore } from '@/shared/stores/projectStore'
 import { open } from '@tauri-apps/plugin-dialog'
+import { readTextFile } from '@tauri-apps/plugin-fs'
 import { logger } from '@/lib/logger'
 import { toast } from 'sonner'
+import { useState } from 'react'
+import type { CodeWindowLayout } from '@/lib/bindings'
 
 export function ImportSchemeDialog() {
   const currentProject = useProjectStore(state => state.currentProject)
-  const importScheme = useCodeStore(state => state.importScheme)
-  const isLoading = useCodeStore(state => state.isLoading)
+  const [isLoading, setIsLoading] = useState(false)
 
   const handleImport = async () => {
     if (!currentProject) {
@@ -18,44 +20,39 @@ export function ImportSchemeDialog() {
     }
 
     try {
-      logger.info('Opening file dialog for scheme import')
       const selected = await open({
-        filters: [
-          {
-            name: 'JSON Scheme',
-            extensions: ['json'],
-          },
-        ],
+        filters: [{ name: 'JSON', extensions: ['json'] }],
         multiple: false,
         directory: false,
       })
 
-      logger.info('File dialog result', { selected })
+      if (!selected || typeof selected !== 'string') return
 
-      if (selected && typeof selected === 'string') {
-        logger.info('Importing scheme', {
-          projectDir: currentProject.projectDir,
-          jsonPath: selected,
+      setIsLoading(true)
+      const projectDir = currentProject.projectDir
+
+      // Read file and validate format
+      const content = await readTextFile(selected)
+      const parsed = JSON.parse(content)
+
+      if (Array.isArray(parsed.buttons)) {
+        // Code Window Layout format
+        const layout = parsed as CodeWindowLayout
+        useCodeWindowStore.getState().setLayout(layout)
+        await useCodeWindowStore.getState().saveLayout(projectDir)
+        toast.success('Code Window Layout Imported', {
+          description: `Loaded ${layout.buttons.length} buttons`,
         })
-        await importScheme(currentProject.projectDir, selected)
-
-        // Check result from store
-        const storeError = useCodeStore.getState().error
-        const storeScheme = useCodeStore.getState().activeScheme
-
-        if (storeError) {
-          toast.error('Import Failed', { description: storeError })
-        } else if (storeScheme) {
-          toast.success('Scheme Imported', {
-            description: `Loaded "${storeScheme.name}" with ${storeScheme.phases.length} phases`,
-          })
-        }
       } else {
-        logger.info('File dialog cancelled')
+        toast.error('Import Failed', {
+          description: 'Unrecognized JSON format. Expected a code window layout with a "buttons" array.',
+        })
       }
     } catch (err) {
-      logger.error('Failed to open file dialog', { error: err })
-      toast.error('Failed to open file dialog', { description: String(err) })
+      logger.error('Failed to import', { error: err })
+      toast.error('Import Failed', { description: String(err) })
+    } finally {
+      setIsLoading(false)
     }
   }
 
@@ -68,7 +65,7 @@ export function ImportSchemeDialog() {
       className="h-6 w-6 p-0"
       onClick={handleImport}
       disabled={isLoading}
-      title="Import Coding Scheme"
+      title="Import Code Window Layout"
     >
       {isLoading ? (
         <Loader2 className="h-3 w-3 animate-spin" />

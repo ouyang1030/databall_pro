@@ -116,24 +116,28 @@ export function ClipPreviewDialog({
         true
       )
 
-      // Regenerate clip with new frames
-      await generateClipForAnnotation(
-        currentProject.projectDir,
-        currentProject.videoPath,
-        annotation.id,
-        annotation.category,
-        editStartFrame,
-        editEndFrame,
-        fps
-      )
+      // Only regenerate clip if one already exists
+      if (annotation.clipPath) {
+        await generateClipForAnnotation(
+          currentProject.projectDir,
+          currentProject.videoPath,
+          annotation.id,
+          annotation.category,
+          editStartFrame,
+          editEndFrame,
+          fps
+        )
+        toast.success('Frames updated & clip regenerated')
+      } else {
+        toast.success('Frames updated')
+      }
 
-      toast.success('Clip updated successfully')
       setIsEditing(false)
     } catch (err) {
       const message =
-        err instanceof Error ? err.message : 'Failed to update clip'
-      logger.error('Failed to update clip', { error: err })
-      toast.error('Failed to update clip', {
+        err instanceof Error ? err.message : 'Failed to update'
+      logger.error('Failed to update annotation frames', { error: err })
+      toast.error('Failed to update', {
         description: message,
       })
     } finally {
@@ -264,7 +268,11 @@ export function ClipPreviewDialog({
                   ) : (
                     <RefreshCw className="h-4 w-4 mr-1" />
                   )}
-                  {isRegenerating ? 'Regenerating...' : 'Save & Regenerate'}
+                  {isRegenerating
+                    ? 'Saving...'
+                    : annotation.clipPath
+                      ? 'Save & Regenerate'
+                      : 'Save Frames'}
                 </Button>
               </div>
             </div>

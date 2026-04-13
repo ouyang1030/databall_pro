@@ -18,6 +18,7 @@ import { useProjectStore } from '@/shared/stores/projectStore'
 import { logger } from '@/lib/logger'
 import { notifications } from '@/lib/notifications'
 import { getPlatform } from '@/hooks/use-platform'
+import { openCodeWindow } from '@/lib/code-window'
 
 const APP_NAME = 'Databallpro'
 
@@ -150,6 +151,18 @@ export async function buildAppMenu(): Promise<Menu> {
       ],
     })
 
+    // Code Menu
+    const codeSubmenu = await Submenu.new({
+      text: t('menu.code', { defaultValue: 'Code' }),
+      items: [
+        await MenuItem.new({
+          id: 'code-window',
+          text: t('menu.codeWindow', { defaultValue: 'Code Window' }),
+          action: () => openCodeWindow(),
+        }),
+      ],
+    })
+
     // Edit Menu
     const editSubmenu = await Submenu.new({
       text: t('menu.edit'),
@@ -205,7 +218,7 @@ export async function buildAppMenu(): Promise<Menu> {
 
     // Build the complete menu
     const menu = await Menu.new({
-      items: [appSubmenu, fileSubmenu, editSubmenu, windowSubmenu],
+      items: [appSubmenu, fileSubmenu, codeSubmenu, editSubmenu, windowSubmenu],
     })
 
     // Set as the application menu

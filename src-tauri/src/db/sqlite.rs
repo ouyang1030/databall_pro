@@ -111,20 +111,6 @@ impl SqliteDb {
             [],
         )?;
 
-        log::info!("Creating coding_schemes table...");
-        self.conn.execute(
-            r#"
-            CREATE TABLE IF NOT EXISTS coding_schemes (
-                id TEXT PRIMARY KEY,
-                name TEXT NOT NULL,
-                version TEXT,
-                structure TEXT NOT NULL, -- JSON
-                created_at TEXT NOT NULL DEFAULT (datetime('now'))
-            );
-            "#,
-            [],
-        )?;
-
         log::info!("Schema tables created successfully.");
 
         // Migration: Add notes and tags columns if they don't exist (for existing databases)

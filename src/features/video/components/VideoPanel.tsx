@@ -28,6 +28,7 @@ import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import { useProjectStore } from '@/shared/stores/projectStore'
 import { convertFileSrc } from '@tauri-apps/api/core'
 import { logger } from '@/lib/logger'
+import { onTogglePlayback, onStepFrame } from '@/lib/cross-window-sync'
 import { VideoTrimDialog } from './VideoTrimDialog'
 
 // Format duration in HH:MM:SS or MM:SS
@@ -225,11 +226,11 @@ export function VideoPanel() {
           break
         case 'KeyL':
           e.preventDefault()
-          seekToFrame(currentFrame + 10) // +10 frames
+          seekToFrame(usePlaybackStore.getState().currentFrame + 10)
           break
         case 'KeyJ':
           e.preventDefault()
-          seekToFrame(currentFrame - 10) // -10 frames
+          seekToFrame(usePlaybackStore.getState().currentFrame - 10)
           break
       }
     }
@@ -242,8 +243,26 @@ export function VideoPanel() {
     stepForward,
     stepBackward,
     seekToFrame,
-    currentFrame,
   ])
+
+  // Listen for playback controls from Code Window
+  useEffect(() => {
+    let unlistenToggle: (() => void) | null = null
+    let unlistenStep: (() => void) | null = null
+    let cancelled = false
+    onTogglePlayback(() => {
+      togglePlayPause()
+    }).then(fn => {
+      if (cancelled) fn(); else unlistenToggle = fn
+    }).catch(() => {})
+    onStepFrame((direction) => {
+      if (direction === 'forward') stepForward()
+      else stepBackward()
+    }).then(fn => {
+      if (cancelled) fn(); else unlistenStep = fn
+    }).catch(() => {})
+    return () => { cancelled = true; unlistenToggle?.(); unlistenStep?.() }
+  }, [togglePlayPause, stepForward, stepBackward])
 
   // Handle Context Menu
   const handleContextMenu = async (e: React.MouseEvent) => {

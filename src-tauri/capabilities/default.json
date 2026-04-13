@@ -2,9 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Capability for the main window",
-  "windows": [
-    "main"
-  ],
+  "windows": ["main"],
   "permissions": [
     "core:default",
     "core:window:allow-minimize",
@@ -29,9 +27,10 @@
     {
       "identifier": "fs:scope",
       "allow": [
-        {
-          "path": "**"
-        }
+        { "path": "$APPDATA/**" },
+        { "path": "$APPLOG/**" },
+        { "path": "$HOME/**" },
+        { "path": "$RESOURCE/**" }
       ]
     },
     "log:default",
@@ -41,9 +40,5 @@
     "global-shortcut:default",
     "updater:default"
   ],
-  "platforms": [
-    "macOS",
-    "windows",
-    "linux"
-  ]
+  "platforms": ["macOS", "windows", "linux"]
 }

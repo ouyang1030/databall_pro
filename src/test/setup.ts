@@ -44,9 +44,8 @@ global.ResizeObserver = class ResizeObserver {
 
 // Mock Tauri APIs for tests
 vi.mock('@tauri-apps/api/event', () => ({
-  listen: vi.fn().mockResolvedValue(() => {
-    // Mock unlisten function
-  }),
+  listen: vi.fn().mockResolvedValue(() => {}),
+  emit: vi.fn().mockResolvedValue(undefined),
 }))
 
 vi.mock('@tauri-apps/plugin-updater', () => ({

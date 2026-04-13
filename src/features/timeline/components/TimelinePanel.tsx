@@ -150,19 +150,13 @@ export function TimelinePanel() {
     }
   }
 
-  // Double-click on clip to show preview
+  // Double-click on clip to open edit/preview dialog
   const handleClipDoubleClick = useCallback(
     (annotation: Annotation) => {
-      if (annotation.clipPath) {
-        setSelectedClipAnnotation(annotation)
-        setClipPreviewOpen(true)
-      } else {
-        toast.info(t('timeline.noClip'), {
-          description: t('timeline.noClipDescription'),
-        })
-      }
+      setSelectedClipAnnotation(annotation)
+      setClipPreviewOpen(true)
     },
-    [t]
+    []
   )
 
   return (

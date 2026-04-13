@@ -3,10 +3,10 @@ use crate::db::SqliteDb;
 use crate::error::AppResult;
 use crate::models::{PlayerPhysicalMetrics, Project, TeamDistanceTimeSeries, TrackingFrame};
 use crate::parsers::csv::parse_csv_tracking;
+use crate::utils::path::validate_path;
 use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::Read;
-use std::path::PathBuf;
 use tauri::{State, Window};
 
 #[tauri::command]
@@ -20,8 +20,11 @@ pub async fn import_tracking_csv(
     let start = std::time::Instant::now();
     log::info!("Starting tracking data import from: {}", csv_path);
 
-    let project_dir = PathBuf::from(&project.project_dir);
+    // Validate paths to prevent traversal attacks
+    let csv_canonical = validate_path(&csv_path)?;
+    let project_dir = validate_path(&project.project_dir)?;
     let sqlite_path = project_dir.join("project.sqlite");
+    let csv_path = csv_canonical.to_string_lossy().to_string();
 
     // 0. Compute File Hash
     let mut file = File::open(&csv_path).map_err(|e| crate::error::AppError::Io(e.to_string()))?;

@@ -1,11 +1,12 @@
 use crate::db::{DuckDb, SqliteDb};
 use crate::error::{AppError, AppResult};
 use crate::models::Annotation;
+use crate::utils::path::validate_path;
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashMap};
 use std::fs::File;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use tauri::State;
 
 /// Check if the output path wants JSON format
@@ -163,7 +164,8 @@ pub fn execute_export(
         for frame in &frames {
             let mut obj = serde_json::Map::new();
             obj.insert("Frame".into(), json!(frame.frame_id));
-            obj.insert("Timestamp".into(), json!(frame.timestamp + epoch));
+            obj.insert("Timestamp_Absolute".into(), json!(frame.timestamp + epoch));
+            obj.insert("Timestamp".into(), json!(frame.timestamp));
 
             // Ball
             if let Some(ball) = &frame.ball {
@@ -229,6 +231,7 @@ pub fn execute_export(
         // Header
         let mut header = vec![
             "Frame".to_string(),
+            "Timestamp_Absolute".to_string(),
             "Timestamp".to_string(),
             "Ball_X".to_string(),
             "Ball_Y".to_string(),
@@ -265,6 +268,7 @@ pub fn execute_export(
             // Frame Info
             record.push(frame.frame_id.to_string());
             record.push((frame.timestamp + epoch).to_string());
+            record.push(frame.timestamp.to_string());
 
             // Ball
             if let Some(ball) = &frame.ball {
@@ -330,7 +334,7 @@ pub async fn export_fused_data(
 ) -> AppResult<()> {
     log::info!("Starting fused data export to: {}", output_path);
     let start_time = std::time::Instant::now();
-    let project_dir = PathBuf::from(&project_dir);
+    let project_dir = validate_path(&project_dir)?;
 
     // Get SQLite
     let sqlite_path = project_dir.join("project.sqlite");
@@ -503,7 +507,7 @@ pub async fn export_annotations_only(
 ) -> AppResult<()> {
     log::info!("Starting annotation-only export to: {}", output_path);
     let start_time = std::time::Instant::now();
-    let project_dir = PathBuf::from(&project_dir);
+    let project_dir = validate_path(&project_dir)?;
 
     // Get SQLite
     let sqlite_path = project_dir.join("project.sqlite");
@@ -758,22 +762,29 @@ mod tests {
         )
         .expect("Export failed");
 
-        // Read CSV and check timestamp column
+        // Read CSV and check both timestamp columns
         let mut rdr = csv::Reader::from_path(&csv_path).unwrap();
         let headers = rdr.headers().unwrap().clone();
-        let ts_idx = headers.iter().position(|h| h == "Timestamp").unwrap();
+        let abs_idx = headers.iter().position(|h| h == "Timestamp_Absolute").unwrap();
+        let rel_idx = headers.iter().position(|h| h == "Timestamp").unwrap();
 
         let record = rdr.records().next().unwrap().unwrap();
-        let ts: f64 = record[ts_idx].parse().unwrap();
+        let abs_ts: f64 = record[abs_idx].parse().unwrap();
+        let rel_ts: f64 = record[rel_idx].parse().unwrap();
 
-        // Timestamp should be epoch + normalized = 1699725600.0 + 0.2 = 1699725600.2
-        // But insert_tracking_data normalizes again, so the stored value is 0.0 (only 1 frame).
-        // After normalization: stored = 0.0, exported = 0.0 + epoch = 1699725600.0
+        // insert_tracking_data normalizes: stored = 0.0 (only 1 frame)
+        // Absolute = 0.0 + epoch = 1699725600.0
         assert!(
-            (ts - epoch).abs() < 1.0,
-            "Exported timestamp should be ~{}, got {}",
+            (abs_ts - epoch).abs() < 1.0,
+            "Absolute timestamp should be ~{}, got {}",
             epoch,
-            ts
+            abs_ts
+        );
+        // Relative = 0.0 (normalized)
+        assert!(
+            rel_ts.abs() < 0.001,
+            "Relative timestamp should be ~0, got {}",
+            rel_ts
         );
     }
 
@@ -822,13 +833,19 @@ mod tests {
         let rows = json.as_array().unwrap();
         assert_eq!(rows.len(), 1);
 
-        let ts = rows[0]["Timestamp"].as_f64().unwrap();
-        // Stored normalized = 0.0 (single frame), export = 0.0 + epoch = 1000000.0
+        let abs_ts = rows[0]["Timestamp_Absolute"].as_f64().unwrap();
+        let rel_ts = rows[0]["Timestamp"].as_f64().unwrap();
+        // Stored normalized = 0.0 (single frame)
         assert!(
-            (ts - epoch).abs() < 1.0,
-            "JSON timestamp should be ~{}, got {}",
+            (abs_ts - epoch).abs() < 1.0,
+            "Absolute timestamp should be ~{}, got {}",
             epoch,
-            ts
+            abs_ts
+        );
+        assert!(
+            rel_ts.abs() < 0.001,
+            "Relative timestamp should be ~0, got {}",
+            rel_ts
         );
     }
 

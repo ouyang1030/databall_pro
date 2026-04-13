@@ -221,17 +221,17 @@ async updateProjectMetadata(projectDir: string, author: string | null, descripti
     else return { status: "error", error: e  as any };
 }
 },
-async importCodingScheme(projectPath: string, jsonPath: string) : Promise<Result<CodingScheme, AppError>> {
+async saveCodeWindowLayout(projectPath: string, layout: CodeWindowLayout) : Promise<Result<null, AppError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("import_coding_scheme", { projectPath, jsonPath }) };
+    return { status: "ok", data: await TAURI_INVOKE("save_code_window_layout", { projectPath, layout }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
 },
-async getActiveScheme(projectPath: string) : Promise<Result<CodingScheme | null, AppError>> {
+async loadCodeWindowLayout(projectPath: string) : Promise<Result<CodeWindowLayout | null, AppError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("get_active_scheme", { projectPath }) };
+    return { status: "ok", data: await TAURI_INVOKE("load_code_window_layout", { projectPath }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -467,7 +467,8 @@ last_project_path: string | null }
  * Ball position at a frame
  */
 export type BallPosition = { x: number; y: number; z: number | null }
-export type CodingScheme = { name: string; version: string; phases: Phase[] }
+export type CodeButton = { id: string; label: string; color: string; x: number; y: number; width: number; height: number; category: string; subcategory: string | null; parentId: string | null; shortcut: string | null; zIndex: number }
+export type CodeWindowLayout = { version: string; buttons: CodeButton[] }
 /**
  * Input for creating a new annotation
  */
@@ -476,10 +477,8 @@ export type CreateAnnotation = { id: string | null; projectId: string; startFram
  * Input for creating a new project
  */
 export type CreateProjectInput = { name: string; videoPath: string; schemePath: string | null; projectDir: string }
-export type Formation = { name: string; shortcut: string | null; color: string | null }
 export type GapInterval = { start: number; end: number; gap_type: string }
 export type JsonValue = null | boolean | number | string | JsonValue[] | Partial<{ [key in string]: JsonValue }>
-export type Phase = { name: string; subphases: Subphase[] }
 /**
  * Physical metrics computed per player from tracking data
  * Speed zones (km/h): Walk 0-7, Jog 7-14, Run 14-20, HSR 20-25, Sprint >25
@@ -551,7 +550,6 @@ export type RecoveryError =
  * JSON serialization/deserialization error
  */
 { type: "ParseError"; message: string }
-export type Subphase = { name: string; formations: Formation[] }
 /**
  * Team cumulative distance per minute for time-series visualization
  */

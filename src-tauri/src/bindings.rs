@@ -2,8 +2,8 @@ use tauri_specta::{collect_commands, Builder};
 
 pub fn generate_bindings() -> Builder<tauri::Wry> {
     use crate::commands::{
-        annotation, export, gaps, notifications, preferences, project, quick_pane, recovery,
-        scheme, tracking, video,
+        annotation, code_window, export, gaps, notifications, preferences, project, quick_pane,
+        recovery, tracking, video,
     };
 
     Builder::<tauri::Wry>::new().commands(collect_commands![
@@ -31,9 +31,9 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         project::update_project_sync_offset,
         project::update_project_state,
         project::update_project_metadata,
-        // Coding Scheme
-        scheme::import_coding_scheme,
-        scheme::get_active_scheme,
+        // Code Window
+        code_window::save_code_window_layout,
+        code_window::load_code_window_layout,
         // Annotations
         annotation::create_annotation,
         annotation::get_project_annotations,

@@ -32,12 +32,17 @@ export const useUndoStore = create<UndoState & UndoActions>()(
       canRedo: false,
 
       pushCommand: command => {
-        set(state => ({
-          past: [...state.past, command],
-          future: [], // Clear future on new action
-          canUndo: true,
-          canRedo: false,
-        }))
+        set(state => {
+          const past = [...state.past, command]
+          // Cap undo history to prevent unbounded memory growth
+          if (past.length > 50) past.splice(0, past.length - 50)
+          return {
+            past,
+            future: [],
+            canUndo: true,
+            canRedo: false,
+          }
+        })
         logger.debug('Command pushed to undo stack', {
           id: command.id,
           desc: command.description,

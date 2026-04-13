@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- Allow JIT for WebView JavaScript engine -->
+    <key>com.apple.security.cs.allow-jit</key>
+    <true/>
+    <!-- Allow unsigned executable memory (required by WebKit/V8) -->
+    <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+    <true/>
+    <!-- Allow loading user-selected files (video, CSV) -->
+    <key>com.apple.security.files.user-selected.read-write</key>
+    <true/>
+    <!-- Network access for auto-updater -->
+    <key>com.apple.security.network.client</key>
+    <true/>
+</dict>
+</plist>

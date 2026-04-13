@@ -20,7 +20,8 @@ interface AnnotationActions {
   addAnnotation: (
     projectPath: string,
     input: CreateAnnotation,
-    skipUndo?: boolean
+    skipUndo?: boolean,
+    skipContinuity?: boolean
   ) => Promise<void>
   updateAnnotation: (
     projectPath: string,
@@ -79,12 +80,13 @@ export const useAnnotationStore = create<AnnotationState & AnnotationActions>()(
         }
       },
 
-      addAnnotation: async (projectPath, input, skipUndo = false) => {
-        set({ isLoading: true, error: null })
+      addAnnotation: async (projectPath, input, skipUndo = false, skipContinuity = false) => {
+        set({ error: null })
         try {
           // Calculate endFrame if not provided (Continuity Logic)
+          // Skipped for code window recording — endFrame is set by the second toggle click
           const finalInput = { ...input }
-          if (finalInput.endFrame === null) {
+          if (finalInput.endFrame === null && !skipContinuity) {
             const state = get()
             const sortedAnnotations = [...state.annotations].sort(
               (a, b) => a.startFrame - b.startFrame
@@ -111,25 +113,27 @@ export const useAnnotationStore = create<AnnotationState & AnnotationActions>()(
             const sortedAnnotations = [...state.annotations].sort(
               (a, b) => a.startFrame - b.startFrame
             )
-            const previousAnnotation = sortedAnnotations
-              .filter(a => a.startFrame < newAnnotation.startFrame)
-              .pop()
+            // Auto-close the previous open annotation (Continuity Logic)
+            // Skipped for code window recording
+            if (!skipContinuity) {
+              const previousAnnotation = sortedAnnotations
+                .filter(a => a.startFrame < newAnnotation.startFrame)
+                .pop()
 
-            if (previousAnnotation && !previousAnnotation.endFrame) {
-              // Update the previous annotation to end where the new one starts
-              // We do this silently (fire and forget update, but update local state)
-              await get().updateAnnotation(
-                projectPath,
-                {
-                  id: previousAnnotation.id,
-                  projectId: previousAnnotation.projectId,
-                  startFrame: null, // No change
-                  endFrame: newAnnotation.startFrame,
-                  label: null,
-                  notes: null,
-                },
-                true
-              ) // Skip undo for this side-effect (or bundle it? ideally bundle, but for now separate)
+              if (previousAnnotation && !previousAnnotation.endFrame) {
+                await get().updateAnnotation(
+                  projectPath,
+                  {
+                    id: previousAnnotation.id,
+                    projectId: previousAnnotation.projectId,
+                    startFrame: null,
+                    endFrame: newAnnotation.startFrame,
+                    label: null,
+                    notes: null,
+                  },
+                  true
+                )
+              }
             }
 
             set(state => ({
@@ -174,8 +178,6 @@ export const useAnnotationStore = create<AnnotationState & AnnotationActions>()(
         } catch (e) {
           set({ error: 'Unexpected error creating annotation' })
           logger.error('Unexpected error creating annotation', { error: e })
-        } finally {
-          set({ isLoading: false })
         }
       },
 
@@ -302,8 +304,9 @@ export const useAnnotationStore = create<AnnotationState & AnnotationActions>()(
           } else {
             set({ error: result.error.message })
           }
-        } catch {
-          // ignore parsing errors
+        } catch (e) {
+          set({ error: 'Unexpected error deleting annotation' })
+          logger.error('Unexpected error deleting annotation', { error: e })
         } finally {
           set({ isLoading: false })
         }

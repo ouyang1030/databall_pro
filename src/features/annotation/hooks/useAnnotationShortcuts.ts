@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { useCodeStore } from '@/shared/stores/codeStore'
+import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
 import { useProjectStore } from '@/shared/stores/projectStore'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
@@ -12,8 +12,8 @@ interface PendingAnnotation {
 }
 
 export function useAnnotationShortcuts() {
-  const shortcuts = useCodeStore(state => state.shortcuts)
-  const activeScheme = useCodeStore(state => state.activeScheme)
+  const shortcuts = useCodeWindowStore(state => state.shortcuts)
+  const layout = useCodeWindowStore(state => state.layout)
 
   const addAnnotation = useAnnotationStore(state => state.addAnnotation)
   const updateAnnotation = useAnnotationStore(state => state.updateAnnotation)
@@ -21,7 +21,6 @@ export function useAnnotationShortcuts() {
 
   const currentProject = useProjectStore(state => state.currentProject)
 
-  // Use currentFrame directly from playbackStore
   const currentFrame = usePlaybackStore(state => state.currentFrame)
 
   // Track pending annotation (open but not yet closed)
@@ -38,14 +37,13 @@ export function useAnnotationShortcuts() {
         return
       }
 
-      if (e.repeat) return // Avoid spamming on key hold
+      if (e.repeat) return
 
       const key = e.key.toLowerCase()
-      const context = shortcuts[key]
+      const button = shortcuts[key]
 
-      if (context && currentProject && activeScheme) {
+      if (button && currentProject && layout) {
         e.preventDefault()
-        const { formation, phase, subphase } = context
         const pending = pendingRef.current
 
         try {
@@ -64,7 +62,7 @@ export function useAnnotationShortcuts() {
                   notes: null,
                 },
                 true
-              ) // Skip undo for simplicity
+              )
 
               logger.info(
                 `Annotation closed: ${annotationToClose.label} at frame ${currentFrame}`
@@ -100,32 +98,31 @@ export function useAnnotationShortcuts() {
             }
           }
 
-          // Create new annotation
+          // Create new annotation using CodeButton fields
           await addAnnotation(currentProject.projectDir, {
-            id: null, // Backend generates UUID
+            id: null,
             projectId: currentProject.id,
             startFrame: currentFrame,
             endFrame: null,
-            category: phase.name,
-            subcategory: subphase.name,
-            label: formation.name,
+            category: button.category,
+            subcategory: button.subcategory,
+            label: button.label,
             coderId: 'user',
-            schemeVersion: activeScheme.version,
+            schemeVersion: layout.version,
             notes: null,
             tags: null,
-          })
+          }, false, true) // skipUndo=false, skipContinuity=true
 
-          // addAnnotation sets selectedAnnotationId to the new annotation's ID
           const selectedId = useAnnotationStore.getState().selectedAnnotationId
           if (selectedId) {
             pendingRef.current = { id: selectedId, key }
           }
 
           logger.info(
-            `Annotation created: ${formation.name} at frame ${currentFrame}`
+            `Annotation created: ${button.label} at frame ${currentFrame}`
           )
           toast.success(`Annotation Added`, {
-            description: `${formation.name} at frame ${currentFrame}`,
+            description: `${button.label} at frame ${currentFrame}`,
           })
         } catch (err) {
           logger.error('Shortcut action failed', { error: err })
@@ -139,7 +136,7 @@ export function useAnnotationShortcuts() {
   }, [
     shortcuts,
     currentProject,
-    activeScheme,
+    layout,
     currentFrame,
     addAnnotation,
     updateAnnotation,

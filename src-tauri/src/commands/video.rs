@@ -1,4 +1,5 @@
 use crate::error::{AppError, AppResult};
+use crate::utils::path::validate_path;
 use specta::specta;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -102,14 +103,17 @@ pub async fn trim_video(
     end_time: f64,
     output_path: String,
 ) -> AppResult<String> {
+    // Validate and canonicalize paths to prevent path traversal
+    let input_canonical = validate_path(&input_path)?;
+    let input_path = input_canonical.to_string_lossy().to_string();
+
     // Resolve ffmpeg path (handles macOS GUI app PATH issue)
     let ffmpeg = get_ffmpeg_path()?;
 
     // Validate input file exists
-    if !Path::new(&input_path).exists() {
+    if !input_canonical.exists() {
         return Err(AppError::NotFound(format!(
-            "Input video not found: {}",
-            input_path
+            "Input video not found: {input_path}"
         )));
     }
 
@@ -171,13 +175,14 @@ pub async fn trim_video(
 #[tauri::command]
 #[specta]
 pub async fn replace_file(source_path: String, dest_path: String) -> AppResult<()> {
-    // Validate source file exists
-    if !Path::new(&source_path).exists() {
+    // Validate and canonicalize source path
+    let source_canonical = validate_path(&source_path)?;
+    if !source_canonical.exists() {
         return Err(AppError::NotFound(format!(
-            "Source file not found: {}",
-            source_path
+            "Source file not found: {source_path}"
         )));
     }
+    let source_path = source_canonical.to_string_lossy().to_string();
 
     // Remove the destination file first (if it exists)
     if Path::new(&dest_path).exists() {
@@ -217,19 +222,21 @@ pub async fn auto_clip_annotation(
         return Err(AppError::Validation("FPS must be greater than zero".into()));
     }
 
+    // Validate and canonicalize paths
+    let video_canonical = validate_path(&video_path)?;
+    if !video_canonical.exists() {
+        return Err(AppError::NotFound(format!(
+            "Video file not found: {video_path}"
+        )));
+    }
+    let video_path = video_canonical.to_string_lossy().to_string();
+    let project_canonical = validate_path(&project_path)?;
+
     // Resolve ffmpeg path (handles macOS GUI app PATH issue)
     let ffmpeg = get_ffmpeg_path()?;
 
-    // Validate video file exists
-    if !Path::new(&video_path).exists() {
-        return Err(AppError::NotFound(format!(
-            "Video file not found: {}",
-            video_path
-        )));
-    }
-
     // Create clips folder if it doesn't exist
-    let clips_dir = Path::new(&project_path).join("clips");
+    let clips_dir = project_canonical.join("clips");
     if !clips_dir.exists() {
         std::fs::create_dir_all(&clips_dir)
             .map_err(|e| AppError::Internal(format!("Failed to create clips directory: {}", e)))?;
@@ -313,7 +320,8 @@ pub async fn update_annotation_clip_path(
     use crate::db::SqliteDb;
     use rusqlite::params;
 
-    let db_path = Path::new(&project_path).join("project.sqlite");
+    let project_canonical = validate_path(&project_path)?;
+    let db_path = project_canonical.join("project.sqlite");
     let db = SqliteDb::open(db_path)?;
     let conn = db.connection();
 
@@ -335,12 +343,13 @@ pub async fn update_annotation_clip_path(
 #[tauri::command]
 #[specta]
 pub async fn copy_clip(source_path: String, dest_path: String) -> AppResult<()> {
-    if !Path::new(&source_path).exists() {
+    let source_canonical = validate_path(&source_path)?;
+    if !source_canonical.exists() {
         return Err(AppError::NotFound(format!(
-            "Clip file not found: {}",
-            source_path
+            "Clip file not found: {source_path}"
         )));
     }
+    let source_path = source_canonical.to_string_lossy().to_string();
 
     std::fs::copy(&source_path, &dest_path).map_err(|e| {
         log::error!("Failed to copy clip: {}", e);
@@ -365,14 +374,16 @@ pub async fn merge_video_segments(input_paths: Vec<String>, output_path: String)
         return Err(AppError::Validation("No input files provided".to_string()));
     }
 
-    // Verify all input files exist
+    // Validate and verify all input files exist
+    let mut validated_paths = Vec::new();
     for path in &input_paths {
-        if !Path::new(path).exists() {
+        let canonical = validate_path(path)?;
+        if !canonical.exists() {
             return Err(AppError::NotFound(format!(
-                "Input file not found: {}",
-                path
+                "Input file not found: {path}"
             )));
         }
+        validated_paths.push(canonical.to_string_lossy().to_string());
     }
 
     // Create a temporary file list for ffmpeg concat demuxer
@@ -380,7 +391,7 @@ pub async fn merge_video_segments(input_paths: Vec<String>, output_path: String)
     // Note: On Windows, backslashes must be converted to forward slashes because
     // ffmpeg's concat demuxer treats backslashes as escape characters.
     let mut list_content = String::new();
-    for path in &input_paths {
+    for path in &validated_paths {
         let normalized = path.replace('\\', "/");
         // Escape single quotes in path
         let escaped_path = normalized.replace("'", "'\\''");

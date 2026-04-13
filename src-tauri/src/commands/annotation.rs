@@ -1,14 +1,15 @@
 use crate::db::SqliteDb;
 use crate::error::{AppError, AppResult};
 use crate::models::{Annotation, CreateAnnotation};
+use crate::utils::path::validate_path;
 use rusqlite::params;
 use specta::specta;
-use std::path::Path;
 use uuid::Uuid;
 
-// Internal helper to get DB connection (reused from project/scheme)
+// Internal helper to get DB connection with path validation
 fn get_db(project_path: &str) -> AppResult<SqliteDb> {
-    let db_path = Path::new(project_path).join("project.sqlite");
+    let canonical = validate_path(project_path)?;
+    let db_path = canonical.join("project.sqlite");
     SqliteDb::open(db_path)
 }
 
@@ -27,22 +28,6 @@ pub async fn create_annotation(
         .unwrap_or_else(|| Uuid::new_v4().to_string());
 
     // Process tags for storage (comma-separated string or JSON array string)
-    // For simplicity with SQLite, we might store as JSON string if not strictly normalized
-    // But currently the model expects Vec<String>, which assumes we handle serialization.
-    // The DB schema doesn't explicitly have a 'tags' column in the snippet I saw earlier (it showed start_frame etc)
-    // Wait, checked sqlite.rs schema earlier:
-    // category, subcategory, label, start_frame, end_frame, coder_id, scheme_version
-    // It MISSES notes and tags in the CREATE TABLE statement in sqlite.rs!
-    // I should probably update the schema first or stick to what is there.
-    // The previous sqlite.rs view showed:
-    // category, subcategory, label, start_frame, end_frame, coder_id, scheme_version...
-    // It did NOT have 'notes' or 'tags'.
-    // I will add them to the INSERT but rely on them being added to schema in a future migration or now.
-    // Actually, I should check if I missed updating the schema in Story 3-1.
-    // The schema was: category, subcategory, label, start_frame, end_frame, coder_id, scheme_version.
-    // I need to update sqlite.rs to include notes/tags or omit them.
-    // Let's assume I need to update sqlite.rs too. will handle that next.
-
     conn.execute(
         "INSERT INTO annotations (
             id, project_id, category, subcategory, label, 
@@ -140,13 +125,11 @@ pub async fn update_annotation(
     let db = get_db(&project_path)?;
     let conn = db.connection();
 
-    // Ideally, we'd use a dynamic query builder or Option checks,
-    // but for now we fetch, update in memory (or specific fields), then save.
-    // Given Rusqlite, it's often easier to just fetch the existing record first.
-
-    // 1. Fetch existing
-    let mut stmt = conn.prepare("SELECT category, subcategory, label, start_frame, end_frame, coder_id, scheme_version, notes, tags, clip_path FROM annotations WHERE id = ?1 AND project_id = ?2")
-        .map_err(|e| AppError::Database(e.to_string()))?;
+    // Fetch existing record, apply partial updates, save back
+    let mut stmt = conn.prepare(
+        "SELECT category, subcategory, label, start_frame, end_frame, coder_id, scheme_version, notes, tags, clip_path, created_at
+         FROM annotations WHERE id = ?1 AND project_id = ?2"
+    ).map_err(|e| AppError::Database(e.to_string()))?;
 
     let existing = stmt
         .query_row(params![input.id, input.project_id], |row| {
@@ -166,30 +149,20 @@ pub async fn update_annotation(
                 notes: row.get(7)?,
                 tags,
                 clip_path: row.get(9)?,
-                created_at: String::new(),
+                created_at: row.get(10)?,
                 updated_at: String::new(),
             })
         })
-        .map_err(|e| AppError::Database(format!("Annotation not found: {}", e)))?;
+        .map_err(|e| AppError::Database(format!("Annotation not found: {e}")))?;
 
-    // 2. Apply updates
+    // Apply partial updates — None means "keep existing"
     let new_start_frame = input.start_frame.unwrap_or(existing.start_frame);
-    let new_end_frame = input.end_frame.or(existing.end_frame); // If input is None, keep existing. If input is Some, replace.
-                                                                // Logic check: UpdateAnnotation has Option<i32>.
-                                                                // If input.end_frame is Some, we use it. If None, we keep existing.
-                                                                // Wait, what if we want to clear end_frame (set to None)?
-                                                                // Usually Update inputs differentiate "undefined" vs "null".
-                                                                // Rust structs with Option usually mean "field present".
-                                                                // If we want to support clearing, we might need explicit "clear" flag or a tri-state.
-                                                                // For "Mark Range", we usually SET a time. We don't unset it.
-                                                                // So `Option` here works for "update if provided".
-
+    let new_end_frame = input.end_frame.or(existing.end_frame);
     let new_label = input.label.unwrap_or(existing.label.clone());
     let new_notes = input.notes.or(existing.notes.clone());
 
     let updated_at = chrono::Local::now().to_rfc3339();
 
-    // 3. Execute Update
     conn.execute(
         "UPDATE annotations SET 
             start_frame = ?1, 
@@ -208,12 +181,8 @@ pub async fn update_annotation(
             input.project_id
         ],
     )
-    .map_err(|e| AppError::Database(format!("Failed to update annotation: {}", e)))?;
+    .map_err(|e| AppError::Database(format!("Failed to update annotation: {e}")))?;
 
-    // 4. Return updated struct
-    // Re-fetch or reconstruct. Reconstruct is cheaper and we know values.
-    // We need original created_at though.
-    // Let's just return a mix.
     Ok(Annotation {
         id: existing.id,
         project_id: existing.project_id,

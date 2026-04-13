@@ -39,29 +39,11 @@ See [error-handling.md](./error-handling.md) for retry configuration and error d
 Use for transient global state:
 
 - Panel visibility, layout state
-- Command palette open/closed
-- UI modes and navigation
+- Playback state (current frame, playing/paused)
+- Annotation management
+- Code Window button layout and shortcuts
 
-```typescript
-import { create } from 'zustand'
-import { devtools } from 'zustand/middleware'
-
-interface UIState {
-  sidebarVisible: boolean
-  toggleSidebar: () => void
-}
-
-export const useUIStore = create<UIState>()(
-  devtools(
-    set => ({
-      sidebarVisible: true,
-      toggleSidebar: () =>
-        set(state => ({ sidebarVisible: !state.sidebarVisible })),
-    }),
-    { name: 'ui-store' }
-  )
-)
-```
+See [Store Catalog](#store-catalog) below for all stores.
 
 ### Layer 3: useState (Component State)
 
@@ -146,24 +128,125 @@ This app uses React Compiler which automatically handles memoization. You do **n
 
 **Note:** The `getState()` pattern is still critical - it avoids store subscriptions, not memoization.
 
-## Store Boundaries
+## Store Catalog
 
-**UIStore** - Use for:
+### `useUIStore` (`src/store/ui-store.ts`)
 
-- Panel visibility
-- Layout state
-- Command palette state
-- UI modes and navigation
+Global UI visibility state — dialogs, panels, modes.
 
-**Feature-specific stores** - Use for:
+| State | Type | Purpose |
+|-------|------|---------|
+| `commandPaletteOpen` | `boolean` | Command palette visibility |
+| `preferencesOpen` | `boolean` | Preferences dialog visibility |
+| `aboutOpen` | `boolean` | About dialog visibility |
+| `codeWindowOpen` | `boolean` | Code Window open state |
+| `lastQuickPaneEntry` | `string \| null` | Last quick pane input |
 
-- Domain-specific state (e.g., `useDocumentStore`)
-- Feature flags and configuration
-- Temporary workflow state
+### `useProjectStore` (`src/shared/stores/projectStore.ts`)
+
+Current project and recent projects. Uses `persist` middleware for cross-session persistence.
+
+| State | Type | Purpose |
+|-------|------|---------|
+| `currentProject` | `Project \| null` | Active project metadata |
+| `recentProjects` | `RecentProject[]` | Recent project list (max 5) |
+| `newProjectDialogOpen` | `boolean` | New project dialog state |
+
+### `usePlaybackStore` (`src/shared/stores/playbackStore.ts`)
+
+Single source of truth for video playback state.
+
+| State | Type | Purpose |
+|-------|------|---------|
+| `currentFrame` | `number` | Current video frame number |
+| `isPlaying` | `boolean` | Playing/paused state |
+| `playbackSpeed` | `number` | Playback speed (0.25–2x) |
+| `duration` | `number` | Video duration in seconds |
+| `fps` | `number` | Video FPS |
+| `totalFrames` | `number` | Total frame count |
+| `filename` | `string \| null` | Video filename |
+| `isVideoLoaded` | `boolean` | Video loaded state |
+| `seekTrigger` | `object \| null` | Seek request (frame + timestamp) |
+
+**Key actions:** `setCurrentFrame`, `seekToFrame`, `stepForward`, `stepBackward`, `setPlaying`
+
+### `useAnnotationStore` (`src/shared/stores/annotationStore.ts`)
+
+Annotation CRUD operations backed by SQLite via Tauri commands.
+
+| State | Type | Purpose |
+|-------|------|---------|
+| `annotations` | `Annotation[]` | All annotations for current project |
+| `selectedAnnotationId` | `string \| null` | Currently selected annotation |
+| `isLoading` | `boolean` | Loading state |
+| `error` | `string \| null` | Error message |
+
+**Key actions:** `loadAnnotations`, `addAnnotation`, `updateAnnotation`, `deleteAnnotation`, `generateClipForAnnotation`
+
+### `useCodeWindowStore` (`src/shared/stores/codeWindowStore.ts`)
+
+Code Window button layout and keyboard shortcut mapping. This is the **unified data model** — all annotation categories, labels, and shortcuts come from `CodeButton[]`.
+
+| State | Type | Purpose |
+|-------|------|---------|
+| `layout` | `CodeWindowLayout \| null` | Button layout (version + buttons array) |
+| `isEditMode` | `boolean` | Edit vs Use mode |
+| `selectedButtonId` | `string \| null` | Selected button (edit mode) |
+| `pendingButtonId` | `string \| null` | Button currently "recording" |
+| `pendingAnnotationId` | `string \| null` | In-progress annotation ID |
+| `shortcuts` | `Record<string, CodeButton>` | Key → button mapping |
+| `isDirty` | `boolean` | Unsaved changes flag |
+
+**Key actions:** `loadLayout`, `saveLayout`, `addButton`, `updateButton`, `deleteButton`, `mapShortcuts`
+
+**Shortcut mapping:** `mapShortcuts()` is called after any layout change. It builds a `Record<string, CodeButton>` from buttons that have `shortcut` assigned, enabling O(1) lookup in keyboard handlers.
+
+### `useTrackingStore` (`src/shared/stores/trackingStore.ts`)
+
+Tracking data cache and sync parameters.
+
+| State | Type | Purpose |
+|-------|------|---------|
+| `frames` | `TrackingFrame[]` | All tracking data frames (sorted by timestamp) |
+| `gaps` | `GapInterval[]` | Detected data gaps |
+| `hasData` | `boolean` | Whether tracking data is loaded |
+| `syncOffset` | `number` | Sync offset in seconds |
+| `driftRate` | `number` | Drift rate (default 1.0) |
+
+**Key actions:** `importTrackingData`, `loadFullTrackingData`, `saveSyncParams`, `alignToCurrentVideoTime`, `getFrameAtTime`
+
+**Sync formula:** `T_data = T_video × driftRate + syncOffset`
+
+`getFrameAtTime(videoTimestamp)` converts video time to data time and returns the interpolated frame using configurable smoothing windows.
+
+### `useUndoStore` (`src/shared/stores/undoStore.ts`)
+
+Command-based undo/redo stack for annotation operations.
+
+| State | Type | Purpose |
+|-------|------|---------|
+| `past` | `Command[]` | Undo stack |
+| `future` | `Command[]` | Redo stack |
+| `canUndo` | `boolean` | Has undoable actions |
+| `canRedo` | `boolean` | Has redoable actions |
+
+**Key actions:** `pushCommand`, `undo`, `redo`, `clear`
+
+## Multi-Window Store Considerations
+
+**Zustand stores are NOT shared across Tauri windows.** Each window runs in its own JavaScript context with its own store instances.
+
+To keep state synchronized between windows:
+
+1. **Main Window → Code Window**: `emitPlaybackSync()` broadcasts `currentFrame` + `isPlaying`
+2. **Code Window → Main Window**: `emitAnnotationChanged()` triggers annotation reload; `emitLayoutChanged()` triggers shortcut rebuild
+3. **Code Window → Main Window**: `emitTogglePlayback()` and `emitStepFrame()` for playback control
+
+See `src/lib/cross-window-sync.ts` for the event definitions.
 
 ## Adding a New Store
 
-1. Create store file in `src/store/`
+1. Create store file in `src/shared/stores/`
 2. Follow the pattern with `devtools` middleware
 3. Add no-destructure rule to `.ast-grep/rules/zustand/no-destructure.yml`
 
