@@ -11,6 +11,7 @@ const TOGGLE_PLAYBACK_EVENT = 'cross:toggle-playback'
 const STEP_FRAME_EVENT = 'cross:step-frame'
 const ANNOTATION_CHANGED_EVENT = 'cross:annotation-changed'
 const LAYOUT_CHANGED_EVENT = 'cross:layout-changed'
+const EMBED_CODE_WINDOW_EVENT = 'cross:embed-code-window'
 
 interface PlaybackSyncPayload {
   currentFrame: number
@@ -89,5 +90,19 @@ export function onLayoutChanged(
 ): Promise<UnlistenFn> {
   return listen<{ projectDir: string }>(LAYOUT_CHANGED_EVENT, (event) => {
     callback(event.payload)
+  })
+}
+
+/** Code Window: request main window to embed/un-embed it into the pitch panel */
+export function emitEmbedCodeWindow(embed: boolean): void {
+  emit(EMBED_CODE_WINDOW_EVENT, { embed })
+}
+
+/** Main window: listen for embed requests from Code Window */
+export function onEmbedCodeWindow(
+  callback: (embed: boolean) => void
+): Promise<UnlistenFn> {
+  return listen<{ embed: boolean }>(EMBED_CODE_WINDOW_EVENT, (event) => {
+    callback(event.payload.embed)
   })
 }

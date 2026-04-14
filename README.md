@@ -70,9 +70,15 @@ Run the full test suite (Frontend + Backend) to ensure system stability:
 npm run test:all
 ```
 
+## Release
+
+```bash
+npm run release:prepare v0.1.1
+```
+
 ## Documentation
 
-- **[Standard Operating Procedure (SOP)](docs/SOP.md)**: User guide for workflows (Import, Annotation, Analysis, Export).
+- **[User Guide](docs/userguide/userguide.md)**: User guide for workflows (Import, Annotation, Analysis, Export).
 - **[Developer Docs](docs/developer/)**: Architecture overview and pattern guides.
 
 ## License

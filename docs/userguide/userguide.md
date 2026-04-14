@@ -69,12 +69,12 @@ After opening a project, the workspace is divided into four resizable zones:
 
 The title bar contains the following action buttons:
 
-| Button        | Function                                      |
-| ------------- | --------------------------------------------- |
-| Settings      | Project settings, preferences                 |
-| Export        | Data export (fused data / annotations only)   |
-| Code Window   | Open the independent Code Window              |
-| About         | About dialog                                  |
+| Button      | Function                                    |
+| ----------- | ------------------------------------------- |
+| Settings    | Project settings, preferences               |
+| Export      | Data export (fused data / annotations only) |
+| Code Window | Open the independent Code Window            |
+| About       | About dialog                                |
 
 **macOS**: Window controls (traffic lights) on the left, action buttons on the right
 **Windows/Linux**: Action buttons on the left, window controls on the right
@@ -85,16 +85,17 @@ The title bar contains the following action buttons:
 
 ### Basic Controls
 
-| Action                 | Shortcut                          |
-| ---------------------- | --------------------------------- |
-| Play/Pause             | `Space`                           |
-| Step forward one frame | `→` (Right arrow)                 |
-| Step backward one frame| `←` (Left arrow)                  |
-| Adjust playback speed  | Speed controls in the Video Panel |
+| Action                  | Shortcut                          |
+| ----------------------- | --------------------------------- |
+| Play/Pause              | `Space`                           |
+| Step forward one frame  | `→` (Right arrow)                 |
+| Step backward one frame | `←` (Left arrow)                  |
+| Adjust playback speed   | Speed controls in the Video Panel |
 
 ### Video Panel Features
 
 - Video time and frame number display
+- Back button and forward button
 - Playback speed adjustment (0.25x – 2x)
 - Progress bar scrubbing
 - Click on the timeline to jump to a specific position
@@ -140,11 +141,11 @@ Used for annotation operations:
 
 The following keyboard controls are available in the Code Window to control the main window:
 
-| Shortcut | Function                                   |
-| -------- | ------------------------------------------ |
-| `Space`  | Toggle video play/pause in main window     |
-| `←`      | Step backward one frame in main window     |
-| `→`      | Step forward one frame in main window      |
+| Shortcut | Function                               |
+| -------- | -------------------------------------- |
+| `Space`  | Toggle video play/pause in main window |
+| `←`      | Step backward one frame in main window |
+| `→`      | Step forward one frame in main window  |
 
 These shortcuts work via the cross-window event system, allowing video control without switching windows.
 
@@ -171,17 +172,17 @@ There are two annotation methods, both using `CodeButton` as the unified data mo
 
 Each annotation contains:
 
-| Field          | Description                                      |
-| -------------- | ------------------------------------------------ |
-| Category       | Classification (from the button's `category`)    |
+| Field          | Description                                          |
+| -------------- | ---------------------------------------------------- |
+| Category       | Classification (from the button's `category`)        |
 | Subcategory    | Sub-classification (from the button's `subcategory`) |
-| Label          | Label text (from the button's `label`)           |
-| Start Frame    | Starting frame                                   |
-| End Frame      | Ending frame                                     |
-| Coder ID       | Coder identifier                                 |
-| Scheme Version | Coding scheme version                            |
-| Notes          | Notes (optional)                                 |
-| Tags           | Tag list (optional)                              |
+| Label          | Label text (from the button's `label`)               |
+| Start Frame    | Starting frame                                       |
+| End Frame      | Ending frame                                         |
+| Coder ID       | Coder identifier                                     |
+| Scheme Version | Coding scheme version                                |
+| Notes          | Notes (optional)                                     |
+| Tags           | Tag list (optional)                                  |
 
 ### Annotation Workflow
 
@@ -238,40 +239,40 @@ The tracking data CSV uses a **wide format** — one row per frame, with columns
 
 #### Required Column
 
-| Column Name        | Description                         |
-| ------------------ | ----------------------------------- |
+| Column Name           | Description                             |
+| --------------------- | --------------------------------------- |
 | `frame` or `frame_id` | Frame number (integer). **Must exist.** |
 
 #### Timestamp Column (optional but recommended)
 
 One of the following column names is recognized as the timestamp:
 
-| Column Name   | Description |
-| ------------- | ----------- |
-| `datetime`    | ISO 8601 datetime string, e.g. `2023-11-11 19:00:09.040000+01:00` |
-| `timestamp`   | Float (seconds) or ISO datetime string |
-| `time`        | Float (seconds) or ISO datetime string |
+| Column Name | Description                                                       |
+| ----------- | ----------------------------------------------------------------- |
+| `datetime`  | ISO 8601 datetime string, e.g. `2023-11-11 19:00:09.040000+01:00` |
+| `timestamp` | Float (seconds) or ISO datetime string                            |
+| `time`      | Float (seconds) or ISO datetime string                            |
 
 If no timestamp column is found, timestamps are estimated at 25 Hz (`frame_id × 0.04`).
 
 #### Ball Columns (optional)
 
-| Column Name | Description |
-| ----------- | ----------- |
-| `ball_x`    | Ball X coordinate |
-| `ball_y`    | Ball Y coordinate |
+| Column Name | Description                  |
+| ----------- | ---------------------------- |
+| `ball_x`    | Ball X coordinate            |
+| `ball_y`    | Ball Y coordinate            |
 | `ball_z`    | Ball Z coordinate (optional) |
 
 #### Player Columns (optional)
 
 Player columns follow the naming pattern `{team}_{playerNumber}_{axis}`:
 
-| Pattern         | Example        | Description |
-| --------------- | -------------- | ----------- |
-| `home_{N}_x`    | `home_1_x`     | Home team player N, X coordinate |
-| `home_{N}_y`    | `home_1_y`     | Home team player N, Y coordinate |
-| `away_{N}_x`    | `away_16_x`    | Away team player N, X coordinate |
-| `away_{N}_y`    | `away_16_y`    | Away team player N, Y coordinate |
+| Pattern      | Example     | Description                      |
+| ------------ | ----------- | -------------------------------- |
+| `home_{N}_x` | `home_1_x`  | Home team player N, X coordinate |
+| `home_{N}_y` | `home_1_y`  | Home team player N, Y coordinate |
+| `away_{N}_x` | `away_16_x` | Away team player N, X coordinate |
+| `away_{N}_y` | `away_16_y` | Away team player N, Y coordinate |
 
 - `{team}` must be `home` or `away` (case-insensitive)
 - `{N}` is the player number (any integer)
@@ -354,15 +355,15 @@ Merges tracking data and annotation data into a single file. Each row represents
 
 **Column structure:**
 
-| Column                              | Description                                                      |
-| ----------------------------------- | ---------------------------------------------------------------- |
-| Frame                               | Frame ID                                                         |
-| Timestamp_Absolute                  | Original absolute timestamp (= stored timestamp + tracking_epoch)|
-| Timestamp                           | Stored relative timestamp                                        |
-| Ball_X, Ball_Y, Ball_Z              | Ball coordinates                                                 |
-| {Player}\_X, {Player}\_Y            | Player coordinates                                               |
-| {Attribute}                         | Custom attributes                                                |
-| Category, Subcategory, Label, Notes | Annotations active at this frame                                 |
+| Column                              | Description                                                       |
+| ----------------------------------- | ----------------------------------------------------------------- |
+| Frame                               | Frame ID                                                          |
+| Timestamp_Absolute                  | Original absolute timestamp (= stored timestamp + tracking_epoch) |
+| Timestamp                           | Stored relative timestamp                                         |
+| Ball_X, Ball_Y, Ball_Z              | Ball coordinates                                                  |
+| {Player}\_X, {Player}\_Y            | Player coordinates                                                |
+| {Attribute}                         | Custom attributes                                                 |
+| Category, Subcategory, Label, Notes | Annotations active at this frame                                  |
 
 **Annotation matching logic:**
 
@@ -403,24 +404,24 @@ Calculates player physical performance metrics (distance covered, speed, etc.) b
 
 ### Main Window
 
-| Shortcut             | Mac             | Windows/Linux   | Action                                     |
-| -------------------- | --------------- | --------------- | ------------------------------------------ |
-| Play/Pause           | `Space`         | `Space`         | Toggle video playback                      |
-| Step forward         | `→`             | `→`             | Advance one frame                          |
-| Step backward        | `←`             | `←`             | Go back one frame                          |
-| Command palette      | `Cmd+K`         | `Ctrl+K`        | Open command palette                       |
-| Preferences          | `Cmd+,`         | `Ctrl+,`        | Open preferences                           |
-| Undo                 | `Cmd+Z`         | `Ctrl+Z`        | Undo annotation action                     |
-| Redo                 | `Cmd+Shift+Z`   | `Ctrl+Shift+Z` | Redo annotation action                     |
-| Annotation shortcuts | Custom letter/number | Same       | Shortcuts bound to Code Window buttons     |
+| Shortcut             | Mac                  | Windows/Linux  | Action                                 |
+| -------------------- | -------------------- | -------------- | -------------------------------------- |
+| Play/Pause           | `Space`              | `Space`        | Toggle video playback                  |
+| Step forward         | `→`                  | `→`            | Advance one frame                      |
+| Step backward        | `←`                  | `←`            | Go back one frame                      |
+| Command palette      | `Cmd+K`              | `Ctrl+K`       | Open command palette                   |
+| Preferences          | `Cmd+,`              | `Ctrl+,`       | Open preferences                       |
+| Undo                 | `Cmd+Z`              | `Ctrl+Z`       | Undo annotation action                 |
+| Redo                 | `Cmd+Shift+Z`        | `Ctrl+Shift+Z` | Redo annotation action                 |
+| Annotation shortcuts | Custom letter/number | Same           | Shortcuts bound to Code Window buttons |
 
 ### Code Window
 
-| Shortcut | Action                                     |
-| -------- | ------------------------------------------ |
-| `Space`  | Toggle play/pause in main window           |
-| `←`      | Step backward one frame in main window     |
-| `→`      | Step forward one frame in main window      |
+| Shortcut | Action                                 |
+| -------- | -------------------------------------- |
+| `Space`  | Toggle play/pause in main window       |
+| `←`      | Step backward one frame in main window |
+| `→`      | Step forward one frame in main window  |
 
 ---
 

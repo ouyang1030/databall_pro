@@ -11,12 +11,10 @@ import {
   PredefinedMenuItem,
 } from '@tauri-apps/api/menu'
 import { getCurrentWindow } from '@tauri-apps/api/window'
-import { check } from '@tauri-apps/plugin-updater'
 import i18n from '@/i18n/config'
 import { useUIStore } from '@/store/ui-store'
 import { useProjectStore } from '@/shared/stores/projectStore'
 import { logger } from '@/lib/logger'
-import { notifications } from '@/lib/notifications'
 import { getPlatform } from '@/hooks/use-platform'
 import { openCodeWindow } from '@/lib/code-window'
 
@@ -256,22 +254,11 @@ function handleAbout(): void {
   useUIStore.getState().setAboutOpen(true)
 }
 
-async function handleCheckForUpdates(): Promise<void> {
+function handleCheckForUpdates(): void {
   logger.info('Check for Updates menu item clicked')
-  try {
-    const update = await check()
-    if (update) {
-      notifications.info(
-        'Update Available',
-        `Version ${update.version} is available`
-      )
-    } else {
-      notifications.success('Up to Date', 'You are running the latest version')
-    }
-  } catch (error) {
-    logger.error('Update check failed', { error })
-    notifications.error('Update Check Failed', 'Could not check for updates')
-  }
+  // Open the About dialog and trigger an immediate update check so the user
+  // gets the full download/install UI instead of a dead-end toast.
+  useUIStore.getState().openAboutAndCheckUpdates()
 }
 
 function handleOpenPreferences(): void {

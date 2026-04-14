@@ -13,7 +13,8 @@ import { Toaster } from 'sonner'
 import { useTheme } from '@/hooks/use-theme'
 import { useMainWindowEventListeners } from '@/hooks/useMainWindowEventListeners'
 import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
-import { emitPlaybackSync, onAnnotationChanged, onLayoutChanged } from '@/lib/cross-window-sync'
+import { useUIStore } from '@/store/ui-store'
+import { emitPlaybackSync, onAnnotationChanged, onLayoutChanged, onEmbedCodeWindow } from '@/lib/cross-window-sync'
 
 /**
  * Main application window - Research video annotation tool
@@ -56,6 +57,18 @@ export function MainWindow() {
     let cancelled = false
     onLayoutChanged(({ projectDir }) => {
       useCodeWindowStore.getState().loadLayout(projectDir)
+    }).then(fn => {
+      if (cancelled) fn(); else unlisten = fn
+    }).catch(() => {})
+    return () => { cancelled = true; unlisten?.() }
+  }, [])
+
+  // Listen for embed requests from Code Window → toggle embedded mode
+  useEffect(() => {
+    let unlisten: (() => void) | null = null
+    let cancelled = false
+    onEmbedCodeWindow((embed) => {
+      useUIStore.getState().setCodeWindowEmbedded(embed)
     }).then(fn => {
       if (cancelled) fn(); else unlisten = fn
     }).catch(() => {})
