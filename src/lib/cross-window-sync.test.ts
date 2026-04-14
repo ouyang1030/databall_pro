@@ -24,6 +24,8 @@ import {
   onAnnotationChanged,
   emitLayoutChanged,
   onLayoutChanged,
+  emitEmbedCodeWindow,
+  onEmbedCodeWindow,
 } from './cross-window-sync'
 
 describe('cross-window-sync', () => {
@@ -134,6 +136,34 @@ describe('cross-window-sync', () => {
       handler({ payload: { projectDir: '/proj' } })
 
       expect(cb).toHaveBeenCalledWith({ projectDir: '/proj' })
+    })
+  })
+
+  describe('embed code window', () => {
+    it('emits embed event with embed=true', () => {
+      emitEmbedCodeWindow(true)
+      expect(mockEmit).toHaveBeenCalledWith('cross:embed-code-window', {
+        embed: true,
+      })
+    })
+
+    it('emits embed event with embed=false', () => {
+      emitEmbedCodeWindow(false)
+      expect(mockEmit).toHaveBeenCalledWith('cross:embed-code-window', {
+        embed: false,
+      })
+    })
+
+    it('listens for embed event and passes the boolean to callback', async () => {
+      const cb = vi.fn()
+      await onEmbedCodeWindow(cb)
+
+      const handler = listeners.get('cross:embed-code-window')!
+      handler({ payload: { embed: true } })
+      expect(cb).toHaveBeenCalledWith(true)
+
+      handler({ payload: { embed: false } })
+      expect(cb).toHaveBeenCalledWith(false)
     })
   })
 })

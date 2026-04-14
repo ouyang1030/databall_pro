@@ -3,6 +3,7 @@ import { useMemo } from 'react'
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
 import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
 import { cn } from '@/lib/utils'
+import { getContrastColor } from '@/lib/color-contrast'
 import { Video } from 'lucide-react'
 
 interface TimelineClipProps {
@@ -58,7 +59,7 @@ export function TimelineClip({
   return (
     <div
       className={cn(
-        'absolute h-5 top-1 rounded text-[9px] text-white px-1 overflow-hidden whitespace-nowrap leading-5 select-none cursor-pointer transition-all',
+        'absolute h-5 top-1 rounded text-[9px] px-1 overflow-hidden whitespace-nowrap leading-5 select-none cursor-pointer transition-all',
         'hover:brightness-110 hover:shadow-sm',
         isSelected
           ? 'ring-2 ring-white z-10 shadow-md brightness-110'
@@ -68,6 +69,7 @@ export function TimelineClip({
         left: `${left}px`,
         width: `${Math.max(width, 2)}px`, // Min visible width
         backgroundColor: color,
+        color: getContrastColor(color),
       }}
       title={`${annotation.label} (${annotation.startFrame})${annotation.clipPath ? ' [Clip]' : ''}`}
       onClick={handleClick}

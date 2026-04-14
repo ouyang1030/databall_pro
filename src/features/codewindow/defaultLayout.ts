@@ -87,11 +87,20 @@ export const DEFAULT_CODE_WINDOW_LAYOUT: CodeWindowLayout = {
     {
       id: crypto.randomUUID(),
       label: 'Corner Kick',
-      color: '#E879F9',
+      color: '#D946EF',
       x: 2, y: 32, width: 18, height: 8,
       category: 'Set Pieces',
       subcategory: 'Corner',
       parentId: null, shortcut: 'K', zIndex: 0,
+    },
+    {
+      id: crypto.randomUUID(),
+      label: 'Goal Kick',
+      color: '#53EAD3',
+      x: 22, y: 32, width: 18, height: 8,
+      category: 'Set Pieces',
+      subcategory: 'Goal Kick',
+      parentId: null, shortcut: 'O', zIndex: 0,
     },
   ],
 }

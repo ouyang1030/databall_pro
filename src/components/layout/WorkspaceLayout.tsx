@@ -73,12 +73,12 @@ export function WorkspaceLayout() {
 
       <ResizableHandle withHandle />
 
-      {/* Bottom Zone: Details (collapsible) */}
+      {/* Bottom Zone: Details (collapsible, drag to 0 fully hides) */}
       <ResizablePanel
         defaultSize={15}
-        minSize={5}
+        minSize={0}
         collapsible
-        collapsedSize={3}
+        collapsedSize={0}
         id="details-zone"
       >
         <DetailsPanel />
