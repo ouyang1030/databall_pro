@@ -18,7 +18,7 @@ import { getPlatform } from '@/hooks/use-platform'
 
 export function NewProjectDialog() {
   const { t } = useTranslation()
-  const { newProjectDialogOpen, setNewProjectDialogOpen } = useProjectStore()
+  const { newProjectDialogOpen, setNewProjectDialogOpen, setNewLiveProjectDialogOpen } = useProjectStore()
   const {
     isCreating,
     selectVideoFile,
@@ -30,7 +30,11 @@ export function NewProjectDialog() {
   const [name, setName] = useState('')
   const [videoPath, setVideoPath] = useState('')
   const [layoutPath, setLayoutPath] = useState('')
-  const [projectDir, setProjectDir] = useState('')
+  const [baseDir, setBaseDir] = useState('')
+
+  const separator = getPlatform() === 'windows' ? '\\' : '/'
+  // Recompute the actual project dir whenever name or baseDir changes
+  const projectDir = baseDir && name.trim() ? `${baseDir}${separator}${name.trim()}` : baseDir
 
   const handleSelectVideo = async () => {
     const path = await selectVideoFile()
@@ -58,10 +62,7 @@ export function NewProjectDialog() {
   const handleSelectProjectDir = async () => {
     const path = await selectProjectDir()
     if (path) {
-      // Append project name to selected directory using platform separator
-      const separator = getPlatform() === 'windows' ? '\\' : '/'
-      const dir = name ? `${path}${separator}${name}` : path
-      setProjectDir(dir)
+      setBaseDir(path)
     }
   }
 
@@ -81,7 +82,7 @@ export function NewProjectDialog() {
     setName('')
     setVideoPath('')
     setLayoutPath('')
-    setProjectDir('')
+    setBaseDir('')
   }
 
   const isValid = name.trim() && videoPath && projectDir
@@ -169,11 +170,10 @@ export function NewProjectDialog() {
               <Input
                 id="location"
                 value={projectDir}
-                onChange={e => setProjectDir(e.target.value)}
+                readOnly
                 placeholder={t('newProject.locationPlaceholder')}
                 className="flex-1"
                 disabled={isCreating}
-                readOnly
               />
               <Button
                 type="button"
@@ -188,24 +188,39 @@ export function NewProjectDialog() {
           </div>
         </div>
 
-        <DialogFooter>
+        <DialogFooter className="flex flex-row items-center justify-between sm:justify-between w-full">
           <Button
-            variant="outline"
-            onClick={() => setNewProjectDialogOpen(false)}
+            type="button"
+            variant="ghost"
+            className="text-red-500 hover:text-red-400 hover:bg-red-500/10 px-2 h-9"
+            onClick={() => {
+              setNewProjectDialogOpen(false)
+              setNewLiveProjectDialogOpen(true)
+            }}
             disabled={isCreating}
           >
-            {t('common.cancel')}
+            <span className="text-sm font-bold">Live</span>
           </Button>
-          <Button onClick={handleCreate} disabled={!isValid || isCreating}>
-            {isCreating ? (
-              <>
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                {t('newProject.creating')}
-              </>
-            ) : (
-              t('newProject.createProject')
-            )}
-          </Button>
+
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              onClick={() => setNewProjectDialogOpen(false)}
+              disabled={isCreating}
+            >
+              {t('common.cancel')}
+            </Button>
+            <Button onClick={handleCreate} disabled={!isValid || isCreating}>
+              {isCreating ? (
+                <>
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  {t('newProject.creating')}
+                </>
+              ) : (
+                t('newProject.createProject')
+              )}
+            </Button>
+          </div>
         </DialogFooter>
       </DialogContent>
     </Dialog>

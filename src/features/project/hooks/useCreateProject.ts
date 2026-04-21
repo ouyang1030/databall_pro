@@ -1,8 +1,9 @@
 import { useState } from 'react'
-import { invoke } from '@tauri-apps/api/core'
 import { open as openDialog } from '@tauri-apps/plugin-dialog'
 import { toast } from 'sonner'
 import { useProjectStore } from '@/shared/stores/projectStore'
+import { emitProjectChanged } from '@/lib/cross-window-sync'
+import { commands } from '@/lib/bindings'
 import type { Project, CreateProjectInput } from '../types'
 
 interface UseCreateProjectReturn {
@@ -57,7 +58,16 @@ export function useCreateProject(): UseCreateProjectReturn {
   ): Promise<Project | null> => {
     setIsCreating(true)
     try {
-      const project = await invoke<Project>('create_project', { input })
+      // Using the typed binding (rather than raw invoke) so the AppError from
+      // Rust comes back as a structured { type, message } Result instead of
+      // being rejected as an opaque object that surfaced as "Failed to create
+      // project" and hid the actual cause from the user.
+      const result = await commands.createProject(input)
+      if (result.status === 'error') {
+        toast.error(result.error.message)
+        return null
+      }
+      const project = result.data
       setCurrentProject(project)
       addRecentProject(input.projectDir)
       setNewProjectDialogOpen(false)
@@ -96,6 +106,9 @@ export function useCreateProject(): UseCreateProjectReturn {
       ).useAnnotationStore.getState()
       clearAnnotations()
       await loadAnnotations(project.projectDir, project.id)
+
+      // Notify auxiliary windows (Code Window) so they can load this project
+      emitProjectChanged({ projectDir: project.projectDir })
 
       toast.success(`Project "${project.name}" created`)
       return project

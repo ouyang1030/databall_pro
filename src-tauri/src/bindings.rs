@@ -2,8 +2,8 @@ use tauri_specta::{collect_commands, Builder};
 
 pub fn generate_bindings() -> Builder<tauri::Wry> {
     use crate::commands::{
-        annotation, code_window, export, gaps, notifications, preferences, project, quick_pane,
-        recovery, tracking, video,
+        annotation, code_window, export, gaps, live, notifications, preferences, project,
+        quick_pane, recovery, tracking, video,
     };
 
     Builder::<tauri::Wry>::new().commands(collect_commands![
@@ -57,6 +57,10 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         // Export
         export::export_fused_data,
         export::export_annotations_only,
+        // Live capture
+        live::discover_local_cameras,
+        live::start_live_capture,
+        live::stop_live_capture,
     ])
 }
 

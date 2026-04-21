@@ -129,8 +129,34 @@ extern "C" fn did_finish_launching(this: &Object, _: Sel, _: id) {
   trace!("Completed `applicationDidFinishLaunching`");
 }
 
+// PID of the host app's active FFmpeg child, published as a `#[no_mangle]`
+// `AtomicI32` by `research_lib::commands::live`. We reference it as an extern
+// static so we can SIGKILL the camera-capturing process from inside
+// `applicationWillTerminate` — BEFORE AppKit reaches `exit()`, which on
+// modern macOS may skip `libc::atexit` handlers entirely and leave the
+// camera pinned until login-out.
+//
+// This coupling is intentional: tao is vendored in-tree specifically for
+// this app, so wiring in a host symbol here is safer than hoping atexit
+// fires under every Cocoa shutdown path.
+extern "C" {
+  static DBP_FFMPEG_PID: std::sync::atomic::AtomicI32;
+}
+
 extern "C" fn application_will_terminate(_: &Object, _: Sel, _: id) {
   trace!("Triggered `applicationWillTerminate`");
+
+  // Kill any live-capture child NOW — before NSApplication reaches exit()
+  // and the process image starts being torn down. Keep this signal-safe:
+  // one atomic swap + one libc::kill. No allocations, no Rust panics.
+  unsafe {
+    use std::sync::atomic::Ordering;
+    let pid = DBP_FFMPEG_PID.swap(0, Ordering::SeqCst);
+    if pid > 0 {
+      libc::kill(pid, libc::SIGKILL);
+    }
+  }
+
   // Skip AppState::exit(): calling it triggers ObjC exceptions or Rust panics
   // inside this extern "C" context, causing "quit unexpectedly" on macOS.
   // The app is already terminating, so cleanup here is unnecessary.

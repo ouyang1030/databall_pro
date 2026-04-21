@@ -12,6 +12,8 @@ const STEP_FRAME_EVENT = 'cross:step-frame'
 const ANNOTATION_CHANGED_EVENT = 'cross:annotation-changed'
 const LAYOUT_CHANGED_EVENT = 'cross:layout-changed'
 const EMBED_CODE_WINDOW_EVENT = 'cross:embed-code-window'
+const PROJECT_CHANGED_EVENT = 'cross:project-changed'
+const PROJECT_CLEARED_EVENT = 'cross:project-cleared'
 
 interface PlaybackSyncPayload {
   currentFrame: number
@@ -104,5 +106,31 @@ export function onEmbedCodeWindow(
 ): Promise<UnlistenFn> {
   return listen<{ embed: boolean }>(EMBED_CODE_WINDOW_EVENT, (event) => {
     callback(event.payload.embed)
+  })
+}
+
+/** Main window: notify auxiliary windows (Code Window) that a project was opened/created */
+export function emitProjectChanged(payload: { projectDir: string }): void {
+  emit(PROJECT_CHANGED_EVENT, payload)
+}
+
+/** Auxiliary windows: listen for project-opened/created events from the main window */
+export function onProjectChanged(
+  callback: (payload: { projectDir: string }) => void
+): Promise<UnlistenFn> {
+  return listen<{ projectDir: string }>(PROJECT_CHANGED_EVENT, (event) => {
+    callback(event.payload)
+  })
+}
+
+/** Main window: notify auxiliary windows that the current project was closed */
+export function emitProjectCleared(): void {
+  emit(PROJECT_CLEARED_EVENT)
+}
+
+/** Auxiliary windows: listen for project-closed events from the main window */
+export function onProjectCleared(callback: () => void): Promise<UnlistenFn> {
+  return listen(PROJECT_CLEARED_EVENT, () => {
+    callback()
   })
 }

@@ -11,8 +11,17 @@
     <!-- Allow loading user-selected files (video, CSV) -->
     <key>com.apple.security.files.user-selected.read-write</key>
     <true/>
-    <!-- Network access for auto-updater -->
+    <!-- Network access for auto-updater and local stream proxy -->
     <key>com.apple.security.network.client</key>
+    <true/>
+    <!-- Allow local HTTP server for live stream proxy -->
+    <key>com.apple.security.network.server</key>
+    <true/>
+    <!-- Camera access for live video capture (USB/HDMI capture cards) -->
+    <key>com.apple.security.device.camera</key>
+    <true/>
+    <!-- Microphone access for live video capture with audio -->
+    <key>com.apple.security.device.audio-input</key>
     <true/>
 </dict>
 </plist>

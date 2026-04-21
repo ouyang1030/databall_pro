@@ -253,5 +253,19 @@
   "details.previewClip": "Preview Clip",
   "details.clipSuccess": "Clip generated successfully",
   "details.clipFailed": "Failed to generate clip",
-  "details.clipNeedsRange": "Annotation needs a time range (end frame > start frame)"
+  "details.clipNeedsRange": "Annotation needs a time range (end frame > start frame)",
+  "export.video.description": "Filter and export video clips based on your annotations.",
+  "export.video.allCategories": "All Categories",
+  "export.video.allSubcategories": "All Subcategories",
+  "export.video.selectedClips": "Selected Clips",
+  "export.video.segments": "segments",
+  "export.video.noAnnotations": "No annotations match filter",
+  "export.video.generating": "Generating Clips...",
+  "export.video.merging": "Merging Video...",
+  "export.video.mergeAndExport": "Merge & Export",
+  "export.video.processing": "Processing...",
+  "export.video.noClips": "No clips generated successfully",
+  "export.video.toastMerging": "Merging clips...",
+  "export.video.exportCompleted": "Export completed successfully!",
+  "export.video.mergeFailed": "Merge failed"
 }

@@ -9,6 +9,7 @@ dependencies = [
  "chrono",
  "csv",
  "duckdb",
+ "libc",
  "log",
  "regex",
  "rusqlite",

@@ -44,8 +44,10 @@ fn recreate_main_window(handle: &tauri::AppHandle) {
     {
         builder = builder
             .title_bar_style(tauri::TitleBarStyle::Overlay)
-            .hidden_title(true)
-            .traffic_light_position(tauri::LogicalPosition::new(16.0, 22.0));
+            .hidden_title(true);
+        if let Some(pos) = config.traffic_light_position {
+            builder = builder.traffic_light_position(tauri::LogicalPosition::new(pos.x, pos.y));
+        }
     }
 
     // Windows: disable decorations for custom title bar
@@ -143,8 +145,16 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_os::init())
         .manage(db::DuckDb::new())
+        .manage(commands::live::LiveStreamManager::new())
         .setup(|app| {
             log::info!("Application starting up");
+
+            // Register a libc::atexit hook that SIGKILLs any FFmpeg child
+            // on process shutdown. Required on macOS: the vendored tao
+            // skips AppState::exit() in applicationWillTerminate, so
+            // RunEvent::ExitRequested never fires on Cmd+Q and without
+            // this hook the camera stays captured after the app quits.
+            commands::live::install_exit_handler();
             log::debug!(
                 "App handle initialized for package: {}",
                 app.package_info().name
@@ -209,6 +219,11 @@ pub fn run() {
             }
             tauri::RunEvent::ExitRequested { api, .. } => {
                 log::info!("Exit requested, performing clean shutdown...");
+
+                // Stop any running live capture
+                if let Some(live) = app_handle.try_state::<commands::live::LiveStreamManager>() {
+                    live.force_stop();
+                }
 
                 // Close DuckDB connection
                 if let Some(db) = app_handle.try_state::<db::DuckDb>() {

@@ -1,8 +1,10 @@
+import { useEffect, useRef, useState } from 'react'
 import { open } from '@tauri-apps/plugin-dialog'
+import { listen } from '@tauri-apps/api/event'
 import { Button } from '@/components/ui/button'
 import { useTrackingStore } from '@/shared/stores/trackingStore'
 import { useUIStore } from '@/store/ui-store'
-import { Loader2 } from 'lucide-react'
+import { Loader2, Upload } from 'lucide-react'
 import { PitchCanvas } from './PitchCanvas'
 import { SyncControls } from '@/features/sync/components/SyncControls'
 import { CodeWindowPanel } from '@/features/codewindow/components/CodeWindowPanel'
@@ -12,40 +14,141 @@ import {
   ResizablePanelGroup,
 } from '@/components/ui/resizable'
 
+type DragState = 'idle' | 'accept' | 'reject'
+
+const CSV_EXTENSIONS = new Set(['csv'])
+
+function isCsvPath(p: string) {
+  const ext = p.split('.').pop()?.toLowerCase() ?? ''
+  return CSV_EXTENSIONS.has(ext)
+}
+
 /**
  * PitchPanel - 2D pitch visualization with tracking data.
  * When the Code Window is embedded, the panel splits vertically:
  * Code Window on top, pitch on bottom, with a draggable handle (0–100%).
+ *
+ * Supports drag-and-drop of CSV tracking data files directly onto the panel.
  */
 export function PitchPanel() {
   const { isImporting, importTrackingData, error, hasData } = useTrackingStore()
   const codeWindowEmbedded = useUIStore(state => state.codeWindowEmbedded)
 
+  const panelRef = useRef<HTMLDivElement>(null)
+  const [dragState, setDragState] = useState<DragState>('idle')
+  // Track how many drag-enter events we've seen so leave only clears on final exit
+  const dragDepth = useRef(0)
+
+  // ── Tauri drag-drop event listeners ─────────────────────────────────────
+  useEffect(() => {
+    type DragPayload = { paths: string[]; position: { x: number; y: number } }
+
+    // Check whether the drag position is over this panel element
+    const isOverPanel = (pos: { x: number; y: number }) => {
+      const el = panelRef.current
+      if (!el) return false
+      const rect = el.getBoundingClientRect()
+      return (
+        pos.x >= rect.left &&
+        pos.x <= rect.right &&
+        pos.y >= rect.top &&
+        pos.y <= rect.bottom
+      )
+    }
+
+    const unlisteners: Array<() => void> = []
+
+    listen<DragPayload>('tauri://drag-enter', event => {
+      if (!isOverPanel(event.payload.position)) return
+      dragDepth.current += 1
+      const hasCsv = event.payload.paths.some(isCsvPath)
+      setDragState(hasCsv ? 'accept' : 'reject')
+    }).then(fn => unlisteners.push(fn))
+
+    listen<DragPayload>('tauri://drag-over', event => {
+      if (!isOverPanel(event.payload.position)) {
+        // Cursor moved outside panel — reset
+        if (dragDepth.current > 0) {
+          dragDepth.current = 0
+          setDragState('idle')
+        }
+        return
+      }
+      if (dragState === 'idle') {
+        const hasCsv = event.payload.paths.some(isCsvPath)
+        setDragState(hasCsv ? 'accept' : 'reject')
+      }
+    }).then(fn => unlisteners.push(fn))
+
+    listen<DragPayload>('tauri://drag-drop', event => {
+      dragDepth.current = 0
+      setDragState('idle')
+
+      if (!isOverPanel(event.payload.position)) return
+
+      const csvPaths = event.payload.paths.filter(isCsvPath)
+      if (csvPaths.length > 0) {
+        importTrackingData(csvPaths[0]!)
+      }
+    }).then(fn => unlisteners.push(fn))
+
+    listen('tauri://drag-leave', () => {
+      dragDepth.current = Math.max(0, dragDepth.current - 1)
+      if (dragDepth.current === 0) setDragState('idle')
+    }).then(fn => unlisteners.push(fn))
+
+    return () => unlisteners.forEach(fn => fn())
+  }, [importTrackingData])
+
+  // ── File dialog import ───────────────────────────────────────────────────
   const handleImport = async () => {
     const file = await open({
       multiple: false,
-      filters: [
-        {
-          name: 'CSV Tracking Data',
-          extensions: ['csv'],
-        },
-      ],
+      filters: [{ name: 'CSV Tracking Data', extensions: ['csv'] }],
     })
-
-    if (file) {
-      await importTrackingData(file)
-    }
+    if (file) await importTrackingData(file)
   }
 
+  // ── Drop overlay ─────────────────────────────────────────────────────────
+  const dropOverlay = dragState !== 'idle' && (
+    <div
+      className={[
+        'absolute inset-0 z-50 flex flex-col items-center justify-center gap-3',
+        'pointer-events-none transition-colors duration-150',
+        dragState === 'accept'
+          ? 'bg-blue-500/20 border-2 border-dashed border-blue-400'
+          : 'bg-red-500/15 border-2 border-dashed border-red-400',
+      ].join(' ')}
+    >
+      <Upload
+        className={dragState === 'accept' ? 'text-blue-300' : 'text-red-400'}
+        size={32}
+      />
+      <span
+        className={[
+          'text-sm font-medium',
+          dragState === 'accept' ? 'text-blue-200' : 'text-red-300',
+        ].join(' ')}
+      >
+        {dragState === 'accept' ? 'Drop CSV to import tracking data' : 'Only CSV files are supported'}
+      </span>
+    </div>
+  )
+
+  // ── Pitch content ─────────────────────────────────────────────────────────
   const pitchContent = hasData ? (
-    <div className="relative h-full w-full group">
+    <div ref={panelRef} className="relative h-full w-full group">
       <PitchCanvas />
       <div className="absolute bottom-4 left-1/2 -translate-x-1/2 opacity-0 group-hover:opacity-100 transition-opacity duration-200">
         <SyncControls />
       </div>
+      {dropOverlay}
     </div>
   ) : (
-    <div className="flex h-full w-full items-center justify-center bg-zinc-900 text-zinc-400">
+    <div
+      ref={panelRef}
+      className="relative flex h-full w-full items-center justify-center bg-zinc-900 text-zinc-400"
+    >
       <div className="text-center">
         <p className="text-sm font-medium mb-4">Pitch Panel</p>
         {isImporting ? (
@@ -54,9 +157,12 @@ export function PitchPanel() {
             <span className="text-sm">Importing data...</span>
           </div>
         ) : (
-          <Button onClick={handleImport} variant="secondary" size="sm">
-            Import Tracking Data
-          </Button>
+          <>
+            <Button onClick={handleImport} variant="secondary" size="sm">
+              Import Tracking Data
+            </Button>
+            <p className="mt-3 text-xs text-zinc-600">or drag a CSV file here</p>
+          </>
         )}
         {error && (
           <p className="text-red-500 mt-2 text-xs max-w-[200px] break-words">
@@ -64,6 +170,7 @@ export function PitchPanel() {
           </p>
         )}
       </div>
+      {dropOverlay}
     </div>
   )
 

@@ -416,6 +416,55 @@ async exportAnnotationsOnly(projectDir: string, outputPath: string, totalFrames:
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
+},
+/**
+ * Discover available local camera / capture card devices.
+ * 
+ * Uses `ffmpeg -list_devices` to enumerate devices on the current platform.
+ * Returns a list of discovered video devices.
+ */
+async discoverLocalCameras() : Promise<Result<CameraDevice[], AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("discover_local_cameras") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Start a live capture session.
+ * 
+ * Launches FFmpeg as a child process with dual outputs:
+ * 1. Fragmented MP4 recording to `output_path` (crash-resilient via frag_keyframe)
+ * 2. HLS segments + playlist in a temp dir, served via an internal HTTP server
+ * on a dynamic port (token-authenticated).
+ * 
+ * Returns only after FFmpeg has produced the first playlist, so hls.js never
+ * sees a 404 on its initial manifest load.
+ */
+async startLiveCapture(source: CaptureSource, outputPath: string) : Promise<Result<LiveCaptureSession, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("start_live_capture", { source, outputPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Stop the current live capture session.
+ * 
+ * Sends 'q' to FFmpeg stdin for graceful shutdown, ensuring the MP4
+ * file's moov atom is properly written. Falls back to kill if 'q' fails.
+ * 
+ * Returns the path to the completed recording file.
+ */
+async stopLiveCapture() : Promise<Result<string, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("stop_live_capture") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 }
 }
 
@@ -467,6 +516,34 @@ last_project_path: string | null }
  * Ball position at a frame
  */
 export type BallPosition = { x: number; y: number; z: number | null }
+/**
+ * A discovered local camera / capture device
+ */
+export type CameraDevice = { 
+/**
+ * Device index or identifier (OS-specific)
+ */
+id: string; 
+/**
+ * Human-readable device name
+ */
+name: string; 
+/**
+ * Whether this is a video device (vs audio-only)
+ */
+is_video: boolean }
+/**
+ * The type of live capture source
+ */
+export type CaptureSource = 
+/**
+ * Local camera/capture card device
+ */
+{ type: "LocalDevice"; device_id: string } | 
+/**
+ * Network stream URL (RTSP/RTMP/HLS/HTTP)
+ */
+{ type: "NetworkStream"; url: string }
 export type CodeButton = { id: string; label: string; color: string; x: number; y: number; width: number; height: number; category: string; subcategory: string | null; parentId: string | null; shortcut: string | null; zIndex: number }
 export type CodeWindowLayout = { version: string; buttons: CodeButton[] }
 /**
@@ -479,6 +556,19 @@ export type CreateAnnotation = { id: string | null; projectId: string; startFram
 export type CreateProjectInput = { name: string; videoPath: string; schemePath: string | null; projectDir: string }
 export type GapInterval = { start: number; end: number; gap_type: string }
 export type JsonValue = null | boolean | number | string | JsonValue[] | Partial<{ [key in string]: JsonValue }>
+/**
+ * Result returned when a live capture session starts successfully
+ */
+export type LiveCaptureSession = { 
+/**
+ * Local HTTP URL pointing to the HLS playlist (live.m3u8).
+ * Use this with hls.js for DVR-capable live playback.
+ */
+hls_url: string; 
+/**
+ * Path where the MP4 recording is being saved
+ */
+recording_path: string }
 /**
  * Physical metrics computed per player from tracking data
  * Speed zones (km/h): Walk 0-7, Jog 7-14, Run 14-20, HSR 20-25, Sprint >25

@@ -37,6 +37,8 @@ interface PlaybackActions {
     filename: string
   }) => void
   setLoading: (loading: boolean) => void
+  /** Update total duration while a live DVR recording is in progress */
+  updateLiveDuration: (duration: number) => void
   seekToFrame: (frame: number) => void
   stepForward: () => void
   stepBackward: () => void
@@ -86,6 +88,16 @@ export const usePlaybackStore = create<PlaybackState & PlaybackActions>()(
 
       setLoading: loading =>
         set({ isLoading: loading }, undefined, 'setLoading'),
+
+      updateLiveDuration: duration =>
+        set(
+          state => ({
+            duration,
+            totalFrames: Math.floor(duration * state.fps),
+          }),
+          undefined,
+          'updateLiveDuration'
+        ),
 
       // Seeking actions
       seekToFrame: frame =>

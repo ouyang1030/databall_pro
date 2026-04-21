@@ -54,7 +54,7 @@ fn get_ffmpeg_candidates() -> Vec<PathBuf> {
 /// GUI apps often have a minimal PATH that does NOT include common installation
 /// directories. This function searches platform-specific locations to find ffmpeg
 /// regardless of how the app was launched.
-fn get_ffmpeg_path() -> AppResult<PathBuf> {
+pub fn get_ffmpeg_path() -> AppResult<PathBuf> {
     // First, check well-known paths
     let candidates = get_ffmpeg_candidates();
     for candidate in &candidates {

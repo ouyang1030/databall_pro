@@ -68,14 +68,14 @@ describe('VideoPanel', () => {
 
   it('renders video element when project is open', () => {
     render(<VideoPanel />)
-    expect(screen.getByTestId('video-player')).toBeInTheDocument()
+    expect(screen.getByTestId('video-player-file')).toBeInTheDocument()
     expect(screen.getByText('1x')).toBeInTheDocument()
   })
 
   it('triggers native context menu with correct options', async () => {
     render(<VideoPanel />)
 
-    const container = screen.getByTestId('video-player').parentElement
+    const container = screen.getByTestId('video-player-file').parentElement
     if (!container) throw new Error('Container not found')
 
     fireEvent.contextMenu(container)
@@ -97,7 +97,7 @@ describe('VideoPanel', () => {
 
   it('opens trim dialog when trim action is triggered', async () => {
     render(<VideoPanel />)
-    const container = screen.getByTestId('video-player').parentElement
+    const container = screen.getByTestId('video-player-file').parentElement
     if (!container) throw new Error('Container not found')
 
     fireEvent.contextMenu(container)

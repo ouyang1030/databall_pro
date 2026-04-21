@@ -4,6 +4,7 @@
 
 pub mod annotation;
 pub mod code_window;
+pub mod live;
 pub mod notifications;
 pub mod preferences;
 pub mod project;

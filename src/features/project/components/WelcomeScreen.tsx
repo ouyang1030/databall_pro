@@ -8,9 +8,7 @@ import { useOpenProject } from '../hooks/useOpenProject'
 
 export function WelcomeScreen() {
   const { t } = useTranslation()
-  const setNewProjectDialogOpen = useProjectStore(
-    state => state.setNewProjectDialogOpen
-  )
+  const { setNewProjectDialogOpen } = useProjectStore()
   const { selectAndOpenProject, missingVideo, clearMissingVideo } =
     useOpenProject()
 

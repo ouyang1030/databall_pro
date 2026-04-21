@@ -1,4 +1,5 @@
 import { useState, useMemo } from 'react'
+import { useTranslation } from 'react-i18next'
 import {
   Dialog,
   DialogContent,
@@ -35,6 +36,7 @@ export function VideoExportDialog({
   open,
   onOpenChange,
 }: VideoExportDialogProps) {
+  const { t } = useTranslation()
   const currentProject = useProjectStore(state => state.currentProject)
   const annotations = useAnnotationStore(state => state.annotations)
   const fps = usePlaybackStore(state => state.fps)
@@ -158,7 +160,7 @@ export function VideoExportDialog({
       }
 
       if (clipPaths.length === 0) {
-        toast.error('No clips generated successfully')
+        toast.error(t('export.video.noClips', 'No clips generated successfully'))
         return
       }
 
@@ -177,18 +179,18 @@ export function VideoExportDialog({
       }
 
       // 3. Merge clips
-      toast.info('Merging clips...')
+      toast.info(t('export.video.toastMerging', 'Merging clips...'))
       const mergeResult = await commands.mergeVideoSegments(clipPaths, savePath)
 
       if (mergeResult.status === 'ok') {
-        toast.success('Export completed successfully!')
+        toast.success(t('export.video.exportCompleted', 'Export completed successfully!'))
         onOpenChange(false)
       } else {
-        throw new Error(mergeResult.error?.message || 'Merge failed')
+        throw new Error(mergeResult.error?.message || t('export.video.mergeFailed', 'Merge failed'))
       }
     } catch (err) {
       logger.error('Export failed', { error: err })
-      toast.error('Export failed', { description: String(err) })
+      toast.error(t('export.failed', 'Export failed'), { description: String(err) })
     } finally {
       setIsGenerating(false)
       setIsMerging(false)
@@ -201,10 +203,10 @@ export function VideoExportDialog({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Video className="h-5 w-5" />
-            Video Export
+            {t('header.videoExport', 'Video Export')}
           </DialogTitle>
           <DialogDescription>
-            Filter and export video clips based on your annotations.
+            {t('export.video.description', 'Filter and export video clips based on your annotations.')}
           </DialogDescription>
         </DialogHeader>
 
@@ -218,7 +220,7 @@ export function VideoExportDialog({
                   onValueChange={setSelectedCategory}
                 >
                   <SelectTrigger className="w-full bg-zinc-900 border-zinc-800 text-zinc-200 focus:ring-indigo-500/20">
-                    <SelectValue placeholder="All Categories" />
+                    <SelectValue placeholder={t('export.video.allCategories', 'All Categories')} />
                   </SelectTrigger>
                   <SelectContent className="bg-zinc-900 border-zinc-800">
                     <SelectItem
@@ -226,7 +228,7 @@ export function VideoExportDialog({
                       className="focus:bg-zinc-800 focus:text-zinc-100"
                     >
                       <span className="flex items-center justify-between w-full">
-                        <span>All Categories</span>
+                        <span>{t('export.video.allCategories', 'All Categories')}</span>
                         <span className="text-xs text-zinc-500 ml-2">
                           {annotations.length}
                         </span>
@@ -259,7 +261,7 @@ export function VideoExportDialog({
                   }
                 >
                   <SelectTrigger className="w-full bg-zinc-900 border-zinc-800 text-zinc-200 focus:ring-indigo-500/20 disabled:opacity-50">
-                    <SelectValue placeholder="All Subcategories" />
+                    <SelectValue placeholder={t('export.video.allSubcategories', 'All Subcategories')} />
                   </SelectTrigger>
                   <SelectContent className="bg-zinc-900 border-zinc-800">
                     <SelectItem
@@ -267,7 +269,7 @@ export function VideoExportDialog({
                       className="focus:bg-zinc-800 focus:text-zinc-100"
                     >
                       <span className="flex items-center justify-between w-full">
-                        <span>All Subcategories</span>
+                        <span>{t('export.video.allSubcategories', 'All Subcategories')}</span>
                       </span>
                     </SelectItem>
                     {subcategories.map(s => (
@@ -293,10 +295,10 @@ export function VideoExportDialog({
           <div className="bg-zinc-900 rounded-md p-4 border border-zinc-800">
             <div className="flex justify-between items-center mb-2">
               <span className="text-sm font-medium text-zinc-300">
-                Selected Clips
+                {t('export.video.selectedClips', 'Selected Clips')}
               </span>
               <span className="text-xs text-zinc-500">
-                {filteredAnnotations.length} segments
+                {filteredAnnotations.length} {t('export.video.segments', 'segments')}
               </span>
             </div>
 
@@ -324,7 +326,7 @@ export function VideoExportDialog({
             ) : (
               <div className="text-center py-8 text-zinc-500 text-sm">
                 <AlertCircle className="w-8 h-8 mx-auto mb-2 opacity-20" />
-                No annotations match filter
+                {t('export.video.noAnnotations', 'No annotations match filter')}
               </div>
             )}
           </div>
@@ -333,7 +335,7 @@ export function VideoExportDialog({
             <div className="space-y-2">
               <div className="flex justify-between text-xs text-zinc-400">
                 <span>
-                  {isGenerating ? 'Generating Clips...' : 'Merging Video...'}
+                  {isGenerating ? t('export.video.generating', 'Generating Clips...') : t('export.video.merging', 'Merging Video...')}
                 </span>
                 <span>{Math.round(progress)}%</span>
               </div>
@@ -348,7 +350,7 @@ export function VideoExportDialog({
             onClick={() => onOpenChange(false)}
             disabled={isGenerating || isMerging}
           >
-            Cancel
+            {t('common.cancel', 'Cancel')}
           </Button>
           <Button
             onClick={handleGenerateAndExport}
@@ -359,7 +361,7 @@ export function VideoExportDialog({
             {isGenerating || isMerging ? (
               <Loader2 className="mr-2 h-4 w-4 animate-spin" />
             ) : null}
-            {isGenerating ? 'Processing...' : 'Merge & Export'}
+            {isGenerating ? t('export.video.processing', 'Processing...') : t('export.video.mergeAndExport', 'Merge & Export')}
           </Button>
         </DialogFooter>
       </DialogContent>

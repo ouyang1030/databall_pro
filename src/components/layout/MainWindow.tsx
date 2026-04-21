@@ -6,6 +6,7 @@ import { WorkspaceLayout } from '@/components/layout/WorkspaceLayout'
 import { AppHeader } from '@/components/layout/AppHeader'
 import { StatusBar } from '@/shared/components/StatusBar'
 import { NewProjectDialog, WelcomeScreen } from '@/features/project'
+import { NewLiveProjectDialog } from '@/features/project/components/NewLiveProjectDialog'
 import { useProjectStore } from '@/shared/stores/projectStore'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
@@ -92,6 +93,7 @@ export function MainWindow() {
       <CommandPalette />
       <AboutDialog />
       <NewProjectDialog />
+      <NewLiveProjectDialog />
       <Toaster
         position="bottom-right"
         theme={

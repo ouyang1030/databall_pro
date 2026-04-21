@@ -11,12 +11,14 @@ interface ProjectState {
   currentProject: Project | null
   recentProjects: RecentProject[] // Recent project entries with timestamps
   newProjectDialogOpen: boolean
+  newLiveProjectDialogOpen: boolean
 
   setCurrentProject: (project: Project | null) => void
   addRecentProject: (path: string) => void
   removeRecentProject: (path: string) => void
   clearProject: () => void
   setNewProjectDialogOpen: (open: boolean) => void
+  setNewLiveProjectDialogOpen: (open: boolean) => void
 }
 
 export const useProjectStore = create<ProjectState>()(
@@ -26,6 +28,7 @@ export const useProjectStore = create<ProjectState>()(
         currentProject: null,
         recentProjects: [],
         newProjectDialogOpen: false,
+        newLiveProjectDialogOpen: false,
 
         setCurrentProject: project =>
           set({ currentProject: project }, undefined, 'setCurrentProject'),
@@ -59,6 +62,13 @@ export const useProjectStore = create<ProjectState>()(
             { newProjectDialogOpen: open },
             undefined,
             'setNewProjectDialogOpen'
+          ),
+
+        setNewLiveProjectDialogOpen: open =>
+          set(
+            { newLiveProjectDialogOpen: open },
+            undefined,
+            'setNewLiveProjectDialogOpen'
           ),
       }),
       {

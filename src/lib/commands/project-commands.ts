@@ -3,6 +3,7 @@ import { open as openDialog } from '@tauri-apps/plugin-dialog'
 import { invoke } from '@tauri-apps/api/core'
 import { toast } from 'sonner'
 import { useProjectStore } from '@/shared/stores/projectStore'
+import { emitProjectChanged, emitProjectCleared } from '@/lib/cross-window-sync'
 import type { AppCommand } from './types'
 import type { Project } from '@/lib/bindings'
 
@@ -67,6 +68,7 @@ export const projectCommands: AppCommand[] = [
         // Load tracking data
         await loadFullTrackingData()
 
+        emitProjectChanged({ projectDir: result })
         toast.success(`Opened "${project.name}"`)
       } catch (error) {
         const message =
@@ -85,11 +87,14 @@ export const projectCommands: AppCommand[] = [
     keywords: ['close', 'project', 'home'],
 
     execute: async () => {
+      const { stopLiveCaptureIfActive } = await import('@/store/live-store')
+      await stopLiveCaptureIfActive()
       useProjectStore.getState().clearProject()
       const { reset: resetTracking } = (
         await import('@/shared/stores/trackingStore')
       ).useTrackingStore.getState()
       resetTracking()
+      emitProjectCleared()
     },
 
     isAvailable: () => useProjectStore.getState().currentProject !== null,

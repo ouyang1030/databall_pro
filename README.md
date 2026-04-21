@@ -2,6 +2,8 @@
 
 A high-performance desktop application for **Sport Science Video Analysis**, integrating manual event annotation with varying-frequency tracking data (GPS/Optical). Built with **Tauri v2**, **React**, and **Rust**.
 
+![Main Dashboard](docs/userguide/pics/main_dashboard.png)
+
 ## Core Functionality
 
 This application is designed to bridge the gap between qualitative video analysis and quantitative tracking data, creating a unified dataset for performance analysis.
@@ -9,7 +11,7 @@ This application is designed to bridge the gap between qualitative video analysi
 ### 🎥 Video Annotation (Qualitative)
 
 - **High-Performance Playback**: Frame-accurate seeking, multi-speed playback (0.25x - 2.0x), and instant frame stepping.
-- **Custom Coding Schemes**: JSON-based coding schemes (Phases -> Subphases -> Formations) for structured event logging.
+- **Custom Coding Schemes**: JSON-based coding schemes (Phases -> Subphases -> Events/Formations) for structured event logging.
 - **Timeline Interface**: Visual annotation timeline with drag-and-drop editing, duration adjustments, and keyboard shortcuts.
 - **Quick Annotation**: One-key shortcuts for rapid event tagging during playback.
 

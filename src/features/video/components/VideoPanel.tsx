@@ -26,10 +26,12 @@ import { useTranslation } from 'react-i18next'
 import i18n from '@/i18n/config'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import { useProjectStore } from '@/shared/stores/projectStore'
+import { useLiveStore } from '@/store/live-store'
 import { convertFileSrc } from '@tauri-apps/api/core'
 import { logger } from '@/lib/logger'
 import { onTogglePlayback, onStepFrame } from '@/lib/cross-window-sync'
 import { VideoTrimDialog } from './VideoTrimDialog'
+import { LiveVideoPlayer } from './LiveVideoPlayer'
 
 // Format duration in HH:MM:SS or MM:SS
 const formatDurationDisplay = (seconds: number): string => {
@@ -45,6 +47,9 @@ export function VideoPanel() {
   const { t } = useTranslation()
   const videoRef = useRef<HTMLVideoElement>(null)
   const currentProject = useProjectStore(state => state.currentProject)
+  
+  const liveStatus = useLiveStore(state => state.status)
+  const isLive = liveStatus === 'running' || liveStatus === 'starting' || liveStatus === 'reconnecting'
 
   const isPlaying = usePlaybackStore(state => state.isPlaying)
   const setPlaying = usePlaybackStore(state => state.setPlaying)
@@ -108,7 +113,9 @@ export function VideoPanel() {
 
     if (video.paused) {
       video.play().catch(err => {
-        logger.error('Failed to play video', { error: err })
+        if (err.name !== 'AbortError') {
+          logger.error('Failed to play video', { error: err })
+        }
       })
     } else {
       video.pause()
@@ -367,8 +374,8 @@ export function VideoPanel() {
     )
   }
 
-  // Error state - couldn't convert video path
-  if (!videoSrc) {
+  // Error state - couldn't convert video path (only applicable for file playback)
+  if (!isLive && !videoSrc) {
     return (
       <div className="flex h-full w-full flex-col items-center justify-center bg-zinc-900 text-zinc-400">
         <p className="text-sm font-medium text-red-400">
@@ -390,14 +397,22 @@ export function VideoPanel() {
         className="group/video relative h-full w-full bg-black flex items-center justify-center"
         onContextMenu={handleContextMenu}
       >
-        <video
-          ref={videoRef}
-          data-testid="video-player"
-          src={videoSrc}
-          className="max-h-full max-w-full object-contain"
-          playsInline
-          preload="metadata"
-        />
+        {isLive ? (
+          <LiveVideoPlayer
+            videoRef={videoRef}
+            data-testid="video-player-live"
+          />
+        ) : (
+          <video
+            key={videoSrc}
+            ref={videoRef}
+            data-testid="video-player-file"
+            src={videoSrc!}
+            className="max-h-full max-w-full object-contain"
+            playsInline
+            preload="metadata"
+          />
+        )}
 
         {videoError && (
           <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/80 text-zinc-400">

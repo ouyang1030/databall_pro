@@ -17,6 +17,7 @@ import { useProjectStore } from '@/shared/stores/projectStore'
 import { logger } from '@/lib/logger'
 import { getPlatform } from '@/hooks/use-platform'
 import { openCodeWindow } from '@/lib/code-window'
+import { emitProjectChanged, emitProjectCleared } from '@/lib/cross-window-sync'
 
 const APP_NAME = 'Databallpro'
 
@@ -303,6 +304,7 @@ async function handleOpenProject(): Promise<void> {
     await loadAnnotations(result, project.id)
     await loadFullTrackingData()
 
+    emitProjectChanged({ projectDir: result })
     toast.success(`Opened "${project.name}"`)
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Failed to open project'
@@ -313,7 +315,10 @@ async function handleOpenProject(): Promise<void> {
 
 async function handleCloseProject(): Promise<void> {
   logger.info('Close Project menu item clicked')
+  const { stopLiveCaptureIfActive } = await import('@/store/live-store')
+  await stopLiveCaptureIfActive()
   useProjectStore.getState().clearProject()
   const { useTrackingStore } = await import('@/shared/stores/trackingStore')
   useTrackingStore.getState().reset()
+  emitProjectCleared()
 }
