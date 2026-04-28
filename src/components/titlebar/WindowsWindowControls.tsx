@@ -47,7 +47,7 @@ export function WindowsWindowControls() {
           resolvedUnsub = unsub
         }
       })
-      .catch(() => {})
+      .catch(() => undefined)
 
     return () => {
       aborted = true

@@ -10,13 +10,13 @@ Tauri windows run in separate JavaScript contexts — they cannot share React st
 
 ## Event Catalog
 
-| Event Name | Direction | Payload | Purpose |
-|------------|-----------|---------|---------|
-| `cross:playback-sync` | Main → Code Window | `{ currentFrame, isPlaying }` | Broadcast playback state |
-| `cross:toggle-playback` | Code Window → Main | (none) | Request play/pause toggle |
-| `cross:step-frame` | Code Window → Main | `{ direction: 'forward' \| 'backward' }` | Request frame step |
-| `cross:annotation-changed` | Code Window → Main | `{ projectDir, projectId }` | Notify annotation created/ended |
-| `cross:layout-changed` | Code Window → Main | `{ projectDir }` | Notify button layout changed |
+| Event Name                 | Direction          | Payload                                  | Purpose                         |
+| -------------------------- | ------------------ | ---------------------------------------- | ------------------------------- |
+| `cross:playback-sync`      | Main → Code Window | `{ currentFrame, isPlaying }`            | Broadcast playback state        |
+| `cross:toggle-playback`    | Code Window → Main | (none)                                   | Request play/pause toggle       |
+| `cross:step-frame`         | Code Window → Main | `{ direction: 'forward' \| 'backward' }` | Request frame step              |
+| `cross:annotation-changed` | Code Window → Main | `{ projectDir, projectId }`              | Notify annotation created/ended |
+| `cross:layout-changed`     | Code Window → Main | `{ projectDir }`                         | Notify button layout changed    |
 
 ## API
 
@@ -49,12 +49,15 @@ useEffect(() => {
   let unlisten: (() => void) | null = null
   let cancelled = false
 
-  onSomeEvent((payload) => {
+  onSomeEvent(payload => {
     // Handle event
-  }).then(fn => {
-    if (cancelled) fn()   // Already unmounted — immediately unsubscribe
-    else unlisten = fn     // Normal case — save for cleanup
-  }).catch(() => {})       // Swallow errors during shutdown
+  })
+    .then(fn => {
+      if (cancelled)
+        fn() // Already unmounted — immediately unsubscribe
+      else unlisten = fn // Normal case — save for cleanup
+    })
+    .catch(() => {}) // Swallow errors during shutdown
 
   return () => {
     cancelled = true

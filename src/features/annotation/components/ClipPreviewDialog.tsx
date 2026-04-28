@@ -134,8 +134,7 @@ export function ClipPreviewDialog({
 
       setIsEditing(false)
     } catch (err) {
-      const message =
-        err instanceof Error ? err.message : 'Failed to update'
+      const message = err instanceof Error ? err.message : 'Failed to update'
       logger.error('Failed to update annotation frames', { error: err })
       toast.error('Failed to update', {
         description: message,

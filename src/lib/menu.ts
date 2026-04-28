@@ -17,7 +17,6 @@ import { useProjectStore } from '@/shared/stores/projectStore'
 import { logger } from '@/lib/logger'
 import { getPlatform } from '@/hooks/use-platform'
 import { openCodeWindow } from '@/lib/code-window'
-import { emitProjectChanged, emitProjectCleared } from '@/lib/cross-window-sync'
 
 const APP_NAME = 'Databallpro'
 
@@ -34,17 +33,26 @@ export async function buildAppMenu(): Promise<Menu> {
         await MenuItem.new({
           id: 'theme-light',
           text: t('menu.light', { defaultValue: 'Light' }),
-          action: () => window.document.dispatchEvent(new CustomEvent('app:set-theme', { detail: 'light' })),
+          action: () =>
+            window.document.dispatchEvent(
+              new CustomEvent('app:set-theme', { detail: 'light' })
+            ),
         }),
         await MenuItem.new({
           id: 'theme-dark',
           text: t('menu.dark', { defaultValue: 'Dark' }),
-          action: () => window.document.dispatchEvent(new CustomEvent('app:set-theme', { detail: 'dark' })),
+          action: () =>
+            window.document.dispatchEvent(
+              new CustomEvent('app:set-theme', { detail: 'dark' })
+            ),
         }),
         await MenuItem.new({
           id: 'theme-system',
           text: t('menu.system', { defaultValue: 'System' }),
-          action: () => window.document.dispatchEvent(new CustomEvent('app:set-theme', { detail: 'system' })),
+          action: () =>
+            window.document.dispatchEvent(
+              new CustomEvent('app:set-theme', { detail: 'system' })
+            ),
         }),
       ],
     })
@@ -274,51 +282,12 @@ function handleNewProject(): void {
 
 async function handleOpenProject(): Promise<void> {
   logger.info('Open Project menu item clicked')
-  const { open: openDialog } = await import('@tauri-apps/plugin-dialog')
-  const { invoke } = await import('@tauri-apps/api/core')
-  const { toast } = await import('sonner')
-
-  const result = await openDialog({
-    directory: true,
-    multiple: false,
-    title: 'Select Project Folder',
-  })
-  if (!result) return
-
-  try {
-    const project = await invoke<import('@/lib/bindings').Project>('open_project', {
-      projectDir: result,
-    })
-    useProjectStore.getState().setCurrentProject(project)
-    useProjectStore.getState().addRecentProject(result)
-
-    const { useTrackingStore } = await import('@/shared/stores/trackingStore')
-    const { reset: resetTracking, initFromProject, loadFullTrackingData } =
-      useTrackingStore.getState()
-    resetTracking()
-    initFromProject(project)
-
-    const { useAnnotationStore } = await import('@/shared/stores/annotationStore')
-    const { loadAnnotations, clearAnnotations } = useAnnotationStore.getState()
-    clearAnnotations()
-    await loadAnnotations(result, project.id)
-    await loadFullTrackingData()
-
-    emitProjectChanged({ projectDir: result })
-    toast.success(`Opened "${project.name}"`)
-  } catch (error) {
-    const message = error instanceof Error ? error.message : 'Failed to open project'
-    const { toast } = await import('sonner')
-    toast.error(message)
-  }
+  const { pickAndOpenProject } = await import('@/lib/project-actions')
+  await pickAndOpenProject()
 }
 
 async function handleCloseProject(): Promise<void> {
   logger.info('Close Project menu item clicked')
-  const { stopLiveCaptureIfActive } = await import('@/store/live-store')
-  await stopLiveCaptureIfActive()
-  useProjectStore.getState().clearProject()
-  const { useTrackingStore } = await import('@/shared/stores/trackingStore')
-  useTrackingStore.getState().reset()
-  emitProjectCleared()
+  const { closeCurrentProject } = await import('@/lib/project-actions')
+  await closeCurrentProject()
 }

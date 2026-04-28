@@ -80,7 +80,12 @@ export const useAnnotationStore = create<AnnotationState & AnnotationActions>()(
         }
       },
 
-      addAnnotation: async (projectPath, input, skipUndo = false, skipContinuity = false) => {
+      addAnnotation: async (
+        projectPath,
+        input,
+        skipUndo = false,
+        skipContinuity = false
+      ) => {
         set({ error: null })
         try {
           // Calculate endFrame if not provided (Continuity Logic)

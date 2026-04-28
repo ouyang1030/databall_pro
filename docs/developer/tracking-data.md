@@ -44,6 +44,7 @@ Each import computes a SHA-256 hash of the CSV file. If the hash matches the pre
 ## Storage: DuckDB
 
 Tracking data uses DuckDB (not SQLite) because:
+
 - Columnar storage is efficient for analytics queries
 - Fast aggregation over thousands of frames
 - Handles large datasets (millions of rows) without performance degradation
@@ -79,10 +80,10 @@ struct PlayerPosition {
 
 Two parameters align tracking data with video:
 
-| Parameter | Units | Default | Description |
-|-----------|-------|---------|-------------|
-| `syncOffset` | seconds | 0 | Time offset between data and video |
-| `driftRate` | ratio | 1.0 | Clock rate difference compensation |
+| Parameter    | Units   | Default | Description                        |
+| ------------ | ------- | ------- | ---------------------------------- |
+| `syncOffset` | seconds | 0       | Time offset between data and video |
+| `driftRate`  | ratio   | 1.0     | Clock rate difference compensation |
 
 ### Sync Formula
 
@@ -91,6 +92,7 @@ T_data = T_video × driftRate + syncOffset
 ```
 
 Inverse (for export):
+
 ```
 T_video = (T_data - syncOffset) / driftRate
 ```
@@ -126,6 +128,7 @@ Parameters are persisted to `project.sqlite` via `updateProjectSyncOffset`.
 See [State Management → useTrackingStore](./state-management.md#usetrackingstore-srcsharedstorestrackingstorets) for the full state catalog.
 
 Key initialization flow on project open:
+
 1. `resetTracking()` — Clear previous data
 2. `initFromProject(project)` — Set sync offset and drift rate from project metadata
 3. `loadFullTrackingData()` — Load frames from DuckDB, detect gaps

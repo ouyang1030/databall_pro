@@ -43,7 +43,10 @@ interface LiveState {
   // Actions
   setStatus: (status: CaptureStatus) => void
   setSession: (hlsUrl: string, recordingPath: string) => void
-  setReconnectParams: (captureSource: CaptureSource, recordingDir: string) => void
+  setReconnectParams: (
+    captureSource: CaptureSource,
+    recordingDir: string
+  ) => void
   setError: (message: string) => void
   setSyncDelay: (delay: number) => void
   incrementReconnectAttempts: () => void
@@ -66,8 +69,7 @@ export const useLiveStore = create<LiveState>()(
     set => ({
       ...initialState,
 
-      setStatus: (status) =>
-        set({ status }, undefined, 'setStatus'),
+      setStatus: status => set({ status }, undefined, 'setStatus'),
 
       setSession: (hlsUrl, recordingPath) =>
         set(
@@ -85,7 +87,7 @@ export const useLiveStore = create<LiveState>()(
       setReconnectParams: (captureSource, recordingDir) =>
         set({ captureSource, recordingDir }, undefined, 'setReconnectParams'),
 
-      setError: (message) =>
+      setError: message =>
         set(
           {
             status: 'error',
@@ -98,7 +100,7 @@ export const useLiveStore = create<LiveState>()(
           'setError'
         ),
 
-      setSyncDelay: (delay) =>
+      setSyncDelay: delay =>
         set({ syncDelay: delay }, undefined, 'setSyncDelay'),
 
       incrementReconnectAttempts: () =>
@@ -108,8 +110,7 @@ export const useLiveStore = create<LiveState>()(
           'incrementReconnectAttempts'
         ),
 
-      reset: () =>
-        set(initialState, undefined, 'reset'),
+      reset: () => set(initialState, undefined, 'reset'),
     }),
     {
       name: 'live-store',
@@ -126,7 +127,8 @@ export const useLiveStore = create<LiveState>()(
  */
 export async function stopLiveCaptureIfActive(): Promise<void> {
   const { status } = useLiveStore.getState()
-  const isActive = status === 'running' || status === 'starting' || status === 'reconnecting'
+  const isActive =
+    status === 'running' || status === 'starting' || status === 'reconnecting'
   if (!isActive) {
     useLiveStore.getState().reset()
     return
@@ -135,7 +137,9 @@ export async function stopLiveCaptureIfActive(): Promise<void> {
   try {
     const result = await commands.stopLiveCapture()
     if (result.status !== 'ok') {
-      logger.warn('Failed to stop live capture gracefully', { error: result.error.message })
+      logger.warn('Failed to stop live capture gracefully', {
+        error: result.error.message,
+      })
     }
   } catch (e) {
     logger.warn('stopLiveCapture threw', { error: e })

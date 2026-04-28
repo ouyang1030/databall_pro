@@ -29,6 +29,39 @@ interface VideoTrimDialogProps {
   onOpenChange: (open: boolean) => void
 }
 
+/** Single labeled `MM:SS.mmm` input + "Set" button — used twice (In / Out). */
+function TimecodeField({
+  label,
+  value,
+  onChange,
+  onBlur,
+  onSetCurrent,
+}: {
+  label: string
+  value: string
+  onChange: (v: string) => void
+  onBlur: () => void
+  onSetCurrent: () => void
+}) {
+  return (
+    <div className="space-y-2">
+      <Label className="text-xs text-zinc-400">{label}</Label>
+      <div className="flex gap-2">
+        <Input
+          value={value}
+          onChange={e => onChange(e.target.value)}
+          onBlur={onBlur}
+          className="font-mono text-sm"
+          placeholder="00:00:00.000"
+        />
+        <Button variant="outline" size="sm" onClick={onSetCurrent}>
+          Set
+        </Button>
+      </div>
+    </div>
+  )
+}
+
 // Helper to format seconds to timecode (HH:MM:SS.mmm)
 function formatTimecode(seconds: number): string {
   const h = Math.floor(seconds / 3600)
@@ -336,44 +369,20 @@ export function VideoTrimDialog({ open, onOpenChange }: VideoTrimDialogProps) {
 
           {/* In/Out Point Controls */}
           <div className="grid grid-cols-2 gap-4">
-            <div className="space-y-2">
-              <Label className="text-xs text-zinc-400">In Point</Label>
-              <div className="flex gap-2">
-                <Input
-                  value={inTimecode}
-                  onChange={e => setInTimecode(e.target.value)}
-                  onBlur={handleInTimecodeBlur}
-                  className="font-mono text-sm"
-                  placeholder="00:00:00.000"
-                />
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={setInPointToCurrent}
-                >
-                  Set
-                </Button>
-              </div>
-            </div>
-            <div className="space-y-2">
-              <Label className="text-xs text-zinc-400">Out Point</Label>
-              <div className="flex gap-2">
-                <Input
-                  value={outTimecode}
-                  onChange={e => setOutTimecode(e.target.value)}
-                  onBlur={handleOutTimecodeBlur}
-                  className="font-mono text-sm"
-                  placeholder="00:00:00.000"
-                />
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={setOutPointToCurrent}
-                >
-                  Set
-                </Button>
-              </div>
-            </div>
+            <TimecodeField
+              label="In Point"
+              value={inTimecode}
+              onChange={setInTimecode}
+              onBlur={handleInTimecodeBlur}
+              onSetCurrent={setInPointToCurrent}
+            />
+            <TimecodeField
+              label="Out Point"
+              value={outTimecode}
+              onChange={setOutTimecode}
+              onBlur={handleOutTimecodeBlur}
+              onSetCurrent={setOutPointToCurrent}
+            />
           </div>
 
           {/* Duration info */}

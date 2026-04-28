@@ -379,9 +379,7 @@ pub async fn merge_video_segments(input_paths: Vec<String>, output_path: String)
     for path in &input_paths {
         let canonical = validate_path(path)?;
         if !canonical.exists() {
-            return Err(AppError::NotFound(format!(
-                "Input file not found: {path}"
-            )));
+            return Err(AppError::NotFound(format!("Input file not found: {path}")));
         }
         validated_paths.push(canonical.to_string_lossy().to_string());
     }

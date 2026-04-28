@@ -27,6 +27,7 @@ This application is designed to bridge the gap between qualitative video analysi
 - **Player Heatmaps**: Generate 2D Gaussian Kernel Density Estimation (KDE) heatmaps to visualize player positioning hotspots.
   - Configurable bandwidth (smoothing) and date/event filtering.
   - High-resolution export (PNG) and clipboard support.
+- **Descriptive Statistics**: Visualize hierarchical distributions of match labels (Sunburst chart) and chronological state transitions (Sankey Diagram).
 - **Reliability Analysis**: Built-in **Cohen's Kappa** calculator to verify inter-rater reliability between annotators.
 - **Data Export**: Export fused datasets (Video Events + Derived Physical Metrics) to CSV/JSON for external analysis (Python/R).
 

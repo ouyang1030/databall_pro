@@ -236,6 +236,26 @@ function PitchMarkings({ width, height }: { width: number; height: number }) {
 
   const cornerRadius = 1 * ppm
 
+  // Bundle the geometry so the two <PenaltyBox> calls below don't duplicate
+  // 14 props each. `side` is the only thing that differs.
+  const penaltyBoxGeom = {
+    width,
+    centerY,
+    penaltyAreaY,
+    penaltyAreaDepth,
+    penaltyAreaWidth,
+    goalAreaY,
+    goalAreaDepth,
+    goalAreaWidth,
+    penaltySpotDist,
+    penaltySpotRadius,
+    penaltyArcRadius,
+    arcAngle,
+    startAngleOffset,
+    lineColor,
+    lineWidth,
+  }
+
   return (
     <Group>
       <Rect
@@ -266,112 +286,141 @@ function PitchMarkings({ width, height }: { width: number; height: number }) {
         fill={lineColor}
       />
 
-      <Rect
-        x={0}
-        y={penaltyAreaY}
-        width={penaltyAreaDepth}
-        height={penaltyAreaWidth}
-        stroke={lineColor}
-        strokeWidth={lineWidth}
-      />
-      <Rect
-        x={0}
-        y={goalAreaY}
-        width={goalAreaDepth}
-        height={goalAreaWidth}
-        stroke={lineColor}
-        strokeWidth={lineWidth}
-      />
-      <Circle
-        x={penaltySpotDist}
-        y={centerY}
-        radius={penaltySpotRadius}
-        fill={lineColor}
-      />
-      <Arc
-        x={penaltySpotDist}
-        y={centerY}
-        innerRadius={penaltyArcRadius}
-        outerRadius={penaltyArcRadius}
-        angle={arcAngle}
-        rotation={-startAngleOffset}
-        stroke={lineColor}
-        strokeWidth={lineWidth}
-      />
+      {(['left', 'right'] as const).map(side => (
+        <PenaltyBox key={side} side={side} {...penaltyBoxGeom} />
+      ))}
 
-      <Rect
-        x={width - penaltyAreaDepth}
-        y={penaltyAreaY}
-        width={penaltyAreaDepth}
-        height={penaltyAreaWidth}
-        stroke={lineColor}
-        strokeWidth={lineWidth}
-      />
-      <Rect
-        x={width - goalAreaDepth}
-        y={goalAreaY}
-        width={goalAreaDepth}
-        height={goalAreaWidth}
-        stroke={lineColor}
-        strokeWidth={lineWidth}
-      />
-      <Circle
-        x={width - penaltySpotDist}
-        y={centerY}
-        radius={penaltySpotRadius}
-        fill={lineColor}
-      />
-      <Arc
-        x={width - penaltySpotDist}
-        y={centerY}
-        innerRadius={penaltyArcRadius}
-        outerRadius={penaltyArcRadius}
-        angle={arcAngle}
-        rotation={180 - startAngleOffset}
-        stroke={lineColor}
-        strokeWidth={lineWidth}
-      />
-
-      <Arc
-        x={0}
-        y={0}
-        innerRadius={cornerRadius}
-        outerRadius={cornerRadius}
-        angle={90}
-        rotation={0}
-        stroke={lineColor}
-        strokeWidth={lineWidth}
-      />
-      <Arc
-        x={width}
-        y={0}
-        innerRadius={cornerRadius}
-        outerRadius={cornerRadius}
-        angle={90}
-        rotation={90}
-        stroke={lineColor}
-        strokeWidth={lineWidth}
-      />
-      <Arc
-        x={width}
-        y={height}
-        innerRadius={cornerRadius}
-        outerRadius={cornerRadius}
-        angle={90}
-        rotation={180}
-        stroke={lineColor}
-        strokeWidth={lineWidth}
-      />
-      <Arc
-        x={0}
-        y={height}
-        innerRadius={cornerRadius}
-        outerRadius={cornerRadius}
-        angle={90}
-        rotation={270}
-        stroke={lineColor}
-        strokeWidth={lineWidth}
-      />
+      {(['tl', 'tr', 'br', 'bl'] as const).map(corner => (
+        <CornerArc
+          key={corner}
+          corner={corner}
+          width={width}
+          height={height}
+          radius={cornerRadius}
+          lineColor={lineColor}
+          lineWidth={lineWidth}
+        />
+      ))}
     </Group>
+  )
+}
+
+/** One half (left or right) of the pitch's penalty box, goal box, penalty
+ *  spot, and penalty arc. The right half mirrors the left around `width/2`,
+ *  with the arc rotation flipped by 180° so it opens toward the centre. */
+function PenaltyBox({
+  side,
+  width,
+  centerY,
+  penaltyAreaY,
+  penaltyAreaDepth,
+  penaltyAreaWidth,
+  goalAreaY,
+  goalAreaDepth,
+  goalAreaWidth,
+  penaltySpotDist,
+  penaltySpotRadius,
+  penaltyArcRadius,
+  arcAngle,
+  startAngleOffset,
+  lineColor,
+  lineWidth,
+}: {
+  side: 'left' | 'right'
+  width: number
+  centerY: number
+  penaltyAreaY: number
+  penaltyAreaDepth: number
+  penaltyAreaWidth: number
+  goalAreaY: number
+  goalAreaDepth: number
+  goalAreaWidth: number
+  penaltySpotDist: number
+  penaltySpotRadius: number
+  penaltyArcRadius: number
+  arcAngle: number
+  startAngleOffset: number
+  lineColor: string
+  lineWidth: number
+}) {
+  const isLeft = side === 'left'
+  const penaltyAreaX = isLeft ? 0 : width - penaltyAreaDepth
+  const goalAreaX = isLeft ? 0 : width - goalAreaDepth
+  const spotX = isLeft ? penaltySpotDist : width - penaltySpotDist
+  const arcRotation = isLeft ? -startAngleOffset : 180 - startAngleOffset
+
+  return (
+    <>
+      <Rect
+        x={penaltyAreaX}
+        y={penaltyAreaY}
+        width={penaltyAreaDepth}
+        height={penaltyAreaWidth}
+        stroke={lineColor}
+        strokeWidth={lineWidth}
+      />
+      <Rect
+        x={goalAreaX}
+        y={goalAreaY}
+        width={goalAreaDepth}
+        height={goalAreaWidth}
+        stroke={lineColor}
+        strokeWidth={lineWidth}
+      />
+      <Circle
+        x={spotX}
+        y={centerY}
+        radius={penaltySpotRadius}
+        fill={lineColor}
+      />
+      <Arc
+        x={spotX}
+        y={centerY}
+        innerRadius={penaltyArcRadius}
+        outerRadius={penaltyArcRadius}
+        angle={arcAngle}
+        rotation={arcRotation}
+        stroke={lineColor}
+        strokeWidth={lineWidth}
+      />
+    </>
+  )
+}
+
+/** Quarter-circle arc at one corner. Rotation increments 90° clockwise from
+ *  top-left so the open quadrant always faces the pitch interior. */
+function CornerArc({
+  corner,
+  width,
+  height,
+  radius,
+  lineColor,
+  lineWidth,
+}: {
+  corner: 'tl' | 'tr' | 'br' | 'bl'
+  width: number
+  height: number
+  radius: number
+  lineColor: string
+  lineWidth: number
+}) {
+  const positions = {
+    tl: { x: 0, y: 0, rotation: 0 },
+    tr: { x: width, y: 0, rotation: 90 },
+    br: { x: width, y: height, rotation: 180 },
+    bl: { x: 0, y: height, rotation: 270 },
+  }
+  const { x, y, rotation } = positions[corner]
+  return (
+    <Arc
+      x={x}
+      y={y}
+      innerRadius={radius}
+      outerRadius={radius}
+      angle={90}
+      rotation={rotation}
+      stroke={lineColor}
+      strokeWidth={lineWidth}
+    />
   )
 }

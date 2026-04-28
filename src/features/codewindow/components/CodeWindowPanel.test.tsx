@@ -1,7 +1,12 @@
 import { render, screen, fireEvent, cleanup } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
-const { mockEmitTogglePlayback, mockEmitStepFrame, codeWindowState, projectState } = vi.hoisted(() => {
+const {
+  mockEmitTogglePlayback,
+  mockEmitStepFrame,
+  codeWindowState,
+  projectState,
+} = vi.hoisted(() => {
   const codeWindowState: Record<string, any> = {
     layout: { version: '1.0', buttons: [] },
     isEditMode: false,
@@ -19,7 +24,14 @@ const { mockEmitTogglePlayback, mockEmitStepFrame, codeWindowState, projectState
     clearPending: vi.fn(),
     selectedButtonId: null,
   }
-  const projectState = { currentProject: { id: 'p1', name: 'Test', projectDir: '/proj', videoPath: '/v.mp4' } as any }
+  const projectState = {
+    currentProject: {
+      id: 'p1',
+      name: 'Test',
+      projectDir: '/proj',
+      videoPath: '/v.mp4',
+    } as any,
+  }
   return {
     mockEmitTogglePlayback: vi.fn(),
     mockEmitStepFrame: vi.fn(),
@@ -41,7 +53,9 @@ vi.mock('@/lib/logger', () => ({
 }))
 
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (k: string, opts?: any) => opts?.defaultValue ?? k }),
+  useTranslation: () => ({
+    t: (k: string, opts?: any) => opts?.defaultValue ?? k,
+  }),
 }))
 
 vi.mock('./CodeButton', () => ({
@@ -72,7 +86,12 @@ vi.mock('@/shared/stores/annotationStore', () => ({
 
 vi.mock('@/shared/stores/playbackStore', () => ({
   usePlaybackStore: {
-    getState: () => ({ currentFrame: 0, isPlaying: false, setCurrentFrame: vi.fn(), setPlaying: vi.fn() }),
+    getState: () => ({
+      currentFrame: 0,
+      isPlaying: false,
+      setCurrentFrame: vi.fn(),
+      setPlaying: vi.fn(),
+    }),
   },
 }))
 
@@ -85,7 +104,12 @@ import { CodeWindowPanel } from './CodeWindowPanel'
 describe('CodeWindowPanel keyboard controls', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    projectState.currentProject = { id: 'p1', name: 'Test', projectDir: '/proj', videoPath: '/v.mp4' } as any
+    projectState.currentProject = {
+      id: 'p1',
+      name: 'Test',
+      projectDir: '/proj',
+      videoPath: '/v.mp4',
+    } as any
   })
 
   afterEach(() => {
@@ -125,7 +149,10 @@ describe('CodeWindowPanel keyboard controls', () => {
     render(<CodeWindowPanel />)
     const textarea = document.createElement('textarea')
     document.body.appendChild(textarea)
-    const event = new KeyboardEvent('keydown', { code: 'ArrowLeft', bubbles: true })
+    const event = new KeyboardEvent('keydown', {
+      code: 'ArrowLeft',
+      bubbles: true,
+    })
     Object.defineProperty(event, 'target', { value: textarea })
     window.dispatchEvent(event)
     expect(mockEmitStepFrame).not.toHaveBeenCalled()
@@ -142,6 +169,8 @@ describe('CodeWindowPanel keyboard controls', () => {
   it('shows empty state when no project', () => {
     projectState.currentProject = null
     render(<CodeWindowPanel />)
-    expect(screen.getByText('Open a project to use Code Window')).toBeInTheDocument()
+    expect(
+      screen.getByText('Open a project to use Code Window')
+    ).toBeInTheDocument()
   })
 })

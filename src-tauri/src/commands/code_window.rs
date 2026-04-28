@@ -32,9 +32,7 @@ pub async fn save_code_window_layout(
 
 #[tauri::command]
 #[specta]
-pub async fn load_code_window_layout(
-    project_path: String,
-) -> AppResult<Option<CodeWindowLayout>> {
+pub async fn load_code_window_layout(project_path: String) -> AppResult<Option<CodeWindowLayout>> {
     let project_dir = validate_path(&project_path)?;
     let layout_path = project_dir.join(LAYOUT_FILE);
 

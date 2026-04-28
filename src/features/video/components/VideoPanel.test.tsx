@@ -1,4 +1,4 @@
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, act } from '@testing-library/react'
 import { VideoPanel } from './VideoPanel'
 import { vi, describe, it, expect, beforeEach } from 'vitest'
 
@@ -107,7 +107,11 @@ describe('VideoPanel', () => {
     const trimItem = items.find((i: any) => i.id === 'trim')
 
     expect(trimItem).toBeDefined()
-    trimItem.action()
+    // The trim action calls setState; wrap in act so React's render pipeline
+    // settles before the assertion below kicks in.
+    await act(async () => {
+      trimItem.action()
+    })
 
     expect(await screen.findByTestId('trim-dialog')).toBeInTheDocument()
   })

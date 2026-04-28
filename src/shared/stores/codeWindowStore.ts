@@ -55,7 +55,7 @@ export const useCodeWindowStore = create<CodeWindowState & CodeWindowActions>()(
     (set, get) => ({
       ...initialState,
 
-      loadLayout: async (projectPath) => {
+      loadLayout: async projectPath => {
         set({ isLoading: true })
         try {
           const result = await commands.loadCodeWindowLayout(projectPath)
@@ -73,12 +73,15 @@ export const useCodeWindowStore = create<CodeWindowState & CodeWindowActions>()(
         }
       },
 
-      saveLayout: async (projectPath) => {
+      saveLayout: async projectPath => {
         const { layout, isDirty } = get()
         if (!layout || !isDirty) return
 
         try {
-          const result = await commands.saveCodeWindowLayout(projectPath, layout)
+          const result = await commands.saveCodeWindowLayout(
+            projectPath,
+            layout
+          )
           if (result.status === 'ok') {
             set({ isDirty: false })
             logger.debug('Code window layout saved')
@@ -88,17 +91,15 @@ export const useCodeWindowStore = create<CodeWindowState & CodeWindowActions>()(
         }
       },
 
-
-
-      setEditMode: (edit) => {
+      setEditMode: edit => {
         set({ isEditMode: edit, selectedButtonId: null })
       },
 
-      selectButton: (id) => {
+      selectButton: id => {
         set({ selectedButtonId: id })
       },
 
-      addButton: (button) => {
+      addButton: button => {
         const { layout } = get()
         const buttons = layout?.buttons ?? []
         set({
@@ -118,7 +119,7 @@ export const useCodeWindowStore = create<CodeWindowState & CodeWindowActions>()(
         set({
           layout: {
             ...layout,
-            buttons: layout.buttons.map((b) =>
+            buttons: layout.buttons.map(b =>
               b.id === id ? { ...b, ...updates } : b
             ),
           },
@@ -127,14 +128,14 @@ export const useCodeWindowStore = create<CodeWindowState & CodeWindowActions>()(
         if ('shortcut' in updates) get().mapShortcuts()
       },
 
-      deleteButton: (id) => {
+      deleteButton: id => {
         const { layout, selectedButtonId, pendingButtonId } = get()
         if (!layout) return
 
         set({
           layout: {
             ...layout,
-            buttons: layout.buttons.filter((b) => b.id !== id),
+            buttons: layout.buttons.filter(b => b.id !== id),
           },
           selectedButtonId: selectedButtonId === id ? null : selectedButtonId,
           pendingButtonId: pendingButtonId === id ? null : pendingButtonId,
@@ -145,11 +146,11 @@ export const useCodeWindowStore = create<CodeWindowState & CodeWindowActions>()(
         get().mapShortcuts()
       },
 
-      duplicateButton: (id) => {
+      duplicateButton: id => {
         const { layout } = get()
         if (!layout) return
 
-        const original = layout.buttons.find((b) => b.id === id)
+        const original = layout.buttons.find(b => b.id === id)
         if (!original) return
 
         const newButton: CodeButton = {
@@ -170,7 +171,7 @@ export const useCodeWindowStore = create<CodeWindowState & CodeWindowActions>()(
         get().mapShortcuts()
       },
 
-      setLayout: (layout) => {
+      setLayout: layout => {
         set({ layout, isDirty: true })
         get().mapShortcuts()
       },
@@ -198,7 +199,9 @@ export const useCodeWindowStore = create<CodeWindowState & CodeWindowActions>()(
           }
         }
         set({ shortcuts })
-        logger.debug('Code window shortcuts mapped', { count: Object.keys(shortcuts).length })
+        logger.debug('Code window shortcuts mapped', {
+          count: Object.keys(shortcuts).length,
+        })
       },
 
       reset: () => {

@@ -47,9 +47,12 @@ export function VideoPanel() {
   const { t } = useTranslation()
   const videoRef = useRef<HTMLVideoElement>(null)
   const currentProject = useProjectStore(state => state.currentProject)
-  
+
   const liveStatus = useLiveStore(state => state.status)
-  const isLive = liveStatus === 'running' || liveStatus === 'starting' || liveStatus === 'reconnecting'
+  const isLive =
+    liveStatus === 'running' ||
+    liveStatus === 'starting' ||
+    liveStatus === 'reconnecting'
 
   const isPlaying = usePlaybackStore(state => state.isPlaying)
   const setPlaying = usePlaybackStore(state => state.setPlaying)
@@ -244,13 +247,7 @@ export function VideoPanel() {
 
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [
-    videoSrc,
-    togglePlayPause,
-    stepForward,
-    stepBackward,
-    seekToFrame,
-  ])
+  }, [videoSrc, togglePlayPause, stepForward, stepBackward, seekToFrame])
 
   // Listen for playback controls from Code Window
   useEffect(() => {
@@ -259,16 +256,26 @@ export function VideoPanel() {
     let cancelled = false
     onTogglePlayback(() => {
       togglePlayPause()
-    }).then(fn => {
-      if (cancelled) fn(); else unlistenToggle = fn
-    }).catch(() => {})
-    onStepFrame((direction) => {
+    })
+      .then(fn => {
+        if (cancelled) fn()
+        else unlistenToggle = fn
+      })
+      .catch(() => undefined)
+    onStepFrame(direction => {
       if (direction === 'forward') stepForward()
       else stepBackward()
-    }).then(fn => {
-      if (cancelled) fn(); else unlistenStep = fn
-    }).catch(() => {})
-    return () => { cancelled = true; unlistenToggle?.(); unlistenStep?.() }
+    })
+      .then(fn => {
+        if (cancelled) fn()
+        else unlistenStep = fn
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+      unlistenToggle?.()
+      unlistenStep?.()
+    }
   }, [togglePlayPause, stepForward, stepBackward])
 
   // Handle Context Menu
@@ -402,17 +409,17 @@ export function VideoPanel() {
             videoRef={videoRef}
             data-testid="video-player-live"
           />
-        ) : (
+        ) : videoSrc ? (
           <video
             key={videoSrc}
             ref={videoRef}
             data-testid="video-player-file"
-            src={videoSrc!}
+            src={videoSrc}
             className="max-h-full max-w-full object-contain"
             playsInline
             preload="metadata"
           />
-        )}
+        ) : null}
 
         {videoError && (
           <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/80 text-zinc-400">
@@ -433,7 +440,13 @@ export function VideoPanel() {
           <Button
             size="icon"
             variant="ghost"
-            onClick={() => { if (videoRef.current) videoRef.current.currentTime = Math.max(0, videoRef.current.currentTime - 15) }}
+            onClick={() => {
+              if (videoRef.current)
+                videoRef.current.currentTime = Math.max(
+                  0,
+                  videoRef.current.currentTime - 15
+                )
+            }}
             className="h-8 w-8 text-white hover:bg-white/20 shrink-0"
             title={t('video.controls.back15')}
           >
@@ -443,7 +456,13 @@ export function VideoPanel() {
           <Button
             size="icon"
             variant="ghost"
-            onClick={() => { if (videoRef.current) videoRef.current.currentTime = Math.max(0, videoRef.current.currentTime - 1) }}
+            onClick={() => {
+              if (videoRef.current)
+                videoRef.current.currentTime = Math.max(
+                  0,
+                  videoRef.current.currentTime - 1
+                )
+            }}
             className="h-8 w-8 text-white hover:bg-white/20 shrink-0"
             title={t('video.controls.back1')}
           >
@@ -466,7 +485,13 @@ export function VideoPanel() {
           <Button
             size="icon"
             variant="ghost"
-            onClick={() => { if (videoRef.current) videoRef.current.currentTime = Math.min(videoRef.current.duration, videoRef.current.currentTime + 1) }}
+            onClick={() => {
+              if (videoRef.current)
+                videoRef.current.currentTime = Math.min(
+                  videoRef.current.duration,
+                  videoRef.current.currentTime + 1
+                )
+            }}
             className="h-8 w-8 text-white hover:bg-white/20 shrink-0"
             title={t('video.controls.forward1')}
           >
@@ -476,7 +501,13 @@ export function VideoPanel() {
           <Button
             size="icon"
             variant="ghost"
-            onClick={() => { if (videoRef.current) videoRef.current.currentTime = Math.min(videoRef.current.duration, videoRef.current.currentTime + 15) }}
+            onClick={() => {
+              if (videoRef.current)
+                videoRef.current.currentTime = Math.min(
+                  videoRef.current.duration,
+                  videoRef.current.currentTime + 15
+                )
+            }}
             className="h-8 w-8 text-white hover:bg-white/20 shrink-0"
             title={t('video.controls.forward15')}
           >

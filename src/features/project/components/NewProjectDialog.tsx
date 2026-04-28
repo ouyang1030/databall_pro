@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { FolderOpen, Film, FileJson, Loader2 } from 'lucide-react'
+import { Film, FileJson, Loader2 } from 'lucide-react'
 import {
   Dialog,
   DialogContent,
@@ -14,11 +14,16 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useProjectStore } from '@/shared/stores/projectStore'
 import { useCreateProject } from '../hooks/useCreateProject'
+import { ProjectLocationField } from './ProjectLocationField'
 import { getPlatform } from '@/hooks/use-platform'
 
 export function NewProjectDialog() {
   const { t } = useTranslation()
-  const { newProjectDialogOpen, setNewProjectDialogOpen, setNewLiveProjectDialogOpen } = useProjectStore()
+  const {
+    newProjectDialogOpen,
+    setNewProjectDialogOpen,
+    setNewLiveProjectDialogOpen,
+  } = useProjectStore()
   const {
     isCreating,
     selectVideoFile,
@@ -34,7 +39,8 @@ export function NewProjectDialog() {
 
   const separator = getPlatform() === 'windows' ? '\\' : '/'
   // Recompute the actual project dir whenever name or baseDir changes
-  const projectDir = baseDir && name.trim() ? `${baseDir}${separator}${name.trim()}` : baseDir
+  const projectDir =
+    baseDir && name.trim() ? `${baseDir}${separator}${name.trim()}` : baseDir
 
   const handleSelectVideo = async () => {
     const path = await selectVideoFile()
@@ -163,29 +169,12 @@ export function NewProjectDialog() {
             </div>
           </div>
 
-          {/* Project Location */}
-          <div className="grid gap-2">
-            <Label htmlFor="location">{t('newProject.projectLocation')}</Label>
-            <div className="flex gap-2">
-              <Input
-                id="location"
-                value={projectDir}
-                readOnly
-                placeholder={t('newProject.locationPlaceholder')}
-                className="flex-1"
-                disabled={isCreating}
-              />
-              <Button
-                type="button"
-                variant="outline"
-                size="icon"
-                onClick={handleSelectProjectDir}
-                disabled={isCreating}
-              >
-                <FolderOpen className="h-4 w-4" />
-              </Button>
-            </div>
-          </div>
+          <ProjectLocationField
+            id="location"
+            value={projectDir}
+            onPick={handleSelectProjectDir}
+            disabled={isCreating}
+          />
         </div>
 
         <DialogFooter className="flex flex-row items-center justify-between sm:justify-between w-full">

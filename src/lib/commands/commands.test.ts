@@ -16,7 +16,7 @@ vi.mock('@/store/ui-store', () => ({
 
 const { registerCommands, getAllCommands, executeCommand } =
   await import('./registry')
-const { navigationCommands } = await import('./navigation-commands')
+const { settingsCommands } = await import('./settings-commands')
 
 const createMockContext = (): CommandContext => ({
   openPreferences: vi.fn(),
@@ -37,7 +37,7 @@ describe('Simplified Command System', () => {
 
   beforeEach(() => {
     mockContext = createMockContext()
-    registerCommands(navigationCommands)
+    registerCommands(settingsCommands)
   })
 
   afterEach(() => {

@@ -61,8 +61,7 @@ export const useUIStore = create<UIState>()(
           'toggleAbout'
         ),
 
-      setAboutOpen: open =>
-        set({ aboutOpen: open }, undefined, 'setAboutOpen'),
+      setAboutOpen: open => set({ aboutOpen: open }, undefined, 'setAboutOpen'),
 
       setLastQuickPaneEntry: text =>
         set({ lastQuickPaneEntry: text }, undefined, 'setLastQuickPaneEntry'),
@@ -71,10 +70,18 @@ export const useUIStore = create<UIState>()(
         set({ codeWindowOpen: open }, undefined, 'setCodeWindowOpen'),
 
       setCodeWindowEmbedded: embedded =>
-        set({ codeWindowEmbedded: embedded }, undefined, 'setCodeWindowEmbedded'),
+        set(
+          { codeWindowEmbedded: embedded },
+          undefined,
+          'setCodeWindowEmbedded'
+        ),
 
       setPendingUpdateCheck: pending =>
-        set({ pendingUpdateCheck: pending }, undefined, 'setPendingUpdateCheck'),
+        set(
+          { pendingUpdateCheck: pending },
+          undefined,
+          'setPendingUpdateCheck'
+        ),
 
       openAboutAndCheckUpdates: () =>
         set(
@@ -88,4 +95,3 @@ export const useUIStore = create<UIState>()(
     }
   )
 )
-

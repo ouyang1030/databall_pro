@@ -60,6 +60,55 @@ const ZONE_COLORS = {
   sprint: '#EF4444', // red — Sprint >25 km/h
 } as const
 
+// Single source of truth for the 5 speed zones — drives stacked bars,
+// the table column headers, and per-row distance cells. Adding a zone
+// here propagates to all three render paths automatically.
+type ZoneKey = 'walk' | 'jog' | 'run' | 'hsr' | 'sprint'
+const ZONES: readonly {
+  key: ZoneKey
+  color: string
+  /** i18n key for the column header */
+  i18nKey: string
+  /** Property name on the metrics object (XxxDistanceKm) */
+  field:
+    | 'walkDistanceKm'
+    | 'jogDistanceKm'
+    | 'runDistanceKm'
+    | 'hsrDistanceKm'
+    | 'sprintDistanceKm'
+}[] = [
+  {
+    key: 'walk',
+    color: ZONE_COLORS.walk,
+    i18nKey: 'analysis.metrics.table.walk',
+    field: 'walkDistanceKm',
+  },
+  {
+    key: 'jog',
+    color: ZONE_COLORS.jog,
+    i18nKey: 'analysis.metrics.table.jog',
+    field: 'jogDistanceKm',
+  },
+  {
+    key: 'run',
+    color: ZONE_COLORS.run,
+    i18nKey: 'analysis.metrics.table.run',
+    field: 'runDistanceKm',
+  },
+  {
+    key: 'hsr',
+    color: ZONE_COLORS.hsr,
+    i18nKey: 'analysis.metrics.table.hsr',
+    field: 'hsrDistanceKm',
+  },
+  {
+    key: 'sprint',
+    color: ZONE_COLORS.sprint,
+    i18nKey: 'analysis.metrics.table.sprint',
+    field: 'sprintDistanceKm',
+  },
+]
+
 export function PhysicalMetricsDialog({
   open,
   onOpenChange,
@@ -441,36 +490,15 @@ export function PhysicalMetricsDialog({
                       <th className="p-1.5 border border-zinc-700 bg-zinc-800 text-zinc-400">
                         {t('analysis.metrics.table.total')}
                       </th>
-                      <th
-                        className="p-1.5 border border-zinc-700 bg-zinc-800 text-zinc-400"
-                        style={{ color: ZONE_COLORS.walk }}
-                      >
-                        {t('analysis.metrics.table.walk')}
-                      </th>
-                      <th
-                        className="p-1.5 border border-zinc-700 bg-zinc-800 text-zinc-400"
-                        style={{ color: ZONE_COLORS.jog }}
-                      >
-                        {t('analysis.metrics.table.jog')}
-                      </th>
-                      <th
-                        className="p-1.5 border border-zinc-700 bg-zinc-800 text-zinc-400"
-                        style={{ color: ZONE_COLORS.run }}
-                      >
-                        {t('analysis.metrics.table.run')}
-                      </th>
-                      <th
-                        className="p-1.5 border border-zinc-700 bg-zinc-800 text-zinc-400"
-                        style={{ color: ZONE_COLORS.hsr }}
-                      >
-                        {t('analysis.metrics.table.hsr')}
-                      </th>
-                      <th
-                        className="p-1.5 border border-zinc-700 bg-zinc-800 text-zinc-400"
-                        style={{ color: ZONE_COLORS.sprint }}
-                      >
-                        {t('analysis.metrics.table.sprint')}
-                      </th>
+                      {ZONES.map(z => (
+                        <th
+                          key={z.key}
+                          className="p-1.5 border border-zinc-700 bg-zinc-800 text-zinc-400"
+                          style={{ color: z.color }}
+                        >
+                          {t(z.i18nKey)}
+                        </th>
+                      ))}
                       <th className="p-1.5 border border-zinc-700 bg-zinc-800 text-zinc-400">
                         {t('analysis.metrics.table.maxSpd')}
                       </th>
@@ -495,36 +523,15 @@ export function PhysicalMetricsDialog({
                         <td className="p-1.5 border border-zinc-700 text-zinc-300 font-mono">
                           {m.totalDistanceKm.toFixed(2)}
                         </td>
-                        <td
-                          className="p-1.5 border border-zinc-700 font-mono"
-                          style={{ color: ZONE_COLORS.walk }}
-                        >
-                          {m.walkDistanceKm.toFixed(2)}
-                        </td>
-                        <td
-                          className="p-1.5 border border-zinc-700 font-mono"
-                          style={{ color: ZONE_COLORS.jog }}
-                        >
-                          {m.jogDistanceKm.toFixed(2)}
-                        </td>
-                        <td
-                          className="p-1.5 border border-zinc-700 font-mono"
-                          style={{ color: ZONE_COLORS.run }}
-                        >
-                          {m.runDistanceKm.toFixed(2)}
-                        </td>
-                        <td
-                          className="p-1.5 border border-zinc-700 font-mono"
-                          style={{ color: ZONE_COLORS.hsr }}
-                        >
-                          {m.hsrDistanceKm.toFixed(2)}
-                        </td>
-                        <td
-                          className="p-1.5 border border-zinc-700 font-mono"
-                          style={{ color: ZONE_COLORS.sprint }}
-                        >
-                          {m.sprintDistanceKm.toFixed(2)}
-                        </td>
+                        {ZONES.map(z => (
+                          <td
+                            key={z.key}
+                            className="p-1.5 border border-zinc-700 font-mono"
+                            style={{ color: z.color }}
+                          >
+                            {m[z.field].toFixed(2)}
+                          </td>
+                        ))}
                         <td className="p-1.5 border border-zinc-700 text-zinc-300 font-mono">
                           {m.maxSpeed.toFixed(2)}
                         </td>

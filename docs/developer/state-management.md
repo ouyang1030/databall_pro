@@ -134,39 +134,39 @@ This app uses React Compiler which automatically handles memoization. You do **n
 
 Global UI visibility state — dialogs, panels, modes.
 
-| State | Type | Purpose |
-|-------|------|---------|
-| `commandPaletteOpen` | `boolean` | Command palette visibility |
-| `preferencesOpen` | `boolean` | Preferences dialog visibility |
-| `aboutOpen` | `boolean` | About dialog visibility |
-| `codeWindowOpen` | `boolean` | Code Window open state |
-| `lastQuickPaneEntry` | `string \| null` | Last quick pane input |
+| State                | Type             | Purpose                       |
+| -------------------- | ---------------- | ----------------------------- |
+| `commandPaletteOpen` | `boolean`        | Command palette visibility    |
+| `preferencesOpen`    | `boolean`        | Preferences dialog visibility |
+| `aboutOpen`          | `boolean`        | About dialog visibility       |
+| `codeWindowOpen`     | `boolean`        | Code Window open state        |
+| `lastQuickPaneEntry` | `string \| null` | Last quick pane input         |
 
 ### `useProjectStore` (`src/shared/stores/projectStore.ts`)
 
 Current project and recent projects. Uses `persist` middleware for cross-session persistence.
 
-| State | Type | Purpose |
-|-------|------|---------|
-| `currentProject` | `Project \| null` | Active project metadata |
-| `recentProjects` | `RecentProject[]` | Recent project list (max 5) |
-| `newProjectDialogOpen` | `boolean` | New project dialog state |
+| State                  | Type              | Purpose                     |
+| ---------------------- | ----------------- | --------------------------- |
+| `currentProject`       | `Project \| null` | Active project metadata     |
+| `recentProjects`       | `RecentProject[]` | Recent project list (max 5) |
+| `newProjectDialogOpen` | `boolean`         | New project dialog state    |
 
 ### `usePlaybackStore` (`src/shared/stores/playbackStore.ts`)
 
 Single source of truth for video playback state.
 
-| State | Type | Purpose |
-|-------|------|---------|
-| `currentFrame` | `number` | Current video frame number |
-| `isPlaying` | `boolean` | Playing/paused state |
-| `playbackSpeed` | `number` | Playback speed (0.25–2x) |
-| `duration` | `number` | Video duration in seconds |
-| `fps` | `number` | Video FPS |
-| `totalFrames` | `number` | Total frame count |
-| `filename` | `string \| null` | Video filename |
-| `isVideoLoaded` | `boolean` | Video loaded state |
-| `seekTrigger` | `object \| null` | Seek request (frame + timestamp) |
+| State           | Type             | Purpose                          |
+| --------------- | ---------------- | -------------------------------- |
+| `currentFrame`  | `number`         | Current video frame number       |
+| `isPlaying`     | `boolean`        | Playing/paused state             |
+| `playbackSpeed` | `number`         | Playback speed (0.25–2x)         |
+| `duration`      | `number`         | Video duration in seconds        |
+| `fps`           | `number`         | Video FPS                        |
+| `totalFrames`   | `number`         | Total frame count                |
+| `filename`      | `string \| null` | Video filename                   |
+| `isVideoLoaded` | `boolean`        | Video loaded state               |
+| `seekTrigger`   | `object \| null` | Seek request (frame + timestamp) |
 
 **Key actions:** `setCurrentFrame`, `seekToFrame`, `stepForward`, `stepBackward`, `setPlaying`
 
@@ -174,12 +174,12 @@ Single source of truth for video playback state.
 
 Annotation CRUD operations backed by SQLite via Tauri commands.
 
-| State | Type | Purpose |
-|-------|------|---------|
-| `annotations` | `Annotation[]` | All annotations for current project |
-| `selectedAnnotationId` | `string \| null` | Currently selected annotation |
-| `isLoading` | `boolean` | Loading state |
-| `error` | `string \| null` | Error message |
+| State                  | Type             | Purpose                             |
+| ---------------------- | ---------------- | ----------------------------------- |
+| `annotations`          | `Annotation[]`   | All annotations for current project |
+| `selectedAnnotationId` | `string \| null` | Currently selected annotation       |
+| `isLoading`            | `boolean`        | Loading state                       |
+| `error`                | `string \| null` | Error message                       |
 
 **Key actions:** `loadAnnotations`, `addAnnotation`, `updateAnnotation`, `deleteAnnotation`, `generateClipForAnnotation`
 
@@ -187,15 +187,15 @@ Annotation CRUD operations backed by SQLite via Tauri commands.
 
 Code Window button layout and keyboard shortcut mapping. This is the **unified data model** — all annotation categories, labels, and shortcuts come from `CodeButton[]`.
 
-| State | Type | Purpose |
-|-------|------|---------|
-| `layout` | `CodeWindowLayout \| null` | Button layout (version + buttons array) |
-| `isEditMode` | `boolean` | Edit vs Use mode |
-| `selectedButtonId` | `string \| null` | Selected button (edit mode) |
-| `pendingButtonId` | `string \| null` | Button currently "recording" |
-| `pendingAnnotationId` | `string \| null` | In-progress annotation ID |
-| `shortcuts` | `Record<string, CodeButton>` | Key → button mapping |
-| `isDirty` | `boolean` | Unsaved changes flag |
+| State                 | Type                         | Purpose                                 |
+| --------------------- | ---------------------------- | --------------------------------------- |
+| `layout`              | `CodeWindowLayout \| null`   | Button layout (version + buttons array) |
+| `isEditMode`          | `boolean`                    | Edit vs Use mode                        |
+| `selectedButtonId`    | `string \| null`             | Selected button (edit mode)             |
+| `pendingButtonId`     | `string \| null`             | Button currently "recording"            |
+| `pendingAnnotationId` | `string \| null`             | In-progress annotation ID               |
+| `shortcuts`           | `Record<string, CodeButton>` | Key → button mapping                    |
+| `isDirty`             | `boolean`                    | Unsaved changes flag                    |
 
 **Key actions:** `loadLayout`, `saveLayout`, `addButton`, `updateButton`, `deleteButton`, `mapShortcuts`
 
@@ -205,13 +205,13 @@ Code Window button layout and keyboard shortcut mapping. This is the **unified d
 
 Tracking data cache and sync parameters.
 
-| State | Type | Purpose |
-|-------|------|---------|
-| `frames` | `TrackingFrame[]` | All tracking data frames (sorted by timestamp) |
-| `gaps` | `GapInterval[]` | Detected data gaps |
-| `hasData` | `boolean` | Whether tracking data is loaded |
-| `syncOffset` | `number` | Sync offset in seconds |
-| `driftRate` | `number` | Drift rate (default 1.0) |
+| State        | Type              | Purpose                                        |
+| ------------ | ----------------- | ---------------------------------------------- |
+| `frames`     | `TrackingFrame[]` | All tracking data frames (sorted by timestamp) |
+| `gaps`       | `GapInterval[]`   | Detected data gaps                             |
+| `hasData`    | `boolean`         | Whether tracking data is loaded                |
+| `syncOffset` | `number`          | Sync offset in seconds                         |
+| `driftRate`  | `number`          | Drift rate (default 1.0)                       |
 
 **Key actions:** `importTrackingData`, `loadFullTrackingData`, `saveSyncParams`, `alignToCurrentVideoTime`, `getFrameAtTime`
 
@@ -223,12 +223,12 @@ Tracking data cache and sync parameters.
 
 Command-based undo/redo stack for annotation operations.
 
-| State | Type | Purpose |
-|-------|------|---------|
-| `past` | `Command[]` | Undo stack |
-| `future` | `Command[]` | Redo stack |
-| `canUndo` | `boolean` | Has undoable actions |
-| `canRedo` | `boolean` | Has redoable actions |
+| State     | Type        | Purpose              |
+| --------- | ----------- | -------------------- |
+| `past`    | `Command[]` | Undo stack           |
+| `future`  | `Command[]` | Redo stack           |
+| `canUndo` | `boolean`   | Has undoable actions |
+| `canRedo` | `boolean`   | Has redoable actions |
 
 **Key actions:** `pushCommand`, `undo`, `redo`, `clear`
 

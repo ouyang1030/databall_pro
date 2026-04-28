@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, act } from '@testing-library/react'
 import { PhysicalMetricsDialog } from './PhysicalMetricsDialog'
 import { vi, describe, it, expect, beforeEach } from 'vitest'
 import { mockProject } from '@/test/mocks'
@@ -159,7 +159,12 @@ describe('PhysicalMetricsDialog', () => {
   })
 
   it('renders title when open', async () => {
-    render(<PhysicalMetricsDialog open={true} onOpenChange={vi.fn()} />)
+    // Wrap render in act so the dialog's mount-time async fetch effect can
+    // resolve before the test ends — otherwise its trailing setState fires
+    // outside act and produces noise in stderr.
+    await act(async () => {
+      render(<PhysicalMetricsDialog open={true} onOpenChange={vi.fn()} />)
+    })
     expect(screen.getByText('Physical Metrics')).toBeInTheDocument()
   })
 

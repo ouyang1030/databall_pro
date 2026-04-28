@@ -41,7 +41,7 @@ export async function openCodeWindow(): Promise<void> {
     shadow: true,
   })
 
-  codeWindow.once('tauri://error', (e) => {
+  codeWindow.once('tauri://error', e => {
     logger.error('Failed to create Code Window', { error: e.payload })
   })
 }

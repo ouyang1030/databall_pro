@@ -1,9 +1,19 @@
-import { render, screen } from '@/test/test-utils'
+import { render, screen, act } from '@/test/test-utils'
 import { describe, it, expect, beforeEach } from 'vitest'
 import App from './App'
 import { useProjectStore } from '@/shared/stores/projectStore'
 
 // Tauri bindings are mocked globally in src/test/setup.ts
+
+/** Render `<App/>` and let its mount-time async effects settle so React-Testing
+ *  Library doesn't log "not wrapped in act(...)" warnings on the trailing
+ *  setState calls. Each call site previously inlined `render(<App/>)` followed
+ *  by sync queries — this helper is the act-wrapped equivalent. */
+async function renderApp() {
+  await act(async () => {
+    render(<App />)
+  })
+}
 
 describe('App', () => {
   beforeEach(() => {
@@ -16,21 +26,21 @@ describe('App', () => {
   })
 
   describe('when no project is open', () => {
-    it('renders welcome screen', () => {
-      render(<App />)
+    it('renders welcome screen', async () => {
+      await renderApp()
       expect(screen.getByText('Research')).toBeInTheDocument()
       expect(screen.getByText(/video annotation/i)).toBeInTheDocument()
     })
 
-    it('shows new project button', () => {
-      render(<App />)
+    it('shows new project button', async () => {
+      await renderApp()
       expect(
         screen.getByRole('button', { name: /new project/i })
       ).toBeInTheDocument()
     })
 
-    it('shows open project button', () => {
-      render(<App />)
+    it('shows open project button', async () => {
+      await renderApp()
       expect(
         screen.getByRole('button', { name: /open project/i })
       ).toBeInTheDocument()
@@ -60,20 +70,20 @@ describe('App', () => {
       })
     })
 
-    it('renders three-zone workspace layout', () => {
-      render(<App />)
+    it('renders three-zone workspace layout', async () => {
+      await renderApp()
       // Video panel renders (may show video or loading state based on mock)
       expect(document.querySelector('[id="video-panel"]')).toBeInTheDocument()
       expect(screen.getByText(/pitch panel/i)).toBeInTheDocument()
     })
 
-    it('renders timeline zone', () => {
-      render(<App />)
+    it('renders timeline zone', async () => {
+      await renderApp()
       expect(screen.getByText(/timeline/i)).toBeInTheDocument()
     })
 
-    it('renders status bar', () => {
-      render(<App />)
+    it('renders status bar', async () => {
+      await renderApp()
       expect(screen.getByText(/frame:/i)).toBeInTheDocument()
     })
   })

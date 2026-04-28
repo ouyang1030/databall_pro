@@ -42,7 +42,25 @@ global.ResizeObserver = class ResizeObserver {
   disconnect() {}
 }
 
-// Mock Tauri APIs for tests
+// Tauri SDK shim: every public API in @tauri-apps/api ultimately routes
+// through `window.__TAURI_INTERNALS__` (invoke, transformCallback, etc.).
+// Defining the global here makes ALL plugin SDKs (plugin-os, plugin-dialog,
+// plugin-updater, plugin-fs, menu/window/event APIs) no-op cleanly inside
+// jsdom — no need to mock each module individually.
+Object.defineProperty(window, '__TAURI_INTERNALS__', {
+  configurable: true,
+  writable: true,
+  value: {
+    invoke: vi.fn().mockResolvedValue(null),
+    transformCallback: vi.fn(() => 0),
+    convertFileSrc: vi.fn((src: string) => src),
+    metadata: { currentWebview: 'main', currentWindow: 'main' },
+    plugins: {},
+  },
+})
+
+// Higher-level mocks for common APIs whose default mock value matters for
+// component behaviour (returning a concrete stub vs. `null`).
 vi.mock('@tauri-apps/api/event', () => ({
   listen: vi.fn().mockResolvedValue(() => {}),
   emit: vi.fn().mockResolvedValue(undefined),

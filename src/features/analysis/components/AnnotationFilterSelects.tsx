@@ -27,6 +27,44 @@ type FilterProps = Pick<
   | 'labels'
 >
 
+interface FilterSelectProps {
+  label: string
+  value: string
+  onValueChange: (v: string) => void
+  options: string[]
+  allLabel: string
+  disabled?: boolean
+}
+
+/** Single dropdown row with `All` + dynamic options. */
+function FilterSelect({
+  label,
+  value,
+  onValueChange,
+  options,
+  allLabel,
+  disabled,
+}: FilterSelectProps) {
+  return (
+    <div className="space-y-1">
+      <Label className="text-xs text-zinc-500">{label}</Label>
+      <Select value={value} onValueChange={onValueChange} disabled={disabled}>
+        <SelectTrigger className="h-8 text-xs">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent className="bg-zinc-900 border-zinc-800 text-zinc-200">
+          <SelectItem value="all">{allLabel}</SelectItem>
+          {options.map(o => (
+            <SelectItem key={o} value={o}>
+              {o}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  )
+}
+
 export function AnnotationFilterSelects({
   categoryFilter,
   subcategoryFilter,
@@ -39,86 +77,41 @@ export function AnnotationFilterSelects({
   labels,
 }: FilterProps) {
   const { t } = useTranslation()
+  const allLabel = t('analysis.filter.all')
 
   return (
     <>
-      {/* Category Filter */}
-      <div className="space-y-1">
-        <Label className="text-xs text-zinc-500">
-          {t('analysis.filter.category')}
-        </Label>
-        <Select
-          value={categoryFilter}
-          onValueChange={v => {
-            setCategoryFilter(v)
-            setSubcategoryFilter('all')
-            setLabelFilter('all')
-          }}
-        >
-          <SelectTrigger className="h-8 text-xs">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent className="bg-zinc-900 border-zinc-800 text-zinc-200">
-            <SelectItem value="all">{t('analysis.filter.all')}</SelectItem>
-            {categories.map(c => (
-              <SelectItem key={c} value={c}>
-                {c}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
-
-      {/* Subcategory Filter */}
-      <div className="space-y-1">
-        <Label className="text-xs text-zinc-500">
-          {t('analysis.filter.subcategory')}
-        </Label>
-        <Select
-          value={subcategoryFilter}
-          onValueChange={v => {
-            setSubcategoryFilter(v)
-            setLabelFilter('all')
-          }}
-          disabled={categoryFilter === 'all'}
-        >
-          <SelectTrigger className="h-8 text-xs">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent className="bg-zinc-900 border-zinc-800 text-zinc-200">
-            <SelectItem value="all">{t('analysis.filter.all')}</SelectItem>
-            {subcategories.map(s => (
-              <SelectItem key={s} value={s}>
-                {s}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
-
-      {/* Label Filter */}
-      <div className="space-y-1">
-        <Label className="text-xs text-zinc-500">
-          {t('analysis.filter.label')}
-        </Label>
-        <Select
-          value={labelFilter}
-          onValueChange={setLabelFilter}
-          disabled={subcategoryFilter === 'all'}
-        >
-          <SelectTrigger className="h-8 text-xs">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent className="bg-zinc-900 border-zinc-800 text-zinc-200">
-            <SelectItem value="all">{t('analysis.filter.all')}</SelectItem>
-            {labels.map(l => (
-              <SelectItem key={l} value={l}>
-                {l}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
+      <FilterSelect
+        label={t('analysis.filter.category')}
+        value={categoryFilter}
+        onValueChange={v => {
+          setCategoryFilter(v)
+          // Changing the parent invalidates the children selections.
+          setSubcategoryFilter('all')
+          setLabelFilter('all')
+        }}
+        options={categories}
+        allLabel={allLabel}
+      />
+      <FilterSelect
+        label={t('analysis.filter.subcategory')}
+        value={subcategoryFilter}
+        onValueChange={v => {
+          setSubcategoryFilter(v)
+          setLabelFilter('all')
+        }}
+        options={subcategories}
+        allLabel={allLabel}
+        disabled={categoryFilter === 'all'}
+      />
+      <FilterSelect
+        label={t('analysis.filter.label')}
+        value={labelFilter}
+        onValueChange={setLabelFilter}
+        options={labels}
+        allLabel={allLabel}
+        disabled={subcategoryFilter === 'all'}
+      />
     </>
   )
 }

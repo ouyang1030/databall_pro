@@ -813,10 +813,22 @@ mod tests {
         // Load back — timestamps should be normalized (starting near 0)
         let loaded = db.get_all_tracking_frames("p1").unwrap();
         assert_eq!(loaded.len(), 3);
-        assert!(loaded[0].timestamp.abs() < 0.002, "First frame should be ~0, got {}", loaded[0].timestamp);
+        assert!(
+            loaded[0].timestamp.abs() < 0.002,
+            "First frame should be ~0, got {}",
+            loaded[0].timestamp
+        );
         // Tolerance of 2ms due to f64→i64 ms truncation during storage
-        assert!((loaded[1].timestamp - 0.04).abs() < 0.002, "Second frame should be ~0.04, got {}", loaded[1].timestamp);
-        assert!((loaded[2].timestamp - 0.08).abs() < 0.002, "Third frame should be ~0.08, got {}", loaded[2].timestamp);
+        assert!(
+            (loaded[1].timestamp - 0.04).abs() < 0.002,
+            "Second frame should be ~0.04, got {}",
+            loaded[1].timestamp
+        );
+        assert!(
+            (loaded[2].timestamp - 0.08).abs() < 0.002,
+            "Third frame should be ~0.08, got {}",
+            loaded[2].timestamp
+        );
     }
 
     #[test]
@@ -824,11 +836,7 @@ mod tests {
         let db = setup_duckdb();
 
         // Already relative timestamps (starting at 0)
-        let frames = vec![
-            make_frame(0, 0.0),
-            make_frame(1, 0.04),
-            make_frame(2, 0.08),
-        ];
+        let frames = vec![make_frame(0, 0.0), make_frame(1, 0.04), make_frame(2, 0.08)];
 
         let epoch = db.insert_tracking_data("p1", &frames).unwrap();
 
@@ -853,10 +861,7 @@ mod tests {
         let db = setup_duckdb();
 
         let epoch_base = 1699725600.0;
-        let frames = vec![
-            make_frame(0, epoch_base),
-            make_frame(1, epoch_base + 1.0),
-        ];
+        let frames = vec![make_frame(0, epoch_base), make_frame(1, epoch_base + 1.0)];
 
         db.insert_tracking_data("p1", &frames).unwrap();
 
@@ -865,7 +870,11 @@ mod tests {
         assert!(frame.is_some());
         let frame = frame.unwrap();
         // Should match one of the two frames (closest to 0.5)
-        assert!(frame.timestamp < 2.0, "Timestamp should be normalized, got {}", frame.timestamp);
+        assert!(
+            frame.timestamp < 2.0,
+            "Timestamp should be normalized, got {}",
+            frame.timestamp
+        );
     }
 
     #[test]

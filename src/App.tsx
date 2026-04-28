@@ -14,7 +14,8 @@ import { ErrorBoundary } from './components/ErrorBoundary'
 import { CodeWindowPanel } from './features/codewindow/components/CodeWindowPanel'
 
 /** Check if this webview is the Code Window (opened with ?window=codewindow) */
-const isCodeWindow = new URLSearchParams(window.location.search).get('window') === 'codewindow'
+const isCodeWindow =
+  new URLSearchParams(window.location.search).get('window') === 'codewindow'
 
 function App() {
   // Initialize command system and cleanup on app startup
@@ -22,12 +23,13 @@ function App() {
     logger.info('🚀 Frontend application starting up')
 
     if (isCodeWindow) {
-      const unlisteners: Array<() => void> = []
+      const unlisteners: (() => void)[] = []
       // Code Window needs language + project initialization
       const initCodeWindow = async () => {
         try {
           const result = await commands.loadPreferences()
-          const savedLanguage = result.status === 'ok' ? result.data.language : null
+          const savedLanguage =
+            result.status === 'ok' ? result.data.language : null
           await initializeLanguage(savedLanguage)
 
           // Windows: the app-wide menu set by the main window via
@@ -38,26 +40,35 @@ function App() {
           if (getPlatform() === 'windows') {
             try {
               const { Menu } = await import('@tauri-apps/api/menu')
-              const { getCurrentWindow } = await import('@tauri-apps/api/window')
+              const { getCurrentWindow } =
+                await import('@tauri-apps/api/window')
               const empty = await Menu.new({ items: [] })
               await empty.setAsWindowMenu(getCurrentWindow())
             } catch (err) {
-              logger.warn('Failed to clear window menu for Code Window', { error: err })
+              logger.warn('Failed to clear window menu for Code Window', {
+                error: err,
+              })
             }
           }
 
           const loadProject = async (projectDir: string) => {
             const projectResult = await commands.openProject(projectDir)
             if (projectResult.status !== 'ok') return
-            const { useProjectStore } = await import('./shared/stores/projectStore')
+            const { useProjectStore } =
+              await import('./shared/stores/projectStore')
             useProjectStore.getState().setCurrentProject(projectResult.data)
-            const { useCodeWindowStore } = await import('./shared/stores/codeWindowStore')
+            const { useCodeWindowStore } =
+              await import('./shared/stores/codeWindowStore')
             await useCodeWindowStore.getState().loadLayout(projectDir)
-            logger.info('Code Window loaded project', { name: projectResult.data.name })
+            logger.info('Code Window loaded project', {
+              name: projectResult.data.name,
+            })
           }
 
           // Initial load from URL param (if Code Window was opened with a project already active)
-          const initialProjectDir = new URLSearchParams(window.location.search).get('projectDir')
+          const initialProjectDir = new URLSearchParams(
+            window.location.search
+          ).get('projectDir')
           if (initialProjectDir) {
             await loadProject(initialProjectDir)
           }
@@ -66,13 +77,17 @@ function App() {
           unlisteners.push(
             await onProjectChanged(({ projectDir }) => {
               loadProject(projectDir).catch(err =>
-                logger.warn('Code Window failed to follow project change', { error: err })
+                logger.warn('Code Window failed to follow project change', {
+                  error: err,
+                })
               )
             }),
             await onProjectCleared(async () => {
-              const { useProjectStore } = await import('./shared/stores/projectStore')
+              const { useProjectStore } =
+                await import('./shared/stores/projectStore')
               useProjectStore.getState().clearProject()
-              const { useCodeWindowStore } = await import('./shared/stores/codeWindowStore')
+              const { useCodeWindowStore } =
+                await import('./shared/stores/codeWindowStore')
               useCodeWindowStore.getState().reset()
             })
           )
