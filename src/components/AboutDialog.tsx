@@ -7,7 +7,13 @@ import {
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { useUIStore } from '@/store/ui-store'
-import { Info, RefreshCw, Download, CheckCircle2, AlertCircle } from 'lucide-react'
+import {
+  Info,
+  RefreshCw,
+  Download,
+  CheckCircle2,
+  AlertCircle,
+} from 'lucide-react'
 import { check, type Update } from '@tauri-apps/plugin-updater'
 import { relaunch } from '@tauri-apps/plugin-process'
 import { logger } from '@/lib/logger'
@@ -26,11 +32,14 @@ export function AboutDialog() {
   const setAboutOpen = useUIStore(state => state.setAboutOpen)
   const pendingUpdateCheck = useUIStore(state => state.pendingUpdateCheck)
   const setPendingUpdateCheck = useUIStore(state => state.setPendingUpdateCheck)
-  const [updateState, setUpdateState] = useState<UpdateState>({ status: 'idle' })
+  const [updateState, setUpdateState] = useState<UpdateState>({
+    status: 'idle',
+  })
   // Cache the Update object across check → download so we don't double-fetch latest.json.
   const pendingUpdateRef = useRef<Update | null>(null)
 
-  const version = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.1.0'
+  const version =
+    typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.1.0'
 
   const handleCheckUpdates = useCallback(async () => {
     setUpdateState({ status: 'checking' })
@@ -39,37 +48,61 @@ export function AboutDialog() {
       const update = await check()
       if (update) {
         pendingUpdateRef.current = update
-        setUpdateState({ status: 'available', version: update.version, body: update.body })
+        setUpdateState({
+          status: 'available',
+          version: update.version,
+          body: update.body,
+        })
       } else {
         setUpdateState({ status: 'up-to-date' })
       }
     } catch (e) {
       logger.error('Update check failed', { error: e })
-      setUpdateState({ status: 'error', message: e instanceof Error ? e.message : String(e) })
+      setUpdateState({
+        status: 'error',
+        message: e instanceof Error ? e.message : String(e),
+      })
     }
   }, [])
 
-  // When the menu (or anything else) asks us to check updates, auto-run on mount/open.
-  useEffect(() => {
-    if (aboutOpen && pendingUpdateCheck) {
-      setPendingUpdateCheck(false)
-      handleCheckUpdates()
-    }
-  }, [aboutOpen, pendingUpdateCheck, setPendingUpdateCheck, handleCheckUpdates])
-
-  // Reset state when the dialog closes so reopening starts clean.
-  useEffect(() => {
+  // Reset on close — render-phase prevState pattern (recommended over an
+  // effect that calls setState; see
+  // https://react.dev/reference/react/useState#storing-information-from-previous-renders).
+  const [prevAboutOpen, setPrevAboutOpen] = useState(aboutOpen)
+  if (prevAboutOpen !== aboutOpen) {
+    setPrevAboutOpen(aboutOpen)
     if (!aboutOpen) {
       setUpdateState({ status: 'idle' })
+    }
+  }
+
+  // Ref-only cleanup on close — refs may not be mutated during render.
+  useEffect(() => {
+    if (!aboutOpen) {
       pendingUpdateRef.current = null
     }
   }, [aboutOpen])
+
+  // Auto-run the update check when the menu (or anything else) flips
+  // `pendingUpdateCheck` to true while the dialog is open. We need an effect
+  // here — `handleCheckUpdates` reads the pending-update ref, which can't
+  // happen during render — even though setState fires inside.
+  useEffect(() => {
+    if (aboutOpen && pendingUpdateCheck) {
+      setPendingUpdateCheck(false)
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      handleCheckUpdates()
+    }
+  }, [aboutOpen, pendingUpdateCheck, setPendingUpdateCheck, handleCheckUpdates])
 
   const handleDownloadInstall = async () => {
     if (updateState.status !== 'available') return
     const update = pendingUpdateRef.current
     if (!update) {
-      setUpdateState({ status: 'error', message: 'Update reference was lost. Please check again.' })
+      setUpdateState({
+        status: 'error',
+        message: 'Update reference was lost. Please check again.',
+      })
       return
     }
     try {
@@ -89,7 +122,10 @@ export function AboutDialog() {
       })
     } catch (e) {
       logger.error('Update download/install failed', { error: e })
-      setUpdateState({ status: 'error', message: e instanceof Error ? e.message : String(e) })
+      setUpdateState({
+        status: 'error',
+        message: e instanceof Error ? e.message : String(e),
+      })
     }
   }
 
@@ -98,7 +134,10 @@ export function AboutDialog() {
       await relaunch()
     } catch (e) {
       logger.error('Relaunch failed', { error: e })
-      setUpdateState({ status: 'error', message: e instanceof Error ? e.message : String(e) })
+      setUpdateState({
+        status: 'error',
+        message: e instanceof Error ? e.message : String(e),
+      })
     }
   }
 
@@ -118,7 +157,12 @@ export function AboutDialog() {
         )
       case 'checking':
         return (
-          <Button variant="outline" size="sm" className="gap-2 text-xs" disabled>
+          <Button
+            variant="outline"
+            size="sm"
+            className="gap-2 text-xs"
+            disabled
+          >
             <RefreshCw className="h-3 w-3 animate-spin" />
             Checking...
           </Button>
@@ -141,7 +185,11 @@ export function AboutDialog() {
                 {updateState.body}
               </div>
             )}
-            <Button size="sm" className="gap-2 text-xs" onClick={handleDownloadInstall}>
+            <Button
+              size="sm"
+              className="gap-2 text-xs"
+              onClick={handleDownloadInstall}
+            >
               <Download className="h-3 w-3" />
               Download &amp; Install
             </Button>
@@ -150,7 +198,9 @@ export function AboutDialog() {
       case 'downloading':
         return (
           <div className="flex flex-col items-center gap-2 w-full max-w-[180px]">
-            <div className="text-xs text-zinc-400">Downloading... {updateState.percent}%</div>
+            <div className="text-xs text-zinc-400">
+              Downloading... {updateState.percent}%
+            </div>
             <div className="w-full h-1.5 bg-zinc-700 rounded-full overflow-hidden">
               <div
                 className="h-full bg-primary transition-all duration-300"
@@ -162,8 +212,14 @@ export function AboutDialog() {
       case 'ready':
         return (
           <div className="flex flex-col items-center gap-2">
-            <div className="text-xs text-emerald-400">Update downloaded! Restart to apply.</div>
-            <Button size="sm" className="gap-2 text-xs" onClick={handleRelaunch}>
+            <div className="text-xs text-emerald-400">
+              Update downloaded! Restart to apply.
+            </div>
+            <Button
+              size="sm"
+              className="gap-2 text-xs"
+              onClick={handleRelaunch}
+            >
               Restart Now
             </Button>
           </div>
@@ -209,7 +265,8 @@ export function AboutDialog() {
 
         <div className="flex flex-col gap-4 text-center pb-6">
           <p className="text-sm text-zinc-400 leading-relaxed">
-            Integrating Video Annotation and Tracking Data<br />
+            Integrating Video Annotation and Tracking Data
+            <br />
             for Sport Science
           </p>
 
@@ -223,9 +280,23 @@ export function AboutDialog() {
             <span className="font-semibold">Tauri:</span>
             <span>2.x</span>
             <span className="font-semibold">Runtime/Engine:</span>
-            <span>{window.navigator.userAgent.includes('Mac') ? 'WebKit (macOS)' : 'WebView'}</span>
+            <span>
+              {window.navigator.userAgent.includes('Mac')
+                ? 'WebKit (macOS)'
+                : 'WebView'}
+            </span>
             <span className="font-semibold">OS:</span>
-            <span>{navigator.userAgent.includes('Mac') ? 'Darwin' : navigator.userAgent.includes('Win') ? 'Windows' : 'Linux'} {navigator.platform.includes('Intel') || navigator.userAgent.includes('Intel') ? 'x86_64' : 'arm64'}</span>
+            <span>
+              {navigator.userAgent.includes('Mac')
+                ? 'Darwin'
+                : navigator.userAgent.includes('Win')
+                  ? 'Windows'
+                  : 'Linux'}{' '}
+              {navigator.platform.includes('Intel') ||
+              navigator.userAgent.includes('Intel')
+                ? 'x86_64'
+                : 'arm64'}
+            </span>
           </div>
 
           <div className="mx-auto h-px w-full max-w-[200px] bg-border my-1" />
@@ -236,7 +307,9 @@ export function AboutDialog() {
 
           <div className="mt-2 text-xs text-zinc-500 leading-relaxed">
             <p>
-              &copy; {new Date().getFullYear()} Data Analytics in Sports · University of Vienna.<br />
+              &copy; {new Date().getFullYear()} Data Analytics in Sports ·
+              University of Vienna.
+              <br />
               All rights reserved.
             </p>
           </div>

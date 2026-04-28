@@ -1,4 +1,10 @@
-import { useEffect, useLayoutEffect, useState, useRef } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useState,
+  useRef,
+} from 'react'
 import { emit } from '@tauri-apps/api/event'
 import { ThemeProviderContext, type Theme } from '@/lib/theme-context'
 import { usePreferences } from '@/services/preferences'
@@ -54,12 +60,15 @@ export function ThemeProvider({
     applyTheme(theme === 'dark')
   }, [theme])
 
-  const setThemeValue = (newTheme: Theme) => {
-    localStorage.setItem(storageKey, newTheme)
-    setTheme(newTheme)
-    // Notify other windows (e.g., quick pane) of theme change
-    emit('theme-changed', { theme: newTheme })
-  }
+  const setThemeValue = useCallback(
+    (newTheme: Theme) => {
+      localStorage.setItem(storageKey, newTheme)
+      setTheme(newTheme)
+      // Notify other windows (e.g., quick pane) of theme change
+      emit('theme-changed', { theme: newTheme })
+    },
+    [storageKey]
+  )
 
   const value = {
     theme,
@@ -72,8 +81,9 @@ export function ThemeProvider({
       setThemeValue(customEvent.detail)
     }
     window.document.addEventListener('app:set-theme', handleSetTheme)
-    return () => window.document.removeEventListener('app:set-theme', handleSetTheme)
-  }, [])
+    return () =>
+      window.document.removeEventListener('app:set-theme', handleSetTheme)
+  }, [setThemeValue])
 
   return (
     <ThemeProviderContext.Provider {...props} value={value}>

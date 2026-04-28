@@ -26,7 +26,6 @@ jscpd-report
 
 # Claude Code local config
 .claude/
-.ast-grep/
 
 # AI agent / BMAD framework
 AGENTS.md
@@ -47,8 +46,6 @@ docs/tasks-done/
 .pnpm-build-allow.json
 pnpm-lock.yaml
 .jscpd.json
-sgconfig.yml
 knip.json
 .claude/
-.ast-grep/
 .git_backup/

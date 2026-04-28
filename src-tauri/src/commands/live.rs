@@ -10,6 +10,7 @@
 
 use crate::commands::video::get_ffmpeg_path;
 use crate::error::{AppError, AppResult};
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use specta::{specta, Type};
@@ -62,10 +63,9 @@ const STREAM_CHUNK_BYTES: usize = 64 * 1024;
 
 /// Helper that locks a `Mutex` and converts poisoning into an `AppError`.
 fn lock<'a, T>(m: &'a Mutex<T>, label: &str) -> AppResult<MutexGuard<'a, T>> {
-    m.lock()
-        .map_err(|e: PoisonError<MutexGuard<'a, T>>| {
-            AppError::Internal(format!("Lock poisoned ({label}): {e}"))
-        })
+    m.lock().map_err(|e: PoisonError<MutexGuard<'a, T>>| {
+        AppError::Internal(format!("Lock poisoned ({label}): {e}"))
+    })
 }
 
 /// Signal-safe atexit callback: SIGKILL the tracked FFmpeg child if one is
@@ -78,7 +78,9 @@ extern "C" fn kill_ffmpeg_on_exit() {
     if pid > 0 {
         // SAFETY: libc::kill with a non-zero pid is safe; the worst case is
         // ESRCH (child already gone) which we ignore.
-        unsafe { libc::kill(pid, libc::SIGKILL); }
+        unsafe {
+            libc::kill(pid, libc::SIGKILL);
+        }
     }
 }
 
@@ -239,7 +241,13 @@ fn summarize_stderr(tail: &StderrRing) -> String {
     if filtered.is_empty() {
         // No obvious error lines — return the last 3 lines so the user at least sees context.
         let n = guard.len().min(3);
-        guard.iter().rev().take(n).cloned().collect::<Vec<_>>().join("; ")
+        guard
+            .iter()
+            .rev()
+            .take(n)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("; ")
     } else {
         filtered.join("; ")
     }
@@ -311,20 +319,19 @@ fn create_hls_temp_dir() -> AppResult<PathBuf> {
     // Use first 8 chars of a UUID for a short but unique name
     let uid = uuid::Uuid::new_v4().to_string().replace('-', "");
     let dir = base.join(format!("dbp_live_{}", &uid[..8]));
-    std::fs::create_dir_all(&dir).map_err(|e| {
-        AppError::Internal(format!("Failed to create HLS temp dir: {e}"))
-    })?;
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| AppError::Internal(format!("Failed to create HLS temp dir: {e}")))?;
     Ok(dir)
 }
 
 /// Find an available TCP port on localhost by binding to port 0
 fn find_available_port() -> AppResult<u16> {
-    let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| {
-        AppError::Internal(format!("Failed to find available port: {e}"))
-    })?;
-    let port = listener.local_addr().map_err(|e| {
-        AppError::Internal(format!("Failed to get local address: {e}"))
-    })?.port();
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .map_err(|e| AppError::Internal(format!("Failed to find available port: {e}")))?;
+    let port = listener
+        .local_addr()
+        .map_err(|e| AppError::Internal(format!("Failed to get local address: {e}")))?
+        .port();
     // Drop listener to release the port for our relay server
     drop(listener);
     Ok(port)
@@ -559,7 +566,10 @@ fn start_hls_server(
             }
         };
         listener.set_nonblocking(true).ok();
-        log::info!("HLS file server on 127.0.0.1:{port}, serving {}", hls_dir.display());
+        log::info!(
+            "HLS file server on 127.0.0.1:{port}, serving {}",
+            hls_dir.display()
+        );
 
         loop {
             if *shutdown.lock().unwrap_or_else(|e| e.into_inner()) {
@@ -632,7 +642,11 @@ fn handle_hls_request(mut stream: TcpStream, dir: PathBuf, token: Arc<Mutex<Opti
     }
 
     // Strip query string
-    let path_clean = raw_path.split('?').next().unwrap_or("").trim_start_matches('/');
+    let path_clean = raw_path
+        .split('?')
+        .next()
+        .unwrap_or("")
+        .trim_start_matches('/');
     let file_path = dir.join(path_clean);
 
     // Security: reject path traversal attempts
@@ -667,7 +681,11 @@ fn handle_hls_request(mut stream: TcpStream, dir: PathBuf, token: Arc<Mutex<Opti
     let total = match file.metadata().map(|m| m.len()) {
         Ok(s) => s as usize,
         Err(_) => {
-            write_error(&mut stream, "HTTP/1.1 500 Internal Server Error", "stat failed");
+            write_error(
+                &mut stream,
+                "HTTP/1.1 500 Internal Server Error",
+                "stat failed",
+            );
             return;
         }
     };
@@ -685,7 +703,11 @@ fn handle_hls_request(mut stream: TcpStream, dir: PathBuf, token: Arc<Mutex<Opti
         if let Some((start, end)) = parse_range_header(&range, total) {
             let len = (end - start + 1) as u64;
             if file.seek(SeekFrom::Start(start as u64)).is_err() {
-                write_error(&mut stream, "HTTP/1.1 500 Internal Server Error", "seek failed");
+                write_error(
+                    &mut stream,
+                    "HTTP/1.1 500 Internal Server Error",
+                    "seek failed",
+                );
                 return;
             }
             let header = format!(
@@ -709,11 +731,7 @@ fn handle_hls_request(mut stream: TcpStream, dir: PathBuf, token: Arc<Mutex<Opti
 /// Serve an HLS playlist, rewriting each segment URI so it carries the same
 /// `?token=...` the manifest was fetched with. Without this rewrite, hls.js
 /// would request `/seg00000.ts` without the token and the server would 401.
-fn serve_playlist(
-    stream: &mut TcpStream,
-    file_path: &Path,
-    token: &Arc<Mutex<Option<String>>>,
-) {
+fn serve_playlist(stream: &mut TcpStream, file_path: &Path, token: &Arc<Mutex<Option<String>>>) {
     let text = match std::fs::read_to_string(file_path) {
         Ok(t) => t,
         Err(_) => {
@@ -774,7 +792,11 @@ fn parse_range_header(range: &str, total: usize) -> Option<(usize, usize)> {
     } else {
         end_str.trim().parse().ok()?
     };
-    if start <= end && end < total { Some((start, end)) } else { None }
+    if start <= end && end < total {
+        Some((start, end))
+    } else {
+        None
+    }
 }
 
 // ============================================================================
@@ -788,11 +810,11 @@ fn parse_range_header(range: &str, total: usize) -> Option<(usize, usize)> {
 #[tauri::command]
 #[specta]
 pub async fn discover_local_cameras() -> AppResult<Vec<CameraDevice>> {
-    let ffmpeg = get_ffmpeg_path()?;
     let mut devices = Vec::new();
 
     #[cfg(target_os = "macos")]
     {
+        let ffmpeg = get_ffmpeg_path()?;
         // On macOS: ffmpeg -f avfoundation -list_devices true -i ""
         // This prints device list to stderr and exits with error (expected)
         let output = Command::new(&ffmpeg)
@@ -839,6 +861,7 @@ pub async fn discover_local_cameras() -> AppResult<Vec<CameraDevice>> {
 
     #[cfg(target_os = "windows")]
     {
+        let ffmpeg = get_ffmpeg_path()?;
         let output = Command::new(&ffmpeg)
             .args(["-f", "dshow", "-list_devices", "true", "-i", "dummy"])
             .output()
@@ -971,11 +994,7 @@ fn wait_for_m3u8(
 /// and has reached at least `min_size` bytes. Returns `None` while the
 /// playlist is missing, empty, contains only headers, or references a
 /// segment that hasn't been flushed yet.
-fn find_first_ready_segment(
-    m3u8: &Path,
-    hls_dir: &Path,
-    min_size: u64,
-) -> Option<PathBuf> {
+fn find_first_ready_segment(m3u8: &Path, hls_dir: &Path, min_size: u64) -> Option<PathBuf> {
     let text = std::fs::read_to_string(m3u8).ok()?;
     let mut saw_extinf = false;
     for raw in text.lines() {
@@ -990,7 +1009,10 @@ fn find_first_ready_segment(
         // First non-blank, non-comment line after an #EXTINF: is a segment URI.
         if saw_extinf {
             let seg_path = hls_dir.join(line);
-            if std::fs::metadata(&seg_path).map(|m| m.len() >= min_size).unwrap_or(false) {
+            if std::fs::metadata(&seg_path)
+                .map(|m| m.len() >= min_size)
+                .unwrap_or(false)
+            {
                 return Some(seg_path);
             }
             saw_extinf = false;
@@ -1056,15 +1078,16 @@ pub async fn start_live_capture(
 
     // Ensure the output directory exists (frontend may target ~/Desktop/LiveCaptures/)
     if let Some(parent) = Path::new(&output_path).parent() {
-        std::fs::create_dir_all(parent).map_err(|e| {
-            AppError::Internal(format!("Failed to create output directory: {e}"))
-        })?;
+        std::fs::create_dir_all(parent)
+            .map_err(|e| AppError::Internal(format!("Failed to create output directory: {e}")))?;
     }
 
     // Touch the output file so that backend validation checks (like create_project) don't fail parsing.
     // FFmpeg is invoked with -y so it will seamlessly overwrite this file.
     if let Err(e) = File::create(&output_path) {
-        return Err(AppError::Internal(format!("Failed to touch output recording file: {e}")));
+        return Err(AppError::Internal(format!(
+            "Failed to touch output recording file: {e}"
+        )));
     }
 
     // Build input args based on source type
@@ -1121,7 +1144,9 @@ pub async fn start_live_capture(
     let mut child = cmd.spawn().map_err(|e| {
         log::error!("Failed to spawn FFmpeg: {e}");
         if let Ok(mut s) = manager.status.lock() {
-            *s = CaptureStatus::Error { message: e.to_string() };
+            *s = CaptureStatus::Error {
+                message: e.to_string(),
+            };
         }
         AppError::Internal(format!("Failed to start FFmpeg: {e}"))
     })?;
@@ -1217,9 +1242,7 @@ fn rollback_startup(manager: &LiveStreamManager) {
 /// Returns the path to the completed recording file.
 #[tauri::command]
 #[specta]
-pub async fn stop_live_capture(
-    manager: tauri::State<'_, LiveStreamManager>,
-) -> AppResult<String> {
+pub async fn stop_live_capture(manager: tauri::State<'_, LiveStreamManager>) -> AppResult<String> {
     let recording_path = lock(&manager.current_recording_path, "recording_path")?
         .clone()
         .ok_or_else(|| AppError::Validation("No live capture is currently running.".to_string()))?;
@@ -1268,7 +1291,9 @@ pub async fn stop_live_capture(
         .join();
 
         match wait_result {
-            Ok(Ok(exit_status)) => log::info!("FFmpeg exited gracefully with status: {exit_status}"),
+            Ok(Ok(exit_status)) => {
+                log::info!("FFmpeg exited gracefully with status: {exit_status}")
+            }
             Ok(Err(e)) => log::warn!("FFmpeg wait failed: {e}"),
             Err(_) => log::warn!("FFmpeg wait thread panicked"),
         }
@@ -1308,10 +1333,7 @@ fn finalize_fragmented_mp4(path: &str) -> AppResult<()> {
     // `.finalizing.mp4` sibling: same directory (important — rename across
     // volumes would copy + delete, defeating atomicity). Filename kept
     // deterministic so a retry cleans up the previous attempt.
-    let stem = src
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("live");
+    let stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or("live");
     let tmp = src.with_file_name(format!("{stem}.finalizing.mp4"));
     let _ = std::fs::remove_file(&tmp); // clear leftover from a previous failed run
 
@@ -1464,14 +1486,20 @@ mod tests {
     #[test]
     fn test_build_network_input_args_rtsp() {
         let args = build_network_input_args("rtsp://camera.local/stream");
-        assert!(args.contains(&"tcp".to_string()), "RTSP should use TCP transport");
+        assert!(
+            args.contains(&"tcp".to_string()),
+            "RTSP should use TCP transport"
+        );
         assert!(args.contains(&"rtsp://camera.local/stream".to_string()));
     }
 
     #[test]
     fn test_build_network_input_args_http() {
         let args = build_network_input_args("http://example.com/live.m3u8");
-        assert!(!args.contains(&"tcp".to_string()), "HTTP should not force TCP transport");
+        assert!(
+            !args.contains(&"tcp".to_string()),
+            "HTTP should not force TCP transport"
+        );
         assert!(args.contains(&"http://example.com/live.m3u8".to_string()));
     }
 
@@ -1488,8 +1516,10 @@ mod tests {
     fn test_build_device_no_resolution_forced() {
         // Verify we don't force 1920x1080 anymore
         let args = build_device_input_args("0");
-        assert!(!args.contains(&"1920x1080".to_string()),
-            "Should not hardcode resolution — let device auto-negotiate");
+        assert!(
+            !args.contains(&"1920x1080".to_string()),
+            "Should not hardcode resolution — let device auto-negotiate"
+        );
     }
 
     #[test]
@@ -1547,10 +1577,8 @@ mod tests {
 
     #[test]
     fn test_find_first_ready_segment_returns_none_for_empty_playlist() {
-        let tmp = std::env::temp_dir().join(format!(
-            "dbp_test_empty_{}",
-            uuid::Uuid::new_v4().simple()
-        ));
+        let tmp =
+            std::env::temp_dir().join(format!("dbp_test_empty_{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir_all(&tmp).unwrap();
         let m3u8 = tmp.join("live.m3u8");
         std::fs::write(&m3u8, "#EXTM3U\n#EXT-X-VERSION:3\n").unwrap();
@@ -1560,10 +1588,8 @@ mod tests {
 
     #[test]
     fn test_find_first_ready_segment_waits_for_segment_file() {
-        let tmp = std::env::temp_dir().join(format!(
-            "dbp_test_waits_{}",
-            uuid::Uuid::new_v4().simple()
-        ));
+        let tmp =
+            std::env::temp_dir().join(format!("dbp_test_waits_{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir_all(&tmp).unwrap();
         let m3u8 = tmp.join("live.m3u8");
         // Playlist references a segment that doesn't exist on disk yet.

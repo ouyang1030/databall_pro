@@ -1,6 +1,6 @@
-import { useState, useEffect } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { FolderOpen, Loader2 } from 'lucide-react'
+import { Loader2 } from 'lucide-react'
 import {
   Dialog,
   DialogContent,
@@ -15,6 +15,7 @@ import { Label } from '@/components/ui/label'
 import { useProjectStore } from '@/shared/stores/projectStore'
 import { useLiveStore } from '@/store/live-store'
 import { useCreateProject } from '../hooks/useCreateProject'
+import { ProjectLocationField } from './ProjectLocationField'
 import { getPlatform } from '@/hooks/use-platform'
 import { commands } from '@/lib/tauri-bindings'
 import type { CameraDevice, CaptureSource } from '@/lib/bindings'
@@ -24,8 +25,12 @@ type SourceTab = 'network' | 'device'
 
 export function NewLiveProjectDialog() {
   const { t } = useTranslation()
-  const newLiveProjectDialogOpen = useProjectStore(state => state.newLiveProjectDialogOpen)
-  const setNewLiveProjectDialogOpen = useProjectStore(state => state.setNewLiveProjectDialogOpen)
+  const newLiveProjectDialogOpen = useProjectStore(
+    state => state.newLiveProjectDialogOpen
+  )
+  const setNewLiveProjectDialogOpen = useProjectStore(
+    state => state.setNewLiveProjectDialogOpen
+  )
   const { isCreating, selectProjectDir, createProject } = useCreateProject()
 
   // Project Fields
@@ -34,7 +39,8 @@ export function NewLiveProjectDialog() {
 
   const separator = getPlatform() === 'windows' ? '\\' : '/'
   // Recompute the actual project dir whenever name or baseDir changes
-  const projectDir = baseDir && name.trim() ? `${baseDir}${separator}${name.trim()}` : baseDir
+  const projectDir =
+    baseDir && name.trim() ? `${baseDir}${separator}${name.trim()}` : baseDir
 
   // Live Fields
   const [activeTab, setActiveTab] = useState<SourceTab>('network')
@@ -45,12 +51,39 @@ export function NewLiveProjectDialog() {
   const [isStartingCapture, setIsStartingCapture] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  // Discover devices when tab selected
+  // Memoized so the discovery effect below has a stable dep. Functional
+  // setSelectedDeviceId reads the latest selection without forcing
+  // selectedDeviceId into this callback's deps.
+  const discoverDevices = useCallback(async () => {
+    setIsDiscovering(true)
+    setError(null)
+    try {
+      const result = await commands.discoverLocalCameras()
+      if (result.status === 'ok') {
+        setDevices(result.data)
+        if (result.data.length > 0) {
+          setSelectedDeviceId(prev => prev ?? result.data[0]?.id ?? null)
+        } else {
+          setError(
+            'No video capture devices found. Please connect a camera or capture card.'
+          )
+        }
+      } else {
+        setError(result.error.message)
+      }
+    } catch (e) {
+      setError(`Device discovery failed: ${e}`)
+    } finally {
+      setIsDiscovering(false)
+    }
+  }, [])
+
+  // Discover devices when tab selected.
   useEffect(() => {
     if (activeTab === 'device' && newLiveProjectDialogOpen) {
       discoverDevices()
     }
-  }, [activeTab, newLiveProjectDialogOpen])
+  }, [activeTab, newLiveProjectDialogOpen, discoverDevices])
 
   // Reset state when dialog closes/opens
   useEffect(() => {
@@ -62,29 +95,6 @@ export function NewLiveProjectDialog() {
       setIsStartingCapture(false)
     }
   }, [newLiveProjectDialogOpen])
-
-  const discoverDevices = async () => {
-    setIsDiscovering(true)
-    setError(null)
-    try {
-      const result = await commands.discoverLocalCameras()
-      if (result.status === 'ok') {
-        setDevices(result.data)
-        if (result.data.length > 0 && !selectedDeviceId) {
-          setSelectedDeviceId(result.data[0]?.id ?? null)
-        }
-        if (result.data.length === 0) {
-          setError('No video capture devices found. Please connect a camera or capture card.')
-        }
-      } else {
-        setError(result.error.message)
-      }
-    } catch (e) {
-      setError(`Device discovery failed: ${e}`)
-    } finally {
-      setIsDiscovering(false)
-    }
-  }
 
   const handleSelectProjectDir = async () => {
     const path = await selectProjectDir()
@@ -118,7 +128,10 @@ export function NewLiveProjectDialog() {
     }
 
     // Determine output path inside project dir
-    const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
+    const timestamp = new Date()
+      .toISOString()
+      .replace(/[:.]/g, '-')
+      .slice(0, 19)
     const outputPath = `${projectDir}${separator}live_${timestamp}.mp4`
 
     // Tracks whether FFmpeg is already running. If a later step (createProject)
@@ -132,7 +145,10 @@ export function NewLiveProjectDialog() {
       try {
         await mkdir(projectDir, { recursive: true })
       } catch (e) {
-        logger.warn('Mkdir failed, ignoring (might exist)', { dir: projectDir, err: e })
+        logger.warn('Mkdir failed, ignoring (might exist)', {
+          dir: projectDir,
+          err: e,
+        })
       }
 
       // 2. Start Live Capture natively
@@ -146,7 +162,9 @@ export function NewLiveProjectDialog() {
 
       // Hook up HLS stream via LiveStore
       const session = captureResult.data
-      useLiveStore.getState().setSession(session.hls_url, session.recording_path)
+      useLiveStore
+        .getState()
+        .setSession(session.hls_url, session.recording_path)
       // Persist source + dir so auto-reconnect can restart capture if FFmpeg crashes
       useLiveStore.getState().setReconnectParams(source, projectDir)
 
@@ -180,15 +198,23 @@ export function NewLiveProjectDialog() {
     }
   }
 
-  const isValid = name.trim() && projectDir && (activeTab === 'network' ? networkUrl.trim() : selectedDeviceId)
+  const isValid =
+    name.trim() &&
+    projectDir &&
+    (activeTab === 'network' ? networkUrl.trim() : selectedDeviceId)
   const isWorking = isCreating || isStartingCapture
 
   return (
-    <Dialog open={newLiveProjectDialogOpen} onOpenChange={setNewLiveProjectDialogOpen}>
+    <Dialog
+      open={newLiveProjectDialogOpen}
+      onOpenChange={setNewLiveProjectDialogOpen}
+    >
       <DialogContent className="sm:max-w-[500px]">
         <DialogHeader>
           <DialogTitle>New Live Project</DialogTitle>
-          <DialogDescription>Start a new project capturing live video.</DialogDescription>
+          <DialogDescription>
+            Start a new project capturing live video.
+          </DialogDescription>
         </DialogHeader>
 
         <div className="grid gap-4 py-4">
@@ -204,29 +230,12 @@ export function NewLiveProjectDialog() {
             />
           </div>
 
-          {/* Project Location */}
-          <div className="grid gap-2">
-            <Label htmlFor="live-location">{t('newProject.projectLocation')}</Label>
-            <div className="flex gap-2">
-              <Input
-                id="live-location"
-                value={projectDir}
-                readOnly
-                placeholder={t('newProject.locationPlaceholder')}
-                className="flex-1"
-                disabled={isWorking}
-              />
-              <Button
-                type="button"
-                variant="outline"
-                size="icon"
-                onClick={handleSelectProjectDir}
-                disabled={isWorking}
-              >
-                <FolderOpen className="h-4 w-4" />
-              </Button>
-            </div>
-          </div>
+          <ProjectLocationField
+            id="live-location"
+            value={projectDir}
+            onPick={handleSelectProjectDir}
+            disabled={isWorking}
+          />
 
           {/* Live Capture Tabs */}
           <div className="flex gap-2 p-1 bg-zinc-900 rounded-lg border border-zinc-800">
@@ -270,9 +279,9 @@ export function NewLiveProjectDialog() {
             <div className="grid gap-2 animate-in fade-in zoom-in-95 duration-200">
               <div className="flex justify-between items-center">
                 <Label>Capture Device</Label>
-                <Button 
-                  variant="ghost" 
-                  size="sm" 
+                <Button
+                  variant="ghost"
+                  size="sm"
                   className="h-6 px-2 text-xs"
                   onClick={discoverDevices}
                   disabled={isDiscovering || isWorking}
@@ -280,7 +289,7 @@ export function NewLiveProjectDialog() {
                   {isDiscovering ? 'Scanning...' : 'Refresh'}
                 </Button>
               </div>
-              
+
               <select
                 className="flex h-10 w-full items-center justify-between rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
                 value={selectedDeviceId || ''}
@@ -288,11 +297,15 @@ export function NewLiveProjectDialog() {
                 disabled={isWorking || devices.length === 0}
               >
                 {devices.length === 0 && (
-                  <option value="" disabled>No devices found</option>
+                  <option value="" disabled>
+                    No devices found
+                  </option>
                 )}
                 {devices.map(d => (
                   <option key={d.id} value={d.id}>
-                    {d.name.length > 50 ? d.name.substring(0, 50) + '...' : d.name}
+                    {d.name.length > 50
+                      ? d.name.substring(0, 50) + '...'
+                      : d.name}
                   </option>
                 ))}
               </select>
@@ -302,7 +315,9 @@ export function NewLiveProjectDialog() {
           {/* Error Message */}
           {error && (
             <div className="p-3 mt-2 rounded-lg bg-red-500/10 border border-red-500/20">
-              <p className="text-sm text-red-500 font-medium">Error starting capture</p>
+              <p className="text-sm text-red-500 font-medium">
+                Error starting capture
+              </p>
               <p className="text-xs text-red-400 mt-1">{error}</p>
             </div>
           )}
@@ -316,7 +331,10 @@ export function NewLiveProjectDialog() {
           >
             Cancel
           </Button>
-          <Button onClick={handleCreateAndStart} disabled={!isValid || isWorking}>
+          <Button
+            onClick={handleCreateAndStart}
+            disabled={!isValid || isWorking}
+          >
             {isWorking ? (
               <>
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />

@@ -1,0 +1,146 @@
+import { expect, test, describe } from 'vitest'
+import { buildSunburstData, buildSankeyData } from '../stats'
+import type { Annotation } from '@/lib/bindings'
+
+describe('stats.ts - buildSunburstData', () => {
+  const getMockAnnotation = (
+    category: string,
+    subcategory: string | null,
+    label: string,
+    startFrame: number,
+    endFrame: number | null
+  ): Annotation => ({
+    id: 'mock',
+    projectId: 'p1',
+    category,
+    subcategory,
+    label,
+    startFrame,
+    endFrame,
+    coderId: 'coder1',
+    schemeVersion: '1.0',
+    notes: null,
+    tags: [],
+    clipPath: null,
+    createdAt: '',
+    updatedAt: '',
+  })
+
+  test('computes frequency correctly', () => {
+    const annotations = [
+      getMockAnnotation('Att', 'Pass', 'Short', 0, 100),
+      getMockAnnotation('Att', 'Pass', 'Short', 200, 300),
+      getMockAnnotation('Att', 'Pass', 'Long', 400, 500),
+      getMockAnnotation('Def', null, 'Tackle', 600, 700),
+    ]
+
+    const root = buildSunburstData(annotations, 'frequency')
+
+    expect(root.name).toBe('Total')
+    expect(root.value).toBe(4)
+
+    const attNode = root.children!.find(c => c.name === 'Att')!
+    expect(attNode.value).toBe(3)
+
+    const passNode = attNode.children!.find(c => c.name === 'Pass')!
+    expect(passNode.value).toBe(3)
+
+    const shortLabel = passNode.children!.find(c => c.name === 'Short')!
+    expect(shortLabel.value).toBe(2)
+
+    const defNode = root.children!.find(c => c.name === 'Def')!
+    expect(defNode.value).toBe(1)
+    const miscNode = defNode.children!.find(c => c.name === 'Uncategorized')!
+    expect(miscNode.value).toBe(1)
+  })
+
+  test('computes duration correctly', () => {
+    const annotations = [
+      getMockAnnotation('Att', 'Pass', 'Short', 0, 10), // duration: 10
+      getMockAnnotation('Att', 'Pass', 'Short', 200, 220), // duration: 20
+      getMockAnnotation('Def', null, 'Tackle', 600, null), // duration: 1 (fallback)
+    ]
+
+    const root = buildSunburstData(annotations, 'duration')
+    expect(root.value).toBe(10 + 20 + 1)
+
+    const attNode = root.children!.find(c => c.name === 'Att')!
+    expect(attNode.value).toBe(30)
+  })
+})
+
+describe('stats.ts - buildSankeyData', () => {
+  const getMockAnnotation = (
+    category: string,
+    subcategory: string | null,
+    label: string,
+    startFrame: number,
+    endFrame: number | null
+  ): Annotation => ({
+    id: 'mock',
+    projectId: 'p1',
+    category,
+    subcategory,
+    label,
+    startFrame,
+    endFrame,
+    coderId: 'coder1',
+    schemeVersion: '1.0',
+    notes: null,
+    tags: [],
+    clipPath: null,
+    createdAt: '',
+    updatedAt: '',
+  })
+
+  test('builds bipartite graph correctly', () => {
+    const annotations = [
+      getMockAnnotation('In Possession', 'Build Up', 'A', 0, 100),
+      getMockAnnotation('Defensive Transition', 'Press', 'B', 150, 200),
+      getMockAnnotation('In Possession', 'Build Up', 'C', 300, 400),
+    ]
+
+    const data = buildSankeyData(annotations, 5, 50, 'category', false)
+    expect(data.nodes.map(n => n.name)).toContain('In Possession (From)')
+    expect(data.nodes.map(n => n.name)).toContain('Defensive Transition (To)')
+
+    expect(data.links).toHaveLength(2)
+
+    const link1 = data.links.find(
+      l =>
+        data.nodes[l.source]?.name === 'In Possession (From)' &&
+        data.nodes[l.target]?.name === 'Defensive Transition (To)'
+    )
+    expect(link1).toBeDefined()
+    expect(link1!.value).toBe(1)
+  })
+
+  test('respects maxGapSeconds to break chains', () => {
+    const annotations = [
+      getMockAnnotation('A', null, 'L', 0, 100),
+      getMockAnnotation('B', null, 'L', 15000, 15100), // Huge gap
+    ]
+
+    const data = buildSankeyData(annotations, 10, 25, 'category', false)
+    expect(data.links).toHaveLength(0)
+  })
+
+  test('merges self loops if requested', () => {
+    const annotations = [
+      getMockAnnotation('A', null, 'L', 0, 100),
+      getMockAnnotation('A', null, 'L', 120, 200), // very close to previous A
+      getMockAnnotation('B', null, 'L', 300, 400),
+    ]
+
+    const dataNoMerge = buildSankeyData(annotations, 10, 25, 'category', false)
+    expect(dataNoMerge.links.reduce((acc, l) => acc + l.value, 0)).toBe(2)
+
+    const dataMerge = buildSankeyData(annotations, 10, 25, 'category', true)
+    expect(dataMerge.links.reduce((acc, l) => acc + l.value, 0)).toBe(1)
+
+    const link1 = dataMerge.links[0]
+    expect(link1).toBeDefined()
+    expect(dataMerge.nodes[link1!.source]?.name).toBe('A (From)')
+    expect(dataMerge.nodes[link1!.target]?.name).toBe('B (To)')
+  })
+})

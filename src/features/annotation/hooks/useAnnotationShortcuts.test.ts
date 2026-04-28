@@ -11,14 +11,22 @@ vi.mock('sonner', () => ({
   toast: { success: vi.fn(), error: vi.fn() },
 }))
 
-const makeButton = (label: string, shortcut: string, category: string, subcategory: string) => ({
+const makeButton = (
+  label: string,
+  shortcut: string,
+  category: string,
+  subcategory: string
+) => ({
   id: crypto.randomUUID(),
   label,
   shortcut,
   color: '#fff',
   category,
   subcategory,
-  x: 0, y: 0, width: 18, height: 8,
+  x: 0,
+  y: 0,
+  width: 18,
+  height: 8,
   parentId: null,
   zIndex: 0,
 })

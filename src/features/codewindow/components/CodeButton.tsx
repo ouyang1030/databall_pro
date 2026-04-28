@@ -14,7 +14,12 @@ export function CodeButton({ button, isRecording, onToggle }: CodeButtonProps) {
   const selectedButtonId = useCodeWindowStore(state => state.selectedButtonId)
   const isSelected = selectedButtonId === button.id
 
-  const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null)
+  const dragRef = useRef<{
+    startX: number
+    startY: number
+    origX: number
+    origY: number
+  } | null>(null)
   const canvasRef = useRef<HTMLElement | null>(null)
 
   const handlePointerDown = (e: React.PointerEvent) => {
@@ -47,8 +52,14 @@ export function CodeButton({ button, isRecording, onToggle }: CodeButtonProps) {
     const dx = ((e.clientX - dragRef.current.startX) / rect.width) * 100
     const dy = ((e.clientY - dragRef.current.startY) / rect.height) * 100
 
-    const newX = Math.max(0, Math.min(100 - button.width, dragRef.current.origX + dx))
-    const newY = Math.max(0, Math.min(100 - button.height, dragRef.current.origY + dy))
+    const newX = Math.max(
+      0,
+      Math.min(100 - button.width, dragRef.current.origX + dx)
+    )
+    const newY = Math.max(
+      0,
+      Math.min(100 - button.height, dragRef.current.origY + dy)
+    )
 
     useCodeWindowStore.getState().updateButton(button.id, { x: newX, y: newY })
   }
@@ -74,7 +85,9 @@ export function CodeButton({ button, isRecording, onToggle }: CodeButtonProps) {
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       className={`absolute flex items-center justify-center rounded-md text-xs font-semibold shadow-md select-none overflow-hidden transition-shadow ${
-        isEditMode ? 'cursor-move' : 'cursor-pointer hover:brightness-110 active:scale-[0.97]'
+        isEditMode
+          ? 'cursor-move'
+          : 'cursor-pointer hover:brightness-110 active:scale-[0.97]'
       } ${isSelected ? 'ring-2 ring-white' : ''} ${
         isRecording ? 'animate-pulse ring-2 ring-red-500' : ''
       }`}
@@ -98,4 +111,3 @@ export function CodeButton({ button, isRecording, onToggle }: CodeButtonProps) {
     </button>
   )
 }
-

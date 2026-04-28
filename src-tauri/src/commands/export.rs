@@ -16,17 +16,29 @@ fn is_json_output(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// Sync parameters bundled together so `execute_export` doesn't exceed
+/// clippy's 7-argument cap. Fields keep their original semantic names.
+pub struct ExportSyncParams {
+    pub sync_offset_ms: f64,
+    pub drift_rate: f64,
+    pub video_fps: f64,
+    pub tracking_epoch: f64,
+}
+
 /// Logic to export fused data, separated for testing
 pub fn execute_export(
     project_db: &DuckDb,
     sqlite_db: &SqliteDb,
     output_path: &Path,
     project_id: &str,
-    sync_offset_ms: f64,
-    drift_rate: f64,
-    video_fps: f64,
-    tracking_epoch: f64,
+    sync: &ExportSyncParams,
 ) -> AppResult<()> {
+    let ExportSyncParams {
+        sync_offset_ms,
+        drift_rate,
+        video_fps,
+        tracking_epoch,
+    } = *sync;
     // 1. Fetch frames
     let frames = project_db.get_all_tracking_frames(project_id)?;
     if frames.is_empty() {
@@ -86,7 +98,7 @@ pub fn execute_export(
         );
     }
 
-    let offset_sec = sync_offset_ms as f64 / 1000.0;
+    let offset_sec = sync_offset_ms / 1000.0;
     let effective_drift = if drift_rate > 0.0 { drift_rate } else { 1.0 };
     // Restore original absolute timestamps for export by adding epoch back
     let epoch = tracking_epoch;
@@ -357,10 +369,12 @@ pub async fn export_fused_data(
         &sqlite_db,
         Path::new(&output_path),
         &project_id,
-        sync_offset_ms,
-        drift_rate,
-        video_fps,
-        tracking_epoch,
+        &ExportSyncParams {
+            sync_offset_ms,
+            drift_rate,
+            video_fps,
+            tracking_epoch,
+        },
     )?;
 
     log::info!(
@@ -600,10 +614,16 @@ mod tests {
 
         // 3. Execute
         execute_export(
-            &duck, &sqlite, &csv_path, project_id, 0.0,  // sync_offset
-            1.0,  // drift_rate (no drift)
-            25.0, // fps (so frame 5 at 0.2s aligns: 0.2*25 = 5)
-            0.0,  // tracking_epoch (no normalization in test)
+            &duck,
+            &sqlite,
+            &csv_path,
+            project_id,
+            &ExportSyncParams {
+                sync_offset_ms: 0.0,
+                drift_rate: 1.0, // no drift
+                video_fps: 25.0, // so frame 5 at 0.2s aligns: 0.2*25 = 5
+                tracking_epoch: 0.0,
+            },
         )
         .expect("Export failed");
 
@@ -692,8 +712,19 @@ mod tests {
         duck.insert_tracking_data(project_id, &[frame]).unwrap();
 
         // 3. Execute
-        execute_export(&duck, &sqlite, &json_path, project_id, 0.0, 1.0, 25.0, 0.0)
-            .expect("Export failed");
+        execute_export(
+            &duck,
+            &sqlite,
+            &json_path,
+            project_id,
+            &ExportSyncParams {
+                sync_offset_ms: 0.0,
+                drift_rate: 1.0,
+                video_fps: 25.0,
+                tracking_epoch: 0.0,
+            },
+        )
+        .expect("Export failed");
 
         // 4. Verify JSON Content
         let file = File::open(&json_path).unwrap();
@@ -755,17 +786,22 @@ mod tests {
             &sqlite,
             &csv_path,
             project_id,
-            0.0,   // sync_offset_ms
-            1.0,   // drift_rate
-            25.0,  // fps
-            epoch, // tracking_epoch — should be added back
+            &ExportSyncParams {
+                sync_offset_ms: 0.0,
+                drift_rate: 1.0,
+                video_fps: 25.0,
+                tracking_epoch: epoch, // should be added back
+            },
         )
         .expect("Export failed");
 
         // Read CSV and check both timestamp columns
         let mut rdr = csv::Reader::from_path(&csv_path).unwrap();
         let headers = rdr.headers().unwrap().clone();
-        let abs_idx = headers.iter().position(|h| h == "Timestamp_Absolute").unwrap();
+        let abs_idx = headers
+            .iter()
+            .position(|h| h == "Timestamp_Absolute")
+            .unwrap();
         let rel_idx = headers.iter().position(|h| h == "Timestamp").unwrap();
 
         let record = rdr.records().next().unwrap().unwrap();
@@ -825,8 +861,19 @@ mod tests {
         duck.insert_tracking_data(project_id, &[frame]).unwrap();
 
         let epoch = 1000000.0;
-        execute_export(&duck, &sqlite, &json_path, project_id, 0.0, 1.0, 25.0, epoch)
-            .expect("Export failed");
+        execute_export(
+            &duck,
+            &sqlite,
+            &json_path,
+            project_id,
+            &ExportSyncParams {
+                sync_offset_ms: 0.0,
+                drift_rate: 1.0,
+                video_fps: 25.0,
+                tracking_epoch: epoch,
+            },
+        )
+        .expect("Export failed");
 
         let file = File::open(&json_path).unwrap();
         let json: Value = serde_json::from_reader(file).unwrap();
@@ -886,8 +933,19 @@ mod tests {
         };
         duck.insert_tracking_data(project_id, &[frame]).unwrap();
 
-        execute_export(&duck, &sqlite, &csv_path, project_id, 0.0, 1.0, 25.0, 0.0)
-            .expect("Export failed");
+        execute_export(
+            &duck,
+            &sqlite,
+            &csv_path,
+            project_id,
+            &ExportSyncParams {
+                sync_offset_ms: 0.0,
+                drift_rate: 1.0,
+                video_fps: 25.0,
+                tracking_epoch: 0.0,
+            },
+        )
+        .expect("Export failed");
 
         let mut rdr = csv::Reader::from_path(&csv_path).unwrap();
         let headers = rdr.headers().unwrap().clone();

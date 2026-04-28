@@ -87,7 +87,8 @@ export function useCreateProject(): UseCreateProjectReturn {
 
           if (Array.isArray(parsed.buttons)) {
             // code-window.json format — save as the project's layout
-            const { useCodeWindowStore } = await import('@/shared/stores/codeWindowStore')
+            const { useCodeWindowStore } =
+              await import('@/shared/stores/codeWindowStore')
             const store = useCodeWindowStore.getState()
             store.setLayout(parsed)
             await store.saveLayout(project.projectDir)
@@ -98,7 +99,8 @@ export function useCreateProject(): UseCreateProjectReturn {
       }
 
       // Load code window layout (picks up what we just saved, or existing)
-      const { useCodeWindowStore } = await import('@/shared/stores/codeWindowStore')
+      const { useCodeWindowStore } =
+        await import('@/shared/stores/codeWindowStore')
       await useCodeWindowStore.getState().loadLayout(project.projectDir)
 
       const { loadAnnotations, clearAnnotations } = (

@@ -1,108 +1,109 @@
-import fs from 'fs';
-import path from 'path';
-import { fileURLToPath } from 'url';
+import fs from 'fs'
+import path from 'path'
+import { fileURLToPath } from 'url'
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+const __filename = fileURLToPath(import.meta.url)
+const __dirname = path.dirname(__filename)
 
-const LOCALES_DIR = path.join(__dirname, '../locales');
-const SRC_DIR = path.join(__dirname, '../src');
+const LOCALES_DIR = path.join(__dirname, '../locales')
+const SRC_DIR = path.join(__dirname, '../src')
 
 // All supported languages based on actual files
-const languages = fs.readdirSync(LOCALES_DIR)
+const languages = fs
+  .readdirSync(LOCALES_DIR)
   .filter(f => f.endsWith('.json'))
-  .map(f => f.replace('.json', ''));
+  .map(f => f.replace('.json', ''))
 
-console.log(`Detected languages: ${languages.join(', ')}`);
+console.log(`Detected languages: ${languages.join(', ')}`)
 
 // 1. Gather all keys from all JSON files to find the union of existing keys
-const allJsonKeys = new Set();
-const jsonObjects = {};
+const allJsonKeys = new Set()
+const jsonObjects = {}
 
 for (const lang of languages) {
-  const filePath = path.join(LOCALES_DIR, `${lang}.json`);
-  const content = fs.readFileSync(filePath, 'utf-8');
-  const obj = JSON.parse(content);
-  jsonObjects[lang] = obj;
+  const filePath = path.join(LOCALES_DIR, `${lang}.json`)
+  const content = fs.readFileSync(filePath, 'utf-8')
+  const obj = JSON.parse(content)
+  jsonObjects[lang] = obj
   for (const key of Object.keys(obj)) {
-    allJsonKeys.add(key);
+    allJsonKeys.add(key)
   }
 }
 
 // 2. Scan source code for potential keys
 function walkDir(dir, callback) {
   fs.readdirSync(dir).forEach(f => {
-    const dirPath = path.join(dir, f);
-    const isDirectory = fs.statSync(dirPath).isDirectory();
+    const dirPath = path.join(dir, f)
+    const isDirectory = fs.statSync(dirPath).isDirectory()
     if (isDirectory) {
-      walkDir(dirPath, callback);
+      walkDir(dirPath, callback)
     } else if (f.endsWith('.ts') || f.endsWith('.tsx')) {
-      callback(dirPath);
+      callback(dirPath)
     }
-  });
+  })
 }
 
-const usedKeysInCode = new Set();
-const stringLiteralRegex = /['"\`]+([a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)+)['"\`]+/g;
+const usedKeysInCode = new Set()
+const stringLiteralRegex = /['"`]+([a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)+)['"`]+/g
 
-walkDir(SRC_DIR, (filePath) => {
-  const content = fs.readFileSync(filePath, 'utf-8');
-  let match;
+walkDir(SRC_DIR, filePath => {
+  const content = fs.readFileSync(filePath, 'utf-8')
+  let match
   while ((match = stringLiteralRegex.exec(content)) !== null) {
-    const key = match[1];
+    const key = match[1]
     // Exclude basic file extensions or common non-i18n dots if needed,
-    // but typically i18n keys are the only ones grouped like this. 
+    // but typically i18n keys are the only ones grouped like this.
     // We'll trust any string with a dot that matches an existing key or looks structurally like a translation.
-    usedKeysInCode.add(key);
+    usedKeysInCode.add(key)
   }
-});
+})
 
 // Keys that are explicitly in use
-const usedKeys = new Set();
+const usedKeys = new Set()
 
 // A key in JSON is considered "used" if:
 // 1. It is directly mentioned in code.
 // 2. Its plural base (e.g., 'items.count' for 'items.count_one') is mentioned.
 for (const key of allJsonKeys) {
-  const pluralBase = key.replace(/(_one|_other)$/, '');
+  const pluralBase = key.replace(/(_one|_other)$/, '')
   if (usedKeysInCode.has(key) || usedKeysInCode.has(pluralBase)) {
-    usedKeys.add(key);
+    usedKeys.add(key)
   }
 }
 
 // We will also keep "app.name" as a special case since it might just be used structurally
-usedKeys.add('app.name');
+usedKeys.add('app.name')
 
-const keysToDelete = [...allJsonKeys].filter(k => !usedKeys.has(k));
-console.log(`\nFound ${keysToDelete.length} unused keys to delete:`);
-keysToDelete.forEach(k => console.log(` - ${k}`));
+const keysToDelete = [...allJsonKeys].filter(k => !usedKeys.has(k))
+console.log(`\nFound ${keysToDelete.length} unused keys to delete:`)
+keysToDelete.forEach(k => console.log(` - ${k}`))
 
 // Determine missing keys across languages
 // A key is needed if it's in the "used" set.
 // But some used keys might be in English but missing in others.
 // We'll use 'en' as the primary source for default text if missing.
-const baseLang = jsonObjects['en'] || jsonObjects['zh'];
+const baseLang = jsonObjects['en'] || jsonObjects['zh']
 
-let addedCount = 0;
+let addedCount = 0
 
 for (const lang of languages) {
-  const obj = jsonObjects[lang];
-  let modified = false;
+  const obj = jsonObjects[lang]
+  let modified = false
 
   // Remove unused
   for (const k of keysToDelete) {
     if (k in obj) {
-      delete obj[k];
-      modified = true;
+      Reflect.deleteProperty(obj, k)
+      modified = true
     }
   }
 
   // Add missing (keys that exist in the union of used keys but are missing in this lang)
   for (const k of usedKeys) {
     if (!(k in obj)) {
-      obj[k] = baseLang[k] || `<TODO: ${k}>`;
-      modified = true;
-      addedCount++;
+      obj[k] = baseLang[k] || `<TODO: ${k}>`
+      modified = true
+      addedCount++
     }
   }
 
@@ -112,9 +113,9 @@ for (const lang of languages) {
       path.join(LOCALES_DIR, `${lang}.json`),
       JSON.stringify(obj, null, 2) + '\n',
       'utf-8'
-    );
-    console.log(`Updated ${lang}.json`);
+    )
+    console.log(`Updated ${lang}.json`)
   }
 }
 
-console.log(`\nCleanup complete! Added missing keys: ${addedCount}`);
+console.log(`\nCleanup complete! Added missing keys: ${addedCount}`)

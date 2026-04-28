@@ -1,6 +1,16 @@
 import { useEffect, useCallback, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Lock, Unlock, Plus, Wand2, LayoutGrid, Pin, PinOff, PictureInPicture2, PictureInPicture } from 'lucide-react'
+import {
+  Lock,
+  Unlock,
+  Plus,
+  Wand2,
+  LayoutGrid,
+  Pin,
+  PinOff,
+  PictureInPicture2,
+  PictureInPicture,
+} from 'lucide-react'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { Button } from '@/components/ui/button'
 import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
@@ -11,7 +21,14 @@ import { useUIStore } from '@/store/ui-store'
 import { CodeButton } from './CodeButton'
 import { ButtonPropertiesPanel } from './ButtonPropertiesPanel'
 import { logger } from '@/lib/logger'
-import { onPlaybackSync, emitAnnotationChanged, emitLayoutChanged, emitTogglePlayback, emitStepFrame, emitEmbedCodeWindow } from '@/lib/cross-window-sync'
+import {
+  onPlaybackSync,
+  emitAnnotationChanged,
+  emitLayoutChanged,
+  emitTogglePlayback,
+  emitStepFrame,
+  emitEmbedCodeWindow,
+} from '@/lib/cross-window-sync'
 import { openCodeWindow } from '@/lib/code-window'
 import { DEFAULT_CODE_WINDOW_LAYOUT } from '../defaultLayout'
 
@@ -19,7 +36,9 @@ interface CodeWindowPanelProps {
   embedded?: boolean
 }
 
-export function CodeWindowPanel({ embedded = false }: CodeWindowPanelProps = {}) {
+export function CodeWindowPanel({
+  embedded = false,
+}: CodeWindowPanelProps = {}) {
   const { t } = useTranslation()
   const currentProject = useProjectStore(state => state.currentProject)
   const layout = useCodeWindowStore(state => state.layout)
@@ -64,19 +83,30 @@ export function CodeWindowPanel({ embedded = false }: CodeWindowPanelProps = {})
     let cancelled = false
     onPlaybackSync(({ currentFrame, isPlaying }) => {
       const store = usePlaybackStore.getState()
-      if (store.currentFrame !== currentFrame) store.setCurrentFrame(currentFrame)
+      if (store.currentFrame !== currentFrame)
+        store.setCurrentFrame(currentFrame)
       if (store.isPlaying !== isPlaying) store.setPlaying(isPlaying)
-    }).then(fn => {
-      if (cancelled) fn(); else unlisten = fn
-    }).catch(() => {})
-    return () => { cancelled = true; unlisten?.() }
+    })
+      .then(fn => {
+        if (cancelled) fn()
+        else unlisten = fn
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+      unlisten?.()
+    }
   }, [embedded])
 
   // Spacebar → toggle playback in main window — standalone only (main window has its own shortcuts)
   useEffect(() => {
     if (embedded) return
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement
+      )
+        return
 
       switch (e.code) {
         case 'Space':
@@ -158,7 +188,10 @@ export function CodeWindowPanel({ embedded = false }: CodeWindowPanelProps = {})
     const currentFrame = usePlaybackStore.getState().currentFrame
 
     const notifyMain = () => {
-      emitAnnotationChanged({ projectDir: project.projectDir, projectId: project.id })
+      emitAnnotationChanged({
+        projectDir: project.projectDir,
+        projectId: project.id,
+      })
     }
 
     if (pendingButtonId === buttonId && pendingAnnotationId) {
@@ -173,38 +206,53 @@ export function CodeWindowPanel({ embedded = false }: CodeWindowPanelProps = {})
       })
       clearPending()
       notifyMain()
-      logger.info('Code window annotation ended', { buttonId, frame: currentFrame })
+      logger.info('Code window annotation ended', {
+        buttonId,
+        frame: currentFrame,
+      })
     } else {
       // Close previous if any
       if (pendingButtonId && pendingAnnotationId) {
-        useAnnotationStore.getState().updateAnnotation(project.projectDir, {
-          id: pendingAnnotationId,
-          projectId: project.id,
-          startFrame: null,
-          endFrame: currentFrame,
-          label: null,
-          notes: null,
-        }, true)
+        useAnnotationStore.getState().updateAnnotation(
+          project.projectDir,
+          {
+            id: pendingAnnotationId,
+            projectId: project.id,
+            startFrame: null,
+            endFrame: currentFrame,
+            label: null,
+            notes: null,
+          },
+          true
+        )
       }
 
       // Start new annotation
       const annotationId = crypto.randomUUID()
-      useAnnotationStore.getState().addAnnotation(project.projectDir, {
-        id: annotationId,
-        projectId: project.id,
-        startFrame: currentFrame,
-        endFrame: null,
-        category: button.category,
-        subcategory: button.subcategory,
-        label: button.label,
-        coderId: 'user',
-        schemeVersion: 'codewindow-1.0',
-        notes: null,
-        tags: null,
-      }, false, true) // skipUndo=false, skipContinuity=true
+      useAnnotationStore.getState().addAnnotation(
+        project.projectDir,
+        {
+          id: annotationId,
+          projectId: project.id,
+          startFrame: currentFrame,
+          endFrame: null,
+          category: button.category,
+          subcategory: button.subcategory,
+          label: button.label,
+          coderId: 'user',
+          schemeVersion: 'codewindow-1.0',
+          notes: null,
+          tags: null,
+        },
+        false,
+        true
+      ) // skipUndo=false, skipContinuity=true
       setPending(buttonId, annotationId)
       notifyMain()
-      logger.info('Code window annotation started', { buttonId, frame: currentFrame })
+      logger.info('Code window annotation started', {
+        buttonId,
+        frame: currentFrame,
+      })
     }
   }, [])
 
@@ -217,7 +265,11 @@ export function CodeWindowPanel({ embedded = false }: CodeWindowPanelProps = {})
   if (!currentProject) {
     return (
       <div className="flex h-full w-full items-center justify-center bg-zinc-950 text-zinc-500">
-        <p className="text-xs">{t('codeWindow.emptyState', { defaultValue: 'Open a project to use Code Window' })}</p>
+        <p className="text-xs">
+          {t('codeWindow.emptyState', {
+            defaultValue: 'Open a project to use Code Window',
+          })}
+        </p>
       </div>
     )
   }
@@ -231,16 +283,22 @@ export function CodeWindowPanel({ embedded = false }: CodeWindowPanelProps = {})
           size="sm"
           onClick={() => useCodeWindowStore.getState().setEditMode(!isEditMode)}
           className={`h-7 text-xs gap-1 ${isEditMode ? 'text-amber-400' : 'text-zinc-400'}`}
-          title={isEditMode
-            ? t('codeWindow.useMode', { defaultValue: 'Switch to Use Mode' })
-            : t('codeWindow.editMode', { defaultValue: 'Switch to Edit Mode' })
+          title={
+            isEditMode
+              ? t('codeWindow.useMode', { defaultValue: 'Switch to Use Mode' })
+              : t('codeWindow.editMode', {
+                  defaultValue: 'Switch to Edit Mode',
+                })
           }
         >
-          {isEditMode ? <Unlock className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
+          {isEditMode ? (
+            <Unlock className="h-3.5 w-3.5" />
+          ) : (
+            <Lock className="h-3.5 w-3.5" />
+          )}
           {isEditMode
             ? t('codeWindow.editMode', { defaultValue: 'Edit' })
-            : t('codeWindow.useMode', { defaultValue: 'Use' })
-          }
+            : t('codeWindow.useMode', { defaultValue: 'Use' })}
         </Button>
 
         {isEditMode && (
@@ -280,15 +338,21 @@ export function CodeWindowPanel({ embedded = false }: CodeWindowPanelProps = {})
               size="sm"
               onClick={handleToggleEmbed}
               className={`h-7 w-7 p-0 ${embedded ? 'text-amber-400' : 'text-zinc-400'}`}
-              title={embedded
-                ? t('codeWindow.detachWindow', { defaultValue: 'Detach to Separate Window' })
-                : t('codeWindow.embedWindow', { defaultValue: 'Embed into Pitch Panel' })
+              title={
+                embedded
+                  ? t('codeWindow.detachWindow', {
+                      defaultValue: 'Detach to Separate Window',
+                    })
+                  : t('codeWindow.embedWindow', {
+                      defaultValue: 'Embed into Pitch Panel',
+                    })
               }
             >
-              {embedded
-                ? <PictureInPicture className="h-3.5 w-3.5" />
-                : <PictureInPicture2 className="h-3.5 w-3.5" />
-              }
+              {embedded ? (
+                <PictureInPicture className="h-3.5 w-3.5" />
+              ) : (
+                <PictureInPicture2 className="h-3.5 w-3.5" />
+              )}
             </Button>
             {!embedded && (
               <Button
@@ -296,12 +360,21 @@ export function CodeWindowPanel({ embedded = false }: CodeWindowPanelProps = {})
                 size="sm"
                 onClick={handleTogglePin}
                 className={`h-7 w-7 p-0 ${isPinned ? 'text-amber-400' : 'text-zinc-400'}`}
-                title={isPinned
-                  ? t('codeWindow.unpinWindow', { defaultValue: 'Unpin Window' })
-                  : t('codeWindow.pinWindow', { defaultValue: 'Pin Window (Always on Top)' })
+                title={
+                  isPinned
+                    ? t('codeWindow.unpinWindow', {
+                        defaultValue: 'Unpin Window',
+                      })
+                    : t('codeWindow.pinWindow', {
+                        defaultValue: 'Pin Window (Always on Top)',
+                      })
                 }
               >
-                {isPinned ? <Pin className="h-3.5 w-3.5" /> : <PinOff className="h-3.5 w-3.5" />}
+                {isPinned ? (
+                  <Pin className="h-3.5 w-3.5" />
+                ) : (
+                  <PinOff className="h-3.5 w-3.5" />
+                )}
               </Button>
             )}
           </>
@@ -324,9 +397,13 @@ export function CodeWindowPanel({ embedded = false }: CodeWindowPanelProps = {})
             <LayoutGrid className="h-10 w-10 mb-3 opacity-30" />
             <p className="text-xs">
               {isEditMode
-                ? t('codeWindow.emptyEdit', { defaultValue: 'Click "Add" to create your first code button' })
-                : t('codeWindow.emptyUse', { defaultValue: 'Switch to Edit mode to create buttons' })
-              }
+                ? t('codeWindow.emptyEdit', {
+                    defaultValue:
+                      'Click "Add" to create your first code button',
+                  })
+                : t('codeWindow.emptyUse', {
+                    defaultValue: 'Switch to Edit mode to create buttons',
+                  })}
             </p>
           </div>
         )}

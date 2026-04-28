@@ -267,13 +267,13 @@ This app uses two windows:
 
 Defined in `src/lib/cross-window-sync.ts`:
 
-| Event | Direction | Purpose |
-|-------|-----------|---------|
-| `cross:playback-sync` | Main → Code Window | Broadcast current frame and playing state |
-| `cross:toggle-playback` | Code Window → Main | Request play/pause toggle |
-| `cross:step-frame` | Code Window → Main | Request frame step (forward/backward) |
-| `cross:annotation-changed` | Code Window → Main | Notify annotation created/ended |
-| `cross:layout-changed` | Code Window → Main | Notify button layout changed (shortcuts updated) |
+| Event                      | Direction          | Purpose                                          |
+| -------------------------- | ------------------ | ------------------------------------------------ |
+| `cross:playback-sync`      | Main → Code Window | Broadcast current frame and playing state        |
+| `cross:toggle-playback`    | Code Window → Main | Request play/pause toggle                        |
+| `cross:step-frame`         | Code Window → Main | Request frame step (forward/backward)            |
+| `cross:annotation-changed` | Code Window → Main | Notify annotation created/ended                  |
+| `cross:layout-changed`     | Code Window → Main | Notify button layout changed (shortcuts updated) |
 
 ### Async Listener Cleanup Pattern
 
@@ -283,12 +283,18 @@ All cross-window event listeners use a `cancelled` flag pattern to handle the ra
 useEffect(() => {
   let unlisten: (() => void) | null = null
   let cancelled = false
-  onSomeEvent((payload) => {
+  onSomeEvent(payload => {
     // handle event
-  }).then(fn => {
-    if (cancelled) fn(); else unlisten = fn
-  }).catch(() => {})
-  return () => { cancelled = true; unlisten?.() }
+  })
+    .then(fn => {
+      if (cancelled) fn()
+      else unlisten = fn
+    })
+    .catch(() => {})
+  return () => {
+    cancelled = true
+    unlisten?.()
+  }
 }, [])
 ```
 
@@ -296,9 +302,9 @@ useEffect(() => {
 
 ### Dual Database Strategy
 
-| Database | Engine | Purpose |
-|----------|--------|---------|
-| `project.sqlite` | SQLite | Annotations, project metadata, coding scheme |
+| Database           | Engine | Purpose                                             |
+| ------------------ | ------ | --------------------------------------------------- |
+| `project.sqlite`   | SQLite | Annotations, project metadata, coding scheme        |
 | DuckDB (in-memory) | DuckDB | Tracking data (high-performance columnar analytics) |
 
 ### Tracking Data Flow

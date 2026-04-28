@@ -5,10 +5,26 @@ import { Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 
 const COLOR_SWATCHES = [
-  '#0FA06F', '#2196F3', '#FF9800', '#E91E63', '#9C27B0',
-  '#90CBFB', '#263238', '#607D8B', '#795548', '#3F51B5',
-  '#FFEB3B', '#F44336', '#009688', '#673AB7', '#CE93D8',
-  '#1565C0', '#813032', '#E5F4D5', '#556600', '#9E9E9E',
+  '#0FA06F',
+  '#2196F3',
+  '#FF9800',
+  '#E91E63',
+  '#9C27B0',
+  '#90CBFB',
+  '#263238',
+  '#607D8B',
+  '#795548',
+  '#3F51B5',
+  '#FFEB3B',
+  '#F44336',
+  '#009688',
+  '#673AB7',
+  '#CE93D8',
+  '#1565C0',
+  '#813032',
+  '#E5F4D5',
+  '#556600',
+  '#9E9E9E',
   '#F87171',
 ]
 
@@ -18,7 +34,12 @@ export function ButtonPropertiesPanel() {
   const layout = useCodeWindowStore(state => state.layout)
 
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null)
-  const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null)
+  const dragRef = useRef<{
+    startX: number
+    startY: number
+    origX: number
+    origY: number
+  } | null>(null)
   const panelRef = useRef<HTMLDivElement>(null)
 
   if (!selectedButtonId || !layout) return null
@@ -33,7 +54,12 @@ export function ButtonPropertiesPanel() {
   const handlePanelPointerDown = (e: React.PointerEvent) => {
     // Don't drag when interacting with inputs/buttons
     const tag = (e.target as HTMLElement).tagName.toLowerCase()
-    if (tag === 'input' || tag === 'button' || (e.target as HTMLElement).closest('button')) return
+    if (
+      tag === 'input' ||
+      tag === 'button' ||
+      (e.target as HTMLElement).closest('button')
+    )
+      return
 
     e.preventDefault()
     e.stopPropagation()
@@ -77,7 +103,11 @@ export function ButtonPropertiesPanel() {
     <div
       ref={panelRef}
       className="absolute w-52 bg-zinc-900 border border-zinc-700 rounded-lg p-3 shadow-xl z-50 space-y-3 cursor-grab active:cursor-grabbing"
-      style={pos ? { left: `${pos.x}%`, top: `${pos.y}%` } : { right: '8px', top: '8px' }}
+      style={
+        pos
+          ? { left: `${pos.x}%`, top: `${pos.y}%` }
+          : { right: '8px', top: '8px' }
+      }
       onPointerDown={handlePanelPointerDown}
       onPointerMove={handlePanelPointerMove}
       onPointerUp={handlePanelPointerUp}
@@ -111,7 +141,9 @@ export function ButtonPropertiesPanel() {
               key={c}
               onClick={() => update({ color: c })}
               className={`w-5 h-5 rounded-sm border cursor-pointer ${
-                button.color === c ? 'border-white scale-110' : 'border-zinc-600'
+                button.color === c
+                  ? 'border-white scale-110'
+                  : 'border-zinc-600'
               }`}
               style={{ backgroundColor: c }}
             />
@@ -166,7 +198,9 @@ export function ButtonPropertiesPanel() {
           variant="ghost"
           size="sm"
           className="text-xs text-zinc-400 hover:text-zinc-100"
-          onClick={() => useCodeWindowStore.getState().duplicateButton(selectedButtonId)}
+          onClick={() =>
+            useCodeWindowStore.getState().duplicateButton(selectedButtonId)
+          }
         >
           {t('codeWindow.duplicate', { defaultValue: 'Duplicate' })}
         </Button>
@@ -174,7 +208,9 @@ export function ButtonPropertiesPanel() {
           variant="ghost"
           size="sm"
           className="text-xs text-red-400 hover:text-red-300"
-          onClick={() => useCodeWindowStore.getState().deleteButton(selectedButtonId)}
+          onClick={() =>
+            useCodeWindowStore.getState().deleteButton(selectedButtonId)
+          }
         >
           <Trash2 className="h-3 w-3 mr-1" />
           {t('codeWindow.delete', { defaultValue: 'Delete' })}

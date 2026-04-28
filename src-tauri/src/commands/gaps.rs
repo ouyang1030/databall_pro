@@ -102,7 +102,6 @@ pub async fn detect_data_gaps(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::models::{GapInterval, GapType};
 
     // Helper to simulate logic without DB

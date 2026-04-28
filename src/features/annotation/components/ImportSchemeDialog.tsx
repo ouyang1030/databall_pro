@@ -45,7 +45,8 @@ export function ImportSchemeDialog() {
         })
       } else {
         toast.error('Import Failed', {
-          description: 'Unrecognized JSON format. Expected a code window layout with a "buttons" array.',
+          description:
+            'Unrecognized JSON format. Expected a code window layout with a "buttons" array.',
         })
       }
     } catch (err) {

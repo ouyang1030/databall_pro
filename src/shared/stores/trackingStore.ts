@@ -220,7 +220,6 @@ export const useTrackingStore = create<TrackingState>()(
           offset: newOffset.toFixed(3),
         })
       },
-
     }),
     { name: 'tracking-store' }
   )

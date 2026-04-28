@@ -34,7 +34,7 @@ export function emitPlaybackSync(payload: PlaybackSyncPayload): void {
 export function onPlaybackSync(
   callback: (payload: PlaybackSyncPayload) => void
 ): Promise<UnlistenFn> {
-  return listen<PlaybackSyncPayload>(PLAYBACK_SYNC_EVENT, (event) => {
+  return listen<PlaybackSyncPayload>(PLAYBACK_SYNC_EVENT, event => {
     callback(event.payload)
   })
 }
@@ -45,9 +45,7 @@ export function emitTogglePlayback(): void {
 }
 
 /** Main window: listen for toggle-playback request from Code Window */
-export function onTogglePlayback(
-  callback: () => void
-): Promise<UnlistenFn> {
+export function onTogglePlayback(callback: () => void): Promise<UnlistenFn> {
   return listen(TOGGLE_PLAYBACK_EVENT, () => {
     callback()
   })
@@ -62,9 +60,12 @@ export function emitStepFrame(direction: 'forward' | 'backward'): void {
 export function onStepFrame(
   callback: (direction: 'forward' | 'backward') => void
 ): Promise<UnlistenFn> {
-  return listen<{ direction: 'forward' | 'backward' }>(STEP_FRAME_EVENT, (event) => {
-    callback(event.payload.direction)
-  })
+  return listen<{ direction: 'forward' | 'backward' }>(
+    STEP_FRAME_EVENT,
+    event => {
+      callback(event.payload.direction)
+    }
+  )
 }
 
 /** Code Window: notify main window that annotations changed */
@@ -76,7 +77,7 @@ export function emitAnnotationChanged(payload: AnnotationChangedPayload): void {
 export function onAnnotationChanged(
   callback: (payload: AnnotationChangedPayload) => void
 ): Promise<UnlistenFn> {
-  return listen<AnnotationChangedPayload>(ANNOTATION_CHANGED_EVENT, (event) => {
+  return listen<AnnotationChangedPayload>(ANNOTATION_CHANGED_EVENT, event => {
     callback(event.payload)
   })
 }
@@ -90,7 +91,7 @@ export function emitLayoutChanged(payload: { projectDir: string }): void {
 export function onLayoutChanged(
   callback: (payload: { projectDir: string }) => void
 ): Promise<UnlistenFn> {
-  return listen<{ projectDir: string }>(LAYOUT_CHANGED_EVENT, (event) => {
+  return listen<{ projectDir: string }>(LAYOUT_CHANGED_EVENT, event => {
     callback(event.payload)
   })
 }
@@ -104,7 +105,7 @@ export function emitEmbedCodeWindow(embed: boolean): void {
 export function onEmbedCodeWindow(
   callback: (embed: boolean) => void
 ): Promise<UnlistenFn> {
-  return listen<{ embed: boolean }>(EMBED_CODE_WINDOW_EVENT, (event) => {
+  return listen<{ embed: boolean }>(EMBED_CODE_WINDOW_EVENT, event => {
     callback(event.payload.embed)
   })
 }
@@ -118,7 +119,7 @@ export function emitProjectChanged(payload: { projectDir: string }): void {
 export function onProjectChanged(
   callback: (payload: { projectDir: string }) => void
 ): Promise<UnlistenFn> {
-  return listen<{ projectDir: string }>(PROJECT_CHANGED_EVENT, (event) => {
+  return listen<{ projectDir: string }>(PROJECT_CHANGED_EVENT, event => {
     callback(event.payload)
   })
 }

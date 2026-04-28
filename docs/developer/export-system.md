@@ -8,6 +8,7 @@ Data export for fused tracking+annotation data and annotation-only exports.
 **Frontend dialog:** `src/features/export/components/DataExportDialog.tsx`
 
 Two export modes:
+
 1. **Fused Data** — Tracking frames with matched annotations
 2. **Annotations Only** — Pure annotation data
 
@@ -17,18 +18,18 @@ Both support **CSV** and **JSON** output formats.
 
 ### Column Structure
 
-| Column | Source | Description |
-|--------|--------|-------------|
-| `Frame` | `frame.frame_id` | Tracking frame ID |
-| `Timestamp_Absolute` | `frame.timestamp + tracking_epoch` | Original absolute timestamp (Unix) |
-| `Timestamp` | `frame.timestamp` | Relative timestamp (epoch-subtracted) |
-| `Ball_X`, `Ball_Y`, `Ball_Z` | `frame.ball` | Ball coordinates |
-| `{Team}_{Player}_X`, `{Team}_{Player}_Y` | `frame.players[]` | Player coordinates |
-| `{Attribute}` | `frame.attributes` | Custom tracking attributes |
-| `Category` | matched annotations | Annotation category |
-| `Subcategory` | matched annotations | Annotation subcategory |
-| `Label` | matched annotations | Annotation label |
-| `Notes` | matched annotations | Annotation notes |
+| Column                                   | Source                             | Description                           |
+| ---------------------------------------- | ---------------------------------- | ------------------------------------- |
+| `Frame`                                  | `frame.frame_id`                   | Tracking frame ID                     |
+| `Timestamp_Absolute`                     | `frame.timestamp + tracking_epoch` | Original absolute timestamp (Unix)    |
+| `Timestamp`                              | `frame.timestamp`                  | Relative timestamp (epoch-subtracted) |
+| `Ball_X`, `Ball_Y`, `Ball_Z`             | `frame.ball`                       | Ball coordinates                      |
+| `{Team}_{Player}_X`, `{Team}_{Player}_Y` | `frame.players[]`                  | Player coordinates                    |
+| `{Attribute}`                            | `frame.attributes`                 | Custom tracking attributes            |
+| `Category`                               | matched annotations                | Annotation category                   |
+| `Subcategory`                            | matched annotations                | Annotation subcategory                |
+| `Label`                                  | matched annotations                | Annotation label                      |
+| `Notes`                                  | matched annotations                | Annotation notes                      |
 
 ### Timestamp Columns
 
@@ -57,13 +58,13 @@ Multiple annotations can be active simultaneously — their values are pipe-join
 
 The export command receives these parameters:
 
-| Parameter | Source | Description |
-|-----------|--------|-------------|
-| `project_id` | Project metadata | Filter annotations and tracking data |
-| `sync_offset_ms` | `project.syncOffsetMs` | Sync offset in milliseconds |
-| `drift_rate` | `project.driftRate` | Clock drift rate |
-| `video_fps` | `playbackStore.fps` | Video frame rate |
-| `tracking_epoch` | `project.trackingEpoch` | Epoch subtracted during import |
+| Parameter        | Source                  | Description                          |
+| ---------------- | ----------------------- | ------------------------------------ |
+| `project_id`     | Project metadata        | Filter annotations and tracking data |
+| `sync_offset_ms` | `project.syncOffsetMs`  | Sync offset in milliseconds          |
+| `drift_rate`     | `project.driftRate`     | Clock drift rate                     |
+| `video_fps`      | `playbackStore.fps`     | Video frame rate                     |
+| `tracking_epoch` | `project.trackingEpoch` | Epoch subtracted during import       |
 
 ## Annotations-Only Export
 

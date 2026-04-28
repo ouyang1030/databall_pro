@@ -25,6 +25,7 @@ fn recreate_main_window(handle: &tauri::AppHandle) {
         return;
     };
 
+    #[allow(unused_mut)]
     let mut builder = tauri::webview::WebviewWindowBuilder::new(handle, "main", config.url)
         .inner_size(config.width, config.height)
         .min_inner_size(

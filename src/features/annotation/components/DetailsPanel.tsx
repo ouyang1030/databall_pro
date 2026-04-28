@@ -128,7 +128,9 @@ export function DetailsPanel() {
                 onClick={handleGenerateClip}
                 disabled={isGeneratingClip || !annotation.endFrame}
                 title={
-                  annotation.endFrame ? t('details.generateClip') : t('details.needsEndFrame')
+                  annotation.endFrame
+                    ? t('details.generateClip')
+                    : t('details.needsEndFrame')
                 }
               >
                 {isGeneratingClip ? (
@@ -166,25 +168,33 @@ export function DetailsPanel() {
             {/* Info Grid */}
             <div className="grid grid-cols-2 gap-4 text-sm">
               <div>
-                <Label className="text-zinc-500 text-xs">{t('details.label')}</Label>
+                <Label className="text-zinc-500 text-xs">
+                  {t('details.label')}
+                </Label>
                 <div className="font-medium text-zinc-200">
                   {annotation.label}
                 </div>
               </div>
               <div>
-                <Label className="text-zinc-500 text-xs">{t('details.subphase')}</Label>
+                <Label className="text-zinc-500 text-xs">
+                  {t('details.subphase')}
+                </Label>
                 <div className="text-zinc-300">
                   {annotation.subcategory || '-'}
                 </div>
               </div>
               <div>
-                <Label className="text-zinc-500 text-xs">{t('details.startFrame')}</Label>
+                <Label className="text-zinc-500 text-xs">
+                  {t('details.startFrame')}
+                </Label>
                 <div className="text-zinc-300 font-mono">
                   {annotation.startFrame}
                 </div>
               </div>
               <div>
-                <Label className="text-zinc-500 text-xs">{t('details.endFrame')}</Label>
+                <Label className="text-zinc-500 text-xs">
+                  {t('details.endFrame')}
+                </Label>
                 <div className="text-zinc-300 font-mono">
                   {annotation.endFrame ?? '-'}
                 </div>
@@ -193,7 +203,9 @@ export function DetailsPanel() {
 
             {/* Notes */}
             <div className="space-y-2">
-              <Label className="text-zinc-500 text-xs">{t('details.notes')}</Label>
+              <Label className="text-zinc-500 text-xs">
+                {t('details.notes')}
+              </Label>
               <Textarea
                 value={notes || ''}
                 onChange={handleNotesChange}

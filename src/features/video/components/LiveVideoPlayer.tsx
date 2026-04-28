@@ -24,51 +24,72 @@ const LIVE_EDGE_THRESHOLD_S = 5
 /** Maximum auto-reconnect attempts after an unexpected interruption */
 const MAX_RECONNECT_ATTEMPTS = 3
 
+/** Module-level guard so overlapping 'live-capture-interrupted' events
+ *  never spawn parallel reconnect loops — the second arrival silently returns. */
+let reconnectInFlight = false
+
 /**
  * Attempt to restart the HLS live capture after an unexpected interruption.
  * Creates a new recording segment on each attempt; the HLS URL changes when
  * a new session is started, so hls.js reloads automatically via store update.
  */
 async function attemptReconnect(interruptReason: string): Promise<void> {
-  for (let attempt = 0; attempt < MAX_RECONNECT_ATTEMPTS; attempt++) {
-    const store = useLiveStore.getState()
-    const { captureSource, recordingDir } = store
+  if (reconnectInFlight) {
+    logger.debug('Reconnect already in progress — ignoring duplicate trigger')
+    return
+  }
+  reconnectInFlight = true
+  try {
+    for (let attempt = 0; attempt < MAX_RECONNECT_ATTEMPTS; attempt++) {
+      const store = useLiveStore.getState()
+      const { captureSource, recordingDir } = store
 
-    if (!captureSource || !recordingDir) {
-      store.setError(interruptReason)
-      return
-    }
-
-    const delayMs = 1000 * Math.pow(2, attempt)
-    store.setStatus('reconnecting')
-    store.incrementReconnectAttempts()
-
-    logger.info(`Live reconnect attempt ${attempt + 1}/${MAX_RECONNECT_ATTEMPTS} in ${delayMs}ms`)
-    await new Promise<void>(resolve => setTimeout(resolve, delayMs))
-
-    if (useLiveStore.getState().status !== 'reconnecting') return // user cancelled
-
-    try {
-      const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
-      const result = await commands.startLiveCapture(
-        captureSource,
-        `${recordingDir}/live_${ts}.mp4`
-      )
-      if (result.status === 'ok') {
-        const s = result.data
-        useLiveStore.getState().setSession(s.hls_url, s.recording_path)
-        logger.info('Live capture reconnected successfully')
+      if (!captureSource || !recordingDir) {
+        store.setError(interruptReason)
         return
       }
-      logger.warn(`Reconnect attempt ${attempt + 1} failed`, { error: result.error.message })
-    } catch (e) {
-      logger.warn(`Reconnect attempt ${attempt + 1} threw`, { error: e })
-    }
-  }
 
-  useLiveStore.getState().setError(
-    `Stream lost. Reconnection failed after ${MAX_RECONNECT_ATTEMPTS} attempts.`
-  )
+      const delayMs = 1000 * Math.pow(2, attempt)
+      store.setStatus('reconnecting')
+      store.incrementReconnectAttempts()
+
+      logger.info(
+        `Live reconnect attempt ${attempt + 1}/${MAX_RECONNECT_ATTEMPTS} in ${delayMs}ms`
+      )
+      await new Promise<void>(resolve => setTimeout(resolve, delayMs))
+
+      // User (or another code path) moved the session out of reconnecting state
+      // while we were waiting — bail immediately so we don't clobber that state.
+      if (useLiveStore.getState().status !== 'reconnecting') return
+
+      try {
+        const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
+        const result = await commands.startLiveCapture(
+          captureSource,
+          `${recordingDir}/live_${ts}.mp4`
+        )
+        if (result.status === 'ok') {
+          const s = result.data
+          useLiveStore.getState().setSession(s.hls_url, s.recording_path)
+          logger.info('Live capture reconnected successfully')
+          return
+        }
+        logger.warn(`Reconnect attempt ${attempt + 1} failed`, {
+          error: result.error.message,
+        })
+      } catch (e) {
+        logger.warn(`Reconnect attempt ${attempt + 1} threw`, { error: e })
+      }
+    }
+
+    useLiveStore
+      .getState()
+      .setError(
+        `Stream lost. Reconnection failed after ${MAX_RECONNECT_ATTEMPTS} attempts.`
+      )
+  } finally {
+    reconnectInFlight = false
+  }
 }
 
 interface LiveVideoPlayerProps extends React.VideoHTMLAttributes<HTMLVideoElement> {
@@ -82,6 +103,7 @@ export function LiveVideoPlayer({ videoRef, ...props }: LiveVideoPlayerProps) {
   const hlsUrl = useLiveStore(state => state.hlsUrl)
   const status = useLiveStore(state => state.status)
   const errorMessage = useLiveStore(state => state.errorMessage)
+  const reconnectAttempts = useLiveStore(state => state.reconnectAttempts)
 
   // ── hls.js lifecycle ──────────────────────────────────────────────────────
   useEffect(() => {
@@ -99,8 +121,8 @@ export function LiveVideoPlayer({ videoRef, ...props }: LiveVideoPlayerProps) {
 
     const hls = new Hls({
       // DVR: expose the full recorded history as a seekable timeline
-      liveDurationInfinity: false,   // finite growing duration → scrubber works
-      backBufferLength: 3600,        // keep 1 h in memory buffer
+      liveDurationInfinity: false, // finite growing duration → scrubber works
+      backBufferLength: 3600, // keep 1 h in memory buffer
       liveBackBufferLength: 3600,
       maxBufferLength: 30,
       // Latency: stay 1 segment (~2 s) behind live edge
@@ -128,21 +150,38 @@ export function LiveVideoPlayer({ videoRef, ...props }: LiveVideoPlayerProps) {
       })
     })
 
+    // Track repeated media recovery attempts so we don't loop forever on a
+    // permanently broken segment (e.g. corrupted encoder state).
+    let mediaRecoveryAttempts = 0
+    const MAX_MEDIA_RECOVERY = 2
+
     hls.on(Hls.Events.ERROR, (_evt, data) => {
-      logger.error('hls.js error', { type: data.type, details: data.details, fatal: data.fatal })
-      if (data.fatal) {
-        switch (data.type) {
-          case Hls.ErrorTypes.NETWORK_ERROR:
-            logger.warn('hls.js fatal network error — attempting recovery')
-            hls.startLoad()
+      logger.error('hls.js error', {
+        type: data.type,
+        details: data.details,
+        fatal: data.fatal,
+      })
+      if (!data.fatal) return
+
+      switch (data.type) {
+        case Hls.ErrorTypes.NETWORK_ERROR:
+          logger.warn('hls.js fatal network error — attempting recovery')
+          hls.startLoad()
+          break
+        case Hls.ErrorTypes.MEDIA_ERROR:
+          if (mediaRecoveryAttempts >= MAX_MEDIA_RECOVERY) {
+            logger.error('hls.js media recovery exhausted — surfacing error')
+            useLiveStore.getState().setError(`Playback error: ${data.details}`)
             break
-          case Hls.ErrorTypes.MEDIA_ERROR:
-            logger.warn('hls.js fatal media error — attempting recovery')
-            hls.recoverMediaError()
-            break
-          default:
-            useLiveStore.getState().setError(`HLS fatal error: ${data.details}`)
-        }
+          }
+          mediaRecoveryAttempts += 1
+          logger.warn(
+            `hls.js fatal media error — recovery attempt ${mediaRecoveryAttempts}`
+          )
+          hls.recoverMediaError()
+          break
+        default:
+          useLiveStore.getState().setError(`HLS fatal error: ${data.details}`)
       }
     })
 
@@ -153,7 +192,7 @@ export function LiveVideoPlayer({ videoRef, ...props }: LiveVideoPlayerProps) {
       hls.destroy()
       hlsRef.current = null
     }
-  }, [hlsUrl])
+  }, [hlsUrl, videoRef])
 
   // ── Duration polling: keep playbackStore in sync with growing playlist ──
   useEffect(() => {
@@ -170,7 +209,7 @@ export function LiveVideoPlayer({ videoRef, ...props }: LiveVideoPlayerProps) {
     }, 1000)
 
     return () => clearInterval(interval)
-  }, [status])
+  }, [status, videoRef])
 
   // ── Backend crash listener ─────────────────────────────────────────────
   useEffect(() => {
@@ -179,7 +218,9 @@ export function LiveVideoPlayer({ videoRef, ...props }: LiveVideoPlayerProps) {
 
     listen<string>('live-capture-interrupted', event => {
       if (cancelled) return
-      logger.warn('Live capture interrupted by backend', { payload: event.payload })
+      logger.warn('Live capture interrupted by backend', {
+        payload: event.payload,
+      })
       attemptReconnect(event.payload)
     })
       .then(fn => {
@@ -187,7 +228,11 @@ export function LiveVideoPlayer({ videoRef, ...props }: LiveVideoPlayerProps) {
         if (cancelled) fn()
         else unlistenFn = fn
       })
-      .catch(e => logger.error('Failed to subscribe to live-capture-interrupted', { error: e }))
+      .catch(e =>
+        logger.error('Failed to subscribe to live-capture-interrupted', {
+          error: e,
+        })
+      )
 
     return () => {
       cancelled = true
@@ -199,8 +244,21 @@ export function LiveVideoPlayer({ videoRef, ...props }: LiveVideoPlayerProps) {
   const jumpToLive = () => {
     const video = videoRef.current
     if (!video) return
-    video.currentTime = video.duration
-    video.play().catch(() => {})
+    // Seeking exactly to `duration` can land past the last keyframe on some
+    // WebKit builds, leaving playback stalled. Back off ~0.25 s so the media
+    // element can resume decoding on the trailing segment.
+    const target =
+      isFinite(video.duration) && video.duration > 0.5
+        ? video.duration - 0.25
+        : video.duration
+    // React Compiler treats refs read into a const as immutable, but mutating
+    // a media element's currentTime is the canonical DOM op for seeking.
+    // eslint-disable-next-line react-compiler/react-compiler
+    video.currentTime = target
+    video.play().catch(err => {
+      if (err?.name !== 'AbortError')
+        logger.debug('jumpToLive play rejected', { error: err })
+    })
     setIsAtLiveEdge(true)
   }
 
@@ -208,17 +266,12 @@ export function LiveVideoPlayer({ videoRef, ...props }: LiveVideoPlayerProps) {
   const showReconnecting = status === 'reconnecting'
   const showConnecting = status === 'starting'
   const showError = status === 'error'
-  const showLiveBadge = (status === 'running') && isAtLiveEdge
-  const showJumpToLive = (status === 'running') && !isAtLiveEdge
+  const showLiveBadge = status === 'running' && isAtLiveEdge
+  const showJumpToLive = status === 'running' && !isAtLiveEdge
 
   return (
     <div className="live-player-container w-full h-full relative flex items-center justify-center">
-      <video
-        ref={videoRef}
-        muted
-        playsInline
-        {...props}
-      />
+      <video ref={videoRef} muted playsInline {...props} />
 
       {/* Connecting */}
       {showConnecting && (
@@ -237,14 +290,24 @@ export function LiveVideoPlayer({ videoRef, ...props }: LiveVideoPlayerProps) {
           <div style={{ fontSize: 32 }}>🔄</div>
           <span style={{ fontSize: 14 }}>Reconnecting...</span>
           <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.5)' }}>
-            Stream interrupted — attempting to reconnect
+            Stream interrupted — attempt{' '}
+            {Math.min(reconnectAttempts, MAX_RECONNECT_ATTEMPTS)} of{' '}
+            {MAX_RECONNECT_ATTEMPTS}
           </span>
         </div>
       )}
 
       {/* Error */}
       {showError && (
-        <div style={{ ...overlayStyle, color: '#ef4444', fontSize: 14, padding: 24, textAlign: 'center' }}>
+        <div
+          style={{
+            ...overlayStyle,
+            color: '#ef4444',
+            fontSize: 14,
+            padding: 24,
+            textAlign: 'center',
+          }}
+        >
           {errorMessage || 'Connection lost'}
         </div>
       )}
@@ -269,7 +332,15 @@ export function LiveVideoPlayer({ videoRef, ...props }: LiveVideoPlayerProps) {
             userSelect: 'none',
           }}
         >
-          <div style={{ width: 8, height: 8, borderRadius: '50%', backgroundColor: '#ef4444', boxShadow: '0 0 6px #ef4444' }} />
+          <div
+            style={{
+              width: 8,
+              height: 8,
+              borderRadius: '50%',
+              backgroundColor: '#ef4444',
+              boxShadow: '0 0 6px #ef4444',
+            }}
+          />
           <span>LIVE</span>
         </div>
       )}

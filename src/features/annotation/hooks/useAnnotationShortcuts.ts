@@ -46,72 +46,72 @@ export function useAnnotationShortcuts() {
         e.preventDefault()
         const pending = pendingRef.current
 
-        try {
-          // Case 1: Same key pressed again → Close current annotation
-          if (pending && pending.key === key) {
-            const annotationToClose = annotations.find(a => a.id === pending.id)
-            if (annotationToClose) {
-              await updateAnnotation(
-                currentProject.projectDir,
-                {
-                  id: pending.id,
-                  projectId: currentProject.id,
-                  startFrame: null,
-                  endFrame: currentFrame,
-                  label: null,
-                  notes: null,
-                },
-                true
-              )
+        // Close a known-pending open-ended annotation by setting endFrame.
+        // Caller must already have verified `pending` is non-null and resolved
+        // it from `annotations` — this fn does not branch on missing data so
+        // the no-pending path stays fully synchronous (some callers' tests
+        // assert add-annotation is invoked without an awaited microtask).
+        const closePending = async (
+          pendingId: string,
+          verb: 'closed' | 'auto-closed'
+        ) => {
+          const annotationToClose = annotations.find(a => a.id === pendingId)
+          if (!annotationToClose) return undefined
+          await updateAnnotation(
+            currentProject.projectDir,
+            {
+              id: pendingId,
+              projectId: currentProject.id,
+              startFrame: null,
+              endFrame: currentFrame,
+              label: null,
+              notes: null,
+            },
+            true
+          )
+          logger.info(
+            `Annotation ${verb}: ${annotationToClose.label} at frame ${currentFrame}`
+          )
+          return annotationToClose
+        }
 
-              logger.info(
-                `Annotation closed: ${annotationToClose.label} at frame ${currentFrame}`
-              )
+        try {
+          // Case 1: Same key pressed again → close current annotation only.
+          if (pending && pending.key === key) {
+            const closed = await closePending(pending.id, 'closed')
+            if (closed) {
               toast.success(`Annotation Closed`, {
-                description: `${annotationToClose.label} ended at frame ${currentFrame}`,
+                description: `${closed.label} ended at frame ${currentFrame}`,
               })
             }
             pendingRef.current = null
             return
           }
 
-          // Case 2: Different key (or no pending) → Close previous if exists, then create new
+          // Case 2: Different key with pending → auto-close previous, then add.
           if (pending) {
-            const annotationToClose = annotations.find(a => a.id === pending.id)
-            if (annotationToClose) {
-              await updateAnnotation(
-                currentProject.projectDir,
-                {
-                  id: pending.id,
-                  projectId: currentProject.id,
-                  startFrame: null,
-                  endFrame: currentFrame,
-                  label: null,
-                  notes: null,
-                },
-                true
-              )
-
-              logger.info(
-                `Annotation auto-closed: ${annotationToClose.label} at frame ${currentFrame}`
-              )
-            }
+            await closePending(pending.id, 'auto-closed')
           }
 
           // Create new annotation using CodeButton fields
-          await addAnnotation(currentProject.projectDir, {
-            id: null,
-            projectId: currentProject.id,
-            startFrame: currentFrame,
-            endFrame: null,
-            category: button.category,
-            subcategory: button.subcategory,
-            label: button.label,
-            coderId: 'user',
-            schemeVersion: layout.version,
-            notes: null,
-            tags: null,
-          }, false, true) // skipUndo=false, skipContinuity=true
+          await addAnnotation(
+            currentProject.projectDir,
+            {
+              id: null,
+              projectId: currentProject.id,
+              startFrame: currentFrame,
+              endFrame: null,
+              category: button.category,
+              subcategory: button.subcategory,
+              label: button.label,
+              coderId: 'user',
+              schemeVersion: layout.version,
+              notes: null,
+              tags: null,
+            },
+            false,
+            true
+          ) // skipUndo=false, skipContinuity=true
 
           const selectedId = useAnnotationStore.getState().selectedAnnotationId
           if (selectedId) {

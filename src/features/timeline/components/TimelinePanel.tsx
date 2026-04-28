@@ -151,13 +151,10 @@ export function TimelinePanel() {
   }
 
   // Double-click on clip to open edit/preview dialog
-  const handleClipDoubleClick = useCallback(
-    (annotation: Annotation) => {
-      setSelectedClipAnnotation(annotation)
-      setClipPreviewOpen(true)
-    },
-    []
-  )
+  const handleClipDoubleClick = useCallback((annotation: Annotation) => {
+    setSelectedClipAnnotation(annotation)
+    setClipPreviewOpen(true)
+  }, [])
 
   return (
     <div className="flex flex-col h-full w-full bg-zinc-950 border-t border-zinc-800">

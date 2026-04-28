@@ -41,7 +41,10 @@ export function PitchPanel() {
 
   // ── Tauri drag-drop event listeners ─────────────────────────────────────
   useEffect(() => {
-    type DragPayload = { paths: string[]; position: { x: number; y: number } }
+    interface DragPayload {
+      paths: string[]
+      position: { x: number; y: number }
+    }
 
     // Check whether the drag position is over this panel element
     const isOverPanel = (pos: { x: number; y: number }) => {
@@ -56,7 +59,7 @@ export function PitchPanel() {
       )
     }
 
-    const unlisteners: Array<() => void> = []
+    const unlisteners: (() => void)[] = []
 
     listen<DragPayload>('tauri://drag-enter', event => {
       if (!isOverPanel(event.payload.position)) return
@@ -74,10 +77,14 @@ export function PitchPanel() {
         }
         return
       }
-      if (dragState === 'idle') {
+      // Functional setState reads the latest value without forcing the effect
+      // to re-subscribe whenever `dragState` changes (which would tear down
+      // and rebuild every Tauri listener on each drag transition).
+      setDragState(prev => {
+        if (prev !== 'idle') return prev
         const hasCsv = event.payload.paths.some(isCsvPath)
-        setDragState(hasCsv ? 'accept' : 'reject')
-      }
+        return hasCsv ? 'accept' : 'reject'
+      })
     }).then(fn => unlisteners.push(fn))
 
     listen<DragPayload>('tauri://drag-drop', event => {
@@ -86,9 +93,9 @@ export function PitchPanel() {
 
       if (!isOverPanel(event.payload.position)) return
 
-      const csvPaths = event.payload.paths.filter(isCsvPath)
-      if (csvPaths.length > 0) {
-        importTrackingData(csvPaths[0]!)
+      const [firstCsv] = event.payload.paths.filter(isCsvPath)
+      if (firstCsv) {
+        importTrackingData(firstCsv)
       }
     }).then(fn => unlisteners.push(fn))
 
@@ -130,7 +137,9 @@ export function PitchPanel() {
           dragState === 'accept' ? 'text-blue-200' : 'text-red-300',
         ].join(' ')}
       >
-        {dragState === 'accept' ? 'Drop CSV to import tracking data' : 'Only CSV files are supported'}
+        {dragState === 'accept'
+          ? 'Drop CSV to import tracking data'
+          : 'Only CSV files are supported'}
       </span>
     </div>
   )
@@ -161,7 +170,9 @@ export function PitchPanel() {
             <Button onClick={handleImport} variant="secondary" size="sm">
               Import Tracking Data
             </Button>
-            <p className="mt-3 text-xs text-zinc-600">or drag a CSV file here</p>
+            <p className="mt-3 text-xs text-zinc-600">
+              or drag a CSV file here
+            </p>
           </>
         )}
         {error && (

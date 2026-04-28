@@ -27,6 +27,64 @@ import { toast } from 'sonner'
 import { save } from '@tauri-apps/plugin-dialog'
 import { logger } from '@/lib/logger'
 
+/** Filtered Select with a count badge per option — used for both
+ *  Category and Subcategory pickers in this dialog. */
+function CountedSelect({
+  value,
+  onValueChange,
+  allLabel,
+  allCount,
+  options,
+  counts,
+  disabled,
+}: {
+  value: string
+  onValueChange: (v: string) => void
+  allLabel: string
+  /** Optional count shown next to the "all" option. Hidden when undefined. */
+  allCount?: number
+  options: string[]
+  counts: Map<string, number>
+  disabled?: boolean
+}) {
+  return (
+    <div className="space-y-1.5">
+      <Select value={value} onValueChange={onValueChange} disabled={disabled}>
+        <SelectTrigger className="w-full bg-zinc-900 border-zinc-800 text-zinc-200 focus:ring-indigo-500/20 disabled:opacity-50">
+          <SelectValue placeholder={allLabel} />
+        </SelectTrigger>
+        <SelectContent className="bg-zinc-900 border-zinc-800">
+          <SelectItem
+            value="all"
+            className="focus:bg-zinc-800 focus:text-zinc-100"
+          >
+            <span className="flex items-center justify-between w-full">
+              <span>{allLabel}</span>
+              {allCount !== undefined && (
+                <span className="text-xs text-zinc-500 ml-2">{allCount}</span>
+              )}
+            </span>
+          </SelectItem>
+          {options.map(o => (
+            <SelectItem
+              key={o}
+              value={o}
+              className="focus:bg-zinc-800 focus:text-zinc-100"
+            >
+              <span className="flex items-center justify-between w-full min-w-[120px]">
+                <span>{o}</span>
+                <span className="text-xs text-zinc-500 ml-2">
+                  {counts.get(o) ?? 0}
+                </span>
+              </span>
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  )
+}
+
 interface VideoExportDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -160,7 +218,9 @@ export function VideoExportDialog({
       }
 
       if (clipPaths.length === 0) {
-        toast.error(t('export.video.noClips', 'No clips generated successfully'))
+        toast.error(
+          t('export.video.noClips', 'No clips generated successfully')
+        )
         return
       }
 
@@ -183,14 +243,21 @@ export function VideoExportDialog({
       const mergeResult = await commands.mergeVideoSegments(clipPaths, savePath)
 
       if (mergeResult.status === 'ok') {
-        toast.success(t('export.video.exportCompleted', 'Export completed successfully!'))
+        toast.success(
+          t('export.video.exportCompleted', 'Export completed successfully!')
+        )
         onOpenChange(false)
       } else {
-        throw new Error(mergeResult.error?.message || t('export.video.mergeFailed', 'Merge failed'))
+        throw new Error(
+          mergeResult.error?.message ||
+            t('export.video.mergeFailed', 'Merge failed')
+        )
       }
     } catch (err) {
       logger.error('Export failed', { error: err })
-      toast.error(t('export.failed', 'Export failed'), { description: String(err) })
+      toast.error(t('export.failed', 'Export failed'), {
+        description: String(err),
+      })
     } finally {
       setIsGenerating(false)
       setIsMerging(false)
@@ -206,7 +273,10 @@ export function VideoExportDialog({
             {t('header.videoExport', 'Video Export')}
           </DialogTitle>
           <DialogDescription>
-            {t('export.video.description', 'Filter and export video clips based on your annotations.')}
+            {t(
+              'export.video.description',
+              'Filter and export video clips based on your annotations.'
+            )}
           </DialogDescription>
         </DialogHeader>
 
@@ -214,81 +284,27 @@ export function VideoExportDialog({
           {/* Filters Section */}
           <div className="space-y-4">
             <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-1.5">
-                <Select
-                  value={selectedCategory}
-                  onValueChange={setSelectedCategory}
-                >
-                  <SelectTrigger className="w-full bg-zinc-900 border-zinc-800 text-zinc-200 focus:ring-indigo-500/20">
-                    <SelectValue placeholder={t('export.video.allCategories', 'All Categories')} />
-                  </SelectTrigger>
-                  <SelectContent className="bg-zinc-900 border-zinc-800">
-                    <SelectItem
-                      value="all"
-                      className="focus:bg-zinc-800 focus:text-zinc-100"
-                    >
-                      <span className="flex items-center justify-between w-full">
-                        <span>{t('export.video.allCategories', 'All Categories')}</span>
-                        <span className="text-xs text-zinc-500 ml-2">
-                          {annotations.length}
-                        </span>
-                      </span>
-                    </SelectItem>
-                    {categories.map(c => (
-                      <SelectItem
-                        key={c}
-                        value={c}
-                        className="focus:bg-zinc-800 focus:text-zinc-100"
-                      >
-                        <span className="flex items-center justify-between w-full min-w-[120px]">
-                          <span>{c}</span>
-                          <span className="text-xs text-zinc-500 ml-2">
-                            {categoryCounts.get(c) || 0}
-                          </span>
-                        </span>
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="space-y-1.5">
-                <Select
-                  value={selectedSubcategory}
-                  onValueChange={setSelectedSubcategory}
-                  disabled={
-                    selectedCategory === 'all' || subcategories.length === 0
-                  }
-                >
-                  <SelectTrigger className="w-full bg-zinc-900 border-zinc-800 text-zinc-200 focus:ring-indigo-500/20 disabled:opacity-50">
-                    <SelectValue placeholder={t('export.video.allSubcategories', 'All Subcategories')} />
-                  </SelectTrigger>
-                  <SelectContent className="bg-zinc-900 border-zinc-800">
-                    <SelectItem
-                      value="all"
-                      className="focus:bg-zinc-800 focus:text-zinc-100"
-                    >
-                      <span className="flex items-center justify-between w-full">
-                        <span>{t('export.video.allSubcategories', 'All Subcategories')}</span>
-                      </span>
-                    </SelectItem>
-                    {subcategories.map(s => (
-                      <SelectItem
-                        key={s}
-                        value={s}
-                        className="focus:bg-zinc-800 focus:text-zinc-100"
-                      >
-                        <span className="flex items-center justify-between w-full min-w-[120px]">
-                          <span>{s}</span>
-                          <span className="text-xs text-zinc-500 ml-2">
-                            {subcategoryCounts.get(s) || 0}
-                          </span>
-                        </span>
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+              <CountedSelect
+                value={selectedCategory}
+                onValueChange={setSelectedCategory}
+                allLabel={t('export.video.allCategories', 'All Categories')}
+                allCount={annotations.length}
+                options={categories}
+                counts={categoryCounts}
+              />
+              <CountedSelect
+                value={selectedSubcategory}
+                onValueChange={setSelectedSubcategory}
+                allLabel={t(
+                  'export.video.allSubcategories',
+                  'All Subcategories'
+                )}
+                options={subcategories}
+                counts={subcategoryCounts}
+                disabled={
+                  selectedCategory === 'all' || subcategories.length === 0
+                }
+              />
             </div>
           </div>
 
@@ -298,7 +314,8 @@ export function VideoExportDialog({
                 {t('export.video.selectedClips', 'Selected Clips')}
               </span>
               <span className="text-xs text-zinc-500">
-                {filteredAnnotations.length} {t('export.video.segments', 'segments')}
+                {filteredAnnotations.length}{' '}
+                {t('export.video.segments', 'segments')}
               </span>
             </div>
 
@@ -335,7 +352,9 @@ export function VideoExportDialog({
             <div className="space-y-2">
               <div className="flex justify-between text-xs text-zinc-400">
                 <span>
-                  {isGenerating ? t('export.video.generating', 'Generating Clips...') : t('export.video.merging', 'Merging Video...')}
+                  {isGenerating
+                    ? t('export.video.generating', 'Generating Clips...')
+                    : t('export.video.merging', 'Merging Video...')}
                 </span>
                 <span>{Math.round(progress)}%</span>
               </div>
@@ -361,7 +380,9 @@ export function VideoExportDialog({
             {isGenerating || isMerging ? (
               <Loader2 className="mr-2 h-4 w-4 animate-spin" />
             ) : null}
-            {isGenerating ? t('export.video.processing', 'Processing...') : t('export.video.mergeAndExport', 'Merge & Export')}
+            {isGenerating
+              ? t('export.video.processing', 'Processing...')
+              : t('export.video.mergeAndExport', 'Merge & Export')}
           </Button>
         </DialogFooter>
       </DialogContent>

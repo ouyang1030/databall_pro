@@ -83,10 +83,7 @@ mod tests {
         let dir = tempdir().unwrap();
         let child_dir = dir.path().join("subdir");
         std::fs::create_dir_all(&child_dir).unwrap();
-        let result = validate_within(
-            child_dir.to_str().unwrap(),
-            dir.path().to_str().unwrap(),
-        );
+        let result = validate_within(child_dir.to_str().unwrap(), dir.path().to_str().unwrap());
         assert!(result.is_ok());
     }
 }
