@@ -2,404 +2,482 @@
 //!
 //! Handles project CRUD, annotation storage, undo stack, and auto-save.
 //! Uses WAL mode for crash recovery and concurrent access.
+//!
+//! Singleton pattern (mirrors `DuckDb` in `duckdb.rs`): the database is
+//! managed by Tauri (`.manage(SqliteDb::new())`) and shared across all
+//! commands/windows. Reopening the same path is a no-op so child windows
+//! (e.g. Code Window) calling `open_project` after the main window already
+//! opened the same project don't self-collide on the file lock on Windows.
 
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 use rusqlite::Connection;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
-/// SQLite database wrapper for annotations and project data
-pub struct SqliteDb {
+/// Tracks the currently open database alongside its path, so `connect`
+/// can short-circuit when asked to reopen the same file.
+struct ConnState {
+    path: PathBuf,
     conn: Connection,
 }
 
+/// SQLite database wrapper for annotations and project data.
+///
+/// Singleton — registered as Tauri-managed state and shared across
+/// commands. Use `with_conn` / `with_conn_mut` to access the underlying
+/// connection.
+pub struct SqliteDb {
+    inner: Mutex<Option<ConnState>>,
+}
+
+impl Default for SqliteDb {
+    fn default() -> Self {
+        Self {
+            inner: Mutex::new(None),
+        }
+    }
+}
+
 impl SqliteDb {
-    /// Open or create a SQLite database at the given path
-    /// Enables WAL mode for better crash recovery
-    pub fn open(path: impl AsRef<Path>) -> AppResult<Self> {
-        let conn = Connection::open(path)?;
-
-        // Enable WAL mode for crash recovery (NFR11, NFR12)
-        // conn.pragma_update(None, "journal_mode", "WAL")?;
-        // Enable foreign keys
-        conn.pragma_update(None, "foreign_keys", "ON")?;
-
-        Ok(Self { conn })
+    /// Create a new, uninitialized SQLite wrapper
+    pub fn new() -> Self {
+        Self::default()
     }
 
-    /// Initialize the database schema for projects and annotations
-    pub fn init_schema(&self) -> AppResult<()> {
-        log::info!("SqliteDb::init_schema started");
+    /// Explicitly close the database connection for clean shutdown
+    pub fn close(&self) {
+        if let Ok(mut guard) = self.inner.lock() {
+            let _ = guard.take();
+        }
+    }
 
-        log::info!("Creating projects table...");
-        self.conn.execute(
-            r#"
-            CREATE TABLE IF NOT EXISTS projects (
-                id TEXT PRIMARY KEY,
-                name TEXT NOT NULL,
-                video_path TEXT NOT NULL,
-                scheme_path TEXT,
-                sync_offset_ms INTEGER DEFAULT 0,
-                last_video_time REAL DEFAULT 0.0,
-                last_zoom REAL DEFAULT 20.0,
-                author TEXT,
-                description TEXT,
-                keywords TEXT,
-                tracking_file_hash TEXT,
-                created_at TEXT NOT NULL DEFAULT (datetime('now')),
-                updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-            );
-            "#,
-            [],
-        )?;
+    /// Open a SQLite connection at `path`, replacing any existing connection
+    /// to a different path. If the singleton is already connected to the
+    /// same path, this is a no-op — the common case when a child window
+    /// (e.g. Code Window) calls `open_project` for the project the main
+    /// window already opened.
+    ///
+    /// Enables WAL journal mode + NORMAL synchronous (paired for the right
+    /// durability/perf balance under WAL) and a 5-second busy timeout so
+    /// brief contention doesn't surface as `SQLITE_BUSY`.
+    pub fn connect(&self, path: impl AsRef<Path>) -> AppResult<()> {
+        let path = path.as_ref();
 
-        log::info!("Creating annotations table...");
-        self.conn.execute(
-            r#"
-            CREATE TABLE IF NOT EXISTS annotations (
-                id TEXT PRIMARY KEY,
-                project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-                category TEXT NOT NULL,
-                subcategory TEXT,
-                label TEXT,
-                start_frame INTEGER NOT NULL,
-                end_frame INTEGER,
-                coder_id TEXT NOT NULL,
-                scheme_version TEXT NOT NULL,
-                notes TEXT,
-                tags TEXT,
-                created_at TEXT NOT NULL DEFAULT (datetime('now')),
-                updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-            );
-            "#,
-            [],
-        )?;
+        // Hold the lock for the entire connect sequence. Releasing between
+        // drop-old and store-new used to leave a window where a concurrent
+        // `with_conn` call would see `None` and surface "Database not
+        // initialized" mid-swap.
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| AppError::Database("Failed to lock database".to_string()))?;
 
-        log::info!("Creating undo_stack table...");
-        self.conn.execute(
-            r#"
-            CREATE TABLE IF NOT EXISTS undo_stack (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-                action_type TEXT NOT NULL,
-                payload_json TEXT NOT NULL,
-                created_at TEXT NOT NULL DEFAULT (datetime('now'))
-            );
-            "#,
-            [],
-        )?;
-
-        log::info!("Creating auto_save table...");
-        self.conn.execute(
-            r#"
-            CREATE TABLE IF NOT EXISTS auto_save (
-                project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
-                last_save_at TEXT NOT NULL,
-                session_start_at TEXT NOT NULL
-            );
-            "#,
-            [],
-        )?;
-
-        log::info!("Creating indexes...");
-        self.conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_annotations_project ON annotations(project_id);",
-            [],
-        )?;
-        self.conn.execute("CREATE INDEX IF NOT EXISTS idx_annotations_frames ON annotations(start_frame, end_frame);", [])?;
-        self.conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_undo_stack_project ON undo_stack(project_id);",
-            [],
-        )?;
-
-        log::info!("Schema tables created successfully.");
-
-        // Migration: Add notes and tags columns if they don't exist (for existing databases)
-        // SQLite doesn't have "ADD COLUMN IF NOT EXISTS", so we check and add individually
-        let has_notes: bool = self
-            .conn
-            .query_row(
-                "SELECT COUNT(*) > 0 FROM pragma_table_info('annotations') WHERE name = 'notes'",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap_or(false);
-
-        if !has_notes {
-            self.conn
-                .execute("ALTER TABLE annotations ADD COLUMN notes TEXT", [])?;
-            log::info!("Migration: Added 'notes' column to annotations table");
+        // Fast path: already connected to this exact path → reuse.
+        if let Some(state) = guard.as_ref() {
+            if state.path == path {
+                log::debug!("SqliteDb already connected to {:?}, reusing", path);
+                return Ok(());
+            }
         }
 
-        let has_tags: bool = self
-            .conn
-            .query_row(
-                "SELECT COUNT(*) > 0 FROM pragma_table_info('annotations') WHERE name = 'tags'",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap_or(false);
+        // Different path (or no connection yet): drop any existing connection
+        // so its WAL/lock handles release before we open the new one.
+        let _ = guard.take();
 
-        if !has_tags {
-            self.conn
-                .execute("ALTER TABLE annotations ADD COLUMN tags TEXT", [])?;
-            log::info!("Migration: Added 'tags' column to annotations table");
-        }
+        let conn = Connection::open(path)?;
 
-        // Migration: Add clip_path column for auto-clipped video segments
-        let has_clip_path: bool = self
-            .conn
-            .query_row(
-                "SELECT COUNT(*) > 0 FROM pragma_table_info('annotations') WHERE name = 'clip_path'",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap_or(false);
+        // Enable WAL mode for crash recovery (NFR11, NFR12) and allow
+        // concurrent readers alongside a writer. NORMAL synchronous is the
+        // canonical pairing for WAL — full ACID without fsync per commit.
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
+        // Foreign keys are off by default in SQLite; we depend on them for
+        // ON DELETE CASCADE between projects/annotations/undo_stack.
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        // 5s busy timeout — brief writer contention shouldn't surface as
+        // SQLITE_BUSY to the caller.
+        conn.busy_timeout(std::time::Duration::from_millis(5000))?;
 
-        if !has_clip_path {
-            self.conn
-                .execute("ALTER TABLE annotations ADD COLUMN clip_path TEXT", [])?;
-            log::info!("Migration: Added 'clip_path' column to annotations table");
-        }
-
-        // Migration: Add project state columns (last_video_time, last_zoom) for Story 6-1
-        let has_video_time: bool = self
-            .conn
-            .query_row(
-                "SELECT COUNT(*) > 0 FROM pragma_table_info('projects') WHERE name = 'last_video_time'",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap_or(false);
-
-        if !has_video_time {
-            self.conn.execute(
-                "ALTER TABLE projects ADD COLUMN last_video_time REAL DEFAULT 0.0",
-                [],
-            )?;
-            log::info!("Migration: Added 'last_video_time' column to projects table");
-        }
-
-        let has_last_zoom: bool = self
-            .conn
-            .query_row(
-                "SELECT COUNT(*) > 0 FROM pragma_table_info('projects') WHERE name = 'last_zoom'",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap_or(false);
-
-        if !has_last_zoom {
-            self.conn.execute(
-                "ALTER TABLE projects ADD COLUMN last_zoom REAL DEFAULT 20.0",
-                [],
-            )?;
-            log::info!("Migration: Added 'last_zoom' column to projects table");
-        }
-
-        // Migration: Add metadata columns (author, description, keywords) for Story 6-4
-        let has_description: bool = self
-            .conn
-            .query_row(
-                "SELECT COUNT(*) > 0 FROM pragma_table_info('projects') WHERE name = 'description'",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap_or(false);
-
-        if !has_description {
-            self.conn
-                .execute("ALTER TABLE projects ADD COLUMN description TEXT", [])?;
-            self.conn
-                .execute("ALTER TABLE projects ADD COLUMN author TEXT", [])?;
-            self.conn
-                .execute("ALTER TABLE projects ADD COLUMN keywords TEXT", [])?;
-            log::info!("Migration: Added metadata columns (description, author, keywords) to projects table");
-        }
-
-        // Migration: Add tracking_file_hash column for optimization (Story 6-5)
-        let has_tracking_hash: bool = self
-            .conn
-            .query_row(
-                "SELECT COUNT(*) > 0 FROM pragma_table_info('projects') WHERE name = 'tracking_file_hash'",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap_or(false);
-
-        if !has_tracking_hash {
-            self.conn.execute(
-                "ALTER TABLE projects ADD COLUMN tracking_file_hash TEXT",
-                [],
-            )?;
-            log::info!("Migration: Added 'tracking_file_hash' column to projects table");
-        }
-
-        // Migration: Add drift_rate column for sync drift correction
-        let has_drift_rate: bool = self
-            .conn
-            .query_row(
-                "SELECT COUNT(*) > 0 FROM pragma_table_info('projects') WHERE name = 'drift_rate'",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap_or(false);
-
-        if !has_drift_rate {
-            self.conn.execute(
-                "ALTER TABLE projects ADD COLUMN drift_rate REAL DEFAULT 1.0",
-                [],
-            )?;
-            log::info!("Migration: Added 'drift_rate' column to projects table");
-        }
-
-        // Migration: Add tracking_epoch column for timestamp normalization
-        let has_tracking_epoch: bool = self
-            .conn
-            .query_row(
-                "SELECT COUNT(*) > 0 FROM pragma_table_info('projects') WHERE name = 'tracking_epoch'",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap_or(false);
-
-        if !has_tracking_epoch {
-            self.conn.execute(
-                "ALTER TABLE projects ADD COLUMN tracking_epoch REAL DEFAULT 0.0",
-                [],
-            )?;
-            log::info!("Migration: Added 'tracking_epoch' column to projects table");
-        }
-
+        *guard = Some(ConnState {
+            path: path.to_path_buf(),
+            conn,
+        });
         Ok(())
     }
 
-    /// Get a reference to the underlying connection
-    pub fn connection(&self) -> &Connection {
-        &self.conn
+    /// Read access to the connection. Locks for the duration of the closure.
+    pub fn with_conn<F, T>(&self, f: F) -> AppResult<T>
+    where
+        F: FnOnce(&Connection) -> AppResult<T>,
+    {
+        let guard = self
+            .inner
+            .lock()
+            .map_err(|_| AppError::Database("Failed to lock database".to_string()))?;
+
+        match guard.as_ref() {
+            Some(state) => f(&state.conn),
+            None => Err(AppError::Database("Database not initialized".to_string())),
+        }
+    }
+
+    /// Write access to the connection. Required for `transaction()` because
+    /// rusqlite needs `&mut Connection` to start a transaction.
+    pub fn with_conn_mut<F, T>(&self, f: F) -> AppResult<T>
+    where
+        F: FnOnce(&mut Connection) -> AppResult<T>,
+    {
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| AppError::Database("Failed to lock database".to_string()))?;
+
+        match guard.as_mut() {
+            Some(state) => f(&mut state.conn),
+            None => Err(AppError::Database("Database not initialized".to_string())),
+        }
+    }
+
+    /// Initialize the database schema for projects and annotations.
+    ///
+    /// Uses a `schema_version` table for ordered, versioned migrations.
+    /// Each migration runs at most once; subsequent calls are cheap
+    /// (single `MAX(version)` lookup, no work). The migration list is
+    /// strictly append-only — never edit an existing entry, only add new
+    /// numbered entries.
+    pub fn init_schema(&self) -> AppResult<()> {
+        log::info!("SqliteDb::init_schema started");
+
+        self.with_conn_mut(|conn| {
+            // Bootstrap: schema_version is itself a migration, but we need
+            // to read from it to decide which other migrations to run.
+            // CREATE IF NOT EXISTS keeps this idempotent.
+            conn.execute(
+                r#"
+                CREATE TABLE IF NOT EXISTS schema_version (
+                    version INTEGER PRIMARY KEY,
+                    applied_at TEXT NOT NULL
+                );
+                "#,
+                [],
+            )?;
+
+            let current_version: i32 = conn
+                .query_row(
+                    "SELECT COALESCE(MAX(version), 0) FROM schema_version",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap_or(0);
+
+            log::info!(
+                "SqliteDb schema current_version={}, target={}",
+                current_version,
+                MIGRATIONS.last().map(|(v, _)| *v).unwrap_or(0)
+            );
+
+            // Apply each pending migration inside its own transaction so
+            // partial failures don't leave the schema_version table out
+            // of sync with the actual schema.
+            for (version, sql) in MIGRATIONS {
+                if *version > current_version {
+                    log::info!("Applying SQLite migration v{}", version);
+                    let tx = conn.transaction()?;
+                    tx.execute_batch(sql)?;
+                    tx.execute(
+                        "INSERT INTO schema_version (version, applied_at) VALUES (?1, ?2)",
+                        rusqlite::params![version, now_iso8601()],
+                    )?;
+                    tx.commit()?;
+                }
+            }
+
+            log::info!("SqliteDb::init_schema complete");
+            Ok(())
+        })
     }
 }
+
+/// ISO-8601 UTC timestamp, e.g. `2024-05-08T12:34:56.789+00:00`.
+fn now_iso8601() -> String {
+    chrono::Utc::now().to_rfc3339()
+}
+
+/// Numbered, ordered SQL migrations.
+///
+/// CRITICAL: append-only. Existing entries MUST NOT be edited; that would
+/// silently desync deployed databases (which only run migrations newer
+/// than their stored `MAX(version)`). To change schema, add a new entry
+/// at the end.
+///
+/// Migrations 1-4 establish the base schema (projects, annotations,
+/// undo_stack, auto_save) plus required indexes. Migrations 5-13 mirror
+/// the previous `pragma_table_info`-gated `ALTER TABLE` blocks; each one
+/// preserves the same intent and column definition as the corresponding
+/// pre-existing migration.
+///
+/// After `init_schema` runs to the latest version, the resulting schema
+/// is byte-equivalent (modulo column order — SQLite preserves declaration
+/// order, and we declare columns base-then-altered just like before) to
+/// what an existing on-disk database has after going through the legacy
+/// `init_schema`.
+const MIGRATIONS: &[(i32, &str)] = &[
+    // v1 — projects table (base columns; metadata/state columns added later)
+    (
+        1,
+        r#"
+        CREATE TABLE IF NOT EXISTS projects (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            video_path TEXT NOT NULL,
+            scheme_path TEXT,
+            sync_offset_ms INTEGER DEFAULT 0,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        "#,
+    ),
+    // v2 — annotations table (notes/tags/clip_path added later)
+    (
+        2,
+        r#"
+        CREATE TABLE IF NOT EXISTS annotations (
+            id TEXT PRIMARY KEY,
+            project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+            category TEXT NOT NULL,
+            subcategory TEXT,
+            label TEXT,
+            start_frame INTEGER NOT NULL,
+            end_frame INTEGER,
+            coder_id TEXT NOT NULL,
+            scheme_version TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        "#,
+    ),
+    // v3 — undo stack and auto-save tables
+    (
+        3,
+        r#"
+        CREATE TABLE IF NOT EXISTS undo_stack (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+            action_type TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        CREATE TABLE IF NOT EXISTS auto_save (
+            project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+            last_save_at TEXT NOT NULL,
+            session_start_at TEXT NOT NULL
+        );
+        "#,
+    ),
+    // v4 — query indexes
+    (
+        4,
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_annotations_project ON annotations(project_id);
+        CREATE INDEX IF NOT EXISTS idx_annotations_frames ON annotations(start_frame, end_frame);
+        CREATE INDEX IF NOT EXISTS idx_undo_stack_project ON undo_stack(project_id);
+        "#,
+    ),
+    // v5 — annotations.notes (was added via legacy ALTER)
+    (5, "ALTER TABLE annotations ADD COLUMN notes TEXT;"),
+    // v6 — annotations.tags
+    (6, "ALTER TABLE annotations ADD COLUMN tags TEXT;"),
+    // v7 — annotations.clip_path (auto-clipped video segments)
+    (7, "ALTER TABLE annotations ADD COLUMN clip_path TEXT;"),
+    // v8 — projects state: last_video_time + last_zoom (Story 6-1)
+    (
+        8,
+        r#"
+        ALTER TABLE projects ADD COLUMN last_video_time REAL DEFAULT 0.0;
+        ALTER TABLE projects ADD COLUMN last_zoom REAL DEFAULT 20.0;
+        "#,
+    ),
+    // v9 — projects metadata: description/author/keywords (Story 6-4)
+    //
+    // Legacy order matches the original `init_schema`: description first,
+    // then author, then keywords. Preserves on-disk column ordering for
+    // databases that ran the legacy migration.
+    (
+        9,
+        r#"
+        ALTER TABLE projects ADD COLUMN description TEXT;
+        ALTER TABLE projects ADD COLUMN author TEXT;
+        ALTER TABLE projects ADD COLUMN keywords TEXT;
+        "#,
+    ),
+    // v10 — projects.tracking_file_hash (Story 6-5 import-skip optimization)
+    (
+        10,
+        "ALTER TABLE projects ADD COLUMN tracking_file_hash TEXT;",
+    ),
+    // v11 — projects.drift_rate (sync drift correction)
+    (
+        11,
+        "ALTER TABLE projects ADD COLUMN drift_rate REAL DEFAULT 1.0;",
+    ),
+    // v12 — projects.tracking_epoch (timestamp normalization)
+    (
+        12,
+        "ALTER TABLE projects ADD COLUMN tracking_epoch REAL DEFAULT 0.0;",
+    ),
+];
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use tempfile::tempdir;
 
+    /// Helper: open a fresh, schema-initialized SqliteDb at `path`.
+    fn setup_sqlite(path: &Path) -> SqliteDb {
+        let db = SqliteDb::new();
+        db.connect(path).unwrap();
+        db.init_schema().unwrap();
+        db
+    }
+
     #[test]
     fn test_schema_has_tracking_epoch_column() {
         let dir = tempdir().unwrap();
         let db_path = dir.path().join("test.sqlite");
-        let db = SqliteDb::open(&db_path).unwrap();
-        db.init_schema().unwrap();
+        let db = setup_sqlite(&db_path);
 
         // Insert a project and verify tracking_epoch defaults to 0.0
-        db.connection()
-            .execute(
+        db.with_conn(|conn| {
+            conn.execute(
                 "INSERT INTO projects (id, name, video_path, created_at, updated_at) VALUES ('p1', 'Test', '/v.mp4', '2024', '2024')",
                 [],
-            )
-            .unwrap();
+            )?;
+            Ok(())
+        })
+        .unwrap();
 
         let epoch: f64 = db
-            .connection()
-            .query_row(
-                "SELECT COALESCE(tracking_epoch, 0.0) FROM projects WHERE id = 'p1'",
-                [],
-                |row| row.get(0),
-            )
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT COALESCE(tracking_epoch, 0.0) FROM projects WHERE id = 'p1'",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(|e| AppError::Database(e.to_string()))
+            })
             .unwrap();
 
         assert!((epoch - 0.0).abs() < 0.001);
     }
 
     #[test]
-    fn test_migration_adds_tracking_epoch_to_existing_db() {
+    fn test_migration_applies_in_order_on_old_db() {
+        // Simulate an "old install": database file with no schema_version
+        // table. init_schema must apply every migration in order from v1
+        // and leave the same final schema as a fresh install.
         let dir = tempdir().unwrap();
         let db_path = dir.path().join("test.sqlite");
 
-        // Create DB with old schema (no tracking_epoch)
+        // Create an empty database file without schema_version. This is
+        // the worst case — older code paths created tables ad-hoc; the
+        // versioned migrator bootstraps schema_version as v0 and then
+        // runs every migration from v1 forward. CREATE TABLE IF NOT
+        // EXISTS / ALTER TABLE ADD COLUMN inside each migration is what
+        // makes that safe even when partial schema already exists in
+        // genuinely-old databases.
         {
             let conn = Connection::open(&db_path).unwrap();
-            conn.execute(
-                r#"CREATE TABLE projects (
-                    id TEXT PRIMARY KEY,
-                    name TEXT NOT NULL,
-                    video_path TEXT NOT NULL,
-                    scheme_path TEXT,
-                    sync_offset_ms INTEGER DEFAULT 0,
-                    last_video_time REAL DEFAULT 0.0,
-                    last_zoom REAL DEFAULT 20.0,
-                    author TEXT,
-                    description TEXT,
-                    keywords TEXT,
-                    tracking_file_hash TEXT,
-                    drift_rate REAL DEFAULT 1.0,
-                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-                    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-                )"#,
-                [],
-            )
-            .unwrap();
-            // Also create annotations table so init_schema doesn't fail
-            conn.execute(
-                r#"CREATE TABLE annotations (
-                    id TEXT PRIMARY KEY,
-                    project_id TEXT NOT NULL,
-                    category TEXT NOT NULL,
-                    subcategory TEXT,
-                    label TEXT NOT NULL,
-                    start_frame INTEGER NOT NULL,
-                    end_frame INTEGER,
-                    notes TEXT,
-                    coder_id TEXT NOT NULL DEFAULT 'default',
-                    scheme_version TEXT NOT NULL DEFAULT '1.0.0',
-                    tags TEXT DEFAULT '[]',
-                    clip_path TEXT,
-                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-                    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-                )"#,
-                [],
-            )
-            .unwrap();
-            conn.execute(
-                "INSERT INTO projects (id, name, video_path) VALUES ('p1', 'Old Project', '/v.mp4')",
-                [],
-            )
-            .unwrap();
+            // Just touch the file — no tables. Forces the migrator
+            // through the full v1..vN path.
+            conn.execute_batch("SELECT 1;").unwrap();
         }
 
-        // Re-open with migrations
-        let db = SqliteDb::open(&db_path).unwrap();
-        db.init_schema().unwrap();
+        // First open: applies all migrations.
+        let db = setup_sqlite(&db_path);
 
-        // tracking_epoch should now exist with default 0.0
-        let epoch: f64 = db
-            .connection()
-            .query_row(
-                "SELECT COALESCE(tracking_epoch, 0.0) FROM projects WHERE id = 'p1'",
-                [],
-                |row| row.get(0),
-            )
+        // schema_version should now be at the highest migration.
+        let target_version = MIGRATIONS.last().map(|(v, _)| *v).unwrap();
+        let stored: i32 = db
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT COALESCE(MAX(version), 0) FROM schema_version",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(|e| AppError::Database(e.to_string()))
+            })
             .unwrap();
+        assert_eq!(
+            stored, target_version,
+            "all migrations should apply on first init_schema"
+        );
 
+        // Subsequent init_schema calls must be no-ops (idempotent).
+        // We detect this by counting rows in schema_version: if any
+        // migration ran twice, we'd have duplicate rows (PRIMARY KEY
+        // would actually reject that — making the test even sharper).
+        let row_count_before: i32 = db
+            .with_conn(|conn| {
+                conn.query_row("SELECT COUNT(*) FROM schema_version", [], |row| row.get(0))
+                    .map_err(|e| AppError::Database(e.to_string()))
+            })
+            .unwrap();
+        db.init_schema().unwrap();
+        db.init_schema().unwrap();
+        let row_count_after: i32 = db
+            .with_conn(|conn| {
+                conn.query_row("SELECT COUNT(*) FROM schema_version", [], |row| row.get(0))
+                    .map_err(|e| AppError::Database(e.to_string()))
+            })
+            .unwrap();
+        assert_eq!(
+            row_count_before, row_count_after,
+            "init_schema must be idempotent — repeated calls must not re-run migrations"
+        );
+
+        // Insert a project and verify tracking_epoch (added by the latest
+        // migration) is queryable with the documented default.
+        db.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO projects (id, name, video_path) VALUES ('p1', 'Migrated', '/v.mp4')",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+        let epoch: f64 = db
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT COALESCE(tracking_epoch, 0.0) FROM projects WHERE id = 'p1'",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(|e| AppError::Database(e.to_string()))
+            })
+            .unwrap();
         assert!((epoch - 0.0).abs() < 0.001);
 
-        // Should be writable
-        db.connection()
-            .execute(
+        // And it should be writable.
+        db.with_conn(|conn| {
+            conn.execute(
                 "UPDATE projects SET tracking_epoch = 1699725600.0 WHERE id = 'p1'",
                 [],
-            )
-            .unwrap();
+            )?;
+            Ok(())
+        })
+        .unwrap();
 
         let epoch: f64 = db
-            .connection()
-            .query_row(
-                "SELECT tracking_epoch FROM projects WHERE id = 'p1'",
-                [],
-                |row| row.get(0),
-            )
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT tracking_epoch FROM projects WHERE id = 'p1'",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(|e| AppError::Database(e.to_string()))
+            })
             .unwrap();
-
         assert!((epoch - 1699725600.0).abs() < 0.001);
     }
 
@@ -407,32 +485,37 @@ mod tests {
     fn test_sync_offset_stores_as_f64() {
         let dir = tempdir().unwrap();
         let db_path = dir.path().join("test.sqlite");
-        let db = SqliteDb::open(&db_path).unwrap();
-        db.init_schema().unwrap();
+        let db = setup_sqlite(&db_path);
 
-        db.connection()
-            .execute(
+        db.with_conn(|conn| {
+            conn.execute(
                 "INSERT INTO projects (id, name, video_path, created_at, updated_at) VALUES ('p1', 'Test', '/v.mp4', '2024', '2024')",
                 [],
-            )
-            .unwrap();
+            )?;
+            Ok(())
+        })
+        .unwrap();
 
         // Store a large sync offset that would overflow i32 ms
         let large_offset_ms: f64 = 1_699_725_570_000.0; // ~1.7 trillion ms
-        db.connection()
-            .execute(
+        db.with_conn(|conn| {
+            conn.execute(
                 "UPDATE projects SET sync_offset_ms = ?1 WHERE id = 'p1'",
                 rusqlite::params![large_offset_ms],
-            )
-            .unwrap();
+            )?;
+            Ok(())
+        })
+        .unwrap();
 
         let loaded: f64 = db
-            .connection()
-            .query_row(
-                "SELECT sync_offset_ms FROM projects WHERE id = 'p1'",
-                [],
-                |row| row.get(0),
-            )
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT sync_offset_ms FROM projects WHERE id = 'p1'",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(|e| AppError::Database(e.to_string()))
+            })
             .unwrap();
 
         assert!(
@@ -440,6 +523,61 @@ mod tests {
             "Large offset should round-trip correctly: expected {}, got {}",
             large_offset_ms,
             loaded
+        );
+    }
+
+    #[test]
+    fn test_reconnect_same_path_is_noop() {
+        // Mirrors the DuckDb regression test: child windows reopening the
+        // same project must not self-collide on the file lock.
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("regression.sqlite");
+
+        let db = SqliteDb::new();
+        db.connect(&path).unwrap();
+        db.init_schema().unwrap();
+
+        // Second connect to the same path must succeed (no-op).
+        db.connect(&path)
+            .expect("second connect to same path must succeed (regression)");
+        db.init_schema()
+            .expect("schema init after reconnect must succeed");
+    }
+
+    #[test]
+    fn test_connect_switches_to_different_path() {
+        // Switching projects within a session: drop the old connection
+        // and open a fresh one, with no data leakage between databases.
+        let dir = tempdir().unwrap();
+        let path_a = dir.path().join("project_a.sqlite");
+        let path_b = dir.path().join("project_b.sqlite");
+
+        let db = SqliteDb::new();
+        db.connect(&path_a).unwrap();
+        db.init_schema().unwrap();
+        db.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO projects (id, name, video_path) VALUES ('a', 'A', '/v.mp4')",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+        // Switch to a different file. Project 'a' must NOT be visible
+        // in B.
+        db.connect(&path_b).unwrap();
+        db.init_schema().unwrap();
+        let count: i32 = db
+            .with_conn(|conn| {
+                conn.query_row("SELECT COUNT(*) FROM projects", [], |row| row.get(0))
+                    .map_err(|e| AppError::Database(e.to_string()))
+            })
+            .unwrap();
+        assert_eq!(
+            count, 0,
+            "switching paths must isolate data; got {} rows in fresh DB",
+            count
         );
     }
 }

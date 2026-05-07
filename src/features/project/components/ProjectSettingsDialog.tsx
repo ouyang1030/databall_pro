@@ -27,7 +27,8 @@ export function ProjectSettingsDialog({
   onOpenChange,
 }: ProjectSettingsDialogProps) {
   const { t } = useTranslation()
-  const { currentProject, setCurrentProject } = useProjectStore()
+  const currentProject = useProjectStore(state => state.currentProject)
+  const setCurrentProject = useProjectStore(state => state.setCurrentProject)
   const [author, setAuthor] = useState('')
   const [description, setDescription] = useState('')
   const [keywords, setKeywords] = useState('')

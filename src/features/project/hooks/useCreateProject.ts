@@ -4,6 +4,10 @@ import { toast } from 'sonner'
 import { useProjectStore } from '@/shared/stores/projectStore'
 import { emitProjectChanged } from '@/lib/cross-window-sync'
 import { commands } from '@/lib/bindings'
+import { useTrackingStore } from '@/shared/stores/trackingStore'
+import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
+import { useAnnotationStore } from '@/shared/stores/annotationStore'
+import { readTextFile } from '@tauri-apps/plugin-fs'
 import type { Project, CreateProjectInput } from '../types'
 
 interface UseCreateProjectReturn {
@@ -73,22 +77,17 @@ export function useCreateProject(): UseCreateProjectReturn {
       setNewProjectDialogOpen(false)
 
       // Initialize project stores
-      const { initFromProject } = (
-        await import('@/shared/stores/trackingStore')
-      ).useTrackingStore.getState()
+      const { initFromProject } = useTrackingStore.getState()
       initFromProject(project)
 
       // If a layout file was provided, detect its format and load accordingly
       if (input.schemePath) {
         try {
-          const { readTextFile } = await import('@tauri-apps/plugin-fs')
           const content = await readTextFile(input.schemePath)
           const parsed = JSON.parse(content)
 
           if (Array.isArray(parsed.buttons)) {
             // code-window.json format — save as the project's layout
-            const { useCodeWindowStore } =
-              await import('@/shared/stores/codeWindowStore')
             const store = useCodeWindowStore.getState()
             store.setLayout(parsed)
             await store.saveLayout(project.projectDir)
@@ -99,13 +98,10 @@ export function useCreateProject(): UseCreateProjectReturn {
       }
 
       // Load code window layout (picks up what we just saved, or existing)
-      const { useCodeWindowStore } =
-        await import('@/shared/stores/codeWindowStore')
       await useCodeWindowStore.getState().loadLayout(project.projectDir)
 
-      const { loadAnnotations, clearAnnotations } = (
-        await import('@/shared/stores/annotationStore')
-      ).useAnnotationStore.getState()
+      const { loadAnnotations, clearAnnotations } =
+        useAnnotationStore.getState()
       clearAnnotations()
       await loadAnnotations(project.projectDir, project.id)
 

@@ -20,6 +20,7 @@ import { Label } from '@/components/ui/label'
 import { Input } from '@/components/ui/input'
 import { save } from '@tauri-apps/plugin-dialog'
 import { useProjectStore } from '@/shared/stores/projectStore'
+import { commands } from '@/lib/tauri-bindings'
 import { toast } from 'sonner'
 import { Folder, Loader2 } from 'lucide-react'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
@@ -79,27 +80,33 @@ export function DataExportDialog({
 
     setIsExporting(true)
     try {
-      const { invoke } = await import('@tauri-apps/api/core')
-
-      if (format === 'fused') {
-        await invoke('export_fused_data', {
-          projectDir: currentProject.projectDir,
-          outputPath: outputPath,
-          videoFps: fps,
-        })
-      } else {
-        const totalFrames = Math.ceil((duration || 0) * fps)
-
-        if (totalFrames <= 0) {
-          throw new Error('Invalid video duration or FPS for frame calculation')
-        }
-
-        await invoke('export_annotations_only', {
-          projectDir: currentProject.projectDir,
-          outputPath: outputPath,
-          totalFrames: totalFrames,
-          videoFps: fps,
-        })
+      const result =
+        format === 'fused'
+          ? await commands.exportFusedData(
+              currentProject.projectDir,
+              outputPath,
+              fps
+            )
+          : await (async () => {
+              const totalFrames = Math.ceil((duration || 0) * fps)
+              if (totalFrames <= 0) {
+                throw new Error(
+                  'Invalid video duration or FPS for frame calculation'
+                )
+              }
+              return commands.exportAnnotationsOnly(
+                currentProject.projectDir,
+                outputPath,
+                totalFrames,
+                fps
+              )
+            })()
+      if (result.status === 'error') {
+        throw new Error(
+          typeof result.error === 'string'
+            ? result.error
+            : JSON.stringify(result.error)
+        )
       }
 
       toast.success(t('export.success', 'Data exported successfully'), {

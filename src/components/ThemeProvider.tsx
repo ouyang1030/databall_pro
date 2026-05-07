@@ -2,8 +2,8 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
-  useState,
   useRef,
+  useState,
 } from 'react'
 import { emit } from '@tauri-apps/api/event'
 import { ThemeProviderContext, type Theme } from '@/lib/theme-context'
@@ -60,6 +60,10 @@ export function ThemeProvider({
     applyTheme(theme === 'dark')
   }, [theme])
 
+  // useCallback retained: referenced by the addEventListener effect deps
+  // below. Without it, eslint's exhaustive-deps (which isn't React-Compiler-
+  // aware) flags the function as unstable and the listener gets re-bound
+  // every render.
   const setThemeValue = useCallback(
     (newTheme: Theme) => {
       localStorage.setItem(storageKey, newTheme)

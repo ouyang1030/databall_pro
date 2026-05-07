@@ -2,6 +2,7 @@ use crate::db::{DuckDb, SqliteDb};
 use crate::error::{AppError, AppResult};
 use crate::models::Annotation;
 use crate::utils::path::validate_path;
+use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashMap};
 use std::fs::File;
@@ -25,10 +26,15 @@ pub struct ExportSyncParams {
     pub tracking_epoch: f64,
 }
 
-/// Logic to export fused data, separated for testing
+/// Logic to export fused data, separated for testing.
+///
+/// Takes a `&Connection` rather than the `SqliteDb` singleton so tests
+/// can construct a fresh connection without exercising the singleton's
+/// connect-once semantics, and so the caller (typically a Tauri command)
+/// can borrow the connection from the singleton via `with_conn`.
 pub fn execute_export(
     project_db: &DuckDb,
-    sqlite_db: &SqliteDb,
+    sqlite_conn: &Connection,
     output_path: &Path,
     project_id: &str,
     sync: &ExportSyncParams,
@@ -48,7 +54,7 @@ pub fn execute_export(
     }
 
     // 2. Fetch all annotations (SQLite) - filter by project_id
-    let mut stmt = sqlite_db.connection().prepare(
+    let mut stmt = sqlite_conn.prepare(
         "SELECT id, project_id, category, subcategory, label, start_frame, end_frame,
          coder_id, scheme_version, notes, tags, clip_path, created_at, updated_at
          FROM annotations WHERE project_id = ? ORDER BY start_frame",
@@ -340,6 +346,7 @@ pub fn execute_export(
 #[specta::specta]
 pub async fn export_fused_data(
     project_db: State<'_, DuckDb>,
+    sqlite: State<'_, SqliteDb>,
     project_dir: String,
     output_path: String,
     video_fps: f64,
@@ -348,34 +355,41 @@ pub async fn export_fused_data(
     let start_time = std::time::Instant::now();
     let project_dir = validate_path(&project_dir)?;
 
-    // Get SQLite
+    // SQLite singleton must already be connected by `open_project`. We
+    // sanity-check the file exists so a misuse produces a clear error
+    // rather than "Database not initialized".
     let sqlite_path = project_dir.join("project.sqlite");
     if !sqlite_path.exists() {
         return Err(AppError::FileNotFound("Project database not found".into()));
     }
-    let sqlite_db = SqliteDb::open(&sqlite_path)?;
 
-    // Get Project ID, Sync Offset, Drift Rate, and Tracking Epoch
-    let (project_id, sync_offset_ms, drift_rate, tracking_epoch): (String, f64, f64, f64) =
-        sqlite_db.connection().query_row(
-            "SELECT id, sync_offset_ms, COALESCE(drift_rate, 1.0), COALESCE(tracking_epoch, 0.0) FROM projects LIMIT 1",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+    // Borrow the connection for the lifetime of the export so we don't
+    // hold the singleton lock across the (potentially multi-second) DuckDB
+    // round-trips. `execute_export` does its own DuckDB queries first,
+    // then the SQLite annotation read; we keep the lock for both.
+    sqlite.with_conn(|sqlite_conn| {
+        // Get Project ID, Sync Offset, Drift Rate, and Tracking Epoch
+        let (project_id, sync_offset_ms, drift_rate, tracking_epoch): (String, f64, f64, f64) =
+            sqlite_conn.query_row(
+                "SELECT id, sync_offset_ms, COALESCE(drift_rate, 1.0), COALESCE(tracking_epoch, 0.0) FROM projects LIMIT 1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )?;
+
+        execute_export(
+            &project_db,
+            sqlite_conn,
+            Path::new(&output_path),
+            &project_id,
+            &ExportSyncParams {
+                sync_offset_ms,
+                drift_rate,
+                video_fps,
+                tracking_epoch,
+            },
         )?;
-
-    // Execute
-    execute_export(
-        &project_db,
-        &sqlite_db,
-        Path::new(&output_path),
-        &project_id,
-        &ExportSyncParams {
-            sync_offset_ms,
-            drift_rate,
-            video_fps,
-            tracking_epoch,
-        },
-    )?;
+        Ok(())
+    })?;
 
     log::info!(
         "Export completed in {:.2?}s",
@@ -384,9 +398,12 @@ pub async fn export_fused_data(
     Ok(())
 }
 
-/// Helper to export only annotations (frame-by-frame)
+/// Helper to export only annotations (frame-by-frame).
+///
+/// Takes a `&Connection` so callers can borrow it from the SQLite singleton
+/// (in production) or open one ad-hoc (in tests).
 pub fn execute_export_annotations_only(
-    sqlite_db: &SqliteDb,
+    sqlite_conn: &Connection,
     output_path: &Path,
     project_id: &str,
     total_frames: u32,
@@ -397,7 +414,7 @@ pub fn execute_export_annotations_only(
     }
 
     // 1. Fetch all annotations - filter by project_id
-    let mut stmt = sqlite_db.connection().prepare(
+    let mut stmt = sqlite_conn.prepare(
         "SELECT id, project_id, category, subcategory, label, start_frame, end_frame,
          coder_id, scheme_version, notes, tags, clip_path, created_at, updated_at
          FROM annotations WHERE project_id = ? ORDER BY start_frame",
@@ -514,6 +531,7 @@ pub fn execute_export_annotations_only(
 #[tauri::command]
 #[specta::specta]
 pub async fn export_annotations_only(
+    sqlite: State<'_, SqliteDb>,
     project_dir: String,
     output_path: String,
     total_frames: u32,
@@ -523,27 +541,24 @@ pub async fn export_annotations_only(
     let start_time = std::time::Instant::now();
     let project_dir = validate_path(&project_dir)?;
 
-    // Get SQLite
     let sqlite_path = project_dir.join("project.sqlite");
     if !sqlite_path.exists() {
         return Err(AppError::FileNotFound("Project database not found".into()));
     }
-    let sqlite_db = SqliteDb::open(&sqlite_path)?;
 
-    // Get Project ID
-    let project_id: String =
-        sqlite_db
-            .connection()
-            .query_row("SELECT id FROM projects LIMIT 1", [], |row| row.get(0))?;
+    sqlite.with_conn(|sqlite_conn| {
+        let project_id: String =
+            sqlite_conn.query_row("SELECT id FROM projects LIMIT 1", [], |row| row.get(0))?;
 
-    // Execute
-    execute_export_annotations_only(
-        &sqlite_db,
-        Path::new(&output_path),
-        &project_id,
-        total_frames,
-        video_fps,
-    )?;
+        execute_export_annotations_only(
+            sqlite_conn,
+            Path::new(&output_path),
+            &project_id,
+            total_frames,
+            video_fps,
+        )?;
+        Ok(())
+    })?;
 
     log::info!(
         "Annotation export completed in {:.2?}s",
@@ -558,6 +573,16 @@ mod tests {
     use crate::models::{BallPosition, PlayerPosition, TrackingFrame};
     use tempfile::tempdir;
 
+    /// Helper: open a fresh, schema-initialized SqliteDb at `path`.
+    /// Mirrors the DuckDb test fixture pattern; consolidates the
+    /// per-test boilerplate after the singleton refactor.
+    fn setup_sqlite(path: &Path) -> SqliteDb {
+        let db = SqliteDb::new();
+        db.connect(path).unwrap();
+        db.init_schema().unwrap();
+        db
+    }
+
     #[test]
     fn test_export_fused_data() {
         // 1. Setup
@@ -567,8 +592,7 @@ mod tests {
         let project_id = "test_p1";
 
         // Init SQLite
-        let sqlite = SqliteDb::open(&db_path).unwrap();
-        sqlite.init_schema().unwrap();
+        let sqlite = setup_sqlite(&db_path);
 
         // Init DuckDB
         let duck = DuckDb::new();
@@ -576,21 +600,20 @@ mod tests {
         duck.init_schema().unwrap();
 
         // 2. Insert Data
-        // Project
         sqlite
-            .connection()
-            .execute(
-                "INSERT INTO projects (id, name, video_path) VALUES (?, ?, ?)",
-                [project_id, "Test Project", "/tmp/vid.mp4"],
-            )
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO projects (id, name, video_path) VALUES (?, ?, ?)",
+                    [project_id, "Test Project", "/tmp/vid.mp4"],
+                )?;
+                conn.execute(
+                    "INSERT INTO annotations (id, project_id, category, label, start_frame, end_frame, coder_id, scheme_version)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    rusqlite::params!["a1", project_id, "Phase", "Attack", 0, 10, "me", "v1"],
+                )?;
+                Ok(())
+            })
             .unwrap();
-
-        // Annotation (Active: Frame 0-10)
-        sqlite.connection().execute(
-            "INSERT INTO annotations (id, project_id, category, label, start_frame, end_frame, coder_id, scheme_version) 
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            rusqlite::params!["a1", project_id, "Phase", "Attack", 0, 10, "me", "v1"],
-        ).unwrap();
 
         // Tracking (Frame 5)
         let frame = TrackingFrame {
@@ -613,19 +636,22 @@ mod tests {
         duck.insert_tracking_data(project_id, &[frame]).unwrap();
 
         // 3. Execute
-        execute_export(
-            &duck,
-            &sqlite,
-            &csv_path,
-            project_id,
-            &ExportSyncParams {
-                sync_offset_ms: 0.0,
-                drift_rate: 1.0, // no drift
-                video_fps: 25.0, // so frame 5 at 0.2s aligns: 0.2*25 = 5
-                tracking_epoch: 0.0,
-            },
-        )
-        .expect("Export failed");
+        sqlite
+            .with_conn(|conn| {
+                execute_export(
+                    &duck,
+                    conn,
+                    &csv_path,
+                    project_id,
+                    &ExportSyncParams {
+                        sync_offset_ms: 0.0,
+                        drift_rate: 1.0, // no drift
+                        video_fps: 25.0, // so frame 5 at 0.2s aligns: 0.2*25 = 5
+                        tracking_epoch: 0.0,
+                    },
+                )
+            })
+            .expect("Export failed");
 
         // 4. Verify CSV Content
         let mut rdr = csv::Reader::from_path(&csv_path).unwrap();
@@ -668,29 +694,27 @@ mod tests {
         let json_path = dir.path().join("output.json");
         let project_id = "test_p1";
 
-        // Init SQLite
-        let sqlite = SqliteDb::open(&db_path).unwrap();
-        sqlite.init_schema().unwrap();
+        let sqlite = setup_sqlite(&db_path);
 
-        // Init DuckDB
         let duck = DuckDb::new();
         duck.connect(":memory:").unwrap();
         duck.init_schema().unwrap();
 
         // 2. Insert Data
         sqlite
-            .connection()
-            .execute(
-                "INSERT INTO projects (id, name, video_path) VALUES (?, ?, ?)",
-                [project_id, "Test Project", "/tmp/vid.mp4"],
-            )
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO projects (id, name, video_path) VALUES (?, ?, ?)",
+                    [project_id, "Test Project", "/tmp/vid.mp4"],
+                )?;
+                conn.execute(
+                    "INSERT INTO annotations (id, project_id, category, label, start_frame, end_frame, coder_id, scheme_version)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    rusqlite::params!["a1", project_id, "Phase", "Attack", 0, 10, "me", "v1"],
+                )?;
+                Ok(())
+            })
             .unwrap();
-
-        sqlite.connection().execute(
-            "INSERT INTO annotations (id, project_id, category, label, start_frame, end_frame, coder_id, scheme_version) 
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            rusqlite::params!["a1", project_id, "Phase", "Attack", 0, 10, "me", "v1"],
-        ).unwrap();
 
         let frame = TrackingFrame {
             frame_id: 5,
@@ -712,19 +736,22 @@ mod tests {
         duck.insert_tracking_data(project_id, &[frame]).unwrap();
 
         // 3. Execute
-        execute_export(
-            &duck,
-            &sqlite,
-            &json_path,
-            project_id,
-            &ExportSyncParams {
-                sync_offset_ms: 0.0,
-                drift_rate: 1.0,
-                video_fps: 25.0,
-                tracking_epoch: 0.0,
-            },
-        )
-        .expect("Export failed");
+        sqlite
+            .with_conn(|conn| {
+                execute_export(
+                    &duck,
+                    conn,
+                    &json_path,
+                    project_id,
+                    &ExportSyncParams {
+                        sync_offset_ms: 0.0,
+                        drift_rate: 1.0,
+                        video_fps: 25.0,
+                        tracking_epoch: 0.0,
+                    },
+                )
+            })
+            .expect("Export failed");
 
         // 4. Verify JSON Content
         let file = File::open(&json_path).unwrap();
@@ -749,19 +776,20 @@ mod tests {
         let csv_path = dir.path().join("output.csv");
         let project_id = "test_epoch";
 
-        let sqlite = SqliteDb::open(&db_path).unwrap();
-        sqlite.init_schema().unwrap();
+        let sqlite = setup_sqlite(&db_path);
 
         let duck = DuckDb::new();
         duck.connect(":memory:").unwrap();
         duck.init_schema().unwrap();
 
         sqlite
-            .connection()
-            .execute(
-                "INSERT INTO projects (id, name, video_path) VALUES (?, ?, ?)",
-                [project_id, "Epoch Test", "/tmp/vid.mp4"],
-            )
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO projects (id, name, video_path) VALUES (?, ?, ?)",
+                    [project_id, "Epoch Test", "/tmp/vid.mp4"],
+                )?;
+                Ok(())
+            })
             .unwrap();
 
         // Insert a frame with normalized timestamp (0.2s)
@@ -781,19 +809,22 @@ mod tests {
         duck.insert_tracking_data(project_id, &[frame]).unwrap();
 
         let epoch = 1699725600.0;
-        execute_export(
-            &duck,
-            &sqlite,
-            &csv_path,
-            project_id,
-            &ExportSyncParams {
-                sync_offset_ms: 0.0,
-                drift_rate: 1.0,
-                video_fps: 25.0,
-                tracking_epoch: epoch, // should be added back
-            },
-        )
-        .expect("Export failed");
+        sqlite
+            .with_conn(|conn| {
+                execute_export(
+                    &duck,
+                    conn,
+                    &csv_path,
+                    project_id,
+                    &ExportSyncParams {
+                        sync_offset_ms: 0.0,
+                        drift_rate: 1.0,
+                        video_fps: 25.0,
+                        tracking_epoch: epoch, // should be added back
+                    },
+                )
+            })
+            .expect("Export failed");
 
         // Read CSV and check both timestamp columns
         let mut rdr = csv::Reader::from_path(&csv_path).unwrap();
@@ -831,19 +862,20 @@ mod tests {
         let json_path = dir.path().join("output.json");
         let project_id = "test_epoch_json";
 
-        let sqlite = SqliteDb::open(&db_path).unwrap();
-        sqlite.init_schema().unwrap();
+        let sqlite = setup_sqlite(&db_path);
 
         let duck = DuckDb::new();
         duck.connect(":memory:").unwrap();
         duck.init_schema().unwrap();
 
         sqlite
-            .connection()
-            .execute(
-                "INSERT INTO projects (id, name, video_path) VALUES (?, ?, ?)",
-                [project_id, "Epoch JSON Test", "/tmp/vid.mp4"],
-            )
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO projects (id, name, video_path) VALUES (?, ?, ?)",
+                    [project_id, "Epoch JSON Test", "/tmp/vid.mp4"],
+                )?;
+                Ok(())
+            })
             .unwrap();
 
         let frame = TrackingFrame {
@@ -861,19 +893,22 @@ mod tests {
         duck.insert_tracking_data(project_id, &[frame]).unwrap();
 
         let epoch = 1000000.0;
-        execute_export(
-            &duck,
-            &sqlite,
-            &json_path,
-            project_id,
-            &ExportSyncParams {
-                sync_offset_ms: 0.0,
-                drift_rate: 1.0,
-                video_fps: 25.0,
-                tracking_epoch: epoch,
-            },
-        )
-        .expect("Export failed");
+        sqlite
+            .with_conn(|conn| {
+                execute_export(
+                    &duck,
+                    conn,
+                    &json_path,
+                    project_id,
+                    &ExportSyncParams {
+                        sync_offset_ms: 0.0,
+                        drift_rate: 1.0,
+                        video_fps: 25.0,
+                        tracking_epoch: epoch,
+                    },
+                )
+            })
+            .expect("Export failed");
 
         let file = File::open(&json_path).unwrap();
         let json: Value = serde_json::from_reader(file).unwrap();
@@ -904,19 +939,20 @@ mod tests {
         let csv_path = dir.path().join("output.csv");
         let project_id = "test_zero_epoch";
 
-        let sqlite = SqliteDb::open(&db_path).unwrap();
-        sqlite.init_schema().unwrap();
+        let sqlite = setup_sqlite(&db_path);
 
         let duck = DuckDb::new();
         duck.connect(":memory:").unwrap();
         duck.init_schema().unwrap();
 
         sqlite
-            .connection()
-            .execute(
-                "INSERT INTO projects (id, name, video_path) VALUES (?, ?, ?)",
-                [project_id, "Zero Epoch", "/tmp/vid.mp4"],
-            )
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO projects (id, name, video_path) VALUES (?, ?, ?)",
+                    [project_id, "Zero Epoch", "/tmp/vid.mp4"],
+                )?;
+                Ok(())
+            })
             .unwrap();
 
         let frame = TrackingFrame {
@@ -933,19 +969,22 @@ mod tests {
         };
         duck.insert_tracking_data(project_id, &[frame]).unwrap();
 
-        execute_export(
-            &duck,
-            &sqlite,
-            &csv_path,
-            project_id,
-            &ExportSyncParams {
-                sync_offset_ms: 0.0,
-                drift_rate: 1.0,
-                video_fps: 25.0,
-                tracking_epoch: 0.0,
-            },
-        )
-        .expect("Export failed");
+        sqlite
+            .with_conn(|conn| {
+                execute_export(
+                    &duck,
+                    conn,
+                    &csv_path,
+                    project_id,
+                    &ExportSyncParams {
+                        sync_offset_ms: 0.0,
+                        drift_rate: 1.0,
+                        video_fps: 25.0,
+                        tracking_epoch: 0.0,
+                    },
+                )
+            })
+            .expect("Export failed");
 
         let mut rdr = csv::Reader::from_path(&csv_path).unwrap();
         let headers = rdr.headers().unwrap().clone();

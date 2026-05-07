@@ -1,9 +1,20 @@
 /**
- * Simple logging utility for the frontend
+ * Simple logging utility for the frontend.
  *
- * In development: logs to browser console
- * In production: can optionally send to Tauri backend for system logging
+ * - Dev: logs go to the browser console only.
+ * - Prod (when `VITE_ENABLE_LOGS=true|1` is set at build time): logs go
+ *   to the browser console AND are forwarded to `tauri-plugin-log`, which
+ *   writes them to the platform log file (Windows: `%AppData%\com.databallpro.app\logs\Databallpro.log`).
+ *   This lets users send a log file for diagnosis without needing DevTools.
  */
+
+import {
+  trace as pluginTrace,
+  debug as pluginDebug,
+  info as pluginInfo,
+  warn as pluginWarn,
+  error as pluginError,
+} from '@tauri-apps/plugin-log'
 
 type LogLevel = 'trace' | 'debug' | 'info' | 'warn' | 'error'
 
@@ -14,8 +25,17 @@ interface LogEntry {
   context?: Record<string, unknown>
 }
 
+const PROD_LOG_FLAG = import.meta.env.VITE_ENABLE_LOGS
+const LOGS_ENABLED =
+  import.meta.env.DEV || PROD_LOG_FLAG === 'true' || PROD_LOG_FLAG === '1'
+// Only forward to plugin-log in production builds. In dev, the plugin-log
+// `Webview` target would echo entries back to the console and we'd see every
+// line twice.
+const FORWARD_TO_FILE = !import.meta.env.DEV && LOGS_ENABLED
+
 class Logger {
-  private isDevelopment = import.meta.env.DEV
+  private enabled = LOGS_ENABLED
+  private forwardToFile = FORWARD_TO_FILE
 
   /**
    * Log a trace message (most verbose)
@@ -64,18 +84,31 @@ class Logger {
       context,
     }
 
-    // Always log to console in development
-    if (this.isDevelopment) {
-      this.logToConsole(entry)
+    if (!this.enabled) return
+    this.logToConsole(entry)
+    if (this.forwardToFile) {
+      this.forwardToPluginLog(entry)
     }
+  }
 
-    // In production, you could optionally send logs to Tauri backend
-    // This is commented out to keep it simple, but here's how you might do it:
-    /*
-    if (!this.isDevelopment && (level === 'warn' || level === 'error')) {
-      this.logToBackend(entry)
-    }
-    */
+  private forwardToPluginLog(entry: LogEntry): void {
+    const text = entry.context
+      ? `${entry.message} ${safeStringify(entry.context)}`
+      : entry.message
+    const fn =
+      entry.level === 'trace'
+        ? pluginTrace
+        : entry.level === 'debug'
+          ? pluginDebug
+          : entry.level === 'info'
+            ? pluginInfo
+            : entry.level === 'warn'
+              ? pluginWarn
+              : pluginError
+    // Fire-and-forget: a missing/late Tauri context (e.g. unit tests) must
+    // not break the call site.
+    // eslint-disable-next-line @typescript-eslint/no-empty-function
+    fn(text).catch(() => {})
   }
 
   private logToConsole(entry: LogEntry): void {
@@ -102,22 +135,14 @@ class Logger {
         break
     }
   }
+}
 
-  /*
-  // Optional: Send logs to Tauri backend for system logging
-  private async logToBackend(entry: LogEntry): Promise<void> {
-    try {
-      await invoke('log_from_frontend', {
-        level: entry.level,
-        message: entry.message,
-        timestamp: entry.timestamp.toISOString(),
-        context: entry.context,
-      })
-    } catch (error) {
-      console.warn('Failed to send log to backend:', error)
-    }
+function safeStringify(value: unknown): string {
+  try {
+    return JSON.stringify(value)
+  } catch {
+    return String(value)
   }
-  */
 }
 
 // Export a singleton logger instance

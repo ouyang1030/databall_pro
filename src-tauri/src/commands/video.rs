@@ -1,5 +1,5 @@
 use crate::error::{AppError, AppResult};
-use crate::utils::path::validate_path;
+use crate::utils::path::{validate_parent_path, validate_path};
 use specta::specta;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -103,9 +103,14 @@ pub async fn trim_video(
     end_time: f64,
     output_path: String,
 ) -> AppResult<String> {
-    // Validate and canonicalize paths to prevent path traversal
+    // Validate and canonicalize paths to prevent path traversal.
     let input_canonical = validate_path(&input_path)?;
     let input_path = input_canonical.to_string_lossy().to_string();
+
+    // Output may not yet exist; verify the parent and reject `..`.
+    let output_path = validate_parent_path(&output_path)?
+        .to_string_lossy()
+        .to_string();
 
     // Resolve ffmpeg path (handles macOS GUI app PATH issue)
     let ffmpeg = get_ffmpeg_path()?;
@@ -183,6 +188,15 @@ pub async fn replace_file(source_path: String, dest_path: String) -> AppResult<(
         )));
     }
     let source_path = source_canonical.to_string_lossy().to_string();
+
+    // Validate the destination — its parent must exist; the leaf may not
+    // (we're about to delete and rename onto it). Critically, this command
+    // deletes `dest_path` before the rename, so an unvalidated path is the
+    // worst attack surface in the file: it lets the caller wipe arbitrary
+    // files (~/.ssh/authorized_keys, login items, etc.).
+    let dest_path = validate_parent_path(&dest_path)?
+        .to_string_lossy()
+        .to_string();
 
     // Remove the destination file first (if it exists)
     if Path::new(&dest_path).exists() {
@@ -313,23 +327,27 @@ pub async fn auto_clip_annotation(
 #[tauri::command]
 #[specta]
 pub async fn update_annotation_clip_path(
+    sqlite: tauri::State<'_, crate::db::SqliteDb>,
     project_path: String,
     annotation_id: String,
     clip_path: String,
 ) -> AppResult<()> {
-    use crate::db::SqliteDb;
     use rusqlite::params;
 
     let project_canonical = validate_path(&project_path)?;
     let db_path = project_canonical.join("project.sqlite");
-    let db = SqliteDb::open(db_path)?;
-    let conn = db.connection();
+    if !db_path.exists() {
+        return Err(AppError::NotFound("Project database not found".into()));
+    }
 
-    conn.execute(
-        "UPDATE annotations SET clip_path = ?1, updated_at = datetime('now') WHERE id = ?2",
-        params![clip_path, annotation_id],
-    )
-    .map_err(|e| AppError::Database(format!("Failed to update clip path: {}", e)))?;
+    sqlite.with_conn(|conn| {
+        conn.execute(
+            "UPDATE annotations SET clip_path = ?1, updated_at = datetime('now') WHERE id = ?2",
+            params![clip_path, annotation_id],
+        )
+        .map_err(|e| AppError::Database(format!("Failed to update clip path: {}", e)))?;
+        Ok(())
+    })?;
 
     log::info!(
         "Updated clip_path for annotation {}: {}",
@@ -350,6 +368,13 @@ pub async fn copy_clip(source_path: String, dest_path: String) -> AppResult<()> 
         )));
     }
     let source_path = source_canonical.to_string_lossy().to_string();
+
+    // Verify the destination's parent exists and reject `..` segments —
+    // otherwise an unvalidated `dest_path` lets an attacker overwrite
+    // arbitrary files anywhere the OS user can write.
+    let dest_path = validate_parent_path(&dest_path)?
+        .to_string_lossy()
+        .to_string();
 
     std::fs::copy(&source_path, &dest_path).map_err(|e| {
         log::error!("Failed to copy clip: {}", e);
@@ -373,6 +398,13 @@ pub async fn merge_video_segments(input_paths: Vec<String>, output_path: String)
     if input_paths.is_empty() {
         return Err(AppError::Validation("No input files provided".to_string()));
     }
+
+    // Validate output destination first. Important here because we also
+    // write `concat_list_*.txt` next to it — without parent validation,
+    // a crafted output_path could plant arbitrary text files anywhere.
+    let output_path = validate_parent_path(&output_path)?
+        .to_string_lossy()
+        .to_string();
 
     // Validate and verify all input files exist
     let mut validated_paths = Vec::new();

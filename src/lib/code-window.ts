@@ -11,13 +11,20 @@ import { logger } from './logger'
  * Passes the current project directory so the child window can load project state.
  */
 export async function openCodeWindow(): Promise<void> {
+  const wasEmbedded = useUIStore.getState().codeWindowEmbedded
+  logger.info('[code-window] openCodeWindow called', {
+    wasEmbedded,
+    userAgent: navigator.userAgent,
+  })
+
   // If the code window is currently embedded, detach it rather than spawning a duplicate.
-  if (useUIStore.getState().codeWindowEmbedded) {
+  if (wasEmbedded) {
     useUIStore.getState().setCodeWindowEmbedded(false)
   }
 
   const existing = await WebviewWindow.getByLabel('code-window')
   if (existing) {
+    logger.info('[code-window] existing window found, focusing')
     await existing.setFocus()
     return
   }
@@ -28,8 +35,17 @@ export async function openCodeWindow(): Promise<void> {
     params.set('projectDir', project.projectDir)
   }
 
+  const url = `/?${params.toString()}`
+  logger.info('[code-window] spawning new window', {
+    projectDir: project?.projectDir ?? '(none)',
+    projectName: project?.name ?? '(none)',
+    rawProjectDir: project?.projectDir,
+    encodedUrl: url,
+    decodedProjectDirInUrl: params.get('projectDir'),
+  })
+
   const codeWindow = new WebviewWindow('code-window', {
-    url: `/?${params.toString()}`,
+    url,
     title: project ? `Code Window — ${project.name}` : 'Code Window',
     width: 700,
     height: 550,
@@ -41,7 +57,13 @@ export async function openCodeWindow(): Promise<void> {
     shadow: true,
   })
 
+  codeWindow.once('tauri://created', () => {
+    logger.info('[code-window] window created event received')
+  })
+
   codeWindow.once('tauri://error', e => {
-    logger.error('Failed to create Code Window', { error: e.payload })
+    logger.error('[code-window] failed to create Code Window', {
+      error: e.payload,
+    })
   })
 }

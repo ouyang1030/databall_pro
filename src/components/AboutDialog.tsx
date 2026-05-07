@@ -41,6 +41,11 @@ export function AboutDialog() {
   const version =
     typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.1.0'
 
+  // useCallback retained: referenced by the auto-run effect's deps array
+  // below. React Compiler memoises function values, but eslint's
+  // exhaustive-deps rule isn't compiler-aware — without the explicit
+  // useCallback, lint reports a (false-positive) "function changes every
+  // render" warning that breaks the `--max-warnings 0` CI gate.
   const handleCheckUpdates = useCallback(async () => {
     setUpdateState({ status: 'checking' })
     pendingUpdateRef.current = null

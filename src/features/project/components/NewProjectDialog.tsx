@@ -19,11 +19,15 @@ import { getPlatform } from '@/hooks/use-platform'
 
 export function NewProjectDialog() {
   const { t } = useTranslation()
-  const {
-    newProjectDialogOpen,
-    setNewProjectDialogOpen,
-    setNewLiveProjectDialogOpen,
-  } = useProjectStore()
+  const newProjectDialogOpen = useProjectStore(
+    state => state.newProjectDialogOpen
+  )
+  const setNewProjectDialogOpen = useProjectStore(
+    state => state.setNewProjectDialogOpen
+  )
+  const setNewLiveProjectDialogOpen = useProjectStore(
+    state => state.setNewLiveProjectDialogOpen
+  )
   const {
     isCreating,
     selectVideoFile,

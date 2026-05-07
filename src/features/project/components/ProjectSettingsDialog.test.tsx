@@ -14,7 +14,9 @@ vi.mock('@/lib/bindings', () => ({
 
 // Mock Store
 vi.mock('@/shared/stores/projectStore', () => ({
-  useProjectStore: vi.fn(),
+  useProjectStore: vi.fn(selector =>
+    selector({ currentProject: null, setCurrentProject: vi.fn() })
+  ),
 }))
 
 describe('ProjectSettingsDialog', () => {
@@ -40,10 +42,12 @@ describe('ProjectSettingsDialog', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
-    ;(useProjectStore as any).mockReturnValue({
-      currentProject: mockProject,
-      setCurrentProject: mockSetCurrentProject,
-    })
+    ;(useProjectStore as any).mockImplementation((selector: any) =>
+      selector({
+        currentProject: mockProject,
+        setCurrentProject: mockSetCurrentProject,
+      })
+    )
   })
 
   it('renders correctly with empty metadata', () => {
@@ -55,15 +59,17 @@ describe('ProjectSettingsDialog', () => {
   })
 
   it('populates existing metadata', () => {
-    ;(useProjectStore as any).mockReturnValue({
-      currentProject: {
-        ...mockProject,
-        author: 'Jane Doe',
-        description: 'Analysis of finals',
-        keywords: 'final, gold',
-      },
-      setCurrentProject: mockSetCurrentProject,
-    })
+    ;(useProjectStore as any).mockImplementation((selector: any) =>
+      selector({
+        currentProject: {
+          ...mockProject,
+          author: 'Jane Doe',
+          description: 'Analysis of finals',
+          keywords: 'final, gold',
+        },
+        setCurrentProject: mockSetCurrentProject,
+      })
+    )
 
     render(<ProjectSettingsDialog open={true} onOpenChange={mockSetOpen} />)
 

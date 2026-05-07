@@ -17,10 +17,16 @@ vi.mock('@/shared/stores/projectStore', () => ({
   ),
 }))
 
-// Mock Tauri Invoke
-const mockInvoke = vi.fn().mockResolvedValue(null)
-vi.mock('@tauri-apps/api/core', () => ({
-  invoke: mockInvoke,
+import { commands } from '@/lib/tauri-bindings'
+
+// Mock Tauri Commands
+vi.mock('@/lib/tauri-bindings', () => ({
+  commands: {
+    exportFusedData: vi.fn().mockResolvedValue({ status: 'ok', data: null }),
+    exportAnnotationsOnly: vi
+      .fn()
+      .mockResolvedValue({ status: 'ok', data: null }),
+  },
 }))
 
 // Mock Save Dialog
@@ -57,11 +63,11 @@ describe('DataExportDialog', () => {
 
     // Check Invoke (now includes videoFps parameter)
     await waitFor(() => {
-      expect(mockInvoke).toHaveBeenCalledWith('export_fused_data', {
-        projectDir: '/tmp/project',
-        outputPath: '/tmp/output.csv',
-        videoFps: expect.any(Number),
-      })
+      expect(commands.exportFusedData).toHaveBeenCalledWith(
+        '/tmp/project',
+        '/tmp/output.csv',
+        expect.any(Number)
+      )
     })
 
     await waitFor(() => {
@@ -113,11 +119,11 @@ describe('DataExportDialog', () => {
 
     // Verify Backend Call with JSON path
     await waitFor(() => {
-      expect(mockInvoke).toHaveBeenCalledWith('export_fused_data', {
-        projectDir: '/tmp/project',
-        outputPath: '/tmp/output.json',
-        videoFps: expect.any(Number),
-      })
+      expect(commands.exportFusedData).toHaveBeenCalledWith(
+        '/tmp/project',
+        '/tmp/output.json',
+        expect.any(Number)
+      )
     })
 
     await waitFor(() => {

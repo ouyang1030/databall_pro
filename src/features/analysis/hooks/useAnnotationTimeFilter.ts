@@ -6,7 +6,7 @@
  *
  * Returns time ranges in **seconds** (data time, after sync transform).
  */
-import { useState, useCallback, useMemo } from 'react'
+import { useState } from 'react'
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
 import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
@@ -46,30 +46,30 @@ export function useAnnotationTimeFilter(): AnnotationTimeFilter {
   const [labelFilter, setLabelFilter] = useState<string>('all')
 
   // Derive filter options from code window buttons
-  const categories = useMemo(() => {
+  const categories = (() => {
     if (!buttons) return []
     const unique = new Set(buttons.map(b => b.category))
     return [...unique]
-  }, [buttons])
+  })()
 
-  const subcategories = useMemo(() => {
+  const subcategories = (() => {
     if (!buttons || categoryFilter === 'all') return []
     const filtered = buttons.filter(b => b.category === categoryFilter)
     const unique = new Set(
       filtered.map(b => b.subcategory).filter((s): s is string => s !== null)
     )
     return [...unique]
-  }, [buttons, categoryFilter])
+  })()
 
-  const labels = useMemo(() => {
+  const labels = (() => {
     if (!buttons || subcategoryFilter === 'all') return []
     const filtered = buttons.filter(
       b => b.category === categoryFilter && b.subcategory === subcategoryFilter
     )
     return filtered.map(b => b.label)
-  }, [buttons, categoryFilter, subcategoryFilter])
+  })()
 
-  const computeTimeRanges = useCallback((): [number, number][] | null => {
+  const computeTimeRanges = (): [number, number][] | null => {
     if (
       categoryFilter === 'all' &&
       subcategoryFilter === 'all' &&
@@ -96,21 +96,13 @@ export function useAnnotationTimeFilter(): AnnotationTimeFilter {
         const endData = endSec * driftRate + syncOffset
         return [startData, endData] as [number, number]
       })
-  }, [
-    annotations,
-    categoryFilter,
-    subcategoryFilter,
-    labelFilter,
-    fps,
-    driftRate,
-    syncOffset,
-  ])
+  }
 
-  const resetFilters = useCallback(() => {
+  const resetFilters = () => {
     setCategoryFilter('all')
     setSubcategoryFilter('all')
     setLabelFilter('all')
-  }, [])
+  }
 
   return {
     categoryFilter,

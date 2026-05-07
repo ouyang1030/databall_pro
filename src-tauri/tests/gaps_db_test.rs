@@ -1,5 +1,5 @@
-use research_lib::db::DuckDb; // Adjust based on lib name
-use research_lib::models::{GapInterval, GapType};
+use databallpro_lib::db::DuckDb;
+use databallpro_lib::models::{GapInterval, GapType};
 
 #[test]
 fn test_gaps_persistence() {

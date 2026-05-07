@@ -4,7 +4,7 @@
  * Renders the video player panel in the workspace using HTML5 video.
  * Shows placeholder when no project is open.
  */
-import { useEffect, useRef, useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Play,
   Pause,
@@ -81,17 +81,30 @@ export function VideoPanel() {
   const videoPath = currentProject?.videoPath
 
   // Convert file path to asset URL
-  const videoSrc = useMemo(() => {
+  const videoSrc = (() => {
     if (!videoPath) return null
     try {
-      const src = convertFileSrc(videoPath)
-      logger.info('Video source converted', { src, path: videoPath })
+      // Windows: paths from the SQLite DB on a re-opened project use
+      // backslashes (`C:\Users\foo\video.mp4`). Tauri's `convertFileSrc`
+      // handles these on macOS/Linux fine, but the WebView2-rendered URL
+      // sometimes can't resolve the encoded backslashes against the asset
+      // protocol scope on Windows (observed: MediaError 4 SRC_NOT_SUPPORTED
+      // on second open). Normalising to forward slashes before encoding
+      // produces a URL form that Tauri's asset handler accepts on every
+      // platform we ship to.
+      const normalised = videoPath.replace(/\\/g, '/')
+      const src = convertFileSrc(normalised)
+      logger.info('Video source converted', {
+        src,
+        path: videoPath,
+        normalised,
+      })
       return src
     } catch (err) {
       logger.error('Failed to convert video path', { error: err })
       return null
     }
-  }, [videoPath])
+  })()
 
   // Sync playback speed
   useEffect(() => {
@@ -110,6 +123,12 @@ export function VideoPanel() {
     }
   }, [seekTrigger, fps])
 
+  // The handlers below keep `useCallback` because they're attached as
+  // <video> event listeners inside the events effect (and `togglePlayPause`
+  // is wired to global shortcut effects further down). React Compiler
+  // memoises function values, but eslint's exhaustive-deps rule isn't
+  // compiler-aware — without these wrappers, each render rebuilds the
+  // listeners and `--max-warnings 0` fails CI.
   const togglePlayPause = useCallback(() => {
     const video = videoRef.current
     if (!video) return
@@ -150,19 +169,13 @@ export function VideoPanel() {
     setVideoError(message)
   }, [videoSrc])
 
-  const handleProgressClick = useCallback(
-    (e: React.MouseEvent<HTMLDivElement>) => {
-      const bar = progressRef.current
-      if (!bar || totalFrames <= 0) return
-      const rect = bar.getBoundingClientRect()
-      const ratio = Math.max(
-        0,
-        Math.min(1, (e.clientX - rect.left) / rect.width)
-      )
-      seekToFrame(Math.round(ratio * totalFrames))
-    },
-    [totalFrames, seekToFrame]
-  )
+  const handleProgressClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const bar = progressRef.current
+    if (!bar || totalFrames <= 0) return
+    const rect = bar.getBoundingClientRect()
+    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
+    seekToFrame(Math.round(ratio * totalFrames))
+  }
 
   const handleLoadedMetadata = useCallback(() => {
     const video = videoRef.current
@@ -178,7 +191,7 @@ export function VideoPanel() {
       fps: 25,
       filename: currentProject?.videoPath?.split(/[\\/]/).pop() || 'video',
     })
-  }, [setVideoInfo, currentProject?.videoPath])
+  }, [currentProject?.videoPath, setVideoInfo])
 
   // Handle video events
   useEffect(() => {

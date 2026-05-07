@@ -1,4 +1,4 @@
-import { useRef, useCallback } from 'react'
+import { useRef } from 'react'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
 
 interface TimelineRulerProps {
@@ -11,23 +11,20 @@ export function TimelineRuler({ zoomLevel, duration }: TimelineRulerProps) {
   const seekToFrame = usePlaybackStore(state => state.seekToFrame)
   const fps = usePlaybackStore(state => state.fps)
 
-  const handleMouseDown = useCallback(
-    (e: React.MouseEvent) => {
-      if (!rulerRef.current) return
-      // Calculate time from position: (offsetX + scrollLeft) / zoomLevel
-      // Note: If this component is inside the scroll container, offsetX is relative to viewport?
-      // We usually put Ruler inside the scroll content, so e.nativeEvent.offsetX works better relative to target.
-      // However, for precise dragging, we might use clientX.
+  const handleMouseDown = (e: React.MouseEvent) => {
+    if (!rulerRef.current) return
+    // Calculate time from position: (offsetX + scrollLeft) / zoomLevel
+    // Note: If this component is inside the scroll container, offsetX is relative to viewport?
+    // We usually put Ruler inside the scroll content, so e.nativeEvent.offsetX works better relative to target.
+    // However, for precise dragging, we might use clientX.
 
-      // Let's assume Ruler is WIDTH = duration * zoomLevel.
-      const clickX = e.nativeEvent.offsetX
-      const time = clickX / zoomLevel
-      const frame = Math.floor(time * (fps || 30))
+    // Let's assume Ruler is WIDTH = duration * zoomLevel.
+    const clickX = e.nativeEvent.offsetX
+    const time = clickX / zoomLevel
+    const frame = Math.floor(time * (fps || 30))
 
-      seekToFrame(frame)
-    },
-    [zoomLevel, fps, seekToFrame]
-  )
+    seekToFrame(frame)
+  }
 
   // Generate ticks
   // Basic logic: Tick every 1 second if zoom is high, every 5s/10s if low.

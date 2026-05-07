@@ -5,17 +5,34 @@ import { initializeLanguage } from './i18n/language-init'
 import { logger } from './lib/logger'
 import { cleanupOldFiles } from './lib/recovery'
 import { commands } from './lib/tauri-bindings'
-import { onProjectChanged, onProjectCleared } from './lib/cross-window-sync'
+import {
+  emitRequestCurrentProject,
+  onProjectChanged,
+  onProjectCleared,
+} from './lib/cross-window-sync'
 import { getPlatform } from './hooks/use-platform'
 import './App.css'
 import { MainWindow } from './components/layout/MainWindow'
 import { ThemeProvider } from './components/ThemeProvider'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { CodeWindowPanel } from './features/codewindow/components/CodeWindowPanel'
+import { useProjectStore } from './shared/stores/projectStore'
+import { useCodeWindowStore } from './shared/stores/codeWindowStore'
+import { Menu } from '@tauri-apps/api/menu'
+import { getCurrentWindow } from '@tauri-apps/api/window'
 
 /** Check if this webview is the Code Window (opened with ?window=codewindow) */
 const isCodeWindow =
   new URLSearchParams(window.location.search).get('window') === 'codewindow'
+
+logger.info('[App] module loaded', {
+  isCodeWindow,
+  href: window.location.href,
+  search: window.location.search,
+  pathname: window.location.pathname,
+  hash: window.location.hash,
+  userAgent: navigator.userAgent,
+})
 
 function App() {
   // Initialize command system and cleanup on app startup
@@ -23,7 +40,14 @@ function App() {
     logger.info('🚀 Frontend application starting up')
 
     if (isCodeWindow) {
+      logger.info('[App] Code Window branch entered')
       const unlisteners: (() => void)[] = []
+      // Tracks projectDirs whose `commands.openProject` IPC is currently in
+      // flight, so concurrent triggers (URL param + handshake reply landing
+      // within the same await window) collapse to a single load. The
+      // already-loaded check below covers the post-completion case; this Set
+      // covers the truly concurrent case.
+      const inFlight = new Set<string>()
       // Code Window needs language + project initialization
       const initCodeWindow = async () => {
         try {
@@ -39,9 +63,6 @@ function App() {
           // fine — its menu is app-wide and not per-window.
           if (getPlatform() === 'windows') {
             try {
-              const { Menu } = await import('@tauri-apps/api/menu')
-              const { getCurrentWindow } =
-                await import('@tauri-apps/api/window')
               const empty = await Menu.new({ items: [] })
               await empty.setAsWindowMenu(getCurrentWindow())
             } catch (err) {
@@ -51,29 +72,66 @@ function App() {
             }
           }
 
-          const loadProject = async (projectDir: string) => {
-            const projectResult = await commands.openProject(projectDir)
-            if (projectResult.status !== 'ok') return
-            const { useProjectStore } =
-              await import('./shared/stores/projectStore')
-            useProjectStore.getState().setCurrentProject(projectResult.data)
-            const { useCodeWindowStore } =
-              await import('./shared/stores/codeWindowStore')
-            await useCodeWindowStore.getState().loadLayout(projectDir)
-            logger.info('Code Window loaded project', {
-              name: projectResult.data.name,
-            })
+          const loadProject = async (projectDir: string): Promise<boolean> => {
+            // Already loaded → no-op.
+            if (
+              useProjectStore.getState().currentProject?.projectDir ===
+              projectDir
+            ) {
+              return true
+            }
+            // Currently loading the same dir → no-op (prevents duplicate
+            // IPC when URL param and handshake reply race).
+            if (inFlight.has(projectDir)) return true
+            inFlight.add(projectDir)
+            try {
+              const projectResult = await commands.openProject(projectDir)
+              if (projectResult.status !== 'ok') {
+                logger.warn('Code Window: openProject IPC failed', {
+                  projectDir,
+                  error: projectResult.error,
+                })
+                return false
+              }
+              useProjectStore.getState().setCurrentProject(projectResult.data)
+              await useCodeWindowStore.getState().loadLayout(projectDir)
+              logger.info('Code Window loaded project', {
+                name: projectResult.data.name,
+              })
+              return true
+            } catch (err) {
+              logger.warn('Code Window: loadProject exception', {
+                projectDir,
+                error: err,
+              })
+              return false
+            } finally {
+              inFlight.delete(projectDir)
+            }
           }
 
-          // Initial load from URL param (if Code Window was opened with a project already active)
-          const initialProjectDir = new URLSearchParams(
-            window.location.search
-          ).get('projectDir')
-          if (initialProjectDir) {
-            await loadProject(initialProjectDir)
+          // Start the handshake retry loop. Uses multiple retries with
+          // increasing delays to handle slow Windows machines and race
+          // conditions where the MainWindow listener isn't ready yet.
+          const startHandshakeRetry = () => {
+            const delays = [500, 1500, 3000]
+            const timers: ReturnType<typeof setTimeout>[] = []
+            for (const delay of delays) {
+              const timer = setTimeout(async () => {
+                if (!useProjectStore.getState().currentProject) {
+                  logger.debug(
+                    `Code Window handshake retry at ${delay}ms — no project received yet`
+                  )
+                  emitRequestCurrentProject()
+                }
+              }, delay)
+              timers.push(timer)
+            }
+            unlisteners.push(() => timers.forEach(t => clearTimeout(t)))
           }
 
-          // Follow project changes from the main window
+          // Register listeners FIRST so the handshake reply (below) cannot
+          // race past us before we're ready to receive it.
           unlisteners.push(
             await onProjectChanged(({ projectDir }) => {
               loadProject(projectDir).catch(err =>
@@ -83,14 +141,49 @@ function App() {
               )
             }),
             await onProjectCleared(async () => {
-              const { useProjectStore } =
-                await import('./shared/stores/projectStore')
               useProjectStore.getState().clearProject()
-              const { useCodeWindowStore } =
-                await import('./shared/stores/codeWindowStore')
               useCodeWindowStore.getState().reset()
             })
           )
+
+          // Initial load from URL param (Code Window was opened with a project
+          // already active and the parent embedded the dir in the URL).
+          const initialProjectDir = new URLSearchParams(
+            window.location.search
+          ).get('projectDir')
+
+          logger.info('[App] Code Window URL param parse', {
+            rawSearch: window.location.search,
+            href: window.location.href,
+            parsedProjectDir: initialProjectDir,
+            parsedProjectDirLen: initialProjectDir?.length ?? 0,
+          })
+
+          let loaded = false
+          if (initialProjectDir) {
+            logger.info('[App] Code Window attempting initial loadProject', {
+              initialProjectDir,
+            })
+            loaded = await loadProject(initialProjectDir)
+            logger.info('[App] Code Window initial loadProject result', {
+              loaded,
+            })
+          } else {
+            logger.warn(
+              '[App] Code Window has no projectDir in URL — handshake fallback only'
+            )
+          }
+
+          if (!loaded) {
+            // Either URL param was empty (Windows path encoding issue) or
+            // loadProject failed. Fall back to the cross-window handshake:
+            // ask the main window to re-broadcast its current project.
+            logger.info(
+              '[App] Code Window: URL param load failed or empty, falling back to handshake'
+            )
+            emitRequestCurrentProject()
+            startHandshakeRetry()
+          }
         } catch (error) {
           logger.warn('Failed to initialize code window', { error })
         }

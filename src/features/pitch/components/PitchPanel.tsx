@@ -31,7 +31,10 @@ function isCsvPath(p: string) {
  * Supports drag-and-drop of CSV tracking data files directly onto the panel.
  */
 export function PitchPanel() {
-  const { isImporting, importTrackingData, error, hasData } = useTrackingStore()
+  const isImporting = useTrackingStore(state => state.isImporting)
+  const importTrackingData = useTrackingStore(state => state.importTrackingData)
+  const error = useTrackingStore(state => state.error)
+  const hasData = useTrackingStore(state => state.hasData)
   const codeWindowEmbedded = useUIStore(state => state.codeWindowEmbedded)
 
   const panelRef = useRef<HTMLDivElement>(null)

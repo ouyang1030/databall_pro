@@ -1,5 +1,4 @@
 import type { Annotation } from '@/lib/bindings'
-import { useMemo } from 'react'
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
 import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
 import { cn } from '@/lib/utils'
@@ -38,7 +37,7 @@ export function TimelineClip({
   // Look up the real button color from codeWindowStore by matching label.
   // Falls back to a stable hash-based color if no matching button is found.
   const buttons = useCodeWindowStore(state => state.layout?.buttons)
-  const color = useMemo(() => {
+  const color = (() => {
     const match = buttons?.find(b => b.label === annotation.label)
     if (match) return match.color
 
@@ -49,7 +48,7 @@ export function TimelineClip({
     }
     const c = (hash & 0x00ffffff).toString(16).toUpperCase()
     return '#' + '00000'.substring(0, 6 - c.length) + c
-  }, [annotation.label, buttons])
+  })()
 
   const left = (annotation.startFrame / actualFps) * zoomLevel
   const width = annotation.endFrame

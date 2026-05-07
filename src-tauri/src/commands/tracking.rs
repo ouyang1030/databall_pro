@@ -14,6 +14,7 @@ use tauri::{State, Window};
 pub async fn import_tracking_csv(
     _window: Window,
     project_db: State<'_, DuckDb>,
+    sqlite: State<'_, SqliteDb>,
     project: Project,
     csv_path: String,
 ) -> AppResult<()> {
@@ -42,28 +43,29 @@ pub async fn import_tracking_csv(
     let result = hasher.finalize();
     let current_hash = format!("{:x}", result);
 
-    // 0.5 Check Existing Hash
+    // 0.5 Check Existing Hash. The SqliteDb singleton is connected by
+    // open_project; if the file is missing we treat it as "no prior
+    // import" and skip the hash check.
     if sqlite_path.exists() {
-        if let Ok(sqlite) = SqliteDb::open(&sqlite_path) {
-            // Note: tracking_file_hash is TEXT, which rusqlite reads as String (if not null)
-            // row.get(0) returns rusqlite::Result<Option<String>> because it can be null
-            let existing_hash_result: Option<Option<String>> = sqlite
-                .connection()
-                .query_row(
+        let existing_hash: Option<String> = sqlite
+            .with_conn(|conn| {
+                conn.query_row(
                     "SELECT tracking_file_hash FROM projects WHERE id = ?",
                     [&project.id],
-                    |row| row.get(0),
+                    |row| row.get::<_, Option<String>>(0),
                 )
-                .ok();
+                .map_err(|e| crate::error::AppError::Database(e.to_string()))
+            })
+            .ok()
+            .flatten();
 
-            if let Some(Some(hash)) = existing_hash_result {
-                if hash == current_hash {
-                    log::info!(
-                        "Tracking data unchanged (hash match), skipping import. Time: {:.2?}",
-                        start.elapsed()
-                    );
-                    return Ok(());
-                }
+        if let Some(hash) = existing_hash {
+            if hash == current_hash {
+                log::info!(
+                    "Tracking data unchanged (hash match), skipping import. Time: {:.2?}",
+                    start.elapsed()
+                );
+                return Ok(());
             }
         }
     }
@@ -83,12 +85,14 @@ pub async fn import_tracking_csv(
 
     // 3. Update Hash and tracking_epoch in SQLite
     if sqlite_path.exists() {
-        if let Ok(sqlite) = SqliteDb::open(&sqlite_path) {
-            let _ = sqlite.connection().execute(
+        let _ = sqlite.with_conn(|conn| {
+            conn.execute(
                 "UPDATE projects SET tracking_file_hash = ?, tracking_epoch = ? WHERE id = ?",
                 rusqlite::params![current_hash, epoch, project.id],
-            );
-        }
+            )
+            .map_err(|e| crate::error::AppError::Database(e.to_string()))?;
+            Ok(())
+        });
     }
 
     log::info!("Total import time: {:.2?}", start.elapsed());

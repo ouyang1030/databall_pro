@@ -1,27 +1,96 @@
 /**
- * Shared project lifecycle actions used by both the native app menu and the
- * command palette. Keeps "load this project dir" semantics in one place so a
- * change to side effects (tracking reset, annotation loading, cross-window
- * notifications) can't drift between the two entry points.
+ * Shared project lifecycle actions used by every entry point — native app
+ * menu, command palette, Welcome screen, Recent Projects list. The single
+ * `loadProjectFromDir` core ensures all entry points run the same side
+ * effects (live-capture teardown, store population, cross-window emit) so
+ * "works from welcome screen, broken from menu" divergence can't happen.
  */
-import { invoke } from '@tauri-apps/api/core'
 import { open as openDialog } from '@tauri-apps/plugin-dialog'
+import { exists } from '@tauri-apps/plugin-fs'
 import { toast } from 'sonner'
 import { useProjectStore } from '@/shared/stores/projectStore'
 import { useTrackingStore } from '@/shared/stores/trackingStore'
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
+import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
 import { emitProjectChanged, emitProjectCleared } from '@/lib/cross-window-sync'
 import { logger } from '@/lib/logger'
+import { commands } from '@/lib/tauri-bindings'
+import { stopLiveCaptureIfActive } from '@/store/live-store'
 import type { Project } from '@/lib/bindings'
 
 /**
- * Load a project from a known directory path: invoke the Rust command,
- * publish the project to stores, reset tracking, load annotations, broadcast
- * to other windows. Surfaces errors via toast.
+ * Outcome of `loadProjectFromDir`. Callers handle each variant explicitly:
+ * the Welcome screen surfaces `missing-video` as a relink dialog; the menu /
+ * command palette surface it as a toast.
  */
-export async function openProjectFromDir(projectDir: string): Promise<void> {
+export type LoadProjectResult =
+  | { status: 'opened'; project: Project }
+  | {
+      status: 'missing-video'
+      projectDir: string
+      projectName: string
+      missingVideoPath: string
+    }
+  | { status: 'gone'; projectDir: string }
+  | { status: 'error'; message: string }
+
+/**
+ * Core "load this project" function. No UI side effects (no toasts, no
+ * dialogs). Returns a structured result so each caller can pick its own UX.
+ *
+ * Side effects on `status: 'opened'`:
+ *  - stops any leaking live capture from the previous session
+ *  - populates projectStore (current + recent) and trackingStore
+ *  - clears + reloads annotationStore
+ *  - loads the Code Window layout for the project
+ *  - emits `project-changed` so auxiliary windows (Code Window) follow
+ */
+export async function loadProjectFromDir(
+  projectDir: string
+): Promise<LoadProjectResult> {
+  // Pre-flight: fast-path the "Recent entry points to a moved/deleted folder"
+  // case so we can surface a specific message without waiting for Rust to
+  // return a generic "Path does not exist" error.
+  let pathExists = true
   try {
-    const project = await invoke<Project>('open_project', { projectDir })
+    pathExists = await exists(projectDir)
+  } catch {
+    // exists() can fail on restricted paths; fall through to let Rust
+    // surface the authoritative error.
+  }
+  if (!pathExists) {
+    return { status: 'gone', projectDir }
+  }
+
+  // Stop any live capture that's still running from a previous project,
+  // otherwise the camera stays captured and VideoPanel renders the stale
+  // HLS stream while the new project expects file playback.
+  await stopLiveCaptureIfActive()
+
+  try {
+    const result = await commands.openProject(projectDir)
+    if (result.status === 'error') {
+      const message =
+        typeof result.error === 'string'
+          ? result.error
+          : ((result.error as { message?: string }).message ??
+            JSON.stringify(result.error))
+      return { status: 'error', message }
+    }
+    const project = result.data
+
+    // Surface missing-video as a structured result so each caller can pick
+    // its own UX (relink dialog vs toast).
+    const videoExists = await commands.checkVideoExists(project.videoPath)
+    if (!videoExists) {
+      return {
+        status: 'missing-video',
+        projectDir,
+        projectName: project.name,
+        missingVideoPath: project.videoPath,
+      }
+    }
+
     useProjectStore.getState().setCurrentProject(project)
     useProjectStore.getState().addRecentProject(projectDir)
 
@@ -33,18 +102,61 @@ export async function openProjectFromDir(projectDir: string): Promise<void> {
     resetTracking()
     initFromProject(project)
 
+    // Load Code Window layout → populates keyboard shortcuts.
+    await useCodeWindowStore.getState().loadLayout(projectDir)
+
     const { loadAnnotations, clearAnnotations } = useAnnotationStore.getState()
     clearAnnotations()
     await loadAnnotations(projectDir, project.id)
+
     await loadFullTrackingData()
 
     emitProjectChanged({ projectDir })
-    toast.success(`Opened "${project.name}"`)
+    return { status: 'opened', project }
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : 'Failed to open project'
-    logger.error('openProjectFromDir failed', { error })
-    toast.error(message)
+    return {
+      status: 'error',
+      message:
+        error instanceof Error ? error.message : 'Failed to open project',
+    }
+  }
+}
+
+/** Pattern shared by all error-message classifications: a stale Recent
+ * entry should be dropped on these specific failure modes. */
+const STALE_ENTRY_PATTERN =
+  /not a valid|not found|does not exist|cannot be resolved|no such file/i
+
+/**
+ * Open a project from a known directory, with toast-based UX.
+ *
+ * Used by every non-Welcome entry point (native menu, command palette).
+ * The Welcome screen uses `useOpenProject` instead so it can surface the
+ * relink dialog for missing videos.
+ */
+export async function openProjectFromDir(projectDir: string): Promise<void> {
+  const result = await loadProjectFromDir(projectDir)
+
+  switch (result.status) {
+    case 'opened':
+      toast.success(`Opened "${result.project.name}"`)
+      return
+    case 'missing-video':
+      toast.error(
+        `Video file missing for "${result.projectName}". Open the project from the Welcome screen to relink it.`
+      )
+      return
+    case 'gone':
+      useProjectStore.getState().removeRecentProject(result.projectDir)
+      toast.error(`Project folder not found: ${result.projectDir}`)
+      return
+    case 'error':
+      logger.error('openProjectFromDir failed', { error: result.message })
+      if (STALE_ENTRY_PATTERN.test(result.message)) {
+        useProjectStore.getState().removeRecentProject(projectDir)
+      }
+      toast.error(result.message)
+      return
   }
 }
 
@@ -64,9 +176,10 @@ export async function pickAndOpenProject(): Promise<void> {
  * the cleared state to other windows.
  */
 export async function closeCurrentProject(): Promise<void> {
-  const { stopLiveCaptureIfActive } = await import('@/store/live-store')
   await stopLiveCaptureIfActive()
   useProjectStore.getState().clearProject()
   useTrackingStore.getState().reset()
   emitProjectCleared()
 }
+
+export { STALE_ENTRY_PATTERN }

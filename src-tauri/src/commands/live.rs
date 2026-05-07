@@ -10,7 +10,9 @@
 
 use crate::commands::video::get_ffmpeg_path;
 use crate::error::{AppError, AppResult};
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+use crate::utils::path::validate_parent_path;
+use crate::utils::redact::redact_url_userinfo;
+#[cfg(target_os = "macos")]
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use specta::{specta, Type};
@@ -179,16 +181,35 @@ impl LiveStreamManager {
         }
     }
 
-    /// Kill the FFmpeg process and shut down the HLS server (used during app exit)
+    /// Kill the FFmpeg process and shut down the HLS server (used during app exit).
+    ///
+    /// Tries a brief graceful shutdown first (write `q` to FFmpeg's stdin) so
+    /// the muxer can flush trailing fragment metadata to disk. Without this,
+    /// the recorded MP4 ends mid-fragment and players like QuickTime / Windows
+    /// Media Player refuse to open it (only the looser ones — VLC, FFmpeg's
+    /// own demuxer — accept it). Then SIGKILLs as a hard fallback.
+    ///
+    /// Finally runs `finalize_fragmented_mp4` on the recording so the file on
+    /// disk is a moov-at-front standard MP4 by the time the app fully exits.
+    /// All steps are best-effort: app shutdown must not block on any of them.
     pub fn force_stop(&self) {
         DBP_FFMPEG_PID.store(0, Ordering::SeqCst);
         if let Ok(mut shutdown) = self.server_shutdown.lock() {
             *shutdown = true;
         }
+
+        // Snapshot the recording path BEFORE we tear the process down, so we
+        // can finalize the MP4 below even after `current_recording_path` is
+        // cleared.
+        let recording_path = self
+            .current_recording_path
+            .lock()
+            .ok()
+            .and_then(|guard| guard.clone());
+
         if let Ok(mut process) = self.process.lock() {
             if let Some(mut child) = process.take() {
-                let _ = child.kill();
-                let _ = child.wait();
+                shutdown_ffmpeg_with_grace(&mut child, Duration::from_secs(2));
             }
         }
         // Clean up HLS temp dir on app exit
@@ -200,13 +221,63 @@ impl LiveStreamManager {
         if let Ok(mut status) = self.status.lock() {
             *status = CaptureStatus::Idle;
         }
+        if let Ok(mut path) = self.current_recording_path.lock() {
+            *path = None;
+        }
         if let Ok(mut token) = self.hls_token.lock() {
             *token = None;
         }
         if let Ok(mut tail) = self.stderr_tail.lock() {
             tail.clear();
         }
+
+        // Best-effort: produce a moov-at-front standard MP4. Skip silently if
+        // there was no recording, the file is missing, or the remux fails —
+        // the original fragmented file is still on disk in that case.
+        if let Some(path) = recording_path {
+            if Path::new(&path).exists() {
+                if let Err(e) = finalize_fragmented_mp4(&path) {
+                    log::warn!(
+                        "force_stop: MP4 finalize failed (file remains as fragmented MP4): {e}"
+                    );
+                }
+            }
+        }
     }
+}
+
+/// Send `q` to FFmpeg's stdin and wait up to `timeout` for clean exit, then
+/// SIGKILL as a fallback. Reused by `force_stop` and other shutdown paths so
+/// the trailing-fragment-flush behaviour is consistent.
+fn shutdown_ffmpeg_with_grace(child: &mut Child, timeout: Duration) {
+    // Write 'q' to stdin — FFmpeg's standard "quit cleanly" signal.
+    let graceful = child
+        .stdin
+        .as_mut()
+        .map(|stdin| stdin.write_all(b"q").is_ok() && stdin.flush().is_ok())
+        .unwrap_or(false);
+
+    if graceful {
+        let start = Instant::now();
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) => return,
+                Ok(None) => {
+                    if start.elapsed() >= timeout {
+                        log::warn!("FFmpeg did not exit within {:?}, force-killing", timeout);
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(50));
+                }
+                Err(_) => break,
+            }
+        }
+    } else {
+        log::warn!("FFmpeg stdin unavailable for graceful shutdown, force-killing");
+    }
+
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 /// Push a line into the stderr ring buffer, evicting the oldest line when full.
@@ -419,6 +490,14 @@ fn build_network_input_args(url: &str) -> Vec<String> {
 fn get_hw_encoder_args() -> Vec<String> {
     // Common output constraints enforced on every platform.
     //
+    // -vf scale=...:trunc(...)*2,setsar=1
+    //                    → force even dimensions (H.264 needs them) AND
+    //                      square pixels. Capture cards and dshow devices on
+    //                      Windows often advertise non-square SAR (e.g. 16:9
+    //                      anamorphic with SAR 4:3), which makes hls.js /
+    //                      WebView render the stream noticeably stretched.
+    //                      `setsar=1` writes square-pixel SAR into the H.264
+    //                      VUI so the player sizes the frame correctly.
     // -pix_fmt yuv420p   → WebView H.264 decode compatibility.
     // -r 30              → constant frame rate output (avfoundation can drift,
     //                      which makes HLS segment timing unreliable).
@@ -430,6 +509,8 @@ fn get_hw_encoder_args() -> Vec<String> {
     //                      which aligns exactly with hls_time=2.
     let common = || -> Vec<String> {
         vec![
+            "-vf".to_string(),
+            "scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1".to_string(),
             "-pix_fmt".to_string(),
             "yuv420p".to_string(),
             "-r".to_string(),
@@ -443,34 +524,58 @@ fn get_hw_encoder_args() -> Vec<String> {
         ]
     };
 
+    // Bitrate ceiling shared across HW encoders. 5 Mbps targets a 1080p30
+    // broadcast that still fits comfortably under the WebView's HTTP buffer
+    // and stays smooth on consumer Wi-Fi. `-maxrate` + `-bufsize` cap peak
+    // spikes (action scenes, scene cuts) so HLS segment sizes remain
+    // predictable — without them, VBR encoders can briefly output 20 Mbps+
+    // and stall hls.js on slower clients.
+    let rate_control = || -> Vec<String> {
+        vec![
+            "-b:v".to_string(),
+            "5000k".to_string(),
+            "-maxrate".to_string(),
+            "6000k".to_string(),
+            "-bufsize".to_string(),
+            "10000k".to_string(),
+        ]
+    };
+
     #[cfg(target_os = "macos")]
     {
         let mut args = vec![
             "-c:v".to_string(),
             "h264_videotoolbox".to_string(),
-            "-b:v".to_string(),
-            "5000k".to_string(),
             "-realtime".to_string(),
             "1".to_string(),
             "-allow_sw".to_string(),
             "1".to_string(), // fall back to software encoding if the GPU encoder rejects the format
         ];
+        args.extend(rate_control());
         args.extend(common());
         args
     }
 
     #[cfg(target_os = "windows")]
     {
+        // p1 is the fastest preset (lowest quality), p4 the balanced default.
+        // For live capture analysis quality matters — p4 buys substantially
+        // cleaner frames at modest CPU/GPU cost while still hitting realtime
+        // at 1080p30 on entry-level NVIDIA hardware. `tune=ull` keeps the
+        // encoder in ultra-low-latency mode regardless of preset.
         let mut args = vec![
             "-c:v".to_string(),
             "h264_nvenc".to_string(),
             "-preset".to_string(),
-            "p1".to_string(),
+            "p4".to_string(),
             "-tune".to_string(),
             "ull".to_string(),
+            "-rc".to_string(),
+            "cbr".to_string(),
             "-zerolatency".to_string(),
             "1".to_string(),
         ];
+        args.extend(rate_control());
         args.extend(common());
         args
     }
@@ -485,6 +590,7 @@ fn get_hw_encoder_args() -> Vec<String> {
             "-tune".to_string(),
             "zerolatency".to_string(),
         ];
+        args.extend(rate_control());
         args.extend(common());
         args
     }
@@ -1045,6 +1151,26 @@ pub async fn start_live_capture(
         ));
     }
 
+    // Validate the destination before doing anything else: the parent
+    // directory must exist and be canonicalisable, and the leaf must be a
+    // `.mp4` file. This prevents a malicious IPC caller from coercing
+    // FFmpeg into writing over arbitrary system files (e.g.
+    // `~/.ssh/authorized_keys`) via the `tee` muxer.
+    let validated = validate_parent_path(&output_path)?;
+    let output_ext = validated
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase());
+    if output_ext.as_deref() != Some("mp4") {
+        return Err(AppError::Validation(
+            "Live capture output must be a .mp4 file".into(),
+        ));
+    }
+    // Shadow `output_path` with the canonical form so the rest of the
+    // function (FFmpeg `tee` muxer string, recording_path persistence, etc.)
+    // operates on a verified path.
+    let output_path = validated.to_string_lossy().to_string();
+
     *lock(&manager.status, "status")? = CaptureStatus::Starting;
 
     // Fail fast if there isn't enough disk space before spawning FFmpeg
@@ -1129,8 +1255,26 @@ pub async fn start_live_capture(
     let mp4_path = output_path.replace('\\', "/"); // forward slashes for tee muxer
     let seg_str = hls_seg_pattern.to_string_lossy().replace('\\', "/");
     let m3u8_str = hls_m3u8.to_string_lossy().replace('\\', "/");
+    // MP4 movflags rationale:
+    // - `frag_keyframe`     → start a new fragment on every keyframe so the
+    //                         file remains decodable even if FFmpeg is killed
+    //                         mid-write (every closed fragment is a complete,
+    //                         independently-decodable unit).
+    // - `empty_moov`        → write the moov atom up front with no sample
+    //                         info, so the file is "playable as it grows".
+    //                         Required by `frag_keyframe` for streaming muxers.
+    // - `default_base_moof` → emit `default-base-is-moof` flag so each moof's
+    //                         tfhd uses the moof start as the base offset.
+    //                         Improves reader compatibility (Windows Media
+    //                         Player / native Media Foundation) on partially
+    //                         finalized fragmented MP4.
+    // - NOTE: `+faststart` is NOT compatible with fragmented MP4 — it tries
+    //   to relocate the moov atom on close, which contradicts `empty_moov`'s
+    //   "moov is already at the front" guarantee. We previously had it set
+    //   here and FFmpeg silently ignored it; on cleanup we run a separate
+    //   remux pass (`finalize_fragmented_mp4`) which handles faststart safely.
     let tee_map = format!(
-        "[f=mp4:movflags=+frag_keyframe+empty_moov+faststart]{mp4_path}|\
+        "[f=mp4:movflags=+frag_keyframe+empty_moov+default_base_moof]{mp4_path}|\
          [f=hls:hls_time=2:hls_list_size=0:hls_flags=independent_segments:hls_segment_filename={seg_str}]{m3u8_str}"
     );
     cmd.arg(tee_map);
@@ -1139,7 +1283,13 @@ pub async fn start_live_capture(
     cmd.stdout(Stdio::null());
     cmd.stderr(Stdio::piped());
 
-    log::info!("Starting FFmpeg live capture: {cmd:?}");
+    // Redact `user:pass@host` userinfo before logging — RTSP / HTTP / RTMP
+    // network sources may carry credentials and the log file is persisted
+    // on disk.
+    log::info!(
+        "Starting FFmpeg live capture: {}",
+        redact_url_userinfo(&format!("{cmd:?}"))
+    );
 
     let mut child = cmd.spawn().map_err(|e| {
         log::error!("Failed to spawn FFmpeg: {e}");
@@ -1193,6 +1343,7 @@ pub async fn start_live_capture(
     spawn_watchdog(
         Arc::clone(&manager.process),
         Arc::clone(&manager.status),
+        Arc::clone(&manager.current_recording_path),
         Arc::clone(&manager.stderr_tail),
         app,
     );
@@ -1261,47 +1412,12 @@ pub async fn stop_live_capture(manager: tauri::State<'_, LiveStreamManager>) -> 
     // being wound down via this graceful path.
     DBP_FFMPEG_PID.store(0, Ordering::SeqCst);
 
-    // Graceful shutdown: send 'q' to FFmpeg stdin
+    // Graceful shutdown via shared helper: write 'q' to stdin, wait up to 10s
+    // for clean exit, then SIGKILL as a fallback. The longer timeout (vs
+    // force_stop's 2s) reflects that a user-initiated stop can wait for the
+    // muxer to fully flush trailing fragments — we're not racing app exit.
     log::info!("Sending graceful shutdown signal to FFmpeg...");
-    let graceful_success = if let Some(ref mut stdin) = child.stdin {
-        stdin.write_all(b"q").is_ok() && stdin.flush().is_ok()
-    } else {
-        false
-    };
-
-    if graceful_success {
-        let wait_result = thread::spawn(move || {
-            let start = Instant::now();
-            let timeout = Duration::from_secs(10);
-            loop {
-                match child.try_wait() {
-                    Ok(Some(status)) => return Ok(status),
-                    Ok(None) => {
-                        if start.elapsed() > timeout {
-                            log::warn!("FFmpeg did not exit within 10s, force-killing");
-                            let _ = child.kill();
-                            return child.wait();
-                        }
-                        thread::sleep(Duration::from_millis(100));
-                    }
-                    Err(e) => return Err(e),
-                }
-            }
-        })
-        .join();
-
-        match wait_result {
-            Ok(Ok(exit_status)) => {
-                log::info!("FFmpeg exited gracefully with status: {exit_status}")
-            }
-            Ok(Err(e)) => log::warn!("FFmpeg wait failed: {e}"),
-            Err(_) => log::warn!("FFmpeg wait thread panicked"),
-        }
-    } else {
-        log::warn!("Graceful shutdown failed, force-killing FFmpeg");
-        let _ = child.kill();
-        let _ = child.wait();
-    }
+    shutdown_ffmpeg_with_grace(&mut child, Duration::from_secs(10));
 
     // Clear process state (HLS server and dir intentionally kept for DVR)
     *lock(&manager.current_recording_path, "recording_path")? = None;
@@ -1390,10 +1506,16 @@ fn finalize_fragmented_mp4(path: &str) -> AppResult<()> {
 /// Spawns a background thread that monitors the FFmpeg process.
 ///
 /// If FFmpeg exits unexpectedly, it emits a Tauri event to the frontend with
-/// the recent stderr tail for diagnostics, and updates manager status.
+/// the recent stderr tail for diagnostics, updates manager status, AND runs
+/// `finalize_fragmented_mp4` on the recording so the partial file on disk
+/// becomes a moov-at-front standard MP4. Without this finalization, an
+/// FFmpeg crash mid-recording (or a network reconnect that spawns a new
+/// session) leaves an unfinalized fragmented MP4 that QuickTime / Windows
+/// Media Player refuse to open.
 fn spawn_watchdog(
     process: Arc<Mutex<Option<Child>>>,
     status: Arc<Mutex<CaptureStatus>>,
+    current_recording_path: Arc<Mutex<Option<String>>>,
     stderr_tail: StderrRing,
     app: tauri::AppHandle,
 ) {
@@ -1439,6 +1561,28 @@ fn spawn_watchdog(
                     }
 
                     *proc_guard = None;
+                    // Drop the proc guard before doing the (potentially slow)
+                    // remux so we don't hold the process lock while ffmpeg
+                    // runs. The recording_path snapshot is taken on a fresh
+                    // lock below.
+                    drop(proc_guard);
+
+                    let recording_to_finalize = current_recording_path
+                        .lock()
+                        .ok()
+                        .and_then(|guard| guard.clone());
+
+                    if let Some(path) = recording_to_finalize {
+                        if Path::new(&path).exists() {
+                            if let Err(e) = finalize_fragmented_mp4(&path) {
+                                log::warn!(
+                                    "Watchdog: MP4 finalize failed for {path:?}: {e} \
+                                     (file remains as fragmented MP4)"
+                                );
+                            }
+                        }
+                    }
+
                     break;
                 }
                 Ok(None) => { /* still running */ }
@@ -1572,6 +1716,49 @@ mod tests {
         assert!(
             args.contains(&"-pix_fmt".to_string()) && args.contains(&"yuv420p".to_string()),
             "yuv420p is required for WebView H.264 decode"
+        );
+    }
+
+    #[test]
+    fn test_hw_encoder_args_force_square_pixels_and_even_dims() {
+        // Regression guard for the "stretched/zoomed live preview" bug —
+        // capture cards (esp. dshow on Windows) advertise non-square SAR
+        // which makes hls.js render the stream distorted unless we rewrite
+        // SAR to 1:1 in the encoder. The scale filter also pins dims to even
+        // numbers (H.264 requires it).
+        let args = get_hw_encoder_args();
+        let vf_idx = args
+            .iter()
+            .position(|a| a == "-vf")
+            .expect("encoder args must include -vf for setsar normalisation");
+        let vf_value = &args[vf_idx + 1];
+        assert!(
+            vf_value.contains("setsar=1"),
+            "video filter must include setsar=1, got: {vf_value}"
+        );
+        assert!(
+            vf_value.contains("trunc"),
+            "video filter must round dims to even via trunc(...)*2, got: {vf_value}"
+        );
+    }
+
+    #[test]
+    fn test_hw_encoder_args_have_rate_control_ceiling() {
+        // Regression guard: live capture must cap peak bitrate so HLS
+        // segments stay predictable. Without -maxrate/-bufsize the encoder
+        // can briefly spike to 20 Mbps+ on scene changes and stall hls.js.
+        let args = get_hw_encoder_args();
+        assert!(
+            args.contains(&"-b:v".to_string()),
+            "missing -b:v target bitrate"
+        );
+        assert!(
+            args.contains(&"-maxrate".to_string()),
+            "missing -maxrate ceiling"
+        );
+        assert!(
+            args.contains(&"-bufsize".to_string()),
+            "missing -bufsize VBV buffer"
         );
     }
 

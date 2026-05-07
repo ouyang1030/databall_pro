@@ -5,6 +5,7 @@
  * Code Window emits annotation changes → Main window reloads annotations.
  */
 import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
+import { logger } from './logger'
 
 const PLAYBACK_SYNC_EVENT = 'cross:playback-sync'
 const TOGGLE_PLAYBACK_EVENT = 'cross:toggle-playback'
@@ -14,6 +15,7 @@ const LAYOUT_CHANGED_EVENT = 'cross:layout-changed'
 const EMBED_CODE_WINDOW_EVENT = 'cross:embed-code-window'
 const PROJECT_CHANGED_EVENT = 'cross:project-changed'
 const PROJECT_CLEARED_EVENT = 'cross:project-cleared'
+const REQUEST_CURRENT_PROJECT_EVENT = 'cross:request-current-project'
 
 interface PlaybackSyncPayload {
   currentFrame: number
@@ -25,8 +27,17 @@ interface AnnotationChangedPayload {
   projectId: string
 }
 
+function logEmit(event: string, payload?: unknown): void {
+  logger.debug('[cross-sync] emit', { event, payload })
+}
+
+function logReceive(event: string, payload?: unknown): void {
+  logger.debug('[cross-sync] receive', { event, payload })
+}
+
 /** Main window: broadcast currentFrame changes to other windows */
 export function emitPlaybackSync(payload: PlaybackSyncPayload): void {
+  logEmit(PLAYBACK_SYNC_EVENT, payload)
   emit(PLAYBACK_SYNC_EVENT, payload)
 }
 
@@ -35,24 +46,28 @@ export function onPlaybackSync(
   callback: (payload: PlaybackSyncPayload) => void
 ): Promise<UnlistenFn> {
   return listen<PlaybackSyncPayload>(PLAYBACK_SYNC_EVENT, event => {
+    logReceive(PLAYBACK_SYNC_EVENT, event.payload)
     callback(event.payload)
   })
 }
 
 /** Code Window: request main window to toggle play/pause */
 export function emitTogglePlayback(): void {
+  logEmit(TOGGLE_PLAYBACK_EVENT)
   emit(TOGGLE_PLAYBACK_EVENT)
 }
 
 /** Main window: listen for toggle-playback request from Code Window */
 export function onTogglePlayback(callback: () => void): Promise<UnlistenFn> {
   return listen(TOGGLE_PLAYBACK_EVENT, () => {
+    logReceive(TOGGLE_PLAYBACK_EVENT)
     callback()
   })
 }
 
 /** Code Window: request main window to step frame forward/backward */
 export function emitStepFrame(direction: 'forward' | 'backward'): void {
+  logEmit(STEP_FRAME_EVENT, { direction })
   emit(STEP_FRAME_EVENT, { direction })
 }
 
@@ -63,6 +78,7 @@ export function onStepFrame(
   return listen<{ direction: 'forward' | 'backward' }>(
     STEP_FRAME_EVENT,
     event => {
+      logReceive(STEP_FRAME_EVENT, event.payload)
       callback(event.payload.direction)
     }
   )
@@ -70,6 +86,7 @@ export function onStepFrame(
 
 /** Code Window: notify main window that annotations changed */
 export function emitAnnotationChanged(payload: AnnotationChangedPayload): void {
+  logEmit(ANNOTATION_CHANGED_EVENT, payload)
   emit(ANNOTATION_CHANGED_EVENT, payload)
 }
 
@@ -78,12 +95,14 @@ export function onAnnotationChanged(
   callback: (payload: AnnotationChangedPayload) => void
 ): Promise<UnlistenFn> {
   return listen<AnnotationChangedPayload>(ANNOTATION_CHANGED_EVENT, event => {
+    logReceive(ANNOTATION_CHANGED_EVENT, event.payload)
     callback(event.payload)
   })
 }
 
 /** Code Window: notify main window that button layout changed (shortcuts may have changed) */
 export function emitLayoutChanged(payload: { projectDir: string }): void {
+  logEmit(LAYOUT_CHANGED_EVENT, payload)
   emit(LAYOUT_CHANGED_EVENT, payload)
 }
 
@@ -92,12 +111,14 @@ export function onLayoutChanged(
   callback: (payload: { projectDir: string }) => void
 ): Promise<UnlistenFn> {
   return listen<{ projectDir: string }>(LAYOUT_CHANGED_EVENT, event => {
+    logReceive(LAYOUT_CHANGED_EVENT, event.payload)
     callback(event.payload)
   })
 }
 
 /** Code Window: request main window to embed/un-embed it into the pitch panel */
 export function emitEmbedCodeWindow(embed: boolean): void {
+  logEmit(EMBED_CODE_WINDOW_EVENT, { embed })
   emit(EMBED_CODE_WINDOW_EVENT, { embed })
 }
 
@@ -106,12 +127,16 @@ export function onEmbedCodeWindow(
   callback: (embed: boolean) => void
 ): Promise<UnlistenFn> {
   return listen<{ embed: boolean }>(EMBED_CODE_WINDOW_EVENT, event => {
+    logReceive(EMBED_CODE_WINDOW_EVENT, event.payload)
     callback(event.payload.embed)
   })
 }
 
 /** Main window: notify auxiliary windows (Code Window) that a project was opened/created */
 export function emitProjectChanged(payload: { projectDir: string }): void {
+  logger.info('[cross-sync] emit project-changed', {
+    projectDir: payload.projectDir,
+  })
   emit(PROJECT_CHANGED_EVENT, payload)
 }
 
@@ -120,18 +145,42 @@ export function onProjectChanged(
   callback: (payload: { projectDir: string }) => void
 ): Promise<UnlistenFn> {
   return listen<{ projectDir: string }>(PROJECT_CHANGED_EVENT, event => {
+    logger.info('[cross-sync] receive project-changed', {
+      projectDir: event.payload?.projectDir,
+    })
     callback(event.payload)
   })
 }
 
 /** Main window: notify auxiliary windows that the current project was closed */
 export function emitProjectCleared(): void {
+  logger.info('[cross-sync] emit project-cleared')
   emit(PROJECT_CLEARED_EVENT)
 }
 
 /** Auxiliary windows: listen for project-closed events from the main window */
 export function onProjectCleared(callback: () => void): Promise<UnlistenFn> {
   return listen(PROJECT_CLEARED_EVENT, () => {
+    logger.info('[cross-sync] receive project-cleared')
+    callback()
+  })
+}
+
+/** Auxiliary windows: ask the main window to re-broadcast its current project.
+ *  Used as a fallback when the child window can't reliably read the project
+ *  from its URL params (Windows path encoding edge cases, late spawn, etc.). */
+export function emitRequestCurrentProject(): void {
+  logger.info('[cross-sync] emit request-current-project (handshake)')
+  emit(REQUEST_CURRENT_PROJECT_EVENT)
+}
+
+/** Main window: respond to a child-window request by re-emitting the current
+ *  project (or `cleared` if nothing is open). */
+export function onRequestCurrentProject(
+  callback: () => void
+): Promise<UnlistenFn> {
+  return listen(REQUEST_CURRENT_PROJECT_EVENT, () => {
+    logger.info('[cross-sync] receive request-current-project (handshake)')
     callback()
   })
 }

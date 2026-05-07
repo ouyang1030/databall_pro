@@ -27,6 +27,7 @@
     {
       "identifier": "fs:scope",
       "allow": [
+        { "path": "**" },
         { "path": "$APPDATA/**" },
         { "path": "$APPLOG/**" },
         { "path": "$HOME/**" },

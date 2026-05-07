@@ -17,9 +17,12 @@ import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
 import { useUIStore } from '@/store/ui-store'
 import {
   emitPlaybackSync,
+  emitProjectChanged,
+  emitProjectCleared,
   onAnnotationChanged,
   onLayoutChanged,
   onEmbedCodeWindow,
+  onRequestCurrentProject,
 } from '@/lib/cross-window-sync'
 
 /**
@@ -87,6 +90,33 @@ export function MainWindow() {
     let cancelled = false
     onEmbedCodeWindow(embed => {
       useUIStore.getState().setCodeWindowEmbedded(embed)
+    })
+      .then(fn => {
+        if (cancelled) fn()
+        else unlisten = fn
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+      unlisten?.()
+    }
+  }, [])
+
+  // Auxiliary windows (Code Window) ask for the active project on mount when
+  // their URL-param fallback fails. Re-broadcasting via the existing
+  // `cross:project-changed` / `cross:project-cleared` channels lets them
+  // reuse the same loader path. Required on Windows where path encoding in
+  // WebviewWindow URLs has been observed to drop the dir.
+  useEffect(() => {
+    let unlisten: (() => void) | null = null
+    let cancelled = false
+    onRequestCurrentProject(() => {
+      const project = useProjectStore.getState().currentProject
+      if (project?.projectDir) {
+        emitProjectChanged({ projectDir: project.projectDir })
+      } else {
+        emitProjectCleared()
+      }
     })
       .then(fn => {
         if (cancelled) fn()

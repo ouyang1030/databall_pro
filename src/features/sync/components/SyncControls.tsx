@@ -15,7 +15,9 @@ import {
 import { cn } from '@/lib/utils'
 
 const SyncInspector = () => {
-  const { syncOffset, driftRate, frames } = useTrackingStore()
+  const syncOffset = useTrackingStore(state => state.syncOffset)
+  const driftRate = useTrackingStore(state => state.driftRate)
+  const frames = useTrackingStore(state => state.frames)
   const [relativeTime, setRelativeTime] = useState(0)
 
   // Get base timestamp from first frame (for normalizing Unix timestamps)
@@ -46,15 +48,15 @@ const SyncInspector = () => {
 }
 
 export function SyncControls({ className }: { className?: string }) {
-  const {
-    syncOffset,
-    setSyncOffset,
-    driftRate,
-    setDriftRate,
-    saveSyncParams,
-    alignToCurrentVideoTime,
-    frames,
-  } = useTrackingStore()
+  const syncOffset = useTrackingStore(state => state.syncOffset)
+  const setSyncOffset = useTrackingStore(state => state.setSyncOffset)
+  const driftRate = useTrackingStore(state => state.driftRate)
+  const setDriftRate = useTrackingStore(state => state.setDriftRate)
+  const saveSyncParams = useTrackingStore(state => state.saveSyncParams)
+  const alignToCurrentVideoTime = useTrackingStore(
+    state => state.alignToCurrentVideoTime
+  )
+  const frames = useTrackingStore(state => state.frames)
 
   // Get base timestamp for normalizing Unix timestamps to relative display
   const baseTimestamp = frames[0]?.timestamp ?? 0

@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { AlertTriangle, FolderOpen } from 'lucide-react'
 import { open as openDialog } from '@tauri-apps/plugin-dialog'
-import { invoke } from '@tauri-apps/api/core'
 import { toast } from 'sonner'
 import {
   Dialog,
@@ -13,7 +12,7 @@ import {
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { useProjectStore } from '@/shared/stores/projectStore'
-import type { Project } from '../types'
+import { commands } from '@/lib/tauri-bindings'
 
 interface RelinkVideoDialogProps {
   open: boolean
@@ -31,8 +30,11 @@ export function RelinkVideoDialog({
   projectName,
 }: RelinkVideoDialogProps) {
   const [isRelinking, setIsRelinking] = useState(false)
-  const { setCurrentProject, addRecentProject, removeRecentProject } =
-    useProjectStore()
+  const setCurrentProject = useProjectStore(state => state.setCurrentProject)
+  const addRecentProject = useProjectStore(state => state.addRecentProject)
+  const removeRecentProject = useProjectStore(
+    state => state.removeRecentProject
+  )
 
   const handleRelink = async () => {
     const result = await openDialog({
@@ -50,12 +52,18 @@ export function RelinkVideoDialog({
 
     setIsRelinking(true)
     try {
-      const project = await invoke<Project>('update_project_video_path', {
+      const ipcResult = await commands.updateProjectVideoPath(
         projectDir,
-        newVideoPath: result,
-      })
-
-      setCurrentProject(project)
+        result
+      )
+      if (ipcResult.status !== 'ok') {
+        throw new Error(
+          typeof ipcResult.error === 'string'
+            ? ipcResult.error
+            : JSON.stringify(ipcResult.error)
+        )
+      }
+      setCurrentProject(ipcResult.data)
       addRecentProject(projectDir)
       toast.success(`Video relinked for "${projectName}"`)
       onOpenChange(false)

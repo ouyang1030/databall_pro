@@ -5,18 +5,30 @@
 
 use crate::error::{AppError, AppResult};
 use duckdb::{Config, Connection};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+
+/// Timeout for DuckDB connection attempts (seconds).
+/// DuckDB can hang indefinitely when stale WAL/lock files exist from a crashed session.
+const CONNECT_TIMEOUT_SECS: u64 = 8;
+
+/// Tracks the currently open database alongside its path, so `connect`
+/// can short-circuit when asked to reopen the same file (which on Windows
+/// would otherwise hit a self-collision on the file lock — see `connect`).
+struct ConnState {
+    path: PathBuf,
+    conn: Connection,
+}
 
 /// DuckDB database wrapper for tracking data
 pub struct DuckDb {
-    conn: Mutex<Option<Connection>>,
+    inner: Mutex<Option<ConnState>>,
 }
 
 impl Default for DuckDb {
     fn default() -> Self {
         Self {
-            conn: Mutex::new(None),
+            inner: Mutex::new(None),
         }
     }
 }
@@ -29,31 +41,151 @@ impl DuckDb {
 
     /// Explicitly close the database connection for clean shutdown
     pub fn close(&self) {
-        if let Ok(mut guard) = self.conn.lock() {
+        if let Ok(mut guard) = self.inner.lock() {
             let _ = guard.take();
         }
     }
 
-    /// Initialize or replace the connection with a new database path
+    /// Remove stale WAL and lock files left behind by a *previous* session
+    /// that crashed without checkpointing. DuckDB's `open_with_flags` then
+    /// hangs while trying to recover the WAL — clearing the file lets the
+    /// next attempt start clean.
+    ///
+    /// Note: this only helps when the holding process is already gone. If
+    /// the same process has a hung connect thread still mmap'ing the WAL
+    /// (e.g. the previous `try_connect` timed out and we're now retrying),
+    /// `remove_file` on Windows will fail with `ERROR_SHARING_VIOLATION`
+    /// because the OS won't unlink files with open handles. The retry
+    /// `try_connect` will then time out again and surface a clear error.
+    fn cleanup_stale_files(path: &Path) {
+        for ext in &["wal", "tmp"] {
+            let stale = path.with_extension(format!("duckdb.{ext}"));
+            if stale.exists() {
+                log::warn!("Removing stale DuckDB file: {:?}", stale);
+                if let Err(e) = std::fs::remove_file(&stale) {
+                    log::error!("Failed to remove {:?}: {}", stale, e);
+                }
+            }
+        }
+    }
+
+    /// Try to open DuckDB with a timeout to prevent the app from hanging
+    /// when the file is locked by a stale WAL or another process.
+    ///
+    /// The connection runs on a worker thread so the main thread can bail
+    /// out after `CONNECT_TIMEOUT_SECS`. We distinguish three outcomes via
+    /// a oneshot channel:
+    ///   - worker sent `()` → success path; `join` returns the connection
+    ///   - channel `Disconnected` → worker returned early with an error;
+    ///     `join` returns the real error so we don't mislabel it as a timeout
+    ///   - `Timeout` → worker is genuinely stuck; we leak the thread and
+    ///     return a stale-lock-flavoured error
+    fn try_connect(path: &Path) -> AppResult<Connection> {
+        use std::sync::mpsc::RecvTimeoutError;
+
+        let path_buf = path.to_path_buf();
+        let (tx, rx) = std::sync::mpsc::channel();
+
+        let handle = std::thread::spawn(move || {
+            let config = Config::default()
+                .enable_autoload_extension(false)
+                .map_err(|e| AppError::Database(e.to_string()))?;
+            let conn = Connection::open_with_flags(&path_buf, config)
+                .map_err(|e| AppError::Database(e.to_string()))?;
+            // Signal success BEFORE returning — the main thread waits on this.
+            let _ = tx.send(());
+            Ok(conn)
+        });
+
+        match rx.recv_timeout(std::time::Duration::from_secs(CONNECT_TIMEOUT_SECS)) {
+            // Worker reported success; join collects the Connection.
+            Ok(()) => handle
+                .join()
+                .map_err(|_| AppError::Database("DuckDB connection thread panicked".into()))?,
+            // Worker exited early without sending — channel dropped on Err
+            // path. Surface the real error from the worker rather than
+            // blaming a stale lock, otherwise users get misleading guidance
+            // when the failure is e.g. permission-denied or corrupt schema.
+            Err(RecvTimeoutError::Disconnected) => handle
+                .join()
+                .map_err(|_| AppError::Database("DuckDB connection thread panicked".into()))?,
+            // Real timeout — worker is wedged. Leak it (cleaned up on
+            // process exit) and report a hint about stale locks.
+            Err(RecvTimeoutError::Timeout) => Err(AppError::Database(format!(
+                "DuckDB connection timed out after {}s (possible stale lock at {:?})",
+                CONNECT_TIMEOUT_SECS, path
+            ))),
+        }
+    }
+
+    /// Open a DuckDB connection at `path`, replacing any existing connection
+    /// to a different path. If the singleton is already connected to the same
+    /// path, this is a no-op — that's the common case when a child window
+    /// (e.g. Code Window) calls `open_project` for the project the main
+    /// window already opened. Reopening would otherwise self-collide on the
+    /// Windows file lock (the existing connection holds the lock; the new
+    /// `Connection::open_with_flags` then fails with
+    /// "File is already open in <our_exe>.exe (PID …)").
+    ///
+    /// On a true path change, the old connection is dropped first so its
+    /// file handles are released before the new attempt. If the initial
+    /// connection times out (e.g. stale WAL from a crash), cleans up the
+    /// WAL files and retries once.
     pub fn connect(&self, path: impl AsRef<Path>) -> AppResult<()> {
-        // Disable extension autoloading to prevent hangs/crashes in release builds
-        // (DuckDB tries to load .duckdb_extension files from disk, fails in .app bundles)
-        // The schema uses VARCHAR instead of JSON to avoid needing the json extension.
-        let config = Config::default()
-            .enable_autoload_extension(false)
-            .map_err(|e| AppError::Database(e.to_string()))?;
-        let conn = Connection::open_with_flags(path, config)
-            .map_err(|e| AppError::Database(e.to_string()))?;
+        let path = path.as_ref();
+
+        // Hold the lock for the entire connect sequence. Releasing between
+        // drop-old and store-new used to leave a window where a concurrent
+        // `with_conn` call would see `None` and surface "Database not
+        // initialized" mid-swap. With_conn calls block here until the new
+        // connection is in place — that's the right behaviour: queries
+        // shouldn't run against an in-flight reconnect.
         let mut guard = self
-            .conn
+            .inner
             .lock()
             .map_err(|_| AppError::Database("Failed to lock database".to_string()))?;
 
-        // Explicitly drop old connection first
-        let old_conn = guard.take();
-        drop(old_conn);
+        // Fast path: already connected to this exact path → reuse.
+        // Tauri State is process-wide, so once main window opens a project
+        // every other window (Code Window, Quick Pane, …) sees the same
+        // singleton. Asking it to reopen the same database doesn't help
+        // anyone and on Windows actively breaks because the live connection
+        // holds the file lock against itself.
+        if let Some(state) = guard.as_ref() {
+            if state.path == path {
+                log::debug!("DuckDB already connected to {:?}, reusing", path);
+                return Ok(());
+            }
+        }
 
-        *guard = Some(conn);
+        // Different path (or no connection yet): drop any existing
+        // connection so its WAL/lock handles release before we open the
+        // new one. The lock is still held — the concurrent reader
+        // contract is preserved.
+        let _ = guard.take();
+
+        // First attempt
+        let conn = match Self::try_connect(path) {
+            Ok(conn) => conn,
+            Err(e) => {
+                log::warn!("DuckDB first connect attempt failed: {e}");
+                log::info!("Cleaning stale DuckDB files and retrying...");
+                Self::cleanup_stale_files(path);
+
+                // Retry after cleanup
+                Self::try_connect(path).map_err(|retry_err| {
+                    AppError::Database(format!(
+                        "DuckDB connection failed after cleanup: {retry_err}. \
+                         Try deleting {path:?}.wal manually and restart the app."
+                    ))
+                })?
+            }
+        };
+
+        *guard = Some(ConnState {
+            path: path.to_path_buf(),
+            conn,
+        });
         Ok(())
     }
 
@@ -63,12 +195,12 @@ impl DuckDb {
         F: FnOnce(&Connection) -> AppResult<T>,
     {
         let guard = self
-            .conn
+            .inner
             .lock()
             .map_err(|_| AppError::Database("Failed to lock database".to_string()))?;
 
-        match &*guard {
-            Some(conn) => f(conn),
+        match guard.as_ref() {
+            Some(state) => f(&state.conn),
             None => Err(AppError::Database("Database not initialized".to_string())),
         }
     }
@@ -77,13 +209,14 @@ impl DuckDb {
     /// Called once per import, stores player positions for each frame
     pub fn init_schema(&self) -> AppResult<()> {
         let guard = self
-            .conn
+            .inner
             .lock()
             .map_err(|_| AppError::Database("Failed to lock database".to_string()))?;
 
-        let conn = guard
+        let conn = &guard
             .as_ref()
-            .ok_or_else(|| AppError::Database("Database not initialized".to_string()))?;
+            .ok_or_else(|| AppError::Database("Database not initialized".to_string()))?
+            .conn;
 
         conn.execute_batch(
             r#"
@@ -155,13 +288,14 @@ impl DuckDb {
         frames: &[crate::models::TrackingFrame],
     ) -> AppResult<f64> {
         let mut guard = self
-            .conn
+            .inner
             .lock()
             .map_err(|_| AppError::Database("Failed to lock database".to_string()))?;
 
-        let conn = guard
+        let conn = &mut guard
             .as_mut()
-            .ok_or_else(|| AppError::Database("Database not initialized".to_string()))?;
+            .ok_or_else(|| AppError::Database("Database not initialized".to_string()))?
+            .conn;
 
         // 1. Delete existing data for this project (to allow re-import)
         let tx = conn
@@ -291,13 +425,14 @@ impl DuckDb {
         timestamp_sec: f64,
     ) -> AppResult<Option<crate::models::TrackingFrame>> {
         let guard = self
-            .conn
+            .inner
             .lock()
             .map_err(|_| AppError::Database("Failed to lock database".to_string()))?;
 
-        let conn = guard
+        let conn = &guard
             .as_ref()
-            .ok_or_else(|| AppError::Database("Database not initialized".to_string()))?;
+            .ok_or_else(|| AppError::Database("Database not initialized".to_string()))?
+            .conn;
 
         let timestamp_ms = (timestamp_sec * 1000.0) as i64;
 
@@ -406,12 +541,13 @@ impl DuckDb {
         project_id: &str,
     ) -> AppResult<Vec<crate::models::TrackingFrame>> {
         let guard = self
-            .conn
+            .inner
             .lock()
             .map_err(|_| AppError::Database("Failed to lock database".to_string()))?;
-        let conn = guard
+        let conn = &guard
             .as_ref()
-            .ok_or_else(|| AppError::Database("Database not initialized".to_string()))?;
+            .ok_or_else(|| AppError::Database("Database not initialized".to_string()))?
+            .conn;
 
         // 1. Fetch all Players
         let mut player_stmt = conn
@@ -536,13 +672,14 @@ impl DuckDb {
         time_ranges: Option<Vec<(f64, f64)>>,
     ) -> AppResult<Vec<crate::models::PlayerPhysicalMetrics>> {
         let guard = self
-            .conn
+            .inner
             .lock()
             .map_err(|_| AppError::Database("Failed to lock database".to_string()))?;
 
-        let conn = guard
+        let conn = &guard
             .as_ref()
-            .ok_or_else(|| AppError::Database("Database not initialized".to_string()))?;
+            .ok_or_else(|| AppError::Database("Database not initialized".to_string()))?
+            .conn;
 
         // Build time range filter clause (validate floats to prevent SQL injection)
         let time_filter = if let Some(ref ranges) = time_ranges {
@@ -652,13 +789,14 @@ impl DuckDb {
         project_id: &str,
     ) -> AppResult<Vec<crate::models::TeamDistanceTimeSeries>> {
         let guard = self
-            .conn
+            .inner
             .lock()
             .map_err(|_| AppError::Database("Failed to lock database".to_string()))?;
 
-        let conn = guard
+        let conn = &guard
             .as_ref()
-            .ok_or_else(|| AppError::Database("Database not initialized".to_string()))?;
+            .ok_or_else(|| AppError::Database("Database not initialized".to_string()))?
+            .conn;
 
         let sql = r#"
             WITH ts_bounds AS (
@@ -723,13 +861,14 @@ impl DuckDb {
         gaps: &[crate::models::GapInterval],
     ) -> AppResult<()> {
         let mut guard = self
-            .conn
+            .inner
             .lock()
             .map_err(|_| AppError::Database("Failed to lock database".to_string()))?;
 
-        let conn = guard
+        let conn = &mut guard
             .as_mut()
-            .ok_or_else(|| AppError::Database("Database not initialized".to_string()))?;
+            .ok_or_else(|| AppError::Database("Database not initialized".to_string()))?
+            .conn;
 
         let tx = conn
             .transaction()
@@ -874,6 +1013,56 @@ mod tests {
             frame.timestamp < 2.0,
             "Timestamp should be normalized, got {}",
             frame.timestamp
+        );
+    }
+
+    #[test]
+    fn test_reconnect_same_path_is_noop() {
+        // Regression: on Windows, asking the singleton to "reopen" a
+        // database it already has open (which happens when the Code Window
+        // calls `open_project` after the main window already opened the
+        // same project) used to fail because the live connection holds an
+        // exclusive file lock against itself. The fix short-circuits when
+        // the path matches: subsequent `connect` calls reuse the existing
+        // connection. Use a real temp file rather than `:memory:` so the
+        // Windows file-lock path is exercised in CI.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("regression.duckdb");
+
+        let db = DuckDb::new();
+        db.connect(&path).unwrap();
+        db.init_schema().unwrap();
+
+        // Second connect to the same path must succeed (no-op).
+        db.connect(&path)
+            .expect("second connect to same path must succeed (regression)");
+        db.init_schema()
+            .expect("schema init after reconnect must succeed");
+    }
+
+    #[test]
+    fn test_connect_switches_to_different_path() {
+        // Switching to a different path must drop the old connection and
+        // open a fresh one — necessary when the user closes one project
+        // and opens another within the same session.
+        let dir = tempfile::tempdir().unwrap();
+        let path_a = dir.path().join("project_a.duckdb");
+        let path_b = dir.path().join("project_b.duckdb");
+
+        let db = DuckDb::new();
+        db.connect(&path_a).unwrap();
+        db.init_schema().unwrap();
+        db.insert_tracking_data("a", &[make_frame(0, 0.0)]).unwrap();
+
+        // Switch to a different file. This must drop the connection to A
+        // and open one to B; A's data must NOT be visible in B.
+        db.connect(&path_b).unwrap();
+        db.init_schema().unwrap();
+        let frames = db.get_all_tracking_frames("a").unwrap();
+        assert!(
+            frames.is_empty(),
+            "switching paths must isolate data; got {} frames in fresh DB",
+            frames.len()
         );
     }
 

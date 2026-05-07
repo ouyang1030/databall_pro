@@ -270,8 +270,23 @@ export function LiveVideoPlayer({ videoRef, ...props }: LiveVideoPlayerProps) {
   const showJumpToLive = status === 'running' && !isAtLiveEdge
 
   return (
-    <div className="live-player-container w-full h-full relative flex items-center justify-center">
-      <video ref={videoRef} muted playsInline {...props} />
+    <div className="live-player-container w-full h-full relative flex items-center justify-center bg-black overflow-hidden">
+      {/*
+       * `max-h-full max-w-full` lets the element shrink to the container,
+       * `object-contain` preserves the source's intrinsic aspect ratio so
+       * a 16:9 capture card never gets stretched into the panel's box (the
+       * default behaviour without these classes — observed on Windows,
+       * where dshow devices were rendering noticeably zoomed/distorted).
+       * Mirrors the styling already used by the file-based <video> in
+       * VideoPanel so live and recorded modes look identical.
+       */}
+      <video
+        ref={videoRef}
+        muted
+        playsInline
+        className="max-h-full max-w-full object-contain"
+        {...props}
+      />
 
       {/* Connecting */}
       {showConnecting && (

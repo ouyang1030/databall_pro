@@ -3,7 +3,7 @@
  *
  * Dialog for trimming video clips with visual in/out point selection.
  */
-import { useState, useCallback, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import {
   Dialog,
   DialogContent,
@@ -139,26 +139,20 @@ export function VideoTrimDialog({ open, onOpenChange }: VideoTrimDialogProps) {
     return () => video.removeEventListener('timeupdate', handleTimeUpdate)
   }, [inPoint, outPoint])
 
-  const handleInPointChange = useCallback(
-    (value: number) => {
-      const newIn = Math.min(value, outPoint - 0.1)
-      setInPoint(newIn)
-      setInTimecode(formatTimecode(newIn))
-      setPreviewTime(newIn)
-    },
-    [outPoint]
-  )
+  const handleInPointChange = (value: number) => {
+    const newIn = Math.min(value, outPoint - 0.1)
+    setInPoint(newIn)
+    setInTimecode(formatTimecode(newIn))
+    setPreviewTime(newIn)
+  }
 
-  const handleOutPointChange = useCallback(
-    (value: number) => {
-      const newOut = Math.max(value, inPoint + 0.1)
-      setOutPoint(newOut)
-      setOutTimecode(formatTimecode(newOut))
-    },
-    [inPoint]
-  )
+  const handleOutPointChange = (value: number) => {
+    const newOut = Math.max(value, inPoint + 0.1)
+    setOutPoint(newOut)
+    setOutTimecode(formatTimecode(newOut))
+  }
 
-  const handleInTimecodeBlur = useCallback(() => {
+  const handleInTimecodeBlur = () => {
     const seconds = parseTimecode(inTimecode)
     if (seconds !== null && seconds >= 0 && seconds < outPoint) {
       setInPoint(seconds)
@@ -166,26 +160,26 @@ export function VideoTrimDialog({ open, onOpenChange }: VideoTrimDialogProps) {
     } else {
       setInTimecode(formatTimecode(inPoint))
     }
-  }, [inTimecode, inPoint, outPoint])
+  }
 
-  const handleOutTimecodeBlur = useCallback(() => {
+  const handleOutTimecodeBlur = () => {
     const seconds = parseTimecode(outTimecode)
     if (seconds !== null && seconds > inPoint && seconds <= (duration || 0)) {
       setOutPoint(seconds)
     } else {
       setOutTimecode(formatTimecode(outPoint))
     }
-  }, [outTimecode, inPoint, outPoint, duration])
+  }
 
-  const setInPointToCurrent = useCallback(() => {
+  const setInPointToCurrent = () => {
     handleInPointChange(previewTime)
-  }, [previewTime, handleInPointChange])
+  }
 
-  const setOutPointToCurrent = useCallback(() => {
+  const setOutPointToCurrent = () => {
     handleOutPointChange(previewTime)
-  }, [previewTime, handleOutPointChange])
+  }
 
-  const togglePlayPause = useCallback(() => {
+  const togglePlayPause = () => {
     const video = videoRef.current
     if (!video) return
 
@@ -197,9 +191,9 @@ export function VideoTrimDialog({ open, onOpenChange }: VideoTrimDialogProps) {
       video.pause()
       setIsPlaying(false)
     }
-  }, [inPoint])
+  }
 
-  const handleTrim = useCallback(async () => {
+  const handleTrim = async () => {
     if (!currentProject?.videoPath) return
 
     setIsTrimming(true)
@@ -247,13 +241,7 @@ export function VideoTrimDialog({ open, onOpenChange }: VideoTrimDialogProps) {
     } finally {
       setIsTrimming(false)
     }
-  }, [
-    currentProject?.videoPath,
-    inPoint,
-    outPoint,
-    onOpenChange,
-    overwriteOriginal,
-  ])
+  }
 
   const videoSrc = currentProject?.videoPath
     ? convertFileSrc(currentProject.videoPath)

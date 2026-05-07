@@ -108,7 +108,7 @@ fn init_quick_pane_standard(app: &AppHandle) -> Result<(), String> {
 
     log::debug!("Creating quick pane as standard window");
 
-    WebviewWindowBuilder::new(
+    let _window = WebviewWindowBuilder::new(
         app,
         QUICK_PANE_LABEL,
         WebviewUrl::App("quick-pane.html".into()),
@@ -124,6 +124,16 @@ fn init_quick_pane_standard(app: &AppHandle) -> Result<(), String> {
     .center()
     .build()
     .map_err(|e| format!("Failed to create quick pane window: {e}"))?;
+
+    // Windows: `visible(false)` is unreliable when combined with
+    // `transparent(true)` + `always_on_top(true)` — WebView2 briefly shows
+    // the window during creation and on some machines it stays visible
+    // (users see a stray "Enter text..." popup at app launch). Force-hide
+    // once the window object is in hand to guarantee invisibility.
+    #[cfg(target_os = "windows")]
+    if let Err(e) = _window.hide() {
+        log::warn!("Failed to hide quick pane after creation: {e}");
+    }
 
     log::info!("Quick pane window created (hidden)");
     Ok(())

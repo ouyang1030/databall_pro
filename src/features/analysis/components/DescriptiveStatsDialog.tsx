@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { PieChart, GitMerge, AlertCircle } from 'lucide-react'
 import {
@@ -88,8 +88,8 @@ export function DescriptiveStatsDialog({
   const [mergeLoops, setMergeLoops] = useState(true)
   const [maxGapSec, setMaxGapSec] = useState(60)
 
-  // Memoized filtered annotations based on time scope
-  const filteredAnnotations = useMemo(() => {
+  // Filtered annotations based on time scope
+  const filteredAnnotations = (() => {
     const range = getTimeRangeSeconds(timeScope)
     if (!range) return annotations
 
@@ -98,26 +98,22 @@ export function DescriptiveStatsDialog({
       const annStartSec = ann.startFrame / fps
       return annStartSec >= startSec && annStartSec < endSec
     })
-  }, [annotations, timeScope, fps])
+  })()
 
   // Sunburst data
-  const sunburstData = useMemo(() => {
-    return buildSunburstData(filteredAnnotations, metric)
-  }, [filteredAnnotations, metric])
+  const sunburstData = buildSunburstData(filteredAnnotations, metric)
 
   // Sankey data
-  const sankeyData = useMemo(() => {
-    return buildSankeyData(
-      filteredAnnotations,
-      maxGapSec,
-      fps,
-      sankeyLevel,
-      mergeLoops
-    )
-  }, [filteredAnnotations, maxGapSec, fps, sankeyLevel, mergeLoops])
+  const sankeyData = buildSankeyData(
+    filteredAnnotations,
+    maxGapSec,
+    fps,
+    sankeyLevel,
+    mergeLoops
+  )
 
   // Extract color mapping from Code Window Layout
-  const colorMap = useMemo(() => {
+  const colorMap = (() => {
     const map: Record<string, string> = {}
     if (!layout) return map
     for (const btn of layout.buttons) {
@@ -127,7 +123,7 @@ export function DescriptiveStatsDialog({
       if (btn.label && !map[btn.label]) map[btn.label] = btn.color
     }
     return map
-  }, [layout])
+  })()
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

@@ -4,7 +4,7 @@
  * Renders the timeline scrubber and playback controls.
  * Allows seeking through the video by frame.
  */
-import { useState, useRef, useCallback, useEffect } from 'react'
+import { useState, useRef, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import { useProjectStore } from '@/shared/stores/projectStore' // Added
@@ -24,6 +24,8 @@ import { Button } from '@/components/ui/button'
 import { ClipPreviewDialog } from '@/features/annotation/components/ClipPreviewDialog'
 import { GapLayer } from './GapLayer'
 import type { Annotation } from '@/lib/bindings'
+import { commands } from '@/lib/tauri-bindings'
+import { logger } from '@/lib/logger'
 import { toast } from 'sonner'
 
 export function TimelinePanel() {
@@ -52,7 +54,7 @@ export function TimelinePanel() {
   // =========================================================================
   // Story 6-1: Auto-Save & Session Recovery
   // =========================================================================
-  const { currentProject } = useProjectStore()
+  const currentProject = useProjectStore(state => state.currentProject)
   const currentFrame = usePlaybackStore(state => state.currentFrame)
   const fps = usePlaybackStore(state => state.fps)
   const seekToFrame = usePlaybackStore(state => state.seekToFrame)
@@ -63,8 +65,13 @@ export function TimelinePanel() {
 
   useEffect(() => {
     if (currentProject && currentProject.id !== restoredRef.current) {
-      // Restore Zoom
+      // Restore Zoom from saved project state. This is the legitimate "sync
+      // React state from an external source on identity change" pattern that
+      // useEffect exists for; the set-state-in-effect rule's auto-fix
+      // (render-phase prevState comparison) doesn't fit because we also
+      // need to call seekToFrame and toast below.
       if (currentProject.lastZoom) {
+        // eslint-disable-next-line react-hooks/set-state-in-effect
         setZoomLevel(currentProject.lastZoom)
       }
 
@@ -89,14 +96,14 @@ export function TimelinePanel() {
 
     const saveState = setTimeout(() => {
       const currentTime = currentFrame / fps
-      // Use invoke directly until bindings are regenerated
-      import('@tauri-apps/api/core').then(({ invoke }) => {
-        invoke('update_project_state', {
-          projectDir: currentProject.projectDir,
-          videoTime: currentTime,
-          zoom: zoomLevel,
-        }).catch((e: unknown) => console.error('Auto-save failed:', e))
-      })
+      commands
+        .updateProjectState(currentProject.projectDir, currentTime, zoomLevel)
+        .then(result => {
+          if (result.status === 'error') {
+            logger.error('Auto-save failed', { error: result.error })
+          }
+        })
+        .catch((e: unknown) => logger.error('Auto-save threw', { error: e }))
     }, 2000) // Debounce 2s
 
     return () => clearTimeout(saveState)
@@ -151,10 +158,10 @@ export function TimelinePanel() {
   }
 
   // Double-click on clip to open edit/preview dialog
-  const handleClipDoubleClick = useCallback((annotation: Annotation) => {
+  const handleClipDoubleClick = (annotation: Annotation) => {
     setSelectedClipAnnotation(annotation)
     setClipPreviewOpen(true)
-  }, [])
+  }
 
   return (
     <div className="flex flex-col h-full w-full bg-zinc-950 border-t border-zinc-800">

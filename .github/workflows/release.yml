@@ -94,6 +94,10 @@ jobs:
           # Windows code signing
           TAURI_SIGNING_CERTIFICATE: ${{ secrets.WINDOWS_SIGNING_CERTIFICATE }}
           TAURI_SIGNING_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_SIGNING_CERTIFICATE_PASSWORD }}
+          # Keep frontend logs in shipped builds so users can capture
+          # diagnostics from DevTools (Code Window project-load issues etc.).
+          # Remove this line once the Windows Code Window bug is resolved.
+          VITE_ENABLE_LOGS: 'true'
         with:
           tagName: ${{ github.ref_name || inputs.version }}
           releaseName: 'Databallpro ${{ github.ref_name || inputs.version }}'

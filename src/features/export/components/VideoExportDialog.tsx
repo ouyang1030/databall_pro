@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   Dialog,
@@ -109,12 +109,11 @@ export function VideoExportDialog({
   const [progress, setProgress] = useState(0)
 
   // Get unique categories and subcategories
-  const categories = useMemo(() => {
-    const cats = new Set(annotations.map(a => a.category))
-    return Array.from(cats).sort()
-  }, [annotations])
+  const categories = Array.from(
+    new Set(annotations.map(a => a.category))
+  ).sort()
 
-  const subcategories = useMemo(() => {
+  const subcategories = (() => {
     if (selectedCategory === 'all') return []
     const subcats = new Set(
       annotations
@@ -123,18 +122,18 @@ export function VideoExportDialog({
         .filter(s => s !== '')
     )
     return Array.from(subcats).sort()
-  }, [annotations, selectedCategory])
+  })()
 
   // Calculate counts
-  const categoryCounts = useMemo(() => {
+  const categoryCounts = (() => {
     const counts = new Map<string, number>()
     annotations.forEach(a => {
       counts.set(a.category, (counts.get(a.category) || 0) + 1)
     })
     return counts
-  }, [annotations])
+  })()
 
-  const subcategoryCounts = useMemo(() => {
+  const subcategoryCounts = (() => {
     const counts = new Map<string, number>()
     annotations
       .filter(
@@ -146,23 +145,21 @@ export function VideoExportDialog({
         }
       })
     return counts
-  }, [annotations, selectedCategory])
+  })()
 
   // Filter annotations based on selection
-  const filteredAnnotations = useMemo(() => {
-    return annotations
-      .filter(a => {
-        if (selectedCategory !== 'all' && a.category !== selectedCategory)
-          return false
-        if (
-          selectedSubcategory !== 'all' &&
-          a.subcategory !== selectedSubcategory
-        )
-          return false
-        return true
-      })
-      .sort((a, b) => a.startFrame - b.startFrame)
-  }, [annotations, selectedCategory, selectedSubcategory])
+  const filteredAnnotations = annotations
+    .filter(a => {
+      if (selectedCategory !== 'all' && a.category !== selectedCategory)
+        return false
+      if (
+        selectedSubcategory !== 'all' &&
+        a.subcategory !== selectedSubcategory
+      )
+        return false
+      return true
+    })
+    .sort((a, b) => a.startFrame - b.startFrame)
 
   // Reset filters when dialog opens
   const handleOpenChange = (newOpen: boolean) => {

@@ -8,7 +8,7 @@
  *  - Fixed-DPI canvas for crisp PNG export (right-click → copy / save)
  *  - Direction arrow indicating attack direction
  */
-import { useState, useEffect, useRef, useMemo, useCallback } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   Dialog,
@@ -40,6 +40,10 @@ import { logger } from '@/lib/logger'
 import { useProjectStore } from '@/shared/stores/projectStore'
 import { useAnnotationTimeFilter } from '../hooks/useAnnotationTimeFilter'
 import { AnnotationFilterSelects } from './AnnotationFilterSelects'
+import { Image } from '@tauri-apps/api/image'
+import { writeImage } from '@tauri-apps/plugin-clipboard-manager'
+import { save } from '@tauri-apps/plugin-dialog'
+import { mkdir, writeFile } from '@tauri-apps/plugin-fs'
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -84,7 +88,7 @@ export function PlayerHeatmapDialog({
 
   // ── Derive unique players ──────────────────────────────────────────────────
 
-  const playerList = useMemo(() => {
+  const playerList = (() => {
     const map = new Map<string, { playerId: string; teamId: string }>()
     for (const f of frames) {
       for (const p of f.players) {
@@ -99,8 +103,14 @@ export function PlayerHeatmapDialog({
       return a.playerId.localeCompare(b.playerId)
     })
     return arr
-  }, [frames])
+  })()
 
+  // useMemo / useCallback retained: `isHome` is referenced by the
+  // metrics-rendering effect's deps below, and React Compiler can only
+  // preserve memoization here if the dep chain (teamIds → homeTeamId →
+  // isHome) is itself memoised. Removing any of these wrappers makes
+  // Compiler bail out on the surrounding component with
+  // `react-compiler/react-compiler`.
   const teamIds = useMemo(
     () => [...new Set(playerList.map(p => p.teamId))].sort(),
     [playerList]
@@ -120,9 +130,9 @@ export function PlayerHeatmapDialog({
 
   // ── Collect player points ─────────────────────────────────────────────────
 
-  // React Compiler handles memoization; useMemo kept for expensive O(frames*players) iteration
-  const playerPoints = useMemo(() => {
-    if (selectedPlayer === 'none' || frames.length === 0) return []
+  const playerPoints = (() => {
+    if (selectedPlayer === 'none' || frames.length === 0)
+      return [] as { x: number; y: number }[]
 
     const [teamId, playerId] = selectedPlayer.split('__')
     const timeRanges = computeTimeRanges()
@@ -146,7 +156,7 @@ export function PlayerHeatmapDialog({
     }
 
     return pts
-  }, [frames, selectedPlayer, computeTimeRanges])
+  })()
 
   // ── Canvas rendering ──────────────────────────────────────────────────────
 
@@ -394,10 +404,7 @@ export function PlayerHeatmapDialog({
     try {
       const bytes = await canvasToUint8Array()
       if (!bytes) return
-      const { Image } = await import('@tauri-apps/api/image')
       const image = await Image.fromBytes(bytes)
-      const { writeImage } =
-        await import('@tauri-apps/plugin-clipboard-manager')
       await writeImage(image)
       toast.success(t('toast.success.heatmapCopied'))
     } catch (err) {
@@ -420,7 +427,6 @@ export function PlayerHeatmapDialog({
         defaultPath = `${currentProject.projectDir}/outputs/${fileName}`
       }
 
-      const { save } = await import('@tauri-apps/plugin-dialog')
       const path = await save({
         filters: [
           { name: t('analysis.heatmap.pngFilter'), extensions: ['png'] },
@@ -430,7 +436,6 @@ export function PlayerHeatmapDialog({
       if (!path) return
 
       // Ensure parent directory exists
-      const { mkdir, writeFile } = await import('@tauri-apps/plugin-fs')
       const dir = path.substring(0, path.lastIndexOf('/'))
       if (dir)
         await mkdir(dir, { recursive: true }).catch(() => {
@@ -448,6 +453,7 @@ export function PlayerHeatmapDialog({
   // Reset filters when dialog closes
   useEffect(() => {
     if (!open) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setSelectedPlayer('none')
       setBandwidth(3)
       resetFilters()

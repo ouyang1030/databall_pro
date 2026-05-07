@@ -17,6 +17,7 @@ import { useProjectStore } from '@/shared/stores/projectStore'
 import { logger } from '@/lib/logger'
 import { getPlatform } from '@/hooks/use-platform'
 import { openCodeWindow } from '@/lib/code-window'
+import { pickAndOpenProject, closeCurrentProject } from '@/lib/project-actions'
 
 const APP_NAME = 'Databallpro'
 
@@ -282,12 +283,10 @@ function handleNewProject(): void {
 
 async function handleOpenProject(): Promise<void> {
   logger.info('Open Project menu item clicked')
-  const { pickAndOpenProject } = await import('@/lib/project-actions')
   await pickAndOpenProject()
 }
 
 async function handleCloseProject(): Promise<void> {
   logger.info('Close Project menu item clicked')
-  const { closeCurrentProject } = await import('@/lib/project-actions')
   await closeCurrentProject()
 }

@@ -1,4 +1,4 @@
-import { useEffect, useCallback, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   Lock,
@@ -50,7 +50,7 @@ export function CodeWindowPanel({
 
   const projectDir = currentProject?.projectDir
 
-  const handleTogglePin = useCallback(async () => {
+  const handleTogglePin = async () => {
     try {
       const next = !isPinned
       await getCurrentWindow().setAlwaysOnTop(next)
@@ -58,9 +58,9 @@ export function CodeWindowPanel({
     } catch (err) {
       logger.error('Failed to toggle pin', { error: err })
     }
-  }, [isPinned])
+  }
 
-  const handleToggleEmbed = useCallback(async () => {
+  const handleToggleEmbed = async () => {
     try {
       if (embedded) {
         // Embedded → standalone: clear embed flag and reopen standalone window
@@ -74,7 +74,7 @@ export function CodeWindowPanel({
     } catch (err) {
       logger.error('Failed to toggle embed', { error: err })
     }
-  }, [embedded])
+  }
 
   // Listen for playback sync from main window (currentFrame) — standalone only
   useEffect(() => {
@@ -149,7 +149,7 @@ export function CodeWindowPanel({
     return () => clearTimeout(timer)
   }, [isDirty, projectDir, layout, embedded])
 
-  const handleAddButton = useCallback(() => {
+  const handleAddButton = () => {
     const newButton = {
       id: crypto.randomUUID(),
       label: 'New Code',
@@ -165,17 +165,17 @@ export function CodeWindowPanel({
       zIndex: 0,
     }
     useCodeWindowStore.getState().addButton(newButton)
-  }, [])
+  }
 
-  const handleLoadTemplate = useCallback(async () => {
+  const handleLoadTemplate = async () => {
     if (!projectDir) return
     const store = useCodeWindowStore.getState()
     store.setLayout(DEFAULT_CODE_WINDOW_LAYOUT)
     await store.saveLayout(projectDir)
     emitLayoutChanged({ projectDir })
-  }, [projectDir])
+  }
 
-  const handleToggleButton = useCallback((buttonId: string) => {
+  const handleToggleButton = (buttonId: string) => {
     const { pendingButtonId, pendingAnnotationId, setPending, clearPending } =
       useCodeWindowStore.getState()
     const { layout } = useCodeWindowStore.getState()
@@ -254,13 +254,13 @@ export function CodeWindowPanel({
         frame: currentFrame,
       })
     }
-  }, [])
+  }
 
-  const handleCanvasClick = useCallback(() => {
+  const handleCanvasClick = () => {
     if (isEditMode) {
       useCodeWindowStore.getState().selectButton(null)
     }
-  }, [isEditMode])
+  }
 
   if (!currentProject) {
     return (

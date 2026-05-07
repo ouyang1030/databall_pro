@@ -140,12 +140,27 @@ pub fn run() {
 
     app_builder
         .plugin(tauri_plugin_fs::init())
+        // KNOWN SECURITY DEBT — `tauri.conf.json` `assetProtocol.scope` and
+        // `capabilities/default.json` `fs:scope` both include a wildcard `**`
+        // entry. This was added as a pragmatic fix for Windows video reload
+        // (asset protocol scope mismatch) and for tracking-data CSV imports
+        // landing outside `$HOME`. The wildcard grants the app/webview the
+        // ability to read any file the OS user can read.
+        //
+        // TODO: replace `**` with runtime scope extension. When the user picks
+        // a video / project / tracking CSV via the Tauri dialog, call
+        // `tauri_plugin_fs::scope::Scope::allow_directory(...)` (or the asset
+        // protocol equivalent) to authorise that specific path. The
+        // `persisted-scope` plugin will then store the grant on disk and
+        // restore it on next launch — covering the second-open scenario
+        // without leaving a wide-open scope at rest.
         .plugin(tauri_plugin_persisted_scope::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_os::init())
         .manage(db::DuckDb::new())
+        .manage(db::SqliteDb::new())
         .manage(commands::live::LiveStreamManager::new())
         .setup(|app| {
             log::info!("Application starting up");
@@ -203,6 +218,31 @@ pub fn run() {
                 }
             }
 
+            // Windows + Linux: closing the main window must exit the entire
+            // process. Otherwise the hidden quick-pane window keeps the
+            // process alive in the background; the next launch is intercepted
+            // by tauri-plugin-single-instance, which recreates the main
+            // window inside the zombie process — producing a white,
+            // unresponsive UI until the user kills the leftover process from
+            // Task Manager / `pkill`. macOS deliberately keeps the process
+            // alive after window close (the Reopen event handles re-show
+            // when the user clicks the dock icon); other desktops expect
+            // window-close == quit.
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
+            {
+                if let Some(window) = app.get_webview_window("main") {
+                    let app_handle = app.handle().clone();
+                    window.on_window_event(move |event| {
+                        if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
+                            log::info!(
+                                "Main window close requested, exiting app to avoid zombie process"
+                            );
+                            app_handle.exit(0);
+                        }
+                    });
+                }
+            }
+
             Ok(())
         })
         .invoke_handler(builder.invoke_handler())
@@ -228,6 +268,12 @@ pub fn run() {
 
                 // Close DuckDB connection
                 if let Some(db) = app_handle.try_state::<db::DuckDb>() {
+                    db.close();
+                }
+
+                // Close SQLite connection (mirror DuckDB cleanup so the WAL
+                // is checkpointed and file handles released cleanly).
+                if let Some(db) = app_handle.try_state::<db::SqliteDb>() {
                     db.close();
                 }
 

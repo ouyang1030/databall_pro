@@ -210,7 +210,7 @@ export function AppHeader() {
   return (
     <header
       data-tauri-drag-region
-      className="flex h-10 items-center justify-between border-b border-zinc-800 bg-zinc-900/50 px-3 select-none"
+      className="flex h-9 items-center justify-between border-b border-zinc-800 bg-zinc-900/50 px-3 select-none"
     >
       {/* Left Group */}
       <div className="flex items-center" data-tauri-drag-region>

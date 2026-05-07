@@ -19,6 +19,7 @@ import { ProjectLocationField } from './ProjectLocationField'
 import { getPlatform } from '@/hooks/use-platform'
 import { commands } from '@/lib/tauri-bindings'
 import type { CameraDevice, CaptureSource } from '@/lib/bindings'
+import { mkdir } from '@tauri-apps/plugin-fs'
 import { logger } from '@/lib/logger'
 
 type SourceTab = 'network' | 'device'
@@ -51,9 +52,9 @@ export function NewLiveProjectDialog() {
   const [isStartingCapture, setIsStartingCapture] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  // Memoized so the discovery effect below has a stable dep. Functional
-  // setSelectedDeviceId reads the latest selection without forcing
-  // selectedDeviceId into this callback's deps.
+  // useCallback retained: referenced by the tab-change effect's deps below.
+  // Functional setSelectedDeviceId reads the latest selection without
+  // forcing selectedDeviceId into this function's deps.
   const discoverDevices = useCallback(async () => {
     setIsDiscovering(true)
     setError(null)
@@ -141,7 +142,6 @@ export function NewLiveProjectDialog() {
 
     try {
       // 1. Create the project directory if it doesn't exist
-      const { mkdir } = await import('@tauri-apps/plugin-fs')
       try {
         await mkdir(projectDir, { recursive: true })
       } catch (e) {

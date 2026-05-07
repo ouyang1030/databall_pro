@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import type { SunburstNode } from '../utils/stats'
 import {
   Tooltip,
@@ -146,7 +146,7 @@ export function SunburstChart({
 
   const activeNode = zoomPath[zoomPath.length - 1] ?? data
 
-  const slices = useMemo(() => {
+  const slices = (() => {
     const list: Slice[] = []
     const baseRadius = Math.min(width, height) / 2
     const centerRadius = baseRadius * INNER_RADIUS_RATIO
@@ -207,7 +207,7 @@ export function SunburstChart({
 
     traverse(activeNode, 0, Math.PI * 2, 0, 0)
     return list
-  }, [activeNode, width, height])
+  })()
 
   const handleSliceClick = (slice: Slice) => {
     // Only drill down if it has children

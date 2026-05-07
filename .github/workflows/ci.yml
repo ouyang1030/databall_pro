@@ -59,8 +59,6 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
-      # Free ~25GB by removing pre-installed toolchains we don't need.
-      # DuckDB debug builds are very large and the default runner only has ~14GB free.
       - name: Free disk space
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL

@@ -25,7 +25,7 @@ export default defineConfig(async () => ({
     },
   },
   build: {
-    chunkSizeWarningLimit: 600, // Prevent warnings for template's bundled components
+    chunkSizeWarningLimit: 2500, // Prevent warnings for large bundles (fine for Tauri local apps)
     rollupOptions: {
       input: {
         main: resolve(__dirname, 'index.html'),
