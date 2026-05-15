@@ -131,10 +131,10 @@ extern "C" fn did_finish_launching(this: &Object, _: Sel, _: id) {
 
 // PID of the host app's active FFmpeg child, published as a `#[no_mangle]`
 // `AtomicI32` by `research_lib::commands::live`. We reference it as an extern
-// static so we can SIGKILL the camera-capturing process from inside
+// static so we can signal the camera-capturing process from inside
 // `applicationWillTerminate` — BEFORE AppKit reaches `exit()`, which on
 // modern macOS may skip `libc::atexit` handlers entirely and leave the
-// camera pinned until login-out.
+// camera pinned until logout.
 //
 // This coupling is intentional: tao is vendored in-tree specifically for
 // this app, so wiring in a host symbol here is safer than hoping atexit
@@ -146,14 +146,25 @@ extern "C" {
 extern "C" fn application_will_terminate(_: &Object, _: Sel, _: id) {
   trace!("Triggered `applicationWillTerminate`");
 
-  // Kill any live-capture child NOW — before NSApplication reaches exit()
-  // and the process image starts being torn down. Keep this signal-safe:
-  // one atomic swap + one libc::kill. No allocations, no Rust panics.
+  // Signal the live-capture child NOW — before NSApplication reaches
+  // exit() and the process image starts being torn down. Keep this
+  // signal-safe: one atomic swap + one libc::kill. No allocations, no
+  // Rust panics.
+  //
+  // SIGTERM (not SIGKILL): FFmpeg's default signal handler responds to
+  // SIGTERM the same way it responds to `q` on stdin — it flushes the
+  // current packet, writes the trailing `moov` atom, runs the
+  // `+faststart` second pass, then exits. SIGKILL skips all of that
+  // and leaves a moov-less MP4 (the symptom that surfaced as
+  // "MEDIA_ERR_SRC_NOT_SUPPORTED / code 4" on Cmd+Q paths). We don't
+  // wait for FFmpeg to actually finish — the host process exits a
+  // moment later and FFmpeg is reparented to launchd / init, which is
+  // happy to host it until it cleans up.
   unsafe {
     use std::sync::atomic::Ordering;
     let pid = DBP_FFMPEG_PID.swap(0, Ordering::SeqCst);
     if pid > 0 {
-      libc::kill(pid, libc::SIGKILL);
+      libc::kill(pid, libc::SIGTERM);
     }
   }
 

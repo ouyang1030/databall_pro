@@ -30,8 +30,22 @@ let reconnectInFlight = false
 
 /**
  * Attempt to restart the HLS live capture after an unexpected interruption.
- * Creates a new recording segment on each attempt; the HLS URL changes when
- * a new session is started, so hls.js reloads automatically via store update.
+ *
+ * Reuses the **original** recording path from the live store so the
+ * project's `videoPath` reference stays valid — previously we minted a
+ * fresh `live_${newTimestamp}.mp4` on each attempt, which left the
+ * project pointing at the now-stale original file (typically 0 bytes
+ * if FFmpeg died before its first keyframe fragment landed). The
+ * trade-off is that any frames captured *between* the crash and the
+ * successful reconnect are lost — fragmented MP4 has no in-place
+ * append, so reopening the file truncates it. Stability of the project
+ * file path is worth more than partial preservation of an already
+ * crashed session.
+ *
+ * The HLS playlist still gets a new temp dir (separate from the MP4),
+ * so the timeline resets to 0 on each reconnect. Fixing that would
+ * require concatenating playlists across sessions, which we don't yet
+ * have plumbing for; leaving that as a known limitation.
  */
 async function attemptReconnect(interruptReason: string): Promise<void> {
   if (reconnectInFlight) {
@@ -42,9 +56,19 @@ async function attemptReconnect(interruptReason: string): Promise<void> {
   try {
     for (let attempt = 0; attempt < MAX_RECONNECT_ATTEMPTS; attempt++) {
       const store = useLiveStore.getState()
-      const { captureSource, recordingDir } = store
+      const { captureSource, recordingPath, recordingDir } = store
 
-      if (!captureSource || !recordingDir) {
+      // We need the source (to know what to reconnect to) and the
+      // original recording path (so the project's videoPath stays
+      // valid). recordingDir is kept as a defensive fallback for any
+      // older session that managed to lose recordingPath.
+      const targetPath =
+        recordingPath ??
+        (recordingDir
+          ? `${recordingDir}/live_${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}.mp4`
+          : null)
+
+      if (!captureSource || !targetPath) {
         store.setError(interruptReason)
         return
       }
@@ -54,7 +78,7 @@ async function attemptReconnect(interruptReason: string): Promise<void> {
       store.incrementReconnectAttempts()
 
       logger.info(
-        `Live reconnect attempt ${attempt + 1}/${MAX_RECONNECT_ATTEMPTS} in ${delayMs}ms`
+        `Live reconnect attempt ${attempt + 1}/${MAX_RECONNECT_ATTEMPTS} in ${delayMs}ms (target: ${targetPath})`
       )
       await new Promise<void>(resolve => setTimeout(resolve, delayMs))
 
@@ -63,15 +87,19 @@ async function attemptReconnect(interruptReason: string): Promise<void> {
       if (useLiveStore.getState().status !== 'reconnecting') return
 
       try {
-        const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
         const result = await commands.startLiveCapture(
           captureSource,
-          `${recordingDir}/live_${ts}.mp4`
+          targetPath
         )
         if (result.status === 'ok') {
           const s = result.data
+          // s.recording_path matches targetPath (the backend uses the
+          // canonical form of the input path), so this preserves the
+          // project's videoPath linkage.
           useLiveStore.getState().setSession(s.hls_url, s.recording_path)
-          logger.info('Live capture reconnected successfully')
+          logger.info('Live capture reconnected successfully', {
+            recordingPath: s.recording_path,
+          })
           return
         }
         logger.warn(`Reconnect attempt ${attempt + 1} failed`, {
@@ -120,14 +148,26 @@ export function LiveVideoPlayer({ videoRef, ...props }: LiveVideoPlayerProps) {
     logger.info('LiveVideoPlayer: attaching hls.js', { hlsUrl })
 
     const hls = new Hls({
-      // DVR: expose the full recorded history as a seekable timeline
+      // DVR: expose the full recorded history as a seekable timeline.
       liveDurationInfinity: false, // finite growing duration → scrubber works
       backBufferLength: 3600, // keep 1 h in memory buffer
       liveBackBufferLength: 3600,
       maxBufferLength: 30,
-      // Latency: stay 1 segment (~2 s) behind live edge
+      // Initial latency: enter playback ~1 segment (~2 s) behind live edge.
+      // This only governs WHERE we start when first attaching; once the
+      // user scrubs back the position is theirs to control.
       liveSyncDurationCount: 1,
-      liveMaxLatencyDurationCount: 3,
+      // Disable hls.js's "you're too far behind live, snap forward"
+      // auto-seek. The default behaviour (`liveMaxLatencyDurationCount:
+      // 3`) jerked the user back to the live edge ~6 s after they
+      // clicked an older frame in the timeline, defeating the entire
+      // point of DVR. Setting this to Infinity lets the user sit at any
+      // point in the recorded buffer; if they want the live edge again
+      // they can click the "Jump to Live" button (which still works).
+      // Note: forward playback through new segments still happens
+      // naturally — this flag only controls the forced catch-up seek,
+      // not normal frame progression.
+      liveMaxLatencyDurationCount: Infinity,
       // Retry on network hiccups
       manifestLoadingMaxRetry: 20,
       manifestLoadingRetryDelay: 1000,
@@ -280,9 +320,20 @@ export function LiveVideoPlayer({ videoRef, ...props }: LiveVideoPlayerProps) {
        * Mirrors the styling already used by the file-based <video> in
        * VideoPanel so live and recorded modes look identical.
        */}
+      {/*
+       * No hardcoded `muted` attribute — users want to hear the source
+       * audio (commentary on a match feed, capture-card HDMI audio,
+       * etc.). The `muted` attribute used to be set here as a workaround
+       * for WebKit's autoplay policy (browsers only allow programmatic
+       * play() when the video is muted or after a user gesture), but
+       * Tauri's WKWebView is more permissive and the MANIFEST_PARSED
+       * play() call catches NotAllowedError if it ever does come back
+       * — in that case the user can press Space / click the video to
+       * resume manually. The context-menu Mute toggle is still
+       * available if they want to silence playback intentionally.
+       */}
       <video
         ref={videoRef}
-        muted
         playsInline
         className="max-h-full max-w-full object-contain"
         {...props}

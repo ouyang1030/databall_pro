@@ -179,8 +179,28 @@ impl SqliteDb {
             // Apply each pending migration inside its own transaction so
             // partial failures don't leave the schema_version table out
             // of sync with the actual schema.
+            //
+            // Legacy guard: pre-versioning installs (and intermediate
+            // releases that recorded only v1–v4) may already have the
+            // `notes` / `tags` / etc. columns from a prior
+            // `pragma_table_info`-gated ALTER block that wasn't reflected
+            // in schema_version. For each ALTER-style migration we check
+            // if its target columns already exist; if yes we record the
+            // version without re-running the SQL, which would otherwise
+            // explode with `duplicate column name`.
             for (version, sql) in MIGRATIONS {
                 if *version > current_version {
+                    if migration_columns_already_present(conn, *version)? {
+                        log::info!(
+                            "SQLite migration v{} already satisfied (columns present) — recording",
+                            version
+                        );
+                        conn.execute(
+                            "INSERT OR IGNORE INTO schema_version (version, applied_at) VALUES (?1, ?2)",
+                            rusqlite::params![version, now_iso8601()],
+                        )?;
+                        continue;
+                    }
                     log::info!("Applying SQLite migration v{}", version);
                     let tx = conn.transaction()?;
                     tx.execute_batch(sql)?;
@@ -196,6 +216,63 @@ impl SqliteDb {
             Ok(())
         })
     }
+}
+
+/// Maps each ALTER-style migration to the column(s) it adds, so we can
+/// detect which migrations a legacy (pre-versioning) DB has already
+/// applied. v1–v4 only run `CREATE TABLE/INDEX IF NOT EXISTS`, so they
+/// are always safe to re-run and don't need to appear here.
+///
+/// `&[(&str, &str)]` = list of `(table, column)` pairs that must ALL be
+/// present for the version to count as applied. Multi-column migrations
+/// (v8, v9) require every column — otherwise re-running the migration
+/// would partially fail with `duplicate column name`.
+const LEGACY_COLUMN_CHECKS: &[(i32, &[(&str, &str)])] = &[
+    (5, &[("annotations", "notes")]),
+    (6, &[("annotations", "tags")]),
+    (7, &[("annotations", "clip_path")]),
+    (
+        8,
+        &[("projects", "last_video_time"), ("projects", "last_zoom")],
+    ),
+    (
+        9,
+        &[
+            ("projects", "description"),
+            ("projects", "author"),
+            ("projects", "keywords"),
+        ],
+    ),
+    (10, &[("projects", "tracking_file_hash")]),
+    (11, &[("projects", "drift_rate")]),
+    (12, &[("projects", "tracking_epoch")]),
+];
+
+/// Returns true if migration `version` is an ALTER-style migration whose
+/// target columns are *all* already present on disk. Used by the migrator
+/// to skip the SQL (which would fail with `duplicate column name`) and
+/// just record the version in `schema_version`.
+///
+/// v1–v4 (table/index creation, all `IF NOT EXISTS`) and unknown
+/// versions return false — they are safe to re-run as-is, so the gate
+/// shouldn't divert them.
+fn migration_columns_already_present(conn: &Connection, version: i32) -> AppResult<bool> {
+    let Some((_, columns)) = LEGACY_COLUMN_CHECKS.iter().find(|(v, _)| *v == version) else {
+        return Ok(false);
+    };
+    for (table, col) in *columns {
+        let count: i32 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info(?1) WHERE name = ?2",
+                rusqlite::params![table, col],
+                |row| row.get(0),
+            )
+            .unwrap_or(0);
+        if count == 0 {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// ISO-8601 UTC timestamp, e.g. `2024-05-08T12:34:56.789+00:00`.
@@ -542,6 +619,297 @@ mod tests {
             .expect("second connect to same path must succeed (regression)");
         db.init_schema()
             .expect("schema init after reconnect must succeed");
+    }
+
+    #[test]
+    fn test_legacy_db_with_all_columns_backfills_schema_version() {
+        // Regression for: legacy install (pre-versioned-migrator) has the
+        // full schema — including `annotations.notes` — but no
+        // schema_version table. The old migrator re-ran v5's bare
+        // `ALTER TABLE annotations ADD COLUMN notes` and crashed with
+        // "duplicate column name: notes", which aborted open_project and
+        // surfaced as a toast on Recent-Projects clicks.
+        let dir = tempdir().unwrap();
+        let db_path = dir.path().join("legacy.sqlite");
+
+        // Hand-craft a legacy DB: every column the latest schema needs,
+        // but no schema_version table at all.
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(
+                r#"
+                CREATE TABLE projects (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    video_path TEXT NOT NULL,
+                    scheme_path TEXT,
+                    sync_offset_ms INTEGER DEFAULT 0,
+                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+                    last_video_time REAL DEFAULT 0.0,
+                    last_zoom REAL DEFAULT 20.0,
+                    description TEXT,
+                    author TEXT,
+                    keywords TEXT,
+                    tracking_file_hash TEXT,
+                    drift_rate REAL DEFAULT 1.0,
+                    tracking_epoch REAL DEFAULT 0.0
+                );
+                CREATE TABLE annotations (
+                    id TEXT PRIMARY KEY,
+                    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                    category TEXT NOT NULL,
+                    subcategory TEXT,
+                    label TEXT,
+                    start_frame INTEGER NOT NULL,
+                    end_frame INTEGER,
+                    coder_id TEXT NOT NULL,
+                    scheme_version TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+                    notes TEXT,
+                    tags TEXT,
+                    clip_path TEXT
+                );
+                CREATE TABLE undo_stack (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                    action_type TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+                );
+                CREATE TABLE auto_save (
+                    project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+                    last_save_at TEXT NOT NULL,
+                    session_start_at TEXT NOT NULL
+                );
+                "#,
+            )
+            .unwrap();
+        }
+
+        // init_schema must succeed without re-running v5's ALTER.
+        let db = SqliteDb::new();
+        db.connect(&db_path).unwrap();
+        db.init_schema()
+            .expect("legacy DB with notes column must not trip duplicate-column ALTER");
+
+        // schema_version should now be backfilled to the latest known
+        // migration so subsequent opens are no-ops.
+        let target_version = MIGRATIONS.last().map(|(v, _)| *v).unwrap();
+        let stored: i32 = db
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT COALESCE(MAX(version), 0) FROM schema_version",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(|e| AppError::Database(e.to_string()))
+            })
+            .unwrap();
+        assert_eq!(
+            stored, target_version,
+            "legacy DB with full schema should be backfilled to latest version"
+        );
+
+        // Re-opening should remain a no-op.
+        db.init_schema()
+            .expect("second init_schema on backfilled legacy DB must succeed");
+    }
+
+    #[test]
+    fn test_legacy_db_with_v1_to_v4_recorded_and_notes_present() {
+        // Real-world regression seen in the field (log: current_version=4,
+        // then v5 ALTER explodes with `duplicate column name: notes`).
+        //
+        // An intermediate release wrote schema_version rows for v1..v4
+        // but the `annotations` table already had `notes`/`tags`/etc.
+        // from a still-earlier code path that hadn't been re-recorded.
+        // The migrator must detect the column already exists and skip
+        // the bare ADD COLUMN.
+        let dir = tempdir().unwrap();
+        let db_path = dir.path().join("v4-and-notes.sqlite");
+
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(
+                r#"
+                CREATE TABLE schema_version (
+                    version INTEGER PRIMARY KEY,
+                    applied_at TEXT NOT NULL
+                );
+                INSERT INTO schema_version (version, applied_at) VALUES
+                    (1, '2024-01-01'),
+                    (2, '2024-01-01'),
+                    (3, '2024-01-01'),
+                    (4, '2024-01-01');
+                CREATE TABLE projects (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    video_path TEXT NOT NULL,
+                    scheme_path TEXT,
+                    sync_offset_ms INTEGER DEFAULT 0,
+                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+                );
+                CREATE TABLE annotations (
+                    id TEXT PRIMARY KEY,
+                    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                    category TEXT NOT NULL,
+                    subcategory TEXT,
+                    label TEXT,
+                    start_frame INTEGER NOT NULL,
+                    end_frame INTEGER,
+                    coder_id TEXT NOT NULL,
+                    scheme_version TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+                    notes TEXT,
+                    tags TEXT,
+                    clip_path TEXT
+                );
+                CREATE TABLE undo_stack (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    project_id TEXT NOT NULL,
+                    action_type TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+                );
+                CREATE TABLE auto_save (
+                    project_id TEXT PRIMARY KEY,
+                    last_save_at TEXT NOT NULL,
+                    session_start_at TEXT NOT NULL
+                );
+                "#,
+            )
+            .unwrap();
+        }
+
+        let db = SqliteDb::new();
+        db.connect(&db_path).unwrap();
+        db.init_schema().expect(
+            "v4-recorded DB with pre-existing notes column must not trip duplicate-column ALTER",
+        );
+
+        let target_version = MIGRATIONS.last().map(|(v, _)| *v).unwrap();
+        let stored: i32 = db
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT COALESCE(MAX(version), 0) FROM schema_version",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(|e| AppError::Database(e.to_string()))
+            })
+            .unwrap();
+        assert_eq!(stored, target_version);
+
+        // tracking_epoch (v12, never present before) must have been
+        // actually added by the migrator — confirming the gate skipped
+        // only the duplicate ones, not legitimately-pending ones.
+        let has_tracking_epoch: i32 = db
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT COUNT(*) FROM pragma_table_info('projects') WHERE name = 'tracking_epoch'",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(|e| AppError::Database(e.to_string()))
+            })
+            .unwrap();
+        assert_eq!(has_tracking_epoch, 1);
+    }
+
+    #[test]
+    fn test_legacy_db_partial_columns_resumes_migrations() {
+        // Less common but worth covering: a legacy DB that has, e.g.,
+        // notes/tags/clip_path/last_video_time/last_zoom but stopped at
+        // v8 (no description column). The backfill should claim v8 and
+        // let the migrator pick up from v9 onward without re-adding
+        // last_video_time.
+        let dir = tempdir().unwrap();
+        let db_path = dir.path().join("partial-legacy.sqlite");
+
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(
+                r#"
+                CREATE TABLE projects (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    video_path TEXT NOT NULL,
+                    scheme_path TEXT,
+                    sync_offset_ms INTEGER DEFAULT 0,
+                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+                    last_video_time REAL DEFAULT 0.0,
+                    last_zoom REAL DEFAULT 20.0
+                );
+                CREATE TABLE annotations (
+                    id TEXT PRIMARY KEY,
+                    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                    category TEXT NOT NULL,
+                    subcategory TEXT,
+                    label TEXT,
+                    start_frame INTEGER NOT NULL,
+                    end_frame INTEGER,
+                    coder_id TEXT NOT NULL,
+                    scheme_version TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+                    notes TEXT,
+                    tags TEXT,
+                    clip_path TEXT
+                );
+                CREATE TABLE undo_stack (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    project_id TEXT NOT NULL,
+                    action_type TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+                );
+                CREATE TABLE auto_save (
+                    project_id TEXT PRIMARY KEY,
+                    last_save_at TEXT NOT NULL,
+                    session_start_at TEXT NOT NULL
+                );
+                "#,
+            )
+            .unwrap();
+        }
+
+        let db = SqliteDb::new();
+        db.connect(&db_path).unwrap();
+        db.init_schema()
+            .expect("partial legacy DB must not trip duplicate-column ALTER on v8");
+
+        // After init, projects should have description (v9) and
+        // tracking_epoch (v12) — the new migrator picked up where the
+        // legacy install left off.
+        let has_description: i32 = db
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT COUNT(*) FROM pragma_table_info('projects') WHERE name = 'description'",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(|e| AppError::Database(e.to_string()))
+            })
+            .unwrap();
+        assert_eq!(has_description, 1, "v9 should have added description");
+
+        let target_version = MIGRATIONS.last().map(|(v, _)| *v).unwrap();
+        let stored: i32 = db
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT COALESCE(MAX(version), 0) FROM schema_version",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(|e| AppError::Database(e.to_string()))
+            })
+            .unwrap();
+        assert_eq!(stored, target_version);
     }
 
     #[test]

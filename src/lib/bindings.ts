@@ -434,10 +434,13 @@ async discoverLocalCameras() : Promise<Result<CameraDevice[], AppError>> {
 /**
  * Start a live capture session.
  * 
- * Launches FFmpeg as a child process with dual outputs:
- * 1. Fragmented MP4 recording to `output_path` (crash-resilient via frag_keyframe)
- * 2. HLS segments + playlist in a temp dir, served via an internal HTTP server
- * on a dynamic port (token-authenticated).
+ * Launches FFmpeg as a child process with two outputs (native multi-output,
+ * not `-f tee` — see the in-line comment in the body for why):
+ * 1. Standard MP4 recording to `output_path` (`-movflags +faststart`, so the
+ * moov atom is relocated to the front on graceful shutdown — no extra
+ * remux pass needed in the happy path).
+ * 2. HLS segments + playlist in a temp dir, served via an internal HTTP
+ * server on a dynamic port (token-authenticated, see `start_hls_server`).
  * 
  * Returns only after FFmpeg has produced the first playlist, so hls.js never
  * sees a 404 on its initial manifest load.
@@ -453,14 +456,52 @@ async startLiveCapture(source: CaptureSource, outputPath: string) : Promise<Resu
 /**
  * Stop the current live capture session.
  * 
- * Sends 'q' to FFmpeg stdin for graceful shutdown, ensuring the MP4
- * file's moov atom is properly written. Falls back to kill if 'q' fails.
+ * Signals FFmpeg to exit gracefully — SIGTERM on Unix, `q` on stdin on
+ * Windows — so the MP4 muxer writes its trailing moov atom and the
+ * `+faststart` second pass relocates moov to the front. Falls back to
+ * SIGKILL after the 10 s timeout.
  * 
- * Returns the path to the completed recording file.
+ * **Idempotent**: returns `Ok("")` if no capture is running, so callers
+ * can invoke this unconditionally on project close / open without
+ * having to first ask "is anything running?". The frontend used to gate
+ * this call on its own `status` field, which got out of sync (HMR,
+ * store reset, window reload) and left orphaned FFmpeg children
+ * writing segments forever — the symptom that surfaced as
+ * "VideoPanel: video error 4" on the next project open.
+ * 
+ * Returns the path to the completed recording file, or `""` when there
+ * was nothing to stop.
  */
 async stopLiveCapture() : Promise<Result<string, AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("stop_live_capture") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Start a network-stream preview. Spins up FFmpeg in HLS-only mode and
+ * returns a local URL the frontend can play through hls.js.
+ * 
+ * If a preview is already running, this stops it first — the dialog UI
+ * drives this so the user can change URLs without explicit "stop" clicks.
+ */
+async startNetworkPreview(url: string) : Promise<Result<NetworkPreviewSession, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("start_network_preview", { url }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Stop the currently running network preview, if any. Safe to call
+ * when nothing is running — returns `Ok(())` either way.
+ */
+async stopNetworkPreview() : Promise<Result<null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("stop_network_preview") };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -569,6 +610,11 @@ hls_url: string;
  * Path where the MP4 recording is being saved
  */
 recording_path: string }
+/**
+ * Returned by `start_network_preview` so the frontend can hand the HLS
+ * URL to hls.js. Mirrors `LiveCaptureSession` minus the recording_path.
+ */
+export type NetworkPreviewSession = { hlsUrl: string }
 /**
  * Physical metrics computed per player from tracking data
  * Speed zones (km/h): Walk 0-7, Jog 7-14, Run 14-20, HSR 20-25, Sprint >25

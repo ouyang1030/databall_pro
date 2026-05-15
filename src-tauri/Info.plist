@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- Camera access — required by WKWebView for navigator.mediaDevices -->
+    <key>NSCameraUsageDescription</key>
+    <string>Databallpro needs camera access for live video capture from USB and HDMI capture cards.</string>
+    <!-- Microphone access — required by WKWebView for getUserMedia with audio -->
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Databallpro needs microphone access for live video capture with audio.</string>
+</dict>
+</plist>

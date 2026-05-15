@@ -1,6 +1,8 @@
+import { useState } from 'react'
 import type { Annotation } from '@/lib/bindings'
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
 import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
+import { useProjectStore } from '@/shared/stores/projectStore'
 import { cn } from '@/lib/utils'
 import { getContrastColor } from '@/lib/color-contrast'
 import { Video } from 'lucide-react'
@@ -12,6 +14,26 @@ interface TimelineClipProps {
   onDoubleClick?: (annotation: Annotation) => void
 }
 
+type DragMode = 'move' | 'resize-left' | 'resize-right'
+
+interface DragState {
+  mode: DragMode
+  startX: number
+  origStartFrame: number
+  origEndFrame: number | null
+  previewStart: number
+  previewEnd: number | null
+  moved: boolean
+}
+
+// Pixels from each edge that count as a resize handle (only when the clip
+// has an endFrame). Generous enough to grab comfortably without crowding
+// the move zone on narrow clips.
+const EDGE_HANDLE_PX = 6
+// Below this pointer travel we treat the gesture as a click, not a drag —
+// so a sloppy click still selects the clip but doesn't write to the DB.
+const DRAG_THRESHOLD_PX = 3
+
 export function TimelineClip({
   annotation,
   zoomLevel,
@@ -20,19 +42,15 @@ export function TimelineClip({
 }: TimelineClipProps) {
   const selectedId = useAnnotationStore(state => state.selectedAnnotationId)
   const selectAnnotation = useAnnotationStore(state => state.selectAnnotation)
+  const updateAnnotation = useAnnotationStore(state => state.updateAnnotation)
+  const currentProject = useProjectStore(state => state.currentProject)
 
   const isSelected = selectedId === annotation.id
   const actualFps = fps || 25 // Fallback to 25 fps
+  const hasRange = annotation.endFrame !== null
 
-  const handleClick = (e: React.MouseEvent) => {
-    e.stopPropagation()
-    selectAnnotation(annotation.id)
-  }
-
-  const handleDoubleClick = (e: React.MouseEvent) => {
-    e.stopPropagation()
-    onDoubleClick?.(annotation)
-  }
+  const [drag, setDrag] = useState<DragState | null>(null)
+  const [hoverMode, setHoverMode] = useState<DragMode | null>(null)
 
   // Look up the real button color from codeWindowStore by matching label.
   // Falls back to a stable hash-based color if no matching button is found.
@@ -41,7 +59,6 @@ export function TimelineClip({
     const match = buttons?.find(b => b.label === annotation.label)
     if (match) return match.color
 
-    // Fallback: deterministic hash color from label
     let hash = 0
     for (let i = 0; i < annotation.label.length; i++) {
       hash = annotation.label.charCodeAt(i) + ((hash << 5) - hash)
@@ -50,34 +67,200 @@ export function TimelineClip({
     return '#' + '00000'.substring(0, 6 - c.length) + c
   })()
 
-  const left = (annotation.startFrame / actualFps) * zoomLevel
-  const width = annotation.endFrame
-    ? ((annotation.endFrame - annotation.startFrame) / actualFps) * zoomLevel
-    : 10 // Default width for point event (e.g. 10px or based on zoom)
+  // Display frames track the drag preview while dragging, otherwise the
+  // committed annotation. This lets the clip visually follow the pointer
+  // before we hit the DB.
+  const displayStart = drag ? drag.previewStart : annotation.startFrame
+  const displayEnd = drag ? drag.previewEnd : annotation.endFrame
+
+  const left = (displayStart / actualFps) * zoomLevel
+  const width =
+    displayEnd != null
+      ? ((displayEnd - displayStart) / actualFps) * zoomLevel
+      : 10 // Default width for point events
+
+  const zoneFromOffset = (offsetX: number, elementWidth: number): DragMode => {
+    if (!hasRange) return 'move'
+    if (offsetX <= EDGE_HANDLE_PX) return 'resize-left'
+    if (offsetX >= elementWidth - EDGE_HANDLE_PX) return 'resize-right'
+    return 'move'
+  }
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return // left button only
+    e.stopPropagation()
+
+    selectAnnotation(annotation.id)
+
+    const target = e.currentTarget
+    const rect = target.getBoundingClientRect()
+    const offsetX = e.clientX - rect.left
+    const mode = zoneFromOffset(offsetX, rect.width)
+
+    target.setPointerCapture(e.pointerId)
+
+    setDrag({
+      mode,
+      startX: e.clientX,
+      origStartFrame: annotation.startFrame,
+      origEndFrame: annotation.endFrame,
+      previewStart: annotation.startFrame,
+      previewEnd: annotation.endFrame,
+      moved: false,
+    })
+  }
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!drag) {
+      // Hover affordance — update cursor zone so the user can see which
+      // edge will get grabbed before pressing.
+      const rect = e.currentTarget.getBoundingClientRect()
+      const offsetX = e.clientX - rect.left
+      const next = zoneFromOffset(offsetX, rect.width)
+      if (next !== hoverMode) setHoverMode(next)
+      return
+    }
+
+    const pixelDelta = e.clientX - drag.startX
+    const frameDelta = Math.round((pixelDelta / zoomLevel) * actualFps)
+
+    let nextStart = drag.origStartFrame
+    let nextEnd = drag.origEndFrame
+
+    if (drag.mode === 'move') {
+      nextStart = drag.origStartFrame + frameDelta
+      if (drag.origEndFrame !== null) {
+        nextEnd = drag.origEndFrame + frameDelta
+      }
+      // Clamp the whole window so startFrame doesn't go negative; shift
+      // both ends together to preserve duration.
+      if (nextStart < 0) {
+        const correction = -nextStart
+        nextStart = 0
+        if (nextEnd !== null) nextEnd += correction
+      }
+    } else if (drag.mode === 'resize-left') {
+      nextStart = Math.max(0, drag.origStartFrame + frameDelta)
+      if (drag.origEndFrame !== null && nextStart >= drag.origEndFrame) {
+        nextStart = drag.origEndFrame - 1
+      }
+    } else if (drag.mode === 'resize-right') {
+      if (drag.origEndFrame !== null) {
+        nextEnd = drag.origEndFrame + frameDelta
+        if (nextEnd <= drag.origStartFrame) {
+          nextEnd = drag.origStartFrame + 1
+        }
+      }
+    }
+
+    const moved = drag.moved || Math.abs(pixelDelta) > DRAG_THRESHOLD_PX
+
+    setDrag({ ...drag, previewStart: nextStart, previewEnd: nextEnd, moved })
+  }
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!drag) return
+    e.currentTarget.releasePointerCapture(e.pointerId)
+
+    const changed =
+      drag.previewStart !== drag.origStartFrame ||
+      drag.previewEnd !== drag.origEndFrame
+
+    if (drag.moved && changed && currentProject) {
+      // Persist via the existing store action — picks up undo/redo
+      // and broadcasts the update to other windows.
+      updateAnnotation(currentProject.projectDir, {
+        id: annotation.id,
+        projectId: annotation.projectId,
+        startFrame: drag.previewStart,
+        endFrame: drag.previewEnd,
+        label: null,
+        notes: null,
+      })
+    }
+
+    setDrag(null)
+  }
+
+  const handlePointerCancel = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!drag) return
+    e.currentTarget.releasePointerCapture(e.pointerId)
+    setDrag(null)
+  }
+
+  const handleDoubleClick = (e: React.MouseEvent) => {
+    e.stopPropagation()
+    onDoubleClick?.(annotation)
+  }
+
+  // Cursor reflects current intent: which edge or the body will be acted
+  // on. While dragging, lock to the gesture's mode regardless of where
+  // the pointer wanders.
+  const activeMode = drag?.mode ?? hoverMode ?? 'move'
+  const cursor = drag
+    ? activeMode === 'move'
+      ? 'grabbing'
+      : 'ew-resize'
+    : activeMode === 'move'
+      ? 'grab'
+      : 'ew-resize'
 
   return (
     <div
       className={cn(
-        'absolute h-5 top-1 rounded text-[9px] px-1 overflow-hidden whitespace-nowrap leading-5 select-none cursor-pointer transition-all',
+        'group absolute h-5 top-1 rounded text-[9px] px-1 overflow-hidden whitespace-nowrap leading-5 select-none transition-all',
         'hover:brightness-110 hover:shadow-sm',
         isSelected
           ? 'ring-2 ring-white z-10 shadow-md brightness-110'
-          : 'opacity-80'
+          : 'opacity-80',
+        drag && 'z-20 shadow-lg brightness-110'
       )}
       style={{
         left: `${left}px`,
-        width: `${Math.max(width, 2)}px`, // Min visible width
+        width: `${Math.max(width, 2)}px`,
         backgroundColor: color,
         color: getContrastColor(color),
+        cursor,
+        touchAction: 'none',
       }}
-      title={`${annotation.label} (${annotation.startFrame})${annotation.clipPath ? ' [Clip]' : ''}`}
-      onClick={handleClick}
+      title={`${annotation.label} (${displayStart}${displayEnd != null ? `–${displayEnd}` : ''})${annotation.clipPath ? ' [Clip]' : ''}`}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={handlePointerCancel}
+      onPointerLeave={() => {
+        if (!drag) setHoverMode(null)
+      }}
       onDoubleClick={handleDoubleClick}
     >
       <div className="flex items-center gap-1 overflow-hidden h-full">
         {annotation.clipPath && <Video className="h-3 w-3 shrink-0" />}
         {width > 20 && <span className="truncate">{annotation.label}</span>}
       </div>
+
+      {/* Resize-handle affordances. Only visible on hover/selection and
+          only meaningful for range annotations — point events have no
+          endFrame to resize. */}
+      {hasRange && (
+        <>
+          <div
+            className={cn(
+              'absolute left-0 top-0 bottom-0 w-1 bg-white/40 pointer-events-none transition-opacity',
+              isSelected || hoverMode || drag
+                ? 'opacity-100'
+                : 'opacity-0 group-hover:opacity-100'
+            )}
+          />
+          <div
+            className={cn(
+              'absolute right-0 top-0 bottom-0 w-1 bg-white/40 pointer-events-none transition-opacity',
+              isSelected || hoverMode || drag
+                ? 'opacity-100'
+                : 'opacity-0 group-hover:opacity-100'
+            )}
+          />
+        </>
+      )}
     </div>
   )
 }

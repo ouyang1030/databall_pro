@@ -162,6 +162,7 @@ pub fn run() {
         .manage(db::DuckDb::new())
         .manage(db::SqliteDb::new())
         .manage(commands::live::LiveStreamManager::new())
+        .manage(commands::live::LivePreviewManager::new())
         .setup(|app| {
             log::info!("Application starting up");
 
@@ -218,29 +219,69 @@ pub fn run() {
                 }
             }
 
-            // Windows + Linux: closing the main window must exit the entire
-            // process. Otherwise the hidden quick-pane window keeps the
-            // process alive in the background; the next launch is intercepted
-            // by tauri-plugin-single-instance, which recreates the main
-            // window inside the zombie process — producing a white,
-            // unresponsive UI until the user kills the leftover process from
-            // Task Manager / `pkill`. macOS deliberately keeps the process
-            // alive after window close (the Reopen event handles re-show
-            // when the user clicks the dock icon); other desktops expect
-            // window-close == quit.
-            #[cfg(any(target_os = "windows", target_os = "linux"))]
-            {
-                if let Some(window) = app.get_webview_window("main") {
-                    let app_handle = app.handle().clone();
-                    window.on_window_event(move |event| {
-                        if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
-                            log::info!(
-                                "Main window close requested, exiting app to avoid zombie process"
-                            );
-                            app_handle.exit(0);
+            // Window-close behaviour on the main window.
+            //
+            // Windows / Linux: we call `app_handle.exit(0)` here because
+            // otherwise hidden quick-pane windows keep the process alive
+            // after the main window closes — the next launch gets
+            // intercepted by tauri-plugin-single-instance, which
+            // recreates the main window inside the zombie process and
+            // produces a white, unresponsive UI until the user kills
+            // the leftover from Task Manager / `pkill`.
+            //
+            // macOS: we deliberately do NOT call `app_handle.exit(0)`
+            // from this callback. Doing so re-enters AppKit termination
+            // from inside the window-event main-thread callback, which
+            // races with our patched `application_will_terminate` (in
+            // `vendor/tao`) and raises an Objective-C exception that
+            // bubbles into Rust as "Rust cannot catch foreign
+            // exceptions, aborting" — the same crash family the tao
+            // patch originally fixed.
+            //
+            // Instead we just synchronously stop any active FFmpeg
+            // children so the recording is properly finalised
+            // (graceful 'q' + 8 s wait + faststart pass inside FFmpeg),
+            // then let macOS's default close-window behaviour proceed
+            // (window hides, app stays in dock). To fully quit the app
+            // the user does Cmd+Q, which goes through tao's
+            // `applicationWillTerminate` and SIGTERMs FFmpeg on the way
+            // out — that path now produces a playable MP4 too.
+            if let Some(window) = app.get_webview_window("main") {
+                let app_handle = app.handle().clone();
+                window.on_window_event(move |event| {
+                    if !matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
+                        return;
+                    }
+                    log::info!("Main window close requested");
+
+                    #[cfg(target_os = "macos")]
+                    {
+                        // Stop the live recording (writes moov, runs
+                        // faststart) so the file on disk is playable
+                        // when the user re-opens the project later.
+                        // force_stop returns once FFmpeg has exited
+                        // (or the 8 s grace fires), so we block the
+                        // close just long enough to finalise the MP4.
+                        if let Some(live) =
+                            app_handle.try_state::<commands::live::LiveStreamManager>()
+                        {
+                            live.force_stop();
                         }
-                    });
-                }
+                        if let Some(preview) =
+                            app_handle.try_state::<commands::live::LivePreviewManager>()
+                        {
+                            preview.force_stop();
+                        }
+                        // Intentional: do not call app_handle.exit(0)
+                        // here. See block comment above.
+                    }
+
+                    #[cfg(not(target_os = "macos"))]
+                    {
+                        log::info!("Exiting app to avoid zombie process");
+                        app_handle.exit(0);
+                    }
+                });
             }
 
             Ok(())
@@ -264,6 +305,12 @@ pub fn run() {
                 // Stop any running live capture
                 if let Some(live) = app_handle.try_state::<commands::live::LiveStreamManager>() {
                     live.force_stop();
+                }
+
+                // Stop any running network preview
+                if let Some(preview) = app_handle.try_state::<commands::live::LivePreviewManager>()
+                {
+                    preview.force_stop();
                 }
 
                 // Close DuckDB connection

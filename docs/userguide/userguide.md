@@ -29,6 +29,16 @@ Core features:
 
 A project folder will be created in the chosen directory, containing `project.sqlite` (annotation database) and configuration files.
 
+### Creating a Live Capture Project
+
+1. Launch the app and click **Live Capture** from the Welcome screen
+2. Enter a project name and select a base directory
+3. Select your video source:
+   - **Network**: Enter a stream URL (e.g., RTSP, HTTP) to capture a live broadcast or IP camera
+   - **Device**: Select a locally connected camera or capture card
+4. (Optional) Toggle **Preview** to verify the feed before starting
+5. Click **Start Capture & Create** to begin recording the stream directly into your new project directory and open the workspace
+
 ### Opening an Existing Project
 
 - Click a project from the **Recent Projects** list on the Welcome screen
@@ -409,6 +419,14 @@ Evaluates inter-coder agreement:
 
 - Compare annotation results from different coders
 - Calculate agreement metrics
+
+### Descriptive Statistics
+
+Provides comprehensive visual summaries of match events:
+
+- **Sunburst Chart**: Visualizes the hierarchical distribution of your annotations (e.g., Category → Subcategory → Label) with interactive tooltips and proportion breakdowns.
+- **Sankey Diagram**: Traces chronological state transitions and event flows throughout the match to identify tactical patterns and sequential dependencies.
+- Both visualizations support interactive nodes/links and can be exported as high-resolution PNG or SVG files.
 
 ### Player Heatmap
 

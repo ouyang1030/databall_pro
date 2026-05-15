@@ -61,6 +61,8 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         live::discover_local_cameras,
         live::start_live_capture,
         live::stop_live_capture,
+        live::start_network_preview,
+        live::stop_network_preview,
     ])
 }
 

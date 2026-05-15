@@ -290,5 +290,21 @@
   "export.video.noClips": "没有任何片段成功生成",
   "export.video.toastMerging": "正在合并视频片段...",
   "export.video.exportCompleted": "视频导出成功！",
-  "export.video.mergeFailed": "合并失败"
+  "export.video.mergeFailed": "合并失败",
+  "newLiveProject.title": "新建直播项目",
+  "newLiveProject.description": "创建一个捕获实时视频的新项目。",
+  "newLiveProject.tabs.network": "网络流",
+  "newLiveProject.tabs.device": "捕获设备",
+  "newLiveProject.streamUrl": "流地址",
+  "newLiveProject.supportedProtocols": "支持的协议：RTSP、RTMP、HTTP (HLS)、SRT",
+  "newLiveProject.captureDevice": "捕获设备",
+  "newLiveProject.scanning": "扫描中...",
+  "newLiveProject.refresh": "刷新",
+  "newLiveProject.noDevices": "未找到设备",
+  "newLiveProject.preview": "预览",
+  "newLiveProject.cameraPermission": "请确保在系统设置中启用了相机权限。",
+  "newLiveProject.errorStarting": "启动捕获时出错",
+  "newLiveProject.startingCapture": "正在启动捕获...",
+  "newLiveProject.startCreate": "开始捕获并创建项目",
+  "newLiveProject.connectingHint": "DataBallPro 连接到源时可能需要几秒钟时间才能显示。"
 }

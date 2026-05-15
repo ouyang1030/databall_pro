@@ -15,6 +15,12 @@ This application is designed to bridge the gap between qualitative video analysi
 - **Timeline Interface**: Visual annotation timeline with drag-and-drop editing, duration adjustments, and keyboard shortcuts.
 - **Quick Annotation**: One-key shortcuts for rapid event tagging during playback.
 
+### 🔴 Live Match Capture & Annotation
+
+- **Local & Network Streams**: Connect directly to capture cards/webcams or network stream URLs (RTSP, HTTP).
+- **Live Preview & Recording**: Native FFmpeg backend records directly to `.mp4` while providing an ultra-low latency HLS preview stream for the interface.
+- **Real-Time Tagging**: Annotate events live as the match unfolds without waiting for the final video file.
+
 ### 📍 Tracking Data Integration (Quantitative)
 
 - **Multi-Format Import**: Native support for **Metrica Sports**, **SkillCorner**, and generic CSV tracking data formats.
@@ -27,7 +33,10 @@ This application is designed to bridge the gap between qualitative video analysi
 - **Player Heatmaps**: Generate 2D Gaussian Kernel Density Estimation (KDE) heatmaps to visualize player positioning hotspots.
   - Configurable bandwidth (smoothing) and date/event filtering.
   - High-resolution export (PNG) and clipboard support.
-- **Descriptive Statistics**: Visualize hierarchical distributions of match labels (Sunburst chart) and chronological state transitions (Sankey Diagram).
+- **Descriptive Statistics**:
+  - **Sunburst Chart**: Visualize the hierarchical distribution of match labels (e.g., Category → Subcategory → Label) with interactive tooltips and proportion breakdowns.
+  - **Sankey Diagram**: Trace chronological state transitions and event flows throughout the match to identify tactical patterns and sequential dependencies.
+  - Interactive nodes and links with high-resolution export (PNG/SVG) capabilities.
 - **Reliability Analysis**: Built-in **Cohen's Kappa** calculator to verify inter-rater reliability between annotators.
 - **Data Export**: Export fused datasets (Video Events + Derived Physical Metrics) to CSV/JSON for external analysis (Python/R).
 

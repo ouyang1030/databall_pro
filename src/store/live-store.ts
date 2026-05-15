@@ -119,21 +119,17 @@ export const useLiveStore = create<LiveState>()(
 )
 
 /**
- * If a live capture is active (running / starting / reconnecting), send the
- * graceful 'q' to FFmpeg and wait for it to finalize the MP4, then clear the
- * store. Without this, closing a project leaves FFmpeg writing to disk and
- * holding the camera open, and the resulting fragmented MP4 never gets a
- * closing `moof`, so WebKit plays it back as a black frame.
+ * Stop any live capture and clear the local store, asking the backend
+ * authoritatively. We used to gate this on the frontend `status` field,
+ * but that field goes stale across HMR / window reloads / store resets,
+ * leaving FFmpeg writing to disk and holding the camera open forever —
+ * the resulting fragmented MP4 never gets a closing `moof`, so WebKit
+ * plays it back as "video error 4" on the next project open. The
+ * backend `stopLiveCapture` command is idempotent (returns `Ok("")`
+ * when nothing is running), so calling it unconditionally is cheap and
+ * correct.
  */
 export async function stopLiveCaptureIfActive(): Promise<void> {
-  const { status } = useLiveStore.getState()
-  const isActive =
-    status === 'running' || status === 'starting' || status === 'reconnecting'
-  if (!isActive) {
-    useLiveStore.getState().reset()
-    return
-  }
-
   try {
     const result = await commands.stopLiveCapture()
     if (result.status !== 'ok') {

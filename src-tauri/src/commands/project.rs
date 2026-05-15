@@ -6,6 +6,7 @@ use std::fs;
 use std::path::PathBuf;
 use uuid::Uuid;
 
+use crate::commands::live::LiveStreamManager;
 use crate::db::{DuckDb, SqliteDb};
 use crate::error::{AppError, AppResult};
 use crate::models::{CreateProjectInput, Project};
@@ -137,11 +138,25 @@ pub async fn open_project(
     app: tauri::AppHandle,
     duckdb: State<'_, DuckDb>,
     sqlite: State<'_, SqliteDb>,
+    live: State<'_, LiveStreamManager>,
     project_dir: String,
 ) -> AppResult<Project> {
     let project_dir = validate_path(&project_dir)?;
 
     log::info!("Attempting to open project at: {:?}", project_dir);
+
+    // Defensive cleanup: stop any leftover live capture from a previous
+    // session BEFORE we switch the DBs over. Frontend `stopLiveCapture`
+    // is supposed to fire on project close, but it used to gate on the
+    // frontend `status` field — which goes stale on HMR / window reload
+    // and leaves FFmpeg writing to the previous project's MP4 forever.
+    // The symptom: reopening a live project shows "video error 4" in
+    // the VideoPanel because the MP4 is still mid-write (fragmented
+    // with empty moov) while the orphan FFmpeg keeps appending segments
+    // to a stale HLS temp dir. `force_stop` writes 'q' to FFmpeg first
+    // (graceful), then SIGKILLs, and finalizes the MP4 — so on re-open
+    // the file is a moov-at-front standard MP4 WebKit can play.
+    live.force_stop();
 
     // Check for marker file
     let marker_path = project_dir.join(PROJECT_MARKER);

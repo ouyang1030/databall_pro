@@ -290,5 +290,21 @@
   "export.video.noClips": "Keine Clips erfolgreich generiert",
   "export.video.toastMerging": "Clips werden zusammengeführt...",
   "export.video.exportCompleted": "Export erfolgreich abgeschlossen!",
-  "export.video.mergeFailed": "Zusammenführen fehlgeschlagen"
+  "export.video.mergeFailed": "Zusammenführen fehlgeschlagen",
+  "newLiveProject.title": "New Live Project",
+  "newLiveProject.description": "Start a new project capturing live video.",
+  "newLiveProject.tabs.network": "Network Stream",
+  "newLiveProject.tabs.device": "Capture Device",
+  "newLiveProject.streamUrl": "Stream URL",
+  "newLiveProject.supportedProtocols": "Supported protocols: RTSP, RTMP, HTTP (HLS), SRT",
+  "newLiveProject.captureDevice": "Capture Device",
+  "newLiveProject.scanning": "Scanning...",
+  "newLiveProject.refresh": "Refresh",
+  "newLiveProject.noDevices": "No devices found",
+  "newLiveProject.preview": "Preview",
+  "newLiveProject.cameraPermission": "Make sure to enable camera permissions in your system settings.",
+  "newLiveProject.errorStarting": "Error starting capture",
+  "newLiveProject.startingCapture": "Starting Capture...",
+  "newLiveProject.startCreate": "Start Capture & Create Project",
+  "newLiveProject.connectingHint": "It may take a few seconds to appear while DataBallPro connects to the source."
 }
