@@ -34,6 +34,15 @@ pub enum AppError {
 
     #[error("Internal error: {0}")]
     Internal(String),
+
+    #[error("Sidecar error: {0}")]
+    Sidecar(String),
+
+    #[error("Sidecar protocol error: {0}")]
+    SidecarProtocol(String),
+
+    #[error("Sidecar backpressure: {0}")]
+    SidecarBackpressure(String),
 }
 
 impl From<std::io::Error> for AppError {

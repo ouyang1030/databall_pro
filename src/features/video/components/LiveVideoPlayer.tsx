@@ -150,9 +150,21 @@ export function LiveVideoPlayer({ videoRef, ...props }: LiveVideoPlayerProps) {
     const hls = new Hls({
       // DVR: expose the full recorded history as a seekable timeline.
       liveDurationInfinity: false, // finite growing duration → scrubber works
-      backBufferLength: 3600, // keep 1 h in memory buffer
-      liveBackBufferLength: 3600,
-      maxBufferLength: 30,
+      // Keep only a bounded window of decoded media in the MSE SourceBuffer.
+      // The previous 3600 s kept ~1 h of 1080p video resident in memory,
+      // which blew past the browser's SourceBuffer quota and forced hls.js
+      // into constant eviction + GC churn — stuttering BOTH the <video> and
+      // (because that churn runs on the main thread) the timeline playhead.
+      // DVR scrub-back still works: every segment stays in the playlist
+      // (hls_list_size=0 on the server) and is re-fetched on demand when the
+      // user seeks into an evicted region.
+      backBufferLength: 90,
+      maxBufferLength: 20, // seconds buffered ahead (target)
+      maxMaxBufferLength: 60, // hard ceiling so a stall can't balloon memory
+      // Demux/transmux MPEG-TS → fMP4 off the main thread. The local preview
+      // is 1 s TS segments at source resolution (up to 1080p); doing this
+      // inline would block rendering and input every segment boundary.
+      enableWorker: true,
       // Initial latency: enter playback ~1 segment (~2 s) behind live edge.
       // This only governs WHERE we start when first attaching; once the
       // user scrubs back the position is theirs to control.

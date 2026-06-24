@@ -25,6 +25,7 @@ This application is designed to bridge the gap between qualitative video analysi
 
 - **Multi-Format Import**: Native support for **Metrica Sports**, **SkillCorner**, and generic CSV tracking data formats.
 - **2D Pitch Visualization**: Synchronized 2D tactical view rendering player positions alongside video.
+- **Live Tactical Overlays**: On-pitch overlays computed every frame from the coordinates — **Formation detection** (e.g. `4-3-3`, re-detected over a sliding window so it tracks the phase of play), a **Defensive Marking Network** (man / zonal / free with stable team sides), **Convex Hull** team shape & area, **Voronoi** space control, and **velocity trails**. Tactical overlays fade out while the ball is dead and resume on the restart.
 - **Automatic Synchronization**: Tools to align video time with tracking data timestamps using visual cues (kickoff, etc.).
 - **Physical Metrics**: Real-time calculation of **Velocity**, **Distance Covered**, **Acceleration**, and **Metabolic Power** using a Rust-based backend.
 
@@ -37,6 +38,7 @@ This application is designed to bridge the gap between qualitative video analysi
   - **Sunburst Chart**: Visualize the hierarchical distribution of match labels (e.g., Category → Subcategory → Label) with interactive tooltips and proportion breakdowns.
   - **Sankey Diagram**: Trace chronological state transitions and event flows throughout the match to identify tactical patterns and sequential dependencies.
   - Interactive nodes and links with high-resolution export (PNG/SVG) capabilities.
+- **Event Distribution**: Plot primary events (`pass`, `shot`, `dribble`, `tackle`) on a schematic pitch, colored by type with per-type frequencies. Events are attributed to the correct team via possession (passes/dribbles) or attacking direction (shots), with Team/Category/Subcategory/Label filters and an interactive legend.
 - **Reliability Analysis**: Built-in **Cohen's Kappa** calculator to verify inter-rater reliability between annotators.
 - **Data Export**: Export fused datasets (Video Events + Derived Physical Metrics) to CSV/JSON for external analysis (Python/R).
 
@@ -68,6 +70,10 @@ cd Research
 npm install
 
 # 3. Run Development Server
+#    AI sidecar uses `python3` from PATH by default.  Point at a
+#    specific interpreter (e.g. a conda env with onnxruntime/opencv
+#    installed) by exporting DATABALLPRO_AI_SIDECAR_PYTHON beforehand:
+#    export DATABALLPRO_AI_SIDECAR_PYTHON="/opt/miniconda3/envs/dbp-ai/bin/python"
 npm run tauri:dev
 
 # 4. Build Development software

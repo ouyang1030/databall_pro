@@ -32,6 +32,8 @@ export interface TrackingFrame {
   timestamp: number
   players: PlayerPosition[]
   ball: BallPosition | null
+  /** Origin partition in DuckDB. CSV/imported data is `csv`; AI sidecar data is `ai` or `ai-raw`. */
+  source?: string
 }
 
 /**

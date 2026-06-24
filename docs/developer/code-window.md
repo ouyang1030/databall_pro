@@ -93,3 +93,12 @@ When the Code Window modifies the layout:
 1. Auto-save triggers after 1s debounce
 2. `emitLayoutChanged({ projectDir })` notifies the main window
 3. Main window calls `codeWindowStore.loadLayout()` → `mapShortcuts()` to update shortcuts
+
+## Default Layouts & Templates
+
+The application supports loading default schemes when a project does not have a customized button layout. These schemes are defined in the frontend:
+
+- **Tactical Phase Layout** (`src/features/codewindow/tacticalPhasesLayout.ts`): Exports the `TACTICAL_PHASES_LAYOUT` constant, representing a structured 3-level football layout (Core Phase $\rightarrow$ Subphase $\rightarrow$ Subphase Details / Formations) with 38 pre-positioned buttons.
+- **Event Template** (`src/features/codewindow/defaultLayout.ts`): Exports the `DEFAULT_CODE_WINDOW_LAYOUT` constant, representing a flat layout focusing on general match events (e.g. Pass, Shot, Dribble, Tackle) with bound shortcuts.
+
+These templates are managed by the template dropdown in `CodeWindowPanel.tsx` and can be selected to overwrite the current button configuration.

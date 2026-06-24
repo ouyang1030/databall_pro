@@ -1,0 +1,37 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "telestration-capability",
+  "description": "Capability for the Telestration VFX window — lists project clips and applies overlay effects",
+  "windows": ["telestration"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-minimize",
+    "core:window:allow-maximize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-close",
+    "core:window:allow-set-focus",
+    "core:window:allow-start-dragging",
+    "core:window:allow-is-maximized",
+    "core:event:default",
+    "core:event:allow-emit",
+    "dialog:default",
+    "fs:default",
+    "fs:allow-read-dir",
+    "fs:allow-read-file",
+    "fs:allow-write-file",
+    "fs:allow-mkdir",
+    {
+      "identifier": "fs:scope",
+      "allow": [
+        { "path": "$APPDATA/**" },
+        { "path": "$APPLOG/**" },
+        { "path": "$HOME/**" },
+        { "path": "$RESOURCE/**" }
+      ]
+    },
+    "log:default",
+    "os:default",
+    "notification:default"
+  ],
+  "platforms": ["macOS", "windows", "linux"]
+}

@@ -1,0 +1,268 @@
+//! VFX effect persistence (E2-γ.4).
+//!
+//! User-drawn arrows / text / zones on telestration clips are stored as
+//! JSON blobs keyed by clip path. Schema evolves on the TypeScript side
+//! (VfxEffect discriminated union); Rust only stores and round-trips the
+//! payload string, so adding new effect kinds in v2.1 needs no SQL
+//! migration.
+
+use crate::db::SqliteDb;
+use crate::error::{AppError, AppResult};
+use crate::utils::path::validate_path;
+use rusqlite::params;
+use serde::{Deserialize, Serialize};
+use specta::specta;
+use tauri::State;
+
+fn ensure_project_db(project_path: &str) -> AppResult<()> {
+    let canonical = validate_path(project_path)?;
+    let db_path = canonical.join("project.sqlite");
+    if !db_path.exists() {
+        return Err(AppError::FileNotFound("Project database not found".into()));
+    }
+    Ok(())
+}
+
+#[derive(Serialize, Deserialize, specta::Type, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredVfxEffect {
+    pub id: String,
+    /// Discriminator copied from the payload for cheap filtering / debug
+    /// queries (e.g. counting arrows per clip without parsing every blob).
+    pub kind: String,
+    /// JSON-encoded effect mirroring the TS `VfxEffect` discriminated union.
+    pub payload_json: String,
+}
+
+#[tauri::command]
+#[specta]
+pub async fn list_vfx_effects(
+    sqlite: State<'_, SqliteDb>,
+    project_path: String,
+    clip_path: String,
+) -> AppResult<Vec<StoredVfxEffect>> {
+    ensure_project_db(&project_path)?;
+
+    sqlite.with_conn(|conn| {
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, kind, payload_json
+                 FROM vfx_effects
+                 WHERE clip_path = ?1
+                 ORDER BY created_at ASC",
+            )
+            .map_err(|e| AppError::Database(e.to_string()))?;
+
+        let rows = stmt
+            .query_map(params![clip_path], |row| {
+                Ok(StoredVfxEffect {
+                    id: row.get(0)?,
+                    kind: row.get(1)?,
+                    payload_json: row.get(2)?,
+                })
+            })
+            .map_err(|e| AppError::Database(e.to_string()))?;
+
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(|e| AppError::Database(e.to_string()))?);
+        }
+        Ok(out)
+    })
+}
+
+#[tauri::command]
+#[specta]
+pub async fn save_vfx_effect(
+    sqlite: State<'_, SqliteDb>,
+    project_path: String,
+    clip_path: String,
+    effect: StoredVfxEffect,
+) -> AppResult<()> {
+    ensure_project_db(&project_path)?;
+
+    sqlite.with_conn(|conn| {
+        conn.execute(
+            "INSERT INTO vfx_effects (id, clip_path, kind, payload_json)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(id) DO UPDATE SET
+                 kind = excluded.kind,
+                 payload_json = excluded.payload_json",
+            params![effect.id, clip_path, effect.kind, effect.payload_json],
+        )
+        .map_err(|e| AppError::Database(format!("Failed to save VFX effect: {e}")))?;
+        Ok(())
+    })
+}
+
+#[tauri::command]
+#[specta]
+pub async fn delete_vfx_effect(
+    sqlite: State<'_, SqliteDb>,
+    project_path: String,
+    effect_id: String,
+) -> AppResult<()> {
+    ensure_project_db(&project_path)?;
+
+    sqlite.with_conn(|conn| {
+        conn.execute("DELETE FROM vfx_effects WHERE id = ?1", params![effect_id])
+            .map_err(|e| AppError::Database(format!("Failed to delete VFX effect: {e}")))?;
+        Ok(())
+    })
+}
+
+#[tauri::command]
+#[specta]
+pub async fn clear_vfx_effects(
+    sqlite: State<'_, SqliteDb>,
+    project_path: String,
+    clip_path: String,
+) -> AppResult<()> {
+    ensure_project_db(&project_path)?;
+
+    sqlite.with_conn(|conn| {
+        conn.execute(
+            "DELETE FROM vfx_effects WHERE clip_path = ?1",
+            params![clip_path],
+        )
+        .map_err(|e| AppError::Database(format!("Failed to clear VFX effects: {e}")))?;
+        Ok(())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::SqliteDb;
+    use tempfile::tempdir;
+
+    /// Spin up a project-shaped SQLite at `dir/project.sqlite`, run all
+    /// migrations, and return both the db handle and the project root path.
+    fn setup_project_db() -> (SqliteDb, tempfile::TempDir) {
+        let dir = tempdir().unwrap();
+        let db_path = dir.path().join("project.sqlite");
+        let db = SqliteDb::new();
+        db.connect(&db_path).unwrap();
+        db.init_schema().unwrap();
+        (db, dir)
+    }
+
+    #[test]
+    fn test_save_and_list_roundtrip() {
+        let (db, _dir) = setup_project_db();
+
+        let effect = StoredVfxEffect {
+            id: "e1".into(),
+            kind: "arrow".into(),
+            payload_json: r#"{"id":"e1","kind":"arrow","start":[0.1,0.2],"end":[0.3,0.4],"color":"rgba(250,204,21,0.95)","width":3}"#.into(),
+        };
+
+        // Manually run the same SQL the command would (avoids needing a
+        // Tauri AppHandle in a unit test).
+        db.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO vfx_effects (id, clip_path, kind, payload_json) VALUES (?1, ?2, ?3, ?4)",
+                params!["e1", "/abs/clip.mp4", "arrow", effect.payload_json],
+            )
+            .unwrap();
+            Ok(())
+        })
+        .unwrap();
+
+        let listed: Vec<StoredVfxEffect> = db
+            .with_conn(|conn| {
+                let mut stmt = conn
+                    .prepare("SELECT id, kind, payload_json FROM vfx_effects WHERE clip_path = ?1")
+                    .unwrap();
+                let rows = stmt
+                    .query_map(params!["/abs/clip.mp4"], |row| {
+                        Ok(StoredVfxEffect {
+                            id: row.get(0)?,
+                            kind: row.get(1)?,
+                            payload_json: row.get(2)?,
+                        })
+                    })
+                    .unwrap();
+                Ok(rows.collect::<Result<Vec<_>, _>>().unwrap())
+            })
+            .unwrap();
+
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, "e1");
+        assert_eq!(listed[0].kind, "arrow");
+    }
+
+    #[test]
+    fn test_clear_scoped_to_clip_path() {
+        let (db, _dir) = setup_project_db();
+
+        db.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO vfx_effects (id, clip_path, kind, payload_json) VALUES (?1, ?2, ?3, ?4)",
+                params!["a", "/clipA.mp4", "arrow", "{}"],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO vfx_effects (id, clip_path, kind, payload_json) VALUES (?1, ?2, ?3, ?4)",
+                params!["b", "/clipB.mp4", "text", "{}"],
+            )
+            .unwrap();
+            Ok(())
+        })
+        .unwrap();
+
+        db.with_conn(|conn| {
+            conn.execute(
+                "DELETE FROM vfx_effects WHERE clip_path = ?1",
+                params!["/clipA.mp4"],
+            )
+            .unwrap();
+            Ok(())
+        })
+        .unwrap();
+
+        let count: i64 = db
+            .with_conn(|conn| {
+                Ok(conn
+                    .query_row("SELECT COUNT(*) FROM vfx_effects", [], |row| row.get(0))
+                    .unwrap())
+            })
+            .unwrap();
+        assert_eq!(count, 1, "Only clipB row should remain after scoped clear");
+    }
+
+    #[test]
+    fn test_upsert_overwrites_existing_id() {
+        let (db, _dir) = setup_project_db();
+
+        db.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO vfx_effects (id, clip_path, kind, payload_json) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, payload_json = excluded.payload_json",
+                params!["x", "/c.mp4", "arrow", "{\"v\":1}"],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO vfx_effects (id, clip_path, kind, payload_json) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, payload_json = excluded.payload_json",
+                params!["x", "/c.mp4", "arrow", "{\"v\":2}"],
+            )
+            .unwrap();
+            Ok(())
+        })
+        .unwrap();
+
+        let payload: String = db
+            .with_conn(|conn| {
+                Ok(conn
+                    .query_row(
+                        "SELECT payload_json FROM vfx_effects WHERE id = ?1",
+                        params!["x"],
+                        |row| row.get(0),
+                    )
+                    .unwrap())
+            })
+            .unwrap();
+        assert_eq!(payload, "{\"v\":2}");
+    }
+}

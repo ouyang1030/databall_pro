@@ -17,6 +17,8 @@ import { useProjectStore } from '@/shared/stores/projectStore'
 import { logger } from '@/lib/logger'
 import { getPlatform } from '@/hooks/use-platform'
 import { openCodeWindow } from '@/lib/code-window'
+import { openTelestrationWindow } from '@/lib/telestration'
+import { HELP_URLS, openHelpUrl } from '@/lib/help-urls'
 import { pickAndOpenProject, closeCurrentProject } from '@/lib/project-actions'
 
 const APP_NAME = 'Databallpro'
@@ -171,6 +173,20 @@ export async function buildAppMenu(): Promise<Menu> {
       ],
     })
 
+    // Telestration Menu
+    const telestrationSubmenu = await Submenu.new({
+      text: t('menu.telestration', { defaultValue: 'Telestration' }),
+      items: [
+        await MenuItem.new({
+          id: 'telestration',
+          text: t('menu.openTelestration', {
+            defaultValue: 'Open Telestration',
+          }),
+          action: () => openTelestrationWindow(),
+        }),
+      ],
+    })
+
     // Edit Menu
     const editSubmenu = await Submenu.new({
       text: t('menu.edit'),
@@ -224,9 +240,39 @@ export async function buildAppMenu(): Promise<Menu> {
       ],
     })
 
+    // Help Menu (far right)
+    const helpSubmenu = await Submenu.new({
+      text: t('menu.help', { defaultValue: 'Help' }),
+      items: [
+        await MenuItem.new({
+          id: 'help-official-website',
+          text: t('menu.officialWebsite', { defaultValue: 'Official Website' }),
+          action: () => openHelpUrl(HELP_URLS.officialWebsite),
+        }),
+        await MenuItem.new({
+          id: 'help-documentation',
+          text: t('menu.documentation', { defaultValue: 'Documentation' }),
+          action: () => openHelpUrl(HELP_URLS.documentation),
+        }),
+        await MenuItem.new({
+          id: 'help-report-issue',
+          text: t('menu.reportIssue', { defaultValue: 'Report Issue' }),
+          action: () => openHelpUrl(HELP_URLS.reportIssue),
+        }),
+      ],
+    })
+
     // Build the complete menu
     const menu = await Menu.new({
-      items: [appSubmenu, fileSubmenu, codeSubmenu, editSubmenu, windowSubmenu],
+      items: [
+        appSubmenu,
+        fileSubmenu,
+        codeSubmenu,
+        telestrationSubmenu,
+        editSubmenu,
+        windowSubmenu,
+        helpSubmenu,
+      ],
     })
 
     // Set as the application menu

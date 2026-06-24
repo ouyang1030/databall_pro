@@ -1,0 +1,8 @@
+# Training artifacts — code is tracked, outputs/data are not.
+runs/
+data/
+viz/
+soccernet_data/
+__pycache__/
+*.pt
+*.onnx

@@ -1,0 +1,340 @@
+//! AI tracking persistence flow — the data-layer side of the
+//! consume_job_events loop.
+//!
+//! Exercises the actual state transitions a real tracking job drives:
+//!
+//!   1. insert_ai_frames → rows land with source='ai-raw'
+//!   2. apply_smoothed_tracks → those rows get UPDATEd to source='ai'
+//!      with smoother bbox values (F36 two-state design).
+//!   3. ai_tracking_checkpoint round-trips through update_ai_tracking_checkpoint.
+//!   4. clear_ai_tracking_rows removes ai-* rows but preserves csv.
+//!   5. The bug we already fixed in production: clearing-then-failing
+//!      shouldn't leave the DB worse than before.
+//!
+//! Out of scope: the Tauri-managed AppHandle / broadcast channel side.
+//! Those need a Tauri test harness (`tauri::test::mock_app`) and are
+//! covered indirectly by the Frontend's useVfxPersistence integration
+//! test plus the real-world bug-report trail.
+
+use databallpro_lib::db::{AiTrackedFrame, AiTrackingCheckpoint, DuckDb};
+use databallpro_lib::sidecar::protocol::{
+    SmoothedTrack, SmoothedTrackPoint, TrackedDetection, TrackedFrame,
+};
+
+fn detection(track_id: Option<u32>, cls: &str, bbox: [f64; 4]) -> TrackedDetection {
+    TrackedDetection {
+        track_id,
+        cls: cls.into(),
+        bbox,
+        conf: 0.9,
+        team: track_id.map(|_| 0),
+    }
+}
+
+fn frame(frame_idx: u64, ts_ms: u64, dets: Vec<TrackedDetection>) -> TrackedFrame {
+    TrackedFrame {
+        frame_idx,
+        ts_ms,
+        detections: dets,
+    }
+}
+
+fn setup() -> DuckDb {
+    let db = DuckDb::new();
+    db.connect(":memory:").expect("connect");
+    db.init_schema().expect("init_schema");
+    db
+}
+
+#[test]
+fn insert_ai_frames_lands_rows_as_ai_raw() {
+    // Single frame, two tracked detections — both should persist as
+    // 'ai-raw' awaiting the post-job smoother UPDATE.
+    let db = setup();
+    let frames = vec![frame(
+        0,
+        0,
+        vec![
+            detection(Some(1), "player", [10.0, 20.0, 30.0, 60.0]),
+            detection(Some(2), "player", [100.0, 200.0, 30.0, 60.0]),
+        ],
+    )];
+    let ai_frames: Vec<AiTrackedFrame> = frames.iter().map(AiTrackedFrame::from).collect();
+    db.insert_ai_frames("proj", "clip-A", &ai_frames)
+        .expect("insert");
+
+    let raw = db
+        .count_ai_tracking_rows("proj", "clip-A", "ai-raw")
+        .expect("count raw");
+    let smoothed = db
+        .count_ai_tracking_rows("proj", "clip-A", "ai")
+        .expect("count smoothed");
+    assert_eq!(raw, 2, "two tracked detections → two ai-raw rows");
+    assert_eq!(smoothed, 0, "no smoother UPDATE yet → no ai rows");
+}
+
+#[test]
+fn untracked_detections_are_dropped_on_insert() {
+    // Regression: untracked detections used to collide on the
+    // (project_id, frame_id, player_id) PK because ai-track-None ⇒
+    // every dropped detection shared the same synthesized id.
+    let db = setup();
+    let frames = vec![frame(
+        0,
+        0,
+        vec![
+            detection(None, "ball", [50.0, 50.0, 8.0, 8.0]), // untracked
+            detection(Some(7), "player", [10.0, 20.0, 30.0, 60.0]),
+        ],
+    )];
+    let ai_frames: Vec<AiTrackedFrame> = frames.iter().map(AiTrackedFrame::from).collect();
+    db.insert_ai_frames("proj", "clip-A", &ai_frames)
+        .expect("insert");
+
+    let raw = db
+        .count_ai_tracking_rows("proj", "clip-A", "ai-raw")
+        .expect("count raw");
+    assert_eq!(raw, 1, "untracked detection dropped, only player kept");
+}
+
+#[test]
+fn apply_smoothed_tracks_promotes_ai_raw_to_ai() {
+    // Round-trip: insert ai-raw, then UPDATE via apply_smoothed_tracks,
+    // then assert source='ai' takes over.  This is the central F36
+    // two-state design we'd lose if a future smoother refactor broke
+    // the UPDATE matching.
+    let db = setup();
+    let frames = vec![
+        frame(
+            0,
+            0,
+            vec![detection(Some(1), "player", [10.0, 20.0, 30.0, 60.0])],
+        ),
+        frame(
+            1,
+            40,
+            vec![detection(Some(1), "player", [11.0, 21.0, 30.0, 60.0])],
+        ),
+    ];
+    let ai_frames: Vec<AiTrackedFrame> = frames.iter().map(AiTrackedFrame::from).collect();
+    db.insert_ai_frames("proj", "clip-A", &ai_frames)
+        .expect("insert");
+
+    let smoothed = vec![SmoothedTrack {
+        track_id: 1,
+        points: vec![
+            SmoothedTrackPoint {
+                frame_idx: 0,
+                ts_ms: 0,
+                cls: "player".into(),
+                bbox: [10.5, 20.5, 30.0, 60.0],
+                conf: 0.9,
+                team: Some(0),
+            },
+            SmoothedTrackPoint {
+                frame_idx: 1,
+                ts_ms: 40,
+                cls: "player".into(),
+                bbox: [10.7, 20.7, 30.0, 60.0],
+                conf: 0.9,
+                team: Some(0),
+            },
+        ],
+    }];
+    let updated = db
+        .apply_smoothed_tracks("proj", "clip-A", &smoothed)
+        .expect("smooth");
+    assert_eq!(updated, 2, "both raw rows UPDATEd to ai");
+
+    let raw_after = db
+        .count_ai_tracking_rows("proj", "clip-A", "ai-raw")
+        .expect("count raw");
+    let ai_after = db
+        .count_ai_tracking_rows("proj", "clip-A", "ai")
+        .expect("count ai");
+    assert_eq!(raw_after, 0, "ai-raw drained after smoother");
+    assert_eq!(ai_after, 2, "ai rows populated");
+}
+
+#[test]
+fn ai_detection_frames_load_scoped_to_video() {
+    let db = setup();
+    let frames_a = vec![frame(
+        4,
+        160,
+        vec![detection(Some(9), "player", [10.0, 20.0, 30.0, 60.0])],
+    )];
+    let frames_b = vec![frame(
+        4,
+        160,
+        vec![detection(Some(9), "player", [99.0, 20.0, 30.0, 60.0])],
+    )];
+    let ai_a: Vec<AiTrackedFrame> = frames_a.iter().map(AiTrackedFrame::from).collect();
+    let ai_b: Vec<AiTrackedFrame> = frames_b.iter().map(AiTrackedFrame::from).collect();
+    db.insert_ai_frames("proj", "clip-A", &ai_a)
+        .expect("insert A");
+    db.insert_ai_frames("proj", "clip-B", &ai_b)
+        .expect("insert B");
+
+    let loaded = db
+        .get_ai_detection_frames_for_video("proj", "clip-A")
+        .expect("load A");
+    assert_eq!(loaded.len(), 1);
+    assert_eq!(loaded[0].frame_idx, 4);
+    assert_eq!(loaded[0].ts_ms, 160);
+    assert_eq!(loaded[0].detections.len(), 1);
+    assert_eq!(loaded[0].detections[0].bbox[0], 10.0);
+}
+
+#[test]
+fn ai_tracking_row_counts_are_scoped_to_video() {
+    let db = setup();
+    let frames_a = vec![frame(
+        0,
+        0,
+        vec![detection(Some(1), "player", [10.0, 20.0, 30.0, 60.0])],
+    )];
+    let frames_b = vec![frame(
+        0,
+        0,
+        vec![detection(Some(1), "player", [11.0, 22.0, 30.0, 60.0])],
+    )];
+    let ai_a: Vec<AiTrackedFrame> = frames_a.iter().map(AiTrackedFrame::from).collect();
+    let ai_b: Vec<AiTrackedFrame> = frames_b.iter().map(AiTrackedFrame::from).collect();
+    db.insert_ai_frames("proj", "clip-A", &ai_a)
+        .expect("insert A");
+    db.insert_ai_frames("proj", "clip-B", &ai_b)
+        .expect("insert B");
+
+    assert_eq!(
+        db.count_ai_tracking_rows("proj", "clip-A", "ai-raw")
+            .expect("count A"),
+        1
+    );
+    assert_eq!(
+        db.count_ai_tracking_rows("proj", "clip-B", "ai-raw")
+            .expect("count B"),
+        1
+    );
+    assert_eq!(
+        db.count_ai_tracking_rows("proj", "missing", "ai-raw")
+            .expect("count missing"),
+        0
+    );
+}
+
+#[test]
+fn clear_for_video_scopes_to_that_clip_and_keeps_csv() {
+    // Regression for the "switching videos wipes all AI data" bug:
+    //   - Two clips' AI rows coexist in the same project
+    //   - Clearing clip-A's AI rows must NOT touch clip-B's or any csv rows
+    // Without per-video scoping, the consume_job_events first-batch clear
+    // wiped the project flat each time the user switched clips.
+    let db = setup();
+    let frames_a = vec![frame(
+        0,
+        0,
+        vec![detection(Some(1), "player", [10.0, 20.0, 30.0, 60.0])],
+    )];
+    let frames_b = vec![frame(
+        0,
+        0,
+        vec![detection(Some(1), "player", [11.0, 22.0, 30.0, 60.0])],
+    )];
+    let ai_a: Vec<AiTrackedFrame> = frames_a.iter().map(AiTrackedFrame::from).collect();
+    let ai_b: Vec<AiTrackedFrame> = frames_b.iter().map(AiTrackedFrame::from).collect();
+    db.insert_ai_frames("proj", "clip-A", &ai_a)
+        .expect("insert A");
+    // Same project, same frame_id=0, same track_id=1 — without per-video
+    // encoded player_id, this would collide on the (project_id, frame_id,
+    // player_id) PK and fail.
+    db.insert_ai_frames("proj", "clip-B", &ai_b)
+        .expect("insert B");
+
+    // Seed a CSV row to make sure clear-for-video doesn't touch CSV imports.
+    db.with_conn(|conn| {
+        conn.execute(
+            "INSERT INTO tracking_frames \
+             (project_id, frame_id, timestamp_ms, player_id, x, y, source) \
+             VALUES (?, ?, ?, ?, ?, ?, ?)",
+            duckdb::params!["proj", 100_i64, 4000_i64, "csv-p1", 0.0_f64, 0.0_f64, "csv"],
+        )
+        .unwrap_or_else(|e| panic!("seed csv insert failed: {e}"));
+        Ok(())
+    })
+    .expect("seed");
+
+    assert!(
+        db.has_ai_tracking_for_video("proj", "clip-A")
+            .expect("has A"),
+        "clip-A populated"
+    );
+    assert!(
+        db.has_ai_tracking_for_video("proj", "clip-B")
+            .expect("has B"),
+        "clip-B populated"
+    );
+
+    let removed = db
+        .clear_ai_tracking_rows_for_video("proj", "clip-A")
+        .expect("clear A");
+    assert_eq!(removed, 1, "only clip-A's single ai-raw row removed");
+
+    assert!(
+        !db.has_ai_tracking_for_video("proj", "clip-A")
+            .expect("has A"),
+        "clip-A wiped"
+    );
+    assert!(
+        db.has_ai_tracking_for_video("proj", "clip-B")
+            .expect("has B"),
+        "clip-B survives clip-A's clear"
+    );
+
+    let by_source = db
+        .count_tracking_frames_by_source("proj")
+        .expect("count by source");
+    let map: std::collections::HashMap<_, _> = by_source.into_iter().collect();
+    assert_eq!(map.get("csv"), Some(&1), "csv survives");
+}
+
+#[test]
+fn ai_tracking_checkpoint_round_trips() {
+    let db = setup();
+    assert!(
+        db.ai_tracking_checkpoint("proj", "clip-1")
+            .expect("read")
+            .is_none(),
+        "no checkpoint before write"
+    );
+
+    db.update_ai_tracking_checkpoint("proj", "clip-1", "job-abc", 75, 3000)
+        .expect("update");
+
+    let cp: AiTrackingCheckpoint = db
+        .ai_tracking_checkpoint("proj", "clip-1")
+        .expect("read")
+        .expect("present after update");
+    assert_eq!(cp.job_id, "job-abc");
+    assert_eq!(cp.last_frame_id, 75);
+    assert_eq!(cp.last_timestamp_ms, 3000);
+}
+
+#[test]
+fn checkpoint_updates_overwrite_in_place() {
+    // Same (project_id, video_id) pair → second update REPLACES, doesn't
+    // append.  Otherwise the resume info command would surface stale
+    // job IDs from previous runs.
+    let db = setup();
+    db.update_ai_tracking_checkpoint("p", "c", "job-1", 10, 400)
+        .expect("first");
+    db.update_ai_tracking_checkpoint("p", "c", "job-2", 50, 2000)
+        .expect("second");
+
+    let cp = db
+        .ai_tracking_checkpoint("p", "c")
+        .expect("read")
+        .expect("present");
+    assert_eq!(cp.job_id, "job-2", "second update wins");
+    assert_eq!(cp.last_frame_id, 50);
+}

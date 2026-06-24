@@ -221,6 +221,98 @@ vi.mock('@/lib/tauri-bindings', () => ({
 
 ## Available Commands
 
+### AI Tracking Sidecar
+
+Epic 4 introduces a Python sidecar foundation for AI tracking. Commands live in
+`src-tauri/src/commands/ai_tracking.rs` and communicate with the singleton
+`SidecarManager` in `src-tauri/src/sidecar/`.
+
+| Command               | Purpose                                           |
+| --------------------- | ------------------------------------------------- |
+| `detectAiCapability`  | Runtime support check, including Intel macOS gate |
+| `startAiTracking`     | Validate video path, enqueue job, start sidecar   |
+| `cancelAiTracking`    | Cancel queued/running sidecar job                 |
+| `listAiTrackingQueue` | Inspect active + pending FIFO jobs                |
+| `detectSceneCuts`     | Request scene-cut scan over IPC, await result     |
+
+### AI tracking pipeline events (Sprint 3)
+
+Once `startAiTracking` returns successfully, the Rust consumer task forwards
+sidecar messages as Tauri events the frontend can `listen()` to:
+
+| Event                  | Payload (camelCase JSON)                        |
+| ---------------------- | ----------------------------------------------- |
+| `tracking-frame`       | `TrackedFrame { frameIdx, tsMs, detections[] }` |
+| `ai-tracking-progress` | `{ jobId, currentFrame, totalFrames }`          |
+| `ai-tracking-complete` | `{ jobId, totalFrames }`                        |
+| `ai-tracking-error`    | `{ jobId, message, recoverable }`               |
+
+`tracking-frame` is the hot path — emitted once per processed frame. The
+existing `useDetectionFrames` hook buffers these in a ref-managed sorted
+array and answers `getFrameAt(timeSec)` via binary search; it accepts an
+optional `sourceVideoSize` so wire pixel bboxes can be normalized to `[0,1]`
+to match the existing `DetectionFrame` contract.
+
+### AI tracking smoothing (Sprint 4)
+
+End-of-job the sidecar runs interpolation + Savitzky-Golay smoothing and
+emits a `SmoothedTrackBatch` (window=11, polyorder=3, bidirectional). The
+Rust consumer UPDATEs `tracking_frames` rows from `source='ai-raw'` to
+`source='ai'` with the smoothed bbox values — physically required because
+acausal smoothing can't run streaming (F36).
+
+If the smoother crashes (OOM etc), `ai-raw` rows stay queryable. The
+`getAiTrackingResumeInfo(projectId, videoId)` command surfaces the
+checkpoint + row counts so the frontend can offer Re-smooth.
+
+Detection rows also land in DuckDB's `tracking_frames` table with
+`source = 'ai_tracking'` and a synthesized `player_id = ai-track-{trackId}`
+to coexist with CSV-imported Path A data.
+
+### Auto-calibration (Sprint 5.5a) — invisible
+
+`autoCalibrateField(videoPath, timeMs?)` decodes one frame and runs the
+calibration ladder inside the sidecar:
+
+1. **OpenCV classical**: HSV green-mask → largest contour → `approxPolyDP` to
+   4 vertices → confidence = polygon-area / convex-hull-area. ~75% success
+   on F#1 (fixed high-camera) footage; MIT-clean, no model file.
+2. **TVCalib ONNX** (Sprint 5.5b slot, ships when user trains the model).
+3. Failure → `pointsPixel: null` → caller falls back to manual
+   `CalibrationDialog`.
+
+`TelestrationPanel` fires this automatically on clip selection — the user
+never sees a "Start AI tracking" button. Sequence:
+clip select → loadCalibration (cached) → autoCalibrateField (if absent) →
+saveCalibration → startAiTracking. Manual dialog only on auto failure.
+
+### Field calibration (Sprint 2)
+
+Calibration commands live in `src-tauri/src/commands/field_calibration.rs`
+and back the 4-point Konva picker in `src/features/tracking-ai`.
+
+| Command                       | Purpose                                                                     |
+| ----------------------------- | --------------------------------------------------------------------------- |
+| `validateCalibrationGeometry` | Pure check: convexity, aspect 1.2–2.5, inner angle ≥30°                     |
+| `saveCalibration`             | Solve DLT homography, upsert `video_calibrations` row                       |
+| `loadCalibration`             | Load by `(projectId, videoId, segmentIdx)`                                  |
+| `verifyCalibrationWithFrame`  | Project bbox bottom-centers through `homography` and count inside the field |
+
+Storage lives in SQLite table `video_calibrations` (migration v14). The
+homography is solved with an 8×8 LU decomposition via `nalgebra`; the inverse
+is stored alongside for the Python detector's ROI mask. `homography` is
+pixel→field (m); the inverse is field→pixel.
+
+The sidecar protocol uses MessagePack frames over stdin/stdout:
+`0xAB 0xCD + u32_le length + payload`. See
+`_bmad-output/implementation-artifacts/sidecar-protocol.md` for the current
+message schema.
+
+Local development can run the Python module directly by setting
+`DATABALLPRO_AI_SIDECAR_MODULE_DIR` to
+`src-tauri/sidecar/databallpro-ai`. `DATABALLPRO_AI_SIDECAR` still takes
+priority when testing a packaged executable.
+
 | Command                   | Parameters                            | Returns                          | Description         |
 | ------------------------- | ------------------------------------- | -------------------------------- | ------------------- |
 | `greet`                   | `name: string`                        | `string`                         | Simple greeting     |

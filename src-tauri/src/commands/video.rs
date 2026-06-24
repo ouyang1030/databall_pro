@@ -51,6 +51,77 @@ fn get_ffmpeg_candidates() -> Vec<PathBuf> {
     }
 }
 
+/// Returns a list of platform-specific potential installation paths for yt-dlp.
+fn get_ytdlp_candidates() -> Vec<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        let mut paths = vec![
+            PathBuf::from(r"C:\yt-dlp\yt-dlp.exe"),
+            PathBuf::from(r"C:\Program Files\yt-dlp\yt-dlp.exe"),
+        ];
+        if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
+            paths.push(PathBuf::from(format!(
+                "{local_app_data}\\Microsoft\\WinGet\\Links\\yt-dlp.exe"
+            )));
+            paths.push(PathBuf::from(format!(
+                "{local_app_data}\\Programs\\Python\\Scripts\\yt-dlp.exe"
+            )));
+        }
+        if let Ok(user_profile) = std::env::var("USERPROFILE") {
+            paths.push(PathBuf::from(format!(
+                "{user_profile}\\scoop\\shims\\yt-dlp.exe"
+            )));
+        }
+        paths
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        vec![
+            PathBuf::from("/opt/homebrew/bin/yt-dlp"),
+            PathBuf::from("/usr/local/bin/yt-dlp"),
+            PathBuf::from("/usr/bin/yt-dlp"),
+            PathBuf::from("/opt/local/bin/yt-dlp"),
+            PathBuf::from("/run/current-system/sw/bin/yt-dlp"),
+        ]
+    }
+}
+
+/// Locate the `yt-dlp` binary, mirroring [`get_ffmpeg_path`]'s discovery
+/// strategy (well-known install dirs first, then PATH). Used by the live
+/// capture flow to resolve a fetchable stream URL for YouTube, whose
+/// player-bound manifests can't be handed to FFmpeg directly.
+pub fn get_ytdlp_path() -> AppResult<PathBuf> {
+    for candidate in get_ytdlp_candidates() {
+        if candidate.exists() {
+            log::info!("Found yt-dlp at: {}", candidate.display());
+            return Ok(candidate);
+        }
+    }
+
+    let probe = if cfg!(target_os = "windows") {
+        "yt-dlp.exe"
+    } else {
+        "yt-dlp"
+    };
+    if let Ok(output) = Command::new(probe).arg("--version").output() {
+        if output.status.success() {
+            log::info!("Found yt-dlp in PATH");
+            return Ok(PathBuf::from(probe));
+        }
+    }
+
+    log::error!("yt-dlp not found in any known location");
+    Err(AppError::Validation(
+        "yt-dlp is not installed or not found. It is required to capture YouTube live streams.\n\n\
+        Installation instructions:\n\
+        • macOS: brew install yt-dlp\n\
+        • Windows: winget install yt-dlp\n\
+        • Linux: sudo apt install yt-dlp (or pipx install yt-dlp)"
+            .to_string(),
+    ))
+}
+
 /// GUI apps often have a minimal PATH that does NOT include common installation
 /// directories. This function searches platform-specific locations to find ffmpeg
 /// regardless of how the app was launched.
@@ -94,7 +165,8 @@ pub fn get_ffmpeg_path() -> AppResult<PathBuf> {
 /// Trim a video using ffmpeg
 ///
 /// Creates a new trimmed video file without modifying the original.
-/// Uses stream copy for fast, lossless trimming.
+/// Re-encodes (libx264) so the cut is exact and the first frame is a real
+/// keyframe — a stream copy would leave a black mid-GOP leader / thumbnail.
 #[tauri::command]
 #[specta]
 pub async fn trim_video(
@@ -129,9 +201,14 @@ pub async fn trim_video(
         ));
     }
 
-    // Build ffmpeg command
-    // Using -ss before input for fast seeking, -to for end time
-    // -c copy for stream copy (fast, no re-encoding)
+    // Build ffmpeg command.
+    // `-ss` before `-i` for the fast keyframe seek, then re-encode so the cut is
+    // exact and the first output frame is a real keyframe. A stream copy (`-c
+    // copy`) would keep whole GOPs and open on a mid-GOP P/B frame whose
+    // reference I-frame wasn't copied → a black/garbled leader (and black
+    // thumbnail) until the next keyframe. Re-encoding costs a short encode but
+    // guarantees real pixels from frame one; yuv420p + faststart keep it broadly
+    // decodable and quick to open.
     let output = Command::new(&ffmpeg)
         .args([
             "-y", // Overwrite output file
@@ -141,10 +218,18 @@ pub async fn trim_video(
             &input_path, // Input file
             "-to",
             &format!("{:.3}", end_time - start_time), // Duration from start
-            "-c",
-            "copy", // Stream copy (no re-encoding)
-            "-avoid_negative_ts",
-            "make_zero", // Handle timestamp issues
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "20",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-movflags",
+            "+faststart",
             &output_path,
         ])
         .output()
@@ -282,7 +367,19 @@ pub async fn auto_clip_annotation(
     let output_path = clips_dir.join(&filename);
     let output_path_str = output_path.to_string_lossy().to_string();
 
-    // Run ffmpeg to create clip
+    // Run ffmpeg to create clip.
+    //
+    // Re-encode rather than `-c copy`: a stream-copied cut keeps whole GOPs, so
+    // it starts on whatever keyframe-relative packet the seek lands on. When the
+    // cut point isn't a keyframe the clip opens with P/B frames whose reference
+    // I-frame wasn't copied → the player shows a black/garbled leader (which is
+    // the clip's thumbnail) until the next keyframe, and auto-calibration (which
+    // samples the first frame) sees black. Re-encoding makes the first output
+    // frame a real keyframe at the exact cut, so the cover/first frame has real
+    // pixels. Costs a short encode; clips are brief so this is acceptable.
+    // `-ss` before `-i` still does the fast keyframe seek; the encoder then
+    // trims to the exact start. yuv420p + faststart keep the clip broadly
+    // decodable (PyAV/thumbnailers) and quick to open.
     let output = Command::new(&ffmpeg)
         .args([
             "-y",
@@ -292,10 +389,18 @@ pub async fn auto_clip_annotation(
             &video_path,
             "-t",
             &format!("{:.3}", duration),
-            "-c",
-            "copy",
-            "-avoid_negative_ts",
-            "make_zero",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "20",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-movflags",
+            "+faststart",
             &output_path_str,
         ])
         .output()
@@ -489,6 +594,263 @@ pub async fn merge_video_segments(input_paths: Vec<String>, output_path: String)
     Ok(())
 }
 
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::net::{TcpListener, TcpStream};
+
+pub struct MediaServerState {
+    pub port: u16,
+    pub token: String,
+}
+
+/// Start the local media server using a pre-bound TcpListener.
+pub fn start_media_server(listener: TcpListener, token: String) {
+    std::thread::spawn(move || {
+        log::info!("Local media server thread started");
+        for stream in listener.incoming() {
+            match stream {
+                Ok(stream) => {
+                    let token_clone = token.clone();
+                    std::thread::spawn(move || {
+                        handle_media_request(stream, &token_clone);
+                    });
+                }
+                Err(e) => {
+                    log::error!("Local media server stream error: {e}");
+                }
+            }
+        }
+    });
+}
+
+fn encode_hex(s: &str) -> String {
+    s.bytes().map(|b| format!("{:02x}", b)).collect()
+}
+
+fn decode_hex(s: &str) -> Option<String> {
+    if s.len() % 2 != 0 {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    for i in (0..s.len()).step_by(2) {
+        let res = u8::from_str_radix(&s[i..i + 2], 16).ok()?;
+        bytes.push(res);
+    }
+    String::from_utf8(bytes).ok()
+}
+
+fn handle_media_request(mut stream: TcpStream, server_token: &str) {
+    let mut buf = [0u8; 8192];
+    let n = match stream.read(&mut buf) {
+        Ok(0) | Err(_) => return,
+        Ok(n) => n,
+    };
+
+    let request = String::from_utf8_lossy(&buf[..n]);
+    let first_line = request.lines().next().unwrap_or("");
+
+    // OPTIONS preflight
+    if first_line.starts_with("OPTIONS") {
+        let _ = stream.write_all(
+            concat!(
+                "HTTP/1.1 204 No Content\r\n",
+                "Access-Control-Allow-Origin: *\r\n",
+                "Access-Control-Allow-Methods: GET, OPTIONS\r\n",
+                "Access-Control-Allow-Headers: Range\r\n",
+                "Access-Control-Max-Age: 86400\r\n",
+                "\r\n"
+            )
+            .as_bytes(),
+        );
+        return;
+    }
+
+    // Parse path from "GET /video?path=...&token=... HTTP/1.1"
+    let raw_path = match first_line.split_whitespace().nth(1) {
+        Some(p) => p,
+        None => {
+            let _ = stream.write_all(b"HTTP/1.1 400 Bad Request\r\n\r\n");
+            return;
+        }
+    };
+
+    let parsed_url = match url::Url::parse(&format!("http://127.0.0.1{}", raw_path)) {
+        Ok(u) => u,
+        Err(_) => {
+            let _ = stream.write_all(b"HTTP/1.1 400 Bad Request\r\n\r\n");
+            return;
+        }
+    };
+
+    let mut hex_path: Option<String> = None;
+    let mut supplied_token: Option<String> = None;
+
+    for (k, v) in parsed_url.query_pairs() {
+        if k == "path" {
+            hex_path = Some(v.into_owned());
+        } else if k == "token" {
+            supplied_token = Some(v.into_owned());
+        }
+    }
+
+    // Token authentication
+    if supplied_token.as_deref() != Some(server_token) {
+        let _ = stream.write_all(b"HTTP/1.1 401 Unauthorized\r\n\r\n");
+        return;
+    }
+
+    let hex_path = match hex_path {
+        Some(p) => p,
+        None => {
+            let _ = stream.write_all(b"HTTP/1.1 400 Bad Request\r\n\r\n");
+            return;
+        }
+    };
+
+    let file_path_str = match decode_hex(&hex_path) {
+        Some(p) => p,
+        None => {
+            let _ = stream.write_all(b"HTTP/1.1 400 Bad Request\r\n\r\n");
+            return;
+        }
+    };
+
+    let validated_path = match validate_path(&file_path_str) {
+        Ok(p) => p,
+        Err(_) => {
+            let _ = stream.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n");
+            return;
+        }
+    };
+
+    if !validated_path.exists() {
+        let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\n\r\n");
+        return;
+    }
+
+    let extension = validated_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|ext| ext.to_lowercase());
+
+    let content_type = match extension.as_deref() {
+        Some("mp4") | Some("m4v") => "video/mp4",
+        Some("mov") => "video/quicktime",
+        Some("webm") => "video/webm",
+        Some("ogg") | Some("ogv") => "video/ogg",
+        Some("mkv") => "video/x-matroska",
+        Some("avi") => "video/x-msvideo",
+        _ => "application/octet-stream",
+    };
+
+    let mut file = match File::open(&validated_path) {
+        Ok(f) => f,
+        Err(_) => {
+            let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\n\r\n");
+            return;
+        }
+    };
+
+    let total = match file.metadata().map(|m| m.len()) {
+        Ok(s) => s as usize,
+        Err(_) => {
+            let _ = stream.write_all(b"HTTP/1.1 500 Internal Server Error\r\n\r\n");
+            return;
+        }
+    };
+
+    // Parse Range header
+    let range_header = request
+        .lines()
+        .find(|l| l.to_ascii_lowercase().starts_with("range:"))
+        .and_then(|l| l.split_once(':').map(|(_, v)| v))
+        .map(|v| v.trim().to_string());
+
+    let cors_headers = concat!(
+        "Access-Control-Allow-Origin: *\r\n",
+        "Access-Control-Allow-Methods: GET, OPTIONS\r\n",
+        "Access-Control-Allow-Headers: Range\r\n",
+        "Access-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges\r\n",
+    );
+    let cache = "Cache-Control: no-cache, no-store\r\n";
+
+    if let Some(range) = range_header {
+        if let Some((start, end)) = parse_range_header(&range, total) {
+            let len = (end - start + 1) as u64;
+            if file.seek(SeekFrom::Start(start as u64)).is_err() {
+                let _ = stream.write_all(b"HTTP/1.1 500 Internal Server Error\r\n\r\n");
+                return;
+            }
+            let header = format!(
+                "HTTP/1.1 206 Partial Content\r\nContent-Type: {content_type}\r\nContent-Length: {len}\r\nContent-Range: bytes {start}-{end}/{total}\r\nAccept-Ranges: bytes\r\n{cors_headers}{cache}\r\n"
+            );
+            if stream.write_all(header.as_bytes()).is_ok() {
+                stream_media_range(&mut file, &mut stream, len);
+            }
+            return;
+        }
+    }
+
+    let header = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {total}\r\nAccept-Ranges: bytes\r\n{cors_headers}{cache}\r\n"
+    );
+    if stream.write_all(header.as_bytes()).is_ok() {
+        stream_media_range(&mut file, &mut stream, total as u64);
+    }
+}
+
+const STREAM_CHUNK_BYTES: usize = 64 * 1024;
+
+fn stream_media_range(file: &mut File, stream: &mut TcpStream, mut remaining: u64) {
+    let mut buf = [0u8; STREAM_CHUNK_BYTES];
+    while remaining > 0 {
+        let want = remaining.min(buf.len() as u64) as usize;
+        let read = match file.read(&mut buf[..want]) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(_) => break,
+        };
+        if stream.write_all(&buf[..read]).is_err() {
+            break;
+        }
+        remaining -= read as u64;
+    }
+}
+
+fn parse_range_header(range: &str, total: usize) -> Option<(usize, usize)> {
+    let stripped = range.strip_prefix("bytes=")?;
+    let (start_str, end_str) = stripped.split_once('-')?;
+    let start: usize = start_str.trim().parse().ok()?;
+    let end: usize = if end_str.trim().is_empty() {
+        total.saturating_sub(1)
+    } else {
+        end_str.trim().parse().ok()?
+    };
+    if start <= end && end < total {
+        Some((start, end))
+    } else {
+        None
+    }
+}
+
+#[tauri::command]
+#[specta]
+pub async fn get_media_url(
+    state: tauri::State<'_, MediaServerState>,
+    path: String,
+) -> AppResult<String> {
+    let canonical = validate_path(&path)?;
+    if !canonical.exists() {
+        return Err(AppError::NotFound(format!("File not found: {path}")));
+    }
+    let path_str = canonical.to_string_lossy().to_string();
+    let encoded_path = encode_hex(&path_str);
+    Ok(format!(
+        "http://127.0.0.1:{}/video?path={}&token={}",
+        state.port, encoded_path, state.token
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -532,5 +894,61 @@ mod tests {
             assert!(candidates.contains(&PathBuf::from("/usr/local/bin/ffmpeg")));
             assert!(candidates.contains(&PathBuf::from("/usr/bin/ffmpeg")));
         }
+    }
+
+    #[test]
+    fn test_hex_encoding_decoding() {
+        let original = "Hello World! /path/to/video.mp4";
+        let encoded = encode_hex(original);
+        let decoded = decode_hex(&encoded).expect("Should decode");
+        assert_eq!(original, decoded);
+
+        // invalid hex cases
+        assert!(decode_hex("not-hex").is_none());
+        assert!(decode_hex("1").is_none()); // odd length
+    }
+
+    #[test]
+    fn test_parse_range_header_helper() {
+        assert_eq!(parse_range_header("bytes=0-100", 1000), Some((0, 100)));
+        assert_eq!(parse_range_header("bytes=500-", 1000), Some((500, 999)));
+        assert_eq!(parse_range_header("bytes=0-", 100), Some((0, 99)));
+        // invalid cases
+        assert_eq!(parse_range_header("bytes=100-50", 1000), None);
+        assert_eq!(parse_range_header("bytes=0-1000", 1000), None); // out of bounds
+        assert_eq!(parse_range_header("bytes=abc-100", 1000), None);
+        assert_eq!(parse_range_header("notrange", 1000), None);
+    }
+
+    #[test]
+    fn test_content_type_resolution() {
+        let get_content_type = |path_str: &str| -> &'static str {
+            let path = Path::new(path_str);
+            let extension = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|ext| ext.to_lowercase());
+            match extension.as_deref() {
+                Some("mp4") | Some("m4v") => "video/mp4",
+                Some("mov") => "video/quicktime",
+                Some("webm") => "video/webm",
+                Some("ogg") | Some("ogv") => "video/ogg",
+                Some("mkv") => "video/x-matroska",
+                Some("avi") => "video/x-msvideo",
+                _ => "application/octet-stream",
+            }
+        };
+
+        assert_eq!(get_content_type("video.mp4"), "video/mp4");
+        assert_eq!(get_content_type("video.MP4"), "video/mp4");
+        assert_eq!(get_content_type("video.mov"), "video/quicktime");
+        assert_eq!(get_content_type("video.MOV"), "video/quicktime");
+        assert_eq!(get_content_type("video.mkv"), "video/x-matroska");
+        assert_eq!(get_content_type("video.webm"), "video/webm");
+        assert_eq!(get_content_type("video.avi"), "video/x-msvideo");
+        assert_eq!(
+            get_content_type("video.unknown"),
+            "application/octet-stream"
+        );
     }
 }

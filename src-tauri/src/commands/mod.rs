@@ -2,8 +2,10 @@
 //!
 //! All Tauri IPC commands are defined here and registered with tauri-specta.
 
+pub mod ai_tracking;
 pub mod annotation;
 pub mod code_window;
+pub mod field_calibration;
 pub mod live;
 pub mod notifications;
 pub mod preferences;
@@ -11,8 +13,11 @@ pub mod project;
 pub mod quick_pane;
 pub mod recovery;
 pub mod video;
+pub mod web_player;
 
 // Command modules to be added in future stories:
+pub mod burn_in;
 pub mod export;
 pub mod gaps;
 pub mod tracking;
+pub mod vfx;

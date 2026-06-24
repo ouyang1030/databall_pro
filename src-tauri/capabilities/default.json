@@ -20,6 +20,13 @@
     "clipboard-manager:default",
     "clipboard-manager:allow-write-image",
     "dialog:default",
+    "shell:default",
+    {
+      "identifier": "shell:allow-spawn",
+      "allow": [
+        { "name": "ai-sidecar", "cmd": "binaries/ai-sidecar", "sidecar": true }
+      ]
+    },
     "fs:default",
     "fs:allow-read-file",
     "fs:allow-write-file",
@@ -27,7 +34,6 @@
     {
       "identifier": "fs:scope",
       "allow": [
-        { "path": "**" },
         { "path": "$APPDATA/**" },
         { "path": "$APPLOG/**" },
         { "path": "$HOME/**" },

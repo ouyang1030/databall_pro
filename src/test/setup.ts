@@ -86,5 +86,15 @@ vi.mock('@/lib/tauri-bindings', () => ({
     cleanupOldRecoveryFiles: vi
       .fn()
       .mockResolvedValue({ status: 'ok', data: 0 }),
+    // NewLiveProjectDialog's mount-time cleanup calls closeWebPlayer; tests
+    // that render MainWindow indirectly trigger this even when the dialog
+    // itself never opens. Stub both Web Player commands so they no-op.
+    openWebPlayer: vi.fn().mockResolvedValue({ status: 'ok', data: null }),
+    closeWebPlayer: vi.fn().mockResolvedValue({ status: 'ok', data: null }),
+    getMediaUrl: vi
+      .fn()
+      .mockImplementation((path: string) =>
+        Promise.resolve({ status: 'ok', data: path })
+      ),
   },
 }))

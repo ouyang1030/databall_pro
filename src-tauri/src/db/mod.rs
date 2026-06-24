@@ -3,7 +3,11 @@
 //! Handles SQLite (annotations) and DuckDB (tracking data) connections.
 
 pub mod duckdb;
+mod frames; // Extension impls on DuckDb for single-frame + bulk frame reads.
+mod gaps; // Extension impls on DuckDb for data-gap persistence.
+mod metrics; // Extension impls on DuckDb for physical-metric queries.
 pub mod sqlite;
+mod tracking; // Extension impls on DuckDb for AI tracking persistence.
 
-pub use duckdb::DuckDb;
+pub use duckdb::{AiTrackedFrame, AiTrackingCheckpoint, DuckDb};
 pub use sqlite::SqliteDb;

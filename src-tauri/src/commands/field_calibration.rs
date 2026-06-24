@@ -1,0 +1,2301 @@
+//! Field calibration commands (Epic 4 Sprint 2, T12).
+//!
+//! The 4-point picker in `CalibrationDialog` calls these to persist the
+//! homography, validate the picked points geometrically while the user
+//! drags markers, and verify the saved calibration against a sample
+//! detection batch after save.
+
+use crate::db::SqliteDb;
+use crate::error::{AppError, AppResult};
+use crate::models::calibration::{
+    apply_homography, invert_3x3, solve_homography, solve_homography_n,
+    solve_homography_n_weighted, CalibrationCorrespondence, CalibrationError, FieldCalibration,
+    FIFA_FIELD_CORNERS,
+};
+use crate::sidecar::protocol::{FieldTrackFrame, SidecarMessage};
+use crate::sidecar::SidecarManager;
+use crate::utils::path::validate_path;
+use rusqlite::{params, OptionalExtension};
+use serde::{Deserialize, Serialize};
+use specta::{specta, Type};
+use tauri::{AppHandle, Emitter, Manager, State, Window};
+use tokio::time::{timeout, Duration};
+use uuid::Uuid;
+
+const AUTO_CALIBRATE_TIMEOUT: Duration = Duration::from_secs(15);
+
+// Geometry helpers + GeometryReport enum — pulled out because they're
+// pure math, called from the dialog on every pointermove, and share
+// nothing with the DB / sidecar flows.  Re-export the public type so
+// `bindings.rs` and external callers still see it via this module.
+mod geometry;
+use geometry::geometry_check;
+pub use geometry::GeometryReport;
+
+/// Detection batch row used by `verify_calibration_with_frame`. The Python
+/// detector returns bbox as `[u, v, w, h]` in pixels — we only need the
+/// bottom-center to test "is this player standing inside the field?", so
+/// `x` + `y` + `width` + `height` is all we accept.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BBox {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct VerifyReport {
+    pub total: u32,
+    pub inside: u32,
+    pub passed: bool,
+}
+
+const VERIFY_PASS_RATIO: f64 = 0.8;
+
+fn now_iso() -> String {
+    chrono::Utc::now().to_rfc3339()
+}
+
+/// Raw row tuple shape from the `video_calibrations` query (all 10 columns
+/// in declared order). Kept as a type alias so `calibration_from_row` doesn't
+/// take many positional arguments (clippy::too_many_arguments).
+type CalibrationRow = (
+    String,
+    String,
+    String,
+    i32,
+    String,
+    String,
+    String,
+    String,
+    Option<String>,
+    String,
+);
+
+/// Column list shared by every `video_calibrations` SELECT so the projection
+/// and `calibration_from_row`'s tuple order can't drift apart.
+const CALIBRATION_COLUMNS: &str = "id, project_id, video_id, segment_idx,
+     points_pixel_json, homography_json, inverse_homography_json,
+     field_corners_json, correspondences_json, created_at";
+
+/// Pull a `CalibrationRow` out of a rusqlite row in `CALIBRATION_COLUMNS` order.
+fn read_calibration_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CalibrationRow> {
+    Ok((
+        row.get::<_, String>(0)?,
+        row.get::<_, String>(1)?,
+        row.get::<_, String>(2)?,
+        row.get::<_, i32>(3)?,
+        row.get::<_, String>(4)?,
+        row.get::<_, String>(5)?,
+        row.get::<_, String>(6)?,
+        row.get::<_, String>(7)?,
+        row.get::<_, Option<String>>(8)?,
+        row.get::<_, String>(9)?,
+    ))
+}
+
+fn calibration_from_row(row: CalibrationRow) -> AppResult<FieldCalibration> {
+    let (
+        id,
+        project_id,
+        video_id,
+        segment_idx,
+        points_pixel_json,
+        homography_json,
+        inverse_homography_json,
+        field_corners_json,
+        correspondences_json,
+        created_at,
+    ) = row;
+    let points_pixel: [[f64; 2]; 4] =
+        serde_json::from_str(&points_pixel_json).map_err(AppError::from)?;
+    let homography: [f64; 9] = serde_json::from_str(&homography_json).map_err(AppError::from)?;
+    let inverse_homography: [f64; 9] =
+        serde_json::from_str(&inverse_homography_json).map_err(AppError::from)?;
+    let field_corners: [[f64; 2]; 4] =
+        serde_json::from_str(&field_corners_json).map_err(AppError::from)?;
+    let correspondences: Option<Vec<CalibrationCorrespondence>> = match &correspondences_json {
+        Some(json) => serde_json::from_str(json).map_err(AppError::from)?,
+        None => None,
+    };
+    Ok(FieldCalibration {
+        id,
+        project_id,
+        video_id,
+        segment_idx,
+        points_pixel,
+        homography,
+        inverse_homography,
+        field_corners,
+        correspondences,
+        created_at,
+    })
+}
+
+#[tauri::command]
+#[specta]
+pub fn validate_calibration_geometry(points_pixel: [[f64; 2]; 4]) -> AppResult<GeometryReport> {
+    Ok(geometry_check(points_pixel))
+}
+
+#[tauri::command]
+#[specta]
+pub async fn save_calibration(
+    sqlite: State<'_, SqliteDb>,
+    project_id: String,
+    video_id: String,
+    time_ms: i64,
+    points_pixel: [[f64; 2]; 4],
+) -> AppResult<FieldCalibration> {
+    // Surface geometry problems as a typed validation error rather than
+    // letting the homography solver burn cycles on a bad layout.
+    match geometry_check(points_pixel) {
+        GeometryReport::Convex => {}
+        other => {
+            return Err(AppError::Validation(format!(
+                "Calibration geometry rejected: {other:?}"
+            )));
+        }
+    }
+
+    let homography = solve_homography(points_pixel, FIFA_FIELD_CORNERS).map_err(map_calib_err)?;
+    let inverse = invert_3x3(homography).map_err(map_calib_err)?;
+
+    let id = Uuid::new_v4().to_string();
+    let created_at = now_iso();
+    let points_json = serde_json::to_string(&points_pixel)?;
+    let homography_json = serde_json::to_string(&homography)?;
+    let inverse_json = serde_json::to_string(&inverse)?;
+    let corners_json = serde_json::to_string(&FIFA_FIELD_CORNERS)?;
+    // Persist the four corner pairs as correspondences so the inline editor
+    // can redraw + drag this calibration even though it came in as a quad.
+    let corner_correspondences: Vec<CalibrationCorrespondence> = (0..4)
+        .map(|i| CalibrationCorrespondence {
+            pixel_xy: points_pixel[i],
+            field_xy: FIFA_FIELD_CORNERS[i],
+        })
+        .collect();
+    let correspondences_json = Some(serde_json::to_string(&corner_correspondences)?);
+
+    persist_calibration(
+        &sqlite,
+        &id,
+        &project_id,
+        &video_id,
+        time_ms,
+        &points_json,
+        &homography_json,
+        &inverse_json,
+        &corners_json,
+        correspondences_json.as_deref(),
+        &created_at,
+    )?;
+
+    // ON CONFLICT may have replaced an existing keyframe at this time; re-read so
+    // the caller gets the canonical row (which may keep a different `id`).
+    let loaded = load_calibration_internal(&sqlite, &project_id, &video_id, time_ms)?;
+    loaded.ok_or_else(|| AppError::Database("Calibration row missing after insert".into()))
+}
+
+/// LiveTagPro-style N-point calibration: accepts ≥4 arbitrary (pixel,
+/// field) correspondences from the dense reference atlas in the UI, solves
+/// the homography via DLT least-squares (SVD), and persists alongside the
+/// legacy 4-corner record so downstream consumers (sidecar / overlay
+/// drawer) keep working unchanged.
+///
+/// For schema-compat with the existing `video_calibrations` table, the
+/// canonical FIFA pitch corners stay in `field_corners_json`, and
+/// `points_pixel_json` carries the first 4 pixel correspondences supplied
+/// by the user (purely a display / debug aid — the H matrix is what
+/// downstream code actually reads). A future schema migration can persist
+/// the full N-tuple list.
+#[tauri::command]
+#[specta]
+pub async fn save_calibration_from_correspondences(
+    sqlite: State<'_, SqliteDb>,
+    project_id: String,
+    video_id: String,
+    time_ms: i64,
+    correspondences: Vec<CalibrationCorrespondence>,
+    // Optional per-correspondence weight (same order/length as `correspondences`).
+    // Lets the inline editor weight hand-corrected points above auto-seeded ones
+    // so the save matches the live weighted preview. None / length mismatch ⇒
+    // uniform least-squares.
+    weights: Option<Vec<f32>>,
+) -> AppResult<FieldCalibration> {
+    if correspondences.len() < 4 {
+        return Err(AppError::Validation(format!(
+            "Calibration requires ≥ 4 reference points, got {}",
+            correspondences.len()
+        )));
+    }
+
+    // Snap to an existing manual keyframe within one frame so re-correcting the
+    // same frame upserts it instead of spawning a near-duplicate (sub-frame
+    // playhead drift between seeks). Done here, not on the client, so the lookup
+    // shares the save's transaction — one IPC round-trip instead of two.
+    let time_ms = snap_to_manual_keyframe(&sqlite, &project_id, &video_id, time_ms)?;
+
+    let pairs: Vec<([f64; 2], [f64; 2])> = correspondences
+        .iter()
+        .map(|c| (c.pixel_xy, c.field_xy))
+        .collect();
+    let homography = match &weights {
+        Some(w) if w.len() == pairs.len() => {
+            let w64: Vec<f64> = w.iter().map(|&x| x as f64).collect();
+            solve_homography_n_weighted(&pairs, &w64).map_err(map_calib_err)?
+        }
+        _ => solve_homography_n(&pairs).map_err(map_calib_err)?,
+    };
+    let inverse = invert_3x3(homography).map_err(map_calib_err)?;
+
+    // `points_pixel` is what the sidecar's detector reads to build the ROI
+    // polygon — it MUST represent the four pitch corners in pixel space, NOT
+    // the user's first four reference clicks (which can be anywhere on the
+    // pitch: center spot, penalty spots, etc.). With the wrong polygon every
+    // real detection gets dropped and the sanity check fails with
+    // `mean_count ≈ 0`. Reproject the canonical FIFA corners through the
+    // freshly-solved inverse-H to get the correct pitch boundary in pixels.
+    let points_pixel: [[f64; 2]; 4] = [
+        apply_homography(&inverse, FIFA_FIELD_CORNERS[0]),
+        apply_homography(&inverse, FIFA_FIELD_CORNERS[1]),
+        apply_homography(&inverse, FIFA_FIELD_CORNERS[2]),
+        apply_homography(&inverse, FIFA_FIELD_CORNERS[3]),
+    ];
+
+    let id = Uuid::new_v4().to_string();
+    let created_at = now_iso();
+    let points_json = serde_json::to_string(&points_pixel)?;
+    let homography_json = serde_json::to_string(&homography)?;
+    let inverse_json = serde_json::to_string(&inverse)?;
+    let corners_json = serde_json::to_string(&FIFA_FIELD_CORNERS)?;
+    // Persist the exact reference points the user / auto-map placed so the
+    // inline editor redraws + drags them (not just the four pitch corners).
+    let correspondences_json = Some(serde_json::to_string(&correspondences)?);
+
+    persist_calibration(
+        &sqlite,
+        &id,
+        &project_id,
+        &video_id,
+        time_ms,
+        &points_json,
+        &homography_json,
+        &inverse_json,
+        &corners_json,
+        correspondences_json.as_deref(),
+        &created_at,
+    )?;
+
+    let loaded = load_calibration_internal(&sqlite, &project_id, &video_id, time_ms)?;
+    loaded.ok_or_else(|| AppError::Database("Calibration row missing after insert".into()))
+}
+
+/// Snap a manual save's `time_ms` to the nearest existing manual (non-
+/// `auto_track`) keyframe within `KEYFRAME_SNAP_MS`, else return it unchanged.
+/// Keeps re-edits of one frame collapsed onto a single keyframe rather than
+/// scattering near-duplicates as the playhead lands a few ms off between seeks.
+fn snap_to_manual_keyframe(
+    sqlite: &SqliteDb,
+    project_id: &str,
+    video_id: &str,
+    time_ms: i64,
+) -> AppResult<i64> {
+    const KEYFRAME_SNAP_MS: i64 = 50;
+    sqlite.with_conn(|conn| {
+        let nearest: Option<i64> = conn
+            .query_row(
+                "SELECT time_ms FROM video_calibrations
+                 WHERE project_id = ?1 AND video_id = ?2
+                   AND (source IS NULL OR source != 'auto_track')
+                   AND ABS(time_ms - ?3) <= ?4
+                 ORDER BY ABS(time_ms - ?3) ASC LIMIT 1",
+                params![project_id, video_id, time_ms, KEYFRAME_SNAP_MS],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        Ok(nearest.unwrap_or(time_ms))
+    })
+}
+
+/// Upsert one calibration keyframe keyed by `(project, video, time_ms)`. Shared
+/// by both save paths (4-corner and N-point). `segment_idx` is parked at 0 — the
+/// keyframe identity is now the time, not the segment.
+#[allow(clippy::too_many_arguments)]
+fn persist_calibration(
+    sqlite: &SqliteDb,
+    id: &str,
+    project_id: &str,
+    video_id: &str,
+    time_ms: i64,
+    points_json: &str,
+    homography_json: &str,
+    inverse_json: &str,
+    corners_json: &str,
+    correspondences_json: Option<&str>,
+    created_at: &str,
+) -> AppResult<()> {
+    sqlite.with_conn(|conn| {
+        conn.execute(
+            "INSERT INTO video_calibrations
+                (id, project_id, video_id, segment_idx, time_ms,
+                 points_pixel_json, homography_json, inverse_homography_json,
+                 field_corners_json, correspondences_json, created_at)
+             VALUES (?1, ?2, ?3, 0, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+             ON CONFLICT(project_id, video_id, time_ms) DO UPDATE SET
+                 points_pixel_json = excluded.points_pixel_json,
+                 homography_json = excluded.homography_json,
+                 inverse_homography_json = excluded.inverse_homography_json,
+                 field_corners_json = excluded.field_corners_json,
+                 correspondences_json = excluded.correspondences_json,
+                 created_at = excluded.created_at",
+            params![
+                id,
+                project_id,
+                video_id,
+                time_ms,
+                points_json,
+                homography_json,
+                inverse_json,
+                corners_json,
+                correspondences_json,
+                created_at,
+            ],
+        )?;
+        Ok(())
+    })
+}
+
+#[tauri::command]
+#[specta]
+pub async fn load_calibration(
+    sqlite: State<'_, SqliteDb>,
+    project_id: String,
+    video_id: String,
+    time_ms: i64,
+) -> AppResult<Option<FieldCalibration>> {
+    load_calibration_internal(&sqlite, &project_id, &video_id, time_ms)
+}
+
+#[tauri::command]
+#[specta]
+pub async fn verify_calibration_with_frame(
+    sqlite: State<'_, SqliteDb>,
+    calibration_id: String,
+    sample_detections: Vec<BBox>,
+) -> AppResult<VerifyReport> {
+    let calib = sqlite.with_conn(|conn| {
+        conn.query_row(
+            &format!("SELECT {CALIBRATION_COLUMNS} FROM video_calibrations WHERE id = ?1"),
+            params![calibration_id],
+            read_calibration_row,
+        )
+        .optional()
+        .map_err(|e| AppError::Database(e.to_string()))?
+        .ok_or_else(|| AppError::NotFound(format!("Calibration not found: {calibration_id}")))
+        .and_then(calibration_from_row)
+    })?;
+
+    let total = sample_detections.len() as u32;
+    let mut inside = 0u32;
+    let [min_x, min_y, max_x, max_y] = bounds_of(&calib.field_corners);
+
+    // `homography` is pixel → field (built by solve_homography). The
+    // `inverse_homography` is field → pixel and is what the Python detector
+    // uses for ROI culling; verification just needs to know whether the
+    // pixel-space bbox lands inside the field, so we go pixel → field here.
+    for bbox in &sample_detections {
+        let bottom_center = [bbox.x + bbox.width / 2.0, bbox.y + bbox.height];
+        let field = apply_homography(&calib.homography, bottom_center);
+        if field[0] >= min_x && field[0] <= max_x && field[1] >= min_y && field[1] <= max_y {
+            inside += 1;
+        }
+    }
+
+    let passed = if total == 0 {
+        false
+    } else {
+        (inside as f64 / total as f64) >= VERIFY_PASS_RATIO
+    };
+
+    Ok(VerifyReport {
+        total,
+        inside,
+        passed,
+    })
+}
+
+fn map_calib_err(e: CalibrationError) -> AppError {
+    AppError::Validation(e.to_string())
+}
+
+fn load_calibration_internal(
+    sqlite: &SqliteDb,
+    project_id: &str,
+    video_id: &str,
+    time_ms: i64,
+) -> AppResult<Option<FieldCalibration>> {
+    sqlite.with_conn(|conn| {
+        let row = conn
+            .query_row(
+                &format!(
+                    "SELECT {CALIBRATION_COLUMNS} FROM video_calibrations
+                     WHERE project_id = ?1 AND video_id = ?2 AND time_ms = ?3"
+                ),
+                params![project_id, video_id, time_ms],
+                read_calibration_row,
+            )
+            .optional()
+            .map_err(|e| AppError::Database(e.to_string()))?;
+
+        match row {
+            None => Ok(None),
+            Some(row) => Ok(Some(calibration_from_row(row)?)),
+        }
+    })
+}
+
+/// Nearest exact calibration to `time_ms` when a dense per-frame track exists.
+/// Returns `None` (→ caller interpolates sparse keyframes) when no track is
+/// present. A manual keyframe within `manual_override_ms` of the playhead beats
+/// the track frame so user corrections win locally.
+// Superseded in `calibration_at_time` by the manual-delta blend over the dense
+// track (which holds corrections across frames instead of a hard override
+// window). Retained for its unit tests, which still document the track-interp +
+// nearest-frame fallbacks now shared by `auto_track_corners_at`.
+#[cfg_attr(not(test), allow(dead_code))]
+fn nearest_track_calibration(
+    sqlite: &SqliteDb,
+    project_id: &str,
+    video_id: &str,
+    time_ms: i64,
+    manual_override_ms: i64,
+) -> AppResult<Option<FieldCalibration>> {
+    sqlite.with_conn(|conn| {
+        let track_exists: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM video_calibrations
+                 WHERE project_id = ?1 AND video_id = ?2 AND source = 'auto_track')",
+                params![project_id, video_id],
+                |r| r.get::<_, i64>(0),
+            )
+            .map_err(|e| AppError::Database(e.to_string()))?
+            != 0;
+        if !track_exists {
+            return Ok(None);
+        }
+        // 1. A manual keyframe close to the playhead overrides the track.
+        let manual = conn
+            .query_row(
+                &format!(
+                    "SELECT {CALIBRATION_COLUMNS} FROM video_calibrations
+                     WHERE project_id = ?1 AND video_id = ?2
+                       AND (source IS NULL OR source != 'auto_track')
+                       AND ABS(time_ms - ?3) <= ?4
+                     ORDER BY ABS(time_ms - ?3) ASC LIMIT 1"
+                ),
+                params![project_id, video_id, time_ms, manual_override_ms],
+                read_calibration_row,
+            )
+            .optional()
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        if let Some(row) = manual {
+            return Ok(Some(calibration_from_row(row)?));
+        }
+        // 2. Otherwise blend the two dense track frames bracketing the playhead.
+        //    The track is solved per-frame independently, so even after the
+        //    sidecar's One-Euro corner smoothing a little stair-stepping remains
+        //    between sampled frames; linearly interpolating the bracketing
+        //    corners removes it (and adds a light extra low-pass). Frames are
+        //    tens of ms apart, so unlike the old multi-second keyframe blend this
+        //    introduces no perceptible lag. If the two bracketing frames are far
+        //    apart (heavily subsampled track / a gap), fall back to the nearest
+        //    exact frame to avoid reintroducing lag.
+        let lower = conn
+            .query_row(
+                "SELECT time_ms, points_pixel_json FROM video_calibrations
+                 WHERE project_id = ?1 AND video_id = ?2 AND source = 'auto_track'
+                   AND time_ms <= ?3
+                 ORDER BY time_ms DESC LIMIT 1",
+                params![project_id, video_id, time_ms],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
+            )
+            .optional()
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        let upper = conn
+            .query_row(
+                "SELECT time_ms, points_pixel_json FROM video_calibrations
+                 WHERE project_id = ?1 AND video_id = ?2 AND source = 'auto_track'
+                   AND time_ms >= ?3
+                 ORDER BY time_ms ASC LIMIT 1",
+                params![project_id, video_id, time_ms],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
+            )
+            .optional()
+            .map_err(|e| AppError::Database(e.to_string()))?;
+
+        const MAX_TRACK_GAP_MS: i64 = 250;
+        if let (Some((t0, j0)), Some((t1, j1))) = (&lower, &upper) {
+            if t1 > t0 && (t1 - t0) <= MAX_TRACK_GAP_MS {
+                let c0: [[f64; 2]; 4] = serde_json::from_str(j0).map_err(AppError::from)?;
+                let c1: [[f64; 2]; 4] = serde_json::from_str(j1).map_err(AppError::from)?;
+                let a = (time_ms - t0) as f64 / (t1 - t0) as f64;
+                let mut points_pixel = [[0.0_f64; 2]; 4];
+                for i in 0..4 {
+                    points_pixel[i][0] = c0[i][0] * (1.0 - a) + c1[i][0] * a;
+                    points_pixel[i][1] = c0[i][1] * (1.0 - a) + c1[i][1] * a;
+                }
+                let homography =
+                    solve_homography(points_pixel, FIFA_FIELD_CORNERS).map_err(map_calib_err)?;
+                let inverse = invert_3x3(homography).map_err(map_calib_err)?;
+                return Ok(Some(FieldCalibration {
+                    id: format!("track-interp@{time_ms}"),
+                    project_id: project_id.to_string(),
+                    video_id: video_id.to_string(),
+                    segment_idx: 0,
+                    points_pixel,
+                    homography,
+                    inverse_homography: inverse,
+                    field_corners: FIFA_FIELD_CORNERS,
+                    correspondences: None,
+                    created_at: now_iso(),
+                }));
+            }
+        }
+
+        // Single side, or the bracket is too wide: return the nearest exact
+        // frame (keeps its real correspondences).
+        let track = conn
+            .query_row(
+                &format!(
+                    "SELECT {CALIBRATION_COLUMNS} FROM video_calibrations
+                     WHERE project_id = ?1 AND video_id = ?2 AND source = 'auto_track'
+                     ORDER BY ABS(time_ms - ?3) ASC LIMIT 1"
+                ),
+                params![project_id, video_id, time_ms],
+                read_calibration_row,
+            )
+            .optional()
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        match track {
+            Some(row) => Ok(Some(calibration_from_row(row)?)),
+            None => Ok(None),
+        }
+    })
+}
+
+/// Delete every dense per-frame `auto_track` row for a clip (manual keyframes
+/// untouched). Called once before a fresh per-frame pass overwrites the track.
+fn clear_calibration_track(
+    sqlite: &SqliteDb,
+    project_id: &str,
+    video_id: &str,
+) -> AppResult<usize> {
+    sqlite.with_conn(|conn| {
+        let n = conn.execute(
+            "DELETE FROM video_calibrations
+             WHERE project_id = ?1 AND video_id = ?2 AND source = 'auto_track'",
+            params![project_id, video_id],
+        )?;
+        Ok(n)
+    })
+}
+
+/// Solve + bulk-insert a batch of per-frame field calibrations as `auto_track`
+/// rows in one transaction. The `ON CONFLICT ... WHERE source='auto_track'`
+/// guard means a track frame that lands on the exact ms of a manual keyframe is
+/// dropped rather than clobbering the user's correction.
+fn insert_calibration_track_frames(
+    sqlite: &SqliteDb,
+    project_id: &str,
+    video_id: &str,
+    frames: &[FieldTrackFrame],
+) -> AppResult<()> {
+    // Precompute (json...) outside the lock so the transaction stays short.
+    struct Row {
+        id: String,
+        time_ms: i64,
+        points_json: String,
+        homography_json: String,
+        inverse_json: String,
+        corners_json: String,
+        correspondences_json: Option<String>,
+        confidence: f32,
+        created_at: String,
+    }
+    let corners_json = serde_json::to_string(&FIFA_FIELD_CORNERS)?;
+    let mut rows: Vec<Row> = Vec::with_capacity(frames.len());
+    for f in frames {
+        // Prefer the well-conditioned N-point DLT when on-screen correspondences
+        // are present (partial views whose corners extrapolate off-screen);
+        // otherwise the 4-corner solve.
+        let (homography, correspondences_json) = match &f.correspondences {
+            Some(c) if c.len() >= 4 => {
+                let pairs: Vec<([f64; 2], [f64; 2])> =
+                    c.iter().map(|p| ([p[0], p[1]], [p[2], p[3]])).collect();
+                let h = solve_homography_n(&pairs).map_err(map_calib_err)?;
+                let corr: Vec<CalibrationCorrespondence> = c
+                    .iter()
+                    .map(|p| CalibrationCorrespondence {
+                        pixel_xy: [p[0], p[1]],
+                        field_xy: [p[2], p[3]],
+                    })
+                    .collect();
+                (h, Some(serde_json::to_string(&corr)?))
+            }
+            _ => {
+                let h =
+                    solve_homography(f.points_pixel, FIFA_FIELD_CORNERS).map_err(map_calib_err)?;
+                (h, None)
+            }
+        };
+        let inverse = invert_3x3(homography).map_err(map_calib_err)?;
+        rows.push(Row {
+            id: Uuid::new_v4().to_string(),
+            time_ms: f.time_ms,
+            points_json: serde_json::to_string(&f.points_pixel)?,
+            homography_json: serde_json::to_string(&homography)?,
+            inverse_json: serde_json::to_string(&inverse)?,
+            corners_json: corners_json.clone(),
+            correspondences_json,
+            confidence: f.confidence,
+            created_at: now_iso(),
+        });
+    }
+
+    sqlite.with_conn_mut(|conn| {
+        let tx = conn.transaction()?;
+        {
+            let mut stmt = tx.prepare(
+                "INSERT INTO video_calibrations
+                    (id, project_id, video_id, segment_idx, time_ms,
+                     points_pixel_json, homography_json, inverse_homography_json,
+                     field_corners_json, correspondences_json, confidence, source, created_at)
+                 VALUES (?1, ?2, ?3, 0, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'auto_track', ?11)
+                 ON CONFLICT(project_id, video_id, time_ms) DO UPDATE SET
+                     points_pixel_json = excluded.points_pixel_json,
+                     homography_json = excluded.homography_json,
+                     inverse_homography_json = excluded.inverse_homography_json,
+                     field_corners_json = excluded.field_corners_json,
+                     correspondences_json = excluded.correspondences_json,
+                     confidence = excluded.confidence,
+                     created_at = excluded.created_at
+                 WHERE video_calibrations.source = 'auto_track'",
+            )?;
+            for r in &rows {
+                stmt.execute(params![
+                    r.id,
+                    project_id,
+                    video_id,
+                    r.time_ms,
+                    r.points_json,
+                    r.homography_json,
+                    r.inverse_json,
+                    r.corners_json,
+                    r.correspondences_json,
+                    r.confidence,
+                    r.created_at,
+                ])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    })
+}
+
+fn bounds_of(corners: &[[f64; 2]; 4]) -> [f64; 4] {
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for c in corners {
+        min_x = min_x.min(c[0]);
+        min_y = min_y.min(c[1]);
+        max_x = max_x.max(c[0]);
+        max_y = max_y.max(c[1]);
+    }
+    [min_x, min_y, max_x, max_y]
+}
+
+/// A calibration keyframe's identity + time (+ auto confidence), for the
+/// timeline UI. `confidence` is `None` for manual keyframes; for auto ones it's
+/// the calibrator's 0..1 score so the list can flag low-confidence frames.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CalibrationKeyframe {
+    pub id: String,
+    pub time_ms: i64,
+    pub confidence: Option<f32>,
+}
+
+/// List every calibration keyframe for a clip, ordered by time. Drives the
+/// timeline markers and lets the UI know whether interpolation is in play.
+#[tauri::command]
+#[specta]
+pub async fn list_calibration_keyframes(
+    sqlite: State<'_, SqliteDb>,
+    project_id: String,
+    video_id: String,
+) -> AppResult<Vec<CalibrationKeyframe>> {
+    sqlite.with_conn(|conn| {
+        // Only sparse user/auto keyframes belong in the timeline list — the
+        // dense per-frame `auto_track` rows would flood it with hundreds of
+        // entries, so they're excluded here (the overlay reads them directly).
+        let mut stmt = conn.prepare(
+            "SELECT id, time_ms, confidence FROM video_calibrations
+             WHERE project_id = ?1 AND video_id = ?2
+               AND (source IS NULL OR source != 'auto_track')
+             ORDER BY time_ms ASC",
+        )?;
+        let rows = stmt
+            .query_map(params![project_id, video_id], |r| {
+                Ok(CalibrationKeyframe {
+                    id: r.get(0)?,
+                    time_ms: r.get(1)?,
+                    confidence: r.get(2)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        Ok(rows)
+    })
+}
+
+/// Tag a keyframe (by exact time) with its auto-calibration confidence, so the
+/// keyframe list can flag low-confidence frames for manual review. Called right
+/// after an auto save; no-op if no keyframe matches that time.
+#[tauri::command]
+#[specta]
+pub async fn set_keyframe_confidence(
+    sqlite: State<'_, SqliteDb>,
+    project_id: String,
+    video_id: String,
+    time_ms: i64,
+    confidence: f32,
+) -> AppResult<()> {
+    sqlite.with_conn(|conn| {
+        conn.execute(
+            "UPDATE video_calibrations SET confidence = ?4
+             WHERE project_id = ?1 AND video_id = ?2 AND time_ms = ?3",
+            params![project_id, video_id, time_ms, confidence],
+        )?;
+        Ok(())
+    })
+}
+
+/// Delete one calibration keyframe (by exact time). No-op if none matches.
+#[tauri::command]
+#[specta]
+pub async fn delete_calibration_keyframe(
+    sqlite: State<'_, SqliteDb>,
+    project_id: String,
+    video_id: String,
+    time_ms: i64,
+) -> AppResult<()> {
+    sqlite.with_conn(|conn| {
+        conn.execute(
+            "DELETE FROM video_calibrations
+             WHERE project_id = ?1 AND video_id = ?2 AND time_ms = ?3",
+            params![project_id, video_id, time_ms],
+        )?;
+        Ok(())
+    })
+}
+
+/// Linearly interpolate the four FIFA-corner pixel positions between the
+/// keyframes bracketing `time_ms`. `keyframes` are `(time, corner_pixels)`
+/// sorted ascending by time. Clamps to the nearest keyframe outside the range.
+/// Interpolating the corner *pixels* (then re-solving H) is the correct way to
+/// blend two homographies — averaging the 3×3 matrices directly is meaningless.
+/// Per-corner arithmetic on the [TL, TR, BR, BL] pixel quads we interpolate.
+fn sub_corners(a: [[f64; 2]; 4], b: [[f64; 2]; 4]) -> [[f64; 2]; 4] {
+    let mut o = [[0.0_f64; 2]; 4];
+    for i in 0..4 {
+        o[i][0] = a[i][0] - b[i][0];
+        o[i][1] = a[i][1] - b[i][1];
+    }
+    o
+}
+
+fn add_corners(a: [[f64; 2]; 4], b: [[f64; 2]; 4]) -> [[f64; 2]; 4] {
+    let mut o = [[0.0_f64; 2]; 4];
+    for i in 0..4 {
+        o[i][0] = a[i][0] + b[i][0];
+        o[i][1] = a[i][1] + b[i][1];
+    }
+    o
+}
+
+fn scale_corners(a: [[f64; 2]; 4], s: f64) -> [[f64; 2]; 4] {
+    let mut o = [[0.0_f64; 2]; 4];
+    for i in 0..4 {
+        o[i][0] = a[i][0] * s;
+        o[i][1] = a[i][1] * s;
+    }
+    o
+}
+
+fn lerp_corners(a: [[f64; 2]; 4], b: [[f64; 2]; 4], t: f64) -> [[f64; 2]; 4] {
+    let mut o = [[0.0_f64; 2]; 4];
+    for i in 0..4 {
+        o[i][0] = a[i][0] * (1.0 - t) + b[i][0] * t;
+        o[i][1] = a[i][1] * (1.0 - t) + b[i][1] * t;
+    }
+    o
+}
+
+/// Time window (ms) over which a manual correction influences the overlay (and,
+/// symmetrically, is credited toward the clip's overall confidence). Shared by
+/// `blend_corner_delta` (the visual delta) and `manual_influence_at` (the
+/// confidence credit) so the two never drift apart.
+const MANUAL_BLEND_MS: i64 = 2000;
+
+/// Scalar in [0, 1]: how strongly the manual keyframes (sorted times) drive the
+/// overlay at `time_ms`. Mirrors `blend_corner_delta`'s coverage exactly — 1.0
+/// on a keyframe or anywhere bracketed by two corrections within `window_ms`
+/// (the overlay is fully manual-driven there), a linear ramp toward 0 within
+/// `window_ms` of an isolated correction, 0 beyond. Used to credit hand-fixed
+/// stretches toward the overall confidence so fixing many frames actually moves
+/// the number.
+fn manual_influence_at(times: &[i64], time_ms: i64, window_ms: i64) -> f64 {
+    if times.is_empty() || window_ms <= 0 {
+        return 0.0;
+    }
+    let ramp = |dist: i64| -> f64 { (1.0 - dist.abs() as f64 / window_ms as f64).max(0.0) };
+    if time_ms <= times[0] {
+        return ramp(times[0] - time_ms);
+    }
+    let last = times[times.len() - 1];
+    if time_ms >= last {
+        return ramp(time_ms - last);
+    }
+    for w in times.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        if time_ms >= a && time_ms <= b {
+            if b - a <= window_ms {
+                return 1.0; // bracketed by close corrections → fully covered
+            }
+            return ramp(time_ms - a).max(ramp(b - time_ms));
+        }
+    }
+    0.0
+}
+
+/// Blend the per-keyframe manual correction deltas (corner-pixel offsets vs the
+/// auto track, sorted by time) into a single delta at `time_ms`.
+///
+/// A delta has full effect at its own keyframe and ramps linearly to zero over
+/// `window_ms`; two corrections closer than `window_ms` blend linearly between
+/// them ("smooth transition between corrected frames"); beyond that each
+/// correction is local and the overlay relaxes back to the bare auto track in
+/// the gap ("the fix only takes effect near the corrected frame"). This is what
+/// keeps a hand-corrected pose from being overridden by the dense track after a
+/// few frames on a moving camera.
+fn blend_corner_delta(
+    deltas: &[(i64, [[f64; 2]; 4])],
+    time_ms: i64,
+    window_ms: i64,
+) -> [[f64; 2]; 4] {
+    let zero = [[0.0_f64; 2]; 4];
+    if deltas.is_empty() || window_ms <= 0 {
+        return zero;
+    }
+    let ramp = |dist: i64| -> f64 { (1.0 - dist.abs() as f64 / window_ms as f64).max(0.0) };
+
+    let first = &deltas[0];
+    if time_ms <= first.0 {
+        return scale_corners(first.1, ramp(first.0 - time_ms));
+    }
+    let last = &deltas[deltas.len() - 1];
+    if time_ms >= last.0 {
+        return scale_corners(last.1, ramp(time_ms - last.0));
+    }
+    for w in deltas.windows(2) {
+        let (ta, da) = w[0];
+        let (tb, db) = w[1];
+        if time_ms >= ta && time_ms <= tb {
+            let gap = tb - ta;
+            if gap <= window_ms {
+                // Adjacent corrections within reach → straight blend.
+                return lerp_corners(da, db, (time_ms - ta) as f64 / gap as f64);
+            }
+            // Far apart → each is a local bump that decays to the track between.
+            let left = scale_corners(da, ramp(time_ms - ta));
+            let right = scale_corners(db, ramp(tb - time_ms));
+            return add_corners(left, right);
+        }
+    }
+    zero
+}
+
+/// Auto-track corner pixels ([TL, TR, BR, BL]) at `time_ms`: linearly
+/// interpolates the two bracketing dense `auto_track` frames, falling back to
+/// the nearest exact frame when only one side exists or the bracket is too wide.
+/// `None` when the clip has no dense track. Mirrors the track-blend in
+/// `nearest_track_calibration` but returns just the corner basis so manual
+/// deltas can be layered on top.
+fn auto_track_corners_at(
+    conn: &rusqlite::Connection,
+    project_id: &str,
+    video_id: &str,
+    time_ms: i64,
+) -> AppResult<Option<[[f64; 2]; 4]>> {
+    // The dense track is solved independently per frame, so even after the
+    // sidecar's One-Euro pass the corners still wobble a few px frame-to-frame —
+    // which reads as the overlay "shaking" during playback. Smooth it with a
+    // SYMMETRIC triangular-weighted moving average of the track corners in
+    // [t-W, t+W]. Because the window is centred on `t`, a locally-linear pan
+    // averages to ~the value at `t` (no lag) while the zero-mean per-frame jitter
+    // cancels; weights taper to 0 at the edges so frames entering/leaving the
+    // window don't pop. This is what every downstream consumer (overlay VFX,
+    // player-distance lines) reads, so they all get the steady homography.
+    const SMOOTH_HALF_MS: i64 = 120;
+    let mut stmt = conn.prepare(
+        "SELECT time_ms, points_pixel_json FROM video_calibrations
+         WHERE project_id = ?1 AND video_id = ?2 AND source = 'auto_track'
+           AND time_ms BETWEEN ?3 AND ?4
+         ORDER BY time_ms ASC",
+    )?;
+    let rows = stmt.query_map(
+        params![
+            project_id,
+            video_id,
+            time_ms - SMOOTH_HALF_MS,
+            time_ms + SMOOTH_HALF_MS
+        ],
+        |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
+    )?;
+    let mut acc = [[0.0_f64; 2]; 4];
+    let mut wsum = 0.0_f64;
+    for row in rows {
+        let (t, j) = row.map_err(|e| AppError::Database(e.to_string()))?;
+        let w = 1.0 - (t - time_ms).abs() as f64 / SMOOTH_HALF_MS as f64;
+        if w <= 0.0 {
+            continue; // window edge → no contribution
+        }
+        let c: [[f64; 2]; 4] = serde_json::from_str(&j).map_err(AppError::from)?;
+        acc = add_corners(acc, scale_corners(c, w));
+        wsum += w;
+    }
+    if wsum > 0.0 {
+        return Ok(Some(scale_corners(acc, 1.0 / wsum)));
+    }
+
+    // Window empty (sparse track / a gap) → the single nearest exact frame.
+    let nearest = conn
+        .query_row(
+            "SELECT points_pixel_json FROM video_calibrations
+             WHERE project_id = ?1 AND video_id = ?2 AND source = 'auto_track'
+             ORDER BY ABS(time_ms - ?3) ASC LIMIT 1",
+            params![project_id, video_id, time_ms],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(|e| AppError::Database(e.to_string()))?;
+    match nearest {
+        Some(j) => Ok(Some(serde_json::from_str(&j).map_err(AppError::from)?)),
+        None => Ok(None),
+    }
+}
+
+/// Load the manual (non-`auto_track`) keyframes' corner-pixel quads, sorted by
+/// time. `points_pixel_json` is always the four pitch corners in pixels (both
+/// save paths reproject the FIFA corners through the inverse-H), so this shares
+/// the basis the dense track uses.
+fn load_manual_corner_keyframes(
+    conn: &rusqlite::Connection,
+    project_id: &str,
+    video_id: &str,
+) -> AppResult<Vec<(i64, [[f64; 2]; 4])>> {
+    let mut stmt = conn.prepare(
+        "SELECT time_ms, points_pixel_json FROM video_calibrations
+         WHERE project_id = ?1 AND video_id = ?2
+           AND (source IS NULL OR source != 'auto_track')
+         ORDER BY time_ms ASC",
+    )?;
+    let rows = stmt.query_map(params![project_id, video_id], |r| {
+        Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (t, j) = row.map_err(|e| AppError::Database(e.to_string()))?;
+        let c: [[f64; 2]; 4] = serde_json::from_str(&j).map_err(AppError::from)?;
+        out.push((t, c));
+    }
+    Ok(out)
+}
+
+fn interpolate_corner_pixels(
+    keyframes: &[(i64, [[f64; 2]; 4])],
+    time_ms: i64,
+) -> Option<[[f64; 2]; 4]> {
+    if keyframes.is_empty() {
+        return None;
+    }
+    if time_ms <= keyframes[0].0 {
+        return Some(keyframes[0].1);
+    }
+    let last = &keyframes[keyframes.len() - 1];
+    if time_ms >= last.0 {
+        return Some(last.1);
+    }
+    let i1 = keyframes.iter().position(|k| k.0 >= time_ms)?;
+    let (t0, c0) = keyframes[i1 - 1];
+    let (t1, c1) = keyframes[i1];
+    if t1 == t0 {
+        return Some(c0);
+    }
+    let a = (time_ms - t0) as f64 / (t1 - t0) as f64;
+    let mut cp = [[0.0_f64; 2]; 4];
+    for i in 0..4 {
+        cp[i][0] = c0[i][0] * (1.0 - a) + c1[i][0] * a;
+        cp[i][1] = c0[i][1] * (1.0 - a) + c1[i][1] * a;
+    }
+    Some(cp)
+}
+
+/// The interpolated calibration at an arbitrary clip time. With one keyframe
+/// this is the static calibration (current behaviour); with several it blends
+/// them so the pitch overlay / tracker follow a moving broadcast camera.
+/// Returns `None` when the clip has no calibration yet.
+#[tauri::command]
+#[specta]
+pub async fn calibration_at_time(
+    sqlite: State<'_, SqliteDb>,
+    project_id: String,
+    video_id: String,
+    time_ms: i64,
+) -> AppResult<Option<FieldCalibration>> {
+    // Two regimes:
+    //
+    //  • A dense per-frame `auto_track` exists → the track supplies the moving
+    //    camera's pose every frame, and each manual keyframe is layered on as a
+    //    *delta* (corner-pixel offset vs the track at that same time) that's
+    //    blended across time by `blend_corner_delta`. A correction therefore
+    //    holds for the frames around it and tweens smoothly between corrections,
+    //    instead of being discarded a few frames later (the old hard 120 ms
+    //    override window). Outside the corrected spans the delta decays to zero
+    //    and the bare track shows through.
+    //
+    //  • No track → classic sparse interpolation across the manual keyframes.
+    if let Some(result) = sqlite.with_conn(|conn| {
+        let Some(base) = auto_track_corners_at(conn, &project_id, &video_id, time_ms)? else {
+            return Ok(None); // no dense track → handled by the sparse path below
+        };
+        let manual = load_manual_corner_keyframes(conn, &project_id, &video_id)?;
+        let mut deltas: Vec<(i64, [[f64; 2]; 4])> = Vec::with_capacity(manual.len());
+        for (mt, mc) in &manual {
+            if let Some(track_at_kf) = auto_track_corners_at(conn, &project_id, &video_id, *mt)? {
+                deltas.push((*mt, sub_corners(*mc, track_at_kf)));
+            }
+        }
+        let points_pixel = add_corners(base, blend_corner_delta(&deltas, time_ms, MANUAL_BLEND_MS));
+        let homography =
+            solve_homography(points_pixel, FIFA_FIELD_CORNERS).map_err(map_calib_err)?;
+        let inverse = invert_3x3(homography).map_err(map_calib_err)?;
+        Ok(Some(FieldCalibration {
+            id: format!("track+manual@{time_ms}"),
+            project_id: project_id.clone(),
+            video_id: video_id.clone(),
+            segment_idx: 0,
+            points_pixel,
+            homography,
+            inverse_homography: inverse,
+            field_corners: FIFA_FIELD_CORNERS,
+            correspondences: None,
+            created_at: now_iso(),
+        }))
+    })? {
+        return Ok(Some(result));
+    }
+
+    // Load (time, inverse-H) for every *keyframe* (excluding the dense track);
+    // inverse-H is field → pixel, so projecting the FIFA corners through it gives
+    // each keyframe's 4 corner pixels — the consistent basis we interpolate across.
+    let keyframes: Vec<(i64, [[f64; 2]; 4])> = sqlite.with_conn(|conn| {
+        let mut stmt = conn.prepare(
+            "SELECT time_ms, inverse_homography_json FROM video_calibrations
+             WHERE project_id = ?1 AND video_id = ?2
+               AND (source IS NULL OR source != 'auto_track')
+             ORDER BY time_ms ASC",
+        )?;
+        let rows = stmt.query_map(params![project_id, video_id], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (t, inv_json) = row.map_err(|e| AppError::Database(e.to_string()))?;
+            let inv: [f64; 9] = serde_json::from_str(&inv_json).map_err(AppError::from)?;
+            out.push((
+                t,
+                [
+                    apply_homography(&inv, FIFA_FIELD_CORNERS[0]),
+                    apply_homography(&inv, FIFA_FIELD_CORNERS[1]),
+                    apply_homography(&inv, FIFA_FIELD_CORNERS[2]),
+                    apply_homography(&inv, FIFA_FIELD_CORNERS[3]),
+                ],
+            ));
+        }
+        Ok(out)
+    })?;
+
+    let Some(points_pixel) = interpolate_corner_pixels(&keyframes, time_ms) else {
+        return Ok(None);
+    };
+    let homography = solve_homography(points_pixel, FIFA_FIELD_CORNERS).map_err(map_calib_err)?;
+    let inverse = invert_3x3(homography).map_err(map_calib_err)?;
+    Ok(Some(FieldCalibration {
+        id: format!("interp@{time_ms}"),
+        project_id,
+        video_id,
+        segment_idx: 0,
+        points_pixel,
+        homography,
+        inverse_homography: inverse,
+        field_corners: FIFA_FIELD_CORNERS,
+        // Interpolated between keyframes — there are no real reference points
+        // here, so the inline editor falls back to the four synthesized corners.
+        correspondences: None,
+        created_at: now_iso(),
+    }))
+}
+
+/// Overall calibration confidence for a clip, in [0, 1] — the signal the UI
+/// uses to decide when to auto-start AI tracking. It's the mean per-frame score,
+/// where each dense `auto_track` frame scores `max(track_confidence,
+/// manual_influence)`. `manual_influence` mirrors the overlay's delta-blend
+/// coverage (`manual_influence_at`, window `MANUAL_BLEND_MS`): full credit on/
+/// between hand-corrections, ramping off over the window — so correcting many
+/// frames raises the number by as much as the overlay actually improved (the
+/// old ±120 ms credit lagged far behind the 2 s visual blend). Manual-only clips
+/// (no track) score 1.0. Returns `None` when the clip has no calibration.
+#[tauri::command]
+#[specta]
+pub async fn calibration_overall_confidence(
+    sqlite: State<'_, SqliteDb>,
+    project_id: String,
+    video_id: String,
+) -> AppResult<Option<f32>> {
+    compute_overall_confidence(&sqlite, &project_id, &video_id)
+}
+
+fn compute_overall_confidence(
+    sqlite: &SqliteDb,
+    project_id: &str,
+    video_id: &str,
+) -> AppResult<Option<f32>> {
+    sqlite.with_conn(|conn| {
+        // User-verified (manual / non-track) keyframe times, ascending.
+        let mut mstmt = conn.prepare(
+            "SELECT time_ms FROM video_calibrations
+             WHERE project_id = ?1 AND video_id = ?2
+               AND (source IS NULL OR source != 'auto_track')
+             ORDER BY time_ms ASC",
+        )?;
+        let manual_times: Vec<i64> = mstmt
+            .query_map(params![project_id, video_id], |r| r.get::<_, i64>(0))?
+            .collect::<rusqlite::Result<Vec<i64>>>()
+            .map_err(|e| AppError::Database(e.to_string()))?;
+
+        // Dense per-frame track confidences.
+        let mut tstmt = conn.prepare(
+            "SELECT time_ms, COALESCE(confidence, 0.0) FROM video_calibrations
+             WHERE project_id = ?1 AND video_id = ?2 AND source = 'auto_track'",
+        )?;
+        let frames: Vec<(i64, f64)> = tstmt
+            .query_map(params![project_id, video_id], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<(i64, f64)>>>()
+            .map_err(|e| AppError::Database(e.to_string()))?;
+
+        let mut sum = 0.0_f64;
+        let mut count = 0usize;
+        for (t, conf) in &frames {
+            // Credit by how much the manual corrections drive the overlay here
+            // (same coverage the delta-blend applies), never below the track's
+            // own confidence.
+            let influence = manual_influence_at(&manual_times, *t, MANUAL_BLEND_MS);
+            sum += conf.max(influence);
+            count += 1;
+        }
+        // A manual-only calibration (no dense track) is fully user-verified.
+        if frames.is_empty() {
+            return Ok(if manual_times.is_empty() {
+                None
+            } else {
+                Some(1.0)
+            });
+        }
+        Ok(Some((sum / count as f64) as f32))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn interpolate_corner_pixels_blends_and_clamps() {
+        let a = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]];
+        let b = [[100.0, 0.0], [110.0, 0.0], [110.0, 10.0], [100.0, 10.0]];
+        let kf = [(0_i64, a), (1000_i64, b)];
+        // clamp before first / after last
+        assert_eq!(interpolate_corner_pixels(&kf, -50), Some(a));
+        assert_eq!(interpolate_corner_pixels(&kf, 5000), Some(b));
+        // midpoint = average
+        let mid = interpolate_corner_pixels(&kf, 500).unwrap();
+        assert!((mid[0][0] - 50.0).abs() < 1e-9 && (mid[1][0] - 60.0).abs() < 1e-9);
+        // empty
+        assert_eq!(interpolate_corner_pixels(&[], 0), None);
+        // single keyframe is static at any time
+        assert_eq!(interpolate_corner_pixels(&[(0, a)], 9999), Some(a));
+    }
+
+    fn setup_db_with_project() -> (SqliteDb, String, tempfile::TempDir) {
+        let dir = tempdir().unwrap();
+        let db_path = dir.path().join("project.sqlite");
+        let db = SqliteDb::new();
+        db.connect(&db_path).unwrap();
+        db.init_schema().unwrap();
+        let project_id = "proj-1".to_string();
+        db.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO projects (id, name, video_path) VALUES (?1, ?2, ?3)",
+                params![project_id, "Test", "/v.mp4"],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        (db, project_id, dir)
+    }
+
+    fn good_quad() -> [[f64; 2]; 4] {
+        // ~16:9 quad: TL, TR, BR, BL — aspect ratio ≈ 16/9 = 1.78.
+        [
+            [100.0, 80.0],
+            [1820.0, 80.0],
+            [1820.0, 1000.0],
+            [100.0, 1000.0],
+        ]
+    }
+
+    #[test]
+    fn geometry_accepts_realistic_broadcast_quad() {
+        assert_eq!(geometry_check(good_quad()), GeometryReport::Convex);
+    }
+
+    #[test]
+    fn geometry_rejects_too_narrow() {
+        let pts = [[0.0, 0.0], [50.0, 0.0], [50.0, 100.0], [0.0, 100.0]];
+        assert_eq!(geometry_check(pts), GeometryReport::TooNarrow);
+    }
+
+    #[test]
+    fn geometry_rejects_too_wide() {
+        let pts = [[0.0, 0.0], [500.0, 0.0], [500.0, 100.0], [0.0, 100.0]];
+        assert_eq!(geometry_check(pts), GeometryReport::TooWide);
+    }
+
+    #[test]
+    fn geometry_rejects_concave() {
+        // The 3rd point is pushed inside the quad → not convex.
+        let pts = [[0.0, 0.0], [200.0, 0.0], [50.0, 50.0], [0.0, 100.0]];
+        assert_eq!(geometry_check(pts), GeometryReport::Concave);
+    }
+
+    #[test]
+    fn geometry_rejects_sharp_angle() {
+        // Razor-thin sliver at vertex 1: TR is pulled almost on top of TL.
+        let pts = [[0.0, 0.0], [10.0, 5.0], [400.0, 200.0], [0.0, 220.0]];
+        assert!(matches!(
+            geometry_check(pts),
+            GeometryReport::AngleViolation { .. } | GeometryReport::TooNarrow
+        ));
+    }
+
+    #[tokio::test]
+    async fn save_then_load_roundtrip() {
+        let (db, project_id, _dir) = setup_db_with_project();
+
+        let calib = save_calibration_for_test(&db, &project_id, "video-A", 0, good_quad())
+            .await
+            .unwrap();
+        assert_eq!(calib.video_id, "video-A");
+        assert_eq!(calib.field_corners, FIFA_FIELD_CORNERS);
+
+        let loaded = load_calibration_internal(&db, &project_id, "video-A", 0)
+            .unwrap()
+            .unwrap();
+        assert_eq!(loaded.id, calib.id);
+        assert_eq!(loaded.homography, calib.homography);
+    }
+
+    #[tokio::test]
+    async fn four_corner_save_synthesizes_correspondences() {
+        let (db, project_id, _dir) = setup_db_with_project();
+        let calib = save_calibration_for_test(&db, &project_id, "video-A", 0, good_quad())
+            .await
+            .unwrap();
+        // 4-corner path persists the four pitch-corner pairs so the inline
+        // editor has draggable points even for quad-sourced calibrations.
+        let corr = calib
+            .correspondences
+            .clone()
+            .expect("correspondences persisted");
+        assert_eq!(corr.len(), 4);
+        for (i, c) in corr.iter().enumerate() {
+            assert_eq!(c.pixel_xy, good_quad()[i]);
+            assert_eq!(c.field_xy, FIFA_FIELD_CORNERS[i]);
+        }
+        // editable_correspondences returns the persisted set verbatim.
+        assert_eq!(calib.editable_correspondences().len(), 4);
+    }
+
+    #[tokio::test]
+    async fn npoint_correspondences_round_trip() {
+        let (db, project_id, _dir) = setup_db_with_project();
+        // Five arbitrary reference points (corners + center spot) — the dense
+        // path the inline schematic uses.
+        let correspondences = vec![
+            CalibrationCorrespondence {
+                pixel_xy: [100.0, 80.0],
+                field_xy: [0.0, 0.0],
+            },
+            CalibrationCorrespondence {
+                pixel_xy: [1820.0, 80.0],
+                field_xy: [105.0, 0.0],
+            },
+            CalibrationCorrespondence {
+                pixel_xy: [1820.0, 1000.0],
+                field_xy: [105.0, 68.0],
+            },
+            CalibrationCorrespondence {
+                pixel_xy: [100.0, 1000.0],
+                field_xy: [0.0, 68.0],
+            },
+            CalibrationCorrespondence {
+                pixel_xy: [960.0, 540.0],
+                field_xy: [52.5, 34.0],
+            },
+        ];
+        let pairs: Vec<_> = correspondences
+            .iter()
+            .map(|c| (c.pixel_xy, c.field_xy))
+            .collect();
+        let homography = solve_homography_n(&pairs).unwrap();
+        let inverse = invert_3x3(homography).unwrap();
+        let id = Uuid::new_v4().to_string();
+        let created_at = now_iso();
+        let points_pixel: [[f64; 2]; 4] = [
+            apply_homography(&inverse, FIFA_FIELD_CORNERS[0]),
+            apply_homography(&inverse, FIFA_FIELD_CORNERS[1]),
+            apply_homography(&inverse, FIFA_FIELD_CORNERS[2]),
+            apply_homography(&inverse, FIFA_FIELD_CORNERS[3]),
+        ];
+        let correspondences_json = serde_json::to_string(&correspondences).unwrap();
+        persist_calibration(
+            &db,
+            &id,
+            &project_id,
+            "video-A",
+            0,
+            &serde_json::to_string(&points_pixel).unwrap(),
+            &serde_json::to_string(&homography).unwrap(),
+            &serde_json::to_string(&inverse).unwrap(),
+            &serde_json::to_string(&FIFA_FIELD_CORNERS).unwrap(),
+            Some(&correspondences_json),
+            &created_at,
+        )
+        .unwrap();
+
+        let loaded = load_calibration_internal(&db, &project_id, "video-A", 0)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            loaded.correspondences.as_deref(),
+            Some(correspondences.as_slice())
+        );
+        assert_eq!(loaded.editable_correspondences().len(), 5);
+    }
+
+    #[tokio::test]
+    async fn save_upserts_on_conflict() {
+        let (db, project_id, _dir) = setup_db_with_project();
+        let first = save_calibration_for_test(&db, &project_id, "video-A", 0, good_quad())
+            .await
+            .unwrap();
+
+        // Pick a slightly different quad and re-save — same (project, video,
+        // segment) ⇒ should overwrite, not duplicate.
+        let mut moved = good_quad();
+        moved[0][0] += 10.0;
+        moved[3][0] += 10.0;
+        let second = save_calibration_for_test(&db, &project_id, "video-A", 0, moved)
+            .await
+            .unwrap();
+
+        assert_eq!(first.id, second.id, "id should stay stable across upsert");
+        assert_ne!(first.homography, second.homography);
+
+        let count: i64 = db
+            .with_conn(|conn| {
+                Ok(conn
+                    .query_row("SELECT COUNT(*) FROM video_calibrations", [], |row| {
+                        row.get(0)
+                    })
+                    .unwrap())
+            })
+            .unwrap();
+        assert_eq!(count, 1);
+    }
+
+    #[test]
+    fn snap_collapses_near_manual_keyframes_only() {
+        let (db, project_id, _dir) = setup_db_with_project();
+        let vid = "video-snap";
+        let h = solve_homography(good_quad(), FIFA_FIELD_CORNERS).unwrap();
+        let inv = invert_3x3(h).unwrap();
+        persist_calibration(
+            &db,
+            &Uuid::new_v4().to_string(),
+            &project_id,
+            vid,
+            1000,
+            &serde_json::to_string(&good_quad()).unwrap(),
+            &serde_json::to_string(&h).unwrap(),
+            &serde_json::to_string(&inv).unwrap(),
+            &serde_json::to_string(&FIFA_FIELD_CORNERS).unwrap(),
+            None,
+            &now_iso(),
+        )
+        .unwrap();
+
+        // Within the snap window → collapses onto the existing keyframe.
+        assert_eq!(
+            snap_to_manual_keyframe(&db, &project_id, vid, 1037).unwrap(),
+            1000
+        );
+        // Beyond the window → a distinct keyframe time is kept.
+        assert_eq!(
+            snap_to_manual_keyframe(&db, &project_id, vid, 1200).unwrap(),
+            1200
+        );
+
+        // A dense auto_track row is NOT a snap target (every frame has one).
+        let frames = vec![FieldTrackFrame {
+            time_ms: 2000,
+            points_pixel: good_quad(),
+            correspondences: None,
+            confidence: 0.9,
+        }];
+        insert_calibration_track_frames(&db, &project_id, vid, &frames).unwrap();
+        assert_eq!(
+            snap_to_manual_keyframe(&db, &project_id, vid, 2010).unwrap(),
+            2010
+        );
+    }
+
+    #[test]
+    fn field_track_rows_hidden_from_list_and_resolved_exactly() {
+        let (db, project_id, _dir) = setup_db_with_project();
+        let vid = "video-A";
+        // A manual keyframe at t=0 (source NULL).
+        let id = Uuid::new_v4().to_string();
+        let h = solve_homography(good_quad(), FIFA_FIELD_CORNERS).unwrap();
+        let inv = invert_3x3(h).unwrap();
+        persist_calibration(
+            &db,
+            &id,
+            &project_id,
+            vid,
+            0,
+            &serde_json::to_string(&good_quad()).unwrap(),
+            &serde_json::to_string(&h).unwrap(),
+            &serde_json::to_string(&inv).unwrap(),
+            &serde_json::to_string(&FIFA_FIELD_CORNERS).unwrap(),
+            None,
+            &now_iso(),
+        )
+        .unwrap();
+
+        // Dense per-frame track at t=1000 and t=2000.
+        let shifted = [
+            [150.0, 80.0],
+            [1870.0, 80.0],
+            [1870.0, 1000.0],
+            [150.0, 1000.0],
+        ];
+        let frames = vec![
+            FieldTrackFrame {
+                time_ms: 1000,
+                points_pixel: good_quad(),
+                correspondences: None,
+                confidence: 0.9,
+            },
+            FieldTrackFrame {
+                time_ms: 2000,
+                points_pixel: shifted,
+                correspondences: None,
+                confidence: 0.8,
+            },
+        ];
+        insert_calibration_track_frames(&db, &project_id, vid, &frames).unwrap();
+
+        // The keyframe list excludes the dense `auto_track` rows (only the manual
+        // keyframe shows up).
+        let list_count: i64 = db
+            .with_conn(|conn| {
+                Ok(conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM video_calibrations
+                         WHERE project_id = ?1 AND video_id = ?2
+                           AND (source IS NULL OR source != 'auto_track')",
+                        params![project_id, vid],
+                        |r| r.get(0),
+                    )
+                    .unwrap())
+            })
+            .unwrap();
+        assert_eq!(list_count, 1, "only the manual keyframe should be listed");
+
+        // Near a track frame (no manual within 120ms) → the exact track row.
+        let near = nearest_track_calibration(&db, &project_id, vid, 1900, 120)
+            .unwrap()
+            .expect("track row resolved");
+        assert_eq!(near.points_pixel, shifted);
+
+        // Within the override window of the manual keyframe → manual wins.
+        let manual = nearest_track_calibration(&db, &project_id, vid, 10, 120)
+            .unwrap()
+            .expect("manual override resolved");
+        assert_eq!(manual.points_pixel, good_quad());
+
+        // Clearing the track leaves the manual keyframe intact.
+        let removed = clear_calibration_track(&db, &project_id, vid).unwrap();
+        assert_eq!(removed, 2);
+        assert!(nearest_track_calibration(&db, &project_id, vid, 1900, 120)
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn overall_confidence_counts_manual_frames_as_full() {
+        let (db, project_id, _dir) = setup_db_with_project();
+        let vid = "video-C";
+        // No calibration yet → None.
+        assert_eq!(
+            compute_overall_confidence(&db, &project_id, vid).unwrap(),
+            None
+        );
+
+        // Dense track: two low (0.5) + two high (0.9) frames → raw mean 0.7.
+        let frames = vec![
+            FieldTrackFrame {
+                time_ms: 1000,
+                points_pixel: good_quad(),
+                correspondences: None,
+                confidence: 0.5,
+            },
+            FieldTrackFrame {
+                time_ms: 2000,
+                points_pixel: good_quad(),
+                correspondences: None,
+                confidence: 0.5,
+            },
+            FieldTrackFrame {
+                time_ms: 3000,
+                points_pixel: good_quad(),
+                correspondences: None,
+                confidence: 0.9,
+            },
+            FieldTrackFrame {
+                time_ms: 4000,
+                points_pixel: good_quad(),
+                correspondences: None,
+                confidence: 0.9,
+            },
+        ];
+        insert_calibration_track_frames(&db, &project_id, vid, &frames).unwrap();
+        let raw = compute_overall_confidence(&db, &project_id, vid)
+            .unwrap()
+            .unwrap();
+        assert!((raw - 0.7).abs() < 1e-5, "raw mean = {raw}");
+
+        // Hand-correct at t=1050: with the blend-coverage credit (window 2000ms),
+        // each track frame scores max(track_conf, manual_influence). Influence
+        // from the single keyframe at 1050: t=1000→ramp(50)=0.975, 2000→ramp(950)=
+        // 0.525, 3000→ramp(1950)=0.025, 4000→0. Scores: 0.975, 0.525, 0.9, 0.9 →
+        // mean 0.825. Use 1050 (not 1000) to avoid colliding with the auto_track
+        // row on the (project, video, time_ms) unique key.
+        let id = Uuid::new_v4().to_string();
+        let h = solve_homography(good_quad(), FIFA_FIELD_CORNERS).unwrap();
+        let inv = invert_3x3(h).unwrap();
+        persist_calibration(
+            &db,
+            &id,
+            &project_id,
+            vid,
+            1050,
+            &serde_json::to_string(&good_quad()).unwrap(),
+            &serde_json::to_string(&h).unwrap(),
+            &serde_json::to_string(&inv).unwrap(),
+            &serde_json::to_string(&FIFA_FIELD_CORNERS).unwrap(),
+            None,
+            &now_iso(),
+        )
+        .unwrap();
+        let fixed = compute_overall_confidence(&db, &project_id, vid)
+            .unwrap()
+            .unwrap();
+        assert!((fixed - 0.825).abs() < 1e-5, "manual-fixed mean = {fixed}");
+    }
+
+    #[test]
+    fn overall_confidence_credits_wide_blend_coverage() {
+        // Correcting many frames should move the number by ~the area the overlay
+        // actually improved — not just ±120ms per keyframe (the old behaviour).
+        let (db, project_id, _dir) = setup_db_with_project();
+        let vid = "video-cov";
+        // A poor track: 5 frames @ conf 0.2, spaced 1000ms.
+        let frames: Vec<FieldTrackFrame> = (0..5)
+            .map(|i| FieldTrackFrame {
+                time_ms: 1000 + i * 1000,
+                points_pixel: good_quad(),
+                correspondences: None,
+                confidence: 0.2,
+            })
+            .collect();
+        insert_calibration_track_frames(&db, &project_id, vid, &frames).unwrap();
+        assert!(
+            (compute_overall_confidence(&db, &project_id, vid)
+                .unwrap()
+                .unwrap()
+                - 0.2)
+                .abs()
+                < 1e-5
+        );
+
+        // Two manual corrections 2000ms apart (at 1500 and 3500): the span
+        // between them is bracketed (gap == window) → fully credited, and the
+        // ends ramp off. This lifts the mean far above the old ±120ms credit
+        // (which would have barely moved 0.2).
+        let h = solve_homography(good_quad(), FIFA_FIELD_CORNERS).unwrap();
+        let inv = invert_3x3(h).unwrap();
+        for t in [1500_i64, 3500_i64] {
+            persist_calibration(
+                &db,
+                &Uuid::new_v4().to_string(),
+                &project_id,
+                vid,
+                t,
+                &serde_json::to_string(&good_quad()).unwrap(),
+                &serde_json::to_string(&h).unwrap(),
+                &serde_json::to_string(&inv).unwrap(),
+                &serde_json::to_string(&FIFA_FIELD_CORNERS).unwrap(),
+                None,
+                &now_iso(),
+            )
+            .unwrap();
+        }
+        let fixed = compute_overall_confidence(&db, &project_id, vid)
+            .unwrap()
+            .unwrap();
+        // Scores: 0.75, 1.0, 1.0, 0.75, 0.25 → mean 0.75 (old ±120ms credit would
+        // have left it at ~0.2).
+        assert!(
+            fixed > 0.7,
+            "wide manual coverage should lift 0.2 well up, got {fixed}"
+        );
+    }
+
+    #[test]
+    fn dense_track_frames_are_time_interpolated() {
+        let (db, project_id, _dir) = setup_db_with_project();
+        let vid = "video-B";
+        let shifted = [
+            [200.0, 130.0],
+            [1820.0, 130.0],
+            [1820.0, 1050.0],
+            [200.0, 1050.0],
+        ];
+        // Two adjacent dense frames 100 ms apart (< MAX_TRACK_GAP_MS).
+        let frames = vec![
+            FieldTrackFrame {
+                time_ms: 1000,
+                points_pixel: good_quad(),
+                correspondences: None,
+                confidence: 0.9,
+            },
+            FieldTrackFrame {
+                time_ms: 1100,
+                points_pixel: shifted,
+                correspondences: None,
+                confidence: 0.9,
+            },
+        ];
+        insert_calibration_track_frames(&db, &project_id, vid, &frames).unwrap();
+
+        // Midpoint → corners are the average of the two frames' corners.
+        let mid = nearest_track_calibration(&db, &project_id, vid, 1050, 120)
+            .unwrap()
+            .expect("interpolated track row");
+        assert!(mid.id.starts_with("track-interp@"));
+        for i in 0..4 {
+            assert!(
+                (mid.points_pixel[i][0] - (good_quad()[i][0] + shifted[i][0]) / 2.0).abs() < 1e-6
+            );
+            assert!(
+                (mid.points_pixel[i][1] - (good_quad()[i][1] + shifted[i][1]) / 2.0).abs() < 1e-6
+            );
+        }
+
+        // Exactly on a frame → that frame's corners (a=0).
+        let on = nearest_track_calibration(&db, &project_id, vid, 1000, 120)
+            .unwrap()
+            .expect("track row at frame");
+        assert_eq!(on.points_pixel, good_quad());
+    }
+
+    #[test]
+    fn auto_track_corners_smoothing_kills_jitter_no_lag() {
+        let (db, project_id, _dir) = setup_db_with_project();
+
+        // (a) Linear pan → the symmetric window returns the CENTRE value, i.e.
+        // smoothing a steady motion introduces no lag.
+        let vid = "video-ramp";
+        let ramp = |dx: f64| {
+            let mut q = good_quad();
+            for c in q.iter_mut() {
+                c[0] += dx;
+            }
+            q
+        };
+        let frames = vec![
+            FieldTrackFrame {
+                time_ms: 900,
+                points_pixel: ramp(0.0),
+                correspondences: None,
+                confidence: 0.9,
+            },
+            FieldTrackFrame {
+                time_ms: 1000,
+                points_pixel: ramp(10.0),
+                correspondences: None,
+                confidence: 0.9,
+            },
+            FieldTrackFrame {
+                time_ms: 1100,
+                points_pixel: ramp(20.0),
+                correspondences: None,
+                confidence: 0.9,
+            },
+        ];
+        insert_calibration_track_frames(&db, &project_id, vid, &frames).unwrap();
+        let mid = db
+            .with_conn(|conn| auto_track_corners_at(conn, &project_id, vid, 1000))
+            .unwrap()
+            .unwrap();
+        assert!(
+            (mid[0][0] - (good_quad()[0][0] + 10.0)).abs() < 1e-6,
+            "linear pan → centre value (no lag), got {}",
+            mid[0][0]
+        );
+
+        // (b) Zero-mean per-frame jitter (±10px) → strongly attenuated.
+        let vid2 = "video-jitter";
+        let noisy = |dx: f64| {
+            let mut q = good_quad();
+            q[0][0] += dx;
+            q
+        };
+        let frames2 = vec![
+            FieldTrackFrame {
+                time_ms: 940,
+                points_pixel: noisy(10.0),
+                correspondences: None,
+                confidence: 0.9,
+            },
+            FieldTrackFrame {
+                time_ms: 970,
+                points_pixel: noisy(-10.0),
+                correspondences: None,
+                confidence: 0.9,
+            },
+            FieldTrackFrame {
+                time_ms: 1000,
+                points_pixel: noisy(10.0),
+                correspondences: None,
+                confidence: 0.9,
+            },
+            FieldTrackFrame {
+                time_ms: 1030,
+                points_pixel: noisy(-10.0),
+                correspondences: None,
+                confidence: 0.9,
+            },
+            FieldTrackFrame {
+                time_ms: 1060,
+                points_pixel: noisy(10.0),
+                correspondences: None,
+                confidence: 0.9,
+            },
+        ];
+        insert_calibration_track_frames(&db, &project_id, vid2, &frames2).unwrap();
+        let sm = db
+            .with_conn(|conn| auto_track_corners_at(conn, &project_id, vid2, 1000))
+            .unwrap()
+            .unwrap();
+        let resid = sm[0][0] - good_quad()[0][0];
+        assert!(
+            resid.abs() < 3.0,
+            "±10px raw jitter attenuated to {resid}px"
+        );
+    }
+
+    #[test]
+    fn manual_delta_holds_near_keyframe_and_decays_away() {
+        // One correction at t=1000 worth +10px on every corner's x.
+        let d10 = [[10.0, 0.0], [10.0, 0.0], [10.0, 0.0], [10.0, 0.0]];
+        let zero = [[0.0_f64; 2]; 4];
+        let deltas = vec![(1000_i64, d10)];
+        let w = 2000_i64;
+
+        // At the keyframe → full delta.
+        assert_eq!(blend_corner_delta(&deltas, 1000, w), d10);
+        // Halfway out of the window → half the delta (ramp = 0.5).
+        let half = blend_corner_delta(&deltas, 2000, w);
+        assert!((half[0][0] - 5.0).abs() < 1e-9);
+        // Past the window → fully decayed to the bare track.
+        assert_eq!(blend_corner_delta(&deltas, 4000, w), zero);
+        // 1000ms *before* the keyframe → half the delta (ramps in symmetrically).
+        let before = blend_corner_delta(&deltas, 0, w);
+        assert!((before[0][0] - 5.0).abs() < 1e-9);
+
+        // Two corrections within the window blend linearly between them.
+        let d20 = [[20.0, 0.0], [20.0, 0.0], [20.0, 0.0], [20.0, 0.0]];
+        let pair = vec![(1000_i64, d10), (2000_i64, d20)];
+        let mid = blend_corner_delta(&pair, 1500, w);
+        assert!((mid[0][0] - 15.0).abs() < 1e-9, "midpoint blends 10→20");
+
+        // No corrections → zero delta (bare track shows through).
+        assert_eq!(blend_corner_delta(&[], 1234, w), zero);
+    }
+
+    #[tokio::test]
+    async fn verify_passes_when_most_bboxes_land_inside_field() {
+        let (db, project_id, _dir) = setup_db_with_project();
+        let calib = save_calibration_for_test(&db, &project_id, "video-A", 0, good_quad())
+            .await
+            .unwrap();
+
+        // Build 5 bboxes whose bottom-center maps inside the field. Pick the
+        // pixel centers of the picked quad — those map to field corners and
+        // are inside the closed bounds.
+        let q = good_quad();
+        let cx = (q[0][0] + q[1][0] + q[2][0] + q[3][0]) / 4.0;
+        let cy = (q[0][1] + q[1][1] + q[2][1] + q[3][1]) / 4.0;
+        let inside_bbox = BBox {
+            x: cx - 10.0,
+            y: cy - 40.0,
+            width: 20.0,
+            height: 40.0,
+        };
+        let outside_bbox = BBox {
+            x: -500.0,
+            y: -500.0,
+            width: 20.0,
+            height: 40.0,
+        };
+        let sample = vec![
+            inside_bbox.clone(),
+            inside_bbox.clone(),
+            inside_bbox.clone(),
+            inside_bbox.clone(),
+            outside_bbox,
+        ];
+
+        let report = verify_for_test(&db, &calib.id, sample).await.unwrap();
+        assert_eq!(report.total, 5);
+        assert_eq!(report.inside, 4);
+        assert!(report.passed, "4/5 ≥ 0.8 should pass");
+    }
+
+    // Test helpers that bypass Tauri's State wrapper.
+    async fn save_calibration_for_test(
+        sqlite: &SqliteDb,
+        project_id: &str,
+        video_id: &str,
+        time_ms: i64,
+        points_pixel: [[f64; 2]; 4],
+    ) -> AppResult<FieldCalibration> {
+        match geometry_check(points_pixel) {
+            GeometryReport::Convex => {}
+            other => {
+                return Err(AppError::Validation(format!(
+                    "Calibration geometry rejected: {other:?}"
+                )));
+            }
+        }
+
+        let homography =
+            solve_homography(points_pixel, FIFA_FIELD_CORNERS).map_err(map_calib_err)?;
+        let inverse = invert_3x3(homography).map_err(map_calib_err)?;
+        let id = Uuid::new_v4().to_string();
+        let created_at = now_iso();
+        let points_json = serde_json::to_string(&points_pixel)?;
+        let homography_json = serde_json::to_string(&homography)?;
+        let inverse_json = serde_json::to_string(&inverse)?;
+        let corners_json = serde_json::to_string(&FIFA_FIELD_CORNERS)?;
+        let corner_correspondences: Vec<CalibrationCorrespondence> = (0..4)
+            .map(|i| CalibrationCorrespondence {
+                pixel_xy: points_pixel[i],
+                field_xy: FIFA_FIELD_CORNERS[i],
+            })
+            .collect();
+        let correspondences_json = Some(serde_json::to_string(&corner_correspondences)?);
+
+        persist_calibration(
+            sqlite,
+            &id,
+            project_id,
+            video_id,
+            time_ms,
+            &points_json,
+            &homography_json,
+            &inverse_json,
+            &corners_json,
+            correspondences_json.as_deref(),
+            &created_at,
+        )?;
+
+        Ok(load_calibration_internal(sqlite, project_id, video_id, time_ms)?.unwrap())
+    }
+
+    async fn verify_for_test(
+        sqlite: &SqliteDb,
+        calibration_id: &str,
+        sample: Vec<BBox>,
+    ) -> AppResult<VerifyReport> {
+        let calib = sqlite.with_conn(|conn| {
+            conn.query_row(
+                &format!("SELECT {CALIBRATION_COLUMNS} FROM video_calibrations WHERE id = ?1"),
+                params![calibration_id],
+                read_calibration_row,
+            )
+            .optional()
+            .map_err(|e| AppError::Database(e.to_string()))?
+            .ok_or_else(|| AppError::NotFound("missing".into()))
+            .and_then(calibration_from_row)
+        })?;
+
+        let total = sample.len() as u32;
+        let mut inside = 0u32;
+        let [min_x, min_y, max_x, max_y] = bounds_of(&calib.field_corners);
+        for bbox in &sample {
+            let bottom = [bbox.x + bbox.width / 2.0, bbox.y + bbox.height];
+            let field = apply_homography(&calib.homography, bottom);
+            if field[0] >= min_x && field[0] <= max_x && field[1] >= min_y && field[1] <= max_y {
+                inside += 1;
+            }
+        }
+        let passed = if total == 0 {
+            false
+        } else {
+            (inside as f64 / total as f64) >= VERIFY_PASS_RATIO
+        };
+        Ok(VerifyReport {
+            total,
+            inside,
+            passed,
+        })
+    }
+}
+
+/// Result of an automatic calibration attempt. `points_pixel = None` ⇒ all
+/// strategies (classical CV, TVCalib) gave up and the caller should fall
+/// back to the manual 4-point picker.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AutoCalibrateOutcome {
+    pub points_pixel: Option<[[f64; 2]; 4]>,
+    pub confidence: f32,
+    pub method: String,
+    /// On-screen (pixel↔field) correspondences for the DLT N-point save path.
+    /// When present the frontend calls `save_calibration_from_correspondences`
+    /// (no 4-corner aspect gate) instead of the 4-corner `save_calibration`.
+    pub correspondences: Option<Vec<CalibrationCorrespondence>>,
+}
+
+#[tauri::command]
+#[specta]
+pub async fn auto_calibrate_field(
+    window: Window,
+    manager: State<'_, SidecarManager>,
+    video_path: String,
+    time_ms: Option<u64>,
+    seed_points_pixel: Option<[[f64; 2]; 4]>,
+) -> AppResult<AutoCalibrateOutcome> {
+    let video_path = validate_path(&video_path)?;
+    let mut events = manager.subscribe();
+    manager.start(window.app_handle()).await?;
+
+    let request_id = Uuid::new_v4().to_string();
+    manager
+        .send(SidecarMessage::AutoCalibrate {
+            request_id: request_id.clone(),
+            video_path: video_path.to_string_lossy().to_string(),
+            time_ms: time_ms.unwrap_or(0),
+            seed_points_pixel,
+        })
+        .await?;
+
+    let result = timeout(AUTO_CALIBRATE_TIMEOUT, async {
+        loop {
+            match events.recv().await {
+                Ok(SidecarMessage::AutoCalibrateResult {
+                    request_id: rid,
+                    points_pixel,
+                    confidence,
+                    method,
+                    correspondences,
+                }) if rid == request_id => {
+                    let correspondences = correspondences.map(|pairs| {
+                        pairs
+                            .into_iter()
+                            .map(|c| CalibrationCorrespondence {
+                                pixel_xy: [c[0], c[1]],
+                                field_xy: [c[2], c[3]],
+                            })
+                            .collect()
+                    });
+                    return Ok::<AutoCalibrateOutcome, AppError>(AutoCalibrateOutcome {
+                        points_pixel,
+                        confidence,
+                        method,
+                        correspondences,
+                    });
+                }
+                Ok(SidecarMessage::Error { message, .. }) => {
+                    return Err(AppError::Sidecar(message));
+                }
+                Ok(_) => continue,
+                Err(e) => return Err(AppError::SidecarProtocol(format!("{e}"))),
+            }
+        }
+    })
+    .await
+    .map_err(|_| AppError::Sidecar("auto-calibration timed out".into()))??;
+
+    Ok(result)
+}
+
+// ─── Per-frame field tracking (dense calibration pass) ──────────────────────
+
+/// Progress event payload, emitted on `field-tracking-progress`.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FieldTrackingProgress {
+    job_id: String,
+    current_frame: u64,
+    total_frames: u64,
+    written: u64,
+}
+
+/// Terminal event payload, emitted on `field-tracking-complete`.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FieldTrackingComplete {
+    job_id: String,
+    total_frames: u64,
+    written: u64,
+    /// Mean per-frame confidence over the written track (0..1). The UI shows
+    /// this instead of a hardcoded 100% and flags low-confidence passes.
+    mean_confidence: f32,
+    /// How many written frames fell below `FIELD_TRACK_LOW_CONF` — the count the
+    /// UI uses to decide whether to prompt for manual review.
+    low_conf_count: u64,
+}
+
+/// Per-frame confidence below this is "shaky" — matches the keyframe-list review
+/// flag so the overall prompt and the per-keyframe markers agree.
+const FIELD_TRACK_LOW_CONF: f32 = 0.55;
+
+/// Error event payload, emitted on `field-tracking-error`.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FieldTrackingError {
+    job_id: String,
+    message: String,
+}
+
+/// Start a dense per-frame calibration pass over the clip. Streams a
+/// calibration for every `frame_step`-th frame into the `auto_track` rows so
+/// the overlay tracks a moving camera exactly (no interpolation lag). Returns a
+/// `job_id` immediately; progress/completion arrive as `field-tracking-*`
+/// events. Cancel via `cancel_field_tracking(job_id)`.
+#[tauri::command]
+#[specta]
+pub async fn start_field_tracking(
+    window: Window,
+    manager: State<'_, SidecarManager>,
+    project_id: String,
+    video_id: String,
+    video_path: String,
+    frame_step: Option<u32>,
+) -> AppResult<String> {
+    let video_path = validate_path(&video_path)?;
+    let app = window.app_handle().clone();
+    // Subscribe BEFORE sending so we don't miss the first batch on a fast clip.
+    let events = manager.subscribe();
+    manager.start(&app).await?;
+
+    let job_id = Uuid::new_v4().to_string();
+    manager
+        .send(SidecarMessage::StartFieldTracking {
+            job_id: job_id.clone(),
+            video_path: video_path.to_string_lossy().to_string(),
+            frame_step: frame_step.unwrap_or(1).max(1),
+        })
+        .await?;
+
+    tauri::async_runtime::spawn(consume_field_track_events(
+        app,
+        events,
+        job_id.clone(),
+        project_id,
+        video_id,
+    ));
+
+    Ok(job_id)
+}
+
+/// Cancel a running per-frame pass. Idempotent — cancelling a finished or
+/// unknown job is a no-op (the sidecar checks the flag between frames).
+#[tauri::command]
+#[specta]
+pub async fn cancel_field_tracking(
+    manager: State<'_, SidecarManager>,
+    job_id: String,
+) -> AppResult<()> {
+    let _ = manager.send(SidecarMessage::Cancel { job_id }).await;
+    Ok(())
+}
+
+/// Per-job consumer: persists each streamed batch as `auto_track` rows (clearing
+/// the prior track lazily on the first batch so a crash mid-warmup leaves the
+/// old track intact) and forwards progress / completion / errors to the UI.
+async fn consume_field_track_events(
+    app: AppHandle,
+    mut events: tokio::sync::broadcast::Receiver<SidecarMessage>,
+    job_id: String,
+    project_id: String,
+    video_id: String,
+) {
+    let mut needs_clear = true;
+    let mut written: u64 = 0;
+    let mut conf_sum: f64 = 0.0;
+    let mut low_conf_count: u64 = 0;
+    loop {
+        let msg = match events.recv().await {
+            Ok(msg) => msg,
+            Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
+                log::warn!("field-tracking consumer lagged by {n} messages");
+                continue;
+            }
+            Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+        };
+        match msg {
+            SidecarMessage::FieldTrackBatch {
+                job_id: mid,
+                frames,
+            } if mid == job_id => {
+                let Some(sqlite) = app.try_state::<SqliteDb>() else {
+                    break;
+                };
+                if needs_clear {
+                    if let Err(e) = clear_calibration_track(&sqlite, &project_id, &video_id) {
+                        log::warn!("field-tracking: clear prior track failed: {e}");
+                    }
+                    needs_clear = false;
+                }
+                match insert_calibration_track_frames(&sqlite, &project_id, &video_id, &frames) {
+                    Ok(()) => {
+                        written += frames.len() as u64;
+                        for f in &frames {
+                            conf_sum += f.confidence as f64;
+                            if f.confidence < FIELD_TRACK_LOW_CONF {
+                                low_conf_count += 1;
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        let _ = app.emit(
+                            "field-tracking-error",
+                            FieldTrackingError {
+                                job_id: job_id.clone(),
+                                message: e.to_string(),
+                            },
+                        );
+                    }
+                }
+            }
+            SidecarMessage::FieldTrackProgress {
+                job_id: mid,
+                current_frame,
+                total_frames,
+            } if mid == job_id => {
+                let _ = app.emit(
+                    "field-tracking-progress",
+                    FieldTrackingProgress {
+                        job_id: job_id.clone(),
+                        current_frame,
+                        total_frames,
+                        written,
+                    },
+                );
+            }
+            SidecarMessage::FieldTrackComplete {
+                job_id: mid,
+                total_frames,
+            } if mid == job_id => {
+                let mean_confidence = if written > 0 {
+                    (conf_sum / written as f64) as f32
+                } else {
+                    0.0
+                };
+                let _ = app.emit(
+                    "field-tracking-complete",
+                    FieldTrackingComplete {
+                        job_id: job_id.clone(),
+                        total_frames,
+                        written,
+                        mean_confidence,
+                        low_conf_count,
+                    },
+                );
+                break;
+            }
+            SidecarMessage::Error {
+                job_id: Some(mid),
+                message,
+                ..
+            } if mid == job_id => {
+                let _ = app.emit(
+                    "field-tracking-error",
+                    FieldTrackingError {
+                        job_id: job_id.clone(),
+                        message,
+                    },
+                );
+                break;
+            }
+            _ => {}
+        }
+    }
+}

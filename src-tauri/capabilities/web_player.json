@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "web-player-capability",
+  "description": "Capability for the Web Player helper browser — loads an external page and invokes report_detected_stream once the injected hook intercepts an HLS/DASH manifest. Only the minimum IPC surface needed to call our own custom command is granted; this window has no access to file system, dialog, or shell APIs.",
+  "windows": ["web-player"],
+  "permissions": ["core:default", "core:window:allow-close"],
+  "platforms": ["macOS", "windows", "linux"]
+}

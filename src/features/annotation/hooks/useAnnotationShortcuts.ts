@@ -103,7 +103,23 @@ export function useAnnotationShortcuts() {
               endFrame: null,
               category: button.category,
               subcategory: button.subcategory,
-              label: button.label,
+              label: (() => {
+                if (!button.subcategory) return button.label
+                const normLabel = button.label
+                  .toLowerCase()
+                  .replace(/[^a-z0-9]/g, '')
+                const normSub = button.subcategory
+                  .toLowerCase()
+                  .replace(/[^a-z0-9]/g, '')
+                if (
+                  normLabel === normSub ||
+                  (normLabel === 'delayrecovery' &&
+                    normSub === 'delayandrecovery')
+                ) {
+                  return ''
+                }
+                return button.label
+              })(),
               coderId: 'user',
               schemeVersion: layout.version,
               notes: null,

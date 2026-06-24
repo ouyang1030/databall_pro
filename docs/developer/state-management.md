@@ -146,11 +146,14 @@ Global UI visibility state — dialogs, panels, modes.
 
 Current project and recent projects. Uses `persist` middleware for cross-session persistence.
 
-| State                  | Type              | Purpose                     |
-| ---------------------- | ----------------- | --------------------------- |
-| `currentProject`       | `Project \| null` | Active project metadata     |
-| `recentProjects`       | `RecentProject[]` | Recent project list (max 5) |
-| `newProjectDialogOpen` | `boolean`         | New project dialog state    |
+| State                   | Type                      | Purpose                                                     |
+| ----------------------- | ------------------------- | ----------------------------------------------------------- |
+| `currentProject`        | `Project \| null`         | Active project metadata                                     |
+| `recentProjects`        | `RecentProject[]`         | Recent project list (max 5)                                 |
+| `newProjectDialogOpen`  | `boolean`                 | New project dialog state                                    |
+| `pitchFlippedByProject` | `Record<string, boolean>` | Per-project 2D pitch flip preference, keyed by `projectDir` |
+
+Persisted (`partialize`): `recentProjects`, `pitchFlippedByProject`. The flip map is keyed by `projectDir` (the project `id` is `"p1"` in every project DB, so it cannot be the key); `trackingStore.setPitchFlipped` writes to it and `initFromProject` restores it on open.
 
 ### `usePlaybackStore` (`src/shared/stores/playbackStore.ts`)
 
@@ -205,15 +208,25 @@ Code Window button layout and keyboard shortcut mapping. This is the **unified d
 
 Tracking data cache and sync parameters.
 
-| State        | Type              | Purpose                                        |
-| ------------ | ----------------- | ---------------------------------------------- |
-| `frames`     | `TrackingFrame[]` | All tracking data frames (sorted by timestamp) |
-| `gaps`       | `GapInterval[]`   | Detected data gaps                             |
-| `hasData`    | `boolean`         | Whether tracking data is loaded                |
-| `syncOffset` | `number`          | Sync offset in seconds                         |
-| `driftRate`  | `number`          | Drift rate (default 1.0)                       |
+| State                                                             | Type                      | Purpose                                                    |
+| ----------------------------------------------------------------- | ------------------------- | ---------------------------------------------------------- |
+| `frames`                                                          | `TrackingFrame[]`         | All tracking data frames (sorted by timestamp)             |
+| `gaps`                                                            | `GapInterval[]`           | Detected data gaps                                         |
+| `hasData`                                                         | `boolean`                 | Whether tracking data is loaded                            |
+| `syncOffset`                                                      | `number`                  | Sync offset in seconds                                     |
+| `driftRate`                                                       | `number`                  | Drift rate (default 1.0)                                   |
+| `pitchFlipped`                                                    | `boolean`                 | 180° flip of the 2D pitch view                             |
+| `showConvexHull` / `showVoronoi` / `showTrails` / `showFormation` | `boolean`                 | Tactical overlay toggles                                   |
+| `formationWindowSec`                                              | `number`                  | Sliding detection window centered on playhead (0 = all)    |
+| `formationResult`                                                 | `FormationResult \| null` | Latest per-team detected formation (label, lines, anchors) |
+| `aiTracking`                                                      | `object`                  | AI sidecar runtime state and FIFO queue                    |
 
 **Key actions:** `importTrackingData`, `loadFullTrackingData`, `saveSyncParams`, `alignToCurrentVideoTime`, `getFrameAtTime`
+
+**Overlay actions:** `setShowConvexHull`, `setShowVoronoi`, `setShowTrails`, `setShowFormation`, `setFormationWindowSec`, `recomputeFormation` (re-runs detection over the window centered on the current playhead — see [Tracking Data → Formation Detection](./tracking-data.md#4-formation-detection))
+
+**AI sidecar actions:** `detectAICapability`, `startAITracking`,
+`cancelAITracking`, `loadAITrackingQueue`
 
 **Sync formula:** `T_data = T_video × driftRate + syncOffset`
 

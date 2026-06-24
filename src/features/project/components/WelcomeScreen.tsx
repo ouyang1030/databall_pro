@@ -59,7 +59,7 @@ export function WelcomeScreen() {
 
       {/* Footer */}
       <div className="absolute bottom-2 text-center text-xs text-zinc-600">
-        &copy; 2026 Data Analytics in Sports &middot; University of Vienna
+        &copy; 2026 Sport Data Analytics Lab &middot; University of Vienna
       </div>
 
       {/* Relink Video Dialog */}

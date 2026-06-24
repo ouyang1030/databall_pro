@@ -16,6 +16,7 @@ import { MainWindow } from './components/layout/MainWindow'
 import { ThemeProvider } from './components/ThemeProvider'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { CodeWindowPanel } from './features/codewindow/components/CodeWindowPanel'
+import { TelestrationPanel } from './features/telestration/components/TelestrationPanel'
 import { useProjectStore } from './shared/stores/projectStore'
 import { useCodeWindowStore } from './shared/stores/codeWindowStore'
 import { Menu } from '@tauri-apps/api/menu'
@@ -25,8 +26,13 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 const isCodeWindow =
   new URLSearchParams(window.location.search).get('window') === 'codewindow'
 
+/** Check if this webview is the Telestration window (opened with ?window=telestration) */
+const isTelestration =
+  new URLSearchParams(window.location.search).get('window') === 'telestration'
+
 logger.info('[App] module loaded', {
   isCodeWindow,
+  isTelestration,
   href: window.location.href,
   search: window.location.search,
   pathname: window.location.pathname,
@@ -194,6 +200,36 @@ function App() {
       }
     }
 
+    if (isTelestration) {
+      logger.info('[App] Telestration branch entered')
+      const initTelestration = async () => {
+        try {
+          const result = await commands.loadPreferences()
+          const savedLanguage =
+            result.status === 'ok' ? result.data.language : null
+          await initializeLanguage(savedLanguage)
+
+          // Windows inherits the app-wide menu on new windows; clear it so
+          // Telestration appears as a bare utility window. macOS menu is
+          // app-wide and not per-window so no action needed.
+          if (getPlatform() === 'windows') {
+            try {
+              const empty = await Menu.new({ items: [] })
+              await empty.setAsWindowMenu(getCurrentWindow())
+            } catch (err) {
+              logger.warn('Failed to clear window menu for Telestration', {
+                error: err,
+              })
+            }
+          }
+        } catch (error) {
+          logger.warn('Failed to initialize telestration window', { error })
+        }
+      }
+      initTelestration()
+      return
+    }
+
     initializeCommandSystem()
     logger.debug('Command system initialized')
 
@@ -236,6 +272,18 @@ function App() {
         <ThemeProvider>
           <div className="h-screen w-screen overflow-hidden">
             <CodeWindowPanel />
+          </div>
+        </ThemeProvider>
+      </ErrorBoundary>
+    )
+  }
+
+  if (isTelestration) {
+    return (
+      <ErrorBoundary>
+        <ThemeProvider>
+          <div className="h-screen w-screen overflow-hidden">
+            <TelestrationPanel />
           </div>
         </ThemeProvider>
       </ErrorBoundary>

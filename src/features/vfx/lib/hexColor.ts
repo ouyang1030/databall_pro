@@ -1,0 +1,53 @@
+/**
+ * Hex colour helpers shared by drawers and the store.
+ *
+ * Lives in `lib/` (not `drawers/`) so non-drawer code can use the same
+ * parsing without an awkward import direction.  Handles both
+ * `#rgb` and `#rrggbb`; non-hex inputs (e.g. already-rgba strings,
+ * named colours) flow through unchanged so callers can pipe arbitrary
+ * CSS colour strings without sniffing.
+ */
+
+/** Parse a CSS hex literal into 8-bit RGB components, or null if not hex. */
+export function parseHex(color: string): [number, number, number] | null {
+  const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(color.trim())
+  if (!m) return null
+  const raw = m[1] ?? ''
+  const hex =
+    raw.length === 3
+      ? raw
+          .split('')
+          .map(c => c + c)
+          .join('')
+      : raw
+  return [
+    parseInt(hex.slice(0, 2), 16),
+    parseInt(hex.slice(2, 4), 16),
+    parseInt(hex.slice(4, 6), 16),
+  ]
+}
+
+/**
+ * Re-tint a `#rgb` / `#rrggbb` hex colour with a runtime alpha,
+ * returning an `rgba(r, g, b, a)` string.  Falls back to the input
+ * string if it isn't a hex literal (so existing `rgba(…)` / named
+ * colours pass through unchanged).
+ */
+export function colorWithAlpha(color: string, alpha: number): string {
+  const rgb = parseHex(color)
+  if (!rgb) return color
+  return `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${alpha})`
+}
+
+/**
+ * Multiply each channel by `factor` (default 0.55 ≈ "−45% lightness").
+ * Used for stroke colours that should sit darker than the fill of the
+ * same effect.  Returns a CSS rgb() string; non-hex inputs degrade to
+ * a dark translucent grey so callers always get a stroke that reads.
+ */
+export function darkenHex(color: string, factor = 0.55): string {
+  const rgb = parseHex(color)
+  if (!rgb) return 'rgba(0, 0, 0, 0.55)'
+  const dim = (n: number) => Math.max(0, Math.min(255, Math.floor(n * factor)))
+  return `rgb(${dim(rgb[0])}, ${dim(rgb[1])}, ${dim(rgb[2])})`
+}

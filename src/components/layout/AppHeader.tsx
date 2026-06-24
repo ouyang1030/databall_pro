@@ -6,7 +6,9 @@ import {
   Activity,
   Flame,
   LayoutGrid,
+  PenTool,
   PieChart,
+  Target,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useState } from 'react'
@@ -28,9 +30,11 @@ import { DataExportDialog } from '@/features/export/components/DataExportDialog'
 import { ProjectSettingsDialog } from '@/features/project/components/ProjectSettingsDialog'
 import { ReliabilityDialog } from '@/features/analysis/components/ReliabilityDialog'
 import { DescriptiveStatsDialog } from '@/features/analysis/components/DescriptiveStatsDialog'
+import { EventDistributionDialog } from '@/features/analysis/components/EventDistributionDialog'
 import { PhysicalMetricsDialog } from '@/features/analysis/components/PhysicalMetricsDialog'
 import { PlayerHeatmapDialog } from '@/features/analysis/components/PlayerHeatmapDialog'
 import { openCodeWindow } from '@/lib/code-window'
+import { openTelestrationWindow } from '@/lib/telestration'
 
 type MenuAlign = 'start' | 'end'
 
@@ -39,6 +43,7 @@ interface SettingsMenuProps {
   onProjectSettings: () => void
   onReliability: () => void
   onDescriptiveStats: () => void
+  onEventDistribution: () => void
   onPhysicalMetrics: () => void
   onHeatmap: () => void
 }
@@ -48,6 +53,7 @@ function SettingsMenu({
   onProjectSettings,
   onReliability,
   onDescriptiveStats,
+  onEventDistribution,
   onPhysicalMetrics,
   onHeatmap,
 }: SettingsMenuProps) {
@@ -104,6 +110,18 @@ function SettingsMenu({
           <span>
             {t('header.descriptiveStats', {
               defaultValue: 'Descriptive Stats',
+            })}
+          </span>
+        </DropdownMenuItem>
+
+        <DropdownMenuItem
+          onClick={onEventDistribution}
+          className="focus:bg-zinc-800 focus:text-zinc-100 cursor-pointer"
+        >
+          <Target className="mr-2 h-4 w-4" />
+          <span>
+            {t('header.eventDistribution', {
+              defaultValue: 'Event Distribution',
             })}
           </span>
         </DropdownMenuItem>
@@ -183,6 +201,7 @@ export function AppHeader() {
   const [reliabilityOpen, setReliabilityOpen] = useState(false)
   const [physicalMetricsOpen, setPhysicalMetricsOpen] = useState(false)
   const [descriptiveStatsOpen, setDescriptiveStatsOpen] = useState(false)
+  const [eventDistributionOpen, setEventDistributionOpen] = useState(false)
   const [heatmapOpen, setHeatmapOpen] = useState(false)
 
   // macOS docks the menus to the right (align=end); Windows/Linux to the left (align=start).
@@ -194,6 +213,7 @@ export function AppHeader() {
       onProjectSettings={() => setProjectSettingsOpen(true)}
       onReliability={() => setReliabilityOpen(true)}
       onDescriptiveStats={() => setDescriptiveStatsOpen(true)}
+      onEventDistribution={() => setEventDistributionOpen(true)}
       onPhysicalMetrics={() => setPhysicalMetricsOpen(true)}
       onHeatmap={() => setHeatmapOpen(true)}
     />
@@ -233,6 +253,15 @@ export function AppHeader() {
               onClick={() => openCodeWindow()}
             >
               <LayoutGrid className="h-4 w-4" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-8 w-8 text-zinc-400 hover:text-zinc-100"
+              title={t('menu.telestration', { defaultValue: 'Telestration' })}
+              onClick={() => openTelestrationWindow()}
+            >
+              <PenTool className="h-4 w-4" />
             </Button>
           </div>
         )}
@@ -283,6 +312,10 @@ export function AppHeader() {
       <DescriptiveStatsDialog
         open={descriptiveStatsOpen}
         onOpenChange={setDescriptiveStatsOpen}
+      />
+      <EventDistributionDialog
+        open={eventDistributionOpen}
+        onOpenChange={setEventDistributionOpen}
       />
       <PhysicalMetricsDialog
         open={physicalMetricsOpen}

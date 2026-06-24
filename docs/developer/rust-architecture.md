@@ -1,25 +1,62 @@
 # Rust Architecture
 
+> _Last reviewed: 2026-05-27. Refresh this header whenever you re-audit
+> the module tree below against `src-tauri/src/`._
+
 Module organization and patterns for the Tauri backend.
 
 ## Module Structure
 
 ```
 src-tauri/src/
-├── main.rs          # Entry point (just calls lib::run())
-├── lib.rs           # App setup, plugins, startup logic
-├── bindings.rs      # tauri-specta command registration
-├── types.rs         # Shared types, constants, validation
-├── commands/        # Command handlers by domain
-│   ├── mod.rs       # Re-exports all command modules
-│   ├── preferences.rs
+├── main.rs              # Entry point (just calls lib::run())
+├── lib.rs               # App setup, plugins, startup logic
+├── bindings.rs          # tauri-specta command registration
+├── types.rs             # Shared types, constants, validation
+├── error/               # AppError + AppResult
+├── parsers/             # CSV / JSON tracking-data importers
+├── models/              # Domain types (TrackingFrame, GapInterval, ...)
+├── sidecar/             # AI sidecar process manager + IPC protocol
+│   ├── mod.rs
+│   ├── ipc.rs
+│   ├── protocol.rs
+│   └── queue.rs
+├── commands/            # Command handlers by domain
+│   ├── mod.rs
+│   ├── ai_tracking.rs
+│   ├── annotation.rs
+│   ├── burn_in.rs
+│   ├── code_window.rs
+│   ├── export.rs
+│   ├── field_calibration.rs / # geometry/ submodule
+│   ├── gaps.rs
+│   ├── live.rs / # pid/hls_server/devices/ffmpeg submodules
 │   ├── notifications.rs
+│   ├── preferences.rs
+│   ├── project.rs
 │   ├── quick_pane.rs
-│   └── recovery.rs
-└── utils/           # Utility modules
-    ├── mod.rs
-    └── platform.rs  # Platform-specific helpers
+│   ├── recovery.rs
+│   ├── tracking.rs
+│   ├── vfx.rs
+│   └── video.rs
+├── db/                  # DuckDB (analytics) + SQLite (metadata)
+│   ├── duckdb.rs        # core + connect / schema / inserts
+│   ├── frames.rs        # extension impl — single-frame + bulk reads
+│   ├── gaps.rs          # extension impl — gap persistence
+│   ├── metrics.rs       # extension impl — physical-metric queries
+│   ├── tracking.rs      # extension impl — AI tracking persistence
+│   └── sqlite.rs
+└── utils/               # Path validation, URL redaction, etc.
+    ├── path.rs
+    └── redact.rs
 ```
+
+Large command files (`live.rs`, `field_calibration.rs`) have been split
+into sibling submodules under directories of the same name — see Rust
+2021's `foo.rs` + `foo/bar.rs` co-existence rule. The `db/` directory
+uses the `pub(super)` inner-field pattern so multiple `impl DuckDb`
+blocks across files can share state without routing through
+`with_conn`.
 
 ## Adding New Commands
 

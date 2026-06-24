@@ -280,16 +280,6 @@ export function AboutDialog() {
           <div className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-xs text-zinc-500 text-left px-8">
             <span className="font-semibold">Version:</span>
             <span>{version}</span>
-            <span className="font-semibold">Context/UI:</span>
-            <span>React 19.x, Tailwind v4</span>
-            <span className="font-semibold">Tauri:</span>
-            <span>2.x</span>
-            <span className="font-semibold">Runtime/Engine:</span>
-            <span>
-              {window.navigator.userAgent.includes('Mac')
-                ? 'WebKit (macOS)'
-                : 'WebView'}
-            </span>
             <span className="font-semibold">OS:</span>
             <span>
               {navigator.userAgent.includes('Mac')
@@ -312,7 +302,7 @@ export function AboutDialog() {
 
           <div className="mt-2 text-xs text-zinc-500 leading-relaxed">
             <p>
-              &copy; {new Date().getFullYear()} Data Analytics in Sports ·
+              &copy; {new Date().getFullYear()} Sport Data Analytics Lab ·
               University of Vienna.
               <br />
               All rights reserved.

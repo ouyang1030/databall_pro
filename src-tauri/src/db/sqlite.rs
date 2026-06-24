@@ -246,6 +246,10 @@ const LEGACY_COLUMN_CHECKS: &[(i32, &[(&str, &str)])] = &[
     (10, &[("projects", "tracking_file_hash")]),
     (11, &[("projects", "drift_rate")]),
     (12, &[("projects", "tracking_epoch")]),
+    (15, &[("projects", "ai_tracking_enabled")]),
+    (17, &[("video_calibrations", "correspondences_json")]),
+    (18, &[("video_calibrations", "confidence")]),
+    (19, &[("video_calibrations", "source")]),
 ];
 
 /// Returns true if migration `version` is an ALTER-style migration whose
@@ -402,6 +406,109 @@ const MIGRATIONS: &[(i32, &str)] = &[
         12,
         "ALTER TABLE projects ADD COLUMN tracking_epoch REAL DEFAULT 0.0;",
     ),
+    // v13 — vfx_effects table (E2-γ.4 telestration persistence). One row per
+    // user-drawn arrow / text / zone, scoped by absolute clip path. Payload
+    // is opaque JSON so the VfxEffect schema can evolve in v2.1 without a
+    // schema migration.
+    (
+        13,
+        r#"
+        CREATE TABLE IF NOT EXISTS vfx_effects (
+            id TEXT PRIMARY KEY,
+            clip_path TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        CREATE INDEX IF NOT EXISTS idx_vfx_effects_clip ON vfx_effects(clip_path);
+        "#,
+    ),
+    // v14 — video_calibrations table (Epic 4 Sprint 2). Per (project, video,
+    // segment) homography for the AI tracker. segment_idx defaults to 0 in
+    // the MVP; the column is reserved for v2.1 per-segment calibration when
+    // scene_cut is upgraded from "warn-only" to actual segmentation.
+    (
+        14,
+        r#"
+        CREATE TABLE IF NOT EXISTS video_calibrations (
+            id TEXT PRIMARY KEY,
+            project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+            video_id TEXT NOT NULL,
+            segment_idx INTEGER NOT NULL DEFAULT 0,
+            points_pixel_json TEXT NOT NULL,
+            homography_json TEXT NOT NULL,
+            inverse_homography_json TEXT NOT NULL,
+            field_corners_json TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            UNIQUE(project_id, video_id, segment_idx)
+        );
+        CREATE INDEX IF NOT EXISTS idx_video_calibrations_lookup
+            ON video_calibrations(project_id, video_id, segment_idx);
+        "#,
+    ),
+    // v15 — projects.ai_tracking_enabled flag.
+    (
+        15,
+        "ALTER TABLE projects ADD COLUMN ai_tracking_enabled INTEGER DEFAULT 0;",
+    ),
+    // v16 — time-keyed calibration keyframes (moving-camera support). Each
+    // (project, video) now holds N calibrations at different `time_ms`; the
+    // homography at an arbitrary time is interpolated between the bracketing
+    // keyframes (4-corner pixel lerp). Rebuild the table to swap the UNIQUE key
+    // from segment_idx → time_ms; existing rows become the t=0 keyframe.
+    (
+        16,
+        r#"
+        CREATE TABLE video_calibrations_v16 (
+            id TEXT PRIMARY KEY,
+            project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+            video_id TEXT NOT NULL,
+            segment_idx INTEGER NOT NULL DEFAULT 0,
+            time_ms INTEGER NOT NULL DEFAULT 0,
+            points_pixel_json TEXT NOT NULL,
+            homography_json TEXT NOT NULL,
+            inverse_homography_json TEXT NOT NULL,
+            field_corners_json TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            UNIQUE(project_id, video_id, time_ms)
+        );
+        INSERT INTO video_calibrations_v16
+            (id, project_id, video_id, segment_idx, time_ms,
+             points_pixel_json, homography_json, inverse_homography_json,
+             field_corners_json, created_at)
+        SELECT id, project_id, video_id, segment_idx, 0,
+               points_pixel_json, homography_json, inverse_homography_json,
+               field_corners_json, created_at
+        FROM video_calibrations;
+        DROP TABLE video_calibrations;
+        ALTER TABLE video_calibrations_v16 RENAME TO video_calibrations;
+        CREATE INDEX IF NOT EXISTS idx_video_calibrations_lookup
+            ON video_calibrations(project_id, video_id, time_ms);
+        "#,
+    ),
+    // v17 — persist the (pixel, field) correspondences a calibration was solved
+    // from. Lets the inline editor redraw + drag the exact reference points the
+    // user / auto-map placed instead of only the four reprojected pitch corners.
+    // Nullable: legacy rows (and interpolated results) synthesize the four
+    // field_corners ↔ points_pixel pairs as a fallback.
+    (
+        17,
+        "ALTER TABLE video_calibrations ADD COLUMN correspondences_json TEXT;",
+    ),
+    // v18 — per-keyframe auto-calibration confidence (0..1). Lets the keyframe
+    // list flag low-confidence auto keyframes as "consider manual correction"
+    // (LiveTag-style) instead of silently trusting them. NULL = manual keyframe.
+    (
+        18,
+        "ALTER TABLE video_calibrations ADD COLUMN confidence REAL;",
+    ),
+    // v19 — calibration source: NULL/'keyframe' = a user/auto sparse keyframe
+    // (shown in the keyframe list, interpolated between); 'auto_track' = one row
+    // of the dense per-frame field-tracking pass (hidden from the list; the
+    // overlay reads the nearest one exactly, no interpolation). Lets per-frame
+    // tracking and manual keyframes coexist in one table without the 100s of
+    // track rows flooding the keyframe UI.
+    (19, "ALTER TABLE video_calibrations ADD COLUMN source TEXT;"),
 ];
 
 #[cfg(test)]

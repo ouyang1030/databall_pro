@@ -119,8 +119,26 @@ pub async fn load_tracking_data(
 ) -> AppResult<Vec<TrackingFrame>> {
     log::info!("Loading all tracking frames for project: {}", project_id);
     let frames = project_db.get_all_tracking_frames(&project_id)?;
-    log::info!("Loaded {} tracking frames", frames.len());
+    // Break down by source so users aren't surprised by leftover AI-tracking
+    // rows ("I never imported a CSV!"). CSV-imported and AI-generated rows
+    // share the same table — they're partitioned by the `source` column.
+    let source_breakdown = project_db.count_tracking_frames_by_source(&project_id)?;
+    log::info!(
+        "Loaded {} tracking frames (by source: {})",
+        frames.len(),
+        format_source_breakdown(&source_breakdown),
+    );
     Ok(frames)
+}
+
+fn format_source_breakdown(rows: &[(String, i64)]) -> String {
+    if rows.is_empty() {
+        return "none".into();
+    }
+    rows.iter()
+        .map(|(src, n)| format!("{src}={n}"))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 #[tauri::command]

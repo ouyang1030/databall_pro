@@ -4,8 +4,19 @@ import { listen } from '@tauri-apps/api/event'
 import { Button } from '@/components/ui/button'
 import { useTrackingStore } from '@/shared/stores/trackingStore'
 import { useUIStore } from '@/store/ui-store'
-import { Loader2, Upload } from 'lucide-react'
+import {
+  Loader2,
+  Upload,
+  RefreshCw,
+  Hexagon,
+  LayoutGrid,
+  Zap,
+  Network,
+  Shield,
+} from 'lucide-react'
 import { PitchCanvas } from './PitchCanvas'
+import { useTranslation } from 'react-i18next'
+import { cn } from '@/lib/utils'
 import { SyncControls } from '@/features/sync/components/SyncControls'
 import { CodeWindowPanel } from '@/features/codewindow/components/CodeWindowPanel'
 import {
@@ -31,10 +42,25 @@ function isCsvPath(p: string) {
  * Supports drag-and-drop of CSV tracking data files directly onto the panel.
  */
 export function PitchPanel() {
+  const { t } = useTranslation()
   const isImporting = useTrackingStore(state => state.isImporting)
   const importTrackingData = useTrackingStore(state => state.importTrackingData)
   const error = useTrackingStore(state => state.error)
-  const hasData = useTrackingStore(state => state.hasData)
+  const hasImportedTrackingData = useTrackingStore(
+    state => state.hasImportedTrackingData
+  )
+  const pitchFlipped = useTrackingStore(state => state.pitchFlipped)
+  const setPitchFlipped = useTrackingStore(state => state.setPitchFlipped)
+  const showConvexHull = useTrackingStore(state => state.showConvexHull)
+  const setShowConvexHull = useTrackingStore(state => state.setShowConvexHull)
+  const showVoronoi = useTrackingStore(state => state.showVoronoi)
+  const setShowVoronoi = useTrackingStore(state => state.setShowVoronoi)
+  const showTrails = useTrackingStore(state => state.showTrails)
+  const setShowTrails = useTrackingStore(state => state.setShowTrails)
+  const showFormation = useTrackingStore(state => state.showFormation)
+  const setShowFormation = useTrackingStore(state => state.setShowFormation)
+  const showMarking = useTrackingStore(state => state.showMarking)
+  const setShowMarking = useTrackingStore(state => state.setShowMarking)
   const codeWindowEmbedded = useUIStore(state => state.codeWindowEmbedded)
 
   const panelRef = useRef<HTMLDivElement>(null)
@@ -148,9 +174,121 @@ export function PitchPanel() {
   )
 
   // ── Pitch content ─────────────────────────────────────────────────────────
-  const pitchContent = hasData ? (
+  const pitchContent = hasImportedTrackingData ? (
     <div ref={panelRef} className="relative h-full w-full group">
       <PitchCanvas />
+
+      {/* Overlay Toggle Buttons (Top-Left) */}
+      <div className="absolute top-4 left-4 z-10 flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity duration-200">
+        <Button
+          variant="outline"
+          size="icon"
+          className={cn(
+            'h-8 w-8 backdrop-blur shadow-md transition-all duration-200',
+            showTrails
+              ? 'bg-blue-600 border-blue-500 text-white hover:bg-blue-500 hover:text-white'
+              : 'bg-zinc-900/90 border-zinc-800 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100'
+          )}
+          onClick={() => setShowTrails(!showTrails)}
+          title={t('pitch.controls.trails')}
+        >
+          <Zap
+            className="h-4 w-4"
+            fill={showTrails ? 'currentColor' : 'none'}
+          />
+        </Button>
+
+        <Button
+          variant="outline"
+          size="icon"
+          className={cn(
+            'h-8 w-8 backdrop-blur shadow-md transition-all duration-200',
+            showVoronoi
+              ? 'bg-blue-600 border-blue-500 text-white hover:bg-blue-500 hover:text-white'
+              : 'bg-zinc-900/90 border-zinc-800 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100'
+          )}
+          onClick={() => setShowVoronoi(!showVoronoi)}
+          title={t('pitch.controls.voronoi')}
+        >
+          <LayoutGrid
+            className="h-4 w-4"
+            fill={showVoronoi ? 'currentColor' : 'none'}
+          />
+        </Button>
+
+        <Button
+          variant="outline"
+          size="icon"
+          className={cn(
+            'h-8 w-8 backdrop-blur shadow-md transition-all duration-200',
+            showConvexHull
+              ? 'bg-blue-600 border-blue-500 text-white hover:bg-blue-500 hover:text-white'
+              : 'bg-zinc-900/90 border-zinc-800 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100'
+          )}
+          onClick={() => setShowConvexHull(!showConvexHull)}
+          title={t('pitch.controls.convexHull')}
+        >
+          <Hexagon
+            className="h-4 w-4"
+            fill={showConvexHull ? 'currentColor' : 'none'}
+          />
+        </Button>
+
+        <Button
+          variant="outline"
+          size="icon"
+          className={cn(
+            'h-8 w-8 backdrop-blur shadow-md transition-all duration-200',
+            showFormation
+              ? 'bg-blue-600 border-blue-500 text-white hover:bg-blue-500 hover:text-white'
+              : 'bg-zinc-900/90 border-zinc-800 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100'
+          )}
+          onClick={() => setShowFormation(!showFormation)}
+          title={t('pitch.controls.formation')}
+        >
+          <Network
+            className="h-4 w-4"
+            fill={showFormation ? 'currentColor' : 'none'}
+          />
+        </Button>
+
+        <Button
+          variant="outline"
+          size="icon"
+          className={cn(
+            'h-8 w-8 backdrop-blur shadow-md transition-all duration-200',
+            showMarking
+              ? 'bg-blue-600 border-blue-500 text-white hover:bg-blue-500 hover:text-white'
+              : 'bg-zinc-900/90 border-zinc-800 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100'
+          )}
+          onClick={() => setShowMarking(!showMarking)}
+          title={t('pitch.controls.marking')}
+        >
+          <Shield
+            className="h-4 w-4"
+            fill={showMarking ? 'currentColor' : 'none'}
+          />
+        </Button>
+      </div>
+
+      {/* Flip Pitch Button */}
+      <div className="absolute top-4 right-4 z-10 opacity-0 group-hover:opacity-100 transition-opacity duration-200">
+        <Button
+          variant="outline"
+          size="icon"
+          className="h-8 w-8 bg-zinc-900/90 hover:bg-zinc-800 border-zinc-800 text-zinc-300 hover:text-white backdrop-blur shadow-md"
+          onClick={() => setPitchFlipped(!pitchFlipped)}
+          title={t('pitch.controls.flip')}
+        >
+          <RefreshCw
+            className={cn(
+              'h-4 w-4',
+              pitchFlipped && 'rotate-180 transition-transform duration-300'
+            )}
+          />
+        </Button>
+      </div>
+
       <div className="absolute bottom-4 left-1/2 -translate-x-1/2 opacity-0 group-hover:opacity-100 transition-opacity duration-200">
         <SyncControls />
       </div>

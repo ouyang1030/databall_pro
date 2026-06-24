@@ -31,6 +31,13 @@ import {
 } from '@/lib/cross-window-sync'
 import { openCodeWindow } from '@/lib/code-window'
 import { DEFAULT_CODE_WINDOW_LAYOUT } from '../defaultLayout'
+import { TACTICAL_PHASES_LAYOUT } from '../tacticalPhasesLayout'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 
 interface CodeWindowPanelProps {
   embedded?: boolean
@@ -167,10 +174,12 @@ export function CodeWindowPanel({
     useCodeWindowStore.getState().addButton(newButton)
   }
 
-  const handleLoadTemplate = async () => {
+  const handleLoadTemplate = async (type: 'default' | 'tactical') => {
     if (!projectDir) return
     const store = useCodeWindowStore.getState()
-    store.setLayout(DEFAULT_CODE_WINDOW_LAYOUT)
+    const targetLayout =
+      type === 'tactical' ? TACTICAL_PHASES_LAYOUT : DEFAULT_CODE_WINDOW_LAYOUT
+    store.setLayout(targetLayout)
     await store.saveLayout(projectDir)
     emitLayoutChanged({ projectDir })
   }
@@ -238,7 +247,22 @@ export function CodeWindowPanel({
           endFrame: null,
           category: button.category,
           subcategory: button.subcategory,
-          label: button.label,
+          label: (() => {
+            if (!button.subcategory) return button.label
+            const normLabel = button.label
+              .toLowerCase()
+              .replace(/[^a-z0-9]/g, '')
+            const normSub = button.subcategory
+              .toLowerCase()
+              .replace(/[^a-z0-9]/g, '')
+            if (
+              normLabel === normSub ||
+              (normLabel === 'delayrecovery' && normSub === 'delayandrecovery')
+            ) {
+              return ''
+            }
+            return button.label
+          })(),
           coderId: 'user',
           schemeVersion: 'codewindow-1.0',
           notes: null,
@@ -321,15 +345,43 @@ export function CodeWindowPanel({
           <span className="text-[10px] text-zinc-600 italic">saving...</span>
         )}
         {isEditMode && (
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={handleLoadTemplate}
-            className="h-7 text-xs text-zinc-400 gap-1"
-          >
-            <Wand2 className="h-3.5 w-3.5" />
-            {t('codeWindow.loadTemplate', { defaultValue: 'Template' })}
-          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 text-xs text-zinc-400 gap-1"
+              >
+                <Wand2 className="h-3.5 w-3.5" />
+                {t('codeWindow.loadTemplate', { defaultValue: 'Template' })}
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="end"
+              className="w-48 bg-zinc-900 border-zinc-800 text-zinc-200"
+            >
+              <DropdownMenuItem
+                onClick={() => handleLoadTemplate('default')}
+                className="focus:bg-zinc-800 focus:text-zinc-100 cursor-pointer"
+              >
+                <span>
+                  {t('codeWindow.eventTemplate', {
+                    defaultValue: 'Event Template',
+                  })}
+                </span>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() => handleLoadTemplate('tactical')}
+                className="focus:bg-zinc-800 focus:text-zinc-100 cursor-pointer"
+              >
+                <span>
+                  {t('codeWindow.tacticalTemplate', {
+                    defaultValue: 'Tactical Phases Layout',
+                  })}
+                </span>
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         )}
         {!isEditMode && (
           <>

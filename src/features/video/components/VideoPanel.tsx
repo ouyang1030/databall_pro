@@ -27,7 +27,7 @@ import i18n from '@/i18n/config'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import { useProjectStore } from '@/shared/stores/projectStore'
 import { useLiveStore } from '@/store/live-store'
-import { convertFileSrc } from '@tauri-apps/api/core'
+import { commands } from '@/lib/tauri-bindings'
 import { logger } from '@/lib/logger'
 import { onTogglePlayback, onStepFrame } from '@/lib/cross-window-sync'
 import { VideoTrimDialog } from './VideoTrimDialog'
@@ -80,31 +80,53 @@ export function VideoPanel() {
   // Memoized video path
   const videoPath = currentProject?.videoPath
 
-  // Convert file path to asset URL
-  const videoSrc = (() => {
-    if (!videoPath) return null
-    try {
-      // Windows: paths from the SQLite DB on a re-opened project use
-      // backslashes (`C:\Users\foo\video.mp4`). Tauri's `convertFileSrc`
-      // handles these on macOS/Linux fine, but the WebView2-rendered URL
-      // sometimes can't resolve the encoded backslashes against the asset
-      // protocol scope on Windows (observed: MediaError 4 SRC_NOT_SUPPORTED
-      // on second open). Normalising to forward slashes before encoding
-      // produces a URL form that Tauri's asset handler accepts on every
-      // platform we ship to.
-      const normalised = videoPath.replace(/\\/g, '/')
-      const src = convertFileSrc(normalised)
-      logger.info('Video source converted', {
-        src,
-        path: videoPath,
-        normalised,
-      })
-      return src
-    } catch (err) {
-      logger.error('Failed to convert video path', { error: err })
-      return null
+  const [videoSrc, setVideoSrc] = useState<string | null>(null)
+  const [isLoading, setIsLoading] = useState(!!videoPath)
+
+  // Convert file path to local media server URL asynchronously
+  useEffect(() => {
+    if (!videoPath) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setVideoSrc(null)
+      setIsLoading(false)
+      return
     }
-  })()
+
+    setIsLoading(true)
+    let active = true
+    const resolveUrl = async () => {
+      try {
+        const result = await commands.getMediaUrl(videoPath)
+        if (active) {
+          if (result.status === 'ok') {
+            logger.info('Video source converted to local HTTP URL', {
+              url: result.data,
+              path: videoPath,
+            })
+            setVideoSrc(result.data)
+          } else {
+            logger.error('Failed to convert video path to HTTP URL', {
+              error: result.error,
+            })
+            setVideoSrc(null)
+          }
+          setIsLoading(false)
+        }
+      } catch (err) {
+        logger.error('Failed to resolve video path URL', { error: err })
+        if (active) {
+          setVideoSrc(null)
+          setIsLoading(false)
+        }
+      }
+    }
+
+    resolveUrl()
+
+    return () => {
+      active = false
+    }
+  }, [videoPath])
 
   // Sync playback speed
   useEffect(() => {
@@ -149,10 +171,14 @@ export function VideoPanel() {
   const handlePause = useCallback(() => setPlaying(false), [setPlaying])
 
   const handleTimeUpdate = useCallback(() => {
-    if (!videoRef.current) return
+    const video = videoRef.current
+    // While playing, the rAF loop below drives `currentFrame` smoothly;
+    // `timeupdate` only fires ~4 Hz in WebKit, so letting it also write here
+    // would just add coarse, redundant updates. Keep it for the paused case
+    // (e.g. after a seek via the skip buttons) where there's no rAF loop.
+    if (!video || !video.paused) return
     const currentFps = usePlaybackStore.getState().fps || 25
-    const frame = Math.floor(videoRef.current.currentTime * currentFps)
-    setCurrentFrame(frame)
+    setCurrentFrame(Math.floor(video.currentTime * currentFps))
   }, [setCurrentFrame])
 
   const handleVideoError = useCallback(() => {
@@ -219,6 +245,32 @@ export function VideoPanel() {
     handleLoadedMetadata,
     handleVideoError,
   ])
+
+  // Smooth playhead: while playing, drive `currentFrame` from
+  // requestAnimationFrame (~display refresh) instead of the coarse ~4 Hz
+  // `timeupdate` event, so the timeline cursor, progress bar and frame
+  // counter glide instead of stepping. We only write to the store when the
+  // integer frame actually changes, capping store churn — and the re-renders
+  // it triggers — at the source fps regardless of the monitor's refresh rate.
+  useEffect(() => {
+    if (!isPlaying) return
+    let rafId = 0
+    let lastFrame = -1
+    const tick = () => {
+      const video = videoRef.current
+      if (video) {
+        const currentFps = usePlaybackStore.getState().fps || 25
+        const frame = Math.floor(video.currentTime * currentFps)
+        if (frame !== lastFrame) {
+          lastFrame = frame
+          setCurrentFrame(frame)
+        }
+      }
+      rafId = requestAnimationFrame(tick)
+    }
+    rafId = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(rafId)
+  }, [isPlaying, setCurrentFrame])
 
   // Handle Keyboard Shortcuts
   useEffect(() => {
@@ -394,8 +446,8 @@ export function VideoPanel() {
     )
   }
 
-  // Error state - couldn't convert video path (only applicable for file playback)
-  if (!isLive && !videoSrc) {
+  // Error state - couldn't convert video path (only applicable for file playback when NOT loading)
+  if (!isLive && !videoSrc && !isLoading) {
     return (
       <div className="flex h-full w-full flex-col items-center justify-center bg-zinc-900 text-zinc-400">
         <p className="text-sm font-medium text-red-400">
@@ -422,17 +474,16 @@ export function VideoPanel() {
             videoRef={videoRef}
             data-testid="video-player-live"
           />
-        ) : videoSrc ? (
+        ) : (
           <video
-            key={videoSrc}
             ref={videoRef}
             data-testid="video-player-file"
-            src={videoSrc}
+            src={videoSrc || undefined}
             className="max-h-full max-w-full object-contain"
             playsInline
             preload="metadata"
           />
-        ) : null}
+        )}
 
         {videoError && (
           <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/80 text-zinc-400">

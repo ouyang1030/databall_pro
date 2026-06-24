@@ -4,6 +4,7 @@ node_modules/
 # Build outputs
 dist/
 build/
+coverage/
 
 # Tauri build artifacts
 src-tauri/target/
@@ -18,6 +19,11 @@ vite.config.ts
 package-lock.json
 .git/
 src/lib/bindings.ts
+src-tauri/sidecar/databallpro-ai/.pytest_cache/
 
 # Logs
 *.log
+
+# Untracked tooling artifacts (managed outside this repo's formatting policy)
+.agents/
+.codex/

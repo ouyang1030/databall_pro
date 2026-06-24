@@ -10,6 +10,7 @@ pub mod db;
 mod error;
 pub mod models;
 mod parsers;
+pub mod sidecar;
 mod types;
 mod utils;
 
@@ -140,6 +141,7 @@ pub fn run() {
 
     app_builder
         .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_shell::init())
         // KNOWN SECURITY DEBT — `tauri.conf.json` `assetProtocol.scope` and
         // `capabilities/default.json` `fs:scope` both include a wildcard `**`
         // entry. This was added as a pragmatic fix for Windows video reload
@@ -163,8 +165,23 @@ pub fn run() {
         .manage(db::SqliteDb::new())
         .manage(commands::live::LiveStreamManager::new())
         .manage(commands::live::LivePreviewManager::new())
+        .manage(sidecar::SidecarManager::new())
         .setup(|app| {
             log::info!("Application starting up");
+
+            // Start local media server for safe video range request streaming on WebKit (E5-a style)
+            let media_token = uuid::Uuid::new_v4().to_string().replace("-", "");
+            let listener = std::net::TcpListener::bind("127.0.0.1:0")
+                .expect("Failed to bind local media server");
+            let media_port = listener
+                .local_addr()
+                .expect("Failed to query local address")
+                .port();
+            commands::video::start_media_server(listener, media_token.clone());
+            app.manage(commands::video::MediaServerState {
+                port: media_port,
+                token: media_token,
+            });
 
             // Register a libc::atexit hook that SIGKILLs any FFmpeg child
             // on process shutdown. Required on macOS: the vendored tao
@@ -172,6 +189,7 @@ pub fn run() {
             // RunEvent::ExitRequested never fires on Cmd+Q and without
             // this hook the camera stays captured after the app quits.
             commands::live::install_exit_handler();
+            sidecar::install_exit_handler();
             log::debug!(
                 "App handle initialized for package: {}",
                 app.package_info().name
@@ -272,6 +290,9 @@ pub fn run() {
                         {
                             preview.force_stop();
                         }
+                        if let Some(sidecar) = app_handle.try_state::<sidecar::SidecarManager>() {
+                            sidecar.force_stop();
+                        }
                         // Intentional: do not call app_handle.exit(0)
                         // here. See block comment above.
                     }
@@ -311,6 +332,10 @@ pub fn run() {
                 if let Some(preview) = app_handle.try_state::<commands::live::LivePreviewManager>()
                 {
                     preview.force_stop();
+                }
+
+                if let Some(sidecar) = app_handle.try_state::<sidecar::SidecarManager>() {
+                    sidecar.force_stop();
                 }
 
                 // Close DuckDB connection

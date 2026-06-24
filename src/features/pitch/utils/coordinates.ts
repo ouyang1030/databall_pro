@@ -9,9 +9,15 @@
 // Standard pitch dimensions in meters
 export const PITCH_LENGTH = 105
 export const PITCH_WIDTH = 68
+export const PADDING_METERS = 4 // meters of margin/padding around the pitch lines
+
+// Dimensions including margins
+export const PITCH_LENGTH_WITH_PADDING = PITCH_LENGTH + 2 * PADDING_METERS // 113
+export const PITCH_WIDTH_WITH_PADDING = PITCH_WIDTH + 2 * PADDING_METERS // 76
 
 // Aspect ratio for rendering
-export const PITCH_ASPECT_RATIO = PITCH_LENGTH / PITCH_WIDTH // ~1.54
+export const PITCH_ASPECT_RATIO =
+  PITCH_LENGTH_WITH_PADDING / PITCH_WIDTH_WITH_PADDING // ~1.4868
 
 /**
  * Calculate canvas dimensions that maintain pitch aspect ratio

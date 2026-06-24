@@ -1,0 +1,25 @@
+[project]
+name = "databallpro-ai"
+version = "0.1.0"
+description = "Databallpro AI tracking sidecar"
+readme = "README.md"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+  "msgpack>=1.0,<2",
+  "numpy>=1.26",
+  "scipy>=1.11",
+  "opencv-python-headless>=4.9",
+  "av>=12",
+  "onnxruntime>=1.17",
+  "supervision==0.21.*",
+]
+
+[project.scripts]
+databallpro-ai = "databallpro_ai.main:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.uv]
+dev-dependencies = ["pytest>=8"]

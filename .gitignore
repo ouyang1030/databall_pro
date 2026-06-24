@@ -23,14 +23,13 @@ jscpd-report
 .cursor/
 .agent/
 .gemini/
-
-# Claude Code local config
 .claude/
 
-# AI agent / BMAD framework
+# AI agent 
 AGENTS.md
 CLAUDE.md
 CLAUDE.local.md
+openspec/
 .mcp.json
 _bmad/
 _bmad-output/
@@ -43,9 +42,18 @@ docs/tasks-done/
 *.sln
 *.sw?
 .agentvibes/
+.agents/
+.codex/
 .pnpm-build-allow.json
 pnpm-lock.yaml
 .jscpd.json
 knip.json
-.claude/
 .git_backup/
+
+# model weights (large binaries, distributed separately)
+*.onnx
+# Ignore the model dir's contents (weights) but keep the markdown cards /
+# contracts under version control — ignore-contents (not the dir) so the *.md
+# re-include works (git can't re-include through an excluded directory).
+src-tauri/sidecar/databallpro-ai/models/*
+!src-tauri/sidecar/databallpro-ai/models/*.md

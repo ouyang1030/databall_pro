@@ -1,0 +1,54 @@
+import { WebviewWindow } from '@tauri-apps/api/webviewWindow'
+import { useProjectStore } from '@/shared/stores/projectStore'
+import { logger } from './logger'
+
+/**
+ * Open the Telestration window as an independent Tauri window.
+ * If already open, focuses the existing window.
+ * Passes the current project directory so the child window can load project state.
+ */
+export async function openTelestrationWindow(): Promise<void> {
+  logger.info('[telestration] openTelestrationWindow called')
+
+  const existing = await WebviewWindow.getByLabel('telestration')
+  if (existing) {
+    logger.info('[telestration] existing window found, focusing')
+    await existing.setFocus()
+    return
+  }
+
+  const project = useProjectStore.getState().currentProject
+  const params = new URLSearchParams({ window: 'telestration' })
+  if (project?.projectDir) {
+    params.set('projectDir', project.projectDir)
+  }
+
+  const url = `/?${params.toString()}`
+  logger.info('[telestration] spawning new window', {
+    projectDir: project?.projectDir ?? '(none)',
+    projectName: project?.name ?? '(none)',
+  })
+
+  const telestrationWindow = new WebviewWindow('telestration', {
+    url,
+    title: project ? `Telestration — ${project.name}` : 'Telestration',
+    width: 900,
+    height: 600,
+    minWidth: 500,
+    minHeight: 400,
+    resizable: true,
+    decorations: true,
+    center: true,
+    shadow: true,
+  })
+
+  telestrationWindow.once('tauri://created', () => {
+    logger.info('[telestration] window created event received')
+  })
+
+  telestrationWindow.once('tauri://error', e => {
+    logger.error('[telestration] failed to create Telestration window', {
+      error: e.payload,
+    })
+  })
+}

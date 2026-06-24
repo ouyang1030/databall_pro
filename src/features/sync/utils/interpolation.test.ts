@@ -80,6 +80,41 @@ describe('Interpolation', () => {
     expect(smoothVar).toBeLessThan(rawVar * 0.7)
   })
 
+  it('preserves frame-level categorical attributes (possession/status)', () => {
+    // These flattened keys drive marking team-detection and dead-ball fade —
+    // they must survive interpolation, carried from the nearest source frame.
+    const withAttrs = (
+      f: TrackingFrame,
+      attrs: Record<string, string>
+    ): TrackingFrame => ({ ...f, ...attrs }) as TrackingFrame
+
+    const frames = [
+      withAttrs(createFrame(0.0, 0, 0), {
+        team_possession: 'home',
+        ball_status: 'alive',
+      }),
+      withAttrs(createFrame(0.1, 10, 10), {
+        team_possession: 'home',
+        ball_status: 'alive',
+      }),
+    ]
+
+    // Smoothed path
+    const smoothed = getInterpolatedFrame(frames, 0.05, {
+      smoothing: true,
+      playerWindow: 0.2,
+    }) as unknown as Record<string, unknown>
+    expect(smoothed.team_possession).toBe('home')
+    expect(smoothed.ball_status).toBe('alive')
+
+    // Linear path
+    const linear = getInterpolatedFrame(frames, 0.05, {
+      smoothing: false,
+    }) as unknown as Record<string, unknown>
+    expect(linear.team_possession).toBe('home')
+    expect(linear.ball_status).toBe('alive')
+  })
+
   it('handles gaps correctly (does not smooth across large gaps)', () => {
     // Frame at 0, 0.1, 0.2 ... GAP ... 1.0, 1.1
     // If we ask for 1.0, it should not include 0.2 in the window if it's too far?

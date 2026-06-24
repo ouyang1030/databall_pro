@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Loader2 } from 'lucide-react'
-import Hls from 'hls.js'
+import { listen } from '@tauri-apps/api/event'
 import {
   Dialog,
   DialogContent,
@@ -20,11 +20,14 @@ import { useCreateProject } from '../hooks/useCreateProject'
 import { ProjectLocationField } from './ProjectLocationField'
 import { getPlatform } from '@/hooks/use-platform'
 import { commands } from '@/lib/tauri-bindings'
-import type { CameraDevice, CaptureSource } from '@/lib/bindings'
+import type { CaptureSource } from '@/lib/bindings'
+import { WEB_PLAYER_STREAM_DETECTED_EVENT } from '@/lib/events'
+import { useDeviceDiscovery } from '../hooks/useDeviceDiscovery'
+import { useLivePreview } from '../hooks/useLivePreview'
 import { mkdir } from '@tauri-apps/plugin-fs'
 import { logger } from '@/lib/logger'
 
-type SourceTab = 'network' | 'device'
+type SourceTab = 'web' | 'network' | 'device'
 
 /** Shared preview toggle + video feed + hint text used by both network and device tabs. */
 function PreviewSection({
@@ -114,369 +117,134 @@ export function NewLiveProjectDialog() {
   // Live Fields
   const [activeTab, setActiveTab] = useState<SourceTab>('network')
   const [networkUrl, setNetworkUrl] = useState('')
-  const [devices, setDevices] = useState<CameraDevice[]>([])
+  // Web Player flow: user types the page URL and clicks Open Browser; the
+  // helper window's injected hook posts back the manifest URL + request
+  // headers, which we land in `resolvedStream`. With a non-null
+  // `resolvedStream` the Start button enables and the eventual capture
+  // call goes through as a regular NetworkStream — see the build-source
+  // branch below.
+  const [pageUrl, setPageUrl] = useState('')
+  const [resolvedStream, setResolvedStream] = useState<{
+    url: string
+    headers: Record<string, string>
+  } | null>(null)
+  const [isOpeningBrowser, setIsOpeningBrowser] = useState(false)
   const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null)
-  const [isDiscovering, setIsDiscovering] = useState(false)
   const [isStartingCapture, setIsStartingCapture] = useState(false)
   const [error, setError] = useState<string | null>(null)
-
-  // Preview state — shared between camera (WebRTC) and network (hls.js +
-  // backend FFmpeg) flows. Only one path is active at a time, gated by
-  // the current tab. Streams / hls instances live in refs so render
-  // cycles don't churn them.
   const [previewEnabled, setPreviewEnabled] = useState(false)
-  const [previewError, setPreviewError] = useState<string | null>(null)
-  const [isPreviewLoading, setIsPreviewLoading] = useState(false)
-  const videoRef = useRef<HTMLVideoElement>(null)
-  const previewStreamRef = useRef<MediaStream | null>(null)
-  const hlsRef = useRef<Hls | null>(null)
-  // Tracks whether a backend preview FFmpeg is running so we know to
-  // call stopNetworkPreview on teardown — avoids hitting the backend on
-  // every dialog close when no preview was ever started.
-  const networkPreviewActiveRef = useRef(false)
 
-  // Tracks whether we've already enumerated devices for this dialog
-  // session. Discovery spawns an ffmpeg subprocess (slow on macOS
-  // because avfoundation init is a couple hundred ms), so we don't
-  // want to re-run it every time the user toggles tabs back to
-  // "device". The "Refresh" button (`discoverDevices()` direct call)
-  // bypasses this and forces a re-scan.
-  const hasDiscoveredRef = useRef(false)
+  // Bumped each time the dialog opens to force a fresh device scan —
+  // the user may have plugged in or removed a camera since last time.
+  const [scanGeneration, setScanGeneration] = useState(0)
 
-  // useCallback retained: referenced by the tab-change effect's deps below.
-  // Functional setSelectedDeviceId reads the latest selection without
-  // forcing selectedDeviceId into this function's deps.
-  const discoverDevices = useCallback(async () => {
-    setIsDiscovering(true)
-    setError(null)
-    try {
-      const result = await commands.discoverLocalCameras()
-      if (result.status === 'ok') {
-        setDevices(result.data)
-        if (result.data.length > 0) {
-          setSelectedDeviceId(prev => prev ?? result.data[0]?.id ?? null)
-        } else {
-          setError(
-            'No video capture devices found. Please connect a camera or capture card.'
-          )
-        }
-        hasDiscoveredRef.current = true
-      } else {
-        setError(result.error.message)
-      }
-    } catch (e) {
-      setError(`Device discovery failed: ${e}`)
-    } finally {
-      setIsDiscovering(false)
-    }
-  }, [])
+  const {
+    devices,
+    isDiscovering,
+    error: discoveryError,
+    refresh: refreshDevices,
+  } = useDeviceDiscovery({
+    enabled: activeTab === 'device' && newLiveProjectDialogOpen,
+    scanGeneration,
+  })
 
-  // Discover devices the first time the user lands on the device tab in
-  // this dialog session. Subsequent tab switches reuse the cached list.
+  // Auto-select the first device once discovery resolves, but only if
+  // nothing has been picked yet (so user choice survives a refresh).
   useEffect(() => {
-    if (
-      activeTab === 'device' &&
-      newLiveProjectDialogOpen &&
-      !hasDiscoveredRef.current
-    ) {
-      discoverDevices()
+    if (devices.length > 0 && selectedDeviceId === null) {
+      setSelectedDeviceId(devices[0]?.id ?? null)
     }
-  }, [activeTab, newLiveProjectDialogOpen, discoverDevices])
+  }, [devices, selectedDeviceId])
 
-  // Reset state when dialog closes/opens
+  const {
+    videoRef,
+    isLoading: isPreviewLoading,
+    error: previewError,
+    stop: stopPreview,
+  } = useLivePreview({
+    enabled: previewEnabled,
+    dialogOpen: newLiveProjectDialogOpen,
+    source: {
+      tab: activeTab,
+      deviceId: selectedDeviceId,
+      devices,
+      networkUrl,
+    },
+  })
+
+  // Reset state when dialog closes/opens.
   useEffect(() => {
     if (newLiveProjectDialogOpen) {
       setName('')
       setBaseDir('')
       setNetworkUrl('')
+      setPageUrl('')
+      setResolvedStream(null)
       setError(null)
       setIsStartingCapture(false)
       setPreviewEnabled(false)
-      setPreviewError(null)
-      // Force a fresh device scan on each dialog open — the user may
-      // have plugged in or removed a camera between sessions.
-      hasDiscoveredRef.current = false
+      // Trigger a fresh device scan — see scanGeneration comment.
+      setScanGeneration(g => g + 1)
+    } else {
+      // Dialog closed — close the helper browser too. Without this,
+      // canceling the dialog leaves the user staring at a dangling
+      // Web Player window with no obvious dialog to bring back.
+      void commands.closeWebPlayer()
     }
   }, [newLiveProjectDialogOpen])
 
-  // Drop any preview that's still alive — covers both the WebRTC camera
-  // path and the hls.js + backend FFmpeg network path. Calling this on
-  // every effect cleanup means consumers don't have to think about
-  // which preview type is currently active.
-  const stopPreviewStream = useCallback(() => {
-    // Camera path: stop tracks first so the camera light goes off.
-    const stream = previewStreamRef.current
-    if (stream) {
-      stream.getTracks().forEach(t => t.stop())
-      previewStreamRef.current = null
+  // Listen for the helper browser's stream-detection events. Mounting once
+  // and switching behaviour on `newLiveProjectDialogOpen` would be cleaner,
+  // but the dialog mounts/unmounts on close so a single global listener
+  // would leak across re-opens.
+  useEffect(() => {
+    if (!newLiveProjectDialogOpen) return
+    const unlistenPromise = listen<{
+      url: string
+      headers: Record<string, string>
+    }>(WEB_PLAYER_STREAM_DETECTED_EVENT, event => {
+      setResolvedStream(event.payload)
+      setError(null)
+    })
+    return () => {
+      void unlistenPromise.then(unlisten => unlisten())
     }
-    // Network path: tear down hls.js, then ask backend to kill FFmpeg.
-    if (hlsRef.current) {
-      hlsRef.current.destroy()
-      hlsRef.current = null
-    }
-    if (networkPreviewActiveRef.current) {
-      networkPreviewActiveRef.current = false
-      // Fire-and-forget — the backend force_stop is idempotent.
-      commands.stopNetworkPreview().catch(e => {
-        logger.warn('stopNetworkPreview threw', { error: e })
-      })
-    }
-    if (videoRef.current) {
-      videoRef.current.srcObject = null
-      videoRef.current.removeAttribute('src')
-      videoRef.current.load()
-    }
-  }, [])
+  }, [newLiveProjectDialogOpen])
 
-  // Switching tabs cancels any in-flight preview — a network URL and a
-  // camera device are different commitments, so don't auto-resume.
+  // Switching tabs drops the preview commitment — a network URL and a
+  // camera device are different intents, don't carry one to the other.
   useEffect(() => {
     setPreviewEnabled(false)
-    setPreviewError(null)
-    stopPreviewStream()
-  }, [activeTab, stopPreviewStream])
-
-  // Tear down preview when the dialog closes — otherwise the OS keeps
-  // the camera light on after the user cancels.
-  useEffect(() => {
-    if (!newLiveProjectDialogOpen) {
-      stopPreviewStream()
-      setPreviewEnabled(false)
-      setPreviewError(null)
-    }
-  }, [newLiveProjectDialogOpen, stopPreviewStream])
-
-  // Drive the preview stream lifecycle. Re-runs whenever the toggle,
-  // selected device, or tab changes. Matches our backend device list to
-  // a WebRTC deviceId by label — they're separate ID spaces (FFmpeg
-  // index vs. WebRTC crypto hash) but the displayed name is the same.
-  useEffect(() => {
-    if (
-      !previewEnabled ||
-      activeTab !== 'device' ||
-      !selectedDeviceId ||
-      !newLiveProjectDialogOpen
-    ) {
-      stopPreviewStream()
-      setPreviewError(null)
-      return
-    }
-
-    let cancelled = false
-
-    const start = async () => {
-      setIsPreviewLoading(true)
-      setPreviewError(null)
-      // Replace any existing stream first — switching cameras must
-      // release the previous one before requesting the new one.
-      stopPreviewStream()
-
-      const target = devices.find(d => d.id === selectedDeviceId)
-      const targetName = target?.name ?? ''
-
-      try {
-        // Guard: navigator.mediaDevices requires a secure context
-        // (HTTPS or localhost). In Tauri production builds using the
-        // tauri:// custom protocol it may be undefined.
-        if (!navigator.mediaDevices) {
-          setPreviewError(
-            'Camera preview is unavailable — the browser context does not support media devices. Please rebuild the app with HTTP scheme enabled.'
-          )
-          logger.warn(
-            'navigator.mediaDevices is undefined — not a secure context'
-          )
-          return
-        }
-
-        // Permission must be granted before enumerateDevices() returns
-        // labels. Open a throwaway stream first if we can't see labels
-        // yet — getUserMedia triggers the macOS permission prompt.
-        let webrtcDevices = await navigator.mediaDevices.enumerateDevices()
-        const noLabels = webrtcDevices.every(d => !d.label)
-        if (noLabels) {
-          const probe = await navigator.mediaDevices.getUserMedia({
-            video: true,
-          })
-          probe.getTracks().forEach(t => t.stop())
-          webrtcDevices = await navigator.mediaDevices.enumerateDevices()
-        }
-
-        const match = webrtcDevices.find(
-          d =>
-            d.kind === 'videoinput' &&
-            d.label &&
-            (d.label === targetName ||
-              d.label.includes(targetName) ||
-              targetName.includes(d.label))
-        )
-
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: match?.deviceId
-            ? { deviceId: { exact: match.deviceId } }
-            : true,
-        })
-
-        if (cancelled) {
-          stream.getTracks().forEach(t => t.stop())
-          return
-        }
-
-        previewStreamRef.current = stream
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream
-        }
-
-        if (!match) {
-          logger.warn(
-            'Preview started on default camera — no WebRTC label match',
-            { targetName }
-          )
-        }
-      } catch (e: unknown) {
-        if (cancelled) return
-        const err = e as { name?: string; message?: string }
-        if (
-          err.name === 'NotAllowedError' ||
-          err.name === 'PermissionDeniedError'
-        ) {
-          setPreviewError(
-            'Camera permission denied. Open System Settings → Privacy & Security → Camera and enable this app, then toggle Preview again.'
-          )
-        } else if (err.name === 'NotFoundError') {
-          setPreviewError(
-            'Camera not found by the WebView. Try unplugging and reconnecting it, or pick a different device.'
-          )
-        } else {
-          setPreviewError(
-            `Preview failed: ${err.message ?? err.name ?? 'unknown error'}`
-          )
-        }
-        logger.warn('Preview failed', { error: e })
-      } finally {
-        if (!cancelled) setIsPreviewLoading(false)
-      }
-    }
-
-    start()
-
-    return () => {
-      cancelled = true
-      stopPreviewStream()
-    }
-  }, [
-    previewEnabled,
-    activeTab,
-    selectedDeviceId,
-    newLiveProjectDialogOpen,
-    devices,
-    stopPreviewStream,
-  ])
-
-  // Network preview — start a backend FFmpeg → HLS pipeline and pipe
-  // the playlist into hls.js. Mirrors the camera-preview effect shape
-  // but routes through Tauri instead of WebRTC. Re-runs when the URL
-  // changes so the user can edit the URL with preview on and see the
-  // result reload. The 600 ms debounce stops us from spawning a fresh
-  // FFmpeg child on every keystroke while the user is still typing.
-  useEffect(() => {
-    if (
-      !previewEnabled ||
-      activeTab !== 'network' ||
-      !networkUrl.trim() ||
-      !newLiveProjectDialogOpen
-    ) {
-      stopPreviewStream()
-      setPreviewError(null)
-      return
-    }
-
-    let cancelled = false
-
-    const start = async () => {
-      if (cancelled) return
-      setIsPreviewLoading(true)
-      setPreviewError(null)
-      stopPreviewStream()
-
-      try {
-        const result = await commands.startNetworkPreview(networkUrl.trim())
-        if (cancelled) {
-          // Effect re-ran or unmounted before FFmpeg finished spinning
-          // up. The backend already produced a playlist by the time it
-          // returned `ok`, so we must explicitly stop it.
-          commands.stopNetworkPreview().catch(stopErr => {
-            logger.warn('stopNetworkPreview after cancel threw', {
-              error: stopErr,
-            })
-          })
-          return
-        }
-        if (result.status !== 'ok') {
-          throw new Error(result.error.message)
-        }
-        networkPreviewActiveRef.current = true
-
-        const hls = new Hls({
-          // Low-latency tuning: the preview is meant to feel live, and
-          // hls.js's default settings target VOD-style buffering.
-          lowLatencyMode: true,
-          backBufferLength: 4,
-          liveSyncDuration: 2,
-          liveMaxLatencyDuration: 6,
-        })
-        hlsRef.current = hls
-
-        hls.on(Hls.Events.ERROR, (_evt, data) => {
-          if (!data.fatal) return
-          logger.warn('hls.js preview fatal error', {
-            type: data.type,
-            details: data.details,
-          })
-          setPreviewError(
-            `Preview playback failed: ${data.details ?? 'unknown error'}`
-          )
-        })
-
-        hls.loadSource(result.data.hlsUrl)
-        if (videoRef.current) {
-          hls.attachMedia(videoRef.current)
-          videoRef.current.play().catch(() => {
-            // Autoplay can be blocked until the user gestures; muted
-            // inline playback should bypass it but we silently swallow
-            // the rejection rather than surfacing a non-actionable error.
-          })
-        }
-      } catch (e: unknown) {
-        if (cancelled) return
-        const msg = e instanceof Error ? e.message : String(e)
-        setPreviewError(`Preview failed: ${msg}`)
-        logger.warn('Network preview failed', { error: e })
-      } finally {
-        if (!cancelled) setIsPreviewLoading(false)
-      }
-    }
-
-    const timer = setTimeout(start, 600)
-
-    return () => {
-      cancelled = true
-      clearTimeout(timer)
-      stopPreviewStream()
-    }
-  }, [
-    previewEnabled,
-    activeTab,
-    networkUrl,
-    newLiveProjectDialogOpen,
-    stopPreviewStream,
-  ])
+  }, [activeTab])
 
   const handleSelectProjectDir = async () => {
     const path = await selectProjectDir()
     if (path) {
       setBaseDir(path)
     }
+  }
+
+  const handleOpenWebPlayer = async () => {
+    const trimmed = pageUrl.trim()
+    if (!trimmed) return
+    setIsOpeningBrowser(true)
+    setError(null)
+    try {
+      const result = await commands.openWebPlayer(trimmed)
+      if (result.status !== 'ok') {
+        throw new Error(result.error.message)
+      }
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      setError(msg)
+    } finally {
+      setIsOpeningBrowser(false)
+    }
+  }
+
+  const handleClearResolvedStream = () => {
+    setResolvedStream(null)
+    void commands.closeWebPlayer()
   }
 
   const handleCreateAndStart = async () => {
@@ -488,18 +256,33 @@ export function NewLiveProjectDialog() {
     // Release the preview stream BEFORE handing the camera off to
     // FFmpeg. AVFoundation will return "Device or resource busy" if
     // WebRTC is still holding the device when FFmpeg tries to open it.
-    stopPreviewStream()
+    stopPreview()
     setPreviewEnabled(false)
 
     // Build source
     let source: CaptureSource
-    if (activeTab === 'network') {
+    if (activeTab === 'web') {
+      // Web Player resolves to a regular NetworkStream — the helper
+      // browser already handed us the manifest URL + request headers.
+      // Validation upstream keeps us out of this branch when
+      // resolvedStream is still null.
+      if (!resolvedStream) {
+        setError(t('newLiveProject.webPlayer.noResolvedStream'))
+        setIsStartingCapture(false)
+        return
+      }
+      source = {
+        type: 'NetworkStream',
+        url: resolvedStream.url,
+        headers: resolvedStream.headers,
+      }
+    } else if (activeTab === 'network') {
       if (!networkUrl.trim()) {
         setError('Please enter a stream URL')
         setIsStartingCapture(false)
         return
       }
-      source = { type: 'NetworkStream', url: networkUrl.trim() }
+      source = { type: 'NetworkStream', url: networkUrl.trim(), headers: null }
     } else {
       if (!selectedDeviceId) {
         setError('Please select a capture device')
@@ -579,10 +362,16 @@ export function NewLiveProjectDialog() {
     }
   }
 
-  const isValid =
-    name.trim() &&
-    projectDir &&
-    (activeTab === 'network' ? networkUrl.trim() : selectedDeviceId)
+  // Each tab gates the source half of the form against its own input.
+  // Web Player needs the helper browser to have come back with a manifest;
+  // the other two need URL / device-id respectively.
+  const sourceReady =
+    activeTab === 'web'
+      ? resolvedStream !== null
+      : activeTab === 'network'
+        ? Boolean(networkUrl.trim())
+        : Boolean(selectedDeviceId)
+  const isValid = Boolean(name.trim() && projectDir && sourceReady)
   const isWorking = isCreating || isStartingCapture
 
   return (
@@ -621,12 +410,20 @@ export function NewLiveProjectDialog() {
           {/* Live Capture Tabs */}
           <div className="flex gap-2 p-1 bg-zinc-900 rounded-lg border border-zinc-800">
             <Button
+              variant={activeTab === 'web' ? 'secondary' : 'ghost'}
+              className="flex-1 h-8 text-sm"
+              onClick={() => setActiveTab('web')}
+              disabled={isWorking}
+            >
+              🌐 {t('newLiveProject.tabs.web')}
+            </Button>
+            <Button
               variant={activeTab === 'network' ? 'secondary' : 'ghost'}
               className="flex-1 h-8 text-sm"
               onClick={() => setActiveTab('network')}
               disabled={isWorking}
             >
-              🌐 {t('newLiveProject.tabs.network')}
+              🔗 {t('newLiveProject.tabs.network')}
             </Button>
             <Button
               variant={activeTab === 'device' ? 'secondary' : 'ghost'}
@@ -638,6 +435,78 @@ export function NewLiveProjectDialog() {
             </Button>
           </div>
 
+          {/* Web Player tab. Two render states:
+              1) `resolvedStream === null` — show the page URL input + Open
+                 Browser button. The helper window's injected hook will
+                 eventually fire `web-player-stream-detected`, populating
+                 `resolvedStream` and flipping us into state 2.
+              2) `resolvedStream` set — show the captured manifest URL +
+                 Clear (drop + close helper) / Re-open buttons. */}
+          {activeTab === 'web' && (
+            <div className="grid gap-2 animate-in fade-in zoom-in-95 duration-200">
+              {resolvedStream === null ? (
+                <>
+                  <Label htmlFor="live-page-url">
+                    {t('newLiveProject.webPlayer.pageUrl')}
+                  </Label>
+                  <div className="flex gap-2">
+                    <Input
+                      id="live-page-url"
+                      value={pageUrl}
+                      onChange={e => setPageUrl(e.target.value)}
+                      placeholder="https://www.oefb.tv/de/live"
+                      disabled={isWorking || isOpeningBrowser}
+                      autoFocus
+                    />
+                    <Button
+                      variant="secondary"
+                      onClick={handleOpenWebPlayer}
+                      disabled={
+                        isWorking || isOpeningBrowser || !pageUrl.trim()
+                      }
+                    >
+                      {isOpeningBrowser ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        t('newLiveProject.webPlayer.openBrowser')
+                      )}
+                    </Button>
+                  </div>
+                  <span className="text-xs text-zinc-500">
+                    {t('newLiveProject.webPlayer.hint')}
+                  </span>
+                </>
+              ) : (
+                <div className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-3 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-medium text-emerald-300">
+                      {t('newLiveProject.webPlayer.detected')}
+                    </span>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-6 px-2 text-xs text-zinc-300"
+                      onClick={handleClearResolvedStream}
+                      disabled={isWorking}
+                    >
+                      {t('newLiveProject.webPlayer.clear')}
+                    </Button>
+                  </div>
+                  <p className="mt-1 break-all font-mono text-[11px] text-emerald-200/90">
+                    {resolvedStream.url}
+                  </p>
+                  {Object.keys(resolvedStream.headers).length > 0 && (
+                    <p className="mt-1 text-[11px] text-zinc-400">
+                      {t('newLiveProject.webPlayer.headersAttached', {
+                        count: Object.keys(resolvedStream.headers).length,
+                      })}
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Network Input */}
           {activeTab === 'network' && (
             <div className="grid gap-2 animate-in fade-in zoom-in-95 duration-200">
@@ -645,7 +514,7 @@ export function NewLiveProjectDialog() {
               <Input
                 value={networkUrl}
                 onChange={e => setNetworkUrl(e.target.value)}
-                placeholder="rtsp://camera.stadium.local/match1"
+                placeholder="rtsp://camera.stadium.local/match"
                 disabled={isWorking}
                 autoFocus
               />
@@ -675,7 +544,7 @@ export function NewLiveProjectDialog() {
                   variant="ghost"
                   size="sm"
                   className="h-6 px-2 text-xs"
-                  onClick={discoverDevices}
+                  onClick={refreshDevices}
                   disabled={isDiscovering || isWorking}
                 >
                   {isDiscovering
@@ -717,13 +586,16 @@ export function NewLiveProjectDialog() {
             </div>
           )}
 
-          {/* Error Message */}
-          {error && (
+          {/* Error Message — capture-start failures take priority over
+              device-discovery errors when both are present. */}
+          {(error || discoveryError) && (
             <div className="p-3 mt-2 rounded-lg bg-red-500/10 border border-red-500/20">
               <p className="text-sm text-red-500 font-medium">
                 {t('newLiveProject.errorStarting')}
               </p>
-              <p className="text-xs text-red-400 mt-1">{error}</p>
+              <p className="text-xs text-red-400 mt-1">
+                {error ?? discoveryError}
+              </p>
             </div>
           )}
         </div>

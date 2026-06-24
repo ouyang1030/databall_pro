@@ -28,6 +28,28 @@ import { commands } from '@/lib/tauri-bindings'
 import { logger } from '@/lib/logger'
 import { toast } from 'sonner'
 
+/**
+ * Decide whether a wheel event should zoom (vs. let the native
+ * overflow-auto scroller pan).  Heuristic, tuned for macOS where the
+ * OS smooths mouse-wheel deltas into fractional pixel values that
+ * look identical to a trackpad scroll:
+ *
+ *   - Pinch / Cmd+wheel  → zoom  (ctrlKey or metaKey set)
+ *   - Trackpad two-finger swipe → pan  (has a horizontal component;
+ *     real mice with a vertical wheel never produce deltaX)
+ *   - Everything else (vertical-only wheel) → zoom
+ *
+ * Trade-off: a purely vertical trackpad swipe will also zoom, but in
+ * practice trackpad swipes almost always carry some deltaX, so this
+ * matches user intent ("mouse wheel any direction = zoom") without
+ * breaking horizontal trackpad panning.
+ */
+function isZoomWheel(event: WheelEvent): boolean {
+  if (event.ctrlKey || event.metaKey) return true
+  if (event.deltaX !== 0) return false
+  return true
+}
+
 export function TimelinePanel() {
   const { t } = useTranslation()
   const [zoomLevel, setZoomLevel] = useState(20) // pixels per second
@@ -136,16 +158,87 @@ export function TimelinePanel() {
   // Total width of the timeline content
   const contentWidth = effectiveDuration * zoomLevel
 
-  // Zoom via wheel (hold Ctrl/Cmd)
-  const handleWheel = (e: React.WheelEvent) => {
-    if (e.ctrlKey || e.metaKey) {
-      e.preventDefault()
-      const delta = e.deltaY > 0 ? 0.9 : 1.1
+  // Wheel routing on the tracks scroller — mirrors VfxTimeline.
+  // Mouse wheel + pinch both zoom (anchored on cursor X); trackpad
+  // two-finger swipe falls through to native overflow-auto pan.
+  // Native non-passive listener so preventDefault() actually blocks
+  // the default scroll / page-zoom.
+  useEffect(() => {
+    const el = tracksRef.current
+    if (!el) return
+
+    const handleWheel = (event: WheelEvent) => {
+      if (!isZoomWheel(event)) return
+      event.preventDefault()
+
+      const rect = el.getBoundingClientRect()
+      const anchorX = Math.max(
+        0,
+        Math.min(rect.width, event.clientX - rect.left)
+      )
+      const anchorTime = (el.scrollLeft + anchorX) / zoomLevel
+      const factor = event.deltaY > 0 ? 0.9 : 1.1
+
       setZoomLevel(prev => {
-        const next = prev * delta
-        return Math.min(Math.max(next, 5), 200)
+        const next = Math.min(Math.max(prev * factor, 5), 200)
+        requestAnimationFrame(() => {
+          el.scrollLeft = Math.max(0, anchorTime * next - anchorX)
+          if (rulerRef.current) {
+            rulerRef.current.scrollLeft = el.scrollLeft
+          }
+        })
+        return next
       })
     }
+
+    el.addEventListener('wheel', handleWheel, { passive: false })
+    return () => el.removeEventListener('wheel', handleWheel)
+  }, [zoomLevel])
+
+  // Left-click drag → pan the tracks scroller (both axes).  We skip
+  // clip / button / input targets so existing click-and-drag editing
+  // on clips keeps working; the ruler lives in its own scroller above
+  // tracksRef, so its click-to-seek is unaffected.
+  const panRef = useRef<{
+    pointerId: number
+    startX: number
+    startY: number
+    startScrollLeft: number
+    startScrollTop: number
+  } | null>(null)
+  const [isPanning, setIsPanning] = useState(false)
+
+  const handleTracksPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return
+    const target = e.target as HTMLElement
+    if (target.closest('button, input, select')) return
+    panRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      startScrollLeft: e.currentTarget.scrollLeft,
+      startScrollTop: e.currentTarget.scrollTop,
+    }
+    e.currentTarget.setPointerCapture(e.pointerId)
+    setIsPanning(true)
+  }
+
+  const handleTracksPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const pan = panRef.current
+    if (!pan || pan.pointerId !== e.pointerId) return
+    const el = e.currentTarget
+    el.scrollLeft = pan.startScrollLeft - (e.clientX - pan.startX)
+    el.scrollTop = pan.startScrollTop - (e.clientY - pan.startY)
+  }
+
+  const handleTracksPointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    const pan = panRef.current
+    if (!pan || pan.pointerId !== e.pointerId) return
+    panRef.current = null
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId)
+    }
+    setIsPanning(false)
   }
 
   // Sync scrolling
@@ -197,7 +290,7 @@ export function TimelinePanel() {
       </div>
 
       {/* Main Content Area - Split View (Resizable) */}
-      <div className="flex flex-1 overflow-hidden" onWheel={handleWheel}>
+      <div className="flex flex-1 overflow-hidden">
         <ResizablePanelGroup direction="horizontal">
           {/* Left Sidebar (Headers) */}
           <ResizablePanel
@@ -244,8 +337,14 @@ export function TimelinePanel() {
               {/* Tracks Container (Master Scroller) */}
               <div
                 ref={tracksRef}
-                className="flex-1 overflow-auto relative"
+                className={`flex-1 overflow-auto relative ${
+                  isPanning ? 'cursor-grabbing' : 'cursor-grab'
+                }`}
                 onScroll={handleScroll}
+                onPointerDown={handleTracksPointerDown}
+                onPointerMove={handleTracksPointerMove}
+                onPointerUp={handleTracksPointerEnd}
+                onPointerCancel={handleTracksPointerEnd}
               >
                 <div
                   style={{

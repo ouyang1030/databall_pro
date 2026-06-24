@@ -4,6 +4,7 @@
 //! All models derive Serialize/Deserialize for IPC and specta::Type for TypeScript bindings.
 
 mod annotation;
+pub mod calibration;
 pub mod code_window;
 mod project;
 mod tracking;

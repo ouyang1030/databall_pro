@@ -129,7 +129,13 @@ function getLinearFrame(
     interpolatedBall = frameA.ball
   }
 
+  // Carry frame-level categorical attributes (team_possession, ball_status,
+  // period_id, …) from the nearest source frame. These are flattened top-level
+  // keys and must NOT be interpolated — dropping them breaks possession-based
+  // logic (marking, dead-ball fade) downstream.
+  const nearest = alpha < 0.5 ? frameA : frameB
   return {
+    ...nearest,
     frameId: frameA.frameId,
     timestamp: targetTime,
     players: interpolatedPlayers,
@@ -287,7 +293,13 @@ function getSmoothedFrame(
     }
   }
 
+  // Carry frame-level categorical attributes (team_possession, ball_status,
+  // period_id, …) from the closest source frame. Spreading closestFrame first
+  // preserves the flattened top-level keys; positions/timestamp are overridden
+  // below. Without this, possession-based logic downstream (marking team
+  // detection, dead-ball fade) silently loses its input.
   return {
+    ...closestFrame,
     frameId: closestFrame.frameId, // Best approximation
     timestamp: targetTime,
     players: smoothedPlayers,

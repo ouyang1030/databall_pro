@@ -1,7 +1,8 @@
 import { act, renderHook } from '@testing-library/react'
 import { useTrackingStore } from './trackingStore'
 import { vi, describe, it, expect, beforeEach } from 'vitest'
-import type { TrackingFrame } from '@/shared/types'
+import { commands, type TrackingFrame } from '@/shared/types'
+import type { TrackingFrame as BindingTrackingFrame } from '@/lib/bindings'
 
 // Mock Bindings (both direct and via shared/types)
 vi.mock('@/lib/bindings', () => ({
@@ -26,16 +27,23 @@ vi.mock('@/shared/types', async importOriginal => {
 })
 
 // Mock Project Store
-vi.mock('./projectStore', () => ({
-  useProjectStore: {
-    getState: () => ({
-      currentProject: {
-        id: 'test-project',
-        projectDir: '/tmp/test',
-        syncOffsetMs: 0,
-      },
+// Mutable mock state so tests can exercise per-project flip persistence.
+const mockProject = vi.hoisted(() => ({
+  state: {
+    currentProject: {
+      id: 'test-project',
+      projectDir: '/tmp/test',
+      syncOffsetMs: 0,
+    },
+    pitchFlippedByProject: {} as Record<string, boolean>,
+    setProjectPitchFlipped: vi.fn((dir: string, flipped: boolean) => {
+      mockProject.state.pitchFlippedByProject[dir] = flipped
     }),
   },
+}))
+
+vi.mock('./projectStore', () => ({
+  useProjectStore: { getState: () => mockProject.state },
 }))
 
 // Mock Data
@@ -50,9 +58,12 @@ describe('TrackingStore Sync Logic', () => {
     useTrackingStore.setState({
       frames: MOCK_FRAMES,
       hasData: true,
+      hasImportedTrackingData: true,
+      hasAiTrackingData: false,
       syncOffset: 0,
       driftRate: 1.0,
     })
+    vi.mocked(commands.loadTrackingData).mockReset()
   })
 
   it('calculates frame at time with 0 offset', () => {
@@ -129,6 +140,122 @@ describe('TrackingStore Sync Logic', () => {
     expect(frame?.timestamp).toBeCloseTo(10.0)
   })
 
+  it('handles pitchFlipped state and toggling', () => {
+    const { result } = renderHook(() => useTrackingStore())
+
+    // Initial state
+    expect(result.current.pitchFlipped).toBe(false)
+
+    // Set to true
+    act(() => {
+      result.current.setPitchFlipped(true)
+    })
+    expect(result.current.pitchFlipped).toBe(true)
+
+    // Reset should revert it to false
+    act(() => {
+      result.current.reset()
+    })
+    expect(result.current.pitchFlipped).toBe(false)
+  })
+
+  it('persists the flip per project on toggle', () => {
+    mockProject.state.pitchFlippedByProject = {}
+    const { result } = renderHook(() => useTrackingStore())
+
+    act(() => {
+      result.current.setPitchFlipped(true)
+    })
+
+    expect(mockProject.state.setProjectPitchFlipped).toHaveBeenCalledWith(
+      '/tmp/test',
+      true
+    )
+    expect(mockProject.state.pitchFlippedByProject['/tmp/test']).toBe(true)
+  })
+
+  it('restores the per-project flip on initFromProject', () => {
+    mockProject.state.pitchFlippedByProject = { '/tmp/test': true }
+    const { result } = renderHook(() => useTrackingStore())
+
+    // A different (or unknown) project keeps the default orientation.
+    act(() => {
+      result.current.initFromProject({
+        syncOffsetMs: 0,
+        driftRate: 1,
+        projectDir: '/tmp/other',
+      })
+    })
+    expect(result.current.pitchFlipped).toBe(false)
+
+    // The saved project restores its stored flip.
+    act(() => {
+      result.current.initFromProject({
+        syncOffsetMs: 0,
+        driftRate: 1,
+        projectDir: '/tmp/test',
+      })
+    })
+    expect(result.current.pitchFlipped).toBe(true)
+  })
+
+  it('handles showConvexHull state and toggling', () => {
+    const { result } = renderHook(() => useTrackingStore())
+
+    // Initial state
+    expect(result.current.showConvexHull).toBe(false)
+
+    // Set to true
+    act(() => {
+      result.current.setShowConvexHull(true)
+    })
+    expect(result.current.showConvexHull).toBe(true)
+
+    // Reset should revert it to false
+    act(() => {
+      result.current.reset()
+    })
+    expect(result.current.showConvexHull).toBe(false)
+  })
+
+  it('handles showVoronoi state and toggling', () => {
+    const { result } = renderHook(() => useTrackingStore())
+
+    // Initial state
+    expect(result.current.showVoronoi).toBe(false)
+
+    // Set to true
+    act(() => {
+      result.current.setShowVoronoi(true)
+    })
+    expect(result.current.showVoronoi).toBe(true)
+
+    // Reset should revert it to false
+    act(() => {
+      result.current.reset()
+    })
+    expect(result.current.showVoronoi).toBe(false)
+  })
+
+  it('handles showTrails state and toggling', () => {
+    const { result } = renderHook(() => useTrackingStore())
+
+    // Initial state
+    expect(result.current.showTrails).toBe(false)
+
+    // Set to true
+    act(() => {
+      result.current.setShowTrails(true)
+    })
+    expect(result.current.showTrails).toBe(true)
+
+    // Reset should revert it to false
+    act(() => {
+      result.current.reset()
+    })
+    expect(result.current.showTrails).toBe(false)
+  })
+
   describe('initFromProject', () => {
     it('restores sync offset from project (small normalized offset)', () => {
       const { result } = renderHook(() => useTrackingStore())
@@ -181,6 +308,8 @@ describe('TrackingStore Sync Logic', () => {
         useTrackingStore.setState({
           frames: normalizedFrames,
           hasData: true,
+          hasImportedTrackingData: true,
+          hasAiTrackingData: false,
         })
         // Sync offset 0.5s means video t=0 maps to data t=0.5
         // But our data starts at 0, so video needs negative offset
@@ -192,6 +321,44 @@ describe('TrackingStore Sync Logic', () => {
       const frame = result.current.getFrameAtTime(0.0)
       expect(frame).not.toBeNull()
       expect(frame?.timestamp).toBeCloseTo(0.0, 1)
+    })
+  })
+
+  describe('source-specific data flags', () => {
+    it('treats CSV frames as imported tracking data', async () => {
+      vi.mocked(commands.loadTrackingData).mockResolvedValue({
+        status: 'ok',
+        data: [
+          { frameId: 0, timestamp: 0, players: [], ball: null, source: 'csv' },
+        ] as unknown as BindingTrackingFrame[],
+      })
+
+      const { result } = renderHook(() => useTrackingStore())
+      await act(async () => {
+        await result.current.loadFullTrackingData()
+      })
+
+      expect(result.current.hasData).toBe(true)
+      expect(result.current.hasImportedTrackingData).toBe(true)
+      expect(result.current.hasAiTrackingData).toBe(false)
+    })
+
+    it('keeps AI tracking frames separate from imported tracking data', async () => {
+      vi.mocked(commands.loadTrackingData).mockResolvedValue({
+        status: 'ok',
+        data: [
+          { frameId: 0, timestamp: 0, players: [], ball: null, source: 'ai' },
+        ] as unknown as BindingTrackingFrame[],
+      })
+
+      const { result } = renderHook(() => useTrackingStore())
+      await act(async () => {
+        await result.current.loadFullTrackingData()
+      })
+
+      expect(result.current.hasData).toBe(true)
+      expect(result.current.hasImportedTrackingData).toBe(false)
+      expect(result.current.hasAiTrackingData).toBe(true)
     })
   })
 })

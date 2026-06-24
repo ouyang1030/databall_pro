@@ -99,6 +99,10 @@ vi.mock('../defaultLayout', () => ({
   DEFAULT_CODE_WINDOW_LAYOUT: { version: '1.0', buttons: [] },
 }))
 
+vi.mock('../tacticalPhasesLayout', () => ({
+  TACTICAL_PHASES_LAYOUT: { version: '1.0', buttons: [] },
+}))
+
 import { CodeWindowPanel } from './CodeWindowPanel'
 
 describe('CodeWindowPanel keyboard controls', () => {

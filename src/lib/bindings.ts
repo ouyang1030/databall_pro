@@ -313,7 +313,8 @@ async computeTeamDistanceTimeline(projectId: string) : Promise<Result<TeamDistan
  * Trim a video using ffmpeg
  * 
  * Creates a new trimmed video file without modifying the original.
- * Uses stream copy for fast, lossless trimming.
+ * Re-encodes (libx264) so the cut is exact and the first frame is a real
+ * keyframe — a stream copy would leave a black mid-GOP leader / thumbnail.
  */
 async trimVideo(inputPath: string, startTime: number, endTime: number, outputPath: string) : Promise<Result<string, AppError>> {
     try {
@@ -387,6 +388,14 @@ async mergeVideoSegments(inputPaths: string[], outputPath: string) : Promise<Res
     else return { status: "error", error: e  as any };
 }
 },
+async getMediaUrl(path: string) : Promise<Result<string, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_media_url", { path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async detectDataGaps(projectId: string) : Promise<Result<GapInterval[], AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("detect_data_gaps", { projectId }) };
@@ -431,20 +440,6 @@ async discoverLocalCameras() : Promise<Result<CameraDevice[], AppError>> {
     else return { status: "error", error: e  as any };
 }
 },
-/**
- * Start a live capture session.
- * 
- * Launches FFmpeg as a child process with two outputs (native multi-output,
- * not `-f tee` — see the in-line comment in the body for why):
- * 1. Standard MP4 recording to `output_path` (`-movflags +faststart`, so the
- * moov atom is relocated to the front on graceful shutdown — no extra
- * remux pass needed in the happy path).
- * 2. HLS segments + playlist in a temp dir, served via an internal HTTP
- * server on a dynamic port (token-authenticated, see `start_hls_server`).
- * 
- * Returns only after FFmpeg has produced the first playlist, so hls.js never
- * sees a 404 on its initial manifest load.
- */
 async startLiveCapture(source: CaptureSource, outputPath: string) : Promise<Result<LiveCaptureSession, AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("start_live_capture", { source, outputPath }) };
@@ -506,6 +501,331 @@ async stopNetworkPreview() : Promise<Result<null, AppError>> {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
+},
+async listVfxEffects(projectPath: string, clipPath: string) : Promise<Result<StoredVfxEffect[], AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("list_vfx_effects", { projectPath, clipPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async saveVfxEffect(projectPath: string, clipPath: string, effect: StoredVfxEffect) : Promise<Result<null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("save_vfx_effect", { projectPath, clipPath, effect }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async deleteVfxEffect(projectPath: string, effectId: string) : Promise<Result<null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("delete_vfx_effect", { projectPath, effectId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async clearVfxEffects(projectPath: string, clipPath: string) : Promise<Result<null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("clear_vfx_effects", { projectPath, clipPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Run the FFmpeg overlay pipeline. Returns the canonicalized output path
+ * on success. Blocking — call from an `async` Tauri command which runs on
+ * the Tauri runtime thread, so the UI thread isn't pinned during encode.
+ */
+async exportBurnInVideo(request: BurnInExportRequest) : Promise<Result<string, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("export_burn_in_video", { request }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Remove a burn-in PNG sequence directory created under app data.
+ */
+async cleanupBurnInOverlayDir(overlayDir: string) : Promise<Result<null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("cleanup_burn_in_overlay_dir", { overlayDir }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async detectAiCapability() : Promise<AICapability> {
+    return await TAURI_INVOKE("detect_ai_capability");
+},
+async startAiTracking(request: StartAITrackingRequest) : Promise<Result<string, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("start_ai_tracking", { request }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async cancelAiTracking(jobId: string) : Promise<Result<null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("cancel_ai_tracking", { jobId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async listAiTrackingQueue() : Promise<Result<QueuedJob[], AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("list_ai_tracking_queue") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Cheap existence check used by the auto-tracking pipeline to decide
+ * whether the user's video-switch should trigger a fresh sidecar run or
+ * just surface the previously persisted tracks. Returns true if any
+ * `ai-raw` or `ai` row exists for (project_id, video_id).
+ */
+async hasAiTrackingForVideo(projectId: string, videoId: string) : Promise<Result<boolean, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("has_ai_tracking_for_video", { projectId, videoId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async loadAiDetectionFramesForVideo(projectId: string, videoId: string) : Promise<Result<TrackedFrame[], AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("load_ai_detection_frames_for_video", { projectId, videoId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async detectSceneCuts(videoPath: string, threshold: number | null) : Promise<Result<SceneCutScan, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("detect_scene_cuts", { videoPath, threshold }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async getAiTrackingResumeInfo(projectId: string, videoId: string) : Promise<Result<AiTrackingResumeInfo, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_ai_tracking_resume_info", { projectId, videoId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async validateCalibrationGeometry(pointsPixel: [([number, number]), ([number, number]), ([number, number]), ([number, number])]) : Promise<Result<GeometryReport, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("validate_calibration_geometry", { pointsPixel }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async saveCalibration(projectId: string, videoId: string, timeMs: number, pointsPixel: [([number, number]), ([number, number]), ([number, number]), ([number, number])]) : Promise<Result<FieldCalibration, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("save_calibration", { projectId, videoId, timeMs, pointsPixel }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * LiveTagPro-style N-point calibration: accepts ≥4 arbitrary (pixel,
+ * field) correspondences from the dense reference atlas in the UI, solves
+ * the homography via DLT least-squares (SVD), and persists alongside the
+ * legacy 4-corner record so downstream consumers (sidecar / overlay
+ * drawer) keep working unchanged.
+ * 
+ * For schema-compat with the existing `video_calibrations` table, the
+ * canonical FIFA pitch corners stay in `field_corners_json`, and
+ * `points_pixel_json` carries the first 4 pixel correspondences supplied
+ * by the user (purely a display / debug aid — the H matrix is what
+ * downstream code actually reads). A future schema migration can persist
+ * the full N-tuple list.
+ */
+async saveCalibrationFromCorrespondences(projectId: string, videoId: string, timeMs: number, correspondences: CalibrationCorrespondence[], weights: number[] | null) : Promise<Result<FieldCalibration, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("save_calibration_from_correspondences", { projectId, videoId, timeMs, correspondences, weights }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async loadCalibration(projectId: string, videoId: string, timeMs: number) : Promise<Result<FieldCalibration | null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("load_calibration", { projectId, videoId, timeMs }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The interpolated calibration at an arbitrary clip time. With one keyframe
+ * this is the static calibration (current behaviour); with several it blends
+ * them so the pitch overlay / tracker follow a moving broadcast camera.
+ * Returns `None` when the clip has no calibration yet.
+ */
+async calibrationAtTime(projectId: string, videoId: string, timeMs: number) : Promise<Result<FieldCalibration | null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("calibration_at_time", { projectId, videoId, timeMs }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Overall calibration confidence for a clip, in [0, 1] — the signal the UI
+ * uses to decide when to auto-start AI tracking. It's the mean per-frame score,
+ * where each dense `auto_track` frame scores `max(track_confidence,
+ * manual_influence)`. `manual_influence` mirrors the overlay's delta-blend
+ * coverage (`manual_influence_at`, window `MANUAL_BLEND_MS`): full credit on/
+ * between hand-corrections, ramping off over the window — so correcting many
+ * frames raises the number by as much as the overlay actually improved (the
+ * old ±120 ms credit lagged far behind the 2 s visual blend). Manual-only clips
+ * (no track) score 1.0. Returns `None` when the clip has no calibration.
+ */
+async calibrationOverallConfidence(projectId: string, videoId: string) : Promise<Result<number | null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("calibration_overall_confidence", { projectId, videoId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * List every calibration keyframe for a clip, ordered by time. Drives the
+ * timeline markers and lets the UI know whether interpolation is in play.
+ */
+async listCalibrationKeyframes(projectId: string, videoId: string) : Promise<Result<CalibrationKeyframe[], AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("list_calibration_keyframes", { projectId, videoId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Delete one calibration keyframe (by exact time). No-op if none matches.
+ */
+async deleteCalibrationKeyframe(projectId: string, videoId: string, timeMs: number) : Promise<Result<null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("delete_calibration_keyframe", { projectId, videoId, timeMs }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Tag a keyframe (by exact time) with its auto-calibration confidence, so the
+ * keyframe list can flag low-confidence frames for manual review. Called right
+ * after an auto save; no-op if no keyframe matches that time.
+ */
+async setKeyframeConfidence(projectId: string, videoId: string, timeMs: number, confidence: number) : Promise<Result<null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_keyframe_confidence", { projectId, videoId, timeMs, confidence }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async verifyCalibrationWithFrame(calibrationId: string, sampleDetections: BBox[]) : Promise<Result<VerifyReport, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("verify_calibration_with_frame", { calibrationId, sampleDetections }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async autoCalibrateField(videoPath: string, timeMs: number | null, seedPointsPixel: [([number, number]), ([number, number]), ([number, number]), ([number, number])] | null) : Promise<Result<AutoCalibrateOutcome, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("auto_calibrate_field", { videoPath, timeMs, seedPointsPixel }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Start a dense per-frame calibration pass over the clip. Streams a
+ * calibration for every `frame_step`-th frame into the `auto_track` rows so
+ * the overlay tracks a moving camera exactly (no interpolation lag). Returns a
+ * `job_id` immediately; progress/completion arrive as `field-tracking-*`
+ * events. Cancel via `cancel_field_tracking(job_id)`.
+ */
+async startFieldTracking(projectId: string, videoId: string, videoPath: string, frameStep: number | null) : Promise<Result<string, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("start_field_tracking", { projectId, videoId, videoPath, frameStep }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Cancel a running per-frame pass. Idempotent — cancelling a finished or
+ * unknown job is a no-op (the sidecar checks the flag between frames).
+ */
+async cancelFieldTracking(jobId: string) : Promise<Result<null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("cancel_field_tracking", { jobId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Open the helper browser pointing at `page_url`. The user navigates / logs
+ * in / hits play; the injected hook reports the manifest back via
+ * [`report_detected_stream`].
+ * 
+ * Re-opening while a window already exists closes the previous instance —
+ * otherwise repeated "Open Browser" clicks after a failed detection pile up
+ * duplicate browsers.
+ */
+async openWebPlayer(pageUrl: string) : Promise<Result<null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("open_web_player", { pageUrl }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Manually close the helper browser. Called by the dialog when the user
+ * hits "Cancel" or clears a previous capture.
+ */
+async closeWebPlayer() : Promise<Result<null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("close_web_player") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Invoked from the helper browser's injected script. Re-broadcasts the
+ * manifest URL + captured headers to the main window and auto-closes the
+ * helper so the user lands back on the dialog without an extra click.
+ * 
+ * The URL is run through [`validate_stream_url`] first; a malicious page
+ * that forges this call with `file://` or `gopher://` gets a `Validation`
+ * error rather than a forwarded event.
+ */
+async reportDetectedStream(url: string, headers: Partial<{ [key in string]: string }>) : Promise<Result<null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("report_detected_stream", { url, headers }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 }
 }
 
@@ -519,6 +839,30 @@ async stopNetworkPreview() : Promise<Result<null, AppError>> {
 
 /** user-defined types **/
 
+export type AICapability = { supported: boolean; reason: string | null }
+/**
+ * Snapshot of the streaming checkpoint marker. Surfaced to the frontend
+ * via the `get_ai_tracking_checkpoint` command so the UI can offer Resume
+ * when a previous job left ai-raw rows behind.
+ */
+export type AiTrackingCheckpoint = { jobId: string; lastFrameId: number; lastTimestampMs: number }
+export type AiTrackingResumeInfo = { 
+/**
+ * Last checkpoint for the (project, video) pair if a previous run
+ * recorded one. `None` = no checkpoint yet.
+ */
+checkpoint: AiTrackingCheckpoint | null; 
+/**
+ * Count of `source='ai-raw'` rows currently in tracking_frames for
+ * this project. > 0 means a job crashed before the smoother could
+ * rewrite them — UI can show "Re-smooth" instead of "Run tracking".
+ */
+rawRowCount: number; 
+/**
+ * Count of fully smoothed `source='ai'` rows — a positive number
+ * means an earlier run finished successfully.
+ */
+smoothedRowCount: number }
 /**
  * A single annotation
  */
@@ -526,7 +870,7 @@ export type Annotation = { id: string; projectId: string; category: string; subc
 /**
  * Application-wide error type for Tauri commands
  */
-export type AppError = { type: "Database"; message: string } | { type: "FileNotFound"; message: string } | { type: "InvalidFormat"; message: string } | { type: "ParseError"; message: string } | { type: "Io"; message: string } | { type: "Validation"; message: string } | { type: "NotFound"; message: string } | { type: "Internal"; message: string }
+export type AppError = { type: "Database"; message: string } | { type: "FileNotFound"; message: string } | { type: "InvalidFormat"; message: string } | { type: "ParseError"; message: string } | { type: "Io"; message: string } | { type: "Validation"; message: string } | { type: "NotFound"; message: string } | { type: "Internal"; message: string } | { type: "Sidecar"; message: string } | { type: "SidecarProtocol"; message: string } | { type: "SidecarBackpressure"; message: string }
 /**
  * Application preferences that persist to disk.
  * Only contains settings that should be saved between sessions.
@@ -554,11 +898,47 @@ check_for_updates?: boolean;
  */
 last_project_path: string | null }
 /**
+ * Result of an automatic calibration attempt. `points_pixel = None` ⇒ all
+ * strategies (classical CV, TVCalib) gave up and the caller should fall
+ * back to the manual 4-point picker.
+ */
+export type AutoCalibrateOutcome = { pointsPixel: [([number, number]), ([number, number]), ([number, number]), ([number, number])] | null; confidence: number; method: string; 
+/**
+ * On-screen (pixel↔field) correspondences for the DLT N-point save path.
+ * When present the frontend calls `save_calibration_from_correspondences`
+ * (no 4-corner aspect gate) instead of the 4-corner `save_calibration`.
+ */
+correspondences: CalibrationCorrespondence[] | null }
+/**
+ * Detection batch row used by `verify_calibration_with_frame`. The Python
+ * detector returns bbox as `[u, v, w, h]` in pixels — we only need the
+ * bottom-center to test "is this player standing inside the field?", so
+ * `x` + `y` + `width` + `height` is all we accept.
+ */
+export type BBox = { x: number; y: number; width: number; height: number }
+/**
  * Ball position at a frame
  */
 export type BallPosition = { x: number; y: number; z: number | null }
+export type BurnInExportRequest = { inputPath: string; outputPath: string; overlayDir: string; fps: number; durationSec: number; quality: BurnInQualityPreset; exportId: string }
+export type BurnInQualityPreset = "fast" | "balanced" | "highQuality"
 /**
- * A discovered local camera / capture device
+ * One (pixel, field) correspondence the calibration was solved from.
+ * `pixel_xy` is in source-frame pixels, `field_xy` is in meters (the same
+ * field coordinate system the homography solver and `FIFA_FIELD_CORNERS`
+ * share). Persisting these lets the inline editor redraw + drag the exact
+ * reference points the user (or auto-map) placed, rather than re-deriving
+ * only the four pitch corners.
+ */
+export type CalibrationCorrespondence = { pixelXy: [number, number]; fieldXy: [number, number] }
+/**
+ * A calibration keyframe's identity + time (+ auto confidence), for the
+ * timeline UI. `confidence` is `None` for manual keyframes; for auto ones it's
+ * the calibrator's 0..1 score so the list can flag low-confidence frames.
+ */
+export type CalibrationKeyframe = { id: string; timeMs: number; confidence: number | null }
+/**
+ * A discovered local camera / capture device.
  */
 export type CameraDevice = { 
 /**
@@ -582,9 +962,17 @@ export type CaptureSource =
  */
 { type: "LocalDevice"; device_id: string } | 
 /**
- * Network stream URL (RTSP/RTMP/HLS/HTTP)
+ * Network stream URL (RTSP/RTMP/HLS/HTTP).
+ * 
+ * `headers` carries HTTP request headers captured alongside the URL —
+ * the Web Player flow uses this to forward `User-Agent`, `Referer`, and
+ * `Cookie` so token-protected playlists keep authorising after the
+ * originating browser tab is gone. `None` and `Some(empty)` are
+ * equivalent (the input-arg builder skips emission when the map is
+ * empty); RTSP ignores the field because FFmpeg's RTSP demuxer has
+ * no HTTP-header surface.
  */
-{ type: "NetworkStream"; url: string }
+{ type: "NetworkStream"; url: string; headers?: Partial<{ [key in string]: string }> | null }
 export type CodeButton = { id: string; label: string; color: string; x: number; y: number; width: number; height: number; category: string; subcategory: string | null; parentId: string | null; shortcut: string | null; zIndex: number }
 export type CodeWindowLayout = { version: string; buttons: CodeButton[] }
 /**
@@ -595,7 +983,20 @@ export type CreateAnnotation = { id: string | null; projectId: string; startFram
  * Input for creating a new project
  */
 export type CreateProjectInput = { name: string; videoPath: string; schemePath: string | null; projectDir: string }
+export type FieldCalibration = { id: string; projectId: string; videoId: string; segmentIdx: number; pointsPixel: [([number, number]), ([number, number]), ([number, number]), ([number, number])]; homography: [number, number, number, number, number, number, number, number, number]; inverseHomography: [number, number, number, number, number, number, number, number, number]; fieldCorners: [([number, number]), ([number, number]), ([number, number]), ([number, number])]; 
+/**
+ * The (pixel, field) pairs the homography was solved from. `None` for
+ * legacy rows / interpolated results; consumers synthesize the four
+ * `field_corners ↔ points_pixel` pairs as a fallback.
+ */
+correspondences: CalibrationCorrespondence[] | null; createdAt: string }
 export type GapInterval = { start: number; end: number; gap_type: string }
+/**
+ * Outcome of `geometry_check`.  Variants drive the dialog's inline
+ * status messages; localized on the frontend.
+ */
+export type GeometryReport = { status: "convex" } | { status: "concave" } | { status: "too_narrow" } | { status: "too_wide" } | { status: "angle_violation"; vertex: number; degrees: number }
+export type JobStatus = "queued" | "running" | "cancelled"
 export type JsonValue = null | boolean | number | string | JsonValue[] | Partial<{ [key in string]: JsonValue }>
 /**
  * Result returned when a live capture session starts successfully
@@ -662,6 +1063,7 @@ keywords: string | null;
  * Add this back to get original absolute timestamps (e.g., for export).
  */
 trackingEpoch: number }
+export type QueuedJob = { jobId: string; projectId: string; videoId: string; videoPath: string; calibrationId: string; frameSkip: number; windowLabel: string; queuedAt: string; status: JobStatus }
 /**
  * Error types for recovery operations (typed for frontend matching)
  */
@@ -686,10 +1088,28 @@ export type RecoveryError =
  * JSON serialization/deserialization error
  */
 { type: "ParseError"; message: string }
+export type SceneCutScan = { 
+/**
+ * Cut timestamps in seconds, ordered ascending.
+ */
+cuts: number[] }
+export type StartAITrackingRequest = { projectId: string; videoId: string; videoPath: string; calibrationId: string; frameSkip: number }
+export type StoredVfxEffect = { id: string; 
+/**
+ * Discriminator copied from the payload for cheap filtering / debug
+ * queries (e.g. counting arrows per clip without parsing every blob).
+ */
+kind: string; 
+/**
+ * JSON-encoded effect mirroring the TS `VfxEffect` discriminated union.
+ */
+payloadJson: string }
 /**
  * Team cumulative distance per minute for time-series visualization
  */
 export type TeamDistanceTimeSeries = { teamId: string; minute: number; distanceKm: number }
+export type TrackedDetection = { trackId: number | null; cls: string; bbox: [number, number, number, number]; conf: number; team: number | null }
+export type TrackedFrame = { frameIdx: number; tsMs: number; detections: TrackedDetection[] }
 /**
  * A single tracking frame with all positions
  */
@@ -698,6 +1118,7 @@ export type TrackingFrame = (Partial<{ [key in string]: string }>) & { frameId: 
  * Input for updating an existing annotation
  */
 export type UpdateAnnotation = { id: string; projectId: string; startFrame: number | null; endFrame: number | null; label: string | null; notes: string | null }
+export type VerifyReport = { total: number; inside: number; passed: boolean }
 
 /** tauri-specta globals **/
 

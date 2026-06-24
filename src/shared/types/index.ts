@@ -24,6 +24,10 @@ export type {
   AppPreferences,
   AppError,
   RecoveryError,
+  AICapability,
+  StartAITrackingRequest,
+  QueuedJob,
+  JobStatus,
 } from '@/lib/bindings'
 
 // Re-export commands

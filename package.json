@@ -1,7 +1,7 @@
 {
   "name": "databallpro",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "description": "Football video annotation tool for sports science research",
   "author": "krystal",
@@ -29,7 +29,7 @@
     "rust:test": "source ~/.cargo/env && cd src-tauri && cargo test",
     "rust:bindings": "source ~/.cargo/env && cd src-tauri && cargo test export_bindings -- --ignored --nocapture",
     "tauri": "tauri",
-    "tauri:dev": "source ~/.cargo/env && npm run tauri dev",
+    "tauri:dev": "source ~/.cargo/env && : \"${DATABALLPRO_AI_SIDECAR_PYTHON:?Set DATABALLPRO_AI_SIDECAR_PYTHON to a Python that has PyAV/onnxruntime (e.g. the project conda env). It is exported in ~/.zshrc but only interactive shells source that — launch from a terminal, or set it explicitly.}\" && DATABALLPRO_AI_SIDECAR_MODULE_DIR=\"$PWD/src-tauri/sidecar/databallpro-ai\" DATABALLPRO_AI_SIDECAR_PYTHON=\"$DATABALLPRO_AI_SIDECAR_PYTHON\" npm run tauri dev",
     "tauri:build": "npm run tauri build",
     "tauri:check": "npm run typecheck && npm run tauri build --check",
     "test:all": "npm run test:run && npm run rust:test",

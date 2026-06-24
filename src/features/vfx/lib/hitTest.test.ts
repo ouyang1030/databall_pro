@@ -1,0 +1,276 @@
+import { describe, expect, it } from 'vitest'
+
+import {
+  hitTestEffects,
+  pointInPolygon,
+  pointToSegmentDistance,
+} from './hitTest'
+import type { VfxEffect } from '../types'
+import type { TextBbox } from '../drawers/drawText'
+import type { VideoOverlayDimensions } from '../components/VideoOverlay'
+
+const dims: VideoOverlayDimensions = { width: 1000, height: 500, dpr: 1 }
+const emptyTextBboxes = new Map<string, TextBbox>()
+
+describe('pointToSegmentDistance', () => {
+  it('zero when point is on the segment', () => {
+    expect(pointToSegmentDistance([5, 5], [0, 0], [10, 10])).toBeCloseTo(0)
+  })
+
+  it('perpendicular distance off the middle of a horizontal segment', () => {
+    expect(pointToSegmentDistance([5, 4], [0, 0], [10, 0])).toBeCloseTo(4)
+  })
+
+  it('uses endpoint distance when the perpendicular falls outside the segment', () => {
+    expect(pointToSegmentDistance([-3, 4], [0, 0], [10, 0])).toBeCloseTo(5)
+    expect(pointToSegmentDistance([13, 4], [0, 0], [10, 0])).toBeCloseTo(5)
+  })
+
+  it('degenerates to point→point distance when segment has zero length', () => {
+    expect(pointToSegmentDistance([3, 4], [0, 0], [0, 0])).toBeCloseTo(5)
+  })
+})
+
+describe('pointInPolygon', () => {
+  const square = [
+    [0, 0],
+    [1, 0],
+    [1, 1],
+    [0, 1],
+  ] as const
+
+  it('inside ⇒ true', () => {
+    expect(pointInPolygon([0.5, 0.5], square)).toBe(true)
+  })
+
+  it('outside ⇒ false', () => {
+    expect(pointInPolygon([2, 0.5], square)).toBe(false)
+    expect(pointInPolygon([-1, -1], square)).toBe(false)
+  })
+
+  it('works on a non-convex polygon (L-shape)', () => {
+    const lShape = [
+      [0, 0],
+      [2, 0],
+      [2, 1],
+      [1, 1],
+      [1, 2],
+      [0, 2],
+    ] as const
+    expect(pointInPolygon([0.5, 1.5], lShape)).toBe(true)
+    expect(pointInPolygon([1.5, 1.5], lShape)).toBe(false)
+  })
+
+  it('empty polygon is never inside', () => {
+    expect(pointInPolygon([0, 0], [])).toBe(false)
+  })
+})
+
+// ─── hitTestEffects: one case per effect kind ──────────────────────────────
+
+function arrow(id: string, start: [number, number], end: [number, number]) {
+  return {
+    id,
+    kind: 'arrow' as const,
+    start,
+    end,
+    color: '#fff',
+    width: 3,
+  }
+}
+function line(id: string, start: [number, number], end: [number, number]) {
+  return {
+    id,
+    kind: 'line' as const,
+    start,
+    end,
+    color: '#fff',
+    width: 3,
+  }
+}
+function distanceLine(id: string, a: [number, number], b: [number, number]) {
+  return { id, kind: 'distanceLine' as const, a, b }
+}
+function zone(id: string, points: readonly [number, number][]) {
+  return {
+    id,
+    kind: 'zone' as const,
+    points,
+    fill: '#fff',
+    stroke: '#fff',
+    strokeWidth: 2,
+  }
+}
+function magnifier(
+  id: string,
+  center: [number, number],
+  radius: number,
+  zoom = 2
+) {
+  return {
+    id,
+    kind: 'magnifier' as const,
+    center,
+    radius,
+    zoom,
+    border: '#fff',
+  }
+}
+function arrow3d(id: string, start: [number, number], end: [number, number]) {
+  return {
+    id,
+    kind: 'arrow3d' as const,
+    start,
+    end,
+    color: '#fff',
+    shaftWidthM: 0.6,
+  }
+}
+function text(id: string) {
+  return {
+    id,
+    kind: 'text' as const,
+    pos: [0.1, 0.1] as [number, number],
+    text: 'hi',
+    color: '#fff',
+    fontSize: 16,
+  }
+}
+
+describe('hitTestEffects', () => {
+  it('returns null when no effects', () => {
+    expect(hitTestEffects([], [0.5, 0.5], dims, emptyTextBboxes)).toBeNull()
+  })
+
+  it('hits an arrow within the click tolerance', () => {
+    const a = arrow('a', [0.1, 0.5], [0.9, 0.5])
+    // Default tol = 8 / max(w,h) = 8/1000 = 0.008 norm.  A 2px vertical
+    // offset = 2/500 = 0.004, comfortably inside.
+    expect(
+      hitTestEffects(
+        [a as VfxEffect],
+        [0.5, 0.5 + 2 / 500],
+        dims,
+        emptyTextBboxes
+      )?.id
+    ).toBe('a')
+  })
+
+  it('misses an arrow outside tolerance', () => {
+    const a = arrow('a', [0.1, 0.5], [0.9, 0.5])
+    // 20 CSS px below a horizontal segment, default tolerance = 8 px.
+    expect(
+      hitTestEffects(
+        [a as VfxEffect],
+        [0.5, 0.5 + 20 / 500],
+        dims,
+        emptyTextBboxes
+      )
+    ).toBeNull()
+  })
+
+  it('tolerance is isotropic across landscape aspect (regression)', () => {
+    // 1000×500 viewport.  Old reduce-to-normalized math gave vertical
+    // tolerance ≈ 4 px while horizontal was 8 px (asymmetric — this is
+    // the bug the pixel-space refactor fixed).  A 7 CSS-pixel offset
+    // along EITHER axis should hit a segment running along the OTHER
+    // axis, given the default 8 px tolerance.
+    const horizontal = arrow('h', [0.1, 0.5], [0.9, 0.5])
+    const vertical = arrow('v', [0.5, 0.1], [0.5, 0.9])
+    // 7 px above a horizontal segment.
+    expect(
+      hitTestEffects(
+        [horizontal as VfxEffect],
+        [0.5, 0.5 - 7 / 500],
+        dims,
+        emptyTextBboxes
+      )?.id
+    ).toBe('h')
+    // 7 px right of a vertical segment.
+    expect(
+      hitTestEffects(
+        [vertical as VfxEffect],
+        [0.5 + 7 / 1000, 0.5],
+        dims,
+        emptyTextBboxes
+      )?.id
+    ).toBe('v')
+  })
+
+  it('returns the top-most (last-drawn) hit when stacked', () => {
+    const a = arrow('older', [0.1, 0.5], [0.9, 0.5])
+    const b = arrow('newer', [0.1, 0.5], [0.9, 0.5])
+    expect(
+      hitTestEffects([a, b] as VfxEffect[], [0.5, 0.5], dims, emptyTextBboxes)
+        ?.id
+    ).toBe('newer')
+  })
+
+  it('hits a zone polygon', () => {
+    const z = zone('z', [
+      [0.1, 0.1],
+      [0.5, 0.1],
+      [0.5, 0.5],
+      [0.1, 0.5],
+    ])
+    expect(
+      hitTestEffects([z as VfxEffect], [0.3, 0.3], dims, emptyTextBboxes)?.id
+    ).toBe('z')
+    expect(
+      hitTestEffects([z as VfxEffect], [0.8, 0.8], dims, emptyTextBboxes)
+    ).toBeNull()
+  })
+
+  it('hits a line same as an arrow shaft', () => {
+    const l = line('l', [0, 0.5], [1, 0.5])
+    expect(
+      hitTestEffects([l as VfxEffect], [0.5, 0.5], dims, emptyTextBboxes)?.id
+    ).toBe('l')
+  })
+
+  it('hits a distanceLine via its segment', () => {
+    const d = distanceLine('d', [0.1, 0.1], [0.9, 0.9])
+    expect(
+      hitTestEffects([d as VfxEffect], [0.5, 0.5], dims, emptyTextBboxes)?.id
+    ).toBe('d')
+  })
+
+  it('hits a magnifier inside its circle', () => {
+    const m = magnifier('m', [0.5, 0.5], 0.1)
+    expect(
+      hitTestEffects([m as VfxEffect], [0.5, 0.5], dims, emptyTextBboxes)?.id
+    ).toBe('m')
+    // Clearly outside the circle (radius 0.1×min(w,h)=50px, click 200px away).
+    expect(
+      hitTestEffects([m as VfxEffect], [0.7, 0.5], dims, emptyTextBboxes)
+    ).toBeNull()
+  })
+
+  it('hits an arrow3d via its baseline segment', () => {
+    const a = arrow3d('a3d', [0.1, 0.5], [0.9, 0.5])
+    expect(
+      hitTestEffects([a as VfxEffect], [0.5, 0.5], dims, emptyTextBboxes)?.id
+    ).toBe('a3d')
+  })
+
+  it('hits a text effect using the supplied bbox map', () => {
+    const t = text('t')
+    const bbox: TextBbox = { x: 90, y: 40, w: 80, h: 30 }
+    const bboxes = new Map([[t.id, bbox]])
+    // Click within rect (px-space: 100, 50 → norm 0.1, 0.1).
+    expect(hitTestEffects([t as VfxEffect], [0.1, 0.1], dims, bboxes)?.id).toBe(
+      't'
+    )
+    // Click outside the bbox.
+    expect(
+      hitTestEffects([t as VfxEffect], [0.5, 0.5], dims, bboxes)
+    ).toBeNull()
+  })
+
+  it('text without a bbox in the map is silently skipped', () => {
+    const t = text('t')
+    expect(
+      hitTestEffects([t as VfxEffect], [0.1, 0.1], dims, emptyTextBboxes)
+    ).toBeNull()
+  })
+})

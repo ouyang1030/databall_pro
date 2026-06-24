@@ -4,9 +4,42 @@
 //! Columnar storage enables fast aggregations and frame lookups.
 
 use crate::error::{AppError, AppResult};
+use crate::sidecar::protocol::{TrackedDetection, TrackedFrame};
 use duckdb::{Config, Connection};
+use serde::{Deserialize, Serialize};
+use specta::Type;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+
+/// Snapshot of the streaming checkpoint marker. Surfaced to the frontend
+/// via the `get_ai_tracking_checkpoint` command so the UI can offer Resume
+/// when a previous job left ai-raw rows behind.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AiTrackingCheckpoint {
+    pub job_id: String,
+    pub last_frame_id: i64,
+    pub last_timestamp_ms: i64,
+}
+
+/// Lightweight shape used by `insert_ai_frames`. Built from the protocol's
+/// `TrackedFrame` so the consumer can hand frames straight to the DB layer
+/// without re-mapping.
+pub struct AiTrackedFrame<'a> {
+    pub frame_id: u64,
+    pub ts_ms: i64,
+    pub detections: &'a [TrackedDetection],
+}
+
+impl<'a> From<&'a TrackedFrame> for AiTrackedFrame<'a> {
+    fn from(value: &'a TrackedFrame) -> Self {
+        AiTrackedFrame {
+            frame_id: value.frame_idx,
+            ts_ms: value.ts_ms as i64,
+            detections: &value.detections,
+        }
+    }
+}
 
 /// Timeout for DuckDB connection attempts (seconds).
 /// DuckDB can hang indefinitely when stale WAL/lock files exist from a crashed session.
@@ -15,14 +48,17 @@ const CONNECT_TIMEOUT_SECS: u64 = 8;
 /// Tracks the currently open database alongside its path, so `connect`
 /// can short-circuit when asked to reopen the same file (which on Windows
 /// would otherwise hit a self-collision on the file lock — see `connect`).
-struct ConnState {
-    path: PathBuf,
-    conn: Connection,
+pub(super) struct ConnState {
+    pub(super) path: PathBuf,
+    pub(super) conn: Connection,
 }
 
 /// DuckDB database wrapper for tracking data
 pub struct DuckDb {
-    inner: Mutex<Option<ConnState>>,
+    // `pub(super)` so sibling modules under `db/` (e.g. metrics.rs) can
+    // extend the type with their own `impl DuckDb { ... }` blocks
+    // without re-routing every query through `with_conn`.
+    pub(super) inner: Mutex<Option<ConnState>>,
 }
 
 impl Default for DuckDb {
@@ -273,6 +309,53 @@ impl DuckDb {
                 attributes VARCHAR,
                 PRIMARY KEY (project_id, frame_id)
             );
+
+            -- AI tracking columns (Epic 4 Sprint 3). DuckDB 1.4 supports
+            -- ADD COLUMN IF NOT EXISTS so re-running init_schema on an
+            -- existing project DB is safe. Path A (CSV import) keeps these
+            -- NULL; Path B (AI sidecar) populates them with pixel-space
+            -- bboxes + class + per-track id + confidence.
+            ALTER TABLE tracking_frames ADD COLUMN IF NOT EXISTS bbox_u DOUBLE;
+            ALTER TABLE tracking_frames ADD COLUMN IF NOT EXISTS bbox_v DOUBLE;
+            ALTER TABLE tracking_frames ADD COLUMN IF NOT EXISTS bbox_w DOUBLE;
+            ALTER TABLE tracking_frames ADD COLUMN IF NOT EXISTS bbox_h DOUBLE;
+            ALTER TABLE tracking_frames ADD COLUMN IF NOT EXISTS cls VARCHAR;
+            ALTER TABLE tracking_frames ADD COLUMN IF NOT EXISTS track_id INTEGER;
+            ALTER TABLE tracking_frames ADD COLUMN IF NOT EXISTS conf DOUBLE;
+            ALTER TABLE tracking_frames ADD COLUMN IF NOT EXISTS team SMALLINT;
+            ALTER TABLE tracking_frames ADD COLUMN IF NOT EXISTS source VARCHAR DEFAULT 'csv';
+
+            -- video_id scopes AI tracking rows so a project with multiple
+            -- clips keeps each clip's tracks separate (clear / count / load
+            -- can all filter by video). NULL for legacy CSV rows; populated
+            -- for every ai / ai-raw row inserted by `insert_ai_frames`.
+            -- PK is NOT updated here (DuckDB can't drop a PK in place);
+            -- per-video uniqueness is achieved by encoding video_id into
+            -- player_id (`{video_id}::ai-track-{n}`).
+            ALTER TABLE tracking_frames ADD COLUMN IF NOT EXISTS video_id VARCHAR;
+
+            -- One-time cleanup: rows written before video_id existed have
+            -- no way to attribute them to a clip, and the encoded-player_id
+            -- format wasn't applied either (so they may collide on future
+            -- inserts for a different video that happens to produce the
+            -- same frame_id + track_id). Wipe them; the user can re-run
+            -- tracking and now the data will be per-video.
+            DELETE FROM tracking_frames
+              WHERE source IN ('ai', 'ai-raw')
+                AND (video_id IS NULL OR position('::ai-track-' IN player_id) = 0);
+
+            -- Per-job streaming checkpoint marker. Last successfully
+            -- committed frame; sidecar resumes from this on restart (G3
+            -- foundation per F#10).
+            CREATE TABLE IF NOT EXISTS ai_tracking_checkpoint (
+                project_id VARCHAR NOT NULL,
+                video_id VARCHAR NOT NULL,
+                job_id VARCHAR NOT NULL,
+                last_frame_id BIGINT NOT NULL,
+                last_timestamp_ms BIGINT NOT NULL,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (project_id, video_id)
+            );
             "#,
         )
         .map_err(|e| AppError::Database(e.to_string()))?;
@@ -339,6 +422,9 @@ impl DuckDb {
                 let timestamp_ms = ((frame.timestamp - epoch) * 1000.0) as i64;
 
                 for player in &frame.players {
+                    // Path A (CSV import): leave all AI-tracking columns
+                    // NULL; source = 'csv' so SELECT WHERE source='ai_tracking'
+                    // gives a clean cut between the two pipelines.
                     appender
                         .append_row(duckdb::params![
                             project_id,
@@ -348,7 +434,17 @@ impl DuckDb {
                             player.team_id,
                             player.x,
                             player.y,
-                            None::<f64>, // speed
+                            None::<f64>,    // speed
+                            None::<f64>,    // bbox_u
+                            None::<f64>,    // bbox_v
+                            None::<f64>,    // bbox_w
+                            None::<f64>,    // bbox_h
+                            None::<String>, // cls
+                            None::<i32>,    // track_id
+                            None::<f64>,    // conf
+                            None::<i16>,    // team
+                            "csv",          // source
+                            None::<String>, // video_id (CSV path has no per-video scope)
                         ])
                         .map_err(|e| {
                             log::error!("Appender frame error: {e}");
@@ -415,488 +511,6 @@ impl DuckDb {
         }
 
         Ok(epoch)
-    }
-
-    /// Query tracking frame at a specific timestamp (in seconds)
-    /// Returns the frame closest to the given timestamp
-    pub fn get_frame_at_timestamp(
-        &self,
-        project_id: &str,
-        timestamp_sec: f64,
-    ) -> AppResult<Option<crate::models::TrackingFrame>> {
-        let guard = self
-            .inner
-            .lock()
-            .map_err(|_| AppError::Database("Failed to lock database".to_string()))?;
-
-        let conn = &guard
-            .as_ref()
-            .ok_or_else(|| AppError::Database("Database not initialized".to_string()))?
-            .conn;
-
-        let timestamp_ms = (timestamp_sec * 1000.0) as i64;
-
-        // Find the closest frame_id by timestamp
-        let mut stmt = conn
-            .prepare(
-                r#"
-                SELECT frame_id, timestamp_ms
-                FROM tracking_frames
-                WHERE project_id = ?
-                ORDER BY ABS(timestamp_ms - ?)
-                LIMIT 1
-                "#,
-            )
-            .map_err(|e| AppError::Database(e.to_string()))?;
-
-        let frame_info: Option<(i32, i64)> = stmt
-            .query_row([&project_id as &dyn duckdb::ToSql, &timestamp_ms], |row| {
-                Ok((row.get(0)?, row.get(1)?))
-            })
-            .ok();
-
-        let Some((frame_id, actual_ts)) = frame_info else {
-            return Ok(None);
-        };
-
-        // Get all players for this frame
-        let mut player_stmt = conn
-            .prepare(
-                r#"
-                SELECT player_id, team_id, x, y
-                FROM tracking_frames
-                WHERE project_id = ? AND frame_id = ?
-                "#,
-            )
-            .map_err(|e| AppError::Database(e.to_string()))?;
-
-        let players: Vec<crate::models::PlayerPosition> = player_stmt
-            .query_map([&project_id as &dyn duckdb::ToSql, &frame_id], |row| {
-                Ok(crate::models::PlayerPosition {
-                    player_id: row.get(0)?,
-                    team_id: row.get(1)?,
-                    x: row.get(2)?,
-                    y: row.get(3)?,
-                })
-            })
-            .map_err(|e| AppError::Database(e.to_string()))?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| AppError::Database(e.to_string()))?;
-
-        // Get ball position for this frame
-        let mut ball_stmt = conn
-            .prepare(
-                r#"
-                SELECT x, y, z
-                FROM ball_positions
-                WHERE project_id = ? AND frame_id = ?
-                "#,
-            )
-            .map_err(|e| AppError::Database(e.to_string()))?;
-
-        let ball: Option<crate::models::BallPosition> = ball_stmt
-            .query_row([&project_id as &dyn duckdb::ToSql, &frame_id], |row| {
-                Ok(crate::models::BallPosition {
-                    x: row.get(0)?,
-                    y: row.get(1)?,
-                    z: row.get(2).ok(),
-                })
-            })
-            .ok();
-
-        // Get attributes for this frame
-        let mut attr_stmt = conn
-            .prepare(
-                r#"
-                SELECT attributes
-                FROM frames_metadata
-                WHERE project_id = ? AND frame_id = ?
-                "#,
-            )
-            .map_err(|e| AppError::Database(e.to_string()))?;
-
-        let attributes_json: Option<String> = attr_stmt
-            .query_row([&project_id as &dyn duckdb::ToSql, &frame_id], |row| {
-                row.get(0)
-            })
-            .ok();
-
-        let attributes = if let Some(json_str) = attributes_json {
-            serde_json::from_str(&json_str).unwrap_or_default()
-        } else {
-            std::collections::HashMap::new()
-        };
-
-        Ok(Some(crate::models::TrackingFrame {
-            frame_id,
-            timestamp: actual_ts as f64 / 1000.0,
-            players,
-            ball,
-            attributes,
-        }))
-    }
-
-    pub fn get_all_tracking_frames(
-        &self,
-        project_id: &str,
-    ) -> AppResult<Vec<crate::models::TrackingFrame>> {
-        let guard = self
-            .inner
-            .lock()
-            .map_err(|_| AppError::Database("Failed to lock database".to_string()))?;
-        let conn = &guard
-            .as_ref()
-            .ok_or_else(|| AppError::Database("Database not initialized".to_string()))?
-            .conn;
-
-        // 1. Fetch all Players
-        let mut player_stmt = conn
-            .prepare(
-                r#"
-                SELECT frame_id, timestamp_ms, player_id, team_id, x, y
-                FROM tracking_frames
-                WHERE project_id = ?
-                ORDER BY frame_id
-                "#,
-            )
-            .map_err(|e| AppError::Database(e.to_string()))?;
-
-        // Temporary storage: FrameID -> (Timestamp, Players)
-        use std::collections::HashMap;
-        let mut frames_map: HashMap<i32, (i64, Vec<crate::models::PlayerPosition>)> =
-            HashMap::new();
-
-        let player_iter = player_stmt
-            .query_map([project_id], |row| {
-                let frame_id: i32 = row.get(0)?;
-                let timestamp_ms: i64 = row.get(1)?;
-                let p = crate::models::PlayerPosition {
-                    player_id: row.get(2)?,
-                    team_id: row.get(3)?,
-                    x: row.get(4)?,
-                    y: row.get(5)?,
-                };
-                Ok((frame_id, timestamp_ms, p))
-            })
-            .map_err(|e| AppError::Database(e.to_string()))?;
-
-        for res in player_iter {
-            let (fid, ts, p) = res.map_err(|e| AppError::Database(e.to_string()))?;
-            let entry = frames_map.entry(fid).or_insert((ts, Vec::new()));
-            // Ensure timestamp helps correctness if partial data
-            entry.0 = ts;
-            entry.1.push(p);
-        }
-
-        // 2. Fetch all Balls
-        let mut ball_stmt = conn
-            .prepare(
-                r#"
-                SELECT frame_id, x, y, z
-                FROM ball_positions
-                WHERE project_id = ?
-                "#,
-            )
-            .map_err(|e| AppError::Database(e.to_string()))?;
-
-        let mut balls_map: HashMap<i32, crate::models::BallPosition> = HashMap::new();
-
-        let ball_iter = ball_stmt
-            .query_map([project_id], |row| {
-                Ok((
-                    row.get::<_, i32>(0)?,
-                    crate::models::BallPosition {
-                        x: row.get(1)?,
-                        y: row.get(2)?,
-                        z: row.get(3).ok(),
-                    },
-                ))
-            })
-            .map_err(|e| AppError::Database(e.to_string()))?;
-
-        for res in ball_iter {
-            let (fid, ball) = res.map_err(|e| AppError::Database(e.to_string()))?;
-            balls_map.insert(fid, ball);
-        }
-
-        // 3. Fetch all Attributes
-        let mut attr_stmt = conn
-            .prepare(
-                r#"
-                SELECT frame_id, attributes
-                FROM frames_metadata
-                WHERE project_id = ?
-                "#,
-            )
-            .map_err(|e| AppError::Database(e.to_string()))?;
-
-        let mut attr_map: HashMap<i32, HashMap<String, String>> = HashMap::new();
-        let attr_iter = attr_stmt
-            .query_map([project_id], |row| {
-                let fid: i32 = row.get(0)?;
-                let json_str: String = row.get(1)?;
-                Ok((fid, json_str))
-            })
-            .map_err(|e| AppError::Database(e.to_string()))?;
-
-        for res in attr_iter {
-            let (fid, json_str) = res.map_err(|e| AppError::Database(e.to_string()))?;
-            if let Ok(attrs) = serde_json::from_str(&json_str) {
-                attr_map.insert(fid, attrs);
-            }
-        }
-
-        // 3. Assemble Frames
-        // Convert map to vec and sort
-        let mut frames: Vec<crate::models::TrackingFrame> = frames_map
-            .into_iter()
-            .map(|(fid, (ts, players))| crate::models::TrackingFrame {
-                frame_id: fid,
-                timestamp: ts as f64 / 1000.0,
-                players,
-                ball: balls_map.remove(&fid),
-                attributes: attr_map.remove(&fid).unwrap_or_default(),
-            })
-            .collect();
-
-        frames.sort_by_key(|f| f.frame_id);
-
-        Ok(frames)
-    }
-
-    /// Compute physical metrics per player using DuckDB window functions
-    /// Optionally filters to specific time ranges (for annotation-based metrics)
-    pub fn compute_physical_metrics(
-        &self,
-        project_id: &str,
-        time_ranges: Option<Vec<(f64, f64)>>,
-    ) -> AppResult<Vec<crate::models::PlayerPhysicalMetrics>> {
-        let guard = self
-            .inner
-            .lock()
-            .map_err(|_| AppError::Database("Failed to lock database".to_string()))?;
-
-        let conn = &guard
-            .as_ref()
-            .ok_or_else(|| AppError::Database("Database not initialized".to_string()))?
-            .conn;
-
-        // Build time range filter clause (validate floats to prevent SQL injection)
-        let time_filter = if let Some(ref ranges) = time_ranges {
-            if ranges.is_empty() {
-                return Ok(Vec::new());
-            }
-            for (start, end) in ranges {
-                if !start.is_finite() || !end.is_finite() {
-                    return Err(AppError::Validation(
-                        "Invalid time range: values must be finite".into(),
-                    ));
-                }
-            }
-            let conditions: Vec<String> = ranges
-                .iter()
-                .map(|(start, end)| format!("(timestamp_ms BETWEEN {start} AND {end})"))
-                .collect();
-            format!("AND ({})", conditions.join(" OR "))
-        } else {
-            String::new()
-        };
-
-        // Speed zone thresholds (m/s, converted from km/h):
-        //   Walk:   0 - 1.944 m/s  (0 - 7 km/h)
-        //   Jog:    1.944 - 3.889  (7 - 14 km/h)
-        //   Run:    3.889 - 5.556  (14 - 20 km/h)
-        //   HSR:    5.556 - 6.944  (20 - 25 km/h)
-        //   Sprint: > 6.944        (> 25 km/h)
-        // Data quality: max dt 500ms, speed cap 13.0 m/s
-        let sql = format!(
-            r#"
-            WITH ordered AS (
-                SELECT
-                    player_id, team_id, frame_id, timestamp_ms, x, y,
-                    LAG(x) OVER w AS prev_x,
-                    LAG(y) OVER w AS prev_y,
-                    LAG(timestamp_ms) OVER w AS prev_ts
-                FROM tracking_frames
-                WHERE project_id = ? {time_filter}
-                WINDOW w AS (PARTITION BY player_id ORDER BY frame_id)
-            ),
-            with_dt AS (
-                SELECT *,
-                    CASE WHEN prev_ts IS NOT NULL
-                        THEN timestamp_ms - prev_ts
-                        ELSE NULL END AS dt_ms
-                FROM ordered
-            ),
-            with_speed AS (
-                SELECT *,
-                    CASE WHEN dt_ms IS NOT NULL AND dt_ms > 0 AND dt_ms <= 500
-                        THEN SQRT(POW(x - prev_x, 2) + POW(y - prev_y, 2))
-                             / (dt_ms / 1000.0)
-                        ELSE NULL END AS speed_ms,
-                    CASE WHEN dt_ms IS NOT NULL AND dt_ms > 0 AND dt_ms <= 500
-                        THEN SQRT(POW(x - prev_x, 2) + POW(y - prev_y, 2))
-                        ELSE 0 END AS dist_m
-                FROM with_dt
-            )
-            SELECT
-                player_id,
-                COALESCE(team_id, 'Unknown') AS team_id,
-                COALESCE(SUM(dist_m) / 1000.0, 0) AS total_distance_km,
-                -- 5 speed zones (km/h thresholds converted to m/s)
-                COALESCE(SUM(CASE WHEN speed_ms IS NOT NULL AND speed_ms <= 1.944 THEN dist_m ELSE 0 END) / 1000.0, 0) AS walk_distance_km,
-                COALESCE(SUM(CASE WHEN speed_ms > 1.944 AND speed_ms <= 3.889 THEN dist_m ELSE 0 END) / 1000.0, 0) AS jog_distance_km,
-                COALESCE(SUM(CASE WHEN speed_ms > 3.889 AND speed_ms <= 5.556 THEN dist_m ELSE 0 END) / 1000.0, 0) AS run_distance_km,
-                COALESCE(SUM(CASE WHEN speed_ms > 5.556 AND speed_ms <= 6.944 THEN dist_m ELSE 0 END) / 1000.0, 0) AS hsr_distance_km,
-                COALESCE(SUM(CASE WHEN speed_ms > 6.944 AND speed_ms <= 13.0 THEN dist_m ELSE 0 END) / 1000.0, 0) AS sprint_distance_km,
-                COALESCE(MAX(CASE WHEN speed_ms <= 13.0 THEN speed_ms ELSE NULL END), 0) AS max_speed,
-                COALESCE(AVG(CASE WHEN speed_ms IS NOT NULL AND speed_ms <= 13.0 THEN speed_ms ELSE NULL END), 0) AS avg_speed
-            FROM with_speed
-            GROUP BY player_id, team_id
-            ORDER BY player_id
-            "#
-        );
-
-        let mut stmt = conn
-            .prepare(&sql)
-            .map_err(|e| AppError::Database(e.to_string()))?;
-
-        let metrics: Vec<crate::models::PlayerPhysicalMetrics> = stmt
-            .query_map([project_id], |row| {
-                Ok(crate::models::PlayerPhysicalMetrics {
-                    player_id: row.get(0)?,
-                    team_id: row.get(1)?,
-                    total_distance_km: row.get(2)?,
-                    walk_distance_km: row.get(3)?,
-                    jog_distance_km: row.get(4)?,
-                    run_distance_km: row.get(5)?,
-                    hsr_distance_km: row.get(6)?,
-                    sprint_distance_km: row.get(7)?,
-                    max_speed: row.get(8)?,
-                    avg_speed: row.get(9)?,
-                })
-            })
-            .map_err(|e| AppError::Database(e.to_string()))?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| AppError::Database(e.to_string()))?;
-
-        Ok(metrics)
-    }
-
-    /// Compute cumulative team distance per minute for time-series chart
-    pub fn compute_team_distance_timeline(
-        &self,
-        project_id: &str,
-    ) -> AppResult<Vec<crate::models::TeamDistanceTimeSeries>> {
-        let guard = self
-            .inner
-            .lock()
-            .map_err(|_| AppError::Database("Failed to lock database".to_string()))?;
-
-        let conn = &guard
-            .as_ref()
-            .ok_or_else(|| AppError::Database("Database not initialized".to_string()))?
-            .conn;
-
-        let sql = r#"
-            WITH ts_bounds AS (
-                SELECT MIN(timestamp_ms) AS min_ts
-                FROM tracking_frames
-                WHERE project_id = ?
-            ),
-            ordered AS (
-                SELECT
-                    tf.player_id, tf.team_id, tf.frame_id, tf.timestamp_ms, tf.x, tf.y,
-                    LAG(tf.x) OVER w AS prev_x,
-                    LAG(tf.y) OVER w AS prev_y,
-                    LAG(tf.timestamp_ms) OVER w AS prev_ts
-                FROM tracking_frames tf
-                WHERE tf.project_id = ?
-                WINDOW w AS (PARTITION BY tf.player_id ORDER BY tf.frame_id)
-            ),
-            with_dist AS (
-                SELECT
-                    o.team_id,
-                    CAST(FLOOR((o.timestamp_ms - b.min_ts) / 60000.0) AS INTEGER) AS minute,
-                    CASE WHEN o.prev_ts IS NOT NULL
-                            AND (o.timestamp_ms - o.prev_ts) > 0
-                            AND (o.timestamp_ms - o.prev_ts) <= 500
-                        THEN SQRT(POW(o.x - o.prev_x, 2) + POW(o.y - o.prev_y, 2))
-                        ELSE 0 END AS dist_m
-                FROM ordered o
-                CROSS JOIN ts_bounds b
-            )
-            SELECT
-                COALESCE(team_id, 'Unknown') AS team_id,
-                minute,
-                SUM(dist_m) / 1000.0 AS distance_km
-            FROM with_dist
-            GROUP BY team_id, minute
-            ORDER BY team_id, minute
-        "#;
-
-        let mut stmt = conn
-            .prepare(sql)
-            .map_err(|e| AppError::Database(e.to_string()))?;
-
-        let results: Vec<crate::models::TeamDistanceTimeSeries> = stmt
-            .query_map([project_id, project_id], |row| {
-                Ok(crate::models::TeamDistanceTimeSeries {
-                    team_id: row.get(0)?,
-                    minute: row.get(1)?,
-                    distance_km: row.get(2)?,
-                })
-            })
-            .map_err(|e| AppError::Database(e.to_string()))?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| AppError::Database(e.to_string()))?;
-
-        Ok(results)
-    }
-
-    /// Insert detected data gaps
-    pub fn insert_data_gaps(
-        &self,
-        project_id: &str,
-        gaps: &[crate::models::GapInterval],
-    ) -> AppResult<()> {
-        let mut guard = self
-            .inner
-            .lock()
-            .map_err(|_| AppError::Database("Failed to lock database".to_string()))?;
-
-        let conn = &mut guard
-            .as_mut()
-            .ok_or_else(|| AppError::Database("Database not initialized".to_string()))?
-            .conn;
-
-        let tx = conn
-            .transaction()
-            .map_err(|e| AppError::Database(e.to_string()))?;
-
-        // Replace existing gaps for this project
-        tx.execute("DELETE FROM data_gaps WHERE project_id = ?", [project_id])
-            .map_err(|e| AppError::Database(e.to_string()))?;
-
-        {
-            let mut stmt = tx
-                .prepare("INSERT INTO data_gaps (project_id, start_ts, end_ts, gap_type) VALUES (?, ?, ?, ?)")
-                .map_err(|e| AppError::Database(e.to_string()))?;
-
-            for gap in gaps {
-                stmt.execute(duckdb::params![
-                    project_id,
-                    gap.start,
-                    gap.end,
-                    format!("{:?}", gap.gap_type) // Assumes enum Display/Debug
-                ])
-                .map_err(|e| AppError::Database(e.to_string()))?;
-            }
-        }
-
-        tx.commit().map_err(|e| AppError::Database(e.to_string()))?;
-
-        Ok(())
     }
 }
 
