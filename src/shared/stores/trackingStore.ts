@@ -10,6 +10,7 @@ import {
   type TrackingFrame,
 } from '@/shared/types'
 import { useProjectStore } from './projectStore'
+import { useUIStore } from '@/store/ui-store'
 import { getInterpolatedFrame } from '@/features/sync/utils/interpolation'
 import {
   computeFormation,
@@ -101,6 +102,7 @@ interface TrackingState {
   showTrails: boolean
   showFormation: boolean
   showMarking: boolean
+  showTeamCenter: boolean
   /** Sliding analysis window centred on the playhead, in seconds. 0 = whole dataset. */
   formationWindowSec: number
   formationResult: FormationResult | null
@@ -131,6 +133,9 @@ interface TrackingState {
   setDriftRate: (rate: number) => void
   getFrameAtTime: (videoTimestamp: number) => TrackingFrame | null
   detectAICapability: () => Promise<AICapability>
+  /** Surface a non-fatal reason AI tracking did not auto-start (e.g. the dense
+   *  field track hasn't run yet), shown in the AI Tracking panel. */
+  setAITrackingNotice: (message: string | null) => void
   startAITracking: (request: StartAITrackingRequest) => Promise<string | null>
   cancelAITracking: (jobId?: string) => Promise<void>
   loadAITrackingQueue: () => Promise<void>
@@ -146,6 +151,7 @@ interface TrackingState {
   setShowTrails: (show: boolean) => void
   setShowFormation: (show: boolean) => void
   setShowMarking: (show: boolean) => void
+  setShowTeamCenter: (show: boolean) => void
   setFormationWindowSec: (seconds: number) => void
   /** Recomputes the role-based formation over the current analysis window. */
   recomputeFormation: () => void
@@ -172,6 +178,7 @@ export const useTrackingStore = create<TrackingState>()(
       showTrails: false,
       showFormation: false,
       showMarking: false,
+      showTeamCenter: false,
       formationWindowSec: 20,
       formationResult: null,
       aiTracking: {
@@ -207,6 +214,7 @@ export const useTrackingStore = create<TrackingState>()(
           showTrails: false,
           showFormation: false,
           showMarking: false,
+          showTeamCenter: false,
           formationWindowSec: 20,
           formationResult: null,
           aiTracking: {
@@ -233,7 +241,16 @@ export const useTrackingStore = create<TrackingState>()(
 
         set({ isImporting: true, error: null })
         try {
-          await commands.importTrackingCsv(project, filePath)
+          const result = await commands.importTrackingCsv(project, filePath)
+          if (result.status === 'error') {
+            logger.error('Failed to import tracking data', {
+              error: result.error,
+            })
+            set({ isImporting: false, error: result.error.message })
+            return
+          }
+          // `true` = new data imported; `false` = skipped (file unchanged).
+          const imported = result.data
           set({
             isImporting: false,
             hasData: true,
@@ -241,6 +258,11 @@ export const useTrackingStore = create<TrackingState>()(
           })
           // Automatically load data after import
           get().loadFullTrackingData()
+          // Only surface the post-import data-quality summary when something
+          // actually changed — re-picking an unchanged file shouldn't reopen it.
+          if (imported) {
+            useUIStore.getState().setDataQualityOpen(true)
+          }
         } catch (error) {
           logger.error('Failed to import tracking data', { error })
           set({ isImporting: false, error: String(error) })
@@ -426,6 +448,7 @@ export const useTrackingStore = create<TrackingState>()(
         if (show) get().recomputeFormation()
       },
       setShowMarking: show => set({ showMarking: show }),
+      setShowTeamCenter: show => set({ showTeamCenter: show }),
 
       recomputeFormation: () => {
         const { frames, homeGkId, awayGkId, formationWindowSec } = get()
@@ -486,6 +509,11 @@ export const useTrackingStore = create<TrackingState>()(
         }))
         return capability
       },
+
+      setAITrackingNotice: (message: string | null) =>
+        set(state => ({
+          aiTracking: { ...state.aiTracking, error: message },
+        })),
 
       startAITracking: async (request: StartAITrackingRequest) => {
         // Register the backend listener before the Rust command spawns the

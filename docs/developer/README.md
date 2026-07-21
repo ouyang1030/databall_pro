@@ -24,12 +24,14 @@ Technical documentation for building and extending Research — a Tauri-based vi
 
 ## Feature Systems
 
-| Document                            | Description                                          |
-| ----------------------------------- | ---------------------------------------------------- |
-| [Code Window](./code-window.md)     | Button-based annotation window, unified data model   |
-| [Export System](./export-system.md) | Fused data export, annotations-only export, CSV/JSON |
-| [Tracking Data](./tracking-data.md) | CSV import, epoch normalization, sync/drift, DuckDB  |
-| [Quick Panes](./quick-panes.md)     | Multi-window quick entry pattern                     |
+| Document                                      | Description                                              |
+| --------------------------------------------- | -------------------------------------------------------- |
+| [Code Window](./code-window.md)               | Button-based annotation window, unified data model       |
+| [Export System](./export-system.md)           | Fused data export, annotations-only export, CSV/JSON     |
+| [Telestration VFX](./telestration-vfx.md)     | Effect system: tool descriptors, drawers, follow, schema |
+| [Telestration Holds](./telestration-holds.md) | Freeze-frame inserts: two-clock model, hold-aware export |
+| [Tracking Data](./tracking-data.md)           | CSV import, epoch normalization, sync/drift, DuckDB      |
+| [Quick Panes](./quick-panes.md)               | Multi-window quick entry pattern                         |
 
 ## UI & UX
 

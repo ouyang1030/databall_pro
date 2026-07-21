@@ -9,9 +9,20 @@ import type { VfxEffect } from '../types'
 const EXPECTED_KINDS: readonly VfxEffect['kind'][] = [
   'arrow',
   'arrow3d',
+  'arc3d',
+  'carpetRect',
+  'manMark',
   'distanceLine',
   'line',
+  'linkedRings',
+  'formationArea',
+  'freeForm',
+  'timer',
+  'terrainLine',
+  'visionCone',
   'magnifier',
+  'movePlayer',
+  'spotlight',
   'text',
   'zone',
 ]
@@ -45,7 +56,7 @@ describe('TOOLS registry', () => {
       const d = TOOLS[key]
       expect(d.icon).toBeDefined()
       expect(d.i18nKey).toMatch(/^telestration\.vfx\./)
-      expect(['arrows', 'common', 'analysis', 'shapes']).toContain(d.category)
+      expect(['basic', 'common', 'analysis', 'shapes']).toContain(d.category)
     }
   })
 

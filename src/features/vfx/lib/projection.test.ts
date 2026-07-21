@@ -3,6 +3,10 @@ import { describe, expect, it } from 'vitest'
 import {
   applyHomography,
   buildCarpetArrowVerticesM,
+  buildFieldRectCornersM,
+  fieldMToCanvas,
+  localGroundScale,
+  normToFieldM,
   type Homography,
 } from './projection'
 
@@ -120,11 +124,13 @@ describe('buildCarpetArrowVerticesM', () => {
     expect(p3![0]).toBeCloseTo(p5![0])
   })
 
-  it('half-shaft width at start equals shaftWidthM/2 along normal', () => {
+  it('tapers the tail and uses the full half-width at the shoulder', () => {
     const v = buildCarpetArrowVerticesM([0, 0], [10, 0], 0.6)
-    // For +X axis, left perpendicular is +Y.
-    expect(v[0]![1]).toBeCloseTo(0.3) // P1
-    expect(v[6]![1]).toBeCloseTo(-0.3) // P7
+    // For +X axis, left perpendicular is +Y. Tail (P1) tapers to 60% of the
+    // half-shaft; the shoulder (P2) is the full half-shaft (0.3).
+    expect(v[0]![1]).toBeCloseTo(0.18) // P1 tail = 0.3 * 0.6
+    expect(v[6]![1]).toBeCloseTo(-0.18) // P7 tail
+    expect(v[1]![1]).toBeCloseTo(0.3) // P2 shoulder = half-shaft
   })
 
   it('head is wider than shaft (P3.y > P2.y on the left side)', () => {
@@ -132,22 +138,56 @@ describe('buildCarpetArrowVerticesM', () => {
     expect(Math.abs(v[2]![1])).toBeGreaterThan(Math.abs(v[1]![1]))
   })
 
-  it('clamps headLen to ≤55% of segment length so short arrows still close', () => {
-    // shaftWidthM*1.8 = 1.8 m wants 1.8m head; len = 2m → clamped to 1.1m.
+  it('clamps headLen to ≤50% of segment length so short arrows still close', () => {
+    // shaftWidthM*2.4 = 2.4 m wants a 2.4m head; len = 2m → clamped to 1.0m.
     const v = buildCarpetArrowVerticesM([0, 0], [2, 0], 1)
     const baseX = v[1]![0] // P2 sits at base-of-head on the left side
-    // Base X should equal end (2) minus the clamped head length (1.1).
-    expect(baseX).toBeCloseTo(2 - 1.1)
+    // Base X should equal end (2) minus the clamped head length (1.0).
+    expect(baseX).toBeCloseTo(2 - 1.0)
   })
 
   it('orients perpendicular vector correctly for non-axis-aligned segments', () => {
     // Diagonal start→end direction = +X+Y unit vector (after norm).
-    // Left perpendicular = (-1,1)/sqrt(2).  Start point sits at +0.3 along
-    // that perpendicular when shaftWidth=0.6.
+    // Left perpendicular = (-1,1)/sqrt(2).  The tapered tail (P1) sits at +0.18
+    // along that perpendicular when shaftWidth=0.6.
     const v = buildCarpetArrowVerticesM([0, 0], [10, 10], 0.6)
     const p1 = v[0]!
-    const expected = 0.3 / Math.SQRT2
+    const expected = 0.18 / Math.SQRT2
     expect(p1[0]).toBeCloseTo(-expected)
     expect(p1[1]).toBeCloseTo(expected)
+  })
+})
+
+describe('projection helpers (norm ↔ field ↔ canvas)', () => {
+  it('normToFieldM → fieldMToCanvas round-trips to source-normalized canvas', () => {
+    // Identity homography: field metres == source pixels. Source 1000×800,
+    // canvas 500×400 (half). A norm point maps to canvas at the same fraction.
+    const src = { width: 1000, height: 800 }
+    const dims = { width: 500, height: 400 }
+    const m = normToFieldM([0.25, 0.5], IDENTITY, src)
+    expect(m).not.toBeNull()
+    const c = fieldMToCanvas(m!, IDENTITY, src, dims)
+    expect(c![0]).toBeCloseTo(0.25 * 500)
+    expect(c![1]).toBeCloseTo(0.5 * 400)
+  })
+
+  it('localGroundScale reflects canvas px per field metre', () => {
+    // Identity H, canvas == source → 1 field metre = 1 canvas px.
+    const src = { width: 1000, height: 1000 }
+    const dims = { width: 1000, height: 1000 }
+    expect(localGroundScale([10, 10], IDENTITY, src, dims)).toBeCloseTo(1)
+    // Canvas half the source → 0.5 px per metre.
+    expect(
+      localGroundScale([10, 10], IDENTITY, src, { width: 500, height: 500 })
+    ).toBeCloseTo(0.5)
+  })
+
+  it('buildFieldRectCornersM spans two opposite corners, field-axis-aligned', () => {
+    expect(buildFieldRectCornersM([2, 3], [8, 9])).toEqual([
+      [2, 3],
+      [8, 3],
+      [8, 9],
+      [2, 9],
+    ])
   })
 })

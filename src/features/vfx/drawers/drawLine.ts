@@ -21,7 +21,8 @@ export const drawLine: EffectDrawer<LineEffect> = (ctx, effect, dctx) => {
       width: effect.width,
       style: effect.style,
     },
-    dctx.dims
+    dctx.dims,
+    dctx.reveal ?? 1
   )
 }
 
@@ -33,12 +34,17 @@ export const drawLine: EffectDrawer<LineEffect> = (ctx, effect, dctx) => {
 export function strokeLine(
   ctx: CanvasRenderingContext2D,
   spec: LineStroke,
-  dims: VideoOverlayDimensions
+  dims: VideoOverlayDimensions,
+  reveal = 1
 ): void {
   const x1 = spec.start[0] * dims.width
   const y1 = spec.start[1] * dims.height
-  const x2 = spec.end[0] * dims.width
-  const y2 = spec.end[1] * dims.height
+  const x2f = spec.end[0] * dims.width
+  const y2f = spec.end[1] * dims.height
+  // Progressive draw-in: grow from start toward the end point.
+  const p = Math.min(Math.max(reveal, 0), 1)
+  const x2 = x1 + (x2f - x1) * p
+  const y2 = y1 + (y2f - y1) * p
 
   ctx.save()
   ctx.strokeStyle = spec.color

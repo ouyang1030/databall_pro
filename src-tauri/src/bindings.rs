@@ -2,9 +2,9 @@ use tauri_specta::{collect_commands, Builder};
 
 pub fn generate_bindings() -> Builder<tauri::Wry> {
     use crate::commands::{
-        ai_tracking, annotation, burn_in, code_window, export, field_calibration, gaps, live,
-        notifications, preferences, project, quick_pane, recovery, tracking, vfx, video,
-        web_player,
+        ai_tracking, annotation, burn_in, code_window, export, field_calibration, frame_index,
+        gaps, live, notifications, preferences, project, proxy, quick_pane, recovery, tracking,
+        vfx, video, web_player,
     };
 
     Builder::<tauri::Wry>::new().commands(collect_commands![
@@ -46,6 +46,7 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         tracking::load_tracking_data,
         tracking::compute_physical_metrics,
         tracking::compute_team_distance_timeline,
+        tracking::compute_tracking_qc,
         // Video
         video::trim_video,
         video::replace_file,
@@ -70,9 +71,16 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         vfx::save_vfx_effect,
         vfx::delete_vfx_effect,
         vfx::clear_vfx_effects,
+        vfx::load_vfx_holds,
+        vfx::save_vfx_holds,
         // VFX burn-in export (E5-α)
         burn_in::export_burn_in_video,
         burn_in::cleanup_burn_in_overlay_dir,
+        // Playback proxies (4K smoothness)
+        proxy::get_proxy_status,
+        proxy::generate_proxy,
+        // Frame-accurate seek / step
+        frame_index::build_frame_index,
         // AI tracking sidecar foundation (Epic 4 Sprint 1)
         ai_tracking::detect_ai_capability,
         ai_tracking::start_ai_tracking,
@@ -88,7 +96,9 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         field_calibration::save_calibration_from_correspondences,
         field_calibration::load_calibration,
         field_calibration::calibration_at_time,
+        field_calibration::calibration_track_series,
         field_calibration::calibration_overall_confidence,
+        field_calibration::has_field_track_for_video,
         field_calibration::list_calibration_keyframes,
         field_calibration::delete_calibration_keyframe,
         field_calibration::set_keyframe_confidence,

@@ -130,6 +130,66 @@ pub async fn clear_vfx_effects(
     })
 }
 
+/// Load the freeze-frame hold segments blob for a clip. `None` = the clip
+/// has no holds (never had any, or they were all removed).
+#[tauri::command]
+#[specta]
+pub async fn load_vfx_holds(
+    sqlite: State<'_, SqliteDb>,
+    project_path: String,
+    clip_path: String,
+) -> AppResult<Option<String>> {
+    ensure_project_db(&project_path)?;
+
+    sqlite.with_conn(|conn| {
+        conn.query_row(
+            "SELECT payload_json FROM vfx_holds WHERE clip_path = ?1",
+            params![clip_path],
+            |row| row.get::<_, String>(0),
+        )
+        .map(Some)
+        .or_else(|e| match e {
+            rusqlite::Error::QueryReturnedNoRows => Ok(None),
+            other => Err(AppError::Database(other.to_string())),
+        })
+    })
+}
+
+/// Save (or clear) the freeze-frame hold segments blob for a clip. An empty
+/// payload deletes the row so clips without holds stay zero-cost.
+#[tauri::command]
+#[specta]
+pub async fn save_vfx_holds(
+    sqlite: State<'_, SqliteDb>,
+    project_path: String,
+    clip_path: String,
+    payload_json: Option<String>,
+) -> AppResult<()> {
+    ensure_project_db(&project_path)?;
+
+    sqlite.with_conn(|conn| {
+        match &payload_json {
+            Some(payload) => conn
+                .execute(
+                    "INSERT INTO vfx_holds (clip_path, payload_json, updated_at)
+                     VALUES (?1, ?2, datetime('now'))
+                     ON CONFLICT(clip_path) DO UPDATE SET
+                         payload_json = excluded.payload_json,
+                         updated_at = excluded.updated_at",
+                    params![clip_path, payload],
+                )
+                .map_err(|e| AppError::Database(format!("Failed to save VFX holds: {e}")))?,
+            None => conn
+                .execute(
+                    "DELETE FROM vfx_holds WHERE clip_path = ?1",
+                    params![clip_path],
+                )
+                .map_err(|e| AppError::Database(format!("Failed to clear VFX holds: {e}")))?,
+        };
+        Ok(())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

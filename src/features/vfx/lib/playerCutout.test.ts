@@ -1,0 +1,127 @@
+import { describe, expect, it, vi } from 'vitest'
+
+import type { Detection } from '../types'
+import {
+  createMovePlayerDraft,
+  keyPitchPixels,
+  pitchKeyAlpha,
+} from './playerCutout'
+
+describe('pitchKeyAlpha', () => {
+  it('removes bright green pitch pixels', () => {
+    expect(pitchKeyAlpha(55, 130, 48, 255)).toBeLessThan(10)
+  })
+
+  it('retains black, white and coloured kit pixels', () => {
+    expect(pitchKeyAlpha(12, 20, 12, 255)).toBeGreaterThan(240)
+    expect(pitchKeyAlpha(230, 235, 225, 255)).toBeGreaterThan(240)
+    expect(pitchKeyAlpha(190, 35, 30, 255)).toBeGreaterThan(240)
+    expect(pitchKeyAlpha(30, 55, 180, 255)).toBeGreaterThan(240)
+  })
+})
+
+describe('keyPitchPixels', () => {
+  it('keys the pitch and feathers crop edges in place', () => {
+    const width = 3
+    const height = 3
+    const pixels = new Uint8ClampedArray(width * height * 4)
+    for (let i = 0; i < width * height; i++) {
+      pixels.set([50, 125, 45, 255], i * 4)
+    }
+    // Central red shirt survives, with partial alpha because this synthetic
+    // player is only one pixel wide and therefore entirely silhouette edge.
+    pixels.set([190, 35, 30, 255], (1 * width + 1) * 4)
+
+    keyPitchPixels(pixels, width, height)
+
+    expect(pixels[(1 * width + 1) * 4 + 3]).toBeGreaterThan(120)
+    expect(pixels[3]).toBe(0)
+    expect(pixels[(1 * width + 0) * 4 + 3]).toBe(0)
+  })
+
+  it('removes an edge-connected painted pitch line with the grass', () => {
+    const width = 7
+    const height = 5
+    const pixels = new Uint8ClampedArray(width * height * 4)
+    for (let i = 0; i < width * height; i++) {
+      pixels.set([50, 125, 45, 255], i * 4)
+    }
+    for (let x = 0; x < width; x++) {
+      pixels.set([205, 210, 202, 255], (2 * width + x) * 4)
+    }
+
+    keyPitchPixels(pixels, width, height)
+
+    expect(pixels[(2 * width + 3) * 4 + 3]).toBe(0)
+  })
+
+  it('retains a green kit region enclosed by the player silhouette', () => {
+    const width = 7
+    const height = 7
+    const pixels = new Uint8ClampedArray(width * height * 4)
+    for (let i = 0; i < width * height; i++) {
+      pixels.set([50, 125, 45, 255], i * 4)
+    }
+    // A connected dark outline represents the body around a green shirt.
+    for (let y = 2; y <= 4; y++) {
+      for (let x = 2; x <= 4; x++) {
+        pixels.set([18, 22, 20, 255], (y * width + x) * 4)
+      }
+    }
+    pixels.set([35, 118, 42, 255], (3 * width + 3) * 4)
+
+    keyPitchPixels(pixels, width, height)
+
+    expect(pixels[(3 * width + 3) * 4 + 3]).toBe(255)
+    expect(pixels[3]).toBe(0)
+  })
+})
+
+describe('createMovePlayerDraft', () => {
+  const video = {} as HTMLVideoElement
+  const player: Detection = {
+    cls: 'player',
+    bbox: [0.2, 0.3, 0.1, 0.4],
+    conf: 0.9,
+  }
+
+  it('starts a drag from an untracked visible player', () => {
+    const capture = vi.fn().mockReturnValue({
+      dataUrl: 'data:image/png;base64,test',
+      size: [0.12, 0.44],
+      anchor: [0.5, 0.95],
+    })
+
+    const result = createMovePlayerDraft(
+      video,
+      [player],
+      [0.25, 0.5],
+      capture,
+      () => 'move-1'
+    )
+
+    expect(result).toEqual({
+      status: 'ok',
+      effect: {
+        id: 'move-1',
+        kind: 'movePlayer',
+        source: [0.25, 0.7],
+        target: [0.25, 0.7],
+        cutoutDataUrl: 'data:image/png;base64,test',
+        cutoutSize: [0.12, 0.44],
+        cutoutAnchor: [0.5, 0.95],
+        arrowColor: '#ef4444',
+        arrowWidth: 5,
+      },
+    })
+    expect(capture).toHaveBeenCalledWith(video, player.bbox)
+  })
+
+  it('does not start when the press misses every player', () => {
+    const capture = vi.fn()
+    expect(createMovePlayerDraft(video, [player], [0.8, 0.8], capture)).toEqual(
+      { status: 'no-player' }
+    )
+    expect(capture).not.toHaveBeenCalled()
+  })
+})

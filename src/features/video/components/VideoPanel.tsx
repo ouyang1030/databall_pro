@@ -32,6 +32,7 @@ import { logger } from '@/lib/logger'
 import { onTogglePlayback, onStepFrame } from '@/lib/cross-window-sync'
 import { VideoTrimDialog } from './VideoTrimDialog'
 import { LiveVideoPlayer } from './LiveVideoPlayer'
+import { useRenderCounter } from '@/hooks/useRenderCounter'
 
 // Format duration in HH:MM:SS or MM:SS
 const formatDurationDisplay = (seconds: number): string => {
@@ -44,6 +45,7 @@ const formatDurationDisplay = (seconds: number): string => {
 }
 
 export function VideoPanel() {
+  useRenderCounter('VideoPanel')
   const { t } = useTranslation()
   const videoRef = useRef<HTMLVideoElement>(null)
   const currentProject = useProjectStore(state => state.currentProject)
@@ -82,6 +84,8 @@ export function VideoPanel() {
 
   const [videoSrc, setVideoSrc] = useState<string | null>(null)
   const [isLoading, setIsLoading] = useState(!!videoPath)
+  const isRepaintingRef = useRef(false)
+  const pendingSeekTimeRef = useRef<number | null>(null)
 
   // Convert file path to local media server URL asynchronously
   useEffect(() => {
@@ -140,7 +144,17 @@ export function VideoPanel() {
     if (!seekTrigger || !videoRef.current) return
     const video = videoRef.current
     const targetTime = seekTrigger.frame / fps
-    if (Math.abs(video.currentTime - targetTime) > 0.001) {
+
+    if (Math.abs(video.currentTime - targetTime) <= 0.001) {
+      return
+    }
+
+    if (video.seeking) {
+      // Seek already in progress, queue this target time as the latest target
+      pendingSeekTimeRef.current = targetTime
+    } else {
+      // Clear any pending seek and execute this seek immediately
+      pendingSeekTimeRef.current = null
       video.currentTime = targetTime
     }
   }, [seekTrigger, fps])
@@ -167,8 +181,15 @@ export function VideoPanel() {
   }, [])
 
   // Event handlers
-  const handlePlay = useCallback(() => setPlaying(true), [setPlaying])
-  const handlePause = useCallback(() => setPlaying(false), [setPlaying])
+  const handlePlay = useCallback(() => {
+    if (isRepaintingRef.current) return
+    setPlaying(true)
+  }, [setPlaying])
+
+  const handlePause = useCallback(() => {
+    if (isRepaintingRef.current) return
+    setPlaying(false)
+  }, [setPlaying])
 
   const handleTimeUpdate = useCallback(() => {
     const video = videoRef.current
@@ -176,9 +197,42 @@ export function VideoPanel() {
     // `timeupdate` only fires ~4 Hz in WebKit, so letting it also write here
     // would just add coarse, redundant updates. Keep it for the paused case
     // (e.g. after a seek via the skip buttons) where there's no rAF loop.
-    if (!video || !video.paused) return
+    if (!video || !video.paused || video.seeking) return
     const currentFps = usePlaybackStore.getState().fps || 25
     setCurrentFrame(Math.floor(video.currentTime * currentFps))
+  }, [setCurrentFrame])
+
+  const handleSeeked = useCallback(() => {
+    const video = videoRef.current
+    if (!video) return
+
+    const currentFps = usePlaybackStore.getState().fps || 25
+    setCurrentFrame(Math.floor(video.currentTime * currentFps))
+
+    // Check if there is a pending seek queued up
+    if (pendingSeekTimeRef.current !== null) {
+      const nextTarget = pendingSeekTimeRef.current
+      pendingSeekTimeRef.current = null
+      video.currentTime = nextTarget
+      return
+    }
+
+    // Workaround for Safari/WebKit/Tauri to force frame repaint on seek while paused
+    if (video.paused) {
+      isRepaintingRef.current = true
+      video
+        .play()
+        .then(() => {
+          video.pause()
+          isRepaintingRef.current = false
+        })
+        .catch(err => {
+          isRepaintingRef.current = false
+          if (err.name !== 'AbortError') {
+            logger.error('Seeked force repaint play failed', { error: err })
+          }
+        })
+    }
   }, [setCurrentFrame])
 
   const handleVideoError = useCallback(() => {
@@ -227,6 +281,7 @@ export function VideoPanel() {
     video.addEventListener('play', handlePlay)
     video.addEventListener('pause', handlePause)
     video.addEventListener('timeupdate', handleTimeUpdate)
+    video.addEventListener('seeked', handleSeeked)
     video.addEventListener('loadedmetadata', handleLoadedMetadata)
     video.addEventListener('error', handleVideoError)
 
@@ -234,6 +289,7 @@ export function VideoPanel() {
       video.removeEventListener('play', handlePlay)
       video.removeEventListener('pause', handlePause)
       video.removeEventListener('timeupdate', handleTimeUpdate)
+      video.removeEventListener('seeked', handleSeeked)
       video.removeEventListener('loadedmetadata', handleLoadedMetadata)
       video.removeEventListener('error', handleVideoError)
     }
@@ -242,6 +298,7 @@ export function VideoPanel() {
     handlePlay,
     handlePause,
     handleTimeUpdate,
+    handleSeeked,
     handleLoadedMetadata,
     handleVideoError,
   ])

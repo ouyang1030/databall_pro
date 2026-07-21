@@ -7,6 +7,11 @@ import type {
   DetectionFrame,
   TeamIndex,
 } from '../types'
+import {
+  resolveTrackFollowAnchor,
+  TRACK_FOLLOW_GRACE_MS,
+  type TrackFollowAnchor,
+} from '../lib/trackFollow'
 
 /**
  * Source of detection frames for the VFX overlay.
@@ -149,13 +154,23 @@ export interface UseDetectionFramesOptions {
 export interface UseDetectionFramesResult {
   /** Detection frame nearest to the given video time, or null if none. */
   getFrameAt: (timeSec: number) => DetectionFrame | null
+  /** Smooth player anchor with short track-loss grace for bound effects. */
+  getTrackAnchorAt: (
+    timeSec: number,
+    trackId: number
+  ) => TrackFollowAnchor | null
 }
 
 export function useDetectionFrames(
   _clipPath?: string | null,
   options: UseDetectionFramesOptions = {}
 ): UseDetectionFramesResult {
-  const buffer = useRef<DetectionFrame[]>([])
+  // Buffer holds RAW wire frames (bbox in source pixels), sorted ascending by
+  // tsMs. Normalization to [0,1] is deferred to read time (`getFrameAt`) so a
+  // frame buffered before the <video> element reported its dimensions still
+  // renders correctly once the size is known — hydration used to normalize
+  // against a null size and leave every overlay offscreen.
+  const buffer = useRef<TrackingFramePayload[]>([])
   const sizeRef = useRef<NormalizeBy | null>(options.sourceVideoSize ?? null)
 
   useEffect(() => {
@@ -178,8 +193,14 @@ export function useDetectionFrames(
         .loadAiDetectionFramesForVideo(options.projectId, options.videoId)
         .then(result => {
           if (cancelled || result.status !== 'ok') return
-          buffer.current = result.data
-            .map(frame => normalize(frame, sizeRef.current))
+          // Only seed from persisted rows when the live stream hasn't already
+          // delivered frames for this clip. A running / just-finished job is
+          // the fresher source; clobbering it with a stale snapshot — or with
+          // an empty read taken before the job wrote its first batch — is what
+          // used to blank the overlay after a re-track.
+          if (buffer.current.length > 0) return
+          buffer.current = (result.data as TrackingFramePayload[])
+            .slice()
             .sort((a, b) => a.tsMs - b.tsMs)
         })
         .catch(() => {
@@ -197,13 +218,26 @@ export function useDetectionFrames(
             // can't filter by jobId without protocol churn, so this is a
             // best-effort guard against the clip-switch race window.
             if (cancelled) return
-            const frame = normalize(event.payload, sizeRef.current)
-            buffer.current.push(frame)
+            const payload = event.payload
+            const buf = buffer.current
+            const last = buf[buf.length - 1]
+            // A live frame at or before the last buffered timestamp marks a new
+            // tracking run (a re-track restarts at tsMs 0) or replayed /
+            // out-of-order delivery. The prior run's frames share this clip's
+            // tsMs grid, so appending would leave the buffer non-monotonic —
+            // and the getFrameAt binary search (which assumes ascending tsMs)
+            // would then resolve every earlier time to a STALE frame, leaving
+            // the overlay blank until the final frame. Drop the stale run so
+            // the new one fully replaces it and the buffer stays sorted.
+            if (last && payload.tsMs <= last.tsMs) {
+              buf.length = 0
+            }
+            buf.push(payload)
             // Cap memory — 30 fps × 1 h = 108k frames × ~25 entries each.
             // splice(0, N) is O(remaining); fine at this rate, switch to
             // a ring buffer if call frequency ever climbs.
-            if (buffer.current.length > 200_000) {
-              buffer.current.splice(0, buffer.current.length - 200_000)
+            if (buf.length > 200_000) {
+              buf.splice(0, buf.length - 200_000)
             }
           }
         )
@@ -237,7 +271,7 @@ export function useDetectionFrames(
       let best = -1
       while (lo <= hi) {
         const mid = (lo + hi) >>> 1
-        const candidate = frames[mid] as DetectionFrame
+        const candidate = frames[mid] as TrackingFramePayload
         if (candidate.tsMs <= targetMs) {
           best = mid
           lo = mid + 1
@@ -246,10 +280,59 @@ export function useDetectionFrames(
         }
       }
       if (best === -1) return null
-      return frames[best] ?? null
+      const raw = frames[best]
+      // Normalize against the CURRENT video size, not whatever it was when the
+      // frame arrived — see the buffer comment above.
+      return raw ? normalize(raw, sizeRef.current) : null
     },
     [options.useMock]
   )
 
-  return { getFrameAt }
+  const getTrackAnchorAt = useCallback(
+    (timeSec: number, trackId: number): TrackFollowAnchor | null => {
+      if (options.useMock) {
+        return resolveTrackFollowAnchor(
+          [generateMockFrame(timeSec)],
+          timeSec * 1000,
+          trackId
+        )
+      }
+      const targetMs = timeSec * 1000
+      const frames = buffer.current
+      if (frames.length === 0) return null
+
+      // Find the raw frame immediately before the playhead, then normalize only
+      // the small ±grace window needed for interpolation. This stays cheap even
+      // for hour-long clips and always uses the latest source dimensions.
+      let lo = 0
+      let hi = frames.length - 1
+      let before = -1
+      while (lo <= hi) {
+        const mid = (lo + hi) >>> 1
+        const candidate = frames[mid] as TrackingFramePayload
+        if (candidate.tsMs <= targetMs) {
+          before = mid
+          lo = mid + 1
+        } else {
+          hi = mid - 1
+        }
+      }
+
+      const window: DetectionFrame[] = []
+      for (let i = before; i >= 0; i--) {
+        const raw = frames[i]
+        if (!raw || targetMs - raw.tsMs > TRACK_FOLLOW_GRACE_MS) break
+        window.unshift(normalize(raw, sizeRef.current))
+      }
+      for (let i = before + 1; i < frames.length; i++) {
+        const raw = frames[i]
+        if (!raw || raw.tsMs - targetMs > TRACK_FOLLOW_GRACE_MS) break
+        window.push(normalize(raw, sizeRef.current))
+      }
+      return resolveTrackFollowAnchor(window, targetMs, trackId)
+    },
+    [options.useMock]
+  )
+
+  return { getFrameAt, getTrackAnchorAt }
 }

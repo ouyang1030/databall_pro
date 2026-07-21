@@ -1,11 +1,32 @@
 //! DuckDB physical-metric queries.
 //!
 //! Two analytical SQL workflows live here:
-//!   - `compute_physical_metrics` — per-player velocity / distance /
-//!     acceleration / metabolic-power summary, optionally scoped to a
-//!     time range (for annotation-derived metrics).
+//!   - `compute_physical_metrics` — per-player distance, speed-zone
+//!     breakdown, and max/avg speed summary, optionally scoped to a
+//!     time range (for annotation-derived metrics). (No acceleration
+//!     or metabolic-power model is computed — kept as descriptive
+//!     distance/speed measures only.)
 //!   - `compute_team_distance_timeline` — per-team cumulative distance
 //!     bucketed per minute, for time-series visualization.
+//!
+//! ## Scope: CSV-imported rows only (`source = 'csv'`)
+//!
+//! `tracking_frames` also holds AI-tracker output (`source` in `ai-raw` / `ai`
+//! / `auto_track`). Per product decision, CSV import is treated as ground truth
+//! and AI tracking as an intermediate artifact, so both queries filter to
+//! `source = 'csv'` — matching the Import Data Quality report. Without this, AI
+//! tracks appeared as extra "players" in the physical-metrics table.
+//!
+//! ## Data-quality gate (shared by both queries)
+//!
+//! A per-frame displacement is only counted when the previous sample
+//! for that player is `dt_ms` in `(0, 500]` **and** the implied speed
+//! is `<= 13 m/s` (≈ 46.8 km/h, above elite human sprint speed). The
+//! speed bound rejects tracking artifacts (identity swaps, camera-cut
+//! teleports) that would otherwise be integrated into the distance
+//! total. Applying it to the distance sum — not just the speed columns
+//! — keeps `total_distance` equal to the sum of the speed-zone
+//! distances and stops noise from systematically inflating totals.
 //!
 //! Extracted from `db/duckdb.rs` to keep the SQL strings and their
 //! row-decoders close together — both are 80+ line beasts that don't
@@ -69,7 +90,7 @@ impl DuckDb {
                     LAG(y) OVER w AS prev_y,
                     LAG(timestamp_ms) OVER w AS prev_ts
                 FROM tracking_frames
-                WHERE project_id = ? {time_filter}
+                WHERE project_id = ? AND source = 'csv' {time_filter}
                 WINDOW w AS (PARTITION BY player_id ORDER BY frame_id)
             ),
             with_dt AS (
@@ -85,7 +106,12 @@ impl DuckDb {
                         THEN SQRT(POW(x - prev_x, 2) + POW(y - prev_y, 2))
                              / (dt_ms / 1000.0)
                         ELSE NULL END AS speed_ms,
+                    -- Distance shares the speed plausibility gate (<= 13 m/s) so
+                    -- the total equals the sum of the speed zones and excludes
+                    -- teleport/identity-swap artifacts (see module docs).
                     CASE WHEN dt_ms IS NOT NULL AND dt_ms > 0 AND dt_ms <= 500
+                            AND SQRT(POW(x - prev_x, 2) + POW(y - prev_y, 2))
+                                / (dt_ms / 1000.0) <= 13.0
                         THEN SQRT(POW(x - prev_x, 2) + POW(y - prev_y, 2))
                         ELSE 0 END AS dist_m
                 FROM with_dt
@@ -153,7 +179,7 @@ impl DuckDb {
             WITH ts_bounds AS (
                 SELECT MIN(timestamp_ms) AS min_ts
                 FROM tracking_frames
-                WHERE project_id = ?
+                WHERE project_id = ? AND source = 'csv'
             ),
             ordered AS (
                 SELECT
@@ -162,16 +188,20 @@ impl DuckDb {
                     LAG(tf.y) OVER w AS prev_y,
                     LAG(tf.timestamp_ms) OVER w AS prev_ts
                 FROM tracking_frames tf
-                WHERE tf.project_id = ?
+                WHERE tf.project_id = ? AND tf.source = 'csv'
                 WINDOW w AS (PARTITION BY tf.player_id ORDER BY tf.frame_id)
             ),
             with_dist AS (
                 SELECT
                     o.team_id,
                     CAST(FLOOR((o.timestamp_ms - b.min_ts) / 60000.0) AS INTEGER) AS minute,
+                    -- Same <= 13 m/s plausibility gate as compute_physical_metrics,
+                    -- so the timeline distance is consistent with the per-player totals.
                     CASE WHEN o.prev_ts IS NOT NULL
                             AND (o.timestamp_ms - o.prev_ts) > 0
                             AND (o.timestamp_ms - o.prev_ts) <= 500
+                            AND SQRT(POW(o.x - o.prev_x, 2) + POW(o.y - o.prev_y, 2))
+                                / ((o.timestamp_ms - o.prev_ts) / 1000.0) <= 13.0
                         THEN SQRT(POW(o.x - o.prev_x, 2) + POW(o.y - o.prev_y, 2))
                         ELSE 0 END AS dist_m
                 FROM ordered o

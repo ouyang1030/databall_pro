@@ -1,7 +1,7 @@
 import type { VideoOverlayDimensions } from '../components/VideoOverlay'
 import type { DistanceLineEffect, Vec2Norm } from '../types'
 import { fieldMeterDistance, formatMeters } from '../lib/fieldDistance'
-import type { EffectDrawer } from './types'
+import { sourceDims, type EffectDrawer } from './types'
 
 /** Default stroke when the effect didn't store its own colour — same green
  *  the auto-pair overlay uses, so manual and auto distance lines visually
@@ -15,14 +15,11 @@ export const drawDistanceLine: EffectDrawer<DistanceLineEffect> = (
   effect,
   dctx
 ) => {
-  const source = dctx.video
-    ? { width: dctx.video.videoWidth, height: dctx.video.videoHeight }
-    : null
   const meters = fieldMeterDistance(
     effect.a,
     effect.b,
     dctx.calibration,
-    source
+    sourceDims(dctx)
   )
   strokeDistanceLine(
     ctx,
@@ -30,7 +27,8 @@ export const drawDistanceLine: EffectDrawer<DistanceLineEffect> = (
     effect.b,
     dctx.dims,
     effect.color ?? DEFAULT_DISTANCE_STROKE,
-    meters != null ? formatMeters(meters) : null
+    meters != null ? formatMeters(meters) : null,
+    dctx.reveal ?? 1
   )
 }
 
@@ -48,12 +46,18 @@ export function strokeDistanceLine(
   b: Vec2Norm,
   dims: VideoOverlayDimensions,
   color: string = DEFAULT_DISTANCE_STROKE,
-  label: string | null = null
+  label: string | null = null,
+  reveal = 1
 ): void {
   const x1 = a[0] * dims.width
   const y1 = a[1] * dims.height
-  const x2 = b[0] * dims.width
-  const y2 = b[1] * dims.height
+  const x2f = b[0] * dims.width
+  const y2f = b[1] * dims.height
+  // Progressive draw-in: grow the connector from a toward b; the moving dot
+  // leads the tip. The metre label only appears once fully drawn.
+  const p = Math.min(Math.max(reveal, 0), 1)
+  const x2 = x1 + (x2f - x1) * p
+  const y2 = y1 + (y2f - y1) * p
 
   ctx.save()
   ctx.strokeStyle = color
@@ -75,7 +79,7 @@ export function strokeDistanceLine(
 
   // On-field distance label at the midpoint: dark halo + bright fill so the
   // number stays legible over grass or kit.
-  if (label) {
+  if (label && p >= 1) {
     const mx = (x1 + x2) / 2
     const my = (y1 + y2) / 2
     const fontPx = Math.max(12, Math.round(dims.height * 0.022))

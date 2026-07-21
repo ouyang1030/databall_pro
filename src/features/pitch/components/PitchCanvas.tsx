@@ -2,13 +2,13 @@ import { useRef, useEffect, useState } from 'react'
 import { Stage, Layer, Rect, Line, Circle, Arc, Group } from 'react-konva'
 import Konva from 'konva'
 import { useTrackingStore } from '@/shared/stores/trackingStore'
+import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import {
   getPitchDimensions,
   PADDING_METERS,
   PITCH_LENGTH_WITH_PADDING,
 } from '../utils/coordinates'
 import type { InterpolatedPlayer } from '@/features/sync/utils/interpolation'
-import type { TrackingFrame } from '@/shared/types'
 import { computeConvexHull, computePolygonArea } from '../utils/convexHull'
 import { computeVoronoi, type VoronoiInputPlayer } from '../utils/voronoi'
 import { assignPlayersToLines, isFrameDead } from '../utils/formation'
@@ -19,6 +19,8 @@ import {
   type MarkingResult,
   computeDeadBallOpacity,
 } from '../utils/marking'
+import { recordTick, measure } from '@/lib/perf'
+import { useRenderCounter } from '@/hooks/useRenderCounter'
 
 /**
  * PitchCanvas - High-Performance 2D pitch visualization
@@ -26,16 +28,36 @@ import {
  * to bypass React state cycles for smooth 60fps rendering.
  */
 export function PitchCanvas() {
+  useRenderCounter('PitchCanvas')
   const containerRef = useRef<HTMLDivElement>(null)
   const layerRef = useRef<Konva.Layer>(null)
   const [dimensions, setDimensions] = useState({ width: 400, height: 260 })
+  const showTeamCenter = useTrackingStore(state => state.showTeamCenter)
 
   // Cache for Konva Nodes to avoid repeated creation
   const nodesRef = useRef<Map<string, Konva.Node>>(new Map())
 
+  const currentFrame = usePlaybackStore(state => state.currentFrame)
+  const updateFrameRef = useRef<(() => void) | null>(null)
+
+  // Last render parameters to skip calculations and draw call if unchanged
+  const lastRenderTimeRef = useRef<number>(-1)
+  const lastFlippedRef = useRef<boolean | null>(null)
+  const lastShowTrailsRef = useRef<boolean | null>(null)
+  const lastShowVoronoiRef = useRef<boolean | null>(null)
+  const lastShowConvexHullRef = useRef<boolean | null>(null)
+  const lastShowMarkingRef = useRef<boolean | null>(null)
+  const lastShowFormationRef = useRef<boolean | null>(null)
+  const lastShowTeamCenterRef = useRef<boolean | null>(null)
+
   // Playhead time of the last formation recompute, to throttle the (heavy)
   // sliding-window re-detection as the video plays.
   const lastFormationTimeRef = useRef(-Infinity)
+
+  // Sliding history of computed player canvas coordinates to optimize player trails (0 store calls/smoothing calls during playback)
+  const historyQueueRef = useRef<
+    { time: number; positions: Map<string, { x: number; y: number }> }[]
+  >([])
 
   const markingStateRef = useRef<MarkingState>(createInitialMarkingState())
   // Marking classification is gated to real data-frame changes (not every RAF
@@ -84,25 +106,61 @@ export function PitchCanvas() {
     }
 
     const updateFrame = () => {
+      recordTick('pitchRaf')
       const video = document.querySelector('video')
       const currentTime = video ? video.currentTime : 0
 
-      const store = useTrackingStore.getState()
-      const frame = store.getFrameAtTime(currentTime)
-      const isFlipped = store.pitchFlipped
+      // If playhead jumped significantly, clear the history queue
+      if (
+        lastRenderTimeRef.current !== -1 &&
+        Math.abs(currentTime - lastRenderTimeRef.current) > 0.5
+      ) {
+        historyQueueRef.current = []
+      }
 
+      const store = useTrackingStore.getState()
+      const isFlipped = store.pitchFlipped
+      const showTrails = store.showTrails
+      const showVoronoi = store.showVoronoi
+      const showConvexHull = store.showConvexHull
       const showMarking = store.showMarking
+      const showFormation = store.showFormation
+      const showTeamCenter = store.showTeamCenter
+
+      // Performance Optimization: If the video is paused and no overlays or flip states changed,
+      // skip all calculations and Konva updates entirely to achieve 0% CPU overhead.
+      if (
+        currentTime === lastRenderTimeRef.current &&
+        isFlipped === lastFlippedRef.current &&
+        showTrails === lastShowTrailsRef.current &&
+        showVoronoi === lastShowVoronoiRef.current &&
+        showConvexHull === lastShowConvexHullRef.current &&
+        showMarking === lastShowMarkingRef.current &&
+        showFormation === lastShowFormationRef.current &&
+        showTeamCenter === lastShowTeamCenterRef.current
+      ) {
+        return
+      }
+
+      // Passed the paused/unchanged guard → this RAF tick does real overlay
+      // work. `pitchWork`/s is the effective overlay fps during playback.
+      recordTick('pitchWork')
+
+      const frame = store.getFrameAtTime(currentTime)
+
       let markingResult = null
       if (showMarking && frame) {
         // Only re-run classification when the underlying data frame advances;
         // reuse the cached result on intervening render frames.
         if (frame.frameId !== lastMarkingFrameIdRef.current) {
-          const { result, nextState } = computeMarking(
-            frame,
-            markingStateRef.current,
-            frame.ball,
-            store.homeGkId,
-            store.awayGkId
+          const { result, nextState } = measure('marking', () =>
+            computeMarking(
+              frame,
+              markingStateRef.current,
+              frame.ball,
+              store.homeGkId,
+              store.awayGkId
+            )
           )
           markingStateRef.current = nextState
           lastMarkingFrameIdRef.current = frame.frameId
@@ -135,24 +193,6 @@ export function PitchCanvas() {
         return
       }
 
-      // Pre-fetch past frames for player velocity trails (0.50s window, dt = 0.10s).
-      // Offset 0 (currentTime) is intentionally skipped: it equals `frame`, which
-      // we already interpolated above, so the trail's leading sample reuses each
-      // player's current dot position instead of re-running a smoothed lookup.
-      const showTrails = store.showTrails
-      const dt = 0.1
-      const trailFrames: (TrackingFrame | null)[] = []
-      if (showTrails) {
-        const frameIndices = [1, 2, 3, 4, 5]
-        for (const i of frameIndices) {
-          const pastTime = currentTime - i * dt
-          trailFrames.push(store.getFrameAtTime(pastTime >= 0 ? pastTime : 0))
-        }
-      }
-      const futureFrame = showTrails
-        ? store.getFrameAtTime(currentTime + dt)
-        : null
-
       // Debug log (throttled)
       if (Math.random() < 0.01) {
         console.log('PitchCanvas Frame:', {
@@ -171,11 +211,20 @@ export function PitchCanvas() {
         // coordinates baked into the per-data-frame MarkingResult.
         const livePos = new Map<string, { x: number; y: number }>()
         const ppm = width / PITCH_LENGTH_WITH_PADDING // Pixels per meter
+        const dt = 0.1 // Time step for trails (seconds)
+
+        // Light helper to transform raw coordinates with flip support
+        const toCanvasCoords = (rawX: number, rawY: number) => {
+          const rx = isFlipped ? -rawX : rawX
+          const ry = isFlipped ? -rawY : rawY
+          return {
+            x: (rx + 52.5 + PADDING_METERS) * ppm,
+            y: (-ry + 34 + PADDING_METERS) * ppm,
+          }
+        }
 
         // Scale Radius constant
         const playerRadius = 0.6 * ppm
-        // Font size roughly 10px baseline scaled?
-        // Keep font size readable, maybe min 10px.
 
         const homePoints: { x: number; y: number }[] = []
         const homePointsRaw: { x: number; y: number }[] = []
@@ -186,49 +235,90 @@ export function PitchCanvas() {
         // Pre-index trail frames for O(1) player coordinate lookup
         const indexedTrailFrames: Map<string, { x: number; y: number }>[] = []
         if (showTrails) {
-          for (const f of trailFrames) {
-            const playerMap = new Map<string, { x: number; y: number }>()
-            if (f && f.players) {
-              for (const p of f.players) {
-                const pRawX = isFlipped ? -p.x : p.x
-                const pRawY = isFlipped ? -p.y : p.y
-                const px = (pRawX + 52.5 + PADDING_METERS) * ppm
-                const py = (-pRawY + 34 + PADDING_METERS) * ppm
-                playerMap.set(`${p.teamId}-${p.playerId}`, { x: px, y: py })
+          for (let i = 1; i <= 5; i++) {
+            const targetTime = currentTime - i * dt
+
+            // Find the two cached entries that bracket targetTime (itemA <= targetTime <= itemB)
+            let itemA: (typeof historyQueueRef.current)[number] | null = null
+            let itemB: (typeof historyQueueRef.current)[number] | null = null
+
+            for (const item of historyQueueRef.current) {
+              if (item.time <= targetTime) {
+                if (!itemA || item.time > itemA.time) {
+                  itemA = item
+                }
+              }
+              if (item.time >= targetTime) {
+                if (!itemB || item.time < itemB.time) {
+                  itemB = item
+                }
               }
             }
-            indexedTrailFrames.push(playerMap)
-          }
-        }
 
-        const indexedFutureFrame = new Map<string, { x: number; y: number }>()
-        if (showTrails && futureFrame && futureFrame.players) {
-          for (const p of futureFrame.players) {
-            const pRawX = isFlipped ? -p.x : p.x
-            const pRawY = isFlipped ? -p.y : p.y
-            const px = (pRawX + 52.5 + PADDING_METERS) * ppm
-            const py = (-pRawY + 34 + PADDING_METERS) * ppm
-            indexedFutureFrame.set(`${p.teamId}-${p.playerId}`, {
-              x: px,
-              y: py,
-            })
+            // Cache hit: if we have both bracketing items and their span is reasonable (e.g. within 100ms)
+            if (itemA && itemB && Math.abs(itemB.time - itemA.time) < 0.1) {
+              const playerMap = new Map<string, { x: number; y: number }>()
+              const timeDiff = itemB.time - itemA.time
+              const alpha =
+                timeDiff > 0.0001 ? (targetTime - itemA.time) / timeDiff : 0
+
+              // Capture the narrowed non-null `itemB` so the forEach closure
+              // keeps the narrowing (TS widens it back inside a callback).
+              const bracketB = itemB
+              // Interpolate coordinates for all players present in itemA
+              itemA.positions.forEach((posA, key) => {
+                const posB = bracketB.positions.get(key)
+                if (posB) {
+                  const x = posA.x + alpha * (posB.x - posA.x)
+                  const y = posA.y + alpha * (posB.y - posA.y)
+                  playerMap.set(key, { x, y })
+                } else {
+                  playerMap.set(key, posA)
+                }
+              })
+              indexedTrailFrames.push(playerMap)
+            } else {
+              // Fallback to getFrameAtTime on cache miss (e.g. seeking or bootstrap)
+              const playerMap = new Map<string, { x: number; y: number }>()
+              const f = store.getFrameAtTime(targetTime >= 0 ? targetTime : 0)
+              if (f && f.players) {
+                for (const p of f.players) {
+                  if (Math.abs(p.x) < 0.0001 && Math.abs(p.y) < 0.0001) {
+                    continue
+                  }
+                  const pRawX = isFlipped ? -p.x : p.x
+                  const pRawY = isFlipped ? -p.y : p.y
+                  const px = (pRawX + 52.5 + PADDING_METERS) * ppm
+                  const py = (-pRawY + 34 + PADDING_METERS) * ppm
+                  playerMap.set(`${p.teamId}-${p.playerId}`, { x: px, y: py })
+                }
+              }
+              indexedTrailFrames.push(playerMap)
+            }
           }
         }
 
         frame.players.forEach(player => {
           const id = `player-${player.teamId}-${player.playerId}`
+
+          // Skip rendering and calculations for players with invalid default/placeholder coordinates (0, 0)
+          if (Math.abs(player.x) < 0.0001 && Math.abs(player.y) < 0.0001) {
+            const existingNode = nodesRef.current.get(id)
+            if (existingNode) {
+              existingNode.visible(false)
+            }
+            return
+          }
+
           processedIds.add(id)
 
           let node = nodesRef.current.get(id) as Konva.Group | undefined
 
-          // Transform coordinates
-          // Data: Center=(0,0), X=[-52.5, 52.5], Y=[-34, 34]
-          // Canvas: TopLeft=(0,0)
-          const rawX = isFlipped ? -player.x : player.x
-          const rawY = isFlipped ? -player.y : player.y
-          const x = (rawX + 52.5 + PADDING_METERS) * ppm
-          const y = (-rawY + 34 + PADDING_METERS) * ppm // Invert Y + offset
-          livePos.set(`${player.teamId}-${player.playerId}`, { x, y })
+          // Transform coordinates using helper
+          const pt = toCanvasCoords(player.x, player.y)
+          const x = pt.x
+          const y = pt.y
+          livePos.set(`${player.teamId}-${player.playerId}`, pt)
 
           // Collect coordinates for the convex hull if it's not a goalkeeper
           const isHome = player.teamId.includes('Home') || player.teamId === '0'
@@ -237,7 +327,7 @@ export function PitchCanvas() {
             : player.playerId === store.awayGkId
 
           if (!isGk) {
-            const ptProjected = { x, y }
+            const ptProjected = pt
             const ptRaw = { x: player.x, y: player.y }
             if (isHome) {
               homePoints.push(ptProjected)
@@ -246,14 +336,15 @@ export function PitchCanvas() {
               awayPoints.push(ptProjected)
               awayPointsRaw.push(ptRaw)
             }
-            voronoiPlayers.push({
-              playerId: player.playerId,
-              teamId: player.teamId,
-              isHome,
-              x,
-              y,
-            })
           }
+
+          voronoiPlayers.push({
+            playerId: player.playerId,
+            teamId: player.teamId,
+            isHome,
+            x,
+            y,
+          })
 
           if (!node) {
             // Create new Group
@@ -359,20 +450,10 @@ export function PitchCanvas() {
           if (showTrails && isMoving && points.length >= 2) {
             const p0 = points[0]
             const p1 = points[1]
-            const pFuture = indexedFutureFrame.get(
-              `${player.teamId}-${player.playerId}`
-            )
 
-            if (p0) {
-              let dx = 0
-              let dy = 0
-              if (pFuture) {
-                dx = pFuture.x - p0.x
-                dy = pFuture.y - p0.y
-              } else if (p1) {
-                dx = p0.x - p1.x
-                dy = p0.y - p1.y
-              }
+            if (p0 && p1) {
+              const dx = p0.x - p1.x
+              const dy = p0.y - p1.y
 
               const dist = Math.sqrt(dx * dx + dy * dy)
               if (dist > 0.001) {
@@ -429,11 +510,10 @@ export function PitchCanvas() {
 
           let node = nodesRef.current.get(id) as Konva.Group | undefined
 
-          // Ball coordinates
-          const rawBallX = isFlipped ? -frame.ball.x : frame.ball.x
-          const rawBallY = isFlipped ? -frame.ball.y : frame.ball.y
-          const x = (rawBallX + 52.5 + PADDING_METERS) * ppm
-          const y = (-rawBallY + 34 + PADDING_METERS) * ppm
+          // Ball coordinates using helper
+          const pt = toCanvasCoords(frame.ball.x, frame.ball.y)
+          const x = pt.x
+          const y = pt.y
 
           if (!node) {
             node = new Konva.Group({ id })
@@ -459,20 +539,7 @@ export function PitchCanvas() {
         const showConvexHull = store.showConvexHull
         const showVoronoi = store.showVoronoi
 
-        // Compute each team's convex hull at most ONCE per frame (only when the
-        // overlay is on) and reuse it for both the area label (metres, via the
-        // shoelace area) and the rendered hull (pixels). The hull vertex set is
-        // invariant under the data→pixel affine transform, so we hull in data
-        // space and project the vertices — no second hull computation.
-        const projectRaw = (p: { x: number; y: number }) => {
-          const rx = isFlipped ? -p.x : p.x
-          const ry = isFlipped ? -p.y : p.y
-          return {
-            x: (rx + 52.5 + PADDING_METERS) * ppm,
-            y: (-ry + 34 + PADDING_METERS) * ppm,
-          }
-        }
-
+        // Compute each team's convex hull at most ONCE per frame
         let homeArea = 0
         let awayArea = 0
         let homeHullPixel: { x: number; y: number }[] | null = null
@@ -481,12 +548,12 @@ export function PitchCanvas() {
           if (homePointsRaw.length >= 3) {
             const hullRaw = computeConvexHull(homePointsRaw)
             homeArea = computePolygonArea(hullRaw)
-            homeHullPixel = hullRaw.map(projectRaw)
+            homeHullPixel = hullRaw.map(p => toCanvasCoords(p.x, p.y))
           }
           if (awayPointsRaw.length >= 3) {
             const hullRaw = computeConvexHull(awayPointsRaw)
             awayArea = computePolygonArea(hullRaw)
-            awayHullPixel = hullRaw.map(projectRaw)
+            awayHullPixel = hullRaw.map(p => toCanvasCoords(p.x, p.y))
           }
         }
 
@@ -597,7 +664,7 @@ export function PitchCanvas() {
           maxY: overallMaxY,
         }
 
-        // 3b. Render team dimensions (length and width)
+        // 3b. Render team dimensions (length and width) using reusable cached Konva Line/Text nodes
         const updateTeamDimensions = (
           teamId: string,
           points: { x: number; y: number }[],
@@ -605,8 +672,23 @@ export function PitchCanvas() {
           color: string,
           bounds: { minX: number; maxX: number; minY: number; maxY: number }
         ) => {
-          const groupId = `${teamId}-dims`
-          let group = nodesRef.current.get(groupId) as Konva.Group | undefined
+          const widthLineId = `${teamId}-dims-width-line`
+          const widthTextId = `${teamId}-dims-width-text`
+          const lengthLineId = `${teamId}-dims-length-line`
+          const lengthTextId = `${teamId}-dims-length-text`
+
+          let wLine = nodesRef.current.get(widthLineId) as
+            | Konva.Line
+            | undefined
+          let wText = nodesRef.current.get(widthTextId) as
+            | Konva.Text
+            | undefined
+          let lLine = nodesRef.current.get(lengthLineId) as
+            | Konva.Line
+            | undefined
+          let lText = nodesRef.current.get(lengthTextId) as
+            | Konva.Text
+            | undefined
 
           if (showConvexHull && points.length >= 2) {
             let teamMinX = Infinity
@@ -624,101 +706,122 @@ export function PitchCanvas() {
             const L_meters = (teamMaxX - teamMinX) / ppm
             const W_meters = (teamMaxY - teamMinY) / ppm
 
-            if (!group) {
-              group = new Konva.Group({ id: groupId })
-              layer.add(group)
-              nodesRef.current.set(groupId, group)
-            }
-
-            group.destroyChildren()
-            group.visible(true)
-
             const offsetPx = 15
             const tickSize = 4
             const fontSize = Math.max(9, Math.round(0.28 * ppm))
 
-            // Width Indicator (Vertical)
+            // Width Indicator (Vertical Line with Ticks as a single composite Konva.Line)
             const xLine = isLeftToRight
               ? bounds.minX - offsetPx
               : bounds.maxX + offsetPx
 
-            group.add(
-              new Konva.Line({
-                points: [xLine, teamMinY, xLine, teamMaxY],
+            const widthPoints = [
+              xLine - tickSize,
+              teamMinY,
+              xLine + tickSize,
+              teamMinY,
+              xLine,
+              teamMinY,
+              xLine,
+              teamMaxY,
+              xLine - tickSize,
+              teamMaxY,
+              xLine + tickSize,
+              teamMaxY,
+            ]
+
+            if (!wLine) {
+              wLine = new Konva.Line({
+                id: widthLineId,
                 stroke: color,
                 strokeWidth: 1,
                 opacity: 0.8,
               })
-            )
-
-            const drawSegment = (
-              x1: number,
-              y1: number,
-              x2: number,
-              y2: number
-            ) => {
-              if (group) {
-                group.add(
-                  new Konva.Line({
-                    points: [x1, y1, x2, y2],
-                    stroke: color,
-                    strokeWidth: 1,
-                    opacity: 0.8,
-                  })
-                )
-              }
+              layer.add(wLine)
+              nodesRef.current.set(widthLineId, wLine)
             }
+            wLine.points(widthPoints)
+            wLine.visible(true)
+            wLine.moveToBottom()
 
-            drawSegment(xLine - tickSize, teamMinY, xLine + tickSize, teamMinY)
-            drawSegment(xLine - tickSize, teamMaxY, xLine + tickSize, teamMaxY)
+            // Width Text
+            const wTextX = isLeftToRight ? xLine - 105 : xLine + 5
+            const wTextY = (teamMinY + teamMaxY) / 2 - fontSize / 2
+            if (!wText) {
+              wText = new Konva.Text({
+                id: widthTextId,
+                align: isLeftToRight ? 'right' : 'left',
+                fontStyle: 'bold',
+                fill: color,
+              })
+              layer.add(wText)
+              nodesRef.current.set(widthTextId, wText)
+            }
+            wText.position({ x: wTextX, y: wTextY })
+            wText.width(100)
+            wText.text(`W: ${W_meters.toFixed(1)}m`)
+            wText.fontSize(fontSize)
+            wText.visible(true)
+            wText.moveToBottom()
 
-            const widthText = new Konva.Text({
-              x: isLeftToRight ? xLine - 105 : xLine + 5,
-              y: (teamMinY + teamMaxY) / 2 - fontSize / 2,
-              width: 100,
-              align: isLeftToRight ? 'right' : 'left',
-              text: `W: ${W_meters.toFixed(1)}m`,
-              fontSize: fontSize,
-              fill: color,
-              fontStyle: 'bold',
-            })
-            group.add(widthText)
-
-            // Length Indicator (Horizontal)
+            // Length Indicator (Horizontal Line with Ticks as a single composite Konva.Line)
             const yLine = isLeftToRight
               ? bounds.maxY + offsetPx
               : bounds.minY - offsetPx
 
-            group.add(
-              new Konva.Line({
-                points: [teamMinX, yLine, teamMaxX, yLine],
+            const lengthPoints = [
+              teamMinX,
+              yLine - tickSize,
+              teamMinX,
+              yLine + tickSize,
+              teamMinX,
+              yLine,
+              teamMaxX,
+              yLine,
+              teamMaxX,
+              yLine - tickSize,
+              teamMaxX,
+              yLine + tickSize,
+            ]
+
+            if (!lLine) {
+              lLine = new Konva.Line({
+                id: lengthLineId,
                 stroke: color,
                 strokeWidth: 1,
                 opacity: 0.8,
               })
-            )
+              layer.add(lLine)
+              nodesRef.current.set(lengthLineId, lLine)
+            }
+            lLine.points(lengthPoints)
+            lLine.visible(true)
+            lLine.moveToBottom()
 
-            drawSegment(teamMinX, yLine - tickSize, teamMinX, yLine + tickSize)
-            drawSegment(teamMaxX, yLine - tickSize, teamMaxX, yLine + tickSize)
-
-            const lengthText = new Konva.Text({
-              x: (teamMinX + teamMaxX) / 2 - 50,
-              y: isLeftToRight ? yLine + 5 : yLine - fontSize - 5,
-              width: 100,
-              align: 'center',
-              text: `L: ${L_meters.toFixed(1)}m`,
-              fontSize: fontSize,
-              fill: color,
-              fontStyle: 'bold',
-            })
-            group.add(lengthText)
-
-            group.moveToBottom()
-            return
-          }
-
-          if (group) {
-            group.visible(false)
+            // Length Text
+            const lTextX = (teamMinX + teamMaxX) / 2 - 50
+            const lTextY = isLeftToRight ? yLine + 5 : yLine - fontSize - 5
+            if (!lText) {
+              lText = new Konva.Text({
+                id: lengthTextId,
+                align: 'center',
+                fontStyle: 'bold',
+                fill: color,
+              })
+              layer.add(lText)
+              nodesRef.current.set(lengthTextId, lText)
+            }
+            lText.position({ x: lTextX, y: lTextY })
+            lText.width(100)
+            lText.text(`L: ${L_meters.toFixed(1)}m`)
+            lText.fontSize(fontSize)
+            lText.visible(true)
+            lText.moveToBottom()
+          } else {
+            if (wLine) wLine.visible(false)
+            if (wText) wText.visible(false)
+            if (lLine) lLine.visible(false)
+            if (lText) lText.visible(false)
           }
         }
 
@@ -1051,30 +1154,115 @@ export function PitchCanvas() {
           }
         })
 
-        // 4. Hide missing players
+        // 5. Team Center X indicators (below pitch bottom line)
+        {
+          const showTeamCenter = store.showTeamCenter
+          const pitchBottomY = (PADDING_METERS + 68) * ppm
+          const indicatorY = pitchBottomY + 2.2 * ppm // below bottom touchline
+          const indicatorRadius = 0.8 * ppm // slightly larger (was 0.55)
+
+          const teams = [
+            {
+              id: 'team-center-home',
+              points: homePoints,
+              color: '#EF4444',
+            },
+            {
+              id: 'team-center-away',
+              points: awayPoints,
+              color: '#3B82F6',
+            },
+          ]
+
+          for (const team of teams) {
+            processedIds.add(team.id)
+            let node = nodesRef.current.get(team.id) as
+              | Konva.RegularPolygon
+              | undefined
+
+            if (showTeamCenter && team.points.length > 0) {
+              const avgX =
+                team.points.reduce((sum, p) => sum + p.x, 0) /
+                team.points.length
+
+              if (!node) {
+                node = new Konva.RegularPolygon({
+                  id: team.id,
+                  sides: 3,
+                  radius: indicatorRadius,
+                  fill: team.color,
+                  stroke: 'white',
+                  strokeWidth: 2,
+                  opacity: 0.9,
+                })
+                layer.add(node)
+                nodesRef.current.set(team.id, node)
+              } else {
+                node.fill(team.color)
+                node.radius(indicatorRadius)
+              }
+              node.position({ x: avgX, y: indicatorY })
+              node.visible(true)
+              node.moveToTop()
+            } else {
+              if (node) node.visible(false)
+            }
+          }
+        }
+
+        // 6. Hide missing players
         nodesRef.current.forEach((node, id) => {
           if (
             id !== 'home-hull' &&
             id !== 'away-hull' &&
-            id !== 'home-dims' &&
-            id !== 'away-dims' &&
+            !id.endsWith('-dims-width-line') &&
+            !id.endsWith('-dims-width-text') &&
+            !id.endsWith('-dims-length-line') &&
+            !id.endsWith('-dims-length-text') &&
             id !== 'area-text' &&
             !id.startsWith('voronoi-cell-') &&
             !id.startsWith('formation-') &&
             !id.startsWith('marking-') &&
+            !id.startsWith('team-center-') &&
             !processedIds.has(id)
           ) {
             node.visible(false)
           }
         })
 
+        // Cache parameters for next tick
+        lastRenderTimeRef.current = currentTime
+        lastFlippedRef.current = isFlipped
+        lastShowTrailsRef.current = showTrails
+        lastShowVoronoiRef.current = showVoronoi
+        lastShowConvexHullRef.current = showConvexHull
+        lastShowMarkingRef.current = showMarking
+        lastShowFormationRef.current = showFormation
+        lastShowTeamCenterRef.current = showTeamCenter
+
+        // Store computed live positions in history queue
+        if (showTrails) {
+          historyQueueRef.current.push({
+            time: currentTime,
+            positions: new Map(livePos),
+          })
+          // Keep up to 0.6 seconds of history
+          historyQueueRef.current = historyQueueRef.current.filter(
+            item =>
+              currentTime - item.time <= 0.6 && currentTime - item.time >= -0.05
+          )
+        }
+
         // Force redraw safely
-        // Konva Animation usually handles it, but explicit batchDraw ensures it.
-        // layer.batchDraw()
+        if (layer) {
+          layer.batchDraw()
+        }
       } catch (err) {
         console.error('PitchCanvas Update Error:', err)
       }
     }
+
+    updateFrameRef.current = updateFrame
 
     // Start Loop
     const layer = layerRef.current
@@ -1087,6 +1275,13 @@ export function PitchCanvas() {
     }
   }, [width, height])
 
+  useEffect(() => {
+    // Manually trigger a frame update and redraw when the current frame changes (e.g. seeking while paused)
+    if (updateFrameRef.current) {
+      updateFrameRef.current()
+    }
+  }, [currentFrame])
+
   return (
     <div
       ref={containerRef}
@@ -1095,7 +1290,11 @@ export function PitchCanvas() {
       <Stage width={width} height={height}>
         <Layer>
           <PitchGrass width={width} height={height} />
-          <PitchMarkings width={width} height={height} />
+          <PitchMarkings
+            width={width}
+            height={height}
+            showTeamCenter={showTeamCenter}
+          />
         </Layer>
         {/* Imperative Layer */}
         <Layer ref={layerRef} />
@@ -1114,7 +1313,14 @@ function PitchGrass({ width, height }: { width: number; height: number }) {
 /**
  * Pitch field markings (Detailed)
  */
-function PitchMarkings({ width }: { width: number; height: number }) {
+function PitchMarkings({
+  width,
+  showTeamCenter,
+}: {
+  width: number
+  height: number
+  showTeamCenter?: boolean
+}) {
   const lineColor = '#9CA3AF' // Gray-400
   const lineWidth = Math.max(2, width * 0.005)
 
@@ -1213,6 +1419,26 @@ function PitchMarkings({ width }: { width: number; height: number }) {
           lineWidth={lineWidth}
         />
       ))}
+
+      {/* Zone division lines at 35m and 70m from left touchline */}
+      {showTeamCenter && (
+        <>
+          <Line
+            points={[35 * ppm, 0, 35 * ppm, pitchH]}
+            stroke="#6B7280"
+            strokeWidth={Math.max(1, lineWidth * 0.6)}
+            dash={[6, 4]}
+            opacity={0.5}
+          />
+          <Line
+            points={[70 * ppm, 0, 70 * ppm, pitchH]}
+            stroke="#6B7280"
+            strokeWidth={Math.max(1, lineWidth * 0.6)}
+            dash={[6, 4]}
+            opacity={0.5}
+          />
+        </>
+      )}
     </Group>
   )
 }

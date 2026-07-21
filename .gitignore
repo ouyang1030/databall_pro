@@ -52,8 +52,13 @@ knip.json
 
 # model weights (large binaries, distributed separately)
 *.onnx
-# Ignore the model dir's contents (weights) but keep the markdown cards /
+# Ignore the models dir's contents (weights) but keep the markdown cards /
 # contracts under version control — ignore-contents (not the dir) so the *.md
 # re-include works (git can't re-include through an excluded directory).
-src-tauri/sidecar/databallpro-ai/models/*
-!src-tauri/sidecar/databallpro-ai/models/*.md
+src-tauri/resources/models/*
+!src-tauri/resources/models/*.md
+
+# Bundled static ffmpeg — a per-platform release artifact dropped in at build
+# time (like the model weights), not committed. Keep the README.
+src-tauri/resources/bin/*
+!src-tauri/resources/bin/*.md

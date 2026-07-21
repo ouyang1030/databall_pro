@@ -1,0 +1,90 @@
+import { describe, expect, it } from 'vitest'
+
+import type { FrameIndex } from '@/lib/bindings'
+import {
+  ASSUMED_FPS,
+  effectiveFps,
+  frameCount,
+  frameOfTime,
+  snapMsToFramePts,
+  timeOfFrame,
+} from './frameNav'
+
+const cfr25: FrameIndex = {
+  fps: 25,
+  count: 5,
+  // 25 fps → 40 ms per frame.
+  ptsMs: [0, 40, 80, 120, 160],
+}
+
+describe('frameNav with a PTS index', () => {
+  it('frameOfTime returns the frame whose pts ≤ time', () => {
+    expect(frameOfTime(cfr25, 0)).toBe(0)
+    expect(frameOfTime(cfr25, 0.041)).toBe(1) // just past frame 1's pts
+    expect(frameOfTime(cfr25, 0.079)).toBe(1) // still within frame 1's slot
+    expect(frameOfTime(cfr25, 0.16)).toBe(4)
+    expect(frameOfTime(cfr25, 999)).toBe(4) // clamps to last
+  })
+
+  it('timeOfFrame lands inside the target frame (not the previous)', () => {
+    // Seeking to timeOfFrame(n) must map back to frame n.
+    for (let n = 0; n < cfr25.ptsMs.length; n++) {
+      expect(frameOfTime(cfr25, timeOfFrame(cfr25, n))).toBe(n)
+    }
+  })
+
+  it('a forward then backward step returns to the same frame', () => {
+    const start = 2
+    const fwd = frameOfTime(cfr25, timeOfFrame(cfr25, start + 1))
+    const back = frameOfTime(cfr25, timeOfFrame(cfr25, fwd - 1))
+    expect(back).toBe(start)
+  })
+
+  it('frameCount is the PTS list length', () => {
+    expect(frameCount(cfr25)).toBe(5)
+  })
+})
+
+describe('frameNav fps fallback (no PTS list)', () => {
+  const fpsOnly: FrameIndex = { fps: 50, count: 0, ptsMs: [] }
+
+  it('uses container fps for the math', () => {
+    expect(effectiveFps(fpsOnly)).toBe(50)
+    expect(frameOfTime(fpsOnly, 0.1)).toBe(5) // 0.1s * 50fps
+    expect(frameCount(fpsOnly)).toBeNull()
+  })
+
+  it('timeOfFrame targets the middle of the fps slot', () => {
+    expect(timeOfFrame(fpsOnly, 3)).toBeCloseTo(3.5 / 50, 6)
+  })
+})
+
+describe('frameNav with no index at all', () => {
+  it('falls back to the 30 fps assumption', () => {
+    expect(effectiveFps(null)).toBe(ASSUMED_FPS)
+    expect(frameOfTime(null, 1)).toBe(30)
+    expect(frameCount(null)).toBeNull()
+  })
+})
+
+describe('snapMsToFramePts', () => {
+  const index = {
+    fps: 25,
+    ptsMs: [0, 40, 80, 120, 160],
+  } as unknown as FrameIndex
+
+  it('snaps to the displayed frame PTS', () => {
+    expect(snapMsToFramePts(index, 95)).toBe(80)
+    expect(snapMsToFramePts(index, 80)).toBe(80)
+    expect(snapMsToFramePts(index, 79)).toBe(40)
+  })
+
+  it('rounds when no index is available', () => {
+    expect(snapMsToFramePts(null, 95.4)).toBe(95)
+  })
+
+  it('clamps negatives to zero', () => {
+    expect(snapMsToFramePts(index, -10)).toBe(0)
+    expect(snapMsToFramePts(null, -10)).toBe(0)
+  })
+})

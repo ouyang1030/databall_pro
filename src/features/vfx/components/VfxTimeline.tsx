@@ -9,9 +9,17 @@ import { useTranslation } from 'react-i18next'
 import { Eye, KeySquare, Sparkles, ZoomIn, ZoomOut } from 'lucide-react'
 
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 import { useVfxStore } from '../store/vfxStore'
-import type { VfxEffect } from '../types'
+import { useVfxToolStore } from '../store/vfxToolStore'
+import { isDynamicEffect } from '../lib/effectClassify'
+import type { FieldPosition } from '../lib/fieldPosition'
+import type { Detection, DetectionFrame, VfxEffect } from '../types'
 
 interface VfxTimelineProps {
   /** Live reference to the video DOM node; the timeline subscribes to it
@@ -19,7 +27,12 @@ interface VfxTimelineProps {
    *  the React tree. */
   video: HTMLVideoElement | null
   effects: readonly VfxEffect[]
-  selectedEffectId: string | null
+  /** AI detection lookup for the current playhead — feeds the AI Tracking
+   *  tab's per-player readout. Same source the video overlay draws from. */
+  getFrameAt?: (timeSec: number) => DetectionFrame | null
+  /** Per-player FIFA-field (105×68 m) positions at the given time, keyed by
+   *  trackId. Undefined when the clip isn't calibrated. */
+  getFieldPositions?: (timeSec: number) => Map<number, FieldPosition> | null
 }
 
 const noop = () => undefined
@@ -112,7 +125,8 @@ function seekVideo(video: HTMLVideoElement, timeSec: number): void {
 export function VfxTimeline({
   video,
   effects,
-  selectedEffectId,
+  getFrameAt,
+  getFieldPositions,
 }: VfxTimelineProps) {
   const { t } = useTranslation()
   const playheadRef = useRef<HTMLDivElement | null>(null)
@@ -182,7 +196,6 @@ export function VfxTimeline({
               value="aiTracking"
               icon={Sparkles}
               label={t('telestration.timeline.tabs.aiTracking')}
-              comingSoon
             />
             <TimelineTab
               value="keying"
@@ -236,14 +249,20 @@ export function VfxTimeline({
             setZoomPxPerSec={setZoomPxPerSec}
             video={video}
             effects={effects}
-            selectedEffectId={selectedEffectId}
             playheadRef={playheadRef}
             tickMarks={tickMarks}
             emptyLabel={t('telestration.timeline.empty')}
           />
         </TabsContent>
-        <TabsContent value="aiTracking" className="px-3 py-3">
-          <ComingSoonStrip label={t('telestration.timeline.tabs.comingSoon')} />
+        <TabsContent
+          value="aiTracking"
+          className="flex min-h-0 flex-1 flex-col px-3 py-3"
+        >
+          <AiTrackingTabBody
+            video={video}
+            getFrameAt={getFrameAt}
+            getFieldPositions={getFieldPositions}
+          />
         </TabsContent>
         <TabsContent value="keying" className="px-3 py-3">
           <ComingSoonStrip label={t('telestration.timeline.tabs.comingSoon')} />
@@ -296,7 +315,6 @@ interface ObjectsTabBodyProps {
   setZoomPxPerSec: (update: (prev: number) => number) => void
   video: HTMLVideoElement | null
   effects: readonly VfxEffect[]
-  selectedEffectId: string | null
   playheadRef: React.RefObject<HTMLDivElement | null>
   tickMarks: { ms: number; label: string }[]
   emptyLabel: string
@@ -308,11 +326,11 @@ function ObjectsTabBody({
   setZoomPxPerSec,
   video,
   effects,
-  selectedEffectId,
   playheadRef,
   tickMarks,
   emptyLabel,
 }: ObjectsTabBodyProps) {
+  const holds = useVfxStore(s => s.holds)
   const [isPanning, setIsPanning] = useState(false)
   const panRef = useRef<{
     pointerId: number
@@ -324,6 +342,38 @@ function ObjectsTabBody({
   const scrollerRef = useRef<HTMLDivElement | null>(null)
   const durationSec = durationMs ? durationMs / 1000 : 0
   const contentWidth = Math.max(durationSec * zoomPxPerSec, 100)
+
+  // One marker per distinct draw frame. A freeze drawing's moment is its hold's
+  // source frame (where it was authored); otherwise it's the effect's own start
+  // ms (0 = clip start). Drawings sharing a frame aggregate into a single dot
+  // whose tooltip breaks them down by static / dynamic.
+  const dotGroups = useMemo(() => {
+    const holdSourceById = new Map(holds.map(h => [h.id, h.sourceMs]))
+    const byMs = new Map<
+      number,
+      { ms: number; total: number; static: number; dynamic: number }
+    >()
+    for (const effect of effects) {
+      const ms =
+        effect.holdId != null
+          ? (holdSourceById.get(effect.holdId) ?? effect.startMs ?? 0)
+          : (effect.startMs ?? 0)
+      const g = byMs.get(ms) ?? { ms, total: 0, static: 0, dynamic: 0 }
+      g.total += 1
+      if (isDynamicEffect(effect)) g.dynamic += 1
+      else g.static += 1
+      byMs.set(ms, g)
+    }
+    return [...byMs.values()].sort((a, b) => a.ms - b.ms)
+  }, [effects, holds])
+
+  const seekToMs = (ms: number) => {
+    if (!video) return
+    video.pause()
+    // +2 ms nudge matches HoldBlock/timeOfFrame so the keyframe seek lands on
+    // the exact frame the drawing was authored on.
+    seekVideo(video, (ms + 2) / 1000)
+  }
 
   const seekAtClientX = (clientX: number, ruler: HTMLElement) => {
     if (!video || !durationMs || durationMs <= 0) return
@@ -462,57 +512,11 @@ function ObjectsTabBody({
             {emptyLabel}
           </p>
         ) : (
-          <ul className="space-y-1">
-            {effects.map(effect => {
-              const start = effect.startMs ?? 0
-              const end = effect.endMs ?? durationMs ?? 0
-              const leftPct =
-                durationMs && durationMs > 0 ? (start / durationMs) * 100 : 0
-              const widthPct =
-                durationMs && durationMs > 0
-                  ? Math.max(0.5, ((end - start) / durationMs) * 100)
-                  : 100
-              const isSelected = effect.id === selectedEffectId
-              return (
-                <li key={effect.id} className="relative h-3">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      useVfxStore
-                        .getState()
-                        .selectEffect(isSelected ? null : effect.id)
-                    }
-                    aria-pressed={isSelected}
-                    title={`${effect.kind}${isSelected ? ' (selected)' : ''}`}
-                    className={cn(
-                      'absolute top-0 h-3 rounded-sm transition',
-                      isSelected
-                        ? 'ring-1 ring-zinc-100 ring-offset-1 ring-offset-zinc-950'
-                        : 'opacity-80 hover:opacity-100'
-                    )}
-                    style={{
-                      left: `${leftPct}%`,
-                      width: `${widthPct}%`,
-                      backgroundColor: segmentColor(effect),
-                    }}
-                  />
-                  {effect.kind === 'arrow' &&
-                    effect.keyframes &&
-                    effect.keyframes.length > 0 &&
-                    durationMs &&
-                    durationMs > 0 &&
-                    effect.keyframes.map(kf => (
-                      <div
-                        key={kf.tMs}
-                        aria-hidden
-                        className="pointer-events-none absolute top-1/2 h-2 w-2 -translate-x-1/2 -translate-y-1/2 rotate-45 border border-zinc-900 bg-zinc-100"
-                        style={{ left: `${(kf.tMs / durationMs) * 100}%` }}
-                      />
-                    ))}
-                </li>
-              )
-            })}
-          </ul>
+          <DrawingDotLane
+            groups={dotGroups}
+            zoomPxPerSec={zoomPxPerSec}
+            onSeek={seekToMs}
+          />
         )}
 
         <div
@@ -528,6 +532,206 @@ function ObjectsTabBody({
   )
 }
 
+/** Class → short label + colour for the readout. Team players get a team dot
+ *  instead, so the class swatch here is only for non-team classes. */
+const CLASS_META: Record<Detection['cls'], { label: string; dot: string }> = {
+  player: { label: 'Player', dot: 'bg-zinc-400' },
+  goalkeeper: { label: 'GK', dot: 'bg-amber-400' },
+  referee: { label: 'Ref', dot: 'bg-yellow-500' },
+  ball: { label: 'Ball', dot: 'bg-white' },
+}
+
+/** Track the video playhead, coarsely — `timeupdate` (~4 Hz) plus seek events
+ *  is plenty for a data readout and avoids a per-frame rAF loop.
+ *
+ *  The snapshot is cached in a ref that is only written from the event
+ *  handlers, so it stays constant between events. Reading `video.currentTime`
+ *  directly in getSnapshot would advance on every render while playing, so the
+ *  snapshot would never settle and React would throw "Maximum update depth
+ *  exceeded". */
+function useVideoTimeSec(video: HTMLVideoElement | null): number {
+  const timeRef = useRef(video?.currentTime ?? 0)
+  return useSyncExternalStore(
+    callback => {
+      if (!video) return noop
+      const onChange = () => {
+        timeRef.current = video.currentTime
+        callback()
+      }
+      onChange()
+      video.addEventListener('timeupdate', onChange)
+      video.addEventListener('seeked', onChange)
+      video.addEventListener('seeking', onChange)
+      return () => {
+        video.removeEventListener('timeupdate', onChange)
+        video.removeEventListener('seeked', onChange)
+        video.removeEventListener('seeking', onChange)
+      }
+    },
+    () => timeRef.current,
+    () => 0
+  )
+}
+
+/**
+ * AI Tracking tab — the tracker's live readout. Selecting this tab turns the
+ * detection boxes on in the video panel (no manual toggle) and lists every
+ * tracked object at the current playhead with its confidence and position.
+ */
+function AiTrackingTabBody({
+  video,
+  getFrameAt,
+  getFieldPositions,
+}: {
+  video: HTMLVideoElement | null
+  getFrameAt?: (timeSec: number) => DetectionFrame | null
+  getFieldPositions?: (timeSec: number) => Map<number, FieldPosition> | null
+}) {
+  const { t } = useTranslation()
+
+  // Selecting the tab shows boxes; leaving it hides them. Radix unmounts
+  // inactive tab content, so mount/unmount maps to tab activation.
+  useEffect(() => {
+    useVfxToolStore.getState().setShowBoxes(true)
+    return () => useVfxToolStore.getState().setShowBoxes(false)
+  }, [])
+
+  const timeSec = useVideoTimeSec(video)
+  const frame = getFrameAt?.(timeSec) ?? null
+  const detections = frame?.detections ?? []
+  const fieldPositions = getFieldPositions?.(timeSec) ?? null
+
+  // Stable ordering: team A, team B, then the rest; highest confidence first
+  // within a group so the readout doesn't jitter as tracks flicker.
+  const rows = [...detections].sort((a, b) => {
+    const ta = a.team ?? 9
+    const tb = b.team ?? 9
+    if (ta !== tb) return ta - tb
+    return b.conf - a.conf
+  })
+
+  const counts = detections.reduce(
+    (acc, d) => {
+      acc[d.cls] = (acc[d.cls] ?? 0) + 1
+      return acc
+    },
+    {} as Record<string, number>
+  )
+  const avgConf =
+    detections.length > 0
+      ? detections.reduce((s, d) => s + d.conf, 0) / detections.length
+      : 0
+
+  if (detections.length === 0) {
+    return (
+      <div className="flex h-12 items-center justify-center rounded border border-dashed border-zinc-800 text-[11px] uppercase tracking-wide text-zinc-600">
+        {t('telestration.timeline.aiTracking.empty')}
+      </div>
+    )
+  }
+
+  return (
+    <div className="flex h-full min-h-0 flex-col gap-2">
+      {/* Summary */}
+      <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-zinc-400">
+        <span className="text-zinc-300">
+          {t('telestration.timeline.aiTracking.tracked', {
+            count: detections.length,
+          })}
+        </span>
+        {(['player', 'goalkeeper', 'referee', 'ball'] as const).map(cls =>
+          counts[cls] ? (
+            <span key={cls} className="inline-flex items-center gap-1">
+              <span
+                className={cn('h-2 w-2 rounded-full', CLASS_META[cls].dot)}
+              />
+              {CLASS_META[cls].label} {counts[cls]}
+            </span>
+          ) : null
+        )}
+        <span className="ml-auto tabular-nums">
+          {t('telestration.timeline.aiTracking.avgConf')}{' '}
+          {(avgConf * 100).toFixed(0)}%
+        </span>
+      </div>
+
+      {/* Per-object readout — fills the remaining panel height and scrolls
+          internally, so dragging the timeline taller reveals more rows. */}
+      <div className="min-h-0 flex-1 overflow-y-auto rounded border border-zinc-800">
+        <table className="w-full text-[11px] tabular-nums">
+          <thead className="sticky top-0 bg-zinc-900/95 text-[10px] uppercase tracking-wide text-zinc-500">
+            <tr>
+              <th className="px-2 py-1 text-left font-medium">
+                {t('telestration.timeline.aiTracking.col.id')}
+              </th>
+              <th className="px-2 py-1 text-left font-medium">
+                {t('telestration.timeline.aiTracking.col.type')}
+              </th>
+              <th className="px-2 py-1 text-right font-medium">
+                {t('telestration.timeline.aiTracking.col.conf')}
+              </th>
+              <th className="px-2 py-1 text-right font-medium">
+                {t('telestration.timeline.aiTracking.col.pitch')}
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((d, i) => (
+              <PlayerRow
+                key={d.trackId ?? `${d.cls}-${i}`}
+                det={d}
+                field={
+                  d.trackId !== undefined
+                    ? (fieldPositions?.get(d.trackId) ?? null)
+                    : null
+                }
+              />
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
+}
+
+function PlayerRow({
+  det,
+  field,
+}: {
+  det: Detection
+  field: FieldPosition | null
+}) {
+  const conf = Math.round(det.conf * 100)
+  return (
+    <tr className="border-t border-zinc-800/70 text-zinc-300">
+      <td className="px-2 py-1 font-mono">{det.trackId ?? '—'}</td>
+      <td className="px-2 py-1">
+        <span className="inline-flex items-center gap-1">
+          <span
+            className={cn('h-2 w-2 rounded-full', CLASS_META[det.cls].dot)}
+          />
+          {CLASS_META[det.cls].label}
+        </span>
+      </td>
+      <td
+        className={cn(
+          'px-2 py-1 text-right',
+          conf >= 70
+            ? 'text-emerald-400'
+            : conf >= 40
+              ? 'text-amber-400'
+              : 'text-rose-400'
+        )}
+      >
+        {conf}%
+      </td>
+      <td className="px-2 py-1 text-right text-zinc-400">
+        {field ? `${field[0].toFixed(1)}, ${field[1].toFixed(1)}` : '—'}
+      </td>
+    </tr>
+  )
+}
+
 function ComingSoonStrip({ label }: { label: string }) {
   return (
     <div className="flex h-12 items-center justify-center rounded border border-dashed border-zinc-800 text-[11px] uppercase tracking-wide text-zinc-600">
@@ -536,10 +740,64 @@ function ComingSoonStrip({ label }: { label: string }) {
   )
 }
 
-/** Extract a presentational colour from an effect for its timeline segment. */
-function segmentColor(effect: VfxEffect): string {
-  if (effect.kind === 'zone') return effect.stroke
-  if (effect.kind === 'magnifier') return effect.border
-  if (effect.kind === 'distanceLine') return effect.color ?? '#22c55e'
-  return effect.color
+interface DrawingDot {
+  ms: number
+  total: number
+  static: number
+  dynamic: number
+}
+
+/**
+ * Blue-dot lane: one dot per source frame that carries drawings. Hovering a dot
+ * reads out how many drawings sit there (static vs player-tracked / dynamic);
+ * clicking seeks the video to that frame and pauses so the analyst can review
+ * what was drawn. Shares the ruler/playhead px coordinate system.
+ */
+function DrawingDotLane({
+  groups,
+  zoomPxPerSec,
+  onSeek,
+}: {
+  groups: DrawingDot[]
+  zoomPxPerSec: number
+  onSeek: (ms: number) => void
+}) {
+  const { t } = useTranslation()
+  // Only name a category that's actually present: both → full breakdown; a
+  // single kind → just that count (no "0 dynamic" noise).
+  const tooltipFor = (g: DrawingDot): string => {
+    if (g.static > 0 && g.dynamic > 0) {
+      return t('telestration.timeline.drawingsTooltip', {
+        total: g.total,
+        static: g.static,
+        dynamic: g.dynamic,
+      })
+    }
+    return g.dynamic > 0
+      ? t('telestration.timeline.drawingsDynamicOnly', { n: g.dynamic })
+      : t('telestration.timeline.drawingsStaticOnly', { n: g.static })
+  }
+  return (
+    <div className="relative h-6">
+      {groups.map(g => (
+        // Radix tooltip (not the native `title` attribute, which the macOS
+        // Tauri webview renders unreliably or not at all) so hovering a dot
+        // always shows its drawing breakdown.
+        <Tooltip key={g.ms}>
+          <TooltipTrigger asChild>
+            <button
+              type="button"
+              onClick={() => onSeek(g.ms)}
+              aria-label={tooltipFor(g)}
+              className="absolute top-1/2 flex h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-sky-950 bg-sky-400 text-[8px] font-semibold text-sky-950 shadow transition hover:scale-110 hover:bg-sky-300"
+              style={{ left: `${(g.ms / 1000) * zoomPxPerSec}px` }}
+            >
+              {g.total > 1 ? g.total : ''}
+            </button>
+          </TooltipTrigger>
+          <TooltipContent side="top">{tooltipFor(g)}</TooltipContent>
+        </Tooltip>
+      ))}
+    </div>
+  )
 }

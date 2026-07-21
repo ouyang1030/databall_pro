@@ -23,10 +23,10 @@ import type { Vec2Norm, VfxEffect, VfxToolKind } from '../types'
 
 /** Categories used by RightPanel preset library. Kept here so descriptor
  *  files own their category — RightPanel just groups by it. */
-export type VfxToolCategory = 'arrows' | 'common' | 'analysis' | 'shapes'
+export type VfxToolCategory = 'basic' | 'common' | 'analysis' | 'shapes'
 
 /** Inputs the selection-outline renderer might want. Most tools ignore
- *  the extras; text needs `textBboxes` because measurement happens
+ *  the extras; text and Timer need `textBboxes` because measurement happens
  *  during the main draw pass and can't be re-derived from the effect. */
 export interface SelectionExtras {
   /** Pixel-space text rectangles populated during the latest draw frame. */

@@ -70,10 +70,9 @@ cd Research
 npm install
 
 # 3. Run Development Server
-#    AI sidecar uses `python3` from PATH by default.  Point at a
-#    specific interpreter (e.g. a conda env with onnxruntime/opencv
-#    installed) by exporting DATABALLPRO_AI_SIDECAR_PYTHON beforehand:
-#    export DATABALLPRO_AI_SIDECAR_PYTHON="/opt/miniconda3/envs/dbp-ai/bin/python"
+#    AI inference runs in-process (Rust `ort` + a bundled FFmpeg); no Python
+#    interpreter or extra setup is needed. ONNX weights live in
+#    src-tauri/resources/models/.
 npm run tauri:dev
 
 # 4. Build Development software

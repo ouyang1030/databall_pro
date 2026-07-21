@@ -20,6 +20,8 @@ const { settingsCommands } = await import('./settings-commands')
 
 const createMockContext = (): CommandContext => ({
   openPreferences: vi.fn(),
+  openDataQuality: vi.fn(),
+  hasTrackingData: vi.fn(() => true),
   showToast: vi.fn(),
 })
 

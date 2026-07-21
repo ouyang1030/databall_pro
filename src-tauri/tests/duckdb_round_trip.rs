@@ -9,8 +9,9 @@
 
 use std::collections::HashMap;
 
-use databallpro_lib::db::DuckDb;
+use databallpro_lib::db::{AiTrackedFrame, DuckDb};
 use databallpro_lib::models::{BallPosition, PlayerPosition, TrackingFrame};
+use databallpro_lib::sidecar::protocol::{TrackedDetection, TrackedFrame};
 
 /// Build a tracking frame with two players, one ball.
 fn frame(frame_id: i32, timestamp: f64, p1: (f64, f64), p2: (f64, f64)) -> TrackingFrame {
@@ -95,6 +96,237 @@ fn tracking_round_trip_then_metrics() {
         p2.run_distance_km,
         p2.sprint_distance_km
     );
+}
+
+#[test]
+fn implausible_jump_excluded_from_distance_and_zones_match_total() {
+    // A tracking artifact (identity swap / camera-cut teleport) produces a
+    // huge displacement within a valid dt. It must NOT be integrated into the
+    // distance total, and the total must equal the sum of the speed zones.
+    let db = DuckDb::new();
+    db.connect(":memory:").expect("connect");
+    db.init_schema().expect("init_schema");
+
+    // p1: 5 frames 100 ms apart, moving 0.5 m/frame (5 m/s, run zone) for the
+    // first 3 deltas, then a single 20 m teleport in 100 ms (= 200 m/s, well
+    // above the 13 m/s gate), then one more normal 0.5 m step.
+    //   x: 0.0, 0.5, 1.0, 1.5, 21.5, 22.0
+    //   deltas: 0.5, 0.5, 0.5 (plausible) | 20.0 (artifact) | 0.5 (plausible)
+    // Plausible distance = 4 × 0.5 = 2.0 m = 0.002 km. The 20 m jump is dropped.
+    let xs = [0.0, 0.5, 1.0, 1.5, 21.5, 22.0];
+    let mut frames = Vec::new();
+    for (i, &x) in xs.iter().enumerate() {
+        let t = i as f64 * 0.1;
+        frames.push(frame(i as i32, t, (x, 0.0), (0.0, 0.0)));
+    }
+    db.insert_tracking_data("jump_proj", &frames)
+        .expect("insert");
+
+    let metrics = db
+        .compute_physical_metrics("jump_proj", None)
+        .expect("metrics");
+    let p1 = metrics
+        .iter()
+        .find(|m| m.player_id == "p1")
+        .expect("p1 present");
+
+    // Total excludes the 20 m artifact: ~0.002 km, NOT ~0.022 km.
+    assert!(
+        (p1.total_distance_km - 0.002).abs() < 1e-4,
+        "p1 total should exclude the teleport (~0.002 km), got {} km",
+        p1.total_distance_km
+    );
+
+    // Total must equal the sum of the five speed-zone distances (the zones
+    // partition [0, 13] m/s, and distance now shares that plausibility gate).
+    let zone_sum = p1.walk_distance_km
+        + p1.jog_distance_km
+        + p1.run_distance_km
+        + p1.hsr_distance_km
+        + p1.sprint_distance_km;
+    assert!(
+        (p1.total_distance_km - zone_sum).abs() < 1e-6,
+        "total {} km should equal zone sum {} km",
+        p1.total_distance_km,
+        zone_sum
+    );
+
+    // The teleport must not leak into max speed either.
+    assert!(
+        p1.max_speed <= 13.0,
+        "max speed should be gated at 13 m/s, got {}",
+        p1.max_speed
+    );
+}
+
+#[test]
+fn tracking_qc_reports_rate_coverage_and_range() {
+    // Two players over 10 frames at 10 Hz. p1 present every frame; p2 present
+    // only on even frames (5/10 → 50% coverage, ~5 Hz effective).
+    let db = DuckDb::new();
+    db.connect(":memory:").expect("connect");
+    db.init_schema().expect("init_schema");
+
+    let mut frames = Vec::new();
+    for i in 0..10 {
+        let t = i as f64 * 0.1;
+        // Reuse the two-player frame, then drop p2 on odd frames below.
+        let mut f = frame(i, t, (i as f64, 5.0), (-(i as f64), -5.0));
+        if i % 2 == 1 {
+            f.players.retain(|p| p.player_id != "p2");
+        }
+        frames.push(f);
+    }
+    db.insert_tracking_data("qc_proj", &frames).expect("insert");
+
+    let qc = db.compute_tracking_qc("qc_proj").expect("qc");
+
+    assert_eq!(qc.total_frames, 10);
+    assert_eq!(qc.num_players, 2);
+    // 10 frames × p1 + 5 frames × p2 = 15 rows.
+    assert_eq!(qc.total_player_rows, 15);
+    assert!(
+        (qc.nominal_hz - 10.0).abs() < 1e-6,
+        "nominal Hz ~10, got {}",
+        qc.nominal_hz
+    );
+    assert_eq!(qc.out_of_order_frames, 0);
+    assert_eq!(qc.gap_count, 0);
+
+    let p1 = qc.players.iter().find(|p| p.player_id == "p1").unwrap();
+    let p2 = qc.players.iter().find(|p| p.player_id == "p2").unwrap();
+    assert!((p1.coverage_pct - 100.0).abs() < 1e-6);
+    assert!(
+        (p2.coverage_pct - 50.0).abs() < 1e-6,
+        "p2 coverage ~50%, got {}",
+        p2.coverage_pct
+    );
+    // Dataset coordinate range: p1 x ∈ [0,9]; p2 present only on even frames so
+    // its most-negative x is -8 (frame 8), not -9. y spans [-5, 5].
+    assert!(
+        (qc.min_x + 8.0).abs() < 1e-6 && (qc.max_x - 9.0).abs() < 1e-6,
+        "x range [{}, {}]",
+        qc.min_x,
+        qc.max_x
+    );
+    assert!((qc.min_y + 5.0).abs() < 1e-6 && (qc.max_y - 5.0).abs() < 1e-6);
+}
+
+#[test]
+fn physical_metrics_exclude_ai_tracking_rows() {
+    // Physical metrics treat CSV import as ground truth; AI-tracker rows
+    // (source='ai-raw') must not surface as extra players.
+    let db = DuckDb::new();
+    db.connect(":memory:").expect("connect");
+    db.init_schema().expect("init_schema");
+
+    let mut csv_frames = Vec::new();
+    for i in 0..5 {
+        csv_frames.push(frame(
+            i,
+            i as f64 * 0.1,
+            (i as f64, 0.0),
+            (-(i as f64), 0.0),
+        ));
+    }
+    db.insert_tracking_data("mm_proj", &csv_frames)
+        .expect("csv insert");
+
+    let ai_frames_src: Vec<TrackedFrame> = (0..3)
+        .map(|f| TrackedFrame {
+            frame_idx: f,
+            ts_ms: f * 40,
+            detections: (1..=4)
+                .map(|tid| TrackedDetection {
+                    track_id: Some(tid),
+                    cls: "player".into(),
+                    bbox: [10.0, 20.0, 30.0, 60.0],
+                    conf: 0.9,
+                    team: Some(0),
+                })
+                .collect(),
+        })
+        .collect();
+    let ai_frames: Vec<AiTrackedFrame> = ai_frames_src.iter().map(AiTrackedFrame::from).collect();
+    db.insert_ai_frames("mm_proj", "clip-A", &ai_frames)
+        .expect("ai insert");
+
+    let metrics = db
+        .compute_physical_metrics("mm_proj", None)
+        .expect("metrics");
+    assert_eq!(metrics.len(), 2, "only the two CSV players, no AI tracks");
+    assert!(
+        metrics.iter().all(|m| !m.player_id.contains("ai-track")),
+        "no ai-track player ids: {:?}",
+        metrics.iter().map(|m| &m.player_id).collect::<Vec<_>>()
+    );
+
+    // Team distance timeline is likewise CSV-only (2 real teams, no AI team).
+    let timeline = db
+        .compute_team_distance_timeline("mm_proj")
+        .expect("timeline");
+    assert!(
+        timeline
+            .iter()
+            .all(|t| t.team_id == "home" || t.team_id == "away"),
+        "timeline teams should be the CSV teams only: {:?}",
+        timeline.iter().map(|t| &t.team_id).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn tracking_qc_excludes_ai_tracking_rows() {
+    // tracking_frames holds both CSV-imported rows (source='csv') and AI-tracker
+    // output (source='ai-raw', synthetic `{video}::ai-track-N` ids, 0,0 coords).
+    // The Import Data Quality report must count only the CSV players.
+    let db = DuckDb::new();
+    db.connect(":memory:").expect("connect");
+    db.init_schema().expect("init_schema");
+
+    // 5 CSV frames, two real players.
+    let mut csv_frames = Vec::new();
+    for i in 0..5 {
+        csv_frames.push(frame(
+            i,
+            i as f64 * 0.1,
+            (i as f64, 5.0),
+            (-(i as f64), -5.0),
+        ));
+    }
+    db.insert_tracking_data("mix_proj", &csv_frames)
+        .expect("csv insert");
+
+    // AI-tracker rows for the same project: 3 synthetic tracks over 2 frames.
+    let ai_frames_src: Vec<TrackedFrame> = (0..2)
+        .map(|f| TrackedFrame {
+            frame_idx: f,
+            ts_ms: f * 40,
+            detections: (1..=3)
+                .map(|tid| TrackedDetection {
+                    track_id: Some(tid),
+                    cls: "player".into(),
+                    bbox: [10.0, 20.0, 30.0, 60.0],
+                    conf: 0.9,
+                    team: Some(0),
+                })
+                .collect(),
+        })
+        .collect();
+    let ai_frames: Vec<AiTrackedFrame> = ai_frames_src.iter().map(AiTrackedFrame::from).collect();
+    db.insert_ai_frames("mix_proj", "clip-A", &ai_frames)
+        .expect("ai insert");
+
+    let qc = db.compute_tracking_qc("mix_proj").expect("qc");
+
+    // Only the two CSV players — the three ai-track-* rows are excluded.
+    assert_eq!(qc.num_players, 2, "AI tracks must not appear in QC");
+    assert!(
+        qc.players.iter().all(|p| !p.player_id.contains("ai-track")),
+        "no ai-track player ids: {:?}",
+        qc.players.iter().map(|p| &p.player_id).collect::<Vec<_>>()
+    );
+    // CSV coordinate range is intact (not collapsed toward the 0,0 AI rows).
+    assert!((qc.max_x - 4.0).abs() < 1e-6 && (qc.max_y - 5.0).abs() < 1e-6);
 }
 
 #[test]

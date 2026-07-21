@@ -1,10 +1,31 @@
-import type { ArrowEffect, ArrowStyle } from '../types'
+import type { ArrowEffect, ArrowHead, ArrowStyle, Vec2Norm } from '../types'
 import type { VideoOverlayDimensions } from '../components/VideoOverlay'
 import { interpolateArrowAt } from '../lib/interpolation'
+import { withAlpha } from '../lib/hexColor'
+import { drawShineTrail, shinePhase } from './drawShine'
 import type { EffectDrawer } from './types'
 
+/** Linear blend of two normalized points at fraction `t`. */
+function lerpNorm(a: Vec2Norm, b: Vec2Norm, t: number): Vec2Norm {
+  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+}
+
+/** Point on a quadratic bézier (normalized control `p1`) at parameter `t`. */
+function quadPointNorm(
+  p0: Vec2Norm,
+  p1: Vec2Norm,
+  p2: Vec2Norm,
+  t: number
+): Vec2Norm {
+  const mt = 1 - t
+  return [
+    mt * mt * p0[0] + 2 * mt * t * p1[0] + t * t * p2[0],
+    mt * mt * p0[1] + 2 * mt * t * p1[1] + t * t * p2[1],
+  ]
+}
+
 const ARROW_HEAD_ANGLE = Math.PI / 7
-/** Curved bow magnitude as a fraction of shaft length (perpendicular offset). */
+/** Legacy 'curved' bow magnitude as a fraction of shaft length. */
 const CURVE_BOW = 0.18
 
 /**
@@ -18,17 +39,139 @@ export interface ArrowStroke {
   end: readonly [number, number]
   color: string
   width: number
-  /** Defaults to 'straight' so old persisted arrows render unchanged. */
+  /** LEGACY variant — resolved onto head/dashed/mid when those are unset. */
   style?: ArrowStyle
+  /** Arrowhead placement; default 'single'. */
+  head?: ArrowHead
+  /** Dashed shaft; default false. */
+  dashed?: boolean
+  /** Wavy ("dribble") shaft; default false. Overrides `mid`. */
+  wavy?: boolean
+  /** Curve control point (normalized). Absent = straight shaft. */
+  mid?: Vec2Norm
+}
+
+/** The resolved visual parameters an arrow renders with. */
+export interface ArrowLook {
+  head: ArrowHead
+  dashed: boolean
+  wavy: boolean
+  /** Normalized control point, or null for a straight shaft. Always null
+   *  when `wavy` (the dribble sine-wave supersedes a smooth curve). */
+  mid: Vec2Norm | null
+}
+
+/**
+ * Merge the split fields with the legacy `style` variant. Split fields win
+ * when present; a legacy 'curved' arrow synthesizes the same fixed bow the
+ * old drawer used, so persisted arrows render unchanged.
+ */
+export function resolveArrowLook(arrow: {
+  start: readonly [number, number]
+  end: readonly [number, number]
+  style?: ArrowStyle
+  head?: ArrowHead
+  dashed?: boolean
+  wavy?: boolean
+  mid?: Vec2Norm
+}): ArrowLook {
+  const head = arrow.head ?? (arrow.style === 'double' ? 'double' : 'single')
+  const dashed = arrow.dashed ?? arrow.style === 'dashed'
+  const wavy = arrow.wavy ?? false
+  let mid: Vec2Norm | null = wavy ? null : (arrow.mid ?? null)
+  if (!wavy && !mid && arrow.style === 'curved') {
+    mid = legacyCurveMid(arrow.start, arrow.end)
+  }
+  return { head, dashed, wavy, mid }
+}
+
+/** The fixed perpendicular bow the legacy 'curved' style rendered with. */
+export function legacyCurveMid(
+  start: readonly [number, number],
+  end: readonly [number, number]
+): Vec2Norm {
+  const dx = end[0] - start[0]
+  const dy = end[1] - start[1]
+  const len = Math.hypot(dx, dy)
+  if (len < 1e-6) return [start[0], start[1]]
+  return [
+    (start[0] + end[0]) / 2 + (-dy / len) * len * CURVE_BOW,
+    (start[1] + end[1]) / 2 + (dx / len) * len * CURVE_BOW,
+  ]
+}
+
+/** Arrowhead length in px — same size for every arrow shape. */
+function arrowHeadLen(width: number, len: number): number {
+  return Math.min(width * 4 + 6, len * 0.6)
+}
+
+/**
+ * Dribble (wavy) arrows stroke a touch thinner than their nominal width so the
+ * thick preset doesn't read as chunky against the straight arrow. The shaft
+ * stroke, the arrowhead, and the shine marker all size off this so they stay
+ * in proportion.
+ */
+const WAVY_WIDTH_SCALE = 0.82
+function wavyWidth(width: number): number {
+  return width * WAVY_WIDTH_SCALE
+}
+
+/**
+ * Build a sampler for a point along the dribble (wavy) shaft, parameter `t`
+ * in [0, 1] running from tail to head-base. Shared by the shaft stroke and
+ * the shine marker so the shine rides the same ripple (curving forward around
+ * the wave) instead of cutting straight across the chord. Exposes `cycles`
+ * so the stroke can pick a matching step count.
+ */
+function makeWavyShaft(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  width: number,
+  headLen: number,
+  hasEndHead: boolean
+): { cycles: number; at: (t: number) => [number, number] } {
+  const dx = x2 - x1
+  const dy = y2 - y1
+  const len = Math.hypot(dx, dy)
+  const ux = dx / len
+  const uy = dy / len
+  const nx = -uy
+  const ny = ux
+  const headBack = hasEndHead ? headLen * 0.9 : 0
+  const pathLen = Math.max(len - headBack, len * 0.2)
+  // Dribble reads as a small, tight ripple — kept smaller than the shaft so it
+  // looks like ball-carrying, not a big wave. An integer cycle count keeps both
+  // ends on the baseline.
+  const amp = Math.min(Math.max(len * 0.025, 3.5), Math.max(width * 2, 8))
+  const wavelength = Math.max(amp * 2.2, 9)
+  const cycles = Math.max(1, Math.round(pathLen / wavelength))
+  return {
+    cycles,
+    at: (t: number) => {
+      const along = t * pathLen
+      const wave = Math.sin(t * cycles * 2 * Math.PI) * amp
+      return [x1 + ux * along + nx * wave, y1 + uy * along + ny * wave]
+    },
+  }
 }
 
 /**
  * Effect-shape drawer entry point.  Internally interpolates `keyframes`
  * (if any) at `dctx.currentMs` so callers don't have to know about the
- * keyframe vocabulary.
+ * keyframe vocabulary. A curve control point rides along with the
+ * animated midpoint so the bend keeps its shape while the arrow moves.
  */
 export const drawArrow: EffectDrawer<ArrowEffect> = (ctx, effect, dctx) => {
   const { start, end } = interpolateArrowAt(effect, dctx.currentMs)
+  let mid = effect.mid
+  if (mid && (start !== effect.start || end !== effect.end)) {
+    const dx = (start[0] + end[0]) / 2 - (effect.start[0] + effect.end[0]) / 2
+    const dy = (start[1] + end[1]) / 2 - (effect.start[1] + effect.end[1]) / 2
+    mid = [mid[0] + dx, mid[1] + dy]
+  }
+  const reveal = dctx.reveal ?? 1
   strokeArrow(
     ctx,
     {
@@ -37,9 +180,99 @@ export const drawArrow: EffectDrawer<ArrowEffect> = (ctx, effect, dctx) => {
       color: effect.color,
       width: effect.width,
       style: effect.style,
+      head: effect.head,
+      dashed: effect.dashed,
+      wavy: effect.wavy,
+      mid,
     },
-    dctx.dims
+    dctx.dims,
+    reveal
   )
+
+  // Shine: a luminous trail that travels during playback, paused editing and
+  // deterministic burn-in export. The panel supplies the appropriate clock;
+  // the paused rAF keeps redrawing when the underlying video is static.
+  if (effect.shine && reveal >= 1) {
+    const { dims } = dctx
+    const t = shinePhase(dctx.animationMs ?? performance.now())
+    const x1 = start[0] * dims.width
+    const y1 = start[1] * dims.height
+    const x2 = end[0] * dims.width
+    const y2 = end[1] * dims.height
+    const look = resolveArrowLook({
+      start,
+      end,
+      style: effect.style,
+      head: effect.head,
+      dashed: effect.dashed,
+      wavy: effect.wavy,
+      mid: mid ?? undefined,
+    })
+    const len = Math.hypot(x2 - x1, y2 - y1)
+    // The glow tracks the actual stroked width, which is scaled down for the
+    // dribble shape (see wavyWidth) — so a thinner line gets a smaller shine.
+    const shineWidth = look.wavy ? wavyWidth(effect.width) : effect.width
+    let at: (progress: number) => readonly [number, number]
+    if (look.wavy && len >= 1) {
+      // Dribble: the shine rides the sine-wave shaft (curving forward around
+      // the ripple), sharing the exact sampler the shaft is stroked with.
+      const headLen = arrowHeadLen(shineWidth, len)
+      const shaft = makeWavyShaft(
+        x1,
+        y1,
+        x2,
+        y2,
+        shineWidth,
+        headLen,
+        look.head !== 'none'
+      )
+      at = shaft.at
+    } else if (look.mid) {
+      const cx = look.mid[0] * dims.width
+      const cy = look.mid[1] * dims.height
+      at = progress => {
+        const mt = 1 - progress
+        return [
+          mt * mt * x1 + 2 * mt * progress * cx + progress * progress * x2,
+          mt * mt * y1 + 2 * mt * progress * cy + progress * progress * y2,
+        ]
+      }
+    } else {
+      at = progress => [x1 + (x2 - x1) * progress, y1 + (y2 - y1) * progress]
+    }
+    drawShineTrail(ctx, at, t, effect.shine, shineWidth)
+  }
+}
+
+/**
+ * Stroke the current path as a broadcast-style layered shaft: dark keyline for
+ * separation from the pitch, saturated colour, then a narrow specular core.
+ */
+function strokePolishedPath(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  foreground: string | CanvasGradient
+): void {
+  ctx.save()
+  ctx.strokeStyle = 'rgba(9, 9, 11, 0.82)'
+  ctx.lineWidth = width + Math.max(2, width * 0.7)
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.5)'
+  ctx.shadowBlur = Math.max(2, width * 0.55)
+  ctx.shadowOffsetY = Math.max(1, width * 0.16)
+  ctx.stroke()
+
+  ctx.shadowColor = 'transparent'
+  ctx.shadowBlur = 0
+  ctx.shadowOffsetY = 0
+  ctx.strokeStyle = foreground
+  ctx.lineWidth = width
+  ctx.stroke()
+
+  ctx.globalCompositeOperation = 'screen'
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.2)'
+  ctx.lineWidth = Math.max(0.7, width * 0.18)
+  ctx.stroke()
+  ctx.restore()
 }
 
 /**
@@ -51,7 +284,8 @@ export const drawArrow: EffectDrawer<ArrowEffect> = (ctx, effect, dctx) => {
 export function strokeArrow(
   ctx: CanvasRenderingContext2D,
   arrow: ArrowStroke,
-  dims: VideoOverlayDimensions
+  dims: VideoOverlayDimensions,
+  reveal = 1
 ): void {
   const x1 = arrow.start[0] * dims.width
   const y1 = arrow.start[1] * dims.height
@@ -63,47 +297,122 @@ export function strokeArrow(
   const len = Math.hypot(dx, dy)
   if (len < 1) return
 
-  const style: ArrowStyle = arrow.style ?? 'straight'
-  const headLen = Math.min(arrow.width * 4 + 6, len * 0.6)
+  const look = resolveArrowLook(arrow)
+  const headLen = arrowHeadLen(arrow.width, len)
+
+  // Progressive draw-in: shorten the shaft to `reveal` of its length so the
+  // arrow grows from tail toward its tip, the head leading the growing point.
+  // Re-derive a *shorter* arrow and stroke it fully (reveal = 1) so dashing,
+  // head, and gradient stay consistent — for straight/curved shapes the tip
+  // rides the same path, so no shape pops in at the end. Wavy is truncated in
+  // place (below) since its ripple can't be recreated from endpoints alone.
+  if (reveal < 1 && !look.wavy) {
+    const p = Math.max(reveal, 0)
+    const end2 = look.mid
+      ? quadPointNorm(arrow.start, look.mid, arrow.end, p)
+      : lerpNorm(arrow.start, arrow.end, p)
+    const mid2 = look.mid ? lerpNorm(arrow.start, look.mid, p) : undefined
+    strokeArrow(
+      ctx,
+      {
+        start: arrow.start,
+        end: end2,
+        color: arrow.color,
+        width: arrow.width,
+        head: look.head,
+        dashed: look.dashed,
+        mid: mid2,
+      },
+      dims
+    )
+    return
+  }
+
+  // Streamline "speed" look: the shaft is solid but eases slightly from tail to
+  // head so the arrow still reads as motion toward its point. The floor stays
+  // high (0.75) — a near-transparent tail made the whole arrow look see-through.
+  const solidCol = withAlpha(arrow.color, 1)
+  const grad = ctx.createLinearGradient(x1, y1, x2, y2)
+  grad.addColorStop(0, withAlpha(arrow.color, 0.75))
+  grad.addColorStop(0.4, withAlpha(arrow.color, 0.9))
+  grad.addColorStop(1, solidCol)
+
+  const angle = Math.atan2(dy, dx)
+  const hasEndHead = look.head !== 'none'
+  const hasStartHead = look.head === 'double'
 
   ctx.save()
-  ctx.strokeStyle = arrow.color
-  ctx.fillStyle = arrow.color
-  ctx.lineWidth = arrow.width
   ctx.lineCap = 'round'
   ctx.lineJoin = 'round'
 
-  if (style === 'curved') {
-    drawCurvedShaft(ctx, x1, y1, x2, y2, dx, dy, len, headLen)
-    // Tangent at the endpoint points roughly along (end - control). For a
-    // symmetric bow, the tangent angle at `end` ≈ direction from control to
-    // end. We approximate using the straight-line angle for the head — looks
-    // close enough at typical bows.
-    drawArrowHead(ctx, x2, y2, Math.atan2(dy, dx), headLen)
+  if (look.wavy) {
+    // Dribble shaft: a sine wave along the chord, ending on the baseline so
+    // the arrowhead reads cleanly. Strokes a touch thinner than the nominal
+    // width (and a matching smaller head). The shine (drawArrow) rides the same
+    // sampler so the marker curves along this ripple.
+    const wWidth = wavyWidth(arrow.width)
+    const wHeadLen = arrowHeadLen(wWidth, len)
+    const shaft = makeWavyShaft(x1, y1, x2, y2, wWidth, wHeadLen, hasEndHead)
+    // Reveal in place: walk the same ripple but stop at `reveal`, keeping the
+    // sample density roughly constant so the growing wave stays smooth.
+    const p = Math.min(Math.max(reveal, 0), 1)
+    const steps = Math.max(2, Math.round(shaft.cycles * 18 * p))
+    if (look.dashed) ctx.setLineDash([wWidth * 2, wWidth * 1.6])
+    ctx.beginPath()
+    for (let i = 0; i <= steps; i++) {
+      const [bx, by] = shaft.at((i / steps) * p)
+      if (i === 0) ctx.moveTo(bx, by)
+      else ctx.lineTo(bx, by)
+    }
+    strokePolishedPath(ctx, wWidth, grad)
+    ctx.setLineDash([])
+    if (hasEndHead) {
+      if (p >= 1) {
+        drawArrowHead(ctx, x2, y2, angle, wHeadLen, solidCol, wWidth)
+      } else {
+        // Head rides the growing tip, aimed along the local wave tangent.
+        const [tx, ty] = shaft.at(p)
+        const [bx, by] = shaft.at(Math.max(p - 0.02, 0))
+        drawArrowHead(
+          ctx,
+          tx,
+          ty,
+          Math.atan2(ty - by, tx - bx),
+          wHeadLen,
+          solidCol,
+          wWidth
+        )
+      }
+    }
   } else {
-    if (style === 'dashed') {
+    // Every straight/curved arrow strokes at a constant width (no taper), so
+    // the shaft reads as one uniform line. The colour still fades from tail to
+    // head for the streamline "speed" look; only the thickness is constant.
+    const cx = look.mid ? look.mid[0] * dims.width : 0
+    const cy = look.mid ? look.mid[1] * dims.height : 0
+    const endAngle = look.mid ? Math.atan2(y2 - cy, x2 - cx) : angle
+    const startAngle = look.mid ? Math.atan2(y1 - cy, x1 - cx) : angle + Math.PI
+    const shaftBack = headLen * 0.55
+    const ex = hasEndHead ? x2 - Math.cos(endAngle) * shaftBack : x2
+    const ey = hasEndHead ? y2 - Math.sin(endAngle) * shaftBack : y2
+    const sx = hasStartHead ? x1 - Math.cos(startAngle) * shaftBack : x1
+    const sy = hasStartHead ? y1 - Math.sin(startAngle) * shaftBack : y1
+    if (look.dashed) {
       ctx.setLineDash([
         Math.max(4, arrow.width * 2),
         Math.max(3, arrow.width * 1.6),
       ])
     }
-    const shaftBack = headLen * 0.55
-    const sx = x2 - (dx / len) * shaftBack
-    const sy = y2 - (dy / len) * shaftBack
-    // Pull the shaft IN from both ends when double-headed so heads sit cleanly.
-    const sx1 = style === 'double' ? x1 + (dx / len) * shaftBack : x1
-    const sy1 = style === 'double' ? y1 + (dy / len) * shaftBack : y1
     ctx.beginPath()
-    ctx.moveTo(sx1, sy1)
-    ctx.lineTo(sx, sy)
-    ctx.stroke()
+    ctx.moveTo(sx, sy)
+    if (look.mid) ctx.quadraticCurveTo(cx, cy, ex, ey)
+    else ctx.lineTo(ex, ey)
+    strokePolishedPath(ctx, arrow.width, grad)
     ctx.setLineDash([])
-
-    const angle = Math.atan2(dy, dx)
-    drawArrowHead(ctx, x2, y2, angle, headLen)
-    if (style === 'double') {
-      drawArrowHead(ctx, x1, y1, angle + Math.PI, headLen)
-    }
+    if (hasEndHead)
+      drawArrowHead(ctx, x2, y2, endAngle, headLen, solidCol, arrow.width)
+    if (hasStartHead)
+      drawArrowHead(ctx, x1, y1, startAngle, headLen, solidCol, arrow.width)
   }
   ctx.restore()
 }
@@ -113,7 +422,9 @@ function drawArrowHead(
   x: number,
   y: number,
   angle: number,
-  headLen: number
+  headLen: number,
+  fillStyle: string | CanvasGradient,
+  shaftWidth: number
 ) {
   ctx.beginPath()
   ctx.moveTo(x, y)
@@ -126,35 +437,9 @@ function drawArrowHead(
     y - headLen * Math.sin(angle + ARROW_HEAD_ANGLE)
   )
   ctx.closePath()
+  ctx.fillStyle = fillStyle
   ctx.fill()
-}
-
-function drawCurvedShaft(
-  ctx: CanvasRenderingContext2D,
-  x1: number,
-  y1: number,
-  x2: number,
-  y2: number,
-  dx: number,
-  dy: number,
-  len: number,
-  headLen: number
-) {
-  // Perpendicular unit vector — bows the curve consistently to one side
-  // (right of the start→end direction).
-  const px = -dy / len
-  const py = dx / len
-  const bow = len * CURVE_BOW
-  const midX = (x1 + x2) / 2 + px * bow
-  const midY = (y1 + y2) / 2 + py * bow
-
-  // Stop short of the endpoint so the arrowhead fits cleanly.
-  const shaftBack = headLen * 0.55
-  const ex = x2 - (dx / len) * shaftBack
-  const ey = y2 - (dy / len) * shaftBack
-
-  ctx.beginPath()
-  ctx.moveTo(x1, y1)
-  ctx.quadraticCurveTo(midX, midY, ex, ey)
+  ctx.strokeStyle = 'rgba(9, 9, 11, 0.88)'
+  ctx.lineWidth = Math.max(1.25, shaftWidth * 0.38)
   ctx.stroke()
 }

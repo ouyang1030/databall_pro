@@ -1,0 +1,532 @@
+//! Video decode via the bundled FFmpeg binary — the native replacement for
+//! the sidecar's PyAV `_sample_frame` (single frame) and `VideoSource`
+//! (streaming, phase 2).
+//!
+//! Layering: this module takes the ffmpeg path as a *parameter* (resolved by
+//! the command layer via `commands::video::get_ffmpeg_path`) so the inference
+//! crate never depends upward on Tauri state.
+
+use std::io::{BufRead, BufReader, Read};
+use std::path::Path;
+use std::process::{Child, ChildStdout, Command, Stdio};
+use std::sync::mpsc;
+use std::time::Duration;
+
+use super::frame::BgrFrame;
+use super::{InferenceError, InferenceResult};
+
+/// Long-edge cap for the streaming decoder — matches the Python
+/// `VideoSource.DEFAULT_TARGET_MAX_DIM` and, more importantly, the detector's
+/// training pipeline (1920×1080 → straight resize to 1288²). Lowering this
+/// inserts an extra stretch between training and inference and produces
+/// pole-shaped bboxes; raising it just wastes decode bandwidth.
+pub const DEFAULT_TARGET_MAX_DIM: usize = 1920;
+
+/// Mean BGR value below this ⇒ treat the frame as a black leader and keep
+/// scanning (same threshold as the Python `_BLACK_MEAN_THRESH`).
+const BLACK_MEAN_THRESHOLD: f64 = 12.0;
+/// How many frames to scan past `time_ms` for a non-black one. Lower than the
+/// Python 150: each 1080p BGR frame is ~6 MB of pipe traffic, and clips whose
+/// first 30 frames are all black are covered by the brightest-frame fallback.
+const MAX_SCAN_FRAMES: usize = 30;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct VideoProbe {
+    pub width: usize,
+    pub height: usize,
+    /// 0.0 when the stream line carries no fps (callers must fall back).
+    pub fps: f64,
+    /// 0.0 when unknown.
+    pub duration_s: f64,
+}
+
+/// Probe a video's dimensions / fps / duration by parsing `ffmpeg -i` stream
+/// metadata. (ffprobe isn't bundled with the app; ffmpeg prints the same
+/// stream line.)
+pub fn probe(ffmpeg: &Path, video_path: &Path) -> InferenceResult<VideoProbe> {
+    let output = Command::new(ffmpeg)
+        .args(["-hide_banner", "-i"])
+        .arg(video_path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|e| InferenceError::Video(format!("failed to spawn ffmpeg probe: {e}")))?;
+    // `ffmpeg -i` with no output exits non-zero by design; only the parsed
+    // stderr matters.
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if let Some(probe) = parse_probe(&stderr) {
+        return Ok(probe);
+    }
+    // No parseable stream line. This is almost always ffmpeg itself failing to
+    // run (a broken install — e.g. a `brew upgrade` leaving ffmpeg linked
+    // against a missing dylib), NOT a bad video. Surface ffmpeg's own words so
+    // the real cause is visible instead of a misleading "bad video" message.
+    let looks_like_launch_failure = !stderr.contains("Video:")
+        && (stderr.contains("dyld")
+            || stderr.contains("Library not loaded")
+            || stderr.contains("image not found")
+            || stderr.trim().is_empty());
+    let detail: String = stderr
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .take(3)
+        .collect::<Vec<_>>()
+        .join(" | ");
+    Err(InferenceError::Video(if looks_like_launch_failure {
+        format!(
+            "ffmpeg failed to run (broken install?) — reinstall it (e.g. `brew reinstall ffmpeg`). \
+             ffmpeg said: {}",
+            if detail.is_empty() { "<no output>" } else { &detail }
+        )
+    } else {
+        format!(
+            "could not parse video info for {} — ffmpeg said: {detail}",
+            video_path.display()
+        )
+    }))
+}
+
+/// Extract `WxH` (+ fps, duration) from ffmpeg stream-info lines, e.g.
+/// `Stream #0:0(und): Video: h264 (High) ..., 1920x1080 [SAR 1:1 ...], 25 fps`.
+/// Only `Video:` lines are considered for dimensions/fps so an audio stream
+/// can't confuse it.
+fn parse_probe(ffmpeg_stderr: &str) -> Option<VideoProbe> {
+    let dims = regex::Regex::new(r"(\d{2,5})x(\d{2,5})").expect("static regex");
+    let fps_re = regex::Regex::new(r"([\d.]+) fps").expect("static regex");
+    let dur_re =
+        regex::Regex::new(r"Duration: (\d+):(\d{2}):(\d{2}(?:\.\d+)?)").expect("static regex");
+
+    let mut duration_s = 0.0;
+    if let Some(c) = dur_re.captures(ffmpeg_stderr) {
+        let h: f64 = c[1].parse().unwrap_or(0.0);
+        let m: f64 = c[2].parse().unwrap_or(0.0);
+        let s: f64 = c[3].parse().unwrap_or(0.0);
+        duration_s = h * 3600.0 + m * 60.0 + s;
+    }
+
+    for line in ffmpeg_stderr.lines() {
+        if !line.contains("Video:") {
+            continue;
+        }
+        for capture in dims.captures_iter(line) {
+            let width: usize = capture[1].parse().ok()?;
+            let height: usize = capture[2].parse().ok()?;
+            // Skip false positives like "0x1234" hex-ish tags: real video
+            // dimensions are even and ≥ 64 in practice.
+            if width >= 64 && height >= 64 {
+                let fps = fps_re
+                    .captures(line)
+                    .and_then(|c| c[1].parse::<f64>().ok())
+                    .unwrap_or(0.0);
+                return Some(VideoProbe {
+                    width,
+                    height,
+                    fps,
+                    duration_s,
+                });
+            }
+        }
+    }
+    None
+}
+
+/// Decode one *non-black* frame near `time_ms`, scanning forward up to
+/// [`MAX_SCAN_FRAMES`] frames (clips often open on a black cover/leader that
+/// would make every calibration strategy fail). If every scanned frame is
+/// black, the brightest one is returned so the caller still gets *something*.
+pub fn sample_frame(ffmpeg: &Path, video_path: &Path, time_ms: i64) -> InferenceResult<BgrFrame> {
+    let VideoProbe { width, height, .. } = probe(ffmpeg, video_path)?;
+    let frame_bytes = width * height * 3;
+    let seek_seconds = (time_ms.max(0) as f64) / 1000.0;
+
+    let mut child = Command::new(ffmpeg)
+        .arg("-hide_banner")
+        .args(["-v", "error"])
+        // -ss before -i = keyframe-fast seek, matching the PyAV behavior.
+        .args(["-ss", &format!("{seek_seconds:.3}")])
+        .arg("-i")
+        .arg(video_path)
+        .args(["-frames:v", &MAX_SCAN_FRAMES.to_string()])
+        .args(["-f", "rawvideo", "-pix_fmt", "bgr24", "-"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| InferenceError::Video(format!("failed to spawn ffmpeg decode: {e}")))?;
+
+    let mut stdout = child
+        .stdout
+        .take()
+        .expect("stdout is piped by construction");
+
+    let mut brightest: Option<(f64, BgrFrame)> = None;
+    let mut result = None;
+    for _ in 0..MAX_SCAN_FRAMES {
+        let mut buffer = vec![0u8; frame_bytes];
+        if let Err(err) = stdout.read_exact(&mut buffer) {
+            // Short clip / EOF mid-scan: fall through to the brightest frame.
+            log::debug!("native inference: frame scan ended early: {err}");
+            break;
+        }
+        let frame = BgrFrame::new(width, height, buffer).map_err(InferenceError::Video)?;
+        let mean = frame.mean_intensity();
+        if mean >= BLACK_MEAN_THRESHOLD {
+            result = Some(frame);
+            break;
+        }
+        if brightest.as_ref().is_none_or(|(m, _)| mean > *m) {
+            brightest = Some((mean, frame));
+        }
+    }
+
+    // Stop decoding as soon as we have what we need; reap the child so it
+    // never outlives us as a zombie.
+    let _ = child.kill();
+    let _ = child.wait();
+
+    match result.or(brightest.map(|(_, f)| f)) {
+        Some(frame) => Ok(frame),
+        None => Err(InferenceError::Video(format!(
+            "no frame decoded from {} at {time_ms} ms",
+            video_path.display()
+        ))),
+    }
+}
+
+/// Pick the cheapest decode source for an inference pass: the clip's playback
+/// **proxy** (`<projectDir>/proxies/<stem>.proxy.mp4`) when a fresh one exists,
+/// else the original. Returns `(decode_path, source_override)` where
+/// `source_override` is `Some(original_dims)` only when decoding a proxy — that
+/// keeps [`FrameStream`] outputs in source-pixel space. Decoding a ~1080p proxy
+/// instead of 4K is the dominant per-frame cost for tracking + calibration.
+pub fn resolve_decode_source(
+    ffmpeg: &Path,
+    clip_path: &Path,
+) -> (std::path::PathBuf, Option<(usize, usize)>) {
+    let source_dims = probe(ffmpeg, clip_path).ok().map(|p| (p.width, p.height));
+    // The proxy sits at `<clip>/../../proxies/<stem>.proxy.mp4` (clips live under
+    // `<projectDir>/clips/`). Only use it when we also know the source dims.
+    let proxy = clip_path.parent().and_then(|p| p.parent()).map(|proj| {
+        let stem = clip_path
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| "clip".into());
+        proj.join("proxies").join(format!("{stem}.proxy.mp4"))
+    });
+    match (source_dims, proxy) {
+        (Some(dims), Some(px)) if px.exists() && proxy_newer_than(&px, clip_path) => {
+            (px, Some(dims))
+        }
+        _ => (clip_path.to_path_buf(), None),
+    }
+}
+
+fn proxy_newer_than(proxy: &Path, source: &Path) -> bool {
+    let (Ok(pm), Ok(sm)) = (
+        std::fs::metadata(proxy).and_then(|m| m.modified()),
+        std::fs::metadata(source).and_then(|m| m.modified()),
+    ) else {
+        return false;
+    };
+    pm >= sm
+}
+
+// ─── Streaming decoder (phase 2) ────────────────────────────────────────────
+
+/// One decoded, downscaled frame from a [`FrameStream`].
+pub struct StreamFrame {
+    /// Output index (after frame skipping) — what checkpoint code keys on.
+    pub index: u64,
+    /// Source presentation time in ms (from ffmpeg `showinfo`; falls back to
+    /// `index * frame_skip / fps` when pts aren't available).
+    pub ts_ms: i64,
+    pub image: BgrFrame,
+    /// `source_dim / processed_dim` — multiply detector output by this to get
+    /// source-space pixels (the calibration's coordinate system).
+    pub scale: f64,
+}
+
+/// Streaming FFmpeg rawvideo decoder with frame skipping and a long-edge
+/// downscale — the native replacement for the Python `VideoSource`.
+///
+/// Frame skipping and scaling run inside ffmpeg
+/// (`select=not(mod(n\,K)),scale=…`), so skipped frames never cross the pipe
+/// and never pay the scale cost. Per-frame source timestamps come from a
+/// `showinfo` filter appended to the chain, parsed off stderr on a helper
+/// thread; if that parsing ever yields nothing (ffmpeg build differences) the
+/// stream degrades to constant-fps timestamps instead of stalling.
+pub struct FrameStream {
+    child: Child,
+    stdout: ChildStdout,
+    pts_rx: mpsc::Receiver<f64>,
+    pts_fallback: bool,
+    probe: VideoProbe,
+    processed_w: usize,
+    processed_h: usize,
+    scale: f64,
+    frame_skip: u32,
+    index: u64,
+}
+
+impl FrameStream {
+    /// Open a decoding stream.
+    ///
+    /// `source_override` carries the ORIGINAL clip's dimensions when
+    /// `video_path` is a lower-resolution **proxy** we decode for speed: the
+    /// emitted `StreamFrame.scale` then maps processed pixels → *source* pixels
+    /// (the calibration's coordinate space) instead of proxy pixels, so every
+    /// downstream consumer keeps working unchanged. `None` = `video_path` is
+    /// the source itself (scale derived from it, the original behavior).
+    pub fn open(
+        ffmpeg: &Path,
+        video_path: &Path,
+        frame_skip: u32,
+        target_max_dim: usize,
+        source_override: Option<(usize, usize)>,
+    ) -> InferenceResult<Self> {
+        let probe = probe(ffmpeg, video_path)?;
+        let frame_skip = frame_skip.max(1);
+        let target_max_dim = target_max_dim.max(360);
+
+        // Downscale factor applied to the *decoded* file (proxy or source).
+        let long_axis = probe.width.max(probe.height);
+        let decode_scale = if long_axis > target_max_dim {
+            long_axis as f64 / target_max_dim as f64
+        } else {
+            1.0
+        };
+        let processed_w = (probe.width as f64 / decode_scale).round() as usize;
+        let processed_h = (probe.height as f64 / decode_scale).round() as usize;
+
+        // `scale`: processed pixels → SOURCE pixels. For a proxy that's
+        // source_long / processed_long; otherwise it's just `decode_scale`.
+        let scale = match source_override {
+            Some((sw, sh)) if sw > 0 && sh > 0 && processed_w.max(processed_h) > 0 => {
+                sw.max(sh) as f64 / processed_w.max(processed_h) as f64
+            }
+            _ => decode_scale,
+        };
+
+        let mut filters: Vec<String> = Vec::new();
+        if frame_skip > 1 {
+            filters.push(format!("select=not(mod(n\\,{frame_skip}))"));
+        }
+        if decode_scale != 1.0 {
+            filters.push(format!("scale={processed_w}:{processed_h}"));
+        }
+        filters.push("showinfo".into());
+
+        let mut child = Command::new(ffmpeg)
+            .arg("-hide_banner")
+            .arg("-nostats")
+            // showinfo logs at info level; the stderr thread filters the rest.
+            .args(["-v", "info"])
+            .arg("-i")
+            .arg(video_path)
+            .args(["-an", "-sn", "-dn"])
+            .args(["-vf", &filters.join(",")])
+            .args(["-vsync", "0"])
+            .args(["-f", "rawvideo", "-pix_fmt", "bgr24", "-"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| InferenceError::Video(format!("failed to spawn ffmpeg stream: {e}")))?;
+
+        let stdout = child
+            .stdout
+            .take()
+            .expect("stdout is piped by construction");
+        let stderr = child
+            .stderr
+            .take()
+            .expect("stderr is piped by construction");
+
+        // Drain stderr on a thread: forward each showinfo pts_time, discard
+        // the rest (an undrained pipe would deadlock ffmpeg at ~64 KB).
+        let (pts_tx, pts_rx) = mpsc::channel::<f64>();
+        std::thread::spawn(move || {
+            let pts_re = regex::Regex::new(r"pts_time:([0-9.eE+-]+)").expect("static regex");
+            for line in BufReader::new(stderr).lines() {
+                let Ok(line) = line else { break };
+                if !line.contains("showinfo") {
+                    continue;
+                }
+                if let Some(c) = pts_re.captures(&line) {
+                    if let Ok(pts) = c[1].parse::<f64>() {
+                        if pts_tx.send(pts).is_err() {
+                            break; // receiver gone — stream dropped
+                        }
+                    }
+                }
+            }
+        });
+
+        Ok(Self {
+            child,
+            stdout,
+            pts_rx,
+            pts_fallback: false,
+            probe,
+            processed_w,
+            processed_h,
+            scale,
+            frame_skip,
+            index: 0,
+        })
+    }
+
+    pub fn probe(&self) -> VideoProbe {
+        self.probe
+    }
+
+    /// Best-effort count of frames this stream will yield, for progress UI.
+    /// 0 when unknown.
+    pub fn total_frames_estimate(&self) -> u64 {
+        if self.probe.fps <= 0.0 || self.probe.duration_s <= 0.0 {
+            return 0;
+        }
+        ((self.probe.duration_s * self.probe.fps) / self.frame_skip as f64) as u64
+    }
+
+    fn next_ts_ms(&mut self) -> i64 {
+        if !self.pts_fallback {
+            match self.pts_rx.recv_timeout(Duration::from_secs(2)) {
+                Ok(pts_s) => return (pts_s * 1000.0).round() as i64,
+                Err(_) => {
+                    log::warn!(
+                        "FrameStream: no showinfo pts (ffmpeg build?); falling back to constant-fps timestamps"
+                    );
+                    self.pts_fallback = true;
+                }
+            }
+        }
+        let fps = if self.probe.fps > 0.0 {
+            self.probe.fps
+        } else {
+            25.0
+        };
+        ((self.index * self.frame_skip as u64) as f64 / fps * 1000.0).round() as i64
+    }
+}
+
+impl Iterator for FrameStream {
+    type Item = InferenceResult<StreamFrame>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let frame_bytes = self.processed_w * self.processed_h * 3;
+        let mut buffer = vec![0u8; frame_bytes];
+        match self.stdout.read_exact(&mut buffer) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return None,
+            Err(e) => return Some(Err(InferenceError::Video(format!("frame read: {e}")))),
+        }
+        let image = match BgrFrame::new(self.processed_w, self.processed_h, buffer) {
+            Ok(f) => f,
+            Err(e) => return Some(Err(InferenceError::Video(e))),
+        };
+        let ts_ms = self.next_ts_ms();
+        let frame = StreamFrame {
+            index: self.index,
+            ts_ms,
+            image,
+            scale: self.scale,
+        };
+        self.index += 1;
+        Some(Ok(frame))
+    }
+}
+
+impl Drop for FrameStream {
+    fn drop(&mut self) {
+        // Cancellation path: the consumer just drops the stream mid-iteration.
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TYPICAL_STDERR: &str = "\
+Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'match.mp4':
+  Duration: 00:45:02.12, start: 0.000000, bitrate: 8000 kb/s
+  Stream #0:0(und): Video: h264 (High) (avc1 / 0x31637661), yuv420p, 1920x1080 [SAR 1:1 DAR 16:9], 7800 kb/s, 25 fps, 25 tbr, 90k tbn (default)
+  Stream #0:1(und): Audio: aac (LC) (mp4a / 0x6134706D), 48000 Hz, stereo, fltp, 192 kb/s (default)";
+
+    #[test]
+    fn parses_dimensions_fps_duration_from_typical_ffmpeg_stderr() {
+        let p = parse_probe(TYPICAL_STDERR).unwrap();
+        assert_eq!((p.width, p.height), (1920, 1080));
+        assert!((p.fps - 25.0).abs() < 1e-9);
+        assert!((p.duration_s - (45.0 * 60.0 + 2.12)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn ignores_audio_lines_and_small_matches() {
+        let stderr = "Stream #0:1: Audio: aac, 48000 Hz\nStream #0:0: Video: hevc (hvc1 / 0x31637668), yuv420p(tv), 3840x2160, 29.97 fps";
+        let p = parse_probe(stderr).unwrap();
+        assert_eq!((p.width, p.height), (3840, 2160));
+        assert!((p.fps - 29.97).abs() < 1e-9);
+        assert_eq!(p.duration_s, 0.0);
+    }
+
+    #[test]
+    fn returns_none_without_video_stream() {
+        assert!(parse_probe("Stream #0:0: Audio: mp3").is_none());
+        assert!(parse_probe("").is_none());
+    }
+
+    /// The source-override scale must map processed (proxy) pixels back to the
+    /// ORIGINAL source resolution, so downstream boxes/corners stay in source
+    /// space regardless of which file was decoded. This mirrors the
+    /// computation in `FrameStream::open` (kept in sync deliberately).
+    fn scale_for(
+        decoded: (usize, usize),
+        target_max_dim: usize,
+        source_override: Option<(usize, usize)>,
+    ) -> f64 {
+        let long_axis = decoded.0.max(decoded.1);
+        let decode_scale = if long_axis > target_max_dim {
+            long_axis as f64 / target_max_dim as f64
+        } else {
+            1.0
+        };
+        let processed_w = (decoded.0 as f64 / decode_scale).round() as usize;
+        let processed_h = (decoded.1 as f64 / decode_scale).round() as usize;
+        match source_override {
+            Some((sw, sh)) if sw > 0 && sh > 0 && processed_w.max(processed_h) > 0 => {
+                sw.max(sh) as f64 / processed_w.max(processed_h) as f64
+            }
+            _ => decode_scale,
+        }
+    }
+
+    #[test]
+    fn proxy_decode_scale_recovers_source_pixels() {
+        // Decoding a 1920×1080 proxy of a 3840×2160 source: outputs must scale
+        // back to 4K (×2), same as decoding the 4K source directly.
+        let via_proxy = scale_for((1920, 1080), 1920, Some((3840, 2160)));
+        let via_source = scale_for((3840, 2160), 1920, None);
+        assert!((via_proxy - 2.0).abs() < 1e-9, "proxy scale {via_proxy}");
+        assert!((via_source - 2.0).abs() < 1e-9, "source scale {via_source}");
+    }
+
+    #[test]
+    fn no_override_keeps_legacy_scale() {
+        // 1080p source, no proxy: scale is identity (unchanged behavior).
+        assert!((scale_for((1920, 1080), 1920, None) - 1.0).abs() < 1e-9);
+        // A degenerate override is ignored (falls back to decode scale).
+        assert!((scale_for((1920, 1080), 1920, Some((0, 0))) - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn proxy_decode_scale_handles_1440p_source() {
+        // 2560×1440 source → proxy capped at 1920×1080; ×(2560/1920).
+        let s = scale_for((1920, 1080), 1920, Some((2560, 1440)));
+        assert!((s - 2560.0 / 1920.0).abs() < 1e-9, "{s}");
+    }
+}

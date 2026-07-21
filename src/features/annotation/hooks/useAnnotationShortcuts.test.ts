@@ -5,6 +5,7 @@ import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
 import { useProjectStore } from '@/shared/stores/projectStore'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
+import { useUIStore } from '@/store/ui-store'
 
 // Mock toast
 vi.mock('sonner', () => ({
@@ -59,6 +60,43 @@ describe('useAnnotationShortcuts', () => {
       addAnnotation: vi.fn(),
       updateAnnotation: vi.fn(),
     })
+
+    useUIStore.setState({ commandPaletteOpen: false })
+  })
+
+  it('ignores shortcut keys pressed with a modifier (e.g. ⌘K)', () => {
+    // A code-window button bound to "k" must not fire an annotation when the
+    // user presses ⌘K to open the command palette.
+    const btnK = makeButton('KeyK', 'k', 'Phase C', 'Sub C')
+    useCodeWindowStore.setState(state => ({
+      layout: {
+        version: '1.0',
+        buttons: [...(state.layout?.buttons ?? []), btnK],
+      },
+      shortcuts: { ...state.shortcuts, k: btnK as any },
+    }))
+
+    renderHook(() => useAnnotationShortcuts())
+    const addSpy = useAnnotationStore.getState().addAnnotation
+
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'k', metaKey: true })
+    )
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'q', ctrlKey: true })
+    )
+
+    expect(addSpy).not.toHaveBeenCalled()
+  })
+
+  it('suppresses shortcuts while the command palette is open', () => {
+    useUIStore.setState({ commandPaletteOpen: true })
+    renderHook(() => useAnnotationShortcuts())
+    const addSpy = useAnnotationStore.getState().addAnnotation
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'q' }))
+
+    expect(addSpy).not.toHaveBeenCalled()
   })
 
   it('triggers annotation creation on shortcut key press', () => {

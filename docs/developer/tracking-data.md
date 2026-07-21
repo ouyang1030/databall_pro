@@ -154,8 +154,8 @@ The 2D Pitch Panel supports dynamic visual overlays computed directly from playe
 ### 2. Voronoi Diagram
 
 - **Algorithm:** Sutherland-Hodgman polygon clipping (each cell starts as the pitch bounding box and is clipped by the perpendicular bisector against every other player) implemented in `src/features/pitch/utils/voronoi.ts`.
-- **Exclusion:** Goalkeepers are excluded from the Voronoi cell calculation.
-- **Visuals:** Pitch is segmented into cells closest to each field player, colored by team at low opacity (`0.15`) with thin black borders (`rgba(0, 0, 0, 0.4)`), and clipped to the field dimensions ($105\text{m} \times 68\text{m}$).
+- **Inclusion:** Goalkeepers are included in the Voronoi cell calculation.
+- **Visuals:** Pitch is segmented into cells closest to each player, colored by team at low opacity (`0.15`) with thin black borders (`rgba(0, 0, 0, 0.4)`), and clipped to the field dimensions ($105\text{m} \times 68\text{m}$).
 - **Per-frame cost:** `clipPolygon` runs $\sim n\,(n-1)$ times per frame (~380 for 22 players) at ~60 fps, so it is kept allocation-light: the half-plane side test (`onPiSide`) and bisector-intersection (`bisectorIntersection`) are **module-level pure functions**, not closures re-created on every call, and each vertex's inside/outside test is computed once and carried to the next edge. Benchmarked at ~15 µs/frame for a full 22-player pitch.
 
 ### 3. Player Velocity Trails

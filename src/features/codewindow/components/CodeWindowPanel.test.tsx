@@ -23,6 +23,8 @@ const {
     setPending: vi.fn(),
     clearPending: vi.fn(),
     selectedButtonId: null,
+    selectedButtonIds: [],
+    deleteSelectedButtons: vi.fn(),
   }
   const projectState = {
     currentProject: {
@@ -176,5 +178,65 @@ describe('CodeWindowPanel keyboard controls', () => {
     expect(
       screen.getByText('Open a project to use Code Window')
     ).toBeInTheDocument()
+  })
+})
+
+describe('CodeWindowPanel edit mode alignments', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    projectState.currentProject = {
+      id: 'p1',
+      name: 'Test',
+      projectDir: '/proj',
+      videoPath: '/v.mp4',
+    } as any
+    codeWindowState.isEditMode = true
+    codeWindowState.selectedButtonIds = ['b1', 'b2']
+    codeWindowState.layout = {
+      version: '1.0',
+      buttons: [
+        {
+          id: 'b1',
+          label: 'B1',
+          x: 10,
+          y: 10,
+          width: 10,
+          height: 10,
+          color: '#f00',
+          category: 'A',
+          subcategory: null,
+          parentId: null,
+          shortcut: null,
+          zIndex: 0,
+        },
+        {
+          id: 'b2',
+          label: 'B2',
+          x: 20,
+          y: 20,
+          width: 10,
+          height: 10,
+          color: '#0f0',
+          category: 'B',
+          subcategory: null,
+          parentId: null,
+          shortcut: null,
+          zIndex: 0,
+        },
+      ],
+    }
+  })
+
+  it('renders alignment menu when multiple buttons are selected', () => {
+    render(<CodeWindowPanel />)
+    expect(screen.getByText('Align / Tidy')).toBeInTheDocument()
+    expect(screen.getByText('2')).toBeInTheDocument()
+  })
+
+  it('triggers deleteSelectedButtons on Backspace in edit mode', () => {
+    codeWindowState.deleteSelectedButtons = vi.fn()
+    render(<CodeWindowPanel />)
+    fireEvent.keyDown(window, { key: 'Backspace' })
+    expect(codeWindowState.deleteSelectedButtons).toHaveBeenCalledTimes(1)
   })
 })

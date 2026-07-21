@@ -1,0 +1,68 @@
+import { colorWithAlpha, withAlpha } from '../lib/hexColor'
+import {
+  localGroundScale,
+  normToFieldM,
+  type Homography,
+} from '../lib/projection'
+import type { Vec2Norm } from '../types'
+import { sourceDims, type DrawContext } from './types'
+
+/** Vertical squash of the ground ellipse — mimics perspective foreshortening so
+ *  the ring reads as lying flat on the pitch rather than facing the camera. */
+export const RING_FORESHORTEN = 0.35
+
+/**
+ * Horizontal radius (px) of a ground ring of `radiusM` pitch metres centred at
+ * the normalized `center`. Perspective-correct through the per-clip calibration
+ * (`localGroundScale` → canvas px/metre at that point) so a ring near the camera
+ * is big and one far away small; falls back to a fixed screen fraction that
+ * still scales with `radiusM` when the clip is uncalibrated. Shared by the
+ * spotlight and linked-rings drawers so their rings match.
+ */
+export function groundRingRadiusPx(
+  center: Vec2Norm,
+  radiusM: number,
+  dctx: DrawContext
+): number {
+  const { dims, calibration } = dctx
+  const src = sourceDims(dctx)
+  if (calibration && src) {
+    const fieldM = normToFieldM(
+      center,
+      calibration.homography as Homography,
+      src
+    )
+    if (fieldM) {
+      const scale = localGroundScale(
+        fieldM,
+        calibration.inverseHomography as Homography,
+        src,
+        dims
+      )
+      const rx = radiusM * scale
+      if (rx > 0) return rx
+    }
+  }
+  const minSide = Math.min(dims.width, dims.height)
+  return Math.min(Math.max(minSide * 0.03 * radiusM, 14), minSide * 0.25)
+}
+
+/** Paint a translucent-filled, crisp-stroked ground ellipse at pixel centre
+ *  (`cx`,`cy`) with horizontal radius `rx`. */
+export function strokeGroundRing(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  rx: number,
+  color: string
+): void {
+  ctx.save()
+  ctx.beginPath()
+  ctx.ellipse(cx, cy, rx, rx * RING_FORESHORTEN, 0, 0, Math.PI * 2)
+  ctx.fillStyle = colorWithAlpha(color, 0.22)
+  ctx.fill()
+  ctx.lineWidth = Math.max(2, rx * 0.06)
+  ctx.strokeStyle = withAlpha(color, 1)
+  ctx.stroke()
+  ctx.restore()
+}

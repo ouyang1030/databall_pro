@@ -1,4 +1,4 @@
-//! AI tracking sidecar commands.
+//! AI tracking commands (native in-process engine).
 
 use crate::db::{AiTrackedFrame, AiTrackingCheckpoint, DuckDb, SqliteDb};
 use crate::error::{AppError, AppResult};
@@ -13,10 +13,7 @@ use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use specta::{specta, Type};
 use tauri::{AppHandle, Emitter, Manager, State, Window};
-use tokio::time::{timeout, Duration};
 use uuid::Uuid;
-
-const SCENE_CUT_TIMEOUT: Duration = Duration::from_secs(180);
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -97,44 +94,73 @@ async fn start_next_ai_tracking_job(app: AppHandle) -> AppResult<Option<String>>
     };
 
     let active_job_id = active.job_id.clone();
+    let fail_start = |err: AppError| {
+        let _ = manager.queue.complete_active(&active_job_id);
+        emit_ai_tracking_error(&app, Some(&active_job_id), err.to_string(), false);
+        err
+    };
+
     let calibration_payload = match load_calibration_payload(&sqlite, &active.calibration_id) {
         Ok(payload) => payload,
-        Err(err) => {
-            let _ = manager.queue.complete_active(&active_job_id);
-            emit_ai_tracking_error(&app, Some(&active_job_id), err.to_string(), false);
-            return Err(err);
+        Err(err) => return Err(fail_start(err)),
+    };
+    let model_path = match super::model_paths::resolve_bundled_model(
+        &app,
+        super::model_paths::DETECTOR_MODEL_ENV,
+        super::model_paths::DETECTOR_MODEL_FILE,
+    ) {
+        Some(path) => path,
+        None => {
+            return Err(fail_start(AppError::FileNotFound(
+                "AI tracking model (best_stg2.onnx) not found in app resources".into(),
+            )))
         }
+    };
+    let ffmpeg = match super::video::get_ffmpeg_path() {
+        Ok(path) => path,
+        Err(err) => return Err(fail_start(err)),
     };
 
     // NB: clearing of prior `ai-*` rows is deferred to the per-job consumer
-    // — see `consume_job_events` — so that a sidecar that crashes during
-    // warm-up (model load, calibration parse, supervision import) doesn't
-    // wipe the existing dataset before producing any replacement rows. The
-    // clear happens lazily on the first FrameBatch we successfully receive.
+    // — see `consume_job_events` — so that a job that crashes during warm-up
+    // (model load, calibration parse) doesn't wipe the existing dataset before
+    // producing any replacement rows. The clear happens lazily on the first
+    // FrameBatch we successfully receive.
 
-    // Subscribe BEFORE sending start_job so we don't miss the first
-    // FrameBatch if the sidecar replies fast (small clip + warm cache).
+    // Subscribe BEFORE spawning the job so we don't miss the first FrameBatch
+    // on a fast start (small clip + warm session cache).
     let events = manager.subscribe();
 
-    if let Err(err) = manager.start(&app).await {
-        let _ = manager.queue.complete_active(&active_job_id);
-        emit_ai_tracking_error(&app, Some(&active_job_id), err.to_string(), false);
-        return Err(err);
-    }
-
-    if let Err(err) = manager
-        .send(SidecarMessage::StartJob {
-            job_id: active.job_id.clone(),
-            video_path: active.video_path.clone(),
-            calibration: Box::new(calibration_payload),
-            frame_skip: active.frame_skip.max(1),
-        })
-        .await
-    {
-        let _ = manager.queue.complete_active(&active_job_id);
-        emit_ai_tracking_error(&app, Some(&active_job_id), err.to_string(), false);
-        return Err(err);
-    }
+    let request = crate::inference::pipeline::NativeTrackingRequest {
+        job_id: active.job_id.clone(),
+        video_path: std::path::PathBuf::from(&active.video_path),
+        calibration: crate::inference::detector::Calibration::from_payload(&calibration_payload),
+        frame_skip: active.frame_skip.max(1),
+    };
+    let cancel_flag = manager.register_native_job(&active.job_id);
+    let sender = manager.event_sender();
+    let app_for_cleanup = app.clone();
+    let job_for_cleanup = active.job_id.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        log::info!(
+            "AI tracking job {} running on the native engine",
+            request.job_id
+        );
+        crate::inference::pipeline::run_tracking_job(
+            &request,
+            &model_path,
+            &ffmpeg,
+            &cancel_flag,
+            &|msg| {
+                // A send error just means no live subscribers — the consumer
+                // subscribed before spawn, so this only happens at teardown.
+                let _ = sender.send(msg);
+            },
+        );
+        if let Some(manager) = app_for_cleanup.try_state::<SidecarManager>() {
+            manager.unregister_native_job(&job_for_cleanup);
+        }
+    });
 
     let project_id = active.project_id.clone();
     let video_id = active.video_id.clone();
@@ -338,11 +364,8 @@ pub async fn cancel_ai_tracking(
         log::debug!("cancel_ai_tracking: job {job_id} not in queue (already finished?); no-op");
         return Ok(());
     }
-    let _ = manager
-        .send(SidecarMessage::Cancel {
-            job_id: job_id.clone(),
-        })
-        .await;
+    // Signal the native runner to stop between frames.
+    manager.cancel_native_job(&job_id);
     if matches!(status, Some(JobStatus::Cancelled)) {
         // Queue slot is now free. New requests start explicitly through
         // start_ai_tracking; busy requests are not left pending.
@@ -390,46 +413,20 @@ pub struct SceneCutScan {
 #[tauri::command]
 #[specta]
 pub async fn detect_scene_cuts(
-    window: Window,
-    manager: State<'_, SidecarManager>,
+    _window: Window,
+    _manager: State<'_, SidecarManager>,
     video_path: String,
     threshold: Option<f32>,
 ) -> AppResult<SceneCutScan> {
     let video_path = validate_path(&video_path)?;
-    // Subscribe BEFORE sending so we don't miss a fast reply on small clips.
-    let mut events = manager.subscribe();
-    manager.start(window.app_handle()).await?;
-
-    let request_id = Uuid::new_v4().to_string();
-    manager
-        .send(SidecarMessage::DetectSceneCuts {
-            request_id: request_id.clone(),
-            video_path: video_path.to_string_lossy().to_string(),
-            threshold: threshold.unwrap_or(0.4),
-        })
-        .await?;
-
-    let result = timeout(SCENE_CUT_TIMEOUT, async {
-        loop {
-            match events.recv().await {
-                Ok(SidecarMessage::SceneCutResult {
-                    request_id: rid,
-                    cuts,
-                }) if rid == request_id => {
-                    return Ok::<Vec<f64>, AppError>(cuts);
-                }
-                Ok(SidecarMessage::Error { message, .. }) => {
-                    return Err(AppError::Sidecar(message));
-                }
-                Ok(_) => continue,
-                Err(e) => return Err(AppError::SidecarProtocol(format!("{e}"))),
-            }
-        }
+    let ffmpeg = super::video::get_ffmpeg_path()?;
+    let thr = threshold.unwrap_or(0.4);
+    let cuts = tauri::async_runtime::spawn_blocking(move || {
+        crate::inference::scene_cut::detect_scene_cuts(&ffmpeg, &video_path, thr)
     })
     .await
-    .map_err(|_| AppError::Sidecar("scene cut detection timed out".into()))??;
-
-    Ok(SceneCutScan { cuts: result })
+    .map_err(|e| AppError::Internal(format!("scene-cut task panicked: {e}")))??;
+    Ok(SceneCutScan { cuts })
 }
 
 /// Read a saved calibration row by id and pack it into the wire payload the
@@ -471,13 +468,28 @@ fn load_calibration_payload(
         let inverse_homography: [f64; 9] = serde_json::from_str(&row.3)?;
         let field_corners: [[f64; 2]; 4] = serde_json::from_str(&row.4)?;
 
-        // Every keyframe for this clip (moving-camera interpolation). Each row's
-        // `points_pixel_json` already holds the four pitch-corner pixels at its
-        // time — exactly what the sidecar lerps between per frame.
-        let mut stmt = conn.prepare(
-            "SELECT time_ms, points_pixel_json FROM video_calibrations
-             WHERE project_id = ?1 AND video_id = ?2 ORDER BY time_ms ASC",
+        // Prefer the dense per-frame field track when it exists: the "Auto map"
+        // pass writes one row per frame with `source = 'auto_track'`, an
+        // accurate per-frame homography. Mixing those with stale sparse manual
+        // keyframes would distort the lerp between dense samples, so when any
+        // dense row is present we build the keyframes from `auto_track` rows
+        // only. Otherwise fall back to every row (manual / sparse keyframes) —
+        // exactly what the tracker lerps between per frame.
+        let dense_rows: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM video_calibrations
+             WHERE project_id = ?1 AND video_id = ?2 AND source = 'auto_track'",
+            params![row.5, row.6],
+            |r| r.get(0),
         )?;
+        let keyframe_sql = if dense_rows > 0 {
+            "SELECT time_ms, points_pixel_json FROM video_calibrations
+             WHERE project_id = ?1 AND video_id = ?2 AND source = 'auto_track'
+             ORDER BY time_ms ASC"
+        } else {
+            "SELECT time_ms, points_pixel_json FROM video_calibrations
+             WHERE project_id = ?1 AND video_id = ?2 ORDER BY time_ms ASC"
+        };
+        let mut stmt = conn.prepare(keyframe_sql)?;
         let keyframes = stmt
             .query_map(params![row.5, row.6], |r| {
                 Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))

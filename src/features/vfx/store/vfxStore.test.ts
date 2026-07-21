@@ -7,6 +7,8 @@ import type { ArrowEffect, LineEffect, ZoneEffect } from '../types'
 function resetStore() {
   useVfxStore.setState({
     effects: [],
+    holds: [],
+    activeArrowShape: 'straight',
     selectedTool: 'none',
     selectedEffectId: null,
     preview: null,
@@ -15,11 +17,41 @@ function resetStore() {
     future: [],
     defaults: {
       color: '#facc15',
-      arrow: { width: 3, style: 'straight' },
+      straight: {
+        color: '#facc15',
+        width: 4,
+        head: 'single',
+        dashed: false,
+        shine: null,
+      },
+      dribble: {
+        color: '#facc15',
+        width: 2,
+        head: 'single',
+        dashed: false,
+        shine: null,
+      },
+      lob: {
+        color: '#facc15',
+        width: 4,
+        head: 'single',
+        dashed: false,
+        shine: null,
+      },
+      freeForm: { color: '#facc15', width: 4 },
+      timer: { color: '#facc15', fontSize: 28 },
       text: { fontSize: 18 },
-      zone: { fillAlpha: 0.25 },
+      zone: { color: '#facc15', fillAlpha: 0.25 },
       magnifier: { radius: 0.12, zoom: 2 },
       arrow3d: { shaftWidthM: 0.6 },
+      arc3d: { arcHeightM: 5 },
+      carpetRect: { color: '#facc15', fillAlpha: 0.25 },
+      formationArea: { color: '#facc15', fillAlpha: 0.25 },
+      terrainLine: { color: '#ef4444', width: 2 },
+      visionCone: { color: '#ef4444' },
+      spotlight: { variant: 'ring', radiusM: 1.5 },
+      linkedRings: { radiusM: 1.5 },
+      defaultHoldMs: 5000,
     },
   })
 }
@@ -149,6 +181,20 @@ describe('vfxStore — undo / redo', () => {
 })
 
 describe('vfxStore — tool semantics', () => {
+  it('remembers independent Free Form and Timer defaults', () => {
+    useVfxStore.getState().setFreeFormDefault({ color: '#ef4444', width: 7 })
+    useVfxStore.getState().setTimerDefault({
+      color: '#3b82f6',
+      fontSize: 36,
+    })
+
+    const defaults = useVfxStore.getState().defaults
+    expect(defaults.freeForm).toEqual({ color: '#ef4444', width: 7 })
+    expect(defaults.timer).toEqual({ color: '#3b82f6', fontSize: 36 })
+    expect(defaults.straight).toMatchObject({ color: '#facc15', width: 4 })
+    expect(defaults.color).toBe('#facc15')
+  })
+
   it('setTool drops selection when leaving select mode', () => {
     useVfxStore.getState().selectEffect('a')
     useVfxStore.getState().setTool('select')
@@ -193,13 +239,155 @@ describe('vfxStore — tool semantics', () => {
 })
 
 describe('vfxStore — defaults', () => {
-  it('setDefaultZoneFillAlpha clamps to [0, 1]', () => {
-    useVfxStore.getState().setDefaultZoneFillAlpha(-0.5)
+  it('setZoneDefault clamps fillAlpha to [0, 1]', () => {
+    useVfxStore.getState().setZoneDefault({ fillAlpha: -0.5 })
     expect(useVfxStore.getState().defaults.zone.fillAlpha).toBe(0)
-    useVfxStore.getState().setDefaultZoneFillAlpha(2)
+    useVfxStore.getState().setZoneDefault({ fillAlpha: 2 })
     expect(useVfxStore.getState().defaults.zone.fillAlpha).toBe(1)
-    useVfxStore.getState().setDefaultZoneFillAlpha(0.42)
+    useVfxStore.getState().setZoneDefault({ fillAlpha: 0.42 })
     expect(useVfxStore.getState().defaults.zone.fillAlpha).toBeCloseTo(0.42)
+  })
+
+  it('per-shape colour setters are independent (no shared global)', () => {
+    useVfxStore.getState().setZoneDefault({ color: '#111111' })
+    useVfxStore.getState().setCarpetRectDefault({ color: '#222222' })
+    useVfxStore.getState().setFormationDefault({ color: '#333333' })
+    useVfxStore.getState().setTerrainLineDefault({ color: '#444444' })
+    useVfxStore.getState().setVisionConeDefault({ color: '#555555' })
+    const d = useVfxStore.getState().defaults
+    expect(d.zone.color).toBe('#111111')
+    expect(d.carpetRect.color).toBe('#222222')
+    expect(d.formationArea.color).toBe('#333333')
+    expect(d.terrainLine.color).toBe('#444444')
+    expect(d.visionCone.color).toBe('#555555')
+    // The global shared colour (text/line/magnifier/…) is untouched by them.
+    expect(d.color).toBe('#facc15')
+  })
+
+  it('committed zone / formation / vision effects use their own colour', () => {
+    useVfxStore.getState().setZoneDefault({ color: '#abcdef', fillAlpha: 0.3 })
+    useVfxStore.getState().startZone()
+    useVfxStore.getState().addZonePoint([0.1, 0.1])
+    useVfxStore.getState().addZonePoint([0.2, 0.1])
+    useVfxStore.getState().addZonePoint([0.15, 0.2])
+    useVfxStore.getState().commitZone()
+    const z = useVfxStore.getState().effects.at(-1) as ZoneEffect
+    expect(z.kind).toBe('zone')
+    // Stroke is the opaque per-shape colour (#abcdef → rgb 171,205,239), not
+    // the global default.
+    expect(z.stroke).toBe(colorWithAlpha('#abcdef', 0.95))
+  })
+})
+
+describe('vfxStore — freeze-frame holds', () => {
+  it('addEffect with holdAtMs spawns a hold of defaultHoldMs and attaches the effect', () => {
+    useVfxStore.getState().addEffect(arrow('a1'), { holdAtMs: 62_400 })
+    const s = useVfxStore.getState()
+    expect(s.holds).toHaveLength(1)
+    expect(s.holds[0]?.sourceMs).toBe(62_400)
+    expect(s.holds[0]?.holdDurationMs).toBe(5000)
+    expect(s.effects[0]?.holdId).toBe(s.holds[0]?.id)
+  })
+
+  it('a second effect on the same frame joins the existing hold', () => {
+    useVfxStore.getState().addEffect(arrow('a1'), { holdAtMs: 62_400 })
+    useVfxStore.getState().addEffect(arrow('a2'), { holdAtMs: 62_400 })
+    const s = useVfxStore.getState()
+    expect(s.holds).toHaveLength(1)
+    expect(s.effects[0]?.holdId).toBe(s.effects[1]?.holdId)
+  })
+
+  it('addEffect without holdAtMs creates no hold and no holdId', () => {
+    useVfxStore.getState().addEffect(arrow('a1'))
+    const s = useVfxStore.getState()
+    expect(s.holds).toHaveLength(0)
+    expect(s.effects[0]?.holdId).toBeUndefined()
+  })
+
+  it('effect + spawned hold revert together with ONE undo', () => {
+    useVfxStore.getState().addEffect(arrow('a1'), { holdAtMs: 1_000 })
+    useVfxStore.getState().undo()
+    const s = useVfxStore.getState()
+    expect(s.effects).toHaveLength(0)
+    expect(s.holds).toHaveLength(0)
+  })
+
+  it('holds stay sorted by sourceMs', () => {
+    useVfxStore.getState().addEffect(arrow('a1'), { holdAtMs: 9_000 })
+    useVfxStore.getState().addEffect(arrow('a2'), { holdAtMs: 3_000 })
+    expect(useVfxStore.getState().holds.map(h => h.sourceMs)).toEqual([
+      3_000, 9_000,
+    ])
+  })
+
+  it('updateHoldDuration is historised and rejects non-positive values', () => {
+    useVfxStore.getState().addEffect(arrow('a1'), { holdAtMs: 1_000 })
+    const id = useVfxStore.getState().holds[0]?.id ?? ''
+    const pastBefore = useVfxStore.getState().past.length
+    useVfxStore.getState().updateHoldDuration(id, 8_000)
+    expect(useVfxStore.getState().holds[0]?.holdDurationMs).toBe(8_000)
+    expect(useVfxStore.getState().past.length).toBe(pastBefore + 1)
+    useVfxStore.getState().updateHoldDuration(id, 0)
+    expect(useVfxStore.getState().holds[0]?.holdDurationMs).toBe(8_000)
+    useVfxStore.getState().undo()
+    expect(useVfxStore.getState().holds[0]?.holdDurationMs).toBe(5_000)
+  })
+
+  it('removeHold deletes attached effects too, and one undo restores both', () => {
+    useVfxStore.getState().addEffect(arrow('a1'), { holdAtMs: 1_000 })
+    useVfxStore.getState().addEffect(arrow('a2'), { holdAtMs: 1_000 })
+    useVfxStore.getState().addEffect(arrow('free'))
+    const id = useVfxStore.getState().holds[0]?.id ?? ''
+    useVfxStore.getState().removeHold(id)
+    let s = useVfxStore.getState()
+    expect(s.holds).toHaveLength(0)
+    expect(s.effects.map(e => e.id)).toEqual(['free'])
+    useVfxStore.getState().undo()
+    s = useVfxStore.getState()
+    expect(s.holds).toHaveLength(1)
+    expect(s.effects).toHaveLength(3)
+  })
+
+  it('commitZone with holdAtMs attaches the zone to the hold', () => {
+    const store = useVfxStore.getState()
+    store.startZone()
+    store.addZonePoint([0.1, 0.1])
+    store.addZonePoint([0.5, 0.1])
+    store.addZonePoint([0.3, 0.5])
+    useVfxStore.getState().commitZone(undefined, 2_000)
+    const s = useVfxStore.getState()
+    expect(s.holds).toHaveLength(1)
+    expect(s.effects[0]?.holdId).toBe(s.holds[0]?.id)
+  })
+
+  it('clearAll wipes holds with the effects, undoably', () => {
+    useVfxStore.getState().addEffect(arrow('a1'), { holdAtMs: 1_000 })
+    useVfxStore.getState().clearAll()
+    expect(useVfxStore.getState().holds).toHaveLength(0)
+    useVfxStore.getState().undo()
+    expect(useVfxStore.getState().holds).toHaveLength(1)
+  })
+
+  it('setHolds hydrates without creating history', () => {
+    useVfxStore
+      .getState()
+      .setHolds([{ id: 'h1', sourceMs: 5_000, holdDurationMs: 3_000 }])
+    const s = useVfxStore.getState()
+    expect(s.holds).toHaveLength(1)
+    expect(s.past).toEqual([])
+  })
+
+  it('setEffects (clip switch) drops the previous clip holds', () => {
+    useVfxStore.getState().addEffect(arrow('a1'), { holdAtMs: 1_000 })
+    useVfxStore.getState().setEffects([])
+    expect(useVfxStore.getState().holds).toHaveLength(0)
+  })
+
+  it('setDefaultHoldMs guards invalid values', () => {
+    useVfxStore.getState().setDefaultHoldMs(2000)
+    expect(useVfxStore.getState().defaults.defaultHoldMs).toBe(2000)
+    useVfxStore.getState().setDefaultHoldMs(0)
+    expect(useVfxStore.getState().defaults.defaultHoldMs).toBe(2000)
   })
 })
 

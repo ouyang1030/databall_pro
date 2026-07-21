@@ -6,13 +6,6 @@ import { logger } from '@/lib/logger'
 import { toast } from 'sonner' // Assuming sonner is available based on previous context
 
 export function useAnnotationEditing() {
-  const selectedId = useAnnotationStore(state => state.selectedAnnotationId)
-  const updateAnnotation = useAnnotationStore(state => state.updateAnnotation)
-
-  const currentProject = useProjectStore(state => state.currentProject)
-
-  const currentFrame = usePlaybackStore(state => state.currentFrame)
-
   useEffect(() => {
     // Register window-level event listener
     const handleKeyDown = async (e: KeyboardEvent) => {
@@ -57,6 +50,10 @@ export function useAnnotationEditing() {
 
       // --- Selection Scope actions below ---
 
+      const annotationStore = useAnnotationStore.getState()
+      const selectedId = annotationStore.selectedAnnotationId
+      const currentProject = useProjectStore.getState().currentProject
+
       if (!selectedId || !currentProject) return
 
       // Delete (Backspace / Delete)
@@ -66,14 +63,18 @@ export function useAnnotationEditing() {
         // Since we have Undo, we can skip confirm or make it soft.
         // Let's do direct delete with Toast "Deleted (Undo)"
         try {
-          await useAnnotationStore
-            .getState()
-            .deleteAnnotation(currentProject.projectDir, selectedId)
+          await annotationStore.deleteAnnotation(
+            currentProject.projectDir,
+            selectedId
+          )
           toast.success('Annotation Deleted')
         } catch (err) {
           logger.error('Failed to delete annotation', { error: err })
         }
       }
+
+      const currentFrame = usePlaybackStore.getState().currentFrame
+      const updateAnnotation = annotationStore.updateAnnotation
 
       // [ : Set Start
       if (e.key === '[') {
@@ -114,5 +115,5 @@ export function useAnnotationEditing() {
 
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [selectedId, currentProject, currentFrame, updateAnnotation])
+  }, [])
 }

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { calculateKappa } from './kappa'
+import { calculateKappa, parseCsvLine } from './kappa'
 
 const CSV_HEADER =
   'Frame,Timestamp,Annotation_Category,Annotation_Subcategory,Annotation_Label,Annotation_Notes'
@@ -57,5 +57,76 @@ describe('Kappa Calculation', () => {
     // Total N=3. Matches=1. Conflicts=2.
     expect(result.totalFrames).toBe(3)
     expect(result.conflicts).toBe(2)
+  })
+
+  it('returns kappa=1 (not NaN) when both raters use a single label (Pe→1)', () => {
+    // Both raters label every present frame "A". Marginals are degenerate:
+    // Pe = 1, so (Po - Pe)/(1 - Pe) = 0/0. Guard must yield 1, not NaN.
+    const csv = `${CSV_HEADER}
+1,0,Cat,Sub,A,
+2,0,Cat,Sub,A,`
+
+    const result = calculateKappa(csv, csv)
+    expect(Number.isNaN(result.kappa)).toBe(false)
+    expect(result.kappa).toBe(1)
+    expect(result.agreement).toBe(1)
+  })
+
+  it('keeps labels containing commas intact via quote-aware parsing', () => {
+    // Label "Pass, long" contains a comma; a naive split would shift columns
+    // and misalign Frame/Label. Quoted fields must survive as one label.
+    const csvA = `${CSV_HEADER}
+1,0,Cat,Sub,"Pass, long",
+2,0,Cat,Sub,"Shot, header",`
+    const csvB = `${CSV_HEADER}
+1,0,Cat,Sub,"Pass, long",
+2,0,Cat,Sub,"Shot, header",`
+
+    const result = calculateKappa(csvA, csvB)
+    expect(result.kappa).toBe(1)
+    // The comma-containing labels must appear verbatim in the label set.
+    expect(result.labels).toContain('Pass, long')
+    expect(result.labels).toContain('Shot, header')
+  })
+})
+
+describe('parseCsvLine', () => {
+  it('splits a plain line', () => {
+    expect(parseCsvLine('1,0.04,Cat,Sub,A')).toEqual([
+      '1',
+      '0.04',
+      'Cat',
+      'Sub',
+      'A',
+    ])
+  })
+
+  it('keeps a quoted comma inside one field', () => {
+    expect(parseCsvLine('1,0,Cat,Sub,"Pass, long"')).toEqual([
+      '1',
+      '0',
+      'Cat',
+      'Sub',
+      'Pass, long',
+    ])
+  })
+
+  it('unescapes doubled quotes inside a quoted field', () => {
+    expect(parseCsvLine('1,"He said ""hi""",end')).toEqual([
+      '1',
+      'He said "hi"',
+      'end',
+    ])
+  })
+
+  it('preserves empty trailing fields', () => {
+    expect(parseCsvLine('1,0,Cat,Sub,A,')).toEqual([
+      '1',
+      '0',
+      'Cat',
+      'Sub',
+      'A',
+      '',
+    ])
   })
 })

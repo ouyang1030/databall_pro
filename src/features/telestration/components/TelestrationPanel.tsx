@@ -3,13 +3,9 @@ import { useTranslation } from 'react-i18next'
 import {
   Loader2,
   GripVerticalIcon,
-  Minus,
   MousePointer2,
-  Move3d,
   PenTool,
   Redo2,
-  Ruler,
-  Search,
   Share,
   Trash2,
   Undo2,
@@ -33,8 +29,17 @@ import {
 } from '@/features/vfx/components/VideoOverlay'
 import { VfxTimeline } from '@/features/vfx/components/VfxTimeline'
 import { VideoPlaybackBar } from '@/features/vfx/components/VideoPlaybackBar'
-import { VfxPropertiesPopover } from '@/features/vfx/components/VfxPropertiesPopover'
 import { VfxVideoProvider } from '@/features/vfx/context/VfxVideoContext'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
 import { RightPanel } from './RightPanel'
 import { ClipsList } from './ClipsList'
 import { useDetectionFrames } from '@/features/vfx/hooks/useDetectionFrames'
@@ -49,6 +54,18 @@ import {
   interpolateArrowAt,
   upsertArrowKeyframe,
 } from '@/features/vfx/lib/interpolation'
+import { arrowMidHandle } from '@/features/vfx/tools/arrowTool'
+import { widthToShaftM } from '@/features/vfx/lib/arrowStyle'
+import {
+  apexYToArcHeightM,
+  computeArc3dApex,
+} from '@/features/vfx/lib/arc3dGeometry'
+import { effectBoundsPx, isMovableEffect } from '@/features/vfx/lib/moveEffect'
+import {
+  isDynamicEffect,
+  isTrackableEffect,
+} from '@/features/vfx/lib/effectClassify'
+import { EffectActionToolbar } from '@/features/vfx/components/EffectActionToolbar'
 import { drawCalibrationOverlay } from '@/features/vfx/drawers/drawCalibrationOverlay'
 import {
   drawCalibrationHandles,
@@ -69,8 +86,6 @@ import {
   FIELD_WIDTH_M,
 } from '@/features/tracking-ai/utils/fieldReferences'
 import { drawDetection } from '@/features/vfx/drawers/drawDetection'
-import { drawHalo } from '@/features/vfx/drawers/drawHalo'
-import { drawSpotlight } from '@/features/vfx/drawers/drawSpotlight'
 import { strokeArrow } from '@/features/vfx/drawers/drawArrow'
 import { strokeDistanceLine } from '@/features/vfx/drawers/drawDistanceLine'
 import {
@@ -78,20 +93,36 @@ import {
   formatMeters,
 } from '@/features/vfx/lib/fieldDistance'
 import { strokeLine } from '@/features/vfx/drawers/drawLine'
-import { drawCarpetArrow } from '@/features/vfx/drawers/drawCarpetArrow'
-import type { DrawContext } from '@/features/vfx/drawers/types'
+import { strokeFreeForm } from '@/features/vfx/drawers/drawFreeForm'
+import { drawArc3d } from '@/features/vfx/drawers/drawArc3d'
+import { drawCarpetRect } from '@/features/vfx/drawers/drawCarpetRect'
+import { drawDefenderPreview } from '@/features/vfx/drawers/drawManMark'
+import {
+  fieldMToCanvas,
+  normToFieldM,
+  type Homography,
+} from '@/features/vfx/lib/projection'
+import { sourceDims, type DrawContext } from '@/features/vfx/drawers/types'
+import {
+  anyRevealInProgress,
+  revealProgress,
+} from '@/features/vfx/drawers/reveal'
+import { punchOutOccluders } from '@/features/vfx/drawers/occlusion'
 import { toolFor } from '@/features/vfx/tools'
 import { drawSelectionOutline } from '@/features/vfx/drawers/drawSelectionOutline'
 import {
   measureTextEffectBbox,
   type TextBbox,
 } from '@/features/vfx/drawers/drawText'
+import { measureTimerEffectBbox } from '@/features/vfx/drawers/drawTimer'
 import { strokeZone } from '@/features/vfx/drawers/drawZone'
 import {
-  drawBallTrail,
-  BALL_TRAIL_DURATION_MS,
-  type BallTrailPoint,
-} from '@/features/vfx/drawers/drawBallTrail'
+  drawLinkedRings,
+  resolveRingCenters,
+} from '@/features/vfx/drawers/drawLinkedRings'
+import { drawFormationArea } from '@/features/vfx/drawers/drawFormationArea'
+import { drawTerrainLine } from '@/features/vfx/drawers/drawTerrainLine'
+import { drawMovePlayer } from '@/features/vfx/drawers/drawMovePlayer'
 import { hitTestEffects } from '@/features/vfx/lib/hitTest'
 import {
   BURN_IN_QUALITY_SETTINGS,
@@ -99,18 +130,44 @@ import {
   writeBurnInOverlaySequence,
   type BurnInQualityPreset,
 } from '@/features/vfx/lib/burnInExport'
-import {
-  isEffectVisibleAt,
-  type ArrowEffect,
-  type Vec2Norm,
+import type {
+  ArrowEffect,
+  MovePlayerEffect,
+  Vec2Norm,
+  VfxEffect,
 } from '@/features/vfx/types'
-import { commands } from '@/lib/bindings'
-import type { FieldCalibration } from '@/lib/bindings'
 import {
+  holdAtSourceMs,
+  isEffectVisibleInPresentation,
+  normalizeHolds,
+  presToSource,
+  presentationDurationMs,
+} from '@/features/vfx/lib/presentationTime'
+import { snapMsToFramePts } from '@/features/vfx/lib/frameNav'
+import {
+  detectionFeet,
+  projectPlayersToField,
+  type FieldPosition,
+} from '@/features/vfx/lib/fieldPosition'
+import {
+  anchorEffectToFeet,
+  hitTestPlayerAt,
+} from '@/features/vfx/lib/trackAnchor'
+import { toggleTimerAt } from '@/features/vfx/lib/timerTime'
+import {
+  createMovePlayerDraft,
+  primePlayerCutouts,
+} from '@/features/vfx/lib/playerCutout'
+import { commands } from '@/lib/bindings'
+import type { FieldCalibration, CalibrationTrackSample } from '@/lib/bindings'
+import {
+  ensureTrackingForFollow,
   useAutoTrackingPipeline,
   maybeAutoStartAiTracking,
 } from '../hooks/useAutoTrackingPipeline'
 import { useClipDiscovery } from '../hooks/useClipDiscovery'
+import { useProxySource } from '../hooks/useProxySource'
+import { useFrameIndex } from '../hooks/useFrameIndex'
 import { useTimelineResize } from '../hooks/useTimelineResize'
 import { useVideoElementInfo } from '../hooks/useVideoElementInfo'
 import type { Clip } from '../types'
@@ -124,6 +181,25 @@ interface BurnInProgressEvent {
   phase: 'ffmpeg'
   progress: number
 }
+
+/**
+ * Effect kinds that lie ON the pitch and should be occluded by players / the
+ * ball (drawn before the occlusion punch). The rest — text, magnifier,
+ * man-mark halos, and the lob arc (which flies above the players) — are
+ * floating annotations drawn on top, after the punch.
+ */
+const GROUND_EFFECT_KINDS: ReadonlySet<VfxEffect['kind']> = new Set([
+  'arrow',
+  'freeForm',
+  'line',
+  'zone',
+  'carpetRect',
+  'distanceLine',
+  'spotlight',
+  'linkedRings',
+  'formationArea',
+  'visionCone',
+])
 
 /**
  * Apply a new endpoint position to an arrow effect. If the arrow has no
@@ -154,6 +230,39 @@ function writeArrowEndpoint(
   }
   const newKeyframes = upsertArrowKeyframe(arrow.keyframes, sample)
   useVfxStore.getState().updateEffect(arrow.id, { keyframes: newKeyframes })
+}
+
+/** Dropping the curve handle within this normalized distance of the chord
+ *  midpoint snaps the arrow back to straight (clears `mid`). */
+const MID_SNAP_NORM = 0.012
+
+/**
+ * Write the curve control point from a mid-handle drag. For a keyframed
+ * arrow the drag happens in display (interpolated) space, so the stored
+ * static `mid` is offset back by the animation delta — the bend stays under
+ * the cursor. Also clears the legacy `curved` style so the explicit control
+ * point is the single source of curvature.
+ */
+function writeArrowMid(
+  arrow: ArrowEffect,
+  point: Vec2Norm,
+  currentMs: number
+): void {
+  const { start, end } = interpolateArrowAt(arrow, currentMs)
+  const dx = (start[0] + end[0] - arrow.start[0] - arrow.end[0]) / 2
+  const dy = (start[1] + end[1] - arrow.start[1] - arrow.end[1]) / 2
+  const staticPoint: Vec2Norm = [point[0] - dx, point[1] - dy]
+  const chordMid: Vec2Norm = [
+    (arrow.start[0] + arrow.end[0]) / 2,
+    (arrow.start[1] + arrow.end[1]) / 2,
+  ]
+  const snapStraight =
+    Math.hypot(staticPoint[0] - chordMid[0], staticPoint[1] - chordMid[1]) <
+    MID_SNAP_NORM
+  useVfxStore.getState().updateEffect(arrow.id, {
+    mid: snapStraight ? undefined : staticPoint,
+    ...(arrow.style === 'curved' ? { style: undefined } : {}),
+  } as Partial<ArrowEffect>)
 }
 
 /** FIFA pitch corners (TL, TR, BR, BL) in meters — matches FIFA_FIELD_CORNERS
@@ -207,6 +316,68 @@ function previewCalibrationFromWorkingPoints(
 }
 
 /**
+ * Build the overlay's `FieldCalibration` for `timeMs` from the pre-fetched dense
+ * corner track (`calibrationTrackSeries`). Binary-searches the bracketing
+ * samples, linearly interpolates the four corner pixels, and solves the
+ * homography locally — so during playback the pitch overlay updates every
+ * displayed frame with zero IPC and zero throttle (the two things that made it
+ * lag-then-snap). The track corners are already SavGol-smoothed server-side, so
+ * there's nothing left to shake. Returns null on an empty series or a degenerate
+ * solve (caller falls back to the throttled `calibrationAtTime` path).
+ */
+function calibrationFromCornerSeries(
+  series: readonly CalibrationTrackSample[],
+  timeMs: number
+): FieldCalibration | null {
+  const n = series.length
+  const first = series[0]
+  const last = series[n - 1]
+  if (!first || !last) return null
+  let corners: CalibrationTrackSample['pointsPixel']
+  if (timeMs <= first.timeMs) {
+    corners = first.pointsPixel
+  } else if (timeMs >= last.timeMs) {
+    corners = last.pointsPixel
+  } else {
+    // Largest index whose time is ≤ timeMs (the left bracket).
+    let lo = 0
+    let hi = n - 1
+    while (lo < hi - 1) {
+      const mid = (lo + hi) >> 1
+      const m = series[mid]
+      if (m && m.timeMs <= timeMs) lo = mid
+      else hi = mid
+    }
+    const a = series[lo]
+    const b = series[hi]
+    if (!a || !b) return null
+    const span = b.timeMs - a.timeMs
+    const f = span > 0 ? (timeMs - a.timeMs) / span : 0
+    corners = a.pointsPixel.map((p, i) => {
+      const q = b.pointsPixel[i] ?? p
+      return [p[0] + (q[0] - p[0]) * f, p[1] + (q[1] - p[1]) * f]
+    }) as CalibrationTrackSample['pointsPixel']
+  }
+  const pairs = corners.map((px, i) => ({
+    pixel: px as [number, number],
+    field: (FIFA_CORNERS[i] ?? [0, 0]) as [number, number],
+  }))
+  const h = solveHomographyN(pairs)
+  if (!h) return null
+  const inv = invert3x3(h)
+  if (!inv) return null
+  return {
+    fieldCorners: FIFA_CORNERS,
+    // Forward (pixel→field) homography — needed by any pixel→metre projection
+    // (player field positions, auto-distance). The overlay only reads the
+    // inverse, so this used to be dropped; leaving it off makes
+    // `projectPlayersToField` / `fieldMeterDistance` read `undefined`.
+    homography: h,
+    inverseHomography: inv,
+  } as unknown as FieldCalibration
+}
+
+/**
  * Standalone Telestration window panel.
  *
  * v2.0 VFX workflow:
@@ -224,36 +395,132 @@ export function TelestrationPanel() {
   const { projectDir, clips, loading, loadError } = useClipDiscovery()
   const [selectedClip, setSelectedClip] = useState<Clip | null>(null)
 
+  // Playback proxy (4K smoothness): play a 1080p proxy when built, else the
+  // original. `sourceDims` is the clip's true resolution — the space the
+  // calibration homography lives in — kept in a ref so the referentially
+  // stable `drawFrame` can read it without re-subscribing.
+  const { playbackPath, sourceDims: proxySourceDims } = useProxySource(
+    projectDir,
+    selectedClip?.path ?? null
+  )
+  const sourceDimsRef = useRef<{ width: number; height: number } | null>(null)
+  sourceDimsRef.current = proxySourceDims
+
+  // Per-frame PTS index for frame-accurate stepping. Built from the original
+  // clip (stable identity; frame timing matches the CFR proxy), background-
+  // cached; the playback bar falls back to fps until it lands.
+  const frameIndex = useFrameIndex(projectDir, selectedClip?.path ?? null)
+  // Ref mirror so stable callbacks (hold creation, zone commit) read the
+  // latest index without re-subscribing — same pattern as sourceDimsRef.
+  const frameIndexRef = useRef(frameIndex)
+  frameIndexRef.current = frameIndex
+
   // Persist user-drawn effects (Arrow / Text / Zone) to the project's
   // SQLite — see useVfxPersistence for load / debounced-save / delete /
   // one-shot-clear semantics.
   useVfxPersistence(projectDir, selectedClip?.path ?? null)
 
   const showBoxes = useVfxToolStore(s => s.showBoxes)
-  const showHalo = useVfxToolStore(s => s.showHalo)
-  const showSpotlight = useVfxToolStore(s => s.showSpotlight)
-  const showBallTrail = useVfxToolStore(s => s.showBallTrail)
   const showDistanceLine = useVfxToolStore(s => s.showDistanceLine)
   const showFieldLines = useVfxToolStore(s => s.showFieldLines)
   const effects = useVfxStore(s => s.effects)
+  const holds = useVfxStore(s => s.holds)
   const selectedTool = useVfxStore(s => s.selectedTool)
   const selectedEffectId = useVfxStore(s => s.selectedEffectId)
   const preview = useVfxStore(s => s.preview)
   const zoneDraft = useVfxStore(s => s.zoneDraft)
+  const linkedRingsDraft = useVfxStore(s => s.linkedRingsDraft)
 
   const [pendingText, setPendingText] = useState<{
     pos: Vec2Norm
     clientX: number
     clientY: number
   } | null>(null)
+  // The "track" action switches to select mode and prompts the analyst to
+  // click a player to anchor the selected effect; the hint clears once the
+  // selection changes (see below) or the effect becomes anchored.
+  const [trackPickHint, setTrackPickHint] = useState(false)
+  const [followPreparation, setFollowPreparation] = useState<{
+    effectId: string
+    phase: 'checking' | 'tracking'
+  } | null>(null)
+  const aiTrackingRunning = useTrackingStore(s => s.aiTracking.isRunning)
+  const aiTrackingProgress = useTrackingStore(s => s.aiTracking.progress)
+  const aiTrackingCurrentFrame = useTrackingStore(
+    s => s.aiTracking.currentFrame
+  )
+  const aiTrackingTotalFrames = useTrackingStore(s => s.aiTracking.totalFrames)
+  const aiTrackingError = useTrackingStore(s => s.aiTracking.error)
+  useEffect(() => {
+    setTrackPickHint(false)
+  }, [selectedEffectId])
+  useEffect(() => {
+    if (!followPreparation || followPreparation.phase !== 'tracking') return
+    if (aiTrackingRunning) return
+    if (aiTrackingError) {
+      toast.error(t('telestration.vfx.trackFailed'), {
+        description: aiTrackingError,
+      })
+      setFollowPreparation(null)
+      return
+    }
+    if (aiTrackingProgress < 100) return
+
+    const store = useVfxStore.getState()
+    const effect = store.effects.find(
+      item => item.id === followPreparation.effectId
+    )
+    if (effect && isTrackableEffect(effect)) {
+      store.setTool('select')
+      store.selectEffect(effect.id)
+      setTrackPickHint(true)
+    }
+    setFollowPreparation(null)
+  }, [
+    followPreparation,
+    aiTrackingRunning,
+    aiTrackingProgress,
+    aiTrackingError,
+    t,
+  ])
   const [isExportingBurnIn, setIsExportingBurnIn] = useState(false)
   const [burnInProgress, setBurnInProgress] = useState(0)
   const [burnInQuality, setBurnInQuality] =
     useState<BurnInQualityPreset>('balanced')
   const exportIdRef = useRef<string | null>(null)
   const arrowDragRef = useRef<Vec2Norm | null>(null)
+  const freeFormDraftRef = useRef<Vec2Norm[] | null>(null)
+  const movePlayerDraftRef = useRef<MovePlayerEffect | null>(null)
 
-  const ballTrailRef = useRef<BallTrailPoint[]>([])
+  useEffect(() => {
+    if (selectedTool !== 'freeForm') freeFormDraftRef.current = null
+    if (selectedTool !== 'movePlayer' && movePlayerDraftRef.current) {
+      movePlayerDraftRef.current = null
+      overlayHandleRef.current?.tickOnce()
+    }
+  }, [selectedTool])
+
+  // Persisted cutouts decode asynchronously after reopening a clip. Prime them
+  // outside the synchronous drawer, then force one paused redraw when ready.
+  useEffect(() => {
+    const cutouts = effects.filter(
+      (effect): effect is MovePlayerEffect => effect.kind === 'movePlayer'
+    )
+    if (cutouts.length === 0) return
+    let cancelled = false
+    void primePlayerCutouts(cutouts)
+      .then(() => {
+        if (!cancelled) overlayHandleRef.current?.tickOnce()
+      })
+      .catch(() => {
+        // Schema validation protects the payload shape; a corrupt PNG simply
+        // leaves this one cutout hidden instead of producing an unhandled task.
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [effects])
+
   // Populated during drawFrame so the 'select' tool's pointerdown can do an
   // accurate text bbox hit-test without measuring the canvas twice per frame.
   const textBboxRef = useRef<Map<string, TextBbox>>(new Map())
@@ -278,11 +545,14 @@ export function TelestrationPanel() {
 
   const [projectId, setProjectId] = useState<string | null>(null)
   const selectedVideoId = selectedClip?.name ?? null
-  const { getFrameAt } = useDetectionFrames(selectedClip?.path, {
-    sourceVideoSize: videoSize,
-    projectId,
-    videoId: selectedVideoId,
-  })
+  const { getFrameAt, getTrackAnchorAt } = useDetectionFrames(
+    selectedClip?.path,
+    {
+      sourceVideoSize: videoSize,
+      projectId,
+      videoId: selectedVideoId,
+    }
+  )
 
   // ─── drawFrame state mirror (perf) ────────────────────────────────────
   // `drawFrame` is passed to VideoOverlay's `onFrame`.  VideoOverlay's
@@ -298,58 +568,100 @@ export function TelestrationPanel() {
   // tickOnce" to just "ref write + tickOnce".
   const drawStateRef = useRef({
     effects,
+    holds,
     preview,
     zoneDraft,
+    linkedRingsDraft,
     selectedEffectId,
     showBoxes,
-    showHalo,
-    showSpotlight,
-    showBallTrail,
     showDistanceLine,
     showFieldLines,
     sourceVideoSize: videoSize,
     getFrameAt,
+    getTrackAnchorAt,
   })
   useEffect(() => {
     drawStateRef.current = {
       effects,
+      holds,
       preview,
       zoneDraft,
+      linkedRingsDraft,
       selectedEffectId,
       showBoxes,
-      showHalo,
-      showSpotlight,
-      showBallTrail,
       showDistanceLine,
       showFieldLines,
       sourceVideoSize: videoSize,
       getFrameAt,
+      getTrackAnchorAt,
     }
     overlayHandleRef.current?.tickOnce()
   }, [
     effects,
+    holds,
     preview,
     zoneDraft,
+    linkedRingsDraft,
     selectedEffectId,
     showBoxes,
-    showHalo,
-    showSpotlight,
-    showBallTrail,
     showDistanceLine,
     showFieldLines,
     videoSize,
     getFrameAt,
+    getTrackAnchorAt,
   ])
 
-  // Endpoint-drag state for the Select tool when a keyframed arrow is active.
+  // Endpoint/curve-handle drag state for the Select tool on an arrow.
   const endpointDragRef = useRef<{
     effectId: string
-    which: 'start' | 'end'
+    which: 'start' | 'end' | 'mid'
   } | null>(null)
-  // Trail belongs to one clip's timeline; reset on clip switch.
+  // Lob height-handle drag state (drags the arc peak to change arcHeightM).
+  const arcHeightDragRef = useRef<{ effectId: string } | null>(null)
+  // Whole-effect move drag (grab inside the selection box and drag it around).
+  const moveDragRef = useRef<{ effectId: string; last: Vec2Norm } | null>(null)
+  // Progressive draw-in ("逐步绘制"): per-effect wall-clock start time (ms) for
+  // the grow animation, plus the set of effect ids drawn last frame. An effect
+  // (re)starts its reveal when it flips hidden→visible — during playback as the
+  // playhead crosses its window, and when a blue-dot seek lands on its frame.
+  const revealStartRef = useRef<Map<string, number>>(new Map())
+  const prevRevealVisibleRef = useRef<Set<string>>(new Set())
+  // Reveal clocks reset on clip switch so effects grow in when a new clip's
+  // drawings first appear.
   useEffect(() => {
-    ballTrailRef.current = []
+    revealStartRef.current.clear()
+    prevRevealVisibleRef.current.clear()
   }, [selectedClip?.path])
+
+  // Animate shine markers while the video is static (paused / held): a rAF
+  // loop redraws the overlay so the shine travels even without playback. A
+  // cheap no-op when nothing has a shine or the video is playing (the play
+  // loop already redraws then).
+  useEffect(() => {
+    let raf = 0
+    const loop = () => {
+      raf = requestAnimationFrame(loop)
+      const video = overlayHandleRef.current?.video
+      if (!video || !video.paused) return
+      const hasShine = useVfxStore.getState().effects.some(
+        e =>
+          ((e.kind === 'arrow' || e.kind === 'arc3d') && e.shine) ||
+          e.kind === 'movePlayer' ||
+          // A vision cone's fill is always a sweeping shine, so it keeps the
+          // paused loop alive whenever one exists.
+          e.kind === 'visionCone'
+      )
+      // Keep redrawing while any effect is still growing in, so a blue-dot seek
+      // that pauses on a drawing animates its reveal to completion.
+      const revealing = anyRevealInProgress(
+        revealStartRef.current,
+        performance.now()
+      )
+      if (hasShine || revealing) overlayHandleRef.current?.tickOnce()
+    }
+    raf = requestAnimationFrame(loop)
+    return () => cancelAnimationFrame(raf)
+  }, [])
 
   // Invisible auto-tracking pipeline (Sprint 5.5a) — full state
   // machine lives in `useAutoTrackingPipeline`; this panel only routes
@@ -370,6 +682,9 @@ export function TelestrationPanel() {
   // keeps the static overlay showing until the first interpolated fetch lands.
   const interpCalibRef = useRef<FieldCalibration | null>(null)
   const calibSyncRef = useRef({ lastFetchAt: 0, lastMs: -1, inFlight: false })
+  // Whole-clip dense corner track (see the fetch effect below) — cached so the
+  // overlay interpolates the pitch pose locally per displayed frame.
+  const trackSeriesRef = useRef<CalibrationTrackSample[] | null>(null)
   const syncInterpolatedCalibration = useCallback((currentMs: number) => {
     const sync = calibSyncRef.current
     const now = performance.now()
@@ -417,9 +732,37 @@ export function TelestrationPanel() {
   // disappears immediately even while paused.
   useEffect(() => {
     interpCalibRef.current = null
+    trackSeriesRef.current = null
     calibSyncRef.current = { lastFetchAt: 0, lastMs: -1, inFlight: false }
     overlayHandleRef.current?.tickOnce()
   }, [selectedVideoId])
+
+  // Whole-clip dense corner track, fetched once and cached so the overlay can
+  // interpolate the pitch pose LOCALLY every displayed frame (no per-frame IPC,
+  // no 150ms throttle — that's what made the lines lag-then-snap during a pan).
+  // Empty for manual-only clips → the draw loop keeps the throttled
+  // `calibrationAtTime` fallback. Refetched on clip switch and whenever a
+  // per-frame pass finishes (`trackEpoch`) so a fresh, smoothed track loads.
+  useEffect(() => {
+    let cancelled = false
+    trackSeriesRef.current = null
+    const project = useProjectStore.getState().currentProject
+    const vid = useCalibrationStore.getState().videoId
+    if (!project || !vid) return
+    commands
+      .calibrationTrackSeries(project.id, vid)
+      .then(res => {
+        if (cancelled) return
+        if (res.status === 'ok') {
+          trackSeriesRef.current = res.data.length > 0 ? res.data : null
+          overlayHandleRef.current?.tickOnce()
+        }
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [selectedVideoId, trackEpoch, projectId])
 
   // RightPanel's "Manual map" button flips this; we mirror it onto the
   // auto-tracking pipeline's dialog flag so the NPointCalibrationDialog
@@ -685,15 +1028,19 @@ export function TelestrationPanel() {
 
   const onManualCalibrationSaved = autoTracking.resumeWithCalibration
 
-  // FFmpeg mux progress (the back 30%) arrives keyed by the active exportId so a
-  // stale run can't move the bar.
+  // FFmpeg mux progress arrives keyed by the active exportId so a stale run
+  // can't move the bar. The PNG-writing/FFmpeg split depends on the export
+  // shape: 70/30 for the legacy pipeline, 50/50 when freeze-frame holds add
+  // the segment+concat encodes on the Rust side.
+  const exportProgressSplitRef = useRef({ pngSpan: 70, ffmpegSpan: 30 })
   useEffect(() => {
     let cancelled = false
     const unlisten = listen<BurnInProgressEvent>(
       'burn-in-export-progress',
       event => {
         if (event.payload.exportId !== exportIdRef.current) return
-        setBurnInProgress(70 + event.payload.progress * 0.3)
+        const { pngSpan, ffmpegSpan } = exportProgressSplitRef.current
+        setBurnInProgress(pngSpan + (event.payload.progress / 100) * ffmpegSpan)
       }
     )
     return () => {
@@ -704,31 +1051,159 @@ export function TelestrationPanel() {
     }
   }, [])
 
+  // ─── Freeze-frame hold playback (telestration-scenario-ux P0) ───────────
+  // Small state machine: playing → holding(segment) → playing. Lives in refs
+  // (no React state) because it's driven from the rVFC draw loop; inline in
+  // the panel per the React-Compiler constraint on canvas-ref hooks.
+  const holdPlaybackRef = useRef<{
+    holdId: string
+    timeout: ReturnType<typeof setTimeout>
+    startedAt: number
+  } | null>(null)
+  // Last draw-loop source ms; -1 = "reset" (after a seek / clip switch) so a
+  // jump is never mistaken for playback crossing a hold.
+  const lastDrawMsRef = useRef(-1)
+  // Set around our own hold-enter seek so the 'seeking' listener doesn't
+  // read it as a user scrub and cancel the hold it just started.
+  const internalSeekRef = useRef(false)
+
+  const cancelHoldPlayback = useCallback(() => {
+    const active = holdPlaybackRef.current
+    if (!active) return
+    clearTimeout(active.timeout)
+    holdPlaybackRef.current = null
+    overlayHandleRef.current?.tickOnce()
+  }, [])
+
+  /** Called once per drawn frame with the source ms: detects contiguous
+   *  playback crossing a hold's frame and freezes there. */
+  const holdTick = useCallback((timeMs: number) => {
+    const lastMs = lastDrawMsRef.current
+    lastDrawMsRef.current = timeMs
+    const video = overlayHandleRef.current?.video
+    if (!video || video.paused || video.ended) return
+    if (holdPlaybackRef.current) return
+    // Only trigger on contiguous forward playback — never on seeks/jumps.
+    if (lastMs < 0 || timeMs <= lastMs || timeMs - lastMs > 1000) return
+    const holds = useVfxStore.getState().holds
+    for (const h of holds) {
+      if (h.sourceMs > lastMs && h.sourceMs <= timeMs) {
+        video.pause()
+        // Land exactly on the hold's frame (playback overshot by ≤1 frame).
+        internalSeekRef.current = true
+        video.currentTime = h.sourceMs / 1000
+        const timeout = setTimeout(() => {
+          if (holdPlaybackRef.current?.holdId !== h.id) return
+          holdPlaybackRef.current = null
+          video.play().catch(() => {
+            /* focus/autoplay rejection — the user can resume manually */
+          })
+          overlayHandleRef.current?.tickOnce()
+        }, h.holdDurationMs)
+        holdPlaybackRef.current = {
+          holdId: h.id,
+          timeout,
+          startedAt: performance.now(),
+        }
+        overlayHandleRef.current?.tickOnce()
+        return
+      }
+    }
+  }, [])
+
+  // User scrubs/seeks abandon an in-progress hold; our own hold-enter seek
+  // (flagged) only resets the crossing detector. A user-initiated play
+  // (playback bar, native controls) also skips the rest of the hold.
+  useEffect(() => {
+    if (!videoEl) return
+    const onSeeking = () => {
+      lastDrawMsRef.current = -1
+      if (internalSeekRef.current) {
+        internalSeekRef.current = false
+        return
+      }
+      cancelHoldPlayback()
+    }
+    const onPlay = () => cancelHoldPlayback()
+    videoEl.addEventListener('seeking', onSeeking)
+    videoEl.addEventListener('play', onPlay)
+    return () => {
+      videoEl.removeEventListener('seeking', onSeeking)
+      videoEl.removeEventListener('play', onPlay)
+    }
+  }, [videoEl, cancelHoldPlayback])
+
+  // Clip switch / unmount: drop any pending resume timer.
+  useEffect(() => {
+    lastDrawMsRef.current = -1
+    return cancelHoldPlayback
+  }, [selectedClip?.path, cancelHoldPlayback])
+
+  /** The paused frame's source ms (snapped to its frame PTS) when the video
+   *  is paused — the hold anchor for draw-while-paused commits. Undefined
+   *  while playing, so those commits stay whole-clip effects. */
+  const holdAtMsIfPaused = (): number | undefined => {
+    const video = overlayHandleRef.current?.video
+    if (!video || !video.paused) return undefined
+    return snapMsToFramePts(
+      frameIndexRef.current,
+      Math.max(0, video.currentTime * 1000)
+    )
+  }
+
   const drawFrame = useCallback(
     (
       ctx: CanvasRenderingContext2D,
       timeSec: number,
-      dims: VideoOverlayDimensions
+      dims: VideoOverlayDimensions,
+      /** Export-only: explicit presentation context (active hold), computed
+       *  by the burn-in wrapper from presToSource. Absent in live playback,
+       *  where the hold machine + paused-frame match derive it. */
+      presCtx?: { activeHoldId: string | null; animationMs: number }
     ) => {
       // Snapshot the entire dynamic draw state for this frame.  Reading
       // from the ref (not closures) is what lets this callback be stable
       // — see the comment block at `drawStateRef` for the why.
       const {
         effects,
+        holds,
         preview,
         zoneDraft,
+        linkedRingsDraft,
         selectedEffectId,
         showBoxes,
-        showHalo,
-        showSpotlight,
-        showBallTrail,
         showDistanceLine,
         showFieldLines,
         sourceVideoSize,
         getFrameAt,
+        getTrackAnchorAt,
       } = drawStateRef.current
+      // Live playback drives the hold state machine from here (one call per
+      // displayed frame); export rendering supplies presCtx and must not.
+      if (!presCtx) holdTick(timeSec * 1000)
       const frame = getFrameAt(timeSec)
-      const trail = ballTrailRef.current
+
+      // Per-frame calibration, shared by the pitch overlay, the auto-distance
+      // measurement, and every field-space effect (carpet arrow, distance line).
+      // The smoothed dense track is interpolated LOCALLY at this exact frame
+      // (no IPC / no throttle); manual-only clips fall back to the throttled
+      // `calibrationAtTime` cache. Computing it ONCE here keeps all consumers on
+      // the same moving-camera pose — otherwise the lines track the camera but
+      // the distances / effects drift against a stale calibration.
+      const needsCalibration =
+        showFieldLines || showDistanceLine || effects.length > 0
+      let frameCalib: FieldCalibration | null = null
+      if (needsCalibration) {
+        const calibTimeMs = Math.max(0, timeSec * 1000)
+        frameCalib = calibrationFromCornerSeries(
+          trackSeriesRef.current ?? [],
+          calibTimeMs
+        )
+        if (!frameCalib) {
+          syncInterpolatedCalibration(Math.round(calibTimeMs))
+          frameCalib = interpCalibRef.current ?? calibrationRef.current
+        }
+      }
 
       // Calibration overlay sits BENEATH the player visualizations so
       // halos/boxes paint on top of the pitch lines — same visual stack
@@ -746,10 +1221,7 @@ export function TelestrationPanel() {
           // until the user's own points (≥4) define a homography — don't fall
           // back to the interpolated / auto calibration.
           const calib =
-            preview ??
-            (calibState.manualFromScratch
-              ? null
-              : (interpCalibRef.current ?? calibrationRef.current))
+            preview ?? (calibState.manualFromScratch ? null : frameCalib)
           if (calib) drawCalibrationOverlay(ctx, calib, sourceVideoSize, dims)
           const handles: CalibrationHandle[] = Object.entries(
             calibState.workingPoints
@@ -771,51 +1243,14 @@ export function TelestrationPanel() {
             hoveredId
           )
         } else {
-          syncInterpolatedCalibration(Math.max(0, Math.round(timeSec * 1000)))
-          const calib = interpCalibRef.current ?? calibrationRef.current
-          if (calib) drawCalibrationOverlay(ctx, calib, sourceVideoSize, dims)
+          if (frameCalib)
+            drawCalibrationOverlay(ctx, frameCalib, sourceVideoSize, dims)
         }
       }
 
-      // Maintain ball-trail ring buffer. Clear on backward seek so the line
-      // doesn't connect across an unrelated jump in time.
-      if (frame) {
-        const last = trail[trail.length - 1]
-        if (last && frame.tsMs <= last.tsMs) trail.length = 0
-        const ball = frame.detections.find(d => d.cls === 'ball')
-        if (ball) {
-          trail.push({
-            tsMs: frame.tsMs,
-            x: ball.bbox[0] + ball.bbox[2] / 2,
-            y: ball.bbox[1] + ball.bbox[3] / 2,
-          })
-          // Drop expired samples in one shifted-window pass instead of
-          // repeated `Array.shift()` — shift is O(n) so the loop was
-          // O(n²) at 60 fps with a long trail.  Find the first
-          // non-expired index, then splice the prefix in one go.
-          const cutoff = frame.tsMs - BALL_TRAIL_DURATION_MS
-          let drop = 0
-          while (drop < trail.length) {
-            const head = trail[drop]
-            if (!head || head.tsMs >= cutoff) break
-            drop++
-          }
-          if (drop > 0) trail.splice(0, drop)
-        }
-      }
-
-      // Draw order: spotlight (background veil), trail, halo, then debug
-      // boxes on top so labels remain readable.
-      if (frame && showSpotlight) {
-        const targets = frame.detections.filter(
-          d => d.cls === 'player' || d.cls === 'goalkeeper'
-        )
-        drawSpotlight(ctx, targets, dims)
-      }
-      if (showBallTrail) drawBallTrail(ctx, trail, dims)
-      if (frame && showHalo) {
-        for (const det of frame.detections) drawHalo(ctx, det, dims)
-      }
+      // Debug detection boxes paint on top of the pitch lines (labels stay
+      // readable). Per-player highlights are now user effects (Halo / Spotlight)
+      // drawn in the effects pass below.
       if (frame && showBoxes) {
         for (const det of frame.detections) drawDetection(ctx, det, dims)
       }
@@ -828,12 +1263,37 @@ export function TelestrationPanel() {
         const players = frame.detections.filter(
           d => d.cls === 'player' || d.cls === 'goalkeeper'
         )
-        const calib = interpCalibRef.current ?? calibrationRef.current
+        const calib = frameCalib
+
+        // A pinned pair (two players selected with the select tool) overrides the
+        // automatic closest-pair, so the analyst can lock a measurement onto two
+        // specific players and it follows them each frame.
+        const pinned = useVfxStore.getState().pinnedTrackIds
+        let pinnedDrawn = false
+        if (pinned.length === 2) {
+          const pa = players.find(p => p.trackId === pinned[0])
+          const pb = players.find(p => p.trackId === pinned[1])
+          if (pa && pb) {
+            const a = detectionFeet(pa)
+            const b = detectionFeet(pb)
+            const meters = fieldMeterDistance(a, b, calib, sourceVideoSize)
+            strokeDistanceLine(
+              ctx,
+              a,
+              b,
+              dims,
+              undefined,
+              meters != null ? formatMeters(meters) : null
+            )
+            pinnedDrawn = true
+          }
+        }
+
         let closestA: Vec2Norm | null = null
         let closestB: Vec2Norm | null = null
         let closestMetric = Infinity
         let closestMeters: number | null = null
-        for (let i = 0; i < players.length; i++) {
+        for (let i = 0; !pinnedDrawn && i < players.length; i++) {
           const pa = players[i]
           if (!pa) continue
           const a: Vec2Norm = [
@@ -857,7 +1317,7 @@ export function TelestrationPanel() {
             }
           }
         }
-        if (closestA && closestB) {
+        if (!pinnedDrawn && closestA && closestB) {
           strokeDistanceLine(
             ctx,
             closestA,
@@ -872,43 +1332,163 @@ export function TelestrationPanel() {
       // Build a single DrawContext per frame — every effect drawer
       // reads the same view of (video, calibration, currentMs, dims).
       const currentMs = timeSec * 1000
+      const drawVideo = overlayHandleRef.current?.video ?? null
       const dctx: DrawContext = {
         dims,
         currentMs,
-        video: overlayHandleRef.current?.video ?? null,
-        calibration: calibrationRef.current,
+        animationMs:
+          presCtx?.animationMs ??
+          (drawVideo?.paused ? performance.now() : currentMs),
+        video: drawVideo,
+        source: sourceDimsRef.current,
+        calibration: frameCalib,
+        detections: frame?.detections ?? [],
       }
 
-      // User-drawn VFX effects (E2-β/γ) — on top of auto layers so analyst
-      // marks always remain visible. Filtered by per-effect time window
-      // (E3-α); effects with no start/end bounds are always visible. Text
-      // bboxes are snapshotted into a ref so the 'select' tool can
-      // hit-test without re-measuring.
-      textBboxRef.current.clear()
-      for (const effect of effects) {
-        if (!isEffectVisibleAt(effect, currentMs)) continue
-        toolFor(effect).draw(ctx, effect, dctx)
-        // Text is the one drawer whose render output (bbox) the rest of
-        // the pipeline reads back — capture it here so it stays close
-        // to the draw call that produced it.
-        if (effect.kind === 'text') {
+      // Presentation context for effect visibility: export passes it in;
+      // live playback derives it — an in-progress hold, or (while paused on
+      // a hold's frame) that hold, so freshly drawn hold effects stay
+      // visible for editing.
+      const activeHoldId = presCtx
+        ? presCtx.activeHoldId
+        : (holdPlaybackRef.current?.holdId ??
+          (overlayHandleRef.current?.video?.paused
+            ? (holdAtSourceMs(holds, currentMs)?.id ?? null)
+            : null))
+
+      // Progressive draw-in bookkeeping (live preview only; export renders
+      // every frame fully). `revealVisible` collects the ids drawn this frame
+      // so the hidden→visible edge can be detected against last frame's set.
+      const revealNow = performance.now()
+      const revealVisible = new Set<string>()
+
+      // User-drawn VFX effects (E2-β/γ). Drawn in two passes so tracked
+      // players/ball can occlude on-grass marks (arrows/lines/zones) yet float
+      // UNDER the floating annotations (text/magnifier/man-mark/lob):
+      //   1. ground effects, 2. occlusion punch, 3. floating effects.
+      // Filtered by per-effect time window (E3-α) and hold scope. Text bboxes
+      // Text/timer bboxes are snapshotted so the 'select' tool can hit-test
+      // without re-measuring.
+      const drawUserEffect = (effect: VfxEffect) => {
+        if (!isEffectVisibleInPresentation(effect, currentMs, activeHoldId))
+          return
+        // Track-anchored effects follow their bound player: translate the
+        // effect so its primary point sits at the player's feet this frame.
+        // Interpolate sparse detections and bridge a brief track loss; after
+        // the grace window the resolver hides the effect instead of leaving it
+        // frozen indefinitely at a stale position.
+        let drawEffect: VfxEffect = effect
+        let trackOpacity = 1
+        if (effect.trackId !== undefined) {
+          const trackAnchor = getTrackAnchorAt(timeSec, effect.trackId)
+          if (!trackAnchor) return
+          const anchored = anchorEffectToFeet(effect, trackAnchor.feet)
+          if (!anchored) return
+          drawEffect = anchored
+          trackOpacity = trackAnchor.opacity
+        }
+        // Grow the effect in from tail to tip the moment it appears. Export
+        // (presCtx) always draws fully; the reveal clock (re)starts on the
+        // hidden→visible edge relative to last frame's `revealVisible` set.
+        if (presCtx) {
+          dctx.reveal = 1
+        } else {
+          revealVisible.add(effect.id)
+          let startedAt = revealStartRef.current.get(effect.id)
+          if (
+            startedAt === undefined ||
+            !prevRevealVisibleRef.current.has(effect.id)
+          ) {
+            startedAt = revealNow
+            revealStartRef.current.set(effect.id, revealNow)
+          }
+          dctx.reveal = revealProgress(revealNow - startedAt)
+        }
+        ctx.save()
+        ctx.globalAlpha *= trackOpacity
+        toolFor(drawEffect).draw(ctx, drawEffect, dctx)
+        ctx.restore()
+        if (drawEffect.kind === 'text') {
           textBboxRef.current.set(
-            effect.id,
-            measureTextEffectBbox(ctx, effect, dims)
+            drawEffect.id,
+            measureTextEffectBbox(ctx, drawEffect, dims)
+          )
+        } else if (drawEffect.kind === 'timer') {
+          textBboxRef.current.set(
+            drawEffect.id,
+            measureTimerEffectBbox(ctx, drawEffect, dims, currentMs)
           )
         }
       }
+
+      textBboxRef.current.clear()
+      // Pass 1: ground effects (occludable by players / ball).
+      for (const effect of effects) {
+        if (GROUND_EFFECT_KINDS.has(effect.kind)) drawUserEffect(effect)
+      }
+      // Pass 2: occlusion — erase the ground effects where players/ball are so
+      // the video beneath shows them in front. Works in export too: the
+      // erased (transparent) regions let the source video's players show
+      // through when FFmpeg composites this overlay, matching the preview.
+      if (frame) {
+        punchOutOccluders(ctx, frame.detections, dims)
+      }
+      // Pass 3: floating annotations, always on top of players.
+      for (const effect of effects) {
+        if (!GROUND_EFFECT_KINDS.has(effect.kind)) drawUserEffect(effect)
+      }
+
+      // Commit this frame's visibility for next frame's edge detection, and
+      // drop clocks for effects that went away so their next appearance replays
+      // the grow. Skipped during export so its off-time frames don't pollute
+      // the live reveal state.
+      if (!presCtx) {
+        prevRevealVisibleRef.current = revealVisible
+        for (const id of revealStartRef.current.keys()) {
+          if (!revealVisible.has(id)) revealStartRef.current.delete(id)
+        }
+      }
+
+      // Man-mark pick-in-progress: show the chosen defender's blue ring while
+      // the analyst is clicking the attacker, so the two-step selection reads.
+      if (frame) {
+        const vfx = useVfxStore.getState()
+        if (
+          vfx.selectedTool === 'manMark' &&
+          vfx.manMarkPendingDefenderId !== null
+        ) {
+          drawDefenderPreview(
+            ctx,
+            frame.detections,
+            vfx.manMarkPendingDefenderId,
+            dims
+          )
+        }
+      }
+
       if (preview) {
-        const PREVIEW_COLOR = 'rgba(250, 204, 21, 0.55)'
+        // The drag preview is fully WYSIWYG: same colour, width, head, dash
+        // and shape the committed effect will have — so what you see while
+        // drawing is what lands on pointer-up. Arrow shapes read their own
+        // remembered look (straight / dribble / lob).
+        const vfx = useVfxStore.getState()
+        const PREVIEW_COLOR = colorWithAlpha(vfx.defaults.color, 0.95)
         const PREVIEW_WIDTH = 3
         if (preview.kind === 'arrow') {
+          const shape =
+            vfx.activeArrowShape === 'dribble'
+              ? vfx.defaults.dribble
+              : vfx.defaults.straight
           strokeArrow(
             ctx,
             {
               start: preview.start,
               end: preview.end,
-              color: PREVIEW_COLOR,
-              width: PREVIEW_WIDTH,
+              color: colorWithAlpha(shape.color, 0.95),
+              width: shape.width,
+              head: shape.head,
+              dashed: shape.dashed,
+              wavy: vfx.activeArrowShape === 'dribble',
             },
             dims
           )
@@ -923,27 +1503,57 @@ export function TelestrationPanel() {
             },
             dims
           )
-        } else if (preview.kind === 'arrow3d') {
-          // Reuse the effect drawer with a synthesized "preview effect" so
-          // the homography projection path matches what'll commit on
-          // pointer-up — no second copy of the math to drift apart.
-          drawCarpetArrow(
+        } else if (preview.kind === 'arc3d') {
+          const { arc3d, lob } = useVfxStore.getState().defaults
+          drawArc3d(
             ctx,
             {
               id: 'preview',
-              kind: 'arrow3d',
+              kind: 'arc3d',
               start: preview.start,
               end: preview.end,
-              color: PREVIEW_COLOR,
-              shaftWidthM: useVfxStore.getState().defaults.arrow3d.shaftWidthM,
+              color: colorWithAlpha(lob.color, 0.95),
+              arcHeightM: arc3d.arcHeightM,
+              shaftWidthM: widthToShaftM(lob.width),
+              dashed: lob.dashed,
+            },
+            dctx
+          )
+        } else if (preview.kind === 'carpetRect') {
+          const defaults = useVfxStore.getState().defaults
+          drawCarpetRect(
+            ctx,
+            {
+              id: 'preview',
+              kind: 'carpetRect',
+              a: preview.start,
+              b: preview.end,
+              fill: colorWithAlpha(
+                defaults.carpetRect.color,
+                defaults.carpetRect.fillAlpha
+              ),
+              stroke: colorWithAlpha(defaults.carpetRect.color, 0.95),
+              strokeWidth: 2,
+            },
+            dctx
+          )
+        } else if (preview.kind === 'terrainLine') {
+          drawTerrainLine(
+            ctx,
+            {
+              id: 'preview',
+              kind: 'terrainLine',
+              a: preview.start,
+              b: preview.end,
+              color: vfx.defaults.terrainLine.color,
+              width: vfx.defaults.terrainLine.width,
             },
             dctx
           )
         } else {
           // Live metre readout while dragging, matching the committed effect.
-          const src = dctx.video
-            ? { width: dctx.video.videoWidth, height: dctx.video.videoHeight }
-            : null
+          // Use the calibration source dims (not the proxy element size).
+          const src = sourceDims(dctx)
           const m = fieldMeterDistance(
             preview.start,
             preview.end,
@@ -961,6 +1571,23 @@ export function TelestrationPanel() {
         }
       }
 
+      const freeFormDraft = freeFormDraftRef.current
+      if (freeFormDraft && freeFormDraft.length > 1) {
+        const { defaults } = useVfxStore.getState()
+        strokeFreeForm(
+          ctx,
+          freeFormDraft,
+          colorWithAlpha(defaults.freeForm.color, 0.95),
+          defaults.freeForm.width,
+          dims
+        )
+      }
+
+      const movePlayerDraft = movePlayerDraftRef.current
+      if (movePlayerDraft) {
+        drawMovePlayer(ctx, movePlayerDraft, { ...dctx, reveal: 1 })
+      }
+
       // Selection outline (E2-γ.3 / E3-β) — always drawn on top of the
       // effects themselves so it isn't occluded by neighbours. The
       // currentMs lets the outline track interpolated arrow positions.
@@ -975,7 +1602,7 @@ export function TelestrationPanel() {
       // to the live cursor.
       if (zoneDraft && zoneDraft.points.length > 0) {
         const { defaults } = useVfxStore.getState()
-        const draftHex = defaults.color
+        const draftHex = defaults.zone.color
         const draftAlpha = defaults.zone.fillAlpha
         const draftStroke = colorWithAlpha(draftHex, 0.95)
         const draftFill = colorWithAlpha(draftHex, draftAlpha * 0.6)
@@ -1013,6 +1640,111 @@ export function TelestrationPanel() {
           ctx.restore()
         }
       }
+
+      // Point-chain draft preview (linked rings / formation area / vision cone).
+      if (linkedRingsDraft && linkedRingsDraft.nodes.length > 0) {
+        const { defaults } = useVfxStore.getState()
+        const chainTool = useVfxStore.getState().selectedTool
+        if (chainTool === 'visionCone') {
+          // Cone-in-progress: red edges from the apex (first click) to each
+          // placed point + a dashed edge to the live cursor, with dot handles.
+          const nodes = linkedRingsDraft.nodes
+          const apex = nodes[0]?.center
+          if (apex) {
+            const ax = apex[0] * dims.width
+            const ay = apex[1] * dims.height
+            ctx.save()
+            ctx.strokeStyle = colorWithAlpha(defaults.visionCone.color, 0.95)
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.9)'
+            ctx.lineWidth = 2
+            ctx.lineCap = 'round'
+            for (let i = 1; i < nodes.length; i++) {
+              const p = nodes[i]?.center
+              if (!p) continue
+              ctx.beginPath()
+              ctx.moveTo(ax, ay)
+              ctx.lineTo(p[0] * dims.width, p[1] * dims.height)
+              ctx.stroke()
+            }
+            if (linkedRingsDraft.cursor) {
+              ctx.setLineDash([5, 4])
+              ctx.beginPath()
+              ctx.moveTo(ax, ay)
+              ctx.lineTo(
+                linkedRingsDraft.cursor[0] * dims.width,
+                linkedRingsDraft.cursor[1] * dims.height
+              )
+              ctx.stroke()
+              ctx.setLineDash([])
+            }
+            for (const n of nodes) {
+              ctx.beginPath()
+              ctx.arc(
+                n.center[0] * dims.width,
+                n.center[1] * dims.height,
+                4,
+                0,
+                Math.PI * 2
+              )
+              ctx.fill()
+            }
+            ctx.restore()
+          }
+        } else {
+          // Ring chain (rings + connecting line, via the real drawer so bound
+          // nodes already follow their player); formation area also fills the
+          // enclosed polygon. Then a dashed tail from the last node to the
+          // cursor.
+          if (chainTool === 'formationArea') {
+            drawFormationArea(
+              ctx,
+              {
+                id: 'formation-area-draft',
+                kind: 'formationArea',
+                nodes: linkedRingsDraft.nodes,
+                color: defaults.formationArea.color,
+                fill: colorWithAlpha(
+                  defaults.formationArea.color,
+                  defaults.formationArea.fillAlpha
+                ),
+                radiusM: defaults.linkedRings.radiusM,
+              },
+              dctx
+            )
+          } else {
+            drawLinkedRings(
+              ctx,
+              {
+                id: 'linked-rings-draft',
+                kind: 'linkedRings',
+                nodes: linkedRingsDraft.nodes,
+                color: defaults.color,
+                radiusM: defaults.linkedRings.radiusM,
+              },
+              dctx
+            )
+          }
+          const centers = resolveRingCenters(
+            linkedRingsDraft.nodes,
+            dctx.detections
+          )
+          const last = centers[centers.length - 1]
+          if (linkedRingsDraft.cursor && last) {
+            ctx.save()
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)'
+            ctx.lineWidth = 1.5
+            ctx.setLineDash([5, 4])
+            ctx.beginPath()
+            ctx.moveTo(last[0] * dims.width, last[1] * dims.height)
+            ctx.lineTo(
+              linkedRingsDraft.cursor[0] * dims.width,
+              linkedRingsDraft.cursor[1] * dims.height
+            )
+            ctx.stroke()
+            ctx.restore()
+          }
+        }
+      }
     },
     // All dynamic inputs flow through `drawStateRef.current` so this
     // callback's identity stays stable across re-renders — that's what
@@ -1021,9 +1753,10 @@ export function TelestrationPanel() {
     // ref object so its inclusion is a no-op at runtime; it's only
     // here to satisfy exhaustive-deps now that the ref comes from the
     // useAutoTrackingPipeline hook rather than a local useRef call.
-    // `syncInterpolatedCalibration` is a stable useCallback([]) — listed for
-    // exhaustive-deps without causing drawFrame to rebuild.
-    [calibrationRef, syncInterpolatedCalibration]
+    // `syncInterpolatedCalibration` and `holdTick` are stable
+    // useCallback([])s — listed for exhaustive-deps without causing
+    // drawFrame to rebuild.
+    [calibrationRef, syncInterpolatedCalibration, holdTick]
   )
 
   const toNormalized = (e: {
@@ -1102,17 +1835,165 @@ export function TelestrationPanel() {
     }
   }
 
+  // Per-frame calibration on demand (for commit-time field capture on the
+  // carpet rectangle + grass-locked zones) — same source the draw loop uses.
+  const computeFrameCalibration = (): FieldCalibration | null => {
+    const timeMs = Math.max(
+      0,
+      (overlayHandleRef.current?.video?.currentTime ?? 0) * 1000
+    )
+    return (
+      calibrationFromCornerSeries(trackSeriesRef.current ?? [], timeMs) ??
+      interpCalibRef.current ??
+      calibrationRef.current
+    )
+  }
+
+  // Per-player FIFA-field (105×68 m) positions at `timeSec`, keyed by trackId,
+  // for the AI Tracking readout. Uses the same per-frame calibration the
+  // overlay draws with and the clip's true source pixel dims — so the numbers
+  // are the players' pitch positions, independent of camera pan/zoom. The
+  // drawFrame loop keeps interpCalibRef fresh while the tab is open.
+  const getFieldPositions = useCallback(
+    (timeSec: number): Map<number, FieldPosition> | null => {
+      const frame = getFrameAt(timeSec)
+      if (!frame) return null
+      const timeMs = Math.max(0, timeSec * 1000)
+      const calib =
+        calibrationFromCornerSeries(trackSeriesRef.current ?? [], timeMs) ??
+        interpCalibRef.current ??
+        calibrationRef.current
+      const source = sourceDimsRef.current
+      if (!calib || !source) return null
+      return projectPlayersToField(frame.detections, calib, source)
+    },
+    [getFrameAt, calibrationRef]
+  )
+
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e.button !== 0) return
+    // Move Player is a normal telestration gesture, not a calibration edit.
+    // Handle it before the calibration branch so selecting the tool always
+    // starts a drag from a visible detected player.
+    if (selectedTool === 'movePlayer') {
+      const point = toNormalized(e)
+      const video = overlayHandleRef.current?.video
+      const detections = drawStateRef.current.getFrameAt(
+        video?.currentTime ?? 0
+      )?.detections
+      if (!video) {
+        toast.info(t('telestration.vfx.movePlayerNeedsPlayer'))
+        return
+      }
+      const result = createMovePlayerDraft(video, detections ?? [], point)
+      if (result.status === 'no-player') {
+        toast.info(t('telestration.vfx.movePlayerNeedsPlayer'))
+        return
+      }
+      if (result.status === 'capture-failed') {
+        toast.error(t('telestration.vfx.movePlayerCaptureFailed'))
+        return
+      }
+      movePlayerDraftRef.current = result.effect
+      e.currentTarget.setPointerCapture(e.pointerId)
+      overlayHandleRef.current?.tickOnce()
+      return
+    }
     if (calibActive) {
       handleCalibrationPointerDown(e)
       return
     }
-    if (e.button !== 0) return
+    // Man-marking: click the defender first (blue), then the attacker (red).
+    // Both are picked by clicking the player; a connecting line + halos then
+    // follow the pair every frame.
+    if (selectedTool === 'manMark') {
+      const point = toNormalized(e)
+      const dets = drawStateRef.current.getFrameAt(
+        overlayHandleRef.current?.video?.currentTime ?? 0
+      )?.detections
+      const player = dets ? hitTestPlayerAt(dets, point) : null
+      if (player?.trackId === undefined) return
+      const store = useVfxStore.getState()
+      const pending = store.manMarkPendingDefenderId
+      if (pending === null) {
+        store.setManMarkPendingDefender(player.trackId) // defender picked
+      } else if (pending === player.trackId) {
+        store.setManMarkPendingDefender(null) // clicked same player → cancel
+      } else {
+        store.addEffect(
+          {
+            id: crypto.randomUUID(),
+            kind: 'manMark',
+            defenderTrackId: pending,
+            attackerTrackId: player.trackId,
+          },
+          { holdAtMs: holdAtMsIfPaused() }
+        )
+        store.setManMarkPendingDefender(null)
+      }
+      overlayHandleRef.current?.tickOnce()
+      return
+    }
+    if (selectedTool === 'spotlight') {
+      // Place a spotlight (Halo = ring, Spotlight = beam). Clicking a tracked
+      // player binds it to that track so it follows the feet each frame (via
+      // anchorEffectToFeet); clicking empty grass drops a static ring at the
+      // point. Either way it can be re-bound / unbound later from the toolbar.
+      const point = toNormalized(e)
+      const dets = drawStateRef.current.getFrameAt(
+        overlayHandleRef.current?.video?.currentTime ?? 0
+      )?.detections
+      const player = dets ? hitTestPlayerAt(dets, point) : null
+      const trackId = player?.trackId
+      const { defaults } = useVfxStore.getState()
+      useVfxStore.getState().addEffect(
+        {
+          id: crypto.randomUUID(),
+          kind: 'spotlight',
+          center:
+            player && trackId !== undefined ? detectionFeet(player) : point,
+          trackId,
+          variant: defaults.spotlight.variant,
+          color: defaults.color,
+          radiusM: defaults.spotlight.radiusM,
+        },
+        { holdAtMs: holdAtMsIfPaused() }
+      )
+      overlayHandleRef.current?.tickOnce()
+      return
+    }
+    if (selectedTool === 'freeForm') {
+      freeFormDraftRef.current = [toNormalized(e)]
+      e.currentTarget.setPointerCapture(e.pointerId)
+      overlayHandleRef.current?.tickOnce()
+      return
+    }
+    if (selectedTool === 'timer') {
+      const video = overlayHandleRef.current?.video
+      const sourceMs = Math.max(0, (video?.currentTime ?? 0) * 1000)
+      const { defaults } = useVfxStore.getState()
+      // Timers always live on the source timeline. Deliberately omit
+      // `holdAtMs`: a freeze-frame hold must not scope the timer or add its
+      // presentation-only duration to the recorded value.
+      useVfxStore.getState().addEffect({
+        id: crypto.randomUUID(),
+        kind: 'timer',
+        pos: toNormalized(e),
+        color: colorWithAlpha(defaults.timer.color, 0.98),
+        fontSize: defaults.timer.fontSize,
+        segments: [],
+        startMs: sourceMs,
+      })
+      overlayHandleRef.current?.tickOnce()
+      return
+    }
     if (
       selectedTool === 'arrow' ||
       selectedTool === 'line' ||
       selectedTool === 'distanceLine' ||
-      selectedTool === 'arrow3d'
+      selectedTool === 'arc3d' ||
+      selectedTool === 'carpetRect' ||
+      selectedTool === 'terrainLine'
     ) {
       const start = toNormalized(e)
       arrowDragRef.current = start
@@ -1127,14 +2008,50 @@ export function TelestrationPanel() {
       // from the store defaults and can be tweaked in the Properties panel.
       const center = toNormalized(e)
       const { defaults } = useVfxStore.getState()
-      useVfxStore.getState().addEffect({
-        id: crypto.randomUUID(),
-        kind: 'magnifier',
-        center,
-        radius: defaults.magnifier.radius,
-        zoom: defaults.magnifier.zoom,
-        border: defaults.color,
-      })
+      useVfxStore.getState().addEffect(
+        {
+          id: crypto.randomUUID(),
+          kind: 'magnifier',
+          center,
+          radius: defaults.magnifier.radius,
+          zoom: defaults.magnifier.zoom,
+          border: defaults.color,
+        },
+        { holdAtMs: holdAtMsIfPaused() }
+      )
+      return
+    }
+    if (selectedTool === 'linkedRings' || selectedTool === 'formationArea') {
+      // Each click appends a ring node to the shared chain draft: clicking a
+      // tracked player pins that node to their feet (dynamic), clicking empty
+      // grass drops a static node. Enter commits (linked rings ≥2, formation
+      // area ≥3), Esc cancels.
+      const point = toNormalized(e)
+      const dets = drawStateRef.current.getFrameAt(
+        overlayHandleRef.current?.video?.currentTime ?? 0
+      )?.detections
+      const player = dets ? hitTestPlayerAt(dets, point) : null
+      const trackId = player?.trackId
+      useVfxStore
+        .getState()
+        .addLinkedRingNode(
+          player && trackId !== undefined
+            ? { center: detectionFeet(player), trackId }
+            : { center: point }
+        )
+      overlayHandleRef.current?.tickOnce()
+      return
+    }
+    if (selectedTool === 'visionCone') {
+      // Static three-click cone: apex → left edge → right edge. Points are plain
+      // (no player binding); the third click auto-commits. Esc cancels a partial.
+      const store = useVfxStore.getState()
+      store.addLinkedRingNode({ center: toNormalized(e) })
+      const draft = useVfxStore.getState().linkedRingsDraft
+      if (draft && draft.nodes.length >= 3) {
+        store.commitVisionCone(holdAtMsIfPaused())
+      }
+      overlayHandleRef.current?.tickOnce()
       return
     }
     if (selectedTool === 'zone') {
@@ -1148,6 +2065,29 @@ export function TelestrationPanel() {
         width: rect.width,
         height: rect.height,
         dpr: window.devicePixelRatio || 1,
+      }
+
+      // A follow-player pick is one-shot and takes precedence over effect
+      // hit-testing. Common effects usually overlap the player they should
+      // follow; testing the effect first made the player impossible to select.
+      if (trackPickHint && selectedEffectId) {
+        const detections = drawStateRef.current.getFrameAt(
+          overlayHandleRef.current?.video?.currentTime ?? 0
+        )?.detections
+        const player = detections ? hitTestPlayerAt(detections, point) : null
+        if (player?.trackId === undefined) {
+          toast.info(t('telestration.vfx.trackNeedsPlayer'))
+          return
+        }
+        const store = useVfxStore.getState()
+        const selected = store.effects.find(
+          effect => effect.id === selectedEffectId
+        )
+        if (!selected || !isTrackableEffect(selected)) return
+        store.updateEffect(selected.id, { trackId: player.trackId })
+        setTrackPickHint(false)
+        overlayHandleRef.current?.tickOnce()
+        return
       }
 
       // Endpoint-drag affordance: a click on (or very near) one of the
@@ -1180,6 +2120,138 @@ export function TelestrationPanel() {
             e.currentTarget.setPointerCapture(e.pointerId)
             return
           }
+          // Curve handle (diamond): dragging bends the shaft by moving the
+          // quadratic control point. The handle rides the animation delta
+          // for keyframed arrows, matching where drawSelection paints it.
+          // Wavy (dribble) arrows have no curve handle.
+          if (!selected.wavy) {
+            const [smx, smy] = arrowMidHandle(selected)
+            const mnx =
+              smx +
+              (start[0] + end[0] - selected.start[0] - selected.end[0]) / 2
+            const mny =
+              smy +
+              (start[1] + end[1] - selected.start[1] - selected.end[1]) / 2
+            const md = Math.hypot(
+              (point[0] - mnx) * dimsApprox.width,
+              (point[1] - mny) * dimsApprox.height
+            )
+            if (md < HANDLE_HIT_CSS) {
+              endpointDragRef.current = { effectId: selected.id, which: 'mid' }
+              e.currentTarget.setPointerCapture(e.pointerId)
+              return
+            }
+          }
+        }
+        // Lob (arc3d): launch/landing endpoint handles, then the height handle.
+        if (selected && selected.kind === 'arc3d') {
+          const HANDLE_HIT_CSS = 14
+          const sxp = selected.start[0] * dimsApprox.width
+          const syp = selected.start[1] * dimsApprox.height
+          const exp = selected.end[0] * dimsApprox.width
+          const eyp = selected.end[1] * dimsApprox.height
+          const ppx = point[0] * dimsApprox.width
+          const ppy = point[1] * dimsApprox.height
+          if (Math.hypot(ppx - sxp, ppy - syp) < HANDLE_HIT_CSS) {
+            endpointDragRef.current = { effectId: selected.id, which: 'start' }
+            e.currentTarget.setPointerCapture(e.pointerId)
+            return
+          }
+          if (Math.hypot(ppx - exp, ppy - eyp) < HANDLE_HIT_CSS) {
+            endpointDragRef.current = { effectId: selected.id, which: 'end' }
+            e.currentTarget.setPointerCapture(e.pointerId)
+            return
+          }
+          const apex = computeArc3dApex(
+            selected.start,
+            selected.end,
+            selected.arcHeightM,
+            computeFrameCalibration(),
+            sourceDimsRef.current,
+            dimsApprox
+          )
+          if (apex) {
+            const hd = Math.hypot(ppx - apex.apex[0], ppy - apex.apex[1])
+            if (hd < 16) {
+              arcHeightDragRef.current = { effectId: selected.id }
+              e.currentTarget.setPointerCapture(e.pointerId)
+              return
+            }
+          }
+        }
+        // Terrain line: endpoint handles let the user re-adjust the line's
+        // length/angle. Detect against the DRAWN endpoints (the grass-locked
+        // field position projected through the current calibration) so the
+        // handles sit on the visible line even after a camera pan.
+        if (selected && selected.kind === 'terrainLine') {
+          const HANDLE_HIT_CSS = 14
+          const calib = computeFrameCalibration()
+          const src = sourceDimsRef.current
+          const drawnPx = (
+            norm: Vec2Norm,
+            field: readonly [number, number] | undefined
+          ): [number, number] => {
+            if (calib && src && src.width > 0 && field) {
+              const c = fieldMToCanvas(
+                field,
+                calib.inverseHomography as unknown as Homography,
+                src,
+                dimsApprox
+              )
+              if (c) return c
+            }
+            return [norm[0] * dimsApprox.width, norm[1] * dimsApprox.height]
+          }
+          const [axp, ayp] = drawnPx(selected.a, selected.aField)
+          const [bxp, byp] = drawnPx(selected.b, selected.bField)
+          const ppx = point[0] * dimsApprox.width
+          const ppy = point[1] * dimsApprox.height
+          if (Math.hypot(ppx - axp, ppy - ayp) < HANDLE_HIT_CSS) {
+            endpointDragRef.current = { effectId: selected.id, which: 'start' }
+            e.currentTarget.setPointerCapture(e.pointerId)
+            return
+          }
+          if (Math.hypot(ppx - bxp, ppy - byp) < HANDLE_HIT_CSS) {
+            endpointDragRef.current = { effectId: selected.id, which: 'end' }
+            e.currentTarget.setPointerCapture(e.pointerId)
+            return
+          }
+        }
+
+        // Grab anywhere inside the selected effect's dashed box → move it whole.
+        if (selected && isMovableEffect(selected)) {
+          const apexPx =
+            selected.kind === 'arc3d'
+              ? (computeArc3dApex(
+                  selected.start,
+                  selected.end,
+                  selected.arcHeightM,
+                  computeFrameCalibration(),
+                  sourceDimsRef.current,
+                  dimsApprox
+                )?.apex ?? null)
+              : null
+          const bounds = effectBoundsPx(
+            selected,
+            dimsApprox,
+            textBboxRef.current.get(selected.id),
+            apexPx
+          )
+          if (bounds) {
+            const ppx = point[0] * dimsApprox.width
+            const ppy = point[1] * dimsApprox.height
+            const M = 8
+            if (
+              ppx >= bounds.minX - M &&
+              ppx <= bounds.maxX + M &&
+              ppy >= bounds.minY - M &&
+              ppy <= bounds.maxY + M
+            ) {
+              moveDragRef.current = { effectId: selected.id, last: point }
+              e.currentTarget.setPointerCapture(e.pointerId)
+              return
+            }
+          }
         }
       }
 
@@ -1190,7 +2262,35 @@ export function TelestrationPanel() {
         textBboxRef.current,
         12
       )
-      useVfxStore.getState().selectEffect(hit?.id ?? null)
+      if (hit) {
+        useVfxStore.getState().selectEffect(hit.id)
+        return
+      }
+      // No effect under the cursor → maybe a player box. Reuse the select tool
+      // to either bind the currently-selected effect to that player, or pin the
+      // player into the inter-player distance pair when nothing is selected.
+      const dets = drawStateRef.current.getFrameAt(
+        overlayHandleRef.current?.video?.currentTime ?? 0
+      )?.detections
+      const player = dets ? hitTestPlayerAt(dets, point) : null
+      if (player?.trackId !== undefined) {
+        const store = useVfxStore.getState()
+        if (store.selectedEffectId) {
+          const sel = store.effects.find(
+            eff => eff.id === store.selectedEffectId
+          )
+          if (!sel || !isTrackableEffect(sel)) return
+          // Toggle: clicking the already-bound player unbinds the effect.
+          const nextTrackId =
+            sel?.trackId === player.trackId ? undefined : player.trackId
+          store.updateEffect(store.selectedEffectId, { trackId: nextTrackId })
+        } else {
+          store.togglePinnedTrack(player.trackId)
+        }
+        overlayHandleRef.current?.tickOnce()
+        return
+      }
+      useVfxStore.getState().selectEffect(null)
     }
   }
 
@@ -1219,21 +2319,110 @@ export function TelestrationPanel() {
           : 'default'
       return
     }
+    if (selectedTool === 'movePlayer' && movePlayerDraftRef.current) {
+      movePlayerDraftRef.current = {
+        ...movePlayerDraftRef.current,
+        target: toNormalized(e),
+      }
+      overlayHandleRef.current?.tickOnce()
+      return
+    }
+    if (moveDragRef.current) {
+      const drag = moveDragRef.current
+      const point = toNormalized(e)
+      const dx = point[0] - drag.last[0]
+      const dy = point[1] - drag.last[1]
+      if (dx !== 0 || dy !== 0) {
+        useVfxStore.getState().moveEffectBy(drag.effectId, dx, dy)
+        drag.last = point
+      }
+      return
+    }
     if (endpointDragRef.current) {
       const drag = endpointDragRef.current
       const point = toNormalized(e)
-      const arrow = effects.find(eff => eff.id === drag.effectId)
-      if (!arrow || arrow.kind !== 'arrow') return
+      const eff = effects.find(x => x.id === drag.effectId)
+      if (!eff) return
+      // Lob endpoints translate directly (no keyframes / curve on arc3d).
+      if (
+        eff.kind === 'arc3d' &&
+        (drag.which === 'start' || drag.which === 'end')
+      ) {
+        useVfxStore.getState().updateEffect(eff.id, {
+          [drag.which]: point,
+        } as Partial<Extract<VfxEffect, { kind: 'arc3d' }>>)
+        return
+      }
+      // Terrain-line endpoints: move the dragged end and drop the grass-lock so
+      // the line follows live; it re-locks to the grass on pointer-up.
+      if (
+        eff.kind === 'terrainLine' &&
+        (drag.which === 'start' || drag.which === 'end')
+      ) {
+        const patch =
+          drag.which === 'start'
+            ? { a: point, aField: undefined, bField: undefined }
+            : { b: point, aField: undefined, bField: undefined }
+        useVfxStore.getState().updateEffect<'terrainLine'>(eff.id, patch)
+        return
+      }
+      if (eff.kind !== 'arrow') return
       const currentMs =
         (overlayHandleRef.current?.video?.currentTime ?? 0) * 1000
-      writeArrowEndpoint(arrow, drag.which, point, currentMs)
+      if (drag.which === 'mid') {
+        writeArrowMid(eff, point, currentMs)
+        return
+      }
+      writeArrowEndpoint(eff, drag.which, point, currentMs)
+      return
+    }
+    if (arcHeightDragRef.current) {
+      const arc = effects.find(
+        eff => eff.id === arcHeightDragRef.current?.effectId
+      )
+      if (!arc || arc.kind !== 'arc3d') return
+      const rect = e.currentTarget.getBoundingClientRect()
+      const dimsApprox = { width: rect.width, height: rect.height }
+      // Pass 0 for arcHeightM: we only need groundMid + scaleMid, which don't
+      // depend on the current height.
+      const apex = computeArc3dApex(
+        arc.start,
+        arc.end,
+        0,
+        computeFrameCalibration(),
+        sourceDimsRef.current,
+        dimsApprox
+      )
+      if (!apex) return
+      const cursorY = e.clientY - rect.top
+      const h = apexYToArcHeightM(cursorY, apex.groundMid[1], apex.scaleMid)
+      useVfxStore.getState().updateEffect(arc.id, { arcHeightM: h })
+      return
+    }
+    if (selectedTool === 'freeForm' && freeFormDraftRef.current) {
+      const point = toNormalized(e)
+      const draft = freeFormDraftRef.current
+      const last = draft[draft.length - 1]
+      const rect = e.currentTarget.getBoundingClientRect()
+      if (
+        last &&
+        Math.hypot(
+          (point[0] - last[0]) * rect.width,
+          (point[1] - last[1]) * rect.height
+        ) >= 2
+      ) {
+        draft.push(point)
+        overlayHandleRef.current?.tickOnce()
+      }
       return
     }
     if (
       (selectedTool === 'arrow' ||
         selectedTool === 'line' ||
         selectedTool === 'distanceLine' ||
-        selectedTool === 'arrow3d') &&
+        selectedTool === 'arc3d' ||
+        selectedTool === 'carpetRect' ||
+        selectedTool === 'terrainLine') &&
       arrowDragRef.current
     ) {
       useVfxStore.getState().setPreview({
@@ -1243,6 +2432,12 @@ export function TelestrationPanel() {
       })
     } else if (selectedTool === 'zone') {
       useVfxStore.getState().setZoneCursor(toNormalized(e))
+    } else if (
+      selectedTool === 'linkedRings' ||
+      selectedTool === 'formationArea' ||
+      selectedTool === 'visionCone'
+    ) {
+      useVfxStore.getState().setLinkedRingsCursor(toNormalized(e))
     }
   }
 
@@ -1256,7 +2451,73 @@ export function TelestrationPanel() {
       const tag = target?.tagName
       if (tag === 'INPUT' || tag === 'TEXTAREA') return
       e.preventDefault()
-      useVfxStore.getState().commitZone()
+      // Capture each vertex's pitch-metre position (when calibrated) so the
+      // zone locks to the grass with perspective. Refs only → no effect deps.
+      const draft = useVfxStore.getState().zoneDraft
+      const timeMs = Math.max(
+        0,
+        (overlayHandleRef.current?.video?.currentTime ?? 0) * 1000
+      )
+      const calib =
+        calibrationFromCornerSeries(trackSeriesRef.current ?? [], timeMs) ??
+        interpCalibRef.current ??
+        calibrationRef.current
+      const src = sourceDimsRef.current
+      let pointsField: [number, number][] | undefined
+      if (draft && calib && src && src.width > 0 && src.height > 0) {
+        const homography = calib.homography as unknown as Homography
+        const pts: [number, number][] = []
+        let ok = true
+        for (const p of draft.points) {
+          const m = normToFieldM(p, homography, src)
+          if (!m) {
+            ok = false
+            break
+          }
+          pts.push(m)
+        }
+        if (ok) pointsField = pts
+      }
+      // Zone drawn while paused joins/creates the freeze-frame hold there.
+      const video = overlayHandleRef.current?.video
+      const holdAtMs =
+        video && video.paused
+          ? snapMsToFramePts(
+              frameIndexRef.current,
+              Math.max(0, video.currentTime * 1000)
+            )
+          : undefined
+      useVfxStore.getState().commitZone(pointsField, holdAtMs)
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [selectedTool, calibrationRef])
+
+  // Ring-chain modes: Enter commits the chain — linked rings (≥2 nodes) or a
+  // filled formation area (≥3). Esc handling is unified in the tool-Esc effect
+  // below. Drawing while paused attaches it to the freeze-frame hold, like a
+  // zone.
+  useEffect(() => {
+    if (selectedTool !== 'linkedRings' && selectedTool !== 'formationArea') {
+      return
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Enter') return
+      const target = e.target as HTMLElement | null
+      const tag = target?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return
+      e.preventDefault()
+      const video = overlayHandleRef.current?.video
+      const holdAtMs =
+        video && video.paused
+          ? snapMsToFramePts(
+              frameIndexRef.current,
+              Math.max(0, video.currentTime * 1000)
+            )
+          : undefined
+      const store = useVfxStore.getState()
+      if (selectedTool === 'formationArea') store.commitFormationArea(holdAtMs)
+      else store.commitLinkedRings(holdAtMs)
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
@@ -1298,6 +2559,14 @@ export function TelestrationPanel() {
         state.zoneDraft.points.length > 0
       ) {
         state.cancelZone()
+      } else if (
+        (selectedTool === 'linkedRings' ||
+          selectedTool === 'formationArea' ||
+          selectedTool === 'visionCone') &&
+        state.linkedRingsDraft &&
+        state.linkedRingsDraft.nodes.length > 0
+      ) {
+        state.cancelLinkedRings()
       } else if (selectedTool === 'select' && state.selectedEffectId) {
         state.selectEffect(null)
       } else {
@@ -1321,6 +2590,13 @@ export function TelestrationPanel() {
       const video = overlayHandleRef.current?.video
       if (!video) return
       e.preventDefault()
+      // Space during a freeze-frame hold stops there: cancel the pending
+      // auto-resume and leave the video paused for editing; the next space
+      // resumes playback as usual.
+      if (holdPlaybackRef.current) {
+        cancelHoldPlayback()
+        return
+      }
       if (video.paused || video.ended) {
         video.play().catch(() => {
           /* autoplay or focus-related rejection — safe to ignore */
@@ -1331,7 +2607,7 @@ export function TelestrationPanel() {
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [selectedClip])
+  }, [selectedClip, cancelHoldPlayback])
 
   // ⌘Z / ⌘⇧Z (Ctrl on non-Mac) → undo / redo VFX history. Skips when
   // typing in an Input/Textarea so the browser's native text undo keeps
@@ -1368,20 +2644,121 @@ export function TelestrationPanel() {
       void commitCalibration()
       return
     }
+    if (selectedTool === 'movePlayer' && movePlayerDraftRef.current) {
+      try {
+        e.currentTarget.releasePointerCapture(e.pointerId)
+      } catch {
+        // pointer may already have been released outside the canvas
+      }
+      const effect = {
+        ...movePlayerDraftRef.current,
+        target: toNormalized(e),
+      }
+      movePlayerDraftRef.current = null
+      overlayHandleRef.current?.tickOnce()
+      if (
+        Math.hypot(
+          effect.target[0] - effect.source[0],
+          effect.target[1] - effect.source[1]
+        ) <= 0.01
+      ) {
+        return
+      }
+      useVfxStore.getState().addEffect(effect, { holdAtMs: holdAtMsIfPaused() })
+      return
+    }
     if (endpointDragRef.current) {
       try {
         e.currentTarget.releasePointerCapture(e.pointerId)
       } catch {
         // ignore — pointer may already be released
       }
+      // Re-grass-lock a terrain line after an endpoint edit: recapture both
+      // endpoints' pitch-metre positions from their new screen points so it
+      // keeps hugging the grass on future camera pans.
+      const drag = endpointDragRef.current
+      const eff = effects.find(x => x.id === drag.effectId)
+      if (eff && eff.kind === 'terrainLine') {
+        const calib = computeFrameCalibration()
+        const src = sourceDimsRef.current
+        if (calib && src && src.width > 0 && src.height > 0) {
+          const h = calib.homography as unknown as Homography
+          const aField = normToFieldM(eff.a, h, src) ?? undefined
+          const bField = normToFieldM(eff.b, h, src) ?? undefined
+          if (aField && bField) {
+            useVfxStore
+              .getState()
+              .updateEffect<'terrainLine'>(eff.id, { aField, bField })
+          }
+        }
+      }
       endpointDragRef.current = null
+      return
+    }
+    if (arcHeightDragRef.current) {
+      try {
+        e.currentTarget.releasePointerCapture(e.pointerId)
+      } catch {
+        // ignore — pointer may already be released
+      }
+      arcHeightDragRef.current = null
+      return
+    }
+    if (moveDragRef.current) {
+      try {
+        e.currentTarget.releasePointerCapture(e.pointerId)
+      } catch {
+        // ignore — pointer may already be released
+      }
+      moveDragRef.current = null
+      return
+    }
+    if (selectedTool === 'freeForm' && freeFormDraftRef.current) {
+      try {
+        e.currentTarget.releasePointerCapture(e.pointerId)
+      } catch {
+        // Pointer capture may already be gone after leaving the canvas/window.
+      }
+      const points = freeFormDraftRef.current
+      const end = toNormalized(e)
+      const last = points[points.length - 1]
+      if (last && (end[0] !== last[0] || end[1] !== last[1])) points.push(end)
+      freeFormDraftRef.current = null
+      overlayHandleRef.current?.tickOnce()
+
+      let pathLength = 0
+      for (let i = 1; i < points.length; i++) {
+        const previous = points[i - 1]
+        const current = points[i]
+        if (previous && current) {
+          pathLength += Math.hypot(
+            current[0] - previous[0],
+            current[1] - previous[1]
+          )
+        }
+      }
+      if (points.length < 2 || pathLength <= 0.005) return
+
+      const { defaults } = useVfxStore.getState()
+      useVfxStore.getState().addEffect(
+        {
+          id: crypto.randomUUID(),
+          kind: 'freeForm',
+          points: [...points],
+          color: colorWithAlpha(defaults.freeForm.color, 0.95),
+          width: defaults.freeForm.width,
+        },
+        { holdAtMs: holdAtMsIfPaused() }
+      )
       return
     }
     if (
       selectedTool !== 'arrow' &&
       selectedTool !== 'line' &&
       selectedTool !== 'distanceLine' &&
-      selectedTool !== 'arrow3d'
+      selectedTool !== 'arc3d' &&
+      selectedTool !== 'carpetRect' &&
+      selectedTool !== 'terrainLine'
     )
       return
     if (!arrowDragRef.current) return
@@ -1399,44 +2776,121 @@ export function TelestrationPanel() {
     // Reject micro-drags that are almost certainly stray clicks.
     const distance = Math.hypot(end[0] - start[0], end[1] - start[1])
     if (distance <= 0.005) return
+    // Drawing while paused embeds the effect in a freeze-frame hold at the
+    // paused frame (created or joined by the store).
+    const holdOpts = { holdAtMs: holdAtMsIfPaused() }
     if (committingTool === 'arrow') {
       useVfxStore
         .getState()
-        .addEffect(makeArrowFromPreview({ kind: 'arrow', start, end }))
+        .addEffect(
+          makeArrowFromPreview({ kind: 'arrow', start, end }),
+          holdOpts
+        )
       return
     }
     if (committingTool === 'line') {
       const { defaults } = useVfxStore.getState()
-      useVfxStore.getState().addEffect({
-        id: crypto.randomUUID(),
-        kind: 'line',
-        start,
-        end,
-        color: defaults.color,
-        width: defaults.arrow.width,
-        style: 'solid',
-      })
+      useVfxStore.getState().addEffect(
+        {
+          id: crypto.randomUUID(),
+          kind: 'line',
+          start,
+          end,
+          color: defaults.color,
+          width: defaults.straight.width,
+          style: 'solid',
+        },
+        holdOpts
+      )
       return
     }
-    if (committingTool === 'arrow3d') {
+    if (committingTool === 'arc3d') {
       const { defaults } = useVfxStore.getState()
-      useVfxStore.getState().addEffect({
-        id: crypto.randomUUID(),
-        kind: 'arrow3d',
-        start,
-        end,
-        color: defaults.color,
-        shaftWidthM: defaults.arrow3d.shaftWidthM,
-      })
+      const lob = defaults.lob
+      useVfxStore.getState().addEffect(
+        {
+          id: crypto.randomUUID(),
+          kind: 'arc3d',
+          start,
+          end,
+          color: colorWithAlpha(lob.color, 0.95),
+          arcHeightM: defaults.arc3d.arcHeightM,
+          // Lob remembers its own width preset (mapped to pitch metres) + dash.
+          shaftWidthM: widthToShaftM(lob.width),
+          dashed: lob.dashed,
+          ...(lob.shine ? { shine: lob.shine } : {}),
+        },
+        holdOpts
+      )
+      return
+    }
+    if (committingTool === 'carpetRect') {
+      const { defaults } = useVfxStore.getState()
+      // Capture pitch-metre corners (when calibrated) to grass-lock the rect.
+      const calib = computeFrameCalibration()
+      const src = sourceDimsRef.current
+      let aField: [number, number] | undefined
+      let bField: [number, number] | undefined
+      if (calib && src && src.width > 0 && src.height > 0) {
+        const homography = calib.homography as unknown as Homography
+        aField = normToFieldM(start, homography, src) ?? undefined
+        bField = normToFieldM(end, homography, src) ?? undefined
+      }
+      useVfxStore.getState().addEffect(
+        {
+          id: crypto.randomUUID(),
+          kind: 'carpetRect',
+          a: start,
+          b: end,
+          ...(aField && bField ? { aField, bField } : {}),
+          fill: colorWithAlpha(
+            defaults.carpetRect.color,
+            defaults.carpetRect.fillAlpha
+          ),
+          stroke: colorWithAlpha(defaults.carpetRect.color, 0.95),
+          strokeWidth: 2,
+        },
+        holdOpts
+      )
+      return
+    }
+    if (committingTool === 'terrainLine') {
+      const { defaults } = useVfxStore.getState()
+      // Grass-lock the endpoints in pitch metres (when calibrated) so the line
+      // stays on the same grass through a camera pan.
+      const calib = computeFrameCalibration()
+      const src = sourceDimsRef.current
+      let aField: [number, number] | undefined
+      let bField: [number, number] | undefined
+      if (calib && src && src.width > 0 && src.height > 0) {
+        const homography = calib.homography as unknown as Homography
+        aField = normToFieldM(start, homography, src) ?? undefined
+        bField = normToFieldM(end, homography, src) ?? undefined
+      }
+      useVfxStore.getState().addEffect(
+        {
+          id: crypto.randomUUID(),
+          kind: 'terrainLine',
+          a: start,
+          b: end,
+          ...(aField && bField ? { aField, bField } : {}),
+          color: defaults.terrainLine.color,
+          width: defaults.terrainLine.width,
+        },
+        holdOpts
+      )
       return
     }
     // distanceLine
-    useVfxStore.getState().addEffect({
-      id: crypto.randomUUID(),
-      kind: 'distanceLine',
-      a: start,
-      b: end,
-    })
+    useVfxStore.getState().addEffect(
+      {
+        id: crypto.randomUUID(),
+        kind: 'distanceLine',
+        a: start,
+        b: end,
+      },
+      holdOpts
+    )
   }
 
   const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -1453,14 +2907,17 @@ export function TelestrationPanel() {
     const trimmed = value.trim()
     if (trimmed) {
       const { defaults } = useVfxStore.getState()
-      useVfxStore.getState().addEffect({
-        id: crypto.randomUUID(),
-        kind: 'text',
-        pos: pendingText.pos,
-        text: trimmed,
-        color: defaults.color,
-        fontSize: defaults.text.fontSize,
-      })
+      useVfxStore.getState().addEffect(
+        {
+          id: crypto.randomUUID(),
+          kind: 'text',
+          pos: pendingText.pos,
+          text: trimmed,
+          color: defaults.color,
+          fontSize: defaults.text.fontSize,
+        },
+        { holdAtMs: holdAtMsIfPaused() }
+      )
     }
     setPendingText(null)
   }
@@ -1492,26 +2949,60 @@ export function TelestrationPanel() {
     exportIdRef.current = exportId
     const quality = burnInQuality
     const { fps } = BURN_IN_QUALITY_SETTINGS[quality]
+
+    // Freeze-frame holds stretch the export onto the presentation timeline:
+    // the overlay sequence covers presentation duration and maps each frame
+    // back to its source time (frozen inside holds), while the Rust side
+    // rebuilds the video track from the same hold list. No holds → both
+    // collapse to the legacy 1:1 pipeline.
+    const clipHolds = normalizeHolds(useVfxStore.getState().holds)
+    const sourceDurationSec = video.duration
+    const presentationSec =
+      presentationDurationMs(sourceDurationSec * 1000, clipHolds) / 1000
+    exportProgressSplitRef.current =
+      clipHolds.length > 0
+        ? { pngSpan: 50, ffmpegSpan: 50 }
+        : { pngSpan: 70, ffmpegSpan: 30 }
+    const { pngSpan } = exportProgressSplitRef.current
+
     let overlayDir: string | null = null
     try {
+      await primePlayerCutouts(
+        useVfxStore
+          .getState()
+          .effects.filter(
+            (effect): effect is MovePlayerEffect => effect.kind === 'movePlayer'
+          )
+      )
       overlayDir = await makeBurnInOverlayDir(projectDir, selectedClip.path)
       await writeBurnInOverlaySequence({
         overlayDir,
-        durationSec: video.duration,
+        durationSec: presentationSec,
         fps,
         width: video.videoWidth,
         height: video.videoHeight,
-        drawFrame,
-        onProgress: pct => setBurnInProgress(Math.min(70, pct * 0.7)),
+        drawFrame: (ctx, presSec, dims) => {
+          const point = presToSource(presSec * 1000, clipHolds)
+          drawFrame(ctx, point.sourceMs / 1000, dims, {
+            activeHoldId: point.holdId,
+            animationMs: presSec * 1000,
+          })
+        },
+        onProgress: pct =>
+          setBurnInProgress(Math.min(pngSpan, (pct / 100) * pngSpan)),
       })
       const result = await commands.exportBurnInVideo({
         inputPath: selectedClip.path,
         outputPath: savePath,
         overlayDir,
         fps,
-        durationSec: video.duration,
+        durationSec: sourceDurationSec,
         quality,
         exportId,
+        holds: clipHolds.map(h => ({
+          sourceMs: h.sourceMs,
+          holdDurationMs: h.holdDurationMs,
+        })),
       })
       if (result.status === 'error') {
         throw new Error(result.error?.message ?? String(result.error))
@@ -1536,6 +3027,112 @@ export function TelestrationPanel() {
       exportIdRef.current = null
       setIsExportingBurnIn(false)
     }
+  }
+
+  // ── Selected-effect floating action bar ────────────────────────────────
+  const selectedEffect = selectedEffectId
+    ? (effects.find(e => e.id === selectedEffectId) ?? null)
+    : null
+  // Show the bar for a live selection, but not while calibrating (the canvas is
+  // busy with handles) or mid-draw of a new shape.
+  const showEffectToolbar = Boolean(selectedEffect) && !calibActive && !preview
+  const showTrackHint =
+    trackPickHint &&
+    !!selectedEffect &&
+    selectedEffect.kind !== 'timer' &&
+    !isDynamicEffect(selectedEffect)
+  // A static freeze drawing can have its display duration edited from the bar —
+  // this is its freeze hold's length (replaces the old timeline hold block).
+  const selectedHold =
+    selectedEffect && selectedEffect.holdId && !isDynamicEffect(selectedEffect)
+      ? (holds.find(h => h.id === selectedEffect.holdId) ?? null)
+      : null
+
+  const handleConfirmSelected = () => {
+    setTrackPickHint(false)
+    useVfxStore.getState().selectEffect(null)
+  }
+  const handleDeleteSelected = () => {
+    if (!selectedEffectId) return
+    setTrackPickHint(false)
+    useVfxStore.getState().removeEffect(selectedEffectId)
+    useVfxStore.getState().selectEffect(null)
+  }
+  // Ensure tracks exist, showing the AI job's progress, then arm a one-shot
+  // player pick. Pressing the button on an already-bound effect unbinds it.
+  const handleTrackSelected = () => {
+    if (!selectedEffectId || !selectedEffect) return
+    if (selectedEffect.kind === 'timer') {
+      const sourceMs = Math.max(
+        0,
+        (overlayHandleRef.current?.video?.currentTime ?? 0) * 1000
+      )
+      useVfxStore.getState().updateEffect<'timer'>(selectedEffect.id, {
+        segments: toggleTimerAt(selectedEffect, sourceMs),
+      })
+      setTrackPickHint(false)
+      overlayHandleRef.current?.tickOnce()
+      return
+    }
+    if (!isTrackableEffect(selectedEffect)) return
+    if (selectedEffect.trackId !== undefined) {
+      useVfxStore
+        .getState()
+        .updateEffect(selectedEffect.id, { trackId: undefined })
+      setTrackPickHint(false)
+      setFollowPreparation(null)
+      overlayHandleRef.current?.tickOnce()
+      return
+    }
+    if (followPreparation) return
+
+    const effectId = selectedEffect.id
+    setTrackPickHint(false)
+    setFollowPreparation({ effectId, phase: 'checking' })
+    void (async () => {
+      const project = useProjectStore.getState().currentProject
+      if (!project || !selectedVideoId || !selectedClip) {
+        toast.error(t('telestration.vfx.trackFailed'))
+        setFollowPreparation(null)
+        return
+      }
+      try {
+        const readiness = await ensureTrackingForFollow({
+          projectId: project.id,
+          videoId: selectedVideoId,
+          videoPath: selectedClip.path,
+        })
+        if (readiness.status === 'ready') {
+          const store = useVfxStore.getState()
+          if (!store.effects.some(effect => effect.id === effectId)) {
+            setFollowPreparation(null)
+            return
+          }
+          store.setTool('select')
+          store.selectEffect(effectId)
+          setTrackPickHint(true)
+          setFollowPreparation(null)
+          return
+        }
+        if (readiness.status === 'running' || readiness.status === 'started') {
+          setFollowPreparation({ effectId, phase: 'tracking' })
+          return
+        }
+        toast.error(
+          t(
+            readiness.status === 'calibration-required'
+              ? 'telestration.vfx.trackNeedsCalibration'
+              : 'telestration.vfx.trackFailed'
+          )
+        )
+        setFollowPreparation(null)
+      } catch (error) {
+        toast.error(t('telestration.vfx.trackFailed'), {
+          description: error instanceof Error ? error.message : String(error),
+        })
+        setFollowPreparation(null)
+      }
+    })()
   }
 
   // ── Combined view: ClipsList | editor | (RightPanel) ────────────────────
@@ -1576,7 +3173,7 @@ export function TelestrationPanel() {
                     <div className="relative flex flex-1 items-center justify-center overflow-hidden bg-black">
                       <VideoOverlay
                         ref={handleOverlayRef}
-                        src={convertFileSrc(selectedClip.path)}
+                        src={convertFileSrc(playbackPath ?? selectedClip.path)}
                         onFrame={drawFrame}
                         interactive={selectedTool !== 'none' || calibActive}
                         onPointerDown={handlePointerDown}
@@ -1585,14 +3182,95 @@ export function TelestrationPanel() {
                         onClick={handleCanvasClick}
                         controls={false}
                         className="max-h-full"
+                        renderOverlay={
+                          showEffectToolbar && selectedEffect
+                            ? dims => (
+                                <EffectActionToolbar
+                                  effect={selectedEffect}
+                                  dims={dims}
+                                  textBbox={textBboxRef.current.get(
+                                    selectedEffect.id
+                                  )}
+                                  onConfirm={handleConfirmSelected}
+                                  onTrack={handleTrackSelected}
+                                  trackPending={
+                                    followPreparation?.effectId ===
+                                    selectedEffect.id
+                                  }
+                                  onDelete={handleDeleteSelected}
+                                  durationMs={selectedHold?.holdDurationMs}
+                                  onSetDuration={
+                                    selectedHold
+                                      ? ms =>
+                                          useVfxStore
+                                            .getState()
+                                            .updateHoldDuration(
+                                              selectedHold.id,
+                                              ms
+                                            )
+                                      : undefined
+                                  }
+                                />
+                              )
+                            : undefined
+                        }
                       />
                       {zoneDraft && zoneDraft.points.length > 0 && (
                         <div className="pointer-events-none absolute top-4 left-1/2 -translate-x-1/2 rounded bg-zinc-900/85 px-3 py-1 text-xs text-zinc-200 shadow">
                           {t('telestration.vfx.finishZone')}
                         </div>
                       )}
+                      {showTrackHint && (
+                        <div className="pointer-events-none absolute top-4 left-1/2 -translate-x-1/2 rounded bg-sky-900/85 px-3 py-1 text-xs text-sky-100 shadow">
+                          {t('telestration.vfx.trackHint')}
+                        </div>
+                      )}
+                      {followPreparation && (
+                        <div className="pointer-events-none absolute top-4 left-1/2 z-40 w-64 -translate-x-1/2 rounded-md border border-sky-500/30 bg-sky-950/95 px-3 py-2 text-xs text-sky-100 shadow-lg">
+                          <div className="flex items-center justify-between gap-3">
+                            <span className="flex items-center gap-1.5">
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              {t(
+                                followPreparation.phase === 'checking'
+                                  ? 'telestration.vfx.trackPreparing'
+                                  : 'telestration.vfx.trackProcessing'
+                              )}
+                            </span>
+                            <span className="font-mono tabular-nums">
+                              {followPreparation.phase === 'checking'
+                                ? '0%'
+                                : `${Math.round(aiTrackingProgress)}%`}
+                            </span>
+                          </div>
+                          <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-sky-950">
+                            <div
+                              className="h-full bg-sky-400 transition-[width]"
+                              style={{
+                                width: `${
+                                  followPreparation.phase === 'checking'
+                                    ? 2
+                                    : Math.max(2, aiTrackingProgress)
+                                }%`,
+                              }}
+                            />
+                          </div>
+                          {followPreparation.phase === 'tracking' &&
+                            aiTrackingTotalFrames > 0 && (
+                              <div className="mt-1 text-[10px] text-sky-300/80">
+                                {aiTrackingCurrentFrame.toLocaleString()} /{' '}
+                                {aiTrackingTotalFrames.toLocaleString()}{' '}
+                                {t('telestration.panel.ai.frames')}
+                              </div>
+                            )}
+                        </div>
+                      )}
+                      {selectedTool === 'movePlayer' && (
+                        <div className="pointer-events-none absolute top-4 left-1/2 -translate-x-1/2 rounded bg-red-950/85 px-3 py-1 text-xs text-red-100 shadow">
+                          {t('telestration.vfx.movePlayerHint')}
+                        </div>
+                      )}
                     </div>
-                    <VideoPlaybackBar video={videoEl} />
+                    <VideoPlaybackBar video={videoEl} frameIndex={frameIndex} />
                   </div>
                   <RightPanel />
                 </div>
@@ -1617,7 +3295,8 @@ export function TelestrationPanel() {
                     <VfxTimeline
                       video={videoEl}
                       effects={effects}
-                      selectedEffectId={selectedEffectId}
+                      getFrameAt={getFrameAt}
+                      getFieldPositions={getFieldPositions}
                     />
                   </div>
                 </div>
@@ -1693,6 +3372,7 @@ function EditorHeader({
   const selectedTool = useVfxStore(s => s.selectedTool)
   const hasEffects = useVfxStore(s => s.effects.length > 0)
   const selectActive = selectedTool === 'select'
+  const [confirmClear, setConfirmClear] = useState(false)
 
   return (
     <header className="grid h-9 grid-cols-[minmax(0,1fr)_15rem] border-b border-zinc-800 bg-zinc-950">
@@ -1756,55 +3436,33 @@ function EditorHeader({
           }
         />
         <HeaderToolButton
-          icon={Minus}
-          title={t('telestration.vfx.line')}
-          active={selectedTool === 'line'}
-          onClick={() =>
-            useVfxStore
-              .getState()
-              .setTool(selectedTool === 'line' ? 'none' : 'line')
-          }
-        />
-        <HeaderToolButton
-          icon={Ruler}
-          title={t('telestration.vfx.distanceLineTool')}
-          active={selectedTool === 'distanceLine'}
-          onClick={() =>
-            useVfxStore
-              .getState()
-              .setTool(
-                selectedTool === 'distanceLine' ? 'none' : 'distanceLine'
-              )
-          }
-        />
-        <HeaderToolButton
-          icon={Search}
-          title={t('telestration.vfx.magnifier')}
-          active={selectedTool === 'magnifier'}
-          onClick={() =>
-            useVfxStore
-              .getState()
-              .setTool(selectedTool === 'magnifier' ? 'none' : 'magnifier')
-          }
-        />
-        <HeaderToolButton
-          icon={Move3d}
-          title={t('telestration.vfx.arrow3d')}
-          active={selectedTool === 'arrow3d'}
-          onClick={() =>
-            useVfxStore
-              .getState()
-              .setTool(selectedTool === 'arrow3d' ? 'none' : 'arrow3d')
-          }
-        />
-        <VfxPropertiesPopover />
-        <HeaderToolButton
           icon={Trash2}
           title={t('telestration.vfx.clear')}
           disabled={!hasEffects}
-          onClick={() => useVfxStore.getState().clearAll()}
+          onClick={() => setConfirmClear(true)}
         />
       </div>
+
+      <AlertDialog open={confirmClear} onOpenChange={setConfirmClear}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {t('telestration.vfx.clearConfirmTitle')}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {t('telestration.vfx.clearConfirmBody')}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => useVfxStore.getState().clearAll()}
+            >
+              {t('telestration.vfx.clearConfirmAction')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </header>
   )
 }

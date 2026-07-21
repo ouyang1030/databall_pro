@@ -11,33 +11,75 @@ interface CodeButtonProps {
 
 export function CodeButton({ button, isRecording, onToggle }: CodeButtonProps) {
   const isEditMode = useCodeWindowStore(state => state.isEditMode)
-  const selectedButtonId = useCodeWindowStore(state => state.selectedButtonId)
-  const isSelected = selectedButtonId === button.id
+  const selectedButtonIds = useCodeWindowStore(
+    state => state.selectedButtonIds || []
+  )
+  const isSelected = selectedButtonIds.includes(button.id)
 
   const dragRef = useRef<{
     startX: number
     startY: number
-    origX: number
-    origY: number
+    originalPositions: Record<string, { x: number; y: number }>
   } | null>(null)
+
+  const resizeRef = useRef<{
+    startX: number
+    startY: number
+    origWidth: number
+    origHeight: number
+    direction: 'right' | 'bottom' | 'bottom-right'
+  } | null>(null)
+
   const canvasRef = useRef<HTMLElement | null>(null)
 
   const handlePointerDown = (e: React.PointerEvent) => {
     if (!isEditMode) return
+
+    // If we clicked on a resize handle, let that handle it
+    if ((e.target as HTMLElement).closest('.resize-handle')) {
+      return
+    }
+
     e.preventDefault()
     e.stopPropagation()
 
-    useCodeWindowStore.getState().selectButton(button.id)
+    const { selectedButtonIds, setSelectedButtonIds, layout } =
+      useCodeWindowStore.getState()
+    const isModifier = e.ctrlKey || e.metaKey || e.shiftKey
+    let nextSelection = [...selectedButtonIds]
+
+    if (isModifier) {
+      if (selectedButtonIds.includes(button.id)) {
+        nextSelection = nextSelection.filter(id => id !== button.id)
+      } else {
+        nextSelection.push(button.id)
+      }
+      setSelectedButtonIds(nextSelection)
+    } else {
+      if (!selectedButtonIds.includes(button.id)) {
+        setSelectedButtonIds([button.id])
+        nextSelection = [button.id]
+      }
+    }
 
     const canvas = (e.currentTarget as HTMLElement).parentElement
     if (!canvas) return
     canvasRef.current = canvas
 
+    // Capture starting coordinates and original positions of all selected buttons
+    const positions: Record<string, { x: number; y: number }> = {}
+    if (layout) {
+      for (const b of layout.buttons) {
+        if (nextSelection.includes(b.id)) {
+          positions[b.id] = { x: b.x, y: b.y }
+        }
+      }
+    }
+
     dragRef.current = {
       startX: e.clientX,
       startY: e.clientY,
-      origX: button.x,
-      origY: button.y,
+      originalPositions: positions,
     }
 
     const target = e.currentTarget as HTMLElement
@@ -45,6 +87,37 @@ export function CodeButton({ button, isRecording, onToggle }: CodeButtonProps) {
   }
 
   const handlePointerMove = (e: React.PointerEvent) => {
+    if (resizeRef.current && canvasRef.current) {
+      e.stopPropagation()
+      const canvas = canvasRef.current
+      const rect = canvas.getBoundingClientRect()
+      const dx = ((e.clientX - resizeRef.current.startX) / rect.width) * 100
+      const dy = ((e.clientY - resizeRef.current.startY) / rect.height) * 100
+
+      const updates: Partial<CodeButtonType> = {}
+      if (
+        resizeRef.current.direction === 'right' ||
+        resizeRef.current.direction === 'bottom-right'
+      ) {
+        updates.width = Math.max(
+          5,
+          Math.min(100 - button.x, resizeRef.current.origWidth + dx)
+        )
+      }
+      if (
+        resizeRef.current.direction === 'bottom' ||
+        resizeRef.current.direction === 'bottom-right'
+      ) {
+        updates.height = Math.max(
+          3,
+          Math.min(100 - button.y, resizeRef.current.origHeight + dy)
+        )
+      }
+
+      useCodeWindowStore.getState().updateButton(button.id, updates)
+      return
+    }
+
     if (!dragRef.current || !canvasRef.current) return
 
     const canvas = canvasRef.current
@@ -52,27 +125,56 @@ export function CodeButton({ button, isRecording, onToggle }: CodeButtonProps) {
     const dx = ((e.clientX - dragRef.current.startX) / rect.width) * 100
     const dy = ((e.clientY - dragRef.current.startY) / rect.height) * 100
 
-    const newX = Math.max(
-      0,
-      Math.min(100 - button.width, dragRef.current.origX + dx)
-    )
-    const newY = Math.max(
-      0,
-      Math.min(100 - button.height, dragRef.current.origY + dy)
-    )
+    const { originalPositions } = dragRef.current
+    const layout = useCodeWindowStore.getState().layout
+    if (!layout) return
 
-    useCodeWindowStore.getState().updateButton(button.id, { x: newX, y: newY })
+    for (const b of layout.buttons) {
+      const orig = originalPositions[b.id]
+      if (orig) {
+        const newX = Math.max(0, Math.min(100 - b.width, orig.x + dx))
+        const newY = Math.max(0, Math.min(100 - b.height, orig.y + dy))
+        useCodeWindowStore.getState().updateButton(b.id, { x: newX, y: newY })
+      }
+    }
   }
 
   const handlePointerUp = () => {
     dragRef.current = null
+    resizeRef.current = null
     canvasRef.current = null
+  }
+
+  const handleResizeStart = (
+    e: React.PointerEvent,
+    direction: 'right' | 'bottom' | 'bottom-right'
+  ) => {
+    e.preventDefault()
+    e.stopPropagation()
+
+    const canvas = (e.currentTarget as HTMLElement).parentElement?.parentElement
+    if (!canvas) return
+    canvasRef.current = canvas
+
+    resizeRef.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      origWidth: button.width,
+      origHeight: button.height,
+      direction,
+    }
+
+    const target = e.currentTarget as HTMLElement
+    target.setPointerCapture(e.pointerId)
   }
 
   const handleClick = (e: React.MouseEvent) => {
     e.stopPropagation()
     if (isEditMode) {
-      useCodeWindowStore.getState().selectButton(button.id)
+      const isModifier = e.ctrlKey || e.metaKey || e.shiftKey
+      if (!isModifier) {
+        useCodeWindowStore.getState().selectButton(button.id)
+      }
     } else {
       onToggle(button.id)
     }
@@ -86,11 +188,9 @@ export function CodeButton({ button, isRecording, onToggle }: CodeButtonProps) {
       onPointerUp={handlePointerUp}
       className={`absolute flex items-center justify-center rounded-md text-xs font-semibold shadow-md select-none overflow-hidden transition-shadow ${
         isEditMode
-          ? 'cursor-move'
-          : 'cursor-pointer hover:brightness-110 active:scale-[0.97]'
-      } ${isSelected ? 'ring-2 ring-white' : ''} ${
-        isRecording ? 'animate-pulse ring-2 ring-red-500' : ''
-      }`}
+          ? `cursor-move ${isSelected ? 'ring-2 ring-amber-400 shadow-lg z-10' : ''}`
+          : `cursor-pointer hover:brightness-110 active:scale-[0.97] ${isSelected ? 'ring-2 ring-white' : ''}`
+      } ${isRecording ? 'animate-pulse ring-2 ring-red-500' : ''}`}
       style={{
         left: `${button.x}%`,
         top: `${button.y}%`,
@@ -107,6 +207,50 @@ export function CodeButton({ button, isRecording, onToggle }: CodeButtonProps) {
         <span className="absolute bottom-0.5 right-1 text-[9px] opacity-60">
           {button.shortcut.toUpperCase()}
         </span>
+      )}
+
+      {isEditMode && isSelected && (
+        <>
+          {/* Right resize handle */}
+          <div
+            onPointerDown={e => handleResizeStart(e, 'right')}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+            className="resize-handle absolute top-0 right-0 w-1.5 h-full cursor-ew-resize hover:bg-amber-400/50 transition-colors z-20"
+            onClick={e => e.stopPropagation()}
+            title="Resize width"
+          />
+          {/* Bottom resize handle */}
+          <div
+            onPointerDown={e => handleResizeStart(e, 'bottom')}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+            className="resize-handle absolute bottom-0 left-0 h-1.5 w-full cursor-ns-resize hover:bg-amber-400/50 transition-colors z-20"
+            onClick={e => e.stopPropagation()}
+            title="Resize height"
+          />
+          {/* Bottom-right corner resize handle */}
+          <div
+            onPointerDown={e => handleResizeStart(e, 'bottom-right')}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+            className="resize-handle absolute bottom-0 right-0 w-3 h-3 cursor-nwse-resize hover:bg-amber-400/80 transition-colors z-30 flex items-end justify-end p-[1px]"
+            onClick={e => e.stopPropagation()}
+            title="Resize size"
+          >
+            <svg
+              className="w-1.5 h-1.5 text-zinc-100/70"
+              viewBox="0 0 6 6"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1"
+              strokeLinecap="round"
+            >
+              <line x1="6" y1="0" x2="0" y2="6" />
+              <line x1="6" y1="3" x2="3" y2="6" />
+            </svg>
+          </div>
+        </>
       )}
     </button>
   )

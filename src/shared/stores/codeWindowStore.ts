@@ -8,6 +8,7 @@ interface CodeWindowState {
   layout: CodeWindowLayout | null
   isEditMode: boolean
   selectedButtonId: string | null
+  selectedButtonIds: string[]
   /** Button currently "recording" — toggled on, waiting for second click to set endFrame */
   pendingButtonId: string | null
   /** Annotation ID of the pending (in-progress) annotation */
@@ -24,10 +25,12 @@ interface CodeWindowActions {
 
   setEditMode: (edit: boolean) => void
   selectButton: (id: string | null) => void
+  setSelectedButtonIds: (ids: string[]) => void
 
   addButton: (button: CodeButton) => void
   updateButton: (id: string, updates: Partial<CodeButton>) => void
   deleteButton: (id: string) => void
+  deleteSelectedButtons: () => void
   duplicateButton: (id: string) => void
 
   setLayout: (layout: CodeWindowLayout) => void
@@ -43,6 +46,7 @@ const initialState: CodeWindowState = {
   layout: null,
   isEditMode: false,
   selectedButtonId: null,
+  selectedButtonIds: [],
   pendingButtonId: null,
   pendingAnnotationId: null,
   isLoading: false,
@@ -92,11 +96,21 @@ export const useCodeWindowStore = create<CodeWindowState & CodeWindowActions>()(
       },
 
       setEditMode: edit => {
-        set({ isEditMode: edit, selectedButtonId: null })
+        set({ isEditMode: edit, selectedButtonId: null, selectedButtonIds: [] })
       },
 
       selectButton: id => {
-        set({ selectedButtonId: id })
+        set({
+          selectedButtonId: id,
+          selectedButtonIds: id ? [id] : [],
+        })
+      },
+
+      setSelectedButtonIds: ids => {
+        set({
+          selectedButtonIds: ids,
+          selectedButtonId: ids.length === 1 ? ids[0] : null,
+        })
       },
 
       addButton: button => {
@@ -129,7 +143,8 @@ export const useCodeWindowStore = create<CodeWindowState & CodeWindowActions>()(
       },
 
       deleteButton: id => {
-        const { layout, selectedButtonId, pendingButtonId } = get()
+        const { layout, selectedButtonId, selectedButtonIds, pendingButtonId } =
+          get()
         if (!layout) return
 
         set({
@@ -138,9 +153,34 @@ export const useCodeWindowStore = create<CodeWindowState & CodeWindowActions>()(
             buttons: layout.buttons.filter(b => b.id !== id),
           },
           selectedButtonId: selectedButtonId === id ? null : selectedButtonId,
+          selectedButtonIds: selectedButtonIds.filter(bid => bid !== id),
           pendingButtonId: pendingButtonId === id ? null : pendingButtonId,
           pendingAnnotationId:
             pendingButtonId === id ? null : get().pendingAnnotationId,
+          isDirty: true,
+        })
+        get().mapShortcuts()
+      },
+
+      deleteSelectedButtons: () => {
+        const { layout, selectedButtonIds, pendingButtonId } = get()
+        if (!layout || selectedButtonIds.length === 0) return
+
+        set({
+          layout: {
+            ...layout,
+            buttons: layout.buttons.filter(
+              b => !selectedButtonIds.includes(b.id)
+            ),
+          },
+          selectedButtonId: null,
+          selectedButtonIds: [],
+          pendingButtonId: selectedButtonIds.includes(pendingButtonId ?? '')
+            ? null
+            : pendingButtonId,
+          pendingAnnotationId: selectedButtonIds.includes(pendingButtonId ?? '')
+            ? null
+            : get().pendingAnnotationId,
           isDirty: true,
         })
         get().mapShortcuts()

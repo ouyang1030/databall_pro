@@ -1,0 +1,180 @@
+import { describe, expect, it } from 'vitest'
+
+import type { HoldSegment, VfxEffect } from '../types'
+import {
+  holdAtSourceMs,
+  isEffectVisibleInPresentation,
+  normalizeHolds,
+  presentationDurationMs,
+  presToSource,
+  sourceToPres,
+} from './presentationTime'
+
+const hold = (
+  id: string,
+  sourceMs: number,
+  holdDurationMs: number
+): HoldSegment => ({ id, sourceMs, holdDurationMs })
+
+describe('normalizeHolds', () => {
+  it('sorts by sourceMs ascending', () => {
+    const out = normalizeHolds([hold('b', 5000, 1000), hold('a', 2000, 1000)])
+    expect(out.map(h => h.id)).toEqual(['a', 'b'])
+  })
+
+  it('drops non-positive durations and non-finite times', () => {
+    const out = normalizeHolds([
+      hold('ok', 1000, 2000),
+      hold('zero', 3000, 0),
+      hold('neg', 4000, -5),
+      hold('nan', Number.NaN, 1000),
+      hold('negT', -10, 1000),
+    ])
+    expect(out.map(h => h.id)).toEqual(['ok'])
+  })
+})
+
+describe('presentationDurationMs', () => {
+  it('is source duration with no holds', () => {
+    expect(presentationDurationMs(60_000, [])).toBe(60_000)
+  })
+
+  it('adds each hold duration', () => {
+    expect(
+      presentationDurationMs(60_000, [
+        hold('a', 10_000, 4_000),
+        hold('b', 30_000, 2_000),
+      ])
+    ).toBe(66_000)
+  })
+
+  it('ignores holds beyond the clip end', () => {
+    expect(presentationDurationMs(60_000, [hold('x', 90_000, 4_000)])).toBe(
+      60_000
+    )
+  })
+})
+
+describe('presToSource / sourceToPres', () => {
+  const holds = [hold('a', 10_000, 4_000), hold('b', 30_000, 2_000)]
+
+  it('is identity before the first hold', () => {
+    expect(presToSource(9_999, holds)).toEqual({
+      sourceMs: 9_999,
+      holdOffsetMs: null,
+      holdId: null,
+    })
+    expect(sourceToPres(9_999, holds)).toBe(9_999)
+  })
+
+  it('freezes the source clock inside a hold', () => {
+    expect(presToSource(10_000, holds)).toEqual({
+      sourceMs: 10_000,
+      holdOffsetMs: 0,
+      holdId: 'a',
+    })
+    expect(presToSource(13_999, holds)).toEqual({
+      sourceMs: 10_000,
+      holdOffsetMs: 3_999,
+      holdId: 'a',
+    })
+  })
+
+  it('resumes 1:1 after a hold', () => {
+    expect(presToSource(14_000, holds)).toEqual({
+      sourceMs: 10_000,
+      holdOffsetMs: null,
+      holdId: null,
+    })
+    expect(presToSource(14_001, holds)).toEqual({
+      sourceMs: 10_001,
+      holdOffsetMs: null,
+      holdId: null,
+    })
+  })
+
+  it('accumulates inserted time across multiple holds', () => {
+    // Source 30 000 shows first at pres 34 000 (after hold a's 4 000).
+    expect(presToSource(34_000, holds)).toEqual({
+      sourceMs: 30_000,
+      holdOffsetMs: 0,
+      holdId: 'b',
+    })
+    expect(presToSource(36_500, holds)).toEqual({
+      sourceMs: 30_500,
+      holdOffsetMs: null,
+      holdId: null,
+    })
+    expect(sourceToPres(30_500, holds)).toBe(36_500)
+  })
+
+  it('sourceToPres maps a hold frame to the hold start', () => {
+    expect(sourceToPres(10_000, holds)).toBe(10_000)
+    expect(sourceToPres(30_000, holds)).toBe(34_000)
+  })
+
+  it('round-trips outside holds', () => {
+    for (const src of [0, 5_000, 10_001, 29_999, 30_001, 59_000]) {
+      const point = presToSource(sourceToPres(src, holds), holds)
+      expect(point.sourceMs).toBe(src)
+      expect(point.holdId).toBeNull()
+    }
+  })
+
+  it('clamps negative presentation time to zero', () => {
+    expect(presToSource(-5, holds).sourceMs).toBe(0)
+    expect(sourceToPres(-5, holds)).toBe(0)
+  })
+
+  it('handles unsorted input', () => {
+    const unsorted = [holds[1] as HoldSegment, holds[0] as HoldSegment]
+    expect(presToSource(13_000, unsorted).holdId).toBe('a')
+  })
+})
+
+describe('holdAtSourceMs', () => {
+  const holds = [hold('a', 10_000, 4_000)]
+
+  it('matches within the frame tolerance', () => {
+    expect(holdAtSourceMs(holds, 10_000)?.id).toBe('a')
+    expect(holdAtSourceMs(holds, 10_020)?.id).toBe('a')
+    expect(holdAtSourceMs(holds, 10_100)).toBeNull()
+  })
+})
+
+describe('isEffectVisibleInPresentation', () => {
+  const base = {
+    id: 'e1',
+    kind: 'text',
+    pos: [0.5, 0.5],
+    text: 'x',
+    color: '#fff',
+    fontSize: 18,
+  } as unknown as VfxEffect
+
+  it('hold-only effect shows only during its hold', () => {
+    const effect = { ...base, holdId: 'a' }
+    expect(isEffectVisibleInPresentation(effect, 10_000, 'a')).toBe(true)
+    expect(isEffectVisibleInPresentation(effect, 10_000, null)).toBe(false)
+    expect(isEffectVisibleInPresentation(effect, 10_000, 'b')).toBe(false)
+  })
+
+  it('hold + afterwards effect also shows in its source window', () => {
+    const effect = { ...base, holdId: 'a', startMs: 10_000, endMs: 15_000 }
+    expect(isEffectVisibleInPresentation(effect, 10_000, 'a')).toBe(true)
+    expect(isEffectVisibleInPresentation(effect, 12_000, null)).toBe(true)
+    expect(isEffectVisibleInPresentation(effect, 15_001, null)).toBe(false)
+  })
+
+  it('plain windowed effect shows during an unrelated hold iff active at the frozen frame', () => {
+    const effect = { ...base, startMs: 9_000, endMs: 11_000 }
+    expect(isEffectVisibleInPresentation(effect, 10_000, 'a')).toBe(true)
+    const outside = { ...base, startMs: 20_000, endMs: 25_000 }
+    expect(isEffectVisibleInPresentation(outside, 10_000, 'a')).toBe(false)
+  })
+
+  it('unbounded plain effect is always visible', () => {
+    expect(isEffectVisibleInPresentation(base, 0, null)).toBe(true)
+    expect(isEffectVisibleInPresentation(base, 10_000, 'a')).toBe(true)
+  })
+})

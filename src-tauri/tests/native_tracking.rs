@@ -1,0 +1,137 @@
+//! End-to-end smoke test for the native tracking pipeline on a REAL clip.
+//!
+//! Ignored by default (needs the bundled weights + a local video). Run:
+//!
+//! ```sh
+//! DBP_TEST_CLIP=/path/to/clip.mp4 \
+//!   cargo test --release --test native_tracking -- --ignored --nocapture
+//! ```
+//!
+//! Verifies the full decode → detect → track → batch → smooth → complete
+//! message sequence — the same stream `consume_job_events` sees in the app.
+
+use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
+use std::sync::Mutex;
+
+use databallpro_lib::inference::detector::Calibration;
+use databallpro_lib::inference::pipeline::{run_tracking_job, NativeTrackingRequest};
+use databallpro_lib::models::calibration::{solve_homography, FIFA_FIELD_CORNERS};
+use databallpro_lib::sidecar::protocol::SidecarMessage;
+
+fn detector_model() -> Option<PathBuf> {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/models/best_stg2.onnx");
+    path.exists().then_some(path)
+}
+
+#[test]
+#[ignore = "requires bundled ONNX weights + DBP_TEST_CLIP video"]
+fn full_pipeline_runs_on_a_real_clip() {
+    let Some(model) = detector_model() else {
+        eprintln!("skipping: detector weights not present");
+        return;
+    };
+    let Ok(clip) = std::env::var("DBP_TEST_CLIP") else {
+        eprintln!("skipping: set DBP_TEST_CLIP to a local video file");
+        return;
+    };
+
+    // Rough full-frame calibration (pitch ≈ whole 1920×1080 frame). Only the
+    // ROI/scale-prior filters consume it, and both are permissive by design.
+    let quad = [
+        [50.0, 40.0],
+        [1870.0, 40.0],
+        [1900.0, 1050.0],
+        [20.0, 1050.0],
+    ];
+    let request = NativeTrackingRequest {
+        job_id: "smoke-test".into(),
+        video_path: PathBuf::from(&clip),
+        calibration: Calibration {
+            points_pixel: quad,
+            homography: solve_homography(quad, FIFA_FIELD_CORNERS).unwrap(),
+            field_corners: FIFA_FIELD_CORNERS,
+            keyframes: vec![],
+        },
+        frame_skip: 3,
+    };
+
+    let messages = Mutex::new(Vec::<SidecarMessage>::new());
+    let cancelled = AtomicBool::new(false);
+    let started = std::time::Instant::now();
+    run_tracking_job(
+        &request,
+        &model,
+        &PathBuf::from("ffmpeg"),
+        &cancelled,
+        &|msg| {
+            messages.lock().unwrap().push(msg);
+        },
+    );
+    let elapsed = started.elapsed().as_secs_f64();
+
+    let messages = messages.into_inner().unwrap();
+    let mut frames_seen = 0usize;
+    let mut detections_seen = 0usize;
+    let mut track_ids = std::collections::HashSet::new();
+    let mut got_benchmark = false;
+    let mut got_complete = false;
+    let mut smoothed_tracks = 0usize;
+    for msg in &messages {
+        match msg {
+            SidecarMessage::BackendBenchmark { provider, fps } => {
+                got_benchmark = true;
+                eprintln!("backend: {provider} @ {fps:.1} fps (zero-input benchmark)");
+            }
+            SidecarMessage::FrameBatch { frames, .. } => {
+                frames_seen += frames.len();
+                for f in frames {
+                    detections_seen += f.detections.len();
+                    for d in &f.detections {
+                        if let Some(id) = d.track_id {
+                            track_ids.insert(id);
+                        }
+                    }
+                }
+            }
+            SidecarMessage::SmoothedTrackBatch { tracks, .. } => smoothed_tracks = tracks.len(),
+            SidecarMessage::JobComplete { total_frames, .. } => {
+                got_complete = true;
+                eprintln!("complete: {total_frames} frames");
+            }
+            SidecarMessage::Error {
+                message,
+                recoverable,
+                ..
+            } => {
+                panic!("pipeline error (recoverable={recoverable}): {message}");
+            }
+            _ => {}
+        }
+    }
+
+    eprintln!(
+        "processed {frames_seen} frames in {elapsed:.1}s ({:.1} fps), \
+         {detections_seen} tracked detections, {} unique track ids, \
+         {smoothed_tracks} smoothed tracks",
+        frames_seen as f64 / elapsed,
+        track_ids.len(),
+    );
+    assert!(got_benchmark, "BackendBenchmark missing");
+    assert!(got_complete, "JobComplete missing");
+    assert!(frames_seen > 10, "too few frames: {frames_seen}");
+    assert!(
+        detections_seen > frames_seen,
+        "tracked detections ({detections_seen}) should exceed frame count"
+    );
+    assert!(
+        track_ids.len() >= 5 && track_ids.len() < 500,
+        "implausible track id count: {}",
+        track_ids.len()
+    );
+    assert_eq!(
+        smoothed_tracks,
+        track_ids.len(),
+        "every track should be smoothed"
+    );
+}

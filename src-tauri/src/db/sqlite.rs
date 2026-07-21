@@ -509,6 +509,20 @@ const MIGRATIONS: &[(i32, &str)] = &[
     // tracking and manual keyframes coexist in one table without the 100s of
     // track rows flooding the keyframe UI.
     (19, "ALTER TABLE video_calibrations ADD COLUMN source TEXT;"),
+    // v20 — vfx_holds: per-clip freeze-frame hold segments (telestration
+    // presentation timeline). One JSON blob per clip — the segment list is
+    // small and always read/written whole, so per-row granularity would only
+    // add churn. Payload shape is versioned on the TypeScript side.
+    (
+        20,
+        r#"
+        CREATE TABLE IF NOT EXISTS vfx_holds (
+            clip_path TEXT PRIMARY KEY,
+            payload_json TEXT NOT NULL,
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        "#,
+    ),
 ];
 
 #[cfg(test)]

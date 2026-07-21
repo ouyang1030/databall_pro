@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   Lock,
@@ -53,7 +53,20 @@ export function CodeWindowPanel({
   const pendingButtonId = useCodeWindowStore(state => state.pendingButtonId)
   const isLoading = useCodeWindowStore(state => state.isLoading)
   const isDirty = useCodeWindowStore(state => state.isDirty)
+  const selectedButtonIds = useCodeWindowStore(
+    state => state.selectedButtonIds || []
+  )
   const [isPinned, setIsPinned] = useState(false)
+  const hasDragged = useRef(false)
+
+  // Marquee drag selection state
+  const [marquee, setMarquee] = useState<{
+    startX: number
+    startY: number
+    currentX: number
+    currentY: number
+    active: boolean
+  } | null>(null)
 
   const projectDir = currentProject?.projectDir
 
@@ -70,11 +83,9 @@ export function CodeWindowPanel({
   const handleToggleEmbed = async () => {
     try {
       if (embedded) {
-        // Embedded → standalone: clear embed flag and reopen standalone window
         useUIStore.getState().setCodeWindowEmbedded(false)
         await openCodeWindow()
       } else {
-        // Standalone → embedded: notify main window, then close this window
         emitEmbedCodeWindow(true)
         await getCurrentWindow().close()
       }
@@ -105,7 +116,7 @@ export function CodeWindowPanel({
     }
   }, [embedded])
 
-  // Spacebar → toggle playback in main window — standalone only (main window has its own shortcuts)
+  // Spacebar & Arrow keys → toggle playback / step frames in main window — standalone only
   useEffect(() => {
     if (embedded) return
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -156,6 +167,28 @@ export function CodeWindowPanel({
     return () => clearTimeout(timer)
   }, [isDirty, projectDir, layout, embedded])
 
+  // Backspace / Delete keys to remove selected buttons in Edit Mode
+  useEffect(() => {
+    if (!isEditMode) return
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement
+      )
+        return
+
+      if (e.key === 'Backspace' || e.key === 'Delete') {
+        const store = useCodeWindowStore.getState()
+        if (store.selectedButtonIds.length > 0) {
+          e.preventDefault()
+          store.deleteSelectedButtons()
+        }
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [isEditMode])
+
   const handleAddButton = () => {
     const newButton = {
       id: crypto.randomUUID(),
@@ -204,7 +237,6 @@ export function CodeWindowPanel({
     }
 
     if (pendingButtonId === buttonId && pendingAnnotationId) {
-      // Same button clicked again — close the annotation
       useAnnotationStore.getState().updateAnnotation(project.projectDir, {
         id: pendingAnnotationId,
         projectId: project.id,
@@ -220,7 +252,6 @@ export function CodeWindowPanel({
         frame: currentFrame,
       })
     } else {
-      // Close previous if any
       if (pendingButtonId && pendingAnnotationId) {
         useAnnotationStore.getState().updateAnnotation(
           project.projectDir,
@@ -236,7 +267,6 @@ export function CodeWindowPanel({
         )
       }
 
-      // Start new annotation
       const annotationId = crypto.randomUUID()
       useAnnotationStore.getState().addAnnotation(
         project.projectDir,
@@ -270,7 +300,7 @@ export function CodeWindowPanel({
         },
         false,
         true
-      ) // skipUndo=false, skipContinuity=true
+      )
       setPending(buttonId, annotationId)
       notifyMain()
       logger.info('Code window annotation started', {
@@ -280,9 +310,226 @@ export function CodeWindowPanel({
     }
   }
 
-  const handleCanvasClick = () => {
-    if (isEditMode) {
+  // Alignment options
+  const handleAlignLeft = () => {
+    const store = useCodeWindowStore.getState()
+    const selectedButtons =
+      store.layout?.buttons.filter(b => selectedButtonIds.includes(b.id)) || []
+    if (selectedButtons.length < 2) return
+    const minX = Math.min(...selectedButtons.map(b => b.x))
+    for (const b of selectedButtons) {
+      store.updateButton(b.id, { x: minX })
+    }
+  }
+
+  const handleAlignTop = () => {
+    const store = useCodeWindowStore.getState()
+    const selectedButtons =
+      store.layout?.buttons.filter(b => selectedButtonIds.includes(b.id)) || []
+    if (selectedButtons.length < 2) return
+    const minY = Math.min(...selectedButtons.map(b => b.y))
+    for (const b of selectedButtons) {
+      store.updateButton(b.id, { y: minY })
+    }
+  }
+
+  const handleAlignSameSize = () => {
+    const store = useCodeWindowStore.getState()
+    const selectedButtons =
+      store.layout?.buttons.filter(b => selectedButtonIds.includes(b.id)) || []
+    if (selectedButtons.length < 2) return
+
+    let targetWidth = 0
+    let targetHeight = 0
+
+    const primaryId = store.selectedButtonId
+    const primary = selectedButtons.find(b => b.id === primaryId)
+    if (primary) {
+      targetWidth = primary.width
+      targetHeight = primary.height
+    } else {
+      targetWidth =
+        selectedButtons.reduce((sum, b) => sum + b.width, 0) /
+        selectedButtons.length
+      targetHeight =
+        selectedButtons.reduce((sum, b) => sum + b.height, 0) /
+        selectedButtons.length
+    }
+
+    for (const b of selectedButtons) {
+      const width = Math.min(targetWidth, 100 - b.x)
+      const height = Math.min(targetHeight, 100 - b.y)
+      store.updateButton(b.id, { width, height })
+    }
+  }
+
+  const handleAlignGrid = () => {
+    const store = useCodeWindowStore.getState()
+    const selectedButtons =
+      store.layout?.buttons.filter(b => selectedButtonIds.includes(b.id)) || []
+    if (selectedButtons.length < 2) return
+
+    const xs = selectedButtons.map(b => b.x)
+    const ys = selectedButtons.map(b => b.y)
+    const minX = Math.min(...xs)
+    const maxX = Math.max(...selectedButtons.map(b => b.x + b.width))
+    const minY = Math.min(...ys)
+    const maxY = Math.max(...selectedButtons.map(b => b.y + b.height))
+
+    const avgHeight =
+      selectedButtons.reduce((sum, b) => sum + b.height, 0) /
+      selectedButtons.length
+    const sorted = [...selectedButtons].sort((a, b) => {
+      if (Math.abs(a.y - b.y) < avgHeight / 2) {
+        return a.x - b.x
+      }
+      return a.y - b.y
+    })
+
+    const N = sorted.length
+    const cols = Math.ceil(Math.sqrt(N))
+
+    const W = Math.max(10, maxX - minX)
+    const H = Math.max(10, maxY - minY)
+
+    let finalCols = cols
+    if (W > H * 2.5) {
+      finalCols = N
+    } else if (H > W * 2.5) {
+      finalCols = 1
+    }
+
+    const avgWidth =
+      selectedButtons.reduce((sum, b) => sum + b.width, 0) /
+      selectedButtons.length
+    const gap = 1 // 1% gap
+
+    for (let i = 0; i < N; i++) {
+      const col = i % finalCols
+      const row = Math.floor(i / finalCols)
+
+      const x = minX + col * (avgWidth + gap)
+      const y = minY + row * (avgHeight + gap)
+
+      const finalX = Math.max(0, Math.min(100 - avgWidth, x))
+      const finalY = Math.max(0, Math.min(100 - avgHeight, y))
+
+      const btn = sorted[i]
+      if (btn) {
+        store.updateButton(btn.id, {
+          x: finalX,
+          y: finalY,
+          width: avgWidth,
+          height: avgHeight,
+        })
+      }
+    }
+  }
+
+  // Marquee canvas handlers
+  const handleCanvasPointerDown = (e: React.PointerEvent) => {
+    if (!isEditMode) return
+    if (e.button !== 0) return // Left click only
+
+    const target = e.target as HTMLElement
+    if (
+      target.closest('button') ||
+      target.closest('.properties-panel') ||
+      target.closest('input') ||
+      target.closest('[role="menu"]')
+    ) {
+      return
+    }
+
+    e.preventDefault()
+
+    const rect = e.currentTarget.getBoundingClientRect()
+    const x = e.clientX - rect.left
+    const y = e.clientY - rect.top
+
+    hasDragged.current = false
+
+    setMarquee({
+      startX: x,
+      startY: y,
+      currentX: x,
+      currentY: y,
+      active: true,
+    })
+
+    const isModifier = e.ctrlKey || e.metaKey || e.shiftKey
+    if (!isModifier) {
       useCodeWindowStore.getState().selectButton(null)
+    }
+
+    e.currentTarget.setPointerCapture(e.pointerId)
+  }
+
+  const handleCanvasPointerMove = (e: React.PointerEvent) => {
+    if (!marquee || !marquee.active) return
+    e.preventDefault()
+
+    const rect = e.currentTarget.getBoundingClientRect()
+    const x = Math.max(0, Math.min(rect.width, e.clientX - rect.left))
+    const y = Math.max(0, Math.min(rect.height, e.clientY - rect.top))
+
+    const dx = Math.abs(x - marquee.startX)
+    const dy = Math.abs(y - marquee.startY)
+    if (dx > 3 || dy > 3) {
+      hasDragged.current = true
+    }
+
+    setMarquee(m => (m ? { ...m, currentX: x, currentY: y } : null))
+
+    const left = Math.min(marquee.startX, x)
+    const top = Math.min(marquee.startY, y)
+    const right = Math.max(marquee.startX, x)
+    const bottom = Math.max(marquee.startY, y)
+
+    const selectLeftPct = (left / rect.width) * 100
+    const selectTopPct = (top / rect.height) * 100
+    const selectRightPct = (right / rect.width) * 100
+    const selectBottomPct = (bottom / rect.height) * 100
+
+    if (layout) {
+      const selectedIds: string[] = []
+      for (const b of layout.buttons) {
+        const bLeft = b.x
+        const bRight = b.x + b.width
+        const bTop = b.y
+        const bBottom = b.y + b.height
+
+        const overlaps =
+          bLeft < selectRightPct &&
+          bRight > selectLeftPct &&
+          bTop < selectBottomPct &&
+          bBottom > selectTopPct
+
+        if (overlaps) {
+          selectedIds.push(b.id)
+        }
+      }
+      useCodeWindowStore.getState().setSelectedButtonIds(selectedIds)
+    }
+  }
+
+  const handleCanvasPointerUp = (e: React.PointerEvent) => {
+    if (marquee?.active) {
+      e.currentTarget.releasePointerCapture(e.pointerId)
+    }
+    setMarquee(null)
+  }
+
+  const handleCanvasClick = (e: React.MouseEvent) => {
+    if (isEditMode && !hasDragged.current) {
+      const target = e.target as HTMLElement
+      if (
+        !target.closest('button') &&
+        !target.closest('.properties-panel') &&
+        !target.closest('input')
+      ) {
+        useCodeWindowStore.getState().selectButton(null)
+      }
     }
   }
 
@@ -337,6 +584,103 @@ export function CodeWindowPanel({
               <Plus className="h-3.5 w-3.5" />
               {t('codeWindow.addButton', { defaultValue: 'Add' })}
             </Button>
+          </>
+        )}
+
+        {isEditMode && selectedButtonIds.length > 1 && (
+          <>
+            <div className="w-px h-4 bg-zinc-700" />
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 text-xs text-amber-400 gap-1 font-medium bg-amber-950/20 border border-amber-900/50 hover:bg-amber-950/40 hover:text-amber-300"
+                >
+                  <LayoutGrid className="h-3.5 w-3.5" />
+                  {t('codeWindow.alignDropdown', {
+                    defaultValue: 'Align / Tidy',
+                  })}
+                  <span className="ml-0.5 px-1 bg-amber-500/20 rounded text-[10px]">
+                    {selectedButtonIds.length}
+                  </span>
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="start"
+                className="w-48 bg-zinc-900 border-zinc-800 text-zinc-200"
+              >
+                <DropdownMenuItem
+                  onClick={handleAlignLeft}
+                  className="focus:bg-zinc-800 focus:text-zinc-100 cursor-pointer flex items-center gap-2"
+                >
+                  <svg
+                    className="w-3.5 h-3.5 text-zinc-400"
+                    viewBox="0 0 16 16"
+                    fill="currentColor"
+                  >
+                    <rect x="2" y="2" width="2" height="12" rx="0.5" />
+                    <rect x="6" y="4" width="8" height="2" rx="0.5" />
+                    <rect x="6" y="8" width="6" height="2" rx="0.5" />
+                  </svg>
+                  <span>
+                    {t('codeWindow.alignLeft', { defaultValue: 'Align Left' })}
+                  </span>
+                </DropdownMenuItem>
+
+                <DropdownMenuItem
+                  onClick={handleAlignTop}
+                  className="focus:bg-zinc-800 focus:text-zinc-100 cursor-pointer flex items-center gap-2"
+                >
+                  <svg
+                    className="w-3.5 h-3.5 text-zinc-400"
+                    viewBox="0 0 16 16"
+                    fill="currentColor"
+                  >
+                    <rect x="2" y="2" width="12" height="2" rx="0.5" />
+                    <rect x="4" y="6" width="2" height="8" rx="0.5" />
+                    <rect x="8" y="6" width="2" height="6" rx="0.5" />
+                  </svg>
+                  <span>
+                    {t('codeWindow.alignTop', { defaultValue: 'Align Top' })}
+                  </span>
+                </DropdownMenuItem>
+
+                <DropdownMenuItem
+                  onClick={handleAlignSameSize}
+                  className="focus:bg-zinc-800 focus:text-zinc-100 cursor-pointer flex items-center gap-2"
+                >
+                  <svg
+                    className="w-3.5 h-3.5 text-zinc-400"
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                  >
+                    <rect x="2" y="2" width="5" height="5" rx="1" />
+                    <rect x="9" y="9" width="5" height="5" rx="1" />
+                    <path d="M7 4.5h2M4.5 7v2" strokeLinecap="round" />
+                  </svg>
+                  <span>
+                    {t('codeWindow.makeSameSize', {
+                      defaultValue: 'Equalize Size',
+                    })}
+                  </span>
+                </DropdownMenuItem>
+
+                <DropdownMenuItem
+                  onClick={handleAlignGrid}
+                  className="focus:bg-zinc-800 focus:text-zinc-100 cursor-pointer flex items-center gap-2"
+                >
+                  <LayoutGrid className="w-3.5 h-3.5 text-zinc-400" />
+                  <span>
+                    {t('codeWindow.tidyGrid', {
+                      defaultValue: 'Tidy Grid Layout',
+                    })}
+                  </span>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </>
         )}
 
@@ -460,11 +804,10 @@ export function CodeWindowPanel({
           </div>
         )}
 
-        {/* In embedded mode, lock the button surface to a fixed aspect ratio so
-            dragging the splitter only clips the bottom instead of vertically
-            compressing buttons. Width is capped so buttons are scaled down
-            proportionally relative to the pitch panel width. */}
         <div
+          onPointerDown={handleCanvasPointerDown}
+          onPointerMove={handleCanvasPointerMove}
+          onPointerUp={handleCanvasPointerUp}
           className={embedded ? 'relative w-[85%]' : 'absolute inset-0'}
           style={embedded ? { aspectRatio: '700 / 518' } : undefined}
         >
@@ -476,6 +819,19 @@ export function CodeWindowPanel({
               onToggle={handleToggleButton}
             />
           ))}
+
+          {/* Marquee Selection Box Overlay */}
+          {marquee && marquee.active && (
+            <div
+              className="absolute border border-blue-500 bg-blue-500/20 pointer-events-none z-50 rounded"
+              style={{
+                left: `${Math.min(marquee.startX, marquee.currentX)}px`,
+                top: `${Math.min(marquee.startY, marquee.currentY)}px`,
+                width: `${Math.abs(marquee.startX - marquee.currentX)}px`,
+                height: `${Math.abs(marquee.startY - marquee.currentY)}px`,
+              }}
+            />
+          )}
         </div>
 
         {/* Properties panel overlay (edit mode only) */}

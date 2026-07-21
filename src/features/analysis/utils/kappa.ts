@@ -17,6 +17,45 @@ export interface ReliabilityResult {
 }
 
 /**
+ * Split a single CSV line into fields, honoring RFC-4180 double-quoted
+ * fields (so labels containing commas — e.g. `"Pass, long"` — parse as one
+ * field) and escaped quotes (`""` inside a quoted field → a literal `"`).
+ *
+ * A naive `line.split(',')` misaligns every column after a quoted comma,
+ * silently corrupting the Frame/Label mapping the kappa relies on.
+ */
+export function parseCsvLine(line: string): string[] {
+  const fields: string[] = []
+  let field = ''
+  let inQuotes = false
+
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i]
+    if (inQuotes) {
+      if (ch === '"') {
+        if (line[i + 1] === '"') {
+          field += '"' // escaped quote
+          i++
+        } else {
+          inQuotes = false
+        }
+      } else {
+        field += ch
+      }
+    } else if (ch === '"') {
+      inQuotes = true
+    } else if (ch === ',') {
+      fields.push(field)
+      field = ''
+    } else {
+      field += ch
+    }
+  }
+  fields.push(field)
+  return fields
+}
+
+/**
  * Parse a standard CSV string into AnnotationRows
  * Assumes header: Frame,Timestamp,Annotation_Category,Annotation_Subcategory,Annotation_Label,...
  */
@@ -27,7 +66,7 @@ export function parseAnnotationCSV(csvContent: string): AnnotationRow[] {
   const headerLine = lines[0]
   if (!headerLine) return []
 
-  const header = headerLine.split(',')
+  const header = parseCsvLine(headerLine)
   const frameIdx = header.findIndex(h => h.trim() === 'Frame')
   const catIdx = header.findIndex(h => h.trim() === 'Annotation_Category')
   const subIdx = header.findIndex(h => h.trim() === 'Annotation_Subcategory')
@@ -41,9 +80,8 @@ export function parseAnnotationCSV(csvContent: string): AnnotationRow[] {
   return lines
     .slice(1)
     .map(line => {
-      // Handle potential quotes in CSV? For now simple split.
-      // If we need robust parsing, we might need a library, but this should suffice for the export format.
-      const cols = line.split(',')
+      // Quote-aware split so labels containing commas stay in one field.
+      const cols = parseCsvLine(line)
       return {
         Frame: parseInt(cols[frameIdx] ?? '0'),
         Timestamp: timeIdx >= 0 ? parseFloat(cols[timeIdx] ?? '0') : 0,
@@ -169,7 +207,10 @@ export function calculateKappa(
   })
   const Pe = sumPe / (N * N)
 
-  const kappa = (Po - Pe) / (1 - Pe)
+  // Degenerate case: when both raters concentrate on a single label, Pe → 1 and
+  // the (1 - Pe) denominator collapses to 0, producing NaN. Pe = 1 mathematically
+  // forces Po = 1 (perfect agreement), so report kappa = 1 there; otherwise 0.
+  const kappa = 1 - Pe < 1e-9 ? (Po > 1 - 1e-9 ? 1 : 0) : (Po - Pe) / (1 - Pe)
 
   return {
     kappa,

@@ -20,7 +20,7 @@
 
 import type { VideoOverlayDimensions } from '../components/VideoOverlay'
 import type { FieldCalibration } from '@/lib/bindings'
-import type { VfxEffect } from '../types'
+import type { Detection, VfxEffect } from '../types'
 
 export interface DrawContext {
   /** Canvas dimensions + DPR. */
@@ -28,15 +28,52 @@ export interface DrawContext {
   /** Current playback position in ms — drives keyframe interpolation
    *  on Arrow, and is what callers use to gate per-effect visibility. */
   currentMs: number
+  /**
+   * Visual-animation clock in milliseconds. Live playback uses source time,
+   * paused/held editing uses wall time, and burn-in export uses presentation
+   * time so looping shine effects animate consistently in every surface.
+   */
+  animationMs?: number
   /** Live `<video>` element under the canvas.  Magnifier samples it
-   *  via `drawImage`; carpet arrow reads `videoWidth/Height` so its
-   *  homography projection uses source-frame coords.  `null` between
-   *  unmount cycles or before `loadedmetadata`. */
+   *  via `drawImage`.  `null` between unmount cycles or before
+   *  `loadedmetadata`. */
   video: HTMLVideoElement | null
+  /** The clip's **source** resolution — the pixel space the calibration
+   *  homography lives in. Decoupled from `video.videoWidth/Height` because
+   *  the element may be playing a lower-res *proxy* (4K-smoothness feature):
+   *  homography-based drawers (carpet arrow, distance line) MUST use this,
+   *  not the element's intrinsic size, or they misproject on a proxy.
+   *  `null` falls the drawers back to the element size (no proxy / legacy). */
+  source: { width: number; height: number } | null
   /** Per-clip field calibration when one exists.  Carpet arrow uses
    *  the homography pair; future pitch-aware tools (offside line,
    *  carpet zone) read it the same way. */
   calibration: FieldCalibration | null
+  /** Tracked detections for the current frame. Effects that anchor to a
+   *  player by `trackId` (e.g. the man-marking pair) look up feet here.
+   *  Empty when there's no tracking data for this frame. */
+  detections: readonly Detection[]
+  /** Progressive draw-in fraction [0,1] for line-shaped effects (arrow, line,
+   *  distance line, lob arc, carpet arrow): the effect is drawn only up to this
+   *  fraction of its path so it *grows* from tail to tip when it first appears.
+   *  Absent / `>= 1` = fully drawn — the default for previews, export, and
+   *  effects whose grow-in has finished. See `drawers/reveal.ts`. */
+  reveal?: number
+}
+
+/** The source resolution the homography lives in: the explicit `source`
+ *  (original clip dims) when known, else the `<video>` element's intrinsic
+ *  size (correct when no proxy is in play). `null` before `loadedmetadata`. */
+export function sourceDims(
+  dctx: DrawContext
+): { width: number; height: number } | null {
+  if (dctx.source && dctx.source.width > 0 && dctx.source.height > 0) {
+    return dctx.source
+  }
+  const v = dctx.video
+  return v && v.videoWidth > 0 && v.videoHeight > 0
+    ? { width: v.videoWidth, height: v.videoHeight }
+    : null
 }
 
 export type EffectDrawer<E extends VfxEffect> = (

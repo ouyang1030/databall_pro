@@ -385,7 +385,7 @@ Hover your mouse over the Pitch Panel to reveal toggle buttons in the top-left c
 
 #### 2. Voronoi Diagram (LayoutGrid Icon)
 
-- Segments the pitch into **Voronoi Cells** representing the space closest to each field player (excluding goalkeepers).
+- Segments the pitch into **Voronoi Cells** representing the space closest to each player (including goalkeepers).
 - Cells are filled with semi-transparent team colors with thin black borders.
 - All cells are dynamically clipped to the field boundaries ($105\text{m} \times 68\text{m}$).
 
@@ -464,10 +464,36 @@ Both export formats support **CSV** and **JSON** file types.
 
 ### Reliability Analysis
 
-Evaluates inter-coder agreement:
+Evaluates inter-rater agreement between coders who annotated the same video.
+Export each rater's work via **Data Export (annotations)** and load the CSVs
+here.
 
-- Compare annotation results from different coders
-- Calculate agreement metrics
+**Two raters — Cohen's κ**
+
+1. Drop each rater's CSV onto the **Rater A** / **Rater B** card. A loaded card
+   shows a spreadsheet icon and the file name; hover it and click the **✕** in
+   the corner to clear a mistakenly-chosen file.
+2. Pick the **target column** used for agreement (label, category, or
+   subcategory).
+3. **Analyze agreement** reports Cohen's κ with a bootstrap 95 % confidence
+   interval, the observed agreement, a confusion matrix, and an interpretation
+   band (from _poor_ to _almost perfect_).
+4. For present-vs-none event coding it also shows the **event-detection**
+   indices — PABAK, Prevalence, and Bias — which diagnose the "kappa paradox"
+   (a high Prevalence means the background class dominates; a high Bias means
+   one rater over-marks), plus **temporal overlap (IoU)** between the two
+   raters' marked spans.
+
+**Three or more raters — Fleiss' κ**
+
+Expand **Multiple raters — Fleiss' κ** and use **Choose CSV files** to add each
+rater's per-frame annotation CSV for the same video. Selected files appear as
+stacked document tiles inside the box (overlapping when there are several), with
+the count beside them; the **✕** on the right clears the whole selection. You
+can add files one batch at a time — they accumulate and de-duplicate by name.
+Once at least three files are loaded, **Compute** reports the chance-corrected
+Fleiss' κ across all raters. Use the copy button on the result to place the
+figures on the clipboard.
 
 ### Descriptive Statistics
 
@@ -495,6 +521,101 @@ Calculates player physical performance metrics (distance covered, speed, etc.) b
 ### Player Heatmap
 
 Generates activity zone heatmaps for players based on tracking data.
+
+## Telestration (Video Analysis Drawing)
+
+Draw broadcast-style analysis effects directly over a clip. Effects are saved
+per clip, follow players when tracking is available, and are burned into the
+video on export so the output matches what you see in the preview.
+
+### The effect library
+
+The right-hand panel groups effects into four tabs. Pick a tile, then click or
+drag on the video to place the effect; use **Select** to move or edit it, and
+each effect's floating toolbar / properties panel exposes its settings.
+
+- **Basic**
+  - **Arrow** — a solid or dashed line with a single arrowhead (or none) and
+    thin / medium / thick width; drag its bend handle to curve it. An optional
+    travelling **Shine** highlight (circle or square) rides along the path.
+  - **Dribble** — a separate tile that draws a dribble-style arrow path.
+  - **Lob arrow (3D arc)** — an arc that rises over the pitch for aerial passes
+    and crosses, with an adjustable shaft width in metres (uses calibration).
+  - **Free form** — hold and drag to draw a freehand stroke; its popover sets the
+    colour and stroke width used by new strokes.
+  - **Timer** — a stopwatch placed on the video (see below).
+- **Common**
+  - **Halo** / **Spotlight** — a highlight ring (Halo) or ring-plus-beam
+    (Spotlight) on a player; it can sit statically or follow a clicked player.
+  - **Linked rings** — connected player rings for marking a group or line.
+  - **Magnifier** — a zoom lens with adjustable zoom factor and radius.
+- **Shapes** (projected onto the pitch, so they need clip calibration)
+  - **Zone** — a filled area with adjustable fill opacity.
+  - **Pitch rectangle** — a rectangle laid flat on the pitch surface.
+  - **Formation area** — an area highlighting a block of the formation.
+  - **Vision cone** — a player's field-of-view cone.
+  - **Terrain line** — a line drawn along the pitch surface.
+- **Analysis**
+  - **Distance** — toggles an automatic inter-player distance overlay; the
+    **Distance line** / **Line** tools measure between two points you place.
+  - **Man-marking** — links a marker to the player being marked.
+  - **Move player** — drag a detected player to a proposed position (see below).
+  - **Text** — a text label; type it and press Enter to save.
+
+### Player tracking (follow)
+
+Effects that support following expose a **tracking button** in their floating
+toolbar. If the clip has not been tracked yet, pressing it starts AI tracking
+and shows frame progress over the video. When it finishes, click the player to
+bind the effect; it then interpolates between tracking frames and holds brief
+detection gaps for up to 500 ms instead of flickering. Pressing the tracking
+button again removes the binding. Pitch-projected effects (Shapes, Lob arrow,
+Distance) require the clip to be calibrated first.
+
+### The Timer
+
+In **Basic**, choose **Timer** and click the video to place a stopwatch. Select
+it and use its tracking button to start or pause recording; pressing it again
+resumes from the previous value. The Timer popover sets the label colour and
+size. Its `00:00` label shows elapsed seconds and hundredths without a minute
+field. The timer measures source-video time, so time spent on freeze-frame
+drawings is not included.
+
+### Freeze-Frame Drawing (定格绘图)
+
+Embed an annotated frozen frame directly into your clip's timeline:
+
+1. **Pause** the video on the moment you want to analyse.
+2. **Draw** any effect from the library. The first drawing on a paused frame
+   automatically creates a _freeze_ at that frame (default 5 seconds); further
+   drawings on the same frame join it.
+   **Move player** (Analysis) is designed for freezes: press a detected player
+   and drag to the proposed position. Releasing creates a static transparent
+   copy at the target plus a red arrow from the original position. The captured
+   player is stored with the effect, so it stays unchanged during playback and
+   export. The capture removes connected grass and pitch markings while
+   preserving kit colours, with a softened silhouette and contact shadow. Arrows
+   use a dark broadcast-style outline and highlight, with a white travelling
+   shine along the path in playback, paused editing, and export.
+3. **Adjust the freeze duration** from the amber freeze block on the
+   timeline, or from the _Freeze duration_ field in the effect properties.
+4. **Play**: playback freezes on that frame for the chosen duration with
+   your drawings shown, then resumes automatically. Press Space during a
+   freeze to stop there and keep editing; scrubbing skips the freeze.
+5. **Export**: burn-in export produces a video that matches the preview —
+   the output is longer than the source by the total freeze time, and audio
+   is silent during freezes.
+
+Each drawing on a freeze offers three visibility scopes in its properties:
+
+- **This freeze only** (default) — shown only while the frame is held.
+- **Freeze + afterwards** — also stays on screen for an editable time window
+  after playback resumes.
+- **Whole clip** — detaches the drawing from the freeze.
+
+Clicking a freeze block on the timeline jumps back to that exact frame for
+further editing. Deleting a freeze removes its drawings too (one Undo
+restores everything). Clips without freezes export exactly as before.
 
 ---
 

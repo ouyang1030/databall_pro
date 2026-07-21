@@ -52,7 +52,7 @@
       "icons/icon.ico"
     ],
     "publisher": "Databallpro",
-    "resources": ["sidecar/databallpro-ai"],
+    "resources": ["resources/models", "resources/bin"],
     "category": "DeveloperTool",
     "shortDescription": "Football video annotation tool for sports science research",
     "longDescription": "A desktop application for sports science researchers to annotate football match video with synchronized tracking data visualization and fused data export.",

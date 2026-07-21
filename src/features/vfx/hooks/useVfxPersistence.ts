@@ -3,9 +3,13 @@ import { useEffect, useRef } from 'react'
 import { commands } from '@/lib/tauri-bindings'
 import { logger } from '@/lib/logger'
 import { useVfxStore } from '../store/vfxStore'
-import type { VfxEffect } from '../types'
+import type { HoldSegment, VfxEffect } from '../types'
 import { diffEffects } from '../lib/effectsDiff'
-import { parseEffect } from '../lib/effectSchema'
+import {
+  parseEffect,
+  parseHoldsPayload,
+  serializeHoldsPayload,
+} from '../lib/effectSchema'
 
 /** Coalesce rapid updates (e.g. dragging Properties popover sliders). */
 const UPDATE_DEBOUNCE_MS = 300
@@ -91,7 +95,36 @@ export function useVfxPersistence(
           }
           parsed.push(effect)
         }
-        useVfxStore.getState().setEffects(parsed)
+
+        // Freeze-frame holds live in a sibling per-clip blob. A missing row,
+        // parse failure, or unknown payload version all degrade to "no
+        // holds" — never fail the clip load over the holds payload.
+        let holds: HoldSegment[] = []
+        try {
+          const holdsResult = await commands.loadVfxHolds(projectPath, clipPath)
+          if (holdsResult.status === 'ok' && holdsResult.data) {
+            holds = parseHoldsPayload(JSON.parse(holdsResult.data))
+          } else if (holdsResult.status !== 'ok') {
+            logger.warn('[vfx] loadVfxHolds failed', {
+              error: holdsResult.error,
+            })
+          }
+        } catch (err) {
+          logger.warn('[vfx] holds payload invalid — ignoring', { error: err })
+        }
+        if (cancelled) return
+
+        // An effect whose hold vanished (schema drift, hand-edited DB) would
+        // be invisible forever — degrade it to a normal whole-clip effect.
+        const holdIds = new Set(holds.map(h => h.id))
+        const normalized = parsed.map(effect =>
+          effect.holdId !== undefined && !holdIds.has(effect.holdId)
+            ? { ...effect, holdId: undefined }
+            : effect
+        )
+
+        useVfxStore.getState().setEffects(normalized)
+        useVfxStore.getState().setHolds(holds)
       } catch (err) {
         logger.warn('[vfx] load threw', { error: err })
         if (!cancelled) useVfxStore.getState().setEffects([])
@@ -139,8 +172,35 @@ export function useVfxPersistence(
       }
     }
 
+    // Holds are saved whole (one small blob) — debounced because duration
+    // edits can arrive per keystroke, deleted when the last hold goes.
+    let holdsTimer: ReturnType<typeof setTimeout> | null = null
+    const flushHolds = (holds: readonly HoldSegment[]) => {
+      void commands
+        .saveVfxHolds(
+          projectPath,
+          clipPath,
+          holds.length > 0 ? serializeHoldsPayload(holds) : null
+        )
+        .then(result => {
+          if (result.status !== 'ok') {
+            logger.warn('[vfx] saveVfxHolds failed', { error: result.error })
+          }
+        })
+        .catch(err => logger.warn('[vfx] saveVfxHolds threw', { error: err }))
+    }
+
     const unsubscribe = useVfxStore.subscribe((state, prevState) => {
       if (!initialLoadCompleteRef.current) return
+
+      if (state.holds !== prevState.holds) {
+        if (holdsTimer) clearTimeout(holdsTimer)
+        holdsTimer = setTimeout(() => {
+          holdsTimer = null
+          flushHolds(useVfxStore.getState().holds)
+        }, UPDATE_DEBOUNCE_MS)
+      }
+
       // diffEffects short-circuits on identity equality.
       const ops = diffEffects(prevState.effects, state.effects)
       if (ops.length === 0) return
@@ -202,6 +262,12 @@ export function useVfxPersistence(
       unsubscribe()
       updateTimers.forEach(clearTimeout)
       updateTimers.clear()
+      if (holdsTimer) {
+        // Flush a pending holds write on unmount / clip switch so a fast
+        // navigation can't drop the last edit.
+        clearTimeout(holdsTimer)
+        flushHolds(useVfxStore.getState().holds)
+      }
     }
   }, [projectPath, clipPath])
 }

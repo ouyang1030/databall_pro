@@ -1,7 +1,9 @@
 use crate::db::DuckDb;
 use crate::db::SqliteDb;
 use crate::error::AppResult;
-use crate::models::{PlayerPhysicalMetrics, Project, TeamDistanceTimeSeries, TrackingFrame};
+use crate::models::{
+    PlayerPhysicalMetrics, Project, TeamDistanceTimeSeries, TrackingFrame, TrackingQcReport,
+};
 use crate::parsers::csv::parse_csv_tracking;
 use crate::utils::path::validate_path;
 use sha2::{Digest, Sha256};
@@ -11,13 +13,19 @@ use tauri::{State, Window};
 
 #[tauri::command]
 #[specta::specta]
+/// Import tracking data from a CSV.
+///
+/// Returns `true` if new data was actually imported, `false` if the import was
+/// skipped because the file hash matches the previously imported one (unchanged
+/// data). The frontend uses this to only surface the post-import QC summary when
+/// something actually changed.
 pub async fn import_tracking_csv(
     _window: Window,
     project_db: State<'_, DuckDb>,
     sqlite: State<'_, SqliteDb>,
     project: Project,
     csv_path: String,
-) -> AppResult<()> {
+) -> AppResult<bool> {
     let start = std::time::Instant::now();
     log::info!("Starting tracking data import from: {}", csv_path);
 
@@ -65,7 +73,7 @@ pub async fn import_tracking_csv(
                     "Tracking data unchanged (hash match), skipping import. Time: {:.2?}",
                     start.elapsed()
                 );
-                return Ok(());
+                return Ok(false);
             }
         }
     }
@@ -97,8 +105,8 @@ pub async fn import_tracking_csv(
 
     log::info!("Total import time: {:.2?}", start.elapsed());
 
-    // 4. Notify Frontend
-    Ok(())
+    // 4. Notify Frontend — new data was imported.
+    Ok(true)
 }
 
 #[tauri::command]
@@ -161,6 +169,24 @@ pub async fn compute_physical_metrics(
         start.elapsed()
     );
     Ok(metrics)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn compute_tracking_qc(
+    project_db: State<'_, DuckDb>,
+    project_id: String,
+) -> AppResult<TrackingQcReport> {
+    log::info!("Computing tracking QC report for project: {}", project_id);
+    let start = std::time::Instant::now();
+    let report = project_db.compute_tracking_qc(&project_id)?;
+    log::info!(
+        "Computed QC for {} players / {} frames in {:.2?}",
+        report.num_players,
+        report.total_frames,
+        start.elapsed()
+    );
+    Ok(report)
 }
 
 #[tauri::command]

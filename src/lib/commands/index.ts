@@ -5,6 +5,7 @@ import { settingsCommands } from './settings-commands'
 import { windowCommands } from './window-commands'
 import { notificationCommands } from './notification-commands'
 import { projectCommands } from './project-commands'
+import { analysisCommands } from './analysis-commands'
 import { registerCommands } from './registry'
 
 /**
@@ -16,6 +17,7 @@ export function initializeCommandSystem(): void {
   registerCommands(windowCommands)
   registerCommands(notificationCommands)
   registerCommands(projectCommands)
+  registerCommands(analysisCommands)
 
   if (import.meta.env.DEV) {
     console.log('Command system initialized')
@@ -27,4 +29,5 @@ export {
   windowCommands,
   notificationCommands,
   projectCommands,
+  analysisCommands,
 }

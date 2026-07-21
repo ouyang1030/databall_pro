@@ -14,6 +14,7 @@ import {
   Network,
   Shield,
 } from 'lucide-react'
+import { TwoBarsIcon } from './TwoBarsIcon'
 import { PitchCanvas } from './PitchCanvas'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
@@ -61,6 +62,8 @@ export function PitchPanel() {
   const setShowFormation = useTrackingStore(state => state.setShowFormation)
   const showMarking = useTrackingStore(state => state.showMarking)
   const setShowMarking = useTrackingStore(state => state.setShowMarking)
+  const showTeamCenter = useTrackingStore(state => state.showTeamCenter)
+  const setShowTeamCenter = useTrackingStore(state => state.setShowTeamCenter)
   const codeWindowEmbedded = useUIStore(state => state.codeWindowEmbedded)
 
   const panelRef = useRef<HTMLDivElement>(null)
@@ -268,6 +271,21 @@ export function PitchPanel() {
             className="h-4 w-4"
             fill={showMarking ? 'currentColor' : 'none'}
           />
+        </Button>
+
+        <Button
+          variant="outline"
+          size="icon"
+          className={cn(
+            'h-8 w-8 backdrop-blur shadow-md transition-all duration-200',
+            showTeamCenter
+              ? 'bg-blue-600 border-blue-500 text-white hover:bg-blue-500 hover:text-white'
+              : 'bg-zinc-900/90 border-zinc-800 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100'
+          )}
+          onClick={() => setShowTeamCenter(!showTeamCenter)}
+          title={t('pitch.controls.teamCenter')}
+        >
+          <TwoBarsIcon className="h-4 w-4" />
         </Button>
       </div>
 

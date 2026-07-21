@@ -3,6 +3,70 @@ use crate::utils::path::{validate_parent_path, validate_path};
 use specta::specta;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
+
+/// A bundled, **statically-linked** ffmpeg resolved once at startup (which has
+/// an `AppHandle`) so the AppHandle-free [`get_ffmpeg_path`] can prefer it over
+/// any system ffmpeg. `None` = no usable bundled binary (dev without one, or a
+/// drop-in that failed to launch) → fall back to the system search. Bundling
+/// removes the app's last hard external dependency; it must be a *static* build
+/// so it can't break the way a Homebrew ffmpeg does when a linked dylib
+/// (libvpx, …) is upgraded out from under it.
+static BUNDLED_FFMPEG: OnceLock<Option<PathBuf>> = OnceLock::new();
+
+const BUNDLED_FFMPEG_RESOURCE: &str = if cfg!(target_os = "windows") {
+    "resources/bin/ffmpeg.exe"
+} else {
+    "resources/bin/ffmpeg"
+};
+
+/// Locate + verify the bundled ffmpeg once, at app startup. Runs `-version`
+/// before trusting it, so a missing or broken drop-in transparently falls back
+/// to the system search rather than failing every video feature.
+pub fn init_bundled_ffmpeg(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    let resolved = app
+        .path()
+        .resolve(
+            BUNDLED_FFMPEG_RESOURCE,
+            tauri::path::BaseDirectory::Resource,
+        )
+        .ok()
+        .filter(|p| p.exists())
+        .or_else(bundled_ffmpeg_dev_fallback)
+        .filter(|p| ffmpeg_runs(p));
+    match &resolved {
+        Some(p) => log::info!("Using bundled ffmpeg at: {}", p.display()),
+        None => log::info!("No bundled ffmpeg; will use the system ffmpeg"),
+    }
+    let _ = BUNDLED_FFMPEG.set(resolved);
+}
+
+/// Dev fallback — the built dev binary's cwd is the project root or `src-tauri`.
+fn bundled_ffmpeg_dev_fallback() -> Option<PathBuf> {
+    let cwd = std::env::current_dir().ok()?;
+    [
+        cwd.join("src-tauri").join(BUNDLED_FFMPEG_RESOURCE),
+        cwd.join(BUNDLED_FFMPEG_RESOURCE),
+    ]
+    .into_iter()
+    .find(|p| p.exists())
+}
+
+fn ffmpeg_runs(path: &Path) -> bool {
+    let ok = Command::new(path)
+        .arg("-version")
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+    if !ok {
+        log::warn!(
+            "bundled ffmpeg at {} did not run; falling back to system ffmpeg",
+            path.display()
+        );
+    }
+    ok
+}
 
 /// Returns a list of platform-specific potential installation paths for ffmpeg.
 fn get_ffmpeg_candidates() -> Vec<PathBuf> {
@@ -126,7 +190,22 @@ pub fn get_ytdlp_path() -> AppResult<PathBuf> {
 /// directories. This function searches platform-specific locations to find ffmpeg
 /// regardless of how the app was launched.
 pub fn get_ffmpeg_path() -> AppResult<PathBuf> {
-    // First, check well-known paths
+    // 0. Explicit override (QA / a custom install).
+    if let Ok(path) = std::env::var("DATABALLPRO_FFMPEG") {
+        let path = PathBuf::from(path);
+        if path.exists() {
+            return Ok(path);
+        }
+    }
+
+    // 1. Bundled, self-contained ffmpeg — resolved AND verified at startup.
+    //    Preferred so the app doesn't depend on (or break with) a system
+    //    ffmpeg. `None` here means none was bundled / it failed to run.
+    if let Some(Some(bundled)) = BUNDLED_FFMPEG.get() {
+        return Ok(bundled.clone());
+    }
+
+    // 2. Well-known system paths.
     let candidates = get_ffmpeg_candidates();
     for candidate in &candidates {
         if candidate.exists() {

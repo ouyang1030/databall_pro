@@ -60,9 +60,9 @@ export function pointInPolygon(
  * hit. Top-most = last in array, since effects render in array order with
  * later ones on top.
  *
- * `textBboxes` carries the pixel-space text rectangles populated during the
- * latest draw frame (text needs `measureText` to size correctly, so we can't
- * derive it from the effect alone).
+ * `textBboxes` carries the pixel-space text/timer rectangles populated during
+ * the latest draw frame (both need `measureText` to size correctly, so we can't
+ * derive them from the effect alone).
  */
 export function hitTestEffects(
   effects: readonly VfxEffect[],
@@ -84,10 +84,11 @@ export function hitTestEffects(
   for (let i = effects.length - 1; i >= 0; i--) {
     const effect = effects[i]
     if (!effect) continue
-    // Text is the one descriptor whose geometry isn't on the effect —
+    // Text and timer geometry are measured during the draw pass rather than
+    // stored on the effect, so both use the latest pixel-space bbox.
     // the bbox is measured during the draw pass and lives in `textBboxes`.
     // Handled here so descriptors don't need to know about the map.
-    if (effect.kind === 'text') {
+    if (effect.kind === 'text' || effect.kind === 'timer') {
       const bbox = textBboxes.get(effect.id)
       if (
         bbox &&

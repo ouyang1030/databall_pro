@@ -52,16 +52,49 @@ export function TimelineClip({
   const [drag, setDrag] = useState<DragState | null>(null)
   const [hoverMode, setHoverMode] = useState<DragMode | null>(null)
 
-  // Look up the real button color from codeWindowStore by matching label.
+  // Look up the real button color from codeWindowStore by matching label, subcategory, or category.
   // Falls back to a stable hash-based color if no matching button is found.
   const buttons = useCodeWindowStore(state => state.layout?.buttons)
   const color = (() => {
-    const match = buttons?.find(b => b.label === annotation.label)
-    if (match) return match.color
+    // 1. Try exact label match if label is present
+    if (annotation.label) {
+      const match = buttons?.find(
+        b => b.label.toLowerCase() === annotation.label.toLowerCase()
+      )
+      if (match) return match.color
+    }
 
+    // 2. Try matching subcategory (since subcategory matches label when label is empty)
+    if (annotation.subcategory) {
+      const match = buttons?.find(
+        b =>
+          b.category.toLowerCase() === annotation.category.toLowerCase() &&
+          b.subcategory?.toLowerCase() === annotation.subcategory?.toLowerCase()
+      )
+      if (match) return match.color
+
+      // Try matching label of button against subcategory of annotation
+      const subLabelMatch = buttons?.find(
+        b => b.label.toLowerCase() === annotation.subcategory?.toLowerCase()
+      )
+      if (subLabelMatch) return subLabelMatch.color
+    }
+
+    // 3. Try matching category
+    const categoryMatch = buttons?.find(
+      b => b.category.toLowerCase() === annotation.category.toLowerCase()
+    )
+    if (categoryMatch) return categoryMatch.color
+
+    // 4. Stable hash-based fallback using category/subcategory/label for a better spread
+    const hashInput =
+      annotation.label ||
+      annotation.subcategory ||
+      annotation.category ||
+      'default'
     let hash = 0
-    for (let i = 0; i < annotation.label.length; i++) {
-      hash = annotation.label.charCodeAt(i) + ((hash << 5) - hash)
+    for (let i = 0; i < hashInput.length; i++) {
+      hash = hashInput.charCodeAt(i) + ((hash << 5) - hash)
     }
     const c = (hash & 0x00ffffff).toString(16).toUpperCase()
     return '#' + '00000'.substring(0, 6 - c.length) + c

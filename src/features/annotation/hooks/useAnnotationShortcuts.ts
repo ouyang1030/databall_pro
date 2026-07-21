@@ -3,6 +3,7 @@ import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
 import { useProjectStore } from '@/shared/stores/projectStore'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
+import { useUIStore } from '@/store/ui-store'
 import { logger } from '@/lib/logger'
 import { toast } from 'sonner'
 
@@ -12,39 +13,59 @@ interface PendingAnnotation {
 }
 
 export function useAnnotationShortcuts() {
-  const shortcuts = useCodeWindowStore(state => state.shortcuts)
-  const layout = useCodeWindowStore(state => state.layout)
-
-  const addAnnotation = useAnnotationStore(state => state.addAnnotation)
-  const updateAnnotation = useAnnotationStore(state => state.updateAnnotation)
-  const annotations = useAnnotationStore(state => state.annotations)
-
-  const currentProject = useProjectStore(state => state.currentProject)
-
-  const currentFrame = usePlaybackStore(state => state.currentFrame)
-
   // Track pending annotation (open but not yet closed)
   const pendingRef = useRef<PendingAnnotation | null>(null)
 
   useEffect(() => {
     const handleKeyDown = async (e: KeyboardEvent) => {
-      // Ignore inputs
+      // Ignore inputs (incl. contenteditable, e.g. rich-text fields)
       if (
         e.target instanceof HTMLInputElement ||
         e.target instanceof HTMLTextAreaElement ||
-        e.target instanceof HTMLSelectElement
+        e.target instanceof HTMLSelectElement ||
+        (e.target instanceof HTMLElement && e.target.isContentEditable)
+      ) {
+        return
+      }
+
+      // Modifier combos (⌘K palette, ⌘, preferences, etc.) are app-level
+      // shortcuts, not single-key annotation triggers. Without this, a
+      // code-window button bound to e.g. "k" also fired on ⌘K, creating a
+      // stray annotation while opening the command palette.
+      if (e.metaKey || e.ctrlKey || e.altKey) return
+
+      // While the command palette or any modal dialog is open it owns the
+      // keyboard — don't let annotation shortcuts fire underneath it (e.g. when
+      // focus is on a dialog button/item rather than a text input).
+      if (
+        useUIStore.getState().commandPaletteOpen ||
+        document.querySelector('[role="dialog"][data-state="open"]')
       ) {
         return
       }
 
       if (e.repeat) return
 
+      const codeWindowStore = useCodeWindowStore.getState()
+      const shortcuts = codeWindowStore.shortcuts
+      const layout = codeWindowStore.layout
+
+      const currentProject = useProjectStore.getState().currentProject
+
+      if (!currentProject || !layout) return
+
       const key = e.key.toLowerCase()
       const button = shortcuts[key]
 
-      if (button && currentProject && layout) {
+      if (button) {
         e.preventDefault()
         const pending = pendingRef.current
+
+        const currentFrame = usePlaybackStore.getState().currentFrame
+        const annotationStore = useAnnotationStore.getState()
+        const annotations = annotationStore.annotations
+        const addAnnotation = annotationStore.addAnnotation
+        const updateAnnotation = annotationStore.updateAnnotation
 
         // Close a known-pending open-ended annotation by setting endFrame.
         // Caller must already have verified `pending` is non-null and resolved
@@ -149,13 +170,5 @@ export function useAnnotationShortcuts() {
 
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [
-    shortcuts,
-    currentProject,
-    layout,
-    currentFrame,
-    addAnnotation,
-    updateAnnotation,
-    annotations,
-  ])
+  }, [])
 }

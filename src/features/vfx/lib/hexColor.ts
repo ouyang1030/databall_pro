@@ -39,6 +39,29 @@ export function colorWithAlpha(color: string, alpha: number): string {
   return `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${alpha})`
 }
 
+/** Parse a hex literal OR an `rgb()` / `rgba()` string into 8-bit RGB,
+ *  or null if neither. Broader than {@link parseHex} for callers that
+ *  receive an already-alpha'd effect colour. */
+export function parseRgb(color: string): [number, number, number] | null {
+  const hex = parseHex(color)
+  if (hex) return hex
+  const m = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i.exec(color.trim())
+  if (!m) return null
+  return [Number(m[1]), Number(m[2]), Number(m[3])]
+}
+
+/**
+ * Re-alpha any hex / rgb() / rgba() colour to `rgba(r, g, b, a)`. Unlike
+ * {@link colorWithAlpha} this also re-alphas an existing rgba string (whose
+ * own alpha it discards), so a stored effect colour can be faded for a
+ * gradient. Unparseable inputs pass through unchanged.
+ */
+export function withAlpha(color: string, alpha: number): string {
+  const rgb = parseRgb(color)
+  if (!rgb) return color
+  return `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${alpha})`
+}
+
 /**
  * Multiply each channel by `factor` (default 0.55 ≈ "−45% lightness").
  * Used for stroke colours that should sit darker than the fill of the

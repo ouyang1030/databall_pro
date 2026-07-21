@@ -22,6 +22,8 @@ vi.mock('@/lib/tauri-bindings', () => ({
     saveVfxEffect: vi.fn().mockResolvedValue({ status: 'ok', data: null }),
     deleteVfxEffect: vi.fn().mockResolvedValue({ status: 'ok', data: null }),
     clearVfxEffects: vi.fn().mockResolvedValue({ status: 'ok', data: null }),
+    loadVfxHolds: vi.fn().mockResolvedValue({ status: 'ok', data: null }),
+    saveVfxHolds: vi.fn().mockResolvedValue({ status: 'ok', data: null }),
   },
 }))
 
@@ -67,14 +69,21 @@ beforeEach(() => {
   vi.mocked(commands.saveVfxEffect).mockClear()
   vi.mocked(commands.deleteVfxEffect).mockClear()
   vi.mocked(commands.clearVfxEffects).mockClear()
+  vi.mocked(commands.loadVfxHolds).mockReset()
+  vi.mocked(commands.saveVfxHolds).mockClear()
   // Default: empty DB.
   vi.mocked(commands.listVfxEffects).mockResolvedValue({
     status: 'ok',
     data: [],
   })
+  vi.mocked(commands.loadVfxHolds).mockResolvedValue({
+    status: 'ok',
+    data: null,
+  })
   // Wipe the store.
   useVfxStore.setState({
     effects: [],
+    holds: [],
     selectedTool: 'none',
     selectedEffectId: null,
     preview: null,
@@ -305,5 +314,99 @@ describe('useVfxPersistence — schema validation gate', () => {
     renderHook(() => useVfxPersistence('/p', '/p/clip.mp4'))
     await flush()
     expect(useVfxStore.getState().effects).toEqual([])
+  })
+})
+
+describe('useVfxPersistence — freeze-frame holds', () => {
+  it('hydrates holds from loadVfxHolds and keeps holdId attachments', async () => {
+    const e = { ...arrow('a'), holdId: 'h1' }
+    vi.mocked(commands.listVfxEffects).mockResolvedValue({
+      status: 'ok',
+      data: [payloadRow(e)],
+    })
+    vi.mocked(commands.loadVfxHolds).mockResolvedValue({
+      status: 'ok',
+      data: JSON.stringify({
+        version: 1,
+        holds: [{ id: 'h1', sourceMs: 5000, holdDurationMs: 3000 }],
+      }),
+    })
+
+    renderHook(() => useVfxPersistence('/p', '/p/clip.mp4'))
+    await flush()
+
+    expect(useVfxStore.getState().holds).toEqual([
+      { id: 'h1', sourceMs: 5000, holdDurationMs: 3000 },
+    ])
+    expect(useVfxStore.getState().effects[0]?.holdId).toBe('h1')
+  })
+
+  it('strips holdId from effects whose hold is missing', async () => {
+    const e = { ...arrow('a'), holdId: 'gone' }
+    vi.mocked(commands.listVfxEffects).mockResolvedValue({
+      status: 'ok',
+      data: [payloadRow(e)],
+    })
+
+    renderHook(() => useVfxPersistence('/p', '/p/clip.mp4'))
+    await flush()
+
+    expect(useVfxStore.getState().effects[0]?.holdId).toBeUndefined()
+  })
+
+  it('a malformed holds payload degrades to no holds', async () => {
+    vi.mocked(commands.loadVfxHolds).mockResolvedValue({
+      status: 'ok',
+      data: '{not-json',
+    })
+    renderHook(() => useVfxPersistence('/p', '/p/clip.mp4'))
+    await flush()
+    expect(useVfxStore.getState().holds).toEqual([])
+  })
+
+  it('saves the holds blob (debounced) after a hold is created', async () => {
+    vi.useFakeTimers()
+    renderHook(() => useVfxPersistence('/p', '/p/clip.mp4'))
+    await act(async () => {
+      await vi.runAllTimersAsync()
+    })
+
+    act(() => {
+      useVfxStore.getState().addEffect(arrow('a'), { holdAtMs: 4000 })
+    })
+    await act(async () => {
+      await vi.runAllTimersAsync()
+    })
+
+    expect(commands.saveVfxHolds).toHaveBeenCalled()
+    const [, , payload] = vi.mocked(commands.saveVfxHolds).mock.calls.at(-1)!
+    const parsed = JSON.parse(payload as string) as {
+      version: number
+      holds: { sourceMs: number }[]
+    }
+    expect(parsed.version).toBe(1)
+    expect(parsed.holds[0]?.sourceMs).toBe(4000)
+  })
+
+  it('clears the holds row when the last hold is removed', async () => {
+    vi.useFakeTimers()
+    renderHook(() => useVfxPersistence('/p', '/p/clip.mp4'))
+    await act(async () => {
+      await vi.runAllTimersAsync()
+    })
+
+    act(() => {
+      useVfxStore.getState().addEffect(arrow('a'), { holdAtMs: 4000 })
+    })
+    const holdId = useVfxStore.getState().holds[0]?.id ?? ''
+    act(() => {
+      useVfxStore.getState().removeHold(holdId)
+    })
+    await act(async () => {
+      await vi.runAllTimersAsync()
+    })
+
+    const [, , payload] = vi.mocked(commands.saveVfxHolds).mock.calls.at(-1)!
+    expect(payload).toBeNull()
   })
 })

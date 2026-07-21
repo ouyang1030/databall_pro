@@ -11,7 +11,7 @@ export const arrow3dTool: VfxToolDescriptor<Arrow3dEffect> = {
   toolMode: 'arrow3d',
   icon: Move3d,
   i18nKey: 'telestration.vfx.arrow3d',
-  category: 'arrows',
+  category: 'basic',
 
   draw: drawCarpetArrow,
 

@@ -269,7 +269,15 @@ async deleteAnnotation(projectPath: string, annotationId: string) : Promise<Resu
     else return { status: "error", error: e  as any };
 }
 },
-async importTrackingCsv(project: Project, csvPath: string) : Promise<Result<null, AppError>> {
+/**
+ * Import tracking data from a CSV.
+ * 
+ * Returns `true` if new data was actually imported, `false` if the import was
+ * skipped because the file hash matches the previously imported one (unchanged
+ * data). The frontend uses this to only surface the post-import QC summary when
+ * something actually changed.
+ */
+async importTrackingCsv(project: Project, csvPath: string) : Promise<Result<boolean, AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("import_tracking_csv", { project, csvPath }) };
 } catch (e) {
@@ -304,6 +312,14 @@ async computePhysicalMetrics(projectId: string, timeRanges: ([number, number])[]
 async computeTeamDistanceTimeline(projectId: string) : Promise<Result<TeamDistanceTimeSeries[], AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("compute_team_distance_timeline", { projectId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async computeTrackingQc(projectId: string) : Promise<Result<TrackingQcReport, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("compute_tracking_qc", { projectId }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -535,6 +551,30 @@ async clearVfxEffects(projectPath: string, clipPath: string) : Promise<Result<nu
 }
 },
 /**
+ * Load the freeze-frame hold segments blob for a clip. `None` = the clip
+ * has no holds (never had any, or they were all removed).
+ */
+async loadVfxHolds(projectPath: string, clipPath: string) : Promise<Result<string | null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("load_vfx_holds", { projectPath, clipPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Save (or clear) the freeze-frame hold segments blob for a clip. An empty
+ * payload deletes the row so clips without holds stay zero-cost.
+ */
+async saveVfxHolds(projectPath: string, clipPath: string, payloadJson: string | null) : Promise<Result<null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("save_vfx_holds", { projectPath, clipPath, payloadJson }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Run the FFmpeg overlay pipeline. Returns the canonicalized output path
  * on success. Blocking — call from an `async` Tauri command which runs on
  * the Tauri runtime thread, so the UI thread isn't pinned during encode.
@@ -553,6 +593,33 @@ async exportBurnInVideo(request: BurnInExportRequest) : Promise<Result<string, A
 async cleanupBurnInOverlayDir(overlayDir: string) : Promise<Result<null, AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("cleanup_burn_in_overlay_dir", { overlayDir }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async getProxyStatus(projectDir: string, videoPath: string) : Promise<Result<ProxyStatus, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_proxy_status", { projectDir, videoPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async generateProxy(projectDir: string, videoPath: string) : Promise<Result<string, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("generate_proxy", { projectDir, videoPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Build (or load from cache) the frame index for `video_path`.
+ */
+async buildFrameIndex(projectDir: string, videoPath: string) : Promise<Result<FrameIndex, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("build_frame_index", { projectDir, videoPath }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -684,6 +751,22 @@ async calibrationAtTime(projectId: string, videoId: string, timeMs: number) : Pr
 }
 },
 /**
+ * The full dense corner track for a clip, time-ordered, with manual keyframe
+ * corrections blended in (same delta math as [`calibration_at_time`]). Returns
+ * an empty vec when there's no dense `auto_track` (manual-only clips keep using
+ * `calibration_at_time`). The corners are already SavGol-smoothed at write time
+ * (`smooth_persisted_track`), so the client only has to interpolate between
+ * samples and solve the homography locally.
+ */
+async calibrationTrackSeries(projectId: string, videoId: string) : Promise<Result<CalibrationTrackSample[], AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("calibration_track_series", { projectId, videoId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Overall calibration confidence for a clip, in [0, 1] — the signal the UI
  * uses to decide when to auto-start AI tracking. It's the mean per-frame score,
  * where each dense `auto_track` frame scores `max(track_confidence,
@@ -697,6 +780,20 @@ async calibrationAtTime(projectId: string, videoId: string, timeMs: number) : Pr
 async calibrationOverallConfidence(projectId: string, videoId: string) : Promise<Result<number | null, AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("calibration_overall_confidence", { projectId, videoId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Whether a dense per-frame field track (`source = 'auto_track'`) exists for a
+ * clip. AI tracking uses this to gate auto-start: a moving-camera clip should
+ * be tracked on the dense per-frame homography, not on interpolated sparse
+ * keyframes (which reintroduces the moving-camera projection jitter).
+ */
+async hasFieldTrackForVideo(projectId: string, videoId: string) : Promise<Result<boolean, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("has_field_track_for_video", { projectId, videoId }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -771,7 +868,7 @@ async startFieldTracking(projectId: string, videoId: string, videoPath: string, 
 },
 /**
  * Cancel a running per-frame pass. Idempotent — cancelling a finished or
- * unknown job is a no-op (the sidecar checks the flag between frames).
+ * unknown job is a no-op (the runner checks the flag between frames).
  */
 async cancelFieldTracking(jobId: string) : Promise<Result<null, AppError>> {
     try {
@@ -920,7 +1017,22 @@ export type BBox = { x: number; y: number; width: number; height: number }
  * Ball position at a frame
  */
 export type BallPosition = { x: number; y: number; z: number | null }
-export type BurnInExportRequest = { inputPath: string; outputPath: string; overlayDir: string; fps: number; durationSec: number; quality: BurnInQualityPreset; exportId: string }
+export type BurnInExportRequest = { inputPath: string; outputPath: string; overlayDir: string; fps: number; 
+/**
+ * SOURCE duration. With holds, the presentation duration is derived
+ * (`duration_sec` + Σ hold durations) — the frontend sizes the overlay
+ * PNG sequence with the same math so `overlay=shortest=1` stays aligned.
+ */
+durationSec: number; quality: BurnInQualityPreset; exportId: string; 
+/**
+ * Freeze-frame holds; empty/omitted = legacy pipeline.
+ */
+holds?: BurnInHold[] }
+/**
+ * One freeze-frame hold on the presentation timeline. Times are source ms
+ * (frontend snaps `source_ms` to a frame PTS via the frame index).
+ */
+export type BurnInHold = { sourceMs: number; holdDurationMs: number }
 export type BurnInQualityPreset = "fast" | "balanced" | "highQuality"
 /**
  * One (pixel, field) correspondence the calibration was solved from.
@@ -937,6 +1049,15 @@ export type CalibrationCorrespondence = { pixelXy: [number, number]; fieldXy: [n
  * the calibrator's 0..1 score so the list can flag low-confidence frames.
  */
 export type CalibrationKeyframe = { id: string; timeMs: number; confidence: number | null }
+/**
+ * One sample of the dense, smoothed field-corner track: the four pitch-corner
+ * pixels (with manual corrections already blended in) at a track frame's time.
+ * The Telestration overlay fetches the whole series once per clip and
+ * interpolates locally per displayed frame — no per-frame IPC, no throttle — so
+ * the pitch lines track a moving broadcast camera smoothly. The single-time
+ * equivalent is [`calibration_at_time`].
+ */
+export type CalibrationTrackSample = { timeMs: number; pointsPixel: [([number, number]), ([number, number]), ([number, number]), ([number, number])] }
 /**
  * A discovered local camera / capture device.
  */
@@ -990,6 +1111,20 @@ export type FieldCalibration = { id: string; projectId: string; videoId: string;
  * `field_corners ↔ points_pixel` pairs as a fallback.
  */
 correspondences: CalibrationCorrespondence[] | null; createdAt: string }
+export type FrameIndex = { 
+/**
+ * Nominal frames-per-second from the container (fallback when `pts_ms` is
+ * empty). 0.0 when unknown.
+ */
+fps: number; 
+/**
+ * Number of decoded video frames.
+ */
+count: number; 
+/**
+ * Presentation timestamp of each frame in milliseconds, ascending.
+ */
+ptsMs: number[] }
 export type GapInterval = { start: number; end: number; gap_type: string }
 /**
  * Outcome of `geometry_check`.  Variants drive the dialog's inline
@@ -1025,6 +1160,22 @@ export type PlayerPhysicalMetrics = { playerId: string; teamId: string; totalDis
  * A single player position at a frame
  */
 export type PlayerPosition = { playerId: string; teamId: string; x: number; y: number }
+/**
+ * Per-player data-quality row for the import QC summary.
+ */
+export type PlayerQcRow = { playerId: string; teamId: string; 
+/**
+ * Number of frames the player has a position in.
+ */
+framesPresent: number; 
+/**
+ * frames_present / dataset total frames × 100 (presence over the match).
+ */
+coveragePct: number; 
+/**
+ * Effective sampling rate over the player's own active span (Hz).
+ */
+effectiveHz: number; minX: number; maxX: number; minY: number; maxY: number }
 /**
  * A research project
  */
@@ -1063,6 +1214,27 @@ keywords: string | null;
  * Add this back to get original absolute timestamps (e.g., for export).
  */
 trackingEpoch: number }
+export type ProxyStatus = { 
+/**
+ * The clip's true (source) pixel dimensions — the coordinate space the
+ * calibration homography lives in. Threaded into the overlay draw context
+ * so carpet/distance effects stay correct while a lower-res proxy plays.
+ */
+sourceWidth: number; sourceHeight: number; 
+/**
+ * Absolute path to a ready, up-to-date proxy, or `null` if none exists yet.
+ */
+proxyPath: string | null; 
+/**
+ * True when no fresh proxy exists — the frontend should kick off
+ * [`generate_proxy`] (and meanwhile play the original).
+ */
+needsGeneration: boolean; 
+/**
+ * True when the source is already small enough that a proxy would not
+ * help (long edge ≤ cap) — the frontend just plays the original.
+ */
+sourceIsSmall: boolean }
 export type QueuedJob = { jobId: string; projectId: string; videoId: string; videoPath: string; calibrationId: string; frameSkip: number; windowLabel: string; queuedAt: string; status: JobStatus }
 /**
  * Error types for recovery operations (typed for frontend matching)
@@ -1114,6 +1286,35 @@ export type TrackedFrame = { frameIdx: number; tsMs: number; detections: Tracked
  * A single tracking frame with all positions
  */
 export type TrackingFrame = (Partial<{ [key in string]: string }>) & { frameId: number; timestamp: number; players: PlayerPosition[]; ball: BallPosition | null }
+/**
+ * Dataset-level data-quality report produced right after import so the analyst
+ * can sanity-check tracking data before trusting derived metrics.
+ */
+export type TrackingQcReport = { 
+/**
+ * Distinct frame ids in the dataset.
+ */
+totalFrames: number; 
+/**
+ * Total player-position rows (frames × players present).
+ */
+totalPlayerRows: number; numPlayers: number; durationSec: number; 
+/**
+ * Nominal sampling rate = 1000 / median inter-frame interval.
+ */
+nominalHz: number; medianDtMs: number; 
+/**
+ * Frames whose timestamp goes backwards relative to the previous frame id.
+ */
+outOfOrderFrames: number; 
+/**
+ * Timestamps shared by more than one frame id (duplicate sampling instants).
+ */
+duplicateTimestamps: number; 
+/**
+ * Inter-frame intervals longer than 1.5× the median (dropped samples / gaps).
+ */
+gapCount: number; largestGapSec: number; minX: number; maxX: number; minY: number; maxY: number; players: PlayerQcRow[] }
 /**
  * Input for updating an existing annotation
  */

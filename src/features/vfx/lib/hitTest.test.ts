@@ -88,6 +88,15 @@ function line(id: string, start: [number, number], end: [number, number]) {
     width: 3,
   }
 }
+function freeForm(id: string, points: readonly [number, number][]) {
+  return {
+    id,
+    kind: 'freeForm' as const,
+    points,
+    color: '#fff',
+    width: 3,
+  }
+}
 function distanceLine(id: string, a: [number, number], b: [number, number]) {
   return { id, kind: 'distanceLine' as const, a, b }
 }
@@ -134,6 +143,16 @@ function text(id: string) {
     text: 'hi',
     color: '#fff',
     fontSize: 16,
+  }
+}
+function timer(id: string) {
+  return {
+    id,
+    kind: 'timer' as const,
+    pos: [0.1, 0.1] as [number, number],
+    color: '#fff',
+    fontSize: 28,
+    segments: [],
   }
 }
 
@@ -228,6 +247,21 @@ describe('hitTestEffects', () => {
     ).toBe('l')
   })
 
+  it('hits any segment of a free-form stroke', () => {
+    const stroke = freeForm('ff', [
+      [0.1, 0.2],
+      [0.4, 0.5],
+      [0.8, 0.5],
+    ])
+    expect(
+      hitTestEffects([stroke as VfxEffect], [0.6, 0.5], dims, emptyTextBboxes)
+        ?.id
+    ).toBe('ff')
+    expect(
+      hitTestEffects([stroke as VfxEffect], [0.6, 0.7], dims, emptyTextBboxes)
+    ).toBeNull()
+  })
+
   it('hits a distanceLine via its segment', () => {
     const d = distanceLine('d', [0.1, 0.1], [0.9, 0.9])
     expect(
@@ -272,5 +306,13 @@ describe('hitTestEffects', () => {
     expect(
       hitTestEffects([t as VfxEffect], [0.1, 0.1], dims, emptyTextBboxes)
     ).toBeNull()
+  })
+
+  it('hits a timer using its measured bbox', () => {
+    const value = timer('timer')
+    const bboxes = new Map([[value.id, { x: 90, y: 35, w: 130, h: 38 }]])
+    expect(
+      hitTestEffects([value as VfxEffect], [0.15, 0.1], dims, bboxes)?.id
+    ).toBe('timer')
   })
 })

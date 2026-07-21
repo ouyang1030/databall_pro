@@ -71,6 +71,14 @@ export interface VideoOverlayProps {
   onPointerMove?: PointerEventHandler<HTMLCanvasElement>
   onPointerUp?: PointerEventHandler<HTMLCanvasElement>
   onClick?: MouseEventHandler<HTMLCanvasElement>
+  /**
+   * Optional HTML overlay rendered inside the video/canvas wrapper (whose
+   * top-left coincides with the canvas), so callers can position elements in
+   * canvas CSS-pixel coordinates. The slot itself ignores pointer events; give
+   * interactive children `pointer-events-auto`. Re-invoked on every resize with
+   * the current display dimensions.
+   */
+  renderOverlay?: (dims: VideoOverlayDimensions) => React.ReactNode
 }
 
 /**
@@ -91,6 +99,7 @@ export const VideoOverlay = forwardRef<VideoOverlayHandle, VideoOverlayProps>(
       onPointerMove,
       onPointerUp,
       onClick,
+      renderOverlay,
     },
     ref
   ) {
@@ -172,38 +181,58 @@ export const VideoOverlay = forwardRef<VideoOverlayHandle, VideoOverlayProps>(
       tickOnceRef.current?.()
     }, [dims, onResize])
 
-    // rAF loop driving `onFrame`. Runs while playing; ticks once on
+    // Playback loop driving `onFrame`. Prefers `requestVideoFrameCallback`
+    // (rVFC): it fires exactly when a decoded frame is presented and hands us
+    // that frame's precise `mediaTime`, so overlays align to the *displayed*
+    // frame instead of the ~1-frame-stale `currentTime` a rAF loop reads.
+    // Falls back to rAF where rVFC is unavailable. Ticks once on
     // mount/seek/pause so paused frames still render.
     useEffect(() => {
       const video = videoRef.current
       const canvas = canvasRef.current
       if (!video || !canvas) return
 
+      const useRvfc = typeof video.requestVideoFrameCallback === 'function'
       let frameId = 0
+      let rvfcHandle = 0
       let running = false
 
-      const draw = () => {
+      // `timeSec`: the presented frame's mediaTime under rVFC, else the
+      // element's currentTime (paused ticks / rAF fallback).
+      const draw = (timeSec: number) => {
         const ctx = canvas.getContext('2d')
         const cb = onFrameRef.current
         const d = dimsRef.current
         if (!ctx || !cb || d.width === 0 || d.height === 0) return
         ctx.clearRect(0, 0, d.width, d.height)
-        cb(ctx, video.currentTime, d)
+        cb(ctx, timeSec, d)
       }
 
-      const loop = () => {
-        draw()
-        if (running) frameId = requestAnimationFrame(loop)
+      const rafLoop = () => {
+        draw(video.currentTime)
+        if (running) frameId = requestAnimationFrame(rafLoop)
+      }
+      const rvfcLoop = (
+        _now: DOMHighResTimeStamp,
+        meta: VideoFrameCallbackMetadata
+      ) => {
+        draw(meta.mediaTime)
+        if (running) rvfcHandle = video.requestVideoFrameCallback(rvfcLoop)
       }
 
       const start = () => {
         if (running) return
         running = true
-        frameId = requestAnimationFrame(loop)
+        if (useRvfc) rvfcHandle = video.requestVideoFrameCallback(rvfcLoop)
+        else frameId = requestAnimationFrame(rafLoop)
       }
 
       const stop = () => {
         running = false
+        if (rvfcHandle) {
+          video.cancelVideoFrameCallback(rvfcHandle)
+          rvfcHandle = 0
+        }
         if (frameId) {
           cancelAnimationFrame(frameId)
           frameId = 0
@@ -214,7 +243,7 @@ export const VideoOverlay = forwardRef<VideoOverlayHandle, VideoOverlayProps>(
         if (running || frameId) return
         frameId = requestAnimationFrame(() => {
           frameId = 0
-          draw()
+          draw(video.currentTime)
         })
       }
 
@@ -246,6 +275,7 @@ export const VideoOverlay = forwardRef<VideoOverlayHandle, VideoOverlayProps>(
       <div className={cn('relative inline-block', className)}>
         <video
           ref={videoRef}
+          crossOrigin="anonymous"
           src={src}
           controls={controls}
           className="block max-w-full max-h-full"
@@ -262,6 +292,11 @@ export const VideoOverlay = forwardRef<VideoOverlayHandle, VideoOverlayProps>(
           onPointerUp={onPointerUp}
           onClick={onClick}
         />
+        {renderOverlay && dims.width > 0 && dims.height > 0 && (
+          <div className="pointer-events-none absolute top-0 left-0 h-full w-full">
+            {renderOverlay(dims)}
+          </div>
+        )}
       </div>
     )
   }

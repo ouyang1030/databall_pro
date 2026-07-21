@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
-import { parseEffect } from './effectSchema'
+import {
+  parseEffect,
+  parseHoldsPayload,
+  serializeHoldsPayload,
+} from './effectSchema'
 import type { VfxEffect } from '../types'
 
 /** Round-trip a typed effect: stringify → JSON.parse → parseEffect. */
@@ -26,6 +30,112 @@ describe('parseEffect — round-trip every kind', () => {
       ],
     }
     expect(rt(e)).toEqual(e)
+  })
+
+  it('free-form static stroke', () => {
+    const e: VfxEffect = {
+      id: 'ff',
+      kind: 'freeForm',
+      points: [
+        [0.1, 0.2],
+        [0.2, 0.25],
+        [0.4, 0.3],
+      ],
+      color: '#facc15',
+      width: 3,
+    }
+    expect(rt(e)).toEqual(e)
+  })
+
+  it('free-form rejects player tracking to remain purely static', () => {
+    expect(
+      parseEffect({
+        id: 'ff',
+        kind: 'freeForm',
+        points: [
+          [0.1, 0.2],
+          [0.4, 0.3],
+        ],
+        color: '#facc15',
+        width: 3,
+        trackId: 7,
+      })
+    ).toBeNull()
+  })
+
+  it('timer with paused and running source-time segments', () => {
+    const e: VfxEffect = {
+      id: 'timer',
+      kind: 'timer',
+      pos: [0.4, 0.2],
+      color: '#fff',
+      fontSize: 28,
+      segments: [{ startMs: 1_000, endMs: 3_000 }, { startMs: 5_000 }],
+    }
+    expect(rt(e)).toEqual(e)
+  })
+
+  it('timer rejects player tracking and malformed intervals', () => {
+    const base = {
+      id: 'timer',
+      kind: 'timer',
+      pos: [0.4, 0.2],
+      color: '#fff',
+      fontSize: 28,
+    }
+    expect(parseEffect({ ...base, segments: [], trackId: 7 })).toBeNull()
+    expect(
+      parseEffect({
+        ...base,
+        segments: [
+          { startMs: 5_000, endMs: 6_000 },
+          { startMs: 5_500, endMs: 7_000 },
+        ],
+      })
+    ).toBeNull()
+    expect(
+      parseEffect({
+        ...base,
+        segments: [{ startMs: 1_000 }, { startMs: 2_000 }],
+      })
+    ).toBeNull()
+  })
+
+  it('move-player static PNG capture', () => {
+    const e: VfxEffect = {
+      id: 'move',
+      kind: 'movePlayer',
+      source: [0.2, 0.8],
+      target: [0.6, 0.7],
+      cutoutDataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==',
+      cutoutSize: [0.05, 0.16],
+      cutoutAnchor: [0.5, 0.97],
+      arrowColor: '#ef4444',
+      arrowWidth: 5,
+    }
+    expect(rt(e)).toEqual(e)
+  })
+
+  it('move-player rejects tracking and unsafe/non-PNG captures', () => {
+    const base = {
+      id: 'move',
+      kind: 'movePlayer',
+      source: [0.2, 0.8],
+      target: [0.6, 0.7],
+      cutoutDataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==',
+      cutoutSize: [0.05, 0.16],
+      cutoutAnchor: [0.5, 0.97],
+      arrowColor: '#ef4444',
+      arrowWidth: 5,
+    }
+    expect(parseEffect({ ...base, trackId: 25 })).toBeNull()
+    expect(
+      parseEffect({ ...base, cutoutDataUrl: 'https://example.com/player.png' })
+    ).toBeNull()
+    expect(
+      parseEffect({ ...base, cutoutDataUrl: 'data:image/svg+xml;base64,AA==' })
+    ).toBeNull()
+    expect(parseEffect({ ...base, cutoutSize: [0, 0.16] })).toBeNull()
   })
 
   it('text', () => {
@@ -99,6 +209,185 @@ describe('parseEffect — round-trip every kind', () => {
       end: [0.9, 0.5],
       color: '#facc15',
       shaftWidthM: 0.6,
+    }
+    expect(rt(e)).toEqual(e)
+  })
+
+  it('arc3d', () => {
+    const e: VfxEffect = {
+      id: 'arc',
+      kind: 'arc3d',
+      start: [0.1, 0.8],
+      end: [0.7, 0.4],
+      color: '#facc15',
+      arcHeightM: 5,
+      shaftWidthM: 0.5,
+    }
+    expect(rt(e)).toEqual(e)
+  })
+
+  it('carpetRect with grass-lock field corners', () => {
+    const e: VfxEffect = {
+      id: 'cr',
+      kind: 'carpetRect',
+      a: [0.2, 0.3],
+      b: [0.6, 0.7],
+      aField: [10, 20],
+      bField: [40, 50],
+      fill: 'rgba(250,204,21,0.25)',
+      stroke: 'rgba(250,204,21,0.95)',
+      strokeWidth: 2,
+    }
+    expect(rt(e)).toEqual(e)
+  })
+
+  it('manMark', () => {
+    const e: VfxEffect = {
+      id: 'mm',
+      kind: 'manMark',
+      defenderTrackId: 4,
+      attackerTrackId: 9,
+    }
+    expect(rt(e)).toEqual(e)
+  })
+
+  it('spotlight bound to a player', () => {
+    const e: VfxEffect = {
+      id: 'sp',
+      kind: 'spotlight',
+      center: [0.4, 0.8],
+      trackId: 7,
+      variant: 'beam',
+      color: '#22d3ee',
+      radiusM: 1.5,
+    }
+    expect(rt(e)).toEqual(e)
+  })
+
+  it('spotlight rejects an unknown variant', () => {
+    expect(
+      parseEffect({
+        id: 'sp',
+        kind: 'spotlight',
+        center: [0.4, 0.8],
+        variant: 'strobe',
+        color: '#fff',
+        radiusM: 1.5,
+      })
+    ).toBeNull()
+  })
+
+  it('linked rings with mixed static + bound nodes', () => {
+    const e: VfxEffect = {
+      id: 'lr',
+      kind: 'linkedRings',
+      nodes: [
+        { center: [0.2, 0.5], trackId: 3 },
+        { center: [0.5, 0.5] },
+        { center: [0.8, 0.5], trackId: 9 },
+      ],
+      color: '#ef4444',
+      radiusM: 1.5,
+    }
+    expect(rt(e)).toEqual(e)
+  })
+
+  it('linked rings rejects a chain with fewer than two nodes', () => {
+    expect(
+      parseEffect({
+        id: 'lr',
+        kind: 'linkedRings',
+        nodes: [{ center: [0.2, 0.5] }],
+        color: '#fff',
+        radiusM: 1.5,
+      })
+    ).toBeNull()
+  })
+
+  it('formation area (filled ring chain)', () => {
+    const e: VfxEffect = {
+      id: 'fa',
+      kind: 'formationArea',
+      nodes: [
+        { center: [0.3, 0.4], trackId: 1 },
+        { center: [0.5, 0.35] },
+        { center: [0.45, 0.6], trackId: 2 },
+      ],
+      color: '#ef4444',
+      fill: 'rgba(239,68,68,0.25)',
+      radiusM: 1.5,
+    }
+    expect(rt(e)).toEqual(e)
+  })
+
+  it('formation area rejects fewer than three nodes', () => {
+    expect(
+      parseEffect({
+        id: 'fa',
+        kind: 'formationArea',
+        nodes: [{ center: [0.3, 0.4] }, { center: [0.5, 0.5] }],
+        color: '#fff',
+        fill: '#fff3',
+        radiusM: 1.5,
+      })
+    ).toBeNull()
+  })
+
+  it('terrain line with grass-locked endpoints', () => {
+    const e: VfxEffect = {
+      id: 'tl',
+      kind: 'terrainLine',
+      a: [0.6, 0.2],
+      b: [0.85, 0.9],
+      aField: [52, 0],
+      bField: [52, 68],
+      color: '#ef4444',
+      width: 4,
+    }
+    expect(rt(e)).toEqual(e)
+  })
+
+  it('vision cone (static wedge)', () => {
+    const e: VfxEffect = {
+      id: 'vc',
+      kind: 'visionCone',
+      apex: [0.8, 0.4],
+      left: [0.4, 0.1],
+      right: [0.35, 0.7],
+      color: '#ef4444',
+    }
+    expect(rt(e)).toEqual(e)
+  })
+
+  it('vision cone rejects a missing corner', () => {
+    expect(
+      parseEffect({
+        id: 'vc',
+        kind: 'visionCone',
+        apex: [0.8, 0.4],
+        left: [0.4, 0.1],
+        color: '#ef4444',
+      })
+    ).toBeNull()
+  })
+
+  it('zone with grass-lock pointsField', () => {
+    const e: VfxEffect = {
+      id: 'z',
+      kind: 'zone',
+      points: [
+        [0.2, 0.2],
+        [0.5, 0.2],
+        [0.4, 0.5],
+      ],
+      pointsField: [
+        [10, 10],
+        [40, 10],
+        [30, 40],
+      ],
+      fill: 'rgba(250,204,21,0.25)',
+      stroke: 'rgba(250,204,21,0.95)',
+      strokeWidth: 2,
     }
     expect(rt(e)).toEqual(e)
   })
@@ -301,5 +590,145 @@ describe('parseEffect — preserved optional fields', () => {
         startMs: 'soon',
       })
     ).toBeNull()
+  })
+})
+
+describe('parseEffect — holdId', () => {
+  const line = {
+    id: 'l',
+    kind: 'line',
+    start: [0, 0],
+    end: [1, 1],
+    color: '#fff',
+    width: 2,
+  }
+
+  it('accepts a string holdId', () => {
+    const e = parseEffect({ ...line, holdId: 'h1' })
+    expect(e).not.toBeNull()
+    expect((e as { holdId?: string }).holdId).toBe('h1')
+  })
+
+  it('rejects a non-string or empty holdId', () => {
+    expect(parseEffect({ ...line, holdId: 7 })).toBeNull()
+    expect(parseEffect({ ...line, holdId: '' })).toBeNull()
+  })
+})
+
+describe('holds payload round-trip', () => {
+  it('serialize → parse preserves segments', () => {
+    const holds = [
+      { id: 'h1', sourceMs: 5000, holdDurationMs: 3000 },
+      { id: 'h2', sourceMs: 9000, holdDurationMs: 2000 },
+    ]
+    expect(parseHoldsPayload(JSON.parse(serializeHoldsPayload(holds)))).toEqual(
+      holds
+    )
+  })
+
+  it('degrades unknown versions and malformed shapes to no holds', () => {
+    expect(parseHoldsPayload({ version: 99, holds: [] })).toEqual([])
+    expect(parseHoldsPayload(null)).toEqual([])
+    expect(parseHoldsPayload('nope')).toEqual([])
+    expect(parseHoldsPayload({ version: 1, holds: 'x' })).toEqual([])
+  })
+
+  it('skips individually invalid segments', () => {
+    expect(
+      parseHoldsPayload({
+        version: 1,
+        holds: [
+          { id: 'ok', sourceMs: 100, holdDurationMs: 500 },
+          { id: '', sourceMs: 100, holdDurationMs: 500 },
+          { id: 'neg', sourceMs: -1, holdDurationMs: 500 },
+          { id: 'zero', sourceMs: 100, holdDurationMs: 0 },
+        ],
+      })
+    ).toEqual([{ id: 'ok', sourceMs: 100, holdDurationMs: 500 }])
+  })
+})
+
+describe('parseEffect — arrow head/dashed/mid (PPT-style settings)', () => {
+  const base = {
+    id: 'a',
+    kind: 'arrow',
+    start: [0, 0],
+    end: [1, 1],
+    color: '#fff',
+    width: 3,
+  }
+
+  it('accepts the split fields', () => {
+    const e = parseEffect({
+      ...base,
+      head: 'double',
+      dashed: true,
+      mid: [0.4, 0.2],
+    }) as { head?: string; dashed?: boolean; mid?: unknown } | null
+    expect(e).not.toBeNull()
+    expect(e?.head).toBe('double')
+    expect(e?.dashed).toBe(true)
+    expect(e?.mid).toEqual([0.4, 0.2])
+  })
+
+  it('rejects invalid head / dashed / mid shapes', () => {
+    expect(parseEffect({ ...base, head: 'both' })).toBeNull()
+    expect(parseEffect({ ...base, dashed: 'yes' })).toBeNull()
+    expect(parseEffect({ ...base, mid: [0.4] })).toBeNull()
+  })
+
+  it('still accepts the legacy style field', () => {
+    expect(parseEffect({ ...base, style: 'curved' })).not.toBeNull()
+  })
+})
+
+describe('parseEffect — arc3d dashed', () => {
+  const base = {
+    id: 'a',
+    kind: 'arc3d',
+    start: [0, 0],
+    end: [1, 1],
+    color: '#fff',
+    arcHeightM: 5,
+    shaftWidthM: 0.5,
+  }
+
+  it('accepts an optional boolean dashed', () => {
+    expect(parseEffect({ ...base })).not.toBeNull()
+    const e = parseEffect({ ...base, dashed: true }) as {
+      dashed?: boolean
+    } | null
+    expect(e?.dashed).toBe(true)
+  })
+
+  it('rejects a non-boolean dashed', () => {
+    expect(parseEffect({ ...base, dashed: 'yes' })).toBeNull()
+  })
+})
+
+describe('parseEffect — shine', () => {
+  const base = {
+    id: 'a',
+    kind: 'arrow',
+    start: [0, 0],
+    end: [1, 1],
+    color: '#fff',
+    width: 3,
+  }
+
+  it('accepts a valid shine spec', () => {
+    const e = parseEffect({
+      ...base,
+      shine: { shape: 'circle', color: '#fff' },
+    }) as { shine?: { shape: string } } | null
+    expect(e?.shine?.shape).toBe('circle')
+  })
+
+  it('rejects a malformed shine spec', () => {
+    expect(
+      parseEffect({ ...base, shine: { shape: 'blob', color: '#fff' } })
+    ).toBeNull()
+    expect(parseEffect({ ...base, shine: { shape: 'circle' } })).toBeNull()
+    expect(parseEffect({ ...base, shine: 'yes' })).toBeNull()
   })
 })

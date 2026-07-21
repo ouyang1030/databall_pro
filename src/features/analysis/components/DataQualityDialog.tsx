@@ -1,0 +1,323 @@
+import { useState, useEffect } from 'react'
+import { useTranslation } from 'react-i18next'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { commands } from '@/lib/bindings'
+import type { TrackingQcReport } from '@/lib/bindings'
+import { useProjectStore } from '@/shared/stores/projectStore'
+import { useTrackingStore } from '@/shared/stores/trackingStore'
+import {
+  AlertCircle,
+  Loader2,
+  ClipboardCheck,
+  CheckCircle2,
+} from 'lucide-react'
+
+interface DataQualityDialogProps {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+}
+
+// Expected metric pitch half-extents (m) for a centre-origin coordinate system.
+// Used only as a soft sanity hint, never to reject data.
+const EXPECTED_HALF_X = 52.5
+const EXPECTED_HALF_Y = 34
+
+export function DataQualityDialog({
+  open,
+  onOpenChange,
+}: DataQualityDialogProps) {
+  const { t } = useTranslation()
+  const currentProject = useProjectStore(state => state.currentProject)
+  const hasData = useTrackingStore(state => state.hasData)
+
+  const [report, setReport] = useState<TrackingQcReport | null>(null)
+  const [isLoading, setIsLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!open || !currentProject || !hasData) return
+    let cancelled = false
+
+    const run = async () => {
+      setIsLoading(true)
+      setError(null)
+      try {
+        const result = await commands.computeTrackingQc(currentProject.id)
+        if (cancelled) return
+        if (result.status === 'ok') {
+          setReport(result.data)
+        } else {
+          setError(result.error.message)
+        }
+      } catch (e) {
+        if (!cancelled) setError(String(e))
+      } finally {
+        if (!cancelled) setIsLoading(false)
+      }
+    }
+
+    run()
+    return () => {
+      cancelled = true
+    }
+  }, [open, currentProject, hasData])
+
+  // Reset on close so a re-open recomputes fresh.
+  useEffect(() => {
+    if (!open) setReport(null)
+  }, [open])
+
+  const tt = (key: string, defaultValue: string) =>
+    t(`analysis.dataQuality.${key}`, { defaultValue })
+
+  // Coordinate-range sanity: warn if the extent looks normalized (|max| < 2,
+  // likely 0–1 or −1–1 data) or much larger than a metric pitch.
+  const rangeLooksSuspicious = (r: TrackingQcReport): boolean => {
+    const spanX = r.maxX - r.minX
+    const spanY = r.maxY - r.minY
+    const tooSmall = spanX < 4 && spanY < 4
+    const tooBig =
+      Math.abs(r.minX) > EXPECTED_HALF_X * 2 ||
+      Math.abs(r.maxX) > EXPECTED_HALF_X * 2 ||
+      Math.abs(r.minY) > EXPECTED_HALF_Y * 2 ||
+      Math.abs(r.maxY) > EXPECTED_HALF_Y * 2
+    return tooSmall || tooBig
+  }
+
+  const fmt = (n: number, d = 1) => n.toFixed(d)
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-[820px] max-h-[85vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <ClipboardCheck className="h-5 w-5" />
+            {tt('title', 'Import Data Quality')}
+          </DialogTitle>
+          <DialogDescription>
+            {tt(
+              'description',
+              'Sanity-check tracking data before trusting derived metrics.'
+            )}
+          </DialogDescription>
+        </DialogHeader>
+
+        {!hasData ? (
+          <div className="flex items-center gap-2 text-zinc-400 py-8 justify-center">
+            <AlertCircle className="h-5 w-5" />
+            <span>{tt('noData', 'No tracking data imported.')}</span>
+          </div>
+        ) : (
+          <div className="grid gap-4 py-2">
+            {isLoading && (
+              <div className="flex items-center justify-center py-8 text-zinc-400">
+                <Loader2 className="h-5 w-5 animate-spin mr-2" />
+                {tt('loading', 'Analyzing tracking data…')}
+              </div>
+            )}
+
+            {error && (
+              <div className="bg-red-900/20 text-red-400 p-3 rounded-md flex items-center gap-2 text-sm">
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                {error}
+              </div>
+            )}
+
+            {!isLoading && !error && report && (
+              <>
+                {/* Overview cards */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <StatCard
+                    label={tt('frames', 'Frames')}
+                    value={report.totalFrames.toLocaleString()}
+                  />
+                  <StatCard
+                    label={tt('players', 'Players')}
+                    value={String(report.numPlayers)}
+                  />
+                  <StatCard
+                    label={tt('duration', 'Duration')}
+                    value={`${fmt(report.durationSec / 60, 1)} min`}
+                  />
+                  <StatCard
+                    label={tt('nominalHz', 'Sampling')}
+                    value={`${fmt(report.nominalHz, 1)} Hz`}
+                  />
+                </div>
+
+                {/* QC flags */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <FlagCard
+                    label={tt('outOfOrder', 'Out-of-order')}
+                    count={report.outOfOrderFrames}
+                  />
+                  <FlagCard
+                    label={tt('duplicates', 'Duplicate ts')}
+                    count={report.duplicateTimestamps}
+                  />
+                  <FlagCard
+                    label={tt('gaps', 'Gaps')}
+                    count={report.gapCount}
+                  />
+                  <StatCard
+                    label={tt('largestGap', 'Largest gap')}
+                    value={`${fmt(report.largestGapSec, 2)} s`}
+                    warn={report.largestGapSec > 1}
+                  />
+                </div>
+
+                {/* Coordinate range */}
+                <div
+                  className={`p-3 rounded-lg border text-xs ${
+                    rangeLooksSuspicious(report)
+                      ? 'bg-amber-900/20 border-amber-800/60 text-amber-300'
+                      : 'bg-zinc-900/50 border-zinc-800 text-zinc-300'
+                  }`}
+                >
+                  <div className="font-medium mb-1 flex items-center gap-1.5">
+                    {rangeLooksSuspicious(report) ? (
+                      <AlertCircle className="h-3.5 w-3.5" />
+                    ) : (
+                      <CheckCircle2 className="h-3.5 w-3.5 text-green-500" />
+                    )}
+                    {tt('coordRange', 'Coordinate range')}
+                  </div>
+                  <div className="font-mono">
+                    X [{fmt(report.minX)}, {fmt(report.maxX)}] &nbsp; Y [
+                    {fmt(report.minY)}, {fmt(report.maxY)}] m
+                  </div>
+                  <div className="text-zinc-500 mt-1">
+                    {tt(
+                      'coordHint',
+                      'Expected ≈ X [-52.5, 52.5], Y [-34, 34] for a centre-origin metric pitch.'
+                    )}
+                  </div>
+                </div>
+
+                {/* Per-player table */}
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs text-center border-collapse">
+                    <thead>
+                      <tr>
+                        <th className="p-1.5 border border-zinc-700 bg-zinc-800 text-zinc-400 text-left">
+                          {tt('player', 'Player')}
+                        </th>
+                        <th className="p-1.5 border border-zinc-700 bg-zinc-800 text-zinc-400">
+                          {tt('framesPresent', 'Frames')}
+                        </th>
+                        <th className="p-1.5 border border-zinc-700 bg-zinc-800 text-zinc-400">
+                          {tt('coverage', 'Coverage')}
+                        </th>
+                        <th className="p-1.5 border border-zinc-700 bg-zinc-800 text-zinc-400">
+                          {tt('effectiveHz', 'Eff. Hz')}
+                        </th>
+                        <th className="p-1.5 border border-zinc-700 bg-zinc-800 text-zinc-400">
+                          X
+                        </th>
+                        <th className="p-1.5 border border-zinc-700 bg-zinc-800 text-zinc-400">
+                          Y
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {report.players.map(p => {
+                        const lowCoverage = p.coveragePct < 90
+                        return (
+                          <tr key={`${p.teamId}-${p.playerId}`}>
+                            <td className="p-1.5 border border-zinc-700 text-zinc-200 text-left font-medium">
+                              {p.playerId}
+                            </td>
+                            <td className="p-1.5 border border-zinc-700 text-zinc-300 font-mono">
+                              {p.framesPresent.toLocaleString()}
+                            </td>
+                            <td
+                              className={`p-1.5 border border-zinc-700 font-mono ${
+                                lowCoverage ? 'text-amber-400' : 'text-zinc-300'
+                              }`}
+                            >
+                              {fmt(p.coveragePct, 0)}%
+                            </td>
+                            <td className="p-1.5 border border-zinc-700 text-zinc-300 font-mono">
+                              {fmt(p.effectiveHz, 1)}
+                            </td>
+                            <td className="p-1.5 border border-zinc-700 text-zinc-400 font-mono">
+                              [{fmt(p.minX, 0)}, {fmt(p.maxX, 0)}]
+                            </td>
+                            <td className="p-1.5 border border-zinc-700 text-zinc-400 font-mono">
+                              [{fmt(p.minY, 0)}, {fmt(p.maxY, 0)}]
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function StatCard({
+  label,
+  value,
+  warn = false,
+}: {
+  label: string
+  value: string
+  warn?: boolean
+}) {
+  return (
+    <div
+      className={`p-2.5 rounded-lg border ${
+        warn
+          ? 'bg-amber-900/20 border-amber-800/60'
+          : 'bg-zinc-900/50 border-zinc-800'
+      }`}
+    >
+      <div className="text-[10px] uppercase tracking-wide text-zinc-500">
+        {label}
+      </div>
+      <div
+        className={`text-sm font-semibold font-mono ${
+          warn ? 'text-amber-300' : 'text-zinc-200'
+        }`}
+      >
+        {value}
+      </div>
+    </div>
+  )
+}
+
+function FlagCard({ label, count }: { label: string; count: number }) {
+  const ok = count === 0
+  return (
+    <div
+      className={`p-2.5 rounded-lg border flex items-center justify-between ${
+        ok
+          ? 'bg-zinc-900/50 border-zinc-800'
+          : 'bg-amber-900/20 border-amber-800/60'
+      }`}
+    >
+      <div className="text-[10px] uppercase tracking-wide text-zinc-500">
+        {label}
+      </div>
+      <div
+        className={`text-sm font-semibold font-mono flex items-center gap-1 ${
+          ok ? 'text-green-500' : 'text-amber-300'
+        }`}
+      >
+        {ok ? <CheckCircle2 className="h-3.5 w-3.5" /> : count.toLocaleString()}
+      </div>
+    </div>
+  )
+}

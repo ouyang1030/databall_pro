@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
 import { Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import type { CodeButton } from '@/lib/bindings'
 
 const COLOR_SWATCHES = [
   '#0FA06F',
@@ -30,7 +31,9 @@ const COLOR_SWATCHES = [
 
 export function ButtonPropertiesPanel() {
   const { t } = useTranslation()
-  const selectedButtonId = useCodeWindowStore(state => state.selectedButtonId)
+  const selectedButtonIds = useCodeWindowStore(
+    state => state.selectedButtonIds || []
+  )
   const layout = useCodeWindowStore(state => state.layout)
 
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null)
@@ -42,17 +45,9 @@ export function ButtonPropertiesPanel() {
   } | null>(null)
   const panelRef = useRef<HTMLDivElement>(null)
 
-  if (!selectedButtonId || !layout) return null
-
-  const button = layout.buttons.find(b => b.id === selectedButtonId)
-  if (!button) return null
-
-  const update = (updates: Record<string, unknown>) => {
-    useCodeWindowStore.getState().updateButton(selectedButtonId, updates)
-  }
+  if (selectedButtonIds.length === 0 || !layout) return null
 
   const handlePanelPointerDown = (e: React.PointerEvent) => {
-    // Don't drag when interacting with inputs/buttons
     const tag = (e.target as HTMLElement).tagName.toLowerCase()
     if (
       tag === 'input' ||
@@ -64,7 +59,6 @@ export function ButtonPropertiesPanel() {
     e.preventDefault()
     e.stopPropagation()
 
-    // Convert to percentage-based position relative to parent
     const el = panelRef.current
     const parent = el?.offsetParent as HTMLElement | null
     if (!el || !parent) return
@@ -99,10 +93,44 @@ export function ButtonPropertiesPanel() {
     dragRef.current = null
   }
 
+  // Get selected buttons info
+  const selectedButtons = layout.buttons.filter(b =>
+    selectedButtonIds.includes(b.id)
+  )
+
+  const allSameColor = selectedButtons.every(
+    b => b.color === selectedButtons[0]?.color
+  )
+    ? selectedButtons[0]?.color
+    : null
+
+  const allSameCategory = selectedButtons.every(
+    b => b.category === selectedButtons[0]?.category
+  )
+    ? selectedButtons[0]?.category
+    : ''
+
+  const allSameSubcategory = selectedButtons.every(
+    b => b.subcategory === selectedButtons[0]?.subcategory
+  )
+    ? (selectedButtons[0]?.subcategory ?? '')
+    : ''
+
+  const bulkUpdate = (updates: Partial<CodeButton>) => {
+    for (const b of selectedButtons) {
+      useCodeWindowStore.getState().updateButton(b.id, updates)
+    }
+  }
+
+  const isSingle = selectedButtonIds.length === 1
+  const button = isSingle ? selectedButtons[0] : null
+
+  if (isSingle && !button) return null
+
   return (
     <div
       ref={panelRef}
-      className="absolute w-52 bg-zinc-900 border border-zinc-700 rounded-lg p-3 shadow-xl z-50 space-y-3 cursor-grab active:cursor-grabbing"
+      className="absolute w-52 bg-zinc-900 border border-zinc-700 rounded-lg p-3 shadow-xl z-50 space-y-3 cursor-grab active:cursor-grabbing properties-panel"
       style={
         pos
           ? { left: `${pos.x}%`, top: `${pos.y}%` }
@@ -114,107 +142,171 @@ export function ButtonPropertiesPanel() {
       onClick={e => e.stopPropagation()}
     >
       <h3 className="text-xs font-semibold text-zinc-300">
-        {t('codeWindow.properties', { defaultValue: 'Button Properties' })}
+        {isSingle
+          ? t('codeWindow.properties', { defaultValue: 'Button Properties' })
+          : t('codeWindow.bulkProperties', {
+              defaultValue: 'Selection Properties',
+            })}
       </h3>
 
-      {/* Label */}
-      <div>
-        <label className="text-[10px] text-zinc-500 block mb-0.5">
-          {t('codeWindow.label', { defaultValue: 'Label' })}
-        </label>
-        <input
-          type="text"
-          value={button.label}
-          onChange={e => update({ label: e.target.value })}
-          className="w-full h-7 px-2 text-xs bg-zinc-800 border border-zinc-700 rounded text-zinc-200 focus:outline-none focus:border-blue-500 cursor-text"
-        />
-      </div>
+      {!isSingle && (
+        <p className="text-[10px] text-zinc-500 font-medium italic">
+          {t('codeWindow.selectedCount', {
+            defaultValue: '{{count}} buttons selected',
+            count: selectedButtonIds.length,
+          })}
+        </p>
+      )}
 
-      {/* Color */}
+      {/* Label (Single select only) */}
+      {isSingle && button && (
+        <div>
+          <label className="text-[10px] text-zinc-500 block mb-0.5">
+            {t('codeWindow.label', { defaultValue: 'Label' })}
+          </label>
+          <input
+            type="text"
+            value={button.label}
+            onChange={e =>
+              useCodeWindowStore
+                .getState()
+                .updateButton(button.id, { label: e.target.value })
+            }
+            className="w-full h-7 px-2 text-xs bg-zinc-800 border border-zinc-700 rounded text-zinc-200 focus:outline-none focus:border-blue-500 cursor-text"
+          />
+        </div>
+      )}
+
+      {/* Color (Single or Bulk) */}
       <div>
         <label className="text-[10px] text-zinc-500 block mb-0.5">
           {t('codeWindow.color', { defaultValue: 'Color' })}
         </label>
         <div className="flex flex-wrap gap-1">
-          {COLOR_SWATCHES.map(c => (
-            <button
-              key={c}
-              onClick={() => update({ color: c })}
-              className={`w-5 h-5 rounded-sm border cursor-pointer ${
-                button.color === c
-                  ? 'border-white scale-110'
-                  : 'border-zinc-600'
-              }`}
-              style={{ backgroundColor: c }}
-            />
-          ))}
+          {COLOR_SWATCHES.map(c => {
+            const isActive = isSingle ? button?.color === c : allSameColor === c
+            return (
+              <button
+                key={c}
+                onClick={() =>
+                  isSingle && button
+                    ? useCodeWindowStore
+                        .getState()
+                        .updateButton(button.id, { color: c })
+                    : bulkUpdate({ color: c })
+                }
+                className={`w-5 h-5 rounded-sm border cursor-pointer ${
+                  isActive ? 'border-white scale-110' : 'border-zinc-600'
+                }`}
+                style={{ backgroundColor: c }}
+              />
+            )
+          })}
         </div>
       </div>
 
-      {/* Category */}
+      {/* Category (Single or Bulk) */}
       <div>
         <label className="text-[10px] text-zinc-500 block mb-0.5">
           {t('codeWindow.category', { defaultValue: 'Category' })}
         </label>
         <input
           type="text"
-          value={button.category}
-          onChange={e => update({ category: e.target.value })}
+          value={isSingle ? (button?.category ?? '') : allSameCategory}
+          placeholder={isSingle ? '' : '(mixed)'}
+          onChange={e =>
+            isSingle && button
+              ? useCodeWindowStore
+                  .getState()
+                  .updateButton(button.id, { category: e.target.value })
+              : bulkUpdate({ category: e.target.value })
+          }
           className="w-full h-7 px-2 text-xs bg-zinc-800 border border-zinc-700 rounded text-zinc-200 focus:outline-none focus:border-blue-500 cursor-text"
         />
       </div>
 
-      {/* Subcategory */}
+      {/* Subcategory (Single or Bulk) */}
       <div>
         <label className="text-[10px] text-zinc-500 block mb-0.5">
           {t('codeWindow.subcategory', { defaultValue: 'Subcategory' })}
         </label>
         <input
           type="text"
-          value={button.subcategory ?? ''}
-          onChange={e => update({ subcategory: e.target.value || null })}
+          value={isSingle ? (button?.subcategory ?? '') : allSameSubcategory}
+          placeholder={isSingle ? '' : '(mixed)'}
+          onChange={e =>
+            isSingle && button
+              ? useCodeWindowStore.getState().updateButton(button.id, {
+                  subcategory: e.target.value || null,
+                })
+              : bulkUpdate({ subcategory: e.target.value || null })
+          }
           className="w-full h-7 px-2 text-xs bg-zinc-800 border border-zinc-700 rounded text-zinc-200 focus:outline-none focus:border-blue-500 cursor-text"
         />
       </div>
 
-      {/* Shortcut */}
-      <div>
-        <label className="text-[10px] text-zinc-500 block mb-0.5">
-          {t('codeWindow.shortcut', { defaultValue: 'Shortcut' })}
-        </label>
-        <input
-          type="text"
-          value={button.shortcut ?? ''}
-          maxLength={1}
-          onChange={e => update({ shortcut: e.target.value || null })}
-          className="w-full h-7 px-2 text-xs bg-zinc-800 border border-zinc-700 rounded text-zinc-200 focus:outline-none focus:border-blue-500 font-mono cursor-text"
-          placeholder="e.g. q"
-        />
-      </div>
+      {/* Shortcut (Single select only) */}
+      {isSingle && button && (
+        <div>
+          <label className="text-[10px] text-zinc-500 block mb-0.5">
+            {t('codeWindow.shortcut', { defaultValue: 'Shortcut' })}
+          </label>
+          <input
+            type="text"
+            value={button.shortcut ?? ''}
+            maxLength={1}
+            onChange={e =>
+              useCodeWindowStore
+                .getState()
+                .updateButton(button.id, { shortcut: e.target.value || null })
+            }
+            className="w-full h-7 px-2 text-xs bg-zinc-800 border border-zinc-700 rounded text-zinc-200 focus:outline-none focus:border-blue-500 font-mono cursor-text"
+            placeholder="e.g. q"
+          />
+        </div>
+      )}
 
       {/* Actions */}
       <div className="flex gap-2 pt-1">
-        <Button
-          variant="ghost"
-          size="sm"
-          className="text-xs text-zinc-400 hover:text-zinc-100"
-          onClick={() =>
-            useCodeWindowStore.getState().duplicateButton(selectedButtonId)
-          }
-        >
-          {t('codeWindow.duplicate', { defaultValue: 'Duplicate' })}
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="text-xs text-red-400 hover:text-red-300"
-          onClick={() =>
-            useCodeWindowStore.getState().deleteButton(selectedButtonId)
-          }
-        >
-          <Trash2 className="h-3 w-3 mr-1" />
-          {t('codeWindow.delete', { defaultValue: 'Delete' })}
-        </Button>
+        {isSingle && button ? (
+          <>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="text-xs text-zinc-400 hover:text-zinc-100"
+              onClick={() =>
+                useCodeWindowStore.getState().duplicateButton(button.id)
+              }
+            >
+              {t('codeWindow.duplicate', { defaultValue: 'Duplicate' })}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="text-xs text-red-400 hover:text-red-300"
+              onClick={() =>
+                useCodeWindowStore.getState().deleteButton(button.id)
+              }
+            >
+              <Trash2 className="h-3 w-3 mr-1" />
+              {t('codeWindow.delete', { defaultValue: 'Delete' })}
+            </Button>
+          </>
+        ) : (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="text-xs text-red-400 hover:text-red-300 w-full"
+            onClick={() =>
+              useCodeWindowStore.getState().deleteSelectedButtons()
+            }
+          >
+            <Trash2 className="h-3 w-3 mr-1" />
+            {t('codeWindow.deleteSelected', {
+              defaultValue: 'Delete Selected',
+            })}
+          </Button>
+        )}
       </div>
     </div>
   )

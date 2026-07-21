@@ -27,6 +27,7 @@ import type { Annotation } from '@/lib/bindings'
 import { commands } from '@/lib/tauri-bindings'
 import { logger } from '@/lib/logger'
 import { toast } from 'sonner'
+import { useRenderCounter } from '@/hooks/useRenderCounter'
 
 /**
  * Decide whether a wheel event should zoom (vs. let the native
@@ -51,6 +52,7 @@ function isZoomWheel(event: WheelEvent): boolean {
 }
 
 export function TimelinePanel() {
+  useRenderCounter('TimelinePanel')
   const { t } = useTranslation()
   const [zoomLevel, setZoomLevel] = useState(20) // pixels per second
   const duration = usePlaybackStore(state => state.duration)

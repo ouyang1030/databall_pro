@@ -1,0 +1,217 @@
+import { useTranslation } from 'react-i18next'
+import { Check, Crosshair, Loader2, Timer, Trash2 } from 'lucide-react'
+
+import { cn } from '@/lib/utils'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover'
+import type { VfxEffect } from '../types'
+import type { VideoOverlayDimensions } from './VideoOverlay'
+import { effectBoundsPx } from '../lib/moveEffect'
+import { isDynamicEffect, isTrackableEffect } from '../lib/effectClassify'
+import { isTimerRunning } from '../lib/timerTime'
+
+interface EffectActionToolbarProps {
+  effect: VfxEffect
+  dims: VideoOverlayDimensions
+  /** Measured text bounds (px) for a text effect — required to place the bar
+   *  over a text mark, whose size isn't known from geometry alone. */
+  textBbox?: { x: number; y: number; w: number; h: number }
+  onConfirm: () => void
+  onTrack: () => void
+  /** AI tracking is being prepared for a follow-player pick. */
+  trackPending?: boolean
+  onDelete: () => void
+  /** Present when the effect is a static freeze drawing whose display duration
+   *  (its freeze hold's length) can be edited from the bar. */
+  durationMs?: number
+  onSetDuration?: (ms: number) => void
+}
+
+/** Vertical gap (px) between the bar and the top of the effect's box. */
+const GAP_PX = 12
+/** Approximate bar height (px) used when clamping it inside the frame. */
+const BAR_H = 32
+
+/**
+ * Floating action bar shown above a selected effect (Metrica-style): confirm
+ * (deselect), track (anchor to a player, or start/pause a Timer),
+ * display-duration (static freeze drawings only) and delete. Positioned in
+ * canvas CSS pixels; it renders inside the VideoOverlay wrapper, whose top-left
+ * coincides with the canvas, so `effectBoundsPx` coordinates map straight to
+ * `left`/`top`.
+ *
+ * Positioning reads the effect's stored pose, so for a player-anchored ("dynamic")
+ * effect the bar sits at the un-followed location — acceptable for now since the
+ * three arrow shapes that dominate telestration are static.
+ */
+export function EffectActionToolbar({
+  effect,
+  dims,
+  textBbox,
+  onConfirm,
+  onTrack,
+  trackPending = false,
+  onDelete,
+  durationMs,
+  onSetDuration,
+}: EffectActionToolbarProps) {
+  const { t } = useTranslation()
+  if (dims.width === 0 || dims.height === 0) return null
+
+  const bounds = effectBoundsPx(effect, dims, textBbox)
+  // Man-mark (and an as-yet-unmeasured text mark) has no free-geometry box —
+  // fall back to a top-centre anchor so the bar is still reachable.
+  const centerX = bounds ? (bounds.minX + bounds.maxX) / 2 : dims.width / 2
+  const topRaw = bounds ? bounds.minY - GAP_PX - BAR_H : GAP_PX
+  const left = Math.max(4, Math.min(dims.width - 4, centerX))
+  const top = Math.max(4, Math.min(dims.height - BAR_H - 4, topRaw))
+
+  const trackable = effect.kind === 'timer' || isTrackableEffect(effect)
+  const tracking =
+    effect.kind === 'timer' ? isTimerRunning(effect) : isDynamicEffect(effect)
+  const showDuration = durationMs != null && onSetDuration != null
+
+  return (
+    <div
+      className="pointer-events-auto absolute z-30 flex -translate-x-1/2 items-center gap-0.5 rounded-md border border-zinc-700 bg-zinc-900/95 p-0.5 shadow-lg backdrop-blur-sm"
+      style={{ left: `${left}px`, top: `${top}px` }}
+      // Keep clicks on the bar from reaching the canvas (which would hit-test /
+      // deselect the effect the bar acts on).
+      onPointerDown={e => e.stopPropagation()}
+      onClick={e => e.stopPropagation()}
+    >
+      <ToolbarButton
+        title={t('telestration.vfx.confirm')}
+        onClick={onConfirm}
+        className="text-emerald-400 hover:bg-emerald-500/15 hover:text-emerald-300"
+      >
+        <Check className="h-4 w-4" />
+      </ToolbarButton>
+      {trackable && (
+        <ToolbarButton
+          title={t(
+            trackPending
+              ? 'telestration.vfx.trackPreparing'
+              : effect.kind === 'timer'
+                ? tracking
+                  ? 'telestration.vfx.timerPause'
+                  : 'telestration.vfx.timerStart'
+                : 'telestration.vfx.track'
+          )}
+          onClick={onTrack}
+          disabled={trackPending}
+          className={cn(
+            tracking
+              ? 'text-sky-300 hover:bg-sky-500/20'
+              : 'text-zinc-300 hover:bg-zinc-700 hover:text-zinc-50'
+          )}
+        >
+          {trackPending ? (
+            <Loader2 className="h-4 w-4 animate-spin" />
+          ) : (
+            <Crosshair className="h-4 w-4" />
+          )}
+        </ToolbarButton>
+      )}
+      {showDuration && (
+        <DurationControl
+          durationMs={durationMs}
+          onSetDuration={onSetDuration}
+          title={t('telestration.vfx.duration')}
+          label={t('telestration.vfx.holdDuration')}
+        />
+      )}
+      <ToolbarButton
+        title={t('telestration.vfx.delete')}
+        onClick={onDelete}
+        className="text-red-400 hover:bg-red-500/15 hover:text-red-300"
+      >
+        <Trash2 className="h-4 w-4" />
+      </ToolbarButton>
+    </div>
+  )
+}
+
+/** Clock button + popover to set the static effect's display duration (seconds).
+ *  Mirrors the freeze-hold editor that previously lived on the timeline. */
+function DurationControl({
+  durationMs,
+  onSetDuration,
+  title,
+  label,
+}: {
+  durationMs: number
+  onSetDuration: (ms: number) => void
+  title: string
+  label: string
+}) {
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          title={title}
+          aria-label={title}
+          className="inline-flex h-7 w-7 items-center justify-center rounded text-zinc-300 transition-colors hover:bg-zinc-700 hover:text-zinc-50"
+        >
+          <Timer className="h-4 w-4" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="center"
+        className="w-44 border-zinc-800 bg-zinc-900 text-zinc-100"
+      >
+        <div className="space-y-1.5">
+          <Label className="text-[11px] text-zinc-500">{label}</Label>
+          <Input
+            type="number"
+            min={0.5}
+            step={0.5}
+            value={durationMs / 1000}
+            onChange={e => {
+              const v = Number.parseFloat(e.target.value)
+              if (Number.isFinite(v) && v > 0) onSetDuration(v * 1000)
+            }}
+            className="h-8 border-zinc-700 bg-zinc-800 text-sm"
+          />
+        </div>
+      </PopoverContent>
+    </Popover>
+  )
+}
+
+function ToolbarButton({
+  title,
+  onClick,
+  className,
+  disabled = false,
+  children,
+}: {
+  title: string
+  onClick: () => void
+  className?: string
+  disabled?: boolean
+  children: React.ReactNode
+}) {
+  return (
+    <button
+      type="button"
+      title={title}
+      aria-label={title}
+      onClick={onClick}
+      disabled={disabled}
+      className={cn(
+        'inline-flex h-7 w-7 items-center justify-center rounded transition-colors',
+        disabled && 'cursor-not-allowed opacity-60',
+        className
+      )}
+    >
+      {children}
+    </button>
+  )
+}

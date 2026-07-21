@@ -48,6 +48,23 @@ export interface DetectionFrame {
   detections: readonly Detection[]
 }
 
+// ─── Freeze-frame hold segments (telestration-scenario-ux P0) ──────────────
+
+/**
+ * A freeze-frame insert: during playback (and burn-in export) the video holds
+ * the frame at `sourceMs` for `holdDurationMs` while hold-scoped effects show.
+ * Created implicitly by drawing while paused; stored per clip alongside the
+ * effects. All effect data stays keyed in SOURCE time — only playback and
+ * export splice holds into the presentation timeline.
+ */
+export interface HoldSegment {
+  id: string
+  /** Frozen frame's source timestamp in ms (snapped to a frame PTS). */
+  sourceMs: number
+  /** How long the frame holds, in presentation ms. */
+  holdDurationMs: number
+}
+
 // ─── User-drawn VFX effects (E2-β) ─────────────────────────────────────────
 
 /** Currently selected drawing tool, or 'none' for no interactive mode.
@@ -56,18 +73,45 @@ export type VfxToolKind =
   | 'none'
   | 'select'
   | 'arrow'
+  | 'freeForm'
+  | 'timer'
+  | 'movePlayer'
   | 'text'
   | 'zone'
   | 'line'
   | 'distanceLine'
   | 'magnifier'
   | 'arrow3d'
+  | 'arc3d'
+  | 'carpetRect'
+  | 'manMark'
+  | 'spotlight'
+  | 'linkedRings'
+  | 'formationArea'
+  | 'terrainLine'
+  | 'visionCone'
 
 /** Normalized [0,1] (x, y) position relative to the video frame. */
 export type Vec2Norm = readonly [x: number, y: number]
 
 interface VfxEffectBase {
   id: string
+  /**
+   * When set, the effect is anchored to this player's ByteTrack `trackId`: each
+   * frame its geometry is translated so its primary point sits at that player's
+   * feet, and it hides on frames where the track is absent. Omitted = a static /
+   * screen-space effect positioned by its own normalized points.
+   */
+  trackId?: number
+  /**
+   * When set, the effect belongs to a freeze-frame hold segment (see
+   * `HoldSegment`): it is visible while that hold is playing (and while the
+   * video is paused on the hold's frame for editing). Combined with
+   * `startMs`/`endMs` it additionally stays visible in that source-time
+   * window after playback resumes ("hold + afterwards"). Omitted = a normal
+   * source-time effect.
+   */
+  holdId?: string
   /**
    * First millisecond at which the effect is visible. Omitted = visible
    * from the start of the clip. Stored in milliseconds to align with
@@ -107,8 +151,27 @@ export interface ArrowKeyframe {
   end: Vec2Norm
 }
 
-/** Stroke style for ArrowEffect — mirrors LiveTagPro's arrow variants. */
+/**
+ * LEGACY stroke variant, still parsed so arrows persisted before the
+ * PPT-style settings (head / dashed / mid) render unchanged. New arrows
+ * write the split fields instead; `resolveArrowLook` (drawArrow.ts) maps
+ * a legacy style onto them at render time.
+ */
 export type ArrowStyle = 'straight' | 'dashed' | 'double' | 'curved'
+
+/** Arrowhead placement: end only, both ends, or none (plain stroke). */
+export type ArrowHead = 'single' | 'double' | 'none'
+
+/**
+ * Animated "shine" that travels along an arrow during playback, paused holds
+ * and burn-in export — a glowing circle or square trail that loops from tail
+ * to head, giving a sense of flow. Absent = no shine.
+ */
+export interface ShineSpec {
+  shape: 'circle' | 'square'
+  /** CSS colour of the shine marker (independent of the arrow colour). */
+  color: string
+}
 
 export interface ArrowEffect extends VfxEffectBase {
   kind: 'arrow'
@@ -118,11 +181,24 @@ export interface ArrowEffect extends VfxEffectBase {
   color: string
   /** Stroke width in CSS pixels. */
   width: number
-  /**
-   * Visual variant. Defaults to 'straight' when missing for older effects
-   * persisted before the style field existed.
-   */
+  /** Legacy visual variant — see {@link ArrowStyle}. */
   style?: ArrowStyle
+  /** Arrowhead placement. Defaults to 'single' (respecting legacy `style`). */
+  head?: ArrowHead
+  /** Dashed shaft. Defaults to false (respecting legacy `style`). */
+  dashed?: boolean
+  /**
+   * Wavy ("dribble") shaft — a sine-wave line rather than a smooth one. In
+   * football telestration this reads as a player carrying the ball. Defaults
+   * to false. When set, the curve control point (`mid`) is ignored.
+   */
+  wavy?: boolean
+  /**
+   * Curve control point (normalized): when set, the shaft is a quadratic
+   * bézier through it — draggable via the mid handle in the select tool.
+   * Absent = straight shaft. Ignored when `wavy` is set.
+   */
+  mid?: Vec2Norm
   /**
    * Optional time-indexed position samples. Must be sorted by tMs ascending.
    * When present and non-empty, supersedes the static `start` / `end` for
@@ -130,6 +206,8 @@ export interface ArrowEffect extends VfxEffectBase {
    * keyframes returns the arrow to a sensible static pose.
    */
   keyframes?: readonly ArrowKeyframe[]
+  /** Animated flow trail — see {@link ShineSpec}. */
+  shine?: ShineSpec
 }
 
 export interface TextEffect extends VfxEffectBase {
@@ -145,6 +223,14 @@ export interface ZoneEffect extends VfxEffectBase {
   kind: 'zone'
   /** Polygon vertices in draw order. ≥ 3 points for a closed shape. */
   points: readonly Vec2Norm[]
+  /**
+   * Optional pitch-metre coordinates of the vertices, captured at draw time
+   * when the clip was calibrated. When present (and the clip is calibrated), the
+   * zone is projected field→image each frame so it stays glued to the same grass
+   * and gains perspective as the camera moves; otherwise it falls back to the
+   * screen-space `points`.
+   */
+  pointsField?: readonly (readonly [number, number])[]
   fill: string
   stroke: string
   strokeWidth: number
@@ -211,11 +297,249 @@ export interface Arrow3dEffect extends VfxEffectBase {
   shaftWidthM: number
 }
 
+/**
+ * "Lob" arrow that arcs above the pitch surface — a 3D parabola for passes /
+ * crosses / shots. Endpoints are the ground start / landing (normalized canvas,
+ * like the carpet arrow); the drawer projects them to pitch metres, lifts a
+ * parabola of peak `arcHeightM` metres above the ground line, and scales the
+ * lift by the local pitch-to-pixel ratio so the arc reads near-big / far-small.
+ * Falls back to a flat curved 2D arrow when calibration is missing.
+ */
+export interface Arc3dEffect extends VfxEffectBase {
+  kind: 'arc3d'
+  /** Ground start (launch) in normalized canvas space. */
+  start: Vec2Norm
+  /** Ground end (landing) in normalized canvas space. */
+  end: Vec2Norm
+  color: string
+  /** Peak height of the parabola above the pitch, in metres. */
+  arcHeightM: number
+  /** Stroke ribbon half-width in pitch metres (matches the carpet arrow). */
+  shaftWidthM: number
+  /** Dashed ribbon + dashed ground shadow (shares the arrow `dashed`
+   *  setting). Defaults to false (solid ribbon + solid shadow). */
+  dashed?: boolean
+  /** Animated flow marker shown while static — see {@link ShineSpec}. */
+  shine?: ShineSpec
+}
+
+/**
+ * Rectangle lying flat on the pitch — a pressing zone / channel / defensive
+ * block painted on the grass. The two drag corners are field-axis-aligned
+ * opposite corners; the drawer builds the 4-corner rectangle in pitch metres and
+ * projects field→image, so it appears as a grass-hugging trapezoid with correct
+ * perspective. `aField` / `bField` (captured when calibrated) lock it to the
+ * grass under camera motion; without them the drawer derives the field corners
+ * live from the screen corners, and with no calibration falls back to a plain
+ * screen rectangle so it stays visible.
+ */
+export interface CarpetRectEffect extends VfxEffectBase {
+  kind: 'carpetRect'
+  /** Screen (normalized) drag corners — fallback + hit-test baseline. */
+  a: Vec2Norm
+  b: Vec2Norm
+  /** Pitch-metre corners captured at commit when the clip was calibrated. */
+  aField?: readonly [number, number]
+  bField?: readonly [number, number]
+  fill: string
+  stroke: string
+  strokeWidth: number
+}
+
+/**
+ * Man-marking pair — visualises a defender assigned to an attacker. Binds two
+ * ByteTrack ids: the defender (clicked first, blue halo) and the attacker
+ * (clicked second, red halo), with a connecting line. Every frame the drawer
+ * looks up both players' feet from the tracking detections, so the halos + line
+ * follow the pair automatically. Hidden on frames where either track is absent.
+ */
+export interface ManMarkEffect extends VfxEffectBase {
+  kind: 'manMark'
+  /** Defender (marker) — clicked first, blue halo. */
+  defenderTrackId: number
+  /** Attacker (marked) — clicked second, red halo. */
+  attackerTrackId: number
+}
+
+/**
+ * Player spotlight — highlights one tracked player: a bright ring on the grass
+ * at their feet ("ring"), or the ring plus a soft upward glow ("beam"). Its
+ * primary creation flow is picking the tool and clicking a player, which sets
+ * `trackId` (base) so it rides the AI track through playback and export via the
+ * shared `anchorEffectToFeet` follow path — `center` is the follow anchor
+ * (translated to the player's feet each frame), exactly like the magnifier.
+ * Falls back to a static ring at `center` when the clip has no tracking bound.
+ */
+export interface SpotlightEffect extends VfxEffectBase {
+  kind: 'spotlight'
+  /** Ring centre in normalized canvas space — the follow anchor (the bound
+   *  player's feet each frame; the picked point when unbound). */
+  center: Vec2Norm
+  /** 'ring' = ellipse at feet; 'beam' = ring + soft upward glow. */
+  variant: 'ring' | 'beam'
+  /** CSS colour of the ring / glow. */
+  color: string
+  /** Ring radius in pitch metres — perspective-projected through the per-clip
+   *  calibration; falls back to a fixed screen fraction when uncalibrated. */
+  radiusM: number
+}
+
+/** One node of a {@link LinkedRingsEffect}: a ground ring that either follows a
+ *  player (`trackId` set → its feet each frame) or sits statically at `center`. */
+export interface LinkedRingNode {
+  center: Vec2Norm
+  trackId?: number
+}
+
+/**
+ * "连线光圈 / Linked rings" — a chain of ground rings (one per node) joined by a
+ * connecting polyline, for showing a defensive line, passing chain, or a marked
+ * group of players. Each node can be pinned to a player (dynamic follow) or left
+ * static, so the whole effect can be fully static, fully tracking, or a mix.
+ * Needs ≥ 2 nodes. Resolved per frame in its drawer from `detections`, so it
+ * carries no single follow anchor (like man-marking).
+ */
+export interface LinkedRingsEffect extends VfxEffectBase {
+  kind: 'linkedRings'
+  nodes: readonly LinkedRingNode[]
+  /** Ring colour (the connecting line is drawn white for contrast). */
+  color: string
+  /** Ring radius in pitch metres — perspective-projected when calibrated. */
+  radiusM: number
+}
+
+/**
+ * "Formation area / 阵型区域" — a linked-ring chain (a ring at each node) whose
+ * enclosed polygon is also filled, highlighting the shape of a group of players.
+ * Same node model as {@link LinkedRingsEffect} (each node static or player-bound,
+ * so the area can be static, tracking, or mixed); needs ≥ 3 nodes to enclose an
+ * area. Resolved per frame from `detections`, so it has no single follow anchor.
+ */
+export interface FormationAreaEffect extends VfxEffectBase {
+  kind: 'formationArea'
+  nodes: readonly LinkedRingNode[]
+  /** Ring + connecting-line colour. */
+  color: string
+  /** Translucent fill of the enclosed polygon. */
+  fill: string
+  /** Per-node ring radius in pitch metres. */
+  radiusM: number
+}
+
+/**
+ * "Terrain line / 地形线" — a straight reference line laid on the pitch (an
+ * offside cue, a defensive line, a channel edge). Static: it never follows
+ * players. When the clip is calibrated its endpoints are captured in pitch
+ * metres (`aField`/`bField`) so the line stays glued to the same grass and gains
+ * perspective as the camera pans; otherwise it falls back to the screen points.
+ */
+export interface TerrainLineEffect extends VfxEffectBase {
+  kind: 'terrainLine'
+  a: Vec2Norm
+  b: Vec2Norm
+  /** Pitch-metre endpoints captured at commit when the clip was calibrated. */
+  aField?: readonly [number, number]
+  bField?: readonly [number, number]
+  color: string
+  /** Stroke width in CSS pixels. */
+  width: number
+}
+
+/**
+ * Freehand screen-space stroke sampled from one continuous pointer gesture.
+ * It is deliberately a static telestration mark: points never bind to player
+ * tracks or field calibration, matching the static arrow workflow.
+ */
+export interface FreeFormEffect extends VfxEffectBase {
+  kind: 'freeForm'
+  /** Free-form strokes are never player-bound. */
+  trackId?: never
+  /** Ordered normalized samples captured while the pointer is held down. */
+  points: readonly Vec2Norm[]
+  color: string
+  /** Stroke width in CSS pixels. */
+  width: number
+}
+
+/** One source-time interval during which a {@link TimerEffect} counts. */
+export interface TimerSegment {
+  startMs: number
+  /** Omitted only for the currently running interval. */
+  endMs?: number
+}
+
+/**
+ * Stopwatch annotation driven by source-video time. Because freeze-frame holds
+ * add presentation time without advancing source time, their duration is
+ * automatically excluded from the displayed elapsed value.
+ */
+export interface TimerEffect extends VfxEffectBase {
+  kind: 'timer'
+  /** Timers record time rather than following a player. */
+  trackId?: never
+  /** Left-middle text anchor in normalized canvas space. */
+  pos: Vec2Norm
+  color: string
+  fontSize: number
+  /** Sorted, non-overlapping source-time counting intervals. */
+  segments: readonly TimerSegment[]
+}
+
+/**
+ * Static tactical relocation: a transparent snapshot of one detected player is
+ * placed at `target`, with an arrow from the player's original feet (`source`).
+ * The PNG capture is embedded so later frames never resample the live video.
+ */
+export interface MovePlayerEffect extends VfxEffectBase {
+  kind: 'movePlayer'
+  trackId?: never
+  /** Original player feet on the creation frame. */
+  source: Vec2Norm
+  /** Proposed player feet after the drag. */
+  target: Vec2Norm
+  /** PNG-only data URL containing the pitch-keyed player crop. */
+  cutoutDataUrl: string
+  /** Crop size relative to the source video dimensions. */
+  cutoutSize: Vec2Norm
+  /** Feet anchor within the crop, normalized to the crop dimensions. */
+  cutoutAnchor: Vec2Norm
+  arrowColor: string
+  arrowWidth: number
+}
+
+/**
+ * "球员视野 / Player vision cone" — a static wedge showing a player's field of
+ * view: an apex (the player / their eyes) and two far edge points, filled with a
+ * soft gradient that fades into distance with red edge lines. Purely static (a
+ * captured snapshot of where a player is looking); never follows the track.
+ */
+export interface VisionConeEffect extends VfxEffectBase {
+  kind: 'visionCone'
+  /** Cone tip — the player's position. */
+  apex: Vec2Norm
+  /** Far edge endpoints (the left/right extents of the field of view). */
+  left: Vec2Norm
+  right: Vec2Norm
+  /** Edge-line + fill colour. */
+  color: string
+}
+
 export type VfxEffect =
   | ArrowEffect
+  | FreeFormEffect
+  | TimerEffect
+  | MovePlayerEffect
   | TextEffect
   | ZoneEffect
   | LineEffect
   | DistanceLineEffect
   | MagnifierEffect
   | Arrow3dEffect
+  | Arc3dEffect
+  | CarpetRectEffect
+  | ManMarkEffect
+  | SpotlightEffect
+  | LinkedRingsEffect
+  | FormationAreaEffect
+  | TerrainLineEffect
+  | VisionConeEffect

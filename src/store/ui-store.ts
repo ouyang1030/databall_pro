@@ -9,6 +9,7 @@ interface UIState {
   codeWindowOpen: boolean
   codeWindowEmbedded: boolean
   pendingUpdateCheck: boolean
+  dataQualityOpen: boolean
 
   toggleCommandPalette: () => void
   setCommandPaletteOpen: (open: boolean) => void
@@ -21,6 +22,7 @@ interface UIState {
   setCodeWindowEmbedded: (embedded: boolean) => void
   setPendingUpdateCheck: (pending: boolean) => void
   openAboutAndCheckUpdates: () => void
+  setDataQualityOpen: (open: boolean) => void
 }
 
 export const useUIStore = create<UIState>()(
@@ -33,6 +35,7 @@ export const useUIStore = create<UIState>()(
       codeWindowOpen: false,
       codeWindowEmbedded: false,
       pendingUpdateCheck: false,
+      dataQualityOpen: false,
 
       toggleCommandPalette: () =>
         set(
@@ -89,6 +92,9 @@ export const useUIStore = create<UIState>()(
           undefined,
           'openAboutAndCheckUpdates'
         ),
+
+      setDataQualityOpen: open =>
+        set({ dataQualityOpen: open }, undefined, 'setDataQualityOpen'),
     }),
     {
       name: 'ui-store',

@@ -38,6 +38,82 @@ export function applyHomography(
   return [(h[0] * x + h[1] * y + h[2]) / w, (h[3] * x + h[4] * y + h[5]) / w]
 }
 
+/** Clip source resolution — the pixel space the homography is valid in. */
+export interface ProjSource {
+  width: number
+  height: number
+}
+
+/** Canvas backing-store size an effect strokes into. */
+export interface ProjDims {
+  width: number
+  height: number
+}
+
+/** Normalized [0,1] overlay point → pitch metres (via source pixels). Null when
+ *  the source size is unknown or the projection is degenerate. */
+export function normToFieldM(
+  ptNorm: readonly [number, number],
+  homography: Homography,
+  src: ProjSource
+): [number, number] | null {
+  if (src.width <= 0 || src.height <= 0) return null
+  return applyHomography(homography, [
+    ptNorm[0] * src.width,
+    ptNorm[1] * src.height,
+  ])
+}
+
+/** Pitch metres → canvas pixels (via source pixels). Null when the source size
+ *  is unknown or the projection is degenerate. */
+export function fieldMToCanvas(
+  m: readonly [number, number],
+  inverseHomography: Homography,
+  src: ProjSource,
+  dims: ProjDims
+): [number, number] | null {
+  if (src.width <= 0 || src.height <= 0) return null
+  const px = applyHomography(inverseHomography, m)
+  if (!px) return null
+  return [(px[0] / src.width) * dims.width, (px[1] / src.height) * dims.height]
+}
+
+/**
+ * Approximate canvas pixels per pitch-metre at ground point `m` — the geometric
+ * mean of the on-screen length of a 1 m step in field-x and field-y. Used to
+ * turn a 3D height (metres) into a screen lift that naturally shrinks with
+ * distance (near the camera 1 m is many px, far away few), so a lobbed arc reads
+ * as "near-big, far-small". Returns 0 when the point can't be projected.
+ */
+export function localGroundScale(
+  m: readonly [number, number],
+  inverseHomography: Homography,
+  src: ProjSource,
+  dims: ProjDims
+): number {
+  const base = fieldMToCanvas(m, inverseHomography, src, dims)
+  const stepX = fieldMToCanvas([m[0] + 1, m[1]], inverseHomography, src, dims)
+  const stepY = fieldMToCanvas([m[0], m[1] + 1], inverseHomography, src, dims)
+  if (!base || !stepX || !stepY) return 0
+  const lx = Math.hypot(stepX[0] - base[0], stepX[1] - base[1])
+  const ly = Math.hypot(stepY[0] - base[0], stepY[1] - base[1])
+  return Math.sqrt(Math.max(lx, 1e-6) * Math.max(ly, 1e-6))
+}
+
+/** Four corners (pitch metres, draw order) of the field-axis-aligned rectangle
+ *  spanned by two opposite corners — projects to a grass-hugging trapezoid. */
+export function buildFieldRectCornersM(
+  aM: readonly [number, number],
+  bM: readonly [number, number]
+): [number, number][] {
+  return [
+    [aM[0], aM[1]],
+    [bM[0], aM[1]],
+    [bM[0], bM[1]],
+    [aM[0], bM[1]],
+  ]
+}
+
 /**
  * Build a 7-vertex carpet-arrow polygon in pitch metres.
  *
@@ -71,8 +147,12 @@ export function buildCarpetArrowVerticesM(
   const ny = ux
 
   const halfShaft = shaftWidthM / 2
-  const headWidth = shaftWidthM * 2
-  const headLen = Math.min(shaftWidthM * 1.8, len * 0.55)
+  // A gentle wedge — the tail is narrower than the shoulder — reads as a
+  // purposeful "from → to" instead of a flat bar, and the head barbs sit a touch
+  // wider/shorter than before so the tip stays crisp at broadcast scale.
+  const tailHalf = halfShaft * 0.6
+  const headHalf = shaftWidthM * 2.1
+  const headLen = Math.min(shaftWidthM * 2.4, len * 0.5)
   const baseX = endM[0] - ux * headLen
   const baseY = endM[1] - uy * headLen
 
@@ -82,12 +162,12 @@ export function buildCarpetArrowVerticesM(
   ]
 
   return [
-    offset(startM[0], startM[1], halfShaft), // P1 — start left
-    offset(baseX, baseY, halfShaft), // P2 — shaft end left
-    offset(baseX, baseY, headWidth), // P3 — head left
+    offset(startM[0], startM[1], tailHalf), // P1 — tail left (narrow)
+    offset(baseX, baseY, halfShaft), // P2 — shoulder left
+    offset(baseX, baseY, headHalf), // P3 — head barb left
     [endM[0], endM[1]], // P4 — tip
-    offset(baseX, baseY, -headWidth), // P5 — head right
-    offset(baseX, baseY, -halfShaft), // P6 — shaft end right
-    offset(startM[0], startM[1], -halfShaft), // P7 — start right
+    offset(baseX, baseY, -headHalf), // P5 — head barb right
+    offset(baseX, baseY, -halfShaft), // P6 — shoulder right
+    offset(startM[0], startM[1], -tailHalf), // P7 — tail right
   ]
 }

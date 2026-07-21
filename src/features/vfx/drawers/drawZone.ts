@@ -1,6 +1,7 @@
 import type { VideoOverlayDimensions } from '../components/VideoOverlay'
 import type { Vec2Norm, ZoneEffect } from '../types'
-import type { EffectDrawer } from './types'
+import { fieldMToCanvas, type Homography } from '../lib/projection'
+import { sourceDims, type EffectDrawer } from './types'
 
 export interface ZoneStroke {
   points: readonly Vec2Norm[]
@@ -9,8 +10,37 @@ export interface ZoneStroke {
   strokeWidth: number
 }
 
-/** Effect-shape entry point — wraps the lower-level {@link strokeZone}. */
+/**
+ * Effect-shape entry point. When the zone carries grass-lock field coords
+ * (`pointsField`) AND the clip is calibrated, project each vertex field→canvas
+ * so the polygon stays glued to the same grass with correct perspective as the
+ * camera pans. Otherwise draw the screen-space `points` (uncalibrated fallback).
+ */
 export const drawZone: EffectDrawer<ZoneEffect> = (ctx, effect, dctx) => {
+  const src = sourceDims(dctx)
+  if (effect.pointsField && dctx.calibration && src && src.width > 0) {
+    const invH = dctx.calibration.inverseHomography as Homography
+    const projected: Vec2Norm[] = []
+    for (const m of effect.pointsField) {
+      const c = fieldMToCanvas(m, invH, src, dctx.dims)
+      if (!c) continue
+      // strokeZone works in normalized space, so map canvas px back to [0,1].
+      projected.push([c[0] / dctx.dims.width, c[1] / dctx.dims.height])
+    }
+    if (projected.length >= 3) {
+      strokeZone(
+        ctx,
+        {
+          points: projected,
+          fill: effect.fill,
+          stroke: effect.stroke,
+          strokeWidth: effect.strokeWidth,
+        },
+        dctx.dims
+      )
+      return
+    }
+  }
   strokeZone(
     ctx,
     {

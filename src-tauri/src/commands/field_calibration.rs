@@ -19,10 +19,7 @@ use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use specta::{specta, Type};
 use tauri::{AppHandle, Emitter, Manager, State, Window};
-use tokio::time::{timeout, Duration};
 use uuid::Uuid;
-
-const AUTO_CALIBRATE_TIMEOUT: Duration = Duration::from_secs(15);
 
 // Geometry helpers + GeometryReport enum — pulled out because they're
 // pure math, called from the dialog on every pointermove, and share
@@ -707,6 +704,91 @@ fn insert_calibration_track_frames(
     })
 }
 
+/// After a per-frame pass finishes, replace the raw independently-solved corner
+/// track with a Savitzky-Golay-smoothed version (see
+/// [`crate::inference::smoother::smooth_corner_track`]) and re-derive each
+/// frame's homography from the smoothed corners. This is the durable half of the
+/// anti-jitter fix: every downstream reader (overlay, distance lines, the bulk
+/// `calibration_track_series`) then sees a steady camera track without paying a
+/// per-read smoothing cost. No-op when there are fewer than two dense frames.
+fn smooth_persisted_track(sqlite: &SqliteDb, project_id: &str, video_id: &str) -> AppResult<()> {
+    // Pull the whole dense track (id + time + raw corner pixels), time-ordered.
+    let rows: Vec<(String, i64, [[f64; 2]; 4])> = sqlite.with_conn(|conn| {
+        let mut stmt = conn.prepare(
+            "SELECT id, time_ms, points_pixel_json FROM video_calibrations
+             WHERE project_id = ?1 AND video_id = ?2 AND source = 'auto_track'
+             ORDER BY time_ms ASC",
+        )?;
+        let mapped = stmt.query_map(params![project_id, video_id], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in mapped {
+            let (id, t, j) = row.map_err(|e| AppError::Database(e.to_string()))?;
+            let c: [[f64; 2]; 4] = serde_json::from_str(&j).map_err(AppError::from)?;
+            out.push((id, t, c));
+        }
+        Ok(out)
+    })?;
+    if rows.len() < 2 {
+        return Ok(());
+    }
+
+    let times: Vec<i64> = rows.iter().map(|r| r.1).collect();
+    let mut corners: Vec<[[f64; 2]; 4]> = rows.iter().map(|r| r.2).collect();
+    crate::inference::smoother::smooth_corner_track(&times, &mut corners);
+
+    // Re-solve H / inverse from the smoothed corners. A frame that goes
+    // degenerate keeps its prior row (skipped), never poisons the track.
+    struct Upd {
+        id: String,
+        points_json: String,
+        homography_json: String,
+        inverse_json: String,
+    }
+    let mut updates: Vec<Upd> = Vec::with_capacity(rows.len());
+    for (i, (id, _, _)) in rows.iter().enumerate() {
+        let pts = corners[i];
+        let Ok(h) = solve_homography(pts, FIFA_FIELD_CORNERS) else {
+            continue;
+        };
+        let Ok(inv) = invert_3x3(h) else {
+            continue;
+        };
+        updates.push(Upd {
+            id: id.clone(),
+            points_json: serde_json::to_string(&pts)?,
+            homography_json: serde_json::to_string(&h)?,
+            inverse_json: serde_json::to_string(&inv)?,
+        });
+    }
+
+    sqlite.with_conn_mut(|conn| {
+        let tx = conn.transaction()?;
+        {
+            let mut stmt = tx.prepare(
+                "UPDATE video_calibrations
+                 SET points_pixel_json = ?2, homography_json = ?3, inverse_homography_json = ?4
+                 WHERE id = ?1 AND source = 'auto_track'",
+            )?;
+            for u in &updates {
+                stmt.execute(params![
+                    u.id,
+                    u.points_json,
+                    u.homography_json,
+                    u.inverse_json
+                ])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    })
+}
+
 fn bounds_of(corners: &[[f64; 2]; 4]) -> [f64; 4] {
     let mut min_x = f64::INFINITY;
     let mut min_y = f64::INFINITY;
@@ -1164,6 +1246,74 @@ pub async fn calibration_at_time(
     }))
 }
 
+/// One sample of the dense, smoothed field-corner track: the four pitch-corner
+/// pixels (with manual corrections already blended in) at a track frame's time.
+/// The Telestration overlay fetches the whole series once per clip and
+/// interpolates locally per displayed frame — no per-frame IPC, no throttle — so
+/// the pitch lines track a moving broadcast camera smoothly. The single-time
+/// equivalent is [`calibration_at_time`].
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CalibrationTrackSample {
+    pub time_ms: i64,
+    pub points_pixel: [[f64; 2]; 4],
+}
+
+/// The full dense corner track for a clip, time-ordered, with manual keyframe
+/// corrections blended in (same delta math as [`calibration_at_time`]). Returns
+/// an empty vec when there's no dense `auto_track` (manual-only clips keep using
+/// `calibration_at_time`). The corners are already SavGol-smoothed at write time
+/// (`smooth_persisted_track`), so the client only has to interpolate between
+/// samples and solve the homography locally.
+#[tauri::command]
+#[specta]
+pub async fn calibration_track_series(
+    sqlite: State<'_, SqliteDb>,
+    project_id: String,
+    video_id: String,
+) -> AppResult<Vec<CalibrationTrackSample>> {
+    sqlite.with_conn(|conn| {
+        // Persisted (already-smoothed) dense corners, time-ordered.
+        let mut stmt = conn.prepare(
+            "SELECT time_ms, points_pixel_json FROM video_calibrations
+             WHERE project_id = ?1 AND video_id = ?2 AND source = 'auto_track'
+             ORDER BY time_ms ASC",
+        )?;
+        let base: Vec<(i64, [[f64; 2]; 4])> = stmt
+            .query_map(params![project_id, video_id], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+            })?
+            .map(|row| {
+                let (t, j) = row.map_err(|e| AppError::Database(e.to_string()))?;
+                let c: [[f64; 2]; 4] = serde_json::from_str(&j).map_err(AppError::from)?;
+                Ok((t, c))
+            })
+            .collect::<AppResult<Vec<_>>>()?;
+        if base.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        // Manual keyframe corner deltas vs the track at their time (same blend as
+        // `calibration_at_time`), so hand corrections carry into the series.
+        let manual = load_manual_corner_keyframes(conn, &project_id, &video_id)?;
+        let mut deltas: Vec<(i64, [[f64; 2]; 4])> = Vec::with_capacity(manual.len());
+        for (mt, mc) in &manual {
+            if let Some(track_at_kf) = auto_track_corners_at(conn, &project_id, &video_id, *mt)? {
+                deltas.push((*mt, sub_corners(*mc, track_at_kf)));
+            }
+        }
+
+        let out = base
+            .into_iter()
+            .map(|(t, c)| CalibrationTrackSample {
+                time_ms: t,
+                points_pixel: add_corners(c, blend_corner_delta(&deltas, t, MANUAL_BLEND_MS)),
+            })
+            .collect();
+        Ok(out)
+    })
+}
+
 /// Overall calibration confidence for a clip, in [0, 1] — the signal the UI
 /// uses to decide when to auto-start AI tracking. It's the mean per-frame score,
 /// where each dense `auto_track` frame scores `max(track_confidence,
@@ -1181,6 +1331,28 @@ pub async fn calibration_overall_confidence(
     video_id: String,
 ) -> AppResult<Option<f32>> {
     compute_overall_confidence(&sqlite, &project_id, &video_id)
+}
+
+/// Whether a dense per-frame field track (`source = 'auto_track'`) exists for a
+/// clip. AI tracking uses this to gate auto-start: a moving-camera clip should
+/// be tracked on the dense per-frame homography, not on interpolated sparse
+/// keyframes (which reintroduces the moving-camera projection jitter).
+#[tauri::command]
+#[specta]
+pub async fn has_field_track_for_video(
+    sqlite: State<'_, SqliteDb>,
+    project_id: String,
+    video_id: String,
+) -> AppResult<bool> {
+    sqlite.with_conn(|conn| {
+        let count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM video_calibrations
+             WHERE project_id = ?1 AND video_id = ?2 AND source = 'auto_track'",
+            params![project_id, video_id],
+            |r| r.get(0),
+        )?;
+        Ok(count > 0)
+    })
 }
 
 fn compute_overall_confidence(
@@ -2032,67 +2204,101 @@ pub struct AutoCalibrateOutcome {
     pub correspondences: Option<Vec<CalibrationCorrespondence>>,
 }
 
+// ─── Native (Rust) auto-calibration — the default engine since phase 3 ──────
+//
+// Runs the full strategy ladder in-process (`inference::field_calib`): seed
+// chamfer refine → pitch-keypoint ML + chamfer refine → classical green-mask
+// fallback. Strategy parity with the Python sidecar, so a definitive native
+// answer (fit or no-fit) is returned directly; the Python sidecar is only
+// consulted when forced via `DATABALLPRO_PYTHON_SIDECAR=1` or when the native
+// path errors outright.
+
+/// Resolve `pitch_keypoints.onnx` via the shared model ladder. `None` =
+/// weights unavailable — the ladder still runs its classical strategies.
+fn resolve_pitch_model_path(app: &AppHandle) -> Option<std::path::PathBuf> {
+    super::model_paths::resolve_bundled_model(
+        app,
+        super::model_paths::PITCH_MODEL_ENV,
+        super::model_paths::PITCH_MODEL_FILE,
+    )
+}
+
+/// Run the native calibration ladder off the async runtime. `Ok(outcome)`
+/// with `points_pixel: None` is a *definitive* "no strategy succeeded"
+/// (manual fallback); `Err` = environment problem → caller may try Python.
+async fn native_auto_calibrate(
+    app: &AppHandle,
+    video_path: std::path::PathBuf,
+    time_ms: i64,
+    seed: Option<[[f64; 2]; 4]>,
+) -> AppResult<AutoCalibrateOutcome> {
+    let model_path = resolve_pitch_model_path(app);
+    let ffmpeg = crate::commands::video::get_ffmpeg_path()?;
+
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        use crate::inference::{backend, field_calib, pitch_keypoints, video};
+        let frame = video::sample_frame(&ffmpeg, &video_path, time_ms)?;
+        let keypoint_model = match model_path {
+            Some(path) => Some(pitch_keypoints::PitchKeypointModel::new(
+                backend::load_model_cached(&path)?,
+            )),
+            None => None,
+        };
+        field_calib::calibrate_frame(&frame, seed.as_ref(), keypoint_model.as_ref())
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("native auto-calibrate task panicked: {e}")))??;
+
+    Ok(match result {
+        Some(fit) => AutoCalibrateOutcome {
+            points_pixel: Some(fit.points_pixel),
+            confidence: fit.confidence,
+            method: fit.method,
+            correspondences: fit.correspondences.map(|corr| {
+                corr.iter()
+                    .map(|c| CalibrationCorrespondence {
+                        pixel_xy: [c[0], c[1]],
+                        field_xy: [c[2], c[3]],
+                    })
+                    .collect()
+            }),
+        },
+        None => AutoCalibrateOutcome {
+            points_pixel: None,
+            confidence: 0.0,
+            method: String::new(),
+            correspondences: None,
+        },
+    })
+}
+
 #[tauri::command]
 #[specta]
 pub async fn auto_calibrate_field(
     window: Window,
-    manager: State<'_, SidecarManager>,
+    _manager: State<'_, SidecarManager>,
     video_path: String,
     time_ms: Option<u64>,
     seed_points_pixel: Option<[[f64; 2]; 4]>,
 ) -> AppResult<AutoCalibrateOutcome> {
     let video_path = validate_path(&video_path)?;
-    let mut events = manager.subscribe();
-    manager.start(window.app_handle()).await?;
-
-    let request_id = Uuid::new_v4().to_string();
-    manager
-        .send(SidecarMessage::AutoCalibrate {
-            request_id: request_id.clone(),
-            video_path: video_path.to_string_lossy().to_string(),
-            time_ms: time_ms.unwrap_or(0),
-            seed_points_pixel,
-        })
-        .await?;
-
-    let result = timeout(AUTO_CALIBRATE_TIMEOUT, async {
-        loop {
-            match events.recv().await {
-                Ok(SidecarMessage::AutoCalibrateResult {
-                    request_id: rid,
-                    points_pixel,
-                    confidence,
-                    method,
-                    correspondences,
-                }) if rid == request_id => {
-                    let correspondences = correspondences.map(|pairs| {
-                        pairs
-                            .into_iter()
-                            .map(|c| CalibrationCorrespondence {
-                                pixel_xy: [c[0], c[1]],
-                                field_xy: [c[2], c[3]],
-                            })
-                            .collect()
-                    });
-                    return Ok::<AutoCalibrateOutcome, AppError>(AutoCalibrateOutcome {
-                        points_pixel,
-                        confidence,
-                        method,
-                        correspondences,
-                    });
-                }
-                Ok(SidecarMessage::Error { message, .. }) => {
-                    return Err(AppError::Sidecar(message));
-                }
-                Ok(_) => continue,
-                Err(e) => return Err(AppError::SidecarProtocol(format!("{e}"))),
-            }
-        }
-    })
-    .await
-    .map_err(|_| AppError::Sidecar("auto-calibration timed out".into()))??;
-
-    Ok(result)
+    let outcome = native_auto_calibrate(
+        window.app_handle(),
+        video_path,
+        time_ms.unwrap_or(0) as i64,
+        seed_points_pixel,
+    )
+    .await?;
+    log::info!(
+        "auto-calibrate: {} (conf={:.2})",
+        if outcome.method.is_empty() {
+            "no fit"
+        } else {
+            &outcome.method
+        },
+        outcome.confidence
+    );
+    Ok(outcome)
 }
 
 // ─── Per-frame field tracking (dense calibration pass) ──────────────────────
@@ -2151,18 +2357,39 @@ pub async fn start_field_tracking(
 ) -> AppResult<String> {
     let video_path = validate_path(&video_path)?;
     let app = window.app_handle().clone();
-    // Subscribe BEFORE sending so we don't miss the first batch on a fast clip.
+    let ffmpeg = super::video::get_ffmpeg_path()?;
+    // Subscribe BEFORE spawning the job so we don't miss the first batch.
     let events = manager.subscribe();
-    manager.start(&app).await?;
-
     let job_id = Uuid::new_v4().to_string();
-    manager
-        .send(SidecarMessage::StartFieldTracking {
-            job_id: job_id.clone(),
-            video_path: video_path.to_string_lossy().to_string(),
-            frame_step: frame_step.unwrap_or(1).max(1),
-        })
-        .await?;
+
+    let job = crate::inference::field_calib::track::FieldTrackJob {
+        job_id: job_id.clone(),
+        video_path,
+        frame_step: frame_step.unwrap_or(1).max(1),
+    };
+    let keypoint_model = resolve_pitch_model_path(&app);
+    let cancel_flag = manager.register_native_job(&job_id);
+    let sender = manager.event_sender();
+    let app_for_cleanup = app.clone();
+    let job_for_cleanup = job_id.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        log::info!(
+            "field tracking job {} running on the native engine",
+            job.job_id
+        );
+        crate::inference::field_calib::track::run_field_tracking(
+            &job,
+            keypoint_model.as_deref(),
+            &ffmpeg,
+            &cancel_flag,
+            &|msg| {
+                let _ = sender.send(msg);
+            },
+        );
+        if let Some(manager) = app_for_cleanup.try_state::<SidecarManager>() {
+            manager.unregister_native_job(&job_for_cleanup);
+        }
+    });
 
     tauri::async_runtime::spawn(consume_field_track_events(
         app,
@@ -2176,14 +2403,14 @@ pub async fn start_field_tracking(
 }
 
 /// Cancel a running per-frame pass. Idempotent — cancelling a finished or
-/// unknown job is a no-op (the sidecar checks the flag between frames).
+/// unknown job is a no-op (the runner checks the flag between frames).
 #[tauri::command]
 #[specta]
 pub async fn cancel_field_tracking(
     manager: State<'_, SidecarManager>,
     job_id: String,
 ) -> AppResult<()> {
-    let _ = manager.send(SidecarMessage::Cancel { job_id }).await;
+    manager.cancel_native_job(&job_id);
     Ok(())
 }
 
@@ -2264,6 +2491,14 @@ async fn consume_field_track_events(
                 job_id: mid,
                 total_frames,
             } if mid == job_id => {
+                // Durable anti-jitter: SavGol-smooth the freshly written corner
+                // track so playback stops shaking (raw per-frame solves wobble a
+                // few px). Runs once, now that the whole track is on disk.
+                if let Some(sqlite) = app.try_state::<SqliteDb>() {
+                    if let Err(e) = smooth_persisted_track(&sqlite, &project_id, &video_id) {
+                        log::warn!("field-tracking: corner-track smoothing failed: {e}");
+                    }
+                }
                 let mean_confidence = if written > 0 {
                     (conf_sum / written as f64) as f32
                 } else {

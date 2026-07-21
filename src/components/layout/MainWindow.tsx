@@ -1,5 +1,6 @@
 import { CommandPalette } from '@/components/command-palette/CommandPalette'
 import { AboutDialog } from '@/components/AboutDialog'
+import { PerfHud } from '@/shared/components/PerfHud'
 import { useEffect, useRef } from 'react'
 
 import { WorkspaceLayout } from '@/components/layout/WorkspaceLayout'
@@ -7,6 +8,7 @@ import { AppHeader } from '@/components/layout/AppHeader'
 import { StatusBar } from '@/shared/components/StatusBar'
 import { NewProjectDialog, WelcomeScreen } from '@/features/project'
 import { NewLiveProjectDialog } from '@/features/project/components/NewLiveProjectDialog'
+import { DataQualityDialog } from '@/features/analysis/components/DataQualityDialog'
 import { useProjectStore } from '@/shared/stores/projectStore'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
@@ -33,6 +35,8 @@ import {
 export function MainWindow() {
   const { theme } = useTheme()
   const currentProject = useProjectStore(state => state.currentProject)
+  const dataQualityOpen = useUIStore(state => state.dataQualityOpen)
+  const setDataQualityOpen = useUIStore(state => state.setDataQualityOpen)
 
   // Set up global event listeners (keyboard shortcuts, etc.)
   useMainWindowEventListeners()
@@ -145,8 +149,15 @@ export function MainWindow() {
       {/* Global UI Components (hidden until triggered) */}
       <CommandPalette />
       <AboutDialog />
+      {/* Dev performance HUD — inert unless enabled (Ctrl+Alt+P). */}
+      <PerfHud />
       <NewProjectDialog />
       <NewLiveProjectDialog />
+      {/* Auto-opened after a CSV import (trackingStore.importTrackingData). */}
+      <DataQualityDialog
+        open={dataQualityOpen}
+        onOpenChange={setDataQualityOpen}
+      />
       <Toaster
         position="bottom-right"
         theme={

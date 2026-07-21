@@ -12,16 +12,16 @@ import {
 } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
+import type { FrameIndex } from '@/lib/bindings'
+import { frameOfTime, timeOfFrame } from '@/features/vfx/lib/frameNav'
 
 interface VideoPlaybackBarProps {
   video: HTMLVideoElement | null
+  /** Per-frame PTS index for exact frame stepping. `null` while it builds —
+   *  stepping falls back to the clip's fps (or 30 fps) via `frameNav`. */
+  frameIndex?: FrameIndex | null
 }
 
-/** Assumed framerate for frame-stepping when metadata doesn't expose it.
- *  HTMLVideoElement doesn't ship a `frameRate` accessor cross-browser, so
- *  we approximate at 30 fps. Off by ~1 ms at 25/24 fps — close enough for
- *  scrubbing; precise stepping waits on Sprint 5 video pipeline metadata. */
-const ASSUMED_FRAME_MS = 1000 / 30
 const SEEK_JUMP_SEC = 10
 const SPEED_OPTIONS = [0.25, 0.5, 1, 1.5, 2] as const
 const ignorePlaybackError = () => undefined
@@ -35,7 +35,10 @@ const ignorePlaybackError = () => undefined
  * Imperatively drives the supplied <video> element and subscribes to its
  * events so the React state stays in sync without polling.
  */
-export function VideoPlaybackBar({ video }: VideoPlaybackBarProps) {
+export function VideoPlaybackBar({
+  video,
+  frameIndex = null,
+}: VideoPlaybackBarProps) {
   const { t } = useTranslation()
   const paused = useVideoPaused(video)
   const duration = useVideoDuration(video)
@@ -43,7 +46,13 @@ export function VideoPlaybackBar({ video }: VideoPlaybackBarProps) {
   const muted = useVideoMuted(video)
   const playbackRate = useVideoPlaybackRate(video)
   const [scrubbing, setScrubbing] = useState(false)
+  // While scrubbing the thumb follows the dragged value directly, not the
+  // video's (laggy under a fast drag) currentTime — otherwise the controlled
+  // input rubber-bands against the decoder.
+  const [scrubValue, setScrubValue] = useState(0)
   const scrubBeforeStateRef = useRef<{ wasPlaying: boolean } | null>(null)
+  const scrubTargetRef = useRef(0)
+  const seekRafRef = useRef(0)
 
   const onPlayPause = () => {
     if (!video) return
@@ -61,20 +70,45 @@ export function VideoPlaybackBar({ video }: VideoPlaybackBarProps) {
   const stepFrame = (direction: 1 | -1) => {
     if (!video) return
     if (!video.paused) video.pause()
-    seekBy((direction * ASSUMED_FRAME_MS) / 1000)
+    // Resolve the current frame from the presented time, then seek squarely
+    // onto the neighbour — exact under a PTS index, fps-accurate otherwise.
+    const current = frameOfTime(frameIndex, video.currentTime)
+    setVideoCurrentTime(video, timeOfFrame(frameIndex, current + direction))
   }
   const onScrubInput = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (!video) return
+    const target = Number(e.target.value)
     if (!scrubbing) {
       setScrubbing(true)
       scrubBeforeStateRef.current = { wasPlaying: !video.paused }
       if (!video.paused) video.pause()
     }
-    setVideoCurrentTime(video, Number(e.target.value))
+    scrubTargetRef.current = target
+    setScrubValue(target)
+    // Coalesce to at most one seek per animation frame: a fast drag fires many
+    // `input` events, and queueing a `currentTime` write for each stacks up
+    // seeks the decoder can't service in time (WKWebView), so the picture lags
+    // the thumb. During the drag prefer `fastSeek` (snaps to the nearest
+    // keyframe — cheap); `endScrub` lands the exact frame.
+    if (seekRafRef.current) return
+    seekRafRef.current = requestAnimationFrame(() => {
+      seekRafRef.current = 0
+      if (typeof video.fastSeek === 'function') {
+        video.fastSeek(scrubTargetRef.current)
+      } else {
+        setVideoCurrentTime(video, scrubTargetRef.current)
+      }
+    })
   }
   const endScrub = () => {
     if (!scrubbing) return
     setScrubbing(false)
+    if (seekRafRef.current) {
+      cancelAnimationFrame(seekRafRef.current)
+      seekRafRef.current = 0
+    }
+    // Precise final landing — `fastSeek` above only snapped to keyframes.
+    if (video) setVideoCurrentTime(video, scrubTargetRef.current)
     const before = scrubBeforeStateRef.current
     scrubBeforeStateRef.current = null
     if (before?.wasPlaying && video) {
@@ -134,7 +168,7 @@ export function VideoPlaybackBar({ video }: VideoPlaybackBarProps) {
           min={0}
           max={Number.isFinite(duration) && duration > 0 ? duration : 1}
           step={0.01}
-          value={Math.min(currentTime, duration || 0)}
+          value={scrubbing ? scrubValue : Math.min(currentTime, duration || 0)}
           onChange={onScrubInput}
           onPointerUp={endScrub}
           onBlur={endScrub}

@@ -8,6 +8,7 @@ mod bindings;
 mod commands;
 pub mod db;
 mod error;
+pub mod inference;
 pub mod models;
 mod parsers;
 pub mod sidecar;
@@ -189,7 +190,9 @@ pub fn run() {
             // RunEvent::ExitRequested never fires on Cmd+Q and without
             // this hook the camera stays captured after the app quits.
             commands::live::install_exit_handler();
-            sidecar::install_exit_handler();
+            // Locate a bundled static ffmpeg (if shipped) so video features
+            // don't depend on a system install. Falls back to system ffmpeg.
+            commands::video::init_bundled_ffmpeg(app.handle());
             log::debug!(
                 "App handle initialized for package: {}",
                 app.package_info().name

@@ -300,18 +300,16 @@ and back the 4-point Konva picker in `src/features/tracking-ai`.
 
 Storage lives in SQLite table `video_calibrations` (migration v14). The
 homography is solved with an 8×8 LU decomposition via `nalgebra`; the inverse
-is stored alongside for the Python detector's ROI mask. `homography` is
-pixel→field (m); the inverse is field→pixel.
+is stored alongside. `homography` is pixel→field (m); the inverse is
+field→pixel.
 
-The sidecar protocol uses MessagePack frames over stdin/stdout:
-`0xAB 0xCD + u32_le length + payload`. See
-`_bmad-output/implementation-artifacts/sidecar-protocol.md` for the current
-message schema.
-
-Local development can run the Python module directly by setting
-`DATABALLPRO_AI_SIDECAR_MODULE_DIR` to
-`src-tauri/sidecar/databallpro-ai`. `DATABALLPRO_AI_SIDECAR` still takes
-priority when testing a packaged executable.
+AI inference (detection, tracking, calibration, scene cuts) runs **in-process**
+in the `inference` module — there is no Python sidecar. Job runners publish
+`SidecarMessage` events onto an in-process broadcast (`sidecar::SidecarManager`,
+a historical name) that the command layer consumes. ONNX weights are bundled
+under `src-tauri/resources/models/` and resolved by `commands::model_paths`
+(override with the `DATABALLPRO_AI_DETECTOR_MODEL` / `DATABALLPRO_AI_PITCH_MODEL`
+env vars for QA).
 
 | Command                   | Parameters                            | Returns                          | Description         |
 | ------------------------- | ------------------------------------- | -------------------------------- | ------------------- |

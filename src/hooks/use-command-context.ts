@@ -1,4 +1,6 @@
 import { useUIStore } from '@/store/ui-store'
+import { useProjectStore } from '@/shared/stores/projectStore'
+import { useTrackingStore } from '@/shared/stores/trackingStore'
 import { notify } from '@/lib/notifications'
 import type { CommandContext } from '@/lib/commands/types'
 
@@ -9,6 +11,10 @@ import type { CommandContext } from '@/lib/commands/types'
  */
 const commandContext: CommandContext = {
   openPreferences: () => useUIStore.getState().setPreferencesOpen(true),
+  openDataQuality: () => useUIStore.getState().setDataQualityOpen(true),
+  hasTrackingData: () =>
+    useTrackingStore.getState().hasData &&
+    useProjectStore.getState().currentProject !== null,
   showToast: (message, type = 'info') =>
     void notify(message, undefined, { type }),
 }
