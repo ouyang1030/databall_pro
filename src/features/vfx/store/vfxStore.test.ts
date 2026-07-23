@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 
-import { colorWithAlpha, useVfxStore } from './vfxStore'
-import type { ArrowEffect, LineEffect, ZoneEffect } from '../types'
+import { colorWithAlpha, makeArrowFromPreview, useVfxStore } from './vfxStore'
+import { isDynamicEffect } from '../lib/effectClassify'
+import type { ArrowEffect, ZoneEffect } from '../types'
 
 // Re-init the store between tests — Zustand keeps a single global instance.
 function resetStore() {
@@ -23,6 +24,7 @@ function resetStore() {
         head: 'single',
         dashed: false,
         shine: null,
+        showDistance: false,
       },
       dribble: {
         color: '#facc15',
@@ -30,6 +32,7 @@ function resetStore() {
         head: 'single',
         dashed: false,
         shine: null,
+        showDistance: false,
       },
       lob: {
         color: '#facc15',
@@ -37,6 +40,7 @@ function resetStore() {
         head: 'single',
         dashed: false,
         shine: null,
+        showDistance: false,
       },
       freeForm: { color: '#facc15', width: 4 },
       timer: { color: '#facc15', fontSize: 28 },
@@ -46,11 +50,16 @@ function resetStore() {
       arrow3d: { shaftWidthM: 0.6 },
       arc3d: { arcHeightM: 5 },
       carpetRect: { color: '#facc15', fillAlpha: 0.25 },
-      formationArea: { color: '#facc15', fillAlpha: 0.25 },
+      formationArea: {
+        color: '#facc15',
+        fillAlpha: 0.25,
+        showDistance: false,
+      },
       terrainLine: { color: '#ef4444', width: 2 },
       visionCone: { color: '#ef4444' },
       spotlight: { variant: 'ring', radiusM: 1.5 },
-      linkedRings: { radiusM: 1.5 },
+      linkedRings: { radiusM: 1.5, showDistance: false },
+      manMark: { showDistance: false },
       defaultHoldMs: 5000,
     },
   })
@@ -180,6 +189,180 @@ describe('vfxStore — undo / redo', () => {
   })
 })
 
+describe('vfxStore — follow start frame', () => {
+  it('bindEffectToTrack starts the follow on the bound frame, not the clip', () => {
+    const { addEffect, bindEffectToTrack } = useVfxStore.getState()
+    addEffect(arrow('a'))
+    bindEffectToTrack('a', 7, 4200)
+    const bound = useVfxStore.getState().effects[0]!
+    expect(bound.trackId).toBe(7)
+    expect(bound.startMs).toBe(4200)
+  })
+
+  it('bindEffectToTrack keeps an existing startMs', () => {
+    const { addEffect, bindEffectToTrack } = useVfxStore.getState()
+    addEffect({ ...arrow('a'), startMs: 1000 })
+    bindEffectToTrack('a', 7, 4200)
+    expect(useVfxStore.getState().effects[0]!.startMs).toBe(1000)
+  })
+
+  it('addEffect stamps the paused frame on an already-bound effect', () => {
+    useVfxStore
+      .getState()
+      .addEffect({ ...arrow('a'), trackId: 3 }, { holdAtMs: 2500 })
+    const added = useVfxStore.getState().effects[0]!
+    // Track-bound effects never join a hold, but they do inherit its frame as
+    // their start so they don't follow from the top of the clip.
+    expect(added.holdId).toBeUndefined()
+    expect(added.startMs).toBe(2500)
+  })
+
+  it('keeps inherently dynamic man marking off a freeze hold', () => {
+    useVfxStore.getState().addEffect(
+      {
+        id: 'mm',
+        kind: 'manMark',
+        defenderTrackId: 3,
+        attackerTrackId: 8,
+        showDistance: true,
+      },
+      { holdAtMs: 2500 }
+    )
+    const added = useVfxStore.getState().effects[0]!
+    expect(added.holdId).toBeUndefined()
+    expect(added.startMs).toBe(2500)
+    expect(useVfxStore.getState().holds).toHaveLength(0)
+  })
+})
+
+describe('vfxStore — linked-ring chains', () => {
+  /** Click out a two-node chain, optionally pinning the first node. */
+  function drawChain(trackId?: number) {
+    const store = useVfxStore.getState()
+    store.startLinkedRings()
+    store.addLinkedRingNode(
+      trackId === undefined
+        ? { center: [0.2, 0.2] }
+        : { center: [0.2, 0.2], trackId }
+    )
+    store.addLinkedRingNode({ center: [0.6, 0.6] })
+  }
+
+  it('committing selects the new chain so its action bar appears', () => {
+    drawChain()
+    useVfxStore.getState().commitLinkedRings(2000)
+    const s = useVfxStore.getState()
+    expect(s.selectedTool).toBe('select')
+    expect(s.selectedEffectId).toBe(s.effects[0]!.id)
+  })
+
+  it('copies the Linked Rings distance default into the committed effect', () => {
+    useVfxStore.getState().setLinkedRingsDefault({ showDistance: true })
+    drawChain()
+    useVfxStore.getState().commitLinkedRings(2000)
+    expect(useVfxStore.getState().effects[0]).toMatchObject({
+      kind: 'linkedRings',
+      showDistance: true,
+    })
+  })
+
+  it('copies the Formation Area distance default into the committed effect', () => {
+    useVfxStore.getState().setFormationDefault({ showDistance: true })
+    drawChain()
+    useVfxStore.getState().addLinkedRingNode({ center: [0.8, 0.3] })
+    useVfxStore.getState().commitFormationArea(2000)
+    expect(useVfxStore.getState().effects[0]).toMatchObject({
+      kind: 'formationArea',
+      showDistance: true,
+    })
+  })
+
+  it('a static chain still joins the paused frame’s freeze hold', () => {
+    drawChain()
+    useVfxStore.getState().commitLinkedRings(2000)
+    const effect = useVfxStore.getState().effects[0]!
+    expect(effect.holdId).toBeDefined()
+    expect(effect.startMs).toBeUndefined()
+  })
+
+  it('a chain with a pinned node skips the hold and starts on that frame', () => {
+    drawChain(5)
+    useVfxStore.getState().commitLinkedRings(2000)
+    const effect = useVfxStore.getState().effects[0]!
+    expect(effect.holdId).toBeUndefined()
+    expect(effect.startMs).toBe(2000)
+    expect(useVfxStore.getState().holds).toHaveLength(0)
+  })
+
+  it('setChainNodeTracks pins nodes and promotes the chain off its hold', () => {
+    drawChain()
+    useVfxStore.getState().commitLinkedRings(2000)
+    const id = useVfxStore.getState().effects[0]!.id
+    useVfxStore
+      .getState()
+      .setChainNodeTracks(
+        id,
+        [{ center: [0.3, 0.3], trackId: 9 }, { center: [0.6, 0.6] }],
+        7000
+      )
+    const effect = useVfxStore.getState().effects[0]!
+    expect(effect.kind).toBe('linkedRings')
+    expect(isDynamicEffect(effect)).toBe(true)
+    expect(effect.holdId).toBeUndefined()
+    expect(effect.startMs).toBe(7000)
+  })
+
+  it('clearing every pin leaves the chain static at the given centres', () => {
+    drawChain(5)
+    useVfxStore.getState().commitLinkedRings(2000)
+    const id = useVfxStore.getState().effects[0]!.id
+    useVfxStore
+      .getState()
+      .setChainNodeTracks(id, [{ center: [0.4, 0.4] }, { center: [0.6, 0.6] }])
+    const effect = useVfxStore.getState().effects[0]!
+    expect(isDynamicEffect(effect)).toBe(false)
+    expect(effect.kind === 'linkedRings' && effect.nodes[0]).toEqual({
+      center: [0.4, 0.4],
+    })
+  })
+})
+
+describe('vfxStore — orphaned freeze holds', () => {
+  it('binding a follow drops the freeze hold it leaves behind', () => {
+    const { addEffect, bindEffectToTrack } = useVfxStore.getState()
+    addEffect(arrow('a'), { holdAtMs: 2000 })
+    expect(useVfxStore.getState().holds).toHaveLength(1)
+    bindEffectToTrack('a', 4, 2000)
+    expect(useVfxStore.getState().holds).toEqual([])
+  })
+
+  it('keeps a hold that still has another drawing on it', () => {
+    const { addEffect, bindEffectToTrack } = useVfxStore.getState()
+    addEffect(arrow('a'), { holdAtMs: 2000 })
+    addEffect(arrow('b'), { holdAtMs: 2000 })
+    bindEffectToTrack('a', 4, 2000)
+    expect(useVfxStore.getState().holds).toHaveLength(1)
+  })
+
+  it('pinning a chain drops the freeze hold it leaves behind', () => {
+    const store = useVfxStore.getState()
+    store.startLinkedRings()
+    store.addLinkedRingNode({ center: [0.2, 0.2] })
+    store.addLinkedRingNode({ center: [0.6, 0.6] })
+    store.commitLinkedRings(2000)
+    expect(useVfxStore.getState().holds).toHaveLength(1)
+    const id = useVfxStore.getState().effects[0]!.id
+    useVfxStore
+      .getState()
+      .setChainNodeTracks(
+        id,
+        [{ center: [0.2, 0.2], trackId: 3 }, { center: [0.6, 0.6] }],
+        2000
+      )
+    expect(useVfxStore.getState().holds).toEqual([])
+  })
+})
+
 describe('vfxStore — tool semantics', () => {
   it('remembers independent Free Form and Timer defaults', () => {
     useVfxStore.getState().setFreeFormDefault({ color: '#ef4444', width: 7 })
@@ -193,6 +376,37 @@ describe('vfxStore — tool semantics', () => {
     expect(defaults.timer).toEqual({ color: '#3b82f6', fontSize: 36 })
     expect(defaults.straight).toMatchObject({ color: '#facc15', width: 4 })
     expect(defaults.color).toBe('#facc15')
+  })
+
+  it('remembers distance labels independently for each arrow shape', () => {
+    useVfxStore.getState().setArrowDefault('dribble', { showDistance: true })
+    const defaults = useVfxStore.getState().defaults
+    expect(defaults.straight.showDistance).toBe(false)
+    expect(defaults.dribble.showDistance).toBe(true)
+    expect(defaults.lob.showDistance).toBe(false)
+  })
+
+  it('copies the active arrow shape distance option into new effects', () => {
+    useVfxStore.getState().setArrowDefault('straight', { showDistance: true })
+    const effect = makeArrowFromPreview({
+      kind: 'arrow',
+      start: [0.1, 0.2],
+      end: [0.8, 0.7],
+    })
+    expect(effect.showDistance).toBe(true)
+  })
+
+  it('remembers relationship distance defaults independently', () => {
+    const store = useVfxStore.getState()
+    store.setLinkedRingsDefault({ showDistance: true })
+    store.setFormationDefault({ showDistance: true })
+    const defaults = useVfxStore.getState().defaults
+    expect(defaults.linkedRings.showDistance).toBe(true)
+    expect(defaults.formationArea.showDistance).toBe(true)
+    expect(defaults.manMark.showDistance).toBe(false)
+
+    store.setManMarkDefault({ showDistance: true })
+    expect(useVfxStore.getState().defaults.manMark.showDistance).toBe(true)
   })
 
   it('setTool drops selection when leaving select mode', () => {
@@ -407,15 +621,3 @@ describe('colorWithAlpha', () => {
     expect(colorWithAlpha('#fff', 0.5)).toBe('rgba(255, 255, 255, 0.5)')
   })
 })
-
-// Reference shows LineEffect compiles against the store's effect union.
-// Keeps the file connected to the actual schema if the union ever drifts.
-const _typeProbe: LineEffect = {
-  id: '_',
-  kind: 'line',
-  start: [0, 0],
-  end: [1, 1],
-  color: '#fff',
-  width: 2,
-}
-void _typeProbe

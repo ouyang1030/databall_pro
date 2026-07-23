@@ -12,7 +12,11 @@ import {
 import type { VfxEffect } from '../types'
 import type { VideoOverlayDimensions } from './VideoOverlay'
 import { effectBoundsPx } from '../lib/moveEffect'
-import { isDynamicEffect, isTrackableEffect } from '../lib/effectClassify'
+import {
+  isChainEffect,
+  isDynamicEffect,
+  isTrackableEffect,
+} from '../lib/effectClassify'
 import { isTimerRunning } from '../lib/timerTime'
 
 interface EffectActionToolbarProps {
@@ -71,7 +75,13 @@ export function EffectActionToolbar({
   const left = Math.max(4, Math.min(dims.width - 4, centerX))
   const top = Math.max(4, Math.min(dims.height - BAR_H - 4, topRaw))
 
-  const trackable = effect.kind === 'timer' || isTrackableEffect(effect)
+  // Node chains (linked rings / formation area) get the same follow toggle as
+  // the single-anchor effects — it pins every node at once instead of binding
+  // one anchor, so they route around `isTrackableEffect`.
+  const trackable =
+    effect.kind === 'timer' ||
+    isTrackableEffect(effect) ||
+    isChainEffect(effect)
   const tracking =
     effect.kind === 'timer' ? isTimerRunning(effect) : isDynamicEffect(effect)
   const showDuration = durationMs != null && onSetDuration != null

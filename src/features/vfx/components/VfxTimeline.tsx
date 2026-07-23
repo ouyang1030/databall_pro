@@ -18,6 +18,8 @@ import { cn } from '@/lib/utils'
 import { useVfxStore } from '../store/vfxStore'
 import { useVfxToolStore } from '../store/vfxToolStore'
 import { isDynamicEffect } from '../lib/effectClassify'
+import { isEffectVisibleInPresentation } from '../lib/presentationTime'
+import { cachedThumbnail, captureThumbnail } from '../lib/frameThumbnail'
 import type { FieldPosition } from '../lib/fieldPosition'
 import type { Detection, DetectionFrame, VfxEffect } from '../types'
 
@@ -349,22 +351,47 @@ function ObjectsTabBody({
   // whose tooltip breaks them down by static / dynamic.
   const dotGroups = useMemo(() => {
     const holdSourceById = new Map(holds.map(h => [h.id, h.sourceMs]))
+    const dotMsOf = (effect: VfxEffect) =>
+      effect.holdId != null
+        ? (holdSourceById.get(effect.holdId) ?? effect.startMs ?? 0)
+        : (effect.startMs ?? 0)
     const byMs = new Map<
       number,
-      { ms: number; total: number; static: number; dynamic: number }
+      { ms: number; static: number; dynamic: number }
     >()
+    // Only dynamics carry: a follow keeps tracking through later frames, while
+    // a static mark belongs to the frame it was drawn on. Effects with no
+    // source-time window (hold-only drawings) don't carry past their hold.
+    const carriers: { ms: number; effect: VfxEffect }[] = []
     for (const effect of effects) {
-      const ms =
-        effect.holdId != null
-          ? (holdSourceById.get(effect.holdId) ?? effect.startMs ?? 0)
-          : (effect.startMs ?? 0)
-      const g = byMs.get(ms) ?? { ms, total: 0, static: 0, dynamic: 0 }
-      g.total += 1
-      if (isDynamicEffect(effect)) g.dynamic += 1
-      else g.static += 1
+      const ms = dotMsOf(effect)
+      const g = byMs.get(ms) ?? { ms, static: 0, dynamic: 0 }
+      if (isDynamicEffect(effect)) {
+        g.dynamic += 1
+        carriers.push({ ms, effect })
+      } else {
+        g.static += 1
+      }
       byMs.set(ms, g)
     }
-    return [...byMs.values()].sort((a, b) => a.ms - b.ms)
+    // A dot describes what's on screen at that frame: drawings authored there
+    // plus upstream dynamics still running ("此时仍在"). A dynamic never counts
+    // backwards — it starts at the frame it was bound on (see
+    // `bindEffectToTrack`), never at the top of the clip.
+    return [...byMs.values()]
+      .map(g => {
+        const carried = carriers.filter(
+          c =>
+            c.ms < g.ms && isEffectVisibleInPresentation(c.effect, g.ms, null)
+        ).length
+        return {
+          ms: g.ms,
+          static: g.static,
+          dynamic: g.dynamic + carried,
+          total: g.static + g.dynamic + carried,
+        }
+      })
+      .sort((a, b) => a.ms - b.ms)
   }, [effects, holds])
 
   const seekToMs = (ms: number) => {
@@ -515,6 +542,7 @@ function ObjectsTabBody({
           <DrawingDotLane
             groups={dotGroups}
             zoomPxPerSec={zoomPxPerSec}
+            videoSrc={video?.currentSrc || null}
             onSeek={seekToMs}
           />
         )}
@@ -742,6 +770,7 @@ function ComingSoonStrip({ label }: { label: string }) {
 
 interface DrawingDot {
   ms: number
+  /** Static + dynamic, counting upstream drawings still visible on this frame. */
   total: number
   static: number
   dynamic: number
@@ -756,19 +785,24 @@ interface DrawingDot {
 function DrawingDotLane({
   groups,
   zoomPxPerSec,
+  videoSrc,
   onSeek,
 }: {
   groups: DrawingDot[]
   zoomPxPerSec: number
+  /** Source the preview thumbnails decode from — the player's current source
+   *  (the proxy when one exists), so previews stay cheap on 4K clips. */
+  videoSrc: string | null
   onSeek: (ms: number) => void
 }) {
   const { t } = useTranslation()
+  const [hoveredMs, setHoveredMs] = useState<number | null>(null)
+  const thumbnail = useFrameThumbnail(videoSrc, hoveredMs)
   // Only name a category that's actually present: both → full breakdown; a
   // single kind → just that count (no "0 dynamic" noise).
   const tooltipFor = (g: DrawingDot): string => {
     if (g.static > 0 && g.dynamic > 0) {
       return t('telestration.timeline.drawingsTooltip', {
-        total: g.total,
         static: g.static,
         dynamic: g.dynamic,
       })
@@ -783,7 +817,14 @@ function DrawingDotLane({
         // Radix tooltip (not the native `title` attribute, which the macOS
         // Tauri webview renders unreliably or not at all) so hovering a dot
         // always shows its drawing breakdown.
-        <Tooltip key={g.ms}>
+        <Tooltip
+          key={g.ms}
+          onOpenChange={open =>
+            // Guard against the closing dot clobbering the one just opened
+            // when the pointer slides straight from one dot to the next.
+            setHoveredMs(prev => (open ? g.ms : prev === g.ms ? null : prev))
+          }
+        >
           <TooltipTrigger asChild>
             <button
               type="button"
@@ -795,9 +836,47 @@ function DrawingDotLane({
               {g.total > 1 ? g.total : ''}
             </button>
           </TooltipTrigger>
-          <TooltipContent side="top">{tooltipFor(g)}</TooltipContent>
+          <TooltipContent side="top" className="flex flex-col gap-1 p-1.5">
+            {hoveredMs === g.ms && thumbnail ? (
+              <img
+                src={thumbnail}
+                alt=""
+                className="w-80 rounded-sm border border-zinc-700"
+              />
+            ) : null}
+            <span>{tooltipFor(g)}</span>
+          </TooltipContent>
         </Tooltip>
       ))}
     </div>
   )
+}
+
+/** Decoded still for the hovered dot's frame; null while decoding or on
+ *  failure, in which case the tooltip stays text-only. */
+function useFrameThumbnail(
+  videoSrc: string | null,
+  ms: number | null
+): string | null {
+  // Keyed by source+frame so a stale decode can never paint over the dot the
+  // pointer has since moved to.
+  const [decoded, setDecoded] = useState<{ key: string; url: string } | null>(
+    null
+  )
+  useEffect(() => {
+    if (!videoSrc || ms == null) return
+    let cancelled = false
+    void captureThumbnail(videoSrc, ms).then(url => {
+      if (!cancelled && url) setDecoded({ key: `${videoSrc}@${ms}`, url })
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [videoSrc, ms])
+  if (!videoSrc || ms == null) return null
+  // A cached still renders on the first hover frame; a cold one waits for the
+  // decode above to land.
+  const cached = cachedThumbnail(videoSrc, ms)
+  if (cached) return cached
+  return decoded?.key === `${videoSrc}@${ms}` ? decoded.url : null
 }

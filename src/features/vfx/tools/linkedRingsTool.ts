@@ -41,7 +41,11 @@ export const linkedRingsTool: VfxToolDescriptor<LinkedRingsEffect> = {
 
   drawSelection(ctx, effect, dctx) {
     const { dims } = dctx
-    const centers = resolveRingCenters(effect.nodes, dctx.detections)
+    const centers = resolveRingCenters(
+      effect.nodes,
+      dctx.detections,
+      dctx.trackAnchorAt
+    )
     ctx.save()
     ctx.strokeStyle = OUTLINE_COLOR
     ctx.fillStyle = 'rgba(255, 255, 255, 0.9)'

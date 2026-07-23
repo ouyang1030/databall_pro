@@ -12,8 +12,6 @@ const EXPECTED_KINDS: readonly VfxEffect['kind'][] = [
   'arc3d',
   'carpetRect',
   'manMark',
-  'distanceLine',
-  'line',
   'linkedRings',
   'formationArea',
   'freeForm',
@@ -56,20 +54,38 @@ describe('TOOLS registry', () => {
       const d = TOOLS[key]
       expect(d.icon).toBeDefined()
       expect(d.i18nKey).toMatch(/^telestration\.vfx\./)
-      expect(['basic', 'common', 'analysis', 'shapes']).toContain(d.category)
+      expect(['basic', 'common', 'tactics']).toContain(d.category)
+    }
+  })
+
+  it('groups the merged Shapes and Analysis tools under Tactics', () => {
+    const tacticsKinds: readonly VfxEffect['kind'][] = [
+      'carpetRect',
+      'zone',
+      'formationArea',
+      'manMark',
+      'movePlayer',
+      'visionCone',
+      'terrainLine',
+      'text',
+      'timer',
+    ]
+
+    for (const kind of tacticsKinds) {
+      expect(TOOLS[kind].category).toBe('tactics')
     }
   })
 
   it('toolFor narrows the descriptor type to the input effect kind', () => {
     const effect: VfxEffect = {
       id: 'a',
-      kind: 'line',
+      kind: 'arrow',
       start: [0, 0],
       end: [1, 1],
       color: '#fff',
       width: 3,
     }
     const t = toolFor(effect)
-    expect(t.kind).toBe('line')
+    expect(t.kind).toBe('arrow')
   })
 })

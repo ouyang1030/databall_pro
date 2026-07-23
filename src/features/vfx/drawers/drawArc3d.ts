@@ -1,6 +1,7 @@
 import type { Arc3dEffect } from '../types'
 import { strokeArrow } from './drawArrow'
 import { fillTaperedRibbon } from './ribbon'
+import { drawDistanceLabel, formatDistanceLabel } from './drawDistanceLabel'
 import { drawShineTrail, shinePhase } from './drawShine'
 import { sourceDims, type EffectDrawer } from './types'
 import {
@@ -155,9 +156,6 @@ export const drawArc3d: EffectDrawer<Arc3dEffect> = (ctx, effect, dctx) => {
   ctx.lineTo(bx - nxp * headHalf, by - nyp * headHalf)
   ctx.closePath()
   ctx.fill()
-  ctx.strokeStyle = 'rgba(9, 9, 11, 0.86)'
-  ctx.lineWidth = Math.max(1.5, shaftW * 0.32)
-  ctx.stroke()
 
   // Shine rides the 3D arc in playback, paused editing and export.
   if (effect.shine && apex.length >= 2 && reveal >= 1) {
@@ -176,6 +174,27 @@ export const drawArc3d: EffectDrawer<Arc3dEffect> = (ctx, effect, dctx) => {
       shinePhase(dctx.animationMs ?? performance.now()),
       effect.shine,
       shaftW
+    )
+  }
+
+  if (effect.showDistance && apex.length >= 2 && reveal >= 1) {
+    const fi = (apex.length - 1) * 0.5
+    const i0 = Math.floor(fi)
+    const i1 = Math.min(i0 + 1, apex.length - 1)
+    const f = fi - i0
+    const p0 = apex[i0] ?? first
+    const p1 = apex[i1] ?? p0
+    const anchor: [number, number] = [
+      p0[0] + (p1[0] - p0[0]) * f,
+      p0[1] + (p1[1] - p0[1]) * f,
+    ]
+    const meters = Math.hypot(endM[0] - startM[0], endM[1] - startM[1])
+    drawDistanceLabel(
+      ctx,
+      formatDistanceLabel(meters),
+      anchor,
+      dims,
+      dctx.animationMs ?? performance.now()
     )
   }
   ctx.restore()

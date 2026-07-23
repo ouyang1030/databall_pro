@@ -20,7 +20,7 @@ export const terrainLineTool: VfxToolDescriptor<TerrainLineEffect> = {
   toolMode: 'terrainLine',
   icon: Slash,
   i18nKey: 'telestration.vfx.terrainLine',
-  category: 'shapes',
+  category: 'tactics',
 
   draw: drawTerrainLine,
 

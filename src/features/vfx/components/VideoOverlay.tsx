@@ -67,6 +67,12 @@ export interface VideoOverlayProps {
    * clickable; drawing tools flip this on while in edit mode.
    */
   interactive?: boolean
+  /**
+   * Resting cursor class while interactive. Defaults to `cursor-crosshair`
+   * (drawing tools). The select tool passes `cursor-default` so the pointer is
+   * a normal arrow, flipping to move/pointer inline only over an effect.
+   */
+  cursorClassName?: string
   onPointerDown?: PointerEventHandler<HTMLCanvasElement>
   onPointerMove?: PointerEventHandler<HTMLCanvasElement>
   onPointerUp?: PointerEventHandler<HTMLCanvasElement>
@@ -95,6 +101,7 @@ export const VideoOverlay = forwardRef<VideoOverlayHandle, VideoOverlayProps>(
       onResize,
       onFrame,
       interactive = false,
+      cursorClassName = 'cursor-crosshair',
       onPointerDown,
       onPointerMove,
       onPointerUp,
@@ -284,7 +291,7 @@ export const VideoOverlay = forwardRef<VideoOverlayHandle, VideoOverlayProps>(
           ref={canvasRef}
           className={cn(
             'absolute top-0 left-0',
-            interactive ? 'cursor-crosshair' : 'pointer-events-none'
+            interactive ? cursorClassName : 'pointer-events-none'
           )}
           aria-hidden={!interactive}
           onPointerDown={onPointerDown}

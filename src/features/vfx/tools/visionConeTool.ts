@@ -14,7 +14,7 @@ export const visionConeTool: VfxToolDescriptor<VisionConeEffect> = {
   toolMode: 'visionCone',
   icon: Eye,
   i18nKey: 'telestration.vfx.visionCone',
-  category: 'shapes',
+  category: 'tactics',
 
   draw: drawVisionCone,
 

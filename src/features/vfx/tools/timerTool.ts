@@ -14,7 +14,7 @@ export const timerTool: VfxToolDescriptor<TimerEffect> = {
   toolMode: 'timer',
   icon: Timer,
   i18nKey: 'telestration.vfx.timer',
-  category: 'basic',
+  category: 'tactics',
 
   draw: drawTimer,
 

@@ -78,16 +78,6 @@ function arrow(id: string, start: [number, number], end: [number, number]) {
     width: 3,
   }
 }
-function line(id: string, start: [number, number], end: [number, number]) {
-  return {
-    id,
-    kind: 'line' as const,
-    start,
-    end,
-    color: '#fff',
-    width: 3,
-  }
-}
 function freeForm(id: string, points: readonly [number, number][]) {
   return {
     id,
@@ -96,9 +86,6 @@ function freeForm(id: string, points: readonly [number, number][]) {
     color: '#fff',
     width: 3,
   }
-}
-function distanceLine(id: string, a: [number, number], b: [number, number]) {
-  return { id, kind: 'distanceLine' as const, a, b }
 }
 function zone(id: string, points: readonly [number, number][]) {
   return {
@@ -240,13 +227,6 @@ describe('hitTestEffects', () => {
     ).toBeNull()
   })
 
-  it('hits a line same as an arrow shaft', () => {
-    const l = line('l', [0, 0.5], [1, 0.5])
-    expect(
-      hitTestEffects([l as VfxEffect], [0.5, 0.5], dims, emptyTextBboxes)?.id
-    ).toBe('l')
-  })
-
   it('hits any segment of a free-form stroke', () => {
     const stroke = freeForm('ff', [
       [0.1, 0.2],
@@ -260,13 +240,6 @@ describe('hitTestEffects', () => {
     expect(
       hitTestEffects([stroke as VfxEffect], [0.6, 0.7], dims, emptyTextBboxes)
     ).toBeNull()
-  })
-
-  it('hits a distanceLine via its segment', () => {
-    const d = distanceLine('d', [0.1, 0.1], [0.9, 0.9])
-    expect(
-      hitTestEffects([d as VfxEffect], [0.5, 0.5], dims, emptyTextBboxes)?.id
-    ).toBe('d')
   })
 
   it('hits a magnifier inside its circle', () => {

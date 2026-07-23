@@ -9,7 +9,7 @@ import {
 
 /**
  * Draw the standard bounding-box selection outline around a 2-point
- * effect (Line / DistanceLine / Arrow3d).  Pulled out because three
+ * effect (Arrow3d / other two-point pitch tools). Pulled out because multiple
  * descriptors would otherwise repeat the same 10 lines of canvas
  * setup verbatim — drift between them would read as "Arrow3d
  * selection looks different than Line selection" to users.

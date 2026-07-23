@@ -5,7 +5,7 @@ import { detectionFeet } from './fieldPosition'
  * Topmost player / goalkeeper detection whose bbox contains the normalized
  * `point`, or null. Later detections win, matching draw order (a player drawn
  * on top is the one you click). Used by the `select` tool to bind an effect to a
- * player or pin a distance pair.
+ * player.
  */
 export function hitTestPlayerAt(
   detections: readonly Detection[],
@@ -52,16 +52,14 @@ export function hitTestVisiblePlayerAt(
 
 /** The effect's primary anchor point — the one pinned to the player's feet when
  *  the effect follows a track. Null for a malformed zone (no vertices). */
-function primaryAnchor(e: VfxEffect): Vec2Norm | null {
+export function primaryAnchor(e: VfxEffect): Vec2Norm | null {
   switch (e.kind) {
     case 'arrow':
-    case 'line':
     case 'arrow3d':
     case 'arc3d':
       return e.start
     case 'text':
       return e.pos
-    case 'distanceLine':
     case 'carpetRect':
     case 'terrainLine':
       return e.a
@@ -108,14 +106,11 @@ export function anchorEffectToFeet(
         mid: effect.mid ? shift(effect.mid) : undefined,
         keyframes: undefined,
       }
-    case 'line':
     case 'arrow3d':
     case 'arc3d':
       return { ...effect, start: shift(effect.start), end: shift(effect.end) }
     case 'text':
       return { ...effect, pos: shift(effect.pos) }
-    case 'distanceLine':
-      return { ...effect, a: shift(effect.a), b: shift(effect.b) }
     case 'carpetRect':
     case 'terrainLine':
       // Following a player drops the grass-lock (field coords) and rides the

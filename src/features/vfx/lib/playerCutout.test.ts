@@ -5,6 +5,8 @@ import {
   createMovePlayerDraft,
   keyPitchPixels,
   pitchKeyAlpha,
+  playerCaptureRect,
+  sharpenPlayerForeground,
 } from './playerCutout'
 
 describe('pitchKeyAlpha', () => {
@@ -55,6 +57,30 @@ describe('keyPitchPixels', () => {
     expect(pixels[(2 * width + 3) * 4 + 3]).toBe(0)
   })
 
+  it('preserves a white kit inside the detected-player bounds', () => {
+    const width = 9
+    const height = 9
+    const pixels = new Uint8ClampedArray(width * height * 4)
+    for (let i = 0; i < width * height; i++) {
+      pixels.set([50, 125, 45, 255], i * 4)
+    }
+    // The white shirt directly touches pitch-coloured pixels, which used to
+    // let the painted-line flood fill erase it from the cutout.
+    for (let y = 2; y <= 5; y++) {
+      pixels.set([220, 224, 218, 255], (y * width + 4) * 4)
+    }
+
+    keyPitchPixels(pixels, width, height, {
+      left: 3,
+      top: 1,
+      right: 5,
+      bottom: 7,
+    })
+
+    expect(pixels[(3 * width + 4) * 4 + 3]).toBe(255)
+    expect(pixels[3]).toBe(0)
+  })
+
   it('retains a green kit region enclosed by the player silhouette', () => {
     const width = 7
     const height = 7
@@ -74,6 +100,40 @@ describe('keyPitchPixels', () => {
 
     expect(pixels[(3 * width + 3) * 4 + 3]).toBe(255)
     expect(pixels[3]).toBe(0)
+  })
+})
+
+describe('sharpenPlayerForeground', () => {
+  it('increases foreground edge contrast without changing alpha', () => {
+    const width = 5
+    const height = 5
+    const pixels = new Uint8ClampedArray(width * height * 4)
+    for (let y = 1; y <= 3; y++) {
+      for (let x = 1; x <= 3; x++) {
+        pixels.set([100, 100, 100, 255], (y * width + x) * 4)
+      }
+    }
+    const center = (2 * width + 2) * 4
+    pixels.set([150, 140, 130, 255], center)
+    const alphaBefore = pixels[center + 3]
+
+    sharpenPlayerForeground(pixels, width, height)
+
+    expect(pixels[center]).toBeGreaterThan(150)
+    expect(pixels[center + 1]).toBeGreaterThan(140)
+    expect(pixels[center + 2]).toBeGreaterThan(130)
+    expect(pixels[center + 3]).toBe(alphaBefore)
+    expect(pixels[3]).toBe(0)
+  })
+})
+
+describe('playerCaptureRect', () => {
+  it('snaps the padded crop to native video pixels', () => {
+    const rect = playerCaptureRect([0.2, 0.3, 0.1, 0.4], 1920, 1080)
+
+    expect(rect).toEqual({ x: 326, y: 254, width: 308, height: 537 })
+    expect(Number.isInteger(rect?.x)).toBe(true)
+    expect(Number.isInteger(rect?.width)).toBe(true)
   })
 })
 

@@ -29,8 +29,16 @@ describe('normalizeHolds', () => {
       hold('neg', 4000, -5),
       hold('nan', Number.NaN, 1000),
       hold('negT', -10, 1000),
+      hold('nanDur', 5000, Number.NaN),
     ])
     expect(out.map(h => h.id)).toEqual(['ok'])
+  })
+
+  it('drops holds past maxSourceMs when a bound is given', () => {
+    const holds = [hold('in', 10_000, 1000), hold('past', 90_000, 1000)]
+    expect(normalizeHolds(holds, 60_000).map(h => h.id)).toEqual(['in'])
+    // Unbounded (default) keeps both.
+    expect(normalizeHolds(holds).map(h => h.id)).toEqual(['in', 'past'])
   })
 })
 
@@ -52,6 +60,44 @@ describe('presentationDurationMs', () => {
     expect(presentationDurationMs(60_000, [hold('x', 90_000, 4_000)])).toBe(
       60_000
     )
+  })
+
+  it('ignores invalid holds instead of returning NaN', () => {
+    // A stale NaN-duration row must not poison the total (P2-2 regression).
+    expect(
+      presentationDurationMs(60_000, [
+        hold('good', 10_000, 4_000),
+        hold('bad', 30_000, Number.NaN),
+      ])
+    ).toBe(64_000)
+  })
+})
+
+// Duration and the (bounded) mapping share one "effective hold" set, so the
+// overlay-sequence length and the frame mapping can never disagree about which
+// holds count. Within the exported range [0, presentationDuration] an
+// out-of-clip hold is invisible either way (it sits past the last sampled
+// frame); passing the bound keeps the two sets literally identical so the
+// invariant holds by construction rather than by luck.
+describe('duration / mapping consistency (clip-end bound)', () => {
+  const durMs = 60_000
+  const holds = [hold('in', 20_000, 3_000), hold('past', 90_000, 5_000)]
+
+  it('excludes the out-of-clip hold from the duration total', () => {
+    expect(presentationDurationMs(durMs, holds)).toBe(63_000)
+  })
+
+  it('maps the last presentation frame back to the clip end, never beyond', () => {
+    const end = presToSource(presentationDurationMs(durMs, holds), holds, durMs)
+    expect(end.sourceMs).toBeCloseTo(durMs, 6)
+    expect(end.holdId).toBeNull()
+  })
+
+  it('never activates the excluded hold across the whole exported range', () => {
+    const presEnd = presentationDurationMs(durMs, holds)
+    for (let presMs = 0; presMs <= presEnd; presMs += 500) {
+      expect(presToSource(presMs, holds, durMs).holdId).not.toBe('past')
+    }
   })
 })
 

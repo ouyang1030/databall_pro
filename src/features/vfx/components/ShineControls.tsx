@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next'
-import { Circle, Square, X } from 'lucide-react'
+import { Circle, X } from 'lucide-react'
 
 import { Label } from '@/components/ui/label'
 import { cn } from '@/lib/utils'
@@ -24,8 +24,8 @@ export interface ShineControlsProps {
 }
 
 /**
- * Shine controls: turn the flowing marker off, or pick a circle / square, plus
- * its colour. Rendered in both the toolbar arrow settings popover (writing the
+ * Shine controls: turn the flowing circle marker off or on and choose its
+ * colour. Rendered in both the toolbar arrow settings popover (writing the
  * shape default) and the selected-effect properties editor (writing the one
  * effect). Shared so the two stay identical.
  */
@@ -44,7 +44,7 @@ export function ShineControls({
   const color = value?.color ?? DEFAULT_SHINE_COLOR
 
   const options: readonly {
-    key: 'off' | 'circle' | 'square'
+    key: 'off' | 'circle'
     icon: typeof Circle
     i18nKey: string
     on: () => void
@@ -62,14 +62,7 @@ export function ShineControls({
       icon: Circle,
       i18nKey: 'telestration.vfx.shineCircle',
       on: () => onChange({ shape: 'circle', color }),
-      active: value?.shape === 'circle',
-    },
-    {
-      key: 'square',
-      icon: Square,
-      i18nKey: 'telestration.vfx.shineSquare',
-      on: () => onChange({ shape: 'square', color }),
-      active: value?.shape === 'square',
+      active: value != null,
     },
   ]
 
@@ -78,7 +71,7 @@ export function ShineControls({
       <Label className="text-xs text-zinc-400">
         {t('telestration.vfx.shine')}
       </Label>
-      <div className="grid grid-cols-3 gap-1">
+      <div className="grid grid-cols-2 gap-1">
         {options.map(({ key, icon: Icon, i18nKey, on, active }) => (
           <button
             key={key}

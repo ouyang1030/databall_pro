@@ -78,7 +78,7 @@ fn tracking_round_trip_then_metrics() {
         p1.total_distance_km
     );
 
-    // Expect ~0.0045 km, allow 1mm slack for f64→i64 ms truncation in storage.
+    // Expect ~0.0045 km, allow 1mm slack for f64 seconds → i64 ms rounding.
     assert!(
         (p2.total_distance_km - 0.0045).abs() < 1e-4,
         "p2 expected ~0.0045 km, got {}",

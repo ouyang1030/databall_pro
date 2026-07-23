@@ -5,6 +5,8 @@ import {
 import type { FieldCalibration } from '@/lib/bindings'
 import type { Vec2Norm } from '../types'
 
+const oneDecimalFormatters = new Map<string, Intl.NumberFormat>()
+
 /**
  * Euclidean distance in METRES between two normalized [0,1] overlay points.
  *
@@ -31,7 +33,21 @@ export function fieldMeterDistance(
   return Math.hypot(fa[0] - fb[0], fa[1] - fb[1])
 }
 
-/** Compact metre label, e.g. `12.3 m`. */
-export function formatMeters(meters: number): string {
-  return `${meters.toFixed(1)} m`
+/** Compact metre label, optionally using a UI locale's decimal separator. */
+export function formatMeters(meters: number, locale?: string): string {
+  let value: string
+  if (locale) {
+    let formatter = oneDecimalFormatters.get(locale)
+    if (!formatter) {
+      formatter = new Intl.NumberFormat(locale, {
+        minimumFractionDigits: 1,
+        maximumFractionDigits: 1,
+      })
+      oneDecimalFormatters.set(locale, formatter)
+    }
+    value = formatter.format(meters)
+  } else {
+    value = meters.toFixed(1)
+  }
+  return `${value} m`
 }

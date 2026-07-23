@@ -22,15 +22,23 @@ export interface PresentationPoint {
 }
 
 /**
- * Holds sorted by `sourceMs` ascending. Callers persist/store holds in this
- * order; the mapping functions assume it (and `normalizeHolds` enforces it).
+ * Valid holds sorted by `sourceMs` ascending — the single "effective hold"
+ * filter shared by the duration and mapping functions so they can never
+ * disagree about which holds count. Drops non-finite/negative times and
+ * non-positive durations; `maxSourceMs` additionally drops holds whose frozen
+ * frame is past the clip end (a stale row must not stretch export *or* shift
+ * the mapping). Callers persist/store holds in this order.
  */
-export function normalizeHolds(holds: readonly HoldSegment[]): HoldSegment[] {
+export function normalizeHolds(
+  holds: readonly HoldSegment[],
+  maxSourceMs = Number.POSITIVE_INFINITY
+): HoldSegment[] {
   return holds
     .filter(
       h =>
         Number.isFinite(h.sourceMs) &&
         h.sourceMs >= 0 &&
+        h.sourceMs <= maxSourceMs &&
         Number.isFinite(h.holdDurationMs) &&
         h.holdDurationMs > 0
     )
@@ -38,17 +46,17 @@ export function normalizeHolds(holds: readonly HoldSegment[]): HoldSegment[] {
     .sort((a, b) => a.sourceMs - b.sourceMs)
 }
 
-/** Total presentation duration: source duration plus every hold. */
+/** Total presentation duration: source duration plus every in-clip hold.
+ *  Uses the same `normalizeHolds(_, sourceDurationMs)` set as the mapping
+ *  functions, so the overlay sequence length and `presToSource` agree. */
 export function presentationDurationMs(
   sourceDurationMs: number,
   holds: readonly HoldSegment[]
 ): number {
-  let total = sourceDurationMs
-  for (const h of holds) {
-    // Holds beyond the clip never play; don't let a stale row stretch export.
-    if (h.sourceMs <= sourceDurationMs) total += h.holdDurationMs
-  }
-  return total
+  return normalizeHolds(holds, sourceDurationMs).reduce(
+    (total, h) => total + h.holdDurationMs,
+    sourceDurationMs
+  )
 }
 
 /**
@@ -58,11 +66,12 @@ export function presentationDurationMs(
  */
 export function presToSource(
   presMs: number,
-  holds: readonly HoldSegment[]
+  holds: readonly HoldSegment[],
+  maxSourceMs = Number.POSITIVE_INFINITY
 ): PresentationPoint {
   const t = Math.max(0, presMs)
   let inserted = 0
-  for (const h of normalizeHolds(holds)) {
+  for (const h of normalizeHolds(holds, maxSourceMs)) {
     const holdStartPres = h.sourceMs + inserted
     if (t < holdStartPres) break
     if (t < holdStartPres + h.holdDurationMs) {
@@ -84,11 +93,12 @@ export function presToSource(
  */
 export function sourceToPres(
   sourceMs: number,
-  holds: readonly HoldSegment[]
+  holds: readonly HoldSegment[],
+  maxSourceMs = Number.POSITIVE_INFINITY
 ): number {
   const t = Math.max(0, sourceMs)
   let inserted = 0
-  for (const h of normalizeHolds(holds)) {
+  for (const h of normalizeHolds(holds, maxSourceMs)) {
     if (h.sourceMs < t) inserted += h.holdDurationMs
     else break
   }

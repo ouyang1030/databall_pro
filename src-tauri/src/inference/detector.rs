@@ -23,7 +23,7 @@
 
 use std::sync::Arc;
 
-use crate::models::calibration::solve_homography;
+use crate::models::calibration::solve_homography_n;
 use crate::sidecar::protocol::CalibrationPayload;
 
 use super::backend::LoadedModel;
@@ -166,17 +166,75 @@ impl Calibration {
         lerp_quad(q0, q1, (ts_ms - t0) as f64 / (t1 - t0) as f64)
     }
 
+    /// The corner quad of the keyframe closest in time to `ts_ms`. Used as the
+    /// fallback when linear interpolation produces a degenerate quad — the
+    /// stored keyframes are real calibrations, so they are always well-formed.
+    fn nearest_keyframe_corners(&self, ts_ms: i64) -> Quad {
+        self.keyframes
+            .iter()
+            .min_by_key(|(t, _)| (t - ts_ms).abs())
+            .map(|(_, q)| *q)
+            .unwrap_or(self.points_pixel)
+    }
+
     /// Pixel → field homography at `ts_ms`. Static calibrations return the
-    /// persisted matrix; moving cameras re-solve the exact 4-point DLT from
-    /// the interpolated corners (same convention as the Rust save path).
+    /// persisted matrix; moving cameras re-solve from the interpolated corners.
+    ///
+    /// Two robustness measures over a naïve 4-point solve:
+    ///   1. A linearly-interpolated quad can self-intersect or collapse
+    ///      mid-interval between sparse keyframes; solving a homography from a
+    ///      crossed/degenerate quad yields a *silently wrong* projection (the
+    ///      DLT still has a solution). We gate on convexity and fall back to the
+    ///      nearest real keyframe's corners in that case.
+    ///   2. We solve via the Hartley-normalized DLT (`solve_homography_n`), not
+    ///      the raw 4-point LU: a panning/zooming broadcast camera pushes pitch
+    ///      corners far off-screen (x ≈ −5000 / +8000 px), where the un-normal-
+    ///      ized solve is ill-conditioned. On the four exact corner
+    ///      correspondences the normalized solve matches the 4-point solver.
     pub fn homography_at(&self, ts_ms: i64) -> InferenceResult<[f64; 9]> {
         if !self.is_moving_camera() {
             return Ok(self.homography);
         }
-        solve_homography(self.corners_at(ts_ms), self.field_corners).map_err(|e| {
+        let interpolated = self.corners_at(ts_ms);
+        let corners = if is_convex_quad(&interpolated) {
+            interpolated
+        } else {
+            self.nearest_keyframe_corners(ts_ms)
+        };
+        let pairs = [
+            (corners[0], self.field_corners[0]),
+            (corners[1], self.field_corners[1]),
+            (corners[2], self.field_corners[2]),
+            (corners[3], self.field_corners[3]),
+        ];
+        solve_homography_n(&pairs).map_err(|e| {
             InferenceError::Geometry(format!("keyframe homography at {ts_ms} ms: {e}"))
         })
     }
+}
+
+/// Is a 4-vertex polygon convex and simple (non-self-intersecting)? True iff
+/// the cross product of consecutive edges keeps a consistent sign all the way
+/// round. A near-zero cross (collinear/collapsed vertex) counts as degenerate,
+/// so a crossed "bow-tie" or flattened quad — which would solve to a bad
+/// homography — is rejected. Vertices are assumed to be in boundary order.
+fn is_convex_quad(q: &Quad) -> bool {
+    let mut sign = 0.0_f64;
+    for i in 0..4 {
+        let a = q[i];
+        let b = q[(i + 1) % 4];
+        let c = q[(i + 2) % 4];
+        let cross = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
+        if cross.abs() < 1e-9 {
+            return false;
+        }
+        if sign == 0.0 {
+            sign = cross;
+        } else if (cross > 0.0) != (sign > 0.0) {
+            return false;
+        }
+    }
+    true
 }
 
 /// Everything the pure post-process step needs. Split from the session so the
@@ -384,7 +442,7 @@ fn bounds_of(corners: &Quad) -> [f64; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::calibration::FIFA_FIELD_CORNERS;
+    use crate::models::calibration::{solve_homography, FIFA_FIELD_CORNERS};
 
     /// Identity-ish test rig: source frame is 1000×600, pitch quad covers
     /// most of it, homography maps that quad onto the FIFA field.
@@ -541,6 +599,111 @@ mod tests {
         let h = cal.homography_at(1500).unwrap();
         let projected = apply_homography(&h, mid[0]).unwrap();
         assert!((projected[0] - 0.0).abs() < 1e-6 && (projected[1] - 0.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn is_convex_quad_detects_degenerate_quads() {
+        // A proper convex quad.
+        let convex: Quad = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]];
+        assert!(is_convex_quad(&convex));
+        // A self-intersecting "bow-tie" (corners 2 & 3 swapped).
+        let bowtie: Quad = [[0.0, 0.0], [10.0, 0.0], [0.0, 10.0], [10.0, 10.0]];
+        assert!(!is_convex_quad(&bowtie));
+        // Collinear / collapsed.
+        let collinear: Quad = [[0.0, 0.0], [5.0, 0.0], [10.0, 0.0], [15.0, 0.0]];
+        assert!(!is_convex_quad(&collinear));
+    }
+
+    #[test]
+    fn moving_camera_homography_reprojects_offscreen_corners() {
+        use crate::sidecar::protocol::CalibrationKeyframePayload;
+        // A panning camera pushes pitch corners thousands of px off-screen —
+        // the regime where the un-normalized 4-point LU is ill-conditioned.
+        let q0: Quad = [
+            [-5000.0, -2000.0],
+            [8000.0, -1500.0],
+            [9000.0, 4000.0],
+            [-4000.0, 3500.0],
+        ];
+        // Second keyframe is a pure pan (+300, +80), so the midpoint quad is
+        // still convex and the interpolated corners are used (not the fallback).
+        let q1: Quad = [
+            [q0[0][0] + 300.0, q0[0][1] + 80.0],
+            [q0[1][0] + 300.0, q0[1][1] + 80.0],
+            [q0[2][0] + 300.0, q0[2][1] + 80.0],
+            [q0[3][0] + 300.0, q0[3][1] + 80.0],
+        ];
+        let payload = CalibrationPayload {
+            calibration_id: "c".into(),
+            points_pixel: q0,
+            homography: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+            inverse_homography: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+            field_corners: FIFA_FIELD_CORNERS,
+            keyframes: vec![
+                CalibrationKeyframePayload {
+                    time_ms: 1000,
+                    points_pixel: q0,
+                },
+                CalibrationKeyframePayload {
+                    time_ms: 2000,
+                    points_pixel: q1,
+                },
+            ],
+        };
+        let cal = Calibration::from_payload(&payload);
+        let mid = cal.corners_at(1500);
+        assert!(is_convex_quad(&mid));
+        let h = cal.homography_at(1500).unwrap();
+        // Every interpolated corner must reproject onto its field corner: the
+        // normalized DLT stays accurate despite the huge pixel magnitudes.
+        for i in 0..4 {
+            let p = apply_homography(&h, mid[i]).unwrap();
+            assert!(
+                (p[0] - FIFA_FIELD_CORNERS[i][0]).abs() < 1e-4
+                    && (p[1] - FIFA_FIELD_CORNERS[i][1]).abs() < 1e-4,
+                "corner {i} reprojected to {p:?}, want {:?}",
+                FIFA_FIELD_CORNERS[i]
+            );
+        }
+    }
+
+    #[test]
+    fn degenerate_interpolation_falls_back_to_nearest_keyframe() {
+        use crate::sidecar::protocol::CalibrationKeyframePayload;
+        let q0: Quad = [[100.0, 50.0], [900.0, 50.0], [950.0, 550.0], [50.0, 550.0]];
+        // Opposite winding (corners 1 & 3 swapped): the vertex-wise lerp
+        // collapses c1 and c3 onto each other at the midpoint → degenerate.
+        let q1: Quad = [q0[0], q0[3], q0[2], q0[1]];
+        let payload = CalibrationPayload {
+            calibration_id: "c".into(),
+            points_pixel: q0,
+            homography: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+            inverse_homography: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+            field_corners: FIFA_FIELD_CORNERS,
+            keyframes: vec![
+                CalibrationKeyframePayload {
+                    time_ms: 1000,
+                    points_pixel: q0,
+                },
+                CalibrationKeyframePayload {
+                    time_ms: 2000,
+                    points_pixel: q1,
+                },
+            ],
+        };
+        let cal = Calibration::from_payload(&payload);
+        // The raw interpolation at the midpoint is degenerate (c1 == c3)...
+        let mid = cal.corners_at(1500);
+        assert!((mid[1][0] - mid[3][0]).abs() < 1e-9 && (mid[1][1] - mid[3][1]).abs() < 1e-9);
+        assert!(!is_convex_quad(&mid));
+        // ...so homography_at falls back to the nearest keyframe (q0 at the
+        // tie) and still returns a valid map: q0[0] reprojects to field[0].
+        let h = cal.homography_at(1500).unwrap();
+        let projected = apply_homography(&h, q0[0]).unwrap();
+        assert!(
+            (projected[0] - FIFA_FIELD_CORNERS[0][0]).abs() < 1e-6
+                && (projected[1] - FIFA_FIELD_CORNERS[0][1]).abs() < 1e-6
+        );
     }
 
     #[test]

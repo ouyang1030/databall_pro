@@ -419,7 +419,10 @@ impl DuckDb {
                 .map_err(|e| AppError::Database(e.to_string()))?;
 
             for frame in frames {
-                let timestamp_ms = ((frame.timestamp - epoch) * 1000.0) as i64;
+                // Round, don't truncate: `as i64` floors toward zero, biasing
+                // every stored timestamp down by up to ~1 ms; rounding halves
+                // the error and removes the systematic bias.
+                let timestamp_ms = ((frame.timestamp - epoch) * 1000.0).round() as i64;
 
                 for player in &frame.players {
                     // Path A (CSV import): leave all AI-tracking columns
@@ -567,18 +570,18 @@ mod tests {
         let loaded = db.get_all_tracking_frames("p1").unwrap();
         assert_eq!(loaded.len(), 3);
         assert!(
-            loaded[0].timestamp.abs() < 0.002,
+            loaded[0].timestamp.abs() < 0.001,
             "First frame should be ~0, got {}",
             loaded[0].timestamp
         );
-        // Tolerance of 2ms due to f64→i64 ms truncation during storage
+        // Tolerance of 1ms: storage rounds f64 seconds to i64 ms (≤0.5ms error).
         assert!(
-            (loaded[1].timestamp - 0.04).abs() < 0.002,
+            (loaded[1].timestamp - 0.04).abs() < 0.001,
             "Second frame should be ~0.04, got {}",
             loaded[1].timestamp
         );
         assert!(
-            (loaded[2].timestamp - 0.08).abs() < 0.002,
+            (loaded[2].timestamp - 0.08).abs() < 0.001,
             "Third frame should be ~0.08, got {}",
             loaded[2].timestamp
         );

@@ -23,6 +23,10 @@ interface VideoPlaybackBarProps {
 }
 
 const SEEK_JUMP_SEC = 10
+/** Frame-step granularity: a quarter second, i.e. 4 steps per second
+ *  ("1s = 4 frames"). Each step snaps to the real frame at that time so
+ *  overlays stay aligned. */
+const STEP_SEC = 0.25
 const SPEED_OPTIONS = [0.25, 0.5, 1, 1.5, 2] as const
 const ignorePlaybackError = () => undefined
 
@@ -70,10 +74,18 @@ export function VideoPlaybackBar({
   const stepFrame = (direction: 1 | -1) => {
     if (!video) return
     if (!video.paused) video.pause()
-    // Resolve the current frame from the presented time, then seek squarely
-    // onto the neighbour — exact under a PTS index, fps-accurate otherwise.
-    const current = frameOfTime(frameIndex, video.currentTime)
-    setVideoCurrentTime(video, timeOfFrame(frameIndex, current + direction))
+    // Step a quarter second ("1s = 4 frames"), then snap to the real frame
+    // displayed at that time so the overlay stays aligned — exact under a PTS
+    // index, fps-accurate otherwise.
+    const targetSec = clamp(
+      video.currentTime + direction * STEP_SEC,
+      0,
+      video.duration || 0
+    )
+    setVideoCurrentTime(
+      video,
+      timeOfFrame(frameIndex, frameOfTime(frameIndex, targetSec))
+    )
   }
   const onScrubInput = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (!video) return

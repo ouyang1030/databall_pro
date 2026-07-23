@@ -14,7 +14,7 @@ export const textTool: VfxToolDescriptor<TextEffect> = {
   toolMode: 'text',
   icon: Type,
   i18nKey: 'telestration.vfx.text',
-  category: 'analysis',
+  category: 'tactics',
 
   draw: drawText,
 

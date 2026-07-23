@@ -166,29 +166,6 @@ describe('parseEffect — round-trip every kind', () => {
     expect(rt(e)).toEqual(e)
   })
 
-  it('line', () => {
-    const e: VfxEffect = {
-      id: 'l',
-      kind: 'line',
-      start: [0, 0],
-      end: [1, 1],
-      color: '#fff',
-      width: 2,
-      style: 'solid',
-    }
-    expect(rt(e)).toEqual(e)
-  })
-
-  it('distanceLine (optional color)', () => {
-    const e: VfxEffect = {
-      id: 'd',
-      kind: 'distanceLine',
-      a: [0.1, 0.1],
-      b: [0.9, 0.9],
-    }
-    expect(rt(e)).toEqual(e)
-  })
-
   it('magnifier', () => {
     const e: VfxEffect = {
       id: 'm',
@@ -247,6 +224,7 @@ describe('parseEffect — round-trip every kind', () => {
       kind: 'manMark',
       defenderTrackId: 4,
       attackerTrackId: 9,
+      showDistance: true,
     }
     expect(rt(e)).toEqual(e)
   })
@@ -288,6 +266,7 @@ describe('parseEffect — round-trip every kind', () => {
       ],
       color: '#ef4444',
       radiusM: 1.5,
+      showDistance: true,
     }
     expect(rt(e)).toEqual(e)
   })
@@ -316,6 +295,7 @@ describe('parseEffect — round-trip every kind', () => {
       color: '#ef4444',
       fill: 'rgba(239,68,68,0.25)',
       radiusM: 1.5,
+      showDistance: true,
     }
     expect(rt(e)).toEqual(e)
   })
@@ -329,6 +309,28 @@ describe('parseEffect — round-trip every kind', () => {
         color: '#fff',
         fill: '#fff3',
         radiusM: 1.5,
+      })
+    ).toBeNull()
+  })
+
+  it('relationship effects reject non-boolean distance options', () => {
+    expect(
+      parseEffect({
+        id: 'mm',
+        kind: 'manMark',
+        defenderTrackId: 1,
+        attackerTrackId: 2,
+        showDistance: 'yes',
+      })
+    ).toBeNull()
+    expect(
+      parseEffect({
+        id: 'lr',
+        kind: 'linkedRings',
+        nodes: [{ center: [0.2, 0.5] }, { center: [0.5, 0.5] }],
+        color: '#fff',
+        radiusM: 1.5,
+        showDistance: 1,
       })
     ).toBeNull()
   })
@@ -522,18 +524,14 @@ describe('parseEffect — rejection cases', () => {
   it('Vec2Norm with wrong arity', () => {
     expect(
       parseEffect({
-        id: 'l',
-        kind: 'line',
+        id: 'a',
+        kind: 'arrow',
         start: [0, 0, 0],
         end: [1, 1],
         color: '#fff',
         width: 2,
       })
     ).toBeNull()
-  })
-
-  it('distanceLine missing both endpoints', () => {
-    expect(parseEffect({ id: 'd', kind: 'distanceLine' })).toBeNull()
   })
 
   it('text with non-string text body', () => {
@@ -553,8 +551,8 @@ describe('parseEffect — rejection cases', () => {
 describe('parseEffect — preserved optional fields', () => {
   it('keeps undefined startMs / endMs out of the result', () => {
     const e = parseEffect({
-      id: 'l',
-      kind: 'line',
+      id: 'a',
+      kind: 'arrow',
       start: [0, 0],
       end: [1, 1],
       color: '#fff',
@@ -566,8 +564,8 @@ describe('parseEffect — preserved optional fields', () => {
 
   it('accepts startMs without endMs', () => {
     const e = parseEffect({
-      id: 'l',
-      kind: 'line',
+      id: 'a',
+      kind: 'arrow',
       start: [0, 0],
       end: [1, 1],
       color: '#fff',
@@ -581,8 +579,8 @@ describe('parseEffect — preserved optional fields', () => {
   it('rejects non-numeric startMs', () => {
     expect(
       parseEffect({
-        id: 'l',
-        kind: 'line',
+        id: 'a',
+        kind: 'arrow',
         start: [0, 0],
         end: [1, 1],
         color: '#fff',
@@ -594,9 +592,9 @@ describe('parseEffect — preserved optional fields', () => {
 })
 
 describe('parseEffect — holdId', () => {
-  const line = {
-    id: 'l',
-    kind: 'line',
+  const effect = {
+    id: 'a',
+    kind: 'arrow',
     start: [0, 0],
     end: [1, 1],
     color: '#fff',
@@ -604,14 +602,14 @@ describe('parseEffect — holdId', () => {
   }
 
   it('accepts a string holdId', () => {
-    const e = parseEffect({ ...line, holdId: 'h1' })
+    const e = parseEffect({ ...effect, holdId: 'h1' })
     expect(e).not.toBeNull()
     expect((e as { holdId?: string }).holdId).toBe('h1')
   })
 
   it('rejects a non-string or empty holdId', () => {
-    expect(parseEffect({ ...line, holdId: 7 })).toBeNull()
-    expect(parseEffect({ ...line, holdId: '' })).toBeNull()
+    expect(parseEffect({ ...effect, holdId: 7 })).toBeNull()
+    expect(parseEffect({ ...effect, holdId: '' })).toBeNull()
   })
 })
 
@@ -677,6 +675,11 @@ describe('parseEffect — arrow head/dashed/mid (PPT-style settings)', () => {
     expect(parseEffect({ ...base, mid: [0.4] })).toBeNull()
   })
 
+  it('accepts only a boolean distance-label option', () => {
+    expect(parseEffect({ ...base, showDistance: true })).not.toBeNull()
+    expect(parseEffect({ ...base, showDistance: 'yes' })).toBeNull()
+  })
+
   it('still accepts the legacy style field', () => {
     expect(parseEffect({ ...base, style: 'curved' })).not.toBeNull()
   })
@@ -704,6 +707,11 @@ describe('parseEffect — arc3d dashed', () => {
   it('rejects a non-boolean dashed', () => {
     expect(parseEffect({ ...base, dashed: 'yes' })).toBeNull()
   })
+
+  it('accepts only a boolean distance-label option', () => {
+    expect(parseEffect({ ...base, showDistance: true })).not.toBeNull()
+    expect(parseEffect({ ...base, showDistance: 1 })).toBeNull()
+  })
 })
 
 describe('parseEffect — shine', () => {
@@ -729,6 +737,24 @@ describe('parseEffect — shine', () => {
       parseEffect({ ...base, shine: { shape: 'blob', color: '#fff' } })
     ).toBeNull()
     expect(parseEffect({ ...base, shine: { shape: 'circle' } })).toBeNull()
+    expect(
+      parseEffect({
+        ...base,
+        shine: { shape: 'circle', color: '#fff', scale: 0.52 },
+      })
+    ).not.toBeNull()
+    expect(
+      parseEffect({
+        ...base,
+        shine: { shape: 'circle', color: '#fff', scale: 0.1 },
+      })
+    ).toBeNull()
     expect(parseEffect({ ...base, shine: 'yes' })).toBeNull()
+  })
+
+  it('rejects the removed square shine style without migrating it', () => {
+    const shine = { shape: 'square', color: '#fff' }
+    expect(parseEffect({ ...base, shine })).toBeNull()
+    expect(shine.shape).toBe('square')
   })
 })

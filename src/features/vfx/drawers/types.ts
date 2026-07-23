@@ -4,7 +4,7 @@
  * Two drawer families live under `drawers/`:
  *
  *   1. **Effect drawers** — render a user-created `VfxEffect` (arrow,
- *      line, zone, text, magnifier, carpet arrow, …).  All effect
+ *      zone, text, magnifier, carpet arrow, …).  All effect
  *      drawers follow the `EffectDrawer` signature so they're
  *      interchangeable through a `kind → drawer` lookup table.
  *
@@ -21,6 +21,7 @@
 import type { VideoOverlayDimensions } from '../components/VideoOverlay'
 import type { FieldCalibration } from '@/lib/bindings'
 import type { Detection, VfxEffect } from '../types'
+import type { TrackFollowAnchor } from '../lib/trackFollow'
 
 export interface DrawContext {
   /** Canvas dimensions + DPR. */
@@ -41,7 +42,7 @@ export interface DrawContext {
   /** The clip's **source** resolution — the pixel space the calibration
    *  homography lives in. Decoupled from `video.videoWidth/Height` because
    *  the element may be playing a lower-res *proxy* (4K-smoothness feature):
-   *  homography-based drawers (carpet arrow, distance line) MUST use this,
+   *  homography-based drawers (carpet arrow, distance labels) MUST use this,
    *  not the element's intrinsic size, or they misproject on a proxy.
    *  `null` falls the drawers back to the element size (no proxy / legacy). */
   source: { width: number; height: number } | null
@@ -53,8 +54,18 @@ export interface DrawContext {
    *  player by `trackId` (e.g. the man-marking pair) look up feet here.
    *  Empty when there's no tracking data for this frame. */
   detections: readonly Detection[]
-  /** Progressive draw-in fraction [0,1] for line-shaped effects (arrow, line,
-   *  distance line, lob arc, carpet arrow): the effect is drawn only up to this
+  /**
+   * Interpolated follow anchor for a player at this exact frame — the same
+   * resolver the single-anchor follows use (`getTrackAnchorAt`), which bridges
+   * the gaps between sampled tracking frames and keeps following through a
+   * brief track loss. `detections` alone only carries the last *sampled* frame,
+   * so multi-anchor effects (linked rings / formation area) that resolve one
+   * position per node must prefer this. Absent in export / preview contexts,
+   * where callers fall back to `detections`.
+   */
+  trackAnchorAt?: (trackId: number) => TrackFollowAnchor | null
+  /** Progressive draw-in fraction [0,1] for line-shaped effects (arrow, lob
+   *  arc, carpet arrow): the effect is drawn only up to this
    *  fraction of its path so it *grows* from tail to tip when it first appears.
    *  Absent / `>= 1` = fully drawn — the default for previews, export, and
    *  effects whose grow-in has finished. See `drawers/reveal.ts`. */

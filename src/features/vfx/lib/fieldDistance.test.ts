@@ -41,4 +41,9 @@ describe('formatMeters', () => {
     expect(formatMeters(12.34)).toBe('12.3 m')
     expect(formatMeters(0)).toBe('0.0 m')
   })
+
+  it('uses the requested locale decimal separator', () => {
+    expect(formatMeters(11.6, 'de')).toBe('11,6 m')
+    expect(formatMeters(11.6, 'en')).toBe('11.6 m')
+  })
 })

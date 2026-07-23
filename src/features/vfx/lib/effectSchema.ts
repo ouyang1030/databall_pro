@@ -22,9 +22,7 @@ import type {
   CarpetRectEffect,
   ArrowKeyframe,
   ArrowStyle,
-  DistanceLineEffect,
   HoldSegment,
-  LineEffect,
   FormationAreaEffect,
   FreeFormEffect,
   LinkedRingsEffect,
@@ -101,13 +99,19 @@ function hasValidBaseShape(o: Record<string, unknown>): boolean {
 
 const ARROW_HEADS = new Set(['single', 'double', 'none'])
 
-/** Validate an optional `ShineSpec` field in place; returns true if the value
- *  is absent or a well-formed shine. */
+/** Validate an optional `ShineSpec` field; returns true if the value is absent
+ *  or a well-formed shine. */
 function isValidShine(value: unknown): boolean {
   if (value === undefined) return true
   if (!isObject(value)) return false
-  if (value.shape !== 'circle' && value.shape !== 'square') return false
+  if (value.shape !== 'circle') return false
   if (!isString(value.color)) return false
+  if (
+    value.scale !== undefined &&
+    (!isFiniteNumber(value.scale) || value.scale < 0.25 || value.scale > 2)
+  ) {
+    return false
+  }
   return true
 }
 
@@ -129,6 +133,9 @@ function parseArrow(o: Record<string, unknown>): ArrowEffect | null {
   }
   if (o.dashed !== undefined && typeof o.dashed !== 'boolean') return null
   if (o.wavy !== undefined && typeof o.wavy !== 'boolean') return null
+  if (o.showDistance !== undefined && typeof o.showDistance !== 'boolean') {
+    return null
+  }
   if (o.mid !== undefined && !isVec2Norm(o.mid)) return null
   if (!isValidShine(o.shine)) return null
   if (o.keyframes !== undefined) {
@@ -286,30 +293,10 @@ function parseManMark(o: Record<string, unknown>): ManMarkEffect | null {
   ) {
     return null
   }
+  if (o.showDistance !== undefined && typeof o.showDistance !== 'boolean') {
+    return null
+  }
   return o as unknown as ManMarkEffect
-}
-
-function parseLine(o: Record<string, unknown>): LineEffect | null {
-  if (
-    !isVec2Norm(o.start) ||
-    !isVec2Norm(o.end) ||
-    !isString(o.color) ||
-    !isFiniteNumber(o.width)
-  ) {
-    return null
-  }
-  if (o.style !== undefined && o.style !== 'solid' && o.style !== 'dashed') {
-    return null
-  }
-  return o as unknown as LineEffect
-}
-
-function parseDistanceLine(
-  o: Record<string, unknown>
-): DistanceLineEffect | null {
-  if (!isVec2Norm(o.a) || !isVec2Norm(o.b)) return null
-  if (o.color !== undefined && !isString(o.color)) return null
-  return o as unknown as DistanceLineEffect
 }
 
 function parseMagnifier(o: Record<string, unknown>): MagnifierEffect | null {
@@ -339,6 +326,9 @@ function parseLinkedRings(
     if (!isObject(n) || !isVec2Norm(n.center)) return null
     if (n.trackId !== undefined && !isFiniteNumber(n.trackId)) return null
   }
+  if (o.showDistance !== undefined && typeof o.showDistance !== 'boolean') {
+    return null
+  }
   return o as unknown as LinkedRingsEffect
 }
 
@@ -357,6 +347,9 @@ function parseFormationArea(
   for (const n of o.nodes) {
     if (!isObject(n) || !isVec2Norm(n.center)) return null
     if (n.trackId !== undefined && !isFiniteNumber(n.trackId)) return null
+  }
+  if (o.showDistance !== undefined && typeof o.showDistance !== 'boolean') {
+    return null
   }
   return o as unknown as FormationAreaEffect
 }
@@ -424,6 +417,9 @@ function parseArc3d(o: Record<string, unknown>): Arc3dEffect | null {
     return null
   }
   if (o.dashed !== undefined && typeof o.dashed !== 'boolean') return null
+  if (o.showDistance !== undefined && typeof o.showDistance !== 'boolean') {
+    return null
+  }
   if (!isValidShine(o.shine)) return null
   return o as unknown as Arc3dEffect
 }
@@ -445,8 +441,6 @@ const PARSERS: {
   timer: parseTimer,
   movePlayer: parseMovePlayer,
   zone: parseZone,
-  line: parseLine,
-  distanceLine: parseDistanceLine,
   magnifier: parseMagnifier,
   arrow3d: parseArrow3d,
   arc3d: parseArc3d,

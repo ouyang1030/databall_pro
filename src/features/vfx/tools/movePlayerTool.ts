@@ -18,7 +18,7 @@ export const movePlayerTool: VfxToolDescriptor<MovePlayerEffect> = {
   toolMode: 'movePlayer',
   icon: PersonStanding,
   i18nKey: 'telestration.vfx.movePlayer',
-  category: 'analysis',
+  category: 'tactics',
 
   draw: drawMovePlayer,
 

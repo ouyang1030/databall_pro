@@ -16,7 +16,7 @@ export const zoneTool: VfxToolDescriptor<ZoneEffect> = {
   toolMode: 'zone',
   icon: Hexagon,
   i18nKey: 'telestration.vfx.zone',
-  category: 'shapes',
+  category: 'tactics',
 
   draw: drawZone,
 

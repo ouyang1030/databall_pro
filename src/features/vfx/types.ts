@@ -78,8 +78,6 @@ export type VfxToolKind =
   | 'movePlayer'
   | 'text'
   | 'zone'
-  | 'line'
-  | 'distanceLine'
   | 'magnifier'
   | 'arrow3d'
   | 'arc3d'
@@ -164,13 +162,17 @@ export type ArrowHead = 'single' | 'double' | 'none'
 
 /**
  * Animated "shine" that travels along an arrow during playback, paused holds
- * and burn-in export — a glowing circle or square trail that loops from tail
- * to head, giving a sense of flow. Absent = no shine.
+ * and burn-in export — a glowing circle trail that loops from tail to head,
+ * giving a sense of flow. Absent = no shine.
  */
 export interface ShineSpec {
-  shape: 'circle' | 'square'
+  /** Marker shape. */
+  shape: 'circle'
   /** CSS colour of the shine marker (independent of the arrow colour). */
   color: string
+  /** Marker-size multiplier. Absent = 1; specialized composites can use a
+   * smaller marker without changing the shared Basic Arrow renderer. */
+  scale?: number
 }
 
 export interface ArrowEffect extends VfxEffectBase {
@@ -208,6 +210,8 @@ export interface ArrowEffect extends VfxEffectBase {
   keyframes?: readonly ArrowKeyframe[]
   /** Animated flow trail — see {@link ShineSpec}. */
   shine?: ShineSpec
+  /** Show the calibrated endpoint distance in a shining pill above the path. */
+  showDistance?: boolean
 }
 
 export interface TextEffect extends VfxEffectBase {
@@ -234,30 +238,6 @@ export interface ZoneEffect extends VfxEffectBase {
   fill: string
   stroke: string
   strokeWidth: number
-}
-
-/** Straight 2-point line. Like an Arrow without the head. */
-export interface LineEffect extends VfxEffectBase {
-  kind: 'line'
-  start: Vec2Norm
-  end: Vec2Norm
-  color: string
-  width: number
-  /** 'solid' = continuous, 'dashed' = broken — same vocabulary as Arrow. */
-  style?: 'solid' | 'dashed'
-}
-
-/**
- * Metrica-style "Distance Indicator" — dashed connector between two
- * points with endpoint dots.  Pixel-distance only; metric distance is a
- * future enhancement that will require a per-clip homography.
- */
-export interface DistanceLineEffect extends VfxEffectBase {
-  kind: 'distanceLine'
-  a: Vec2Norm
-  b: Vec2Norm
-  /** Stroke colour; defaults match the original auto-layer green. */
-  color?: string
 }
 
 /**
@@ -321,6 +301,8 @@ export interface Arc3dEffect extends VfxEffectBase {
   dashed?: boolean
   /** Animated flow marker shown while static — see {@link ShineSpec}. */
   shine?: ShineSpec
+  /** Show the calibrated ground distance between launch and landing. */
+  showDistance?: boolean
 }
 
 /**
@@ -359,6 +341,8 @@ export interface ManMarkEffect extends VfxEffectBase {
   defenderTrackId: number
   /** Attacker (marked) — clicked second, red halo. */
   attackerTrackId: number
+  /** Show the calibrated defender-to-attacker ground distance. */
+  showDistance?: boolean
 }
 
 /**
@@ -406,6 +390,8 @@ export interface LinkedRingsEffect extends VfxEffectBase {
   color: string
   /** Ring radius in pitch metres — perspective-projected when calibrated. */
   radiusM: number
+  /** Show calibrated distances for the N−1 visible consecutive connectors. */
+  showDistance?: boolean
 }
 
 /**
@@ -424,6 +410,8 @@ export interface FormationAreaEffect extends VfxEffectBase {
   fill: string
   /** Per-node ring radius in pitch metres. */
   radiusM: number
+  /** Show calibrated distances for the N−1 visible consecutive connectors. */
+  showDistance?: boolean
 }
 
 /**
@@ -531,8 +519,6 @@ export type VfxEffect =
   | MovePlayerEffect
   | TextEffect
   | ZoneEffect
-  | LineEffect
-  | DistanceLineEffect
   | MagnifierEffect
   | Arrow3dEffect
   | Arc3dEffect

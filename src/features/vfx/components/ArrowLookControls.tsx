@@ -35,6 +35,9 @@ export interface ArrowLookControlsProps {
   /** Accent colour scheme — `sky` for the toolbar tile, `amber` for the
    *  selected-effect properties editor, matching their surroundings. */
   accent?: 'sky' | 'amber'
+  /** Show the arrowhead placement control. Hidden for the lob arrow, which is
+   *  always single-headed. Defaults to true. */
+  showHead?: boolean
 }
 
 /**
@@ -52,6 +55,7 @@ export function ArrowLookControls({
   onDashed,
   onWidth,
   accent = 'sky',
+  showHead = true,
 }: ArrowLookControlsProps) {
   const { t } = useTranslation()
   const activeCls =
@@ -64,28 +68,30 @@ export function ArrowLookControls({
 
   return (
     <div className="space-y-3">
-      <div className="space-y-1.5">
-        <Label className="text-xs text-zinc-400">
-          {t('telestration.vfx.arrowHead')}
-        </Label>
-        <div className="grid grid-cols-2 gap-1">
-          {HEAD_OPTIONS.map(({ head: value, icon: Icon, i18nKey }) => (
-            <button
-              key={value}
-              type="button"
-              onClick={() => onHead(value)}
-              aria-pressed={head === value}
-              title={t(i18nKey)}
-              className={cn(
-                'flex h-8 items-center justify-center rounded border transition-colors',
-                head === value ? activeCls : idleCls
-              )}
-            >
-              <Icon className="h-3.5 w-3.5" />
-            </button>
-          ))}
+      {showHead && (
+        <div className="space-y-1.5">
+          <Label className="text-xs text-zinc-400">
+            {t('telestration.vfx.arrowHead')}
+          </Label>
+          <div className="grid grid-cols-2 gap-1">
+            {HEAD_OPTIONS.map(({ head: value, icon: Icon, i18nKey }) => (
+              <button
+                key={value}
+                type="button"
+                onClick={() => onHead(value)}
+                aria-pressed={head === value}
+                title={t(i18nKey)}
+                className={cn(
+                  'flex h-8 items-center justify-center rounded border transition-colors',
+                  head === value ? activeCls : idleCls
+                )}
+              >
+                <Icon className="h-3.5 w-3.5" />
+              </button>
+            ))}
+          </div>
         </div>
-      </div>
+      )}
 
       <div className="space-y-1.5">
         <Label className="text-xs text-zinc-400">

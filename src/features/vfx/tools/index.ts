@@ -12,8 +12,6 @@ import { arrow3dTool } from './arrow3dTool'
 import { arc3dTool } from './arc3dTool'
 import { carpetRectTool } from './carpetRectTool'
 import { manMarkTool } from './manMarkTool'
-import { distanceLineTool } from './distanceLineTool'
-import { lineTool } from './lineTool'
 import { formationAreaTool } from './formationAreaTool'
 import { freeFormTool } from './freeFormTool'
 import { linkedRingsTool } from './linkedRingsTool'
@@ -34,8 +32,6 @@ export const TOOLS: VfxToolRegistry = {
   arc3d: arc3dTool,
   carpetRect: carpetRectTool,
   manMark: manMarkTool,
-  distanceLine: distanceLineTool,
-  line: lineTool,
   linkedRings: linkedRingsTool,
   formationArea: formationAreaTool,
   freeForm: freeFormTool,

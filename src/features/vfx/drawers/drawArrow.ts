@@ -1,9 +1,11 @@
 import type { ArrowEffect, ArrowHead, ArrowStyle, Vec2Norm } from '../types'
 import type { VideoOverlayDimensions } from '../components/VideoOverlay'
 import { interpolateArrowAt } from '../lib/interpolation'
+import { fieldMeterDistance } from '../lib/fieldDistance'
 import { withAlpha } from '../lib/hexColor'
+import { drawDistanceLabel, formatDistanceLabel } from './drawDistanceLabel'
 import { drawShineTrail, shinePhase } from './drawShine'
-import type { EffectDrawer } from './types'
+import { sourceDims, type EffectDrawer } from './types'
 
 /** Linear blend of two normalized points at fraction `t`. */
 function lerpNorm(a: Vec2Norm, b: Vec2Norm, t: number): Vec2Norm {
@@ -25,6 +27,10 @@ function quadPointNorm(
 }
 
 const ARROW_HEAD_ANGLE = Math.PI / 7
+/** How far the base notch is pulled toward the tip, as a fraction of head
+ *  length. < 1 gives the head concave swept-back barbs instead of a flat base
+ *  — a sleeker, more modern broadcast arrowhead. */
+const ARROW_HEAD_NOTCH = 0.64
 /** Legacy 'curved' bow magnitude as a fraction of shaft length. */
 const CURVE_BOW = 0.18
 
@@ -100,9 +106,10 @@ export function legacyCurveMid(
   ]
 }
 
-/** Arrowhead length in px — same size for every arrow shape. */
+/** Arrowhead length in px — same size for every arrow shape. Scales gently with
+ *  width so the thick preset doesn't get an oversized head. */
 function arrowHeadLen(width: number, len: number): number {
-  return Math.min(width * 4 + 6, len * 0.6)
+  return Math.min(width * 2.6 + 6, len * 0.55)
 }
 
 /**
@@ -114,6 +121,20 @@ function arrowHeadLen(width: number, len: number): number {
 const WAVY_WIDTH_SCALE = 0.82
 function wavyWidth(width: number): number {
   return width * WAVY_WIDTH_SCALE
+}
+
+/** The dribble head strokes a touch bigger than its shaft-scaled size would
+ *  give, so the flat head reads clearly at the end of the ripple. The scale
+ *  lands the medium preset at ~15.4px — the midpoint between the un-bumped
+ *  (14.5) and the earlier 1.12-bumped (16.2) sizes. A max keeps the thick
+ *  preset's head from growing oversized. */
+const DRIBBLE_HEAD_SCALE = 1.06
+const DRIBBLE_HEAD_MAX = 20
+function wavyHeadLen(wWidth: number, len: number): number {
+  return Math.min(
+    arrowHeadLen(wWidth, len) * DRIBBLE_HEAD_SCALE,
+    DRIBBLE_HEAD_MAX
+  )
 }
 
 /**
@@ -146,15 +167,68 @@ function makeWavyShaft(
   // ends on the baseline.
   const amp = Math.min(Math.max(len * 0.025, 3.5), Math.max(width * 2, 8))
   const wavelength = Math.max(amp * 2.2, 9)
-  const cycles = Math.max(1, Math.round(pathLen / wavelength))
+  // The ripple starts right at the anchored base (no tail lead-in), and only
+  // straightens out just before the arrowhead: a short straight lead-out so the
+  // wave settles onto the chord and the flat head attaches cleanly along the
+  // line ("引出的直线连着箭头"). Scales with width — thin arrows get a shorter
+  // lead so it stays in proportion to the slimmer line.
+  const headLead = hasEndHead
+    ? Math.min(pathLen * 0.14, Math.max(width * 2.4, 5), 12)
+    : 0
+  const waveLen = Math.max(pathLen - headLead, 1)
+  const cycles = Math.max(1, Math.round(waveLen / wavelength))
   return {
     cycles,
     at: (t: number) => {
       const along = t * pathLen
-      const wave = Math.sin(t * cycles * 2 * Math.PI) * amp
+      if (along >= waveLen) {
+        // Straight along the chord into the arrowhead.
+        return [x1 + ux * along, y1 + uy * along]
+      }
+      const wt = along / waveLen
+      const wave = Math.sin(wt * cycles * 2 * Math.PI) * amp
       return [x1 + ux * along + nx * wave, y1 + uy * along + ny * wave]
     },
   }
+}
+
+/** Point at `progress` on the complete rendered arrow centreline, in pixels. */
+export function arrowPathPointPx(
+  arrow: ArrowStroke,
+  dims: VideoOverlayDimensions,
+  progress: number
+): [number, number] | null {
+  const t = Math.min(Math.max(progress, 0), 1)
+  const x1 = arrow.start[0] * dims.width
+  const y1 = arrow.start[1] * dims.height
+  const x2 = arrow.end[0] * dims.width
+  const y2 = arrow.end[1] * dims.height
+  const len = Math.hypot(x2 - x1, y2 - y1)
+  if (len < 1) return null
+  const look = resolveArrowLook(arrow)
+  if (look.wavy) {
+    const width = wavyWidth(arrow.width)
+    const headLen = wavyHeadLen(width, len)
+    return makeWavyShaft(
+      x1,
+      y1,
+      x2,
+      y2,
+      width,
+      headLen,
+      look.head !== 'none'
+    ).at(t)
+  }
+  if (look.mid) {
+    const mt = 1 - t
+    const cx = look.mid[0] * dims.width
+    const cy = look.mid[1] * dims.height
+    return [
+      mt * mt * x1 + 2 * mt * t * cx + t * t * x2,
+      mt * mt * y1 + 2 * mt * t * cy + t * t * y2,
+    ]
+  }
+  return [x1 + (x2 - x1) * t, y1 + (y2 - y1) * t]
 }
 
 /**
@@ -216,7 +290,7 @@ export const drawArrow: EffectDrawer<ArrowEffect> = (ctx, effect, dctx) => {
     if (look.wavy && len >= 1) {
       // Dribble: the shine rides the sine-wave shaft (curving forward around
       // the ripple), sharing the exact sampler the shaft is stroked with.
-      const headLen = arrowHeadLen(shineWidth, len)
+      const headLen = wavyHeadLen(shineWidth, len)
       const shaft = makeWavyShaft(
         x1,
         y1,
@@ -242,6 +316,41 @@ export const drawArrow: EffectDrawer<ArrowEffect> = (ctx, effect, dctx) => {
     }
     drawShineTrail(ctx, at, t, effect.shine, shineWidth)
   }
+
+  // Optional calibrated distance label. Draw last so its dark pill and white
+  // text stay legible above the arrow's own moving shine.
+  if (effect.showDistance && reveal >= 1) {
+    const meters = fieldMeterDistance(
+      start,
+      end,
+      dctx.calibration,
+      sourceDims(dctx)
+    )
+    const anchor = arrowPathPointPx(
+      {
+        start,
+        end,
+        color: effect.color,
+        width: effect.width,
+        style: effect.style,
+        head: effect.head,
+        dashed: effect.dashed,
+        wavy: effect.wavy,
+        mid,
+      },
+      dctx.dims,
+      0.5
+    )
+    if (meters != null && anchor) {
+      drawDistanceLabel(
+        ctx,
+        formatDistanceLabel(meters),
+        anchor,
+        dctx.dims,
+        dctx.animationMs ?? performance.now()
+      )
+    }
+  }
 }
 
 /**
@@ -254,23 +363,28 @@ function strokePolishedPath(
   foreground: string | CanvasGradient
 ): void {
   ctx.save()
-  ctx.strokeStyle = 'rgba(9, 9, 11, 0.82)'
-  ctx.lineWidth = width + Math.max(2, width * 0.7)
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.5)'
-  ctx.shadowBlur = Math.max(2, width * 0.55)
-  ctx.shadowOffsetY = Math.max(1, width * 0.16)
-  ctx.stroke()
+  ctx.lineCap = 'round'
+  ctx.lineJoin = 'round'
 
+  // 1. Soft cast shadow on the pitch — offset down + blurred so the arrow reads
+  //    as sitting just above the grass rather than pasted flat (贴合 / 自然).
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.28)'
+  ctx.lineWidth = width
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.4)'
+  ctx.shadowBlur = Math.max(3, width * 0.9)
+  ctx.shadowOffsetX = Math.max(0.5, width * 0.1)
+  ctx.shadowOffsetY = Math.max(2, width * 0.4)
+  ctx.stroke()
   ctx.shadowColor = 'transparent'
   ctx.shadowBlur = 0
+  ctx.shadowOffsetX = 0
   ctx.shadowOffsetY = 0
+
+  // 2. Base colour (no dark rim — the arrows read as clean solid strokes).
+  //    No white body-light or specular core: the shaft stays a flat gradient
+  //    ribbon to match the lob (drawArc3d), whose centre doesn't read whitish.
   ctx.strokeStyle = foreground
   ctx.lineWidth = width
-  ctx.stroke()
-
-  ctx.globalCompositeOperation = 'screen'
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.2)'
-  ctx.lineWidth = Math.max(0.7, width * 0.18)
   ctx.stroke()
   ctx.restore()
 }
@@ -351,7 +465,7 @@ export function strokeArrow(
     // width (and a matching smaller head). The shine (drawArrow) rides the same
     // sampler so the marker curves along this ripple.
     const wWidth = wavyWidth(arrow.width)
-    const wHeadLen = arrowHeadLen(wWidth, len)
+    const wHeadLen = wavyHeadLen(wWidth, len)
     const shaft = makeWavyShaft(x1, y1, x2, y2, wWidth, wHeadLen, hasEndHead)
     // Reveal in place: walk the same ripple but stop at `reveal`, keeping the
     // sample density roughly constant so the growing wave stays smooth.
@@ -367,21 +481,15 @@ export function strokeArrow(
     strokePolishedPath(ctx, wWidth, grad)
     ctx.setLineDash([])
     if (hasEndHead) {
+      // Dribble uses a clean flat (triangular) head — the straight lead-out of
+      // the shaft runs into its flat base ("引出的直线连着箭头").
       if (p >= 1) {
-        drawArrowHead(ctx, x2, y2, angle, wHeadLen, solidCol, wWidth)
+        drawFlatArrowHead(ctx, x2, y2, angle, wHeadLen, solidCol, wWidth)
       } else {
-        // Head rides the growing tip, aimed along the local wave tangent.
+        // Head rides the growing tip but always points forward along the chord
+        // (not the local ripple tangent), so it doesn't wobble as it grows.
         const [tx, ty] = shaft.at(p)
-        const [bx, by] = shaft.at(Math.max(p - 0.02, 0))
-        drawArrowHead(
-          ctx,
-          tx,
-          ty,
-          Math.atan2(ty - by, tx - bx),
-          wHeadLen,
-          solidCol,
-          wWidth
-        )
+        drawFlatArrowHead(ctx, tx, ty, angle, wHeadLen, solidCol, wWidth)
       }
     }
   } else {
@@ -417,6 +525,42 @@ export function strokeArrow(
   ctx.restore()
 }
 
+/**
+ * Flat (triangular) arrowhead: tip → two base corners, with a straight base
+ * perpendicular to the chord. Used by the dribble shaft, whose straight
+ * lead-out runs cleanly into the flat base.
+ */
+function drawFlatArrowHead(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  angle: number,
+  headLen: number,
+  fillStyle: string | CanvasGradient,
+  shaftWidth: number
+) {
+  const bx = x - headLen * Math.cos(angle)
+  const by = y - headLen * Math.sin(angle)
+  const nx = -Math.sin(angle)
+  const ny = Math.cos(angle)
+  const half = headLen * 0.5
+
+  ctx.save()
+  ctx.lineJoin = 'round'
+  ctx.beginPath()
+  ctx.moveTo(x, y)
+  ctx.lineTo(bx + nx * half, by + ny * half)
+  ctx.lineTo(bx - nx * half, by - ny * half)
+  ctx.closePath()
+  // Soft ground shadow lifts the head off the pitch, matching the shaft.
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.45)'
+  ctx.shadowBlur = Math.max(2, shaftWidth * 0.5)
+  ctx.shadowOffsetY = Math.max(1, shaftWidth * 0.14)
+  ctx.fillStyle = fillStyle
+  ctx.fill()
+  ctx.restore()
+}
+
 function drawArrowHead(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -426,20 +570,40 @@ function drawArrowHead(
   fillStyle: string | CanvasGradient,
   shaftWidth: number
 ) {
+  // Swept-back barbed head: tip → left barb → concave notch → right barb.
+  const lx = x - headLen * Math.cos(angle - ARROW_HEAD_ANGLE)
+  const ly = y - headLen * Math.sin(angle - ARROW_HEAD_ANGLE)
+  const rx = x - headLen * Math.cos(angle + ARROW_HEAD_ANGLE)
+  const ry = y - headLen * Math.sin(angle + ARROW_HEAD_ANGLE)
+  const nx = x - headLen * ARROW_HEAD_NOTCH * Math.cos(angle)
+  const ny = y - headLen * ARROW_HEAD_NOTCH * Math.sin(angle)
+
+  ctx.save()
+  ctx.lineJoin = 'round'
+  ctx.lineCap = 'round'
   ctx.beginPath()
   ctx.moveTo(x, y)
-  ctx.lineTo(
-    x - headLen * Math.cos(angle - ARROW_HEAD_ANGLE),
-    y - headLen * Math.sin(angle - ARROW_HEAD_ANGLE)
-  )
-  ctx.lineTo(
-    x - headLen * Math.cos(angle + ARROW_HEAD_ANGLE),
-    y - headLen * Math.sin(angle + ARROW_HEAD_ANGLE)
-  )
+  ctx.lineTo(lx, ly)
+  ctx.lineTo(nx, ny)
+  ctx.lineTo(rx, ry)
   ctx.closePath()
+  // Soft ground shadow lifts the head off the pitch.
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.45)'
+  ctx.shadowBlur = Math.max(2, shaftWidth * 0.5)
+  ctx.shadowOffsetY = Math.max(1, shaftWidth * 0.14)
   ctx.fillStyle = fillStyle
   ctx.fill()
-  ctx.strokeStyle = 'rgba(9, 9, 11, 0.88)'
-  ctx.lineWidth = Math.max(1.25, shaftWidth * 0.38)
+  ctx.shadowColor = 'transparent'
+  ctx.shadowBlur = 0
+  ctx.shadowOffsetY = 0
+
+  // Specular highlight along the upper leading edge (tip → left barb).
+  ctx.globalCompositeOperation = 'screen'
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)'
+  ctx.lineWidth = Math.max(0.6, shaftWidth * 0.16)
+  ctx.beginPath()
+  ctx.moveTo(x, y)
+  ctx.lineTo(lx, ly)
   ctx.stroke()
+  ctx.restore()
 }

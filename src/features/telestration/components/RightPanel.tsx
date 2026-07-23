@@ -10,7 +10,6 @@ import {
   Maximize2,
   Minimize2,
   Pencil,
-  Ruler,
   Sparkles,
   Square,
   Target,
@@ -30,6 +29,7 @@ import {
 } from '@/components/ui/popover'
 import { Label } from '@/components/ui/label'
 import { ArrowLookControls } from '@/features/vfx/components/ArrowLookControls'
+import { DistanceDisplayControl } from '@/features/vfx/components/DistanceDisplayControl'
 import { ShineControls } from '@/features/vfx/components/ShineControls'
 import { DribbleArrowIcon } from '@/features/vfx/components/DribbleArrowIcon'
 import { LobArrowIcon } from '@/features/vfx/components/LobArrowIcon'
@@ -109,19 +109,15 @@ export function RightPanel() {
 
 // ─── Categorized preset library ───────────────────────────────────────────
 
-type PresetKind = 'overlay' | 'tool'
-type PresetCategory = 'basic' | 'common' | 'analysis' | 'shapes'
+type PresetCategory = 'basic' | 'common' | 'tactics'
 
 interface Preset {
   id: string
   category: PresetCategory
-  kind: PresetKind
+  kind: 'tool'
   icon: LucideIcon
   i18nKey: string
-  /** For 'overlay' presets — selector + toggler. */
-  selector?: (s: ReturnType<typeof useVfxToolStore.getState>) => boolean
-  toggle?: () => void
-  /** For 'tool' presets — VfxToolKind. */
+  /** VFX tool armed by this preset. */
   tool?: VfxToolKind
   /** For 'tool' presets that share one tool but seed a different look — the
    *  spotlight tool backs both the Halo (ring) and Spotlight (beam) tiles. */
@@ -136,12 +132,7 @@ interface Preset {
  *  calibrating every frame, with no visible lag on normal pans. */
 const AUTO_MAP_FRAME_STEP = 3
 
-const CATEGORIES: readonly PresetCategory[] = [
-  'basic',
-  'common',
-  'shapes',
-  'analysis',
-]
+const CATEGORIES: readonly PresetCategory[] = ['basic', 'common', 'tactics']
 
 /**
  * Halo and Spotlight are two looks of the one player-follow `spotlight` effect
@@ -172,22 +163,6 @@ const SPOTLIGHT_PRESETS: readonly Preset[] = [
 ]
 
 /**
- * Overlay presets are store toggles on `useVfxToolStore`, not effect-tools in
- * TOOLS. Only the auto inter-player distance overlay remains an overlay toggle.
- */
-const OVERLAY_PRESETS: readonly Preset[] = [
-  {
-    id: 'distance',
-    category: 'analysis',
-    kind: 'overlay',
-    icon: Ruler,
-    i18nKey: 'telestration.vfx.distanceLine',
-    selector: s => s.showDistanceLine,
-    toggle: () => useVfxToolStore.getState().toggleDistanceLine(),
-  },
-]
-
-/**
  * `arrow` and `arc3d` (lob) are excluded because they get the custom arrow
  * tiles below (`ArrowShapeTile`), which share one PPT-style settings popover.
  * Free Form and Timer get matching property-popover tiles with controls suited
@@ -204,13 +179,16 @@ const SINGLE_TOOL_KINDS_EXCLUDED: ReadonlySet<VfxEffect['kind']> = new Set([
   'freeForm',
   'spotlight',
   'timer',
-  // The five `shapes` tools get their own property-popover tiles
-  // (`ShapeToolSettingsTile`) below, rendered as the category's leading items.
+  // Tactics uses one explicit ordered list because its shape/property tiles
+  // and plain action tiles need to be interleaved predictably.
   'zone',
   'carpetRect',
   'formationArea',
   'visionCone',
   'terrainLine',
+  'manMark',
+  'movePlayer',
+  'text',
 ])
 
 const SINGLE_TOOL_PRESETS: readonly Preset[] = Object.values(TOOLS)
@@ -230,15 +208,28 @@ const SINGLE_TOOL_PRESETS: readonly Preset[] = Object.values(TOOLS)
 const PRESETS: readonly Preset[] = [
   ...SINGLE_TOOL_PRESETS,
   ...SPOTLIGHT_PRESETS,
-  ...OVERLAY_PRESETS,
 ]
+
+/** Explicit tile order within the Common tab (ids not listed keep their
+ *  natural order). Other categories are left in registry order. */
+const COMMON_TILE_ORDER: Record<string, number> = {
+  halo: 0,
+  spotlight: 1,
+  magnifier: 2,
+  linkedRings: 3,
+}
+function tileOrder(cat: PresetCategory, id: string): number {
+  return cat === 'common' ? (COMMON_TILE_ORDER[id] ?? 99) : 0
+}
 
 function PresetLibrary() {
   const { t } = useTranslation()
   return (
     <div className="border-b border-zinc-800 px-1.5 pt-1.5 pb-2">
       {CATEGORIES.map(cat => {
-        const items = PRESETS.filter(p => p.category === cat)
+        const items = PRESETS.filter(p => p.category === cat).sort(
+          (a, b) => tileOrder(cat, a.id) - tileOrder(cat, b.id)
+        )
         const leading =
           cat === 'basic' ? (
             <>
@@ -254,18 +245,9 @@ function PresetLibrary() {
               <li key="free-form">
                 <BasicToolSettingsTile tool="freeForm" />
               </li>
-              <li key="timer">
-                <BasicToolSettingsTile tool="timer" />
-              </li>
             </>
-          ) : cat === 'shapes' ? (
-            <>
-              {SHAPE_TILE_KINDS.map(kind => (
-                <li key={kind}>
-                  <ShapeToolSettingsTile kind={kind} />
-                </li>
-              ))}
-            </>
+          ) : cat === 'tactics' ? (
+            <TacticsTiles />
           ) : null
         if (items.length === 0 && !leading) return null
         return (
@@ -293,7 +275,11 @@ function PresetGrid({
       {leading}
       {items.map(preset => (
         <li key={preset.id}>
-          <PresetTile preset={preset} />
+          {preset.id === 'linkedRings' || preset.id === 'manMark' ? (
+            <RelationshipSettingsTile kind={preset.id} />
+          ) : (
+            <PresetTile preset={preset} />
+          )}
         </li>
       ))}
     </ul>
@@ -549,10 +535,9 @@ function TimerFontSizeRow({
   )
 }
 
-// ─── Shape tool tiles (terrain line / rectangle / zone / … ) ──────────────
+// ─── Tactics tool tiles (shape / relationship / annotation tools) ─────────
 
-/** The five `shapes`-category tools, in display order. Each renders a settings
- *  tile whose popover carries the controls suited to that shape. */
+/** Shape tools in Tactics that render a settings popover. */
 type ShapeTileKind =
   | 'terrainLine'
   | 'carpetRect'
@@ -560,13 +545,67 @@ type ShapeTileKind =
   | 'formationArea'
   | 'visionCone'
 
-const SHAPE_TILE_KINDS: readonly ShapeTileKind[] = [
-  'terrainLine',
+type TacticsTileKind =
+  | ShapeTileKind
+  | 'manMark'
+  | 'movePlayer'
+  | 'text'
+  | 'timer'
+
+/** Stable product order for the merged Shapes + Analysis category. */
+const TACTICS_TILE_KINDS: readonly TacticsTileKind[] = [
   'carpetRect',
   'zone',
   'formationArea',
+  'manMark',
+  'movePlayer',
   'visionCone',
+  'terrainLine',
+  'text',
+  'timer',
 ]
+
+function plainTacticsPreset(kind: 'movePlayer' | 'text'): Preset {
+  const descriptor = TOOLS[kind]
+  return {
+    id: descriptor.kind,
+    category: 'tactics',
+    kind: 'tool',
+    icon: descriptor.icon,
+    i18nKey: descriptor.i18nKey,
+    tool: descriptor.toolMode,
+  }
+}
+
+function TacticsTiles() {
+  return (
+    <>
+      {TACTICS_TILE_KINDS.map(kind => {
+        let tile: ReactNode
+        switch (kind) {
+          case 'carpetRect':
+          case 'zone':
+          case 'formationArea':
+          case 'visionCone':
+          case 'terrainLine':
+            tile = <ShapeToolSettingsTile kind={kind} />
+            break
+          case 'manMark':
+            tile = <RelationshipSettingsTile kind="manMark" />
+            break
+          case 'movePlayer':
+          case 'text':
+            tile = <PresetTile preset={plainTacticsPreset(kind)} />
+            break
+          case 'timer':
+            tile = <BasicToolSettingsTile tool="timer" />
+            break
+        }
+        return <li key={kind}>{tile}</li>
+      })}
+    </>
+  )
+}
 
 /** Fill-opacity presets offered by the area shapes (zone / rect / formation). */
 const FILL_OPACITY_PRESETS = [0.15, 0.25, 0.4] as const
@@ -623,7 +662,7 @@ function FillOpacityRow({
 }
 
 /**
- * A `shapes`-category tool tile (terrain line / pitch rectangle / zone /
+ * A shape-oriented Tactics tile (terrain line / pitch rectangle / zone /
  * formation area / vision cone). Like the arrow tiles it arms the tool and
  * drops a property popover — a colour row plus the control suited to the shape:
  * stroke width for the terrain line, fill opacity for the area shapes,
@@ -752,6 +791,15 @@ function ShapeToolSettingsTile({ kind }: { kind: ShapeTileKind }) {
               }
             />
           )}
+          {kind === 'formationArea' && (
+            <DistanceDisplayControl
+              showDistance={formation.showDistance}
+              onShowDistance={showDistance =>
+                useVfxStore.getState().setFormationDefault({ showDistance })
+              }
+              accent="sky"
+            />
+          )}
         </div>
       </PopoverContent>
     </Popover>
@@ -775,6 +823,7 @@ function ArrowShapeTile({ shape }: { shape: ArrowShape }) {
   const dashed = useVfxStore(s => s.defaults[shape].dashed)
   const width = useVfxStore(s => s.defaults[shape].width)
   const shine = useVfxStore(s => s.defaults[shape].shine)
+  const showDistance = useVfxStore(s => s.defaults[shape].showDistance)
 
   const active =
     shape === 'lob'
@@ -843,6 +892,8 @@ function ArrowShapeTile({ shape }: { shape: ArrowShape }) {
               useVfxStore.getState().setArrowDefault(shape, { width: w })
             }
             accent="sky"
+            // Lob is always single-headed — no arrowhead control.
+            showHead={shape !== 'lob'}
           />
           <ArrowColorRow shape={shape} />
           <ShineControls
@@ -852,7 +903,89 @@ function ArrowShapeTile({ shape }: { shape: ArrowShape }) {
             }
             accent="sky"
           />
+          <DistanceDisplayControl
+            showDistance={showDistance}
+            onShowDistance={show =>
+              useVfxStore
+                .getState()
+                .setArrowDefault(shape, { showDistance: show })
+            }
+            accent="sky"
+          />
         </div>
+      </PopoverContent>
+    </Popover>
+  )
+}
+
+type RelationshipToolKind = 'linkedRings' | 'manMark'
+
+/** Linked Rings and Man Marking gain a compact property popover whose final
+ * row mirrors the Basic Arrow distance control. */
+function RelationshipSettingsTile({ kind }: { kind: RelationshipToolKind }) {
+  const { t } = useTranslation()
+  const [open, setOpen] = useState(false)
+  const selectedTool = useVfxStore(s => s.selectedTool)
+  const showDistance = useVfxStore(s =>
+    kind === 'linkedRings'
+      ? s.defaults.linkedRings.showDistance
+      : s.defaults.manMark.showDistance
+  )
+  const descriptor = TOOLS[kind]
+  const Icon = descriptor.icon
+  const label = t(descriptor.i18nKey)
+  const active = selectedTool === descriptor.toolMode
+
+  const onTileClick = () => {
+    useVfxStore.getState().setTool(descriptor.toolMode)
+    setOpen(true)
+  }
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          onClick={onTileClick}
+          aria-pressed={active}
+          title={label}
+          className={cn(
+            'group flex aspect-square w-full flex-col items-center justify-center gap-0.5 rounded-md border text-[9px] transition-colors',
+            active
+              ? 'border-sky-500/60 bg-sky-500/10 text-sky-200 shadow-[0_0_0_1px_rgba(56,189,248,0.18)_inset]'
+              : 'border-zinc-800 bg-zinc-900/60 text-zinc-300 hover:border-zinc-700 hover:bg-zinc-900 hover:text-zinc-100'
+          )}
+        >
+          <Icon
+            className={cn(
+              'h-4 w-4 transition-colors',
+              active
+                ? 'text-sky-300'
+                : 'text-zinc-400 group-hover:text-zinc-200'
+            )}
+          />
+          <span className="max-w-full truncate px-0.5 text-center leading-tight">
+            {label}
+          </span>
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        side="bottom"
+        align="start"
+        className="w-60 border-zinc-800 bg-zinc-900 text-zinc-100"
+      >
+        <DistanceDisplayControl
+          showDistance={showDistance}
+          onShowDistance={next => {
+            const store = useVfxStore.getState()
+            if (kind === 'linkedRings') {
+              store.setLinkedRingsDefault({ showDistance: next })
+            } else {
+              store.setManMarkDefault({ showDistance: next })
+            }
+          }}
+          accent="sky"
+        />
       </PopoverContent>
     </Popover>
   )
@@ -862,28 +995,18 @@ function PresetTile({ preset }: { preset: Preset }) {
   const { t } = useTranslation()
   const Icon = preset.icon
 
-  const isOverlayActive = useVfxToolStore(state =>
-    preset.kind === 'overlay' && preset.selector
-      ? preset.selector(state)
-      : false
-  )
   const selectedTool = useVfxStore(s => s.selectedTool)
   const spotlightVariant = useVfxStore(s => s.defaults.spotlight.variant)
   const isToolActive =
-    preset.kind === 'tool' &&
     preset.tool !== undefined &&
     selectedTool === preset.tool &&
     // Halo/Spotlight share the spotlight tool — only the tile whose variant is
     // armed reads as active.
     (preset.variant === undefined || spotlightVariant === preset.variant)
-  const active = isOverlayActive || isToolActive
+  const active = isToolActive
 
   const onClick = () => {
-    if (preset.kind === 'overlay' && preset.toggle) {
-      preset.toggle()
-      return
-    }
-    if (preset.kind === 'tool' && preset.tool) {
+    if (preset.tool) {
       const tool = preset.tool
       const store = useVfxStore.getState()
       if (preset.variant) store.setSpotlightVariant(preset.variant)

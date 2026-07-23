@@ -18,6 +18,17 @@ export function isDynamicEffect(effect: VfxEffect): boolean {
 }
 
 /**
+ * Whether the effect is a node chain (linked rings / formation area). These
+ * bind per node rather than through one anchor, so the toolbar's follow action
+ * pins every node at once instead of taking the single-track path.
+ */
+export function isChainEffect(
+  effect: VfxEffect
+): effect is Extract<VfxEffect, { kind: 'linkedRings' | 'formationArea' }> {
+  return effect.kind === 'linkedRings' || effect.kind === 'formationArea'
+}
+
+/**
  * Whether the "track" action applies to this effect — i.e. it can be anchored
  * to a player so it follows them. The three arrow shapes (`arrow`, `arrow3d`
  * carpet, `arc3d` lob) are treated as static telestration marks and never offer
@@ -27,13 +38,11 @@ export function isDynamicEffect(effect: VfxEffect): boolean {
  */
 export function isTrackableEffect(effect: VfxEffect): boolean {
   switch (effect.kind) {
-    // Text/zone/line/distance/magnifier/carpet all carry a free anchor; the
+    // Text/zone/magnifier/carpet all carry a free anchor; the
     // spotlight (and its Halo look) can sit statically or follow a player — all
     // offer the static↔track toggle like the magnifier.
     case 'text':
     case 'zone':
-    case 'line':
-    case 'distanceLine':
     case 'magnifier':
     case 'carpetRect':
     case 'spotlight':

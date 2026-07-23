@@ -27,7 +27,6 @@ export function translateEffect(
           end: shift(kf.end),
         })),
       }
-    case 'line':
     case 'arrow3d':
       return {
         ...effect,
@@ -46,8 +45,6 @@ export function translateEffect(
         source: shift(effect.source),
         target: shift(effect.target),
       }
-    case 'distanceLine':
-      return { ...effect, a: shift(effect.a), b: shift(effect.b) }
     case 'magnifier':
     case 'spotlight':
       return { ...effect, center: shift(effect.center) }
@@ -111,14 +108,10 @@ export function effectBoundsPx(
   const pts: Vec2Norm[] = []
   switch (effect.kind) {
     case 'arrow':
-    case 'line':
     case 'arrow3d':
     case 'arc3d':
       pts.push(effect.start, effect.end)
       if (effect.kind === 'arrow' && effect.mid) pts.push(effect.mid)
-      break
-    case 'distanceLine':
-      pts.push(effect.a, effect.b)
       break
     case 'carpetRect':
     case 'terrainLine':

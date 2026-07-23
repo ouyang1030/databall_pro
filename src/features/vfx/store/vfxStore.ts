@@ -3,6 +3,7 @@ import { devtools } from 'zustand/middleware'
 
 import { colorWithAlpha } from '../lib/hexColor'
 import { DEFAULT_ARROW_WIDTH } from '../lib/arrowStyle'
+import { isDynamicEffect } from '../lib/effectClassify'
 import { translateEffect } from '../lib/moveEffect'
 import { holdAtSourceMs, normalizeHolds } from '../lib/presentationTime'
 import type {
@@ -26,20 +27,14 @@ import type {
  * mousemove.
  */
 /**
- * Generic 2-point in-flight preview. Used by Arrow, Line and DistanceLine
+ * Generic 2-point in-flight preview. Used by Arrow and the pitch-aware
+ * two-point tools
  * — the canvas reads `kind` to decide which drawer to call for the
  * dashed preview overlay. Kept as one shape so we don't carry three
  * parallel preview slots through the store.
  */
 export interface TwoPointPreview {
-  kind:
-    | 'arrow'
-    | 'line'
-    | 'distanceLine'
-    | 'arrow3d'
-    | 'arc3d'
-    | 'carpetRect'
-    | 'terrainLine'
+  kind: 'arrow' | 'arrow3d' | 'arc3d' | 'carpetRect' | 'terrainLine'
   start: Vec2Norm
   end: Vec2Norm
 }
@@ -58,8 +53,9 @@ export interface ZoneDraft {
   cursor: Vec2Norm | null
 }
 
-/** In-progress "linked rings" chain: each click appends a node (a clicked
- *  player → bound, empty grass → static), Enter commits (≥2 nodes). */
+/** In-progress "linked rings" chain: each click appends a static node (snapped
+ *  to a clicked player's feet, but not bound — following is opted into later
+ *  via the toolbar's crosshair), Enter commits (≥2 nodes). */
 export interface LinkedRingsDraft {
   nodes: LinkedRingNode[]
   cursor: Vec2Norm | null
@@ -90,11 +86,6 @@ interface VfxState {
   selectedTool: VfxToolKind
   /** Currently highlighted effect for inspection / edit / delete. */
   selectedEffectId: string | null
-  /** Up to two player `trackId`s pinned (via the select tool) for a persistent
-   *  inter-player distance line; when exactly two are set and both are on
-   *  screen, that pair overrides the automatic closest-pair overlay. Session
-   *  state — not historised, not persisted. */
-  pinnedTrackIds: number[]
   /** While the man-mark tool is active: the defender's `trackId` after the first
    *  click, awaiting the attacker click. null = no pick in progress. Session
    *  state — cleared on tool change / clip switch. */
@@ -133,11 +124,13 @@ export interface ArrowShapeDefaults {
   dashed: boolean
   /** Animated flow marker for new arrows of this shape; null = off. */
   shine: ShineSpec | null
+  /** Calibrated endpoint-distance label for new arrows of this shape. */
+  showDistance: boolean
 }
 
 export interface VfxDefaults {
   /** Shared base colour for the tools that don't own a per-kind colour bag —
-   *  text / line / magnifier / linkedRings / distanceLine — stored as
+   *  text / magnifier / linkedRings — stored as
    *  `#rrggbb`. Arrow tools and the five `shapes` tools each keep their own
    *  colour in their per-kind bags below. */
   color: string
@@ -192,6 +185,8 @@ export interface VfxDefaults {
     color: string
     /** Fill alpha (0–1) of the enclosed polygon. */
     fillAlpha: number
+    /** Calibrated N−1 connector labels for new formation areas. */
+    showDistance: boolean
   }
   terrainLine: {
     /** Line `#rrggbb` colour. */
@@ -212,6 +207,12 @@ export interface VfxDefaults {
   linkedRings: {
     /** Per-node ring radius in pitch metres. */
     radiusM: number
+    /** Calibrated N−1 connector labels for new ring chains. */
+    showDistance: boolean
+  }
+  manMark: {
+    /** Calibrated defender-to-attacker label for new man markings. */
+    showDistance: boolean
   }
   /** Duration of an implicitly created freeze-frame hold, in presentation
    *  ms. Applied when drawing while paused spawns a new hold. */
@@ -251,6 +252,20 @@ interface VfxActions {
    * land in ONE history snapshot so a single ⌘Z reverts the whole gesture.
    */
   addEffect: (effect: VfxEffect, opts?: { holdAtMs?: number }) => void
+  /** Bind an effect to a player, starting the follow at `atMs`. */
+  bindEffectToTrack: (id: string, trackId: number, atMs?: number) => void
+  /**
+   * Re-pin a node chain (linked rings / formation area) node-by-node: entry `i`
+   * is the player `trackId` node `i` should follow, or undefined to leave it
+   * static at `centers[i]`. This is the chain's follow/static toggle — with any
+   * node pinned the effect goes dynamic, so it leaves its freeze hold and
+   * starts at `atMs`, exactly like `bindEffectToTrack`.
+   */
+  setChainNodeTracks: (
+    id: string,
+    nodes: readonly { center: Vec2Norm; trackId?: number }[],
+    atMs?: number
+  ) => void
   /** Change a hold's duration. Historised (spec: hold edits are undoable). */
   updateHoldDuration: (id: string, holdDurationMs: number) => void
   /** Delete a hold AND its attached effects as one undoable operation. */
@@ -258,10 +273,6 @@ interface VfxActions {
   removeEffect: (id: string) => void
   clearAll: () => void
   selectEffect: (id: string | null) => void
-  /** Toggle a player `trackId` in the pinned distance pair. Adding a third
-   *  drops the oldest (keep the two most-recent); clicking a pinned player
-   *  again removes it. */
-  togglePinnedTrack: (trackId: number) => void
   /** Set (or clear) the pending man-mark defender after the first click. */
   setManMarkPendingDefender: (trackId: number | null) => void
   /** Patch a specific effect by id; ignored if id missing or kind mismatches.
@@ -326,6 +337,10 @@ interface VfxActions {
   setCarpetRectDefault: (patch: Partial<VfxDefaults['carpetRect']>) => void
   /** Patch the formation-area remembered look (colour / fill opacity). */
   setFormationDefault: (patch: Partial<VfxDefaults['formationArea']>) => void
+  /** Patch the linked-rings remembered options. */
+  setLinkedRingsDefault: (patch: Partial<VfxDefaults['linkedRings']>) => void
+  /** Patch the man-marking remembered options. */
+  setManMarkDefault: (patch: Partial<VfxDefaults['manMark']>) => void
   /** Patch the terrain-line remembered look (colour / stroke width). */
   setTerrainLineDefault: (patch: Partial<VfxDefaults['terrainLine']>) => void
   /** Patch the vision-cone remembered look (colour). */
@@ -342,7 +357,6 @@ const initialState: VfxState = {
   activeArrowShape: 'straight',
   selectedTool: 'none',
   selectedEffectId: null,
-  pinnedTrackIds: [],
   manMarkPendingDefenderId: null,
   preview: null,
   zoneDraft: null,
@@ -358,6 +372,7 @@ const initialState: VfxState = {
       head: 'single',
       dashed: false,
       shine: null,
+      showDistance: false,
     },
     dribble: {
       color: '#facc15',
@@ -365,6 +380,7 @@ const initialState: VfxState = {
       head: 'single',
       dashed: false,
       shine: null,
+      showDistance: false,
     },
     lob: {
       color: '#facc15',
@@ -372,6 +388,7 @@ const initialState: VfxState = {
       head: 'single',
       dashed: false,
       shine: null,
+      showDistance: false,
     },
     freeForm: { color: '#facc15', width: DEFAULT_ARROW_WIDTH },
     timer: { color: '#facc15', fontSize: 28 },
@@ -381,13 +398,18 @@ const initialState: VfxState = {
     arrow3d: { shaftWidthM: 0.6 },
     arc3d: { arcHeightM: 5 },
     carpetRect: { color: '#facc15', fillAlpha: 0.25 },
-    formationArea: { color: '#facc15', fillAlpha: 0.25 },
+    formationArea: {
+      color: '#facc15',
+      fillAlpha: 0.25,
+      showDistance: false,
+    },
     // Thin + red by default (matches the reference offside/defensive line look).
     terrainLine: { color: '#ef4444', width: 2 },
     visionCone: { color: '#ef4444' },
     spotlight: { variant: 'ring', radiusM: 1.5 },
-    linkedRings: { radiusM: 1.5 },
-    defaultHoldMs: 5000,
+    linkedRings: { radiusM: 1.5, showDistance: false },
+    manMark: { showDistance: false },
+    defaultHoldMs: 3000,
   },
 }
 
@@ -404,6 +426,60 @@ function pushHistory(
   const next = [...state.past, snapshot]
   if (next.length > MAX_HISTORY) next.shift()
   return { past: next, future: [] }
+}
+
+/**
+ * Where a freshly-committed node chain (linked rings / formation area / vision
+ * cone) lands in time. A chain with any player-bound node is dynamic, so — like
+ * a track-bound effect in `addEffect` — it skips the freeze hold and starts on
+ * the frame it was drawn on instead of following from the top of the clip.
+ */
+function chainPlacement(
+  state: Pick<VfxState, 'holds' | 'defaults'>,
+  nodes: readonly LinkedRingNode[],
+  holdAtMs: number | undefined
+): {
+  target: HoldSegment | null
+  existing: HoldSegment | null
+  startMs?: number
+} {
+  if (nodes.some(n => n.trackId !== undefined)) {
+    return { target: null, existing: null, startMs: holdAtMs }
+  }
+  const existing =
+    holdAtMs !== undefined ? holdAtSourceMs(state.holds, holdAtMs) : null
+  const target: HoldSegment | null =
+    holdAtMs === undefined
+      ? null
+      : (existing ?? {
+          id: crypto.randomUUID(),
+          sourceMs: holdAtMs,
+          holdDurationMs: state.defaults.defaultHoldMs,
+        })
+  return { target, existing }
+}
+
+/**
+ * Holds that still have at least one drawing attached. A freeze hold exists to
+ * show its drawings, so once the last one leaves — deleted, or promoted onto
+ * the real timeline by binding it to a player — the hold would otherwise stall
+ * playback on a frame with nothing on it, with no UI left to remove it (the
+ * duration control lives on the effect's toolbar).
+ */
+function pruneOrphanHolds(
+  effects: readonly VfxEffect[],
+  holds: readonly HoldSegment[]
+): HoldSegment[] {
+  return holds.filter(h => effects.some(e => e.holdId === h.id))
+}
+
+/** Post-commit state for a click-out chain: drop the drawing tool and select
+ *  the new effect so its action bar (confirm / follow / delete) appears —
+ *  the same hand-off `addEffect` gives a drag-drawn effect. */
+function afterChainCommit(
+  id: string
+): Pick<VfxState, 'selectedTool' | 'selectedEffectId'> {
+  return { selectedTool: 'select', selectedEffectId: id }
 }
 
 export const useVfxStore = create<VfxState & VfxActions>()(
@@ -438,7 +514,6 @@ export const useVfxStore = create<VfxState & VfxActions>()(
           effects,
           holds: [],
           selectedEffectId: null,
-          pinnedTrackIds: [],
           manMarkPendingDefenderId: null,
           past: [],
           future: [],
@@ -451,7 +526,19 @@ export const useVfxStore = create<VfxState & VfxActions>()(
         }),
       addEffect: (effect, opts) =>
         set(s => {
-          const holdAtMs = opts?.holdAtMs
+          // A track-bound (following) effect must live on the real timeline so
+          // it can follow its player during playback. Never scope it to a
+          // freeze hold, where the frame — and the player — don't move (that
+          // made a bound spotlight vanish after the hold and never follow).
+          const dynamic = isDynamicEffect(effect)
+          const holdAtMs = dynamic ? undefined : opts?.holdAtMs
+          // A follow starts where the analyst created it: without a startMs the
+          // effect would be visible — and tracking — from the top of the clip,
+          // as if it had followed the player all along.
+          const placed =
+            dynamic && effect.startMs == null && opts?.holdAtMs != null
+              ? { ...effect, startMs: opts.holdAtMs }
+              : effect
           // Finishing an effect drops the drawing tool and switches to Select,
           // with the fresh effect highlighted so it's ready to nudge/edit —
           // analysts draw one thing at a time, then adjust it.
@@ -461,7 +548,7 @@ export const useVfxStore = create<VfxState & VfxActions>()(
           }
           if (holdAtMs === undefined) {
             return {
-              effects: [...s.effects, effect],
+              effects: [...s.effects, placed],
               ...afterDraw,
               ...pushHistory(s),
             }
@@ -508,13 +595,7 @@ export const useVfxStore = create<VfxState & VfxActions>()(
       removeEffect: id =>
         set(s => {
           const effects = s.effects.filter(e => e.id !== id)
-          // Drop a freeze-frame hold once its last drawing is gone — the hold's
-          // duration/delete UI now lives on the effect toolbar rather than a
-          // timeline block, so an orphaned hold would otherwise freeze playback
-          // with nothing to show and no way to remove it.
-          const holds = s.holds.filter(h =>
-            effects.some(e => e.holdId === h.id)
-          )
+          const holds = pruneOrphanHolds(effects, s.holds)
           return {
             effects,
             holds,
@@ -536,24 +617,58 @@ export const useVfxStore = create<VfxState & VfxActions>()(
           ...pushHistory(s),
         })),
       selectEffect: id => set({ selectedEffectId: id }),
-      togglePinnedTrack: trackId =>
-        set(s => {
-          if (s.pinnedTrackIds.includes(trackId)) {
-            return {
-              pinnedTrackIds: s.pinnedTrackIds.filter(t => t !== trackId),
-            }
-          }
-          // Keep the two most-recent (drop the oldest when a third arrives).
-          return { pinnedTrackIds: [...s.pinnedTrackIds, trackId].slice(-2) }
-        }),
       setManMarkPendingDefender: trackId =>
         set({ manMarkPendingDefenderId: trackId }),
       updateEffect: (id, patch) =>
-        set(s => ({
-          effects: s.effects.map(e =>
-            e.id === id ? ({ ...e, ...patch } as VfxEffect) : e
-          ),
-        })),
+        set(s => {
+          const effects = s.effects.map(e => {
+            if (e.id !== id) return e
+            const next = { ...e, ...patch } as VfxEffect
+            // Binding a player promotes the effect to the real timeline so it
+            // can follow during playback: detach it from any freeze hold, or it
+            // would only show for the hold's duration and never track motion.
+            if (patch.trackId !== undefined) next.holdId = undefined
+            return next
+          })
+          return { effects, holds: pruneOrphanHolds(effects, s.holds) }
+        }),
+      bindEffectToTrack: (id, trackId, atMs) =>
+        set(s => {
+          const effects = s.effects.map(e => {
+            if (e.id !== id) return e
+            // Binding promotes the effect to the real timeline (see
+            // `updateEffect`) AND pins the follow's first frame: a follow only
+            // tracks forward from where the analyst bound it, so an effect that
+            // had no start bound gets one now instead of retroactively
+            // following the player from the top of the clip.
+            const next = { ...e, trackId, holdId: undefined } as VfxEffect
+            if (next.startMs == null && atMs != null) next.startMs = atMs
+            return next
+          })
+          return { effects, holds: pruneOrphanHolds(effects, s.holds) }
+        }),
+      setChainNodeTracks: (id, nodes, atMs) =>
+        set(s => {
+          const effects = s.effects.map(e => {
+            if (e.id !== id) return e
+            if (e.kind !== 'linkedRings' && e.kind !== 'formationArea') return e
+            const next = {
+              ...e,
+              nodes: nodes.map(n =>
+                n.trackId === undefined
+                  ? { center: n.center }
+                  : { center: n.center, trackId: n.trackId }
+              ),
+            }
+            if (!next.nodes.some(n => n.trackId !== undefined)) return next
+            // Same promotion as `bindEffectToTrack`: a chain that follows
+            // players must live on the real timeline, from this frame on.
+            next.holdId = undefined
+            if (next.startMs == null && atMs != null) next.startMs = atMs
+            return next
+          })
+          return { effects, holds: pruneOrphanHolds(effects, s.holds) }
+        }),
       moveEffectBy: (id, dx, dy) =>
         set(s => ({
           effects: s.effects.map(e =>
@@ -633,23 +748,23 @@ export const useVfxStore = create<VfxState & VfxActions>()(
           if (!s.linkedRingsDraft || s.linkedRingsDraft.nodes.length < 2) {
             return s
           }
-          const existing =
-            holdAtMs !== undefined ? holdAtSourceMs(s.holds, holdAtMs) : null
-          const target: HoldSegment | null =
-            holdAtMs === undefined
-              ? null
-              : (existing ?? {
-                  id: crypto.randomUUID(),
-                  sourceMs: holdAtMs,
-                  holdDurationMs: s.defaults.defaultHoldMs,
-                })
+          const nodes = s.linkedRingsDraft.nodes.map(n => ({ ...n }))
+          const { target, existing, startMs } = chainPlacement(
+            s,
+            nodes,
+            holdAtMs
+          )
           const effect: LinkedRingsEffect = {
             id: crypto.randomUUID(),
             kind: 'linkedRings',
-            nodes: s.linkedRingsDraft.nodes.map(n => ({ ...n })),
+            nodes,
             ...(target ? { holdId: target.id } : {}),
+            ...(startMs !== undefined ? { startMs } : {}),
             color: s.defaults.color,
             radiusM: s.defaults.linkedRings.radiusM,
+            ...(s.defaults.linkedRings.showDistance
+              ? { showDistance: true }
+              : {}),
           }
           return {
             effects: [...s.effects, effect],
@@ -658,6 +773,7 @@ export const useVfxStore = create<VfxState & VfxActions>()(
                 ? normalizeHolds([...s.holds, target])
                 : s.holds,
             linkedRingsDraft: null,
+            ...afterChainCommit(effect.id),
             ...pushHistory(s),
           }
         }),
@@ -666,27 +782,27 @@ export const useVfxStore = create<VfxState & VfxActions>()(
           if (!s.linkedRingsDraft || s.linkedRingsDraft.nodes.length < 3) {
             return s
           }
-          const existing =
-            holdAtMs !== undefined ? holdAtSourceMs(s.holds, holdAtMs) : null
-          const target: HoldSegment | null =
-            holdAtMs === undefined
-              ? null
-              : (existing ?? {
-                  id: crypto.randomUUID(),
-                  sourceMs: holdAtMs,
-                  holdDurationMs: s.defaults.defaultHoldMs,
-                })
+          const nodes = s.linkedRingsDraft.nodes.map(n => ({ ...n }))
+          const { target, existing, startMs } = chainPlacement(
+            s,
+            nodes,
+            holdAtMs
+          )
           const effect: FormationAreaEffect = {
             id: crypto.randomUUID(),
             kind: 'formationArea',
-            nodes: s.linkedRingsDraft.nodes.map(n => ({ ...n })),
+            nodes,
             ...(target ? { holdId: target.id } : {}),
+            ...(startMs !== undefined ? { startMs } : {}),
             color: s.defaults.formationArea.color,
             fill: colorWithAlpha(
               s.defaults.formationArea.color,
               s.defaults.formationArea.fillAlpha
             ),
             radiusM: s.defaults.linkedRings.radiusM,
+            ...(s.defaults.formationArea.showDistance
+              ? { showDistance: true }
+              : {}),
           }
           return {
             effects: [...s.effects, effect],
@@ -695,6 +811,7 @@ export const useVfxStore = create<VfxState & VfxActions>()(
                 ? normalizeHolds([...s.holds, target])
                 : s.holds,
             linkedRingsDraft: null,
+            ...afterChainCommit(effect.id),
             ...pushHistory(s),
           }
         }),
@@ -730,6 +847,7 @@ export const useVfxStore = create<VfxState & VfxActions>()(
                 ? normalizeHolds([...s.holds, target])
                 : s.holds,
             linkedRingsDraft: null,
+            ...afterChainCommit(effect.id),
             ...pushHistory(s),
           }
         }),
@@ -796,6 +914,20 @@ export const useVfxStore = create<VfxState & VfxActions>()(
           defaults: {
             ...s.defaults,
             formationArea: mergeFill(s.defaults.formationArea, patch),
+          },
+        })),
+      setLinkedRingsDefault: patch =>
+        set(s => ({
+          defaults: {
+            ...s.defaults,
+            linkedRings: { ...s.defaults.linkedRings, ...patch },
+          },
+        })),
+      setManMarkDefault: patch =>
+        set(s => ({
+          defaults: {
+            ...s.defaults,
+            manMark: { ...s.defaults.manMark, ...patch },
           },
         })),
       setTerrainLineDefault: patch =>
@@ -868,6 +1000,7 @@ export function makeArrowFromPreview(preview: ArrowPreview): ArrowEffect {
     dashed: d.dashed,
     wavy: activeArrowShape === 'dribble',
     ...(d.shine ? { shine: d.shine } : {}),
+    ...(d.showDistance ? { showDistance: true } : {}),
   }
 }
 

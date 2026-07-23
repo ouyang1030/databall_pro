@@ -9,7 +9,7 @@ export const manMarkTool: VfxToolDescriptor<ManMarkEffect> = {
   toolMode: 'manMark',
   icon: Users,
   i18nKey: 'telestration.vfx.manMark',
-  category: 'analysis',
+  category: 'tactics',
 
   draw: drawManMark,
 

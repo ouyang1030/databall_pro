@@ -23,7 +23,7 @@ import type { Vec2Norm, VfxEffect, VfxToolKind } from '../types'
 
 /** Categories used by RightPanel preset library. Kept here so descriptor
  *  files own their category — RightPanel just groups by it. */
-export type VfxToolCategory = 'basic' | 'common' | 'analysis' | 'shapes'
+export type VfxToolCategory = 'basic' | 'common' | 'tactics'
 
 /** Inputs the selection-outline renderer might want. Most tools ignore
  *  the extras; text and Timer need `textBboxes` because measurement happens

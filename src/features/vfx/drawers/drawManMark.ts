@@ -2,6 +2,8 @@ import type { Detection, ManMarkEffect, Vec2Norm } from '../types'
 import type { VideoOverlayDimensions } from '../components/VideoOverlay'
 import { detectionFeet } from '../lib/fieldPosition'
 import type { EffectDrawer } from './types'
+import { drawSegmentDistanceLabels } from './drawSegmentDistanceLabels'
+import type { TrackFollowAnchor } from '../lib/trackFollow'
 
 /** Defender ring — blue (marker). */
 const DEFENDER_FILL = 'rgba(37, 99, 235, 0.28)'
@@ -24,6 +26,32 @@ function detById(
         d.trackId === trackId && (d.cls === 'player' || d.cls === 'goalkeeper')
     ) ?? null
   )
+}
+
+export interface ResolvedManMarkPlayer extends TrackFollowAnchor {
+  bboxWNorm: number
+}
+
+/** Resolve a man-mark endpoint at the exact playback time. Once that resolver
+ * is available, a null result is authoritative and never falls back to a stale
+ * sampled detection. */
+export function resolveManMarkPlayer(
+  detections: readonly Detection[],
+  trackId: number,
+  trackAnchorAt?: (trackId: number) => TrackFollowAnchor | null
+): ResolvedManMarkPlayer | null {
+  const detection = detById(detections, trackId)
+  if (trackAnchorAt) {
+    const anchor = trackAnchorAt(trackId)
+    return anchor ? { ...anchor, bboxWNorm: detection?.bbox[2] ?? 0.025 } : null
+  }
+  return detection
+    ? {
+        feet: detectionFeet(detection),
+        opacity: 1,
+        bboxWNorm: detection.bbox[2],
+      }
+    : null
 }
 
 /** A foot-anchored ellipse (perspective-squashed) matching the auto-halo look. */
@@ -50,20 +78,31 @@ function halo(
 
 /**
  * Man-marking pair: a blue ring at the defender's feet, a red ring at the
- * attacker's feet, and a line between them — all resolved from the current
- * frame's tracking detections so the whole thing follows the two players. If
- * either track is missing this frame, nothing is drawn (avoids a stale overlay).
+ * attacker's feet, and a line between them — all resolved from exact-time
+ * interpolated tracking anchors. Both endpoints fade through brief gaps and
+ * hide together once either track is unavailable past grace.
  */
 export const drawManMark: EffectDrawer<ManMarkEffect> = (ctx, effect, dctx) => {
-  const defender = detById(dctx.detections, effect.defenderTrackId)
-  const attacker = detById(dctx.detections, effect.attackerTrackId)
-  if (!defender || !attacker) return
+  const defenderAnchor = resolveManMarkPlayer(
+    dctx.detections,
+    effect.defenderTrackId,
+    dctx.trackAnchorAt
+  )
+  const attackerAnchor = resolveManMarkPlayer(
+    dctx.detections,
+    effect.attackerTrackId,
+    dctx.trackAnchorAt
+  )
+  if (!defenderAnchor || !attackerAnchor) return
 
-  const dFeet = detectionFeet(defender)
-  const aFeet = detectionFeet(attacker)
+  const dFeet = defenderAnchor.feet
+  const aFeet = attackerAnchor.feet
+  const pairOpacity = Math.min(defenderAnchor.opacity, attackerAnchor.opacity)
+  if (pairOpacity <= 0) return
   const { dims } = dctx
 
   ctx.save()
+  ctx.globalAlpha *= pairOpacity
   ctx.lineJoin = 'round'
   ctx.lineCap = 'round'
 
@@ -85,9 +124,31 @@ export const drawManMark: EffectDrawer<ManMarkEffect> = (ctx, effect, dctx) => {
   ctx.lineTo(ax, ay)
   ctx.stroke()
 
-  halo(ctx, dFeet, defender.bbox[2], dims, DEFENDER_FILL, DEFENDER_STROKE)
-  halo(ctx, aFeet, attacker.bbox[2], dims, ATTACKER_FILL, ATTACKER_STROKE)
+  halo(
+    ctx,
+    dFeet,
+    defenderAnchor.bboxWNorm,
+    dims,
+    DEFENDER_FILL,
+    DEFENDER_STROKE
+  )
+  halo(
+    ctx,
+    aFeet,
+    attackerAnchor.bboxWNorm,
+    dims,
+    ATTACKER_FILL,
+    ATTACKER_STROKE
+  )
   ctx.restore()
+
+  if (effect.showDistance) {
+    drawSegmentDistanceLabels(
+      ctx,
+      [{ a: dFeet, b: aFeet, opacity: pairOpacity }],
+      dctx
+    )
+  }
 }
 
 /** Standalone helper for the in-progress preview: a lone defender ring while the

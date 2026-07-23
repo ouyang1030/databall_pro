@@ -10,7 +10,7 @@ export const carpetRectTool: VfxToolDescriptor<CarpetRectEffect> = {
   toolMode: 'carpetRect',
   icon: Square,
   i18nKey: 'telestration.vfx.carpetRect',
-  category: 'shapes',
+  category: 'tactics',
 
   draw: drawCarpetRect,
 

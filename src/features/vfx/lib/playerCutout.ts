@@ -3,7 +3,6 @@ import { detectionFeet } from './fieldPosition'
 import { hitTestVisiblePlayerAt } from './trackAnchor'
 
 const CUTOUT_CACHE_LIMIT = 64
-const CUTOUT_CAPTURE_SCALE = 2
 const cutoutCache = new Map<string, CanvasImageSource>()
 const pendingLoads = new Map<string, Promise<void>>()
 
@@ -13,6 +12,20 @@ export interface PlayerCutoutCapture {
   anchor: Vec2Norm
 }
 
+export interface PlayerMatteBounds {
+  left: number
+  top: number
+  right: number
+  bottom: number
+}
+
+export interface PlayerCaptureRect {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
 export type MovePlayerDraftResult =
   | { status: 'no-player' }
   | { status: 'capture-failed' }
@@ -20,6 +33,28 @@ export type MovePlayerDraftResult =
 
 function clamp01(value: number): number {
   return Math.max(0, Math.min(1, value))
+}
+
+/** Snap the padded detection crop to the decoded video's native pixel grid. */
+export function playerCaptureRect(
+  bbox: BBoxNorm,
+  videoWidth: number,
+  videoHeight: number
+): PlayerCaptureRect | null {
+  const [bx, by, bw, bh] = bbox
+  if (videoWidth <= 0 || videoHeight <= 0 || bw <= 0 || bh <= 0) return null
+  const x = Math.max(0, Math.floor(clamp01(bx - bw * 0.3) * videoWidth))
+  const y = Math.max(0, Math.floor(clamp01(by - bh * 0.16) * videoHeight))
+  const right = Math.min(
+    videoWidth,
+    Math.ceil(clamp01(bx + bw * 1.3) * videoWidth)
+  )
+  const bottom = Math.min(
+    videoHeight,
+    Math.ceil(clamp01(by + bh * 1.08) * videoHeight)
+  )
+  if (right <= x || bottom <= y) return null
+  return { x, y, width: right - x, height: bottom - y }
 }
 
 function smoothstep(edge0: number, edge1: number, value: number): number {
@@ -80,12 +115,14 @@ function isPitchBackgroundCandidate(
 export function keyPitchPixels(
   pixels: Uint8ClampedArray,
   width: number,
-  height: number
+  height: number,
+  subjectBounds?: PlayerMatteBounds
 ): void {
   if (width <= 0 || height <= 0 || pixels.length < width * height * 4) return
   const count = width * height
   const candidates = new Uint8Array(count)
   const background = new Uint8Array(count)
+  const protectedForeground = new Uint8Array(count)
   const queue = new Int32Array(count)
   let queueStart = 0
   let queueEnd = 0
@@ -98,14 +135,49 @@ export function keyPitchPixels(
 
   for (let pixel = 0; pixel < count; pixel++) {
     const offset = pixel * 4
-    candidates[pixel] = isPitchBackgroundCandidate(
-      pixels[offset] ?? 0,
-      pixels[offset + 1] ?? 0,
-      pixels[offset + 2] ?? 0,
-      pixels[offset + 3] ?? 0
-    )
-      ? 1
-      : 0
+    const red = pixels[offset] ?? 0
+    const green = pixels[offset + 1] ?? 0
+    const blue = pixels[offset + 2] ?? 0
+    const alpha = pixels[offset + 3] ?? 0
+    let candidate = isPitchBackgroundCandidate(red, green, blue, alpha)
+
+    if (candidate && subjectBounds) {
+      const x = pixel % width
+      const y = Math.floor(pixel / width)
+      const insideSubject =
+        x >= subjectBounds.left &&
+        x <= subjectBounds.right &&
+        y >= subjectBounds.top &&
+        y <= subjectBounds.bottom
+      if (insideSubject) {
+        const max = Math.max(red, green, blue)
+        const min = Math.min(red, green, blue)
+        const neutralKit = max >= 80 && max - min <= 48
+        const subjectWidth = Math.max(
+          1,
+          subjectBounds.right - subjectBounds.left
+        )
+        const subjectHeight = Math.max(
+          1,
+          subjectBounds.bottom - subjectBounds.top
+        )
+        const relX = (x - subjectBounds.left) / subjectWidth
+        const relY = (y - subjectBounds.top) / subjectHeight
+        const torsoCore =
+          relX >= 0.18 && relX <= 0.82 && relY >= 0.06 && relY <= 0.62
+        // A white/red striped shirt was previously treated as a painted pitch
+        // line and flood-filled away, leaving only dark shorts at the target.
+        // Detection bounds provide the missing semantic prior: neutral kit is
+        // foreground anywhere inside the player box; green kit is protected
+        // through the central torso where it would otherwise connect directly
+        // to the surrounding grass.
+        if (neutralKit || torsoCore) {
+          candidate = false
+          protectedForeground[pixel] = 1
+        }
+      }
+    }
+    candidates[pixel] = candidate ? 1 : 0
   }
 
   for (let x = 0; x < width; x++) {
@@ -140,6 +212,7 @@ export function keyPitchPixels(
         pixels[offset + 3] = 0
         continue
       }
+      if (protectedForeground[pixel]) continue
 
       let backgroundNeighbours = 0
       for (let dy = -1; dy <= 1; dy++) {
@@ -161,7 +234,10 @@ export function keyPitchPixels(
       if (backgroundNeighbours === 0) continue
 
       const alpha = pixels[offset + 3] ?? 0
-      const feather = Math.max(0.58, 1 - backgroundNeighbours * 0.065)
+      // Soften only a thin silhouette rim, and keep even the outermost edge
+      // fairly opaque (floor 0.82, gentle slope) so a thin player reads solid
+      // instead of washing out to a faint, see-through cut-out.
+      const feather = Math.max(0.9, 1 - backgroundNeighbours * 0.025)
       pixels[offset + 3] = Math.round(alpha * feather)
 
       // Suppress reflected pitch colour only on the newly exposed silhouette
@@ -171,6 +247,49 @@ export function keyPitchPixels(
       const blue = pixels[offset + 2] ?? 0
       const neutralGreen = Math.max(red, blue) * 1.12 + 10
       if (green > neutralGreen) pixels[offset + 1] = Math.round(neutralGreen)
+    }
+  }
+}
+
+/**
+ * Apply a restrained unsharp mask to opaque foreground only. Far-away players
+ * contain very few source pixels, so the matte can be clean while the stored
+ * shirt/face detail still looks soft. Alpha is deliberately untouched and
+ * transparent pitch pixels never contribute to the neighbourhood average.
+ */
+export function sharpenPlayerForeground(
+  pixels: Uint8ClampedArray,
+  width: number,
+  height: number,
+  amount = 0.8
+): void {
+  if (width < 3 || height < 3 || pixels.length < width * height * 4) return
+  const source = new Uint8ClampedArray(pixels)
+  const neighbours = [
+    [-1, 0],
+    [1, 0],
+    [0, -1],
+    [0, 1],
+  ] as const
+
+  for (let y = 1; y < height - 1; y++) {
+    for (let x = 1; x < width - 1; x++) {
+      const offset = (y * width + x) * 4
+      if ((source[offset + 3] ?? 0) < 96) continue
+      for (let channel = 0; channel < 3; channel++) {
+        let sum = 0
+        let count = 0
+        for (const [dx, dy] of neighbours) {
+          const neighbour = ((y + dy) * width + x + dx) * 4
+          if ((source[neighbour + 3] ?? 0) < 96) continue
+          sum += source[neighbour + channel] ?? 0
+          count++
+        }
+        if (count < 2) continue
+        const center = source[offset + channel] ?? 0
+        const sharpened = center + (center - sum / count) * amount
+        pixels[offset + channel] = Math.max(0, Math.min(255, sharpened))
+      }
     }
   }
 }
@@ -188,9 +307,10 @@ function rememberCutout(dataUrl: string, source: CanvasImageSource): void {
 /**
  * Capture one detected player from the currently displayed video frame. The
  * tight bbox gets generous padding for limbs, then an edge-connected pitch
- * matte is computed before the PNG is embedded in the effect payload. Capture
- * at 2× resolution gives the feathered silhouette enough samples to remain
- * smooth when the analyst moves it to a more prominent part of the frame.
+ * matte is computed before the PNG is embedded in the effect payload. The crop
+ * stays on the decoded video's native pixel grid. Artificially
+ * upscaling before keying adds no detail and causes a second interpolation
+ * when the cutout is composited, which made distant players visibly soft.
  */
 export function capturePlayerCutout(
   video: HTMLVideoElement,
@@ -202,26 +322,21 @@ export function capturePlayerCutout(
     return null
 
   const [bx, by, bw, bh] = bbox
-  if (bw <= 0 || bh <= 0) return null
-  const left = clamp01(bx - bw * 0.3)
-  const top = clamp01(by - bh * 0.16)
-  const right = clamp01(bx + bw * 1.3)
-  const bottom = clamp01(by + bh * 1.08)
-  const sourceX = left * videoWidth
-  const sourceY = top * videoHeight
-  const sourceWidth = (right - left) * videoWidth
-  const sourceHeight = (bottom - top) * videoHeight
-  if (sourceWidth < 1 || sourceHeight < 1) return null
+  const crop = playerCaptureRect(bbox, videoWidth, videoHeight)
+  if (!crop) return null
+  const sourceX = crop.x
+  const sourceY = crop.y
+  const sourceWidth = crop.width
+  const sourceHeight = crop.height
 
   const canvas = document.createElement('canvas')
-  canvas.width = Math.max(1, Math.round(sourceWidth * CUTOUT_CAPTURE_SCALE))
-  canvas.height = Math.max(1, Math.round(sourceHeight * CUTOUT_CAPTURE_SCALE))
+  canvas.width = sourceWidth
+  canvas.height = sourceHeight
   const ctx = canvas.getContext('2d', { willReadFrequently: true })
   if (!ctx) return null
 
   try {
-    ctx.imageSmoothingEnabled = true
-    ctx.imageSmoothingQuality = 'high'
+    ctx.imageSmoothingEnabled = false
     ctx.drawImage(
       video,
       sourceX,
@@ -234,7 +349,14 @@ export function capturePlayerCutout(
       canvas.height
     )
     const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height)
-    keyPitchPixels(imageData.data, canvas.width, canvas.height)
+    keyPitchPixels(imageData.data, canvas.width, canvas.height, {
+      left: ((bx * videoWidth - sourceX) / sourceWidth) * canvas.width,
+      top: ((by * videoHeight - sourceY) / sourceHeight) * canvas.height,
+      right: (((bx + bw) * videoWidth - sourceX) / sourceWidth) * canvas.width,
+      bottom:
+        (((by + bh) * videoHeight - sourceY) / sourceHeight) * canvas.height,
+    })
+    sharpenPlayerForeground(imageData.data, canvas.width, canvas.height)
     ctx.putImageData(imageData, 0, 0)
     const dataUrl = canvas.toDataURL('image/png')
     const feetX = (bx + bw / 2) * videoWidth

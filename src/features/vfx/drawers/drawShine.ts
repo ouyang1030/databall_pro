@@ -12,7 +12,11 @@ export const SHINE_PERIOD_MS = 2800
  */
 export function shinePhase(nowMs: number): number {
   const linear = (nowMs % SHINE_PERIOD_MS) / SHINE_PERIOD_MS
-  return 0.5 - 0.5 * Math.cos(Math.PI * linear)
+  // Cubic ease-in-out makes the speed change unmistakable: it lingers near
+  // the tail, accelerates through the middle, then settles into the head.
+  return linear < 0.5
+    ? 4 * linear * linear * linear
+    : 1 - Math.pow(-2 * linear + 2, 3) / 2
 }
 
 export interface ShineTrailSample {
@@ -64,7 +68,7 @@ export function drawShineTrail(
 }
 
 /**
- * Draw the shine marker (a glowing circle or square) at a screen point. Sized
+ * Draw the shine marker (a glowing circle) at a screen point. Sized
  * relative to the stroke width; a soft glow (shadow) sells the "shine". The
  * marker travels along the shaft via the caller's phase → point mapping.
  */
@@ -81,7 +85,7 @@ export function drawShineMarker(
   // stroke width (not a multiple of it) so the marker reads as a bead riding
   // the line rather than a blob swallowing it. A small floor keeps hairline
   // strokes from losing the marker entirely.
-  const r = Math.max(width * 0.9, 2.5)
+  const r = shineMarkerRadius(width, spec)
   ctx.save()
   const inheritedAlpha = ctx.globalAlpha
   const clampedIntensity = Math.max(0, Math.min(1, intensity))
@@ -90,21 +94,19 @@ export function drawShineMarker(
   ctx.shadowBlur = r * 2.2
   ctx.fillStyle = spec.color
   ctx.globalAlpha = inheritedAlpha * 0.95 * clampedIntensity
-  if (spec.shape === 'square') {
-    ctx.fillRect(x - r, y - r, r * 2, r * 2)
-    // A second, tighter pass brightens the core for a crisp centre.
-    ctx.shadowBlur = 0
-    ctx.globalAlpha = inheritedAlpha * clampedIntensity
-    ctx.fillRect(x - r * 0.5, y - r * 0.5, r, r)
-  } else {
-    ctx.beginPath()
-    ctx.arc(x, y, r, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.shadowBlur = 0
-    ctx.globalAlpha = inheritedAlpha * clampedIntensity
-    ctx.beginPath()
-    ctx.arc(x, y, r * 0.5, 0, Math.PI * 2)
-    ctx.fill()
-  }
+  ctx.beginPath()
+  ctx.arc(x, y, r, 0, Math.PI * 2)
+  ctx.fill()
+  // A second, tighter pass brightens the core for a crisp centre.
+  ctx.shadowBlur = 0
+  ctx.globalAlpha = inheritedAlpha * clampedIntensity
+  ctx.beginPath()
+  ctx.arc(x, y, r * 0.5, 0, Math.PI * 2)
+  ctx.fill()
   ctx.restore()
+}
+
+/** Pure sizing helper shared with tests and specialized arrow composites. */
+export function shineMarkerRadius(width: number, spec: ShineSpec): number {
+  return Math.max(width * 0.6, 2) * (spec.scale ?? 1)
 }

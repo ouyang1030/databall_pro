@@ -31,10 +31,16 @@ does not advance until source playback resumes. Preview, scrubbing and burn-in
 export all use this same calculation.
 
 The Analysis **Move Player** effect is also deliberately static. Creation crops
-the detected player's current bbox at 2× resolution, grows an edge-connected
-matte through grass and painted-line colours, then feathers and de-spills the
-silhouette before embedding the resulting PNG data URL with normalized crop
-size/feet anchor. The drawer never samples a later video frame. Persisted
+the detected player's current bbox on the decoded video's native pixel grid,
+grows an edge-connected matte through grass and painted-line colours, then feathers and de-spills the
+silhouette. The detection bbox protects neutral kit and the central torso from
+the background flood, preventing white shirts from being mistaken for pitch
+lines. A foreground-only unsharp pass restores local detail without changing
+the matte; the drawer disables a second smoothing pass so distant players keep
+their real source-pixel definition. The PNG data URL is embedded with normalized
+crop size/feet anchor. The drawer constructs a forced-shine Basic straight
+arrow at 80% nominal width, with a compact marker and slow-fast-slow sweep, that
+stops at the cutout's visible boundary and never samples a later video frame. Persisted
 images decode into a small bounded cache on clip load, and burn-in export
 primes that cache before its synchronous PNG-sequence draw loop. PNG-only
 runtime validation prevents the embedded asset field from loading remote or

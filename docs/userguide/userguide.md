@@ -530,37 +530,47 @@ video on export so the output matches what you see in the preview.
 
 ### The effect library
 
-The right-hand panel groups effects into four tabs. Pick a tile, then click or
+The right-hand panel groups effects into three sections. Pick a tile, then click or
 drag on the video to place the effect; use **Select** to move or edit it, and
 each effect's floating toolbar / properties panel exposes its settings.
 
 - **Basic**
   - **Arrow** — a solid or dashed line with a single arrowhead (or none) and
     thin / medium / thick width; drag its bend handle to curve it. An optional
-    travelling **Shine** highlight (circle or square) rides along the path.
+    travelling **Shine** highlight rides along the path. Enable **Show
+    distance** in the property popover to add the calibrated endpoint distance
+    in a black pill above the path midpoint; a diagonal white shine sweeps
+    across the pill during preview, freezes and export.
   - **Dribble** — a separate tile that draws a dribble-style arrow path.
   - **Lob arrow (3D arc)** — an arc that rises over the pitch for aerial passes
-    and crosses, with an adjustable shaft width in metres (uses calibration).
+    and crosses (always single-headed), with an adjustable shaft width in metres
+    (uses calibration).
   - **Free form** — hold and drag to draw a freehand stroke; its popover sets the
     colour and stroke width used by new strokes.
-  - **Timer** — a stopwatch placed on the video (see below).
 - **Common**
   - **Halo** / **Spotlight** — a highlight ring (Halo) or ring-plus-beam
     (Spotlight) on a player; it can sit statically or follow a clicked player.
   - **Linked rings** — connected player rings for marking a group or line.
+    Enable **Show distance** to label every visible consecutive connector; if
+    the rings follow players, the calibrated values update continuously.
   - **Magnifier** — a zoom lens with adjustable zoom factor and radius.
-- **Shapes** (projected onto the pitch, so they need clip calibration)
-  - **Zone** — a filled area with adjustable fill opacity.
+- **Tactics** (shown in the following order)
   - **Pitch rectangle** — a rectangle laid flat on the pitch surface.
-  - **Formation area** — an area highlighting a block of the formation.
+  - **Zone** — a filled area with adjustable fill opacity.
+  - **Formation area** — an area highlighting a block of the formation. Its
+    optional distance display labels the N−1 visible connector edges, not the
+    invisible closing edge of the filled polygon.
+  - **Man-marking** — links a marker to the player being marked. Enable **Show
+    distance** before creating it to add a continuously updated calibrated
+    defender-to-attacker measurement.
+  - **Move player** — drag a detected player to a proposed position (see below).
   - **Vision cone** — a player's field-of-view cone.
   - **Terrain line** — a line drawn along the pitch surface.
-- **Analysis**
-  - **Distance** — toggles an automatic inter-player distance overlay; the
-    **Distance line** / **Line** tools measure between two points you place.
-  - **Man-marking** — links a marker to the player being marked.
-  - **Move player** — drag a detected player to a proposed position (see below).
   - **Text** — a text label; type it and press Enter to save.
+  - **Timer** — a stopwatch placed on the video (see below).
+
+Pitch rectangle, Zone, Formation area, Vision cone and Terrain line are
+projected onto the pitch and therefore require clip calibration.
 
 ### Player tracking (follow)
 
@@ -569,12 +579,12 @@ toolbar. If the clip has not been tracked yet, pressing it starts AI tracking
 and shows frame progress over the video. When it finishes, click the player to
 bind the effect; it then interpolates between tracking frames and holds brief
 detection gaps for up to 500 ms instead of flickering. Pressing the tracking
-button again removes the binding. Pitch-projected effects (Shapes, Lob arrow,
-Distance) require the clip to be calibrated first.
+button again removes the binding. Pitch-projected effects and every numeric
+distance label require the clip to be calibrated first.
 
 ### The Timer
 
-In **Basic**, choose **Timer** and click the video to place a stopwatch. Select
+In **Tactics**, choose **Timer** and click the video to place a stopwatch. Select
 it and use its tracking button to start or pause recording; pressing it again
 resumes from the previous value. The Timer popover sets the label colour and
 size. Its `00:00` label shows elapsed seconds and hundredths without a minute
@@ -587,16 +597,19 @@ Embed an annotated frozen frame directly into your clip's timeline:
 
 1. **Pause** the video on the moment you want to analyse.
 2. **Draw** any effect from the library. The first drawing on a paused frame
-   automatically creates a _freeze_ at that frame (default 5 seconds); further
+   automatically creates a _freeze_ at that frame (default 3 seconds); further
    drawings on the same frame join it.
-   **Move player** (Analysis) is designed for freezes: press a detected player
+   **Move player** (Tactics) is designed for freezes: press a detected player
    and drag to the proposed position. Releasing creates a static transparent
    copy at the target plus a red arrow from the original position. The captured
    player is stored with the effect, so it stays unchanged during playback and
    export. The capture removes connected grass and pitch markings while
-   preserving kit colours, with a softened silhouette and contact shadow. Arrows
-   use a dark broadcast-style outline and highlight, with a white travelling
-   shine along the path in playback, paused editing, and export.
+   preserving and lightly sharpening white and coloured kit details on the
+   video's native pixel grid, without a second smoothing pass. Its arrow uses
+   the same visual treatment as Basic Arrow at a smaller width, always includes
+   a compact shine that moves slowly, then quickly, then slowly, and stops just
+   before the pasted player instead of covering them. The shine continues to animate
+   during playback, paused editing, and export.
 3. **Adjust the freeze duration** from the amber freeze block on the
    timeline, or from the _Freeze duration_ field in the effect properties.
 4. **Play**: playback freezes on that frame for the chosen duration with

@@ -1,12 +1,41 @@
 import { describe, expect, it } from 'vitest'
 
-import { SHINE_PERIOD_MS, shinePhase, shineTrailSamples } from './drawShine'
+import {
+  SHINE_PERIOD_MS,
+  shineMarkerRadius,
+  shinePhase,
+  shineTrailSamples,
+} from './drawShine'
 
 describe('shine animation', () => {
   it('travels from tail to head over one period', () => {
     expect(shinePhase(0)).toBe(0)
     expect(shinePhase(SHINE_PERIOD_MS / 2)).toBeCloseTo(0.5)
     expect(shinePhase(SHINE_PERIOD_MS - 1)).toBeGreaterThan(0.99)
+  })
+
+  it('accelerates from slow to fast and decelerates back to slow', () => {
+    const step = SHINE_PERIOD_MS * 0.1
+    const startDistance = shinePhase(step) - shinePhase(0)
+    const middleDistance =
+      shinePhase(SHINE_PERIOD_MS * 0.6) - shinePhase(SHINE_PERIOD_MS * 0.5)
+    const endDistance =
+      shinePhase(SHINE_PERIOD_MS - 1) - shinePhase(SHINE_PERIOD_MS * 0.9)
+
+    expect(middleDistance).toBeGreaterThan(startDistance * 4)
+    expect(middleDistance).toBeGreaterThan(endDistance * 4)
+  })
+
+  it('supports a smaller marker without changing the default size', () => {
+    const normal = shineMarkerRadius(5, { shape: 'circle', color: '#fff' })
+    const compact = shineMarkerRadius(5, {
+      shape: 'circle',
+      color: '#fff',
+      scale: 0.52,
+    })
+
+    expect(normal).toBe(3)
+    expect(compact).toBeCloseTo(1.56)
   })
 
   it('builds an ordered fading trail behind the leading point', () => {

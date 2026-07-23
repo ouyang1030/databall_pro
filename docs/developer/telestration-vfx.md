@@ -77,7 +77,7 @@ signature stays stable as new needs appear. Key fields:
   consistently on every surface.
 - `video` — the live `<video>` (may be a low-res proxy; can be `null`).
 - `source` — the clip's **source** resolution, i.e. the pixel space the
-  calibration homography lives in. Homography-based drawers (Shapes, Lob arrow,
+  calibration homography lives in. Homography-based drawers (shape tools, Lob arrow,
   distance) **must** use `sourceDims(dctx)`, never `video.videoWidth`, or they
   misproject when a lower-res proxy is playing.
 - `calibration` — per-clip `FieldCalibration` (homography pair) when present.
@@ -88,31 +88,39 @@ signature stays stable as new needs appear. Key fields:
 
 ## Categories and the preset library
 
-`VfxToolCategory = 'basic' | 'common' | 'analysis' | 'shapes'`. Each descriptor
-owns its `category`; `telestration/components/RightPanel.tsx` just groups by it, so the tab layout is
-derived, not hand-maintained. Current mapping:
+`VfxToolCategory = 'basic' | 'common' | 'tactics'`. Each descriptor owns its
+`category`; `telestration/components/RightPanel.tsx` groups by it. Current
+mapping:
 
-| Category   | Effects                                                                 |
-| ---------- | ----------------------------------------------------------------------- |
-| `basic`    | Arrow, Lob arrow (arc3d), Free form, Timer                              |
-| `common`   | Halo, Spotlight, Linked rings, Magnifier                                |
-| `shapes`   | Zone, Pitch rectangle, Formation area, Vision cone, Terrain line        |
-| `analysis` | Distance (overlay), Distance line, Line, Man-marking, Move player, Text |
+| Category  | Effects                                                                                                                       |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `basic`   | Arrow, Lob arrow (arc3d), Free form                                                                                           |
+| `common`  | Halo, Spotlight, Linked rings, Magnifier                                                                                      |
+| `tactics` | Pitch rectangle, Zone, Formation area, Man-marking, Move player, Vision cone, Terrain line, Text, Timer — in this exact order |
 
 Most tiles are **auto-derived** from `TOOLS` by category. Exceptions in
 `telestration/components/RightPanel.tsx`:
 
 - **Halo / Spotlight** are two looks (`variant: 'ring' | 'beam'`) of the one
   `spotlight` tool, so they get explicit `SPOTLIGHT_PRESETS` tiles.
-- **Distance** is a store toggle on `vfxToolStore` (an `OVERLAY_PRESETS`
-  entry), not an effect in `TOOLS`.
 - Effects with a custom settings popover — `arrow`, `arc3d`, `freeForm`,
-  `timer`, and the five `shapes` tools — are listed in
-  `SINGLE_TOOL_KINDS_EXCLUDED` and rendered as bespoke property-popover tiles
-  instead of the plain auto tile.
+  `timer`, and the five shape-oriented Tactics tools — render bespoke
+  property-popover tiles instead of the plain auto tile. The complete Tactics
+  section is excluded from auto derivation and rendered from one explicit list
+  so custom and plain tiles keep the product-defined order.
 - `arrow3d` (the old carpet arrow) is **retired** from the toolbar: legacy
   persisted effects still render and select through `TOOLS`, but no new ones can
   be created.
+
+Linked Rings, Formation Area and Man-marking persist an optional
+`showDistance` flag. Their drawers resolve every player-bound endpoint through
+`DrawContext.trackAnchorAt`, compute ground metres from the current calibration
+and reuse the same animated dark-pill renderer as Basic arrows. Open chains
+measure consecutive pairs only (N−1). During tracking grace, connector and
+label opacity use the weaker endpoint; once an endpoint is unavailable the
+incident geometry is hidden rather than measured against its stale stored
+centre. The retired automatic Distance overlay and its temporary pinned pair had
+no persisted state and require no migration.
 
 ## Player tracking (follow)
 

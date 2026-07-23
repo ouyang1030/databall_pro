@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { legacyCurveMid, resolveArrowLook } from './drawArrow'
+import { arrowPathPointPx, legacyCurveMid, resolveArrowLook } from './drawArrow'
 import {
   ARROW_WIDTH_PRESETS,
   nearestWidthKey,
@@ -76,6 +76,26 @@ describe('legacyCurveMid', () => {
 
   it('degenerates to the start point for a zero-length chord', () => {
     expect(legacyCurveMid([0.3, 0.4], [0.3, 0.4])).toEqual([0.3, 0.4])
+  })
+})
+
+describe('arrowPathPointPx', () => {
+  const dims = { width: 200, height: 100, dpr: 1 }
+  const base = {
+    start: [0.1, 0.5] as const,
+    end: [0.9, 0.5] as const,
+    color: '#fff',
+    width: 4,
+  }
+
+  it('places a straight label at the complete shaft midpoint', () => {
+    expect(arrowPathPointPx(base, dims, 0.5)).toEqual([100, 50])
+  })
+
+  it('uses the curved visual path rather than the endpoint chord', () => {
+    const point = arrowPathPointPx({ ...base, mid: [0.5, 0.2] }, dims, 0.5)
+    expect(point?.[0]).toBeCloseTo(100)
+    expect(point?.[1]).toBeLessThan(50)
   })
 })
 
