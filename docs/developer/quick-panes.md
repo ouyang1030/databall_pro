@@ -76,16 +76,21 @@ Since windows don't share React context, theme must be synchronized manually:
 
 ```typescript
 // Main window: emit when theme changes
-emit('theme-changed', { theme })
+emit('theme-changed', theme)
 
 // Quick pane: listen and apply
-listen('theme-changed', () => applyTheme())
+listen('theme-changed', event => applyTheme(event.payload))
 
 // Also re-apply on focus gain (catches changes while hidden)
 onFocusChanged(({ payload: focused }) => {
   if (focused) applyTheme()
 })
 ```
+
+`applyTheme` resolves System against the window's media query, applies the
+document class and `color-scheme`, and calls Tauri v2
+`getCurrentWindow().setTheme`. The cached value is only for fast startup; the
+main ThemeProvider persists the canonical preference.
 
 ## Platform Behavior
 

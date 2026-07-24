@@ -26,6 +26,8 @@ import {
   onLayoutChanged,
   emitEmbedCodeWindow,
   onEmbedCodeWindow,
+  emitLanguageChanged,
+  onLanguageChanged,
 } from './cross-window-sync'
 
 describe('cross-window-sync', () => {
@@ -164,6 +166,25 @@ describe('cross-window-sync', () => {
 
       handler({ payload: { embed: false } })
       expect(cb).toHaveBeenCalledWith(false)
+    })
+  })
+
+  describe('language changed', () => {
+    it('emits language changed event with language code', () => {
+      emitLanguageChanged('zh')
+      expect(mockEmit).toHaveBeenCalledWith('cross:language-changed', {
+        language: 'zh',
+      })
+    })
+
+    it('listens for language changed event and invokes callback', async () => {
+      const cb = vi.fn()
+      await onLanguageChanged(cb)
+
+      const handler = listeners.get('cross:language-changed')!
+      handler({ payload: { language: 'zh' } })
+
+      expect(cb).toHaveBeenCalledWith('zh')
     })
   })
 })

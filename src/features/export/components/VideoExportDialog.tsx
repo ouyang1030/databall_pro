@@ -50,18 +50,20 @@ function CountedSelect({
   return (
     <div className="space-y-1.5">
       <Select value={value} onValueChange={onValueChange} disabled={disabled}>
-        <SelectTrigger className="w-full bg-zinc-900 border-zinc-800 text-zinc-200 focus:ring-indigo-500/20 disabled:opacity-50">
+        <SelectTrigger className="w-full bg-panel border-border text-foreground focus:ring-indigo-500/20 disabled:opacity-50">
           <SelectValue placeholder={allLabel} />
         </SelectTrigger>
-        <SelectContent className="bg-zinc-900 border-zinc-800">
+        <SelectContent className="bg-panel border-border">
           <SelectItem
             value="all"
-            className="focus:bg-zinc-800 focus:text-zinc-100"
+            className="focus:bg-panel-hover focus:text-foreground"
           >
             <span className="flex items-center justify-between w-full">
               <span>{allLabel}</span>
               {allCount !== undefined && (
-                <span className="text-xs text-zinc-500 ml-2">{allCount}</span>
+                <span className="text-xs text-foreground-subtle ml-2">
+                  {allCount}
+                </span>
               )}
             </span>
           </SelectItem>
@@ -69,11 +71,11 @@ function CountedSelect({
             <SelectItem
               key={o}
               value={o}
-              className="focus:bg-zinc-800 focus:text-zinc-100"
+              className="focus:bg-panel-hover focus:text-foreground"
             >
               <span className="flex items-center justify-between w-full min-w-[120px]">
                 <span>{o}</span>
-                <span className="text-xs text-zinc-500 ml-2">
+                <span className="text-xs text-foreground-subtle ml-2">
                   {counts.get(o) ?? 0}
                 </span>
               </span>
@@ -305,12 +307,12 @@ export function VideoExportDialog({
             </div>
           </div>
 
-          <div className="bg-zinc-900 rounded-md p-4 border border-zinc-800">
+          <div className="bg-panel rounded-md p-4 border border-border">
             <div className="flex justify-between items-center mb-2">
-              <span className="text-sm font-medium text-zinc-300">
+              <span className="text-sm font-medium text-foreground">
                 {t('export.video.selectedClips', 'Selected Clips')}
               </span>
-              <span className="text-xs text-zinc-500">
+              <span className="text-xs text-foreground-subtle">
                 {filteredAnnotations.length}{' '}
                 {t('export.video.segments', 'segments')}
               </span>
@@ -321,7 +323,7 @@ export function VideoExportDialog({
                 {filteredAnnotations.map(ann => (
                   <div
                     key={ann.id}
-                    className="text-xs text-zinc-400 flex justify-between p-1 bg-zinc-800/50 rounded"
+                    className="text-xs text-muted-foreground flex justify-between p-1 bg-panel-raised/50 rounded"
                   >
                     <span>
                       {ann.category}{' '}
@@ -338,7 +340,7 @@ export function VideoExportDialog({
                 ))}
               </div>
             ) : (
-              <div className="text-center py-8 text-zinc-500 text-sm">
+              <div className="text-center py-8 text-foreground-subtle text-sm">
                 <AlertCircle className="w-8 h-8 mx-auto mb-2 opacity-20" />
                 {t('export.video.noAnnotations', 'No annotations match filter')}
               </div>
@@ -347,7 +349,7 @@ export function VideoExportDialog({
 
           {(isGenerating || isMerging) && (
             <div className="space-y-2">
-              <div className="flex justify-between text-xs text-zinc-400">
+              <div className="flex justify-between text-xs text-muted-foreground">
                 <span>
                   {isGenerating
                     ? t('export.video.generating', 'Generating Clips...')

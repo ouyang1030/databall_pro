@@ -380,31 +380,7 @@ impl DuckDb {
             .ok_or_else(|| AppError::Database("Database not initialized".to_string()))?
             .conn;
 
-        // 1. Delete existing data for this project (to allow re-import)
-        let tx = conn
-            .transaction()
-            .map_err(|e| AppError::Database(e.to_string()))?;
-
-        tx.execute(
-            "DELETE FROM tracking_frames WHERE project_id = ?",
-            [project_id],
-        )
-        .map_err(|e| AppError::Database(e.to_string()))?;
-        tx.execute(
-            "DELETE FROM ball_positions WHERE project_id = ?",
-            [project_id],
-        )
-        .map_err(|e| AppError::Database(e.to_string()))?;
-
-        tx.execute(
-            "DELETE FROM frames_metadata WHERE project_id = ?",
-            [project_id],
-        )
-        .map_err(|e| AppError::Database(e.to_string()))?;
-
-        tx.commit().map_err(|e| AppError::Database(e.to_string()))?;
-
-        // 2. Compute base epoch for normalization
+        // 1. Compute base epoch for normalization.
         let epoch = frames
             .iter()
             .map(|f| f.timestamp)
@@ -412,108 +388,232 @@ impl DuckDb {
         let epoch = if epoch.is_finite() { epoch } else { 0.0 };
         log::info!("Tracking epoch (base timestamp): {:.3}s", epoch);
 
-        // 3. Use Appender for tracking_frames (timestamps normalized by subtracting epoch)
-        {
-            let mut appender = conn
-                .appender("tracking_frames")
+        let expected_player_rows = frames
+            .iter()
+            .map(|frame| frame.players.len() as i64)
+            .sum::<i64>();
+        let expected_distinct_frames = frames
+            .iter()
+            .filter(|frame| !frame.players.is_empty())
+            .map(|frame| frame.frame_id)
+            .collect::<std::collections::HashSet<_>>()
+            .len() as i64;
+        let expected_ball_rows = frames.iter().filter(|frame| frame.ball.is_some()).count() as i64;
+        let expected_metadata_rows = frames
+            .iter()
+            .filter(|frame| !frame.attributes.is_empty())
+            .count() as i64;
+
+        // 2. Load into connection-local staging tables. The active provider
+        // dataset remains untouched until all appenders flush and row counts
+        // have been validated.
+        const CLEAR_STAGING_SQL: &str = r#"
+            DROP TABLE IF EXISTS tracking_frames_import_stage;
+            DROP TABLE IF EXISTS ball_positions_import_stage;
+            DROP TABLE IF EXISTS frames_metadata_import_stage;
+        "#;
+        conn.execute_batch(CLEAR_STAGING_SQL)
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        conn.execute_batch(
+            r#"
+            CREATE TEMP TABLE tracking_frames_import_stage AS
+                SELECT * FROM tracking_frames WHERE FALSE;
+            CREATE TEMP TABLE ball_positions_import_stage AS
+                SELECT * FROM ball_positions WHERE FALSE;
+            CREATE TEMP TABLE frames_metadata_import_stage AS
+                SELECT * FROM frames_metadata WHERE FALSE;
+            "#,
+        )
+        .map_err(|e| AppError::Database(e.to_string()))?;
+
+        let import_result = (|| -> AppResult<f64> {
+            {
+                let mut appender = conn
+                    .appender("tracking_frames_import_stage")
+                    .map_err(|e| AppError::Database(e.to_string()))?;
+
+                for frame in frames {
+                    // Round, don't truncate: `as i64` floors toward zero,
+                    // biasing every timestamp down by up to ~1 ms.
+                    let timestamp_ms = ((frame.timestamp - epoch) * 1000.0).round() as i64;
+
+                    for player in &frame.players {
+                        appender
+                            .append_row(duckdb::params![
+                                project_id,
+                                frame.frame_id,
+                                timestamp_ms,
+                                player.player_id,
+                                player.team_id,
+                                player.x,
+                                player.y,
+                                None::<f64>,    // speed
+                                None::<f64>,    // bbox_u
+                                None::<f64>,    // bbox_v
+                                None::<f64>,    // bbox_w
+                                None::<f64>,    // bbox_h
+                                None::<String>, // cls
+                                None::<i32>,    // track_id
+                                None::<f64>,    // conf
+                                None::<i16>,    // team
+                                "csv",          // source
+                                None::<String>, // provider data is not video-scoped
+                            ])
+                            .map_err(|e| {
+                                log::error!("Staging appender frame error: {e}");
+                                AppError::Database(e.to_string())
+                            })?;
+                    }
+                }
+                appender.flush().map_err(|e| {
+                    log::error!("Staging appender flush error (frames): {e}");
+                    AppError::Database(e.to_string())
+                })?;
+            }
+
+            {
+                let mut appender = conn
+                    .appender("ball_positions_import_stage")
+                    .map_err(|e| AppError::Database(e.to_string()))?;
+                for frame in frames {
+                    if let Some(ball) = &frame.ball {
+                        appender
+                            .append_row(duckdb::params![
+                                project_id,
+                                frame.frame_id,
+                                ball.x,
+                                ball.y,
+                                ball.z.unwrap_or(0.0)
+                            ])
+                            .map_err(|e| {
+                                log::error!("Staging appender ball error: {e}");
+                                AppError::Database(e.to_string())
+                            })?;
+                    }
+                }
+                appender.flush().map_err(|e| {
+                    log::error!("Staging appender flush error (ball): {e}");
+                    AppError::Database(e.to_string())
+                })?;
+            }
+
+            {
+                let mut appender = conn
+                    .appender("frames_metadata_import_stage")
+                    .map_err(|e| AppError::Database(e.to_string()))?;
+                for frame in frames {
+                    if !frame.attributes.is_empty() {
+                        let json_attr =
+                            serde_json::to_string(&frame.attributes).unwrap_or_default();
+                        appender
+                            .append_row(duckdb::params![project_id, frame.frame_id, json_attr])
+                            .map_err(|e| {
+                                log::error!("Staging appender attributes error: {e}");
+                                AppError::Database(e.to_string())
+                            })?;
+                    }
+                }
+                appender.flush().map_err(|e| {
+                    log::error!("Staging appender flush error (attributes): {e}");
+                    AppError::Database(e.to_string())
+                })?;
+            }
+
+            let actual_player_rows: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM tracking_frames_import_stage",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(|e| AppError::Database(e.to_string()))?;
+            let actual_distinct_frames: i64 = conn
+                .query_row(
+                    "SELECT COUNT(DISTINCT frame_id) FROM tracking_frames_import_stage",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(|e| AppError::Database(e.to_string()))?;
+            let actual_ball_rows: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM ball_positions_import_stage",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(|e| AppError::Database(e.to_string()))?;
+            let actual_metadata_rows: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM frames_metadata_import_stage",
+                    [],
+                    |row| row.get(0),
+                )
                 .map_err(|e| AppError::Database(e.to_string()))?;
 
-            for frame in frames {
-                // Round, don't truncate: `as i64` floors toward zero, biasing
-                // every stored timestamp down by up to ~1 ms; rounding halves
-                // the error and removes the systematic bias.
-                let timestamp_ms = ((frame.timestamp - epoch) * 1000.0).round() as i64;
-
-                for player in &frame.players {
-                    // Path A (CSV import): leave all AI-tracking columns
-                    // NULL; source = 'csv' so SELECT WHERE source='ai_tracking'
-                    // gives a clean cut between the two pipelines.
-                    appender
-                        .append_row(duckdb::params![
-                            project_id,
-                            frame.frame_id,
-                            timestamp_ms,
-                            player.player_id,
-                            player.team_id,
-                            player.x,
-                            player.y,
-                            None::<f64>,    // speed
-                            None::<f64>,    // bbox_u
-                            None::<f64>,    // bbox_v
-                            None::<f64>,    // bbox_w
-                            None::<f64>,    // bbox_h
-                            None::<String>, // cls
-                            None::<i32>,    // track_id
-                            None::<f64>,    // conf
-                            None::<i16>,    // team
-                            "csv",          // source
-                            None::<String>, // video_id (CSV path has no per-video scope)
-                        ])
-                        .map_err(|e| {
-                            log::error!("Appender frame error: {e}");
-                            AppError::Database(e.to_string())
-                        })?;
-                }
+            let expected_counts = (
+                expected_player_rows,
+                expected_distinct_frames,
+                expected_ball_rows,
+                expected_metadata_rows,
+            );
+            let actual_counts = (
+                actual_player_rows,
+                actual_distinct_frames,
+                actual_ball_rows,
+                actual_metadata_rows,
+            );
+            if actual_counts != expected_counts {
+                return Err(AppError::Database(format!(
+                    "Provider tracking staging validation failed: expected \
+                     players/frames/balls/metadata={expected_counts:?}, got {actual_counts:?}"
+                )));
             }
-            appender.flush().map_err(|e| {
-                log::error!("Appender flush error (frames): {e}");
-                AppError::Database(e.to_string())
-            })?;
-        }
 
-        // Use Appender for ball_positions
-        {
-            let mut appender = conn
-                .appender("ball_positions")
+            // 3. Swap only after validation. A constraint or I/O failure in
+            // this transaction rolls back the deletes and preserves the last
+            // known-good provider dataset. Per-video AI rows/checkpoints are
+            // never included in the replacement.
+            let tx = conn
+                .transaction()
                 .map_err(|e| AppError::Database(e.to_string()))?;
-
-            for frame in frames {
-                if let Some(ball) = &frame.ball {
-                    let z = ball.z.unwrap_or(0.0);
-                    appender
-                        .append_row(duckdb::params![
-                            project_id,
-                            frame.frame_id,
-                            ball.x,
-                            ball.y,
-                            z
-                        ])
-                        .map_err(|e| {
-                            log::error!("Appender ball error: {e}");
-                            AppError::Database(e.to_string())
-                        })?;
-                }
-            }
-            appender.flush().map_err(|e| {
-                log::error!("Appender flush error (ball): {e}");
-                AppError::Database(e.to_string())
-            })?;
-        }
-
-        // Use Appender for frames_metadata
-        {
-            let mut appender = conn
-                .appender("frames_metadata")
+            tx.execute(
+                "DELETE FROM tracking_frames
+                 WHERE project_id = ? AND COALESCE(source, 'csv') = 'csv'",
+                [project_id],
+            )
+            .map_err(|e| AppError::Database(e.to_string()))?;
+            tx.execute(
+                "DELETE FROM ball_positions WHERE project_id = ?",
+                [project_id],
+            )
+            .map_err(|e| AppError::Database(e.to_string()))?;
+            tx.execute(
+                "DELETE FROM frames_metadata WHERE project_id = ?",
+                [project_id],
+            )
+            .map_err(|e| AppError::Database(e.to_string()))?;
+            tx.execute("DELETE FROM data_gaps WHERE project_id = ?", [project_id])
                 .map_err(|e| AppError::Database(e.to_string()))?;
+            tx.execute_batch(
+                r#"
+                INSERT INTO tracking_frames
+                    SELECT * FROM tracking_frames_import_stage;
+                INSERT INTO ball_positions
+                    SELECT * FROM ball_positions_import_stage;
+                INSERT INTO frames_metadata
+                    SELECT * FROM frames_metadata_import_stage;
+                "#,
+            )
+            .map_err(|e| AppError::Database(e.to_string()))?;
+            tx.commit().map_err(|e| AppError::Database(e.to_string()))?;
 
-            for frame in frames {
-                if !frame.attributes.is_empty() {
-                    let json_attr = serde_json::to_string(&frame.attributes).unwrap_or_default();
-                    appender
-                        .append_row(duckdb::params![project_id, frame.frame_id, json_attr])
-                        .map_err(|e| {
-                            log::error!("Appender attributes error: {e}");
-                            AppError::Database(e.to_string())
-                        })?;
-                }
-            }
-            appender.flush().map_err(|e| {
-                log::error!("Appender flush error (attributes): {e}");
-                AppError::Database(e.to_string())
-            })?;
+            Ok(epoch)
+        })();
+
+        // Staging data is never persistent application state.
+        if let Err(error) = conn.execute_batch(CLEAR_STAGING_SQL) {
+            log::warn!("Could not clear provider import staging tables: {error}");
         }
 
-        Ok(epoch)
+        import_result
     }
 }
 
@@ -567,7 +667,7 @@ mod tests {
         assert!((epoch - epoch_base).abs() < 0.001);
 
         // Load back — timestamps should be normalized (starting near 0)
-        let loaded = db.get_all_tracking_frames("p1").unwrap();
+        let loaded = db.get_all_imported_tracking_frames("p1").unwrap();
         assert_eq!(loaded.len(), 3);
         assert!(
             loaded[0].timestamp.abs() < 0.001,
@@ -599,7 +699,7 @@ mod tests {
         // Epoch should be 0
         assert!(epoch.abs() < 0.001);
 
-        let loaded = db.get_all_tracking_frames("p1").unwrap();
+        let loaded = db.get_all_imported_tracking_frames("p1").unwrap();
         assert!((loaded[0].timestamp - 0.0).abs() < 0.001);
         assert!((loaded[1].timestamp - 0.04).abs() < 0.001);
     }
@@ -675,7 +775,7 @@ mod tests {
         // and open one to B; A's data must NOT be visible in B.
         db.connect(&path_b).unwrap();
         db.init_schema().unwrap();
-        let frames = db.get_all_tracking_frames("a").unwrap();
+        let frames = db.get_all_imported_tracking_frames("a").unwrap();
         assert!(
             frames.is_empty(),
             "switching paths must isolate data; got {} frames in fresh DB",
@@ -698,8 +798,79 @@ mod tests {
         assert!((epoch2 - 200.0).abs() < 0.001);
 
         // Should only have the second import's data
-        let loaded = db.get_all_tracking_frames("p1").unwrap();
+        let loaded = db.get_all_imported_tracking_frames("p1").unwrap();
         assert_eq!(loaded.len(), 2);
         assert!(loaded[0].timestamp.abs() < 0.001); // Normalized to ~0
+    }
+
+    #[test]
+    fn test_failed_staged_reimport_preserves_provider_and_ai_data() {
+        let db = setup_duckdb();
+        db.insert_tracking_data("p1", &[make_frame(7, 100.0)])
+            .unwrap();
+
+        db.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO tracking_frames (
+                    project_id, frame_id, timestamp_ms, player_id, team_id, x, y,
+                    source, video_id
+                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                duckdb::params![
+                    "p1",
+                    9_i64,
+                    360_i64,
+                    "video-a::ai-track-25",
+                    "ai",
+                    400.0,
+                    300.0,
+                    "ai",
+                    "video-a"
+                ],
+            )
+            .map_err(|error| AppError::Database(error.to_string()))?;
+            conn.execute(
+                "INSERT INTO ai_tracking_checkpoint (
+                    project_id, video_id, job_id, last_frame_id, last_timestamp_ms
+                 ) VALUES (?, ?, ?, ?, ?)",
+                duckdb::params!["p1", "video-a", "job-1", 9_i64, 360_i64],
+            )
+            .map_err(|error| AppError::Database(error.to_string()))?;
+            Ok(())
+        })
+        .unwrap();
+
+        // Duplicate provider primary keys are accepted by unconstrained
+        // staging, then deliberately fail during the transactional swap.
+        let duplicate_frames = vec![make_frame(8, 200.0), make_frame(8, 200.04)];
+        assert!(db.insert_tracking_data("p1", &duplicate_frames).is_err());
+
+        let loaded = db.get_all_imported_tracking_frames("p1").unwrap();
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].frame_id, 7);
+        assert!(loaded[0].ball.is_some());
+
+        let (ai_rows, checkpoint_rows): (i64, i64) = db
+            .with_conn(|conn| {
+                let ai_rows = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM tracking_frames
+                         WHERE project_id = 'p1' AND source = 'ai'",
+                        [],
+                        |row| row.get(0),
+                    )
+                    .map_err(|error| AppError::Database(error.to_string()))?;
+                let checkpoint_rows = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM ai_tracking_checkpoint
+                         WHERE project_id = 'p1'",
+                        [],
+                        |row| row.get(0),
+                    )
+                    .map_err(|error| AppError::Database(error.to_string()))?;
+                Ok((ai_rows, checkpoint_rows))
+            })
+            .unwrap();
+        assert_eq!(ai_rows, 1);
+        assert_eq!(checkpoint_rows, 1);
     }
 }

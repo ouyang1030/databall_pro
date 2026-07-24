@@ -47,6 +47,7 @@ export const windowCommands: AppCommand[] = [
     id: 'window-toggle-maximize',
     labelKey: 'commands.windowToggleMaximize.label',
     descriptionKey: 'commands.windowToggleMaximize.description',
+    shortcut: '⌘+D',
 
     execute: async context => {
       try {

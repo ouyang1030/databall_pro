@@ -142,7 +142,7 @@ export function VideoPlaybackBar({
       : 0
 
   return (
-    <div className="border-t border-zinc-900 bg-black px-2 py-0.5 text-zinc-200">
+    <div className="border-t border-white/10 bg-black px-2 py-0.5 text-media-overlay-foreground">
       <div className="flex h-6 items-center gap-0.5">
         <BarButton
           icon={SkipBack}
@@ -189,7 +189,7 @@ export function VideoPlaybackBar({
           style={{
             background: `linear-gradient(to right, rgb(244 244 245) 0%, rgb(244 244 245) ${scrubPercent}%, rgb(113 113 122) ${scrubPercent}%, rgb(113 113 122) 100%)`,
           }}
-          className="mx-1 h-1 min-w-24 flex-1 cursor-pointer appearance-none rounded-full disabled:cursor-not-allowed disabled:opacity-50 [&::-moz-range-thumb]:h-2 [&::-moz-range-thumb]:w-2 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:bg-zinc-100 [&::-moz-range-track]:bg-transparent [&::-webkit-slider-runnable-track]:h-1 [&::-webkit-slider-runnable-track]:rounded-full [&::-webkit-slider-runnable-track]:bg-transparent [&::-webkit-slider-thumb]:mt-[-2px] [&::-webkit-slider-thumb]:h-2 [&::-webkit-slider-thumb]:w-2 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-zinc-100"
+          className="mx-1 h-1 min-w-24 flex-1 cursor-pointer appearance-none rounded-full disabled:cursor-not-allowed disabled:opacity-50 [&::-moz-range-thumb]:h-2 [&::-moz-range-thumb]:w-2 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:bg-media-overlay-foreground [&::-moz-range-track]:bg-transparent [&::-webkit-slider-runnable-track]:h-1 [&::-webkit-slider-runnable-track]:rounded-full [&::-webkit-slider-runnable-track]:bg-transparent [&::-webkit-slider-thumb]:mt-[-2px] [&::-webkit-slider-thumb]:h-2 [&::-webkit-slider-thumb]:w-2 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-media-overlay-foreground"
         />
 
         <BarButton
@@ -200,7 +200,7 @@ export function VideoPlaybackBar({
         />
 
         <span
-          className="min-w-[70px] text-right font-mono text-[11px] font-semibold tabular-nums text-zinc-200"
+          className="min-w-[70px] text-right font-mono text-[11px] font-semibold tabular-nums text-media-overlay-foreground"
           aria-label={t('video.currentTime')}
         >
           {formatShortTime(currentTime)} / {formatShortTime(duration || 0)}
@@ -211,7 +211,7 @@ export function VideoPlaybackBar({
           onChange={onSpeedSelect}
           disabled={!video}
           aria-label={t('video.playbackSpeed')}
-          className="h-5 w-14 cursor-pointer rounded border border-zinc-800 bg-zinc-950 px-1 font-mono text-[10px] font-semibold tabular-nums text-zinc-200 hover:bg-zinc-900 disabled:cursor-not-allowed disabled:opacity-50"
+          className="h-5 w-14 cursor-pointer rounded border border-white/15 bg-white/10 px-1 font-mono text-[10px] font-semibold tabular-nums text-media-overlay-foreground hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-50"
         >
           {SPEED_OPTIONS.map(s => (
             <option key={s} value={s}>
@@ -249,8 +249,8 @@ function BarButton({
       className={cn(
         'inline-flex items-center justify-center rounded transition-colors',
         size === 'lg' ? 'h-6 w-6' : 'h-5 w-5',
-        'text-zinc-300 hover:bg-zinc-900 hover:text-zinc-50',
-        'disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-zinc-400'
+        'text-media-overlay-foreground hover:bg-white/10',
+        'disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent'
       )}
     >
       <Icon className={cn(size === 'lg' ? 'h-3 w-3' : 'h-2.5 w-2.5')} />

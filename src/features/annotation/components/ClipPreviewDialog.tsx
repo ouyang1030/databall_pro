@@ -195,26 +195,29 @@ export function ClipPreviewDialog({
               </button>
             </div>
           ) : (
-            <div className="aspect-video bg-zinc-800 rounded-lg flex items-center justify-center">
-              <span className="text-zinc-400">No clip available</span>
+            <div className="aspect-video bg-panel-raised rounded-lg flex items-center justify-center">
+              <span className="text-muted-foreground">No clip available</span>
             </div>
           )}
 
           {/* Frame Editor */}
           {isEditing ? (
-            <div className="bg-zinc-900 rounded-lg p-4 space-y-4 border border-zinc-800">
+            <div className="bg-panel rounded-lg p-4 space-y-4 border border-border">
               <div className="flex items-center justify-between">
-                <h4 className="text-sm font-medium text-zinc-200">
+                <h4 className="text-sm font-medium text-foreground">
                   Edit Frame Range
                 </h4>
-                <span className="text-xs text-zinc-500">
+                <span className="text-xs text-foreground-subtle">
                   Duration: {editDuration}s
                 </span>
               </div>
 
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
-                  <Label htmlFor="startFrame" className="text-xs text-zinc-400">
+                  <Label
+                    htmlFor="startFrame"
+                    className="text-xs text-muted-foreground"
+                  >
                     Start Frame
                   </Label>
                   <Input
@@ -226,11 +229,14 @@ export function ClipPreviewDialog({
                     onChange={e =>
                       setEditStartFrame(parseInt(e.target.value) || 0)
                     }
-                    className="bg-zinc-800 border-zinc-700 font-mono"
+                    className="bg-panel-raised border-divider-strong font-mono"
                   />
                 </div>
                 <div className="space-y-2">
-                  <Label htmlFor="endFrame" className="text-xs text-zinc-400">
+                  <Label
+                    htmlFor="endFrame"
+                    className="text-xs text-muted-foreground"
+                  >
                     End Frame
                   </Label>
                   <Input
@@ -242,7 +248,7 @@ export function ClipPreviewDialog({
                     onChange={e =>
                       setEditEndFrame(parseInt(e.target.value) || 0)
                     }
-                    className="bg-zinc-800 border-zinc-700 font-mono"
+                    className="bg-panel-raised border-divider-strong font-mono"
                   />
                 </div>
               </div>
@@ -277,9 +283,9 @@ export function ClipPreviewDialog({
             </div>
           ) : (
             /* Annotation Details - View Mode */
-            <div className="bg-zinc-900/50 rounded-lg p-4 border border-zinc-800/50">
+            <div className="bg-panel/50 rounded-lg p-4 border border-border/50">
               <div className="flex items-center justify-between mb-3">
-                <h4 className="text-sm font-medium text-zinc-300">
+                <h4 className="text-sm font-medium text-foreground">
                   Clip Details
                 </h4>
                 <Button
@@ -295,26 +301,26 @@ export function ClipPreviewDialog({
               <div className="grid grid-cols-2 gap-x-6 gap-y-2 text-sm">
                 {/* Row 1 */}
                 <div className="flex justify-between">
-                  <span className="text-zinc-500">Category:</span>
-                  <span className="text-zinc-200">{annotation.category}</span>
+                  <span className="text-foreground-subtle">Category:</span>
+                  <span className="text-foreground">{annotation.category}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-zinc-500">Subcategory:</span>
-                  <span className="text-zinc-200">
+                  <span className="text-foreground-subtle">Subcategory:</span>
+                  <span className="text-foreground">
                     {annotation.subcategory || '-'}
                   </span>
                 </div>
 
                 {/* Row 2 */}
                 <div className="flex justify-between">
-                  <span className="text-zinc-500">Label:</span>
-                  <span className="text-zinc-200">
+                  <span className="text-foreground-subtle">Label:</span>
+                  <span className="text-foreground">
                     {annotation.label || '-'}
                   </span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-zinc-500">Duration:</span>
-                  <span className="text-zinc-200">
+                  <span className="text-foreground-subtle">Duration:</span>
+                  <span className="text-foreground">
                     {((annotation.endFrame ?? annotation.startFrame) -
                       annotation.startFrame) /
                       fps}
@@ -324,14 +330,14 @@ export function ClipPreviewDialog({
 
                 {/* Row 3 */}
                 <div className="flex justify-between">
-                  <span className="text-zinc-500">Start Frame:</span>
-                  <span className="text-zinc-200 font-mono">
+                  <span className="text-foreground-subtle">Start Frame:</span>
+                  <span className="text-foreground font-mono">
                     {annotation.startFrame}
                   </span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-zinc-500">End Frame:</span>
-                  <span className="text-zinc-200 font-mono">
+                  <span className="text-foreground-subtle">End Frame:</span>
+                  <span className="text-foreground font-mono">
                     {annotation.endFrame ?? '-'}
                   </span>
                 </div>

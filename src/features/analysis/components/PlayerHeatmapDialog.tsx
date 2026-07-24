@@ -473,7 +473,7 @@ export function PlayerHeatmapDialog({
             </DialogTitle>
             {hasData && (
               <div className="flex flex-col gap-2 mr-16">
-                <Label className="text-xs text-zinc-500 whitespace-nowrap">
+                <Label className="text-xs text-foreground-subtle whitespace-nowrap">
                   {t('analysis.heatmap.bandwidth', {
                     value: bandwidth.toFixed(1),
                   })}
@@ -495,7 +495,7 @@ export function PlayerHeatmapDialog({
         </DialogHeader>
 
         {!hasData ? (
-          <div className="flex items-center gap-2 text-zinc-400 py-8 justify-center">
+          <div className="flex items-center gap-2 text-muted-foreground py-8 justify-center">
             <AlertCircle className="h-5 w-5" />
             <span>{t('analysis.heatmap.noData')}</span>
           </div>
@@ -505,7 +505,7 @@ export function PlayerHeatmapDialog({
             <div className="grid grid-cols-4 gap-3">
               {/* Player Selector */}
               <div className="space-y-1">
-                <Label className="text-xs text-zinc-500">
+                <Label className="text-xs text-foreground-subtle">
                   {t('analysis.heatmap.player')}
                 </Label>
                 <Select
@@ -517,11 +517,11 @@ export function PlayerHeatmapDialog({
                       placeholder={t('analysis.heatmap.selectPlayer')}
                     />
                   </SelectTrigger>
-                  <SelectContent className="bg-zinc-900 border-zinc-800 text-zinc-200 max-h-64">
+                  <SelectContent className="bg-panel border-border text-foreground max-h-64">
                     <SelectItem value="none">—</SelectItem>
                     {teamIds.map(tid => (
                       <div key={tid}>
-                        <div className="px-2 py-1 text-[10px] font-semibold text-zinc-500 uppercase">
+                        <div className="px-2 py-1 text-[10px] font-semibold text-foreground-subtle uppercase">
                           {isHome(tid)
                             ? t('analysis.heatmap.homePlayer')
                             : t('analysis.heatmap.awayPlayer')}
@@ -558,14 +558,14 @@ export function PlayerHeatmapDialog({
             {/* Canvas with context menu */}
             <ContextMenu>
               <ContextMenuTrigger>
-                <div className="flex justify-center bg-zinc-100 rounded-lg border border-zinc-300 p-2">
+                <div className="flex justify-center bg-panel-active rounded-lg border border-divider-strong p-2">
                   <canvas
                     ref={canvasRef}
                     style={{ width: CANVAS_W, height: CANVAS_H }}
                   />
                 </div>
               </ContextMenuTrigger>
-              <ContextMenuContent className="bg-zinc-900 border-zinc-800 text-zinc-200">
+              <ContextMenuContent className="bg-panel border-border text-foreground">
                 <ContextMenuItem onClick={handleCopy}>
                   <Copy className="mr-2 h-4 w-4" />
                   {t('analysis.heatmap.copyClipboard')}
@@ -579,7 +579,7 @@ export function PlayerHeatmapDialog({
 
             {/* Info footer */}
             {selectedPlayer !== 'none' && (
-              <div className="text-xs text-zinc-500 text-center">
+              <div className="text-xs text-foreground-subtle text-center">
                 {t('analysis.heatmap.infoPts', {
                   pts: playerPoints.length.toLocaleString(),
                 })}{' '}

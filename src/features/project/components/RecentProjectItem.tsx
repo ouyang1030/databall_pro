@@ -21,7 +21,7 @@ export function RecentProjectItem({
       onClick={onClick}
       className={cn(
         'w-full flex items-start gap-3 p-3 rounded-lg text-left transition-colors',
-        'hover:bg-zinc-800/50',
+        'hover:bg-panel-hover/50',
         hasError && 'opacity-60'
       )}
     >
@@ -29,14 +29,14 @@ export function RecentProjectItem({
         {hasError ? (
           <AlertCircle className="h-5 w-5 text-yellow-500" />
         ) : (
-          <Folder className="h-5 w-5 text-zinc-400" />
+          <Folder className="h-5 w-5 text-muted-foreground" />
         )}
       </div>
       <div className="flex-1 min-w-0">
-        <p className="text-sm font-medium text-zinc-100 truncate">{name}</p>
-        <p className="text-xs text-zinc-500 truncate">{path}</p>
+        <p className="text-sm font-medium text-foreground truncate">{name}</p>
+        <p className="text-xs text-foreground-subtle truncate">{path}</p>
         {lastOpened && (
-          <p className="text-xs text-zinc-600 mt-1">{lastOpened}</p>
+          <p className="text-xs text-foreground-subtle mt-1">{lastOpened}</p>
         )}
       </div>
     </button>

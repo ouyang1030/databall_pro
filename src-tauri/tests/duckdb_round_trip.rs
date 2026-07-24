@@ -99,6 +99,117 @@ fn tracking_round_trip_then_metrics() {
 }
 
 #[test]
+fn provider_reads_and_reimport_stay_isolated_from_per_video_ai() {
+    let db = DuckDb::new();
+    db.connect(":memory:").expect("connect");
+    db.init_schema().expect("init_schema");
+
+    let provider_frames = vec![
+        frame(0, 10.0, (1.0, 2.0), (3.0, 4.0)),
+        frame(1, 10.04, (1.5, 2.5), (3.5, 4.5)),
+    ];
+    db.insert_tracking_data("isolated_proj", &provider_frames)
+        .expect("initial provider insert");
+
+    let clip_a = vec![TrackedFrame {
+        frame_idx: 0,
+        ts_ms: 0,
+        detections: vec![TrackedDetection {
+            track_id: Some(7),
+            cls: "player".into(),
+            bbox: [10.0, 20.0, 30.0, 60.0],
+            conf: 0.9,
+            team: Some(0),
+        }],
+    }];
+    let clip_b = vec![TrackedFrame {
+        frame_idx: 0,
+        ts_ms: 0,
+        detections: vec![TrackedDetection {
+            track_id: Some(7),
+            cls: "player".into(),
+            bbox: [110.0, 120.0, 30.0, 60.0],
+            conf: 0.8,
+            team: Some(1),
+        }],
+    }];
+    let clip_a_rows: Vec<AiTrackedFrame> = clip_a.iter().map(AiTrackedFrame::from).collect();
+    let clip_b_rows: Vec<AiTrackedFrame> = clip_b.iter().map(AiTrackedFrame::from).collect();
+    db.insert_ai_frames("isolated_proj", "clip-A", &clip_a_rows)
+        .expect("insert clip A AI");
+    db.insert_ai_frames("isolated_proj", "clip-B", &clip_b_rows)
+        .expect("insert clip B AI");
+    db.update_ai_tracking_checkpoint("isolated_proj", "clip-A", "job-A", 25, 1000)
+        .expect("checkpoint");
+
+    let loaded = db
+        .get_all_imported_tracking_frames("isolated_proj")
+        .expect("load provider frames");
+    assert_eq!(loaded.len(), 2);
+    assert!(loaded
+        .iter()
+        .all(|f| f.attributes.get("source").map(String::as_str) == Some("csv")));
+    assert!(loaded
+        .iter()
+        .flat_map(|f| &f.players)
+        .all(|p| !p.player_id.contains("ai-track")));
+    assert!(loaded.iter().all(|f| f.ball.is_some()));
+
+    let closest = db
+        .get_frame_at_timestamp("isolated_proj", 0.0)
+        .expect("load closest provider frame")
+        .expect("provider frame");
+    assert_eq!(closest.players.len(), 2, "AI detections must not be merged");
+    assert!(closest
+        .players
+        .iter()
+        .all(|p| !p.player_id.contains("ai-track")));
+
+    let replacement = vec![frame(10, 20.0, (9.0, 8.0), (7.0, 6.0))];
+    db.insert_tracking_data("isolated_proj", &replacement)
+        .expect("provider reimport");
+
+    let reloaded = db
+        .get_all_imported_tracking_frames("isolated_proj")
+        .expect("reload provider frames");
+    assert_eq!(reloaded.len(), 1);
+    assert_eq!(reloaded[0].frame_id, 10);
+    assert_eq!(reloaded[0].players.len(), 2);
+
+    let ai_a = db
+        .get_ai_detection_frames_for_video("isolated_proj", "clip-A")
+        .expect("load clip A AI");
+    let ai_b = db
+        .get_ai_detection_frames_for_video("isolated_proj", "clip-B")
+        .expect("load clip B AI");
+    assert_eq!(ai_a.len(), 1);
+    assert_eq!(ai_a[0].detections[0].bbox[0], 10.0);
+    assert_eq!(ai_b.len(), 1);
+    assert_eq!(ai_b[0].detections[0].bbox[0], 110.0);
+
+    let checkpoint = db
+        .ai_tracking_checkpoint("isolated_proj", "clip-A")
+        .expect("load checkpoint")
+        .expect("checkpoint survives provider reimport");
+    assert_eq!(checkpoint.job_id, "job-A");
+    assert_eq!(checkpoint.last_frame_id, 25);
+
+    let (player_rows, distinct_frames, ball_rows) = db
+        .imported_tracking_summary("isolated_proj")
+        .expect("provider diagnostics");
+    assert_eq!((player_rows, distinct_frames, ball_rows), (2, 1, 1));
+
+    let ai_summary = db
+        .ai_tracking_rows_by_video("isolated_proj")
+        .expect("AI diagnostics");
+    assert_eq!(
+        ai_summary.iter().map(|row| row.2).sum::<i64>(),
+        2,
+        "diagnostics report AI rows separately"
+    );
+}
+
+#[test]
 fn implausible_jump_excluded_from_distance_and_zones_match_total() {
     // A tracking artifact (identity swap / camera-cut teleport) produces a
     // huge displacement within a valid dt. It must NOT be integrated into the

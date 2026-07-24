@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { useTrackingStore } from '@/shared/stores/trackingStore'
 import { useUIStore } from '@/store/ui-store'
 import {
+  AlertTriangle,
   Loader2,
   Upload,
   RefreshCw,
@@ -13,9 +14,29 @@ import {
   Zap,
   Network,
   Shield,
+  Copy,
+  Palette,
 } from 'lucide-react'
+import { toast } from 'sonner'
+import { logger } from '@/lib/logger'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from '@/components/ui/context-menu'
 import { TwoBarsIcon } from './TwoBarsIcon'
-import { PitchCanvas } from './PitchCanvas'
+import { PitchCanvas, type PitchCanvasRef } from './PitchCanvas'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
 import { SyncControls } from '@/features/sync/components/SyncControls'
@@ -25,6 +46,13 @@ import {
   ResizablePanel,
   ResizablePanelGroup,
 } from '@/components/ui/resizable'
+import { usePreferences, useUpdatePreferences } from '@/services/preferences'
+import {
+  DEFAULT_PITCH_APPEARANCE,
+  isPitchAppearance,
+  togglePitchAppearance,
+  type PitchAppearance,
+} from '../pitchPalette'
 
 type DragState = 'idle' | 'accept' | 'reject'
 
@@ -33,6 +61,10 @@ const CSV_EXTENSIONS = new Set(['csv'])
 function isCsvPath(p: string) {
   const ext = p.split('.').pop()?.toLowerCase() ?? ''
   return CSV_EXTENSIONS.has(ext)
+}
+
+function fileNameFromPath(path: string) {
+  return path.split(/[/\\]/).pop() ?? path
 }
 
 /**
@@ -45,11 +77,13 @@ function isCsvPath(p: string) {
 export function PitchPanel() {
   const { t } = useTranslation()
   const isImporting = useTrackingStore(state => state.isImporting)
+  const importPhase = useTrackingStore(state => state.importPhase)
   const importTrackingData = useTrackingStore(state => state.importTrackingData)
   const error = useTrackingStore(state => state.error)
   const hasImportedTrackingData = useTrackingStore(
     state => state.hasImportedTrackingData
   )
+  const providerFrameCount = useTrackingStore(state => state.frames.length)
   const pitchFlipped = useTrackingStore(state => state.pitchFlipped)
   const setPitchFlipped = useTrackingStore(state => state.setPitchFlipped)
   const showConvexHull = useTrackingStore(state => state.showConvexHull)
@@ -65,13 +99,47 @@ export function PitchPanel() {
   const showTeamCenter = useTrackingStore(state => state.showTeamCenter)
   const setShowTeamCenter = useTrackingStore(state => state.setShowTeamCenter)
   const codeWindowEmbedded = useUIStore(state => state.codeWindowEmbedded)
+  const { data: preferences } = usePreferences()
+  const updatePreferences = useUpdatePreferences()
 
   const panelRef = useRef<HTMLDivElement>(null)
   const [dragState, setDragState] = useState<DragState>('idle')
+  const [pendingReplacementPath, setPendingReplacementPath] = useState<
+    string | null
+  >(null)
+  const [optimisticPitchAppearance, setOptimisticPitchAppearance] =
+    useState<PitchAppearance | null>(null)
   // Track how many drag-enter events we've seen so leave only clears on final exit
   const dragDepth = useRef(0)
 
-  // ── Tauri drag-drop event listeners ─────────────────────────────────────
+  const persistedPitchAppearance = isPitchAppearance(
+    preferences?.pitch_appearance
+  )
+    ? preferences.pitch_appearance
+    : DEFAULT_PITCH_APPEARANCE
+  const pitchAppearance = optimisticPitchAppearance ?? persistedPitchAppearance
+
+  const importAndReport = async (filePath: string) => {
+    const outcome = await importTrackingData(filePath)
+    if (outcome === 'imported') {
+      toast.success(t('pitch.import.success'))
+    } else if (outcome === 'unchanged') {
+      toast.info(t('pitch.import.unchanged'))
+    } else {
+      toast.error(t('pitch.import.failed'))
+    }
+  }
+
+  const requestCsvImport = (filePath: string) => {
+    if (isImporting) return
+    if (hasImportedTrackingData) {
+      setPendingReplacementPath(filePath)
+      return
+    }
+    void importAndReport(filePath)
+  }
+
+  // ── Tauri drag-drop event listeners
   useEffect(() => {
     interface DragPayload {
       paths: string[]
@@ -92,13 +160,21 @@ export function PitchPanel() {
     }
 
     const unlisteners: (() => void)[] = []
+    let disposed = false
+    const registerUnlistener = (unlisten: () => void) => {
+      if (disposed) {
+        unlisten()
+      } else {
+        unlisteners.push(unlisten)
+      }
+    }
 
     listen<DragPayload>('tauri://drag-enter', event => {
       if (!isOverPanel(event.payload.position)) return
       dragDepth.current += 1
       const hasCsv = event.payload.paths.some(isCsvPath)
       setDragState(hasCsv ? 'accept' : 'reject')
-    }).then(fn => unlisteners.push(fn))
+    }).then(registerUnlistener)
 
     listen<DragPayload>('tauri://drag-over', event => {
       if (!isOverPanel(event.payload.position)) {
@@ -117,7 +193,7 @@ export function PitchPanel() {
         const hasCsv = event.payload.paths.some(isCsvPath)
         return hasCsv ? 'accept' : 'reject'
       })
-    }).then(fn => unlisteners.push(fn))
+    }).then(registerUnlistener)
 
     listen<DragPayload>('tauri://drag-drop', event => {
       dragDepth.current = 0
@@ -127,28 +203,45 @@ export function PitchPanel() {
 
       const [firstCsv] = event.payload.paths.filter(isCsvPath)
       if (firstCsv) {
-        importTrackingData(firstCsv)
+        if (isImporting) return
+        if (hasImportedTrackingData) {
+          setPendingReplacementPath(firstCsv)
+        } else {
+          void importTrackingData(firstCsv).then(outcome => {
+            if (outcome === 'imported') {
+              toast.success(t('pitch.import.success'))
+            } else if (outcome === 'unchanged') {
+              toast.info(t('pitch.import.unchanged'))
+            } else {
+              toast.error(t('pitch.import.failed'))
+            }
+          })
+        }
       }
-    }).then(fn => unlisteners.push(fn))
+    }).then(registerUnlistener)
 
     listen('tauri://drag-leave', () => {
       dragDepth.current = Math.max(0, dragDepth.current - 1)
       if (dragDepth.current === 0) setDragState('idle')
-    }).then(fn => unlisteners.push(fn))
+    }).then(registerUnlistener)
 
-    return () => unlisteners.forEach(fn => fn())
-  }, [importTrackingData])
+    return () => {
+      disposed = true
+      dragDepth.current = 0
+      unlisteners.forEach(unlisten => unlisten())
+    }
+  }, [hasImportedTrackingData, importTrackingData, isImporting, t])
 
-  // ── File dialog import ───────────────────────────────────────────────────
+  // ── File dialog import
   const handleImport = async () => {
     const file = await open({
       multiple: false,
       filters: [{ name: 'CSV Tracking Data', extensions: ['csv'] }],
     })
-    if (file) await importTrackingData(file)
+    if (file) requestCsvImport(file)
   }
 
-  // ── Drop overlay ─────────────────────────────────────────────────────────
+  // ── Drop overlay
   const dropOverlay = dragState !== 'idle' && (
     <div
       className={[
@@ -170,167 +263,278 @@ export function PitchPanel() {
         ].join(' ')}
       >
         {dragState === 'accept'
-          ? 'Drop CSV to import tracking data'
-          : 'Only CSV files are supported'}
+          ? t(
+              hasImportedTrackingData
+                ? 'pitch.drop.replace'
+                : 'pitch.drop.import'
+            )
+          : t('pitch.drop.csvOnly')}
       </span>
     </div>
   )
 
-  // ── Pitch content ─────────────────────────────────────────────────────────
-  const pitchContent = hasImportedTrackingData ? (
-    <div ref={panelRef} className="relative h-full w-full group">
-      <PitchCanvas />
-
-      {/* Overlay Toggle Buttons (Top-Left) */}
-      <div className="absolute top-4 left-4 z-10 flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity duration-200">
-        <Button
-          variant="outline"
-          size="icon"
-          className={cn(
-            'h-8 w-8 backdrop-blur shadow-md transition-all duration-200',
-            showTrails
-              ? 'bg-blue-600 border-blue-500 text-white hover:bg-blue-500 hover:text-white'
-              : 'bg-zinc-900/90 border-zinc-800 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100'
-          )}
-          onClick={() => setShowTrails(!showTrails)}
-          title={t('pitch.controls.trails')}
-        >
-          <Zap
-            className="h-4 w-4"
-            fill={showTrails ? 'currentColor' : 'none'}
-          />
-        </Button>
-
-        <Button
-          variant="outline"
-          size="icon"
-          className={cn(
-            'h-8 w-8 backdrop-blur shadow-md transition-all duration-200',
-            showVoronoi
-              ? 'bg-blue-600 border-blue-500 text-white hover:bg-blue-500 hover:text-white'
-              : 'bg-zinc-900/90 border-zinc-800 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100'
-          )}
-          onClick={() => setShowVoronoi(!showVoronoi)}
-          title={t('pitch.controls.voronoi')}
-        >
-          <LayoutGrid
-            className="h-4 w-4"
-            fill={showVoronoi ? 'currentColor' : 'none'}
-          />
-        </Button>
-
-        <Button
-          variant="outline"
-          size="icon"
-          className={cn(
-            'h-8 w-8 backdrop-blur shadow-md transition-all duration-200',
-            showConvexHull
-              ? 'bg-blue-600 border-blue-500 text-white hover:bg-blue-500 hover:text-white'
-              : 'bg-zinc-900/90 border-zinc-800 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100'
-          )}
-          onClick={() => setShowConvexHull(!showConvexHull)}
-          title={t('pitch.controls.convexHull')}
-        >
-          <Hexagon
-            className="h-4 w-4"
-            fill={showConvexHull ? 'currentColor' : 'none'}
-          />
-        </Button>
-
-        <Button
-          variant="outline"
-          size="icon"
-          className={cn(
-            'h-8 w-8 backdrop-blur shadow-md transition-all duration-200',
-            showFormation
-              ? 'bg-blue-600 border-blue-500 text-white hover:bg-blue-500 hover:text-white'
-              : 'bg-zinc-900/90 border-zinc-800 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100'
-          )}
-          onClick={() => setShowFormation(!showFormation)}
-          title={t('pitch.controls.formation')}
-        >
-          <Network
-            className="h-4 w-4"
-            fill={showFormation ? 'currentColor' : 'none'}
-          />
-        </Button>
-
-        <Button
-          variant="outline"
-          size="icon"
-          className={cn(
-            'h-8 w-8 backdrop-blur shadow-md transition-all duration-200',
-            showMarking
-              ? 'bg-blue-600 border-blue-500 text-white hover:bg-blue-500 hover:text-white'
-              : 'bg-zinc-900/90 border-zinc-800 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100'
-          )}
-          onClick={() => setShowMarking(!showMarking)}
-          title={t('pitch.controls.marking')}
-        >
-          <Shield
-            className="h-4 w-4"
-            fill={showMarking ? 'currentColor' : 'none'}
-          />
-        </Button>
-
-        <Button
-          variant="outline"
-          size="icon"
-          className={cn(
-            'h-8 w-8 backdrop-blur shadow-md transition-all duration-200',
-            showTeamCenter
-              ? 'bg-blue-600 border-blue-500 text-white hover:bg-blue-500 hover:text-white'
-              : 'bg-zinc-900/90 border-zinc-800 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100'
-          )}
-          onClick={() => setShowTeamCenter(!showTeamCenter)}
-          title={t('pitch.controls.teamCenter')}
-        >
-          <TwoBarsIcon className="h-4 w-4" />
-        </Button>
-      </div>
-
-      {/* Flip Pitch Button */}
-      <div className="absolute top-4 right-4 z-10 opacity-0 group-hover:opacity-100 transition-opacity duration-200">
-        <Button
-          variant="outline"
-          size="icon"
-          className="h-8 w-8 bg-zinc-900/90 hover:bg-zinc-800 border-zinc-800 text-zinc-300 hover:text-white backdrop-blur shadow-md"
-          onClick={() => setPitchFlipped(!pitchFlipped)}
-          title={t('pitch.controls.flip')}
-        >
-          <RefreshCw
-            className={cn(
-              'h-4 w-4',
-              pitchFlipped && 'rotate-180 transition-transform duration-300'
+  const importOverlay = isImporting && (
+    <div className="absolute inset-0 z-50 flex items-center justify-center bg-background/72 backdrop-blur-[2px]">
+      <div className="flex min-w-64 flex-col items-center gap-3 rounded-xl border border-border bg-panel/95 px-6 py-5 text-center shadow-xl">
+        <Loader2 className="h-6 w-6 animate-spin text-blue-500" />
+        <div>
+          <p className="text-sm font-medium text-foreground">
+            {t(
+              importPhase === 'refreshing'
+                ? 'pitch.import.refreshing'
+                : 'pitch.empty.importing'
             )}
-          />
-        </Button>
+          </p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {t('pitch.import.keepOpen')}
+          </p>
+        </div>
+        <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+          <div className="h-full w-1/2 animate-pulse rounded-full bg-blue-500" />
+        </div>
       </div>
-
-      <div className="absolute bottom-4 left-1/2 -translate-x-1/2 opacity-0 group-hover:opacity-100 transition-opacity duration-200">
-        <SyncControls />
-      </div>
-      {dropOverlay}
     </div>
+  )
+
+  const pitchCanvasRef = useRef<PitchCanvasRef>(null)
+
+  const handleTogglePitchAppearance = () => {
+    const previousAppearance = pitchAppearance
+    const nextAppearance = togglePitchAppearance(previousAppearance)
+    setOptimisticPitchAppearance(nextAppearance)
+
+    updatePreferences.mutate(
+      { pitch_appearance: nextAppearance },
+      {
+        onSuccess: () => setOptimisticPitchAppearance(null),
+        onError: error => {
+          logger.error('Failed to save pitch appearance', { error })
+          setOptimisticPitchAppearance(current =>
+            current === nextAppearance ? null : current
+          )
+          toast.error(t('pitch.appearanceSaveFailed'))
+        },
+      }
+    )
+  }
+
+  const handleCopyPitchImage = async () => {
+    try {
+      if (pitchCanvasRef.current) {
+        await pitchCanvasRef.current.copyImage()
+        toast.success(
+          t('pitch.copySuccess', {
+            defaultValue: 'Pitch image copied to clipboard',
+          })
+        )
+      }
+    } catch (err) {
+      logger.error('Failed to copy pitch image', { error: err })
+      toast.error(
+        t('pitch.copyFailed', {
+          defaultValue: 'Failed to copy pitch image',
+        })
+      )
+    }
+  }
+
+  // ── Pitch content
+  const pitchContent = hasImportedTrackingData ? (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <div ref={panelRef} className="relative h-full w-full group">
+          <PitchCanvas ref={pitchCanvasRef} appearance={pitchAppearance} />
+
+          {/* Overlay Toggle Buttons (Top-Left) */}
+          <div className="absolute top-4 left-4 z-10 flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity duration-200">
+            <Button
+              variant="outline"
+              size="icon"
+              className={cn(
+                'h-8 w-8 backdrop-blur shadow-md transition-all duration-200',
+                showTrails
+                  ? 'bg-blue-600 border-blue-500 text-white hover:bg-blue-500 hover:text-white'
+                  : 'bg-panel/90 border-border text-muted-foreground hover:bg-panel-hover hover:text-foreground'
+              )}
+              onClick={() => setShowTrails(!showTrails)}
+              title={t('pitch.controls.trails')}
+            >
+              <Zap
+                className="h-4 w-4"
+                fill={showTrails ? 'currentColor' : 'none'}
+              />
+            </Button>
+
+            <Button
+              variant="outline"
+              size="icon"
+              className={cn(
+                'h-8 w-8 backdrop-blur shadow-md transition-all duration-200',
+                showVoronoi
+                  ? 'bg-blue-600 border-blue-500 text-white hover:bg-blue-500 hover:text-white'
+                  : 'bg-panel/90 border-border text-muted-foreground hover:bg-panel-hover hover:text-foreground'
+              )}
+              onClick={() => setShowVoronoi(!showVoronoi)}
+              title={t('pitch.controls.voronoi')}
+            >
+              <LayoutGrid
+                className="h-4 w-4"
+                fill={showVoronoi ? 'currentColor' : 'none'}
+              />
+            </Button>
+
+            <Button
+              variant="outline"
+              size="icon"
+              className={cn(
+                'h-8 w-8 backdrop-blur shadow-md transition-all duration-200',
+                showConvexHull
+                  ? 'bg-blue-600 border-blue-500 text-white hover:bg-blue-500 hover:text-white'
+                  : 'bg-panel/90 border-border text-muted-foreground hover:bg-panel-hover hover:text-foreground'
+              )}
+              onClick={() => setShowConvexHull(!showConvexHull)}
+              title={t('pitch.controls.convexHull')}
+            >
+              <Hexagon
+                className="h-4 w-4"
+                fill={showConvexHull ? 'currentColor' : 'none'}
+              />
+            </Button>
+
+            <Button
+              variant="outline"
+              size="icon"
+              className={cn(
+                'h-8 w-8 backdrop-blur shadow-md transition-all duration-200',
+                showFormation
+                  ? 'bg-blue-600 border-blue-500 text-white hover:bg-blue-500 hover:text-white'
+                  : 'bg-panel/90 border-border text-muted-foreground hover:bg-panel-hover hover:text-foreground'
+              )}
+              onClick={() => setShowFormation(!showFormation)}
+              title={t('pitch.controls.formation')}
+            >
+              <Network
+                className="h-4 w-4"
+                fill={showFormation ? 'currentColor' : 'none'}
+              />
+            </Button>
+
+            <Button
+              variant="outline"
+              size="icon"
+              className={cn(
+                'h-8 w-8 backdrop-blur shadow-md transition-all duration-200',
+                showMarking
+                  ? 'bg-blue-600 border-blue-500 text-white hover:bg-blue-500 hover:text-white'
+                  : 'bg-panel/90 border-border text-muted-foreground hover:bg-panel-hover hover:text-foreground'
+              )}
+              onClick={() => setShowMarking(!showMarking)}
+              title={t('pitch.controls.marking')}
+            >
+              <Shield
+                className="h-4 w-4"
+                fill={showMarking ? 'currentColor' : 'none'}
+              />
+            </Button>
+
+            <Button
+              variant="outline"
+              size="icon"
+              className={cn(
+                'h-8 w-8 backdrop-blur shadow-md transition-all duration-200',
+                showTeamCenter
+                  ? 'bg-blue-600 border-blue-500 text-white hover:bg-blue-500 hover:text-white'
+                  : 'bg-panel/90 border-border text-muted-foreground hover:bg-panel-hover hover:text-foreground'
+              )}
+              onClick={() => setShowTeamCenter(!showTeamCenter)}
+              title={t('pitch.controls.teamCenter')}
+            >
+              <TwoBarsIcon className="h-4 w-4" />
+            </Button>
+          </div>
+
+          {/* Pitch Appearance and Flip Buttons */}
+          <div className="absolute top-4 right-4 z-10 flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity duration-200">
+            <Button
+              variant="outline"
+              size="icon"
+              className={cn(
+                'h-8 w-8 backdrop-blur shadow-md transition-all duration-200',
+                pitchAppearance === 'grass'
+                  ? 'bg-blue-600 border-blue-500 text-white hover:bg-blue-500 hover:text-white'
+                  : 'bg-panel/90 border-border text-foreground hover:bg-panel-hover hover:text-foreground'
+              )}
+              onClick={handleTogglePitchAppearance}
+              disabled={updatePreferences.isPending}
+              title={t(
+                pitchAppearance === 'grass'
+                  ? 'pitch.controls.appearanceGrass'
+                  : 'pitch.controls.appearanceSchematic'
+              )}
+              aria-label={t(
+                pitchAppearance === 'grass'
+                  ? 'pitch.controls.appearanceGrass'
+                  : 'pitch.controls.appearanceSchematic'
+              )}
+            >
+              <Palette className="h-4 w-4" />
+            </Button>
+
+            <Button
+              variant="outline"
+              size="icon"
+              className="h-8 w-8 bg-panel/90 hover:bg-panel-hover border-border text-foreground hover:text-foreground backdrop-blur shadow-md"
+              onClick={() => setPitchFlipped(!pitchFlipped)}
+              title={t('pitch.controls.flip')}
+            >
+              <RefreshCw
+                className={cn(
+                  'h-4 w-4',
+                  pitchFlipped && 'rotate-180 transition-transform duration-300'
+                )}
+              />
+            </Button>
+          </div>
+
+          <div className="absolute bottom-4 left-1/2 -translate-x-1/2 opacity-0 group-hover:opacity-100 transition-opacity duration-200">
+            <SyncControls />
+          </div>
+          {dropOverlay}
+          {importOverlay}
+        </div>
+      </ContextMenuTrigger>
+      <ContextMenuContent className="bg-panel border-border text-foreground">
+        <ContextMenuItem
+          onClick={handleCopyPitchImage}
+          className="cursor-pointer gap-2 text-xs"
+        >
+          <Copy className="h-3.5 w-3.5" />
+          <span>
+            {t('pitch.contextMenu.copyImage', {
+              defaultValue: 'Copy Pitch Image',
+            })}
+          </span>
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
   ) : (
     <div
       ref={panelRef}
-      className="relative flex h-full w-full items-center justify-center bg-zinc-900 text-zinc-400"
+      className="relative flex h-full w-full items-center justify-center bg-panel text-muted-foreground"
     >
-      <div className="text-center">
-        <p className="text-sm font-medium mb-4">Pitch Panel</p>
+      <div className="max-w-xs text-center">
         {isImporting ? (
           <div className="flex items-center gap-2 justify-center">
             <Loader2 className="animate-spin h-4 w-4" />
-            <span className="text-sm">Importing data...</span>
+            <span className="text-sm">{t('pitch.empty.importing')}</span>
           </div>
         ) : (
           <>
             <Button onClick={handleImport} variant="secondary" size="sm">
-              Import Tracking Data
+              {t('pitch.empty.import')}
             </Button>
-            <p className="mt-3 text-xs text-zinc-600">
-              or drag a CSV file here
+            <p className="mt-3 text-xs text-foreground-subtle">
+              {t('pitch.empty.hint')}
             </p>
           </>
         )}
@@ -344,22 +548,74 @@ export function PitchPanel() {
     </div>
   )
 
-  if (codeWindowEmbedded) {
-    return (
-      <ResizablePanelGroup
-        direction="vertical"
-        autoSaveId="pitch-panel-embedded-code-window"
-      >
-        <ResizablePanel defaultSize={50} minSize={0} id="embedded-pitch">
-          {pitchContent}
-        </ResizablePanel>
-        <ResizableHandle withHandle />
-        <ResizablePanel defaultSize={50} minSize={0} id="embedded-code-window">
-          <CodeWindowPanel embedded />
-        </ResizablePanel>
-      </ResizablePanelGroup>
-    )
-  }
+  const replacementDialog = (
+    <AlertDialog
+      open={pendingReplacementPath !== null}
+      onOpenChange={open => {
+        if (!open) setPendingReplacementPath(null)
+      }}
+    >
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle className="flex items-center gap-2">
+            <AlertTriangle className="h-5 w-5 text-amber-500" />
+            {t('pitch.replace.title')}
+          </AlertDialogTitle>
+          <AlertDialogDescription asChild>
+            <div className="space-y-3">
+              <p>
+                {t('pitch.replace.description', {
+                  file: pendingReplacementPath
+                    ? fileNameFromPath(pendingReplacementPath)
+                    : '',
+                  count: providerFrameCount,
+                })}
+              </p>
+              <div className="rounded-lg border border-border bg-muted/40 p-3 text-start text-xs">
+                <p>{t('pitch.replace.aiPreserved')}</p>
+                <p className="mt-1">{t('pitch.replace.syncReminder')}</p>
+              </div>
+            </div>
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>{t('pitch.replace.cancel')}</AlertDialogCancel>
+          <AlertDialogAction
+            className="bg-blue-600 text-white hover:bg-blue-500"
+            onClick={() => {
+              const filePath = pendingReplacementPath
+              setPendingReplacementPath(null)
+              if (filePath) void importAndReport(filePath)
+            }}
+          >
+            {t('pitch.replace.confirm')}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  )
 
-  return pitchContent
+  const content = codeWindowEmbedded ? (
+    <ResizablePanelGroup
+      direction="vertical"
+      autoSaveId="pitch-panel-embedded-code-window"
+    >
+      <ResizablePanel defaultSize={50} minSize={0} id="embedded-pitch">
+        {pitchContent}
+      </ResizablePanel>
+      <ResizableHandle withHandle />
+      <ResizablePanel defaultSize={50} minSize={0} id="embedded-code-window">
+        <CodeWindowPanel embedded />
+      </ResizablePanel>
+    </ResizablePanelGroup>
+  ) : (
+    pitchContent
+  )
+
+  return (
+    <>
+      {content}
+      {replacementDialog}
+    </>
+  )
 }

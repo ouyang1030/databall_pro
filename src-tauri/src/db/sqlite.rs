@@ -250,6 +250,7 @@ const LEGACY_COLUMN_CHECKS: &[(i32, &[(&str, &str)])] = &[
     (17, &[("video_calibrations", "correspondences_json")]),
     (18, &[("video_calibrations", "confidence")]),
     (19, &[("video_calibrations", "source")]),
+    (21, &[("projects", "tracking_import_version")]),
 ];
 
 /// Returns true if migration `version` is an ALTER-style migration whose
@@ -523,6 +524,13 @@ const MIGRATIONS: &[(i32, &str)] = &[
         );
         "#,
     ),
+    // v21 — version the provider tracking importer independently from the
+    // source-file hash. A parser/storage fix can now force a safe rebuild of
+    // an unchanged CSV instead of permanently accepting stale partial data.
+    (
+        21,
+        "ALTER TABLE projects ADD COLUMN tracking_import_version INTEGER DEFAULT 0;",
+    ),
 ];
 
 #[cfg(test)]
@@ -566,6 +574,29 @@ mod tests {
             .unwrap();
 
         assert!((epoch - 0.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn test_schema_has_tracking_import_version_column() {
+        let dir = tempdir().unwrap();
+        let db_path = dir.path().join("test.sqlite");
+        let db = setup_sqlite(&db_path);
+
+        db.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO projects (id, name, video_path, created_at, updated_at)
+                 VALUES ('p1', 'Test', '/v.mp4', '2024', '2024')",
+                [],
+            )?;
+            let version: i64 = conn.query_row(
+                "SELECT tracking_import_version FROM projects WHERE id = 'p1'",
+                [],
+                |row| row.get(0),
+            )?;
+            assert_eq!(version, 0);
+            Ok(())
+        })
+        .unwrap();
     }
 
     #[test]

@@ -75,7 +75,7 @@ export function RightPanel() {
   return (
     <aside
       className={cn(
-        'flex h-full shrink-0 flex-col border-l border-zinc-800 bg-zinc-950/95 text-zinc-200 transition-[width]',
+        'flex h-full shrink-0 flex-col border-l border-border bg-workspace/95 text-foreground transition-[width]',
         expanded ? 'w-[26rem]' : 'w-60'
       )}
       aria-label="VFX panel"
@@ -220,7 +220,7 @@ function tileOrder(cat: PresetCategory, id: string): number {
 function PresetLibrary() {
   const { t } = useTranslation()
   return (
-    <div className="border-b border-zinc-800 px-1.5 pt-1.5 pb-2">
+    <div className="border-b border-border px-1.5 pt-1.5 pb-2">
       {CATEGORIES.map(cat => {
         const items = PRESETS.filter(p => p.category === cat).sort(
           (a, b) => tileOrder(cat, a.id) - tileOrder(cat, b.id)
@@ -247,7 +247,7 @@ function PresetLibrary() {
         if (items.length === 0 && !leading) return null
         return (
           <section key={cat} className="mb-2.5 last:mb-0">
-            <h3 className="mb-1 px-0.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+            <h3 className="mb-1 px-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
               {t(`telestration.panel.cat.${cat}`)}
             </h3>
             <PresetGrid items={items} leading={leading} />
@@ -332,7 +332,7 @@ function ColorPresetRow({
   const { t } = useTranslation()
   return (
     <div className="space-y-1.5">
-      <Label className="text-xs text-zinc-400">{t(labelKey)}</Label>
+      <Label className="text-xs text-muted-foreground">{t(labelKey)}</Label>
       <div className="flex gap-1.5">
         {COLOR_PRESETS.map(hex => (
           <button
@@ -344,8 +344,8 @@ function ColorPresetRow({
             className={cn(
               'h-6 w-6 rounded-full border-2 transition',
               color.toLowerCase() === hex.toLowerCase()
-                ? 'scale-110 border-zinc-100'
-                : 'border-zinc-700 hover:border-zinc-500'
+                ? 'scale-110 border-divider-strong'
+                : 'border-divider-strong hover:border-divider-strong'
             )}
             style={{ backgroundColor: hex }}
           />
@@ -428,7 +428,7 @@ function ConfigurableToolSettingsTile({ tool }: { tool: ConfigurableTool }) {
             'group flex aspect-square w-full flex-col items-center justify-center gap-0.5 rounded-md border text-[9px] transition-colors',
             active
               ? 'border-sky-500/60 bg-sky-500/10 text-sky-200 shadow-[0_0_0_1px_rgba(56,189,248,0.18)_inset]'
-              : 'border-zinc-800 bg-zinc-900/60 text-zinc-300 hover:border-zinc-700 hover:bg-zinc-900 hover:text-zinc-100'
+              : 'border-border bg-panel/60 text-foreground hover:border-divider-strong hover:bg-panel-hover hover:text-foreground'
           )}
         >
           <Icon
@@ -436,7 +436,7 @@ function ConfigurableToolSettingsTile({ tool }: { tool: ConfigurableTool }) {
               'h-4 w-4 transition-colors',
               active
                 ? 'text-sky-300'
-                : 'text-zinc-400 group-hover:text-zinc-200'
+                : 'text-muted-foreground group-hover:text-foreground'
             )}
           />
           <span className="max-w-full truncate px-0.5 text-center leading-tight">
@@ -447,7 +447,7 @@ function ConfigurableToolSettingsTile({ tool }: { tool: ConfigurableTool }) {
       <PopoverContent
         side="bottom"
         align="start"
-        className="w-60 border-zinc-800 bg-zinc-900 text-zinc-100"
+        className="w-60 border-border bg-panel text-foreground"
       >
         <div className="space-y-3">
           <ColorPresetRow
@@ -497,7 +497,7 @@ function StrokeWidthPresetRow({
   const widthKey = nearestWidthKey(width)
   return (
     <div className="space-y-1.5">
-      <Label className="text-xs text-zinc-400">
+      <Label className="text-xs text-muted-foreground">
         {t('telestration.vfx.strokeWidth')}
       </Label>
       <div className="grid grid-cols-3 gap-1">
@@ -511,7 +511,7 @@ function StrokeWidthPresetRow({
               'flex h-8 items-center justify-center rounded border text-[11px] transition-colors',
               widthKey === preset.key
                 ? 'border-sky-500/60 bg-sky-500/10 text-sky-300'
-                : 'border-zinc-700 text-zinc-400 hover:border-zinc-500 hover:text-zinc-200'
+                : 'border-divider-strong text-muted-foreground hover:border-divider-strong hover:text-foreground'
             )}
           >
             {t(preset.i18nKey)}
@@ -532,7 +532,7 @@ function FontSizePresetRow({
   const { t } = useTranslation()
   return (
     <div className="space-y-1.5">
-      <Label className="text-xs text-zinc-400">
+      <Label className="text-xs text-muted-foreground">
         {t('telestration.vfx.textSize')}
       </Label>
       <div className="grid grid-cols-3 gap-1">
@@ -547,7 +547,7 @@ function FontSizePresetRow({
               'flex h-8 items-center justify-center rounded border text-[11px] transition-colors',
               fontSize === preset.value
                 ? 'border-sky-500/60 bg-sky-500/10 text-sky-300'
-                : 'border-zinc-700 text-zinc-400 hover:border-zinc-500 hover:text-zinc-200'
+                : 'border-divider-strong text-muted-foreground hover:border-divider-strong hover:text-foreground'
             )}
           >
             {t(preset.i18nKey)}
@@ -693,7 +693,7 @@ function ShapeToolSettingsTile({ kind }: { kind: ShapeTileKind }) {
             'group flex aspect-square w-full flex-col items-center justify-center gap-0.5 rounded-md border text-[9px] transition-colors',
             active
               ? 'border-sky-500/60 bg-sky-500/10 text-sky-200 shadow-[0_0_0_1px_rgba(56,189,248,0.18)_inset]'
-              : 'border-zinc-800 bg-zinc-900/60 text-zinc-300 hover:border-zinc-700 hover:bg-zinc-900 hover:text-zinc-100'
+              : 'border-border bg-panel/60 text-foreground hover:border-divider-strong hover:bg-panel-hover hover:text-foreground'
           )}
         >
           <Icon
@@ -701,7 +701,7 @@ function ShapeToolSettingsTile({ kind }: { kind: ShapeTileKind }) {
               'h-4 w-4 transition-colors',
               active
                 ? 'text-sky-300'
-                : 'text-zinc-400 group-hover:text-zinc-200'
+                : 'text-muted-foreground group-hover:text-foreground'
             )}
           />
           <span className="max-w-full truncate px-0.5 text-center leading-tight">
@@ -712,7 +712,7 @@ function ShapeToolSettingsTile({ kind }: { kind: ShapeTileKind }) {
       <PopoverContent
         side="bottom"
         align="start"
-        className="w-60 border-zinc-800 bg-zinc-900 text-zinc-100"
+        className="w-60 border-border bg-panel text-foreground"
       >
         <div className="space-y-3">
           <ColorPresetRow
@@ -826,7 +826,7 @@ function ArrowShapeTile({ shape }: { shape: ArrowShape }) {
             'group flex aspect-square w-full flex-col items-center justify-center gap-0.5 rounded-md border text-[9px] transition-colors',
             active
               ? 'border-sky-500/60 bg-sky-500/10 text-sky-200 shadow-[0_0_0_1px_rgba(56,189,248,0.18)_inset]'
-              : 'border-zinc-800 bg-zinc-900/60 text-zinc-300 hover:border-zinc-700 hover:bg-zinc-900 hover:text-zinc-100'
+              : 'border-border bg-panel/60 text-foreground hover:border-divider-strong hover:bg-panel-hover hover:text-foreground'
           )}
         >
           <Icon
@@ -834,7 +834,7 @@ function ArrowShapeTile({ shape }: { shape: ArrowShape }) {
               'h-4 w-4 transition-colors',
               active
                 ? 'text-sky-300'
-                : 'text-zinc-400 group-hover:text-zinc-200'
+                : 'text-muted-foreground group-hover:text-foreground'
             )}
           />
           <span className="max-w-full truncate px-0.5 text-center leading-tight">
@@ -845,7 +845,7 @@ function ArrowShapeTile({ shape }: { shape: ArrowShape }) {
       <PopoverContent
         side="bottom"
         align="start"
-        className="w-60 border-zinc-800 bg-zinc-900 text-zinc-100"
+        className="w-60 border-border bg-panel text-foreground"
       >
         <div className="space-y-3">
           <ArrowLookControls
@@ -923,7 +923,7 @@ function RelationshipSettingsTile({ kind }: { kind: RelationshipToolKind }) {
             'group flex aspect-square w-full flex-col items-center justify-center gap-0.5 rounded-md border text-[9px] transition-colors',
             active
               ? 'border-sky-500/60 bg-sky-500/10 text-sky-200 shadow-[0_0_0_1px_rgba(56,189,248,0.18)_inset]'
-              : 'border-zinc-800 bg-zinc-900/60 text-zinc-300 hover:border-zinc-700 hover:bg-zinc-900 hover:text-zinc-100'
+              : 'border-border bg-panel/60 text-foreground hover:border-divider-strong hover:bg-panel-hover hover:text-foreground'
           )}
         >
           <Icon
@@ -931,7 +931,7 @@ function RelationshipSettingsTile({ kind }: { kind: RelationshipToolKind }) {
               'h-4 w-4 transition-colors',
               active
                 ? 'text-sky-300'
-                : 'text-zinc-400 group-hover:text-zinc-200'
+                : 'text-muted-foreground group-hover:text-foreground'
             )}
           />
           <span className="max-w-full truncate px-0.5 text-center leading-tight">
@@ -942,7 +942,7 @@ function RelationshipSettingsTile({ kind }: { kind: RelationshipToolKind }) {
       <PopoverContent
         side="bottom"
         align="start"
-        className="w-60 border-zinc-800 bg-zinc-900 text-zinc-100"
+        className="w-60 border-border bg-panel text-foreground"
       >
         <DistanceDisplayControl
           showDistance={showDistance}
@@ -1001,13 +1001,15 @@ function PresetTile({ preset }: { preset: Preset }) {
         'group flex aspect-square w-full flex-col items-center justify-center gap-0.5 rounded-md border text-[9px] transition-colors',
         active
           ? 'border-sky-500/60 bg-sky-500/10 text-sky-200 shadow-[0_0_0_1px_rgba(56,189,248,0.18)_inset]'
-          : 'border-zinc-800 bg-zinc-900/60 text-zinc-300 hover:border-zinc-700 hover:bg-zinc-900 hover:text-zinc-100'
+          : 'border-border bg-panel/60 text-foreground hover:border-divider-strong hover:bg-panel-hover hover:text-foreground'
       )}
     >
       <Icon
         className={cn(
           'h-4 w-4 transition-colors',
-          active ? 'text-sky-300' : 'text-zinc-400 group-hover:text-zinc-200'
+          active
+            ? 'text-sky-300'
+            : 'text-muted-foreground group-hover:text-foreground'
         )}
       />
       <span className="max-w-full truncate px-0.5 text-center leading-tight">
@@ -1039,29 +1041,27 @@ function Disclosure({
   const { t } = useTranslation()
   const [open, setOpen] = useState(defaultOpen)
   return (
-    <section className="border-b border-zinc-800 last:border-b-0">
+    <section className="border-b border-border last:border-b-0">
       <button
         type="button"
         onClick={() => setOpen(o => !o)}
         aria-expanded={open}
-        className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-zinc-300 transition-colors hover:bg-zinc-900/60"
+        className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-foreground transition-colors hover:bg-panel-hover/60"
       >
         <ChevronRight
           className={cn(
-            'h-3.5 w-3.5 shrink-0 text-zinc-500 transition-transform',
-            open && 'rotate-90 text-zinc-300'
+            'h-3.5 w-3.5 shrink-0 text-foreground-subtle transition-transform',
+            open && 'rotate-90 text-foreground'
           )}
         />
-        <Icon className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+        <Icon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
         <span className="flex-1 truncate">
           {t(`telestration.panel.section.${title}`)}
         </span>
         {renderStatus && <span className="shrink-0">{renderStatus()}</span>}
       </button>
       {open && (
-        <div className="border-t border-zinc-800/60 px-3 py-2.5">
-          {children}
-        </div>
+        <div className="border-t border-border/60 px-3 py-2.5">{children}</div>
       )}
     </section>
   )
@@ -1129,7 +1129,7 @@ function AiTrackingStatusPill() {
   // Idle — never ran this session. Show a muted "—" so the user knows the
   // pill component itself is wired (just no job yet), not missing.
   return (
-    <span className="inline-flex items-center rounded-full bg-zinc-800 px-2 py-0.5 text-[10px] font-medium text-zinc-500">
+    <span className="inline-flex items-center rounded-full bg-panel-raised px-2 py-0.5 text-[10px] font-medium text-foreground-subtle">
       —
     </span>
   )
@@ -1156,7 +1156,7 @@ function AiTrackingBody() {
 
   if (!isRunning && totalFrames === 0) {
     return (
-      <p className="text-xs leading-relaxed text-zinc-500">
+      <p className="text-xs leading-relaxed text-foreground-subtle">
         {t('telestration.panel.ai.idle')}
       </p>
     )
@@ -1166,14 +1166,14 @@ function AiTrackingBody() {
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between text-xs">
-        <span className="text-zinc-400">
+        <span className="text-muted-foreground">
           {isRunning
             ? t('telestration.panel.ai.running')
             : t('telestration.panel.ai.done')}
         </span>
-        <span className="font-mono tabular-nums text-zinc-200">{pct}%</span>
+        <span className="font-mono tabular-nums text-foreground">{pct}%</span>
       </div>
-      <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
+      <div className="h-1.5 w-full overflow-hidden rounded-full bg-panel-raised">
         <div
           className={cn(
             'h-full transition-all',
@@ -1182,7 +1182,7 @@ function AiTrackingBody() {
           style={{ width: `${pct}%` }}
         />
       </div>
-      <div className="flex items-center justify-between font-mono text-[10px] tabular-nums text-zinc-500">
+      <div className="flex items-center justify-between font-mono text-[10px] tabular-nums text-foreground-subtle">
         <span>
           {currentFrame.toLocaleString()} / {totalFrames.toLocaleString()}{' '}
           {t('telestration.panel.ai.frames')}
@@ -1263,7 +1263,7 @@ function CalibrationStatusPill() {
   }
   // idle
   return (
-    <span className="inline-flex items-center rounded-full bg-zinc-800 px-2 py-0.5 text-[10px] font-medium text-zinc-500">
+    <span className="inline-flex items-center rounded-full bg-panel-raised px-2 py-0.5 text-[10px] font-medium text-foreground-subtle">
       —
     </span>
   )
@@ -1537,17 +1537,17 @@ function CalibrationBody() {
     <div className="space-y-2">
       <div className="space-y-1 text-xs">
         {status === 'idle' && (
-          <p className="text-zinc-500">
+          <p className="text-foreground-subtle">
             {t('telestration.panel.calibration.idle')}
           </p>
         )}
         {showAlreadyTracked && (
-          <p className="text-zinc-400">
+          <p className="text-muted-foreground">
             {t('telestration.panel.calibration.cached')}
           </p>
         )}
         {status === 'auto' && !showAlreadyTracked && (
-          <p className="text-zinc-400">
+          <p className="text-muted-foreground">
             {t('telestration.panel.calibration.autoDone', {
               confidence: Math.round(confidence * 100),
               method: method || 'cv',
@@ -1555,7 +1555,7 @@ function CalibrationBody() {
           </p>
         )}
         {status === 'manual' && (
-          <p className="text-zinc-400">
+          <p className="text-muted-foreground">
             {t('telestration.panel.calibration.manualDone')}
           </p>
         )}
@@ -1582,7 +1582,7 @@ function CalibrationBody() {
         )}
       </div>
 
-      <label className="flex cursor-pointer items-center justify-between rounded-md bg-zinc-900/60 px-2 py-1.5 text-[11px] text-zinc-300 hover:bg-zinc-900">
+      <label className="flex cursor-pointer items-center justify-between rounded-md bg-panel/60 px-2 py-1.5 text-[11px] text-foreground hover:bg-panel-hover">
         <span>{t('telestration.panel.calibration.showOverlay')}</span>
         <input
           type="checkbox"
@@ -1602,7 +1602,7 @@ function CalibrationBody() {
           <button
             type="button"
             onClick={() => void handleCancelFieldTracking()}
-            className="inline-flex flex-1 items-center justify-center gap-1 rounded-md bg-zinc-800 px-2 py-1.5 text-[11px] font-medium text-zinc-300 transition hover:bg-zinc-700"
+            className="inline-flex flex-1 items-center justify-center gap-1 rounded-md bg-panel-raised px-2 py-1.5 text-[11px] font-medium text-foreground transition hover:bg-panel-hover"
             title={t('telestration.panel.calibration.autoMapCancelHint') ?? ''}
           >
             <Loader2 className="h-3 w-3 animate-spin" />
@@ -1628,8 +1628,8 @@ function CalibrationBody() {
             className={cn(
               'inline-flex flex-1 items-center justify-center gap-1 rounded-md px-2 py-1.5 text-[11px] font-medium transition',
               isBusy
-                ? 'bg-zinc-800 text-zinc-500'
-                : 'bg-amber-500/90 text-zinc-950 hover:bg-amber-400'
+                ? 'bg-panel-raised text-foreground-subtle'
+                : 'bg-amber-500/90 text-amber-950 hover:bg-amber-400'
             )}
             title={t('telestration.panel.calibration.autoMapHint') ?? ''}
           >
@@ -1644,8 +1644,8 @@ function CalibrationBody() {
           className={cn(
             'inline-flex flex-1 items-center justify-center gap-1 rounded-md px-2 py-1.5 text-[11px] font-medium transition',
             !videoId
-              ? 'bg-zinc-800 text-zinc-500'
-              : 'bg-zinc-800 text-zinc-200 hover:bg-zinc-700'
+              ? 'bg-panel-raised text-foreground-subtle'
+              : 'bg-panel-raised text-foreground hover:bg-panel-hover'
           )}
         >
           {t('telestration.panel.calibration.manualMap')}
@@ -1653,13 +1653,13 @@ function CalibrationBody() {
       </div>
 
       {/* ── Inline 2D pitch point picker ─────────────────────────────── */}
-      <div className="mt-1 space-y-1.5 rounded-md border border-zinc-800 bg-zinc-900/40 p-2">
+      <div className="mt-1 space-y-1.5 rounded-md border border-border bg-panel/40 p-2">
         <div className="flex items-center justify-between">
-          <span className="text-[10px] font-medium uppercase tracking-wide text-zinc-400">
+          <span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
             {t('telestration.panel.calibration.picker')}
           </span>
           <div className="flex items-center gap-2">
-            <span className="font-mono text-[10px] tabular-nums text-zinc-500">
+            <span className="font-mono text-[10px] tabular-nums text-foreground-subtle">
               {pointCount}
             </span>
             <button
@@ -1668,7 +1668,7 @@ function CalibrationBody() {
               disabled={pointCount === 0}
               title={t('telestration.panel.calibration.clearPoints')}
               aria-label={t('telestration.panel.calibration.clearPoints')}
-              className="text-zinc-500 transition hover:text-red-400 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:text-zinc-500"
+              className="text-foreground-subtle transition hover:text-red-400 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:text-foreground-subtle"
             >
               <Eraser className="h-3.5 w-3.5" />
             </button>
@@ -1685,7 +1685,7 @@ function CalibrationBody() {
                   ? 'telestration.panel.calibration.collapse'
                   : 'telestration.panel.calibration.expand'
               )}
-              className="text-zinc-500 transition hover:text-zinc-200"
+              className="text-foreground-subtle transition hover:text-foreground"
             >
               {expanded ? (
                 <Minimize2 className="h-3.5 w-3.5" />
@@ -1705,7 +1705,7 @@ function CalibrationBody() {
             />
           )}
         </div>
-        <p className="text-[10px] leading-tight text-zinc-500">
+        <p className="text-[10px] leading-tight text-foreground-subtle">
           {editing
             ? armedRefId
               ? t('telestration.panel.calibration.pickerArmedHint', {
@@ -1718,7 +1718,7 @@ function CalibrationBody() {
 
       {keyframes.length > 0 && (
         <div className="mt-2 space-y-1">
-          <div className="text-[10px] font-medium uppercase tracking-wide text-zinc-500">
+          <div className="text-[10px] font-medium uppercase tracking-wide text-foreground-subtle">
             {t('telestration.panel.calibration.keyframes') ??
               'Camera keyframes'}{' '}
             ({keyframes.length})
@@ -1752,16 +1752,16 @@ function CalibrationBody() {
                   'Jump to this frame'
                 }
                 className={cn(
-                  'cursor-pointer rounded border-l-2 px-2 py-1 text-[11px] transition hover:bg-zinc-800',
+                  'cursor-pointer rounded border-l-2 px-2 py-1 text-[11px] transition hover:bg-panel-hover',
                   lowConf
                     ? 'border-amber-500/70 bg-amber-500/5'
                     : isAuto
-                      ? 'border-emerald-500/60 bg-zinc-900'
-                      : 'border-zinc-600 bg-zinc-900'
+                      ? 'border-emerald-500/60 bg-panel'
+                      : 'border-divider-strong bg-panel'
                 )}
               >
                 <div className="flex items-center justify-between">
-                  <span className="tabular-nums text-zinc-300">
+                  <span className="tabular-nums text-foreground">
                     {fmtKeyframeTime(kf.timeMs)}
                   </span>
                   <div className="flex items-center gap-1.5">
@@ -1781,7 +1781,7 @@ function CalibrationBody() {
                         e.stopPropagation()
                         void handleDeleteKeyframe(kf.timeMs)
                       }}
-                      className="text-zinc-500 transition hover:text-red-400"
+                      className="text-foreground-subtle transition hover:text-red-400"
                       title={
                         t('telestration.panel.calibration.deleteKeyframe') ??
                         'Delete keyframe'
@@ -1798,7 +1798,7 @@ function CalibrationBody() {
                       ? 'text-amber-400/90'
                       : isAuto
                         ? 'text-emerald-400/80'
-                        : 'text-zinc-500'
+                        : 'text-foreground-subtle'
                   )}
                 >
                   {label}
@@ -1806,7 +1806,7 @@ function CalibrationBody() {
               </div>
             )
           })}
-          <p className="text-[10px] leading-tight text-zinc-600">
+          <p className="text-[10px] leading-tight text-foreground-subtle">
             {t('telestration.panel.calibration.keyframesHint') ??
               'Auto map adds a keyframe at the current time; the overlay interpolates between them.'}
           </p>

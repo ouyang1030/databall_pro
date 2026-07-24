@@ -537,7 +537,7 @@ export function CodeWindowPanel({
 
   if (!currentProject) {
     return (
-      <div className="flex h-full w-full items-center justify-center bg-zinc-950 text-zinc-500">
+      <div className="flex h-full w-full items-center justify-center bg-workspace text-foreground-subtle">
         <p className="text-xs">
           {t('codeWindow.emptyState', {
             defaultValue: 'Open a project to use Code Window',
@@ -548,18 +548,20 @@ export function CodeWindowPanel({
   }
 
   return (
-    <div className="flex flex-col h-full w-full bg-zinc-950">
+    <div className="flex flex-col h-full w-full bg-workspace">
       {/* Toolbar */}
-      <div className="flex items-center gap-1 px-2 py-1 bg-zinc-900 border-b border-zinc-800 shrink-0">
+      <div className="flex items-center gap-1 px-2 py-1 bg-panel border-b border-border shrink-0">
         <Button
           variant="ghost"
           size="sm"
           onClick={() => useCodeWindowStore.getState().setEditMode(!isEditMode)}
-          className={`h-7 text-xs gap-1 ${isEditMode ? 'text-amber-400' : 'text-zinc-400'}`}
+          className={`h-7 text-xs gap-1 ${isEditMode ? 'text-amber-400' : 'text-muted-foreground'}`}
           title={
             isEditMode
-              ? t('codeWindow.useMode', { defaultValue: 'Switch to Use Mode' })
-              : t('codeWindow.editMode', {
+              ? t('codeWindow.switchToUseMode', {
+                  defaultValue: 'Switch to Use Mode',
+                })
+              : t('codeWindow.switchToEditMode', {
                   defaultValue: 'Switch to Edit Mode',
                 })
           }
@@ -576,13 +578,13 @@ export function CodeWindowPanel({
 
         {isEditMode && (
           <>
-            <div className="w-px h-4 bg-zinc-700" />
+            <div className="w-px h-4 bg-panel-active" />
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button
                   variant="ghost"
                   size="sm"
-                  className="h-7 text-xs text-zinc-400 gap-1 hover:text-zinc-200"
+                  className="h-7 text-xs text-muted-foreground gap-1 hover:text-foreground"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   {t('codeWindow.addButton', { defaultValue: 'Add' })}
@@ -590,17 +592,17 @@ export function CodeWindowPanel({
               </DropdownMenuTrigger>
               <DropdownMenuContent
                 align="start"
-                className="w-44 bg-zinc-900 border-zinc-700 text-zinc-200"
+                className="w-44 bg-panel border-divider-strong text-foreground"
               >
                 <DropdownMenuItem
                   onClick={() => handleAddButton('tag')}
-                  className="text-xs cursor-pointer focus:bg-zinc-800"
+                  className="text-xs cursor-pointer focus:bg-panel-hover"
                 >
                   {t('codeWindow.addTagButton', { defaultValue: 'Add Tag' })}
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   onClick={() => handleAddButton('text')}
-                  className="text-xs cursor-pointer focus:bg-zinc-800"
+                  className="text-xs cursor-pointer focus:bg-panel-hover"
                 >
                   {t('codeWindow.addTextHeader', {
                     defaultValue: 'Add Group Header',
@@ -613,7 +615,7 @@ export function CodeWindowPanel({
 
         {isEditMode && selectedButtonIds.length > 1 && (
           <>
-            <div className="w-px h-4 bg-zinc-700" />
+            <div className="w-px h-4 bg-panel-active" />
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button
@@ -632,14 +634,14 @@ export function CodeWindowPanel({
               </DropdownMenuTrigger>
               <DropdownMenuContent
                 align="start"
-                className="w-48 bg-zinc-900 border-zinc-800 text-zinc-200"
+                className="w-48 bg-panel border-border text-foreground"
               >
                 <DropdownMenuItem
                   onClick={handleAlignLeft}
-                  className="focus:bg-zinc-800 focus:text-zinc-100 cursor-pointer flex items-center gap-2"
+                  className="focus:bg-panel-hover focus:text-foreground cursor-pointer flex items-center gap-2"
                 >
                   <svg
-                    className="w-3.5 h-3.5 text-zinc-400"
+                    className="w-3.5 h-3.5 text-muted-foreground"
                     viewBox="0 0 16 16"
                     fill="currentColor"
                   >
@@ -654,10 +656,10 @@ export function CodeWindowPanel({
 
                 <DropdownMenuItem
                   onClick={handleAlignTop}
-                  className="focus:bg-zinc-800 focus:text-zinc-100 cursor-pointer flex items-center gap-2"
+                  className="focus:bg-panel-hover focus:text-foreground cursor-pointer flex items-center gap-2"
                 >
                   <svg
-                    className="w-3.5 h-3.5 text-zinc-400"
+                    className="w-3.5 h-3.5 text-muted-foreground"
                     viewBox="0 0 16 16"
                     fill="currentColor"
                   >
@@ -672,10 +674,10 @@ export function CodeWindowPanel({
 
                 <DropdownMenuItem
                   onClick={handleAlignSameSize}
-                  className="focus:bg-zinc-800 focus:text-zinc-100 cursor-pointer flex items-center gap-2"
+                  className="focus:bg-panel-hover focus:text-foreground cursor-pointer flex items-center gap-2"
                 >
                   <svg
-                    className="w-3.5 h-3.5 text-zinc-400"
+                    className="w-3.5 h-3.5 text-muted-foreground"
                     viewBox="0 0 16 16"
                     fill="none"
                     stroke="currentColor"
@@ -694,9 +696,9 @@ export function CodeWindowPanel({
 
                 <DropdownMenuItem
                   onClick={handleAlignGrid}
-                  className="focus:bg-zinc-800 focus:text-zinc-100 cursor-pointer flex items-center gap-2"
+                  className="focus:bg-panel-hover focus:text-foreground cursor-pointer flex items-center gap-2"
                 >
-                  <LayoutGrid className="w-3.5 h-3.5 text-zinc-400" />
+                  <LayoutGrid className="w-3.5 h-3.5 text-muted-foreground" />
                   <span>
                     {t('codeWindow.tidyGrid', {
                       defaultValue: 'Tidy Grid Layout',
@@ -710,7 +712,9 @@ export function CodeWindowPanel({
 
         <div className="flex-1" />
         {isDirty && (
-          <span className="text-[10px] text-zinc-600 italic">saving...</span>
+          <span className="text-[10px] text-foreground-subtle italic">
+            saving...
+          </span>
         )}
         {isEditMode && (
           <DropdownMenu>
@@ -718,7 +722,7 @@ export function CodeWindowPanel({
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-7 text-xs text-zinc-400 gap-1"
+                className="h-7 text-xs text-muted-foreground gap-1"
               >
                 <Wand2 className="h-3.5 w-3.5" />
                 {t('codeWindow.loadTemplate', { defaultValue: 'Template' })}
@@ -726,11 +730,11 @@ export function CodeWindowPanel({
             </DropdownMenuTrigger>
             <DropdownMenuContent
               align="end"
-              className="w-48 bg-zinc-900 border-zinc-800 text-zinc-200"
+              className="w-48 bg-panel border-border text-foreground"
             >
               <DropdownMenuItem
                 onClick={() => handleLoadTemplate('default')}
-                className="focus:bg-zinc-800 focus:text-zinc-100 cursor-pointer"
+                className="focus:bg-panel-hover focus:text-foreground cursor-pointer"
               >
                 <span>
                   {t('codeWindow.eventTemplate', {
@@ -740,7 +744,7 @@ export function CodeWindowPanel({
               </DropdownMenuItem>
               <DropdownMenuItem
                 onClick={() => handleLoadTemplate('tactical')}
-                className="focus:bg-zinc-800 focus:text-zinc-100 cursor-pointer"
+                className="focus:bg-panel-hover focus:text-foreground cursor-pointer"
               >
                 <span>
                   {t('codeWindow.tacticalTemplate', {
@@ -757,7 +761,7 @@ export function CodeWindowPanel({
               variant="ghost"
               size="sm"
               onClick={handleToggleEmbed}
-              className={`h-7 w-7 p-0 ${embedded ? 'text-amber-400' : 'text-zinc-400'}`}
+              className={`h-7 w-7 p-0 ${embedded ? 'text-amber-400' : 'text-muted-foreground'}`}
               title={
                 embedded
                   ? t('codeWindow.detachWindow', {
@@ -779,7 +783,7 @@ export function CodeWindowPanel({
                 variant="ghost"
                 size="sm"
                 onClick={handleTogglePin}
-                className={`h-7 w-7 p-0 ${isPinned ? 'text-amber-400' : 'text-zinc-400'}`}
+                className={`h-7 w-7 p-0 ${isPinned ? 'text-amber-400' : 'text-muted-foreground'}`}
                 title={
                   isPinned
                     ? t('codeWindow.unpinWindow', {
@@ -807,13 +811,13 @@ export function CodeWindowPanel({
         onClick={handleCanvasClick}
       >
         {isLoading && (
-          <div className="absolute inset-0 flex items-center justify-center bg-zinc-950/80 z-50">
-            <p className="text-xs text-zinc-400">Loading...</p>
+          <div className="absolute inset-0 flex items-center justify-center bg-workspace/80 z-50">
+            <p className="text-xs text-muted-foreground">Loading...</p>
           </div>
         )}
 
         {(!layout || layout.buttons.length === 0) && !isLoading && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center text-zinc-600">
+          <div className="absolute inset-0 flex flex-col items-center justify-center text-foreground-subtle">
             <LayoutGrid className="h-10 w-10 mb-3 opacity-30" />
             <p className="text-xs">
               {isEditMode

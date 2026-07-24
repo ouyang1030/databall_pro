@@ -16,7 +16,7 @@ export function TimelineTrack({
   onClipDoubleClick,
 }: TimelineTrackProps) {
   return (
-    <div className="flex h-8 border-b border-zinc-800/50 bg-zinc-900/30 relative group">
+    <div className="flex h-8 border-b border-border/50 bg-panel/30 relative group">
       {/* Track Header (Sticky left could be complex in scroll, keeping simple for now) 
           Actually, Sticky Header is needed. 
           But for now let's just render track content. 

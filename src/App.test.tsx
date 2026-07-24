@@ -74,7 +74,7 @@ describe('App', () => {
       await renderApp()
       // Video panel renders (may show video or loading state based on mock)
       expect(document.querySelector('[id="video-panel"]')).toBeInTheDocument()
-      expect(screen.getByText(/pitch panel/i)).toBeInTheDocument()
+      expect(screen.getByText(/import tracking data/i)).toBeInTheDocument()
     })
 
     it('renders timeline zone', async () => {

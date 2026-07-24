@@ -8,7 +8,8 @@ import type { TrackingFrame as BindingTrackingFrame } from '@/lib/bindings'
 vi.mock('@/lib/bindings', () => ({
   commands: {
     updateProjectSyncOffset: vi.fn().mockResolvedValue({}),
-    loadTrackingData: vi.fn(),
+    importTrackingCsv: vi.fn(),
+    loadImportedTrackingData: vi.fn(),
     detectDataGaps: vi.fn().mockResolvedValue({ status: 'ok', data: [] }),
   },
 }))
@@ -20,7 +21,8 @@ vi.mock('@/shared/types', async importOriginal => {
     ...actual,
     commands: {
       updateProjectSyncOffset: vi.fn().mockResolvedValue({}),
-      loadTrackingData: vi.fn(),
+      importTrackingCsv: vi.fn(),
+      loadImportedTrackingData: vi.fn(),
       detectDataGaps: vi.fn().mockResolvedValue({ status: 'ok', data: [] }),
     },
   }
@@ -59,11 +61,10 @@ describe('TrackingStore Sync Logic', () => {
       frames: MOCK_FRAMES,
       hasData: true,
       hasImportedTrackingData: true,
-      hasAiTrackingData: false,
       syncOffset: 0,
       driftRate: 1.0,
     })
-    vi.mocked(commands.loadTrackingData).mockReset()
+    vi.mocked(commands.loadImportedTrackingData).mockReset()
   })
 
   it('calculates frame at time with 0 offset', () => {
@@ -309,7 +310,6 @@ describe('TrackingStore Sync Logic', () => {
           frames: normalizedFrames,
           hasData: true,
           hasImportedTrackingData: true,
-          hasAiTrackingData: false,
         })
         // Sync offset 0.5s means video t=0 maps to data t=0.5
         // But our data starts at 0, so video needs negative offset
@@ -324,9 +324,9 @@ describe('TrackingStore Sync Logic', () => {
     })
   })
 
-  describe('source-specific data flags', () => {
-    it('treats CSV frames as imported tracking data', async () => {
-      vi.mocked(commands.loadTrackingData).mockResolvedValue({
+  describe('provider tracking data flags', () => {
+    it('treats provider frames as imported tracking data', async () => {
+      vi.mocked(commands.loadImportedTrackingData).mockResolvedValue({
         status: 'ok',
         data: [
           { frameId: 0, timestamp: 0, players: [], ball: null, source: 'csv' },
@@ -340,15 +340,12 @@ describe('TrackingStore Sync Logic', () => {
 
       expect(result.current.hasData).toBe(true)
       expect(result.current.hasImportedTrackingData).toBe(true)
-      expect(result.current.hasAiTrackingData).toBe(false)
     })
 
-    it('keeps AI tracking frames separate from imported tracking data', async () => {
-      vi.mocked(commands.loadTrackingData).mockResolvedValue({
+    it('does not infer Pitch data from per-video AI detections', async () => {
+      vi.mocked(commands.loadImportedTrackingData).mockResolvedValue({
         status: 'ok',
-        data: [
-          { frameId: 0, timestamp: 0, players: [], ball: null, source: 'ai' },
-        ] as unknown as BindingTrackingFrame[],
+        data: [] as BindingTrackingFrame[],
       })
 
       const { result } = renderHook(() => useTrackingStore())
@@ -356,9 +353,63 @@ describe('TrackingStore Sync Logic', () => {
         await result.current.loadFullTrackingData()
       })
 
-      expect(result.current.hasData).toBe(true)
+      expect(result.current.hasData).toBe(false)
       expect(result.current.hasImportedTrackingData).toBe(false)
-      expect(result.current.hasAiTrackingData).toBe(true)
     })
+  })
+})
+
+describe('TrackingStore provider import lifecycle', () => {
+  beforeEach(() => {
+    useTrackingStore.getState().reset()
+    vi.mocked(commands.importTrackingCsv).mockReset()
+  })
+
+  it('keeps import status active until refreshed Pitch frames are ready', async () => {
+    let finishRefresh: ((loaded: boolean) => void) | undefined
+    const loadFullTrackingData = vi.fn(
+      () =>
+        new Promise<boolean>(resolve => {
+          finishRefresh = resolve
+        })
+    )
+    useTrackingStore.setState({ loadFullTrackingData })
+    vi.mocked(commands.importTrackingCsv).mockResolvedValue({
+      status: 'ok',
+      data: true,
+    })
+
+    const importPromise = useTrackingStore
+      .getState()
+      .importTrackingData('/tmp/new.csv')
+
+    await vi.waitFor(() => {
+      expect(loadFullTrackingData).toHaveBeenCalled()
+      expect(useTrackingStore.getState().isImporting).toBe(true)
+      expect(useTrackingStore.getState().importPhase).toBe('refreshing')
+    })
+
+    finishRefresh?.(true)
+    await expect(importPromise).resolves.toBe('imported')
+    expect(useTrackingStore.getState().isImporting).toBe(false)
+    expect(useTrackingStore.getState().importPhase).toBe('idle')
+  })
+
+  it('reports unchanged imports without altering sync parameters', async () => {
+    useTrackingStore.setState({
+      syncOffset: 12.5,
+      driftRate: 1.003,
+      loadFullTrackingData: vi.fn().mockResolvedValue(true),
+    })
+    vi.mocked(commands.importTrackingCsv).mockResolvedValue({
+      status: 'ok',
+      data: false,
+    })
+
+    await expect(
+      useTrackingStore.getState().importTrackingData('/tmp/current.csv')
+    ).resolves.toBe('unchanged')
+    expect(useTrackingStore.getState().syncOffset).toBe(12.5)
+    expect(useTrackingStore.getState().driftRate).toBe(1.003)
   })
 })

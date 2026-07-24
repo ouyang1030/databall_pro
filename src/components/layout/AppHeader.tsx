@@ -64,47 +64,39 @@ function SettingsMenu({
         <Button
           variant="ghost"
           size="icon"
-          className="h-8 w-8 text-zinc-400 hover:text-zinc-100"
+          className="h-8 w-8 text-muted-foreground hover:text-foreground"
         >
           <Settings className="h-4 w-4" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align={align}
-        className="w-56 bg-zinc-900 border-zinc-800 text-zinc-200"
+        className="w-56 bg-panel border-border text-foreground"
       >
         <DropdownMenuLabel>{t('header.settingsTools')}</DropdownMenuLabel>
-        <DropdownMenuSeparator className="bg-zinc-800" />
+        <DropdownMenuSeparator className="bg-panel-raised" />
 
         <DropdownMenuItem
           onClick={onProjectSettings}
-          className="focus:bg-zinc-800 focus:text-zinc-100 cursor-pointer"
+          className="focus:bg-panel-hover focus:text-foreground cursor-pointer"
         >
           <Settings className="mr-2 h-4 w-4" />
           <span>{t('header.projectSettings')}</span>
         </DropdownMenuItem>
 
         <DropdownMenuItem
-          asChild
-          className="focus:bg-zinc-800 focus:text-zinc-100 cursor-pointer"
+          onClick={onReliability}
+          className="focus:bg-panel-hover focus:text-foreground cursor-pointer"
         >
-          <div
-            onClick={e => {
-              e.preventDefault()
-              onReliability()
-            }}
-            className="flex items-center w-full"
-          >
-            <div className="h-5 w-5 mr-2 flex items-center justify-center">
-              <span className="font-bold text-base">κ</span>
-            </div>
-            <span>{t('header.reliabilityAnalysis')}</span>
-          </div>
+          <span className="h-4 w-4 mr-2 flex items-center justify-center text-sm font-bold leading-none shrink-0 select-none">
+            κ
+          </span>
+          <span>{t('header.reliabilityAnalysis')}</span>
         </DropdownMenuItem>
 
         <DropdownMenuItem
           onClick={onDescriptiveStats}
-          className="focus:bg-zinc-800 focus:text-zinc-100 cursor-pointer"
+          className="focus:bg-panel-hover focus:text-foreground cursor-pointer"
         >
           <PieChart className="mr-2 h-4 w-4" />
           <span>
@@ -116,7 +108,7 @@ function SettingsMenu({
 
         <DropdownMenuItem
           onClick={onEventDistribution}
-          className="focus:bg-zinc-800 focus:text-zinc-100 cursor-pointer"
+          className="focus:bg-panel-hover focus:text-foreground cursor-pointer"
         >
           <Target className="mr-2 h-4 w-4" />
           <span>
@@ -128,7 +120,7 @@ function SettingsMenu({
 
         <DropdownMenuItem
           onClick={onPhysicalMetrics}
-          className="focus:bg-zinc-800 focus:text-zinc-100 cursor-pointer"
+          className="focus:bg-panel-hover focus:text-foreground cursor-pointer"
         >
           <Activity className="mr-2 h-4 w-4" />
           <span>{t('header.physicalMetrics')}</span>
@@ -136,7 +128,7 @@ function SettingsMenu({
 
         <DropdownMenuItem
           onClick={onHeatmap}
-          className="focus:bg-zinc-800 focus:text-zinc-100 cursor-pointer"
+          className="focus:bg-panel-hover focus:text-foreground cursor-pointer"
         >
           <Flame className="mr-2 h-4 w-4" />
           <span>{t('header.playerHeatmap')}</span>
@@ -160,7 +152,7 @@ function ExportMenu({ align, onVideoExport, onDataExport }: ExportMenuProps) {
         <Button
           variant="ghost"
           size="icon"
-          className="h-8 w-8 text-zinc-400 hover:text-zinc-100"
+          className="h-8 w-8 text-muted-foreground hover:text-foreground"
           title={t('header.export')}
         >
           <Share className="h-4 w-4" />
@@ -168,20 +160,20 @@ function ExportMenu({ align, onVideoExport, onDataExport }: ExportMenuProps) {
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align={align}
-        className="w-48 bg-zinc-900 border-zinc-800 text-zinc-200"
+        className="w-48 bg-panel border-border text-foreground"
       >
         <DropdownMenuLabel>{t('header.export')}</DropdownMenuLabel>
-        <DropdownMenuSeparator className="bg-zinc-800" />
+        <DropdownMenuSeparator className="bg-panel-raised" />
         <DropdownMenuItem
           onClick={onVideoExport}
-          className="focus:bg-zinc-800 focus:text-zinc-100 cursor-pointer"
+          className="focus:bg-panel-hover focus:text-foreground cursor-pointer"
         >
           <Video className="mr-2 h-4 w-4" />
           <span>{t('header.videoExport')}</span>
         </DropdownMenuItem>
         <DropdownMenuItem
           onClick={onDataExport}
-          className="focus:bg-zinc-800 focus:text-zinc-100 cursor-pointer"
+          className="focus:bg-panel-hover focus:text-foreground cursor-pointer"
         >
           <FileJson className="mr-2 h-4 w-4" />
           <span>{t('header.dataExport')}</span>
@@ -230,7 +222,7 @@ export function AppHeader() {
   return (
     <header
       data-tauri-drag-region
-      className="flex h-9 items-center justify-between border-b border-zinc-800 bg-zinc-900/50 px-3 select-none"
+      className="flex h-9 items-center justify-between border-b border-border bg-app-chrome px-3 select-none"
     >
       {/* Left Group */}
       <div className="flex items-center" data-tauri-drag-region>
@@ -248,7 +240,7 @@ export function AppHeader() {
             <Button
               variant="ghost"
               size="icon"
-              className="h-8 w-8 text-zinc-400 hover:text-zinc-100"
+              className="h-8 w-8 text-muted-foreground hover:text-foreground"
               title={t('menu.codeWindow', { defaultValue: 'Code Window' })}
               onClick={() => openCodeWindow()}
             >
@@ -257,7 +249,7 @@ export function AppHeader() {
             <Button
               variant="ghost"
               size="icon"
-              className="h-8 w-8 text-zinc-400 hover:text-zinc-100"
+              className="h-8 w-8 text-muted-foreground hover:text-foreground"
               title={t('menu.telestration', { defaultValue: 'Telestration' })}
               onClick={() => openTelestrationWindow()}
             >
@@ -269,9 +261,9 @@ export function AppHeader() {
         {/* Project Context */}
         {currentProject && (
           <div className="flex items-center animate-in fade-in slide-in-from-left-2 duration-300">
-            <div className="h-4 w-px bg-zinc-800 mx-3" />
-            <div className="flex items-center px-3 py-1 bg-zinc-800/50 rounded-md border border-zinc-700/50">
-              <span className="text-xs font-medium text-zinc-400 select-text">
+            <div className="h-4 w-px bg-panel-raised mx-3" />
+            <div className="flex items-center px-3 py-1 bg-panel-raised/50 rounded-md border border-divider-strong/50">
+              <span className="text-xs font-medium text-muted-foreground select-text">
                 {currentProject.name}
               </span>
             </div>

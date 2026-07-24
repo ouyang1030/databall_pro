@@ -40,6 +40,11 @@ export async function openTelestrationWindow(): Promise<void> {
     decorations: true,
     center: true,
     shadow: true,
+    // Disable the OS-level drag-drop handler: on macOS WKWebView it intercepts
+    // drag events and cancels HTML5 drag-and-drop inside the webview, which
+    // silently breaks the ClipsList row reordering. This window has no native
+    // file-drop feature, so turning it off is safe.
+    dragDropEnabled: false,
   })
 
   telestrationWindow.once('tauri://created', () => {

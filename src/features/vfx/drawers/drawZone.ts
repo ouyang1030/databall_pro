@@ -31,19 +31,6 @@ export interface ZoneStroke {
   strokeWidth: number
 }
 
-/**
- * Effect-shape entry point. When the zone carries grass-lock field coords
- * (`pointsField`) AND the clip is calibrated, project each vertex field→canvas
- * so the polygon stays glued to the same grass with correct perspective as the
- * camera pans. Otherwise draw the screen-space `points` (uncalibrated fallback).
- */
-export function resolveZonePoints(
-  effect: ZoneEffect,
-  dctx: DrawContext
-): readonly Vec2Norm[] {
-  return resolveZoneVertices(effect, dctx).points
-}
-
 export interface ResolvedZoneVertices {
   points: readonly Vec2Norm[]
   /** Closed fill opacity: all tracked vertices must be available. */

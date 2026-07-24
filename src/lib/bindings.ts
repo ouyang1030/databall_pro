@@ -293,9 +293,9 @@ async getFrameAtTimestamp(projectId: string, timestamp: number) : Promise<Result
     else return { status: "error", error: e  as any };
 }
 },
-async loadTrackingData(projectId: string) : Promise<Result<TrackingFrame[], AppError>> {
+async loadImportedTrackingData(projectId: string) : Promise<Result<TrackingFrame[], AppError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("load_tracking_data", { projectId }) };
+    return { status: "ok", data: await TAURI_INVOKE("load_imported_tracking_data", { projectId }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -973,6 +973,10 @@ export type AppError = { type: "Database"; message: string } | { type: "FileNotF
  * Only contains settings that should be saved between sessions.
  */
 export type AppPreferences = { theme: string; 
+/**
+ * Pitch Canvas appearance, independent from the application theme.
+ */
+pitch_appearance?: string; 
 /**
  * Global shortcut for quick pane (e.g., "CommandOrControl+Shift+.")
  * If None, uses the default shortcut

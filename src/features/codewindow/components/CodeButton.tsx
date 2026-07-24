@@ -246,7 +246,7 @@ export function CodeButton({ button, isRecording, onToggle }: CodeButtonProps) {
             title="Resize size"
           >
             <svg
-              className="w-1.5 h-1.5 text-zinc-100/70"
+              className="w-1.5 h-1.5 text-foreground/70"
               viewBox="0 0 6 6"
               fill="none"
               stroke="currentColor"

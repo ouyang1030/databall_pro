@@ -1,8 +1,17 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useLayoutEffect, useRef } from 'react'
 import { emit, listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { commands } from '@/lib/tauri-bindings'
 import { logger } from '@/lib/logger'
+import type { Theme } from '@/lib/theme-context'
+import {
+  applyDocumentTheme,
+  isTheme,
+  readCachedTheme,
+  syncNativeWindowTheme,
+  SYSTEM_DARK_QUERY,
+  THEME_STORAGE_KEY,
+} from '@/lib/theme'
 
 /** Dismiss the quick pane window, logging any errors */
 async function dismissQuickPane() {
@@ -18,25 +27,20 @@ async function dismissQuickPane() {
  * This component demonstrates the quick pane pattern:
  * - Single text input with submit on Enter
  * - Emits 'quick-pane-submit' event with the entered text
- * - Theme synced with main window via localStorage
+ * - Theme synced with main window via local cache + Tauri event
  * - Hides window on submit or Escape
  */
-// Apply theme from localStorage to document
-function applyTheme() {
-  const theme = localStorage.getItem('ui-theme') || 'system'
-  const root = document.documentElement
+function cachedTheme(): Theme {
+  return readCachedTheme(localStorage, 'system')
+}
 
-  root.classList.remove('light', 'dark')
-
-  if (theme === 'system') {
-    const systemTheme = window.matchMedia('(prefers-color-scheme: dark)')
-      .matches
-      ? 'dark'
-      : 'light'
-    root.classList.add(systemTheme)
-  } else {
-    root.classList.add(theme)
-  }
+function applyTheme(theme = cachedTheme()) {
+  applyDocumentTheme(
+    document.documentElement,
+    theme,
+    window.matchMedia(SYSTEM_DARK_QUERY).matches
+  )
+  void syncNativeWindowTheme(theme)
 }
 
 export default function QuickPaneApp() {
@@ -44,14 +48,22 @@ export default function QuickPaneApp() {
   const inputRef = useRef<HTMLInputElement>(null)
 
   // Apply theme on mount and listen for theme changes from main window
-  useEffect(() => {
+  useLayoutEffect(() => {
     applyTheme()
+    const mediaQuery = window.matchMedia(SYSTEM_DARK_QUERY)
+    const handleSystemThemeChange = () => {
+      if (cachedTheme() === 'system') applyTheme('system')
+    }
+    mediaQuery.addEventListener('change', handleSystemThemeChange)
 
-    const unlisten = listen('theme-changed', () => {
-      applyTheme()
+    const unlisten = listen<Theme>('theme-changed', event => {
+      if (!isTheme(event.payload)) return
+      localStorage.setItem(THEME_STORAGE_KEY, event.payload)
+      applyTheme(event.payload)
     })
 
     return () => {
+      mediaQuery.removeEventListener('change', handleSystemThemeChange)
       unlisten.then(fn => fn())
     }
   }, [])

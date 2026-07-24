@@ -43,7 +43,7 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         // Tracking
         tracking::import_tracking_csv,
         tracking::get_frame_at_timestamp,
-        tracking::load_tracking_data,
+        tracking::load_imported_tracking_data,
         tracking::compute_physical_metrics,
         tracking::compute_team_distance_timeline,
         tracking::compute_tracking_qc,

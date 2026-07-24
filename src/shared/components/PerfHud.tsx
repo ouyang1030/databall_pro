@@ -67,28 +67,28 @@ export function PerfHud() {
   const perSec = (n: number) => Math.round((n * 1000) / SAMPLE_MS)
   const row = (label: string, value: string) => (
     <div className="flex justify-between gap-4">
-      <span className="text-zinc-400">{label}</span>
-      <span className="text-zinc-100 tabular-nums">{value}</span>
+      <span className="text-muted-foreground">{label}</span>
+      <span className="text-foreground tabular-nums">{value}</span>
     </div>
   )
 
   return (
     <div
-      className="fixed bottom-2 right-2 z-[9999] w-52 rounded-md border border-zinc-700 bg-zinc-900/95 p-2 font-mono text-[10px] leading-tight shadow-lg select-none pointer-events-none"
+      className="fixed bottom-2 right-2 z-[9999] w-52 rounded-md border border-divider-strong bg-panel/95 p-2 font-mono text-[10px] leading-tight shadow-lg select-none pointer-events-none"
       aria-hidden
     >
       <div className="mb-1 flex items-center justify-between">
         <span className="font-semibold text-emerald-400">PERF</span>
-        <span className="text-zinc-500">Ctrl+Alt+P</span>
+        <span className="text-foreground-subtle">Ctrl+Alt+P</span>
       </div>
       {row('pitch RAF', `${snap.fps.pitchRaf ?? 0}/s`)}
       {row('pitch work', `${snap.fps.pitchWork ?? 0}/s`)}
       {row('marking', `${(snap.spanMs.marking ?? 0).toFixed(2)} ms`)}
-      <div className="my-1 border-t border-zinc-800" />
+      <div className="my-1 border-t border-border" />
       {Object.entries(snap.commits).map(([c, n]) =>
         row(`${c} commits`, `${perSec(n)}/s`)
       )}
-      <div className="my-1 border-t border-zinc-800" />
+      <div className="my-1 border-t border-border" />
       {row(
         'heap',
         snap.heapMb !== null

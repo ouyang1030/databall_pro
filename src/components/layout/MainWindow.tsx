@@ -12,6 +12,7 @@ import { DataQualityDialog } from '@/features/analysis/components/DataQualityDia
 import { useProjectStore } from '@/shared/stores/projectStore'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
+import { PreferencesDialog } from '@/components/PreferencesDialog'
 import { Toaster } from 'sonner'
 import { useTheme } from '@/hooks/use-theme'
 import { useMainWindowEventListeners } from '@/hooks/useMainWindowEventListeners'
@@ -149,6 +150,7 @@ export function MainWindow() {
       {/* Global UI Components (hidden until triggered) */}
       <CommandPalette />
       <AboutDialog />
+      <PreferencesDialog />
       {/* Dev performance HUD — inert unless enabled (Ctrl+Alt+P). */}
       <PerfHud />
       <NewProjectDialog />

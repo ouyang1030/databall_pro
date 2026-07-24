@@ -57,7 +57,7 @@ pub struct AppPreferences {
 impl Default for AppPreferences {
     fn default() -> Self {
         Self {
-            theme: "system".to_string(),
+            theme: "dark".to_string(),
         }
     }
 }
@@ -78,14 +78,24 @@ export function useUpdatePreferences() {
   const queryClient = useQueryClient()
 
   return useMutation({
-    mutationFn: (preferences: AppPreferences) =>
-      commands.savePreferences(preferences),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['preferences'] })
+    mutationFn: async (patch: Partial<AppPreferences>) => {
+      const current =
+        queryClient.getQueryData<AppPreferences>(['preferences']) ??
+        unwrapResult(await commands.loadPreferences())
+      const next = { ...current, ...patch }
+      unwrapResult(await commands.savePreferences(next))
+      return next
     },
+    onSuccess: preferences => {
+      queryClient.setQueryData(['preferences'], preferences)
+    },
+    scope: { id: 'preferences' },
   })
 }
 ```
+
+Patch updates preserve unrelated fields, and serial mutation scope prevents two
+preference writes in one QueryClient from racing.
 
 ## Emergency Recovery System
 

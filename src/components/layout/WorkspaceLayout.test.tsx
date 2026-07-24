@@ -8,7 +8,7 @@ describe('WorkspaceLayout', () => {
 
     // Top zone - Video and Pitch panels
     expect(screen.getByText(/video panel/i)).toBeInTheDocument()
-    expect(screen.getByText(/pitch panel/i)).toBeInTheDocument()
+    expect(screen.getByText(/import tracking data/i)).toBeInTheDocument()
 
     // Middle zone - Timeline (shows "(no video)" when no video loaded)
     expect(screen.getByText(/timeline/i)).toBeInTheDocument()

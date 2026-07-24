@@ -31,6 +31,9 @@ i18n.on('languageChanged', lng => {
   const dir = rtlLanguages.includes(lng) ? 'rtl' : 'ltr'
   document.documentElement.dir = dir
   document.documentElement.lang = lng
+  import('@/lib/cross-window-sync')
+    .then(({ emitLanguageChanged }) => emitLanguageChanged(lng))
+    .catch(() => undefined)
 })
 
 export default i18n

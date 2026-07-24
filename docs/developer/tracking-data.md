@@ -10,6 +10,38 @@ Tracking data (player positions, ball position, custom attributes) is imported f
 **Frontend store:** `src/shared/stores/trackingStore.ts`
 **Sync utilities:** `src/features/sync/utils/interpolation.ts`
 
+## Source Ownership and Isolation
+
+Provider CSV tracking and video AI detections are separate data products even
+though their player rows share the physical `tracking_frames` table:
+
+| Data product                                 | Scope           | Coordinates          | Consumers                                              |
+| -------------------------------------------- | --------------- | -------------------- | ------------------------------------------------------ |
+| Provider CSV (`source = 'csv'`)              | Project         | Field metres         | Pitch, formation, team centre, sync, analytics, export |
+| AI detections (`source IN ('ai', 'ai-raw')`) | Project + video | Pixel bounding boxes | Telestration tracking and VFX                          |
+
+`load_imported_tracking_data` and `get_frame_at_timestamp` are provider-only.
+The frontend `trackingStore.frames` cache therefore never contains AI rows.
+AI availability and detections must use the existing video-scoped commands
+(`has_ai_tracking_for_video` and `get_ai_detection_frames_for_video`).
+
+The provider ball belongs only to `ball_positions`. An AI detection whose class
+is `ball` remains in the selected video's pixel detection stream; it must not
+populate `TrackingFrame.ball` without an explicit camera calibration and fusion
+policy.
+
+CSV re-import replaces only provider rows and provider-owned ball, metadata,
+and gap rows. It intentionally preserves all video-scoped AI rows and tracking
+checkpoints.
+
+Import/load diagnostics keep units explicit:
+
+- `csv_player_rows`: one row per player per frame;
+- `csv_distinct_frames` / `assembled_frames`: unique provider frames;
+- `csv_ball_rows` and `csv_ball_coverage`: provider ball availability;
+- per-video `ai` / `ai-raw` row counts, logged separately and excluded from
+  Pitch.
+
 ## Import Flow
 
 ```
@@ -39,7 +71,45 @@ The epoch is saved in `project.sqlite` and added back during export to reconstru
 
 ### Duplicate Detection
 
-Each import computes a SHA-256 hash of the CSV file. If the hash matches the previously imported file, the import is skipped to avoid duplicating data.
+Each import computes a SHA-256 hash of the CSV file, but a hash match alone is
+not sufficient to skip parsing. The saved provider-import version must also
+match the current importer, and the persisted dataset must pass a lightweight
+integrity check. In particular, a CSV declaring `ball_x` and `ball_y` is rebuilt
+when `ball_positions` is empty. This lets parser/storage fixes repair an
+unchanged source file.
+
+Provider replacement is staged before it becomes visible:
+
+1. append players, balls and metadata into temporary DuckDB tables;
+2. validate player-row, player-frame, ball-row and metadata-row counts against
+   the parsed dataset;
+3. replace the active provider rows in one transaction;
+4. update the SQLite hash, epoch and importer version only after the swap
+   succeeds.
+
+An append, validation or constraint failure therefore leaves the last
+known-good provider dataset intact. Replacement remains source-scoped and does
+not clear AI tracking or AI checkpoints produced for any project video.
+
+### Replacing provider data from Pitch
+
+Pitch is a native CSV drop target in both states:
+
+- with no provider frames loaded, dropping one `.csv` starts the initial import;
+- with provider frames loaded, dropping one `.csv` opens a replacement
+  confirmation before the importer is called.
+
+The confirmation names the replacement file, reports the currently loaded
+provider-frame count, and makes the source boundary explicit: provider tracking
+is replaced, while video AI tracking and telestration effects are preserved.
+Non-CSV drops are rejected without changing data.
+
+During validation/import, an overlay blocks Pitch editing but leaves the current
+Pitch visible. The tracking store keeps this status active through the
+provider-frame reload, so the overlay only clears once Pitch is rendering the
+new dataset. Existing sync offset and drift values are retained because a
+replacement may share the same timeline; the confirmation reminds the user to
+review sync when the new CSV uses a different timeline.
 
 ## Storage: DuckDB
 
@@ -49,7 +119,8 @@ Tracking data uses DuckDB (not SQLite) because:
 - Fast aggregation over thousands of frames
 - Handles large datasets (millions of rows) without performance degradation
 
-**Location:** In-memory DuckDB instance, managed by `src-tauri/src/db/duckdb.rs`
+**Location:** Project-local `project-tracking.duckdb`, managed by
+`src-tauri/src/db/duckdb.rs`
 
 ## Data Model
 

@@ -263,7 +263,13 @@ Undo (`Cmd+Z` / `Ctrl+Z`) and redo (`Cmd+Shift+Z` / `Ctrl+Shift+Z`) are supporte
 2. Choose a CSV file
 3. The system automatically parses and stores the data in DuckDB
 
-If the same file (identified by SHA-256 hash) has been imported before, re-import is skipped to avoid duplicates.
+You can also drag a provider `.csv` directly onto the **Pitch Panel**. When
+tracking data is already loaded, Pitch shows a confirmation before replacing
+it. The existing provider data remains available if validation or import fails,
+and video AI tracking plus telestration effects are not replaced.
+
+If the same file (identified by SHA-256 hash) is already loaded and its stored
+data passes integrity checks, re-import is skipped to avoid duplicate work.
 
 ### CSV Format Specification (databallpy format)
 
@@ -367,9 +373,18 @@ In the Sync Controls:
 
 The Pitch Panel displays real-time tracking data positions on the field, along with advanced tactical overlays:
 
+The Pitch Panel requires imported provider CSV coordinates. Video AI Tracking
+is intentionally kept separate for telestration and does not populate the
+Pitch's players or ball. If no provider data is loaded, use **Import Tracking
+Data** in the Pitch empty state or drop a provider CSV onto Pitch. To correct an
+incorrect import, drop the replacement CSV onto a populated Pitch Panel and
+confirm **Replace Tracking**. Pitch remains visible behind an import-status
+overlay until the replacement frames are ready.
+
 - **Player Positions**: Color-coded by team (Home: Red, Away: Blue), updating dynamically in sync with the video playback.
 - **Ball Position**: A yellow circular indicator tracked across coordinates.
 - **Pitch Flip**: Press the circular **Flip/Rotate** button in the top-right corner to rotate the 2D schematic pitch view by 180 degrees.
+- **Pitch Appearance**: Press the **Palette** button in the top-right corner to switch directly between **Schematic** (the default white analytical view) and **Grass** (a green field with white markings). This choice is saved independently from the app's Light/Dark/System theme.
 - **Interactive Controls**: Toggle buttons fade in on hover in the top-left and top-right corners of the panel to maintain a clean layout.
 
 ### Advanced Tactical Overlays
@@ -711,6 +726,10 @@ In Settings > Preferences you can configure:
 
 - **Theme**: Light / Dark / System
 - **Language**: Language selection (English, Chinese, German, French, Spanish)
+
+The selected theme is saved between launches and is applied to the main
+window, Code Window, Telestration, Quick Pane and native window controls.
+System follows operating-system appearance changes while the app is running.
 
 ---
 

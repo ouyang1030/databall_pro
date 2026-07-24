@@ -38,14 +38,14 @@ export function DistanceDisplayControl({
         'flex items-center justify-between gap-3 rounded border px-2.5 py-2 transition-colors',
         showDistance
           ? activeCls
-          : 'border-zinc-800 bg-zinc-950/40 hover:border-zinc-700'
+          : 'border-border bg-workspace/40 hover:border-divider-strong'
       )}
     >
       <div className="min-w-0">
         <Label
           className={cn(
             'text-xs transition-colors',
-            showDistance ? activeLabelCls : 'text-zinc-300'
+            showDistance ? activeLabelCls : 'text-foreground'
           )}
         >
           {t(labelKey)}
@@ -53,7 +53,7 @@ export function DistanceDisplayControl({
         <p
           className={cn(
             'mt-0.5 text-[10px] leading-tight transition-colors',
-            showDistance ? activeHintCls : 'text-zinc-500'
+            showDistance ? activeHintCls : 'text-foreground-subtle'
           )}
         >
           {t('telestration.vfx.distanceNeedsCalibration')}

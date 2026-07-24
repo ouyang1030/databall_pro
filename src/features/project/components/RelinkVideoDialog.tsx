@@ -95,7 +95,7 @@ export function RelinkVideoDialog({
               The video file for project <strong>{projectName}</strong> could
               not be found at its original location:
             </p>
-            <p className="rounded bg-zinc-800 px-2 py-1 font-mono text-xs text-zinc-400 break-all">
+            <p className="rounded bg-panel-raised px-2 py-1 font-mono text-xs text-muted-foreground break-all">
               {missingVideoPath}
             </p>
             <p>Please locate the video file to continue.</p>

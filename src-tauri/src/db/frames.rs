@@ -2,8 +2,8 @@
 //!
 //!   - `get_frame_at_timestamp` — closest frame to a given second, used
 //!     by the synchronization tools that overlay tracking on the video.
-//!   - `get_all_tracking_frames` — bulk load for a project, used at clip
-//!     open to hydrate the Pitch / heatmap / metrics caches.
+//!   - `get_all_imported_tracking_frames` — provider-only bulk load for a
+//!     project, used to hydrate the Pitch / formation caches.
 //!
 //! Extracted from `db/duckdb.rs` because these are the two heaviest
 //! row-decoders in the file (both reassemble `TrackingFrame` from a
@@ -37,9 +37,10 @@ impl DuckDb {
         let mut stmt = conn
             .prepare(
                 r#"
-                SELECT frame_id, timestamp_ms, COALESCE(source, 'unknown') AS source
+                SELECT frame_id, timestamp_ms, COALESCE(source, 'csv') AS source
                 FROM tracking_frames
                 WHERE project_id = ?
+                  AND COALESCE(source, 'csv') = 'csv'
                 ORDER BY ABS(timestamp_ms - ?)
                 LIMIT 1
                 "#,
@@ -56,16 +57,15 @@ impl DuckDb {
             return Ok(None);
         };
 
-        // Get all players for this frame. COALESCE so AI-tracked rows with
-        // no team classifier output yet (team_id IS NULL) don't blow up the
-        // `String` -> row.get conversion. PlayerPosition.team_id is a
-        // required field in the wire type, so we surface "Unknown" instead.
+        // Get all imported provider players for this frame. COALESCE protects
+        // legacy CSV rows whose team_id is missing.
         let mut player_stmt = conn
             .prepare(
                 r#"
                 SELECT player_id, COALESCE(team_id, 'Unknown') AS team_id, x, y
                 FROM tracking_frames
                 WHERE project_id = ? AND frame_id = ?
+                  AND COALESCE(source, 'csv') = 'csv'
                 "#,
             )
             .map_err(|e| AppError::Database(e.to_string()))?;
@@ -138,7 +138,7 @@ impl DuckDb {
         }))
     }
 
-    pub fn get_all_tracking_frames(
+    pub fn get_all_imported_tracking_frames(
         &self,
         project_id: &str,
     ) -> AppResult<Vec<crate::models::TrackingFrame>> {
@@ -151,18 +151,17 @@ impl DuckDb {
             .ok_or_else(|| AppError::Database("Database not initialized".to_string()))?
             .conn;
 
-        // 1. Fetch all Players. COALESCE for the same reason as the
-        // single-frame query above: AI rows have NULL team_id until the
-        // team classifier lands, but PlayerPosition.team_id is a required
-        // String in the model.
+        // 1. Fetch imported provider players only. COALESCE protects legacy
+        // CSV rows whose team_id is missing.
         let mut player_stmt = conn
             .prepare(
                 r#"
                 SELECT frame_id, timestamp_ms, player_id,
                        COALESCE(team_id, 'Unknown') AS team_id, x, y
-                       , COALESCE(source, 'unknown') AS source
+                       , COALESCE(source, 'csv') AS source
                 FROM tracking_frames
                 WHERE project_id = ?
+                  AND COALESCE(source, 'csv') = 'csv'
                 ORDER BY frame_id
                 "#,
             )

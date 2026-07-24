@@ -26,7 +26,7 @@ export function RecentProjectsList() {
 
   if (recentProjects.length === 0) {
     return (
-      <div className="text-center py-8 text-zinc-500">
+      <div className="text-center py-8 text-foreground-subtle">
         <p className="text-sm">No recent projects</p>
         <p className="text-xs mt-1">Create a new project to get started</p>
       </div>
@@ -49,7 +49,7 @@ export function RecentProjectsList() {
 
   if (validProjects.length === 0) {
     return (
-      <div className="text-center py-8 text-zinc-500">
+      <div className="text-center py-8 text-foreground-subtle">
         <p className="text-sm">No recent projects</p>
         <p className="text-xs mt-1">Create a new project to get started</p>
       </div>
@@ -68,7 +68,7 @@ export function RecentProjectsList() {
         />
       ))}
       {isOpening && (
-        <div className="text-center py-2 text-zinc-500 text-sm">
+        <div className="text-center py-2 text-foreground-subtle text-sm">
           Opening project...
         </div>
       )}

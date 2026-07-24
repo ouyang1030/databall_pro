@@ -87,20 +87,52 @@ To add a new semantic color:
 
 Then use with Tailwind: `bg-success text-success-foreground`
 
-## Dark Mode
+### Desktop Surface Tokens
+
+Dense editing surfaces use role-based tokens rather than fixed Zinc shades:
+
+| Token                      | Use                                            |
+| -------------------------- | ---------------------------------------------- |
+| `app-chrome`               | Native-feeling application chrome              |
+| `workspace`                | Deep editor/timeline workspace                 |
+| `panel`                    | Standard sidebar, menu and dialog surface      |
+| `panel-raised`             | Nested or elevated surface                     |
+| `panel-hover`              | Hovered neutral control                        |
+| `panel-active`             | Selected/pressed neutral control               |
+| `divider-strong`           | Divider that needs more contrast than `border` |
+| `foreground-subtle`        | Low-emphasis labels and metadata               |
+| `media-overlay`            | Dark controls or hints over video              |
+| `media-overlay-foreground` | Text/icons on `media-overlay`                  |
+
+Use shadcn tokens (`background`, `card`, `popover`, `muted`, `accent`,
+`border`, `foreground`) for their normal component roles. Do not translate
+palette numbers mechanically; choose the token that describes the UI role.
+
+Fixed colours remain valid for video/image stages, Canvas/VFX output, pitch
+graphics, team colours and semantic status/accent states. A neutral application
+surface in production TSX must not use `zinc-*`, `gray-*`, `slate-*` or
+`neutral-*`.
+
+## Application Themes
 
 ### How It Works
 
-1. **ThemeProvider** (`src/components/ThemeProvider.tsx`) manages theme state
-2. Adds `.dark` class to `<html>` element when dark mode is active
-3. CSS variables in `.dark` override `:root` values
-4. Tailwind's `dark:` variant applies styles conditionally
+1. **Persistent preferences** are the canonical Light/Dark/System choice.
+2. `localStorage["ui-theme"]` caches that choice for the first paint and
+   auxiliary-window startup; it is not a second source of truth.
+3. **ThemeProvider** resolves System with
+   `matchMedia("(prefers-color-scheme: dark)")`, adds exactly one `.light` or
+   `.dark` class to `<html>`, and sets CSS `color-scheme`.
+4. Each WebView calls Tauri v2 `getCurrentWindow().setTheme(...)` so native
+   title bars and controls match. System passes `null` to follow the OS.
+5. A `theme-changed` Tauri event carries the preference to Code Window,
+   Telestration and Quick Pane; System remains live in every window.
 
 ### Theme Options
 
 - `light` - Force light mode
 - `dark` - Force dark mode
-- `system` - Follow OS preference (default)
+- `system` - Follow OS preference
 
 ### Using in Components
 
@@ -345,6 +377,15 @@ For panels that toggle visibility, prefer CSS over conditional rendering:
 This preserves scroll position, form state, and resize dimensions.
 
 ## Best Practices
+
+### Pitch Canvas palettes
+
+Pitch Canvas rendering uses the dedicated palettes in
+`src/features/pitch/pitchPalette.ts`. These colors intentionally do not use the
+global Light/Dark/System UI tokens: the selected `pitch_appearance` is an
+independent persisted preference. Keep the pitch surface and field markings in
+the static Konva layer so switching between Schematic and Grass does not
+restart or add work to the live tracking animation loop.
 
 ### Do
 

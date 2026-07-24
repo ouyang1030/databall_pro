@@ -235,8 +235,9 @@ export function PhysicalMetricsDialog({
   }
 
   const tooltipStyle = {
-    backgroundColor: '#18181b',
-    border: '1px solid #3f3f46',
+    backgroundColor: 'var(--popover)',
+    color: 'var(--popover-foreground)',
+    border: '1px solid var(--border)',
     borderRadius: '6px',
     fontSize: 12,
   }
@@ -255,7 +256,7 @@ export function PhysicalMetricsDialog({
         </DialogHeader>
 
         {!hasData ? (
-          <div className="flex items-center gap-2 text-zinc-400 py-8 justify-center">
+          <div className="flex items-center gap-2 text-muted-foreground py-8 justify-center">
             <AlertCircle className="h-5 w-5" />
             <span>{t('analysis.metrics.noData')}</span>
           </div>
@@ -265,7 +266,7 @@ export function PhysicalMetricsDialog({
             <div className="grid grid-cols-4 gap-3">
               {/* Team Filter */}
               <div className="space-y-1">
-                <Label className="text-xs text-zinc-500">
+                <Label className="text-xs text-foreground-subtle">
                   {t('analysis.metrics.team')}
                 </Label>
                 <Select
@@ -275,7 +276,7 @@ export function PhysicalMetricsDialog({
                   <SelectTrigger className="h-8 text-xs">
                     <SelectValue />
                   </SelectTrigger>
-                  <SelectContent className="bg-zinc-900 border-zinc-800 text-zinc-200">
+                  <SelectContent className="bg-panel border-border text-foreground">
                     <SelectItem value="all">
                       {t('analysis.metrics.allPlayers')}
                     </SelectItem>
@@ -306,7 +307,7 @@ export function PhysicalMetricsDialog({
 
             {/* Loading State */}
             {isLoading && (
-              <div className="flex items-center justify-center py-8 text-zinc-400">
+              <div className="flex items-center justify-center py-8 text-muted-foreground">
                 <Loader2 className="h-5 w-5 animate-spin mr-2" />
                 {t('analysis.metrics.loading')}
               </div>
@@ -325,8 +326,8 @@ export function PhysicalMetricsDialog({
               !error &&
               teamFilter === 'all' &&
               timeline.length > 0 && (
-                <div className="bg-zinc-900/50 p-3 rounded-lg border border-zinc-800">
-                  <div className="text-xs text-zinc-400 mb-2 font-medium">
+                <div className="bg-panel/50 p-3 rounded-lg border border-border">
+                  <div className="text-xs text-muted-foreground mb-2 font-medium">
                     {t('analysis.metrics.cumulativeDistance')}
                   </div>
                   <ResponsiveContainer width="100%" height={300}>
@@ -334,31 +335,34 @@ export function PhysicalMetricsDialog({
                       data={getTimelineChartData()}
                       margin={{ top: 5, right: 20, left: 10, bottom: 5 }}
                     >
-                      <CartesianGrid strokeDasharray="3 3" stroke="#3f3f46" />
+                      <CartesianGrid
+                        strokeDasharray="3 3"
+                        stroke="var(--divider-strong)"
+                      />
                       <XAxis
                         dataKey="minute"
-                        tick={{ fill: '#a1a1aa', fontSize: 11 }}
+                        tick={{ fill: 'var(--muted-foreground)', fontSize: 11 }}
                         label={{
                           value: t('analysis.metrics.timeMin'),
                           position: 'insideBottomRight',
                           offset: -5,
-                          fill: '#71717a',
+                          fill: 'var(--foreground-subtle)',
                           fontSize: 11,
                         }}
                       />
                       <YAxis
-                        tick={{ fill: '#a1a1aa', fontSize: 11 }}
+                        tick={{ fill: 'var(--muted-foreground)', fontSize: 11 }}
                         label={{
                           value: t('analysis.metrics.distanceKm'),
                           angle: -90,
                           position: 'insideLeft',
-                          fill: '#71717a',
+                          fill: 'var(--foreground-subtle)',
                           fontSize: 11,
                         }}
                       />
                       <Tooltip
                         contentStyle={tooltipStyle}
-                        labelStyle={{ color: '#e4e4e7' }}
+                        labelStyle={{ color: 'var(--popover-foreground)' }}
                         labelFormatter={v => `${v} min`}
                       />
                       <Legend wrapperStyle={{ fontSize: 11 }} />
@@ -386,8 +390,8 @@ export function PhysicalMetricsDialog({
               !error &&
               teamFilter !== 'all' &&
               filteredMetrics.length > 0 && (
-                <div className="bg-zinc-900/50 p-3 rounded-lg border border-zinc-800">
-                  <div className="text-xs text-zinc-400 mb-2 font-medium">
+                <div className="bg-panel/50 p-3 rounded-lg border border-border">
+                  <div className="text-xs text-muted-foreground mb-2 font-medium">
                     {t('analysis.metrics.distanceByZone')}
                   </div>
                   <ResponsiveContainer width="100%" height={300}>
@@ -395,27 +399,30 @@ export function PhysicalMetricsDialog({
                       data={getStackedBarData()}
                       margin={{ top: 5, right: 10, left: 10, bottom: 20 }}
                     >
-                      <CartesianGrid strokeDasharray="3 3" stroke="#3f3f46" />
+                      <CartesianGrid
+                        strokeDasharray="3 3"
+                        stroke="var(--divider-strong)"
+                      />
                       <XAxis
                         dataKey="playerId"
-                        tick={{ fill: '#a1a1aa', fontSize: 11 }}
+                        tick={{ fill: 'var(--muted-foreground)', fontSize: 11 }}
                         angle={-45}
                         textAnchor="end"
                         height={60}
                       />
                       <YAxis
-                        tick={{ fill: '#a1a1aa', fontSize: 11 }}
+                        tick={{ fill: 'var(--muted-foreground)', fontSize: 11 }}
                         label={{
                           value: 'km',
                           angle: -90,
                           position: 'insideLeft',
-                          fill: '#71717a',
+                          fill: 'var(--foreground-subtle)',
                           fontSize: 11,
                         }}
                       />
                       <Tooltip
                         contentStyle={tooltipStyle}
-                        labelStyle={{ color: '#e4e4e7' }}
+                        labelStyle={{ color: 'var(--popover-foreground)' }}
                       />
                       <Legend
                         wrapperStyle={{ fontSize: 11 }}
@@ -481,28 +488,28 @@ export function PhysicalMetricsDialog({
                 <table className="w-full text-xs text-center border-collapse">
                   <thead>
                     <tr>
-                      <th className="p-1.5 border border-zinc-700 bg-zinc-800 text-zinc-400 text-left">
+                      <th className="p-1.5 border border-divider-strong bg-panel-raised text-muted-foreground text-left">
                         {t('analysis.metrics.table.player')}
                       </th>
-                      <th className="p-1.5 border border-zinc-700 bg-zinc-800 text-zinc-400">
+                      <th className="p-1.5 border border-divider-strong bg-panel-raised text-muted-foreground">
                         {t('analysis.metrics.table.team')}
                       </th>
-                      <th className="p-1.5 border border-zinc-700 bg-zinc-800 text-zinc-400">
+                      <th className="p-1.5 border border-divider-strong bg-panel-raised text-muted-foreground">
                         {t('analysis.metrics.table.total')}
                       </th>
                       {ZONES.map(z => (
                         <th
                           key={z.key}
-                          className="p-1.5 border border-zinc-700 bg-zinc-800 text-zinc-400"
+                          className="p-1.5 border border-divider-strong bg-panel-raised text-muted-foreground"
                           style={{ color: z.color }}
                         >
                           {t(z.i18nKey)}
                         </th>
                       ))}
-                      <th className="p-1.5 border border-zinc-700 bg-zinc-800 text-zinc-400">
+                      <th className="p-1.5 border border-divider-strong bg-panel-raised text-muted-foreground">
                         {t('analysis.metrics.table.maxSpd')}
                       </th>
-                      <th className="p-1.5 border border-zinc-700 bg-zinc-800 text-zinc-400">
+                      <th className="p-1.5 border border-divider-strong bg-panel-raised text-muted-foreground">
                         {t('analysis.metrics.table.avgSpd')}
                       </th>
                     </tr>
@@ -510,32 +517,32 @@ export function PhysicalMetricsDialog({
                   <tbody>
                     {filteredMetrics.map(m => (
                       <tr key={m.playerId}>
-                        <td className="p-1.5 border border-zinc-700 text-zinc-200 text-left font-medium">
+                        <td className="p-1.5 border border-divider-strong text-foreground text-left font-medium">
                           {m.playerId}
                         </td>
-                        <td className="p-1.5 border border-zinc-700">
+                        <td className="p-1.5 border border-divider-strong">
                           <span
                             className="inline-block w-2.5 h-2.5 rounded-full"
                             style={{ background: getTeamColor(m.teamId) }}
                             title={m.teamId}
                           />
                         </td>
-                        <td className="p-1.5 border border-zinc-700 text-zinc-300 font-mono">
+                        <td className="p-1.5 border border-divider-strong text-foreground font-mono">
                           {m.totalDistanceKm.toFixed(2)}
                         </td>
                         {ZONES.map(z => (
                           <td
                             key={z.key}
-                            className="p-1.5 border border-zinc-700 font-mono"
+                            className="p-1.5 border border-divider-strong font-mono"
                             style={{ color: z.color }}
                           >
                             {m[z.field].toFixed(2)}
                           </td>
                         ))}
-                        <td className="p-1.5 border border-zinc-700 text-zinc-300 font-mono">
+                        <td className="p-1.5 border border-divider-strong text-foreground font-mono">
                           {m.maxSpeed.toFixed(2)}
                         </td>
-                        <td className="p-1.5 border border-zinc-700 text-zinc-300 font-mono">
+                        <td className="p-1.5 border border-divider-strong text-foreground font-mono">
                           {m.avgSpeed.toFixed(2)}
                         </td>
                       </tr>
@@ -550,7 +557,7 @@ export function PhysicalMetricsDialog({
               !error &&
               filteredMetrics.length === 0 &&
               metrics.length > 0 && (
-                <div className="text-zinc-500 text-center py-4 text-sm">
+                <div className="text-foreground-subtle text-center py-4 text-sm">
                   {t('analysis.metrics.noMatch')}
                 </div>
               )}

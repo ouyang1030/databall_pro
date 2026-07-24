@@ -63,14 +63,14 @@ export function ArrowLookControls({
       ? 'border-amber-400/60 bg-amber-400/10 text-amber-300'
       : 'border-sky-500/60 bg-sky-500/10 text-sky-300'
   const idleCls =
-    'border-zinc-700 text-zinc-400 hover:border-zinc-500 hover:text-zinc-200'
+    'border-divider-strong text-muted-foreground hover:border-divider-strong hover:text-foreground'
   const widthKey: ArrowWidthKey = nearestWidthKey(width)
 
   return (
     <div className="space-y-3">
       {showHead && (
         <div className="space-y-1.5">
-          <Label className="text-xs text-zinc-400">
+          <Label className="text-xs text-muted-foreground">
             {t('telestration.vfx.arrowHead')}
           </Label>
           <div className="grid grid-cols-2 gap-1">
@@ -94,7 +94,7 @@ export function ArrowLookControls({
       )}
 
       <div className="space-y-1.5">
-        <Label className="text-xs text-zinc-400">
+        <Label className="text-xs text-muted-foreground">
           {t('telestration.vfx.arrowStroke')}
         </Label>
         <div className="grid grid-cols-2 gap-1">
@@ -127,7 +127,7 @@ export function ArrowLookControls({
       </div>
 
       <div className="space-y-1.5">
-        <Label className="text-xs text-zinc-400">
+        <Label className="text-xs text-muted-foreground">
           {t('telestration.vfx.arrowWidth')}
         </Label>
         <div className="grid grid-cols-3 gap-1">

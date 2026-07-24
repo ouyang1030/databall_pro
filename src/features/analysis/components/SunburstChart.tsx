@@ -244,11 +244,10 @@ export function SunburstChart({
             cx={cx}
             cy={cy}
             r={innerCircleRadius}
-            fill="#18181b"
             className={
               isZoomed
-                ? 'cursor-pointer hover:fill-zinc-800 transition-colors'
-                : ''
+                ? 'fill-panel cursor-pointer transition-colors hover:fill-panel-hover'
+                : 'fill-panel'
             }
             onClick={handleCenterClick}
           />
@@ -258,9 +257,8 @@ export function SunburstChart({
               y={cy}
               textAnchor="middle"
               dominantBaseline="middle"
-              fill="#a1a1aa"
               fontSize="12"
-              className="pointer-events-none"
+              className="pointer-events-none fill-muted-foreground"
             >
               {t('analysis.descriptiveStats.sunburst.back', '← Back')}
             </text>
@@ -270,10 +268,9 @@ export function SunburstChart({
               y={cy}
               textAnchor="middle"
               dominantBaseline="middle"
-              fill="#e4e4e7"
               fontSize="14"
               fontWeight="bold"
-              className="pointer-events-none"
+              className="pointer-events-none fill-foreground"
             >
               {t('analysis.descriptiveStats.sunburst.all', 'All')}
             </text>
@@ -295,15 +292,15 @@ export function SunburstChart({
                   <path
                     d={d}
                     fill={slice.color}
-                    stroke="#18181b"
+                    stroke="var(--panel)"
                     strokeWidth={1.5}
                     className="hover:opacity-80 transition-opacity cursor-pointer duration-200"
                     onClick={() => handleSliceClick(slice)}
                   />
                 </TooltipTrigger>
-                <TooltipContent className="bg-zinc-900 border-zinc-700 text-zinc-100 p-2 shadow-xl z-50">
+                <TooltipContent className="bg-panel border-divider-strong text-foreground p-2 shadow-xl z-50">
                   <div className="text-sm font-medium">{slice.name}</div>
-                  <div className="text-xs text-zinc-400 mt-0.5">
+                  <div className="text-xs text-muted-foreground mt-0.5">
                     {metric === 'duration'
                       ? t('analysis.descriptiveStats.sunburst.duration', {
                           sec: (slice.value / fps).toFixed(2),
@@ -319,7 +316,7 @@ export function SunburstChart({
                       : ''}
                   </div>
                   {slice.node.children && slice.node.children.length > 0 && (
-                    <div className="text-[10px] text-zinc-500 mt-1">
+                    <div className="text-[10px] text-foreground-subtle mt-1">
                       {t(
                         'analysis.descriptiveStats.sunburst.clickToZoom',
                         'Click to Zoom'

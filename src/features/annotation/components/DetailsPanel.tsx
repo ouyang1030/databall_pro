@@ -102,9 +102,9 @@ export function DetailsPanel() {
   if (!currentProject) return null
 
   return (
-    <div className="h-full flex flex-col bg-zinc-950 border-t border-zinc-800">
-      <div className="px-4 py-2 border-b border-zinc-900 bg-zinc-900/50 flex justify-between items-center shrink-0">
-        <h3 className="text-xs font-semibold text-zinc-400 uppercase tracking-wider">
+    <div className="h-full flex flex-col bg-workspace border-t border-border">
+      <div className="px-4 py-2 border-b border-border bg-panel/50 flex justify-between items-center shrink-0">
+        <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
           {t('details.title')}
         </h3>
         <div className="flex items-center gap-1">
@@ -114,7 +114,7 @@ export function DetailsPanel() {
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-6 w-6 text-zinc-500 hover:text-blue-400"
+                className="h-6 w-6 text-foreground-subtle hover:text-blue-400"
                 onClick={() => setClipPreviewOpen(true)}
                 title={t('details.previewClip')}
               >
@@ -124,7 +124,7 @@ export function DetailsPanel() {
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-6 w-6 text-zinc-500 hover:text-green-400"
+                className="h-6 w-6 text-foreground-subtle hover:text-green-400"
                 onClick={handleGenerateClip}
                 disabled={isGeneratingClip || !annotation.endFrame}
                 title={
@@ -145,7 +145,7 @@ export function DetailsPanel() {
             <Button
               variant="ghost"
               size="icon"
-              className="h-6 w-6 text-zinc-500 hover:text-red-400"
+              className="h-6 w-6 text-foreground-subtle hover:text-red-400"
               onClick={handleDelete}
               title={t('details.deleteTooltip')}
             >
@@ -157,9 +157,9 @@ export function DetailsPanel() {
 
       <div className="flex-1 overflow-y-auto relative">
         {!annotation ? (
-          <div className="absolute inset-0 flex flex-col items-center justify-center p-4 text-sm text-zinc-500 text-center">
+          <div className="absolute inset-0 flex flex-col items-center justify-center p-4 text-sm text-foreground-subtle text-center">
             <p>{t('details.empty')}</p>
-            <p className="text-xs mt-2 text-zinc-600">
+            <p className="text-xs mt-2 text-foreground-subtle">
               {t('details.emptyHint')}
             </p>
           </div>
@@ -168,34 +168,34 @@ export function DetailsPanel() {
             {/* Info Grid */}
             <div className="grid grid-cols-2 gap-4 text-sm">
               <div>
-                <Label className="text-zinc-500 text-xs">
+                <Label className="text-foreground-subtle text-xs">
                   {t('details.label')}
                 </Label>
-                <div className="font-medium text-zinc-200">
+                <div className="font-medium text-foreground">
                   {annotation.label}
                 </div>
               </div>
               <div>
-                <Label className="text-zinc-500 text-xs">
+                <Label className="text-foreground-subtle text-xs">
                   {t('details.subphase')}
                 </Label>
-                <div className="text-zinc-300">
+                <div className="text-foreground">
                   {annotation.subcategory || '-'}
                 </div>
               </div>
               <div>
-                <Label className="text-zinc-500 text-xs">
+                <Label className="text-foreground-subtle text-xs">
                   {t('details.startFrame')}
                 </Label>
-                <div className="text-zinc-300 font-mono">
+                <div className="text-foreground font-mono">
                   {annotation.startFrame}
                 </div>
               </div>
               <div>
-                <Label className="text-zinc-500 text-xs">
+                <Label className="text-foreground-subtle text-xs">
                   {t('details.endFrame')}
                 </Label>
-                <div className="text-zinc-300 font-mono">
+                <div className="text-foreground font-mono">
                   {annotation.endFrame ?? '-'}
                 </div>
               </div>
@@ -203,7 +203,7 @@ export function DetailsPanel() {
 
             {/* Notes */}
             <div className="space-y-2">
-              <Label className="text-zinc-500 text-xs">
+              <Label className="text-foreground-subtle text-xs">
                 {t('details.notes')}
               </Label>
               <Textarea
@@ -211,7 +211,7 @@ export function DetailsPanel() {
                 onChange={handleNotesChange}
                 onBlur={handleNotesBlur}
                 placeholder={t('details.notesPlaceholder')}
-                className="bg-zinc-900 border-zinc-800 text-sm resize-none h-24 focus:ring-zinc-700"
+                className="bg-panel border-border text-sm resize-none h-24 focus:ring-ring"
               />
             </div>
           </div>

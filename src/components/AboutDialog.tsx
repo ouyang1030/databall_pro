@@ -186,7 +186,7 @@ export function AboutDialog() {
               Update available: v{updateState.version}
             </div>
             {updateState.body && (
-              <div className="w-full max-h-28 overflow-y-auto rounded border border-zinc-800 bg-zinc-900/60 p-2 text-left text-[11px] leading-relaxed text-zinc-300 whitespace-pre-wrap">
+              <div className="w-full max-h-28 overflow-y-auto rounded border border-border bg-panel/60 p-2 text-left text-[11px] leading-relaxed text-foreground whitespace-pre-wrap">
                 {updateState.body}
               </div>
             )}
@@ -203,10 +203,10 @@ export function AboutDialog() {
       case 'downloading':
         return (
           <div className="flex flex-col items-center gap-2 w-full max-w-[180px]">
-            <div className="text-xs text-zinc-400">
+            <div className="text-xs text-muted-foreground">
               Downloading... {updateState.percent}%
             </div>
-            <div className="w-full h-1.5 bg-zinc-700 rounded-full overflow-hidden">
+            <div className="w-full h-1.5 bg-panel-active rounded-full overflow-hidden">
               <div
                 className="h-full bg-primary transition-all duration-300"
                 style={{ width: `${updateState.percent}%` }}
@@ -269,7 +269,7 @@ export function AboutDialog() {
         </DialogHeader>
 
         <div className="flex flex-col gap-4 text-center pb-6">
-          <p className="text-sm text-zinc-400 leading-relaxed">
+          <p className="text-sm text-muted-foreground leading-relaxed">
             Integrating Video Analysis and Tracking Data
             <br />
             for Sport Science
@@ -277,7 +277,7 @@ export function AboutDialog() {
 
           <div className="mx-auto h-px w-full max-w-[200px] bg-border my-2" />
 
-          <div className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-xs text-zinc-500 text-left px-8">
+          <div className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-xs text-foreground-subtle text-left px-8">
             <span className="font-semibold">Version:</span>
             <span>{version}</span>
             <span className="font-semibold">OS:</span>
@@ -300,7 +300,7 @@ export function AboutDialog() {
             {renderUpdateSection()}
           </div>
 
-          <div className="mt-2 text-xs text-zinc-500 leading-relaxed">
+          <div className="mt-2 text-xs text-foreground-subtle leading-relaxed">
             <p>
               &copy; {new Date().getFullYear()} Sport Data Analytics Lab ·
               University of Vienna.

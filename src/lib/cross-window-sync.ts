@@ -16,6 +16,7 @@ const EMBED_CODE_WINDOW_EVENT = 'cross:embed-code-window'
 const PROJECT_CHANGED_EVENT = 'cross:project-changed'
 const PROJECT_CLEARED_EVENT = 'cross:project-cleared'
 const REQUEST_CURRENT_PROJECT_EVENT = 'cross:request-current-project'
+const LANGUAGE_CHANGED_EVENT = 'cross:language-changed'
 
 interface PlaybackSyncPayload {
   currentFrame: number
@@ -182,5 +183,23 @@ export function onRequestCurrentProject(
   return listen(REQUEST_CURRENT_PROJECT_EVENT, () => {
     logger.info('[cross-sync] receive request-current-project (handshake)')
     callback()
+  })
+}
+
+/** Broadcast language change to all windows (Code Window, Telestration Window, Main Window) */
+export function emitLanguageChanged(language: string): void {
+  logEmit(LANGUAGE_CHANGED_EVENT, { language })
+  emit(LANGUAGE_CHANGED_EVENT, { language })
+}
+
+/** Listen for language change events from other windows */
+export function onLanguageChanged(
+  callback: (language: string) => void
+): Promise<UnlistenFn> {
+  return listen<{ language: string }>(LANGUAGE_CHANGED_EVENT, event => {
+    logReceive(LANGUAGE_CHANGED_EVENT, event.payload)
+    if (event.payload?.language) {
+      callback(event.payload.language)
+    }
   })
 }

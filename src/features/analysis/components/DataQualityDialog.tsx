@@ -109,14 +109,14 @@ export function DataQualityDialog({
         </DialogHeader>
 
         {!hasData ? (
-          <div className="flex items-center gap-2 text-zinc-400 py-8 justify-center">
+          <div className="flex items-center gap-2 text-muted-foreground py-8 justify-center">
             <AlertCircle className="h-5 w-5" />
             <span>{tt('noData', 'No tracking data imported.')}</span>
           </div>
         ) : (
           <div className="grid gap-4 py-2">
             {isLoading && (
-              <div className="flex items-center justify-center py-8 text-zinc-400">
+              <div className="flex items-center justify-center py-8 text-muted-foreground">
                 <Loader2 className="h-5 w-5 animate-spin mr-2" />
                 {tt('loading', 'Analyzing tracking data…')}
               </div>
@@ -177,7 +177,7 @@ export function DataQualityDialog({
                   className={`p-3 rounded-lg border text-xs ${
                     rangeLooksSuspicious(report)
                       ? 'bg-amber-900/20 border-amber-800/60 text-amber-300'
-                      : 'bg-zinc-900/50 border-zinc-800 text-zinc-300'
+                      : 'bg-panel/50 border-border text-foreground'
                   }`}
                 >
                   <div className="font-medium mb-1 flex items-center gap-1.5">
@@ -192,7 +192,7 @@ export function DataQualityDialog({
                     X [{fmt(report.minX)}, {fmt(report.maxX)}] &nbsp; Y [
                     {fmt(report.minY)}, {fmt(report.maxY)}] m
                   </div>
-                  <div className="text-zinc-500 mt-1">
+                  <div className="text-foreground-subtle mt-1">
                     {tt(
                       'coordHint',
                       'Expected ≈ X [-52.5, 52.5], Y [-34, 34] for a centre-origin metric pitch.'
@@ -205,22 +205,22 @@ export function DataQualityDialog({
                   <table className="w-full text-xs text-center border-collapse">
                     <thead>
                       <tr>
-                        <th className="p-1.5 border border-zinc-700 bg-zinc-800 text-zinc-400 text-left">
+                        <th className="p-1.5 border border-divider-strong bg-panel-raised text-muted-foreground text-left">
                           {tt('player', 'Player')}
                         </th>
-                        <th className="p-1.5 border border-zinc-700 bg-zinc-800 text-zinc-400">
+                        <th className="p-1.5 border border-divider-strong bg-panel-raised text-muted-foreground">
                           {tt('framesPresent', 'Frames')}
                         </th>
-                        <th className="p-1.5 border border-zinc-700 bg-zinc-800 text-zinc-400">
+                        <th className="p-1.5 border border-divider-strong bg-panel-raised text-muted-foreground">
                           {tt('coverage', 'Coverage')}
                         </th>
-                        <th className="p-1.5 border border-zinc-700 bg-zinc-800 text-zinc-400">
+                        <th className="p-1.5 border border-divider-strong bg-panel-raised text-muted-foreground">
                           {tt('effectiveHz', 'Eff. Hz')}
                         </th>
-                        <th className="p-1.5 border border-zinc-700 bg-zinc-800 text-zinc-400">
+                        <th className="p-1.5 border border-divider-strong bg-panel-raised text-muted-foreground">
                           X
                         </th>
-                        <th className="p-1.5 border border-zinc-700 bg-zinc-800 text-zinc-400">
+                        <th className="p-1.5 border border-divider-strong bg-panel-raised text-muted-foreground">
                           Y
                         </th>
                       </tr>
@@ -230,26 +230,28 @@ export function DataQualityDialog({
                         const lowCoverage = p.coveragePct < 90
                         return (
                           <tr key={`${p.teamId}-${p.playerId}`}>
-                            <td className="p-1.5 border border-zinc-700 text-zinc-200 text-left font-medium">
+                            <td className="p-1.5 border border-divider-strong text-foreground text-left font-medium">
                               {p.playerId}
                             </td>
-                            <td className="p-1.5 border border-zinc-700 text-zinc-300 font-mono">
+                            <td className="p-1.5 border border-divider-strong text-foreground font-mono">
                               {p.framesPresent.toLocaleString()}
                             </td>
                             <td
-                              className={`p-1.5 border border-zinc-700 font-mono ${
-                                lowCoverage ? 'text-amber-400' : 'text-zinc-300'
+                              className={`p-1.5 border border-divider-strong font-mono ${
+                                lowCoverage
+                                  ? 'text-amber-400'
+                                  : 'text-foreground'
                               }`}
                             >
                               {fmt(p.coveragePct, 0)}%
                             </td>
-                            <td className="p-1.5 border border-zinc-700 text-zinc-300 font-mono">
+                            <td className="p-1.5 border border-divider-strong text-foreground font-mono">
                               {fmt(p.effectiveHz, 1)}
                             </td>
-                            <td className="p-1.5 border border-zinc-700 text-zinc-400 font-mono">
+                            <td className="p-1.5 border border-divider-strong text-muted-foreground font-mono">
                               [{fmt(p.minX, 0)}, {fmt(p.maxX, 0)}]
                             </td>
-                            <td className="p-1.5 border border-zinc-700 text-zinc-400 font-mono">
+                            <td className="p-1.5 border border-divider-strong text-muted-foreground font-mono">
                               [{fmt(p.minY, 0)}, {fmt(p.maxY, 0)}]
                             </td>
                           </tr>
@@ -281,15 +283,15 @@ function StatCard({
       className={`p-2.5 rounded-lg border ${
         warn
           ? 'bg-amber-900/20 border-amber-800/60'
-          : 'bg-zinc-900/50 border-zinc-800'
+          : 'bg-panel/50 border-border'
       }`}
     >
-      <div className="text-[10px] uppercase tracking-wide text-zinc-500">
+      <div className="text-[10px] uppercase tracking-wide text-foreground-subtle">
         {label}
       </div>
       <div
         className={`text-sm font-semibold font-mono ${
-          warn ? 'text-amber-300' : 'text-zinc-200'
+          warn ? 'text-amber-300' : 'text-foreground'
         }`}
       >
         {value}
@@ -303,12 +305,10 @@ function FlagCard({ label, count }: { label: string; count: number }) {
   return (
     <div
       className={`p-2.5 rounded-lg border flex items-center justify-between ${
-        ok
-          ? 'bg-zinc-900/50 border-zinc-800'
-          : 'bg-amber-900/20 border-amber-800/60'
+        ok ? 'bg-panel/50 border-border' : 'bg-amber-900/20 border-amber-800/60'
       }`}
     >
-      <div className="text-[10px] uppercase tracking-wide text-zinc-500">
+      <div className="text-[10px] uppercase tracking-wide text-foreground-subtle">
         {label}
       </div>
       <div

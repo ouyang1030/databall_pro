@@ -139,7 +139,7 @@ export function DescriptiveStatsDialog({
             {/* Time Scope Filter */}
             {currentProject && (
               <div className="flex items-center gap-3 mr-6">
-                <Label className="text-xs text-zinc-500 whitespace-nowrap">
+                <Label className="text-xs text-foreground-subtle whitespace-nowrap">
                   {t('analysis.descriptiveStats.timeScope', {
                     defaultValue: 'Time Filter',
                   })}
@@ -148,10 +148,10 @@ export function DescriptiveStatsDialog({
                   value={timeScope}
                   onValueChange={v => setTimeScope(v as TimeScope)}
                 >
-                  <SelectTrigger className="h-8 w-[140px] text-xs bg-zinc-900 border-zinc-700">
+                  <SelectTrigger className="h-8 w-[140px] text-xs bg-panel border-divider-strong">
                     <SelectValue />
                   </SelectTrigger>
-                  <SelectContent className="bg-zinc-900 border-zinc-700">
+                  <SelectContent className="bg-panel border-divider-strong">
                     <SelectItem value="all">
                       {t(
                         'analysis.descriptiveStats.timeFilters.fullMatch',
@@ -190,10 +190,10 @@ export function DescriptiveStatsDialog({
         </DialogHeader>
 
         <Tabs defaultValue="sunburst" className="flex-1 flex flex-col min-h-0">
-          <TabsList className="bg-zinc-900/50 border border-zinc-800 w-[400px] grid grid-cols-2">
+          <TabsList className="bg-panel/50 border border-border w-[400px] grid grid-cols-2">
             <TabsTrigger
               value="sunburst"
-              className="text-xs data-[state=active]:bg-zinc-800"
+              className="text-xs data-[state=active]:bg-panel-raised"
             >
               <PieChart className="w-3.5 h-3.5 mr-2" />
               {t('analysis.descriptiveStats.sunburst', {
@@ -202,7 +202,7 @@ export function DescriptiveStatsDialog({
             </TabsTrigger>
             <TabsTrigger
               value="sankey"
-              className="text-xs data-[state=active]:bg-zinc-800"
+              className="text-xs data-[state=active]:bg-panel-raised"
             >
               <GitMerge className="w-3.5 h-3.5 mr-2" />
               {t('analysis.descriptiveStats.sankey', {
@@ -216,8 +216,8 @@ export function DescriptiveStatsDialog({
             value="sunburst"
             className="flex-1 flex flex-col items-center justify-center p-4 min-h-0"
           >
-            <div className="w-full flex items-center justify-between mb-2 border-b border-zinc-800 pb-2">
-              <span className="text-xs text-zinc-500">
+            <div className="w-full flex items-center justify-between mb-2 border-b border-border pb-2">
+              <span className="text-xs text-foreground-subtle">
                 {t('analysis.descriptiveStats.sampleSize', {
                   count: filteredAnnotations.length,
                   defaultValue: `${filteredAnnotations.length} annotations in scope`,
@@ -230,7 +230,7 @@ export function DescriptiveStatsDialog({
                 <SelectTrigger className="h-8 w-[140px] text-xs">
                   <SelectValue />
                 </SelectTrigger>
-                <SelectContent className="bg-zinc-900 border-zinc-700">
+                <SelectContent className="bg-panel border-divider-strong">
                   <SelectItem value="frequency">
                     {t(
                       'analysis.descriptiveStats.metrics.frequency',
@@ -248,7 +248,7 @@ export function DescriptiveStatsDialog({
             </div>
             <div className="flex-1 w-full max-w-[500px] aspect-square min-h-[400px] flex items-center justify-center pt-6">
               {filteredAnnotations.length === 0 ? (
-                <div className="flex items-center gap-2 text-zinc-400">
+                <div className="flex items-center gap-2 text-muted-foreground">
                   <AlertCircle className="h-5 w-5" />
                   <span>
                     {t('analysis.descriptiveStats.noData', {
@@ -270,10 +270,10 @@ export function DescriptiveStatsDialog({
 
           {/* SANKEY TAB */}
           <TabsContent value="sankey" className="flex-1 flex flex-col min-h-0">
-            <div className="w-full flex items-center gap-4 mb-2 border-b border-zinc-800 pb-2">
+            <div className="w-full flex items-center gap-4 mb-2 border-b border-border pb-2">
               {/* Level Select */}
               <div className="flex items-center gap-2">
-                <Label className="text-xs text-zinc-400">
+                <Label className="text-xs text-muted-foreground">
                   {t(
                     'analysis.descriptiveStats.sankey.granularity',
                     'Node Granularity:'
@@ -288,7 +288,7 @@ export function DescriptiveStatsDialog({
                   <SelectTrigger className="h-8 w-[130px] text-xs">
                     <SelectValue />
                   </SelectTrigger>
-                  <SelectContent className="bg-zinc-900 border-zinc-700">
+                  <SelectContent className="bg-panel border-divider-strong">
                     <SelectItem value="category">
                       {t('analysis.filter.category', 'Category')}
                     </SelectItem>
@@ -304,7 +304,7 @@ export function DescriptiveStatsDialog({
 
               {/* Max Gap Threshold */}
               <div className="flex items-center gap-2 flex-1 ml-4">
-                <Label className="text-xs text-zinc-400 whitespace-nowrap">
+                <Label className="text-xs text-muted-foreground whitespace-nowrap">
                   {t(
                     'analysis.descriptiveStats.sankey.threshold',
                     'Max Gap Threshold'
@@ -330,7 +330,7 @@ export function DescriptiveStatsDialog({
                 />
                 <Label
                   htmlFor="merge-loops"
-                  className="text-xs text-zinc-400 cursor-pointer"
+                  className="text-xs text-muted-foreground cursor-pointer"
                 >
                   {t(
                     'analysis.descriptiveStats.sankey.mergeLoops',
@@ -341,7 +341,7 @@ export function DescriptiveStatsDialog({
             </div>
 
             {filteredAnnotations.length === 0 ? (
-              <div className="flex-1 flex items-center gap-2 justify-center text-zinc-400">
+              <div className="flex-1 flex items-center gap-2 justify-center text-muted-foreground">
                 <AlertCircle className="h-5 w-5" />
                 <span>
                   {t('analysis.descriptiveStats.noData', {
@@ -350,7 +350,7 @@ export function DescriptiveStatsDialog({
                 </span>
               </div>
             ) : sankeyData.nodes.length < 2 || sankeyData.links.length === 0 ? (
-              <div className="flex-1 flex items-center justify-center text-zinc-500 text-sm">
+              <div className="flex-1 flex items-center justify-center text-foreground-subtle text-sm">
                 {t(
                   'analysis.descriptiveStats.sankey.insufficientData',
                   'Insufficient transition data at this granularity/threshold.'

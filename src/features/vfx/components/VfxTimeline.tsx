@@ -233,12 +233,12 @@ export function VfxTimeline({
   }, [durationMs, zoomPxPerSec])
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-zinc-950 text-zinc-300">
+    <div className="flex h-full min-h-0 flex-col bg-workspace text-foreground">
       <Tabs
         defaultValue="objects"
         className="flex min-h-0 flex-1 flex-col gap-0"
       >
-        <div className="flex h-8 items-center gap-2 border-b border-zinc-800 bg-zinc-900 px-2">
+        <div className="flex h-8 items-center gap-2 border-b border-border bg-panel px-2">
           <TabsList variant="line" className="h-7 gap-3 bg-transparent p-0">
             <TimelineTab
               value="objects"
@@ -251,14 +251,14 @@ export function VfxTimeline({
               label={t('telestration.timeline.tabs.aiTracking')}
             />
           </TabsList>
-          <div className="ml-auto flex items-center gap-0 font-mono text-xs tabular-nums text-zinc-500">
+          <div className="ml-auto flex items-center gap-0 font-mono text-xs tabular-nums text-foreground-subtle">
             <button
               type="button"
               onClick={() => jumpToDot(previousDot)}
               disabled={!previousDot}
               title={t('telestration.timeline.previousDrawing')}
               aria-label={t('telestration.timeline.previousDrawing')}
-              className="inline-flex h-7 w-7 items-center justify-center rounded text-zinc-300 hover:bg-zinc-800 hover:text-zinc-50 active:bg-zinc-700 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
+              className="inline-flex h-7 w-7 items-center justify-center rounded text-foreground hover:bg-panel-hover hover:text-foreground active:bg-panel-active disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
             >
               <DrawingMarkerJumpIcon direction="prev" />
             </button>
@@ -268,7 +268,7 @@ export function VfxTimeline({
               disabled={!nextDot}
               title={t('telestration.timeline.nextDrawing')}
               aria-label={t('telestration.timeline.nextDrawing')}
-              className="mr-1 inline-flex h-7 w-7 items-center justify-center rounded text-zinc-300 hover:bg-zinc-800 hover:text-zinc-50 active:bg-zinc-700 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
+              className="mr-1 inline-flex h-7 w-7 items-center justify-center rounded text-foreground hover:bg-panel-hover hover:text-foreground active:bg-panel-active disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
             >
               <DrawingMarkerJumpIcon direction="next" />
             </button>
@@ -279,11 +279,11 @@ export function VfxTimeline({
               }
               disabled={zoomPxPerSec <= MIN_ZOOM_PX_PER_SEC}
               title={t('telestration.timeline.zoom')}
-              className="inline-flex h-6 w-5 items-center justify-center rounded text-zinc-300 hover:bg-zinc-800 hover:text-zinc-50 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
+              className="inline-flex h-6 w-5 items-center justify-center rounded text-foreground hover:bg-panel-hover hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
             >
               <ZoomOut className="h-3.5 w-3.5" />
             </button>
-            <span className="w-11 text-center text-[10px] text-zinc-500">
+            <span className="w-11 text-center text-[10px] text-foreground-subtle">
               {zoomPxPerSec}px/s
             </span>
             <button
@@ -293,7 +293,7 @@ export function VfxTimeline({
               }
               disabled={zoomPxPerSec >= MAX_ZOOM_PX_PER_SEC}
               title={t('telestration.timeline.zoom')}
-              className="inline-flex h-6 w-5 items-center justify-center rounded text-zinc-300 hover:bg-zinc-800 hover:text-zinc-50 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
+              className="inline-flex h-6 w-5 items-center justify-center rounded text-foreground hover:bg-panel-hover hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
             >
               <ZoomIn className="h-3.5 w-3.5" />
             </button>
@@ -343,12 +343,12 @@ function TimelineTab({ value, label, count, icon: Icon }: TimelineTabProps) {
   return (
     <TabsTrigger
       value={value}
-      className="h-7 px-2 text-[11px] font-medium uppercase tracking-wide text-zinc-400"
+      className="h-7 px-2 text-[11px] font-medium uppercase tracking-wide text-muted-foreground"
     >
       {Icon && <Icon className="h-3 w-3" />}
       <span>{label}</span>
       {typeof count === 'number' && (
-        <span className="ml-1 rounded bg-zinc-800 px-1 text-[10px] tabular-nums text-zinc-300">
+        <span className="ml-1 rounded bg-panel-raised px-1 text-[10px] tabular-nums text-foreground">
           {count}
         </span>
       )}
@@ -531,23 +531,23 @@ function ObjectsTabBody({
           {durationMs && durationMs > 0 ? (
             <div
               data-timeline-ruler
-              className="relative h-6 cursor-pointer select-none border-b border-zinc-800 bg-zinc-900 transition-colors hover:bg-zinc-800/50"
+              className="relative h-6 cursor-pointer select-none border-b border-border bg-panel transition-colors hover:bg-panel-hover/50"
             >
               {tickMarks.map(mark => (
                 <div
                   key={mark.ms}
-                  className="pointer-events-none absolute top-0 bottom-0 border-l border-zinc-700 pl-1 text-[10px] tabular-nums text-zinc-500"
+                  className="pointer-events-none absolute top-0 bottom-0 border-l border-divider-strong pl-1 text-[10px] tabular-nums text-foreground-subtle"
                   style={{ left: `${(mark.ms / 1000) * zoomPxPerSec}px` }}
                 >
                   <span className="mt-0.5 block">{mark.label}</span>
-                  <span className="absolute bottom-0 left-1 h-2 w-px bg-zinc-600" />
+                  <span className="absolute bottom-0 left-1 h-2 w-px bg-panel-active" />
                 </div>
               ))}
             </div>
           ) : null}
 
           {effects.length === 0 ? (
-            <p className="py-4 text-center text-[11px] text-zinc-600">
+            <p className="py-4 text-center text-[11px] text-foreground-subtle">
               {emptyLabel}
             </p>
           ) : (
@@ -576,7 +576,7 @@ function ObjectsTabBody({
 /** Class → short label + colour for the readout. Team players get a team dot
  *  instead, so the class swatch here is only for non-team classes. */
 const CLASS_META: Record<Detection['cls'], { label: string; dot: string }> = {
-  player: { label: 'Player', dot: 'bg-zinc-400' },
+  player: { label: 'Player', dot: 'bg-foreground-subtle' },
   goalkeeper: { label: 'GK', dot: 'bg-amber-400' },
   referee: { label: 'Ref', dot: 'bg-yellow-500' },
   ball: { label: 'Ball', dot: 'bg-white' },
@@ -665,7 +665,7 @@ function AiTrackingTabBody({
 
   if (detections.length === 0) {
     return (
-      <div className="flex h-12 items-center justify-center rounded border border-dashed border-zinc-800 text-[11px] uppercase tracking-wide text-zinc-600">
+      <div className="flex h-12 items-center justify-center rounded border border-dashed border-border text-[11px] uppercase tracking-wide text-foreground-subtle">
         {t('telestration.timeline.aiTracking.empty')}
       </div>
     )
@@ -674,8 +674,8 @@ function AiTrackingTabBody({
   return (
     <div className="flex h-full min-h-0 flex-col gap-2">
       {/* Summary */}
-      <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-zinc-400">
-        <span className="text-zinc-300">
+      <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+        <span className="text-foreground">
           {t('telestration.timeline.aiTracking.tracked', {
             count: detections.length,
           })}
@@ -698,9 +698,9 @@ function AiTrackingTabBody({
 
       {/* Per-object readout — fills the remaining panel height and scrolls
           internally, so dragging the timeline taller reveals more rows. */}
-      <div className="min-h-0 flex-1 overflow-y-auto rounded border border-zinc-800">
+      <div className="min-h-0 flex-1 overflow-y-auto rounded border border-border">
         <table className="w-full text-[11px] tabular-nums">
-          <thead className="sticky top-0 bg-zinc-900/95 text-[10px] uppercase tracking-wide text-zinc-500">
+          <thead className="sticky top-0 bg-panel/95 text-[10px] uppercase tracking-wide text-foreground-subtle">
             <tr>
               <th className="px-2 py-1 text-left font-medium">
                 {t('telestration.timeline.aiTracking.col.id')}
@@ -744,7 +744,7 @@ function PlayerRow({
 }) {
   const conf = Math.round(det.conf * 100)
   return (
-    <tr className="border-t border-zinc-800/70 text-zinc-300">
+    <tr className="border-t border-border/70 text-foreground">
       <td className="px-2 py-1 font-mono">{det.trackId ?? '—'}</td>
       <td className="px-2 py-1">
         <span className="inline-flex items-center gap-1">
@@ -766,7 +766,7 @@ function PlayerRow({
       >
         {conf}%
       </td>
-      <td className="px-2 py-1 text-right text-zinc-400">
+      <td className="px-2 py-1 text-right text-muted-foreground">
         {field ? `${field[0].toFixed(1)}, ${field[1].toFixed(1)}` : '—'}
       </td>
     </tr>
@@ -839,7 +839,7 @@ function DrawingDotLane({
               <img
                 src={thumbnail}
                 alt=""
-                className="w-80 rounded-sm border border-zinc-700"
+                className="w-80 rounded-sm border border-divider-strong"
               />
             ) : null}
             <span>{tooltipFor(g)}</span>

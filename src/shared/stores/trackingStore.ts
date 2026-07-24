@@ -76,20 +76,22 @@ function ensureBackendListener(
     })
 }
 
+export type TrackingImportOutcome = 'imported' | 'unchanged' | 'failed'
+export type TrackingImportPhase = 'idle' | 'importing' | 'refreshing'
+
 interface TrackingState {
   isImporting: boolean
+  importPhase: TrackingImportPhase
   isLoading: boolean
   error: string | null
 
   // Data Cache
   frames: TrackingFrame[]
   gaps: GapInterval[]
-  /** Any tracking rows, regardless of origin. Includes AI-generated rows. */
+  /** Provider tracking frames currently loaded for Pitch and analysis. */
   hasData: boolean
-  /** User-imported external tracking data, currently CSV rows with source='csv'. */
+  /** User-imported provider tracking data, currently CSV rows with source='csv'. */
   hasImportedTrackingData: boolean
-  /** AI sidecar output rows, distinct from user-imported tracking data. */
-  hasAiTrackingData: boolean
   homeGkId: string | null
   awayGkId: string | null
 
@@ -121,8 +123,8 @@ interface TrackingState {
   }
 
   // Actions
-  importTrackingData: (filePath: string) => Promise<void>
-  loadFullTrackingData: () => Promise<void>
+  importTrackingData: (filePath: string) => Promise<TrackingImportOutcome>
+  loadFullTrackingData: () => Promise<boolean>
   loadGaps: () => Promise<void>
   saveSyncParams: () => Promise<void>
   alignToCurrentVideoTime: (
@@ -161,13 +163,13 @@ export const useTrackingStore = create<TrackingState>()(
   devtools(
     (set, get) => ({
       isImporting: false,
+      importPhase: 'idle',
       isLoading: false,
       error: null,
       frames: [],
       gaps: [],
       hasData: false,
       hasImportedTrackingData: false,
-      hasAiTrackingData: false,
       homeGkId: null,
       awayGkId: null,
       syncOffset: 0,
@@ -197,13 +199,13 @@ export const useTrackingStore = create<TrackingState>()(
       reset: () => {
         set({
           isImporting: false,
+          importPhase: 'idle',
           isLoading: false,
           error: null,
           frames: [],
           gaps: [],
           hasData: false,
           hasImportedTrackingData: false,
-          hasAiTrackingData: false,
           homeGkId: null,
           awayGkId: null,
           syncOffset: 0,
@@ -236,36 +238,49 @@ export const useTrackingStore = create<TrackingState>()(
         const project = useProjectStore.getState().currentProject
         if (!project) {
           set({ error: 'No project open' })
-          return
+          return 'failed'
         }
 
-        set({ isImporting: true, error: null })
+        set({ isImporting: true, importPhase: 'importing', error: null })
         try {
           const result = await commands.importTrackingCsv(project, filePath)
           if (result.status === 'error') {
             logger.error('Failed to import tracking data', {
               error: result.error,
             })
-            set({ isImporting: false, error: result.error.message })
-            return
+            set({
+              isImporting: false,
+              importPhase: 'idle',
+              error: result.error.message,
+            })
+            return 'failed'
           }
           // `true` = new data imported; `false` = skipped (file unchanged).
           const imported = result.data
-          set({
-            isImporting: false,
-            hasData: true,
-            hasImportedTrackingData: true,
-          })
-          // Automatically load data after import
-          get().loadFullTrackingData()
+          set({ importPhase: 'refreshing' })
+          // Keep import status visible until Pitch has swapped to the refreshed
+          // provider frames; otherwise replacement briefly reports success
+          // while the old dataset is still rendered.
+          const loaded = await get().loadFullTrackingData()
+          if (!loaded) {
+            set({ isImporting: false, importPhase: 'idle' })
+            return 'failed'
+          }
+          set({ isImporting: false, importPhase: 'idle' })
           // Only surface the post-import data-quality summary when something
           // actually changed — re-picking an unchanged file shouldn't reopen it.
           if (imported) {
             useUIStore.getState().setDataQualityOpen(true)
           }
+          return imported ? 'imported' : 'unchanged'
         } catch (error) {
           logger.error('Failed to import tracking data', { error })
-          set({ isImporting: false, error: String(error) })
+          set({
+            isImporting: false,
+            importPhase: 'idle',
+            error: String(error),
+          })
+          return 'failed'
         }
       },
 
@@ -329,7 +344,7 @@ export const useTrackingStore = create<TrackingState>()(
 
       loadFullTrackingData: async () => {
         const project = useProjectStore.getState().currentProject
-        if (!project) return
+        if (!project) return false
 
         set({ isLoading: true, error: null })
         try {
@@ -339,7 +354,7 @@ export const useTrackingStore = create<TrackingState>()(
           // Trigger gap loading sequentially to avoid DB contention
           await get().loadGaps()
 
-          const result = await commands.loadTrackingData(project.id)
+          const result = await commands.loadImportedTrackingData(project.id)
 
           if (result.status === 'error') {
             throw new Error(
@@ -411,17 +426,14 @@ export const useTrackingStore = create<TrackingState>()(
             homeGkId,
             awayGkId,
             hasData: frames.length > 0,
-            hasImportedTrackingData: frames.some(
-              frame => frame.source === 'csv'
-            ),
-            hasAiTrackingData: frames.some(
-              frame => frame.source === 'ai' || frame.source === 'ai-raw'
-            ),
+            hasImportedTrackingData: frames.length > 0,
             isLoading: false,
           })
+          return true
         } catch (error) {
           logger.error('Failed to load tracking data', { error })
           set({ isLoading: false, error: String(error) })
+          return false
         }
       },
 

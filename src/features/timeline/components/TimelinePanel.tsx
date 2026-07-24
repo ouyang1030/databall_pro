@@ -259,13 +259,15 @@ export function TimelinePanel() {
   }
 
   return (
-    <div className="flex flex-col h-full w-full bg-zinc-950 border-t border-zinc-800">
+    <div className="flex flex-col h-full w-full bg-workspace border-t border-border">
       {/* Toolkit Header */}
-      <div className="flex items-center justify-between px-2 py-1 bg-zinc-900 border-b border-zinc-800 h-8 shrink-0">
-        <span className="text-xs text-zinc-400 font-medium">
+      <div className="flex items-center justify-between px-2 py-1 bg-panel border-b border-border h-8 shrink-0">
+        <span className="text-xs text-muted-foreground font-medium">
           {t('timeline.title')}{' '}
           {!isVideoLoaded && (
-            <span className="text-zinc-600">({t('timeline.noVideo')})</span>
+            <span className="text-foreground-subtle">
+              ({t('timeline.noVideo')})
+            </span>
           )}
         </span>
         <div className="flex items-center gap-1">
@@ -277,7 +279,7 @@ export function TimelinePanel() {
           >
             <ZoomOut className="h-3 w-3" />
           </Button>
-          <span className="text-[10px] text-zinc-500 w-8 text-center">
+          <span className="text-[10px] text-foreground-subtle w-8 text-center">
             {Math.round(zoomLevel)}px/s
           </span>
           <Button
@@ -299,15 +301,15 @@ export function TimelinePanel() {
             defaultSize={20}
             minSize={5}
             maxSize={40}
-            className="flex flex-col bg-zinc-900 z-20"
+            className="flex flex-col bg-panel z-20"
           >
             {/* Header Spacer (Aligns with ruler) */}
-            <div className="h-8 border-b border-zinc-800 shrink-0 bg-zinc-900/50" />
+            <div className="h-8 border-b border-border shrink-0 bg-panel/50" />
 
             {/* Track Labels Scroller (Hidden Scrollbar) */}
             <div
               ref={sidebarRef}
-              className="flex-1 overflow-hidden border-r border-zinc-800"
+              className="flex-1 overflow-hidden border-r border-border"
             >
               <TrackLabels groups={trackGroups} />
             </div>
@@ -321,7 +323,7 @@ export function TimelinePanel() {
               {/* Ruler Container (Syncs Horizontal) */}
               <div
                 ref={rulerRef}
-                className="h-8 overflow-hidden border-b border-zinc-800 bg-zinc-900/30 relative shrink-0"
+                className="h-8 overflow-hidden border-b border-border bg-panel/30 relative shrink-0"
               >
                 <div
                   style={{

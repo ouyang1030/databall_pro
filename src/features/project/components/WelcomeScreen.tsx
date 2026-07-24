@@ -15,14 +15,16 @@ export function WelcomeScreen() {
     useOpenProject()
 
   return (
-    <div className="relative flex h-full w-full items-center justify-center bg-zinc-950">
+    <div className="relative flex h-full w-full items-center justify-center bg-workspace">
       <div className="w-full max-w-lg px-6">
         {/* Header */}
         <div className="text-center mb-8">
-          <h1 className="text-3xl font-bold tracking-tight text-zinc-100">
+          <h1 className="text-3xl font-bold tracking-tight text-foreground">
             {t('welcome.title')}
           </h1>
-          <p className="text-sm text-zinc-500 mt-1">{t('welcome.subtitle')}</p>
+          <p className="text-sm text-foreground-subtle mt-1">
+            {t('welcome.subtitle')}
+          </p>
         </div>
 
         {/* Action Buttons */}
@@ -48,17 +50,17 @@ export function WelcomeScreen() {
 
         {/* Recent Projects */}
         <div>
-          <h2 className="text-sm font-medium text-zinc-400 mb-3">
+          <h2 className="text-sm font-medium text-muted-foreground mb-3">
             {t('welcome.recentProjects')}
           </h2>
-          <div className="bg-zinc-900/50 rounded-lg border border-zinc-800 p-2">
+          <div className="bg-panel/50 rounded-lg border border-border p-2">
             <RecentProjectsList />
           </div>
         </div>
       </div>
 
       {/* Footer */}
-      <div className="absolute bottom-2 text-center text-xs text-zinc-600">
+      <div className="absolute bottom-2 text-center text-xs text-foreground-subtle">
         &copy; 2026 Sport Data Analytics Lab &middot; University of Vienna
       </div>
 

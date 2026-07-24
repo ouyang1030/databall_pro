@@ -5,11 +5,15 @@ import { initializeLanguage } from './i18n/language-init'
 import { logger } from './lib/logger'
 import { cleanupOldFiles } from './lib/recovery'
 import { commands } from './lib/tauri-bindings'
+import { queryClient } from './lib/query-client'
+import { preferencesQueryOptions } from './services/preferences'
 import {
   emitRequestCurrentProject,
   onProjectChanged,
   onProjectCleared,
+  onLanguageChanged,
 } from './lib/cross-window-sync'
+import i18n from './i18n/config'
 import { getPlatform } from './hooks/use-platform'
 import './App.css'
 import { MainWindow } from './components/layout/MainWindow'
@@ -45,6 +49,16 @@ function App() {
   useEffect(() => {
     logger.info('🚀 Frontend application starting up')
 
+    // Listen for cross-window language changes
+    let langUnlisten: (() => void) | null = null
+    onLanguageChanged(lng => {
+      if (i18n.language !== lng) {
+        i18n.changeLanguage(lng)
+      }
+    }).then(fn => {
+      langUnlisten = fn
+    })
+
     if (isCodeWindow) {
       logger.info('[App] Code Window branch entered')
       const unlisteners: (() => void)[] = []
@@ -57,10 +71,8 @@ function App() {
       // Code Window needs language + project initialization
       const initCodeWindow = async () => {
         try {
-          const result = await commands.loadPreferences()
-          const savedLanguage =
-            result.status === 'ok' ? result.data.language : null
-          await initializeLanguage(savedLanguage)
+          const prefs = await queryClient.fetchQuery(preferencesQueryOptions)
+          await initializeLanguage(prefs.language)
 
           // Windows: the app-wide menu set by the main window via
           // Menu.setAsAppMenu() gets inherited by every new window as a menu
@@ -204,10 +216,8 @@ function App() {
       logger.info('[App] Telestration branch entered')
       const initTelestration = async () => {
         try {
-          const result = await commands.loadPreferences()
-          const savedLanguage =
-            result.status === 'ok' ? result.data.language : null
-          await initializeLanguage(savedLanguage)
+          const prefs = await queryClient.fetchQuery(preferencesQueryOptions)
+          await initializeLanguage(prefs.language)
 
           // Windows inherits the app-wide menu on new windows; clear it so
           // Telestration appears as a bare utility window. macOS menu is
@@ -236,13 +246,12 @@ function App() {
     // Initialize language based on saved preference or system locale
     const initLanguageAndMenu = async () => {
       try {
-        // Load preferences
-        const result = await commands.loadPreferences()
+        // Load preferences once; the shared query cache warms ThemeProvider's
+        // usePreferences so the whole app reads the file a single time.
+        const prefs = await queryClient.fetchQuery(preferencesQueryOptions)
 
         // 1. Setup Language
-        const savedLanguage =
-          result.status === 'ok' ? result.data.language : null
-        await initializeLanguage(savedLanguage)
+        await initializeLanguage(prefs.language)
 
         // 2. Build Menu
         await buildAppMenu()
@@ -264,6 +273,10 @@ function App() {
       isDev: import.meta.env.DEV,
       mode: import.meta.env.MODE,
     })
+
+    return () => {
+      langUnlisten?.()
+    }
   }, [])
 
   if (isCodeWindow) {

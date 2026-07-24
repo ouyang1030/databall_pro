@@ -1,15 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import {
-  Loader2,
-  GripVerticalIcon,
-  MousePointer2,
-  PenTool,
-  Redo2,
-  Share,
-  Trash2,
-  Undo2,
-} from 'lucide-react'
+import { Loader2, GripVerticalIcon } from 'lucide-react'
 import { convertFileSrc } from '@tauri-apps/api/core'
 import { save } from '@tauri-apps/plugin-dialog'
 import { listen } from '@tauri-apps/api/event'
@@ -20,7 +11,6 @@ import {
   ResizablePanel,
   ResizableHandle,
 } from '@/components/ui/resizable'
-import { cn } from '@/lib/utils'
 import { logger } from '@/lib/logger'
 import {
   VideoOverlay,
@@ -30,16 +20,6 @@ import {
 import { VfxTimeline } from '@/features/vfx/components/VfxTimeline'
 import { VideoPlaybackBar } from '@/features/vfx/components/VideoPlaybackBar'
 import { VfxVideoProvider } from '@/features/vfx/context/VfxVideoContext'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
 import { RightPanel } from './RightPanel'
 import { ClipsList } from './ClipsList'
 import { useDetectionFrames } from '@/features/vfx/hooks/useDetectionFrames'
@@ -50,10 +30,7 @@ import {
   makeArrowFromPreview,
   useVfxStore,
 } from '@/features/vfx/store/vfxStore'
-import {
-  interpolateArrowAt,
-  upsertArrowKeyframe,
-} from '@/features/vfx/lib/interpolation'
+import { interpolateArrowAt } from '@/features/vfx/lib/interpolation'
 import { arrowMidHandle } from '@/features/vfx/tools/arrowTool'
 import { widthToShaftM } from '@/features/vfx/lib/arrowStyle'
 import {
@@ -73,8 +50,6 @@ import {
   type CalibrationHandle,
 } from '@/features/vfx/drawers/drawCalibrationHandles'
 import {
-  solveHomographyN,
-  invert3x3,
   applyHomography,
   type Mat3,
 } from '@/features/tracking-ai/utils/homography'
@@ -83,8 +58,6 @@ import {
   lookupReferenceByField,
   shortReferenceLabel,
   FIELD_REFERENCES,
-  FIELD_LENGTH_M,
-  FIELD_WIDTH_M,
 } from '@/features/tracking-ai/utils/fieldReferences'
 import { drawDetection } from '@/features/vfx/drawers/drawDetection'
 import { drawArrow } from '@/features/vfx/drawers/drawArrow'
@@ -114,8 +87,6 @@ import {
   drawLinkedRings,
   resolveRingCenters,
 } from '@/features/vfx/drawers/drawLinkedRings'
-import { chainFollowNodes } from '@/features/vfx/lib/chainFollow'
-import { zoneFollowVertices } from '@/features/vfx/lib/zoneFollow'
 import { TACTICAL_AREA_FILL_ALPHA } from '@/features/vfx/lib/tacticalAreaStyle'
 import { shouldShowFinishAuthoringHint } from '@/features/vfx/lib/authoringHint'
 import { drawFormationArea } from '@/features/vfx/drawers/drawFormationArea'
@@ -136,14 +107,9 @@ import {
   type BurnInQualityPreset,
 } from '@/features/vfx/lib/burnInExport'
 import type {
-  ArrowEffect,
-  Detection,
-  FormationAreaEffect,
-  LinkedRingsEffect,
   MovePlayerEffect,
   Vec2Norm,
   VfxEffect,
-  ZoneEffect,
 } from '@/features/vfx/types'
 import {
   holdAtDisplayedFrame,
@@ -162,7 +128,6 @@ import {
 import {
   anchorEffectToFeet,
   hitTestPlayerAt,
-  primaryAnchor,
 } from '@/features/vfx/lib/trackAnchor'
 import { toggleTimerAt } from '@/features/vfx/lib/timerTime'
 import {
@@ -182,6 +147,21 @@ import { useFrameIndex } from '../hooks/useFrameIndex'
 import { useTimelineResize } from '../hooks/useTimelineResize'
 import { useVideoElementInfo } from '../hooks/useVideoElementInfo'
 import type { Clip } from '../types'
+import { writeArrowEndpoint, writeArrowMid } from '../lib/arrowGeometry'
+import {
+  calibrationFromCornerSeries,
+  previewCalibrationFromWorkingPoints,
+  MANUAL_POINT_WEIGHT,
+} from '../lib/calibrationMath'
+import {
+  applyChainFollow,
+  applyZoneFollow,
+  bindChainWhenReady,
+  bindZoneWhenReady,
+  followTargetUnder,
+} from '../lib/followBinding'
+import { EditorHeader } from './EditorHeader'
+import { EditorEmpty } from './EditorEmpty'
 import { NPointCalibrationDialog } from '@/features/tracking-ai/components/NPointCalibrationDialog'
 import { useCalibrationStore } from '@/shared/stores/calibrationStore'
 import { useTrackingStore } from '@/shared/stores/trackingStore'
@@ -210,182 +190,6 @@ const GROUND_EFFECT_KINDS: ReadonlySet<VfxEffect['kind']> = new Set([
 ])
 
 /**
- * Apply a new endpoint position to an arrow effect. If the arrow has no
- * keyframes, mutates the static start/end. If keyframes exist, inserts or
- * updates a keyframe at the current video time using the dragged endpoint
- * paired with the other endpoint's interpolated value — that way the user
- * always edits **at the current playhead** instead of accidentally
- * rewriting unrelated samples.
- */
-function writeArrowEndpoint(
-  arrow: ArrowEffect,
-  which: 'start' | 'end',
-  newPos: Vec2Norm,
-  currentMs: number
-): void {
-  const hasKeyframes = arrow.keyframes && arrow.keyframes.length > 0
-  if (!hasKeyframes) {
-    useVfxStore
-      .getState()
-      .updateEffect(arrow.id, { [which]: newPos } as Partial<ArrowEffect>)
-    return
-  }
-  const interpolated = interpolateArrowAt(arrow, currentMs)
-  const sample = {
-    tMs: currentMs,
-    start: which === 'start' ? newPos : interpolated.start,
-    end: which === 'end' ? newPos : interpolated.end,
-  }
-  const newKeyframes = upsertArrowKeyframe(arrow.keyframes, sample)
-  useVfxStore.getState().updateEffect(arrow.id, { keyframes: newKeyframes })
-}
-
-/** Dropping the curve handle within this normalized distance of the chord
- *  midpoint snaps the arrow back to straight (clears `mid`). */
-const MID_SNAP_NORM = 0.012
-
-/**
- * Write the curve control point from a mid-handle drag. For a keyframed
- * arrow the drag happens in display (interpolated) space, so the stored
- * static `mid` is offset back by the animation delta — the bend stays under
- * the cursor. Also clears the legacy `curved` style so the explicit control
- * point is the single source of curvature.
- */
-function writeArrowMid(
-  arrow: ArrowEffect,
-  point: Vec2Norm,
-  currentMs: number
-): void {
-  const { start, end } = interpolateArrowAt(arrow, currentMs)
-  const dx = (start[0] + end[0] - arrow.start[0] - arrow.end[0]) / 2
-  const dy = (start[1] + end[1] - arrow.start[1] - arrow.end[1]) / 2
-  const staticPoint: Vec2Norm = [point[0] - dx, point[1] - dy]
-  const chordMid: Vec2Norm = [
-    (arrow.start[0] + arrow.end[0]) / 2,
-    (arrow.start[1] + arrow.end[1]) / 2,
-  ]
-  const snapStraight =
-    Math.hypot(staticPoint[0] - chordMid[0], staticPoint[1] - chordMid[1]) <
-    MID_SNAP_NORM
-  useVfxStore.getState().updateEffect(arrow.id, {
-    mid: snapStraight ? undefined : staticPoint,
-    ...(arrow.style === 'curved' ? { style: undefined } : {}),
-  } as Partial<ArrowEffect>)
-}
-
-/** FIFA pitch corners (TL, TR, BR, BL) in meters — matches FIFA_FIELD_CORNERS
- *  on the Rust side; used to synthesize the inline editor's preview overlay. */
-const FIFA_CORNERS: [
-  [number, number],
-  [number, number],
-  [number, number],
-  [number, number],
-] = [
-  [0, 0],
-  [FIELD_LENGTH_M, 0],
-  [FIELD_LENGTH_M, FIELD_WIDTH_M],
-  [0, FIELD_WIDTH_M],
-]
-
-/**
- * Build a throwaway `FieldCalibration` from the inline editor's working points
- * so the field overlay follows the dragged handles live (no IPC per
- * pointermove). Only `fieldCorners` + `inverseHomography` are read by
- * `drawCalibrationOverlay`, so a partial object cast is enough. Returns null
- * when there are < 4 points or the solve is degenerate (caller keeps the last
- * good overlay).
- */
-/** How much more a hand-corrected point counts than an auto-seeded one in the
- *  homography solve. High enough that a couple of manual drags clearly steer
- *  the fit, low enough that the auto points still stabilise the global pose. */
-const MANUAL_POINT_WEIGHT = 80
-
-function previewCalibrationFromWorkingPoints(
-  points: readonly {
-    pixel: [number, number]
-    field: [number, number]
-    manual?: boolean
-  }[]
-): FieldCalibration | null {
-  if (points.length < 4) return null
-  const weighted = points.map(p => ({
-    pixel: p.pixel,
-    field: p.field,
-    weight: p.manual ? MANUAL_POINT_WEIGHT : 1,
-  }))
-  const h: Mat3 | null = solveHomographyN(weighted)
-  if (!h) return null
-  const inv = invert3x3(h)
-  if (!inv) return null
-  return {
-    fieldCorners: FIFA_CORNERS,
-    inverseHomography: inv,
-  } as unknown as FieldCalibration
-}
-
-/**
- * Build the overlay's `FieldCalibration` for `timeMs` from the pre-fetched dense
- * corner track (`calibrationTrackSeries`). Binary-searches the bracketing
- * samples, linearly interpolates the four corner pixels, and solves the
- * homography locally — so during playback the pitch overlay updates every
- * displayed frame with zero IPC and zero throttle (the two things that made it
- * lag-then-snap). The track corners are already SavGol-smoothed server-side, so
- * there's nothing left to shake. Returns null on an empty series or a degenerate
- * solve (caller falls back to the throttled `calibrationAtTime` path).
- */
-function calibrationFromCornerSeries(
-  series: readonly CalibrationTrackSample[],
-  timeMs: number
-): FieldCalibration | null {
-  const n = series.length
-  const first = series[0]
-  const last = series[n - 1]
-  if (!first || !last) return null
-  let corners: CalibrationTrackSample['pointsPixel']
-  if (timeMs <= first.timeMs) {
-    corners = first.pointsPixel
-  } else if (timeMs >= last.timeMs) {
-    corners = last.pointsPixel
-  } else {
-    // Largest index whose time is ≤ timeMs (the left bracket).
-    let lo = 0
-    let hi = n - 1
-    while (lo < hi - 1) {
-      const mid = (lo + hi) >> 1
-      const m = series[mid]
-      if (m && m.timeMs <= timeMs) lo = mid
-      else hi = mid
-    }
-    const a = series[lo]
-    const b = series[hi]
-    if (!a || !b) return null
-    const span = b.timeMs - a.timeMs
-    const f = span > 0 ? (timeMs - a.timeMs) / span : 0
-    corners = a.pointsPixel.map((p, i) => {
-      const q = b.pointsPixel[i] ?? p
-      return [p[0] + (q[0] - p[0]) * f, p[1] + (q[1] - p[1]) * f]
-    }) as CalibrationTrackSample['pointsPixel']
-  }
-  const pairs = corners.map((px, i) => ({
-    pixel: px as [number, number],
-    field: (FIFA_CORNERS[i] ?? [0, 0]) as [number, number],
-  }))
-  const h = solveHomographyN(pairs)
-  if (!h) return null
-  const inv = invert3x3(h)
-  if (!inv) return null
-  return {
-    fieldCorners: FIFA_CORNERS,
-    // Forward (pixel→field) homography — needed by any pixel→metre projection
-    // (player field positions, auto-distance). The overlay only reads the
-    // inverse, so this used to be dropped; leaving it off makes
-    // `projectPlayersToField` / `fieldMeterDistance` read `undefined`.
-    homography: h,
-    inverseHomography: inv,
-  } as unknown as FieldCalibration
-}
-
-/**
  * Standalone Telestration window panel.
  *
  * v2.0 VFX workflow:
@@ -399,158 +203,51 @@ function calibrationFromCornerSeries(
  * Real VFX tools (halo, arrows, zones) land in E2.
  */
 
-/** Max distance (normalized) from an effect's anchor to a player's bbox centre
- *  that still counts as "placed on that player" for auto-bind. Generous enough
- *  that a mark dropped near — not dead-centre on — a player still binds. */
-const FOLLOW_BIND_RADIUS = 0.09
-
-/** trackId of the player the analyst placed the mark on, if any: a player whose
- *  bbox contains the anchor, else the nearest tracked player within
- *  `FOLLOW_BIND_RADIUS`. Lets the follow action auto-bind without a second
- *  click even when the mark sits just outside a tight detection box. */
-/**
- * Flip a node chain (linked rings / formation area) between following and
- * static and report whether it ended up bound to anyone. The chain has no
- * single anchor, so this is its equivalent of `bindEffectToTrack`: every node
- * standing on a player pins to them, from `atMs` on.
- */
-function applyChainFollow(
-  effect: LinkedRingsEffect | FormationAreaEffect,
-  detections: readonly Detection[] | undefined,
-  follow: boolean,
-  atMs: number | undefined
-): boolean {
-  const nodes = chainFollowNodes(effect, detections, follow)
-  useVfxStore.getState().setChainNodeTracks(effect.id, nodes, atMs)
-  return nodes.some(n => n.trackId !== undefined)
-}
-
-/** Zone equivalent of chain follow: bind/release every polygon vertex instead
- * of translating the whole area from its first point. */
-function applyZoneFollow(
-  effect: ZoneEffect,
-  detections: readonly Detection[] | undefined,
-  follow: boolean,
-  atMs: number | undefined,
-  trackAnchorAt?: (
-    trackId: number
-  ) => { feet: Vec2Norm; opacity: number } | null,
-  displayedPoints?: readonly Vec2Norm[]
-): boolean {
-  const next = zoneFollowVertices(
-    effect,
-    detections,
-    follow,
-    trackAnchorAt,
-    displayedPoints
-  )
-  useVfxStore
-    .getState()
-    .setZonePointTracks(effect.id, next.points, next.pointTrackIds, atMs)
-  return next.pointTrackIds.some(trackId => trackId !== null)
-}
-
-/** How long to wait for tracking frames to reach the panel before giving up on
- *  a multi-anchor bind. Binding runs the instant an AI job reports ready, which can
- *  beat the frames themselves into the detection buffer. */
-const CHAIN_BIND_TIMEOUT_MS = 3000
-
-/**
- * Pin a chain's nodes as soon as tracking data for the current frame exists,
- * then report whether anything bound. Without the wait, binding right after an
- * AI job finishes reads an empty buffer, leaves every node static, and looks
- * exactly like "the follow button did nothing".
- */
-function bindChainWhenReady(
-  effectId: string,
-  detectionsNow: () => readonly Detection[] | undefined,
-  atMs: number | undefined,
-  onDone: (bound: boolean) => void
-): void {
-  const deadline = Date.now() + CHAIN_BIND_TIMEOUT_MS
-  const attempt = () => {
-    const effect = useVfxStore.getState().effects.find(e => e.id === effectId)
-    if (!effect || !isChainEffect(effect)) {
-      onDone(false)
-      return
-    }
-    const detections = detectionsNow()
-    if (detections && detections.length > 0) {
-      onDone(applyChainFollow(effect, detections, true, atMs))
-      return
-    }
-    if (Date.now() >= deadline) {
-      onDone(false)
-      return
-    }
-    window.setTimeout(attempt, 150)
-  }
-  attempt()
-}
-
-/** Wait for detections, then bind every Zone vertex to the player standing
- * under it. This mirrors `bindChainWhenReady` for Formation Area. */
-function bindZoneWhenReady(
-  effectId: string,
-  detectionsNow: () => readonly Detection[] | undefined,
-  atMs: number | undefined,
-  onDone: (bound: boolean) => void
-): void {
-  const deadline = Date.now() + CHAIN_BIND_TIMEOUT_MS
-  const attempt = () => {
-    const effect = useVfxStore.getState().effects.find(e => e.id === effectId)
-    if (!effect || effect.kind !== 'zone') {
-      onDone(false)
-      return
-    }
-    const detections = detectionsNow()
-    if (detections && detections.length > 0) {
-      onDone(applyZoneFollow(effect, detections, true, atMs))
-      return
-    }
-    if (Date.now() >= deadline) {
-      onDone(false)
-      return
-    }
-    window.setTimeout(attempt, 150)
-  }
-  attempt()
-}
-
-function followTargetUnder(
-  effect: VfxEffect,
-  detections: readonly Detection[] | undefined
-): number | null {
-  const anchor = primaryAnchor(effect)
-  if (!anchor || !detections) return null
-  const contained = hitTestPlayerAt(detections, anchor)
-  if (contained?.trackId != null) return contained.trackId
-  let best: number | null = null
-  let bestDist = FOLLOW_BIND_RADIUS
-  for (const d of detections) {
-    if (d.trackId == null) continue
-    if (d.cls !== 'player' && d.cls !== 'goalkeeper') continue
-    const [x, y, w, h] = d.bbox
-    const dist = Math.hypot(anchor[0] - (x + w / 2), anchor[1] - (y + h / 2))
-    if (dist < bestDist) {
-      bestDist = dist
-      best = d.trackId
-    }
-  }
-  return best
-}
-
 export function TelestrationPanel() {
   const { t } = useTranslation()
-  const { projectDir, clips, loading, loadError } = useClipDiscovery()
+  const {
+    projectDir,
+    activeDir,
+    clips,
+    loading,
+    loadError,
+    openCustomDir,
+    refresh,
+    reorderClips,
+  } = useClipDiscovery()
   const [selectedClip, setSelectedClip] = useState<Clip | null>(null)
+
+  // Bookmarked clips (for batch burn-in export). Independent of selection.
+  const [bookmarkedPaths, setBookmarkedPaths] = useState<Set<string>>(
+    () => new Set()
+  )
+  const toggleBookmark = useCallback((path: string) => {
+    setBookmarkedPaths(prev => {
+      const next = new Set(prev)
+      if (next.has(path)) {
+        next.delete(path)
+      } else {
+        next.add(path)
+      }
+      return next
+    })
+  }, [])
+
+  const effectiveDir = activeDir ?? projectDir
+
+  // Clear the selected clip and bookmarks whenever the folder changes so that
+  // a clip from folder A is never left playing when the user switches to B.
+  useEffect(() => {
+    setSelectedClip(null)
+    setBookmarkedPaths(new Set())
+  }, [activeDir])
 
   // Playback proxy (4K smoothness): play a 1080p proxy when built, else the
   // original. `sourceDims` is the clip's true resolution — the space the
   // calibration homography lives in — kept in a ref so the referentially
   // stable `drawFrame` can read it without re-subscribing.
   const { playbackPath, sourceDims: proxySourceDims } = useProxySource(
-    projectDir,
+    effectiveDir,
     selectedClip?.path ?? null
   )
   const sourceDimsRef = useRef<{ width: number; height: number } | null>(null)
@@ -559,7 +256,7 @@ export function TelestrationPanel() {
   // Per-frame PTS index for frame-accurate stepping. Built from the original
   // clip (stable identity; frame timing matches the CFR proxy), background-
   // cached; the playback bar falls back to fps until it lands.
-  const frameIndex = useFrameIndex(projectDir, selectedClip?.path ?? null)
+  const frameIndex = useFrameIndex(effectiveDir, selectedClip?.path ?? null)
   // Ref mirror so stable callbacks (hold creation, zone commit) read the
   // latest index without re-subscribing — same pattern as sourceDimsRef.
   const frameIndexRef = useRef(frameIndex)
@@ -568,7 +265,7 @@ export function TelestrationPanel() {
   // Persist user-drawn effects (Arrow / Text / Zone) to the project's
   // SQLite — see useVfxPersistence for load / debounced-save / delete /
   // one-shot-clear semantics.
-  useVfxPersistence(projectDir, selectedClip?.path ?? null)
+  useVfxPersistence(effectiveDir, selectedClip?.path ?? null)
 
   const showBoxes = useVfxToolStore(s => s.showBoxes)
   const showFieldLines = useVfxToolStore(s => s.showFieldLines)
@@ -597,6 +294,10 @@ export function TelestrationPanel() {
   // Invalidates an async follow-readiness result when confirmation/delete
   // closes the operation before the readiness probe returns.
   const followRequestRef = useRef(0)
+  // Cancels an in-flight chain/zone bind retry loop (R1) when a new bind
+  // starts or the clip switches / the panel unmounts, so a late `onDone`
+  // can't fire setState against an abandoned operation.
+  const bindCancelRef = useRef<(() => void) | null>(null)
   const aiTrackingRunning = useTrackingStore(s => s.aiTracking.isRunning)
   const aiTrackingProgress = useTrackingStore(s => s.aiTracking.progress)
   const aiTrackingCurrentFrame = useTrackingStore(
@@ -626,7 +327,8 @@ export function TelestrationPanel() {
     if (effect?.kind === 'zone') {
       store.setTool('select')
       store.selectEffect(effect.id)
-      bindZoneWhenReady(
+      bindCancelRef.current?.()
+      bindCancelRef.current = bindZoneWhenReady(
         effect.id,
         () =>
           drawStateRef.current.getFrameAt(
@@ -642,7 +344,8 @@ export function TelestrationPanel() {
     } else if (effect && isChainEffect(effect)) {
       store.setTool('select')
       store.selectEffect(effect.id)
-      bindChainWhenReady(
+      bindCancelRef.current?.()
+      bindCancelRef.current = bindChainWhenReady(
         effect.id,
         () =>
           drawStateRef.current.getFrameAt(
@@ -849,11 +552,21 @@ export function TelestrationPanel() {
     prevRevealVisibleRef.current.clear()
   }, [selectedClip?.path])
 
-  // Animate shine markers while the video is static (paused / held): a rAF
-  // loop redraws the overlay so the shine travels even without playback. A
-  // cheap no-op when nothing has a shine or the video is playing (the play
-  // loop already redraws then).
+  // Abandon any pending chain/zone bind retry when the clip switches or the
+  // panel unmounts (R1) — a late onDone must not setState on a stale operation.
   useEffect(() => {
+    return () => bindCancelRef.current?.()
+  }, [selectedClip?.path])
+
+  // Animate shine markers while the video is static (paused / held): a rAF
+  // loop redraws the overlay so the shine travels even without playback. The
+  // play loop (rVFC) already redraws during playback, so the loop only needs
+  // to exist while paused — gating the effect on `videoPaused` stops it from
+  // pumping 60 rAF/sec for the component's whole lifetime (P1 perf). The inner
+  // `video.paused` check stays as a guard against the one-frame lag between the
+  // React state and the element's real play/pause transition.
+  useEffect(() => {
+    if (!videoPaused) return
     let raf = 0
     const loop = () => {
       raf = requestAnimationFrame(loop)
@@ -887,7 +600,7 @@ export function TelestrationPanel() {
     }
     raf = requestAnimationFrame(loop)
     return () => cancelAnimationFrame(raf)
-  }, [])
+  }, [videoPaused])
 
   // Invisible auto-tracking pipeline (Sprint 5.5a) — full state
   // machine lives in `useAutoTrackingPipeline`; this panel only routes
@@ -3418,7 +3131,8 @@ export function TelestrationPanel() {
           store.setTool('select')
           store.selectEffect(effectId)
           if (effect.kind === 'zone') {
-            bindZoneWhenReady(
+            bindCancelRef.current?.()
+            bindCancelRef.current = bindZoneWhenReady(
               effect.id,
               () =>
                 drawStateRef.current.getFrameAt(
@@ -3438,7 +3152,8 @@ export function TelestrationPanel() {
             // Pin each node to whoever stands under it; a chain drawn on empty
             // grass has nothing to follow, so say so instead of arming a pick
             // (one click can't bind a whole chain).
-            bindChainWhenReady(
+            bindCancelRef.current?.()
+            bindCancelRef.current = bindChainWhenReady(
               effect.id,
               () =>
                 drawStateRef.current.getFrameAt(
@@ -3493,13 +3208,13 @@ export function TelestrationPanel() {
   // ── Combined view: ClipsList | editor | (RightPanel) ────────────────────
   return (
     <VfxVideoProvider value={videoEl}>
-      <div className="flex h-full w-full flex-col bg-zinc-950 text-zinc-200">
+      <div className="flex h-full w-full flex-col bg-workspace text-foreground">
         <ResizablePanelGroup direction="horizontal" className="flex-1">
           <ResizablePanel
             defaultSize={18}
             minSize={0}
             maxSize={36}
-            className="bg-zinc-950"
+            className="bg-workspace"
           >
             <ClipsList
               clips={clips}
@@ -3507,11 +3222,16 @@ export function TelestrationPanel() {
               onSelect={setSelectedClip}
               loading={loading}
               loadError={loadError}
-              projectDir={projectDir}
+              projectDir={effectiveDir}
+              onRefresh={refresh}
+              onOpenFolder={openCustomDir}
+              bookmarkedPaths={bookmarkedPaths}
+              onToggleBookmark={toggleBookmark}
+              onReorder={reorderClips}
             />
           </ResizablePanel>
 
-          <ResizableHandle withHandle className="bg-zinc-800" />
+          <ResizableHandle withHandle className="bg-panel-raised" />
 
           <ResizablePanel defaultSize={82} minSize={40}>
             {selectedClip ? (
@@ -3581,7 +3301,7 @@ export function TelestrationPanel() {
                         linkedRingsDraft?.nodes.length ?? 0,
                         manMarkPendingDefenderId !== null
                       ) && (
-                        <div className="pointer-events-none absolute top-4 left-1/2 -translate-x-1/2 rounded bg-zinc-900/85 px-3 py-1 text-xs text-zinc-200 shadow">
+                        <div className="pointer-events-none absolute top-4 left-1/2 -translate-x-1/2 rounded bg-media-overlay px-3 py-1 text-xs text-media-overlay-foreground shadow">
                           {t('telestration.vfx.finishMultiPoint')}
                         </div>
                       )}
@@ -3650,7 +3370,7 @@ export function TelestrationPanel() {
                     aria-label={t('telestration.timeline.resize')}
                     title={t('telestration.timeline.resize')}
                     onPointerDown={handleTimelineResizePointerDown}
-                    className="relative flex h-px cursor-ns-resize items-center justify-center bg-zinc-800 after:absolute after:top-1/2 after:left-0 after:h-2 after:w-full after:-translate-y-1/2"
+                    className="relative flex h-px cursor-ns-resize items-center justify-center bg-panel-raised after:absolute after:top-1/2 after:left-0 after:h-2 after:w-full after:-translate-y-1/2"
                   >
                     <div className="bg-border z-10 flex h-3 w-4 items-center justify-center rounded-xs border">
                       <GripVerticalIcon className="size-2.5 rotate-90" />
@@ -3688,7 +3408,7 @@ export function TelestrationPanel() {
               top: pendingText.clientY - 14,
               zIndex: 50,
             }}
-            className="rounded border border-sky-500/60 bg-zinc-900 px-2 py-1 text-sm text-zinc-100 shadow-lg shadow-sky-950/30 outline-none focus:border-sky-400 focus:ring-1 focus:ring-sky-500/30"
+            className="rounded border border-sky-500/60 bg-panel px-2 py-1 text-sm text-foreground shadow-lg shadow-sky-950/30 outline-none focus:border-sky-400 focus:ring-1 focus:ring-sky-500/30"
           />
         )}
 
@@ -3707,205 +3427,5 @@ export function TelestrationPanel() {
         ) : null}
       </div>
     </VfxVideoProvider>
-  )
-}
-
-/**
- * Slim top header for the editor view. Mirrors the ClipsList header height
- * (py-1.5 + h-6 buttons ≈ 28 px) so the left and middle panels share a
- * single horizontal rhythm. Houses Undo / Redo for now; future room for
- * mode toggles ("Sharing", "Present") if we go full LiveTagPro.
- */
-interface EditorHeaderProps {
-  burnInQuality: BurnInQualityPreset
-  onBurnInQualityChange: (quality: BurnInQualityPreset) => void
-  isExportingBurnIn: boolean
-  burnInProgress: number
-  onExportBurnIn: () => void
-}
-
-function EditorHeader({
-  burnInQuality,
-  onBurnInQualityChange,
-  isExportingBurnIn,
-  burnInProgress,
-  onExportBurnIn,
-}: EditorHeaderProps) {
-  const { t } = useTranslation()
-  const canUndo = useVfxStore(s => s.past.length > 0)
-  const canRedo = useVfxStore(s => s.future.length > 0)
-  const selectedTool = useVfxStore(s => s.selectedTool)
-  const hasEffects = useVfxStore(s => s.effects.length > 0)
-  const selectActive = selectedTool === 'select'
-  const [confirmClear, setConfirmClear] = useState(false)
-
-  return (
-    <header className="grid h-9 grid-cols-[minmax(0,1fr)_15rem] border-b border-zinc-800 bg-zinc-950">
-      <div className="flex min-w-0 items-center justify-between gap-2 px-2">
-        <div className="flex items-center gap-0.5">
-          <HistoryButton
-            icon={Undo2}
-            title={t('telestration.editor.undo')}
-            disabled={!canUndo}
-            onClick={() => useVfxStore.getState().undo()}
-          />
-          <HistoryButton
-            icon={Redo2}
-            title={t('telestration.editor.redo')}
-            disabled={!canRedo}
-            onClick={() => useVfxStore.getState().redo()}
-          />
-        </div>
-
-        <div className="flex items-center gap-1">
-          <HeaderToolButton
-            icon={isExportingBurnIn ? Loader2 : Share}
-            title={t('telestration.export.burnIn')}
-            active={isExportingBurnIn}
-            disabled={isExportingBurnIn}
-            spin={isExportingBurnIn}
-            onClick={onExportBurnIn}
-          />
-          <select
-            value={burnInQuality}
-            onChange={e =>
-              onBurnInQualityChange(e.target.value as BurnInQualityPreset)
-            }
-            disabled={isExportingBurnIn}
-            aria-label={t('telestration.export.quality')}
-            title={
-              isExportingBurnIn
-                ? `${t('telestration.export.burnIn')} ${Math.round(burnInProgress)}%`
-                : t('telestration.export.quality')
-            }
-            className="h-6 w-24 cursor-pointer rounded border border-zinc-800 bg-zinc-950 px-2 text-xs text-zinc-300 hover:bg-zinc-900 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            <option value="fast">{t('telestration.export.qualityFast')}</option>
-            <option value="balanced">
-              {t('telestration.export.qualityBalanced')}
-            </option>
-            <option value="highQuality">
-              {t('telestration.export.qualityHigh')}
-            </option>
-          </select>
-        </div>
-      </div>
-
-      <div className="flex items-center gap-0.5 border-l border-zinc-800 px-2">
-        <HeaderToolButton
-          icon={MousePointer2}
-          title={t('telestration.vfx.select')}
-          active={selectActive}
-          onClick={() =>
-            useVfxStore.getState().setTool(selectActive ? 'none' : 'select')
-          }
-        />
-        <HeaderToolButton
-          icon={Trash2}
-          title={t('telestration.vfx.clear')}
-          disabled={!hasEffects}
-          onClick={() => setConfirmClear(true)}
-        />
-      </div>
-
-      <AlertDialog open={confirmClear} onOpenChange={setConfirmClear}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {t('telestration.vfx.clearConfirmTitle')}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              {t('telestration.vfx.clearConfirmBody')}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => useVfxStore.getState().clearAll()}
-            >
-              {t('telestration.vfx.clearConfirmAction')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </header>
-  )
-}
-
-interface HistoryButtonProps {
-  icon: typeof Undo2
-  title: string
-  disabled: boolean
-  onClick: () => void
-}
-
-function HistoryButton({
-  icon: Icon,
-  title,
-  disabled,
-  onClick,
-}: HistoryButtonProps) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      title={title}
-      aria-label={title}
-      className={cn(
-        'inline-flex h-6 w-6 items-center justify-center rounded transition-colors',
-        'text-zinc-500 hover:bg-zinc-900 hover:text-zinc-100',
-        'disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-zinc-500'
-      )}
-    >
-      <Icon className="h-3.5 w-3.5" />
-    </button>
-  )
-}
-
-interface HeaderToolButtonProps {
-  icon: typeof Undo2
-  title: string
-  active?: boolean
-  disabled?: boolean
-  spin?: boolean
-  onClick: () => void
-}
-
-function HeaderToolButton({
-  icon: Icon,
-  title,
-  active,
-  disabled,
-  spin,
-  onClick,
-}: HeaderToolButtonProps) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      title={title}
-      aria-label={title}
-      aria-pressed={active}
-      className={cn(
-        'inline-flex h-6 w-6 items-center justify-center rounded transition-colors',
-        active
-          ? 'bg-zinc-800 text-zinc-100'
-          : 'text-zinc-500 hover:bg-zinc-900 hover:text-zinc-100',
-        'disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent'
-      )}
-    >
-      <Icon className={cn('h-3.5 w-3.5', spin && 'animate-spin')} />
-    </button>
-  )
-}
-
-function EditorEmpty({ hint }: { hint: string }) {
-  return (
-    <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-zinc-950 px-6 text-center text-zinc-500 select-none">
-      <PenTool className="h-10 w-10 text-zinc-700" />
-      <p className="text-sm">{hint}</p>
-    </div>
   )
 }

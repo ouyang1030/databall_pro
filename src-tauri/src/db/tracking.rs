@@ -27,9 +27,8 @@ impl DuckDb {
     /// `player_id` is `{video_id}::ai-track-{track_id}` so two clips in
     /// the same project don't collide on (project_id, frame_id, player_id)
     /// when both have data. `video_id` is also stored as its own column so
-    /// `load_tracking_data` / `count_*_for_video` can filter cheaply.
-    /// `source = 'ai_tracking'` partitions the two pipelines so downstream
-    /// SQL can query either / both at will.
+    /// per-video detection queries can filter cheaply. `source = 'ai-raw'`
+    /// partitions this pipeline from provider CSV data.
     pub fn insert_ai_frames(
         &self,
         project_id: &str,
@@ -99,9 +98,7 @@ impl DuckDb {
         Ok(())
     }
 
-    /// Row count per `source` partition. Used by `load_tracking_data` to
-    /// log "csv=0, ai-raw=42" so users see at a glance whether the frames
-    /// they're seeing came from a CSV import or from AI tracking residue.
+    /// Row count per source partition for diagnostics and tests.
     pub fn count_tracking_frames_by_source(
         &self,
         project_id: &str,
@@ -126,6 +123,75 @@ impl DuckDb {
             .map_err(|e| AppError::Database(e.to_string()))?
             .collect();
         rows.map_err(|e| AppError::Database(e.to_string()))
+    }
+
+    /// Provider-data diagnostics use explicit units so player rows are never
+    /// mistaken for assembled frames. `ball_positions` is provider-only.
+    pub fn imported_tracking_summary(&self, project_id: &str) -> AppResult<(i64, i64, i64)> {
+        let guard = self
+            .inner
+            .lock()
+            .map_err(|_| AppError::Database("Failed to lock database".to_string()))?;
+        let conn = &guard
+            .as_ref()
+            .ok_or_else(|| AppError::Database("Database not initialized".to_string()))?
+            .conn;
+
+        let (player_rows, distinct_frames) = conn
+            .query_row(
+                "SELECT COUNT(*), COUNT(DISTINCT frame_id)
+                   FROM tracking_frames
+                  WHERE project_id = ?
+                    AND COALESCE(source, 'csv') = 'csv'",
+                [project_id],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+            )
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        let ball_rows = conn
+            .query_row(
+                "SELECT COUNT(*) FROM ball_positions WHERE project_id = ?",
+                [project_id],
+                |row| row.get::<_, i64>(0),
+            )
+            .map_err(|e| AppError::Database(e.to_string()))?;
+
+        Ok((player_rows, distinct_frames, ball_rows))
+    }
+
+    /// AI diagnostics stay grouped by clip and source; these rows are never
+    /// part of the provider frame read model used by Pitch.
+    pub fn ai_tracking_rows_by_video(
+        &self,
+        project_id: &str,
+    ) -> AppResult<Vec<(String, String, i64)>> {
+        let guard = self
+            .inner
+            .lock()
+            .map_err(|_| AppError::Database("Failed to lock database".to_string()))?;
+        let conn = &guard
+            .as_ref()
+            .ok_or_else(|| AppError::Database("Database not initialized".to_string()))?
+            .conn;
+
+        let mut stmt = conn
+            .prepare(
+                "SELECT COALESCE(video_id, '<unscoped>'), source, COUNT(*)
+                   FROM tracking_frames
+                  WHERE project_id = ? AND source IN ('ai', 'ai-raw')
+                  GROUP BY video_id, source
+                  ORDER BY video_id, source",
+            )
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        stmt.query_map([project_id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?,
+            ))
+        })
+        .map_err(|e| AppError::Database(e.to_string()))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| AppError::Database(e.to_string()))
     }
 
     /// Delete every AI-sourced row for one clip within a project. Called

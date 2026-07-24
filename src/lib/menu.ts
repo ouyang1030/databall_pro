@@ -167,7 +167,7 @@ export async function buildAppMenu(): Promise<Menu> {
       items: [
         await MenuItem.new({
           id: 'code-window',
-          text: t('menu.codeWindow', { defaultValue: 'Code Window' }),
+          text: t('menu.codeWindow', { defaultValue: 'Open Code Window' }),
           action: () => openCodeWindow(),
         }),
       ],
@@ -233,7 +233,7 @@ export async function buildAppMenu(): Promise<Menu> {
         await PredefinedMenuItem.new({ item: 'Separator' }),
         await MenuItem.new({
           id: 'close',
-          text: t('menu.close'),
+          text: t('menu.close', { defaultValue: 'Close Window' }),
           accelerator: 'CmdOrCtrl+W',
           action: () => getCurrentWindow().close(),
         }),

@@ -19,7 +19,7 @@ export function TimelineTracks({
 
   if (groups.length === 0) {
     return (
-      <div className="h-24 flex items-center justify-center text-zinc-700 text-xs italic">
+      <div className="h-24 flex items-center justify-center text-foreground-subtle text-xs italic">
         {/* Empty state handled by parent or labels */}
       </div>
     )

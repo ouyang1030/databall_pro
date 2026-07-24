@@ -89,7 +89,7 @@ export function EffectActionToolbar({
 
   return (
     <div
-      className="pointer-events-auto absolute z-30 flex -translate-x-1/2 items-center gap-0.5 rounded-md border border-zinc-700 bg-zinc-900/95 p-0.5 shadow-lg backdrop-blur-sm"
+      className="pointer-events-auto absolute z-30 flex -translate-x-1/2 items-center gap-0.5 rounded-md border border-white/15 bg-media-overlay p-0.5 text-media-overlay-foreground shadow-lg backdrop-blur-sm"
       style={{ left: `${left}px`, top: `${top}px` }}
       // Keep clicks on the bar from reaching the canvas (which would hit-test /
       // deselect the effect the bar acts on).
@@ -119,7 +119,7 @@ export function EffectActionToolbar({
           className={cn(
             tracking
               ? 'text-sky-300 hover:bg-sky-500/20'
-              : 'text-zinc-300 hover:bg-zinc-700 hover:text-zinc-50'
+              : 'text-media-overlay-foreground hover:bg-white/10'
           )}
         >
           {trackPending ? (
@@ -168,17 +168,17 @@ function DurationControl({
           type="button"
           title={title}
           aria-label={title}
-          className="inline-flex h-7 w-7 items-center justify-center rounded text-zinc-300 transition-colors hover:bg-zinc-700 hover:text-zinc-50"
+          className="inline-flex h-7 w-7 items-center justify-center rounded text-media-overlay-foreground transition-colors hover:bg-white/10"
         >
           <Timer className="h-4 w-4" />
         </button>
       </PopoverTrigger>
       <PopoverContent
         align="center"
-        className="w-44 border-zinc-800 bg-zinc-900 text-zinc-100"
+        className="w-44 border-border bg-panel text-foreground"
       >
         <div className="space-y-1.5">
-          <Label className="text-[11px] text-zinc-500">{label}</Label>
+          <Label className="text-[11px] text-foreground-subtle">{label}</Label>
           <Input
             type="number"
             min={0.5}
@@ -188,7 +188,7 @@ function DurationControl({
               const v = Number.parseFloat(e.target.value)
               if (Number.isFinite(v) && v > 0) onSetDuration(v * 1000)
             }}
-            className="h-8 border-zinc-700 bg-zinc-800 text-sm"
+            className="h-8 border-divider-strong bg-panel-raised text-sm"
           />
         </div>
       </PopoverContent>

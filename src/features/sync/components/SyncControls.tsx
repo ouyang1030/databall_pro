@@ -92,17 +92,17 @@ export function SyncControls({ className }: { className?: string }) {
   return (
     <div
       className={cn(
-        'flex items-center gap-4 bg-zinc-900/90 backdrop-blur border border-zinc-800 rounded-lg p-2 shadow-xl',
+        'flex items-center gap-4 bg-panel/90 backdrop-blur border border-border rounded-lg p-2 shadow-xl',
         className
       )}
     >
       {/* Indicator */}
-      <div className="flex items-center gap-2 border-r border-zinc-800 pr-4 mr-2">
+      <div className="flex items-center gap-2 border-r border-border pr-4 mr-2">
         <Link className="h-4 w-4 text-emerald-500" />
-        <span className="font-semibold text-zinc-200">Sync</span>
+        <span className="font-semibold text-foreground">Sync</span>
 
         {/* Inspector: Show T_data */}
-        <div className="hidden xl:flex items-center gap-1 ml-2 text-xs text-zinc-500">
+        <div className="hidden xl:flex items-center gap-1 ml-2 text-xs text-foreground-subtle">
           <span>T(data):</span>
           <SyncInspector />
         </div>
@@ -110,7 +110,7 @@ export function SyncControls({ className }: { className?: string }) {
 
       {/* Nudge Controls */}
       <div className="flex items-center gap-1">
-        <Label className="mr-2 text-zinc-400">Offsets:</Label>
+        <Label className="mr-2 text-muted-foreground">Offsets:</Label>
 
         <Button
           variant="outline"
@@ -132,7 +132,7 @@ export function SyncControls({ className }: { className?: string }) {
         </Button>
 
         <Input
-          className="h-6 w-20 text-center font-mono text-xs bg-zinc-950 border-zinc-700"
+          className="h-6 w-20 text-center font-mono text-xs bg-workspace border-divider-strong"
           value={offsetInput}
           onChange={e => handleOffsetChange(e.target.value)}
         />
@@ -159,8 +159,8 @@ export function SyncControls({ className }: { className?: string }) {
 
       {/* Drift Controls (Compact) */}
       {/* Drift Controls */}
-      <div className="flex items-center gap-1 border-l border-zinc-800 pl-3 ml-2">
-        <Label className="text-zinc-400 mr-1">Drift:</Label>
+      <div className="flex items-center gap-1 border-l border-border pl-3 ml-2">
+        <Label className="text-muted-foreground mr-1">Drift:</Label>
         <Button
           variant="outline"
           size="icon"
@@ -172,7 +172,7 @@ export function SyncControls({ className }: { className?: string }) {
         >
           <span className="text-[10px]">-</span>
         </Button>
-        <span className="font-mono text-zinc-200 min-w-12 text-center">
+        <span className="font-mono text-foreground min-w-12 text-center">
           {driftRate.toFixed(3)}
         </span>
         <Button
@@ -194,7 +194,7 @@ export function SyncControls({ className }: { className?: string }) {
         <Button
           size="sm"
           variant="ghost"
-          className="h-7 w-7 px-0 text-zinc-400 hover:text-emerald-400"
+          className="h-7 w-7 px-0 text-muted-foreground hover:text-emerald-400"
           onClick={() => {
             const video = document.querySelector('video')
             if (video) alignToCurrentVideoTime(video.currentTime)
@@ -208,7 +208,7 @@ export function SyncControls({ className }: { className?: string }) {
         <Button
           size="sm"
           variant="ghost"
-          className="h-7 w-7 px-0 text-zinc-400 hover:text-zinc-100"
+          className="h-7 w-7 px-0 text-muted-foreground hover:text-foreground"
           onClick={() => saveSyncParams()}
           title="Save Sync to Project"
         >

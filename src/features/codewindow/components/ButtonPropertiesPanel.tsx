@@ -1,8 +1,6 @@
 import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
-import { Trash2 } from 'lucide-react'
-import { Button } from '@/components/ui/button'
 import type { CodeButton } from '@/lib/bindings'
 
 const COLOR_SWATCHES = [
@@ -130,7 +128,7 @@ export function ButtonPropertiesPanel() {
   return (
     <div
       ref={panelRef}
-      className="absolute w-52 bg-zinc-900 border border-zinc-700 rounded-lg p-3 shadow-xl z-50 space-y-3 cursor-grab active:cursor-grabbing properties-panel"
+      className="absolute w-52 bg-panel border border-divider-strong rounded-lg p-3 shadow-xl z-50 space-y-3 cursor-grab active:cursor-grabbing properties-panel"
       style={
         pos
           ? { left: `${pos.x}%`, top: `${pos.y}%` }
@@ -141,7 +139,7 @@ export function ButtonPropertiesPanel() {
       onPointerUp={handlePanelPointerUp}
       onClick={e => e.stopPropagation()}
     >
-      <h3 className="text-xs font-semibold text-zinc-300">
+      <h3 className="text-xs font-semibold text-foreground">
         {isSingle
           ? t('codeWindow.properties', { defaultValue: 'Button Properties' })
           : t('codeWindow.bulkProperties', {
@@ -150,7 +148,7 @@ export function ButtonPropertiesPanel() {
       </h3>
 
       {!isSingle && (
-        <p className="text-[10px] text-zinc-500 font-medium italic">
+        <p className="text-[10px] text-foreground-subtle font-medium italic">
           {t('codeWindow.selectedCount', {
             defaultValue: '{{count}} buttons selected',
             count: selectedButtonIds.length,
@@ -161,7 +159,7 @@ export function ButtonPropertiesPanel() {
       {/* Label (Single select only) */}
       {isSingle && button && (
         <div>
-          <label className="text-[10px] text-zinc-500 block mb-0.5">
+          <label className="text-[10px] text-foreground-subtle block mb-0.5">
             {t('codeWindow.label', { defaultValue: 'Label' })}
           </label>
           <input
@@ -172,14 +170,14 @@ export function ButtonPropertiesPanel() {
                 .getState()
                 .updateButton(button.id, { label: e.target.value })
             }
-            className="w-full h-7 px-2 text-xs bg-zinc-800 border border-zinc-700 rounded text-zinc-200 focus:outline-none focus:border-blue-500 cursor-text"
+            className="w-full h-7 px-2 text-xs bg-panel-raised border border-divider-strong rounded text-foreground focus:outline-none focus:border-blue-500 cursor-text"
           />
         </div>
       )}
 
       {/* Type Selector (Single or Bulk) */}
       <div>
-        <label className="text-[10px] text-zinc-500 block mb-0.5">
+        <label className="text-[10px] text-foreground-subtle block mb-0.5">
           {t('codeWindow.buttonType', { defaultValue: 'Button Type' })}
         </label>
         <div className="grid grid-cols-2 gap-1">
@@ -199,7 +197,7 @@ export function ButtonPropertiesPanel() {
                   : selectedButtons.every(b => b.buttonType !== 'text')
               )
                 ? 'bg-blue-600 border-blue-500 text-white'
-                : 'bg-zinc-800 border-zinc-700 text-zinc-400 hover:text-zinc-200'
+                : 'bg-panel-raised border-divider-strong text-muted-foreground hover:text-foreground'
             }`}
           >
             {t('codeWindow.typeTag', { defaultValue: 'Tag' })}
@@ -220,7 +218,7 @@ export function ButtonPropertiesPanel() {
                   : selectedButtons.every(b => b.buttonType === 'text')
               )
                 ? 'bg-blue-600 border-blue-500 text-white'
-                : 'bg-zinc-800 border-zinc-700 text-zinc-400 hover:text-zinc-200'
+                : 'bg-panel-raised border-divider-strong text-muted-foreground hover:text-foreground'
             }`}
           >
             {t('codeWindow.typeText', { defaultValue: 'Text Header' })}
@@ -230,7 +228,7 @@ export function ButtonPropertiesPanel() {
 
       {/* Color (Single or Bulk) */}
       <div>
-        <label className="text-[10px] text-zinc-500 block mb-0.5">
+        <label className="text-[10px] text-foreground-subtle block mb-0.5">
           {t('codeWindow.color', { defaultValue: 'Color' })}
         </label>
         <div className="flex flex-wrap gap-1">
@@ -247,7 +245,7 @@ export function ButtonPropertiesPanel() {
                     : bulkUpdate({ color: c })
                 }
                 className={`w-5 h-5 rounded-sm border cursor-pointer ${
-                  isActive ? 'border-white scale-110' : 'border-zinc-600'
+                  isActive ? 'border-white scale-110' : 'border-divider-strong'
                 }`}
                 style={{ backgroundColor: c }}
               />
@@ -258,7 +256,7 @@ export function ButtonPropertiesPanel() {
 
       {/* Category (Single or Bulk) */}
       <div>
-        <label className="text-[10px] text-zinc-500 block mb-0.5">
+        <label className="text-[10px] text-foreground-subtle block mb-0.5">
           {t('codeWindow.category', { defaultValue: 'Category' })}
         </label>
         <input
@@ -272,13 +270,13 @@ export function ButtonPropertiesPanel() {
                   .updateButton(button.id, { category: e.target.value })
               : bulkUpdate({ category: e.target.value })
           }
-          className="w-full h-7 px-2 text-xs bg-zinc-800 border border-zinc-700 rounded text-zinc-200 focus:outline-none focus:border-blue-500 cursor-text"
+          className="w-full h-7 px-2 text-xs bg-panel-raised border border-divider-strong rounded text-foreground focus:outline-none focus:border-blue-500 cursor-text"
         />
       </div>
 
       {/* Subcategory (Single or Bulk) */}
       <div>
-        <label className="text-[10px] text-zinc-500 block mb-0.5">
+        <label className="text-[10px] text-foreground-subtle block mb-0.5">
           {t('codeWindow.subcategory', { defaultValue: 'Subcategory' })}
         </label>
         <input
@@ -292,14 +290,14 @@ export function ButtonPropertiesPanel() {
                 })
               : bulkUpdate({ subcategory: e.target.value || null })
           }
-          className="w-full h-7 px-2 text-xs bg-zinc-800 border border-zinc-700 rounded text-zinc-200 focus:outline-none focus:border-blue-500 cursor-text"
+          className="w-full h-7 px-2 text-xs bg-panel-raised border border-divider-strong rounded text-foreground focus:outline-none focus:border-blue-500 cursor-text"
         />
       </div>
 
       {/* Shortcut (Single select only) */}
       {isSingle && button && (
         <div>
-          <label className="text-[10px] text-zinc-500 block mb-0.5">
+          <label className="text-[10px] text-foreground-subtle block mb-0.5">
             {t('codeWindow.shortcut', { defaultValue: 'Shortcut' })}
           </label>
           <input
@@ -311,52 +309,47 @@ export function ButtonPropertiesPanel() {
                 .getState()
                 .updateButton(button.id, { shortcut: e.target.value || null })
             }
-            className="w-full h-7 px-2 text-xs bg-zinc-800 border border-zinc-700 rounded text-zinc-200 focus:outline-none focus:border-blue-500 font-mono cursor-text"
+            className="w-full h-7 px-2 text-xs bg-panel-raised border border-divider-strong rounded text-foreground focus:outline-none focus:border-blue-500 font-mono cursor-text"
             placeholder="e.g. q"
           />
         </div>
       )}
 
       {/* Actions */}
-      <div className="flex gap-2 pt-1">
+      <div className="grid grid-cols-2 gap-1 pt-1">
         {isSingle && button ? (
           <>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="text-xs text-zinc-400 hover:text-zinc-100"
+            <button
+              type="button"
               onClick={() =>
                 useCodeWindowStore.getState().duplicateButton(button.id)
               }
+              className="h-7 px-1.5 text-xs rounded border border-divider-strong bg-panel-raised font-medium text-muted-foreground hover:text-foreground hover:bg-panel-hover transition-colors flex items-center justify-center cursor-pointer"
             >
               {t('codeWindow.duplicate', { defaultValue: 'Duplicate' })}
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="text-xs text-red-400 hover:text-red-300"
+            </button>
+            <button
+              type="button"
               onClick={() =>
                 useCodeWindowStore.getState().deleteButton(button.id)
               }
+              className="h-7 px-1.5 text-xs rounded border border-red-900/50 bg-red-950/20 font-medium text-red-400 hover:text-red-300 hover:bg-red-950/40 transition-colors flex items-center justify-center cursor-pointer"
             >
-              <Trash2 className="h-3 w-3 mr-1" />
               {t('codeWindow.delete', { defaultValue: 'Delete' })}
-            </Button>
+            </button>
           </>
         ) : (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="text-xs text-red-400 hover:text-red-300 w-full"
+          <button
+            type="button"
             onClick={() =>
               useCodeWindowStore.getState().deleteSelectedButtons()
             }
+            className="col-span-2 h-7 px-1.5 text-xs rounded border border-red-900/50 bg-red-950/20 font-medium text-red-400 hover:text-red-300 hover:bg-red-950/40 transition-colors flex items-center justify-center cursor-pointer"
           >
-            <Trash2 className="h-3 w-3 mr-1" />
             {t('codeWindow.deleteSelected', {
               defaultValue: 'Delete Selected',
             })}
-          </Button>
+          </button>
         )}
       </div>
     </div>

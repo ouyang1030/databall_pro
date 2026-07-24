@@ -46,7 +46,7 @@ pub fn execute_export(
         tracking_epoch,
     } = *sync;
     // 1. Fetch frames
-    let frames = project_db.get_all_tracking_frames(project_id)?;
+    let frames = project_db.get_all_imported_tracking_frames(project_id)?;
     if frames.is_empty() {
         return Err(AppError::Validation(
             "No tracking data found to export".into(),
@@ -164,7 +164,13 @@ pub fn execute_export(
                 let end = ann.end_frame.unwrap_or(ann.start_frame) as i64;
                 let start = ann.start_frame as i64;
 
-                if video_frame >= start && video_frame <= end {
+                let is_match = if start == end {
+                    video_frame == start
+                } else {
+                    video_frame >= start && video_frame < end
+                };
+
+                if is_match {
                     cats.push(ann.category.clone());
                     subs.push(ann.subcategory.clone().unwrap_or_default());
                     labels.push(ann.label.clone());
@@ -459,7 +465,13 @@ pub fn execute_export_annotations_only(
                 let end = ann.end_frame.unwrap_or(ann.start_frame) as u32;
                 let start = ann.start_frame as u32;
 
-                if frame_id >= start && frame_id <= end {
+                let is_match = if start == end {
+                    frame_id == start
+                } else {
+                    frame_id >= start && frame_id < end
+                };
+
+                if is_match {
                     cats.push(ann.category.clone());
                     subs.push(ann.subcategory.clone().unwrap_or_default());
                     labels.push(ann.label.clone());

@@ -83,6 +83,10 @@ vi.mock('@/lib/tauri-bindings', () => ({
       .mockResolvedValue({ status: 'ok', data: null }),
     saveEmergencyData: vi.fn().mockResolvedValue({ status: 'ok', data: null }),
     loadEmergencyData: vi.fn().mockResolvedValue({ status: 'ok', data: null }),
+    loadImportedTrackingData: vi
+      .fn()
+      .mockResolvedValue({ status: 'ok', data: [] }),
+    importTrackingCsv: vi.fn().mockResolvedValue({ status: 'ok', data: true }),
     cleanupOldRecoveryFiles: vi
       .fn()
       .mockResolvedValue({ status: 'ok', data: 0 }),

@@ -76,7 +76,7 @@ function RaterFileInput({
   return (
     <div className="space-y-2">
       <Label>{label}</Label>
-      <div className="relative group border-2 border-dashed border-zinc-700 rounded-lg p-4 text-center hover:bg-zinc-800/50 transition">
+      <div className="relative group border-2 border-dashed border-divider-strong rounded-lg p-4 text-center hover:bg-panel-hover/50 transition">
         <Input
           // Remount on clear so re-selecting the *same* file still fires onChange.
           key={file ? 'has-file' : 'empty'}
@@ -92,7 +92,7 @@ function RaterFileInput({
             aria-label={removeLabel}
             title={removeLabel}
             onClick={onClear}
-            className="absolute top-1 right-1 z-10 rounded p-0.5 text-zinc-500 opacity-0 group-hover:opacity-100 hover:text-red-400 hover:bg-zinc-800 transition"
+            className="absolute top-1 right-1 z-10 rounded p-0.5 text-foreground-subtle opacity-0 group-hover:opacity-100 hover:text-red-400 hover:bg-panel-hover transition"
           >
             <X className="h-4 w-4" />
           </button>
@@ -102,9 +102,9 @@ function RaterFileInput({
           className="cursor-pointer flex flex-col items-center gap-2"
         >
           <FileSpreadsheet
-            className={`h-8 w-8 ${file ? iconClass : 'text-zinc-500'}`}
+            className={`h-8 w-8 ${file ? iconClass : 'text-foreground-subtle'}`}
           />
-          <span className="text-sm text-zinc-400">
+          <span className="text-sm text-muted-foreground">
             {file ? file.name : placeholder}
           </span>
         </Label>
@@ -270,7 +270,7 @@ export function ReliabilityDialog({
                   placeholder={t('analysis.reliability.selectColumn')}
                 />
               </SelectTrigger>
-              <SelectContent className="bg-zinc-900 border-zinc-800 text-zinc-200">
+              <SelectContent className="bg-panel border-border text-foreground">
                 <SelectItem value="Annotation_Label">
                   {t('analysis.reliability.annotationLabel')}
                 </SelectItem>
@@ -341,7 +341,7 @@ export function ReliabilityDialog({
 
           {/* Results */}
           {result && (
-            <div className="space-y-4 bg-zinc-900/50 p-4 rounded-lg border border-zinc-800">
+            <div className="space-y-4 bg-panel/50 p-4 rounded-lg border border-border">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-xl font-semibold">
                   <CheckCircle2 className="h-5 w-5 text-emerald-500" />
@@ -359,44 +359,44 @@ export function ReliabilityDialog({
                   aria-label={t('analysis.reliability.copy', {
                     defaultValue: 'Copy',
                   })}
-                  className="h-8 w-8 text-zinc-400 hover:text-zinc-100"
+                  className="h-8 w-8 text-muted-foreground hover:text-foreground"
                 >
                   <Copy className="h-4 w-4" />
                 </Button>
               </div>
 
-              <div className="text-sm text-zinc-400">
+              <div className="text-sm text-muted-foreground">
                 {t('analysis.reliability.interpretation')}{' '}
-                <span className="text-zinc-200 font-medium">
+                <span className="text-foreground font-medium">
                   {getInterpretation(result.kappa)}
                 </span>
               </div>
 
               {ci && (
-                <div className="text-sm text-zinc-400">
+                <div className="text-sm text-muted-foreground">
                   {t('analysis.reliability.confidenceInterval', {
                     defaultValue: '95% CI (bootstrap)',
                   })}{' '}
-                  <span className="text-zinc-200 font-mono">
+                  <span className="text-foreground font-mono">
                     [{ci.lower.toFixed(3)}, {ci.upper.toFixed(3)}]
                   </span>
-                  <span className="text-zinc-600 ml-1">
+                  <span className="text-foreground-subtle ml-1">
                     · {ci.iterations.toLocaleString()}×
                   </span>
                 </div>
               )}
 
               <div className="grid grid-cols-2 gap-4 text-sm mt-2">
-                <div className="bg-black/20 p-2 rounded">
-                  <span className="block text-zinc-500">
+                <div className="bg-panel-raised p-2 rounded">
+                  <span className="block text-foreground-subtle">
                     {t('analysis.reliability.observedAgreement')}
                   </span>
                   <span className="font-mono">
                     {(result.agreement * 100).toFixed(1)}%
                   </span>
                 </div>
-                <div className="bg-black/20 p-2 rounded">
-                  <span className="block text-zinc-500">
+                <div className="bg-panel-raised p-2 rounded">
+                  <span className="block text-foreground-subtle">
                     {t('analysis.reliability.totalFrames')}
                   </span>
                   <span className="font-mono">{result.totalFrames}</span>
@@ -405,27 +405,29 @@ export function ReliabilityDialog({
 
               {/* Event detection: PABAK / Prevalence / Bias indices */}
               {binary && (
-                <div className="mt-2 border-t border-zinc-800 pt-3">
-                  <Label className="mb-1 block text-zinc-300">
+                <div className="mt-2 border-t border-border pt-3">
+                  <Label className="mb-1 block text-foreground">
                     {t('analysis.reliability.detection', {
                       defaultValue: 'Event detection (present vs none)',
                     })}
                   </Label>
-                  <p className="text-xs text-zinc-500 mb-2">
+                  <p className="text-xs text-foreground-subtle mb-2">
                     {t('analysis.reliability.detectionHint', {
                       defaultValue:
                         'Diagnoses the kappa paradox: high Prevalence = background dominates; high Bias = one rater over-marks.',
                     })}
                   </p>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-sm">
-                    <div className="bg-black/20 p-2 rounded">
-                      <span className="block text-zinc-500 text-xs">PABAK</span>
+                    <div className="bg-panel-raised p-2 rounded">
+                      <span className="block text-foreground-subtle text-xs">
+                        PABAK
+                      </span>
                       <span className="font-mono">
                         {binary.pabak.toFixed(3)}
                       </span>
                     </div>
-                    <div className="bg-black/20 p-2 rounded">
-                      <span className="block text-zinc-500 text-xs">
+                    <div className="bg-panel-raised p-2 rounded">
+                      <span className="block text-foreground-subtle text-xs">
                         {t('analysis.reliability.eventKappa', {
                           defaultValue: 'Event κ',
                         })}
@@ -434,8 +436,8 @@ export function ReliabilityDialog({
                         {binary.kappa.toFixed(3)}
                       </span>
                     </div>
-                    <div className="bg-black/20 p-2 rounded">
-                      <span className="block text-zinc-500 text-xs">
+                    <div className="bg-panel-raised p-2 rounded">
+                      <span className="block text-foreground-subtle text-xs">
                         {t('analysis.reliability.prevalenceIndex', {
                           defaultValue: 'Prevalence',
                         })}
@@ -444,8 +446,8 @@ export function ReliabilityDialog({
                         {binary.prevalenceIndex.toFixed(3)}
                       </span>
                     </div>
-                    <div className="bg-black/20 p-2 rounded">
-                      <span className="block text-zinc-500 text-xs">
+                    <div className="bg-panel-raised p-2 rounded">
+                      <span className="block text-foreground-subtle text-xs">
                         {t('analysis.reliability.biasIndex', {
                           defaultValue: 'Bias',
                         })}
@@ -460,14 +462,14 @@ export function ReliabilityDialog({
 
               {/* Temporal overlap (IoU / Jaccard) */}
               {iou && (
-                <div className="mt-2 border-t border-zinc-800 pt-3">
+                <div className="mt-2 border-t border-border pt-3">
                   <div className="flex items-baseline justify-between mb-1">
-                    <Label className="text-zinc-300">
+                    <Label className="text-foreground">
                       {t('analysis.reliability.temporalOverlap', {
                         defaultValue: 'Temporal overlap (IoU)',
                       })}
                     </Label>
-                    <span className="font-mono text-sm text-zinc-200">
+                    <span className="font-mono text-sm text-foreground">
                       {t('analysis.reliability.overall', {
                         defaultValue: 'overall',
                       })}{' '}
@@ -481,15 +483,15 @@ export function ReliabilityDialog({
                           {iou.perLabel.slice(0, 8).map(l => (
                             <tr key={l.label}>
                               <td
-                                className="py-0.5 pr-2 text-zinc-400 truncate max-w-[160px]"
+                                className="py-0.5 pr-2 text-muted-foreground truncate max-w-[160px]"
                                 title={l.label}
                               >
                                 {l.label}
                               </td>
-                              <td className="py-0.5 pr-2 font-mono text-zinc-200 text-right w-14">
+                              <td className="py-0.5 pr-2 font-mono text-foreground text-right w-14">
                                 {(l.iou * 100).toFixed(0)}%
                               </td>
-                              <td className="py-0.5 font-mono text-zinc-600 text-right">
+                              <td className="py-0.5 font-mono text-foreground-subtle text-right">
                                 {l.intersection}/{l.union}
                               </td>
                             </tr>
@@ -510,13 +512,13 @@ export function ReliabilityDialog({
                   <table className="w-full text-xs text-center border-collapse">
                     <thead>
                       <tr>
-                        <th className="p-1 border border-zinc-700 bg-zinc-800 text-zinc-400">
+                        <th className="p-1 border border-divider-strong bg-panel-raised text-muted-foreground">
                           A \ B
                         </th>
                         {result.labels.map(l => (
                           <th
                             key={l}
-                            className="p-1 border border-zinc-700 bg-zinc-800 text-zinc-300 truncate max-w-[60px]"
+                            className="p-1 border border-divider-strong bg-panel-raised text-foreground truncate max-w-[60px]"
                             title={l}
                           >
                             {l}
@@ -528,7 +530,7 @@ export function ReliabilityDialog({
                       {result.labels.map(rowLabel => (
                         <tr key={rowLabel}>
                           <td
-                            className="p-1 border border-zinc-700 bg-zinc-800 text-zinc-300 font-medium truncate max-w-[60px]"
+                            className="p-1 border border-divider-strong bg-panel-raised text-foreground font-medium truncate max-w-[60px]"
                             title={rowLabel}
                           >
                             {rowLabel}
@@ -539,7 +541,7 @@ export function ReliabilityDialog({
                             return (
                               <td
                                 key={colLabel}
-                                className={`p-1 border border-zinc-700 ${isMatch && val > 0 ? 'bg-emerald-900/20 text-emerald-400' : 'text-zinc-500'}`}
+                                className={`p-1 border border-divider-strong ${isMatch && val > 0 ? 'bg-emerald-900/20 text-emerald-400' : 'text-foreground-subtle'}`}
                               >
                                 {val > 0 ? val : '-'}
                               </td>
@@ -555,21 +557,21 @@ export function ReliabilityDialog({
           )}
 
           {/* ── Fleiss' kappa: 3+ raters ── */}
-          <div className="border-t border-zinc-800 pt-4 space-y-2">
+          <div className="border-t border-border pt-4 space-y-2">
             <button
               type="button"
               onClick={() => setFleissExpanded(v => !v)}
               aria-expanded={fleissExpanded}
-              className="flex items-center gap-1.5 text-left text-sm font-medium text-zinc-200"
+              className="flex items-center gap-1.5 text-left text-sm font-medium text-foreground"
             >
               <Users className="h-4 w-4" />
               {t('analysis.reliability.fleissTitle', {
                 defaultValue: "Multiple raters — Fleiss' κ",
               })}
               {fleissExpanded ? (
-                <ChevronDown className="h-4 w-4 text-zinc-400" />
+                <ChevronDown className="h-4 w-4 text-muted-foreground" />
               ) : (
-                <ChevronRight className="h-4 w-4 text-zinc-400" />
+                <ChevronRight className="h-4 w-4 text-muted-foreground" />
               )}
             </button>
 
@@ -598,7 +600,7 @@ export function ReliabilityDialog({
                     />
                     <label
                       htmlFor="fleiss-file-input"
-                      className="flex min-h-[42px] cursor-pointer items-center gap-2 rounded-lg border border-zinc-700 px-3 py-2 pr-9 transition hover:bg-zinc-800/50"
+                      className="flex min-h-[42px] cursor-pointer items-center gap-2 rounded-lg border border-divider-strong px-3 py-2 pr-9 transition hover:bg-panel-hover/50"
                     >
                       {fleissFiles.length > 0 ? (
                         <>
@@ -607,7 +609,7 @@ export function ReliabilityDialog({
                             {fleissFiles.slice(0, 4).map((f, i) => (
                               <span
                                 key={f.name}
-                                className="flex h-7 w-7 items-center justify-center rounded border border-zinc-700 bg-zinc-800 shadow-sm"
+                                className="flex h-7 w-7 items-center justify-center rounded border border-divider-strong bg-panel-raised shadow-sm"
                                 style={{
                                   marginLeft: i > 0 ? -10 : 0,
                                   zIndex: 10 - i,
@@ -617,12 +619,12 @@ export function ReliabilityDialog({
                               </span>
                             ))}
                             {fleissFiles.length > 4 && (
-                              <span className="ml-1 text-xs text-zinc-400">
+                              <span className="ml-1 text-xs text-muted-foreground">
                                 +{fleissFiles.length - 4}
                               </span>
                             )}
                           </span>
-                          <span className="truncate text-sm text-zinc-300">
+                          <span className="truncate text-sm text-foreground">
                             {fleissFiles.length === 1
                               ? fleissFiles[0]?.name
                               : t('analysis.reliability.filesSelected', {
@@ -633,8 +635,8 @@ export function ReliabilityDialog({
                         </>
                       ) : (
                         <>
-                          <FileSpreadsheet className="h-6 w-6 text-zinc-500" />
-                          <span className="text-sm text-zinc-400">
+                          <FileSpreadsheet className="h-6 w-6 text-foreground-subtle" />
+                          <span className="text-sm text-muted-foreground">
                             {t('analysis.reliability.chooseFiles', {
                               defaultValue: 'Choose CSV files',
                             })}
@@ -656,7 +658,7 @@ export function ReliabilityDialog({
                           setFleiss(null)
                           setFleissError(null)
                         }}
-                        className="absolute top-1/2 right-1 -translate-y-1/2 z-10 rounded p-0.5 text-zinc-500 hover:text-red-400 hover:bg-zinc-800 transition"
+                        className="absolute top-1/2 right-1 -translate-y-1/2 z-10 rounded p-0.5 text-foreground-subtle hover:text-red-400 hover:bg-panel-hover transition"
                       >
                         <X className="h-4 w-4" />
                       </button>
@@ -679,7 +681,7 @@ export function ReliabilityDialog({
                   </div>
                 )}
                 {fleiss && (
-                  <div className="bg-zinc-900/50 p-3 rounded-lg border border-zinc-800 space-y-2">
+                  <div className="bg-panel/50 p-3 rounded-lg border border-border space-y-2">
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 text-lg font-semibold">
                         <CheckCircle2 className="h-5 w-5 text-emerald-500" />
@@ -698,33 +700,33 @@ export function ReliabilityDialog({
                         aria-label={t('analysis.reliability.copy', {
                           defaultValue: 'Copy',
                         })}
-                        className="h-8 w-8 text-zinc-400 hover:text-zinc-100"
+                        className="h-8 w-8 text-muted-foreground hover:text-foreground"
                       >
                         <Copy className="h-4 w-4" />
                       </Button>
                     </div>
-                    <div className="text-sm text-zinc-400">
+                    <div className="text-sm text-muted-foreground">
                       {getInterpretation(fleiss.kappa)}
                     </div>
                     <div className="grid grid-cols-3 gap-2 text-xs">
-                      <div className="bg-black/20 p-2 rounded">
-                        <span className="block text-zinc-500">
+                      <div className="bg-panel-raised p-2 rounded">
+                        <span className="block text-foreground-subtle">
                           {t('analysis.reliability.raters', {
                             defaultValue: 'Raters',
                           })}
                         </span>
                         <span className="font-mono">{fleiss.raters}</span>
                       </div>
-                      <div className="bg-black/20 p-2 rounded">
-                        <span className="block text-zinc-500">
+                      <div className="bg-panel-raised p-2 rounded">
+                        <span className="block text-foreground-subtle">
                           {t('analysis.reliability.subjects', {
                             defaultValue: 'Frames',
                           })}
                         </span>
                         <span className="font-mono">{fleiss.subjects}</span>
                       </div>
-                      <div className="bg-black/20 p-2 rounded">
-                        <span className="block text-zinc-500">
+                      <div className="bg-panel-raised p-2 rounded">
+                        <span className="block text-foreground-subtle">
                           {t('analysis.reliability.observedAgreement')}
                         </span>
                         <span className="font-mono">

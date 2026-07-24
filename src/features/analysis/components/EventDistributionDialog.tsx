@@ -285,15 +285,15 @@ export function EventDistributionDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[850px] max-h-[90vh] overflow-y-auto flex flex-col bg-zinc-950 border-zinc-800 text-zinc-200">
+      <DialogContent className="sm:max-w-[850px] max-h-[90vh] overflow-y-auto flex flex-col bg-workspace border-border text-foreground">
         <DialogHeader>
           <div className="flex items-center justify-between">
             <DialogTitle className="flex items-center gap-2">
-              <Target className="h-5 w-5 text-zinc-400" />
+              <Target className="h-5 w-5 text-muted-foreground" />
               {t('analysis.eventDistribution.title', 'Event Distribution')}
             </DialogTitle>
           </div>
-          <DialogDescription className="text-zinc-400 text-xs mt-1">
+          <DialogDescription className="text-muted-foreground text-xs mt-1">
             {t(
               'analysis.eventDistribution.description',
               'Visualize the spatial distribution and frequency counts of primary tracking events across teams.'
@@ -302,7 +302,7 @@ export function EventDistributionDialog({
         </DialogHeader>
 
         {isLoading ? (
-          <div className="flex flex-col items-center justify-center py-20 text-zinc-400 gap-2">
+          <div className="flex flex-col items-center justify-center py-20 text-muted-foreground gap-2">
             <Loader2 className="h-6 w-6 animate-spin" />
             <span>
               {t(
@@ -312,8 +312,8 @@ export function EventDistributionDialog({
             </span>
           </div>
         ) : !hasData ? (
-          <div className="flex items-center gap-2 text-zinc-400 py-16 justify-center border border-dashed border-zinc-800 rounded-lg">
-            <AlertCircle className="h-5 w-5 text-zinc-500" />
+          <div className="flex items-center gap-2 text-muted-foreground py-16 justify-center border border-dashed border-border rounded-lg">
+            <AlertCircle className="h-5 w-5 text-foreground-subtle" />
             <span>
               {t(
                 'analysis.eventDistribution.noData',
@@ -324,9 +324,9 @@ export function EventDistributionDialog({
         ) : (
           <div className="flex-1 flex flex-col gap-6 mt-2">
             {/* Top Toolbar / Filters */}
-            <div className="grid grid-cols-4 gap-3 bg-zinc-900/40 p-3 rounded-lg border border-zinc-900">
+            <div className="grid grid-cols-4 gap-3 bg-panel/40 p-3 rounded-lg border border-border">
               <div className="space-y-1">
-                <Label className="text-xs text-zinc-500">
+                <Label className="text-xs text-foreground-subtle">
                   {t('analysis.eventDistribution.team', 'Team')}
                 </Label>
                 <Select
@@ -335,10 +335,10 @@ export function EventDistributionDialog({
                     setTeamFilter(v as 'all' | 'home' | 'away')
                   }
                 >
-                  <SelectTrigger className="h-8 text-xs bg-zinc-900 border-zinc-800">
+                  <SelectTrigger className="h-8 text-xs bg-panel border-border">
                     <SelectValue />
                   </SelectTrigger>
-                  <SelectContent className="bg-zinc-900 border-zinc-800 text-zinc-200">
+                  <SelectContent className="bg-panel border-border text-foreground">
                     <SelectItem value="all">
                       {t('analysis.eventDistribution.allTeams', 'All Teams')}
                     </SelectItem>
@@ -357,18 +357,18 @@ export function EventDistributionDialog({
                 type => (
                   <div
                     key={type}
-                    className="bg-zinc-900/20 border border-zinc-900 p-2.5 rounded-lg flex items-center justify-between"
+                    className="bg-panel/20 border border-border p-2.5 rounded-lg flex items-center justify-between"
                   >
                     <div className="flex items-center gap-2">
                       <span
                         className="w-2.5 h-2.5 rounded-full shrink-0"
                         style={{ backgroundColor: EVENT_COLORS[type] }}
                       />
-                      <span className="text-xs text-zinc-400 capitalize">
+                      <span className="text-xs text-muted-foreground capitalize">
                         {t(`analysis.eventDistribution.${type}`, type)}
                       </span>
                     </div>
-                    <span className="text-sm font-semibold font-mono text-zinc-100">
+                    <span className="text-sm font-semibold font-mono text-foreground">
                       {counts[type]}
                     </span>
                   </div>
@@ -377,7 +377,7 @@ export function EventDistributionDialog({
             </div>
 
             {/* Schematic Pitch Container */}
-            <div className="relative border border-zinc-800 rounded-lg p-3 bg-zinc-950 flex items-center justify-center overflow-hidden">
+            <div className="relative border border-border rounded-lg p-3 bg-workspace flex items-center justify-center overflow-hidden">
               <div className="w-full aspect-[105/68] max-h-[420px]">
                 <svg
                   viewBox="-57 -38 114 76"
@@ -533,7 +533,7 @@ export function EventDistributionDialog({
               {/* Custom Hover Tooltip */}
               {hoveredEvent && (
                 <div
-                  className="absolute bg-zinc-950/95 border border-zinc-800 text-zinc-200 text-xs px-2.5 py-1.5 rounded-lg shadow-xl pointer-events-none z-50 flex flex-col gap-0.5"
+                  className="absolute bg-workspace/95 border border-border text-foreground text-xs px-2.5 py-1.5 rounded-lg shadow-xl pointer-events-none z-50 flex flex-col gap-0.5"
                   style={{
                     left: `${hoveredEvent.x + 12}px`,
                     top: `${hoveredEvent.y - 12}px`,
@@ -555,24 +555,24 @@ export function EventDistributionDialog({
                     </span>
                   </div>
                   <div>
-                    <span className="text-zinc-500">
+                    <span className="text-foreground-subtle">
                       {t('analysis.eventDistribution.team', 'Team')}:
                     </span>{' '}
-                    <span className="font-medium text-zinc-300">
+                    <span className="font-medium text-foreground">
                       {hoveredEvent.event.teamId}
                     </span>
                   </div>
                   {hoveredEvent.event.playerId && (
                     <div>
-                      <span className="text-zinc-500">
+                      <span className="text-foreground-subtle">
                         {t('analysis.eventDistribution.player', 'Player')}:
                       </span>{' '}
-                      <span className="font-medium text-zinc-300">
+                      <span className="font-medium text-foreground">
                         {hoveredEvent.event.playerId}
                       </span>
                     </div>
                   )}
-                  <div className="font-mono flex gap-3 text-[10px] text-zinc-400 mt-1 pt-1 border-t border-zinc-900">
+                  <div className="font-mono flex gap-3 text-[10px] text-muted-foreground mt-1 pt-1 border-t border-border">
                     <span>
                       {t('analysis.eventDistribution.time', 'Time')}:{' '}
                       {formatTimecode(hoveredEvent.event.timestamp)}
@@ -604,8 +604,8 @@ export function EventDistributionDialog({
                       <span
                         className={`text-xs capitalize font-medium transition-colors duration-150 ${
                           active
-                            ? 'text-zinc-300 group-hover:text-zinc-100'
-                            : 'text-zinc-600 group-hover:text-zinc-500'
+                            ? 'text-foreground group-hover:text-foreground'
+                            : 'text-foreground-subtle group-hover:text-foreground-subtle'
                         }`}
                       >
                         {t(`analysis.eventDistribution.${type}`, type)}

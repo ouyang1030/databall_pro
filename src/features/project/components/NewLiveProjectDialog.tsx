@@ -65,11 +65,13 @@ function PreviewSection({
         >
           {t('newLiveProject.preview')}
         </Label>
-        {loading && <Loader2 className="h-3 w-3 animate-spin text-zinc-400" />}
+        {loading && (
+          <Loader2 className="h-3 w-3 animate-spin text-muted-foreground" />
+        )}
       </div>
 
       {enabled && (
-        <div className="rounded-md overflow-hidden border border-zinc-800 bg-black aspect-video relative">
+        <div className="rounded-md overflow-hidden border border-border bg-black aspect-video relative">
           {error ? (
             <div className="absolute inset-0 flex items-center justify-center p-3 text-xs text-amber-300 text-center">
               {error}
@@ -87,7 +89,7 @@ function PreviewSection({
       )}
 
       {enabled && !error && (
-        <p className="text-[11px] text-zinc-500 leading-relaxed text-center">
+        <p className="text-[11px] text-foreground-subtle leading-relaxed text-center">
           {t(hintKey)}
         </p>
       )}
@@ -408,7 +410,7 @@ export function NewLiveProjectDialog() {
           />
 
           {/* Live Capture Tabs */}
-          <div className="flex gap-2 p-1 bg-zinc-900 rounded-lg border border-zinc-800">
+          <div className="flex gap-2 p-1 bg-panel rounded-lg border border-border">
             <Button
               variant={activeTab === 'web' ? 'secondary' : 'ghost'}
               className="flex-1 h-8 text-sm"
@@ -472,7 +474,7 @@ export function NewLiveProjectDialog() {
                       )}
                     </Button>
                   </div>
-                  <span className="text-xs text-zinc-500">
+                  <span className="text-xs text-foreground-subtle">
                     {t('newLiveProject.webPlayer.hint')}
                   </span>
                 </>
@@ -485,7 +487,7 @@ export function NewLiveProjectDialog() {
                     <Button
                       variant="ghost"
                       size="sm"
-                      className="h-6 px-2 text-xs text-zinc-300"
+                      className="h-6 px-2 text-xs text-foreground"
                       onClick={handleClearResolvedStream}
                       disabled={isWorking}
                     >
@@ -496,7 +498,7 @@ export function NewLiveProjectDialog() {
                     {resolvedStream.url}
                   </p>
                   {Object.keys(resolvedStream.headers).length > 0 && (
-                    <p className="mt-1 text-[11px] text-zinc-400">
+                    <p className="mt-1 text-[11px] text-muted-foreground">
                       {t('newLiveProject.webPlayer.headersAttached', {
                         count: Object.keys(resolvedStream.headers).length,
                       })}
@@ -518,7 +520,7 @@ export function NewLiveProjectDialog() {
                 disabled={isWorking}
                 autoFocus
               />
-              <span className="text-xs text-zinc-500">
+              <span className="text-xs text-foreground-subtle">
                 {t('newLiveProject.supportedProtocols')}
               </span>
 

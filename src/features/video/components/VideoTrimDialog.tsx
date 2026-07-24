@@ -45,7 +45,7 @@ function TimecodeField({
 }) {
   return (
     <div className="space-y-2">
-      <Label className="text-xs text-zinc-400">{label}</Label>
+      <Label className="text-xs text-muted-foreground">{label}</Label>
       <div className="flex gap-2">
         <Input
           value={value}
@@ -309,7 +309,7 @@ export function VideoTrimDialog({ open, onOpenChange }: VideoTrimDialogProps) {
 
           {/* Timeline Slider */}
           <div className="space-y-2">
-            <div className="relative h-8 bg-zinc-800 rounded">
+            <div className="relative h-8 bg-panel-raised rounded">
               {/* Trim range highlight */}
               <div
                 className="absolute top-0 h-full bg-blue-500/30 rounded"
@@ -374,9 +374,9 @@ export function VideoTrimDialog({ open, onOpenChange }: VideoTrimDialogProps) {
           </div>
 
           {/* Duration info */}
-          <div className="text-center text-sm text-zinc-400">
+          <div className="text-center text-sm text-muted-foreground">
             Trim duration:{' '}
-            <span className="font-mono text-zinc-200">
+            <span className="font-mono text-foreground">
               {formatTimecode(trimDuration)}
             </span>
           </div>
@@ -392,7 +392,7 @@ export function VideoTrimDialog({ open, onOpenChange }: VideoTrimDialogProps) {
             />
             <Label
               htmlFor="overwrite"
-              className="text-sm text-zinc-400 cursor-pointer"
+              className="text-sm text-muted-foreground cursor-pointer"
             >
               Overwrite original video
             </Label>

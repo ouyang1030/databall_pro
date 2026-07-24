@@ -100,16 +100,24 @@ export function CommandPalette() {
                 key={command.id}
                 value={command.id}
                 onSelect={() => handleCommandSelect(command.id)}
+                className="gap-3"
               >
-                {command.icon && <command.icon className="mr-2 h-4 w-4" />}
-                <span>{t(command.labelKey)}</span>
-                {command.descriptionKey && (
-                  <span className="ml-auto text-xs text-muted-foreground">
-                    {t(command.descriptionKey)}
-                  </span>
-                )}
+                {command.icon && <command.icon className="h-4 w-4 shrink-0" />}
+                {/* Fixed min-width label column so descriptions line up across
+                    rows; `shrink-0` (no truncate) keeps longer localized labels
+                    intact — they just push their own description right. */}
+                <span className="min-w-[9.5rem] shrink-0 font-medium">
+                  {t(command.labelKey)}
+                </span>
+                {/* Always rendered (empty when no description) so it fills the
+                    middle and the shortcut stays in a consistent right column. */}
+                <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+                  {command.descriptionKey ? t(command.descriptionKey) : ''}
+                </span>
                 {command.shortcut && (
-                  <CommandShortcut>{command.shortcut}</CommandShortcut>
+                  <CommandShortcut className="shrink-0 whitespace-nowrap">
+                    {command.shortcut}
+                  </CommandShortcut>
                 )}
               </CommandItem>
             ))}

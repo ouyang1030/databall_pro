@@ -19,6 +19,29 @@ struct ColumnInfo {
     component: String, // "x", "y", "z"
 }
 
+/// Inspect whether a provider CSV declares usable ball coordinates without
+/// parsing the full file. This is used by the import integrity gate: a matching
+/// file hash is only skippable when a CSV that contains `ball_x` + `ball_y`
+/// also has persisted ball rows.
+pub fn csv_has_ball_coordinates(path: impl AsRef<Path>) -> AppResult<bool> {
+    let file =
+        File::open(path).map_err(|e| AppError::Internal(format!("Failed to open file: {e}")))?;
+    let mut rdr = csv::ReaderBuilder::new()
+        .has_headers(true)
+        .flexible(true)
+        .from_reader(file);
+    let headers = rdr
+        .headers()
+        .map_err(|e| AppError::Internal(e.to_string()))?;
+    let normalized = headers
+        .iter()
+        .map(|header| header.trim().to_lowercase())
+        .collect::<Vec<_>>();
+
+    Ok(normalized.iter().any(|header| header == "ball_x")
+        && normalized.iter().any(|header| header == "ball_y"))
+}
+
 pub fn parse_csv_tracking(path: impl AsRef<Path>) -> AppResult<Vec<TrackingFrame>> {
     let file =
         File::open(path).map_err(|e| AppError::Internal(format!("Failed to open file: {}", e)))?;
@@ -40,7 +63,7 @@ pub fn parse_csv_tracking(path: impl AsRef<Path>) -> AppResult<Vec<TrackingFrame
     let mut attr_cols: Vec<(usize, String)> = Vec::new();
 
     for (i, col_name) in headers.iter().enumerate() {
-        let lower = col_name.to_lowercase();
+        let lower = col_name.trim().to_lowercase();
 
         // Frame ID
         if lower == "frame" || lower == "frame_id" {
@@ -333,5 +356,23 @@ mod tests {
             .expect("Away 16 missing");
         assert!((p16.x - 13.65).abs() < 1e-6);
         assert!((p16.y - 4.11).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_detects_ball_coordinate_columns_case_insensitively() {
+        let mut file = NamedTempFile::new().expect("failed to create temp file");
+        writeln!(file, "frame, Ball_X ,BALL_Y,home_1_x,home_1_y").unwrap();
+        writeln!(file, "1,10,20,30,40").unwrap();
+
+        assert!(csv_has_ball_coordinates(file.path()).unwrap());
+    }
+
+    #[test]
+    fn test_requires_both_ball_coordinate_columns() {
+        let mut file = NamedTempFile::new().expect("failed to create temp file");
+        writeln!(file, "frame,ball_x,home_1_x,home_1_y").unwrap();
+        writeln!(file, "1,10,30,40").unwrap();
+
+        assert!(!csv_has_ball_coordinates(file.path()).unwrap());
     }
 }

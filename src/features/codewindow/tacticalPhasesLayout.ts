@@ -3,7 +3,6 @@ import type { CodeWindowLayout } from '@/lib/bindings'
 export const TACTICAL_PHASES_LAYOUT: CodeWindowLayout = {
   version: '1.0',
   buttons: [
-
     // --- Build Up ---
     {
       id: 'e3a1d9b3-1cb8-48b2-bd77-0a259c7ba8d1',

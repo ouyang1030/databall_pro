@@ -47,12 +47,12 @@ function FilterSelect({
 }: FilterSelectProps) {
   return (
     <div className="space-y-1">
-      <Label className="text-xs text-zinc-500">{label}</Label>
+      <Label className="text-xs text-foreground-subtle">{label}</Label>
       <Select value={value} onValueChange={onValueChange} disabled={disabled}>
         <SelectTrigger className="h-8 text-xs">
           <SelectValue />
         </SelectTrigger>
-        <SelectContent className="bg-zinc-900 border-zinc-800 text-zinc-200">
+        <SelectContent className="bg-panel border-border text-foreground">
           <SelectItem value="all">{allLabel}</SelectItem>
           {options.map(o => (
             <SelectItem key={o} value={o}>

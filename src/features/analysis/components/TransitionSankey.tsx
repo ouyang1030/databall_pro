@@ -91,7 +91,7 @@ const CustomNode = (props: CustomNodeProps) => {
         x={labelX}
         y={y + height / 2}
         fontSize="12"
-        fill="#e4e4e7"
+        fill="var(--foreground)"
         dominantBaseline="middle"
         pointerEvents="none"
       >
@@ -167,7 +167,7 @@ export function TransitionSankey({
   if (!data || data.nodes.length < 2 || data.links.length === 0) {
     return (
       <div
-        className="flex items-center justify-center text-zinc-500 text-sm w-full"
+        className="flex items-center justify-center text-foreground-subtle text-sm w-full"
         style={{ height }}
       >
         {t(
@@ -202,8 +202,8 @@ export function TransitionSankey({
               // Link tooltip
               if (item.source && item.target) {
                 return (
-                  <div className="bg-zinc-900 border border-zinc-700 text-zinc-100 p-2 shadow-xl rounded-md z-50 text-xs">
-                    <div className="font-medium text-zinc-300">
+                  <div className="bg-panel border border-divider-strong text-foreground p-2 shadow-xl rounded-md z-50 text-xs">
+                    <div className="font-medium text-foreground">
                       {cleanNodeName(item.source.name)} →{' '}
                       {cleanNodeName(item.target.name)}
                     </div>
@@ -216,13 +216,13 @@ export function TransitionSankey({
               }
               // Node tooltip
               return (
-                <div className="bg-zinc-900 border border-zinc-700 text-zinc-100 p-2 shadow-xl rounded-md z-50 text-xs">
+                <div className="bg-panel border border-divider-strong text-foreground p-2 shadow-xl rounded-md z-50 text-xs">
                   <div className="font-medium">
                     {cleanNodeName(item.name ?? '')}
                   </div>
-                  <div className="mt-1 text-zinc-400">
+                  <div className="mt-1 text-muted-foreground">
                     Value:{' '}
-                    <span className="font-bold text-zinc-100">
+                    <span className="font-bold text-foreground">
                       {item.value}
                     </span>
                   </div>

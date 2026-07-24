@@ -493,7 +493,7 @@ export function VideoPanel() {
   // No project open - show placeholder
   if (!videoPath) {
     return (
-      <div className="flex h-full w-full flex-col items-center justify-center bg-zinc-900 text-zinc-400">
+      <div className="flex h-full w-full flex-col items-center justify-center bg-panel text-muted-foreground">
         <Film className="h-12 w-12 mb-4 opacity-30" />
         <p className="text-sm font-medium">{t('video.panel.title')}</p>
         <p className="mt-1 text-xs opacity-60">
@@ -506,14 +506,14 @@ export function VideoPanel() {
   // Error state - couldn't convert video path (only applicable for file playback when NOT loading)
   if (!isLive && !videoSrc && !isLoading) {
     return (
-      <div className="flex h-full w-full flex-col items-center justify-center bg-zinc-900 text-zinc-400">
+      <div className="flex h-full w-full flex-col items-center justify-center bg-panel text-muted-foreground">
         <p className="text-sm font-medium text-red-400">
           {t('video.panel.error')}
         </p>
-        <p className="mt-1 text-xs text-zinc-500">
+        <p className="mt-1 text-xs text-foreground-subtle">
           {t('video.panel.failedToLoad')}
         </p>
-        <p className="mt-2 text-xs text-zinc-600 max-w-xs text-center truncate">
+        <p className="mt-2 text-xs text-foreground-subtle max-w-xs text-center truncate">
           {videoPath}
         </p>
       </div>
@@ -543,14 +543,14 @@ export function VideoPanel() {
         )}
 
         {videoError && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/80 text-zinc-400">
+          <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/80 text-muted-foreground">
             <p className="text-sm font-medium text-red-400">
               {t('video.panel.loadError')}
             </p>
-            <p className="mt-1 text-xs text-zinc-500 max-w-sm text-center">
+            <p className="mt-1 text-xs text-foreground-subtle max-w-sm text-center">
               {videoError}
             </p>
-            <p className="mt-2 text-xs text-zinc-600 max-w-xs text-center truncate">
+            <p className="mt-2 text-xs text-foreground-subtle max-w-xs text-center truncate">
               {videoPath}
             </p>
           </div>
@@ -667,7 +667,7 @@ export function VideoPanel() {
 
             <div
               ref={progressRef}
-              className="group/bar relative flex-1 h-1 bg-zinc-600 rounded-full cursor-pointer hover:h-2 transition-all"
+              className="group/bar relative flex-1 h-1 bg-panel-active rounded-full cursor-pointer hover:h-2 transition-all"
               onClick={handleProgressClick}
             >
               <div

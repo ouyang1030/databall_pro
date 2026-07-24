@@ -40,7 +40,7 @@ export function ShineControls({
       ? 'border-amber-400/60 bg-amber-400/10 text-amber-300'
       : 'border-sky-500/60 bg-sky-500/10 text-sky-300'
   const idleCls =
-    'border-zinc-700 text-zinc-400 hover:border-zinc-500 hover:text-zinc-200'
+    'border-divider-strong text-muted-foreground hover:border-divider-strong hover:text-foreground'
   const color = value?.color ?? DEFAULT_SHINE_COLOR
 
   const options: readonly {
@@ -68,7 +68,7 @@ export function ShineControls({
 
   return (
     <div className="space-y-1.5">
-      <Label className="text-xs text-zinc-400">
+      <Label className="text-xs text-muted-foreground">
         {t('telestration.vfx.shine')}
       </Label>
       <div className="grid grid-cols-2 gap-1">
@@ -100,8 +100,8 @@ export function ShineControls({
               className={cn(
                 'h-5 w-5 rounded-full border-2 transition',
                 color.toLowerCase() === hex.toLowerCase()
-                  ? 'scale-110 border-zinc-100'
-                  : 'border-zinc-700 hover:border-zinc-500'
+                  ? 'scale-110 border-divider-strong'
+                  : 'border-divider-strong hover:border-divider-strong'
               )}
               style={{ backgroundColor: hex }}
             />

@@ -37,11 +37,11 @@ export function TimelineRuler({ zoomLevel, duration }: TimelineRulerProps) {
     ticks.push(
       <div
         key={t}
-        className="absolute top-0 bottom-0 border-l border-zinc-700 text-[10px] text-zinc-500 pl-1 select-none pointer-events-none"
+        className="absolute top-0 bottom-0 border-l border-divider-strong text-[10px] text-foreground-subtle pl-1 select-none pointer-events-none"
         style={{ left }}
       >
         <span className="block mt-1">{formatTimeCompact(t)}</span>
-        <div className="h-full w-px bg-zinc-700" />
+        <div className="h-full w-px bg-panel-active" />
       </div>
     )
   }
@@ -49,7 +49,7 @@ export function TimelineRuler({ zoomLevel, duration }: TimelineRulerProps) {
   return (
     <div
       ref={rulerRef}
-      className="relative h-8 bg-zinc-900 border-b border-zinc-800 cursor-pointer hover:bg-zinc-800/50 transition-colors"
+      className="relative h-8 bg-panel border-b border-border cursor-pointer hover:bg-panel-hover/50 transition-colors"
       style={{ width: `${totalWidth}px` }}
       onMouseDown={handleMouseDown}
     >
