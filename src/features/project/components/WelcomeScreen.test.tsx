@@ -24,10 +24,10 @@ describe('WelcomeScreen', () => {
   it('renders app title and description', () => {
     render(<WelcomeScreen />)
 
-    expect(screen.getByText('Research')).toBeInTheDocument()
+    expect(screen.getByText('DataballPro')).toBeInTheDocument()
     expect(
       screen.getByText(
-        'Integrating Video Annotation and Tracking Data for Sport Science'
+        'Integrating Video Analysis and Tracking Data for Sport Science'
       )
     ).toBeInTheDocument()
   })

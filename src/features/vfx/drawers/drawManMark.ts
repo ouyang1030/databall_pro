@@ -1,9 +1,11 @@
 import type { Detection, ManMarkEffect, Vec2Norm } from '../types'
 import type { VideoOverlayDimensions } from '../components/VideoOverlay'
+import { isDynamicEffect } from '../lib/effectClassify'
 import { detectionFeet } from '../lib/fieldPosition'
 import type { EffectDrawer } from './types'
 import { drawSegmentDistanceLabels } from './drawSegmentDistanceLabels'
 import type { TrackFollowAnchor } from '../lib/trackFollow'
+import { DYNAMIC_METRIC_LABEL_SCALE } from './drawDistanceLabel'
 
 /** Defender ring — blue (marker). */
 const DEFENDER_FILL = 'rgba(37, 99, 235, 0.28)'
@@ -83,16 +85,23 @@ function halo(
  * hide together once either track is unavailable past grace.
  */
 export const drawManMark: EffectDrawer<ManMarkEffect> = (ctx, effect, dctx) => {
-  const defenderAnchor = resolveManMarkPlayer(
-    dctx.detections,
-    effect.defenderTrackId,
-    dctx.trackAnchorAt
-  )
-  const attackerAnchor = resolveManMarkPlayer(
-    dctx.detections,
-    effect.attackerTrackId,
-    dctx.trackAnchorAt
-  )
+  const staticSnapshot = effect.tracking === false
+  const defenderAnchor =
+    staticSnapshot && effect.defenderCenter
+      ? { feet: effect.defenderCenter, opacity: 1, bboxWNorm: 0.025 }
+      : resolveManMarkPlayer(
+          dctx.detections,
+          effect.defenderTrackId,
+          dctx.trackAnchorAt
+        )
+  const attackerAnchor =
+    staticSnapshot && effect.attackerCenter
+      ? { feet: effect.attackerCenter, opacity: 1, bboxWNorm: 0.025 }
+      : resolveManMarkPlayer(
+          dctx.detections,
+          effect.attackerTrackId,
+          dctx.trackAnchorAt
+        )
   if (!defenderAnchor || !attackerAnchor) return
 
   const dFeet = defenderAnchor.feet
@@ -146,7 +155,10 @@ export const drawManMark: EffectDrawer<ManMarkEffect> = (ctx, effect, dctx) => {
     drawSegmentDistanceLabels(
       ctx,
       [{ a: dFeet, b: aFeet, opacity: pairOpacity }],
-      dctx
+      dctx,
+      {
+        labelScale: isDynamicEffect(effect) ? DYNAMIC_METRIC_LABEL_SCALE : 1,
+      }
     )
   }
 }

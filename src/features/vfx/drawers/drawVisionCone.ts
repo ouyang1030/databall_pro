@@ -8,12 +8,12 @@ import type { EffectDrawer } from './types'
  * points. The triangle is filled with a **shine** gradient: a soft veil with a
  * brighter band that sweeps from the apex out to the far edge and loops (the
  * "scanning vision" look), plus bright edge lines down each side. Purely
- * screen-space and static in geometry; only the sweep animates.
+ * screen-space and static in persisted geometry. The transient authoring
+ * reveal fans both far endpoints out from the apex; once complete, only the
+ * sweep continues animating.
  *
- * The sweep is driven by `performance.now()` (same clock as the arrow shine),
- * so it travels during playback and, while the video is static, the panel's
- * paused rAF loop keeps redrawing it (see the shine loop, which now also ticks
- * when a vision cone is present).
+ * The sweep uses `DrawContext.animationMs`, matching the arrow shine clock, so
+ * paused preview and deterministic export share the same phase source.
  */
 export const drawVisionCone: EffectDrawer<VisionConeEffect> = (
   ctx,
@@ -21,12 +21,19 @@ export const drawVisionCone: EffectDrawer<VisionConeEffect> = (
   dctx
 ) => {
   const { dims } = dctx
+  const reveal = Math.min(Math.max(dctx.reveal ?? 1, 0), 1)
+  // Avoid zero-length CanvasGradient endpoints on the first reveal frame.
+  if (reveal <= 0) return
   const ax = effect.apex[0] * dims.width
   const ay = effect.apex[1] * dims.height
-  const lx = effect.left[0] * dims.width
-  const ly = effect.left[1] * dims.height
-  const rx = effect.right[0] * dims.width
-  const ry = effect.right[1] * dims.height
+  const fullLx = effect.left[0] * dims.width
+  const fullLy = effect.left[1] * dims.height
+  const fullRx = effect.right[0] * dims.width
+  const fullRy = effect.right[1] * dims.height
+  const lx = ax + (fullLx - ax) * reveal
+  const ly = ay + (fullLy - ay) * reveal
+  const rx = ax + (fullRx - ax) * reveal
+  const ry = ay + (fullRy - ay) * reveal
   // Midpoint of the far edge — the gradient axis runs apex → here.
   const fx = (lx + rx) / 2
   const fy = (ly + ry) / 2
@@ -36,7 +43,10 @@ export const drawVisionCone: EffectDrawer<VisionConeEffect> = (
   // Shine fill: a bright band sweeping apex → far along the gradient axis, over
   // a faint base veil. `t` (eased loop) is the band's position; clamped off the
   // exact ends so the three colour stops stay strictly ascending.
-  const t = Math.min(0.999, Math.max(0.001, shinePhase(performance.now())))
+  const t = Math.min(
+    0.999,
+    Math.max(0.001, shinePhase(dctx.animationMs ?? performance.now()))
+  )
   const grad = ctx.createLinearGradient(ax, ay, fx, fy)
   grad.addColorStop(0, colorWithAlpha(effect.color, 0.05))
   grad.addColorStop(t, colorWithAlpha(effect.color, 0.5))
@@ -67,7 +77,7 @@ export const drawVisionCone: EffectDrawer<VisionConeEffect> = (
     edge.addColorStop(0.65, colorWithAlpha(effect.color, 0.85))
     edge.addColorStop(1, colorWithAlpha(effect.color, 0.12))
     ctx.strokeStyle = edge
-    ctx.lineWidth = 2.5
+    ctx.lineWidth = 2
     ctx.beginPath()
     ctx.moveTo(ax, ay)
     ctx.lineTo(ex, ey)

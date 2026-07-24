@@ -6,12 +6,11 @@ import { pointToSegmentDistance, toPixel } from '../lib/hitTest'
 import type { ArrowEffect, Vec2Norm } from '../types'
 import type { VfxToolDescriptor } from './types'
 import {
-  HANDLE_RADIUS_PX,
+  drawAdjustmentHandle,
   OUTLINE_COLOR,
   OUTLINE_DASH,
   OUTLINE_LINE_WIDTH,
   OUTLINE_PAD_PX,
-  VERTEX_COLOR,
 } from './selectionStyle'
 
 /**
@@ -87,23 +86,16 @@ export const arrowTool: VfxToolDescriptor<ArrowEffect> = {
     ctx.setLineDash([...OUTLINE_DASH])
     ctx.strokeRect(minX, minY, maxX - minX, maxY - minY)
 
-    // Larger filled-then-outlined circles read as "drag-handle" affordances.
+    // Compact circular endpoint handles stay readable without covering the
+    // arrow geometry.
     ctx.setLineDash([])
     for (const [hx, hy] of [[x1, y1] as const, [x2, y2] as const]) {
-      ctx.fillStyle = VERTEX_COLOR
-      ctx.beginPath()
-      ctx.arc(hx, hy, HANDLE_RADIUS_PX, 0, Math.PI * 2)
-      ctx.fill()
-      ctx.strokeStyle = 'rgba(0, 0, 0, 0.6)'
-      ctx.lineWidth = OUTLINE_LINE_WIDTH
-      ctx.stroke()
+      drawAdjustmentHandle(ctx, hx, hy)
     }
 
-    // Curve handle — a rotated square (diamond) so it reads as "bend me",
-    // distinct from the endpoint circles. Sits on the control point (or the
-    // chord midpoint for a straight arrow), riding the animation delta for
-    // keyframed arrows so it stays on the displayed shaft. Skipped for a wavy
-    // (dribble) arrow, whose shaft isn't a bendable curve.
+    // Curve handle uses the same compact circle at the control point (or chord
+    // midpoint for a straight arrow), riding the animation delta for keyframed
+    // arrows. Skipped for a wavy Dribble arrow, whose shaft isn't bendable.
     if (effect.wavy) {
       ctx.restore()
       return
@@ -113,18 +105,7 @@ export const arrowTool: VfxToolDescriptor<ArrowEffect> = {
     const mny = smy + (start[1] + end[1] - effect.start[1] - effect.end[1]) / 2
     const mx = mnx * dims.width
     const my = mny * dims.height
-    const r = HANDLE_RADIUS_PX * 0.95
-    ctx.beginPath()
-    ctx.moveTo(mx, my - r)
-    ctx.lineTo(mx + r, my)
-    ctx.lineTo(mx, my + r)
-    ctx.lineTo(mx - r, my)
-    ctx.closePath()
-    ctx.fillStyle = VERTEX_COLOR
-    ctx.fill()
-    ctx.strokeStyle = 'rgba(0, 0, 0, 0.6)'
-    ctx.lineWidth = OUTLINE_LINE_WIDTH
-    ctx.stroke()
+    drawAdjustmentHandle(ctx, mx, my)
     ctx.restore()
   },
 }

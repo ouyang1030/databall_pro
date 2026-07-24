@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  DYNAMIC_METRIC_LABEL_SCALE,
   DISTANCE_LABEL_SHINE_PERIOD_MS,
+  distanceLabelFontPx,
   distanceLabelLayout,
   distanceLabelShinePhase,
 } from './drawDistanceLabel'
@@ -32,5 +34,24 @@ describe('distanceLabelLayout', () => {
     expect(topLeft.y).toBeGreaterThanOrEqual(4)
     expect(bottomRight.x + bottomRight.width).toBeLessThanOrEqual(636)
     expect(bottomRight.y + bottomRight.height).toBeLessThanOrEqual(356)
+  })
+
+  it('can centre an area pill on an interior anchor', () => {
+    const layout = distanceLabelLayout([320, 180], dims, 60, 16, 'center')
+    expect(layout.x + layout.width / 2).toBeCloseTo(320)
+    expect(layout.y + layout.height / 2).toBeCloseTo(180)
+  })
+})
+
+describe('distanceLabelFontPx', () => {
+  it('keeps static labels at their existing size and compacts dynamic labels', () => {
+    expect(distanceLabelFontPx(dims)).toBe(12)
+    expect(distanceLabelFontPx(dims, DYNAMIC_METRIC_LABEL_SCALE)).toBe(10)
+    expect(
+      distanceLabelFontPx(
+        { width: 1920, height: 1080, dpr: 1 },
+        DYNAMIC_METRIC_LABEL_SCALE
+      )
+    ).toBe(20)
   })
 })

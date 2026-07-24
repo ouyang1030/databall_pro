@@ -264,13 +264,13 @@ export function AboutDialog() {
             <div className="rounded-full bg-primary/10 p-4">
               <Info className="h-8 w-8 text-primary" />
             </div>
-            <div className="text-2xl font-bold tracking-tight">Databallpro</div>
+            <div className="text-2xl font-bold tracking-tight">DataballPro</div>
           </DialogTitle>
         </DialogHeader>
 
         <div className="flex flex-col gap-4 text-center pb-6">
           <p className="text-sm text-zinc-400 leading-relaxed">
-            Integrating Video Annotation and Tracking Data
+            Integrating Video Analysis and Tracking Data
             <br />
             for Sport Science
           </p>

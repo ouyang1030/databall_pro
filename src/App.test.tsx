@@ -28,8 +28,8 @@ describe('App', () => {
   describe('when no project is open', () => {
     it('renders welcome screen', async () => {
       await renderApp()
-      expect(screen.getByText('Research')).toBeInTheDocument()
-      expect(screen.getByText(/video annotation/i)).toBeInTheDocument()
+      expect(screen.getByText('DataballPro')).toBeInTheDocument()
+      expect(screen.getByText(/video analysis/i)).toBeInTheDocument()
     })
 
     it('shows new project button', async () => {

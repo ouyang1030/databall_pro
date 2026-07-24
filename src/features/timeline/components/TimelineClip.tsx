@@ -56,15 +56,23 @@ export function TimelineClip({
   // Falls back to a stable hash-based color if no matching button is found.
   const buttons = useCodeWindowStore(state => state.layout?.buttons)
   const color = (() => {
-    // 1. Try exact label match if label is present
+    // 1. Try category + label match if label is present (exact match)
     if (annotation.label) {
       const match = buttons?.find(
-        b => b.label.toLowerCase() === annotation.label.toLowerCase()
+        b =>
+          b.category.toLowerCase() === annotation.category.toLowerCase() &&
+          b.label.toLowerCase() === annotation.label.toLowerCase()
       )
       if (match) return match.color
+
+      // Fallback: match label across categories if category didn't match
+      const labelOnlyMatch = buttons?.find(
+        b => b.label.toLowerCase() === annotation.label.toLowerCase()
+      )
+      if (labelOnlyMatch) return labelOnlyMatch.color
     }
 
-    // 2. Try matching subcategory (since subcategory matches label when label is empty)
+    // 2. Try matching category + subcategory
     if (annotation.subcategory) {
       const match = buttons?.find(
         b =>
@@ -73,7 +81,15 @@ export function TimelineClip({
       )
       if (match) return match.color
 
-      // Try matching label of button against subcategory of annotation
+      // Try matching category + label of button against subcategory of annotation
+      const catSubLabelMatch = buttons?.find(
+        b =>
+          b.category.toLowerCase() === annotation.category.toLowerCase() &&
+          b.label.toLowerCase() === annotation.subcategory?.toLowerCase()
+      )
+      if (catSubLabelMatch) return catSubLabelMatch.color
+
+      // Fallback: Try matching label of button against subcategory of annotation
       const subLabelMatch = buttons?.find(
         b => b.label.toLowerCase() === annotation.subcategory?.toLowerCase()
       )

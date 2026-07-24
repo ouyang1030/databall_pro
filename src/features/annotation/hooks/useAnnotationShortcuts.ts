@@ -57,7 +57,7 @@ export function useAnnotationShortcuts() {
       const key = e.key.toLowerCase()
       const button = shortcuts[key]
 
-      if (button) {
+      if (button && button.buttonType !== 'text') {
         e.preventDefault()
         const pending = pendingRef.current
 

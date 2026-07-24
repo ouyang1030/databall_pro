@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import { useVfxStore } from '@/features/vfx/store/vfxStore'
@@ -17,14 +17,27 @@ beforeEach(() => {
         ...state.defaults.formationArea,
         showDistance: false,
       },
+      zone: {
+        ...state.defaults.zone,
+        showDistance: false,
+        showArea: false,
+      },
       manMark: { ...state.defaults.manMark, showDistance: false },
       freeForm: { color: '#facc15', width: 4 },
       timer: { color: '#facc15', fontSize: 28 },
+      text: { color: '#facc15', fontSize: 28 },
     },
   }))
 })
 
 describe('RightPanel Basic tool properties', () => {
+  it('does not expose an unimplemented Masking section', () => {
+    render(<RightPanel />)
+
+    expect(screen.queryByText('Masking')).not.toBeInTheDocument()
+    expect(screen.queryByText('Coming soon.')).not.toBeInTheDocument()
+  })
+
   it('merges Shapes and Analysis into Tactics in the requested order', () => {
     render(<RightPanel />)
 
@@ -37,7 +50,6 @@ describe('RightPanel Basic tool properties', () => {
     ).not.toBeInTheDocument()
 
     const titles = [
-      'Pitch rectangle',
       'Zone',
       'Formation area',
       'Man-marking',
@@ -114,6 +126,60 @@ describe('RightPanel Basic tool properties', () => {
     })
   })
 
+  it('opens Text properties and remembers its own label color and size', () => {
+    render(<RightPanel />)
+
+    fireEvent.click(screen.getByTitle('Text'))
+    expect(screen.getByText('Text size')).toBeInTheDocument()
+    expect(screen.getByText('Small')).toBeInTheDocument()
+    expect(screen.getByText('Medium')).toBeInTheDocument()
+    expect(screen.getByText('Large')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByLabelText('#ef4444'))
+    fireEvent.click(screen.getByRole('button', { name: '20px' }))
+
+    expect(useVfxStore.getState().selectedTool).toBe('text')
+    expect(useVfxStore.getState().defaults.text).toEqual({
+      color: '#ef4444',
+      fontSize: 20,
+    })
+    expect(useVfxStore.getState().defaults.timer).toEqual({
+      color: '#facc15',
+      fontSize: 28,
+    })
+  })
+
+  it('keeps Terrain Line thin and removes its stroke-width control', () => {
+    render(<RightPanel />)
+
+    fireEvent.click(screen.getByTitle('Terrain line'))
+
+    expect(screen.getByText('Color')).toBeInTheDocument()
+    expect(screen.queryByText('Stroke width')).not.toBeInTheDocument()
+    expect(useVfxStore.getState().defaults.terrainLine.width).toBe(2)
+  })
+
+  it('configures Zone fill, border, shine, distance and area', () => {
+    render(<RightPanel />)
+
+    fireEvent.click(screen.getByTitle('Zone'))
+    const borderRow = screen.getByText('Border color').parentElement
+    const shineRow = screen.getByText('Shine color').parentElement
+    if (!borderRow || !shineRow) throw new Error('Missing Zone colour rows')
+    fireEvent.click(within(borderRow).getByRole('button', { name: '#3b82f6' }))
+    fireEvent.click(within(shineRow).getByRole('button', { name: '#a855f7' }))
+    fireEvent.click(screen.getByRole('switch', { name: 'Show distance' }))
+    const areaSwitch = screen.getByRole('switch', { name: 'Show area' })
+    fireEvent.click(areaSwitch)
+
+    expect(screen.queryByText('Fill opacity')).not.toBeInTheDocument()
+    expect(useVfxStore.getState().defaults.zone.strokeColor).toBe('#3b82f6')
+    expect(useVfxStore.getState().defaults.zone.shineColor).toBe('#a855f7')
+    expect(useVfxStore.getState().defaults.zone.showDistance).toBe(true)
+    expect(useVfxStore.getState().defaults.zone.showArea).toBe(true)
+    expect(areaSwitch).toHaveClass('data-[state=checked]:bg-sky-500')
+  })
+
   it('configures relationship distances and removes standalone Distance', () => {
     render(<RightPanel />)
 
@@ -124,6 +190,7 @@ describe('RightPanel Basic tool properties', () => {
     expect(useVfxStore.getState().defaults.linkedRings.showDistance).toBe(true)
 
     fireEvent.click(screen.getByTitle('Formation area'))
+    expect(screen.queryByText('Fill opacity')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('switch', { name: 'Show distance' }))
     expect(useVfxStore.getState().defaults.formationArea.showDistance).toBe(
       true

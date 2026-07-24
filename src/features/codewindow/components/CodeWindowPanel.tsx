@@ -189,20 +189,22 @@ export function CodeWindowPanel({
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [isEditMode])
 
-  const handleAddButton = () => {
+  const handleAddButton = (type: 'tag' | 'text' = 'tag') => {
+    const isText = type === 'text'
     const newButton = {
       id: crypto.randomUUID(),
-      label: 'New Code',
-      color: '#4CAF50',
+      label: isText ? 'Group Header' : 'New Tag',
+      color: isText ? '#3F51B5' : '#4CAF50',
       x: 10 + Math.random() * 30,
       y: 10 + Math.random() * 30,
-      width: 18,
-      height: 8,
-      category: 'In-Possession',
+      width: isText ? 20 : 18,
+      height: isText ? 6 : 8,
+      category: 'Attacking',
       subcategory: null,
       parentId: null,
       shortcut: null,
       zIndex: 0,
+      buttonType: type,
     }
     useCodeWindowStore.getState().addButton(newButton)
   }
@@ -222,7 +224,7 @@ export function CodeWindowPanel({
       useCodeWindowStore.getState()
     const { layout } = useCodeWindowStore.getState()
     const button = layout?.buttons.find(b => b.id === buttonId)
-    if (!button) return
+    if (!button || button.buttonType === 'text') return
 
     const project = useProjectStore.getState().currentProject
     if (!project) return
@@ -575,15 +577,37 @@ export function CodeWindowPanel({
         {isEditMode && (
           <>
             <div className="w-px h-4 bg-zinc-700" />
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={handleAddButton}
-              className="h-7 text-xs text-zinc-400 gap-1"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              {t('codeWindow.addButton', { defaultValue: 'Add' })}
-            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 text-xs text-zinc-400 gap-1 hover:text-zinc-200"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  {t('codeWindow.addButton', { defaultValue: 'Add' })}
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="start"
+                className="w-44 bg-zinc-900 border-zinc-700 text-zinc-200"
+              >
+                <DropdownMenuItem
+                  onClick={() => handleAddButton('tag')}
+                  className="text-xs cursor-pointer focus:bg-zinc-800"
+                >
+                  {t('codeWindow.addTagButton', { defaultValue: 'Add Tag' })}
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={() => handleAddButton('text')}
+                  className="text-xs cursor-pointer focus:bg-zinc-800"
+                >
+                  {t('codeWindow.addTextHeader', {
+                    defaultValue: 'Add Group Header',
+                  })}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </>
         )}
 

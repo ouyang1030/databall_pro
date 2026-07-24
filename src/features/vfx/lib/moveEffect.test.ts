@@ -64,7 +64,9 @@ describe('translateEffect', () => {
         [1, 0],
         [0.5, 1],
       ],
-      fill: '#fff',
+      pointTrackIds: [3, null, 9],
+      trackId: 3,
+      color: '#fff',
       stroke: '#fff',
       strokeWidth: 2,
     } as unknown as VfxEffect
@@ -73,6 +75,8 @@ describe('translateEffect', () => {
     if (m.kind === 'zone') {
       closeTo(m.points[0], [0.15, 0.15])
       expect(m.pointsField).toBeUndefined()
+      expect(m.pointTrackIds).toBeUndefined()
+      expect(m.trackId).toBeUndefined()
     }
   })
 
@@ -130,6 +134,20 @@ describe('isMovableEffect', () => {
     expect(isMovableEffect(arrow({ trackId: 7 }))).toBe(false)
     const mm = { kind: 'manMark' } as unknown as VfxEffect
     expect(isMovableEffect(mm)).toBe(false)
+    const zone = {
+      id: 'z',
+      kind: 'zone',
+      points: [
+        [0.1, 0.1],
+        [0.3, 0.1],
+        [0.2, 0.3],
+      ],
+      pointTrackIds: [3, null, 9],
+      color: '#fff',
+      stroke: '#fff',
+      strokeWidth: 2,
+    } as VfxEffect
+    expect(isMovableEffect(zone)).toBe(false)
   })
 })
 
@@ -197,8 +215,22 @@ describe('effectBoundsPx', () => {
     expect(bounds?.maxY).toBeCloseTo(80)
   })
 
-  it('returns null for man-mark', () => {
+  it('bounds a static Man Marking snapshot but not a live-only legacy pair', () => {
     const mm = { kind: 'manMark' } as unknown as VfxEffect
     expect(effectBoundsPx(mm, dims)).toBeNull()
+    expect(
+      effectBoundsPx(
+        {
+          id: 'static-mark',
+          kind: 'manMark',
+          defenderTrackId: 2,
+          attackerTrackId: 8,
+          tracking: false,
+          defenderCenter: [0.2, 0.8],
+          attackerCenter: [0.6, 0.75],
+        },
+        dims
+      )
+    ).toEqual({ minX: 20, minY: 75, maxX: 60, maxY: 80 })
   })
 })

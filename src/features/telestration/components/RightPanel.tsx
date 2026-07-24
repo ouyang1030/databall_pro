@@ -11,7 +11,6 @@ import {
   Minimize2,
   Pencil,
   Sparkles,
-  Square,
   Target,
   Timer,
   Wand2,
@@ -63,8 +62,8 @@ import {
  *   │ │Halo │Spot │Boxes│  …       │
  *   │ └─────┴─────┴─────┘          │
  *   ├──────────────────────────────┤
- *   │ ▸ AI Tracking                │  ← collapsible section
- *   │ ▸ Masking                    │
+ *   │ ▸ Calibration                │  ← collapsible sections
+ *   │ ▸ AI Tracking                │
  *   └──────────────────────────────┘
  *
  * Replaces the flat icon row of the old VfxToolbar in the clip-edit header.
@@ -98,9 +97,6 @@ export function RightPanel() {
           renderStatus={() => <AiTrackingStatusPill />}
         >
           <AiTrackingBody />
-        </Disclosure>
-        <Disclosure title="masking" icon={Square}>
-          <ComingSoonBody />
         </Disclosure>
       </div>
     </aside>
@@ -165,8 +161,8 @@ const SPOTLIGHT_PRESETS: readonly Preset[] = [
 /**
  * `arrow` and `arc3d` (lob) are excluded because they get the custom arrow
  * tiles below (`ArrowShapeTile`), which share one PPT-style settings popover.
- * Free Form and Timer get matching property-popover tiles with controls suited
- * to their own appearance.
+ * Free Form, Text and Timer get matching property-popover tiles with controls
+ * suited to their own appearance.
  * `arrow3d` (the carpet arrow) was retired from the toolbar — legacy persisted
  * arrow3d effects still render/select via the TOOLS registry, but no new ones
  * can be created. `spotlight` is excluded because it gets the two `SPOTLIGHT_PRESETS`
@@ -182,7 +178,6 @@ const SINGLE_TOOL_KINDS_EXCLUDED: ReadonlySet<VfxEffect['kind']> = new Set([
   // Tactics uses one explicit ordered list because its shape/property tiles
   // and plain action tiles need to be interleaved predictably.
   'zone',
-  'carpetRect',
   'formationArea',
   'visionCone',
   'terrainLine',
@@ -243,7 +238,7 @@ function PresetLibrary() {
                 <ArrowShapeTile shape="lob" />
               </li>
               <li key="free-form">
-                <BasicToolSettingsTile tool="freeForm" />
+                <ConfigurableToolSettingsTile tool="freeForm" />
               </li>
             </>
           ) : cat === 'tactics' ? (
@@ -328,16 +323,16 @@ function ArrowColorRow({ shape }: { shape: ArrowShape }) {
 function ColorPresetRow({
   color,
   onColor,
+  labelKey = 'telestration.vfx.color',
 }: {
   color: string
   onColor: (color: string) => void
+  labelKey?: string
 }) {
   const { t } = useTranslation()
   return (
     <div className="space-y-1.5">
-      <Label className="text-xs text-zinc-400">
-        {t('telestration.vfx.color')}
-      </Label>
+      <Label className="text-xs text-zinc-400">{t(labelKey)}</Label>
       <div className="flex gap-1.5">
         {COLOR_PRESETS.map(hex => (
           <button
@@ -360,35 +355,59 @@ function ColorPresetRow({
   )
 }
 
-type BasicConfigurableTool = 'freeForm' | 'timer'
+type ConfigurableTool = 'freeForm' | 'text' | 'timer'
 
-const BASIC_TOOL_META: Record<
-  BasicConfigurableTool,
+const CONFIGURABLE_TOOL_META: Record<
+  ConfigurableTool,
   { icon: LucideIcon; i18nKey: string }
 > = {
   freeForm: { icon: Pencil, i18nKey: 'telestration.vfx.freeForm' },
+  text: {
+    icon: TOOLS.text.icon,
+    i18nKey: 'telestration.vfx.text',
+  },
   timer: { icon: Timer, i18nKey: 'telestration.vfx.timer' },
 }
 
-const TIMER_FONT_SIZE_PRESETS = [20, 28, 36] as const
+const FONT_SIZE_PRESETS = [
+  {
+    value: 20,
+    i18nKey: 'telestration.vfx.textSizeSmall',
+  },
+  {
+    value: 28,
+    i18nKey: 'telestration.vfx.textSizeMedium',
+  },
+  {
+    value: 36,
+    i18nKey: 'telestration.vfx.textSizeLarge',
+  },
+] as const
 
 /**
- * Free Form and Timer mirror the arrow tile interaction: clicking arms the
- * tool and opens a small property popover. Each tool owns remembered defaults
- * so changing a freehand stroke never changes arrow styling, and changing a
- * Timer never changes ordinary text.
+ * Free Form, Text and Timer mirror the arrow tile interaction: clicking arms
+ * the tool and opens a small property popover. Each tool owns remembered
+ * defaults, so changing one annotation never changes either of the others.
  */
-function BasicToolSettingsTile({ tool }: { tool: BasicConfigurableTool }) {
+function ConfigurableToolSettingsTile({ tool }: { tool: ConfigurableTool }) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const selectedTool = useVfxStore(s => s.selectedTool)
   const color = useVfxStore(s =>
-    tool === 'freeForm' ? s.defaults.freeForm.color : s.defaults.timer.color
+    tool === 'freeForm'
+      ? s.defaults.freeForm.color
+      : tool === 'text'
+        ? s.defaults.text.color
+        : s.defaults.timer.color
   )
   const size = useVfxStore(s =>
-    tool === 'freeForm' ? s.defaults.freeForm.width : s.defaults.timer.fontSize
+    tool === 'freeForm'
+      ? s.defaults.freeForm.width
+      : tool === 'text'
+        ? s.defaults.text.fontSize
+        : s.defaults.timer.fontSize
   )
-  const { icon: Icon, i18nKey } = BASIC_TOOL_META[tool]
+  const { icon: Icon, i18nKey } = CONFIGURABLE_TOOL_META[tool]
   const label = t(i18nKey)
   const active = selectedTool === tool
 
@@ -437,6 +456,8 @@ function BasicToolSettingsTile({ tool }: { tool: BasicConfigurableTool }) {
               const store = useVfxStore.getState()
               if (tool === 'freeForm') {
                 store.setFreeFormDefault({ color: value })
+              } else if (tool === 'text') {
+                store.setTextDefault({ color: value })
               } else {
                 store.setTimerDefault({ color: value })
               }
@@ -450,11 +471,13 @@ function BasicToolSettingsTile({ tool }: { tool: BasicConfigurableTool }) {
               }
             />
           ) : (
-            <TimerFontSizeRow
+            <FontSizePresetRow
               fontSize={size}
-              onFontSize={fontSize =>
-                useVfxStore.getState().setTimerDefault({ fontSize })
-              }
+              onFontSize={fontSize => {
+                const store = useVfxStore.getState()
+                if (tool === 'text') store.setTextDefault({ fontSize })
+                else store.setTimerDefault({ fontSize })
+              }}
             />
           )}
         </div>
@@ -499,7 +522,7 @@ function StrokeWidthPresetRow({
   )
 }
 
-function TimerFontSizeRow({
+function FontSizePresetRow({
   fontSize,
   onFontSize,
 }: {
@@ -513,21 +536,21 @@ function TimerFontSizeRow({
         {t('telestration.vfx.textSize')}
       </Label>
       <div className="grid grid-cols-3 gap-1">
-        {TIMER_FONT_SIZE_PRESETS.map(value => (
+        {FONT_SIZE_PRESETS.map(preset => (
           <button
-            key={value}
+            key={preset.value}
             type="button"
-            onClick={() => onFontSize(value)}
-            aria-pressed={fontSize === value}
-            aria-label={`${value}px`}
+            onClick={() => onFontSize(preset.value)}
+            aria-pressed={fontSize === preset.value}
+            aria-label={`${preset.value}px`}
             className={cn(
               'flex h-8 items-center justify-center rounded border text-[11px] transition-colors',
-              fontSize === value
+              fontSize === preset.value
                 ? 'border-sky-500/60 bg-sky-500/10 text-sky-300'
                 : 'border-zinc-700 text-zinc-400 hover:border-zinc-500 hover:text-zinc-200'
             )}
           >
-            {value}
+            {t(preset.i18nKey)}
           </button>
         ))}
       </div>
@@ -538,12 +561,7 @@ function TimerFontSizeRow({
 // ─── Tactics tool tiles (shape / relationship / annotation tools) ─────────
 
 /** Shape tools in Tactics that render a settings popover. */
-type ShapeTileKind =
-  | 'terrainLine'
-  | 'carpetRect'
-  | 'zone'
-  | 'formationArea'
-  | 'visionCone'
+type ShapeTileKind = 'terrainLine' | 'zone' | 'formationArea' | 'visionCone'
 
 type TacticsTileKind =
   | ShapeTileKind
@@ -554,7 +572,6 @@ type TacticsTileKind =
 
 /** Stable product order for the merged Shapes + Analysis category. */
 const TACTICS_TILE_KINDS: readonly TacticsTileKind[] = [
-  'carpetRect',
   'zone',
   'formationArea',
   'manMark',
@@ -565,7 +582,7 @@ const TACTICS_TILE_KINDS: readonly TacticsTileKind[] = [
   'timer',
 ]
 
-function plainTacticsPreset(kind: 'movePlayer' | 'text'): Preset {
+function plainTacticsPreset(kind: 'movePlayer'): Preset {
   const descriptor = TOOLS[kind]
   return {
     id: descriptor.kind,
@@ -583,7 +600,6 @@ function TacticsTiles() {
       {TACTICS_TILE_KINDS.map(kind => {
         let tile: ReactNode
         switch (kind) {
-          case 'carpetRect':
           case 'zone':
           case 'formationArea':
           case 'visionCone':
@@ -594,11 +610,13 @@ function TacticsTiles() {
             tile = <RelationshipSettingsTile kind="manMark" />
             break
           case 'movePlayer':
-          case 'text':
             tile = <PresetTile preset={plainTacticsPreset(kind)} />
             break
+          case 'text':
+            tile = <ConfigurableToolSettingsTile tool="text" />
+            break
           case 'timer':
-            tile = <BasicToolSettingsTile tool="timer" />
+            tile = <ConfigurableToolSettingsTile tool="timer" />
             break
         }
         return <li key={kind}>{tile}</li>
@@ -607,75 +625,19 @@ function TacticsTiles() {
   )
 }
 
-/** Fill-opacity presets offered by the area shapes (zone / rect / formation). */
-const FILL_OPACITY_PRESETS = [0.15, 0.25, 0.4] as const
-
-/** The preset closest to `value` — mirrors `nearestWidthKey` so a legacy /
- *  non-preset opacity still highlights its nearest button (one always active),
- *  rather than the exact-match `FillOpacityRow` leaving all buttons unlit. */
-function nearestFillPreset(value: number): number {
-  let best: number = FILL_OPACITY_PRESETS[0]
-  for (const preset of FILL_OPACITY_PRESETS) {
-    if (Math.abs(preset - value) < Math.abs(best - value)) best = preset
-  }
-  return best
-}
-
-function FillOpacityRow({
-  value,
-  onChange,
-}: {
-  value: number
-  onChange: (alpha: number) => void
-}) {
-  const { t } = useTranslation()
-  const nearest = nearestFillPreset(value)
-  return (
-    <div className="space-y-1.5">
-      <Label className="text-xs text-zinc-400">
-        {t('telestration.vfx.fillOpacity')}
-      </Label>
-      <div className="grid grid-cols-3 gap-1">
-        {FILL_OPACITY_PRESETS.map(preset => {
-          const active = preset === nearest
-          return (
-            <button
-              key={preset}
-              type="button"
-              onClick={() => onChange(preset)}
-              aria-pressed={active}
-              aria-label={`${Math.round(preset * 100)}%`}
-              className={cn(
-                'flex h-8 items-center justify-center rounded border text-[11px] transition-colors',
-                active
-                  ? 'border-sky-500/60 bg-sky-500/10 text-sky-300'
-                  : 'border-zinc-700 text-zinc-400 hover:border-zinc-500 hover:text-zinc-200'
-              )}
-            >
-              {Math.round(preset * 100)}%
-            </button>
-          )
-        })}
-      </div>
-    </div>
-  )
-}
-
 /**
- * A shape-oriented Tactics tile (terrain line / pitch rectangle / zone /
+ * A shape-oriented Tactics tile (terrain line / zone /
  * formation area / vision cone). Like the arrow tiles it arms the tool and
  * drops a property popover — a colour row plus the control suited to the shape:
- * stroke width for the terrain line, fill opacity for the area shapes,
- * colour-only for the vision cone. Each shape owns its colour (and its
- * fill/width) in its own defaults bag, so tuning one shape never disturbs
- * another — matching how each drawer reads its per-kind bag.
+ * independent border/shine colours plus measurement toggles for Zone,
+ * distance for Formation Area, and colour-only for Terrain Line/Vision Cone.
+ * Area fills use the shared fixed 40% opacity.
  */
 function ShapeToolSettingsTile({ kind }: { kind: ShapeTileKind }) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const selectedTool = useVfxStore(s => s.selectedTool)
   const terrain = useVfxStore(s => s.defaults.terrainLine)
-  const carpet = useVfxStore(s => s.defaults.carpetRect)
   const zone = useVfxStore(s => s.defaults.zone)
   const formation = useVfxStore(s => s.defaults.formationArea)
   const vision = useVfxStore(s => s.defaults.visionCone)
@@ -690,22 +652,17 @@ function ShapeToolSettingsTile({ kind }: { kind: ShapeTileKind }) {
   const color =
     kind === 'terrainLine'
       ? terrain.color
-      : kind === 'carpetRect'
-        ? carpet.color
-        : kind === 'zone'
-          ? zone.color
-          : kind === 'formationArea'
-            ? formation.color
-            : vision.color
+      : kind === 'zone'
+        ? zone.color
+        : kind === 'formationArea'
+          ? formation.color
+          : vision.color
 
   const setColor = (value: string) => {
     const store = useVfxStore.getState()
     switch (kind) {
       case 'terrainLine':
         store.setTerrainLineDefault({ color: value })
-        break
-      case 'carpetRect':
-        store.setCarpetRectDefault({ color: value })
         break
       case 'zone':
         store.setZoneDefault({ color: value })
@@ -758,38 +715,51 @@ function ShapeToolSettingsTile({ kind }: { kind: ShapeTileKind }) {
         className="w-60 border-zinc-800 bg-zinc-900 text-zinc-100"
       >
         <div className="space-y-3">
-          <ColorPresetRow color={color} onColor={setColor} />
-          {kind === 'terrainLine' && (
-            <StrokeWidthPresetRow
-              width={terrain.width}
-              onWidth={width =>
-                useVfxStore.getState().setTerrainLineDefault({ width })
-              }
-            />
+          <ColorPresetRow
+            color={color}
+            onColor={setColor}
+            labelKey={
+              kind === 'zone'
+                ? 'telestration.vfx.zoneFillColor'
+                : 'telestration.vfx.color'
+            }
+          />
+          {kind === 'zone' && (
+            <>
+              <ColorPresetRow
+                color={zone.strokeColor}
+                onColor={strokeColor =>
+                  useVfxStore.getState().setZoneDefault({ strokeColor })
+                }
+                labelKey="telestration.vfx.zoneBorderColor"
+              />
+              <ColorPresetRow
+                color={zone.shineColor}
+                onColor={shineColor =>
+                  useVfxStore.getState().setZoneDefault({ shineColor })
+                }
+                labelKey="telestration.vfx.zoneShineColor"
+              />
+            </>
           )}
           {kind === 'zone' && (
-            <FillOpacityRow
-              value={zone.fillAlpha}
-              onChange={fillAlpha =>
-                useVfxStore.getState().setZoneDefault({ fillAlpha })
-              }
-            />
-          )}
-          {kind === 'carpetRect' && (
-            <FillOpacityRow
-              value={carpet.fillAlpha}
-              onChange={fillAlpha =>
-                useVfxStore.getState().setCarpetRectDefault({ fillAlpha })
-              }
-            />
-          )}
-          {kind === 'formationArea' && (
-            <FillOpacityRow
-              value={formation.fillAlpha}
-              onChange={fillAlpha =>
-                useVfxStore.getState().setFormationDefault({ fillAlpha })
-              }
-            />
+            <>
+              <DistanceDisplayControl
+                showDistance={zone.showDistance}
+                onShowDistance={showDistance =>
+                  useVfxStore.getState().setZoneDefault({ showDistance })
+                }
+                accent="sky"
+              />
+              <DistanceDisplayControl
+                showDistance={zone.showArea}
+                onShowDistance={showArea =>
+                  useVfxStore.getState().setZoneDefault({ showArea })
+                }
+                accent="sky"
+                labelKey="telestration.vfx.zoneShowArea"
+              />
+            </>
           )}
           {kind === 'formationArea' && (
             <DistanceDisplayControl
@@ -1247,15 +1217,6 @@ function BackendChip({ provider }: { provider: string }) {
     >
       {label}
     </span>
-  )
-}
-
-function ComingSoonBody() {
-  const { t } = useTranslation()
-  return (
-    <p className="text-xs leading-relaxed text-zinc-500">
-      {t('telestration.panel.comingSoon')}
-    </p>
   )
 }
 

@@ -71,6 +71,7 @@ mod tests {
                 parent_id: None,
                 shortcut: None,
                 z_index: 0,
+                button_type: None,
             }],
         };
 

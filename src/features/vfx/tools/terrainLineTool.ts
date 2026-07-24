@@ -10,10 +10,7 @@ import {
 } from '../lib/projection'
 import type { TerrainLineEffect, Vec2Norm } from '../types'
 import type { VfxToolDescriptor } from './types'
-import { OUTLINE_COLOR } from './selectionStyle'
-
-/** Half-size (px) of the square endpoint handle drawn when selected. */
-const HANDLE_HALF = 3.5
+import { drawAdjustmentHandle } from './selectionStyle'
 
 export const terrainLineTool: VfxToolDescriptor<TerrainLineEffect> = {
   kind: 'terrainLine',
@@ -69,22 +66,8 @@ export const terrainLineTool: VfxToolDescriptor<TerrainLineEffect> = {
       drawnPx(effect.b, effect.bField),
     ]
     ctx.save()
-    ctx.strokeStyle = OUTLINE_COLOR
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.9)'
-    ctx.lineWidth = 1.5
     for (const [x, y] of handles) {
-      ctx.fillRect(
-        x - HANDLE_HALF,
-        y - HANDLE_HALF,
-        HANDLE_HALF * 2,
-        HANDLE_HALF * 2
-      )
-      ctx.strokeRect(
-        x - HANDLE_HALF,
-        y - HANDLE_HALF,
-        HANDLE_HALF * 2,
-        HANDLE_HALF * 2
-      )
+      drawAdjustmentHandle(ctx, x, y)
     }
     ctx.restore()
   },

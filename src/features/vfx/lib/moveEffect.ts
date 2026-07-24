@@ -4,7 +4,7 @@ import type { VideoOverlayDimensions } from '../components/VideoOverlay'
 /**
  * Translate every normalized point of an effect by (dx, dy) — the primitive
  * behind dragging a selected effect around by its dashed box. Field-locked
- * coordinates (zone/carpet pitch metres) are dropped so the moved shape rides
+ * coordinates (zone pitch metres) are dropped so the moved shape rides
  * screen space, matching how anchoring to a player detaches the grass-lock.
  * `manMark` binds two track ids (no free geometry) and is returned unchanged.
  */
@@ -48,7 +48,6 @@ export function translateEffect(
     case 'magnifier':
     case 'spotlight':
       return { ...effect, center: shift(effect.center) }
-    case 'carpetRect':
     case 'terrainLine':
       return {
         ...effect,
@@ -62,6 +61,8 @@ export function translateEffect(
         ...effect,
         points: effect.points.map(shift),
         pointsField: undefined,
+        pointTrackIds: undefined,
+        trackId: undefined,
       }
     case 'freeForm':
       return { ...effect, points: effect.points.map(shift) }
@@ -90,14 +91,18 @@ export function isMovableEffect(effect: VfxEffect): boolean {
   if (effect.kind === 'manMark') return false
   if (effect.kind === 'linkedRings' || effect.kind === 'formationArea')
     return effect.nodes.every(n => n.trackId === undefined)
+  if (effect.kind === 'zone' && effect.pointTrackIds?.some(id => id != null)) {
+    return false
+  }
   return effect.trackId === undefined
 }
 
 /**
  * Axis-aligned screen bounds (pixels) enclosing an effect, for hit-testing a
  * "grab anywhere inside the box to move" gesture. `apexPx` optionally extends
- * the box to a lob's arc peak. Returns null for effects with no free geometry
- * (man-mark) or when a text/timer bbox hasn't been measured yet.
+ * the box to a lob's arc peak. A static Man Marking snapshot uses its two saved
+ * feet; a legacy/live-only pair has no stored bounds. Returns null when a
+ * text/timer bbox hasn't been measured yet.
  */
 export function effectBoundsPx(
   effect: VfxEffect,
@@ -113,7 +118,6 @@ export function effectBoundsPx(
       pts.push(effect.start, effect.end)
       if (effect.kind === 'arrow' && effect.mid) pts.push(effect.mid)
       break
-    case 'carpetRect':
     case 'terrainLine':
       pts.push(effect.a, effect.b)
       break
@@ -167,7 +171,9 @@ export function effectBoundsPx(
         maxY: textBbox.y + textBbox.h,
       }
     case 'manMark':
-      return null
+      if (!effect.defenderCenter || !effect.attackerCenter) return null
+      pts.push(effect.defenderCenter, effect.attackerCenter)
+      break
   }
   if (pts.length === 0) return null
   const xs = pts.map(p => p[0] * dims.width)

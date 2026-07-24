@@ -10,7 +10,6 @@ const EXPECTED_KINDS: readonly VfxEffect['kind'][] = [
   'arrow',
   'arrow3d',
   'arc3d',
-  'carpetRect',
   'manMark',
   'linkedRings',
   'formationArea',
@@ -60,7 +59,6 @@ describe('TOOLS registry', () => {
 
   it('groups the merged Shapes and Analysis tools under Tactics', () => {
     const tacticsKinds: readonly VfxEffect['kind'][] = [
-      'carpetRect',
       'zone',
       'formationArea',
       'manMark',

@@ -1,10 +1,14 @@
 import type { FormationAreaEffect } from '../types'
+import { isDynamicEffect } from '../lib/effectClassify'
 import { resolveRingNodes, strokeRingChain } from './drawLinkedRings'
 import type { EffectDrawer } from './types'
 import {
   consecutiveDistanceSegments,
   drawSegmentDistanceLabels,
 } from './drawSegmentDistanceLabels'
+import { DYNAMIC_METRIC_LABEL_SCALE } from './drawDistanceLabel'
+import { colorWithAlpha } from '../lib/hexColor'
+import { TACTICAL_AREA_FILL_ALPHA } from '../lib/tacticalAreaStyle'
 
 /**
  * Formation area — a linked-ring chain (ring at each node + connecting line)
@@ -25,10 +29,10 @@ export const drawFormationArea: EffectDrawer<FormationAreaEffect> = (
     dctx.trackAnchorAt
   )
 
-  const fillOpacity = Math.min(...nodes.map(node => node.opacity))
-  if (nodes.length >= 3 && fillOpacity > 0) {
+  const resolvedOpacity = Math.min(...nodes.map(node => node.opacity))
+  if (nodes.length >= 3 && resolvedOpacity > 0) {
     ctx.save()
-    ctx.globalAlpha *= fillOpacity
+    ctx.globalAlpha *= resolvedOpacity
     ctx.beginPath()
     nodes.forEach((node, i) => {
       const x = node.center[0] * dims.width
@@ -37,13 +41,15 @@ export const drawFormationArea: EffectDrawer<FormationAreaEffect> = (
       else ctx.lineTo(x, y)
     })
     ctx.closePath()
-    ctx.fillStyle = effect.fill
+    ctx.fillStyle = colorWithAlpha(effect.color, TACTICAL_AREA_FILL_ALPHA)
     ctx.fill()
     ctx.restore()
   }
 
   strokeRingChain(ctx, nodes, effect.color, effect.radiusM, dctx)
   if (effect.showDistance) {
-    drawSegmentDistanceLabels(ctx, consecutiveDistanceSegments(nodes), dctx)
+    drawSegmentDistanceLabels(ctx, consecutiveDistanceSegments(nodes), dctx, {
+      labelScale: isDynamicEffect(effect) ? DYNAMIC_METRIC_LABEL_SCALE : 1,
+    })
   }
 }

@@ -92,7 +92,7 @@ function zone(id: string, points: readonly [number, number][]) {
     id,
     kind: 'zone' as const,
     points,
-    fill: '#fff',
+    color: '#fff',
     stroke: '#fff',
     strokeWidth: 2,
   }

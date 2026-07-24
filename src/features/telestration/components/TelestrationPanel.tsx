@@ -90,7 +90,6 @@ import { drawDetection } from '@/features/vfx/drawers/drawDetection'
 import { drawArrow } from '@/features/vfx/drawers/drawArrow'
 import { strokeFreeForm } from '@/features/vfx/drawers/drawFreeForm'
 import { drawArc3d } from '@/features/vfx/drawers/drawArc3d'
-import { drawCarpetRect } from '@/features/vfx/drawers/drawCarpetRect'
 import { drawDefenderPreview } from '@/features/vfx/drawers/drawManMark'
 import {
   fieldMToCanvas,
@@ -116,10 +115,20 @@ import {
   resolveRingCenters,
 } from '@/features/vfx/drawers/drawLinkedRings'
 import { chainFollowNodes } from '@/features/vfx/lib/chainFollow'
+import { zoneFollowVertices } from '@/features/vfx/lib/zoneFollow'
+import { TACTICAL_AREA_FILL_ALPHA } from '@/features/vfx/lib/tacticalAreaStyle'
+import { shouldShowFinishAuthoringHint } from '@/features/vfx/lib/authoringHint'
 import { drawFormationArea } from '@/features/vfx/drawers/drawFormationArea'
 import { drawTerrainLine } from '@/features/vfx/drawers/drawTerrainLine'
 import { drawMovePlayer } from '@/features/vfx/drawers/drawMovePlayer'
+import { drawTrackLockIndicators } from '@/features/vfx/drawers/drawTrackLockIndicator'
+import {
+  groundRingRadiusPx,
+  strokeGroundRing,
+} from '@/features/vfx/drawers/groundRing'
 import { hitTestEffects } from '@/features/vfx/lib/hitTest'
+import { hitTestVisionConeControlPoint } from '@/features/vfx/lib/visionConeControlPoints'
+import { ADJUSTMENT_HANDLE_HIT_RADIUS_PX } from '@/features/vfx/tools/selectionStyle'
 import {
   BURN_IN_QUALITY_SETTINGS,
   makeBurnInOverlayDir,
@@ -134,9 +143,11 @@ import type {
   MovePlayerEffect,
   Vec2Norm,
   VfxEffect,
+  ZoneEffect,
 } from '@/features/vfx/types'
 import {
-  holdAtSourceMs,
+  holdAtDisplayedFrame,
+  holdSourceMsForDisplayedFrame,
   isEffectVisibleInPresentation,
   normalizeHolds,
   presToSource,
@@ -192,7 +203,6 @@ const GROUND_EFFECT_KINDS: ReadonlySet<VfxEffect['kind']> = new Set([
   'arrow',
   'freeForm',
   'zone',
-  'carpetRect',
   'spotlight',
   'linkedRings',
   'formationArea',
@@ -415,8 +425,33 @@ function applyChainFollow(
   return nodes.some(n => n.trackId !== undefined)
 }
 
+/** Zone equivalent of chain follow: bind/release every polygon vertex instead
+ * of translating the whole area from its first point. */
+function applyZoneFollow(
+  effect: ZoneEffect,
+  detections: readonly Detection[] | undefined,
+  follow: boolean,
+  atMs: number | undefined,
+  trackAnchorAt?: (
+    trackId: number
+  ) => { feet: Vec2Norm; opacity: number } | null,
+  displayedPoints?: readonly Vec2Norm[]
+): boolean {
+  const next = zoneFollowVertices(
+    effect,
+    detections,
+    follow,
+    trackAnchorAt,
+    displayedPoints
+  )
+  useVfxStore
+    .getState()
+    .setZonePointTracks(effect.id, next.points, next.pointTrackIds, atMs)
+  return next.pointTrackIds.some(trackId => trackId !== null)
+}
+
 /** How long to wait for tracking frames to reach the panel before giving up on
- *  a chain bind. Binding runs the instant an AI job reports ready, which can
+ *  a multi-anchor bind. Binding runs the instant an AI job reports ready, which can
  *  beat the frames themselves into the detection buffer. */
 const CHAIN_BIND_TIMEOUT_MS = 3000
 
@@ -442,6 +477,35 @@ function bindChainWhenReady(
     const detections = detectionsNow()
     if (detections && detections.length > 0) {
       onDone(applyChainFollow(effect, detections, true, atMs))
+      return
+    }
+    if (Date.now() >= deadline) {
+      onDone(false)
+      return
+    }
+    window.setTimeout(attempt, 150)
+  }
+  attempt()
+}
+
+/** Wait for detections, then bind every Zone vertex to the player standing
+ * under it. This mirrors `bindChainWhenReady` for Formation Area. */
+function bindZoneWhenReady(
+  effectId: string,
+  detectionsNow: () => readonly Detection[] | undefined,
+  atMs: number | undefined,
+  onDone: (bound: boolean) => void
+): void {
+  const deadline = Date.now() + CHAIN_BIND_TIMEOUT_MS
+  const attempt = () => {
+    const effect = useVfxStore.getState().effects.find(e => e.id === effectId)
+    if (!effect || effect.kind !== 'zone') {
+      onDone(false)
+      return
+    }
+    const detections = detectionsNow()
+    if (detections && detections.length > 0) {
+      onDone(applyZoneFollow(effect, detections, true, atMs))
       return
     }
     if (Date.now() >= deadline) {
@@ -515,6 +579,7 @@ export function TelestrationPanel() {
   const preview = useVfxStore(s => s.preview)
   const zoneDraft = useVfxStore(s => s.zoneDraft)
   const linkedRingsDraft = useVfxStore(s => s.linkedRingsDraft)
+  const manMarkPendingDefenderId = useVfxStore(s => s.manMarkPendingDefenderId)
 
   const [pendingText, setPendingText] = useState<{
     pos: Vec2Norm
@@ -529,6 +594,9 @@ export function TelestrationPanel() {
     effectId: string
     phase: 'checking' | 'tracking'
   } | null>(null)
+  // Invalidates an async follow-readiness result when confirmation/delete
+  // closes the operation before the readiness probe returns.
+  const followRequestRef = useRef(0)
   const aiTrackingRunning = useTrackingStore(s => s.aiTracking.isRunning)
   const aiTrackingProgress = useTrackingStore(s => s.aiTracking.progress)
   const aiTrackingCurrentFrame = useTrackingStore(
@@ -555,7 +623,23 @@ export function TelestrationPanel() {
     const effect = store.effects.find(
       item => item.id === followPreparation.effectId
     )
-    if (effect && isChainEffect(effect)) {
+    if (effect?.kind === 'zone') {
+      store.setTool('select')
+      store.selectEffect(effect.id)
+      bindZoneWhenReady(
+        effect.id,
+        () =>
+          drawStateRef.current.getFrameAt(
+            overlayHandleRef.current?.video?.currentTime ?? 0
+          )?.detections,
+        currentSourceMs(),
+        bound => {
+          if (bound) void overlayHandleRef.current?.video?.play()
+          else toast.info(t('telestration.vfx.chainNeedsPlayers'))
+          overlayHandleRef.current?.tickOnce()
+        }
+      )
+    } else if (effect && isChainEffect(effect)) {
       store.setTool('select')
       store.selectEffect(effect.id)
       bindChainWhenReady(
@@ -729,10 +813,10 @@ export function TelestrationPanel() {
     getTrackAnchorAt,
   ])
 
-  // Endpoint/curve-handle drag state for the Select tool on an arrow.
+  // Editable control-point drag state for Arrow, Terrain Line and Vision Cone.
   const endpointDragRef = useRef<{
     effectId: string
-    which: 'start' | 'end' | 'mid'
+    which: 'start' | 'end' | 'mid' | 'apex' | 'left' | 'right'
   } | null>(null)
   // Lob height-handle drag state (drags the arc peak to change arcHeightM).
   const arcHeightDragRef = useRef<{ effectId: string } | null>(null)
@@ -780,6 +864,7 @@ export function TelestrationPanel() {
         vfx.effects.some(
           e =>
             ((e.kind === 'arrow' || e.kind === 'arc3d') && e.shine) ||
+            e.kind === 'zone' ||
             ('showDistance' in e && e.showDistance === true) ||
             // Move Player always borrows the Basic Arrow shine treatment.
             e.kind === 'movePlayer' ||
@@ -1291,14 +1376,20 @@ export function TelestrationPanel() {
   /** The paused frame's source ms (snapped to its frame PTS) when the video
    *  is paused — the hold anchor for draw-while-paused commits. Undefined
    *  while playing, so those commits stay whole-clip effects. */
-  const holdAtMsIfPaused = (): number | undefined => {
+  const holdAtMsIfPaused = useCallback((): number | undefined => {
     const video = overlayHandleRef.current?.video
     if (!video || !video.paused) return undefined
-    return snapMsToFramePts(
-      frameIndexRef.current,
-      Math.max(0, video.currentTime * 1000)
+    const sourceMs = Math.max(0, video.currentTime * 1000)
+    const index = frameIndexRef.current
+    // An early drawing can pre-date the asynchronous exact PTS index. Reuse a
+    // hold that resolves to the same displayed frame before returning the
+    // canonical PTS, so the index landing never splits one frame into two holds.
+    return holdSourceMsForDisplayedFrame(
+      useVfxStore.getState().holds,
+      index,
+      sourceMs
     )
-  }
+  }, [])
 
   /** Source ms of the frame on screen right now, paused or playing — the frame
    *  a follow binds on, so it tracks forward from here and not from 0. */
@@ -1442,7 +1533,8 @@ export function TelestrationPanel() {
         ? presCtx.activeHoldId
         : (holdPlaybackRef.current?.holdId ??
           (overlayHandleRef.current?.video?.paused
-            ? (holdAtSourceMs(holds, currentMs)?.id ?? null)
+            ? (holdAtDisplayedFrame(holds, frameIndexRef.current, currentMs)
+                ?.id ?? null)
             : null))
 
       // Progressive draw-in bookkeeping (live preview only; export renders
@@ -1450,6 +1542,7 @@ export function TelestrationPanel() {
       // so the hidden→visible edge can be detected against last frame's set.
       const revealNow = performance.now()
       const revealVisible = new Set<string>()
+      const revealByEffect = new Map<string, number>()
 
       // User-drawn VFX effects (E2-β/γ). Drawn in two passes so tracked
       // players/ball can occlude on-grass marks (arrows/lines/zones) yet float
@@ -1493,6 +1586,7 @@ export function TelestrationPanel() {
           }
           dctx.reveal = revealProgress(revealNow - startedAt)
         }
+        revealByEffect.set(effect.id, dctx.reveal)
         ctx.save()
         ctx.globalAlpha *= trackOpacity
         toolFor(drawEffect).draw(ctx, drawEffect, dctx)
@@ -1608,24 +1702,6 @@ export function TelestrationPanel() {
             },
             dctx
           )
-        } else if (preview.kind === 'carpetRect') {
-          const defaults = useVfxStore.getState().defaults
-          drawCarpetRect(
-            ctx,
-            {
-              id: 'preview',
-              kind: 'carpetRect',
-              a: preview.start,
-              b: preview.end,
-              fill: colorWithAlpha(
-                defaults.carpetRect.color,
-                defaults.carpetRect.fillAlpha
-              ),
-              stroke: colorWithAlpha(defaults.carpetRect.color, 0.95),
-              strokeWidth: 2,
-            },
-            dctx
-          )
         } else if (preview.kind === 'terrainLine') {
           drawTerrainLine(
             ctx,
@@ -1678,10 +1754,27 @@ export function TelestrationPanel() {
           selected &&
           selected.kind !== 'spotlight' &&
           !isDynamicEffect(selected) &&
-          (presCtx != null || revealVisible.has(selected.id))
+          (presCtx != null || revealVisible.has(selected.id)) &&
+          (!(
+            selected.kind === 'visionCone' || selected.kind === 'terrainLine'
+          ) ||
+            (revealByEffect.get(selected.id) ?? 1) >= 1)
         ) {
           drawSelectionOutline(ctx, selected, dctx, textBboxRef.current)
         }
+      }
+
+      // Authoring-only confirmation of player bindings. Resolve through the
+      // exact-time grace-aware anchor used by the effect itself; export passes
+      // `presCtx` and deliberately never receives these UI dots.
+      if (
+        !presCtx &&
+        (overlayHandleRef.current?.video?.paused ?? true) &&
+        selectedEffectId &&
+        revealVisible.has(selectedEffectId)
+      ) {
+        const selected = effects.find(effect => effect.id === selectedEffectId)
+        if (selected) drawTrackLockIndicators(ctx, selected, dctx)
       }
 
       // Zone draft preview — lower-opacity fill, vertex dots, dashed tail
@@ -1689,9 +1782,11 @@ export function TelestrationPanel() {
       if (zoneDraft && zoneDraft.points.length > 0) {
         const { defaults } = useVfxStore.getState()
         const draftHex = defaults.zone.color
-        const draftAlpha = defaults.zone.fillAlpha
-        const draftStroke = colorWithAlpha(draftHex, 0.95)
-        const draftFill = colorWithAlpha(draftHex, draftAlpha * 0.6)
+        const draftStroke = colorWithAlpha(defaults.zone.strokeColor, 0.95)
+        const draftFill = colorWithAlpha(
+          draftHex,
+          TACTICAL_AREA_FILL_ALPHA * 0.6
+        )
         strokeZone(
           ctx,
           {
@@ -1704,10 +1799,20 @@ export function TelestrationPanel() {
         )
         ctx.save()
         ctx.fillStyle = draftStroke
-        for (const p of zoneDraft.points) {
-          ctx.beginPath()
-          ctx.arc(p[0] * dims.width, p[1] * dims.height, 4, 0, Math.PI * 2)
-          ctx.fill()
+        for (const [index, p] of zoneDraft.points.entries()) {
+          if (zoneDraft.trackIds[index] !== null) {
+            strokeGroundRing(
+              ctx,
+              p[0] * dims.width,
+              p[1] * dims.height,
+              groundRingRadiusPx(p, 0.7, dctx),
+              defaults.zone.strokeColor
+            )
+          } else {
+            ctx.beginPath()
+            ctx.arc(p[0] * dims.width, p[1] * dims.height, 4, 0, Math.PI * 2)
+            ctx.fill()
+          }
         }
         ctx.restore()
         const last = zoneDraft.points[zoneDraft.points.length - 1]
@@ -1789,10 +1894,6 @@ export function TelestrationPanel() {
                 kind: 'formationArea',
                 nodes: linkedRingsDraft.nodes,
                 color: defaults.formationArea.color,
-                fill: colorWithAlpha(
-                  defaults.formationArea.color,
-                  defaults.formationArea.fillAlpha
-                ),
                 radiusM: defaults.linkedRings.radiusM,
                 ...(defaults.formationArea.showDistance
                   ? { showDistance: true }
@@ -1928,7 +2029,7 @@ export function TelestrationPanel() {
   }
 
   // Per-frame calibration on demand (for commit-time field capture on the
-  // carpet rectangle + grass-locked zones) — same source the draw loop uses.
+  // grass-locked zones) — same source the draw loop uses.
   const computeFrameCalibration = (): FieldCalibration | null => {
     const timeMs = Math.max(
       0,
@@ -2012,12 +2113,20 @@ export function TelestrationPanel() {
       } else if (pending === player.trackId) {
         store.setManMarkPendingDefender(null) // clicked same player → cancel
       } else {
+        const defender = dets?.find(detection => detection.trackId === pending)
+        if (!defender) {
+          toast.info(t('telestration.vfx.trackNeedsPlayer'))
+          return
+        }
         store.addEffect(
           {
             id: crypto.randomUUID(),
             kind: 'manMark',
             defenderTrackId: pending,
             attackerTrackId: player.trackId,
+            tracking: false,
+            defenderCenter: detectionFeet(defender),
+            attackerCenter: detectionFeet(player),
             ...(store.defaults.manMark.showDistance
               ? { showDistance: true }
               : {}),
@@ -2081,7 +2190,6 @@ export function TelestrationPanel() {
     if (
       selectedTool === 'arrow' ||
       selectedTool === 'arc3d' ||
-      selectedTool === 'carpetRect' ||
       selectedTool === 'terrainLine'
     ) {
       const start = toNormalized(e)
@@ -2142,7 +2250,15 @@ export function TelestrationPanel() {
       return
     }
     if (selectedTool === 'zone') {
-      useVfxStore.getState().addZonePoint(toNormalized(e))
+      const point = toNormalized(e)
+      const detections = drawStateRef.current.getFrameAt(
+        overlayHandleRef.current?.video?.currentTime ?? 0
+      )?.detections
+      const player = detections ? hitTestPlayerAt(detections, point) : null
+      useVfxStore
+        .getState()
+        .addZonePoint(player ? detectionFeet(player) : point, player?.trackId)
+      overlayHandleRef.current?.tickOnce()
       return
     }
     if (selectedTool === 'select') {
@@ -2195,8 +2311,7 @@ export function TelestrationPanel() {
           const ey = (point[1] - end[1]) * dimsApprox.height
           const sd = Math.hypot(sx, sy)
           const ed = Math.hypot(ex, ey)
-          const HANDLE_HIT_CSS = 14
-          if (sd < HANDLE_HIT_CSS && sd <= ed) {
+          if (sd < ADJUSTMENT_HANDLE_HIT_RADIUS_PX && sd <= ed) {
             endpointDragRef.current = {
               effectId: selected.id,
               which: 'start',
@@ -2204,15 +2319,15 @@ export function TelestrationPanel() {
             e.currentTarget.setPointerCapture(e.pointerId)
             return
           }
-          if (ed < HANDLE_HIT_CSS) {
+          if (ed < ADJUSTMENT_HANDLE_HIT_RADIUS_PX) {
             endpointDragRef.current = { effectId: selected.id, which: 'end' }
             e.currentTarget.setPointerCapture(e.pointerId)
             return
           }
-          // Curve handle (diamond): dragging bends the shaft by moving the
-          // quadratic control point. The handle rides the animation delta
-          // for keyframed arrows, matching where drawSelection paints it.
-          // Wavy (dribble) arrows have no curve handle.
+          // Curve handle: dragging its compact circle bends the shaft by moving
+          // the quadratic control point. It rides the animation delta for
+          // keyframed arrows, matching where drawSelection paints it. Wavy
+          // (Dribble) arrows have no curve handle.
           if (!selected.wavy) {
             const [smx, smy] = arrowMidHandle(selected)
             const mnx =
@@ -2225,7 +2340,7 @@ export function TelestrationPanel() {
               (point[0] - mnx) * dimsApprox.width,
               (point[1] - mny) * dimsApprox.height
             )
-            if (md < HANDLE_HIT_CSS) {
+            if (md < ADJUSTMENT_HANDLE_HIT_RADIUS_PX) {
               endpointDragRef.current = { effectId: selected.id, which: 'mid' }
               e.currentTarget.setPointerCapture(e.pointerId)
               return
@@ -2234,19 +2349,22 @@ export function TelestrationPanel() {
         }
         // Lob (arc3d): launch/landing endpoint handles, then the height handle.
         if (selected && selected.kind === 'arc3d') {
-          const HANDLE_HIT_CSS = 14
           const sxp = selected.start[0] * dimsApprox.width
           const syp = selected.start[1] * dimsApprox.height
           const exp = selected.end[0] * dimsApprox.width
           const eyp = selected.end[1] * dimsApprox.height
           const ppx = point[0] * dimsApprox.width
           const ppy = point[1] * dimsApprox.height
-          if (Math.hypot(ppx - sxp, ppy - syp) < HANDLE_HIT_CSS) {
+          if (
+            Math.hypot(ppx - sxp, ppy - syp) < ADJUSTMENT_HANDLE_HIT_RADIUS_PX
+          ) {
             endpointDragRef.current = { effectId: selected.id, which: 'start' }
             e.currentTarget.setPointerCapture(e.pointerId)
             return
           }
-          if (Math.hypot(ppx - exp, ppy - eyp) < HANDLE_HIT_CSS) {
+          if (
+            Math.hypot(ppx - exp, ppy - eyp) < ADJUSTMENT_HANDLE_HIT_RADIUS_PX
+          ) {
             endpointDragRef.current = { effectId: selected.id, which: 'end' }
             e.currentTarget.setPointerCapture(e.pointerId)
             return
@@ -2261,7 +2379,7 @@ export function TelestrationPanel() {
           )
           if (apex) {
             const hd = Math.hypot(ppx - apex.apex[0], ppy - apex.apex[1])
-            if (hd < 16) {
+            if (hd < ADJUSTMENT_HANDLE_HIT_RADIUS_PX) {
               arcHeightDragRef.current = { effectId: selected.id }
               e.currentTarget.setPointerCapture(e.pointerId)
               return
@@ -2273,7 +2391,6 @@ export function TelestrationPanel() {
         // field position projected through the current calibration) so the
         // handles sit on the visible line even after a camera pan.
         if (selected && selected.kind === 'terrainLine') {
-          const HANDLE_HIT_CSS = 14
           const calib = computeFrameCalibration()
           const src = sourceDimsRef.current
           const drawnPx = (
@@ -2295,13 +2412,33 @@ export function TelestrationPanel() {
           const [bxp, byp] = drawnPx(selected.b, selected.bField)
           const ppx = point[0] * dimsApprox.width
           const ppy = point[1] * dimsApprox.height
-          if (Math.hypot(ppx - axp, ppy - ayp) < HANDLE_HIT_CSS) {
+          if (
+            Math.hypot(ppx - axp, ppy - ayp) < ADJUSTMENT_HANDLE_HIT_RADIUS_PX
+          ) {
             endpointDragRef.current = { effectId: selected.id, which: 'start' }
             e.currentTarget.setPointerCapture(e.pointerId)
             return
           }
-          if (Math.hypot(ppx - bxp, ppy - byp) < HANDLE_HIT_CSS) {
+          if (
+            Math.hypot(ppx - bxp, ppy - byp) < ADJUSTMENT_HANDLE_HIT_RADIUS_PX
+          ) {
             endpointDragRef.current = { effectId: selected.id, which: 'end' }
+            e.currentTarget.setPointerCapture(e.pointerId)
+            return
+          }
+        }
+        // Vision Cone: all three persisted vertices are independently
+        // adjustable after creation. Keep a generous invisible hit target even
+        // though the visible circles are intentionally compact.
+        if (selected && selected.kind === 'visionCone') {
+          const which = hitTestVisionConeControlPoint(
+            selected,
+            point,
+            dimsApprox,
+            ADJUSTMENT_HANDLE_HIT_RADIUS_PX
+          )
+          if (which) {
+            endpointDragRef.current = { effectId: selected.id, which }
             e.currentTarget.setPointerCapture(e.pointerId)
             return
           }
@@ -2441,6 +2578,17 @@ export function TelestrationPanel() {
       const point = toNormalized(e)
       const eff = effects.find(x => x.id === drag.effectId)
       if (!eff) return
+      if (
+        eff.kind === 'visionCone' &&
+        (drag.which === 'apex' ||
+          drag.which === 'left' ||
+          drag.which === 'right')
+      ) {
+        useVfxStore
+          .getState()
+          .updateEffect<'visionCone'>(eff.id, { [drag.which]: point })
+        return
+      }
       // Lob endpoints translate directly (no keyframes / curve on arc3d).
       if (
         eff.kind === 'arc3d' &&
@@ -2471,6 +2619,7 @@ export function TelestrationPanel() {
         writeArrowMid(eff, point, currentMs)
         return
       }
+      if (drag.which !== 'start' && drag.which !== 'end') return
       writeArrowEndpoint(eff, drag.which, point, currentMs)
       return
     }
@@ -2549,7 +2698,6 @@ export function TelestrationPanel() {
     if (
       (selectedTool === 'arrow' ||
         selectedTool === 'arc3d' ||
-        selectedTool === 'carpetRect' ||
         selectedTool === 'terrainLine') &&
       arrowDragRef.current
     ) {
@@ -2607,19 +2755,11 @@ export function TelestrationPanel() {
         if (ok) pointsField = pts
       }
       // Zone drawn while paused joins/creates the freeze-frame hold there.
-      const video = overlayHandleRef.current?.video
-      const holdAtMs =
-        video && video.paused
-          ? snapMsToFramePts(
-              frameIndexRef.current,
-              Math.max(0, video.currentTime * 1000)
-            )
-          : undefined
-      useVfxStore.getState().commitZone(pointsField, holdAtMs)
+      useVfxStore.getState().commitZone(pointsField, holdAtMsIfPaused())
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [selectedTool, calibrationRef])
+  }, [selectedTool, calibrationRef, holdAtMsIfPaused])
 
   // Ring-chain modes: Enter commits the chain — linked rings (≥2 nodes) or a
   // filled formation area (≥3). Esc handling is unified in the tool-Esc effect
@@ -2635,21 +2775,14 @@ export function TelestrationPanel() {
       const tag = target?.tagName
       if (tag === 'INPUT' || tag === 'TEXTAREA') return
       e.preventDefault()
-      const video = overlayHandleRef.current?.video
-      const holdAtMs =
-        video && video.paused
-          ? snapMsToFramePts(
-              frameIndexRef.current,
-              Math.max(0, video.currentTime * 1000)
-            )
-          : undefined
       const store = useVfxStore.getState()
+      const holdAtMs = holdAtMsIfPaused()
       if (selectedTool === 'formationArea') store.commitFormationArea(holdAtMs)
       else store.commitLinkedRings(holdAtMs)
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [selectedTool])
+  }, [selectedTool, holdAtMsIfPaused])
 
   // Select mode: Delete/Backspace removes the highlighted effect. Esc is
   // handled by the unified tool-Esc effect below. Skip when typing in an
@@ -2883,7 +3016,6 @@ export function TelestrationPanel() {
     if (
       selectedTool !== 'arrow' &&
       selectedTool !== 'arc3d' &&
-      selectedTool !== 'carpetRect' &&
       selectedTool !== 'terrainLine'
     )
       return
@@ -2930,36 +3062,6 @@ export function TelestrationPanel() {
           dashed: lob.dashed,
           ...(lob.shine ? { shine: lob.shine } : {}),
           ...(lob.showDistance ? { showDistance: true } : {}),
-        },
-        holdOpts
-      )
-      return
-    }
-    if (committingTool === 'carpetRect') {
-      const { defaults } = useVfxStore.getState()
-      // Capture pitch-metre corners (when calibrated) to grass-lock the rect.
-      const calib = computeFrameCalibration()
-      const src = sourceDimsRef.current
-      let aField: [number, number] | undefined
-      let bField: [number, number] | undefined
-      if (calib && src && src.width > 0 && src.height > 0) {
-        const homography = calib.homography as unknown as Homography
-        aField = normToFieldM(start, homography, src) ?? undefined
-        bField = normToFieldM(end, homography, src) ?? undefined
-      }
-      useVfxStore.getState().addEffect(
-        {
-          id: crypto.randomUUID(),
-          kind: 'carpetRect',
-          a: start,
-          b: end,
-          ...(aField && bField ? { aField, bField } : {}),
-          fill: colorWithAlpha(
-            defaults.carpetRect.color,
-            defaults.carpetRect.fillAlpha
-          ),
-          stroke: colorWithAlpha(defaults.carpetRect.color, 0.95),
-          strokeWidth: 2,
         },
         holdOpts
       )
@@ -3014,7 +3116,7 @@ export function TelestrationPanel() {
           kind: 'text',
           pos: pendingText.pos,
           text: trimmed,
-          color: defaults.color,
+          color: defaults.text.color,
           fontSize: defaults.text.fontSize,
         },
         { holdAtMs: holdAtMsIfPaused() }
@@ -3161,11 +3263,19 @@ export function TelestrationPanel() {
 
   const handleConfirmSelected = () => {
     setTrackPickHint(false)
-    useVfxStore.getState().selectEffect(null)
+    setFollowPreparation(null)
+    followRequestRef.current += 1
+    const store = useVfxStore.getState()
+    store.setTool('select')
+    // Confirmation completes this operation. Clearing selection immediately
+    // removes its floating action row and authoring-only foot-lock dots.
+    store.selectEffect(null)
   }
   const handleDeleteSelected = () => {
     if (!selectedEffectId) return
     setTrackPickHint(false)
+    setFollowPreparation(null)
+    followRequestRef.current += 1
     useVfxStore.getState().removeEffect(selectedEffectId)
     useVfxStore.getState().selectEffect(null)
   }
@@ -3173,6 +3283,52 @@ export function TelestrationPanel() {
   // player pick. Pressing the button on an already-bound effect unbinds it.
   const handleTrackSelected = () => {
     if (!selectedEffectId || !selectedEffect) return
+    if (selectedEffect.kind === 'manMark') {
+      const video = overlayHandleRef.current?.video
+      if (!video) return
+      const sourceMs = Math.max(0, video.currentTime * 1000)
+      const frame = drawStateRef.current.getFrameAt(video.currentTime)
+      const feetAt = (trackId: number): Vec2Norm | undefined => {
+        const exact = getTrackAnchorAt(video.currentTime, trackId)?.feet
+        if (exact) return exact
+        const detection = frame?.detections.find(
+          candidate => candidate.trackId === trackId
+        )
+        return detection ? detectionFeet(detection) : undefined
+      }
+      const defenderCenter = feetAt(selectedEffect.defenderTrackId)
+      const attackerCenter = feetAt(selectedEffect.attackerTrackId)
+
+      if (isDynamicEffect(selectedEffect)) {
+        if (!defenderCenter || !attackerCenter) {
+          toast.info(t('telestration.vfx.trackNeedsPlayer'))
+          return
+        }
+        video.pause()
+        useVfxStore
+          .getState()
+          .setManMarkTracking(
+            selectedEffect.id,
+            false,
+            { defenderCenter, attackerCenter },
+            sourceMs
+          )
+      } else {
+        useVfxStore.getState().setManMarkTracking(
+          selectedEffect.id,
+          true,
+          {
+            defenderCenter: selectedEffect.defenderCenter,
+            attackerCenter: selectedEffect.attackerCenter,
+          },
+          sourceMs
+        )
+        void video.play()
+      }
+      setTrackPickHint(false)
+      overlayHandleRef.current?.tickOnce()
+      return
+    }
     if (selectedEffect.kind === 'timer') {
       const sourceMs = Math.max(
         0,
@@ -3185,7 +3341,27 @@ export function TelestrationPanel() {
       overlayHandleRef.current?.tickOnce()
       return
     }
-    if (isChainEffect(selectedEffect)) {
+    if (selectedEffect.kind === 'zone') {
+      if (isDynamicEffect(selectedEffect)) {
+        const video = overlayHandleRef.current?.video
+        const detections = drawStateRef.current.getFrameAt(
+          video?.currentTime ?? 0
+        )?.detections
+        applyZoneFollow(
+          selectedEffect,
+          detections,
+          false,
+          currentSourceMs(),
+          trackId => getTrackAnchorAt(video?.currentTime ?? 0, trackId)
+        )
+        setTrackPickHint(false)
+        setFollowPreparation(null)
+        overlayHandleRef.current?.tickOnce()
+        return
+      }
+      // A static Zone follows the same preparation path as Formation Area,
+      // then every vertex binds independently.
+    } else if (isChainEffect(selectedEffect)) {
       // A chain is dynamic as soon as one node is pinned, so the toggle's "off"
       // state releases every node at once.
       if (isDynamicEffect(selectedEffect)) {
@@ -3215,6 +3391,7 @@ export function TelestrationPanel() {
     if (followPreparation) return
 
     const effectId = selectedEffect.id
+    const requestId = ++followRequestRef.current
     setTrackPickHint(false)
     setFollowPreparation({ effectId, phase: 'checking' })
     void (async () => {
@@ -3230,6 +3407,7 @@ export function TelestrationPanel() {
           videoId: selectedVideoId,
           videoPath: selectedClip.path,
         })
+        if (followRequestRef.current !== requestId) return
         if (readiness.status === 'ready') {
           const store = useVfxStore.getState()
           const effect = store.effects.find(e => e.id === effectId)
@@ -3239,6 +3417,23 @@ export function TelestrationPanel() {
           }
           store.setTool('select')
           store.selectEffect(effectId)
+          if (effect.kind === 'zone') {
+            bindZoneWhenReady(
+              effect.id,
+              () =>
+                drawStateRef.current.getFrameAt(
+                  overlayHandleRef.current?.video?.currentTime ?? 0
+                )?.detections,
+              currentSourceMs(),
+              bound => {
+                if (bound) void overlayHandleRef.current?.video?.play()
+                else toast.info(t('telestration.vfx.chainNeedsPlayers'))
+                overlayHandleRef.current?.tickOnce()
+              }
+            )
+            setFollowPreparation(null)
+            return
+          }
           if (isChainEffect(effect)) {
             // Pin each node to whoever stands under it; a chain drawn on empty
             // grass has nothing to follow, so say so instead of arming a pick
@@ -3286,6 +3481,7 @@ export function TelestrationPanel() {
         )
         setFollowPreparation(null)
       } catch (error) {
+        if (followRequestRef.current !== requestId) return
         toast.error(t('telestration.vfx.trackFailed'), {
           description: error instanceof Error ? error.message : String(error),
         })
@@ -3379,9 +3575,14 @@ export function TelestrationPanel() {
                             : undefined
                         }
                       />
-                      {zoneDraft && zoneDraft.points.length > 0 && (
+                      {shouldShowFinishAuthoringHint(
+                        selectedTool,
+                        zoneDraft?.points.length ?? 0,
+                        linkedRingsDraft?.nodes.length ?? 0,
+                        manMarkPendingDefenderId !== null
+                      ) && (
                         <div className="pointer-events-none absolute top-4 left-1/2 -translate-x-1/2 rounded bg-zinc-900/85 px-3 py-1 text-xs text-zinc-200 shadow">
-                          {t('telestration.vfx.finishZone')}
+                          {t('telestration.vfx.finishMultiPoint')}
                         </div>
                       )}
                       {showTrackHint && (
@@ -3487,7 +3688,7 @@ export function TelestrationPanel() {
               top: pendingText.clientY - 14,
               zIndex: 50,
             }}
-            className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-sm text-zinc-100 shadow-lg outline-none focus:border-amber-400"
+            className="rounded border border-sky-500/60 bg-zinc-900 px-2 py-1 text-sm text-zinc-100 shadow-lg shadow-sky-950/30 outline-none focus:border-sky-400 focus:ring-1 focus:ring-sky-500/30"
           />
         )}
 

@@ -1094,7 +1094,7 @@ export type CaptureSource =
  * no HTTP-header surface.
  */
 { type: "NetworkStream"; url: string; headers?: Partial<{ [key in string]: string }> | null }
-export type CodeButton = { id: string; label: string; color: string; x: number; y: number; width: number; height: number; category: string; subcategory: string | null; parentId: string | null; shortcut: string | null; zIndex: number }
+export type CodeButton = { id: string; label: string; color: string; x: number; y: number; width: number; height: number; category: string; subcategory: string | null; parentId: string | null; shortcut: string | null; zIndex: number; buttonType?: string | null }
 export type CodeWindowLayout = { version: string; buttons: CodeButton[] }
 /**
  * Input for creating a new annotation

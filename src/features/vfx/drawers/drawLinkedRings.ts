@@ -1,4 +1,5 @@
 import type { Detection, LinkedRingNode, Vec2Norm } from '../types'
+import { isDynamicEffect } from '../lib/effectClassify'
 import { feetOfTrack } from '../lib/trackAnchor'
 import type { DrawContext } from './types'
 import { groundRingRadiusPx, strokeGroundRing } from './groundRing'
@@ -8,6 +9,7 @@ import {
   consecutiveDistanceSegments,
   drawSegmentDistanceLabels,
 } from './drawSegmentDistanceLabels'
+import { DYNAMIC_METRIC_LABEL_SCALE } from './drawDistanceLabel'
 
 /** Connecting-line colour — white for contrast against grass and kit, matching
  *  the reference look (red rings joined by a white line). */
@@ -142,6 +144,8 @@ export const drawLinkedRings: EffectDrawer<LinkedRingsEffect> = (
   )
   strokeRingChain(ctx, nodes, effect.color, effect.radiusM, dctx)
   if (effect.showDistance) {
-    drawSegmentDistanceLabels(ctx, consecutiveDistanceSegments(nodes), dctx)
+    drawSegmentDistanceLabels(ctx, consecutiveDistanceSegments(nodes), dctx, {
+      labelScale: isDynamicEffect(effect) ? DYNAMIC_METRIC_LABEL_SCALE : 1,
+    })
   }
 }

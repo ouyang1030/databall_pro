@@ -16,6 +16,8 @@ pub struct CodeButton {
     pub parent_id: Option<String>,
     pub shortcut: Option<String>,
     pub z_index: i32,
+    #[serde(default)]
+    pub button_type: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Type, Clone)]

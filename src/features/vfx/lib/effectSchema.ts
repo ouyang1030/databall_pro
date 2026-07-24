@@ -19,7 +19,6 @@ import type {
   Arc3dEffect,
   Arrow3dEffect,
   ArrowEffect,
-  CarpetRectEffect,
   ArrowKeyframe,
   ArrowStyle,
   HoldSegment,
@@ -249,10 +248,12 @@ function parseMovePlayer(o: Record<string, unknown>): MovePlayerEffect | null {
 
 function parseZone(o: Record<string, unknown>): ZoneEffect | null {
   if (
+    o.trackId !== undefined ||
+    o.fill !== undefined ||
     !Array.isArray(o.points) ||
     o.points.length < 1 ||
     !o.points.every(isVec2Norm) ||
-    !isString(o.fill) ||
+    !isString(o.color) ||
     !isString(o.stroke) ||
     !isFiniteNumber(o.strokeWidth)
   ) {
@@ -268,22 +269,25 @@ function parseZone(o: Record<string, unknown>): ZoneEffect | null {
       return null
     }
   }
-  return o as unknown as ZoneEffect
-}
-
-function parseCarpetRect(o: Record<string, unknown>): CarpetRectEffect | null {
-  if (
-    !isVec2Norm(o.a) ||
-    !isVec2Norm(o.b) ||
-    !isString(o.fill) ||
-    !isString(o.stroke) ||
-    !isFiniteNumber(o.strokeWidth)
-  ) {
+  if (o.pointTrackIds !== undefined) {
+    if (
+      !Array.isArray(o.pointTrackIds) ||
+      o.pointTrackIds.length !== o.points.length ||
+      !o.pointTrackIds.every(
+        trackId =>
+          trackId === null ||
+          (isFiniteNumber(trackId) && Number.isInteger(trackId))
+      )
+    ) {
+      return null
+    }
+  }
+  if (o.shineColor !== undefined && !isString(o.shineColor)) return null
+  if (o.showDistance !== undefined && typeof o.showDistance !== 'boolean') {
     return null
   }
-  if (o.aField !== undefined && !isVec2Norm(o.aField)) return null
-  if (o.bField !== undefined && !isVec2Norm(o.bField)) return null
-  return o as unknown as CarpetRectEffect
+  if (o.showArea !== undefined && typeof o.showArea !== 'boolean') return null
+  return o as unknown as ZoneEffect
 }
 
 function parseManMark(o: Record<string, unknown>): ManMarkEffect | null {
@@ -294,6 +298,19 @@ function parseManMark(o: Record<string, unknown>): ManMarkEffect | null {
     return null
   }
   if (o.showDistance !== undefined && typeof o.showDistance !== 'boolean') {
+    return null
+  }
+  if (o.tracking !== undefined && typeof o.tracking !== 'boolean') return null
+  if (o.defenderCenter !== undefined && !isVec2Norm(o.defenderCenter)) {
+    return null
+  }
+  if (o.attackerCenter !== undefined && !isVec2Norm(o.attackerCenter)) {
+    return null
+  }
+  if (
+    o.tracking === false &&
+    (!isVec2Norm(o.defenderCenter) || !isVec2Norm(o.attackerCenter))
+  ) {
     return null
   }
   return o as unknown as ManMarkEffect
@@ -336,10 +353,10 @@ function parseFormationArea(
   o: Record<string, unknown>
 ): FormationAreaEffect | null {
   if (
+    o.fill !== undefined ||
     !Array.isArray(o.nodes) ||
     o.nodes.length < 3 ||
     !isString(o.color) ||
-    !isString(o.fill) ||
     !isFiniteNumber(o.radiusM)
   ) {
     return null
@@ -444,7 +461,6 @@ const PARSERS: {
   magnifier: parseMagnifier,
   arrow3d: parseArrow3d,
   arc3d: parseArc3d,
-  carpetRect: parseCarpetRect,
   manMark: parseManMark,
   spotlight: parseSpotlight,
   linkedRings: parseLinkedRings,

@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Databallpro",
+  "productName": "DataballPro",
   "version": "0.2.0",
   "identifier": "com.databallpro.app",
   "build": {
@@ -13,7 +13,7 @@
   "app": {
     "windows": [
       {
-        "title": "databallpro",
+        "title": "DataballPro",
         "width": 1280,
         "height": 800,
         "minWidth": 1024,

@@ -81,7 +81,6 @@ export type VfxToolKind =
   | 'magnifier'
   | 'arrow3d'
   | 'arc3d'
-  | 'carpetRect'
   | 'manMark'
   | 'spotlight'
   | 'linkedRings'
@@ -228,6 +227,12 @@ export interface ZoneEffect extends VfxEffectBase {
   /** Polygon vertices in draw order. ≥ 3 points for a closed shape. */
   points: readonly Vec2Norm[]
   /**
+   * Optional player binding for each polygon vertex. A numeric entry makes
+   * that vertex follow the detected player's feet; `null` leaves the matching
+   * point static. The array is aligned 1:1 with `points`.
+   */
+  pointTrackIds?: readonly (number | null)[]
+  /**
    * Optional pitch-metre coordinates of the vertices, captured at draw time
    * when the clip was calibrated. When present (and the clip is calibrated), the
    * zone is projected field→image each frame so it stays glued to the same grass
@@ -235,9 +240,16 @@ export interface ZoneEffect extends VfxEffectBase {
    * screen-space `points`.
    */
   pointsField?: readonly (readonly [number, number])[]
-  fill: string
+  /** Base fill colour. Rendering always applies the shared tactical-area alpha. */
+  color: string
   stroke: string
   strokeWidth: number
+  /** Colour of the forced clockwise perimeter shine. */
+  shineColor?: string
+  /** Show calibrated distance labels for all closed perimeter edges. */
+  showDistance?: boolean
+  /** Show the calibrated resolved polygon area in square metres. */
+  showArea?: boolean
 }
 
 /**
@@ -306,29 +318,6 @@ export interface Arc3dEffect extends VfxEffectBase {
 }
 
 /**
- * Rectangle lying flat on the pitch — a pressing zone / channel / defensive
- * block painted on the grass. The two drag corners are field-axis-aligned
- * opposite corners; the drawer builds the 4-corner rectangle in pitch metres and
- * projects field→image, so it appears as a grass-hugging trapezoid with correct
- * perspective. `aField` / `bField` (captured when calibrated) lock it to the
- * grass under camera motion; without them the drawer derives the field corners
- * live from the screen corners, and with no calibration falls back to a plain
- * screen rectangle so it stays visible.
- */
-export interface CarpetRectEffect extends VfxEffectBase {
-  kind: 'carpetRect'
-  /** Screen (normalized) drag corners — fallback + hit-test baseline. */
-  a: Vec2Norm
-  b: Vec2Norm
-  /** Pitch-metre corners captured at commit when the clip was calibrated. */
-  aField?: readonly [number, number]
-  bField?: readonly [number, number]
-  fill: string
-  stroke: string
-  strokeWidth: number
-}
-
-/**
  * Man-marking pair — visualises a defender assigned to an attacker. Binds two
  * ByteTrack ids: the defender (clicked first, blue halo) and the attacker
  * (clicked second, red halo), with a connecting line. Every frame the drawer
@@ -341,6 +330,15 @@ export interface ManMarkEffect extends VfxEffectBase {
   defenderTrackId: number
   /** Attacker (marked) — clicked second, red halo. */
   attackerTrackId: number
+  /**
+   * Whether both endpoints resolve from their live tracks. Missing means true
+   * so Man Marking records saved before static snapshots existed keep their
+   * original dynamic behaviour.
+   */
+  tracking?: boolean
+  /** Static foot snapshots used while `tracking === false`. */
+  defenderCenter?: Vec2Norm
+  attackerCenter?: Vec2Norm
   /** Show the calibrated defender-to-attacker ground distance. */
   showDistance?: boolean
 }
@@ -406,8 +404,6 @@ export interface FormationAreaEffect extends VfxEffectBase {
   nodes: readonly LinkedRingNode[]
   /** Ring + connecting-line colour. */
   color: string
-  /** Translucent fill of the enclosed polygon. */
-  fill: string
   /** Per-node ring radius in pitch metres. */
   radiusM: number
   /** Show calibrated distances for the N−1 visible consecutive connectors. */
@@ -522,7 +518,6 @@ export type VfxEffect =
   | MagnifierEffect
   | Arrow3dEffect
   | Arc3dEffect
-  | CarpetRectEffect
   | ManMarkEffect
   | SpotlightEffect
   | LinkedRingsEffect

@@ -51,7 +51,7 @@ export function hitTestVisiblePlayerAt(
 }
 
 /** The effect's primary anchor point — the one pinned to the player's feet when
- *  the effect follows a track. Null for a malformed zone (no vertices). */
+ * the effect follows a single track. Multi-anchor shapes return null. */
 export function primaryAnchor(e: VfxEffect): Vec2Norm | null {
   switch (e.kind) {
     case 'arrow':
@@ -60,14 +60,12 @@ export function primaryAnchor(e: VfxEffect): Vec2Norm | null {
       return e.start
     case 'text':
       return e.pos
-    case 'carpetRect':
     case 'terrainLine':
       return e.a
     case 'magnifier':
     case 'spotlight':
       return e.center
     case 'zone':
-      return e.points[0] ?? null
     case 'freeForm':
     case 'timer':
     case 'movePlayer':
@@ -86,7 +84,7 @@ export function primaryAnchor(e: VfxEffect): Vec2Norm | null {
  * (a player's ground-contact point), preserving shape and size — this is how a
  * bound effect "follows" a player each frame without mutating the stored pose.
  * A keyframed arrow drops its keyframes in the copy so the track drives position
- * instead of the animation. Null when the effect has no anchor (empty zone).
+ * instead of the animation. Null when the effect has no single anchor.
  */
 export function anchorEffectToFeet(
   effect: VfxEffect,
@@ -111,7 +109,6 @@ export function anchorEffectToFeet(
       return { ...effect, start: shift(effect.start), end: shift(effect.end) }
     case 'text':
       return { ...effect, pos: shift(effect.pos) }
-    case 'carpetRect':
     case 'terrainLine':
       // Following a player drops the grass-lock (field coords) and rides the
       // screen points so the shape tracks the moving detection.
@@ -126,7 +123,6 @@ export function anchorEffectToFeet(
     case 'spotlight':
       return { ...effect, center: shift(effect.center) }
     case 'zone':
-      return { ...effect, points: effect.points.map(shift) }
     case 'freeForm':
     case 'timer':
     case 'movePlayer':

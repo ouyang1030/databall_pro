@@ -19,7 +19,7 @@ export function WelcomeScreen() {
       <div className="w-full max-w-lg px-6">
         {/* Header */}
         <div className="text-center mb-8">
-          <h1 className="text-2xl font-semibold text-zinc-100">
+          <h1 className="text-3xl font-bold tracking-tight text-zinc-100">
             {t('welcome.title')}
           </h1>
           <p className="text-sm text-zinc-500 mt-1">{t('welcome.subtitle')}</p>

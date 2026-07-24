@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, act } from '@testing-library/react'
 import { TimelineClip } from './TimelineClip'
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
+import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
 import { useProjectStore } from '@/shared/stores/projectStore'
 import type { Annotation } from '@/lib/bindings'
 
@@ -217,5 +218,54 @@ describe('TimelineClip drag interactions', () => {
     if (!call) throw new Error('expected updateAnnotation call')
     expect(call[1].startFrame).toBe(0)
     expect(call[1].endFrame).toBeGreaterThan(0) // window preserved
+  })
+
+  it('correctly matches button color by category + label when duplicate labels exist across categories', () => {
+    useCodeWindowStore.setState({
+      layout: {
+        version: '1.0',
+        buttons: [
+          {
+            id: 'b1',
+            category: 'Attacking',
+            subcategory: null,
+            label: 'Foul',
+            color: '#FF0000',
+            x: 0,
+            y: 0,
+            width: 10,
+            height: 10,
+            parentId: null,
+            shortcut: null,
+            zIndex: 1,
+          },
+          {
+            id: 'b2',
+            category: 'Defending',
+            subcategory: null,
+            label: 'Foul',
+            color: '#0000FF',
+            x: 10,
+            y: 0,
+            width: 10,
+            height: 10,
+            parentId: null,
+            shortcut: null,
+            zIndex: 1,
+          },
+        ],
+      },
+    })
+
+    const defendingFoulAnnotation: Annotation = {
+      ...baseAnnotation,
+      id: 'a-defending',
+      category: 'Defending',
+      label: 'Foul',
+    }
+
+    renderClip(defendingFoulAnnotation)
+    const clip = screen.getByTitle(/Foul \(100/)
+    expect(clip).toHaveStyle({ backgroundColor: '#0000FF' })
   })
 })

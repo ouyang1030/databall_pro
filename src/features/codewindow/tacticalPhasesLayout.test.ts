@@ -19,8 +19,8 @@ describe('TACTICAL_PHASES_LAYOUT', () => {
     expect(TACTICAL_PHASES_LAYOUT.version).toBe('1.0')
   })
 
-  it('has exactly 48 buttons', () => {
-    expect(buttons.length).toBe(48)
+  it('has exactly 70 buttons', () => {
+    expect(buttons.length).toBe(70)
   })
 
   it('contains the four core main phases (1st Level)', () => {
@@ -37,10 +37,10 @@ describe('TACTICAL_PHASES_LAYOUT', () => {
       b => b.category === 'Defending Transition'
     ).length
 
-    expect(attackingCount).toBe(15) // Build Up (1+4) + Progression (1+4) + Creation (1+4)
-    expect(attackingTransCount).toBe(9) // Counterpressing (1+3) + Delay and recovery (1+4)
-    expect(defendingCount).toBe(15) // Low Block (1+4) + Mid Block (1+4) + High Block (1+4)
-    expect(defendingTransCount).toBe(9) // Counterattack (1+4) + Delayed Attack (1+3)
+    expect(attackingCount).toBe(21) // Build Up (1+4+2) + Progression (1+4+2) + Creation (1+4+2)
+    expect(attackingTransCount).toBe(14) // Counterpressing (1+4+2) + Delay & Recovery (1+4+2)
+    expect(defendingCount).toBe(21) // Low Block (1+4+2) + Mid Block (1+4+2) + High Block (1+4+2)
+    expect(defendingTransCount).toBe(14) // Counterattack (1+4+2) + Delayed Attack (1+4+2)
   })
 
   it('contains the correct subphases (2nd Level)', () => {
@@ -75,17 +75,46 @@ describe('TACTICAL_PHASES_LAYOUT', () => {
     ).toBeDefined()
   })
 
-  it('contains formations and actions (3rd Level)', () => {
-    // Build Up
+  it('contains formations, Other, and Unclear labels for all subphases (3rd Level)', () => {
+    const subphases = [
+      { category: 'Attacking', subcategory: 'Build up' },
+      { category: 'Attacking', subcategory: 'Progression' },
+      { category: 'Attacking', subcategory: 'Creation' },
+      { category: 'Attacking Transition', subcategory: 'Counterpressing' },
+      { category: 'Attacking Transition', subcategory: 'Delay and recovery' },
+      { category: 'Defending', subcategory: 'Low Block' },
+      { category: 'Defending', subcategory: 'Mid Block' },
+      { category: 'Defending', subcategory: 'High Block' },
+      { category: 'Defending Transition', subcategory: 'Counterattack' },
+      { category: 'Defending Transition', subcategory: 'Delayed Attack' },
+    ]
+
+    for (const sub of subphases) {
+      expect(findByLabel('Other', sub.category, sub.subcategory)).toBeDefined()
+      expect(
+        findByLabel('Unclear', sub.category, sub.subcategory)
+      ).toBeDefined()
+    }
+
+    // Specific Team Shapes verification
     expect(findByLabel('4-3-3', 'Attacking', 'Build up')).toBeDefined()
-    expect(findByLabel('3-5-2', 'Attacking', 'Build up')).toBeDefined()
-
-    // Low Block
+    expect(findByLabel('2-3-5', 'Attacking', 'Progression')).toBeDefined()
+    expect(findByLabel('2-3-5', 'Attacking', 'Creation')).toBeDefined()
+    expect(
+      findByLabel('2-3-5', 'Attacking Transition', 'Counterpressing')
+    ).toBeDefined()
+    expect(
+      findByLabel('4-4-2', 'Attacking Transition', 'Delay and recovery')
+    ).toBeDefined()
     expect(findByLabel('5-4-1', 'Defending', 'Low Block')).toBeDefined()
-    expect(findByLabel('4-4-2', 'Defending', 'Low Block')).toBeDefined()
-
-    // High Block
-    expect(findByLabel('3-4-3', 'Defending', 'High Block')).toBeDefined()
+    expect(findByLabel('4-4-2', 'Defending', 'Mid Block')).toBeDefined()
+    expect(findByLabel('4-3-3', 'Defending', 'High Block')).toBeDefined()
+    expect(
+      findByLabel('2-4-4', 'Defending Transition', 'Counterattack')
+    ).toBeDefined()
+    expect(
+      findByLabel('2-3-5', 'Defending Transition', 'Delayed Attack')
+    ).toBeDefined()
   })
 
   it('assigns unique ids to every button', () => {
@@ -128,5 +157,25 @@ describe('TACTICAL_PHASES_LAYOUT', () => {
 
     const delayedAttack = findByLabel('Delayed Attack')
     expect(delayedAttack!.shortcut).toBe('D')
+  })
+
+  it('marks all 10 subphase header buttons as buttonType text', () => {
+    const textHeaders = [
+      'Build Up',
+      'Progression',
+      'Creation',
+      'Counterpressing',
+      'Delay & Recovery',
+      'Low Block',
+      'Mid Block',
+      'High Block',
+      'Counterattack',
+      'Delayed Attack',
+    ]
+    for (const label of textHeaders) {
+      const headerBtn = findByLabel(label)
+      expect(headerBtn).toBeDefined()
+      expect(headerBtn!.buttonType).toBe('text')
+    }
   })
 })

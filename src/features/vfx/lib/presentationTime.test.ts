@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
+import type { FrameIndex } from '@/lib/bindings'
 import type { HoldSegment, VfxEffect } from '../types'
 import {
+  holdAtDisplayedFrame,
+  holdSourceMsForDisplayedFrame,
   holdAtSourceMs,
   isEffectVisibleInPresentation,
   normalizeHolds,
@@ -185,6 +188,46 @@ describe('holdAtSourceMs', () => {
     expect(holdAtSourceMs(holds, 10_000)?.id).toBe('a')
     expect(holdAtSourceMs(holds, 10_020)?.id).toBe('a')
     expect(holdAtSourceMs(holds, 10_100)).toBeNull()
+  })
+})
+
+describe('holdAtDisplayedFrame', () => {
+  const cfr25: FrameIndex = {
+    fps: 25,
+    count: 4,
+    ptsMs: [0, 40, 80, 120],
+  }
+
+  it('matches a late raw time to the same 25 fps frame PTS', () => {
+    const holds = [hold('frame-2', 80, 4_000)]
+
+    expect(holdAtDisplayedFrame(holds, cfr25, 119)?.id).toBe('frame-2')
+    expect(holdAtDisplayedFrame(holds, cfr25, 121)).toBeNull()
+  })
+
+  it('matches an early raw hold after the exact frame index arrives', () => {
+    const holds = [hold('before-index', 119, 4_000)]
+
+    expect(holdAtDisplayedFrame(holds, cfr25, 80)?.id).toBe('before-index')
+    expect(holdSourceMsForDisplayedFrame(holds, cfr25, 80)).toBe(119)
+  })
+
+  it('handles a non-zero first PTS at video time zero', () => {
+    const offsetIndex: FrameIndex = {
+      fps: 25,
+      count: 3,
+      ptsMs: [80, 120, 160],
+    }
+
+    expect(
+      holdAtDisplayedFrame([hold('first', 80, 4_000)], offsetIndex, 0)?.id
+    ).toBe('first')
+  })
+
+  it('keeps the tolerant timestamp fallback before an index is ready', () => {
+    expect(
+      holdAtDisplayedFrame([hold('fallback', 1_000, 4_000)], null, 1_020)?.id
+    ).toBe('fallback')
   })
 })
 

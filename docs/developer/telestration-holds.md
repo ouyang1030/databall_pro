@@ -60,8 +60,12 @@ VfxEffectBase.holdId?: string                      // hold membership
 ```
 
 - `sourceMs` is snapped to a frame PTS at creation (`snapMsToFramePts`,
-  frameNav.ts) so the preview seek, the paused-frame match, and the export's
-  frozen-frame extraction all land on the same frame.
+  frameNav.ts) so the preview seek and the export's frozen-frame extraction
+  land on the same frame. Live paused visibility compares **frame identity**
+  (`holdAtDisplayedFrame`) rather than a fixed millisecond tolerance: the raw
+  HTML video time may sit late inside the displayed frame while the hold stores
+  its leading PTS. If the asynchronous frame index arrives after an early
+  drawing, later commits on that displayed frame reuse the existing hold.
 - Effect visibility: `holdId` only → visible during its hold (and while
   paused on the hold's frame, for editing); `holdId` + time window →
   "hold + afterwards"; neither → legacy whole-clip/window behaviour.

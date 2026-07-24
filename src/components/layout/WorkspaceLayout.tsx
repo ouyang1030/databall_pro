@@ -51,14 +51,20 @@ export function WorkspaceLayout() {
           className="h-full"
         >
           {/* Video Panel */}
-          <ResizablePanel defaultSize={50} minSize={25} id="video-panel">
+          <ResizablePanel defaultSize={50} minSize={20} id="video-panel">
             <VideoPanel />
           </ResizablePanel>
 
           <ResizableHandle withHandle />
 
-          {/* Pitch Panel */}
-          <ResizablePanel defaultSize={50} minSize={25} id="pitch-panel">
+          {/* Pitch Panel (collapsible to 0 width when dragged to the right edge) */}
+          <ResizablePanel
+            defaultSize={50}
+            minSize={0}
+            collapsible
+            collapsedSize={0}
+            id="pitch-panel"
+          >
             <PitchPanel />
           </ResizablePanel>
         </ResizablePanelGroup>

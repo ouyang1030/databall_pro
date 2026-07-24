@@ -6,7 +6,7 @@ import {
   useSyncExternalStore,
 } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Eye, KeySquare, Sparkles, ZoomIn, ZoomOut } from 'lucide-react'
+import { Sparkles, ZoomIn, ZoomOut } from 'lucide-react'
 
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
 import {
@@ -17,10 +17,13 @@ import {
 import { cn } from '@/lib/utils'
 import { useVfxStore } from '../store/vfxStore'
 import { useVfxToolStore } from '../store/vfxToolStore'
-import { isDynamicEffect } from '../lib/effectClassify'
-import { isEffectVisibleInPresentation } from '../lib/presentationTime'
 import { cachedThumbnail, captureThumbnail } from '../lib/frameThumbnail'
 import type { FieldPosition } from '../lib/fieldPosition'
+import {
+  buildDrawingDotGroups,
+  scrollDrawingDotIntoView,
+  type DrawingDot,
+} from '../lib/timelineDrawingDots'
 import type { Detection, DetectionFrame, VfxEffect } from '../types'
 
 interface VfxTimelineProps {
@@ -40,6 +43,9 @@ interface VfxTimelineProps {
 const noop = () => undefined
 const MIN_ZOOM_PX_PER_SEC = 5
 const MAX_ZOOM_PX_PER_SEC = 200
+const DRAWING_DOT_MATCH_EPSILON_MS = 5
+/** Keeps the centred frame-zero dot/playhead inside the scroll surface. */
+export const TIMELINE_LEADING_GUTTER_PX = 6
 
 function useVideoDurationMs(video: HTMLVideoElement | null): number | null {
   return useSyncExternalStore(
@@ -110,19 +116,36 @@ function seekVideo(video: HTMLVideoElement, timeSec: number): void {
   Object.assign(video, { currentTime: timeSec })
 }
 
+function DrawingMarkerJumpIcon({ direction }: { direction: 'prev' | 'next' }) {
+  const tipX = direction === 'prev' ? 4.5 : 11.5
+  const tailX = direction === 'prev' ? 12.5 : 3.5
+  const upperX = direction === 'prev' ? 7.5 : 8.5
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden="true" className="h-4 w-4" fill="none">
+      <path
+        d={`M${tailX} 8H${tipX}M${upperX} 4.75L${tipX} 8l${upperX - tipX} 3.25`}
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <circle cx={tipX} cy="8" r="1.35" fill="currentColor" />
+    </svg>
+  )
+}
+
 /**
  * Mini timeline strip — LiveTagPro-inspired layout.
  *
- *   ┌─ [ Objects | AI Tracking | Keying | Appearance ]  Zoom 100% ─┐
+ *   ┌─ [ Objects | AI Tracking ]                    Zoom 100% ─┐
  *   │ 00:00     00:05     00:10     00:15     00:20                │
  *   │ ▬▬▬▬▬                                                         │
  *   │ ▭▭▭▭▭▭▭▭                                                      │
  *   │       │← playhead                                             │
  *   └───────────────────────────────────────────────────────────────┘
  *
- * Only the "Objects" tab shows real content for now; the rest are visible
- * placeholders so analysts coming from LiveTagPro / Premiere see the
- * familiar shape even before we wire those modes up.
+ * Objects and AI Tracking are the only implemented timeline modes. Unbuilt
+ * placeholder modes stay out of the production interface.
  */
 export function VfxTimeline({
   video,
@@ -132,8 +155,36 @@ export function VfxTimeline({
 }: VfxTimelineProps) {
   const { t } = useTranslation()
   const playheadRef = useRef<HTMLDivElement | null>(null)
+  const objectsScrollerRef = useRef<HTMLDivElement | null>(null)
   const durationMs = useVideoDurationMs(video)
+  const currentTimeSec = useVideoTimeSec(video)
+  const holds = useVfxStore(state => state.holds)
   const [zoomPxPerSec, setZoomPxPerSec] = useState(20)
+  const dotGroups = useMemo(
+    () => buildDrawingDotGroups(effects, holds),
+    [effects, holds]
+  )
+  const currentMs = currentTimeSec * 1000
+  const previousDot = [...dotGroups]
+    .reverse()
+    .find(group => group.ms < currentMs - DRAWING_DOT_MATCH_EPSILON_MS)
+  const nextDot = dotGroups.find(
+    group => group.ms > currentMs + DRAWING_DOT_MATCH_EPSILON_MS
+  )
+
+  const jumpToDot = (target: DrawingDot | undefined) => {
+    if (!video || !target) return
+    video.pause()
+    seekVideo(video, (target.ms + 2) / 1000)
+    requestAnimationFrame(() => {
+      const scroller = objectsScrollerRef.current
+      if (!scroller) return
+      scrollDrawingDotIntoView(
+        scroller,
+        TIMELINE_LEADING_GUTTER_PX + (target.ms / 1000) * zoomPxPerSec
+      )
+    })
+  }
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -199,20 +250,28 @@ export function VfxTimeline({
               icon={Sparkles}
               label={t('telestration.timeline.tabs.aiTracking')}
             />
-            <TimelineTab
-              value="keying"
-              icon={KeySquare}
-              label={t('telestration.timeline.tabs.keying')}
-              comingSoon
-            />
-            <TimelineTab
-              value="appearance"
-              icon={Eye}
-              label={t('telestration.timeline.tabs.appearance')}
-              comingSoon
-            />
           </TabsList>
           <div className="ml-auto flex items-center gap-0 font-mono text-xs tabular-nums text-zinc-500">
+            <button
+              type="button"
+              onClick={() => jumpToDot(previousDot)}
+              disabled={!previousDot}
+              title={t('telestration.timeline.previousDrawing')}
+              aria-label={t('telestration.timeline.previousDrawing')}
+              className="inline-flex h-7 w-7 items-center justify-center rounded text-zinc-300 hover:bg-zinc-800 hover:text-zinc-50 active:bg-zinc-700 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
+            >
+              <DrawingMarkerJumpIcon direction="prev" />
+            </button>
+            <button
+              type="button"
+              onClick={() => jumpToDot(nextDot)}
+              disabled={!nextDot}
+              title={t('telestration.timeline.nextDrawing')}
+              aria-label={t('telestration.timeline.nextDrawing')}
+              className="mr-1 inline-flex h-7 w-7 items-center justify-center rounded text-zinc-300 hover:bg-zinc-800 hover:text-zinc-50 active:bg-zinc-700 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
+            >
+              <DrawingMarkerJumpIcon direction="next" />
+            </button>
             <button
               type="button"
               onClick={() =>
@@ -251,6 +310,8 @@ export function VfxTimeline({
             setZoomPxPerSec={setZoomPxPerSec}
             video={video}
             effects={effects}
+            dotGroups={dotGroups}
+            scrollerRef={objectsScrollerRef}
             playheadRef={playheadRef}
             tickMarks={tickMarks}
             emptyLabel={t('telestration.timeline.empty')}
@@ -266,12 +327,6 @@ export function VfxTimeline({
             getFieldPositions={getFieldPositions}
           />
         </TabsContent>
-        <TabsContent value="keying" className="px-3 py-3">
-          <ComingSoonStrip label={t('telestration.timeline.tabs.comingSoon')} />
-        </TabsContent>
-        <TabsContent value="appearance" className="px-3 py-3">
-          <ComingSoonStrip label={t('telestration.timeline.tabs.comingSoon')} />
-        </TabsContent>
       </Tabs>
     </div>
   )
@@ -282,23 +337,13 @@ interface TimelineTabProps {
   label: string
   count?: number
   icon?: typeof Sparkles
-  comingSoon?: boolean
 }
 
-function TimelineTab({
-  value,
-  label,
-  count,
-  icon: Icon,
-  comingSoon,
-}: TimelineTabProps) {
+function TimelineTab({ value, label, count, icon: Icon }: TimelineTabProps) {
   return (
     <TabsTrigger
       value={value}
-      className={cn(
-        'h-7 px-2 text-[11px] font-medium uppercase tracking-wide',
-        comingSoon ? 'text-zinc-600' : 'text-zinc-400'
-      )}
+      className="h-7 px-2 text-[11px] font-medium uppercase tracking-wide text-zinc-400"
     >
       {Icon && <Icon className="h-3 w-3" />}
       <span>{label}</span>
@@ -317,6 +362,8 @@ interface ObjectsTabBodyProps {
   setZoomPxPerSec: (update: (prev: number) => number) => void
   video: HTMLVideoElement | null
   effects: readonly VfxEffect[]
+  dotGroups: DrawingDot[]
+  scrollerRef: React.RefObject<HTMLDivElement | null>
   playheadRef: React.RefObject<HTMLDivElement | null>
   tickMarks: { ms: number; label: string }[]
   emptyLabel: string
@@ -328,11 +375,12 @@ function ObjectsTabBody({
   setZoomPxPerSec,
   video,
   effects,
+  dotGroups,
+  scrollerRef,
   playheadRef,
   tickMarks,
   emptyLabel,
 }: ObjectsTabBodyProps) {
-  const holds = useVfxStore(s => s.holds)
   const [isPanning, setIsPanning] = useState(false)
   const panRef = useRef<{
     pointerId: number
@@ -341,58 +389,8 @@ function ObjectsTabBody({
     moved: boolean
     startedOnRuler: boolean
   } | null>(null)
-  const scrollerRef = useRef<HTMLDivElement | null>(null)
   const durationSec = durationMs ? durationMs / 1000 : 0
   const contentWidth = Math.max(durationSec * zoomPxPerSec, 100)
-
-  // One marker per distinct draw frame. A freeze drawing's moment is its hold's
-  // source frame (where it was authored); otherwise it's the effect's own start
-  // ms (0 = clip start). Drawings sharing a frame aggregate into a single dot
-  // whose tooltip breaks them down by static / dynamic.
-  const dotGroups = useMemo(() => {
-    const holdSourceById = new Map(holds.map(h => [h.id, h.sourceMs]))
-    const dotMsOf = (effect: VfxEffect) =>
-      effect.holdId != null
-        ? (holdSourceById.get(effect.holdId) ?? effect.startMs ?? 0)
-        : (effect.startMs ?? 0)
-    const byMs = new Map<
-      number,
-      { ms: number; static: number; dynamic: number }
-    >()
-    // Only dynamics carry: a follow keeps tracking through later frames, while
-    // a static mark belongs to the frame it was drawn on. Effects with no
-    // source-time window (hold-only drawings) don't carry past their hold.
-    const carriers: { ms: number; effect: VfxEffect }[] = []
-    for (const effect of effects) {
-      const ms = dotMsOf(effect)
-      const g = byMs.get(ms) ?? { ms, static: 0, dynamic: 0 }
-      if (isDynamicEffect(effect)) {
-        g.dynamic += 1
-        carriers.push({ ms, effect })
-      } else {
-        g.static += 1
-      }
-      byMs.set(ms, g)
-    }
-    // A dot describes what's on screen at that frame: drawings authored there
-    // plus upstream dynamics still running ("此时仍在"). A dynamic never counts
-    // backwards — it starts at the frame it was bound on (see
-    // `bindEffectToTrack`), never at the top of the clip.
-    return [...byMs.values()]
-      .map(g => {
-        const carried = carriers.filter(
-          c =>
-            c.ms < g.ms && isEffectVisibleInPresentation(c.effect, g.ms, null)
-        ).length
-        return {
-          ms: g.ms,
-          static: g.static,
-          dynamic: g.dynamic + carried,
-          total: g.static + g.dynamic + carried,
-        }
-      })
-      .sort((a, b) => a.ms - b.ms)
-  }, [effects, holds])
 
   const seekToMs = (ms: number) => {
     if (!video) return
@@ -428,7 +426,9 @@ function ObjectsTabBody({
 
       const rect = el.getBoundingClientRect()
       const anchorX = event.clientX - rect.left
-      const anchorTime = (el.scrollLeft + anchorX) / zoomPxPerSec
+      const anchorTime =
+        Math.max(0, el.scrollLeft + anchorX - TIMELINE_LEADING_GUTTER_PX) /
+        zoomPxPerSec
       const factor = event.deltaY > 0 ? 0.9 : 1.1
 
       setZoomPxPerSec(prev => {
@@ -439,7 +439,10 @@ function ObjectsTabBody({
           )
         )
         requestAnimationFrame(() => {
-          el.scrollLeft = Math.max(0, anchorTime * next - anchorX)
+          el.scrollLeft = Math.max(
+            0,
+            TIMELINE_LEADING_GUTTER_PX + anchorTime * next - anchorX
+          )
         })
         return next
       })
@@ -447,7 +450,7 @@ function ObjectsTabBody({
 
     el.addEventListener('wheel', handleWheel, { passive: false })
     return () => el.removeEventListener('wheel', handleWheel)
-  }, [durationMs, zoomPxPerSec, setZoomPxPerSec])
+  }, [durationMs, zoomPxPerSec, setZoomPxPerSec, scrollerRef])
 
   // ── Pointer drag → pan only ──────────────────────────────────────
   const startPan = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -502,6 +505,7 @@ function ObjectsTabBody({
   return (
     <div
       ref={scrollerRef}
+      data-timeline-scroller
       className={cn(
         'h-full min-h-full overflow-x-auto overflow-y-hidden',
         isPanning ? 'cursor-grabbing' : 'cursor-grab'
@@ -513,47 +517,56 @@ function ObjectsTabBody({
     >
       <div
         className="relative h-full min-h-full"
-        style={{ width: `${contentWidth}px` }}
+        style={{ width: `${contentWidth + TIMELINE_LEADING_GUTTER_PX}px` }}
       >
-        {/* Time ruler */}
-        {durationMs && durationMs > 0 ? (
-          <div
-            data-timeline-ruler
-            className="relative h-6 cursor-pointer select-none border-b border-zinc-800 bg-zinc-900 transition-colors hover:bg-zinc-800/50"
-          >
-            {tickMarks.map(mark => (
-              <div
-                key={mark.ms}
-                className="pointer-events-none absolute top-0 bottom-0 border-l border-zinc-700 pl-1 text-[10px] tabular-nums text-zinc-500"
-                style={{ left: `${(mark.ms / 1000) * zoomPxPerSec}px` }}
-              >
-                <span className="mt-0.5 block">{mark.label}</span>
-                <span className="absolute bottom-0 left-1 h-2 w-px bg-zinc-600" />
-              </div>
-            ))}
-          </div>
-        ) : null}
-
-        {effects.length === 0 ? (
-          <p className="py-4 text-center text-[11px] text-zinc-600">
-            {emptyLabel}
-          </p>
-        ) : (
-          <DrawingDotLane
-            groups={dotGroups}
-            zoomPxPerSec={zoomPxPerSec}
-            videoSrc={video?.currentSrc || null}
-            onSeek={seekToMs}
-          />
-        )}
-
         <div
-          ref={playheadRef}
-          className="pointer-events-none absolute top-6 bottom-0 z-50 w-px -translate-x-1/2 bg-cyan-400"
-          style={{ left: '0%' }}
+          data-timeline-time-surface
+          className="absolute top-0 bottom-0"
+          style={{
+            left: `${TIMELINE_LEADING_GUTTER_PX}px`,
+            width: `${contentWidth}px`,
+          }}
         >
-          <div className="absolute top-0 left-1/2 h-0 w-0 -translate-x-1/2 border-t-8 border-r-[5px] border-l-[5px] border-t-cyan-400 border-r-transparent border-l-transparent" />
-          <div className="h-full w-full bg-cyan-400 opacity-50" />
+          {/* Time ruler */}
+          {durationMs && durationMs > 0 ? (
+            <div
+              data-timeline-ruler
+              className="relative h-6 cursor-pointer select-none border-b border-zinc-800 bg-zinc-900 transition-colors hover:bg-zinc-800/50"
+            >
+              {tickMarks.map(mark => (
+                <div
+                  key={mark.ms}
+                  className="pointer-events-none absolute top-0 bottom-0 border-l border-zinc-700 pl-1 text-[10px] tabular-nums text-zinc-500"
+                  style={{ left: `${(mark.ms / 1000) * zoomPxPerSec}px` }}
+                >
+                  <span className="mt-0.5 block">{mark.label}</span>
+                  <span className="absolute bottom-0 left-1 h-2 w-px bg-zinc-600" />
+                </div>
+              ))}
+            </div>
+          ) : null}
+
+          {effects.length === 0 ? (
+            <p className="py-4 text-center text-[11px] text-zinc-600">
+              {emptyLabel}
+            </p>
+          ) : (
+            <DrawingDotLane
+              groups={dotGroups}
+              zoomPxPerSec={zoomPxPerSec}
+              videoSrc={video?.currentSrc || null}
+              onSeek={seekToMs}
+            />
+          )}
+
+          <div
+            ref={playheadRef}
+            className="pointer-events-none absolute top-6 bottom-0 z-50 w-px -translate-x-1/2 bg-cyan-400"
+            style={{ left: '0%' }}
+          >
+            <div className="absolute top-0 left-1/2 h-0 w-0 -translate-x-1/2 border-t-8 border-r-[5px] border-l-[5px] border-t-cyan-400 border-r-transparent border-l-transparent" />
+            <div className="h-full w-full bg-cyan-400 opacity-50" />
+          </div>
         </div>
       </div>
     </div>
@@ -760,22 +773,6 @@ function PlayerRow({
   )
 }
 
-function ComingSoonStrip({ label }: { label: string }) {
-  return (
-    <div className="flex h-12 items-center justify-center rounded border border-dashed border-zinc-800 text-[11px] uppercase tracking-wide text-zinc-600">
-      {label}
-    </div>
-  )
-}
-
-interface DrawingDot {
-  ms: number
-  /** Static + dynamic, counting upstream drawings still visible on this frame. */
-  total: number
-  static: number
-  dynamic: number
-}
-
 /**
  * Blue-dot lane: one dot per source frame that carries drawings. Hovering a dot
  * reads out how many drawings sit there (static vs player-tracked / dynamic);
@@ -828,9 +825,10 @@ function DrawingDotLane({
           <TooltipTrigger asChild>
             <button
               type="button"
+              data-drawing-dot-ms={g.ms}
               onClick={() => onSeek(g.ms)}
               aria-label={tooltipFor(g)}
-              className="absolute top-1/2 flex h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-sky-950 bg-sky-400 text-[8px] font-semibold text-sky-950 shadow transition hover:scale-110 hover:bg-sky-300"
+              className="absolute top-1/2 flex h-3 w-3 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-sky-950 bg-sky-400 text-[8px] font-semibold text-sky-950 shadow transition hover:scale-110 hover:bg-sky-300"
               style={{ left: `${(g.ms / 1000) * zoomPxPerSec}px` }}
             >
               {g.total > 1 ? g.total : ''}

@@ -83,8 +83,12 @@ signature stays stable as new needs appear. Key fields:
 - `calibration` — per-clip `FieldCalibration` (homography pair) when present.
 - `detections` — tracked detections for the current frame; effects anchored to a
   `trackId` look up feet here.
-- `reveal` — progressive draw-in fraction `[0,1]` for line-shaped effects so they
-  grow tail→tip on first appearance (`drawers/reveal.ts`).
+- `reveal` — transient progressive draw-in fraction `[0,1]` for effects on
+  their hidden→visible edge (`drawers/reveal.ts`, currently 450 ms). Vision Cone
+  fans apex→far edge; Terrain Line grows A→B before its veil expands along the
+  final geometry's stable normal. These are authoring/review cues, not persisted
+  timeline animation: export supplies `reveal = 1` and paints the complete
+  static effect immediately.
 
 ## Categories and the preset library
 
@@ -92,11 +96,11 @@ signature stays stable as new needs appear. Key fields:
 `category`; `telestration/components/RightPanel.tsx` groups by it. Current
 mapping:
 
-| Category  | Effects                                                                                                                       |
-| --------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `basic`   | Arrow, Lob arrow (arc3d), Free form                                                                                           |
-| `common`  | Halo, Spotlight, Linked rings, Magnifier                                                                                      |
-| `tactics` | Pitch rectangle, Zone, Formation area, Man-marking, Move player, Vision cone, Terrain line, Text, Timer — in this exact order |
+| Category  | Effects                                                                                                      |
+| --------- | ------------------------------------------------------------------------------------------------------------ |
+| `basic`   | Arrow, Lob arrow (arc3d), Free form                                                                          |
+| `common`  | Halo, Spotlight, Linked rings, Magnifier                                                                     |
+| `tactics` | Zone, Formation area, Man-marking, Move player, Vision cone, Terrain line, Text, Timer — in this exact order |
 
 Most tiles are **auto-derived** from `TOOLS` by category. Exceptions in
 `telestration/components/RightPanel.tsx`:
@@ -104,10 +108,62 @@ Most tiles are **auto-derived** from `TOOLS` by category. Exceptions in
 - **Halo / Spotlight** are two looks (`variant: 'ring' | 'beam'`) of the one
   `spotlight` tool, so they get explicit `SPOTLIGHT_PRESETS` tiles.
 - Effects with a custom settings popover — `arrow`, `arc3d`, `freeForm`,
-  `timer`, and the five shape-oriented Tactics tools — render bespoke
+  `text`, `timer`, and the four shape-oriented Tactics tools — render bespoke
   property-popover tiles instead of the plain auto tile. The complete Tactics
   section is excluded from auto derivation and rendered from one explicit list
   so custom and plain tiles keep the product-defined order.
+- Text and Timer independently remember colour plus the shared 20 / 28 / 36 px
+  Small / Medium / Large presets. Terrain Line exposes colour only and creates
+  new lines at the thin 2 px width; the persisted effect width remains readable
+  for old projects.
+- Arrow/Dribble, Lob, Terrain Line and Vision Cone share the compact circular
+  adjustment-handle renderer. Vision Cone exposes all three persisted vertices
+  through a nearest-point hit test with a larger invisible grab radius.
+- Zone is the sole arbitrary area tool. Fill, border and forced clockwise-shine
+  colours are independent, while Zone and Formation Area persist only their
+  base colour and always derive a 40% fill at render time. The removed
+  persisted `fill: rgba(...)` shape is intentionally rejected rather than
+  migrated. Its optional calibrated labels measure all N closed perimeter edges
+  through the shared animated distance-pill renderer. Each edge
+  label uses the resolved polygon's screen-space winding to sit on that edge's
+  outward normal; bottom-edge labels therefore sit below the edge, and
+  collision layout compares measured pill rectangles, searches only ±24 px
+  along the edge and caps extra outward movement at 16 px. A player hit during
+  authoring snaps the draft vertex to that detection's bottom-centre feet and
+  shows a ground Halo. Follow stores an index-aligned
+  `pointTrackIds` array and resolves every vertex independently through
+  `trackAnchorAt`, so the closed area deforms with the selected group instead
+  of translating from its first point. Each clockwise edge owns one
+  synchronized Shine starting at its origin vertex. Optional `showArea`
+  projects the resolved polygon into current-frame field metres, rejects
+  degenerate/self-intersecting geometry, and paints a rounded integer `m²`
+  value at a guaranteed interior point using the shared shining metric pill.
+- Metric pills use their original 1× size for static effects and 0.85× whenever
+  Zone, Linked Rings, Formation Area or Man Marking has an active player
+  binding. The same scale feeds font measurement, collision layout and drawing.
+- A selected player-bound effect draws editor-only foot-lock dots while the
+  authoring video is paused, resolved by the same exact-time, grace-aware
+  anchors as the effect. Successful follow starts playback, which removes the
+  dots on the next frame. The export path never draws these affordances.
+- The floating check action hands back to Select and clears selection so the
+  operation row closes. New Man Marking pairs persist two static foot snapshots
+  and use the standard confirm/follow/duration/delete row; follow promotes both
+  saved track ids to dynamic anchors, while disabling it snapshots the current
+  feet into a hold. Missing `tracking` stays dynamic for old-project
+  compatibility.
+- Zone, Linked Rings, Formation Area and an in-progress Man Marking selection
+  share the same top-centre Enter/Escape completion hint after the first point
+  or player is chosen.
+- `VfxTimeline` nests its ruler, marker lane and playhead after one shared 6 px
+  leading gutter. Previous/next marker controls share the sorted blue-dot times,
+  use 28 px targets with 16 px dot-arrow icons, preserve zoom and adjust only
+  the horizontal scroller when revealing an off-screen target. Its header
+  exposes only the implemented Objects and AI Tracking modes; the retired
+  Keying and Appearance placeholders are absent. The right panel likewise does
+  not expose an unimplemented Masking section.
+- Header Clear removes the current cut's complete effects/holds collection; its
+  confirmation copy deliberately says “all effects in this cut”, not “this
+  frame”.
 - `arrow3d` (the old carpet arrow) is **retired** from the toolbar: legacy
   persisted effects still render and select through `TOOLS`, but no new ones can
   be created.

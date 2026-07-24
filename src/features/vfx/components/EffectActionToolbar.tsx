@@ -80,6 +80,7 @@ export function EffectActionToolbar({
   // one anchor, so they route around `isTrackableEffect`.
   const trackable =
     effect.kind === 'timer' ||
+    effect.kind === 'manMark' ||
     isTrackableEffect(effect) ||
     isChainEffect(effect)
   const tracking =

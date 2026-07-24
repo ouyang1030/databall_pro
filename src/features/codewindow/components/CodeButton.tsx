@@ -168,6 +168,8 @@ export function CodeButton({ button, isRecording, onToggle }: CodeButtonProps) {
     target.setPointerCapture(e.pointerId)
   }
 
+  const isText = button.buttonType === 'text'
+
   const handleClick = (e: React.MouseEvent) => {
     e.stopPropagation()
     if (isEditMode) {
@@ -176,6 +178,7 @@ export function CodeButton({ button, isRecording, onToggle }: CodeButtonProps) {
         useCodeWindowStore.getState().selectButton(button.id)
       }
     } else {
+      if (isText) return
       onToggle(button.id)
     }
   }
@@ -186,10 +189,14 @@ export function CodeButton({ button, isRecording, onToggle }: CodeButtonProps) {
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
-      className={`absolute flex items-center justify-center rounded-md text-xs font-semibold shadow-md select-none overflow-hidden transition-shadow ${
+      className={`absolute flex items-center justify-center text-xs font-semibold shadow-md select-none overflow-hidden transition-shadow ${
+        isText ? 'rounded-none tracking-wide font-bold' : 'rounded-md'
+      } ${
         isEditMode
           ? `cursor-move ${isSelected ? 'ring-2 ring-amber-400 shadow-lg z-10' : ''}`
-          : `cursor-pointer hover:brightness-110 active:scale-[0.97] ${isSelected ? 'ring-2 ring-white' : ''}`
+          : isText
+            ? 'cursor-default opacity-95'
+            : `cursor-pointer hover:brightness-110 active:scale-[0.97] ${isSelected ? 'ring-2 ring-white' : ''}`
       } ${isRecording ? 'animate-pulse ring-2 ring-red-500' : ''}`}
       style={{
         left: `${button.x}%`,
@@ -203,7 +210,7 @@ export function CodeButton({ button, isRecording, onToggle }: CodeButtonProps) {
       title={isRecording ? 'Recording...' : button.label}
     >
       <span className="truncate px-1">{button.label}</span>
-      {button.shortcut && (
+      {button.shortcut && !isText && (
         <span className="absolute bottom-0.5 right-1 text-[9px] opacity-60">
           {button.shortcut.toUpperCase()}
         </span>

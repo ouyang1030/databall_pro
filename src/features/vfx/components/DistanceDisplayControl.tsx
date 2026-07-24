@@ -8,6 +8,7 @@ export interface DistanceDisplayControlProps {
   showDistance: boolean
   onShowDistance: (show: boolean) => void
   accent?: 'sky' | 'amber'
+  labelKey?: string
 }
 
 /** Shared final-row control for any effect that can display calibrated
@@ -16,6 +17,7 @@ export function DistanceDisplayControl({
   showDistance,
   onShowDistance,
   accent = 'sky',
+  labelKey = 'telestration.vfx.arrowShowDistance',
 }: DistanceDisplayControlProps) {
   const { t } = useTranslation()
   const activeCls =
@@ -46,7 +48,7 @@ export function DistanceDisplayControl({
             showDistance ? activeLabelCls : 'text-zinc-300'
           )}
         >
-          {t('telestration.vfx.arrowShowDistance')}
+          {t(labelKey)}
         </Label>
         <p
           className={cn(
@@ -62,7 +64,7 @@ export function DistanceDisplayControl({
         size="sm"
         checked={showDistance}
         onCheckedChange={onShowDistance}
-        aria-label={t('telestration.vfx.arrowShowDistance')}
+        aria-label={t(labelKey)}
       />
     </div>
   )

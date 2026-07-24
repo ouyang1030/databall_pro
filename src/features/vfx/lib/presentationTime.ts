@@ -10,6 +10,8 @@
 
 import type { HoldSegment, VfxEffect } from '../types'
 import { isEffectVisibleAt } from '../types'
+import type { FrameIndex } from '@/lib/bindings'
+import { frameOfTime, snapMsToFramePts } from './frameNav'
 
 /** Where a presentation timestamp lands on the source timeline. */
 export interface PresentationPoint {
@@ -120,6 +122,44 @@ export function holdAtSourceMs(
     if (Math.abs(h.sourceMs - sourceMs) <= toleranceMs) return h
   }
   return null
+}
+
+/**
+ * The hold authored on the frame currently displayed by the video.
+ *
+ * A raw HTMLVideoElement time can sit anywhere inside a frame while persisted
+ * holds use that frame's exact PTS. Comparing milliseconds therefore fails
+ * near the end of a 24/25 fps frame and when the asynchronous PTS index arrives
+ * after an early drawing. With an index, compare frame identity on both sides;
+ * before it lands, retain the tolerant timestamp fallback.
+ */
+export function holdAtDisplayedFrame(
+  holds: readonly HoldSegment[],
+  index: FrameIndex | null,
+  sourceMs: number
+): HoldSegment | null {
+  if (!index || index.ptsMs.length === 0) {
+    return holdAtSourceMs(holds, sourceMs)
+  }
+  const displayedFrame = frameOfTime(index, sourceMs / 1000)
+  for (const hold of holds) {
+    if (frameOfTime(index, hold.sourceMs / 1000) === displayedFrame) {
+      return hold
+    }
+  }
+  return null
+}
+
+/** Canonical commit timestamp that reuses any hold on the displayed frame. */
+export function holdSourceMsForDisplayedFrame(
+  holds: readonly HoldSegment[],
+  index: FrameIndex | null,
+  sourceMs: number
+): number {
+  return (
+    holdAtDisplayedFrame(holds, index, sourceMs)?.sourceMs ??
+    snapMsToFramePts(index, sourceMs)
+  )
 }
 
 /**

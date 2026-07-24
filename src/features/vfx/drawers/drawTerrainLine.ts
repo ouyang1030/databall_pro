@@ -62,6 +62,7 @@ export const drawTerrainLine: EffectDrawer<TerrainLineEffect> = (
 ) => {
   const { calibration, dims } = dctx
   const src = sourceDims(dctx)
+  const reveal = Math.min(Math.max(dctx.reveal ?? 1, 0), 1)
 
   let ax = effect.a[0] * dims.width
   let ay = effect.a[1] * dims.height
@@ -98,6 +99,7 @@ export const drawTerrainLine: EffectDrawer<TerrainLineEffect> = (
     }
   }
 
+  if (reveal <= 0) return
   ctx.save()
 
   // Shade the half-plane on the side of the line facing away from the pitch (or
@@ -118,61 +120,73 @@ export const drawTerrainLine: EffectDrawer<TerrainLineEffect> = (
     ny = -ny
   }
   const ext = (dims.width + dims.height) * 2
-  ctx.save()
-  if (pitch) {
+  // Let the line establish its direction first, then grow the shaded veil away
+  // from it. The normal and midpoint always come from the FINAL geometry, so
+  // the chosen side cannot flip during the reveal.
+  const lineReveal = Math.min(reveal / 0.55, 1)
+  const veilReveal = Math.min(Math.max((reveal - 0.55) / 0.45, 0), 1)
+  if (veilReveal > 0) {
+    ctx.save()
+    if (pitch) {
+      ctx.beginPath()
+      pitch.forEach(([x, y], i) =>
+        i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)
+      )
+      ctx.closePath()
+      ctx.clip()
+    }
+    // Cast-shadow gradient: darkest at the line, fading out along the shaded
+    // normal over ~half the frame diagonal (then clamped to the far tint).
+    // Guard the endpoints: a degenerate line (a≈b → normal≈0) or a non-finite
+    // projected endpoint would make createLinearGradient throw (IndexSizeError)
+    // and abort the WHOLE overlay render loop — a solid fillStyle silently
+    // no-ops instead. Fall back to the flat near-tint when a gradient can't be
+    // built.
+    const fadeDist = Math.hypot(dims.width, dims.height) * 0.55
+    const ex = mx + nx * fadeDist
+    const ey = my + ny * fadeDist
+    let veil: string | CanvasGradient = VEIL_NEAR
+    if (
+      Number.isFinite(mx) &&
+      Number.isFinite(my) &&
+      Number.isFinite(ex) &&
+      Number.isFinite(ey) &&
+      (Math.abs(ex - mx) > 1e-3 || Math.abs(ey - my) > 1e-3)
+    ) {
+      const grad = ctx.createLinearGradient(mx, my, ex, ey)
+      grad.addColorStop(0, VEIL_NEAR)
+      grad.addColorStop(1, VEIL_FAR)
+      veil = grad
+    }
+    const veilExtent = ext * veilReveal
+    ctx.globalAlpha *= veilReveal
+    ctx.fillStyle = veil
     ctx.beginPath()
-    pitch.forEach(([x, y], i) =>
-      i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)
-    )
+    ctx.moveTo(ax - ux * ext, ay - uy * ext)
+    ctx.lineTo(bx + ux * ext, by + uy * ext)
+    ctx.lineTo(bx + ux * ext + nx * veilExtent, by + uy * ext + ny * veilExtent)
+    ctx.lineTo(ax - ux * ext + nx * veilExtent, ay - uy * ext + ny * veilExtent)
     ctx.closePath()
-    ctx.clip()
+    ctx.fill()
+    ctx.restore()
   }
-  // Cast-shadow gradient: darkest at the line, fading out along the shaded
-  // normal over ~half the frame diagonal (then clamped to the far tint).
-  // Guard the endpoints: a degenerate line (a≈b → normal≈0) or a non-finite
-  // projected endpoint would make createLinearGradient throw (IndexSizeError)
-  // and abort the WHOLE overlay render loop — a solid fillStyle silently no-ops
-  // instead. Fall back to the flat near-tint when a gradient can't be built.
-  const fadeDist = Math.hypot(dims.width, dims.height) * 0.55
-  const ex = mx + nx * fadeDist
-  const ey = my + ny * fadeDist
-  let veil: string | CanvasGradient = VEIL_NEAR
-  if (
-    Number.isFinite(mx) &&
-    Number.isFinite(my) &&
-    Number.isFinite(ex) &&
-    Number.isFinite(ey) &&
-    (Math.abs(ex - mx) > 1e-3 || Math.abs(ey - my) > 1e-3)
-  ) {
-    const grad = ctx.createLinearGradient(mx, my, ex, ey)
-    grad.addColorStop(0, VEIL_NEAR)
-    grad.addColorStop(1, VEIL_FAR)
-    veil = grad
-  }
-  ctx.fillStyle = veil
-  ctx.beginPath()
-  ctx.moveTo(ax - ux * ext, ay - uy * ext)
-  ctx.lineTo(bx + ux * ext, by + uy * ext)
-  ctx.lineTo(bx + ux * ext + nx * ext, by + uy * ext + ny * ext)
-  ctx.lineTo(ax - ux * ext + nx * ext, ay - uy * ext + ny * ext)
-  ctx.closePath()
-  ctx.fill()
-  ctx.restore()
 
   // The line itself: dark halo under a bright stroke so it reads over any grass.
   // A thin halo (width + 1.5) keeps the round endpoints small.
+  const lineBx = ax + (bx - ax) * lineReveal
+  const lineBy = ay + (by - ay) * lineReveal
   ctx.lineCap = 'round'
   ctx.strokeStyle = 'rgba(0, 0, 0, 0.45)'
   ctx.lineWidth = effect.width + 1.5
   ctx.beginPath()
   ctx.moveTo(ax, ay)
-  ctx.lineTo(bx, by)
+  ctx.lineTo(lineBx, lineBy)
   ctx.stroke()
   ctx.strokeStyle = withAlpha(effect.color, 1)
   ctx.lineWidth = effect.width
   ctx.beginPath()
   ctx.moveTo(ax, ay)
-  ctx.lineTo(bx, by)
+  ctx.lineTo(lineBx, lineBy)
   ctx.stroke()
   ctx.restore()
 }

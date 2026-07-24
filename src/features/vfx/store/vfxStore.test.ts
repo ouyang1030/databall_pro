@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 
 import { colorWithAlpha, makeArrowFromPreview, useVfxStore } from './vfxStore'
 import { isDynamicEffect } from '../lib/effectClassify'
-import type { ArrowEffect, ZoneEffect } from '../types'
+import type { ArrowEffect, FormationAreaEffect, ZoneEffect } from '../types'
 
 // Re-init the store between tests — Zustand keeps a single global instance.
 function resetStore() {
@@ -44,15 +44,19 @@ function resetStore() {
       },
       freeForm: { color: '#facc15', width: 4 },
       timer: { color: '#facc15', fontSize: 28 },
-      text: { fontSize: 18 },
-      zone: { color: '#facc15', fillAlpha: 0.25 },
+      text: { color: '#facc15', fontSize: 28 },
+      zone: {
+        color: '#facc15',
+        strokeColor: '#ef4444',
+        shineColor: '#ffffff',
+        showDistance: false,
+        showArea: false,
+      },
       magnifier: { radius: 0.12, zoom: 2 },
       arrow3d: { shaftWidthM: 0.6 },
       arc3d: { arcHeightM: 5 },
-      carpetRect: { color: '#facc15', fillAlpha: 0.25 },
       formationArea: {
         color: '#facc15',
-        fillAlpha: 0.25,
         showDistance: false,
       },
       terrainLine: { color: '#ef4444', width: 2 },
@@ -233,6 +237,55 @@ describe('vfxStore — follow start frame', () => {
     expect(added.startMs).toBe(2500)
     expect(useVfxStore.getState().holds).toHaveLength(0)
   })
+
+  it('places a static Man Marking snapshot in a hold and toggles both tracks', () => {
+    useVfxStore.getState().addEffect(
+      {
+        id: 'mm-static',
+        kind: 'manMark',
+        defenderTrackId: 3,
+        attackerTrackId: 8,
+        tracking: false,
+        defenderCenter: [0.2, 0.8],
+        attackerCenter: [0.6, 0.75],
+      },
+      { holdAtMs: 2500 }
+    )
+    let effect = useVfxStore.getState().effects[0]!
+    expect(effect.holdId).toBeDefined()
+    expect(isDynamicEffect(effect)).toBe(false)
+    expect(useVfxStore.getState().holds).toHaveLength(1)
+
+    useVfxStore.getState().setManMarkTracking(
+      'mm-static',
+      true,
+      {
+        defenderCenter: [0.2, 0.8],
+        attackerCenter: [0.6, 0.75],
+      },
+      2500
+    )
+    effect = useVfxStore.getState().effects[0]!
+    expect(isDynamicEffect(effect)).toBe(true)
+    expect(effect.holdId).toBeUndefined()
+    expect(effect.startMs).toBe(2500)
+    expect(useVfxStore.getState().holds).toHaveLength(0)
+
+    useVfxStore.getState().setManMarkTracking(
+      'mm-static',
+      false,
+      {
+        defenderCenter: [0.25, 0.82],
+        attackerCenter: [0.65, 0.77],
+      },
+      4000
+    )
+    effect = useVfxStore.getState().effects[0]!
+    expect(isDynamicEffect(effect)).toBe(false)
+    expect(effect.holdId).toBeDefined()
+    expect(effect.startMs).toBeUndefined()
+    expect(useVfxStore.getState().holds[0]?.sourceMs).toBe(4000)
+  })
 })
 
 describe('vfxStore — linked-ring chains', () => {
@@ -364,8 +417,12 @@ describe('vfxStore — orphaned freeze holds', () => {
 })
 
 describe('vfxStore — tool semantics', () => {
-  it('remembers independent Free Form and Timer defaults', () => {
+  it('remembers independent Free Form, Text and Timer defaults', () => {
     useVfxStore.getState().setFreeFormDefault({ color: '#ef4444', width: 7 })
+    useVfxStore.getState().setTextDefault({
+      color: '#22c55e',
+      fontSize: 20,
+    })
     useVfxStore.getState().setTimerDefault({
       color: '#3b82f6',
       fontSize: 36,
@@ -373,6 +430,7 @@ describe('vfxStore — tool semantics', () => {
 
     const defaults = useVfxStore.getState().defaults
     expect(defaults.freeForm).toEqual({ color: '#ef4444', width: 7 })
+    expect(defaults.text).toEqual({ color: '#22c55e', fontSize: 20 })
     expect(defaults.timer).toEqual({ color: '#3b82f6', fontSize: 36 })
     expect(defaults.straight).toMatchObject({ color: '#facc15', width: 4 })
     expect(defaults.color).toBe('#facc15')
@@ -426,6 +484,16 @@ describe('vfxStore — tool semantics', () => {
     expect(useVfxStore.getState().zoneDraft).toBeNull()
   })
 
+  it('keeps the player hit aligned with a snapped Zone draft vertex', () => {
+    useVfxStore.getState().startZone()
+    useVfxStore.getState().addZonePoint([0.25, 0.8], 12)
+    expect(useVfxStore.getState().zoneDraft).toEqual({
+      points: [[0.25, 0.8]],
+      trackIds: [12],
+      cursor: null,
+    })
+  })
+
   it('commitZone refuses to commit a polygon with < 3 points', () => {
     const { startZone, addZonePoint, commitZone } = useVfxStore.getState()
     startZone()
@@ -450,27 +518,73 @@ describe('vfxStore — tool semantics', () => {
     expect(z.kind).toBe('zone')
     expect(z.points).toHaveLength(3)
   })
+
+  it('binds a Zone per vertex and promotes it out of its freeze hold', () => {
+    const store = useVfxStore.getState()
+    store.startZone()
+    store.addZonePoint([0.2, 0.4], 3)
+    store.addZonePoint([0.5, 0.7], 8)
+    store.addZonePoint([0.8, 0.6])
+    store.commitZone(undefined, 1_000)
+    const zone = useVfxStore.getState().effects[0] as ZoneEffect
+
+    useVfxStore
+      .getState()
+      .setZonePointTracks(zone.id, zone.points, [3, 8, null], 1_000)
+
+    const next = useVfxStore.getState().effects[0] as ZoneEffect
+    expect(next.pointTrackIds).toEqual([3, 8, null])
+    expect(next.trackId).toBeUndefined()
+    expect(next.holdId).toBeUndefined()
+    expect(next.startMs).toBe(1_000)
+    expect(isDynamicEffect(next)).toBe(true)
+    expect(useVfxStore.getState().holds).toEqual([])
+  })
+
+  it('releases every Zone vertex at its supplied live position', () => {
+    const store = useVfxStore.getState()
+    store.startZone()
+    store.addZonePoint([0.2, 0.4])
+    store.addZonePoint([0.5, 0.7])
+    store.addZonePoint([0.8, 0.6])
+    store.commitZone()
+    const zone = useVfxStore.getState().effects[0] as ZoneEffect
+    store.setZonePointTracks(zone.id, zone.points, [3, 8, null], 1_000)
+    useVfxStore.getState().setZonePointTracks(
+      zone.id,
+      [
+        [0.25, 0.45],
+        [0.55, 0.75],
+        [0.8, 0.6],
+      ],
+      [null, null, null]
+    )
+
+    const next = useVfxStore.getState().effects[0] as ZoneEffect
+    expect(next.points).toEqual([
+      [0.25, 0.45],
+      [0.55, 0.75],
+      [0.8, 0.6],
+    ])
+    expect(next.pointTrackIds).toBeUndefined()
+    expect(isDynamicEffect(next)).toBe(false)
+  })
 })
 
 describe('vfxStore — defaults', () => {
-  it('setZoneDefault clamps fillAlpha to [0, 1]', () => {
-    useVfxStore.getState().setZoneDefault({ fillAlpha: -0.5 })
-    expect(useVfxStore.getState().defaults.zone.fillAlpha).toBe(0)
-    useVfxStore.getState().setZoneDefault({ fillAlpha: 2 })
-    expect(useVfxStore.getState().defaults.zone.fillAlpha).toBe(1)
-    useVfxStore.getState().setZoneDefault({ fillAlpha: 0.42 })
-    expect(useVfxStore.getState().defaults.zone.fillAlpha).toBeCloseTo(0.42)
-  })
-
   it('per-shape colour setters are independent (no shared global)', () => {
-    useVfxStore.getState().setZoneDefault({ color: '#111111' })
-    useVfxStore.getState().setCarpetRectDefault({ color: '#222222' })
+    useVfxStore.getState().setZoneDefault({
+      color: '#111111',
+      strokeColor: '#222222',
+      shineColor: '#666666',
+    })
     useVfxStore.getState().setFormationDefault({ color: '#333333' })
     useVfxStore.getState().setTerrainLineDefault({ color: '#444444' })
     useVfxStore.getState().setVisionConeDefault({ color: '#555555' })
     const d = useVfxStore.getState().defaults
     expect(d.zone.color).toBe('#111111')
-    expect(d.carpetRect.color).toBe('#222222')
+    expect(d.zone.strokeColor).toBe('#222222')
+    expect(d.zone.shineColor).toBe('#666666')
     expect(d.formationArea.color).toBe('#333333')
     expect(d.terrainLine.color).toBe('#444444')
     expect(d.visionCone.color).toBe('#555555')
@@ -479,7 +593,13 @@ describe('vfxStore — defaults', () => {
   })
 
   it('committed zone / formation / vision effects use their own colour', () => {
-    useVfxStore.getState().setZoneDefault({ color: '#abcdef', fillAlpha: 0.3 })
+    useVfxStore.getState().setZoneDefault({
+      color: '#abcdef',
+      strokeColor: '#123456',
+      shineColor: '#ffffff',
+      showDistance: true,
+      showArea: true,
+    })
     useVfxStore.getState().startZone()
     useVfxStore.getState().addZonePoint([0.1, 0.1])
     useVfxStore.getState().addZonePoint([0.2, 0.1])
@@ -487,9 +607,24 @@ describe('vfxStore — defaults', () => {
     useVfxStore.getState().commitZone()
     const z = useVfxStore.getState().effects.at(-1) as ZoneEffect
     expect(z.kind).toBe('zone')
-    // Stroke is the opaque per-shape colour (#abcdef → rgb 171,205,239), not
-    // the global default.
-    expect(z.stroke).toBe(colorWithAlpha('#abcdef', 0.95))
+    expect(z.color).toBe('#abcdef')
+    expect(z.stroke).toBe(colorWithAlpha('#123456', 0.95))
+    expect(z.shineColor).toBe('#ffffff')
+    expect(z.showDistance).toBe(true)
+    expect(z.showArea).toBe(true)
+    expect(useVfxStore.getState().selectedTool).toBe('select')
+    expect(useVfxStore.getState().selectedEffectId).toBe(z.id)
+
+    useVfxStore.getState().setFormationDefault({ color: '#fedcba' })
+    useVfxStore.getState().addLinkedRingNode({ center: [0.1, 0.1] })
+    useVfxStore.getState().addLinkedRingNode({ center: [0.3, 0.1] })
+    useVfxStore.getState().addLinkedRingNode({ center: [0.2, 0.3] })
+    useVfxStore.getState().commitFormationArea()
+    const formation = useVfxStore
+      .getState()
+      .effects.at(-1) as FormationAreaEffect
+    expect(formation.kind).toBe('formationArea')
+    expect(formation.color).toBe('#fedcba')
   })
 })
 

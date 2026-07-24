@@ -21,7 +21,7 @@ import { openTelestrationWindow } from '@/lib/telestration'
 import { HELP_URLS, openHelpUrl } from '@/lib/help-urls'
 import { pickAndOpenProject, closeCurrentProject } from '@/lib/project-actions'
 
-const APP_NAME = 'Databallpro'
+const APP_NAME = 'DataballPro'
 
 /**
  * Build and set the application menu with translated labels.

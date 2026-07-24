@@ -74,7 +74,7 @@ const zone = (extra: Partial<ZoneEffect> = {}): ZoneEffect => ({
     [0.3, 0.1],
     [0.3, 0.3],
   ],
-  fill: '#0003',
+  color: '#000',
   stroke: '#0f0',
   strokeWidth: 2,
   ...extra,
@@ -104,8 +104,21 @@ describe('isDynamicEffect', () => {
   })
 
   it('is dynamic once anchored to a player track', () => {
-    expect(isDynamicEffect(zone({ trackId: 7 }))).toBe(true)
+    expect(isDynamicEffect(zone({ trackId: 7 }))).toBe(false)
+    expect(isDynamicEffect(zone({ pointTrackIds: [7, null, 11] }))).toBe(true)
     expect(isDynamicEffect(text({ trackId: 3 }))).toBe(true)
+  })
+
+  it('keeps legacy Man Marking dynamic but honours a static snapshot', () => {
+    expect(isDynamicEffect(manMark)).toBe(true)
+    expect(
+      isDynamicEffect({
+        ...manMark,
+        tracking: false,
+        defenderCenter: [0.2, 0.8],
+        attackerCenter: [0.6, 0.75],
+      })
+    ).toBe(false)
   })
 
   it('treats a man-mark as always dynamic', () => {

@@ -6,12 +6,11 @@ import type { Arc3dEffect } from '../types'
 import { sourceDims, type DrawContext } from '../drawers/types'
 import type { VfxToolDescriptor } from './types'
 import {
-  HANDLE_RADIUS_PX,
+  drawAdjustmentHandle,
   OUTLINE_COLOR,
   OUTLINE_DASH,
   OUTLINE_LINE_WIDTH,
   OUTLINE_PAD_PX,
-  VERTEX_COLOR,
 } from './selectionStyle'
 
 /** Draw a round drag handle (filled + dark-outlined) at a screen point. */
@@ -20,13 +19,7 @@ function drawEndpointHandle(
   x: number,
   y: number
 ): void {
-  ctx.beginPath()
-  ctx.arc(x, y, HANDLE_RADIUS_PX, 0, Math.PI * 2)
-  ctx.fillStyle = VERTEX_COLOR
-  ctx.fill()
-  ctx.strokeStyle = 'rgba(0, 0, 0, 0.6)'
-  ctx.lineWidth = OUTLINE_LINE_WIDTH
-  ctx.stroke()
+  drawAdjustmentHandle(ctx, x, y)
 }
 
 /** Where the lob height handle sits (the arc peak), or null when the clip
@@ -99,8 +92,8 @@ export const arc3dTool: VfxToolDescriptor<Arc3dEffect> = {
     drawEndpointHandle(ctx, sx, sy)
     drawEndpointHandle(ctx, ex, ey)
 
-    // Height handle: a diamond at the arc peak with a thin stem to the ground
-    // point, so it reads as "drag me up/down to change the arc height".
+    // Height handle: the shared compact circle at the arc peak with a thin stem
+    // to the ground point, so it reads as "drag me up/down".
     if (handle) {
       const [ax, ay] = handle.apex
       const [gx, gy] = handle.groundMid
@@ -112,18 +105,7 @@ export const arc3dTool: VfxToolDescriptor<Arc3dEffect> = {
       ctx.lineTo(ax, ay)
       ctx.stroke()
       ctx.setLineDash([])
-      const r = HANDLE_RADIUS_PX
-      ctx.beginPath()
-      ctx.moveTo(ax, ay - r)
-      ctx.lineTo(ax + r, ay)
-      ctx.lineTo(ax, ay + r)
-      ctx.lineTo(ax - r, ay)
-      ctx.closePath()
-      ctx.fillStyle = VERTEX_COLOR
-      ctx.fill()
-      ctx.strokeStyle = 'rgba(0, 0, 0, 0.6)'
-      ctx.lineWidth = OUTLINE_LINE_WIDTH
-      ctx.stroke()
+      drawAdjustmentHandle(ctx, ax, ay)
     }
     ctx.restore()
   },

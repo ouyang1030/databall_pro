@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import type { Detection } from '../types'
-import { resolveManMarkPlayer } from './drawManMark'
+import { drawManMark, resolveManMarkPlayer } from './drawManMark'
 
 const detection: Detection = {
   cls: 'player',
@@ -30,5 +30,49 @@ describe('resolveManMarkPlayer', () => {
       opacity: 1,
       bboxWNorm: 0.08,
     })
+  })
+
+  it('draws a static pair from saved feet without live detections', () => {
+    const ctx = {
+      save: vi.fn(),
+      restore: vi.fn(),
+      beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      stroke: vi.fn(),
+      ellipse: vi.fn(),
+      fill: vi.fn(),
+      globalAlpha: 1,
+      lineJoin: '',
+      lineCap: '',
+      lineWidth: 1,
+      strokeStyle: '',
+      fillStyle: '',
+    } as unknown as CanvasRenderingContext2D
+
+    drawManMark(
+      ctx,
+      {
+        id: 'static-mark',
+        kind: 'manMark',
+        defenderTrackId: 2,
+        attackerTrackId: 8,
+        tracking: false,
+        defenderCenter: [0.2, 0.8],
+        attackerCenter: [0.6, 0.75],
+      },
+      {
+        dims: { width: 200, height: 100, dpr: 1 },
+        currentMs: 0,
+        video: null,
+        source: null,
+        calibration: null,
+        detections: [],
+        trackAnchorAt: vi.fn(() => null),
+      }
+    )
+
+    expect(ctx.moveTo).toHaveBeenCalledWith(40, 80)
+    expect(ctx.lineTo).toHaveBeenCalledWith(120, 75)
   })
 })

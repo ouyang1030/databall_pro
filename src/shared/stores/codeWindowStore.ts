@@ -233,7 +233,7 @@ export const useCodeWindowStore = create<CodeWindowState & CodeWindowActions>()(
         const shortcuts: Record<string, CodeButton> = {}
         if (layout) {
           for (const button of layout.buttons) {
-            if (button.shortcut) {
+            if (button.shortcut && button.buttonType !== 'text') {
               shortcuts[button.shortcut.toLowerCase()] = button
             }
           }

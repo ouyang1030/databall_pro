@@ -4,10 +4,7 @@ import { drawVisionCone } from '../drawers/drawVisionCone'
 import { pointInPolygon, pointToSegmentDistance, toPixel } from '../lib/hitTest'
 import type { VisionConeEffect } from '../types'
 import type { VfxToolDescriptor } from './types'
-import { OUTLINE_COLOR } from './selectionStyle'
-
-/** Half-size (px) of the square handle drawn at each corner when selected. */
-const HANDLE_HALF = 5
+import { drawAdjustmentHandle } from './selectionStyle'
 
 export const visionConeTool: VfxToolDescriptor<VisionConeEffect> = {
   kind: 'visionCone',
@@ -33,24 +30,10 @@ export const visionConeTool: VfxToolDescriptor<VisionConeEffect> = {
   drawSelection(ctx, effect, dctx) {
     const { dims } = dctx
     ctx.save()
-    ctx.strokeStyle = OUTLINE_COLOR
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.9)'
-    ctx.lineWidth = 1.5
     for (const pt of [effect.apex, effect.left, effect.right]) {
       const x = pt[0] * dims.width
       const y = pt[1] * dims.height
-      ctx.fillRect(
-        x - HANDLE_HALF,
-        y - HANDLE_HALF,
-        HANDLE_HALF * 2,
-        HANDLE_HALF * 2
-      )
-      ctx.strokeRect(
-        x - HANDLE_HALF,
-        y - HANDLE_HALF,
-        HANDLE_HALF * 2,
-        HANDLE_HALF * 2
-      )
+      drawAdjustmentHandle(ctx, x, y)
     }
     ctx.restore()
   },

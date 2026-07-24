@@ -177,6 +177,57 @@ export function ButtonPropertiesPanel() {
         </div>
       )}
 
+      {/* Type Selector (Single or Bulk) */}
+      <div>
+        <label className="text-[10px] text-zinc-500 block mb-0.5">
+          {t('codeWindow.buttonType', { defaultValue: 'Button Type' })}
+        </label>
+        <div className="grid grid-cols-2 gap-1">
+          <button
+            type="button"
+            onClick={() =>
+              isSingle && button
+                ? useCodeWindowStore
+                    .getState()
+                    .updateButton(button.id, { buttonType: 'tag' })
+                : bulkUpdate({ buttonType: 'tag' })
+            }
+            className={`h-7 px-1.5 text-[10px] rounded border font-medium cursor-pointer transition-colors flex items-center justify-center gap-1 ${
+              (
+                isSingle
+                  ? button?.buttonType !== 'text'
+                  : selectedButtons.every(b => b.buttonType !== 'text')
+              )
+                ? 'bg-blue-600 border-blue-500 text-white'
+                : 'bg-zinc-800 border-zinc-700 text-zinc-400 hover:text-zinc-200'
+            }`}
+          >
+            {t('codeWindow.typeTag', { defaultValue: 'Tag' })}
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              isSingle && button
+                ? useCodeWindowStore
+                    .getState()
+                    .updateButton(button.id, { buttonType: 'text' })
+                : bulkUpdate({ buttonType: 'text' })
+            }
+            className={`h-7 px-1.5 text-[10px] rounded border font-medium cursor-pointer transition-colors flex items-center justify-center gap-1 ${
+              (
+                isSingle
+                  ? button?.buttonType === 'text'
+                  : selectedButtons.every(b => b.buttonType === 'text')
+              )
+                ? 'bg-blue-600 border-blue-500 text-white'
+                : 'bg-zinc-800 border-zinc-700 text-zinc-400 hover:text-zinc-200'
+            }`}
+          >
+            {t('codeWindow.typeText', { defaultValue: 'Text Header' })}
+          </button>
+        </div>
+      </div>
+
       {/* Color (Single or Bulk) */}
       <div>
         <label className="text-[10px] text-zinc-500 block mb-0.5">

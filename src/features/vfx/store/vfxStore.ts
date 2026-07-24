@@ -13,6 +13,7 @@ import type {
   HoldSegment,
   LinkedRingNode,
   LinkedRingsEffect,
+  ManMarkEffect,
   ShineSpec,
   Vec2Norm,
   VfxEffect,
@@ -34,7 +35,7 @@ import type {
  * parallel preview slots through the store.
  */
 export interface TwoPointPreview {
-  kind: 'arrow' | 'arrow3d' | 'arc3d' | 'carpetRect' | 'terrainLine'
+  kind: 'arrow' | 'arrow3d' | 'arc3d' | 'terrainLine'
   start: Vec2Norm
   end: Vec2Norm
 }
@@ -50,6 +51,8 @@ export type ArrowPreview = TwoPointPreview & { kind: 'arrow' }
  */
 export interface ZoneDraft {
   points: Vec2Norm[]
+  /** Player hit under each click, used only for the authoring Halo preview. */
+  trackIds: (number | null)[]
   cursor: Vec2Norm | null
 }
 
@@ -130,8 +133,8 @@ export interface ArrowShapeDefaults {
 
 export interface VfxDefaults {
   /** Shared base colour for the tools that don't own a per-kind colour bag —
-   *  text / magnifier / linkedRings — stored as
-   *  `#rrggbb`. Arrow tools and the five `shapes` tools each keep their own
+   *  magnifier / linkedRings — stored as
+   *  `#rrggbb`. Arrow tools and the four shape tools each keep their own
    *  colour in their per-kind bags below. */
   color: string
   /** Per-shape arrow preferences — see {@link ArrowShapeDefaults}. */
@@ -151,14 +154,22 @@ export interface VfxDefaults {
     fontSize: number
   }
   text: {
+    /** Text label colour. */
+    color: string
     /** Font size in CSS pixels. */
     fontSize: number
   }
   zone: {
-    /** Base `#rrggbb` colour — stroke opaque, fill re-tinted by `fillAlpha`. */
+    /** Base `#rrggbb` fill colour, rendered at the fixed tactical-area alpha. */
     color: string
-    /** Fill alpha (0–1). Stroke always uses the opaque colour. */
-    fillAlpha: number
+    /** Independent opaque perimeter colour. */
+    strokeColor: string
+    /** Independent forced clockwise-shine colour. */
+    shineColor: string
+    /** Calibrated labels for every closed perimeter edge. */
+    showDistance: boolean
+    /** Calibrated integer square-metre label inside the Zone. */
+    showArea: boolean
   }
   magnifier: {
     /** Circle radius as a fraction of overlay `min(w,h)`. */
@@ -174,17 +185,9 @@ export interface VfxDefaults {
     /** Parabola peak height above the pitch, in metres. */
     arcHeightM: number
   }
-  carpetRect: {
-    /** Base `#rrggbb` colour — stroke opaque, fill re-tinted by `fillAlpha`. */
-    color: string
-    /** Fill alpha (0–1); stroke uses the opaque colour. */
-    fillAlpha: number
-  }
   formationArea: {
-    /** Base `#rrggbb` colour — ring/line opaque, fill re-tinted by `fillAlpha`. */
+    /** Base `#rrggbb` colour — ring/line opaque, fill uses fixed 40% alpha. */
     color: string
-    /** Fill alpha (0–1) of the enclosed polygon. */
-    fillAlpha: number
     /** Calibrated N−1 connector labels for new formation areas. */
     showDistance: boolean
   }
@@ -221,20 +224,6 @@ export interface VfxDefaults {
 
 const MAX_HISTORY = 50
 
-/** Clamp a fill-opacity to the valid [0,1] range. */
-const clamp01 = (v: number): number => Math.max(0, Math.min(1, v))
-
-/** Merge a `{ fillAlpha?, ... }` patch, clamping `fillAlpha` when present so a
- *  bad slider value can never persist an out-of-range opacity. */
-function mergeFill<T extends { fillAlpha: number }>(
-  prev: T,
-  patch: Partial<T>
-): T {
-  const next = { ...prev, ...patch }
-  if (patch.fillAlpha !== undefined) next.fillAlpha = clamp01(patch.fillAlpha)
-  return next
-}
-
 interface VfxActions {
   setTool: (tool: VfxToolKind) => void
   /** Replace the effects list wholesale. Used by the persistence hook to
@@ -266,6 +255,26 @@ interface VfxActions {
     nodes: readonly { center: Vec2Norm; trackId?: number }[],
     atMs?: number
   ) => void
+  /** Re-pin a Zone vertex-by-vertex. Numeric ids follow player feet; null
+   * entries remain static. Turning every entry off snapshots the supplied
+   * points and removes Zone tracking. */
+  setZonePointTracks: (
+    id: string,
+    points: readonly Vec2Norm[],
+    pointTrackIds: readonly (number | null)[],
+    atMs?: number
+  ) => void
+  /**
+   * Toggle a two-player Man Marking pair between live tracks and a static
+   * snapshot. Static mode joins/creates the hold at `atMs`; dynamic mode leaves
+   * the hold and begins following there.
+   */
+  setManMarkTracking: (
+    id: string,
+    tracking: boolean,
+    snapshot: Pick<ManMarkEffect, 'defenderCenter' | 'attackerCenter'>,
+    atMs: number
+  ) => void
   /** Change a hold's duration. Historised (spec: hold edits are undoable). */
   updateHoldDuration: (id: string, holdDurationMs: number) => void
   /** Delete a hold AND its attached effects as one undoable operation. */
@@ -289,7 +298,7 @@ interface VfxActions {
   moveEffectBy: (id: string, dx: number, dy: number) => void
   setPreview: (preview: TwoPointPreview | null) => void
   startZone: () => void
-  addZonePoint: (point: Vec2Norm) => void
+  addZonePoint: (point: Vec2Norm, trackId?: number) => void
   setZoneCursor: (cursor: Vec2Norm | null) => void
   /** Commit the in-progress polygon. `pointsField` (pitch metres, one per
    *  vertex) is captured by the caller when the clip is calibrated so the zone
@@ -329,13 +338,10 @@ interface VfxActions {
   ) => void
   setFreeFormDefault: (patch: Partial<VfxDefaults['freeForm']>) => void
   setTimerDefault: (patch: Partial<VfxDefaults['timer']>) => void
-  setDefaultTextSize: (size: number) => void
-  /** Patch the zone remembered look (colour / fill opacity). `fillAlpha` is
-   *  clamped to [0,1]. */
+  setTextDefault: (patch: Partial<VfxDefaults['text']>) => void
+  /** Patch the Zone remembered colours and measurement options. */
   setZoneDefault: (patch: Partial<VfxDefaults['zone']>) => void
-  /** Patch the pitch-rectangle remembered look (colour / fill opacity). */
-  setCarpetRectDefault: (patch: Partial<VfxDefaults['carpetRect']>) => void
-  /** Patch the formation-area remembered look (colour / fill opacity). */
+  /** Patch the Formation Area remembered colour and measurement option. */
   setFormationDefault: (patch: Partial<VfxDefaults['formationArea']>) => void
   /** Patch the linked-rings remembered options. */
   setLinkedRingsDefault: (patch: Partial<VfxDefaults['linkedRings']>) => void
@@ -392,15 +398,19 @@ const initialState: VfxState = {
     },
     freeForm: { color: '#facc15', width: DEFAULT_ARROW_WIDTH },
     timer: { color: '#facc15', fontSize: 28 },
-    text: { fontSize: 18 },
-    zone: { color: '#facc15', fillAlpha: 0.25 },
+    text: { color: '#facc15', fontSize: 28 },
+    zone: {
+      color: '#facc15',
+      strokeColor: '#ef4444',
+      shineColor: '#ffffff',
+      showDistance: false,
+      showArea: false,
+    },
     magnifier: { radius: 0.12, zoom: 2 },
     arrow3d: { shaftWidthM: 0.6 },
     arc3d: { arcHeightM: 5 },
-    carpetRect: { color: '#facc15', fillAlpha: 0.25 },
     formationArea: {
       color: '#facc15',
-      fillAlpha: 0.25,
       showDistance: false,
     },
     // Thin + red by default (matches the reference offside/defensive line look).
@@ -647,6 +657,60 @@ export const useVfxStore = create<VfxState & VfxActions>()(
           })
           return { effects, holds: pruneOrphanHolds(effects, s.holds) }
         }),
+      setManMarkTracking: (id, tracking, snapshot, atMs) =>
+        set(s => {
+          const current = s.effects.find(
+            (effect): effect is ManMarkEffect =>
+              effect.id === id && effect.kind === 'manMark'
+          )
+          if (!current) return s
+
+          if (tracking) {
+            const effects = s.effects.map(effect =>
+              effect.id === id
+                ? ({
+                    ...current,
+                    tracking: true,
+                    holdId: undefined,
+                    startMs: atMs,
+                    endMs: undefined,
+                  } satisfies ManMarkEffect)
+                : effect
+            )
+            return {
+              effects,
+              holds: pruneOrphanHolds(effects, s.holds),
+              ...pushHistory(s),
+            }
+          }
+
+          if (!snapshot.defenderCenter || !snapshot.attackerCenter) return s
+          const existing = holdAtSourceMs(s.holds, atMs)
+          const target: HoldSegment = existing ?? {
+            id: crypto.randomUUID(),
+            sourceMs: atMs,
+            holdDurationMs: s.defaults.defaultHoldMs,
+          }
+          const effects = s.effects.map(effect =>
+            effect.id === id
+              ? ({
+                  ...current,
+                  tracking: false,
+                  defenderCenter: snapshot.defenderCenter,
+                  attackerCenter: snapshot.attackerCenter,
+                  holdId: target.id,
+                  startMs: undefined,
+                  endMs: undefined,
+                } satisfies ManMarkEffect)
+              : effect
+          )
+          const pruned = pruneOrphanHolds(effects, s.holds)
+          return {
+            effects,
+            holds: existing ? pruned : normalizeHolds([...pruned, target]),
+            ...pushHistory(s),
+          }
+        }),
       setChainNodeTracks: (id, nodes, atMs) =>
         set(s => {
           const effects = s.effects.map(e => {
@@ -669,6 +733,31 @@ export const useVfxStore = create<VfxState & VfxActions>()(
           })
           return { effects, holds: pruneOrphanHolds(effects, s.holds) }
         }),
+      setZonePointTracks: (id, points, pointTrackIds, atMs) =>
+        set(s => {
+          const effects = s.effects.map(effect => {
+            if (effect.id !== id || effect.kind !== 'zone') return effect
+            const aligned =
+              points.length === effect.points.length &&
+              pointTrackIds.length === effect.points.length
+            if (!aligned) return effect
+            const hasBinding = pointTrackIds.some(trackId => trackId !== null)
+            const next: ZoneEffect = {
+              ...effect,
+              points: [...points],
+              pointTrackIds: hasBinding ? [...pointTrackIds] : undefined,
+              // Zones bind per vertex and never use the base single anchor.
+              trackId: undefined,
+              pointsField: undefined,
+            }
+            if (hasBinding) {
+              next.holdId = undefined
+              if (next.startMs == null && atMs != null) next.startMs = atMs
+            }
+            return next
+          })
+          return { effects, holds: pruneOrphanHolds(effects, s.holds) }
+        }),
       moveEffectBy: (id, dx, dy) =>
         set(s => ({
           effects: s.effects.map(e =>
@@ -676,12 +765,21 @@ export const useVfxStore = create<VfxState & VfxActions>()(
           ),
         })),
       setPreview: preview => set({ preview }),
-      startZone: () => set({ zoneDraft: { points: [], cursor: null } }),
-      addZonePoint: point =>
+      startZone: () =>
+        set({ zoneDraft: { points: [], trackIds: [], cursor: null } }),
+      addZonePoint: (point, trackId) =>
         set(s => ({
           zoneDraft: s.zoneDraft
-            ? { ...s.zoneDraft, points: [...s.zoneDraft.points, point] }
-            : { points: [point], cursor: point },
+            ? {
+                ...s.zoneDraft,
+                points: [...s.zoneDraft.points, point],
+                trackIds: [...s.zoneDraft.trackIds, trackId ?? null],
+              }
+            : {
+                points: [point],
+                trackIds: [trackId ?? null],
+                cursor: point,
+              },
         })),
       setZoneCursor: cursor =>
         set(s => (s.zoneDraft ? { zoneDraft: { ...s.zoneDraft, cursor } } : s)),
@@ -708,12 +806,12 @@ export const useVfxStore = create<VfxState & VfxActions>()(
             points: [...s.zoneDraft.points],
             ...(fieldOk ? { pointsField: [...pointsField] } : {}),
             ...(target ? { holdId: target.id } : {}),
-            fill: colorWithAlpha(
-              s.defaults.zone.color,
-              s.defaults.zone.fillAlpha
-            ),
-            stroke: colorWithAlpha(s.defaults.zone.color, 0.95),
+            color: s.defaults.zone.color,
+            stroke: colorWithAlpha(s.defaults.zone.strokeColor, 0.95),
             strokeWidth: 2,
+            shineColor: s.defaults.zone.shineColor,
+            ...(s.defaults.zone.showDistance ? { showDistance: true } : {}),
+            ...(s.defaults.zone.showArea ? { showArea: true } : {}),
           }
           return {
             effects: [...s.effects, zone],
@@ -722,6 +820,7 @@ export const useVfxStore = create<VfxState & VfxActions>()(
                 ? normalizeHolds([...s.holds, target])
                 : s.holds,
             zoneDraft: null,
+            ...afterChainCommit(zone.id),
             ...pushHistory(s),
           }
         }),
@@ -795,10 +894,6 @@ export const useVfxStore = create<VfxState & VfxActions>()(
             ...(target ? { holdId: target.id } : {}),
             ...(startMs !== undefined ? { startMs } : {}),
             color: s.defaults.formationArea.color,
-            fill: colorWithAlpha(
-              s.defaults.formationArea.color,
-              s.defaults.formationArea.fillAlpha
-            ),
             radiusM: s.defaults.linkedRings.radiusM,
             ...(s.defaults.formationArea.showDistance
               ? { showDistance: true }
@@ -891,29 +986,25 @@ export const useVfxStore = create<VfxState & VfxActions>()(
             timer: { ...s.defaults.timer, ...patch },
           },
         })),
-      setDefaultTextSize: fontSize =>
+      setTextDefault: patch =>
         set(s => ({
-          defaults: { ...s.defaults, text: { ...s.defaults.text, fontSize } },
+          defaults: {
+            ...s.defaults,
+            text: { ...s.defaults.text, ...patch },
+          },
         })),
       setZoneDefault: patch =>
         set(s => ({
           defaults: {
             ...s.defaults,
-            zone: mergeFill(s.defaults.zone, patch),
-          },
-        })),
-      setCarpetRectDefault: patch =>
-        set(s => ({
-          defaults: {
-            ...s.defaults,
-            carpetRect: mergeFill(s.defaults.carpetRect, patch),
+            zone: { ...s.defaults.zone, ...patch },
           },
         })),
       setFormationDefault: patch =>
         set(s => ({
           defaults: {
             ...s.defaults,
-            formationArea: mergeFill(s.defaults.formationArea, patch),
+            formationArea: { ...s.defaults.formationArea, ...patch },
           },
         })),
       setLinkedRingsDefault: patch =>

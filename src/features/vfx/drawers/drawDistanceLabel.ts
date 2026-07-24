@@ -16,6 +16,17 @@ export interface DistanceLabelLayout {
   textY: number
 }
 
+export type MetricLabelPlacement = 'above' | 'center'
+
+export interface DistanceLabelOptions {
+  placement?: MetricLabelPlacement
+  scale?: number
+}
+
+/** Dynamic player-follow labels stay legible without dominating the moving
+ * geometry beneath them. Static labels retain the original 1× size. */
+export const DYNAMIC_METRIC_LABEL_SCALE = 0.85
+
 /** Deterministic looping phase shared by preview, paused holds and export. */
 export function distanceLabelShinePhase(nowMs: number): number {
   const wrapped =
@@ -33,7 +44,8 @@ export function distanceLabelLayout(
   anchor: readonly [number, number],
   dims: VideoOverlayDimensions,
   textWidth: number,
-  fontPx: number
+  fontPx: number,
+  placement: MetricLabelPlacement = 'above'
 ): DistanceLabelLayout {
   const padX = Math.max(7, fontPx * 0.48)
   const padY = Math.max(3, fontPx * 0.24)
@@ -44,7 +56,9 @@ export function distanceLabelLayout(
   const maxX = Math.max(margin, dims.width - width - margin)
   const maxY = Math.max(margin, dims.height - height - margin)
   const x = Math.min(Math.max(anchor[0] - width / 2, margin), maxX)
-  const y = Math.min(Math.max(anchor[1] - gap - height, margin), maxY)
+  const rawY =
+    placement === 'center' ? anchor[1] - height / 2 : anchor[1] - gap - height
+  const y = Math.min(Math.max(rawY, margin), maxY)
   return {
     x,
     y,
@@ -54,6 +68,34 @@ export function distanceLabelLayout(
     textX: x + width / 2,
     textY: y + height / 2,
   }
+}
+
+/** Shared font size for measurement and drawing. Scaling is applied before the
+ * compact dynamic minimum so preview and export calculate identical pills. */
+export function distanceLabelFontPx(
+  dims: VideoOverlayDimensions,
+  scale = 1
+): number {
+  const safeScale = Math.min(Math.max(scale, 0.5), 1.5)
+  const minimum = safeScale < 1 ? 10 : 12
+  return Math.max(minimum, Math.round(dims.height * 0.022 * safeScale))
+}
+
+/** Measure the exact rounded-pill layout without painting it. Collision layout
+ * uses this instead of broad anchor thresholds. */
+export function measureDistanceLabel(
+  ctx: CanvasRenderingContext2D,
+  label: string,
+  anchor: readonly [number, number],
+  dims: VideoOverlayDimensions,
+  options: DistanceLabelOptions = {}
+): DistanceLabelLayout {
+  const fontPx = distanceLabelFontPx(dims, options.scale)
+  ctx.save()
+  ctx.font = `600 ${fontPx}px ui-sans-serif, system-ui, sans-serif`
+  const textWidth = ctx.measureText(label).width
+  ctx.restore()
+  return distanceLabelLayout(anchor, dims, textWidth, fontPx, options.placement)
 }
 
 /** Locale-aware one-decimal measurement used by the three Basic arrows. */
@@ -71,19 +113,15 @@ export function drawDistanceLabel(
   label: string,
   anchor: readonly [number, number],
   dims: VideoOverlayDimensions,
-  animationMs: number
+  animationMs: number,
+  options: DistanceLabelOptions = {}
 ): void {
-  const fontPx = Math.max(12, Math.round(dims.height * 0.022))
+  const fontPx = distanceLabelFontPx(dims, options.scale)
   ctx.save()
   ctx.font = `600 ${fontPx}px ui-sans-serif, system-ui, sans-serif`
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
-  const layout = distanceLabelLayout(
-    anchor,
-    dims,
-    ctx.measureText(label).width,
-    fontPx
-  )
+  const layout = measureDistanceLabel(ctx, label, anchor, dims, options)
 
   // Dark pill and soft lift from the grass.
   ctx.shadowColor = 'rgba(0, 0, 0, 0.55)'

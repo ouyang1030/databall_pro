@@ -159,11 +159,33 @@ describe('parseEffect — round-trip every kind', () => {
         [1, 0],
         [1, 1],
       ],
-      fill: 'rgba(255,0,0,0.25)',
+      pointTrackIds: [3, null, 9],
+      color: '#ff0000',
       stroke: '#f00',
       strokeWidth: 2,
+      shineColor: '#fff',
+      showDistance: true,
+      showArea: true,
     }
     expect(rt(e)).toEqual(e)
+  })
+
+  it('rejects the removed persisted Zone RGBA fill shape', () => {
+    expect(
+      parseEffect({
+        id: 'z-old-fill',
+        kind: 'zone',
+        points: [
+          [0, 0],
+          [1, 0],
+          [1, 1],
+        ],
+        color: '#ff0000',
+        fill: 'rgba(255,0,0,0.25)',
+        stroke: '#f00',
+        strokeWidth: 2,
+      })
+    ).toBeNull()
   })
 
   it('magnifier', () => {
@@ -203,21 +225,6 @@ describe('parseEffect — round-trip every kind', () => {
     expect(rt(e)).toEqual(e)
   })
 
-  it('carpetRect with grass-lock field corners', () => {
-    const e: VfxEffect = {
-      id: 'cr',
-      kind: 'carpetRect',
-      a: [0.2, 0.3],
-      b: [0.6, 0.7],
-      aField: [10, 20],
-      bField: [40, 50],
-      fill: 'rgba(250,204,21,0.25)',
-      stroke: 'rgba(250,204,21,0.95)',
-      strokeWidth: 2,
-    }
-    expect(rt(e)).toEqual(e)
-  })
-
   it('manMark', () => {
     const e: VfxEffect = {
       id: 'mm',
@@ -225,6 +232,19 @@ describe('parseEffect — round-trip every kind', () => {
       defenderTrackId: 4,
       attackerTrackId: 9,
       showDistance: true,
+    }
+    expect(rt(e)).toEqual(e)
+  })
+
+  it('static manMark snapshot', () => {
+    const e: VfxEffect = {
+      id: 'mm-static',
+      kind: 'manMark',
+      defenderTrackId: 4,
+      attackerTrackId: 9,
+      tracking: false,
+      defenderCenter: [0.2, 0.8],
+      attackerCenter: [0.6, 0.75],
     }
     expect(rt(e)).toEqual(e)
   })
@@ -293,7 +313,6 @@ describe('parseEffect — round-trip every kind', () => {
         { center: [0.45, 0.6], trackId: 2 },
       ],
       color: '#ef4444',
-      fill: 'rgba(239,68,68,0.25)',
       radiusM: 1.5,
       showDistance: true,
     }
@@ -307,7 +326,23 @@ describe('parseEffect — round-trip every kind', () => {
         kind: 'formationArea',
         nodes: [{ center: [0.3, 0.4] }, { center: [0.5, 0.5] }],
         color: '#fff',
-        fill: '#fff3',
+        radiusM: 1.5,
+      })
+    ).toBeNull()
+  })
+
+  it('rejects the removed persisted Formation Area RGBA fill shape', () => {
+    expect(
+      parseEffect({
+        id: 'fa-old-fill',
+        kind: 'formationArea',
+        nodes: [
+          { center: [0.3, 0.4] },
+          { center: [0.5, 0.35] },
+          { center: [0.45, 0.6] },
+        ],
+        color: '#ef4444',
+        fill: 'rgba(239,68,68,0.25)',
         radiusM: 1.5,
       })
     ).toBeNull()
@@ -387,7 +422,7 @@ describe('parseEffect — round-trip every kind', () => {
         [40, 10],
         [30, 40],
       ],
-      fill: 'rgba(250,204,21,0.25)',
+      color: '#facc15',
       stroke: 'rgba(250,204,21,0.95)',
       strokeWidth: 2,
     }
@@ -501,9 +536,45 @@ describe('parseEffect — rejection cases', () => {
         id: 'z',
         kind: 'zone',
         points: [],
-        fill: '#fff',
+        color: '#fff',
         stroke: '#fff',
         strokeWidth: 2,
+      })
+    ).toBeNull()
+  })
+
+  it('rejects the removed single-track Zone shape', () => {
+    expect(
+      parseEffect({
+        id: 'z',
+        kind: 'zone',
+        trackId: 7,
+        points: [
+          [0.1, 0.1],
+          [0.3, 0.1],
+          [0.2, 0.3],
+        ],
+        color: '#fff',
+        stroke: '#fff',
+        strokeWidth: 2,
+      })
+    ).toBeNull()
+  })
+
+  it('rejects a non-boolean Zone area option', () => {
+    expect(
+      parseEffect({
+        id: 'z',
+        kind: 'zone',
+        points: [
+          [0.1, 0.1],
+          [0.3, 0.1],
+          [0.2, 0.3],
+        ],
+        color: '#fff',
+        stroke: '#fff',
+        strokeWidth: 2,
+        showArea: 'yes',
       })
     ).toBeNull()
   })
