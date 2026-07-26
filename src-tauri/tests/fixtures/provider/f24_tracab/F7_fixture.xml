@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<SoccerDocument uID="fmatch-001">
+  <MatchData>
+    <TeamData TeamRef="opta-home" Side="Home">
+      <PlayerLineUp>
+        <MatchPlayer PlayerRef="opta-h9" TeamRef="opta-home"
+                     ShirtNumber="9" Position="Forward" Status="Start"/>
+      </PlayerLineUp>
+    </TeamData>
+    <TeamData TeamRef="opta-away" Side="Away">
+      <PlayerLineUp>
+        <MatchPlayer PlayerRef="opta-a4" TeamRef="opta-away"
+                     ShirtNumber="4" Position="Defender" Status="Start"/>
+      </PlayerLineUp>
+    </TeamData>
+  </MatchData>
+  <Team uID="opta-home">
+    <Name>Sanitized Home</Name>
+    <Player uID="opta-h9">
+      <PersonName><First>Home</First><Last>Nine</Last></PersonName>
+    </Player>
+  </Team>
+  <Team uID="opta-away">
+    <Name>Sanitized Away</Name>
+    <Player uID="opta-a4">
+      <PersonName><First>Away</First><Last>Four</Last></PersonName>
+    </Player>
+  </Team>
+</SoccerDocument>

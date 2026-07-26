@@ -1,5 +1,5 @@
 import { act, renderHook } from '@testing-library/react'
-import { useTrackingStore } from './trackingStore'
+import { TRACKING_WINDOW_SEC, useTrackingStore } from './trackingStore'
 import { vi, describe, it, expect, beforeEach } from 'vitest'
 import { commands, type TrackingFrame } from '@/shared/types'
 import type { TrackingFrame as BindingTrackingFrame } from '@/lib/bindings'
@@ -9,7 +9,11 @@ vi.mock('@/lib/bindings', () => ({
   commands: {
     updateProjectSyncOffset: vi.fn().mockResolvedValue({}),
     importTrackingCsv: vi.fn(),
-    loadImportedTrackingData: vi.fn(),
+    loadTrackingExtent: vi.fn(),
+    loadTrackingWindow: vi.fn(),
+    loadTrackedPlayers: vi.fn(),
+    loadTrackedGoalkeepers: vi.fn(),
+    loadActiveProviderAnalysisData: vi.fn(),
     detectDataGaps: vi.fn().mockResolvedValue({ status: 'ok', data: [] }),
   },
 }))
@@ -22,7 +26,11 @@ vi.mock('@/shared/types', async importOriginal => {
     commands: {
       updateProjectSyncOffset: vi.fn().mockResolvedValue({}),
       importTrackingCsv: vi.fn(),
-      loadImportedTrackingData: vi.fn(),
+      loadTrackingExtent: vi.fn(),
+      loadTrackingWindow: vi.fn(),
+      loadTrackedPlayers: vi.fn(),
+      loadTrackedGoalkeepers: vi.fn(),
+      loadActiveProviderAnalysisData: vi.fn(),
       detectDataGaps: vi.fn().mockResolvedValue({ status: 'ok', data: [] }),
     },
   }
@@ -59,12 +67,39 @@ describe('TrackingStore Sync Logic', () => {
   beforeEach(() => {
     useTrackingStore.setState({
       frames: MOCK_FRAMES,
+      extent: { startTimestamp: 10.0, endTimestamp: 10.2, frameCount: 3 },
+      residentWindows: [0],
       hasData: true,
       hasImportedTrackingData: true,
       syncOffset: 0,
       driftRate: 1.0,
     })
-    vi.mocked(commands.loadImportedTrackingData).mockReset()
+    vi.mocked(commands.loadTrackingExtent).mockReset()
+    vi.mocked(commands.loadTrackingWindow).mockReset()
+    vi.mocked(commands.loadTrackedPlayers).mockReset()
+    vi.mocked(commands.loadTrackedGoalkeepers).mockReset()
+    vi.mocked(commands.loadActiveProviderAnalysisData).mockReset()
+    vi.mocked(commands.loadActiveProviderAnalysisData).mockResolvedValue({
+      status: 'ok',
+      data: null,
+    })
+    vi.mocked(commands.loadTrackedPlayers).mockResolvedValue({
+      status: 'ok',
+      data: [],
+    })
+    vi.mocked(commands.loadTrackedGoalkeepers).mockResolvedValue({
+      status: 'ok',
+      data: { homePlayerId: null, awayPlayerId: null },
+    })
+    vi.mocked(commands.loadTrackingWindow).mockResolvedValue({
+      status: 'ok',
+      data: {
+        frames: MOCK_FRAMES as unknown as BindingTrackingFrame[],
+        requestedStart: 0,
+        requestedEnd: 60,
+        extent: null,
+      },
+    })
   })
 
   it('calculates frame at time with 0 offset', () => {
@@ -326,16 +361,14 @@ describe('TrackingStore Sync Logic', () => {
 
   describe('provider tracking data flags', () => {
     it('treats provider frames as imported tracking data', async () => {
-      vi.mocked(commands.loadImportedTrackingData).mockResolvedValue({
+      vi.mocked(commands.loadTrackingExtent).mockResolvedValue({
         status: 'ok',
-        data: [
-          { frameId: 0, timestamp: 0, players: [], ball: null, source: 'csv' },
-        ] as unknown as BindingTrackingFrame[],
+        data: { startTimestamp: 0, endTimestamp: 0, frameCount: 1 },
       })
 
       const { result } = renderHook(() => useTrackingStore())
       await act(async () => {
-        await result.current.loadFullTrackingData()
+        await result.current.loadTrackingData()
       })
 
       expect(result.current.hasData).toBe(true)
@@ -343,14 +376,14 @@ describe('TrackingStore Sync Logic', () => {
     })
 
     it('does not infer Pitch data from per-video AI detections', async () => {
-      vi.mocked(commands.loadImportedTrackingData).mockResolvedValue({
+      vi.mocked(commands.loadTrackingExtent).mockResolvedValue({
         status: 'ok',
-        data: [] as BindingTrackingFrame[],
+        data: null,
       })
 
       const { result } = renderHook(() => useTrackingStore())
       await act(async () => {
-        await result.current.loadFullTrackingData()
+        await result.current.loadTrackingData()
       })
 
       expect(result.current.hasData).toBe(false)
@@ -367,13 +400,13 @@ describe('TrackingStore provider import lifecycle', () => {
 
   it('keeps import status active until refreshed Pitch frames are ready', async () => {
     let finishRefresh: ((loaded: boolean) => void) | undefined
-    const loadFullTrackingData = vi.fn(
+    const loadTrackingData = vi.fn(
       () =>
         new Promise<boolean>(resolve => {
           finishRefresh = resolve
         })
     )
-    useTrackingStore.setState({ loadFullTrackingData })
+    useTrackingStore.setState({ loadTrackingData })
     vi.mocked(commands.importTrackingCsv).mockResolvedValue({
       status: 'ok',
       data: true,
@@ -384,7 +417,7 @@ describe('TrackingStore provider import lifecycle', () => {
       .importTrackingData('/tmp/new.csv')
 
     await vi.waitFor(() => {
-      expect(loadFullTrackingData).toHaveBeenCalled()
+      expect(loadTrackingData).toHaveBeenCalled()
       expect(useTrackingStore.getState().isImporting).toBe(true)
       expect(useTrackingStore.getState().importPhase).toBe('refreshing')
     })
@@ -399,7 +432,7 @@ describe('TrackingStore provider import lifecycle', () => {
     useTrackingStore.setState({
       syncOffset: 12.5,
       driftRate: 1.003,
-      loadFullTrackingData: vi.fn().mockResolvedValue(true),
+      loadTrackingData: vi.fn().mockResolvedValue(true),
     })
     vi.mocked(commands.importTrackingCsv).mockResolvedValue({
       status: 'ok',
@@ -411,5 +444,83 @@ describe('TrackingStore provider import lifecycle', () => {
     ).resolves.toBe('unchanged')
     expect(useTrackingStore.getState().syncOffset).toBe(12.5)
     expect(useTrackingStore.getState().driftRate).toBe(1.003)
+  })
+})
+
+describe('TrackingStore window residency', () => {
+  const frameAt = (timestamp: number, frameId: number) =>
+    ({
+      frameId,
+      timestamp,
+      players: [],
+      ball: null,
+    }) as unknown as BindingTrackingFrame
+
+  /** One frame per second, so a window index maps to a known frame range. */
+  const windowFrames = (start: number) =>
+    Array.from({ length: TRACKING_WINDOW_SEC }, (_, offset) =>
+      frameAt(start + offset, start + offset)
+    )
+
+  beforeEach(() => {
+    useTrackingStore.getState().reset()
+    vi.mocked(commands.loadTrackingWindow).mockReset()
+    vi.mocked(commands.loadTrackingWindow).mockImplementation(
+      async (_projectId, startTimestamp) => ({
+        status: 'ok',
+        data: {
+          frames: windowFrames(startTimestamp),
+          requestedStart: startTimestamp,
+          requestedEnd: startTimestamp + TRACKING_WINDOW_SEC,
+          extent: null,
+        },
+      })
+    )
+    useTrackingStore.setState({
+      extent: { startTimestamp: 0, endTimestamp: 3600, frameCount: 3600 },
+      hasData: true,
+    })
+  })
+
+  it('loads only the window covering the playhead', async () => {
+    await useTrackingStore.getState().ensureWindowFor(10)
+
+    expect(commands.loadTrackingWindow).toHaveBeenCalledTimes(1)
+    expect(useTrackingStore.getState().residentWindows).toEqual([0])
+    expect(useTrackingStore.getState().frames).toHaveLength(TRACKING_WINDOW_SEC)
+  })
+
+  it('prefetches the next window before the playhead leaves the resident one', async () => {
+    await useTrackingStore.getState().ensureWindowFor(10)
+    vi.mocked(commands.loadTrackingWindow).mockClear()
+
+    // 0.8 of the way through window 0 crosses the prefetch threshold.
+    await useTrackingStore.getState().ensureWindowFor(TRACKING_WINDOW_SEC * 0.8)
+
+    expect(commands.loadTrackingWindow).toHaveBeenCalledTimes(1)
+    expect(
+      useTrackingStore.getState().residentWindows.sort((a, b) => a - b)
+    ).toEqual([0, 1])
+  })
+
+  it('keeps residency bounded while the playhead advances across the match', async () => {
+    for (let index = 0; index < 12; index += 1) {
+      await useTrackingStore
+        .getState()
+        .ensureWindowFor(index * TRACKING_WINDOW_SEC + 1)
+    }
+
+    const state = useTrackingStore.getState()
+    expect(state.residentWindows.length).toBeLessThanOrEqual(3)
+    expect(state.frames.length).toBeLessThanOrEqual(3 * TRACKING_WINDOW_SEC)
+  })
+
+  it('does not reload a resident window', async () => {
+    await useTrackingStore.getState().ensureWindowFor(10)
+    vi.mocked(commands.loadTrackingWindow).mockClear()
+
+    await useTrackingStore.getState().ensureWindowFor(12)
+
+    expect(commands.loadTrackingWindow).not.toHaveBeenCalled()
   })
 })

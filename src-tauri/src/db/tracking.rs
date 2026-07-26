@@ -126,8 +126,10 @@ impl DuckDb {
     }
 
     /// Provider-data diagnostics use explicit units so player rows are never
-    /// mistaken for assembled frames. `ball_positions` is provider-only.
+    /// mistaken for assembled frames. Native provider datasets are authoritative;
+    /// legacy CSV tables are consulted only when no active dataset exists.
     pub fn imported_tracking_summary(&self, project_id: &str) -> AppResult<(i64, i64, i64)> {
+        let active_dataset = self.active_provider_dataset_id(project_id)?;
         let guard = self
             .inner
             .lock()
@@ -137,23 +139,46 @@ impl DuckDb {
             .ok_or_else(|| AppError::Database("Database not initialized".to_string()))?
             .conn;
 
-        let (player_rows, distinct_frames) = conn
-            .query_row(
-                "SELECT COUNT(*), COUNT(DISTINCT frame_id)
-                   FROM tracking_frames
-                  WHERE project_id = ?
-                    AND COALESCE(source, 'csv') = 'csv'",
-                [project_id],
-                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
-            )
-            .map_err(|e| AppError::Database(e.to_string()))?;
-        let ball_rows = conn
-            .query_row(
-                "SELECT COUNT(*) FROM ball_positions WHERE project_id = ?",
-                [project_id],
-                |row| row.get::<_, i64>(0),
-            )
-            .map_err(|e| AppError::Database(e.to_string()))?;
+        let (player_rows, distinct_frames, ball_rows) =
+            if let Some(dataset_id) = active_dataset.as_deref() {
+                let (player_rows, distinct_frames) = conn
+                    .query_row(
+                        "SELECT COUNT(*), COUNT(DISTINCT frame_id)
+                           FROM provider_tracking_frames
+                          WHERE project_id = ? AND dataset_id = ?",
+                        duckdb::params![project_id, dataset_id],
+                        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+                    )
+                    .map_err(|e| AppError::Database(e.to_string()))?;
+                let ball_rows = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM provider_ball_positions
+                          WHERE project_id = ? AND dataset_id = ?",
+                        duckdb::params![project_id, dataset_id],
+                        |row| row.get::<_, i64>(0),
+                    )
+                    .map_err(|e| AppError::Database(e.to_string()))?;
+                (player_rows, distinct_frames, ball_rows)
+            } else {
+                let (player_rows, distinct_frames) = conn
+                    .query_row(
+                        "SELECT COUNT(*), COUNT(DISTINCT frame_id)
+                           FROM tracking_frames
+                          WHERE project_id = ?
+                            AND COALESCE(source, 'csv') = 'csv'",
+                        [project_id],
+                        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+                    )
+                    .map_err(|e| AppError::Database(e.to_string()))?;
+                let ball_rows = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM ball_positions WHERE project_id = ?",
+                        [project_id],
+                        |row| row.get::<_, i64>(0),
+                    )
+                    .map_err(|e| AppError::Database(e.to_string()))?;
+                (player_rows, distinct_frames, ball_rows)
+            };
 
         Ok((player_rows, distinct_frames, ball_rows))
     }

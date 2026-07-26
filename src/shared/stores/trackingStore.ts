@@ -5,8 +5,13 @@ import {
   commands,
   type AICapability,
   type GapInterval,
+  type ProviderAnalysisData,
   type QueuedJob,
+  type ProviderImportDiagnostics,
+  type ProviderIdentityResolution,
   type StartAITrackingRequest,
+  type TrackedPlayer,
+  type TrackingExtent,
   type TrackingFrame,
 } from '@/shared/types'
 import { useProjectStore } from './projectStore'
@@ -23,6 +28,12 @@ import { logger } from '@/lib/logger'
 // reloads and aren't tied to any React component lifecycle. The store's
 // startAITracking / cancelAITracking actions are the only mutators.
 let aiTrackingUnlistens: UnlistenFn[] = []
+
+/**
+ * Window indices with a load in flight. Module-level so concurrent render-tick
+ * calls to `ensureWindowFor` cannot queue the same window twice.
+ */
+const pendingWindows = new Set<number>()
 
 interface AiTrackingProgressPayload {
   jobId: string
@@ -44,6 +55,14 @@ interface AiTrackingErrorPayload {
 interface AiTrackingBackendPayload {
   provider: string
   fps: number
+}
+
+interface ProviderImportProgressPayload {
+  datasetId: string
+  stage: string
+  completed: number
+  total: number | null
+  message: string
 }
 
 // Sidecar-wide listener (lives outside `subscribeToAiTrackingEvents` since
@@ -79,19 +98,57 @@ function ensureBackendListener(
 export type TrackingImportOutcome = 'imported' | 'unchanged' | 'failed'
 export type TrackingImportPhase = 'idle' | 'importing' | 'refreshing'
 
+/**
+ * Resident tracking window, in seconds. Playback only needs the frames around
+ * the playhead; at 25 Hz this is ~1,500 frames instead of a whole match.
+ */
+export const TRACKING_WINDOW_SEC = 60
+/**
+ * Fraction of the resident window the playhead may reach before the next
+ * window is prefetched. 0.75 leaves ~15 s of wall clock for the load to land.
+ */
+const PREFETCH_THRESHOLD = 0.75
+/** Windows kept resident: the current one plus its two neighbours. */
+const MAX_RESIDENT_WINDOWS = 3
+
+const windowIndexFor = (timestamp: number, origin: number) =>
+  Math.floor((timestamp - origin) / TRACKING_WINDOW_SEC)
+
+const windowRange = (index: number, origin: number) => ({
+  start: origin + index * TRACKING_WINDOW_SEC,
+  end: origin + (index + 1) * TRACKING_WINDOW_SEC,
+})
+
 interface TrackingState {
   isImporting: boolean
   importPhase: TrackingImportPhase
+  providerImportProgress: ProviderImportProgressPayload | null
+  providerImportDiagnostics: ProviderImportDiagnostics | null
   isLoading: boolean
   error: string | null
 
   // Data Cache
+  /**
+   * Frames of the resident windows only, sorted by frame id. Never the whole
+   * match — use `extent` for match-level questions and the provider commands
+   * for whole-match aggregates.
+   */
   frames: TrackingFrame[]
+  /** Time span and frame count of the active dataset. */
+  extent: TrackingExtent | null
+  /** Window indices currently resident, most recently used last. */
+  residentWindows: number[]
+  /** A window load is in flight for a timestamp that is not resident yet. */
+  isWindowLoading: boolean
+  /** Distinct players in the active dataset, for the analysis dialogs. */
+  trackedPlayers: TrackedPlayer[]
   gaps: GapInterval[]
   /** Provider tracking frames currently loaded for Pitch and analysis. */
   hasData: boolean
-  /** User-imported provider tracking data, currently CSV rows with source='csv'. */
+  /** Active project-level provider dataset; always separate from video AI rows. */
   hasImportedTrackingData: boolean
+  /** Names and canonical events for the active native provider dataset. */
+  providerAnalysis: ProviderAnalysisData | null
   homeGkId: string | null
   awayGkId: string | null
 
@@ -123,8 +180,15 @@ interface TrackingState {
   }
 
   // Actions
-  importTrackingData: (filePath: string) => Promise<TrackingImportOutcome>
-  loadFullTrackingData: () => Promise<boolean>
+  importTrackingData: (
+    selectedPaths: string | string[],
+    identityResolutions?: ProviderIdentityResolution[]
+  ) => Promise<TrackingImportOutcome>
+  cancelProviderImport: () => Promise<void>
+  /** Loads the dataset extent, roster and the first tracking window. */
+  loadTrackingData: () => Promise<boolean>
+  /** Ensures the window covering `dataTimestamp` is resident, prefetching ahead. */
+  ensureWindowFor: (dataTimestamp: number) => Promise<void>
   loadGaps: () => Promise<void>
   saveSyncParams: () => Promise<void>
   alignToCurrentVideoTime: (
@@ -164,12 +228,19 @@ export const useTrackingStore = create<TrackingState>()(
     (set, get) => ({
       isImporting: false,
       importPhase: 'idle',
+      providerImportProgress: null,
+      providerImportDiagnostics: null,
       isLoading: false,
       error: null,
       frames: [],
+      extent: null,
+      residentWindows: [],
+      isWindowLoading: false,
+      trackedPlayers: [],
       gaps: [],
       hasData: false,
       hasImportedTrackingData: false,
+      providerAnalysis: null,
       homeGkId: null,
       awayGkId: null,
       syncOffset: 0,
@@ -200,12 +271,19 @@ export const useTrackingStore = create<TrackingState>()(
         set({
           isImporting: false,
           importPhase: 'idle',
+          providerImportProgress: null,
+          providerImportDiagnostics: null,
           isLoading: false,
           error: null,
           frames: [],
+          extent: null,
+          residentWindows: [],
+          isWindowLoading: false,
+          trackedPlayers: [],
           gaps: [],
           hasData: false,
           hasImportedTrackingData: false,
+          providerAnalysis: null,
           homeGkId: null,
           awayGkId: null,
           syncOffset: 0,
@@ -234,16 +312,39 @@ export const useTrackingStore = create<TrackingState>()(
         })
       },
 
-      importTrackingData: async (filePath: string) => {
+      importTrackingData: async (
+        selectedPaths: string | string[],
+        identityResolutions: ProviderIdentityResolution[] = []
+      ) => {
         const project = useProjectStore.getState().currentProject
         if (!project) {
           set({ error: 'No project open' })
           return 'failed'
         }
 
-        set({ isImporting: true, importPhase: 'importing', error: null })
+        set({
+          isImporting: true,
+          importPhase: 'importing',
+          providerImportProgress: null,
+          providerImportDiagnostics: null,
+          error: null,
+        })
+        let unlistenProgress: UnlistenFn | null = null
         try {
-          const result = await commands.importTrackingCsv(project, filePath)
+          unlistenProgress = await listen<ProviderImportProgressPayload>(
+            'provider-import-progress',
+            event => {
+              set({ providerImportProgress: event.payload })
+            }
+          )
+          const paths = Array.isArray(selectedPaths)
+            ? selectedPaths
+            : [selectedPaths]
+          const providerImporter = commands.importProviderBundle
+          const result =
+            typeof providerImporter === 'function'
+              ? await providerImporter(project, paths, identityResolutions)
+              : await commands.importTrackingCsv(project, paths[0] ?? '')
           if (result.status === 'error') {
             logger.error('Failed to import tracking data', {
               error: result.error,
@@ -251,22 +352,38 @@ export const useTrackingStore = create<TrackingState>()(
             set({
               isImporting: false,
               importPhase: 'idle',
+              providerImportProgress: null,
               error: result.error.message,
             })
             return 'failed'
           }
-          // `true` = new data imported; `false` = skipped (file unchanged).
-          const imported = result.data
+          const imported =
+            typeof result.data === 'boolean'
+              ? result.data
+              : result.data.imported
+          const diagnostics =
+            typeof result.data === 'boolean'
+              ? null
+              : (result.data.diagnostics ?? null)
           set({ importPhase: 'refreshing' })
           // Keep import status visible until Pitch has swapped to the refreshed
           // provider frames; otherwise replacement briefly reports success
           // while the old dataset is still rendered.
-          const loaded = await get().loadFullTrackingData()
+          const loaded = await get().loadTrackingData()
           if (!loaded) {
-            set({ isImporting: false, importPhase: 'idle' })
+            set({
+              isImporting: false,
+              importPhase: 'idle',
+              providerImportProgress: null,
+            })
             return 'failed'
           }
-          set({ isImporting: false, importPhase: 'idle' })
+          set({
+            isImporting: false,
+            importPhase: 'idle',
+            providerImportProgress: null,
+            providerImportDiagnostics: diagnostics,
+          })
           // Only surface the post-import data-quality summary when something
           // actually changed — re-picking an unchanged file shouldn't reopen it.
           if (imported) {
@@ -278,9 +395,26 @@ export const useTrackingStore = create<TrackingState>()(
           set({
             isImporting: false,
             importPhase: 'idle',
+            providerImportProgress: null,
             error: String(error),
           })
           return 'failed'
+        } finally {
+          unlistenProgress?.()
+        }
+      },
+
+      cancelProviderImport: async () => {
+        const datasetId = get().providerImportProgress?.datasetId
+        if (!datasetId) return
+        try {
+          const result = await commands.cancelProviderImport(datasetId)
+          if (result.status === 'error') {
+            set({ error: result.error.message })
+          }
+        } catch (error) {
+          logger.error('Failed to cancel provider import', { error })
+          set({ error: String(error) })
         }
       },
 
@@ -342,10 +476,11 @@ export const useTrackingStore = create<TrackingState>()(
         })
       },
 
-      loadFullTrackingData: async () => {
+      loadTrackingData: async () => {
         const project = useProjectStore.getState().currentProject
         if (!project) return false
 
+        const openedAt = performance.now()
         set({ isLoading: true, error: null })
         try {
           // Sync offset initialization is now handled explicitly via initFromProject
@@ -354,86 +489,160 @@ export const useTrackingStore = create<TrackingState>()(
           // Trigger gap loading sequentially to avoid DB contention
           await get().loadGaps()
 
-          const result = await commands.loadImportedTrackingData(project.id)
-
-          if (result.status === 'error') {
-            throw new Error(
-              typeof result.error === 'string'
-                ? result.error
-                : JSON.stringify(result.error)
-            )
+          // Critical path: only what Pitch needs to draw. The roster, canonical
+          // events and goalkeeper identities feed dialogs and overlays, so they
+          // load after the first frame rather than delaying it.
+          const extentResult = await commands.loadTrackingExtent(project.id)
+          if (extentResult.status === 'error') {
+            throw new Error(extentResult.error.message)
           }
-
-          const frames = result.data
-          // Sort frames just in case, though backend does it
-          frames.sort(
-            (a: TrackingFrame, b: TrackingFrame) => a.timestamp - b.timestamp
-          )
-
-          // Detect goalkeeper IDs based on furthest back positions
-          let homeGkId: string | null = null
-          let awayGkId: string | null = null
-          if (frames.length > 0) {
-            const homeCounts: Record<string, number> = {}
-            const awayCounts: Record<string, number> = {}
-            const step = Math.max(1, Math.floor(frames.length / 500))
-            for (let i = 0; i < frames.length; i += step) {
-              const f = frames[i]
-              if (!f) continue
-              let minHomeX = Infinity
-              let minHomeId: string | null = null
-              let maxAwayX = -Infinity
-              let maxAwayId: string | null = null
-              for (const p of f.players) {
-                const isHome = p.teamId.includes('Home') || p.teamId === '0'
-                if (isHome) {
-                  if (p.x < minHomeX) {
-                    minHomeX = p.x
-                    minHomeId = p.playerId
-                  }
-                } else {
-                  if (p.x > maxAwayX) {
-                    maxAwayX = p.x
-                    maxAwayId = p.playerId
-                  }
-                }
-              }
-              if (minHomeId) {
-                homeCounts[minHomeId] = (homeCounts[minHomeId] || 0) + 1
-              }
-              if (maxAwayId) {
-                awayCounts[maxAwayId] = (awayCounts[maxAwayId] || 0) + 1
-              }
-            }
-            let maxHomeCount = -1
-            for (const [id, count] of Object.entries(homeCounts)) {
-              if (count > maxHomeCount) {
-                maxHomeCount = count
-                homeGkId = id
-              }
-            }
-            let maxAwayCount = -1
-            for (const [id, count] of Object.entries(awayCounts)) {
-              if (count > maxAwayCount) {
-                maxAwayCount = count
-                awayGkId = id
-              }
-            }
-          }
-
+          const extent = extentResult.data
           set({
-            frames,
-            homeGkId,
-            awayGkId,
-            hasData: frames.length > 0,
-            hasImportedTrackingData: frames.length > 0,
+            frames: [],
+            residentWindows: [],
+            extent,
+            hasData: extent !== null && extent.frameCount > 0,
+            hasImportedTrackingData: extent !== null && extent.frameCount > 0,
             isLoading: false,
           })
+
+          // Warm the first window so Pitch renders immediately after opening.
+          if (extent) await get().ensureWindowFor(extent.startTimestamp)
+          logger.info('Tracking ready for first frame', {
+            elapsedMs: Math.round(performance.now() - openedAt),
+            datasetFrames: extent?.frameCount ?? 0,
+            residentFrames: get().frames.length,
+          })
+
+          void (async () => {
+            const [analysisResult, playersResult, goalkeeperResult] =
+              await Promise.all([
+                commands.loadActiveProviderAnalysisData(project.id),
+                commands.loadTrackedPlayers(project.id),
+                commands.loadTrackedGoalkeepers(project.id),
+              ])
+            set({
+              providerAnalysis:
+                analysisResult.status === 'ok' ? analysisResult.data : null,
+              trackedPlayers:
+                playersResult.status === 'ok' ? playersResult.data : [],
+              homeGkId:
+                goalkeeperResult.status === 'ok'
+                  ? goalkeeperResult.data.homePlayerId
+                  : null,
+              awayGkId:
+                goalkeeperResult.status === 'ok'
+                  ? goalkeeperResult.data.awayPlayerId
+                  : null,
+            })
+            logger.info('Tracking metadata ready', {
+              elapsedMs: Math.round(performance.now() - openedAt),
+            })
+          })()
+
+          // Whole-table diagnostics run after the first window so they cannot
+          // delay the first frame.
+          void commands.logTrackingDiagnostics(project.id)
           return true
         } catch (error) {
           logger.error('Failed to load tracking data', { error })
           set({ isLoading: false, error: String(error) })
           return false
+        }
+      },
+
+      ensureWindowFor: async (dataTimestamp: number) => {
+        const { extent, residentWindows } = get()
+        if (!extent) return
+        const origin = extent.startTimestamp
+        const current = windowIndexFor(dataTimestamp, origin)
+
+        // Prefetch the neighbour the playhead is heading towards once it passes
+        // the threshold, so the load lands before the window runs out. Windows
+        // outside the dataset are never requested.
+        const lastIndex = windowIndexFor(extent.endTimestamp, origin)
+        const offset = (dataTimestamp - origin) / TRACKING_WINDOW_SEC - current
+        const wanted = [current]
+        if (offset > PREFETCH_THRESHOLD) wanted.push(current + 1)
+        else if (offset < 1 - PREFETCH_THRESHOLD) wanted.push(current - 1)
+
+        const missing = wanted.filter(
+          index =>
+            index >= 0 &&
+            index <= lastIndex &&
+            !residentWindows.includes(index) &&
+            !pendingWindows.has(index)
+        )
+        if (missing.length === 0) return
+
+        const projectId = useProjectStore.getState().currentProject?.id
+        if (!projectId) return
+        const currentIsMissing = missing.includes(current)
+        if (currentIsMissing) set({ isWindowLoading: true })
+
+        for (const index of missing) pendingWindows.add(index)
+        try {
+          const loaded = await Promise.all(
+            missing.map(async index => {
+              const { start, end } = windowRange(index, origin)
+              const result = await commands.loadTrackingWindow(
+                projectId,
+                start,
+                end
+              )
+              return { index, result }
+            })
+          )
+
+          // A seek during the load may have moved the playhead away; only keep
+          // windows that are still wanted.
+          const state = get()
+          const keep = new Set(state.residentWindows)
+          const byIndex = new Map<number, TrackingFrame[]>()
+          for (const frame of state.frames) {
+            const index = windowIndexFor(frame.timestamp, origin)
+            const bucket = byIndex.get(index) ?? []
+            bucket.push(frame)
+            byIndex.set(index, bucket)
+          }
+          for (const { index, result } of loaded) {
+            if (result.status === 'error') {
+              logger.error('Failed to load tracking window', {
+                index,
+                error: result.error,
+              })
+              continue
+            }
+            byIndex.set(index, result.data.frames)
+            keep.add(index)
+          }
+
+          // Evict the windows furthest from the playhead.
+          const retained = [...keep]
+            .sort(
+              (a, b) => Math.abs(a - current) - Math.abs(b - current) || a - b
+            )
+            .slice(0, MAX_RESIDENT_WINDOWS)
+          const retainedSet = new Set(retained)
+          const frames = retained
+            .flatMap(index => byIndex.get(index) ?? [])
+            .filter(
+              (frame, position, all) =>
+                all.findIndex(other => other.frameId === frame.frameId) ===
+                position
+            )
+            .sort((a, b) => a.timestamp - b.timestamp)
+
+          set({
+            frames,
+            residentWindows: [...retainedSet],
+            isWindowLoading: false,
+          })
+        } catch (error) {
+          logger.error('Failed to load tracking window', { error })
+          set({ isWindowLoading: false })
+        } finally {
+          for (const index of missing) pendingWindows.delete(index)
         }
       },
 
@@ -472,19 +681,23 @@ export const useTrackingStore = create<TrackingState>()(
         // Window the frames to a span centred on the playhead, so the detected
         // formation reflects the current phase of play rather than a whole-match
         // average. The playhead is read from the <video> element (the same source
-        // the canvas uses); 0 means analyse the whole dataset.
+        // the canvas uses); 0 means analyse everything currently resident.
+        //
+        // `frames` is the resident tracking window, so the analysis span must
+        // fit inside it — a longer request would silently analyse less play than
+        // asked for.
         let windowed = frames
         if (formationWindowSec > 0) {
           const video = document.querySelector('video')
           const videoTime = video ? video.currentTime : 0
           const { syncOffset, driftRate } = get()
           const dataTime = videoTime * driftRate + syncOffset
-          const half = formationWindowSec / 2
+          const half = Math.min(formationWindowSec, TRACKING_WINDOW_SEC) / 2
           windowed = frames.filter(
             f =>
               f.timestamp >= dataTime - half && f.timestamp <= dataTime + half
           )
-          // Fall back to the whole dataset if the window is too sparse.
+          // Fall back to the resident frames if the window is too sparse.
           if (windowed.length < 10) windowed = frames
         }
 
@@ -608,11 +821,16 @@ export const useTrackingStore = create<TrackingState>()(
 
       getFrameAtTime: (videoTimestamp: number) => {
         const { frames, syncOffset, driftRate } = get()
-        if (frames.length === 0) return null
 
         // Apply Sync Formula: T_data = (T_video * Drift) + Offset
         // syncOffset is in seconds
         const targetTime = videoTimestamp * driftRate + syncOffset
+
+        // Playback and scrubbing both come through here, so this is where the
+        // resident window is kept ahead of the playhead. Fire-and-forget: the
+        // next tick renders the frames once they land.
+        void get().ensureWindowFor(targetTime)
+        if (frames.length === 0) return null
 
         // Use smoothing by default with user-recommended settings
         return getInterpolatedFrame(frames, targetTime, {
@@ -626,17 +844,12 @@ export const useTrackingStore = create<TrackingState>()(
         videoTimestamp: number,
         targetDataTimestamp?: number
       ) => {
-        const { frames, saveSyncParams } = get()
-        if (frames.length === 0) return
+        const { extent, saveSyncParams } = get()
+        if (!extent) return
 
-        let dataTime = targetDataTimestamp
-
-        // Default to first frame if no specific target provided (Scene A)
-        if (dataTime === undefined) {
-          const firstFrame = frames[0]
-          if (!firstFrame) return
-          dataTime = firstFrame.timestamp
-        }
+        // Default to the dataset start if no specific target provided (Scene A).
+        // Reading the extent avoids depending on which window is resident.
+        const dataTime = targetDataTimestamp ?? extent.startTimestamp
 
         // T_data = T_video + Offset  =>  Offset = T_data - T_video
 

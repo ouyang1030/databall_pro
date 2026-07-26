@@ -25,5 +25,10 @@ export type {
   JsonValue,
   LiveCaptureSession,
   NetworkPreviewSession,
+  ProviderBundlePreflight,
+  ProviderIdentityCandidate,
+  ProviderIdentityResolution,
+  ProviderImportDiagnostics,
+  ProviderQualityReport,
   RecoveryError,
 } from './bindings'

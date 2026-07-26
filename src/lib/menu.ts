@@ -64,6 +64,9 @@ export async function buildAppMenu(): Promise<Menu> {
       en: 'English',
       zh: '简体中文',
       de: 'Deutsch',
+      ja: '日本語',
+      ar: 'العربية',
+      ko: '한국어',
       es: 'Español',
       fr: 'Français',
     }

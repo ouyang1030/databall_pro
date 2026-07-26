@@ -28,6 +28,16 @@ export type {
   StartAITrackingRequest,
   QueuedJob,
   JobStatus,
+  ProviderImportDiagnostics,
+  ProviderIdentityResolution,
+  ProviderAnalysisData,
+  ProviderAnalysisEvent,
+  ProviderAnalysisPlayer,
+  ProviderAnalysisTeam,
+  TrackedGoalkeepers,
+  TrackedPlayer,
+  TrackedPlayerPoint,
+  TrackingExtent,
 } from '@/lib/bindings'
 
 // Re-export commands

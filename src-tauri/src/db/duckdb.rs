@@ -310,6 +310,226 @@ impl DuckDb {
                 PRIMARY KEY (project_id, frame_id)
             );
 
+            -- Native provider imports. Provider rows live behind an explicit
+            -- dataset identity; video AI detections never reference these tables.
+            CREATE TABLE IF NOT EXISTS provider_datasets (
+                project_id VARCHAR NOT NULL,
+                dataset_id VARCHAR NOT NULL,
+                format VARCHAR NOT NULL,
+                semantic_profile VARCHAR NOT NULL,
+                match_id VARCHAR,
+                frame_rate DOUBLE NOT NULL,
+                archive_path VARCHAR,
+                manifest_json VARCHAR NOT NULL,
+                diagnostics_json VARCHAR,
+                status VARCHAR NOT NULL,
+                is_active BOOLEAN NOT NULL DEFAULT FALSE,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (project_id, dataset_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS provider_tracking_frames (
+                project_id VARCHAR NOT NULL,
+                dataset_id VARCHAR NOT NULL,
+                frame_id BIGINT NOT NULL,
+                provider_frame_id VARCHAR NOT NULL,
+                timestamp_ms BIGINT NOT NULL,
+                period_id INTEGER NOT NULL,
+                period_time_ms BIGINT NOT NULL,
+                player_id VARCHAR NOT NULL,
+                team_id VARCHAR NOT NULL,
+                jersey INTEGER,
+                is_goalkeeper BOOLEAN NOT NULL,
+                x DOUBLE NOT NULL,
+                y DOUBLE NOT NULL,
+                PRIMARY KEY (project_id, dataset_id, frame_id, player_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS provider_frame_metadata (
+                project_id VARCHAR NOT NULL,
+                dataset_id VARCHAR NOT NULL,
+                frame_id BIGINT NOT NULL,
+                provider_frame_id VARCHAR NOT NULL,
+                timestamp_ms BIGINT NOT NULL,
+                period_id INTEGER NOT NULL,
+                period_time_ms BIGINT NOT NULL,
+                ball_status VARCHAR,
+                ball_possession VARCHAR,
+                absolute_timestamp_ms BIGINT,
+                is_gap_fill BOOLEAN NOT NULL DEFAULT FALSE,
+                PRIMARY KEY (project_id, dataset_id, frame_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS provider_teams (
+                project_id VARCHAR NOT NULL,
+                dataset_id VARCHAR NOT NULL,
+                team_id VARCHAR NOT NULL,
+                side VARCHAR NOT NULL,
+                name VARCHAR,
+                PRIMARY KEY (project_id, dataset_id, team_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS provider_players (
+                project_id VARCHAR NOT NULL,
+                dataset_id VARCHAR NOT NULL,
+                player_id VARCHAR NOT NULL,
+                team_id VARCHAR NOT NULL,
+                side VARCHAR NOT NULL,
+                name VARCHAR,
+                jersey INTEGER,
+                is_goalkeeper BOOLEAN NOT NULL,
+                PRIMARY KEY (project_id, dataset_id, player_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS provider_periods (
+                project_id VARCHAR NOT NULL,
+                dataset_id VARCHAR NOT NULL,
+                period_id INTEGER NOT NULL,
+                source_period_id VARCHAR NOT NULL,
+                start_frame_id BIGINT,
+                end_frame_id BIGINT,
+                start_provider_frame_id VARCHAR,
+                end_provider_frame_id VARCHAR,
+                start_period_time_ms BIGINT NOT NULL,
+                end_period_time_ms BIGINT,
+                start_absolute_timestamp_ms BIGINT,
+                end_absolute_timestamp_ms BIGINT,
+                is_playing_period BOOLEAN NOT NULL,
+                provenance_json VARCHAR NOT NULL,
+                PRIMARY KEY (project_id, dataset_id, period_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS provider_roster_entries (
+                project_id VARCHAR NOT NULL,
+                dataset_id VARCHAR NOT NULL,
+                roster_entry_id VARCHAR NOT NULL,
+                source_system VARCHAR NOT NULL,
+                source_player_id VARCHAR NOT NULL,
+                canonical_player_id VARCHAR,
+                team_id VARCHAR NOT NULL,
+                side VARCHAR NOT NULL,
+                display_name VARCHAR,
+                jersey INTEGER,
+                position VARCHAR,
+                is_starting BOOLEAN,
+                is_goalkeeper BOOLEAN NOT NULL,
+                active_from_period_id INTEGER,
+                active_from_ms BIGINT,
+                active_to_period_id INTEGER,
+                active_to_ms BIGINT,
+                provenance_json VARCHAR NOT NULL,
+                PRIMARY KEY (project_id, dataset_id, roster_entry_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS provider_identity_links (
+                project_id VARCHAR NOT NULL,
+                dataset_id VARCHAR NOT NULL,
+                identity_link_id VARCHAR NOT NULL,
+                left_source_system VARCHAR NOT NULL,
+                left_player_id VARCHAR NOT NULL,
+                right_source_system VARCHAR NOT NULL,
+                right_player_id VARCHAR NOT NULL,
+                canonical_player_id VARCHAR,
+                team_id VARCHAR,
+                method VARCHAR NOT NULL,
+                confidence DOUBLE,
+                status VARCHAR NOT NULL,
+                user_confirmed BOOLEAN NOT NULL,
+                evidence_json VARCHAR NOT NULL,
+                PRIMARY KEY (project_id, dataset_id, identity_link_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS provider_coordinate_transforms (
+                project_id VARCHAR NOT NULL,
+                dataset_id VARCHAR NOT NULL,
+                transform_id VARCHAR NOT NULL,
+                domain VARCHAR NOT NULL,
+                period_id INTEGER,
+                source_system VARCHAR NOT NULL,
+                source_units VARCHAR NOT NULL,
+                source_origin VARCHAR NOT NULL,
+                target_origin VARCHAR NOT NULL,
+                pitch_length_m DOUBLE NOT NULL,
+                pitch_width_m DOUBLE NOT NULL,
+                source_to_canonical_json VARCHAR NOT NULL,
+                canonical_to_source_json VARCHAR NOT NULL,
+                orientation_policy VARCHAR NOT NULL,
+                normalization_version VARCHAR NOT NULL,
+                provenance_json VARCHAR NOT NULL,
+                PRIMARY KEY (project_id, dataset_id, transform_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS provider_ball_positions (
+                project_id VARCHAR NOT NULL,
+                dataset_id VARCHAR NOT NULL,
+                frame_id BIGINT NOT NULL,
+                x DOUBLE NOT NULL,
+                y DOUBLE NOT NULL,
+                z DOUBLE,
+                PRIMARY KEY (project_id, dataset_id, frame_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS provider_quality_reports (
+                project_id VARCHAR NOT NULL,
+                dataset_id VARCHAR NOT NULL,
+                thresholds_version VARCHAR NOT NULL,
+                synchronization_allowed BOOLEAN NOT NULL,
+                report_json VARCHAR NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (project_id, dataset_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS provider_raw_events (
+                project_id VARCHAR NOT NULL,
+                dataset_id VARCHAR NOT NULL,
+                source_event_id VARCHAR NOT NULL,
+                ordinal BIGINT NOT NULL,
+                period_id INTEGER NOT NULL,
+                period_time_ms BIGINT NOT NULL,
+                original_type VARCHAR NOT NULL,
+                team_id VARCHAR,
+                player_id VARCHAR,
+                raw_payload VARCHAR NOT NULL,
+                PRIMARY KEY (project_id, dataset_id, source_event_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS provider_events (
+                project_id VARCHAR NOT NULL,
+                dataset_id VARCHAR NOT NULL,
+                canonical_event_id VARCHAR NOT NULL,
+                source_event_id VARCHAR NOT NULL,
+                semantic_profile VARCHAR NOT NULL,
+                event_type VARCHAR NOT NULL,
+                subtype VARCHAR,
+                period_id INTEGER NOT NULL,
+                period_time_ms BIGINT NOT NULL,
+                team_id VARCHAR,
+                player_id VARCHAR,
+                opponent_id VARCHAR,
+                receiver_id VARCHAR,
+                start_x DOUBLE,
+                start_y DOUBLE,
+                end_x DOUBLE,
+                end_y DOUBLE,
+                outcome BOOLEAN,
+                facets_json VARCHAR NOT NULL,
+                provenance_json VARCHAR NOT NULL,
+                frame_id BIGINT,
+                sync_offset_ms BIGINT,
+                sync_method VARCHAR,
+                sync_confidence DOUBLE,
+                normalization_version VARCHAR NOT NULL,
+                PRIMARY KEY (project_id, dataset_id, canonical_event_id)
+            );
+
+            ALTER TABLE provider_frame_metadata
+                ADD COLUMN IF NOT EXISTS absolute_timestamp_ms BIGINT;
+            ALTER TABLE provider_frame_metadata
+                ADD COLUMN IF NOT EXISTS is_gap_fill BOOLEAN DEFAULT FALSE;
+            ALTER TABLE provider_events
+                ADD COLUMN IF NOT EXISTS normalization_version VARCHAR
+                DEFAULT 'databallpro-1';
+
             -- AI tracking columns (Epic 4 Sprint 3). DuckDB 1.4 supports
             -- ADD COLUMN IF NOT EXISTS so re-running init_schema on an
             -- existing project DB is safe. Path A (CSV import) keeps these

@@ -1,35 +1,140 @@
 # Export System
 
-Data export for fused tracking+annotation data and annotation-only exports.
+Data export for fused tracking+annotation data, native provider events, and
+annotation-only exports.
 
 ## Overview
 
 **Rust implementation:** `src-tauri/src/commands/export.rs`
 **Frontend dialog:** `src/features/export/components/DataExportDialog.tsx`
 
-Two export modes:
+The manual export choices depend on the active data source:
 
-1. **Fused Data** — Tracking frames with matched annotations
-2. **Annotations Only** — Pure annotation data
+| Active data source               | Visible export formats                   |
+| -------------------------------- | ---------------------------------------- |
+| Legacy processed CSV             | Fused Data; Annotations Only             |
+| F24/F7 + TRACAB                  | Fused Data; Event Data; Annotations Only |
+| Match XML + TGV (10 Hz or 25 Hz) | Fused Data; Event Data; Annotations Only |
 
-Both support **CSV** and **JSON** output formats.
+**Fused Data** contains tracking frames with matched annotations and, for
+native provider datasets, the provider events synchronized to each frame.
+**Event Data** is the consumer-facing event projection with optional canonical
+DataBallPy/DataBallPro fields. **Annotations Only** contains pure annotation
+data.
+
+Standalone provider tracking is not offered as a manual format because native
+tracking is already represented by Fused Data and automatically materialized
+as project-root `tracking_data.csv`.
+
+All support **CSV** and **JSON** output formats.
+
+## Provider Data Conversion
+
+**Rust projection/serializers:** `src-tauri/src/provider_export.rs`
+
+Provider parsing, conversion, and serialization are separate stages:
+
+```
+raw provider bundle
+  → normalized provider_* DuckDB tables
+  → versioned tracking/event projection
+  → CSV or JSON serializer
+```
+
+The projection is shared by automatic root CSV materialization and manual
+exports. It never reads video AI rows.
+
+### Tracking projection
+
+- one row per provider frame;
+- deterministic wide player columns (`home_<jersey>_x/y`,
+  `away_<jersey>_x/y`);
+- provider/period clocks, absolute RFC 3339 datetime, ball state;
+- streaming ball velocity and acceleration;
+- synchronized DataBallPy-compatible and DataBallPro event columns;
+- dataset, canonical frame, and export-schema lineage.
+
+### Event projection
+
+- one row per raw provider event, including unmapped events;
+- `databallpy_event` contains only the five pinned compatible types;
+- `databallpro_event` contains the extended nine-type vocabulary;
+- nullable canonical actors, outcome, coordinates, receiver/opponent,
+  synchronization, facets and provenance;
+- `canonical_event_id` links normalized events to synchronization and Fused
+  Data;
+- `facets_json` and `provenance_json` are the final two columns.
+
+Provider/debug lineage fields `dataset_id`, `export_schema_version`,
+`sync_method`, `raw_payload_json`, `semantic_profile`, `normalization_version`
+and `source_event_id` remain internal and are not repeated in Event Data rows.
+
+### CSV/JSON conversion contract
+
+| Logical value     | CSV                  | JSON        |
+| ----------------- | -------------------- | ----------- |
+| null/unknown      | empty field          | `null`      |
+| number            | decimal text         | JSON number |
+| identifier        | text                 | JSON string |
+| facets/provenance | valid JSON cell text | JSON object |
+
+Provider JSON is streamed as an array rather than accumulated in memory. CSV
+and JSON are first written to a sibling temporary file and only replace the
+chosen output after serialization succeeds.
+
+Both sanitized native adapters have field-level export Golden files under
+`src-tauri/tests/fixtures/provider/*/export_golden.json`. Regression tests
+compare their tracking/event CSV fields to those baselines, then compare every
+CSV cell against a JSON export from the same projection. The licensed
+Ajax–PSV acceptance remains aggregate/count/confidence based; no TGV output is
+labelled as DataBallPy row-level parity.
+
+The tracking serializer advances three ordered cursors—frames, player samples,
+and synchronized events—and retains only the roster-sized wide-row buffer plus
+events attached to the current frame. Its regression test records the peak
+event buffer and verifies it is bounded by current-frame cardinality rather
+than total match events.
+
+### Automatic CSV publication
+
+Native raw-bundle imports create verified dataset-scoped exports under
+`provider-data/<dataset_id>/exports/`, then publish `tracking_data.csv`,
+`event_data.csv`, and `provider_export_manifest.json` in the project root.
+Hard links avoid duplicate storage on the common same-filesystem path; copying
+is the cross-platform fallback. If root publication fails, the active provider
+dataset and verified dataset-scoped exports remain usable and the import result
+contains a warning.
 
 ## Fused Data Export
 
 ### Column Structure
 
-| Column                                   | Source                             | Description                           |
-| ---------------------------------------- | ---------------------------------- | ------------------------------------- |
-| `Frame`                                  | `frame.frame_id`                   | Tracking frame ID                     |
-| `Timestamp_Absolute`                     | `frame.timestamp + tracking_epoch` | Original absolute timestamp (Unix)    |
-| `Timestamp`                              | `frame.timestamp`                  | Relative timestamp (epoch-subtracted) |
-| `Ball_X`, `Ball_Y`, `Ball_Z`             | `frame.ball`                       | Ball coordinates                      |
-| `{Team}_{Player}_X`, `{Team}_{Player}_Y` | `frame.players[]`                  | Player coordinates                    |
-| `{Attribute}`                            | `frame.attributes`                 | Custom tracking attributes            |
-| `Category`                               | matched annotations                | Annotation category                   |
-| `Subcategory`                            | matched annotations                | Annotation subcategory                |
-| `Label`                                  | matched annotations                | Annotation label                      |
-| `Notes`                                  | matched annotations                | Annotation notes                      |
+| Column                                    | Source                             | Description                               |
+| ----------------------------------------- | ---------------------------------- | ----------------------------------------- |
+| `Frame`                                   | `frame.frame_id`                   | Tracking frame ID                         |
+| `Timestamp_Absolute`                      | `frame.timestamp + tracking_epoch` | Original absolute timestamp (Unix)        |
+| `Timestamp`                               | `frame.timestamp`                  | Relative timestamp (epoch-subtracted)     |
+| `Ball_X`, `Ball_Y`, `Ball_Z`              | `frame.ball`                       | Ball coordinates                          |
+| `{Side}_{Jersey}_X`, `{Side}_{Jersey}_Y`  | native `frame.players[]`           | Native coordinates by shirt number        |
+| `{Team}_{Player}_X`, `{Team}_{Player}_Y`  | legacy `frame.players[]`           | Legacy CSV player coordinates             |
+| `{Attribute}`                             | `frame.attributes`                 | Custom tracking attributes                |
+| `ball_vx`, `ball_vy`, `ball_velocity`     | native ball finite differences     | Velocity components and magnitude         |
+| `ball_ax`, `ball_ay`, `ball_acceleration` | native ball finite differences     | Acceleration components and magnitude     |
+| `Annotation_Category`                     | matched annotations                | Annotation category                       |
+| `Annotation_Subcategory`                  | matched annotations                | Annotation subcategory                    |
+| `Annotation_Label`                        | matched annotations                | Annotation label                          |
+| `Annotation_Notes`                        | matched annotations                | Annotation notes                          |
+| `databallpy_event`                        | synchronized native events         | Compatible event types on this frame      |
+| `event_id`                                | synchronized native events         | First DataBallPy-compatible event ordinal |
+| `sync_certainty`                          | synchronized native events         | Confidence for that compatible event      |
+| `databallpro_event`                       | synchronized native events         | Extended event types on this frame        |
+| `databallpro_event_ids`                   | synchronized native events         | Canonical event IDs on this frame         |
+
+The synchronized-event and ball-motion columns are present only for an active
+native provider dataset. `event_id` and `sync_certainty` refer to the first
+DataBallPy-compatible event named in `databallpy_event`; extended-only events
+remain represented by `databallpro_event` and `databallpro_event_ids`. Legacy
+CSV Fused Data retains its established schema.
 
 ### Timestamp Columns
 
@@ -48,8 +153,9 @@ For each tracking frame, the export determines which annotations are active:
    video_frame = round(T_video × fps)
 
 3. Check each annotation:
-   if video_frame >= annotation.start_frame AND video_frame <= annotation.end_frame:
-     → annotation is active for this tracking frame
+   point annotation: video_frame == annotation.start_frame
+   range annotation: start_frame <= video_frame < end_frame
+   → annotation is active for this tracking frame
 ```
 
 Multiple annotations can be active simultaneously — their values are pipe-joined (e.g., `"Attack|Defense"`).

@@ -86,7 +86,34 @@ vi.mock('@/lib/tauri-bindings', () => ({
     loadImportedTrackingData: vi
       .fn()
       .mockResolvedValue({ status: 'ok', data: [] }),
+    loadActiveProviderAnalysisData: vi
+      .fn()
+      .mockResolvedValue({ status: 'ok', data: null }),
     importTrackingCsv: vi.fn().mockResolvedValue({ status: 'ok', data: true }),
+    preflightProviderBundle: vi.fn().mockImplementation((paths: string[]) => ({
+      status: 'ok',
+      data: {
+        kind: 'canonical_csv',
+        matchId: null,
+        homeTeam: null,
+        awayTeam: null,
+        matchDate: null,
+        frameRate: 0,
+        files: paths.map(path => ({
+          name: path.split(/[/\\]/).pop() ?? path,
+          sizeBytes: 0,
+        })),
+        warnings: [],
+        automaticIdentityMatches: 0,
+        identityCandidates: [],
+      },
+    })),
+    importProviderBundle: vi
+      .fn()
+      .mockResolvedValue({ status: 'ok', data: { imported: true } }),
+    cancelProviderImport: vi
+      .fn()
+      .mockResolvedValue({ status: 'ok', data: true }),
     cleanupOldRecoveryFiles: vi
       .fn()
       .mockResolvedValue({ status: 'ok', data: 0 }),

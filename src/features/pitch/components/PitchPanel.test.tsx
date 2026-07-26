@@ -32,6 +32,24 @@ const persisted: AppPreferences = {
 const originalImportTrackingData =
   useTrackingStore.getState().importTrackingData
 
+function mockCanonicalPreflight() {
+  vi.mocked(commands.preflightProviderBundle).mockResolvedValue({
+    status: 'ok',
+    data: {
+      kind: 'canonical_csv',
+      matchId: null,
+      homeTeam: null,
+      awayTeam: null,
+      matchDate: null,
+      frameRate: 0,
+      files: [{ name: 'provider.csv', sizeBytes: 0 }],
+      warnings: [],
+      automaticIdentityMatches: 0,
+      identityCandidates: [],
+    },
+  })
+}
+
 describe('PitchPanel appearance control', () => {
   beforeEach(() => {
     vi.mocked(commands.loadPreferences).mockResolvedValue({
@@ -42,6 +60,7 @@ describe('PitchPanel appearance control', () => {
       status: 'ok',
       data: null,
     })
+    mockCanonicalPreflight()
     useTrackingStore.getState().reset()
     useTrackingStore.setState({
       hasImportedTrackingData: true,
@@ -105,6 +124,7 @@ describe('PitchPanel provider CSV replacement', () => {
       status: 'ok',
       data: persisted,
     })
+    mockCanonicalPreflight()
     useTrackingStore.getState().reset()
     useTrackingStore.setState({
       hasImportedTrackingData: true,
@@ -133,10 +153,11 @@ describe('PitchPanel provider CSV replacement', () => {
       payload: { paths: string[]; position: { x: number; y: number } }
     }) => void
 
-    act(() => {
+    await act(async () => {
       onDrop({
         payload: { paths: [path], position: { x: 0, y: 0 } },
       })
+      await Promise.resolve()
     })
   }
 
@@ -159,7 +180,8 @@ describe('PitchPanel provider CSV replacement', () => {
 
     await waitFor(() => {
       expect(importTrackingData).toHaveBeenCalledWith(
-        '/matches/new-provider.csv'
+        '/matches/new-provider.csv',
+        []
       )
     })
   })
@@ -169,7 +191,7 @@ describe('PitchPanel provider CSV replacement', () => {
     useTrackingStore.setState({ importTrackingData })
 
     await dropOnPitch('/matches/wrong.csv')
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
 
     await waitFor(() => {
       expect(
@@ -193,7 +215,7 @@ describe('PitchPanel provider CSV replacement', () => {
     expect(screen.getByText('Refreshing Pitch data...')).toBeInTheDocument()
   })
 
-  it('imports directly when Pitch has no provider data yet', async () => {
+  it('shows preflight before the first provider import', async () => {
     const importTrackingData = vi.fn().mockResolvedValue('imported')
     useTrackingStore.setState({
       hasImportedTrackingData: false,
@@ -202,13 +224,91 @@ describe('PitchPanel provider CSV replacement', () => {
     })
 
     await dropOnPitch('/matches/first-provider.csv')
+    expect(
+      await screen.findByRole('alertdialog', {
+        name: 'Import Provider Data?',
+      })
+    ).toBeInTheDocument()
+    expect(importTrackingData).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Import Data' }))
 
     await waitFor(() => {
       expect(importTrackingData).toHaveBeenCalledWith(
-        '/matches/first-provider.csv'
+        '/matches/first-provider.csv',
+        []
       )
     })
-    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+  })
+
+  it('requires an explicit resolution for non-automatic player matches', async () => {
+    const importTrackingData = vi.fn().mockResolvedValue('imported')
+    useTrackingStore.setState({ importTrackingData })
+    vi.mocked(commands.preflightProviderBundle).mockResolvedValue({
+      status: 'ok',
+      data: {
+        kind: 'opta_f24_tracab_25',
+        matchId: 'match-1',
+        homeTeam: 'Ajax',
+        awayTeam: 'PSV',
+        matchDate: '2026-05-02',
+        frameRate: 25,
+        files: [
+          { name: 'opta_f7.xml', sizeBytes: 100 },
+          { name: 'tracab_tracking.dat', sizeBytes: 200 },
+        ],
+        warnings: [],
+        automaticIdentityMatches: 40,
+        identityCandidates: [
+          {
+            identityLinkId: 'candidate-1',
+            leftPlayerId: 'p17',
+            leftName: 'Example Player',
+            leftJersey: 7,
+            leftTeamId: 't1',
+            rightPlayerId: '17',
+            rightName: 'Example Player',
+            rightJersey: 7,
+            rightTeamId: '1',
+            method: 'jersey',
+            confidence: 0.9,
+            status: 'proposed',
+          },
+          {
+            identityLinkId: 'candidate-2',
+            leftPlayerId: 'p17',
+            leftName: 'Example Player',
+            leftJersey: 7,
+            leftTeamId: 't1',
+            rightPlayerId: '27',
+            rightName: 'Other Player',
+            rightJersey: 7,
+            rightTeamId: '1',
+            method: 'jersey',
+            confidence: 0.7,
+            status: 'ambiguous',
+          },
+        ],
+      },
+    })
+
+    await dropOnPitch('/matches/ajax-psv')
+
+    expect(
+      await screen.findByText('Confirm player matches')
+    ).toBeInTheDocument()
+    expect(screen.getByText(/40 high-confidence matches/)).toBeInTheDocument()
+    expect(importTrackingData).not.toHaveBeenCalled()
+
+    fireEvent.change(screen.getByRole('combobox'), {
+      target: { value: '17' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Replace Tracking' }))
+
+    await waitFor(() => {
+      expect(importTrackingData).toHaveBeenCalledWith('/matches/ajax-psv', [
+        { leftPlayerId: 'p17', rightPlayerId: '17' },
+      ])
+    })
   })
 
   it('ignores a dropped non-CSV file', async () => {

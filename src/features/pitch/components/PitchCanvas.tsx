@@ -19,6 +19,10 @@ import { computeConvexHull, computePolygonArea } from '../utils/convexHull'
 import { computeVoronoi, type VoronoiInputPlayer } from '../utils/voronoi'
 import { assignPlayersToLines, isFrameDead } from '../utils/formation'
 import {
+  buildPitchJerseyLookup,
+  resolvePitchJerseyLabel,
+} from '../utils/playerJersey'
+import {
   computeMarking,
   createInitialMarkingState,
   type MarkingState,
@@ -84,7 +88,9 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
     }))
     const [dimensions, setDimensions] = useState({ width: 400, height: 260 })
     const showTeamCenter = useTrackingStore(state => state.showTeamCenter)
+    const providerAnalysis = useTrackingStore(state => state.providerAnalysis)
     const appearanceRef = useRef(appearance)
+    const jerseyLookupRef = useRef(buildPitchJerseyLookup(providerAnalysis))
 
     // Cache for Konva Nodes to avoid repeated creation
     const nodesRef = useRef<Map<string, Konva.Node>>(new Map())
@@ -280,7 +286,7 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
           }
 
           // Scale Radius constant
-          const playerRadius = 0.6 * ppm
+          const playerRadius = Math.min(10, Math.max(7, 0.75 * ppm))
           const isGrass = appearanceRef.current === 'grass'
 
           const homePoints: { x: number; y: number }[] = []
@@ -340,9 +346,6 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
                 const f = store.getFrameAtTime(targetTime >= 0 ? targetTime : 0)
                 if (f && f.players) {
                   for (const p of f.players) {
-                    if (Math.abs(p.x) < 0.0001 && Math.abs(p.y) < 0.0001) {
-                      continue
-                    }
                     const pRawX = isFlipped ? -p.x : p.x
                     const pRawY = isFlipped ? -p.y : p.y
                     const px = (pRawX + 52.5 + PADDING_METERS) * ppm
@@ -357,15 +360,6 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
 
           frame.players.forEach(player => {
             const id = `player-${player.teamId}-${player.playerId}`
-
-            // Skip rendering and calculations for players with invalid default/placeholder coordinates (0, 0)
-            if (Math.abs(player.x) < 0.0001 && Math.abs(player.y) < 0.0001) {
-              const existingNode = nodesRef.current.get(id)
-              if (existingNode) {
-                existingNode.visible(false)
-              }
-              return
-            }
 
             processedIds.add(id)
 
@@ -406,12 +400,17 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
 
             const playerColor = isHome ? '#EF4444' : '#3B82F6'
             const playerStrokeColor = isGrass ? 'white' : playerColor
+            const jerseyLabel = resolvePitchJerseyLabel(
+              jerseyLookupRef.current,
+              player
+            )
 
             if (!node) {
               // Create new Group
               node = new Konva.Group({ id })
 
               const circle = new Konva.Circle({
+                name: 'player-marker',
                 radius: playerRadius,
                 fill: playerColor,
                 stroke: playerStrokeColor,
@@ -425,10 +424,35 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
             } else {
               const circle = node.children?.[0] as Konva.Circle | undefined
               if (circle) {
+                circle.radius(playerRadius)
                 circle.fill(playerColor)
                 circle.stroke(playerStrokeColor)
               }
             }
+
+            let jerseyText = node.findOne('.jersey-label') as
+              | Konva.Text
+              | undefined
+            if (!jerseyText) {
+              jerseyText = new Konva.Text({
+                name: 'jersey-label',
+                align: 'center',
+                verticalAlign: 'middle',
+                fontFamily: 'Arial',
+                fontStyle: 'bold',
+                fill: '#111827',
+                listening: false,
+              })
+              node.add(jerseyText)
+            }
+            jerseyText.position({ x: -playerRadius, y: -playerRadius })
+            jerseyText.size({
+              width: playerRadius * 2,
+              height: playerRadius * 2,
+            })
+            jerseyText.fontSize(jerseyLabel?.length === 1 ? 10 : 9)
+            jerseyText.text(jerseyLabel ?? '')
+            jerseyText.visible(jerseyLabel !== null)
 
             node.visible(true)
             node.position({ x, y })
@@ -1356,6 +1380,14 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
         }
       }
     }, [width, height])
+
+    useEffect(() => {
+      jerseyLookupRef.current = buildPitchJerseyLookup(providerAnalysis)
+      // Provider replacement can happen while playback is paused. Invalidate
+      // the fast-path guard and refresh the existing imperative marker nodes.
+      lastRenderTimeRef.current = -1
+      updateFrameRef.current?.()
+    }, [providerAnalysis])
 
     useEffect(() => {
       appearanceRef.current = appearance

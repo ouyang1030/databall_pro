@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-16"?>
+<Match IdMatch="fixture-tgv-001" DateAndTime="2026-01-02T18:00:00+00:00"
+       FieldLength="10500" FieldWidth="6800">
+  <Team IdTeam="match-home" Type="HomeTeam" Name="Sanitized Home">
+    <Actor IdActor="home-9" Occupation="Player" JerseyNumber="9"
+           UsualFirstName="Home" NickName="Nine" Position="Forward"/>
+  </Team>
+  <Team IdTeam="match-away" Type="AwayTeam" Name="Sanitized Away">
+    <Actor IdActor="away-1" Occupation="Player" JerseyNumber="1"
+           UsualFirstName="Away" NickName="Keeper" Position="Goalkeeper"/>
+  </Team>
+  <EventsHalf IdHalf="1">
+    <Event EventName="Pass" Time="100" IdActor1="home-9"
+           LocationX="1000" LocationY="2000" Blocked="False"/>
+    <Event EventName="Reception" Time="400" IdActor1="home-9"
+           LocationX="1200" LocationY="2100"/>
+    <Event EventName="Running with ball" Time="700" IdActor1="home-9"
+           LocationX="1300" LocationY="2200"/>
+    <Event EventName="Running with ball" Time="900" IdActor1="home-9"
+           IdActor2="away-1" DuelType="Tackle" DuelWinner="home-9"
+           LocationX="1400" LocationY="2300"/>
+    <Event EventName="Clearance" Time="1100" IdActor1="away-1"
+           BodyPart="Foot" LocationX="8000" LocationY="3000"/>
+    <Event EventName="Foul" Time="1200" IdActor1="away-1"
+           LocationX="7900" LocationY="3100"/>
+  </EventsHalf>
+</Match>

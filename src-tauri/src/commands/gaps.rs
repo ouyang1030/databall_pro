@@ -11,6 +11,7 @@ pub async fn detect_data_gaps(
     project_id: String,
 ) -> AppResult<Vec<GapInterval>> {
     log::info!("Starting gap detection for project: {}", project_id);
+    let active_dataset = project_db.active_provider_dataset_id(&project_id)?;
     // 1. Check if gaps already exist in DB
     let gaps = project_db.with_conn(|conn| {
         // A. Check for existing gaps
@@ -41,12 +42,31 @@ pub async fn detect_data_gaps(
 
         // B. Calculate Median Interval
         // distinct timestamps to avoid duplicate frames affecting median
+        let (timeline_sql, params): (&str, Vec<&dyn duckdb::ToSql>) =
+            if let Some(dataset_id) = active_dataset.as_ref() {
+                (
+                    "SELECT timestamp_ms FROM provider_frame_metadata
+                     WHERE project_id = ? AND dataset_id = ?
+                     ORDER BY frame_id",
+                    vec![
+                        &project_id as &dyn duckdb::ToSql,
+                        dataset_id as &dyn duckdb::ToSql,
+                    ],
+                )
+            } else {
+                (
+                    "SELECT DISTINCT timestamp_ms FROM tracking_frames
+                     WHERE project_id = ? AND COALESCE(source, 'csv') = 'csv'
+                     ORDER BY timestamp_ms",
+                    vec![&project_id],
+                )
+            };
         let mut stmt = conn
-            .prepare("SELECT DISTINCT timestamp_ms FROM tracking_frames WHERE project_id = ? ORDER BY timestamp_ms")
+            .prepare(timeline_sql)
             .map_err(|e| crate::error::AppError::Database(e.to_string()))?;
 
         let timestamps: Vec<i64> = stmt
-            .query_map([&project_id], |row| row.get(0))
+            .query_map(params.as_slice(), |row| row.get(0))
             .map_err(|e| crate::error::AppError::Database(e.to_string()))?
             .filter_map(|r| r.ok())
             .collect();

@@ -3,6 +3,7 @@
 //! Parsers for various tracking data formats.
 
 pub mod csv;
+pub mod provider;
 // pub mod metrica;
 // pub mod statsperform;
 

@@ -100,6 +100,9 @@ export function PreferencesDialog() {
                 <SelectItem value="en">English</SelectItem>
                 <SelectItem value="zh">简体中文</SelectItem>
                 <SelectItem value="de">Deutsch</SelectItem>
+                <SelectItem value="ja">日本語</SelectItem>
+                <SelectItem value="ar">العربية</SelectItem>
+                <SelectItem value="ko">한국어</SelectItem>
                 <SelectItem value="es">Español</SelectItem>
                 <SelectItem value="fr">Français</SelectItem>
               </SelectContent>

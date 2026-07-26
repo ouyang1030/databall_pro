@@ -221,7 +221,14 @@ Tracking data cache and sync parameters.
 | `formationResult`                                                 | `FormationResult \| null` | Latest per-team detected formation (label, lines, anchors) |
 | `aiTracking`                                                      | `object`                  | AI sidecar runtime state and FIFO queue                    |
 
-**Key actions:** `importTrackingData`, `loadFullTrackingData`, `saveSyncParams`, `alignToCurrentVideoTime`, `getFrameAtTime`
+**Key actions:** `importTrackingData`, `loadTrackingData`, `ensureWindowFor`, `saveSyncParams`, `alignToCurrentVideoTime`, `getFrameAtTime`
+
+`frames` holds only the resident tracking windows, never a whole match.
+`getFrameAtTime` is the single playback entry point: it interpolates from the
+resident frames and kicks off `ensureWindowFor` so the window stays ahead of the
+playhead. Match-level values come from `extent`, and whole-match aggregates come
+from provider commands — see
+[Tracking Data → Windowed tracking reads](./tracking-data.md#windowed-tracking-reads).
 
 **Overlay actions:** `setShowConvexHull`, `setShowVoronoi`, `setShowTrails`, `setShowFormation`, `setFormationWindowSec`, `recomputeFormation` (re-runs detection over the window centered on the current playhead — see [Tracking Data → Formation Detection](./tracking-data.md#4-formation-detection))
 

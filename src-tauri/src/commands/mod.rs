@@ -12,6 +12,7 @@ pub mod model_paths;
 pub mod notifications;
 pub mod preferences;
 pub mod project;
+pub mod provider_import;
 pub mod proxy;
 pub mod quick_pane;
 pub mod recovery;

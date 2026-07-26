@@ -1,6 +1,9 @@
+import { render, screen, within } from '@testing-library/react'
 import { describe, it, expect } from 'vitest'
 import { findEventInFrame } from '../utils/eventAttribution'
 import type { TrackingFrame, PlayerPosition } from '@/shared/types'
+import { useTrackingStore } from '@/shared/stores/trackingStore'
+import { EventDistributionDialog } from './EventDistributionDialog'
 
 describe('findEventInFrame event attribution logic', () => {
   const mockPlayers: PlayerPosition[] = [
@@ -138,5 +141,54 @@ describe('findEventInFrame event attribution logic', () => {
       expect(result?.teamId).toBe('Away') // Away_11 is closer (dist 2 vs 5)
       expect(result?.playerId).toBe('Away_11')
     })
+  })
+})
+
+describe('EventDistributionDialog native provider events', () => {
+  it('renders canonical provider events from the active dataset', () => {
+    useTrackingStore.setState({
+      frames: [
+        {
+          frameId: 10,
+          timestamp: 1,
+          players: [{ teamId: 'Home', playerId: 'opaque-player', x: 1, y: 2 }],
+          ball: { x: 1, y: 2, z: 0 },
+        },
+      ],
+      hasData: true,
+      isLoading: false,
+      providerAnalysis: {
+        teams: [{ teamId: 'opaque-home', side: 'Home', name: 'Ajax' }],
+        players: [
+          {
+            playerId: 'opaque-player',
+            teamId: 'opaque-home',
+            side: 'Home',
+            name: 'Actual Player',
+            jersey: 9,
+          },
+        ],
+        events: [
+          {
+            eventId: 'event-1',
+            eventType: 'pass',
+            frameId: 10,
+            timestamp: 1,
+            x: 1,
+            y: 2,
+            teamId: 'opaque-home',
+            teamSide: 'Home',
+            playerId: 'opaque-player',
+          },
+        ],
+      },
+    })
+
+    render(<EventDistributionDialog open onOpenChange={() => undefined} />)
+
+    const passCard =
+      screen.getAllByText('Pass')[0]?.parentElement?.parentElement
+    expect(passCard).not.toBeNull()
+    expect(within(passCard as HTMLElement).getByText('1')).toBeInTheDocument()
   })
 })

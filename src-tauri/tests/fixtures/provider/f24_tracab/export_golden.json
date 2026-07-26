@@ -1,0 +1,45 @@
+{
+  "tracking_rows": [
+    {
+      "frame": "100",
+      "ball_x": "0.0",
+      "ball_status": "Alive",
+      "tracking_away_4_x": "10.0",
+      "tracking_home_9_x": "-10.0",
+      "period_id": "1",
+      "datetime": "2026-01-01T00:00:04+00:00",
+      "gametime_td": "00:00:00.000",
+      "dataset_id": "dataset",
+      "export_schema_version": "databallpro-export-1"
+    },
+    {
+      "frame": "101",
+      "ball_x": "",
+      "tracking_away_4_x": "",
+      "period_id": "1",
+      "gametime_td": "00:00:00.040",
+      "canonical_frame_id": "1",
+      "timestamp_ms": "40"
+    }
+  ],
+  "event_rows": [
+    {
+      "event_id": "0",
+      "databallpy_event": "pass",
+      "databallpro_event": "pass",
+      "player_id": "opta-h9",
+      "team_id": "opta-home",
+      "is_successful": "true",
+      "end_x": "10.599999999999994",
+      "end_y": "3.450000000000003"
+    },
+    {
+      "event_id": "1",
+      "databallpy_event": "dribble",
+      "databallpro_event": "dribble",
+      "subtype": "take_on",
+      "player_id": "opta-a4",
+      "is_successful": "false"
+    }
+  ]
+}

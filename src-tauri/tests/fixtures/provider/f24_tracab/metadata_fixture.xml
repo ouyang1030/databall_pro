@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <match iId="match-001"
+         iFrameRateFps="25"
+         fPitchXSizeMeters="106"
+         fPitchYSizeMeters="69">
+    <HomeTeam>
+      <TeamId>tracking-home</TeamId>
+      <LongName>Sanitized Home</LongName>
+      <Player>
+        <PlayerId>tracking-h9</PlayerId>
+        <JerseyNo>9</JerseyNo>
+        <FirstName>Home</FirstName>
+        <LastName>Nine</LastName>
+      </Player>
+    </HomeTeam>
+    <AwayTeam>
+      <TeamId>tracking-away</TeamId>
+      <LongName>Sanitized Away</LongName>
+      <Player>
+        <PlayerId>tracking-a4</PlayerId>
+        <JerseyNo>4</JerseyNo>
+        <FirstName>Away</FirstName>
+        <LastName>Four</LastName>
+      </Player>
+    </AwayTeam>
+    <period iId="1" iStartFrame="100" iEndFrame="102"/>
+    <period iId="2" iStartFrame="200" iEndFrame="201"/>
+  </match>
+</root>

@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { Fragment, useState, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   Dialog,
@@ -34,9 +34,17 @@ import type {
 } from '@/lib/bindings'
 import { useProjectStore } from '@/shared/stores/projectStore'
 import { useTrackingStore } from '@/shared/stores/trackingStore'
-import { AlertCircle, Loader2, Activity } from 'lucide-react'
+import {
+  Activity,
+  AlertCircle,
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  Loader2,
+} from 'lucide-react'
 import { useAnnotationTimeFilter } from '../hooks/useAnnotationTimeFilter'
 import { AnnotationFilterSelects } from './AnnotationFilterSelects'
+import { providerPlayerLabel, providerTeamLabel } from '../utils/providerLabels'
 
 interface PhysicalMetricsDialogProps {
   open: boolean
@@ -44,6 +52,23 @@ interface PhysicalMetricsDialogProps {
 }
 
 type TeamFilter = 'all' | 'home' | 'away'
+type SortDirection = 'ascending' | 'descending'
+type SortKey =
+  | 'player'
+  | 'team'
+  | 'totalDistanceKm'
+  | 'walkDistanceKm'
+  | 'jogDistanceKm'
+  | 'runDistanceKm'
+  | 'hsrDistanceKm'
+  | 'sprintDistanceKm'
+  | 'maxSpeed'
+  | 'avgSpeed'
+
+interface SortState {
+  key: SortKey
+  direction: SortDirection
+}
 
 const TEAM_COLORS = {
   home: '#3B82F6',
@@ -69,6 +94,8 @@ const ZONES: readonly {
   color: string
   /** i18n key for the column header */
   i18nKey: string
+  /** i18n key for the speed-range explanation below the table */
+  rangeI18nKey: string
   /** Property name on the metrics object (XxxDistanceKm) */
   field:
     | 'walkDistanceKm'
@@ -81,30 +108,35 @@ const ZONES: readonly {
     key: 'walk',
     color: ZONE_COLORS.walk,
     i18nKey: 'analysis.metrics.table.walk',
+    rangeI18nKey: 'analysis.metrics.zones.walk',
     field: 'walkDistanceKm',
   },
   {
     key: 'jog',
     color: ZONE_COLORS.jog,
     i18nKey: 'analysis.metrics.table.jog',
+    rangeI18nKey: 'analysis.metrics.zones.jog',
     field: 'jogDistanceKm',
   },
   {
     key: 'run',
     color: ZONE_COLORS.run,
     i18nKey: 'analysis.metrics.table.run',
+    rangeI18nKey: 'analysis.metrics.zones.run',
     field: 'runDistanceKm',
   },
   {
     key: 'hsr',
     color: ZONE_COLORS.hsr,
     i18nKey: 'analysis.metrics.table.hsr',
+    rangeI18nKey: 'analysis.metrics.zones.hsr',
     field: 'hsrDistanceKm',
   },
   {
     key: 'sprint',
     color: ZONE_COLORS.sprint,
     i18nKey: 'analysis.metrics.table.sprint',
+    rangeI18nKey: 'analysis.metrics.zones.sprint',
     field: 'sprintDistanceKm',
   },
 ]
@@ -113,14 +145,16 @@ export function PhysicalMetricsDialog({
   open,
   onOpenChange,
 }: PhysicalMetricsDialogProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const currentProject = useProjectStore(state => state.currentProject)
   const hasData = useTrackingStore(state => state.hasData)
+  const providerAnalysis = useTrackingStore(state => state.providerAnalysis)
 
   const [metrics, setMetrics] = useState<PlayerPhysicalMetrics[]>([])
   const [timeline, setTimeline] = useState<TeamDistanceTimeSeries[]>([])
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [sortState, setSortState] = useState<SortState | null>(null)
 
   // Filters
   const [teamFilter, setTeamFilter] = useState<TeamFilter>('all')
@@ -129,8 +163,16 @@ export function PhysicalMetricsDialog({
 
   // Derive unique team IDs from metrics
   const teamIds = [...new Set(metrics.map(m => m.teamId))].sort()
-  const homeTeam = teamIds[0] ?? 'Home'
-  const awayTeam = teamIds[1] ?? 'Away'
+  const homeTeam =
+    teamIds.find(id => id.toLowerCase().includes('home') || id === '0') ??
+    teamIds[0] ??
+    'Home'
+  const awayTeam =
+    teamIds.find(id => id.toLowerCase().includes('away') || id === '1') ??
+    teamIds.find(id => id !== homeTeam) ??
+    'Away'
+  const homeTeamName = providerTeamLabel(providerAnalysis, homeTeam)
+  const awayTeamName = providerTeamLabel(providerAnalysis, awayTeam)
 
   // Fetch metrics + timeline when dialog opens or annotation filter changes
   useEffect(() => {
@@ -172,6 +214,7 @@ export function PhysicalMetricsDialog({
   useEffect(() => {
     if (!open) {
       setTeamFilter('all')
+      setSortState(null)
       resetFilters()
     }
   }, [open, resetFilters])
@@ -183,6 +226,86 @@ export function PhysicalMetricsDialog({
     if (teamFilter === 'away') return m.teamId === awayTeam
     return true
   })
+
+  const getSortValue = (
+    metric: PlayerPhysicalMetrics,
+    key: SortKey
+  ): string | number => {
+    if (key === 'player') {
+      return providerPlayerLabel(providerAnalysis, metric.playerId)
+    }
+    if (key === 'team') {
+      return providerTeamLabel(providerAnalysis, metric.teamId)
+    }
+    return metric[key]
+  }
+
+  const sortedMetrics = filteredMetrics
+    .map((metric, index) => ({ metric, index }))
+    .sort((a, b) => {
+      if (!sortState) return a.index - b.index
+
+      const aValue = getSortValue(a.metric, sortState.key)
+      const bValue = getSortValue(b.metric, sortState.key)
+      const comparison =
+        typeof aValue === 'string' && typeof bValue === 'string'
+          ? aValue.localeCompare(bValue, i18n.resolvedLanguage, {
+              numeric: true,
+              sensitivity: 'base',
+            })
+          : Number(aValue) - Number(bValue)
+      const directedComparison =
+        sortState.direction === 'ascending' ? comparison : -comparison
+
+      return directedComparison || a.index - b.index
+    })
+
+  const handleSort = (key: SortKey) => {
+    setSortState(current =>
+      current?.key === key
+        ? {
+            key,
+            direction:
+              current.direction === 'ascending' ? 'descending' : 'ascending',
+          }
+        : { key, direction: 'ascending' }
+    )
+  }
+
+  const renderSortableHeader = (
+    key: SortKey,
+    label: string,
+    options?: { align?: 'left' | 'center'; color?: string }
+  ) => {
+    const direction = sortState?.key === key ? sortState.direction : undefined
+    const SortIcon =
+      direction === 'ascending'
+        ? ArrowUp
+        : direction === 'descending'
+          ? ArrowDown
+          : ArrowUpDown
+
+    return (
+      <th
+        aria-sort={direction ?? 'none'}
+        className="border border-divider-strong bg-panel-raised"
+        style={{ color: options?.color }}
+      >
+        <button
+          type="button"
+          className={`flex w-full items-center gap-1 p-1.5 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset ${
+            options?.align === 'left' ? 'justify-start' : 'justify-center'
+          }`}
+          style={{ color: options?.color }}
+          aria-label={t('analysis.metrics.sortBy', { column: label })}
+          onClick={() => handleSort(key)}
+        >
+          <span>{label}</span>
+          <SortIcon className="h-3 w-3 shrink-0" aria-hidden="true" />
+        </button>
+      </th>
+    )
+  }
 
   // Get team color for a player
   const getTeamColor = (teamId: string) => {
@@ -224,7 +347,7 @@ export function PhysicalMetricsDialog({
   // --- Stacked bar chart data: per-player distance by speed zone ---
   const getStackedBarData = () => {
     return filteredMetrics.map(m => ({
-      playerId: m.playerId,
+      playerId: providerPlayerLabel(providerAnalysis, m.playerId),
       teamId: m.teamId,
       'Walk (0-7)': Number(m.walkDistanceKm.toFixed(3)),
       'Jog (7-14)': Number(m.jogDistanceKm.toFixed(3)),
@@ -286,7 +409,7 @@ export function PhysicalMetricsDialog({
                           className="w-2 h-2 rounded-full"
                           style={{ background: TEAM_COLORS.home }}
                         />
-                        {homeTeam}
+                        {homeTeamName}
                       </span>
                     </SelectItem>
                     <SelectItem value="away">
@@ -295,7 +418,7 @@ export function PhysicalMetricsDialog({
                           className="w-2 h-2 rounded-full"
                           style={{ background: TEAM_COLORS.away }}
                         />
-                        {awayTeam}
+                        {awayTeamName}
                       </span>
                     </SelectItem>
                   </SelectContent>
@@ -369,6 +492,7 @@ export function PhysicalMetricsDialog({
                       <Line
                         type="monotone"
                         dataKey={homeTeam}
+                        name={homeTeamName}
                         stroke={TEAM_COLORS.home}
                         strokeWidth={2}
                         dot={false}
@@ -376,6 +500,7 @@ export function PhysicalMetricsDialog({
                       <Line
                         type="monotone"
                         dataKey={awayTeam}
+                        name={awayTeamName}
                         stroke={TEAM_COLORS.away}
                         strokeWidth={2}
                         dot={false}
@@ -488,43 +613,50 @@ export function PhysicalMetricsDialog({
                 <table className="w-full text-xs text-center border-collapse">
                   <thead>
                     <tr>
-                      <th className="p-1.5 border border-divider-strong bg-panel-raised text-muted-foreground text-left">
-                        {t('analysis.metrics.table.player')}
-                      </th>
-                      <th className="p-1.5 border border-divider-strong bg-panel-raised text-muted-foreground">
-                        {t('analysis.metrics.table.team')}
-                      </th>
-                      <th className="p-1.5 border border-divider-strong bg-panel-raised text-muted-foreground">
-                        {t('analysis.metrics.table.total')}
-                      </th>
+                      {renderSortableHeader(
+                        'player',
+                        t('analysis.metrics.table.player'),
+                        { align: 'left' }
+                      )}
+                      {renderSortableHeader(
+                        'team',
+                        t('analysis.metrics.table.team')
+                      )}
+                      {renderSortableHeader(
+                        'totalDistanceKm',
+                        t('analysis.metrics.table.total')
+                      )}
                       {ZONES.map(z => (
-                        <th
-                          key={z.key}
-                          className="p-1.5 border border-divider-strong bg-panel-raised text-muted-foreground"
-                          style={{ color: z.color }}
-                        >
-                          {t(z.i18nKey)}
-                        </th>
+                        <Fragment key={z.key}>
+                          {renderSortableHeader(z.field, t(z.i18nKey), {
+                            color: z.color,
+                          })}
+                        </Fragment>
                       ))}
-                      <th className="p-1.5 border border-divider-strong bg-panel-raised text-muted-foreground">
-                        {t('analysis.metrics.table.maxSpd')}
-                      </th>
-                      <th className="p-1.5 border border-divider-strong bg-panel-raised text-muted-foreground">
-                        {t('analysis.metrics.table.avgSpd')}
-                      </th>
+                      {renderSortableHeader(
+                        'maxSpeed',
+                        t('analysis.metrics.table.maxSpd')
+                      )}
+                      {renderSortableHeader(
+                        'avgSpeed',
+                        t('analysis.metrics.table.avgSpd')
+                      )}
                     </tr>
                   </thead>
                   <tbody>
-                    {filteredMetrics.map(m => (
+                    {sortedMetrics.map(({ metric: m }) => (
                       <tr key={m.playerId}>
                         <td className="p-1.5 border border-divider-strong text-foreground text-left font-medium">
-                          {m.playerId}
+                          {providerPlayerLabel(providerAnalysis, m.playerId)}
                         </td>
                         <td className="p-1.5 border border-divider-strong">
                           <span
                             className="inline-block w-2.5 h-2.5 rounded-full"
                             style={{ background: getTeamColor(m.teamId) }}
-                            title={m.teamId}
+                            title={providerTeamLabel(
+                              providerAnalysis,
+                              m.teamId
+                            )}
                           />
                         </td>
                         <td className="p-1.5 border border-divider-strong text-foreground font-mono">
@@ -549,6 +681,24 @@ export function PhysicalMetricsDialog({
                     ))}
                   </tbody>
                 </table>
+                <div
+                  className="mt-2 flex flex-wrap justify-center gap-x-4 gap-y-1 text-[11px] text-muted-foreground"
+                  aria-label={t('analysis.metrics.zones.title')}
+                >
+                  {ZONES.map(zone => (
+                    <span
+                      key={zone.key}
+                      className="inline-flex items-center gap-1.5"
+                    >
+                      <span
+                        className="h-2.5 w-2.5 shrink-0 rounded-sm"
+                        style={{ background: zone.color }}
+                        aria-hidden="true"
+                      />
+                      {t(zone.rangeI18nKey)}
+                    </span>
+                  ))}
+                </div>
               </div>
             )}
 

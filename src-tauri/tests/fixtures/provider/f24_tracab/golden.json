@@ -1,0 +1,24 @@
+{
+  "adapter": "opta_f24_tracab_25",
+  "match_id": "match-001",
+  "frame_rate": 25.0,
+  "teams": 2,
+  "roster_players": 2,
+  "period_metadata": 2,
+  "roster_entries": 4,
+  "identity_links": 2,
+  "coordinate_transforms": 4,
+  "raw_events": 5,
+  "canonical_events": {
+    "clearance": 1,
+    "dribble": 1,
+    "own_goal": 1,
+    "pass": 1
+  },
+  "unmapped_types": ["foul"],
+  "source_frames": 5,
+  "player_rows": 8,
+  "ball_frames": 3,
+  "periods": [1, 2],
+  "source_frame_ids": ["100", "101", "102", "200", "201"]
+}

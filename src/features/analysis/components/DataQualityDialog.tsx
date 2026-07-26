@@ -17,6 +17,7 @@ import {
   ClipboardCheck,
   CheckCircle2,
 } from 'lucide-react'
+import { providerPlayerLabel } from '../utils/providerLabels'
 
 interface DataQualityDialogProps {
   open: boolean
@@ -35,6 +36,10 @@ export function DataQualityDialog({
   const { t } = useTranslation()
   const currentProject = useProjectStore(state => state.currentProject)
   const hasData = useTrackingStore(state => state.hasData)
+  const providerDiagnostics = useTrackingStore(
+    state => state.providerImportDiagnostics
+  )
+  const providerAnalysis = useTrackingStore(state => state.providerAnalysis)
 
   const [report, setReport] = useState<TrackingQcReport | null>(null)
   const [isLoading, setIsLoading] = useState(false)
@@ -131,6 +136,131 @@ export function DataQualityDialog({
 
             {!isLoading && !error && report && (
               <>
+                {providerDiagnostics && (
+                  <section className="grid gap-3 rounded-lg border border-border bg-panel/50 p-3">
+                    <div>
+                      <div className="text-sm font-medium text-foreground">
+                        {tt('providerTitle', 'Provider import diagnostics')}
+                      </div>
+                      <div className="text-xs text-muted-foreground">
+                        {t('analysis.dataQuality.providerDataset', {
+                          datasetId: providerDiagnostics.datasetId,
+                          kind: providerDiagnostics.kind,
+                          defaultValue: 'Dataset {{datasetId}} · {{kind}}',
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      <StatCard
+                        label={tt('rawEvents', 'Raw events')}
+                        value={providerDiagnostics.rawEventCount.toLocaleString()}
+                      />
+                      <StatCard
+                        label={tt('canonicalEvents', 'Canonical events')}
+                        value={providerDiagnostics.canonicalEventCount.toLocaleString()}
+                      />
+                      <StatCard
+                        label={tt('synchronizedEvents', 'Synchronized')}
+                        value={providerDiagnostics.synchronizedEventCount.toLocaleString()}
+                        warn={
+                          providerDiagnostics.canonicalEventCount > 0 &&
+                          providerDiagnostics.synchronizedEventCount === 0
+                        }
+                      />
+                      <StatCard
+                        label={tt('ballFrames', 'Ball frames')}
+                        value={providerDiagnostics.ballFrameCount.toLocaleString()}
+                        warn={providerDiagnostics.ballFrameCount === 0}
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {Object.entries(
+                        providerDiagnostics.canonicalEventCounts
+                      ).map(([eventType, count]) => (
+                        <StatCard
+                          key={eventType}
+                          label={eventType}
+                          value={(count ?? 0).toLocaleString()}
+                        />
+                      ))}
+                    </div>
+
+                    {providerDiagnostics.quality && (
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        <StatCard
+                          label={tt('ballMissingAlive', 'Ball missing (alive)')}
+                          value={`${fmt(
+                            providerDiagnostics.quality.ballMissingPctAlive,
+                            2
+                          )}%`}
+                          warn={
+                            providerDiagnostics.quality.ballMissingPctAlive > 1
+                          }
+                        />
+                        <StatCard
+                          label={tt('invalidBallSpeed', 'Invalid ball speed')}
+                          value={`${fmt(
+                            providerDiagnostics.quality
+                              .ballSpeedInvalidPctAlive,
+                            2
+                          )}%`}
+                          warn={
+                            providerDiagnostics.quality
+                              .ballSpeedInvalidPctAlive > 1
+                          }
+                        />
+                        <StatCard
+                          label={tt(
+                            'playerSpeedWarnings',
+                            'Player speed flags'
+                          )}
+                          value={providerDiagnostics.quality.playersOverSpeedThreshold.toLocaleString()}
+                          warn={
+                            providerDiagnostics.quality
+                              .playersOverSpeedThreshold > 0
+                          }
+                        />
+                        <StatCard
+                          label={tt('syncGate', 'Default sync')}
+                          value={
+                            providerDiagnostics.quality.synchronizationAllowed
+                              ? tt('allowed', 'Allowed')
+                              : tt('blocked', 'Blocked by QC')
+                          }
+                          warn={
+                            !providerDiagnostics.quality.synchronizationAllowed
+                          }
+                        />
+                      </div>
+                    )}
+
+                    {providerDiagnostics.unmappedEventTypes.length > 0 && (
+                      <div className="rounded-md border border-amber-800/60 bg-amber-900/20 p-2 text-xs text-amber-300">
+                        <span className="font-medium">
+                          {tt('unmappedEvents', 'Unmapped provider labels')}:
+                        </span>{' '}
+                        {providerDiagnostics.unmappedEventTypes.join(', ')}
+                      </div>
+                    )}
+
+                    {providerDiagnostics.warnings.length > 0 && (
+                      <ul className="grid gap-1 text-xs text-amber-300">
+                        {providerDiagnostics.warnings.map((warning, index) => (
+                          <li
+                            key={`${index}-${warning}`}
+                            className="flex items-start gap-1.5"
+                          >
+                            <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                            <span>{warning}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </section>
+                )}
+
                 {/* Overview cards */}
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   <StatCard
@@ -231,7 +361,10 @@ export function DataQualityDialog({
                         return (
                           <tr key={`${p.teamId}-${p.playerId}`}>
                             <td className="p-1.5 border border-divider-strong text-foreground text-left font-medium">
-                              {p.playerId}
+                              {providerPlayerLabel(
+                                providerAnalysis,
+                                p.playerId
+                              )}
                             </td>
                             <td className="p-1.5 border border-divider-strong text-foreground font-mono">
                               {p.framesPresent.toLocaleString()}

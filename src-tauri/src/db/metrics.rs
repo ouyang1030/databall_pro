@@ -9,13 +9,11 @@
 //!   - `compute_team_distance_timeline` — per-team cumulative distance
 //!     bucketed per minute, for time-series visualization.
 //!
-//! ## Scope: CSV-imported rows only (`source = 'csv'`)
+//! ## Scope: active provider dataset
 //!
-//! `tracking_frames` also holds AI-tracker output (`source` in `ai-raw` / `ai`
-//! / `auto_track`). Per product decision, CSV import is treated as ground truth
-//! and AI tracking as an intermediate artifact, so both queries filter to
-//! `source = 'csv'` — matching the Import Data Quality report. Without this, AI
-//! tracks appeared as extra "players" in the physical-metrics table.
+//! Native imports read `provider_tracking_frames` through the active
+//! `provider_datasets` record. Projects created before provider datasets were
+//! introduced fall back to legacy CSV rows. Video-AI rows are never included.
 //!
 //! ## Data-quality gate (shared by both queries)
 //!
@@ -43,6 +41,7 @@ impl DuckDb {
         project_id: &str,
         time_ranges: Option<Vec<(f64, f64)>>,
     ) -> AppResult<Vec<crate::models::PlayerPhysicalMetrics>> {
+        let active_dataset = self.active_provider_dataset_id(project_id)?;
         let guard = self
             .inner
             .lock()
@@ -81,6 +80,17 @@ impl DuckDb {
         //   HSR:    5.556 - 6.944  (20 - 25 km/h)
         //   Sprint: > 6.944        (> 25 km/h)
         // Data quality: max dt 500ms, speed cap 13.0 m/s
+        let (source_table, source_filter) = if active_dataset.is_some() {
+            (
+                "provider_tracking_frames",
+                "project_id = ? AND dataset_id = ?",
+            )
+        } else {
+            (
+                "tracking_frames",
+                "project_id = ? AND COALESCE(source, 'csv') = 'csv'",
+            )
+        };
         let sql = format!(
             r#"
             WITH ordered AS (
@@ -89,8 +99,8 @@ impl DuckDb {
                     LAG(x) OVER w AS prev_x,
                     LAG(y) OVER w AS prev_y,
                     LAG(timestamp_ms) OVER w AS prev_ts
-                FROM tracking_frames
-                WHERE project_id = ? AND source = 'csv' {time_filter}
+                FROM {source_table}
+                WHERE {source_filter} {time_filter}
                 WINDOW w AS (PARTITION BY player_id ORDER BY frame_id)
             ),
             with_dt AS (
@@ -138,8 +148,16 @@ impl DuckDb {
             .prepare(&sql)
             .map_err(|e| AppError::Database(e.to_string()))?;
 
+        let params: Vec<&dyn duckdb::ToSql> = if let Some(dataset_id) = active_dataset.as_ref() {
+            vec![
+                &project_id as &dyn duckdb::ToSql,
+                dataset_id as &dyn duckdb::ToSql,
+            ]
+        } else {
+            vec![&project_id]
+        };
         let metrics: Vec<crate::models::PlayerPhysicalMetrics> = stmt
-            .query_map([project_id], |row| {
+            .query_map(params.as_slice(), |row| {
                 Ok(crate::models::PlayerPhysicalMetrics {
                     player_id: row.get(0)?,
                     team_id: row.get(1)?,
@@ -165,6 +183,7 @@ impl DuckDb {
         &self,
         project_id: &str,
     ) -> AppResult<Vec<crate::models::TeamDistanceTimeSeries>> {
+        let active_dataset = self.active_provider_dataset_id(project_id)?;
         let guard = self
             .inner
             .lock()
@@ -175,11 +194,23 @@ impl DuckDb {
             .ok_or_else(|| AppError::Database("Database not initialized".to_string()))?
             .conn;
 
-        let sql = r#"
+        let (source_table, source_filter) = if active_dataset.is_some() {
+            (
+                "provider_tracking_frames",
+                "project_id = ? AND dataset_id = ?",
+            )
+        } else {
+            (
+                "tracking_frames",
+                "project_id = ? AND COALESCE(source, 'csv') = 'csv'",
+            )
+        };
+        let sql = format!(
+            r#"
             WITH ts_bounds AS (
                 SELECT MIN(timestamp_ms) AS min_ts
-                FROM tracking_frames
-                WHERE project_id = ? AND source = 'csv'
+                FROM {source_table}
+                WHERE {source_filter}
             ),
             ordered AS (
                 SELECT
@@ -187,8 +218,8 @@ impl DuckDb {
                     LAG(tf.x) OVER w AS prev_x,
                     LAG(tf.y) OVER w AS prev_y,
                     LAG(tf.timestamp_ms) OVER w AS prev_ts
-                FROM tracking_frames tf
-                WHERE tf.project_id = ? AND tf.source = 'csv'
+                FROM {source_table} tf
+                WHERE tf.{source_filter}
                 WINDOW w AS (PARTITION BY tf.player_id ORDER BY tf.frame_id)
             ),
             with_dist AS (
@@ -214,14 +245,25 @@ impl DuckDb {
             FROM with_dist
             GROUP BY team_id, minute
             ORDER BY team_id, minute
-        "#;
+        "#
+        );
 
         let mut stmt = conn
-            .prepare(sql)
+            .prepare(&sql)
             .map_err(|e| AppError::Database(e.to_string()))?;
 
+        let params: Vec<&dyn duckdb::ToSql> = if let Some(dataset_id) = active_dataset.as_ref() {
+            vec![
+                &project_id as &dyn duckdb::ToSql,
+                dataset_id as &dyn duckdb::ToSql,
+                &project_id as &dyn duckdb::ToSql,
+                dataset_id as &dyn duckdb::ToSql,
+            ]
+        } else {
+            vec![&project_id, &project_id]
+        };
         let results: Vec<crate::models::TeamDistanceTimeSeries> = stmt
-            .query_map([project_id, project_id], |row| {
+            .query_map(params.as_slice(), |row| {
                 Ok(crate::models::TeamDistanceTimeSeries {
                     team_id: row.get(0)?,
                     minute: row.get(1)?,

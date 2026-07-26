@@ -259,17 +259,44 @@ Undo (`Cmd+Z` / `Ctrl+Z`) and redo (`Cmd+Shift+Z` / `Ctrl+Shift+Z`) are supporte
 
 ### Importing Tracking Data
 
-1. In Settings, select **Import Tracking Data**
-2. Choose a CSV file
-3. The system automatically parses and stores the data in DuckDB
+The importer accepts these provider datasets:
 
-You can also drag a provider `.csv` directly onto the **Pitch Panel**. When
-tracking data is already loaded, Pitch shows a confirmation before replacing
-it. The existing provider data remains available if validation or import fails,
-and video AI tracking plus telestration effects are not replaced.
+| Dataset              | Select together                                                               | Tracking cadence  |
+| -------------------- | ----------------------------------------------------------------------------- | ----------------- |
+| Canonical CSV        | One processed `.csv`                                                          | Read from the CSV |
+| Opta F24/F7 + TRACAB | F24 event XML, F7 roster XML, TRACAB metadata XML, and TRACAB `.dat` tracking | 25 Hz             |
+| Opta Match XML + TGV | Match XML and the corresponding TGV `.txt` tracking file                      | 10 Hz or 25 Hz    |
 
-If the same file (identified by SHA-256 hash) is already loaded and its stored
-data passes integrity checks, re-import is skipped to avoid duplicate work.
+To import:
+
+1. In **Settings**, select **Import Tracking Data**, or use the button in an
+   empty Pitch Panel.
+2. Select every file belonging to the match in the same file-picker operation.
+   You can instead drag all bundle files, or their containing folder, directly
+   onto the **Pitch Panel**.
+3. Review the detected format, teams, cadence, and file count before confirming.
+   Do not mix files from different matches; incomplete or mismatched bundles are
+   rejected.
+4. For F24/F7 + TRACAB, review any player-identity choices. High-confidence ID
+   matches are accepted automatically; for each remaining F7 player, choose the
+   matching TRACAB player or explicitly leave that player unmatched.
+5. Confirm the import and wait for parsing, validation, synchronization, and
+   Pitch refresh to finish. You can cancel while the import is still staged.
+
+For Match XML + TGV, cadence is measured from the tracking clocks rather than
+assumed from the filename. Both 100 ms (10 Hz) and 40 ms (25 Hz) intervals are
+supported. If the TGV filename includes a 10/25 FPS hint, it must agree with the
+measured cadence.
+
+When tracking data is already loaded, Pitch asks for confirmation before
+replacing it. The existing provider dataset remains available if preflight,
+validation, import, or cancellation prevents activation. Video AI tracking and
+telestration effects are not replaced. After activation, review the sync offset
+if the new provider bundle uses a different timeline.
+
+If the same canonical CSV (identified by SHA-256 hash) is already loaded and its
+stored data passes integrity checks, re-import is skipped to avoid duplicate
+work.
 
 ### CSV Format Specification (databallpy format)
 
@@ -373,15 +400,16 @@ In the Sync Controls:
 
 The Pitch Panel displays real-time tracking data positions on the field, along with advanced tactical overlays:
 
-The Pitch Panel requires imported provider CSV coordinates. Video AI Tracking
-is intentionally kept separate for telestration and does not populate the
-Pitch's players or ball. If no provider data is loaded, use **Import Tracking
-Data** in the Pitch empty state or drop a provider CSV onto Pitch. To correct an
-incorrect import, drop the replacement CSV onto a populated Pitch Panel and
+The Pitch Panel requires imported provider tracking data, including canonical
+CSV, Opta F24/F7 + TRACAB, and Opta Match XML + TGV. Video AI Tracking is
+intentionally kept separate for telestration and does not populate the Pitch's
+players or ball. If no provider data is loaded, use **Import Tracking Data** in
+the Pitch empty state or drop a provider file onto Pitch. To correct an
+incorrect import, drop the replacement data onto a populated Pitch Panel and
 confirm **Replace Tracking**. Pitch remains visible behind an import-status
 overlay until the replacement frames are ready.
 
-- **Player Positions**: Color-coded by team (Home: Red, Away: Blue), updating dynamically in sync with the video playback.
+- **Player Positions**: Color-coded by team (Home: Red, Away: Blue), updating dynamically in sync with video playback. Each player dot displays its jersey number when the imported data provides a trustworthy number. Native TRACAB and TGV imports use their roster metadata; canonical CSV imports use player labels such as `Home_7` and `Away_16`. If a number is missing, invalid, or cannot be identified safely, the dot remains unlabelled.
 - **Ball Position**: A yellow circular indicator tracked across coordinates.
 - **Pitch Flip**: Press the circular **Flip/Rotate** button in the top-right corner to rotate the 2D schematic pitch view by 180 degrees.
 - **Pitch Appearance**: Press the **Palette** button in the top-right corner to switch directly between **Schematic** (the default white analytical view) and **Grass** (a green field with white markings). This choice is saved independently from the app's Light/Dark/System theme.

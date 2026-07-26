@@ -17,19 +17,20 @@ import { logger } from '@/lib/logger'
  * @param savedLanguage - The user's saved language preference from preferences
  */
 export async function initializeLanguage(
-  savedLanguage: string | null
+  savedLanguage: string | null | undefined
 ): Promise<void> {
   try {
-    if (savedLanguage) {
+    const trimmedSaved = savedLanguage?.trim()
+    if (trimmedSaved) {
       // User has an explicit preference
-      if (availableLanguages.includes(savedLanguage)) {
-        await i18n.changeLanguage(savedLanguage)
+      if (availableLanguages.includes(trimmedSaved)) {
+        await i18n.changeLanguage(trimmedSaved)
         logger.info('Language set from user preference', {
-          language: savedLanguage,
+          language: trimmedSaved,
         })
       } else {
         logger.warn('Saved language not available, using English', {
-          savedLanguage,
+          savedLanguage: trimmedSaved,
           availableLanguages,
         })
         await i18n.changeLanguage('en')
@@ -38,12 +39,29 @@ export async function initializeLanguage(
     }
 
     // No saved preference, try to detect system locale
-    const systemLocale = await locale()
+    let systemLocale: string | null = null
+    try {
+      systemLocale = await locale()
+    } catch (err) {
+      logger.debug('Failed to get locale from @tauri-apps/plugin-os', {
+        error: err,
+      })
+    }
+
+    // Fallback to navigator.language if plugin-os returned null or threw
+    if (
+      !systemLocale &&
+      typeof navigator !== 'undefined' &&
+      navigator.language
+    ) {
+      systemLocale = navigator.language
+    }
+
     logger.debug('Detected system locale', { systemLocale })
 
     if (systemLocale) {
-      // Extract the language code (e.g., "en-US" -> "en")
-      const parts = systemLocale.split('-')
+      // Extract the language code (e.g., "en-US", "zh_CN" -> "en", "zh")
+      const parts = systemLocale.split(/[-_]/)
       const langCode = (parts[0] ?? 'en').toLowerCase()
 
       if (availableLanguages.includes(langCode)) {

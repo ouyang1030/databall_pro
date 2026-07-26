@@ -3,8 +3,8 @@ use tauri_specta::{collect_commands, Builder};
 pub fn generate_bindings() -> Builder<tauri::Wry> {
     use crate::commands::{
         ai_tracking, annotation, burn_in, code_window, export, field_calibration, frame_index,
-        gaps, live, notifications, preferences, project, proxy, quick_pane, recovery, tracking,
-        vfx, video, web_player,
+        gaps, live, notifications, preferences, project, provider_import, proxy, quick_pane,
+        recovery, tracking, vfx, video, web_player,
     };
 
     Builder::<tauri::Wry>::new().commands(collect_commands![
@@ -43,10 +43,20 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         // Tracking
         tracking::import_tracking_csv,
         tracking::get_frame_at_timestamp,
-        tracking::load_imported_tracking_data,
+        tracking::load_tracking_extent,
+        tracking::load_tracking_window,
+        tracking::load_tracked_players,
+        tracking::load_player_track,
+        tracking::load_tracked_goalkeepers,
+        tracking::load_legacy_event_frames,
+        tracking::log_tracking_diagnostics,
+        tracking::load_active_provider_analysis_data,
         tracking::compute_physical_metrics,
         tracking::compute_team_distance_timeline,
         tracking::compute_tracking_qc,
+        provider_import::preflight_provider_bundle,
+        provider_import::cancel_provider_import,
+        provider_import::import_provider_bundle,
         // Video
         video::trim_video,
         video::replace_file,
@@ -59,6 +69,7 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         gaps::detect_data_gaps,
         // Export
         export::export_fused_data,
+        export::export_provider_data,
         export::export_annotations_only,
         // Live capture
         live::devices::discover_local_cameras,

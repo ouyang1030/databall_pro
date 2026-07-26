@@ -1,60 +1,270 @@
 # Tracking Data
 
-Tracking data import, storage, normalization, and synchronization with video.
+Provider tracking/event import, storage, normalization, and synchronization
+with video.
 
 ## Overview
 
-Tracking data (player positions, ball position, custom attributes) is imported from CSV files, stored in DuckDB for high-performance analytics, and synchronized with video playback via configurable offset and drift parameters.
+Provider data is imported natively in Rust, stored in DuckDB, and synchronized
+with video playback. No Python interpreter or DataBallPy installation is
+required at runtime. Supported inputs are processed canonical CSV, Opta
+F24/F7 + 25 Hz TRACAB, and Opta Match XML + 10/25 Hz TGV.
 
-**Rust commands:** `src-tauri/src/commands/tracking.rs`
+| Bundle kind            | Required selection                                      | Detection contract                                                         |
+| ---------------------- | ------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `canonical_csv`        | Exactly one `.csv`                                      | Single-file compatibility path                                             |
+| `opta_f24_tracab_25`   | F24 XML, F7 XML, TRACAB metadata XML, and TRACAB `.dat` | Filename roles plus matching F24/F7/TRACAB match IDs when present          |
+| `opta_match_tgv_10/25` | UTF-16 Match XML and a corresponding TGV `.txt`         | Match IDs must agree; cadence is probed as 100 ms (10 Hz) or 40 ms (25 Hz) |
+
+`detect_provider_bundle` expands selected directories, but the desktop
+multi-file picker normally supplies explicit files. Pitch drag-and-drop accepts
+either all bundle files or a containing directory. Selections that do not
+resolve a complete supported bundle, or whose match IDs/cadence conflict, fail
+preflight before staging.
+
+**Rust commands:** `src-tauri/src/commands/provider_import.rs`
 **Frontend store:** `src/shared/stores/trackingStore.ts`
 **Sync utilities:** `src/features/sync/utils/interpolation.ts`
 
 ## Source Ownership and Isolation
 
-Provider CSV tracking and video AI detections are separate data products even
-though their player rows share the physical `tracking_frames` table:
+Provider datasets and video AI detections are separate data products:
 
-| Data product                                 | Scope           | Coordinates          | Consumers                                              |
-| -------------------------------------------- | --------------- | -------------------- | ------------------------------------------------------ |
-| Provider CSV (`source = 'csv'`)              | Project         | Field metres         | Pitch, formation, team centre, sync, analytics, export |
-| AI detections (`source IN ('ai', 'ai-raw')`) | Project + video | Pixel bounding boxes | Telestration tracking and VFX                          |
+| Data product                                 | Scope           | Coordinates                              | Consumers                                        |
+| -------------------------------------------- | --------------- | ---------------------------------------- | ------------------------------------------------ |
+| Active provider storage                      | Project         | Real-pitch centre-origin physical metres | QC, synchronization, physical metrics and export |
+| Active provider Pitch projection             | Project         | Centre-origin standard 105 × 68          | Pitch, formation and tactical overlays           |
+| AI detections (`source IN ('ai', 'ai-raw')`) | Project + video | Pixel bounding boxes                     | Telestration tracking and VFX                    |
 
-`load_imported_tracking_data` and `get_frame_at_timestamp` are provider-only.
-The frontend `trackingStore.frames` cache therefore never contains AI rows.
+Native rows are keyed by `dataset_id` in provider-specific tables. Provider
+read commands resolve the one active dataset. `load_tracking_window`,
+`load_tracking_extent` and `get_frame_at_timestamp` are provider-only, so the
+frontend `trackingStore.frames` cache never contains AI rows.
+
+### Windowed tracking reads
+
+Pitch never holds a whole match. `load_tracking_extent` returns the dataset's
+time span and frame count, and `load_tracking_window(start, end)` returns the
+frames in a bounded range plus the frames immediately outside it so
+interpolation across a window edge needs no second round trip. The store keeps
+at most three 60-second windows resident (`TRACKING_WINDOW_SEC`) and prefetches
+the next one once the playhead passes 75 % of the current window; on the
+licensed 25 Hz sample that is ~1,500 frames instead of 168,829.
+
+Whole-match questions are answered by queries rather than resident frames:
+
+| Need                    | Command                        |
+| ----------------------- | ------------------------------ |
+| Match span, frame count | `load_tracking_extent`         |
+| Player list             | `load_tracked_players`         |
+| One player's positions  | `load_player_track` (heatmaps) |
+| Goalkeepers             | `load_tracked_goalkeepers`     |
+| Legacy CSV event frames | `load_legacy_event_frames`     |
+
+`load_legacy_event_frames` returns nothing for native datasets — their events
+are canonical provider rows read through `load_active_provider_analysis_data`.
 AI availability and detections must use the existing video-scoped commands
 (`has_ai_tracking_for_video` and `get_ai_detection_frames_for_video`).
 
-The provider ball belongs only to `ball_positions`. An AI detection whose class
-is `ball` remains in the selected video's pixel detection stream; it must not
-populate `TrackingFrame.ball` without an explicit camera calibration and fusion
-policy.
+The provider ball belongs to `provider_ball_positions`. An AI detection whose
+class is `ball` remains in the selected video's pixel detection stream; it
+must not populate `TrackingFrame.ball` without an explicit camera calibration
+and fusion policy.
 
-CSV re-import replaces only provider rows and provider-owned ball, metadata,
-and gap rows. It intentionally preserves all video-scoped AI rows and tracking
-checkpoints.
+### Physical and tactical coordinate spaces
+
+Native provider tracking, ball and event tables retain the real match pitch in
+centre-origin metres. QC, speeds, distances, synchronization and
+DataBallPy-compatible materialization consume those physical rows unchanged.
+
+Pitch-facing frame reads use the recorded tracking pitch dimensions to project
+players and the ball into `tactical_standard_105x68_v1`:
+
+```text
+tactical_x = physical_x × 105 / pitch_length_m
+tactical_y = physical_y × 68 / pitch_width_m
+```
+
+The read prefers period tracking transforms and verifies that they agree on
+one positive, finite match pitch size. If an F24/TRACAB dataset has no
+tracking-domain transform row, it falls back to a consistent size from the
+other recorded dataset transforms, which are derived from the same TRACAB
+metadata. Missing, invalid or conflicting dimensions still fail validation.
+The projection does not scale ball height and does not clamp out-of-bounds
+coordinates. A player row at `(0, 0)` is a legal pitch-centre position and is
+rendered by Pitch and its overlays. Native missing positions are represented
+by absent player rows; Pitch Canvas does not use a numeric coordinate sentinel.
+Legacy CSV placeholder migration is outside this contract.
+
+Provider replacement stages and validates a new dataset before atomically
+switching the active dataset. It preserves every video-scoped AI row and
+checkpoint. The previous dataset and source archive are marked superseded.
 
 Import/load diagnostics keep units explicit:
 
-- `csv_player_rows`: one row per player per frame;
-- `csv_distinct_frames` / `assembled_frames`: unique provider frames;
-- `csv_ball_rows` and `csv_ball_coverage`: provider ball availability;
+- `provider_player_rows`: one row per player per frame;
+- `provider_distinct_frames` / `assembled_frames`: unique provider frames;
+- `provider_ball_rows` and `provider_ball_coverage`: provider ball availability;
 - per-video `ai` / `ai-raw` row counts, logged separately and excluded from
   Pitch.
 
-## Import Flow
+## Native provider import flow
 
 ```
-CSV File
-  → parse_csv_tracking()           # Parse CSV rows into TrackingFrame[]
-  → Compute SHA-256 hash           # Detect duplicate imports
-  → Calculate tracking_epoch       # Earliest timestamp in dataset
-  → Normalize timestamps           # Subtract epoch from all timestamps
-  → Store in DuckDB                # High-performance columnar storage
-  → Save epoch to project.sqlite   # Persist epoch for export reconstruction
+Provider selection
+  → content probe and preflight
+  → compressed byte-preserving source archive
+  → archived SHA-256 verification
+  → lossless raw-event retention
+  → canonical event normalization
+  → batched tracking and ball staging
+  → versioned tracking QC and synchronization gate
+  → event/frame synchronization
+  → versioned tracking/event conversion
+  → dataset-scoped CSV validation
+  → validation and atomic activation
+  → project-root CSV publication
 ```
 
-### Epoch Normalization
+The manifest records original filenames, sizes, encodings, hashes, adapter
+identity, parser version, and normalization ruleset. Canonical rows retain
+source-event links and field provenance. Unknown provider types remain
+queryable in the raw layer.
+
+### Canonical event profiles
+
+`databallpy-0.7.3` contains the upstream-compatible `pass`, `shot`,
+`own_goal`, `dribble`, and `tackle` types. The default `databallpro` profile
+preserves those meanings and adds `carry`, `reception`, `recovery`, and
+`clearance`.
+
+Compatibility behavior is pinned to DataBallPy `0.7.3`, source revision
+`ba80f90a686c8e6359feb6fe709be73a3d013eda`. The Rust implementation uses that
+revision's Opta mappings and synchronization behavior as its golden reference.
+The five-type export projection and F24/TRACAB sequence alignment are
+implemented natively. Full Ajax–PSV acceptance requires all 1,139 compatible
+events to be matched and mean confidence to remain within 0.02 of the external
+DataBallPy golden. The application never invokes that Python package at runtime.
+
+### Converted provider datasets
+
+Native F24/F7 + TRACAB and Match XML + TGV imports automatically materialize:
+
+```
+<project>/
+├── tracking_data.csv
+├── event_data.csv
+├── provider_export_manifest.json
+└── provider-data/<dataset_id>/exports/
+    ├── tracking_data.csv
+    ├── event_data.csv
+    └── provider_export_manifest.json
+```
+
+The dataset-scoped files are generated first and are the recoverable converted
+artifacts. The project-root files are managed publications for the active
+dataset. They are staged under temporary names and replaced as a set; the
+manifest is published last and records dataset ID, schema/profile versions,
+row counts, sizes, SHA-256 hashes, and the ball-motion derivation method.
+
+`tracking_data.csv` is a deterministic wide table with one row per provider
+frame. Its leading fields follow the established DataBallPy workflow:
+provider frame, ball, home/away player coordinates, period clocks, absolute
+datetime, ball velocity/acceleration, synchronized event and confidence. It
+appends canonical frame/dataset lineage and an explicit `databallpro_event`
+projection. Ball derivatives use a bounded previous-frame finite difference
+window and reset across periods or missing-ball frames.
+
+Missing TRACAB source frames inside one period are materialized as explicit
+gap-fill frames with no fabricated player or ball coordinates. The native frame
+metadata records `is_gap_fill`; the wide CSV therefore remains contiguous while
+its missing values remain empty, matching the DataBallPy reindexing behavior.
+TGV stays at its validated native cadence and is never resampled. The adapter
+measures matching epoch and period-clock deltas, accepting 100 ms (10 Hz) and
+40 ms (25 Hz). A 10/25 FPS filename hint must agree with the measured clocks.
+Real Match XML files declare `FieldLength` and `FieldWidth` in centimetres
+(for example `10500 × 6800`), while TGV positions use absolute metres
+(`0..105 × 0..68`) and Match events use centre-origin centimetres. The adapter
+converts the pitch metadata to metres before centring tracking and ball
+positions; treating the metadata as metres would inflate the canonical range by
+100×. Provider timeline QC is period-aware, so the real half-time interval is
+excluded from duration, gap and effective-player-cadence calculations.
+After cadence, period transitions, and QC validate, Match XML events are linked
+only to frames in the same period and within half of the measured cadence. Ties
+choose the earlier frame deterministically. The stored method is
+`tgv_period_clock_direct_100ms` or `tgv_period_clock_direct_40ms`; signed
+offsets are frame time minus event time, and confidence is computed per event
+as `1 - |offset_ms| / frame_interval_ms`. Events farther than half a frame from
+the available period grid remain unmatched. This is a TGV-specific direct-clock
+contract, not a DataBallPy row-level parity claim.
+
+Pitch frame reads join original provider team identifiers to
+`provider_teams.side` and expose stable `Home`/`Away` labels to tactical
+rendering. Physical provider rows and exported team identifiers remain
+unchanged.
+
+### Pitch player jersey labels
+
+Pitch resolves jersey labels separately from the per-frame coordinate read.
+`buildPitchJerseyLookup` in
+`src/features/pitch/utils/playerJersey.ts` builds an identity lookup when
+`providerAnalysis` changes, and `PitchCanvas` reuses it while rendering frames.
+This keeps roster metadata out of the animation-loop payload and avoids adding
+per-frame database or IPC work.
+
+Native F24/F7 + TRACAB and Match XML + TGV datasets use the sanitized
+`provider_players` metadata exposed by `active_provider_analysis_data`.
+Resolution accepts either the stable provider team ID or its normalized
+`Home`/`Away` side together with `playerId`. Native metadata is authoritative:
+an explicit missing jersey stays unlabelled, even when the actor ID resembles a
+canonical CSV label.
+
+Historical canonical CSV has no native roster metadata, so it uses a deliberately
+narrow compatibility rule:
+
+- only exact `Home_<digits>` and `Away_<digits>` actor IDs are eligible;
+- the actor prefix must match the frame player's team;
+- only integer jersey values from `0` through `99` are displayed;
+- opaque provider IDs and out-of-range suffixes are never inferred.
+
+`PitchCanvas` caches one non-interactive `Konva.Text` child in each player group
+and centers it inside the marker. All player markers use the same responsive
+`7`–`10` px radius, whether labelled or not. Group opacity also applies to the
+label, so interpolated ghost players fade as one visual unit. Replacing provider
+analysis invalidates the paused-frame render guard and redraws the existing
+nodes, which keeps labels correct even when playback is stopped.
+
+Resolver coverage lives in
+`src/features/pitch/utils/playerJersey.test.ts`; the imperative rendering
+contract is guarded by
+`src/features/pitch/components/PitchCanvas.coordinate-contract.test.ts`.
+
+F24/TRACAB uses `databallpy_0_7_3_needleman_wunsch`. Each period first aligns
+its first pass/shot to the first live frame with the upstream one-second seed.
+Live/dead intervals determine bounded batches. Similarity combines time,
+event-to-ball distance, actor-to-ball distance, ball acceleration,
+actor/ball-separation trend, and shot direction as applicable; the
+Needleman–Wunsch recurrence uses upstream event/frame gap scores and preserves
+event order. Confidence is the selected frame/event similarity, not an
+adapter-wide constant. Rust finite differences replace pandas/Savitzky–Golay at
+runtime, so the licensed acceptance uses count/coverage and aggregate-confidence
+tolerances while retaining exact source/frame diagnostics for later refinement.
+
+`event_data.csv` contains one row per raw provider event. Canonical fields are
+left-joined, so unsupported source events stay present with null canonical
+values and their full raw payload. `databallpy_event` is populated only for the
+pinned five-type vocabulary; `databallpro_event` also exposes carry,
+reception, recovery, and clearance.
+
+For native provider datasets, the manual Data Export dialog exposes Event Data
+in both CSV and JSON alongside Fused Data and Annotations Only. Legacy CSV
+projects expose only Fused Data and Annotations Only. Standalone provider
+tracking remains automatically materialized as `tracking_data.csv` instead of
+appearing as a fourth manual format. Both provider serializers consume the same
+projection: CSV nulls are empty cells, while JSON nulls and numbers retain
+their native types and facets/provenance/raw payloads remain JSON objects.
+
+### Legacy CSV epoch normalization
 
 Raw tracking data often has Unix timestamps (e.g., `1680000000.123`). These large float64 values lose precision in arithmetic operations.
 
@@ -69,7 +279,7 @@ Now stored timestamps are small numbers starting near 0, preserving precision.
 
 The epoch is saved in `project.sqlite` and added back during export to reconstruct absolute timestamps.
 
-### Duplicate Detection
+### Legacy CSV duplicate detection
 
 Each import computes a SHA-256 hash of the CSV file, but a hash match alone is
 not sufficient to skip parsing. The saved provider-import version must also
@@ -91,18 +301,68 @@ An append, validation or constraint failure therefore leaves the last
 known-good provider dataset intact. Replacement remains source-scoped and does
 not clear AI tracking or AI checkpoints produced for any project video.
 
-### Replacing provider data from Pitch
+### Importing and replacing provider data from Pitch
 
-Pitch is a native CSV drop target in both states:
+Pitch uses one preflight-and-review flow for the empty-state import button and
+drag-and-drop. The picker allows multiple `csv`, `xml`, `dat`, and `txt` paths;
+the user must select the complete match bundle in one operation.
+`preflight_provider_bundle` detects the bundle, parses display metadata and
+returns teams, cadence, file summaries, automatic identity-match count, and
+unresolved identity candidates. No dataset rows are written during preflight.
 
-- with no provider frames loaded, dropping one `.csv` starts the initial import;
-- with provider frames loaded, dropping one `.csv` opens a replacement
+Pitch is also a native provider-bundle drop target in both states:
+
+- with no provider frames loaded, dropping a supported bundle starts import;
+- with provider frames loaded, dropping a supported bundle opens a replacement
   confirmation before the importer is called.
 
-The confirmation names the replacement file, reports the currently loaded
-provider-frame count, and makes the source boundary explicit: provider tracking
-is replaced, while video AI tracking and telestration effects are preserved.
-Non-CSV drops are rejected without changing data.
+The confirmation shows the detected format, teams, cadence, and files, reports
+the current provider-frame count, and makes the source boundary explicit:
+provider data is replaced while video AI tracking and telestration effects are
+preserved. Unsupported, incomplete, or identity/cadence-mismatched bundles are
+rejected without changing data.
+
+For F7/TRACAB bundles, provider IDs that uniquely agree are accepted
+automatically. Jersey, exact-name, and fuzzy-name matches remain proposals.
+The preflight groups every proposal by F7 player and requires the user to choose
+a TRACAB actor or explicitly leave that player unmatched. The chosen links,
+rejected alternatives, confidence, method, evidence, and confirmation flag are
+stored in `provider_identity_links`; accepted links then place canonical events
+in the same player and team identity space as tracking. Raw event identities are
+never rewritten.
+
+The confirmed review calls `import_provider_bundle` with the complete path list
+and explicit `ProviderIdentityResolution` values. Match/TGV has no cross-source
+identity-choice step: Match metadata supplies roster identity while its TGV
+tracking supplies positions. The TGV cadence probe reads consecutive epoch and
+period-clock deltas, accepts only 100 ms or 40 ms, and rejects a filename
+10/25 FPS hint that conflicts with measured clocks.
+
+The import overlay exposes a cancel action after the importer emits its staged
+`dataset_id`. Cancellation is checked between archive/parse/normalize stages
+and for every tracking batch. Immediately before activation the importer
+atomically closes the cancellation window; a request accepted before that
+point discards only the staged provider rows and this attempt's archive. The
+previous active provider dataset, project video, and every AI row/checkpoint
+remain visible and unchanged.
+
+### Native provider quality gate
+
+After tracking is staged and before event/frame synchronization, native bundles
+receive a versioned `databallpy-0.7.3-qc-v1` report. It records live-frame ball
+missing percentage and longest gap, invalid ball-speed percentage and run,
+players exceeding 12 m/s for more than 0.5% of observed transitions, internal
+player gaps, live-frame home/away/ball coverage, and the period-start
+kickoff-position check.
+
+The warning thresholds follow pinned DataBallPy behavior: missing ball >1% or
+at least one second, ball speed missing/invalid or >=50 m/s for >1%, and player
+speed >=12 m/s for >0.5%. Only the upstream hard gate disables default
+synchronization: more than 30 seconds of live frames with fewer than seven home
+players, fewer than seven away players, or no usable ball position. A failed
+gate does not reject tracking; the dataset is activated with unsynchronized
+events and the exact report is retained in `provider_quality_reports` and the
+activation diagnostics.
 
 During validation/import, an overlay blocks Pitch editing but leaves the current
 Pitch visible. The tracking store keeps this status active through the
@@ -111,7 +371,41 @@ new dataset. Existing sync offset and drift values are retained because a
 replacement may share the same timeline; the confirmation reminds the user to
 review sync when the new CSV uses a different timeline.
 
+After a successful native import, the Data Quality dialog also shows the
+persisted provider diagnostics: raw and canonical event counts, counts by the
+nine canonical types, synchronized-event coverage, ball frames, DataBallPy QC
+gate status, unmapped provider labels, and warnings. These values come from
+the activated dataset rather than being recomputed from the published CSV.
+
 ## Storage: DuckDB
+
+Native imports use `provider_datasets`, `provider_teams`, `provider_players`,
+`provider_periods`, `provider_roster_entries`, `provider_identity_links`,
+`provider_coordinate_transforms`, `provider_frame_metadata`,
+`provider_tracking_frames`, `provider_ball_positions`, `provider_raw_events`,
+and `provider_events`.
+
+The structural tables preserve information needed before synchronization:
+
+- `provider_periods` stores provider and canonical frame/time boundaries;
+- `provider_roster_entries` stores source actor identity, lineup status,
+  position, jersey and active intervals;
+- `provider_identity_links` records cross-provider matching method, confidence,
+  evidence and user confirmation without silently resolving ambiguities;
+- `provider_coordinate_transforms` stores period/domain-specific forward and
+  inverse transforms, pitch dimensions, units and orientation policy. Pitch
+  validates that tracking transforms agree on the match dimensions before
+  deriving its 105 × 68 tactical projection.
+
+All four are keyed by `project_id` and `dataset_id`, written transactionally
+while the dataset is staged, and removed only with that staged dataset.
+Datasets have staged, active, or superseded status. Pitch reads, formation/team
+centre caches, physical metrics, team distance, QC, gap detection, provider
+synchronization, and export resolve the active dataset and query provider
+tables directly. Native activation removes an obsolete legacy CSV projection
+instead of duplicating the match into `tracking_frames`; video AI rows and
+checkpoints in that table are preserved. Projects without a provider registry
+continue to read their historical CSV rows as a lazy compatibility fallback.
 
 Tracking data uses DuckDB (not SQLite) because:
 
@@ -349,10 +643,18 @@ coexist on the same Konva layer:
 ## Event Attribution (Event Distribution)
 
 The **Event Distribution** dialog plots primary events (`pass`, `shot`,
-`dribble`, `tackle`) on a schematic pitch. The per-frame attribution logic lives
-in `src/features/analysis/utils/eventAttribution.ts` (`findEventInFrame`),
-extracted out of `EventDistributionDialog.tsx` so it can be unit-tested
-(covered by `EventDistributionDialog.test.tsx`).
+`dribble`, `tackle`) on a schematic pitch. For an active native provider
+dataset, the dialog reads coordinate-bearing rows from `provider_events`,
+projects their physical coordinates into the same 105 × 68 tactical space as
+Pitch, and resolves team/player labels from `provider_teams` and
+`provider_players`. Synchronized frame timestamps are preferred; a validated
+period-clock timestamp keeps unsynchronized but spatially valid events
+available when QC has gated synchronization.
+
+Processed legacy CSV remains compatible through per-frame attribution. That
+logic lives in `src/features/analysis/utils/eventAttribution.ts`
+(`findEventInFrame`), extracted out of `EventDistributionDialog.tsx` so it can
+be unit-tested (covered by `EventDistributionDialog.test.tsx`).
 
 `findEventInFrame(frame, eventKey, playerAttrKeys, otherAttrKeys)` resolves an
 event's type, location, team, and (optionally) player from one frame:
@@ -380,4 +682,5 @@ Key initialization flow on project open:
 
 1. `resetTracking()` — Clear previous data
 2. `initFromProject(project)` — Set sync offset and drift rate from project metadata
-3. `loadFullTrackingData()` — Load frames from DuckDB, detect gaps
+3. `loadTrackingData()` — Load the dataset extent, roster, goalkeepers and the
+   first tracking window from DuckDB, and detect gaps

@@ -1,6 +1,12 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { open } from '@tauri-apps/plugin-dialog'
 import { listen } from '@tauri-apps/api/event'
+import {
+  commands,
+  type ProviderBundlePreflight,
+  type ProviderIdentityCandidate,
+  type ProviderIdentityResolution,
+} from '@/lib/tauri-bindings'
 import { Button } from '@/components/ui/button'
 import { useTrackingStore } from '@/shared/stores/trackingStore'
 import { useUIStore } from '@/store/ui-store'
@@ -56,15 +62,48 @@ import {
 
 type DragState = 'idle' | 'accept' | 'reject'
 
-const CSV_EXTENSIONS = new Set(['csv'])
+const PROVIDER_EXTENSIONS = new Set(['csv', 'xml', 'dat', 'txt'])
 
-function isCsvPath(p: string) {
-  const ext = p.split('.').pop()?.toLowerCase() ?? ''
-  return CSV_EXTENSIONS.has(ext)
+function isProviderPath(p: string) {
+  const leaf = fileNameFromPath(p)
+  if (!leaf.includes('.')) return true
+  const ext = leaf.split('.').pop()?.toLowerCase() ?? ''
+  return PROVIDER_EXTENSIONS.has(ext)
 }
 
 function fileNameFromPath(path: string) {
   return path.split(/[/\\]/).pop() ?? path
+}
+
+function fallbackPreflight(paths: string[]): ProviderBundlePreflight {
+  return {
+    kind: 'canonical_csv',
+    matchId: null,
+    homeTeam: null,
+    awayTeam: null,
+    matchDate: null,
+    frameRate: 0,
+    files: paths.map(path => ({
+      name: fileNameFromPath(path),
+      sizeBytes: 0,
+    })),
+    warnings: [],
+    automaticIdentityMatches: 0,
+    identityCandidates: [],
+  }
+}
+
+function groupIdentityCandidates(candidates: ProviderIdentityCandidate[]) {
+  const groups = new Map<string, ProviderIdentityCandidate[]>()
+  for (const candidate of candidates) {
+    const group = groups.get(candidate.leftPlayerId) ?? []
+    group.push(candidate)
+    groups.set(candidate.leftPlayerId, group)
+  }
+  return [...groups.entries()].map(([leftPlayerId, options]) => ({
+    leftPlayerId,
+    options,
+  }))
 }
 
 /**
@@ -77,13 +116,22 @@ function fileNameFromPath(path: string) {
 export function PitchPanel() {
   const { t } = useTranslation()
   const isImporting = useTrackingStore(state => state.isImporting)
+  const isWindowLoading = useTrackingStore(state => state.isWindowLoading)
   const importPhase = useTrackingStore(state => state.importPhase)
+  const providerImportProgress = useTrackingStore(
+    state => state.providerImportProgress
+  )
   const importTrackingData = useTrackingStore(state => state.importTrackingData)
+  const cancelProviderImport = useTrackingStore(
+    state => state.cancelProviderImport
+  )
   const error = useTrackingStore(state => state.error)
   const hasImportedTrackingData = useTrackingStore(
     state => state.hasImportedTrackingData
   )
-  const providerFrameCount = useTrackingStore(state => state.frames.length)
+  const providerFrameCount = useTrackingStore(
+    state => state.extent?.frameCount ?? 0
+  )
   const pitchFlipped = useTrackingStore(state => state.pitchFlipped)
   const setPitchFlipped = useTrackingStore(state => state.setPitchFlipped)
   const showConvexHull = useTrackingStore(state => state.showConvexHull)
@@ -104,9 +152,13 @@ export function PitchPanel() {
 
   const panelRef = useRef<HTMLDivElement>(null)
   const [dragState, setDragState] = useState<DragState>('idle')
-  const [pendingReplacementPath, setPendingReplacementPath] = useState<
-    string | null
-  >(null)
+  const [pendingSelection, setPendingSelection] = useState<{
+    paths: string[]
+    preflight: ProviderBundlePreflight
+  } | null>(null)
+  const [identitySelections, setIdentitySelections] = useState<
+    Record<string, string>
+  >({})
   const [optimisticPitchAppearance, setOptimisticPitchAppearance] =
     useState<PitchAppearance | null>(null)
   // Track how many drag-enter events we've seen so leave only clears on final exit
@@ -119,8 +171,14 @@ export function PitchPanel() {
     : DEFAULT_PITCH_APPEARANCE
   const pitchAppearance = optimisticPitchAppearance ?? persistedPitchAppearance
 
-  const importAndReport = async (filePath: string) => {
-    const outcome = await importTrackingData(filePath)
+  const importAndReport = async (
+    paths: string[],
+    identityResolutions: ProviderIdentityResolution[] = []
+  ) => {
+    const outcome = await importTrackingData(
+      paths.length === 1 ? (paths[0] ?? paths) : paths,
+      identityResolutions
+    )
     if (outcome === 'imported') {
       toast.success(t('pitch.import.success'))
     } else if (outcome === 'unchanged') {
@@ -130,14 +188,33 @@ export function PitchPanel() {
     }
   }
 
-  const requestCsvImport = (filePath: string) => {
+  const requestProviderImport = async (paths: string[]) => {
     if (isImporting) return
-    if (hasImportedTrackingData) {
-      setPendingReplacementPath(filePath)
+    const preflightCommand = commands.preflightProviderBundle
+    const preflightResult =
+      typeof preflightCommand === 'function'
+        ? await preflightCommand(paths)
+        : {
+            status: 'ok' as const,
+            data: fallbackPreflight(paths),
+          }
+    if (preflightResult.status === 'error') {
+      toast.error(preflightResult.error.message)
       return
     }
-    void importAndReport(filePath)
+    const preflight = preflightResult.data ?? fallbackPreflight(paths)
+    const initialSelections = Object.fromEntries(
+      groupIdentityCandidates(preflight.identityCandidates).map(group => [
+        group.leftPlayerId,
+        group.options.length === 1
+          ? (group.options[0]?.rightPlayerId ?? '')
+          : '',
+      ])
+    )
+    setIdentitySelections(initialSelections)
+    setPendingSelection({ paths, preflight })
   }
+  const requestProviderImportEvent = useEffectEvent(requestProviderImport)
 
   // ── Tauri drag-drop event listeners
   useEffect(() => {
@@ -172,8 +249,8 @@ export function PitchPanel() {
     listen<DragPayload>('tauri://drag-enter', event => {
       if (!isOverPanel(event.payload.position)) return
       dragDepth.current += 1
-      const hasCsv = event.payload.paths.some(isCsvPath)
-      setDragState(hasCsv ? 'accept' : 'reject')
+      const hasProviderData = event.payload.paths.some(isProviderPath)
+      setDragState(hasProviderData ? 'accept' : 'reject')
     }).then(registerUnlistener)
 
     listen<DragPayload>('tauri://drag-over', event => {
@@ -190,8 +267,8 @@ export function PitchPanel() {
       // and rebuild every Tauri listener on each drag transition).
       setDragState(prev => {
         if (prev !== 'idle') return prev
-        const hasCsv = event.payload.paths.some(isCsvPath)
-        return hasCsv ? 'accept' : 'reject'
+        const hasProviderData = event.payload.paths.some(isProviderPath)
+        return hasProviderData ? 'accept' : 'reject'
       })
     }).then(registerUnlistener)
 
@@ -201,22 +278,9 @@ export function PitchPanel() {
 
       if (!isOverPanel(event.payload.position)) return
 
-      const [firstCsv] = event.payload.paths.filter(isCsvPath)
-      if (firstCsv) {
-        if (isImporting) return
-        if (hasImportedTrackingData) {
-          setPendingReplacementPath(firstCsv)
-        } else {
-          void importTrackingData(firstCsv).then(outcome => {
-            if (outcome === 'imported') {
-              toast.success(t('pitch.import.success'))
-            } else if (outcome === 'unchanged') {
-              toast.info(t('pitch.import.unchanged'))
-            } else {
-              toast.error(t('pitch.import.failed'))
-            }
-          })
-        }
+      const providerPaths = event.payload.paths.filter(isProviderPath)
+      if (providerPaths.length > 0) {
+        void requestProviderImportEvent(providerPaths)
       }
     }).then(registerUnlistener)
 
@@ -230,15 +294,24 @@ export function PitchPanel() {
       dragDepth.current = 0
       unlisteners.forEach(unlisten => unlisten())
     }
-  }, [hasImportedTrackingData, importTrackingData, isImporting, t])
+  }, [isImporting])
 
   // ── File dialog import
   const handleImport = async () => {
-    const file = await open({
-      multiple: false,
-      filters: [{ name: 'CSV Tracking Data', extensions: ['csv'] }],
+    const selected = await open({
+      multiple: true,
+      filters: [
+        {
+          name: t('pitch.import.providerFiles'),
+          extensions: ['csv', 'xml', 'dat', 'txt'],
+        },
+      ],
+      title: t('pitch.import.selectFolder'),
     })
-    if (file) requestCsvImport(file)
+    if (selected) {
+      const paths = Array.isArray(selected) ? selected : [selected]
+      void requestProviderImport(paths)
+    }
   }
 
   // ── Drop overlay
@@ -268,7 +341,7 @@ export function PitchPanel() {
                 ? 'pitch.drop.replace'
                 : 'pitch.drop.import'
             )
-          : t('pitch.drop.csvOnly')}
+          : t('pitch.drop.unsupported')}
       </span>
     </div>
   )
@@ -286,12 +359,45 @@ export function PitchPanel() {
             )}
           </p>
           <p className="mt-1 text-xs text-muted-foreground">
-            {t('pitch.import.keepOpen')}
+            {providerImportProgress
+              ? t(`pitch.import.stage.${providerImportProgress.stage}`, {
+                  defaultValue: providerImportProgress.message,
+                })
+              : t('pitch.import.keepOpen')}
           </p>
         </div>
         <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-          <div className="h-full w-1/2 animate-pulse rounded-full bg-blue-500" />
+          <div
+            className={cn(
+              'h-full rounded-full bg-blue-500 transition-[width]',
+              providerImportProgress?.total ? '' : 'w-1/2 animate-pulse'
+            )}
+            style={
+              providerImportProgress?.total
+                ? {
+                    width: `${Math.min(
+                      100,
+                      (providerImportProgress.completed /
+                        providerImportProgress.total) *
+                        100
+                    )}%`,
+                  }
+                : undefined
+            }
+          />
         </div>
+        {importPhase === 'importing' &&
+          providerImportProgress &&
+          !['activate', 'publish'].includes(providerImportProgress.stage) && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void cancelProviderImport()}
+            >
+              {t('pitch.import.cancel')}
+            </Button>
+          )}
       </div>
     </div>
   )
@@ -499,6 +605,14 @@ export function PitchPanel() {
           <div className="absolute bottom-4 left-1/2 -translate-x-1/2 opacity-0 group-hover:opacity-100 transition-opacity duration-200">
             <SyncControls />
           </div>
+          {/* A seek outside the resident tracking window loads it first;
+              say so instead of leaving an apparently empty pitch. */}
+          {isWindowLoading && (
+            <div className="absolute top-4 left-1/2 -translate-x-1/2 flex items-center gap-2 rounded-md bg-panel/90 px-3 py-1.5 text-xs text-foreground-subtle shadow">
+              <Loader2 className="animate-spin h-3.5 w-3.5" />
+              <span>{t('pitch.loadingWindow')}</span>
+            </div>
+          )}
           {dropOverlay}
           {importOverlay}
         </div>
@@ -550,27 +664,115 @@ export function PitchPanel() {
 
   const replacementDialog = (
     <AlertDialog
-      open={pendingReplacementPath !== null}
+      open={pendingSelection !== null}
       onOpenChange={open => {
-        if (!open) setPendingReplacementPath(null)
+        if (!open) {
+          setPendingSelection(null)
+          setIdentitySelections({})
+        }
       }}
     >
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle className="flex items-center gap-2">
             <AlertTriangle className="h-5 w-5 text-amber-500" />
-            {t('pitch.replace.title')}
+            {t(
+              hasImportedTrackingData
+                ? 'pitch.replace.title'
+                : 'pitch.importReview.title'
+            )}
           </AlertDialogTitle>
           <AlertDialogDescription asChild>
             <div className="space-y-3">
               <p>
-                {t('pitch.replace.description', {
-                  file: pendingReplacementPath
-                    ? fileNameFromPath(pendingReplacementPath)
-                    : '',
-                  count: providerFrameCount,
-                })}
+                {t(
+                  hasImportedTrackingData
+                    ? 'pitch.replace.description'
+                    : 'pitch.importReview.description',
+                  {
+                    file: pendingSelection
+                      ? fileNameFromPath(pendingSelection.paths[0] ?? '')
+                      : '',
+                    count: providerFrameCount,
+                  }
+                )}
               </p>
+              {pendingSelection && (
+                <div className="rounded-lg border border-border bg-muted/40 p-3 text-start text-xs">
+                  <p className="font-medium text-foreground">
+                    {pendingSelection.preflight.homeTeam ?? '—'} ·{' '}
+                    {pendingSelection.preflight.awayTeam ?? '—'}
+                  </p>
+                  <p className="mt-1">
+                    {pendingSelection.preflight.kind} ·{' '}
+                    {pendingSelection.preflight.frameRate || '—'} Hz ·{' '}
+                    {pendingSelection.preflight.files.length}{' '}
+                    {t('pitch.importReview.files')}
+                  </p>
+                </div>
+              )}
+              {pendingSelection &&
+                pendingSelection.preflight.identityCandidates.length > 0 && (
+                  <div className="max-h-64 space-y-3 overflow-y-auto rounded-lg border border-amber-500/35 bg-amber-500/5 p-3 text-start text-xs">
+                    <div>
+                      <p className="font-medium text-foreground">
+                        {t('pitch.identity.title')}
+                      </p>
+                      <p className="mt-1 text-muted-foreground">
+                        {t('pitch.identity.description', {
+                          automatic:
+                            pendingSelection.preflight.automaticIdentityMatches,
+                        })}
+                      </p>
+                    </div>
+                    {groupIdentityCandidates(
+                      pendingSelection.preflight.identityCandidates
+                    ).map(group => {
+                      const source = group.options[0]
+                      return (
+                        <label
+                          className="block space-y-1"
+                          key={group.leftPlayerId}
+                        >
+                          <span className="text-foreground">
+                            {source?.leftName ?? group.leftPlayerId}
+                            {source?.leftJersey
+                              ? ` · #${source.leftJersey}`
+                              : ''}
+                          </span>
+                          <select
+                            className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs text-foreground"
+                            value={identitySelections[group.leftPlayerId] ?? ''}
+                            onChange={event =>
+                              setIdentitySelections(current => ({
+                                ...current,
+                                [group.leftPlayerId]: event.target.value,
+                              }))
+                            }
+                          >
+                            <option value="">
+                              {t('pitch.identity.unmatched')}
+                            </option>
+                            {group.options.map(candidate => (
+                              <option
+                                key={candidate.identityLinkId}
+                                value={candidate.rightPlayerId}
+                              >
+                                {candidate.rightName ?? candidate.rightPlayerId}
+                                {candidate.rightJersey
+                                  ? ` · #${candidate.rightJersey}`
+                                  : ''}
+                                {candidate.confidence !== null
+                                  ? ` · ${Math.round(candidate.confidence * 100)}%`
+                                  : ''}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      )
+                    })}
+                  </div>
+                )}
               <div className="rounded-lg border border-border bg-muted/40 p-3 text-start text-xs">
                 <p>{t('pitch.replace.aiPreserved')}</p>
                 <p className="mt-1">{t('pitch.replace.syncReminder')}</p>
@@ -583,12 +785,25 @@ export function PitchPanel() {
           <AlertDialogAction
             className="bg-blue-600 text-white hover:bg-blue-500"
             onClick={() => {
-              const filePath = pendingReplacementPath
-              setPendingReplacementPath(null)
-              if (filePath) void importAndReport(filePath)
+              const selection = pendingSelection
+              setPendingSelection(null)
+              if (selection) {
+                const identityResolutions = groupIdentityCandidates(
+                  selection.preflight.identityCandidates
+                ).map(group => ({
+                  leftPlayerId: group.leftPlayerId,
+                  rightPlayerId: identitySelections[group.leftPlayerId] || null,
+                }))
+                setIdentitySelections({})
+                void importAndReport(selection.paths, identityResolutions)
+              }
             }}
           >
-            {t('pitch.replace.confirm')}
+            {t(
+              hasImportedTrackingData
+                ? 'pitch.replace.confirm'
+                : 'pitch.importReview.confirm'
+            )}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

@@ -9,6 +9,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { PlayerHeatmapDialog } from './PlayerHeatmapDialog'
 import { useTrackingStore } from '@/shared/stores/trackingStore'
 import { useProjectStore } from '@/shared/stores/projectStore'
+import { commands } from '@/shared/types'
 import * as kdeUtils from '../utils/kde'
 
 // ── Mock Dependencies ────────────────────────────────────────────────────────
@@ -42,6 +43,12 @@ vi.mock('react-i18next', () => ({
 vi.mock('@/shared/stores/trackingStore', () => ({
   useTrackingStore: vi.fn(),
 }))
+
+vi.mock('@/shared/types', async importOriginal => {
+  // eslint-disable-next-line @typescript-eslint/consistent-type-imports
+  const actual = await importOriginal<typeof import('@/shared/types')>()
+  return { ...actual, commands: { loadPlayerTrack: vi.fn() } }
+})
 
 vi.mock('@/shared/stores/projectStore', () => ({
   useProjectStore: {
@@ -181,15 +188,14 @@ vi.spyOn(kdeUtils, 'computeKDE').mockReturnValue({
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('PlayerHeatmapDialog', () => {
-  const defaultFrames = [
-    {
-      timestamp: 0,
-      players: [
-        { teamId: 'Home', playerId: 'P1', x: 50, y: 30 }, // Home player
-        { teamId: 'Away', playerId: 'P2', x: 20, y: 40 }, // Away player
-      ],
-      ball: { x: 50, y: 30 },
-    },
+  const defaultPlayers = [
+    { teamId: 'Home', playerId: 'P1' },
+    { teamId: 'Away', playerId: 'P2' },
+  ]
+
+  const defaultTrack = [
+    { timestamp: 0, x: 50, y: 30 },
+    { timestamp: 0.1, x: 51, y: 31 },
   ]
 
   beforeEach(() => {
@@ -210,12 +216,17 @@ describe('PlayerHeatmapDialog', () => {
     // Setup Stores
     ;(useTrackingStore as any).mockImplementation((selector: any) =>
       selector({
-        frames: defaultFrames,
+        trackedPlayers: defaultPlayers,
         hasData: true,
+        providerAnalysis: null,
       })
     )
+    vi.mocked(commands.loadPlayerTrack).mockResolvedValue({
+      status: 'ok',
+      data: defaultTrack,
+    })
     ;(useProjectStore.getState as any).mockReturnValue({
-      currentProject: { projectDir: '/tmp/test-project' },
+      currentProject: { id: 'test-project', projectDir: '/tmp/test-project' },
     })
   })
 
@@ -252,8 +263,9 @@ describe('PlayerHeatmapDialog', () => {
   it('shows "No data available" when hasData is false', () => {
     ;(useTrackingStore as any).mockImplementation((selector: any) =>
       selector({
-        frames: [],
+        trackedPlayers: [],
         hasData: false,
+        providerAnalysis: null,
       })
     )
     render(<PlayerHeatmapDialog open={true} onOpenChange={() => {}} />)

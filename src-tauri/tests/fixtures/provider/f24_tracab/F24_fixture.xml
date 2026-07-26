@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Games>
+  <Game id="match-001"
+        home_team_id="opta-home"
+        away_team_id="opta-away"
+        home_team_name="Sanitized Home"
+        away_team_name="Sanitized Away"
+        game_date_local="2026-01-01T12:00:00"
+        game_date_local_offset="+00:00">
+    <Event id="pass-1" type_id="1" period_id="1" min="0" sec="0.04"
+           team_id="opta-home" player_id="opta-h9" x="50" y="50" outcome="1">
+      <Q qualifier_id="140" value="60"/>
+      <Q qualifier_id="141" value="55"/>
+      <Q qualifier_id="15" value="Head"/>
+    </Event>
+    <Event id="take-on-1" type_id="3" period_id="1" min="0" sec="0.08"
+           team_id="opta-away" player_id="opta-a4" x="75" y="25" outcome="0"/>
+    <Event id="own-goal-1" type_id="16" period_id="2" min="45" sec="0.04"
+           team_id="opta-away" player_id="opta-a4" x="90" y="50" outcome="1">
+      <Q qualifier_id="280" value="OWN_GOAL"/>
+    </Event>
+    <Event id="clearance-1" type_id="12" period_id="2" min="45" sec="0.08"
+           team_id="opta-home" player_id="opta-h9" x="10" y="30" outcome="1"/>
+    <Event id="raw-foul-1" type_id="4" period_id="2" min="45" sec="0.12"
+           team_id="opta-home" player_id="opta-h9" x="20" y="40" outcome="0"/>
+  </Game>
+</Games>

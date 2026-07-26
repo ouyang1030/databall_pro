@@ -33,6 +33,7 @@ import {
   ContextMenuTrigger,
 } from '@/components/ui/context-menu'
 import { useTrackingStore } from '@/shared/stores/trackingStore'
+import { commands, type TrackedPlayerPoint } from '@/shared/types'
 import { AlertCircle, Flame, Copy, Download } from 'lucide-react'
 import { computeKDE } from '../utils/kde'
 import { toast } from 'sonner'
@@ -44,6 +45,7 @@ import { Image } from '@tauri-apps/api/image'
 import { writeImage } from '@tauri-apps/plugin-clipboard-manager'
 import { save } from '@tauri-apps/plugin-dialog'
 import { mkdir, writeFile } from '@tauri-apps/plugin-fs'
+import { providerPlayerLabel, providerTeamLabel } from '../utils/providerLabels'
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -57,6 +59,9 @@ const DEFAULT_DPR = 2 // fallback device pixel ratio
 
 const CANVAS_W = CANVAS_PITCH_W + 2 * PADDING
 const CANVAS_H = CANVAS_PITCH_H + 2 * PADDING + ARROW_H
+
+/** Stable empty track so an unloaded selection keeps a constant identity. */
+const EMPTY_TRACK: TrackedPlayerPoint[] = []
 
 const KDE_GRID_W = 210 // density grid resolution
 const KDE_GRID_H = 136
@@ -76,31 +81,69 @@ export function PlayerHeatmapDialog({
 
   const { t } = useTranslation()
 
-  // Store data
-  const frames = useTrackingStore(state => state.frames)
+  // Store data. Positions come from the database rather than resident frames,
+  // so a heatmap does not require the whole match in the webview.
+  const trackedPlayers = useTrackingStore(state => state.trackedPlayers)
   const hasData = useTrackingStore(state => state.hasData)
+  const providerAnalysis = useTrackingStore(state => state.providerAnalysis)
 
   // UI state
   const [selectedPlayer, setSelectedPlayer] = useState<string>('none')
   const [bandwidth, setBandwidth] = useState<number>(3)
+  // Keyed by selection so switching player derives an empty track during
+  // render instead of clearing state from inside the effect.
+  const [trackCache, setTrackCache] = useState<{
+    key: string
+    points: TrackedPlayerPoint[]
+  }>({ key: 'none', points: [] })
+  const playerTrack =
+    trackCache.key === selectedPlayer ? trackCache.points : EMPTY_TRACK
+  const isTrackLoading =
+    selectedPlayer !== 'none' && trackCache.key !== selectedPlayer
   const annotationFilter = useAnnotationTimeFilter()
+
+  // Load the selected player's whole track once; annotation filtering then
+  // happens on the points instead of on resident frames.
+  useEffect(() => {
+    if (!open || selectedPlayer === 'none') return
+    const projectId = useProjectStore.getState().currentProject?.id
+    if (!projectId) return
+    const [teamId, playerId] = selectedPlayer.split('__')
+    if (!teamId || !playerId) return
+    let cancelled = false
+    void commands.loadPlayerTrack(projectId, teamId, playerId).then(result => {
+      if (cancelled) return
+      setTrackCache({
+        key: selectedPlayer,
+        points: result.status === 'ok' ? result.data : [],
+      })
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [open, selectedPlayer])
   const { computeTimeRanges, resetFilters } = annotationFilter
 
   // ── Derive unique players ──────────────────────────────────────────────────
 
   const playerList = (() => {
-    const map = new Map<string, { playerId: string; teamId: string }>()
-    for (const f of frames) {
-      for (const p of f.players) {
-        const key = `${p.teamId}__${p.playerId}`
-        if (!map.has(key))
-          map.set(key, { playerId: p.playerId, teamId: p.teamId })
-      }
+    const map = new Map<
+      string,
+      { playerId: string; teamId: string; displayName: string }
+    >()
+    for (const player of trackedPlayers) {
+      const key = `${player.teamId}__${player.playerId}`
+      if (!map.has(key))
+        map.set(key, {
+          playerId: player.playerId,
+          teamId: player.teamId,
+          displayName: providerPlayerLabel(providerAnalysis, player.playerId),
+        })
     }
     const arr = [...map.values()]
     arr.sort((a, b) => {
       if (a.teamId !== b.teamId) return a.teamId.localeCompare(b.teamId)
-      return a.playerId.localeCompare(b.playerId)
+      return a.displayName.localeCompare(b.displayName)
     })
     return arr
   })()
@@ -131,31 +174,17 @@ export function PlayerHeatmapDialog({
   // ── Collect player points ─────────────────────────────────────────────────
 
   const playerPoints = (() => {
-    if (selectedPlayer === 'none' || frames.length === 0)
-      return [] as { x: number; y: number }[]
-
-    const [teamId, playerId] = selectedPlayer.split('__')
+    if (selectedPlayer === 'none') return [] as { x: number; y: number }[]
     const timeRanges = computeTimeRanges()
-
-    const pts: { x: number; y: number }[] = []
-
-    for (const frame of frames) {
-      if (timeRanges) {
-        const inRange = timeRanges.some(
-          ([start, end]) => frame.timestamp >= start && frame.timestamp <= end
-        )
-        if (!inRange) continue
-      }
-
-      for (const p of frame.players) {
-        if (p.teamId === teamId && p.playerId === playerId) {
-          pts.push({ x: p.x, y: p.y })
-          break
-        }
-      }
-    }
-
-    return pts
+    return playerTrack
+      .filter(
+        point =>
+          !timeRanges ||
+          timeRanges.some(
+            ([start, end]) => point.timestamp >= start && point.timestamp <= end
+          )
+      )
+      .map(point => ({ x: point.x, y: point.y }))
   })()
 
   // ── Canvas rendering ──────────────────────────────────────────────────────
@@ -522,9 +551,10 @@ export function PlayerHeatmapDialog({
                     {teamIds.map(tid => (
                       <div key={tid}>
                         <div className="px-2 py-1 text-[10px] font-semibold text-foreground-subtle uppercase">
-                          {isHome(tid)
-                            ? t('analysis.heatmap.homePlayer')
-                            : t('analysis.heatmap.awayPlayer')}
+                          {providerTeamLabel(providerAnalysis, tid) ||
+                            (isHome(tid)
+                              ? t('analysis.heatmap.homePlayer')
+                              : t('analysis.heatmap.awayPlayer'))}
                         </div>
                         {playerList
                           .filter(p => p.teamId === tid)
@@ -542,7 +572,7 @@ export function PlayerHeatmapDialog({
                                       : '#3B82F6',
                                   }}
                                 />
-                                {p.playerId}
+                                {p.displayName}
                               </span>
                             </SelectItem>
                           ))}
@@ -577,8 +607,14 @@ export function PlayerHeatmapDialog({
               </ContextMenuContent>
             </ContextMenu>
 
-            {/* Info footer */}
-            {selectedPlayer !== 'none' && (
+            {/* Info footer. While the track loads, say so rather than
+                reporting zero points as if the player never moved. */}
+            {selectedPlayer !== 'none' && isTrackLoading && (
+              <div className="text-xs text-foreground-subtle text-center">
+                {t('analysis.heatmap.loadingTrack')}
+              </div>
+            )}
+            {selectedPlayer !== 'none' && !isTrackLoading && (
               <div className="text-xs text-foreground-subtle text-center">
                 {t('analysis.heatmap.infoPts', {
                   pts: playerPoints.length.toLocaleString(),

@@ -58,21 +58,38 @@ walkDir(SRC_DIR, filePath => {
   }
 })
 
-// Keys that are explicitly in use
+// Also scan for dynamic key prefixes like 'telestration.panel.cat.' or 'commands.group.'
+const dynamicPrefixes = new Set()
+const prefixRegex = /['"`]+([a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)+\.)['"`]+/g
+
+walkDir(SRC_DIR, filePath => {
+  const content = fs.readFileSync(filePath, 'utf-8')
+  let match
+  while ((match = prefixRegex.exec(content)) !== null) {
+    dynamicPrefixes.add(match[1])
+  }
+})
+
 const usedKeys = new Set()
 
-// A key in JSON is considered "used" if:
-// 1. It is directly mentioned in code.
-// 2. Its plural base (e.g., 'items.count' for 'items.count_one') is mentioned.
 for (const key of allJsonKeys) {
   const pluralBase = key.replace(/(_one|_other)$/, '')
-  if (usedKeysInCode.has(key) || usedKeysInCode.has(pluralBase)) {
+  const matchesPrefix = Array.from(dynamicPrefixes).some(p => key.startsWith(p))
+  if (
+    usedKeysInCode.has(key) ||
+    usedKeysInCode.has(pluralBase) ||
+    matchesPrefix
+  ) {
     usedKeys.add(key)
   }
 }
 
-// We will also keep "app.name" as a special case since it might just be used structurally
-usedKeys.add('app.name')
+// en.json is the primary source of truth — preserve all keys defined in en.json
+if (jsonObjects['en']) {
+  for (const key of Object.keys(jsonObjects['en'])) {
+    usedKeys.add(key)
+  }
+}
 
 const keysToDelete = [...allJsonKeys].filter(k => !usedKeys.has(k))
 console.log(`\nFound ${keysToDelete.length} unused keys to delete:`)
@@ -101,6 +118,7 @@ for (const lang of languages) {
   // Add missing (keys that exist in the union of used keys but are missing in this lang)
   for (const k of usedKeys) {
     if (!(k in obj)) {
+      if (lang === 'en') continue
       obj[k] = baseLang[k] || `<TODO: ${k}>`
       modified = true
       addedCount++

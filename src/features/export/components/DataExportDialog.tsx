@@ -24,13 +24,14 @@ import { commands } from '@/lib/tauri-bindings'
 import { toast } from 'sonner'
 import { Folder, Loader2 } from 'lucide-react'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
+import { useTrackingStore } from '@/shared/stores/trackingStore'
 
 interface DataExportDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
 }
 
-type ExportFormat = 'fused' | 'annotations_only'
+type ExportMode = 'fused' | 'provider_events' | 'annotations_only'
 type FileType = 'csv' | 'json'
 
 export function DataExportDialog({
@@ -40,19 +41,27 @@ export function DataExportDialog({
   const { t } = useTranslation()
   const [isExporting, setIsExporting] = useState(false)
   const [outputPath, setOutputPath] = useState<string>('')
-  const [format, setFormat] = useState<ExportFormat>('fused')
+  const [format, setFormat] = useState<ExportMode>('fused')
   const [fileType, setFileType] = useState<FileType>('csv')
 
   const currentProject = useProjectStore(state => state.currentProject)
   const fps = usePlaybackStore(state => state.fps)
   const duration = usePlaybackStore(state => state.duration)
+  const providerAnalysis = useTrackingStore(state => state.providerAnalysis)
+  const hasNativeProvider = providerAnalysis !== null
+  const activeFormat =
+    format === 'provider_events' && !hasNativeProvider ? 'fused' : format
 
   const handleSelectPath = async () => {
     try {
       if (!currentProject) return
 
-      const suffix =
-        format === 'fused' ? `_fused.${fileType}` : `_annotations.${fileType}`
+      const suffixByFormat: Record<ExportMode, string> = {
+        fused: `_fused.${fileType}`,
+        provider_events: `_event_data.${fileType}`,
+        annotations_only: `_annotations.${fileType}`,
+      }
+      const suffix = suffixByFormat[activeFormat]
       const suggestedName = `${currentProject.name.replace(/\s+/g, '_')}${suffix}`
 
       const filterName = fileType === 'json' ? 'JSON File' : 'CSV File'
@@ -80,27 +89,37 @@ export function DataExportDialog({
 
     setIsExporting(true)
     try {
-      const result =
-        format === 'fused'
-          ? await commands.exportFusedData(
-              currentProject.projectDir,
-              outputPath,
-              fps
+      const result = await (async () => {
+        if (activeFormat === 'fused') {
+          return commands.exportFusedData(
+            currentProject.projectDir,
+            outputPath,
+            fps
+          )
+        }
+        if (activeFormat === 'provider_events') {
+          return commands.exportProviderData(
+            currentProject.projectDir,
+            outputPath,
+            'events'
+          )
+        }
+        const totalFrames = Math.ceil((duration || 0) * fps)
+        if (totalFrames <= 0) {
+          throw new Error(
+            t(
+              'export.invalidVideoTiming',
+              'Invalid video duration or FPS for frame calculation'
             )
-          : await (async () => {
-              const totalFrames = Math.ceil((duration || 0) * fps)
-              if (totalFrames <= 0) {
-                throw new Error(
-                  'Invalid video duration or FPS for frame calculation'
-                )
-              }
-              return commands.exportAnnotationsOnly(
-                currentProject.projectDir,
-                outputPath,
-                totalFrames,
-                fps
-              )
-            })()
+          )
+        }
+        return commands.exportAnnotationsOnly(
+          currentProject.projectDir,
+          outputPath,
+          totalFrames,
+          fps
+        )
+      })()
       if (result.status === 'error') {
         throw new Error(
           typeof result.error === 'string'
@@ -131,7 +150,7 @@ export function DataExportDialog({
 
   // Reset output path when format changes
   const handleFormatChange = (v: string) => {
-    setFormat(v as ExportFormat)
+    setFormat(v as ExportMode)
     setOutputPath('')
   }
 
@@ -151,7 +170,7 @@ export function DataExportDialog({
         <div className="grid gap-4 py-4">
           <div className="grid gap-2">
             <Label>{t('export.format', 'Export Format')}</Label>
-            <Select value={format} onValueChange={handleFormatChange}>
+            <Select value={activeFormat} onValueChange={handleFormatChange}>
               <SelectTrigger>
                 <SelectValue
                   placeholder={t('export.selectFormat', 'Select format')}
@@ -161,6 +180,11 @@ export function DataExportDialog({
                 <SelectItem value="fused">
                   {t('export.fused', 'Fused Data (Tracking + Annotations)')}
                 </SelectItem>
+                {hasNativeProvider && (
+                  <SelectItem value="provider_events">
+                    {t('export.providerEvents', 'Event Data')}
+                  </SelectItem>
+                )}
                 <SelectItem value="annotations_only">
                   {t(
                     'export.annotationsOnly',

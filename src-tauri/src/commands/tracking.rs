@@ -2,7 +2,9 @@ use crate::db::DuckDb;
 use crate::db::SqliteDb;
 use crate::error::AppResult;
 use crate::models::{
-    PlayerPhysicalMetrics, Project, TeamDistanceTimeSeries, TrackingFrame, TrackingQcReport,
+    PlayerPhysicalMetrics, Project, ProviderAnalysisData, TeamDistanceTimeSeries,
+    TrackedGoalkeepers, TrackedPlayer, TrackedPlayerPoint, TrackingExtent, TrackingFrame,
+    TrackingQcReport, TrackingWindow,
 };
 use crate::parsers::csv::{csv_has_ball_coordinates, parse_csv_tracking};
 use crate::utils::path::validate_path;
@@ -173,30 +175,142 @@ pub async fn get_frame_at_timestamp(
     project_db.get_frame_at_timestamp(&project_id, timestamp)
 }
 
+/// Time span and frame count of the active tracking dataset.
+///
+/// Consumers that only need the match extent read this instead of loading
+/// frames, so opening a project no longer scales with match length.
 #[tauri::command]
 #[specta::specta]
-pub async fn load_imported_tracking_data(
+pub async fn load_tracking_extent(
+    project_db: State<'_, DuckDb>,
+    project_id: String,
+) -> AppResult<Option<TrackingExtent>> {
+    let started = std::time::Instant::now();
+    let extent = project_db.tracking_extent(&project_id)?;
+    let frame_count = extent
+        .as_ref()
+        .map(|extent| extent.frame_count as usize)
+        .unwrap_or_default();
+    log::info!(
+        "Tracking extent resolved in {:.1?} (dataset_frames={frame_count})",
+        started.elapsed()
+    );
+    Ok(extent)
+}
+
+/// Log dataset and AI-isolation diagnostics.
+///
+/// These scan whole tables and are not needed to draw a frame, so the frontend
+/// calls this only after the first tracking window is resident — on a real
+/// 25 Hz project the AI-row scan alone cost ~2 s of the project-open path.
+#[tauri::command]
+#[specta::specta]
+pub async fn log_tracking_diagnostics(
+    project_db: State<'_, DuckDb>,
+    project_id: String,
+) -> AppResult<()> {
+    let extent = project_db.tracking_extent(&project_id)?;
+    let frame_count = extent
+        .map(|extent| extent.frame_count as usize)
+        .unwrap_or_default();
+    log_tracking_data_summary(&project_db, &project_id, frame_count);
+    Ok(())
+}
+
+/// Tracking frames covering a bounded time range, plus the neighbouring frames
+/// needed to interpolate across the window edges.
+#[tauri::command]
+#[specta::specta]
+pub async fn load_tracking_window(
+    project_db: State<'_, DuckDb>,
+    project_id: String,
+    start_timestamp: f64,
+    end_timestamp: f64,
+) -> AppResult<TrackingWindow> {
+    let started = std::time::Instant::now();
+    let window = project_db.get_tracking_window(&project_id, start_timestamp, end_timestamp)?;
+    log::info!(
+        "Tracking window [{start_timestamp:.1}, {end_timestamp:.1}] resolved in {:.1?} \
+         ({} frames)",
+        started.elapsed(),
+        window.frames.len()
+    );
+    Ok(window)
+}
+
+/// Distinct players in the active tracking dataset.
+#[tauri::command]
+#[specta::specta]
+pub async fn load_tracked_players(
+    project_db: State<'_, DuckDb>,
+    project_id: String,
+) -> AppResult<Vec<TrackedPlayer>> {
+    project_db.tracked_players(&project_id)
+}
+
+/// Every recorded position of one player, for heatmaps.
+#[tauri::command]
+#[specta::specta]
+pub async fn load_player_track(
+    project_db: State<'_, DuckDb>,
+    project_id: String,
+    team_id: String,
+    player_id: String,
+) -> AppResult<Vec<TrackedPlayerPoint>> {
+    project_db.player_track(&project_id, &team_id, &player_id)
+}
+
+/// Legacy CSV frames that carry event attributes. Empty for native datasets,
+/// whose events come from `load_active_provider_analysis_data`.
+#[tauri::command]
+#[specta::specta]
+pub async fn load_legacy_event_frames(
     project_db: State<'_, DuckDb>,
     project_id: String,
 ) -> AppResult<Vec<TrackingFrame>> {
-    log::info!("Loading imported provider tracking for project: {project_id}");
-    let frames = project_db.get_all_imported_tracking_frames(&project_id)?;
-    log_tracking_data_summary(&project_db, &project_id, frames.len());
-    Ok(frames)
+    project_db.legacy_event_frames(&project_id)
 }
 
-fn log_tracking_data_summary(project_db: &DuckDb, project_id: &str, loaded_frames: usize) {
+/// Goalkeeper identities derived from the whole dataset.
+#[tauri::command]
+#[specta::specta]
+pub async fn load_tracked_goalkeepers(
+    project_db: State<'_, DuckDb>,
+    project_id: String,
+) -> AppResult<TrackedGoalkeepers> {
+    project_db.tracked_goalkeepers(&project_id)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn load_active_provider_analysis_data(
+    project_db: State<'_, DuckDb>,
+    project_id: String,
+) -> AppResult<Option<ProviderAnalysisData>> {
+    project_db.active_provider_analysis_data(&project_id)
+}
+
+fn log_tracking_data_summary(project_db: &DuckDb, project_id: &str, dataset_frames: usize) {
     match project_db.imported_tracking_summary(project_id) {
-        Ok((player_rows, distinct_frames, ball_rows)) => {
-            let coverage = if distinct_frames > 0 {
-                ball_rows as f64 / distinct_frames as f64 * 100.0
+        // Ball coverage is per dataset frame. Dividing by the frames that have
+        // player rows reports impossible percentages when a provider records
+        // ball-only frames (warm-up, half-time, post-match).
+        Ok((player_rows, frames_with_players, ball_rows)) => {
+            let denominator = if dataset_frames > 0 {
+                dataset_frames as i64
+            } else {
+                frames_with_players
+            };
+            let coverage = if denominator > 0 {
+                ball_rows as f64 / denominator as f64 * 100.0
             } else {
                 0.0
             };
             log::info!(
-                "Loaded imported provider tracking: assembled_frames={loaded_frames}, \
-                 csv_player_rows={player_rows}, csv_distinct_frames={distinct_frames}, \
-                 csv_ball_rows={ball_rows}, csv_ball_coverage={coverage:.1}%"
+                "Imported provider tracking: dataset_frames={dataset_frames}, \
+                 provider_player_rows={player_rows}, \
+                 provider_frames_with_players={frames_with_players}, \
+                 provider_ball_rows={ball_rows}, provider_ball_coverage={coverage:.1}%"
             );
         }
         Err(error) => {

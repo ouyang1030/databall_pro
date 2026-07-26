@@ -1,4 +1,5 @@
-import { render, screen, waitFor, act } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { PhysicalMetricsDialog } from './PhysicalMetricsDialog'
 import { vi, describe, it, expect, beforeEach } from 'vitest'
 import { mockProject } from '@/test/mocks'
@@ -44,7 +45,8 @@ const mockTimeline: TeamDistanceTimeSeries[] = [
 // Mock i18n
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string) => {
+    i18n: { resolvedLanguage: 'en' },
+    t: (key: string, options?: { column?: string }) => {
       const map: Record<string, string> = {
         'analysis.metrics.title': 'Physical Metrics',
         'analysis.metrics.description': 'Player physical performance metrics',
@@ -67,8 +69,18 @@ vi.mock('react-i18next', () => ({
         'analysis.metrics.table.sprint': 'Sprint',
         'analysis.metrics.table.maxSpd': 'Max Speed',
         'analysis.metrics.table.avgSpd': 'Avg Speed',
+        'analysis.metrics.sortBy': 'Sort by {{column}}',
+        'analysis.metrics.zones.title': 'Speed zone definitions',
+        'analysis.metrics.zones.walk': 'Walk: 0–7 km/h',
+        'analysis.metrics.zones.jog': 'Jog: 7–14 km/h',
+        'analysis.metrics.zones.run': 'Run: 14–20 km/h',
+        'analysis.metrics.zones.hsr': 'HSR: 20–25 km/h',
+        'analysis.metrics.zones.sprint': 'Sprint: above 25 km/h',
       }
-      return map[key] || key
+      return (map[key] || key).replace(
+        '{{column}}',
+        options?.column ?? '{{column}}'
+      )
     },
   }),
 }))
@@ -212,6 +224,76 @@ describe('PhysicalMetricsDialog', () => {
     // Check metric values (toFixed(2))
     expect(screen.getByText('10.50')).toBeInTheDocument()
     expect(screen.getByText('9.80')).toBeInTheDocument()
+  })
+
+  it('sorts a numeric column ascending and then descending', async () => {
+    const user = userEvent.setup()
+    render(<PhysicalMetricsDialog open={true} onOpenChange={vi.fn()} />)
+
+    await screen.findByText('Player1')
+    const table = screen.getByRole('table')
+    const totalSortButton = screen.getByRole('button', {
+      name: 'Sort by Total',
+    })
+
+    await user.click(totalSortButton)
+    let dataRows = within(table).getAllByRole('row').slice(1)
+    expect(within(dataRows[0]!).getByText('Player2')).toBeInTheDocument()
+    expect(totalSortButton.closest('th')).toHaveAttribute(
+      'aria-sort',
+      'ascending'
+    )
+
+    await user.click(totalSortButton)
+    dataRows = within(table).getAllByRole('row').slice(1)
+    expect(within(dataRows[0]!).getByText('Player1')).toBeInTheDocument()
+    expect(totalSortButton.closest('th')).toHaveAttribute(
+      'aria-sort',
+      'descending'
+    )
+  })
+
+  it('activates a newly selected text column in ascending order', async () => {
+    const user = userEvent.setup()
+    render(<PhysicalMetricsDialog open={true} onOpenChange={vi.fn()} />)
+
+    await screen.findByText('Player1')
+    const table = screen.getByRole('table')
+    const teamSortButton = screen.getByRole('button', {
+      name: 'Sort by Team',
+    })
+    const playerSortButton = screen.getByRole('button', {
+      name: 'Sort by Player',
+    })
+
+    await user.click(teamSortButton)
+    let dataRows = within(table).getAllByRole('row').slice(1)
+    expect(within(dataRows[0]!).getByText('Player2')).toBeInTheDocument()
+
+    await user.click(playerSortButton)
+
+    dataRows = within(table).getAllByRole('row').slice(1)
+    expect(within(dataRows[0]!).getByText('Player1')).toBeInTheDocument()
+    expect(playerSortButton.closest('th')).toHaveAttribute(
+      'aria-sort',
+      'ascending'
+    )
+    expect(teamSortButton.closest('th')).toHaveAttribute('aria-sort', 'none')
+  })
+
+  it('renders explanations for all five speed zones', async () => {
+    render(<PhysicalMetricsDialog open={true} onOpenChange={vi.fn()} />)
+
+    await screen.findByText('Player1')
+    const definitions = screen.getByLabelText('Speed zone definitions')
+
+    expect(within(definitions).getByText('Walk: 0–7 km/h')).toBeInTheDocument()
+    expect(within(definitions).getByText('Jog: 7–14 km/h')).toBeInTheDocument()
+    expect(within(definitions).getByText('Run: 14–20 km/h')).toBeInTheDocument()
+    expect(within(definitions).getByText('HSR: 20–25 km/h')).toBeInTheDocument()
+    expect(
+      within(definitions).getByText('Sprint: above 25 km/h')
+    ).toBeInTheDocument()
   })
 
   it('renders line chart for all players view', async () => {

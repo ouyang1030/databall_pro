@@ -30,7 +30,7 @@ Technical documentation for building and extending Research — a Tauri-based vi
 | [Export System](./export-system.md)           | Fused data export, annotations-only export, CSV/JSON     |
 | [Telestration VFX](./telestration-vfx.md)     | Effect system: tool descriptors, drawers, follow, schema |
 | [Telestration Holds](./telestration-holds.md) | Freeze-frame inserts: two-clock model, hold-aware export |
-| [Tracking Data](./tracking-data.md)           | CSV import, epoch normalization, sync/drift, DuckDB      |
+| [Tracking Data](./tracking-data.md)           | Provider import, Pitch projection/labels, sync, DuckDB   |
 | [Quick Panes](./quick-panes.md)               | Multi-window quick entry pattern                         |
 
 ## UI & UX

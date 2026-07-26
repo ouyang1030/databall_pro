@@ -11,6 +11,7 @@ mod error;
 pub mod inference;
 pub mod models;
 mod parsers;
+mod provider_export;
 pub mod sidecar;
 mod types;
 mod utils;
@@ -164,6 +165,7 @@ pub fn run() {
         .plugin(tauri_plugin_os::init())
         .manage(db::DuckDb::new())
         .manage(db::SqliteDb::new())
+        .manage(commands::provider_import::ProviderImportCancellation::default())
         .manage(commands::live::LiveStreamManager::new())
         .manage(commands::live::LivePreviewManager::new())
         .manage(sidecar::SidecarManager::new())

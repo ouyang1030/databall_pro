@@ -1,0 +1,30 @@
+{
+  "adapter": "opta_match_tgv_25",
+  "match_id": "fixture-tgv-001",
+  "frame_rate": 25.0,
+  "teams": 2,
+  "roster_players": 2,
+  "period_metadata": 2,
+  "roster_entries": 2,
+  "identity_links": 0,
+  "coordinate_transforms": 4,
+  "raw_events": 6,
+  "canonical_events": {
+    "carry": 1,
+    "clearance": 1,
+    "dribble": 1,
+    "pass": 1,
+    "reception": 1
+  },
+  "unmapped_types": ["Foul"],
+  "source_frames": 4,
+  "player_rows": 8,
+  "ball_frames": 3,
+  "periods": [1, 2],
+  "source_frame_ids": [
+    "1700000000000",
+    "1700000000040",
+    "1700000060040",
+    "1700000060080"
+  ]
+}

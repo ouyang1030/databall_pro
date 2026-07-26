@@ -1,0 +1,453 @@
+use crate::db::{DuckDb, NewProviderDataset};
+use crate::error::{AppError, AppResult};
+use crate::models::{
+    Project, ProviderBundleKind, ProviderBundlePreflight, ProviderIdentityResolution,
+    ProviderImportProgress, ProviderImportResult,
+};
+use crate::parsers::provider::{
+    apply_provider_identity_resolutions, archive_provider_bundle, detect_provider_bundle,
+    merge_provider_game_identities, parse_provider_events, parse_provider_metadata,
+    provider_identity_candidates, stream_provider_tracking,
+};
+use crate::provider_export::{materialize_provider_csvs, publish_provider_exports};
+use crate::utils::path::validate_path;
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::Mutex;
+use tauri::{Emitter, State, Window};
+use uuid::Uuid;
+
+#[derive(Default)]
+pub struct ProviderImportCancellation {
+    active: Mutex<HashSet<String>>,
+    cancelled: Mutex<HashSet<String>>,
+}
+
+impl ProviderImportCancellation {
+    fn start(&self, dataset_id: &str) -> AppResult<()> {
+        self.active
+            .lock()
+            .map_err(|_| AppError::Internal("Provider import state lock poisoned".to_string()))?
+            .insert(dataset_id.to_string());
+        Ok(())
+    }
+
+    fn cancel(&self, dataset_id: &str) -> AppResult<bool> {
+        let active = self
+            .active
+            .lock()
+            .map_err(|_| AppError::Internal("Provider import state lock poisoned".to_string()))?
+            .contains(dataset_id);
+        if active {
+            self.cancelled
+                .lock()
+                .map_err(|_| AppError::Internal("Provider import state lock poisoned".to_string()))?
+                .insert(dataset_id.to_string());
+        }
+        Ok(active)
+    }
+
+    fn check(&self, dataset_id: &str) -> AppResult<()> {
+        let cancelled = self
+            .cancelled
+            .lock()
+            .map_err(|_| AppError::Internal("Provider import state lock poisoned".to_string()))?
+            .contains(dataset_id);
+        if cancelled {
+            Err(AppError::Cancelled(format!(
+                "Provider import {dataset_id} was cancelled"
+            )))
+        } else {
+            Ok(())
+        }
+    }
+
+    fn prepare_activation(&self, dataset_id: &str) -> AppResult<()> {
+        let mut active = self
+            .active
+            .lock()
+            .map_err(|_| AppError::Internal("Provider import state lock poisoned".to_string()))?;
+        let cancelled = self
+            .cancelled
+            .lock()
+            .map_err(|_| AppError::Internal("Provider import state lock poisoned".to_string()))?
+            .contains(dataset_id);
+        if cancelled {
+            return Err(AppError::Cancelled(format!(
+                "Provider import {dataset_id} was cancelled"
+            )));
+        }
+        active.remove(dataset_id);
+        Ok(())
+    }
+
+    fn finish(&self, dataset_id: &str) {
+        if let Ok(mut active) = self.active.lock() {
+            active.remove(dataset_id);
+        }
+        if let Ok(mut cancelled) = self.cancelled.lock() {
+            cancelled.remove(dataset_id);
+        }
+    }
+}
+
+fn validated_paths(paths: Vec<String>) -> AppResult<Vec<PathBuf>> {
+    if paths.is_empty() {
+        return Err(AppError::Validation(
+            "At least one provider path is required".to_string(),
+        ));
+    }
+    paths
+        .iter()
+        .map(|path| validate_path(path))
+        .collect::<AppResult<Vec<_>>>()
+}
+
+fn emit_progress(
+    window: &Window,
+    dataset_id: &str,
+    stage: &str,
+    completed: u64,
+    total: Option<u64>,
+    message: &str,
+) {
+    let _ = window.emit(
+        "provider-import-progress",
+        ProviderImportProgress {
+            dataset_id: dataset_id.to_string(),
+            stage: stage.to_string(),
+            completed,
+            total,
+            message: message.to_string(),
+        },
+    );
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn preflight_provider_bundle(paths: Vec<String>) -> AppResult<ProviderBundlePreflight> {
+    let paths = validated_paths(paths)?;
+    let bundle = detect_provider_bundle(&paths)?;
+    let mut preflight = bundle.preflight.clone();
+    let metadata = parse_provider_metadata(&bundle)?;
+    preflight.automatic_identity_matches = metadata
+        .identity_links
+        .iter()
+        .filter(|link| link.status == "automatic")
+        .count() as u64;
+    preflight.identity_candidates = provider_identity_candidates(&metadata);
+    Ok(preflight)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn cancel_provider_import(
+    cancellation: State<'_, ProviderImportCancellation>,
+    dataset_id: String,
+) -> AppResult<bool> {
+    cancellation.cancel(&dataset_id)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn import_provider_bundle(
+    window: Window,
+    project_db: State<'_, DuckDb>,
+    cancellation: State<'_, ProviderImportCancellation>,
+    project: Project,
+    paths: Vec<String>,
+    identity_resolutions: Vec<ProviderIdentityResolution>,
+) -> AppResult<ProviderImportResult> {
+    let paths = validated_paths(paths)?;
+    let project_dir = validate_path(&project.project_dir)?;
+    let bundle = detect_provider_bundle(&paths)?;
+    let dataset_id = Uuid::new_v4().to_string();
+    let dataset_dir = project_dir.join("provider-data").join(&dataset_id);
+    let archive_path = dataset_dir.join("sources.zip");
+    cancellation.start(&dataset_id)?;
+
+    let result = (|| -> AppResult<ProviderImportResult> {
+        emit_progress(
+            &window,
+            &dataset_id,
+            "discover",
+            1,
+            Some(1),
+            "Provider bundle detected",
+        );
+        cancellation.check(&dataset_id)?;
+        emit_progress(
+            &window,
+            &dataset_id,
+            "archive",
+            0,
+            None,
+            "Archiving original provider files",
+        );
+        let manifest_json = archive_provider_bundle(&bundle, &archive_path)?;
+        cancellation.check(&dataset_id)?;
+        emit_progress(
+            &window,
+            &dataset_id,
+            "archive",
+            1,
+            Some(1),
+            "Original provider files archived",
+        );
+
+        project_db.begin_provider_dataset(NewProviderDataset {
+            project_id: &project.id,
+            dataset_id: &dataset_id,
+            kind: bundle.kind,
+            match_id: bundle.preflight.match_id.as_deref(),
+            frame_rate: bundle.preflight.frame_rate,
+            archive_path: &archive_path.to_string_lossy(),
+            manifest_json: &manifest_json,
+        })?;
+        cancellation.check(&dataset_id)?;
+
+        let mut parsed_metadata = parse_provider_metadata(&bundle)?;
+        cancellation.check(&dataset_id)?;
+        apply_provider_identity_resolutions(&mut parsed_metadata, &identity_resolutions)?;
+        project_db.insert_provider_metadata(
+            &project.id,
+            &dataset_id,
+            &parsed_metadata.teams,
+            &parsed_metadata.players,
+        )?;
+        project_db.insert_provider_game_structure(
+            &project.id,
+            &dataset_id,
+            &parsed_metadata.periods,
+            &parsed_metadata.roster,
+            &parsed_metadata.identity_links,
+            &parsed_metadata.transforms,
+        )?;
+
+        emit_progress(
+            &window,
+            &dataset_id,
+            "events",
+            0,
+            None,
+            "Parsing provider events",
+        );
+        let mut parsed_events = parse_provider_events(&bundle)?;
+        cancellation.check(&dataset_id)?;
+        merge_provider_game_identities(&parsed_metadata, &mut parsed_events);
+        project_db.insert_provider_events(
+            &project.id,
+            &dataset_id,
+            &parsed_events.raw,
+            &parsed_events.canonical,
+        )?;
+        emit_progress(
+            &window,
+            &dataset_id,
+            "events",
+            parsed_events.raw.len() as u64,
+            Some(parsed_events.raw.len() as u64),
+            "Provider events normalized",
+        );
+
+        emit_progress(
+            &window,
+            &dataset_id,
+            "tracking",
+            0,
+            None,
+            "Streaming provider tracking",
+        );
+        let mut emitted_frames = 0_u64;
+        let tracking_stats = stream_provider_tracking(&bundle, |batch| {
+            cancellation.check(&dataset_id)?;
+            project_db.append_provider_frames(&project.id, &dataset_id, batch)?;
+            emitted_frames += batch.len() as u64;
+            emit_progress(
+                &window,
+                &dataset_id,
+                "tracking",
+                emitted_frames,
+                None,
+                "Streaming provider tracking",
+            );
+            Ok(())
+        })?;
+        cancellation.check(&dataset_id)?;
+        let quality = if bundle.kind == ProviderBundleKind::CanonicalCsv {
+            None
+        } else {
+            Some(project_db.compute_and_store_provider_quality(
+                &project.id,
+                &dataset_id,
+                bundle.preflight.frame_rate,
+            )?)
+        };
+        let synchronization_allowed = quality
+            .as_ref()
+            .is_none_or(|report| report.synchronization_allowed);
+
+        emit_progress(
+            &window,
+            &dataset_id,
+            "synchronize",
+            0,
+            None,
+            "Synchronizing events and tracking",
+        );
+        cancellation.check(&dataset_id)?;
+        if !parsed_events.canonical.is_empty() && synchronization_allowed {
+            match bundle.kind {
+                ProviderBundleKind::OptaMatchTgv10 | ProviderBundleKind::OptaMatchTgv25 => {
+                    project_db.synchronize_tgv_events_by_period_clock(&project.id, &dataset_id)?;
+                }
+                ProviderBundleKind::OptaF24Tracab25 => {
+                    project_db
+                        .synchronize_f24_tracab_events_needleman_wunsch(&project.id, &dataset_id)?;
+                }
+                ProviderBundleKind::CanonicalCsv => {}
+            }
+        }
+        cancellation.check(&dataset_id)?;
+
+        let materialized = if bundle.kind == ProviderBundleKind::CanonicalCsv {
+            None
+        } else {
+            emit_progress(
+                &window,
+                &dataset_id,
+                "convert",
+                0,
+                Some(2),
+                "Converting provider tracking and events",
+            );
+            let materialized =
+                materialize_provider_csvs(&project_db, &project_dir, &project.id, &dataset_id)?;
+            cancellation.check(&dataset_id)?;
+            emit_progress(
+                &window,
+                &dataset_id,
+                "convert",
+                2,
+                Some(2),
+                "Provider CSV conversion complete",
+            );
+            Some(materialized)
+        };
+
+        emit_progress(
+            &window,
+            &dataset_id,
+            "validate",
+            0,
+            None,
+            "Validating staged provider dataset",
+        );
+        cancellation.prepare_activation(&dataset_id)?;
+        let mut warnings = bundle.preflight.warnings.clone();
+        if let Some(quality) = quality {
+            warnings.extend(quality.warnings);
+        }
+        if tracking_stats.ball_frames == 0 {
+            warnings.push("Provider tracking contains no usable ball positions".to_string());
+        }
+        if tracking_stats.gap_filled_frames > 0 {
+            warnings.push(format!(
+                "Provider tracking dropped {} frames; the timeline was gap-filled",
+                tracking_stats.gap_filled_frames
+            ));
+        }
+        let mut diagnostics = project_db.activate_provider_dataset(
+            &project.id,
+            &dataset_id,
+            bundle.kind,
+            parsed_events.unmapped_types,
+            warnings,
+        )?;
+        emit_progress(
+            &window,
+            &dataset_id,
+            "activate",
+            1,
+            Some(1),
+            "Provider dataset activated",
+        );
+        let exports = if let Some(materialized) = materialized.as_ref() {
+            emit_progress(
+                &window,
+                &dataset_id,
+                "publish",
+                0,
+                Some(2),
+                "Publishing converted CSV files",
+            );
+            match publish_provider_exports(&project_dir, materialized) {
+                Ok(files) => {
+                    emit_progress(
+                        &window,
+                        &dataset_id,
+                        "publish",
+                        2,
+                        Some(2),
+                        "Converted CSV files published",
+                    );
+                    files
+                }
+                Err(error) => {
+                    let warning = format!(
+                        "Provider data was imported, but project-root CSV publication failed: {error}"
+                    );
+                    log::warn!("{warning}");
+                    diagnostics.warnings.push(warning);
+                    materialized.files.clone()
+                }
+            }
+        } else {
+            Vec::new()
+        };
+        Ok(ProviderImportResult {
+            imported: true,
+            diagnostics,
+            exports,
+        })
+    })();
+
+    if result.is_err() {
+        project_db.discard_provider_dataset(&project.id, &dataset_id);
+        if let Err(error) = std::fs::remove_dir_all(&dataset_dir) {
+            log::warn!(
+                "Could not remove failed provider archive {}: {error}",
+                dataset_dir.display()
+            );
+        }
+    }
+    cancellation.finish(&dataset_id);
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ProviderImportCancellation;
+
+    #[test]
+    fn cancellation_is_scoped_to_an_active_import_and_cleared_on_finish() {
+        let cancellation = ProviderImportCancellation::default();
+
+        assert!(!cancellation.cancel("missing").unwrap());
+        cancellation.start("dataset-a").unwrap();
+        cancellation.start("dataset-b").unwrap();
+        assert!(cancellation.cancel("dataset-a").unwrap());
+        assert!(cancellation.check("dataset-a").is_err());
+        assert!(cancellation.check("dataset-b").is_ok());
+
+        cancellation.finish("dataset-a");
+        assert!(cancellation.check("dataset-a").is_ok());
+        assert!(!cancellation.cancel("dataset-a").unwrap());
+        assert!(cancellation.cancel("dataset-b").unwrap());
+        cancellation.finish("dataset-b");
+
+        cancellation.start("dataset-c").unwrap();
+        cancellation.prepare_activation("dataset-c").unwrap();
+        assert!(!cancellation.cancel("dataset-c").unwrap());
+    }
+}

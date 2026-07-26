@@ -963,7 +963,7 @@ export function TelestrationPanel() {
       if (existing?.projectDir !== projectDir) {
         tracking.reset()
         tracking.initFromProject(project)
-        await tracking.loadFullTrackingData()
+        await tracking.loadTrackingData()
         if (cancelled) return
       }
       setProjectId(project.id)

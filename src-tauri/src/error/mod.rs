@@ -29,6 +29,9 @@ pub enum AppError {
     #[error("Validation error: {0}")]
     Validation(String),
 
+    #[error("Operation cancelled: {0}")]
+    Cancelled(String),
+
     #[error("Not found: {0}")]
     NotFound(String),
 

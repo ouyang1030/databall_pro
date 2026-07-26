@@ -17,11 +17,13 @@ import { cn } from '@/lib/utils'
 const SyncInspector = () => {
   const syncOffset = useTrackingStore(state => state.syncOffset)
   const driftRate = useTrackingStore(state => state.driftRate)
-  const frames = useTrackingStore(state => state.frames)
   const [relativeTime, setRelativeTime] = useState(0)
 
-  // Get base timestamp from first frame (for normalizing Unix timestamps)
-  const baseTimestamp = frames[0]?.timestamp ?? 0
+  // Base timestamp of the dataset (for normalizing Unix timestamps). Read from
+  // the extent so it does not depend on which tracking window is resident.
+  const baseTimestamp = useTrackingStore(
+    state => state.extent?.startTimestamp ?? 0
+  )
 
   useEffect(() => {
     let id: number
@@ -56,10 +58,10 @@ export function SyncControls({ className }: { className?: string }) {
   const alignToCurrentVideoTime = useTrackingStore(
     state => state.alignToCurrentVideoTime
   )
-  const frames = useTrackingStore(state => state.frames)
-
-  // Get base timestamp for normalizing Unix timestamps to relative display
-  const baseTimestamp = frames[0]?.timestamp ?? 0
+  // Base timestamp for normalizing Unix timestamps to relative display
+  const baseTimestamp = useTrackingStore(
+    state => state.extent?.startTimestamp ?? 0
+  )
 
   // Display offset as relative (offset from tracking data start)
   // relativeOffset = syncOffset - baseTimestamp

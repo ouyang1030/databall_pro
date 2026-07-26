@@ -1,7 +1,8 @@
 use crate::db::{DuckDb, SqliteDb};
 use crate::error::{AppError, AppResult};
-use crate::models::Annotation;
-use crate::utils::path::validate_path;
+use crate::models::{Annotation, ProviderExportFile, ProviderExportKind};
+use crate::provider_export::{export_active_provider_data, is_databallpy_type};
+use crate::utils::path::{validate_parent_path, validate_path};
 use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashMap};
@@ -24,6 +25,233 @@ pub struct ExportSyncParams {
     pub drift_rate: f64,
     pub video_fps: f64,
     pub tracking_epoch: f64,
+}
+
+#[derive(Debug)]
+struct SyncedProviderEvent {
+    ordinal: i64,
+    canonical_event_id: String,
+    event_type: String,
+    sync_confidence: Option<f64>,
+}
+
+#[derive(Debug, Default)]
+struct ProviderEventCells {
+    databallpy_event: Option<String>,
+    event_id: Option<i64>,
+    sync_certainty: Option<f64>,
+    databallpro_event: Option<String>,
+    databallpro_event_ids: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct BallMotionCells {
+    vx: Option<f64>,
+    vy: Option<f64>,
+    velocity: Option<f64>,
+    ax: Option<f64>,
+    ay: Option<f64>,
+    acceleration: Option<f64>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct PreviousBallMotion {
+    period_id: i32,
+    timestamp: f64,
+    x: f64,
+    y: f64,
+    vx: Option<f64>,
+    vy: Option<f64>,
+}
+
+fn active_provider_player_prefixes(
+    project_db: &DuckDb,
+    project_id: &str,
+) -> AppResult<Option<HashMap<(String, String), String>>> {
+    let Some(dataset_id) = project_db.active_provider_dataset_id(project_id)? else {
+        return Ok(None);
+    };
+
+    project_db.with_conn(|connection| {
+        let mut statement = connection
+            .prepare(
+                "SELECT COALESCE(NULLIF(team.side, ''), tracking.team_id),
+                        tracking.player_id, MAX(tracking.jersey)
+                   FROM provider_tracking_frames AS tracking
+                   LEFT JOIN provider_teams AS team
+                     ON team.project_id = tracking.project_id
+                    AND team.dataset_id = tracking.dataset_id
+                    AND team.team_id = tracking.team_id
+                  WHERE tracking.project_id = ? AND tracking.dataset_id = ?
+                  GROUP BY COALESCE(NULLIF(team.side, ''), tracking.team_id),
+                           tracking.player_id",
+            )
+            .map_err(|error| AppError::Database(error.to_string()))?;
+        let rows = statement
+            .query_map(duckdb::params![project_id, dataset_id], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Option<i32>>(2)?,
+                ))
+            })
+            .map_err(|error| AppError::Database(error.to_string()))?;
+
+        let mut prefixes = HashMap::new();
+        for row in rows {
+            let (team_id, player_id, jersey) =
+                row.map_err(|error| AppError::Database(error.to_string()))?;
+            let identity = jersey
+                .map(|number| number.to_string())
+                .unwrap_or_else(|| player_id.clone());
+            prefixes.insert(
+                (team_id.clone(), player_id),
+                format!("{team_id}_{identity}"),
+            );
+        }
+        Ok(Some(prefixes))
+    })
+}
+
+fn active_provider_events_by_frame(
+    project_db: &DuckDb,
+    project_id: &str,
+) -> AppResult<Option<HashMap<i32, Vec<SyncedProviderEvent>>>> {
+    let Some(dataset_id) = project_db.active_provider_dataset_id(project_id)? else {
+        return Ok(None);
+    };
+
+    project_db.with_conn(|connection| {
+        let mut statement = connection
+            .prepare(
+                "SELECT event.frame_id, raw.ordinal, event.canonical_event_id,
+                        event.event_type, event.sync_confidence
+                   FROM provider_events AS event
+                   JOIN provider_raw_events AS raw
+                     ON raw.project_id = event.project_id
+                    AND raw.dataset_id = event.dataset_id
+                    AND raw.source_event_id = event.source_event_id
+                  WHERE event.project_id = ? AND event.dataset_id = ?
+                    AND event.frame_id IS NOT NULL
+                  ORDER BY event.frame_id, raw.ordinal",
+            )
+            .map_err(|error| AppError::Database(error.to_string()))?;
+        let rows = statement
+            .query_map(duckdb::params![project_id, dataset_id], |row| {
+                Ok((
+                    row.get::<_, i32>(0)?,
+                    SyncedProviderEvent {
+                        ordinal: row.get(1)?,
+                        canonical_event_id: row.get(2)?,
+                        event_type: row.get(3)?,
+                        sync_confidence: row.get(4)?,
+                    },
+                ))
+            })
+            .map_err(|error| AppError::Database(error.to_string()))?;
+
+        let mut events_by_frame = HashMap::<i32, Vec<SyncedProviderEvent>>::new();
+        for row in rows {
+            let (frame_id, event) = row.map_err(|error| AppError::Database(error.to_string()))?;
+            events_by_frame.entry(frame_id).or_default().push(event);
+        }
+        Ok(Some(events_by_frame))
+    })
+}
+
+fn provider_event_cells(events: &[SyncedProviderEvent]) -> ProviderEventCells {
+    let databallpy_event = events
+        .iter()
+        .filter(|event| is_databallpy_type(&event.event_type))
+        .map(|event| event.event_type.as_str())
+        .collect::<Vec<_>>()
+        .join(";");
+    let databallpro_event = events
+        .iter()
+        .map(|event| event.event_type.as_str())
+        .collect::<Vec<_>>()
+        .join(";");
+    let databallpro_event_ids = events
+        .iter()
+        .map(|event| event.canonical_event_id.as_str())
+        .collect::<Vec<_>>()
+        .join(";");
+
+    let databallpy_link = events
+        .iter()
+        .find(|event| is_databallpy_type(&event.event_type));
+    ProviderEventCells {
+        databallpy_event: (!databallpy_event.is_empty()).then_some(databallpy_event),
+        event_id: databallpy_link.map(|event| event.ordinal),
+        sync_certainty: databallpy_link.and_then(|event| event.sync_confidence),
+        databallpro_event: (!databallpro_event.is_empty()).then_some(databallpro_event),
+        databallpro_event_ids: (!databallpro_event_ids.is_empty()).then_some(databallpro_event_ids),
+    }
+}
+
+fn ball_motion_by_frame(frames: &[crate::models::TrackingFrame]) -> HashMap<i32, BallMotionCells> {
+    let mut result = HashMap::with_capacity(frames.len());
+    let mut previous: Option<PreviousBallMotion> = None;
+
+    for frame in frames {
+        let period_id = frame
+            .attributes
+            .get("period_id")
+            .and_then(|value| value.parse::<i32>().ok())
+            .unwrap_or_default();
+        let mut cells = BallMotionCells::default();
+        if let Some(ball) = frame.ball.as_ref() {
+            if let Some(prior) = previous
+                .filter(|prior| prior.period_id == period_id && frame.timestamp > prior.timestamp)
+            {
+                let seconds = frame.timestamp - prior.timestamp;
+                let vx = (ball.x - prior.x) / seconds;
+                let vy = (ball.y - prior.y) / seconds;
+                cells.vx = Some(vx);
+                cells.vy = Some(vy);
+                cells.velocity = Some(vx.hypot(vy));
+                if let (Some(previous_vx), Some(previous_vy)) = (prior.vx, prior.vy) {
+                    let ax = (vx - previous_vx) / seconds;
+                    let ay = (vy - previous_vy) / seconds;
+                    cells.ax = Some(ax);
+                    cells.ay = Some(ay);
+                    cells.acceleration = Some(ax.hypot(ay));
+                }
+            }
+            previous = Some(PreviousBallMotion {
+                period_id,
+                timestamp: frame.timestamp,
+                x: ball.x,
+                y: ball.y,
+                vx: cells.vx,
+                vy: cells.vy,
+            });
+        } else {
+            previous = None;
+        }
+        result.insert(frame.frame_id, cells);
+    }
+
+    result
+}
+
+fn legacy_player_prefix(team_id: &str, player_id: &str) -> String {
+    if player_id.starts_with(team_id) {
+        player_id.to_string()
+    } else {
+        format!("{team_id}_{player_id}")
+    }
+}
+
+fn player_prefix(
+    provider_prefixes: Option<&HashMap<(String, String), String>>,
+    team_id: &str,
+    player_id: &str,
+) -> String {
+    provider_prefixes
+        .and_then(|prefixes| prefixes.get(&(team_id.to_string(), player_id.to_string())))
+        .cloned()
+        .unwrap_or_else(|| legacy_player_prefix(team_id, player_id))
 }
 
 /// Logic to export fused data, separated for testing.
@@ -52,6 +280,10 @@ pub fn execute_export(
             "No tracking data found to export".into(),
         ));
     }
+    let provider_events_by_frame = active_provider_events_by_frame(project_db, project_id)?;
+    let provider_player_prefixes = active_provider_player_prefixes(project_db, project_id)?;
+    let is_native_provider = provider_events_by_frame.is_some();
+    let ball_motion_by_frame = is_native_provider.then(|| ball_motion_by_frame(frames.as_slice()));
 
     // 2. Fetch all annotations (SQLite) - filter by project_id
     let mut stmt = sqlite_conn.prepare(
@@ -140,7 +372,11 @@ pub fn execute_export(
 
     for frame in &frames {
         for player in &frame.players {
-            unique_players.insert((player.team_id.clone(), player.player_id.clone()));
+            unique_players.insert(player_prefix(
+                provider_player_prefixes.as_ref(),
+                &player.team_id,
+                &player.player_id,
+            ));
         }
         for key in frame.attributes.keys() {
             unique_attributes.insert(key.clone());
@@ -202,20 +438,57 @@ pub fn execute_export(
                 obj.insert("Ball_Z".into(), Value::Null);
             }
 
+            if let Some(motion_by_frame) = ball_motion_by_frame.as_ref() {
+                let motion = motion_by_frame
+                    .get(&frame.frame_id)
+                    .copied()
+                    .unwrap_or_default();
+                obj.insert(
+                    "ball_vx".into(),
+                    motion.vx.map_or(Value::Null, |value| json!(value)),
+                );
+                obj.insert(
+                    "ball_vy".into(),
+                    motion.vy.map_or(Value::Null, |value| json!(value)),
+                );
+                obj.insert(
+                    "ball_velocity".into(),
+                    motion.velocity.map_or(Value::Null, |value| json!(value)),
+                );
+                obj.insert(
+                    "ball_ax".into(),
+                    motion.ax.map_or(Value::Null, |value| json!(value)),
+                );
+                obj.insert(
+                    "ball_ay".into(),
+                    motion.ay.map_or(Value::Null, |value| json!(value)),
+                );
+                obj.insert(
+                    "ball_acceleration".into(),
+                    motion
+                        .acceleration
+                        .map_or(Value::Null, |value| json!(value)),
+                );
+            }
+
             // Players
-            let frame_players: HashMap<(String, String), (f64, f64)> = frame
+            let frame_players: HashMap<String, (f64, f64)> = frame
                 .players
                 .iter()
-                .map(|p| ((p.team_id.clone(), p.player_id.clone()), (p.x, p.y)))
+                .map(|player| {
+                    (
+                        player_prefix(
+                            provider_player_prefixes.as_ref(),
+                            &player.team_id,
+                            &player.player_id,
+                        ),
+                        (player.x, player.y),
+                    )
+                })
                 .collect();
 
-            for key in &unique_players {
-                let prefix = if key.1.starts_with(&key.0) {
-                    key.1.clone()
-                } else {
-                    format!("{}_{}", key.0, key.1)
-                };
-                if let Some((x, y)) = frame_players.get(key) {
+            for prefix in &unique_players {
+                if let Some((x, y)) = frame_players.get(prefix) {
                     obj.insert(format!("{}_X", prefix), json!(x));
                     obj.insert(format!("{}_Y", prefix), json!(y));
                 } else {
@@ -231,6 +504,40 @@ pub fn execute_export(
                 } else {
                     obj.insert(attr.clone(), Value::Null);
                 }
+            }
+
+            // Synchronized native provider events. Legacy CSV projects have no
+            // active provider dataset and retain their established schema.
+            if let Some(events_by_frame) = provider_events_by_frame.as_ref() {
+                let events = events_by_frame
+                    .get(&frame.frame_id)
+                    .map(Vec::as_slice)
+                    .unwrap_or_default();
+                let cells = provider_event_cells(events);
+                obj.insert(
+                    "databallpy_event".into(),
+                    cells.databallpy_event.map_or(Value::Null, Value::String),
+                );
+                obj.insert(
+                    "event_id".into(),
+                    cells.event_id.map_or(Value::Null, |value| json!(value)),
+                );
+                obj.insert(
+                    "sync_certainty".into(),
+                    cells
+                        .sync_certainty
+                        .map_or(Value::Null, |value| json!(value)),
+                );
+                obj.insert(
+                    "databallpro_event".into(),
+                    cells.databallpro_event.map_or(Value::Null, Value::String),
+                );
+                obj.insert(
+                    "databallpro_event_ids".into(),
+                    cells
+                        .databallpro_event_ids
+                        .map_or(Value::Null, Value::String),
+                );
             }
 
             // Active Annotations
@@ -262,13 +569,22 @@ pub fn execute_export(
             "Ball_Z".to_string(),
         ];
 
+        if is_native_provider {
+            header.extend(
+                [
+                    "ball_vx",
+                    "ball_vy",
+                    "ball_velocity",
+                    "ball_ax",
+                    "ball_ay",
+                    "ball_acceleration",
+                ]
+                .map(str::to_string),
+            );
+        }
+
         // Player headers
-        for (team_id, player_id) in &unique_players {
-            let prefix = if player_id.starts_with(team_id) {
-                player_id.clone()
-            } else {
-                format!("{}_{}", team_id, player_id)
-            };
+        for prefix in &unique_players {
             header.push(format!("{}_X", prefix));
             header.push(format!("{}_Y", prefix));
         }
@@ -276,6 +592,19 @@ pub fn execute_export(
         // Attribute headers
         for attr in &unique_attributes {
             header.push(attr.clone());
+        }
+
+        if provider_events_by_frame.is_some() {
+            header.extend(
+                [
+                    "databallpy_event",
+                    "event_id",
+                    "sync_certainty",
+                    "databallpro_event",
+                    "databallpro_event_ids",
+                ]
+                .map(str::to_string),
+            );
         }
 
         header.push("Annotation_Category".to_string());
@@ -305,15 +634,47 @@ pub fn execute_export(
                 record.push("".to_string());
             }
 
+            if let Some(motion_by_frame) = ball_motion_by_frame.as_ref() {
+                let motion = motion_by_frame
+                    .get(&frame.frame_id)
+                    .copied()
+                    .unwrap_or_default();
+                record.push(motion.vx.map(|value| value.to_string()).unwrap_or_default());
+                record.push(motion.vy.map(|value| value.to_string()).unwrap_or_default());
+                record.push(
+                    motion
+                        .velocity
+                        .map(|value| value.to_string())
+                        .unwrap_or_default(),
+                );
+                record.push(motion.ax.map(|value| value.to_string()).unwrap_or_default());
+                record.push(motion.ay.map(|value| value.to_string()).unwrap_or_default());
+                record.push(
+                    motion
+                        .acceleration
+                        .map(|value| value.to_string())
+                        .unwrap_or_default(),
+                );
+            }
+
             // Players
-            let frame_players: HashMap<(String, String), (f64, f64)> = frame
+            let frame_players: HashMap<String, (f64, f64)> = frame
                 .players
                 .iter()
-                .map(|p| ((p.team_id.clone(), p.player_id.clone()), (p.x, p.y)))
+                .map(|player| {
+                    (
+                        player_prefix(
+                            provider_player_prefixes.as_ref(),
+                            &player.team_id,
+                            &player.player_id,
+                        ),
+                        (player.x, player.y),
+                    )
+                })
                 .collect();
 
-            for key in &unique_players {
-                if let Some((x, y)) = frame_players.get(key) {
+            for prefix in &unique_players {
+                if let Some((x, y)) = frame_players.get(prefix) {
                     record.push(x.to_string());
                     record.push(y.to_string());
                 } else {
@@ -329,6 +690,29 @@ pub fn execute_export(
                 } else {
                     record.push("".to_string());
                 }
+            }
+
+            if let Some(events_by_frame) = provider_events_by_frame.as_ref() {
+                let events = events_by_frame
+                    .get(&frame.frame_id)
+                    .map(Vec::as_slice)
+                    .unwrap_or_default();
+                let cells = provider_event_cells(events);
+                record.push(cells.databallpy_event.unwrap_or_default());
+                record.push(
+                    cells
+                        .event_id
+                        .map(|value| value.to_string())
+                        .unwrap_or_default(),
+                );
+                record.push(
+                    cells
+                        .sync_certainty
+                        .map(|value| value.to_string())
+                        .unwrap_or_default(),
+                );
+                record.push(cells.databallpro_event.unwrap_or_default());
+                record.push(cells.databallpro_event_ids.unwrap_or_default());
             }
 
             // Active Annotations
@@ -402,6 +786,32 @@ pub async fn export_fused_data(
         start_time.elapsed().as_secs_f64()
     );
     Ok(())
+}
+
+/// Export the active native provider projection as CSV or JSON.
+///
+/// Tracking and event exports share the same conversion contract used for
+/// automatic project-root CSV materialization after a raw provider import.
+#[tauri::command]
+#[specta::specta]
+pub async fn export_provider_data(
+    project_db: State<'_, DuckDb>,
+    sqlite: State<'_, SqliteDb>,
+    project_dir: String,
+    output_path: String,
+    kind: ProviderExportKind,
+) -> AppResult<ProviderExportFile> {
+    let project_dir = validate_path(&project_dir)?;
+    let output_path = validate_parent_path(&output_path)?;
+    let sqlite_path = project_dir.join("project.sqlite");
+    if !sqlite_path.exists() {
+        return Err(AppError::FileNotFound("Project database not found".into()));
+    }
+    sqlite.with_conn(|connection| {
+        let project_id: String =
+            connection.query_row("SELECT id FROM projects LIMIT 1", [], |row| row.get(0))?;
+        export_active_provider_data(&project_db, &project_id, &output_path, kind)
+    })
 }
 
 /// Helper to export only annotations (frame-by-frame).
@@ -582,7 +992,13 @@ pub async fn export_annotations_only(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{BallPosition, PlayerPosition, TrackingFrame};
+    use crate::db::NewProviderDataset;
+    use crate::models::{
+        BallPosition, CanonicalEventType, CanonicalProviderEvent, PlayerPosition,
+        ProviderBundleKind, ProviderCoordinateTransform, ProviderFrameSample,
+        ProviderPlayerMetadata, ProviderPlayerSample, ProviderTeamMetadata, RawProviderEvent,
+        TrackingFrame, PROVIDER_NORMALIZATION_VERSION,
+    };
     use tempfile::tempdir;
 
     /// Helper: open a fresh, schema-initialized SqliteDb at `path`.
@@ -593,6 +1009,316 @@ mod tests {
         db.connect(path).unwrap();
         db.init_schema().unwrap();
         db
+    }
+
+    fn setup_native_fused_fixture(duck: &DuckDb, sqlite: &SqliteDb, project_id: &str) {
+        sqlite
+            .with_conn(|connection| {
+                connection.execute(
+                    "INSERT INTO projects (id, name, video_path) VALUES (?, ?, ?)",
+                    [project_id, "Native Fused", "/tmp/vid.mp4"],
+                )?;
+                connection.execute(
+                    "INSERT INTO annotations
+                        (id, project_id, category, label, start_frame, end_frame,
+                         coder_id, scheme_version)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    rusqlite::params![
+                        "annotation-1",
+                        project_id,
+                        "Phase",
+                        "Build-up",
+                        0,
+                        4,
+                        "coder",
+                        "v1"
+                    ],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+
+        duck.begin_provider_dataset(NewProviderDataset {
+            project_id,
+            dataset_id: "native-dataset",
+            kind: ProviderBundleKind::OptaMatchTgv10,
+            match_id: Some("match-1"),
+            frame_rate: 10.0,
+            archive_path: "archive.zip",
+            manifest_json: "{}",
+        })
+        .unwrap();
+        duck.insert_provider_metadata(
+            project_id,
+            "native-dataset",
+            &[ProviderTeamMetadata {
+                team_id: "team-home".to_string(),
+                side: "Home".to_string(),
+                name: Some("Home Team".to_string()),
+            }],
+            &[ProviderPlayerMetadata {
+                player_id: "player-1".to_string(),
+                team_id: "team-home".to_string(),
+                side: "Home".to_string(),
+                name: Some("Player One".to_string()),
+                jersey: Some(9),
+                is_goalkeeper: false,
+            }],
+        )
+        .unwrap();
+        duck.insert_provider_game_structure(
+            project_id,
+            "native-dataset",
+            &[],
+            &[],
+            &[],
+            &[ProviderCoordinateTransform {
+                transform_id: "tracking-pitch".to_string(),
+                domain: "tracking".to_string(),
+                period_id: None,
+                source_system: "fixture".to_string(),
+                source_units: "metres".to_string(),
+                source_origin: "pitch_centre".to_string(),
+                target_origin: "pitch_centre".to_string(),
+                pitch_length_m: 105.0,
+                pitch_width_m: 68.0,
+                source_to_canonical_json: "{}".to_string(),
+                canonical_to_source_json: "{}".to_string(),
+                orientation_policy: "home_attacks_left_to_right".to_string(),
+                normalization_version: PROVIDER_NORMALIZATION_VERSION.to_string(),
+                provenance_json: "{}".to_string(),
+            }],
+        )
+        .unwrap();
+        duck.append_provider_frames(
+            project_id,
+            "native-dataset",
+            &[
+                ProviderFrameSample {
+                    frame_id: 0,
+                    provider_frame_id: "provider-frame-0".to_string(),
+                    timestamp_ms: 0,
+                    absolute_timestamp_ms: Some(1_700_000_000_000),
+                    period_id: 1,
+                    period_time_ms: 0,
+                    ball_status: Some("alive".to_string()),
+                    ball_possession: Some("team-home".to_string()),
+                    is_gap_fill: false,
+                    players: vec![ProviderPlayerSample {
+                        player_id: "player-1".to_string(),
+                        team_id: "team-home".to_string(),
+                        jersey: Some(9),
+                        is_goalkeeper: false,
+                        x: 10.0,
+                        y: 20.0,
+                    }],
+                    ball: Some(BallPosition {
+                        x: 0.0,
+                        y: 0.0,
+                        z: Some(0.0),
+                    }),
+                },
+                ProviderFrameSample {
+                    frame_id: 1,
+                    provider_frame_id: "provider-frame-1".to_string(),
+                    timestamp_ms: 100,
+                    absolute_timestamp_ms: Some(1_700_000_000_100),
+                    period_id: 1,
+                    period_time_ms: 100,
+                    ball_status: Some("alive".to_string()),
+                    ball_possession: Some("team-home".to_string()),
+                    is_gap_fill: false,
+                    players: vec![ProviderPlayerSample {
+                        player_id: "player-1".to_string(),
+                        team_id: "team-home".to_string(),
+                        jersey: Some(9),
+                        is_goalkeeper: false,
+                        x: 10.5,
+                        y: 20.0,
+                    }],
+                    ball: Some(BallPosition {
+                        x: 1.0,
+                        y: 0.0,
+                        z: Some(0.0),
+                    }),
+                },
+                ProviderFrameSample {
+                    frame_id: 2,
+                    provider_frame_id: "provider-frame-2".to_string(),
+                    timestamp_ms: 200,
+                    absolute_timestamp_ms: Some(1_700_000_000_200),
+                    period_id: 1,
+                    period_time_ms: 200,
+                    ball_status: Some("alive".to_string()),
+                    ball_possession: Some("team-home".to_string()),
+                    is_gap_fill: false,
+                    players: vec![ProviderPlayerSample {
+                        player_id: "player-1".to_string(),
+                        team_id: "team-home".to_string(),
+                        jersey: Some(9),
+                        is_goalkeeper: false,
+                        x: 11.0,
+                        y: 20.0,
+                    }],
+                    ball: Some(BallPosition {
+                        x: 3.0,
+                        y: 0.0,
+                        z: Some(0.0),
+                    }),
+                },
+            ],
+        )
+        .unwrap();
+        duck.insert_provider_events(
+            project_id,
+            "native-dataset",
+            &[
+                RawProviderEvent {
+                    source_event_id: "raw-carry".to_string(),
+                    ordinal: 1,
+                    period_id: 1,
+                    period_time_ms: 100,
+                    original_type: "Carry".to_string(),
+                    team_id: Some("team-home".to_string()),
+                    player_id: Some("player-1".to_string()),
+                    raw_payload: "{}".to_string(),
+                },
+                RawProviderEvent {
+                    source_event_id: "raw-pass".to_string(),
+                    ordinal: 2,
+                    period_id: 1,
+                    period_time_ms: 100,
+                    original_type: "Pass".to_string(),
+                    team_id: Some("team-home".to_string()),
+                    player_id: Some("player-1".to_string()),
+                    raw_payload: "{}".to_string(),
+                },
+            ],
+            &[
+                CanonicalProviderEvent {
+                    canonical_event_id: "canonical-carry".to_string(),
+                    source_event_id: "raw-carry".to_string(),
+                    event_type: CanonicalEventType::Carry,
+                    subtype: None,
+                    period_id: 1,
+                    period_time_ms: 100,
+                    team_id: Some("team-home".to_string()),
+                    player_id: Some("player-1".to_string()),
+                    opponent_id: None,
+                    receiver_id: None,
+                    start_x: Some(0.0),
+                    start_y: Some(0.0),
+                    end_x: Some(1.0),
+                    end_y: Some(1.0),
+                    outcome: Some(true),
+                    facets_json: "{}".to_string(),
+                    provenance_json: "{}".to_string(),
+                    frame_id: Some(1),
+                    sync_offset_ms: Some(0),
+                    sync_method: Some("fixture_sync".to_string()),
+                    sync_confidence: Some(0.8),
+                },
+                CanonicalProviderEvent {
+                    canonical_event_id: "canonical-pass".to_string(),
+                    source_event_id: "raw-pass".to_string(),
+                    event_type: CanonicalEventType::Pass,
+                    subtype: None,
+                    period_id: 1,
+                    period_time_ms: 100,
+                    team_id: Some("team-home".to_string()),
+                    player_id: Some("player-1".to_string()),
+                    opponent_id: None,
+                    receiver_id: None,
+                    start_x: Some(0.0),
+                    start_y: Some(0.0),
+                    end_x: Some(1.0),
+                    end_y: Some(1.0),
+                    outcome: Some(true),
+                    facets_json: "{}".to_string(),
+                    provenance_json: "{}".to_string(),
+                    frame_id: Some(1),
+                    sync_offset_ms: Some(0),
+                    sync_method: Some("fixture_sync".to_string()),
+                    sync_confidence: Some(0.92),
+                },
+            ],
+        )
+        .unwrap();
+        duck.activate_provider_dataset(
+            project_id,
+            "native-dataset",
+            ProviderBundleKind::OptaMatchTgv10,
+            Vec::new(),
+            Vec::new(),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn native_fused_export_contains_synced_events_and_annotations() {
+        let dir = tempdir().unwrap();
+        let sqlite_path = dir.path().join("project.sqlite");
+        let csv_path = dir.path().join("fused.csv");
+        let json_path = dir.path().join("fused.json");
+        let project_id = "native-fused";
+        let sqlite = setup_sqlite(&sqlite_path);
+        let duck = DuckDb::new();
+        duck.connect(":memory:").unwrap();
+        duck.init_schema().unwrap();
+        setup_native_fused_fixture(&duck, &sqlite, project_id);
+
+        let sync = ExportSyncParams {
+            sync_offset_ms: 0.0,
+            drift_rate: 1.0,
+            video_fps: 25.0,
+            tracking_epoch: 0.0,
+        };
+        sqlite
+            .with_conn(|connection| {
+                execute_export(&duck, connection, &csv_path, project_id, &sync)?;
+                execute_export(&duck, connection, &json_path, project_id, &sync)
+            })
+            .unwrap();
+
+        let mut reader = csv::Reader::from_path(&csv_path).unwrap();
+        let headers = reader.headers().unwrap().clone();
+        let records = reader.records().collect::<Result<Vec<_>, _>>().unwrap();
+        let event_record = &records[1];
+        let value = |record: &csv::StringRecord, name: &str| {
+            let index = headers.iter().position(|header| header == name).unwrap();
+            record.get(index).unwrap().to_string()
+        };
+        assert!(headers.iter().any(|header| header == "Home_9_X"));
+        assert!(!headers.iter().any(|header| header == "Home_player-1_X"));
+        assert_eq!(value(event_record, "ball_vx"), "10");
+        assert_eq!(value(&records[2], "ball_ax"), "100");
+        assert_eq!(value(event_record, "databallpy_event"), "pass");
+        assert_eq!(value(event_record, "event_id"), "2");
+        assert_eq!(value(event_record, "sync_certainty"), "0.92");
+        assert_eq!(value(event_record, "databallpro_event"), "carry;pass");
+        assert_eq!(
+            value(event_record, "databallpro_event_ids"),
+            "canonical-carry;canonical-pass"
+        );
+        assert_eq!(value(event_record, "Annotation_Category"), "Phase");
+        assert_eq!(value(event_record, "Annotation_Label"), "Build-up");
+
+        let json: Value = serde_json::from_reader(File::open(&json_path).unwrap()).unwrap();
+        let row = &json.as_array().unwrap()[1];
+        assert_eq!(row["Home_9_X"], 10.5);
+        assert!(row.get("Home_player-1_X").is_none());
+        assert_eq!(row["ball_vx"], 10.0);
+        assert_eq!(json.as_array().unwrap()[2]["ball_ax"], 100.0);
+        assert_eq!(row["databallpy_event"], "pass");
+        assert_eq!(row["event_id"], 2);
+        assert_eq!(row["sync_certainty"], 0.92);
+        assert_eq!(row["databallpro_event"], "carry;pass");
+        assert_eq!(
+            row["databallpro_event_ids"],
+            "canonical-carry;canonical-pass"
+        );
+        assert_eq!(row["Annotation_Category"], "Phase");
+        assert_eq!(row["Annotation_Label"], "Build-up");
     }
 
     #[test]

@@ -1,0 +1,627 @@
+//! DataBallPy-compatible quality checks for staged native provider datasets.
+//!
+//! DataBallPy 0.7.3 emits warnings for missing/implausible ball and player
+//! samples, but only disables default event synchronization when more than
+//! 30 seconds of live-ball frames lack seven home players, seven away players,
+//! or a usable ball position. Keep that distinction explicit here: warnings
+//! remain diagnostic while `synchronization_allowed` is the hard gate.
+
+use super::DuckDb;
+use crate::error::{AppError, AppResult};
+use crate::models::ProviderQualityReport;
+use duckdb::Connection;
+
+pub const PROVIDER_QC_THRESHOLDS_VERSION: &str = "databallpy-0.7.3-qc-v1";
+
+const BALL_MISSING_WARN_PCT: f64 = 1.0;
+const BALL_GAP_WARN_SEC: f64 = 1.0;
+const BALL_SPEED_MAX_MS: f64 = 50.0;
+const BALL_SPEED_INVALID_WARN_PCT: f64 = 1.0;
+const PLAYER_SPEED_MAX_MS: f64 = 12.0;
+const PLAYER_SPEED_INVALID_WARN_PCT: f64 = 0.5;
+const PLAYER_GAP_WARN_SEC: f64 = 1.0;
+const LIVE_MISSING_SYNC_GATE_SEC: f64 = 30.0;
+const KICKOFF_CENTER_LIMIT_M: f64 = 10.0;
+
+#[derive(Debug)]
+struct FrameQualitySample {
+    timestamp_ms: i64,
+    period_id: i32,
+    status_alive: bool,
+    ball_x: Option<f64>,
+    ball_y: Option<f64>,
+    home_players: i64,
+    away_players: i64,
+    home_mean_x: Option<f64>,
+    away_mean_x: Option<f64>,
+}
+
+#[derive(Default)]
+struct FrameQualityAccumulator {
+    evaluated_frames: i64,
+    evaluated_alive_frames: i64,
+    missing_ball_frames: i64,
+    longest_missing_ball_run: i64,
+    missing_ball_run: i64,
+    invalid_ball_speed_frames: i64,
+    ball_speed_frames: i64,
+    longest_invalid_ball_speed_run: i64,
+    invalid_ball_speed_run: i64,
+    missing_home_alive_frames: i64,
+    missing_away_alive_frames: i64,
+    missing_ball_alive_frames: i64,
+    kickoff_periods_checked: i64,
+    kickoff_periods_near_center: i64,
+    previous_period_id: Option<i32>,
+    previous_timestamp_ms: Option<i64>,
+    previous_ball: Option<(f64, f64)>,
+}
+
+impl FrameQualityAccumulator {
+    fn push(&mut self, frame: &FrameQualitySample, has_alive_status: bool) {
+        if frame.period_id <= 0 {
+            return;
+        }
+        self.evaluated_frames += 1;
+        let period_changed = self.previous_period_id != Some(frame.period_id);
+        if period_changed {
+            self.kickoff_periods_checked += 1;
+            let ball_near_center = frame.ball_x.zip(frame.ball_y).is_some_and(|(x, y)| {
+                x.abs() < KICKOFF_CENTER_LIMIT_M && y.abs() < KICKOFF_CENTER_LIMIT_M
+            });
+            let teams_on_opposite_halves = frame
+                .home_mean_x
+                .zip(frame.away_mean_x)
+                .is_some_and(|(home, away)| home * away < 0.0);
+            if ball_near_center && teams_on_opposite_halves {
+                self.kickoff_periods_near_center += 1;
+            }
+            self.missing_ball_run = 0;
+            self.invalid_ball_speed_run = 0;
+            self.previous_timestamp_ms = None;
+            self.previous_ball = None;
+        }
+
+        let evaluated_as_alive = if has_alive_status {
+            frame.status_alive
+        } else {
+            true
+        };
+        if !evaluated_as_alive {
+            self.missing_ball_run = 0;
+            self.invalid_ball_speed_run = 0;
+            self.previous_period_id = Some(frame.period_id);
+            self.previous_timestamp_ms = Some(frame.timestamp_ms);
+            self.previous_ball = frame.ball_x.zip(frame.ball_y);
+            return;
+        }
+
+        self.evaluated_alive_frames += 1;
+        let ball_missing = frame.ball_x.is_none() || frame.ball_y.is_none();
+        if ball_missing {
+            self.missing_ball_frames += 1;
+            self.missing_ball_alive_frames += 1;
+            self.missing_ball_run += 1;
+            self.longest_missing_ball_run =
+                self.longest_missing_ball_run.max(self.missing_ball_run);
+        } else {
+            self.missing_ball_run = 0;
+        }
+        if frame.home_players < 7 {
+            self.missing_home_alive_frames += 1;
+        }
+        if frame.away_players < 7 {
+            self.missing_away_alive_frames += 1;
+        }
+
+        if let Some(previous_timestamp_ms) = self.previous_timestamp_ms {
+            if frame.timestamp_ms > previous_timestamp_ms {
+                self.ball_speed_frames += 1;
+                let invalid = match (self.previous_ball, frame.ball_x.zip(frame.ball_y)) {
+                    (Some((previous_x, previous_y)), Some((x, y))) => {
+                        let dt_sec = (frame.timestamp_ms - previous_timestamp_ms) as f64 / 1000.0;
+                        (x - previous_x).hypot(y - previous_y) / dt_sec >= BALL_SPEED_MAX_MS
+                    }
+                    _ => true,
+                };
+                if invalid {
+                    self.invalid_ball_speed_frames += 1;
+                    self.invalid_ball_speed_run += 1;
+                    self.longest_invalid_ball_speed_run = self
+                        .longest_invalid_ball_speed_run
+                        .max(self.invalid_ball_speed_run);
+                } else {
+                    self.invalid_ball_speed_run = 0;
+                }
+            }
+        }
+
+        self.previous_period_id = Some(frame.period_id);
+        self.previous_timestamp_ms = Some(frame.timestamp_ms);
+        self.previous_ball = frame.ball_x.zip(frame.ball_y);
+    }
+}
+
+#[derive(Default)]
+struct PlayerQualityAccumulator {
+    current_player_id: Option<String>,
+    previous_period_id: Option<i32>,
+    previous_timestamp_ms: Option<i64>,
+    previous_x: f64,
+    previous_y: f64,
+    speed_samples: i64,
+    invalid_speed_samples: i64,
+    longest_gap_sec: f64,
+    players_over_speed_threshold: i64,
+    players_with_long_tracking_gap: i64,
+    global_longest_gap_sec: f64,
+}
+
+impl PlayerQualityAccumulator {
+    fn finish_player(&mut self) {
+        if self.current_player_id.is_none() {
+            return;
+        }
+        let invalid_pct = percentage(self.invalid_speed_samples, self.speed_samples);
+        if invalid_pct > PLAYER_SPEED_INVALID_WARN_PCT {
+            self.players_over_speed_threshold += 1;
+        }
+        if self.longest_gap_sec >= PLAYER_GAP_WARN_SEC {
+            self.players_with_long_tracking_gap += 1;
+        }
+        self.global_longest_gap_sec = self.global_longest_gap_sec.max(self.longest_gap_sec);
+        self.speed_samples = 0;
+        self.invalid_speed_samples = 0;
+        self.longest_gap_sec = 0.0;
+        self.previous_period_id = None;
+        self.previous_timestamp_ms = None;
+    }
+
+    fn push(
+        &mut self,
+        player_id: String,
+        period_id: i32,
+        timestamp_ms: i64,
+        x: f64,
+        y: f64,
+        expected_interval_sec: f64,
+    ) {
+        if self.current_player_id.as_deref() != Some(player_id.as_str()) {
+            self.finish_player();
+            self.current_player_id = Some(player_id);
+        }
+        if self.previous_period_id == Some(period_id) {
+            if let Some(previous_timestamp_ms) = self.previous_timestamp_ms {
+                let dt_sec = (timestamp_ms - previous_timestamp_ms) as f64 / 1000.0;
+                if dt_sec > 0.0 {
+                    self.speed_samples += 1;
+                    let speed = (x - self.previous_x).hypot(y - self.previous_y) / dt_sec;
+                    if speed >= PLAYER_SPEED_MAX_MS {
+                        self.invalid_speed_samples += 1;
+                    }
+                    let missing_duration = (dt_sec - expected_interval_sec).max(0.0);
+                    self.longest_gap_sec = self.longest_gap_sec.max(missing_duration);
+                }
+            }
+        }
+        self.previous_period_id = Some(period_id);
+        self.previous_timestamp_ms = Some(timestamp_ms);
+        self.previous_x = x;
+        self.previous_y = y;
+    }
+}
+
+fn percentage(numerator: i64, denominator: i64) -> f64 {
+    if denominator > 0 {
+        numerator as f64 / denominator as f64 * 100.0
+    } else {
+        0.0
+    }
+}
+
+fn seconds(frames: i64, frame_rate: f64) -> f64 {
+    if frame_rate > 0.0 {
+        frames as f64 / frame_rate
+    } else {
+        0.0
+    }
+}
+
+fn compute_provider_quality(
+    conn: &Connection,
+    project_id: &str,
+    dataset_id: &str,
+    frame_rate: f64,
+) -> AppResult<ProviderQualityReport> {
+    if frame_rate <= 0.0 {
+        return Err(AppError::Validation(
+            "Provider QC requires a positive frame rate".to_string(),
+        ));
+    }
+    let alive_status_count: i64 = conn
+        .query_row(
+            "SELECT COUNT(*)
+               FROM provider_frame_metadata
+              WHERE project_id = ? AND dataset_id = ?
+                AND LOWER(COALESCE(ball_status, '')) = 'alive'",
+            duckdb::params![project_id, dataset_id],
+            |row| row.get(0),
+        )
+        .map_err(|error| AppError::Database(error.to_string()))?;
+    let has_alive_status = alive_status_count > 0;
+
+    let mut frame_statement = conn
+        .prepare(
+            r#"
+            WITH team_counts AS (
+                SELECT tracking.project_id,
+                       tracking.dataset_id,
+                       tracking.frame_id,
+                       SUM(CASE WHEN LOWER(team.side) = 'home' THEN 1 ELSE 0 END) AS home_players,
+                       SUM(CASE WHEN LOWER(team.side) = 'away' THEN 1 ELSE 0 END) AS away_players,
+                       AVG(CASE WHEN LOWER(team.side) = 'home' THEN tracking.x END) AS home_mean_x,
+                       AVG(CASE WHEN LOWER(team.side) = 'away' THEN tracking.x END) AS away_mean_x
+                  FROM provider_tracking_frames AS tracking
+                  LEFT JOIN provider_teams AS team
+                    ON team.project_id = tracking.project_id
+                   AND team.dataset_id = tracking.dataset_id
+                   AND team.team_id = tracking.team_id
+                 WHERE tracking.project_id = ? AND tracking.dataset_id = ?
+                 GROUP BY tracking.project_id, tracking.dataset_id, tracking.frame_id
+            )
+            SELECT frame.timestamp_ms,
+                   frame.period_id,
+                   LOWER(COALESCE(frame.ball_status, '')) = 'alive' AS status_alive,
+                   ball.x,
+                   ball.y,
+                   COALESCE(counts.home_players, 0),
+                   COALESCE(counts.away_players, 0),
+                   counts.home_mean_x,
+                   counts.away_mean_x
+              FROM provider_frame_metadata AS frame
+              LEFT JOIN provider_ball_positions AS ball
+                ON ball.project_id = frame.project_id
+               AND ball.dataset_id = frame.dataset_id
+               AND ball.frame_id = frame.frame_id
+              LEFT JOIN team_counts AS counts
+                ON counts.project_id = frame.project_id
+               AND counts.dataset_id = frame.dataset_id
+               AND counts.frame_id = frame.frame_id
+             WHERE frame.project_id = ? AND frame.dataset_id = ?
+             ORDER BY frame.frame_id
+            "#,
+        )
+        .map_err(|error| AppError::Database(error.to_string()))?;
+    let frame_rows = frame_statement
+        .query_map(
+            duckdb::params![project_id, dataset_id, project_id, dataset_id],
+            |row| {
+                Ok(FrameQualitySample {
+                    timestamp_ms: row.get(0)?,
+                    period_id: row.get(1)?,
+                    status_alive: row.get(2)?,
+                    ball_x: row.get(3)?,
+                    ball_y: row.get(4)?,
+                    home_players: row.get(5)?,
+                    away_players: row.get(6)?,
+                    home_mean_x: row.get(7)?,
+                    away_mean_x: row.get(8)?,
+                })
+            },
+        )
+        .map_err(|error| AppError::Database(error.to_string()))?;
+    let mut frame_quality = FrameQualityAccumulator::default();
+    for frame in frame_rows {
+        frame_quality.push(
+            &frame.map_err(|error| AppError::Database(error.to_string()))?,
+            has_alive_status,
+        );
+    }
+
+    let mut player_statement = conn
+        .prepare(
+            "SELECT player_id, period_id, timestamp_ms, x, y
+               FROM provider_tracking_frames
+              WHERE project_id = ? AND dataset_id = ? AND period_id > 0
+              ORDER BY player_id, frame_id",
+        )
+        .map_err(|error| AppError::Database(error.to_string()))?;
+    let player_rows = player_statement
+        .query_map(duckdb::params![project_id, dataset_id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i32>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, f64>(3)?,
+                row.get::<_, f64>(4)?,
+            ))
+        })
+        .map_err(|error| AppError::Database(error.to_string()))?;
+    let mut player_quality = PlayerQualityAccumulator::default();
+    let expected_interval_sec = 1.0 / frame_rate;
+    for row in player_rows {
+        let (player_id, period_id, timestamp_ms, x, y) =
+            row.map_err(|error| AppError::Database(error.to_string()))?;
+        player_quality.push(
+            player_id,
+            period_id,
+            timestamp_ms,
+            x,
+            y,
+            expected_interval_sec,
+        );
+    }
+    player_quality.finish_player();
+
+    let ball_missing_pct = percentage(
+        frame_quality.missing_ball_frames,
+        frame_quality.evaluated_alive_frames,
+    );
+    let ball_speed_invalid_pct = percentage(
+        frame_quality.invalid_ball_speed_frames,
+        frame_quality.ball_speed_frames,
+    );
+    let longest_ball_missing_sec = seconds(frame_quality.longest_missing_ball_run, frame_rate);
+    let longest_ball_speed_invalid_sec =
+        seconds(frame_quality.longest_invalid_ball_speed_run, frame_rate);
+    let alive_home_under_seven_sec = seconds(frame_quality.missing_home_alive_frames, frame_rate);
+    let alive_away_under_seven_sec = seconds(frame_quality.missing_away_alive_frames, frame_rate);
+    let alive_ball_missing_sec = seconds(frame_quality.missing_ball_alive_frames, frame_rate);
+    let synchronization_allowed = alive_home_under_seven_sec <= LIVE_MISSING_SYNC_GATE_SEC
+        && alive_away_under_seven_sec <= LIVE_MISSING_SYNC_GATE_SEC
+        && alive_ball_missing_sec <= LIVE_MISSING_SYNC_GATE_SEC;
+
+    let mut warnings = Vec::new();
+    if ball_missing_pct > BALL_MISSING_WARN_PCT {
+        warnings.push(format!(
+            "Ball data is missing for {ball_missing_pct:.2}% of evaluated live frames (> 1%)"
+        ));
+    }
+    if longest_ball_missing_sec >= BALL_GAP_WARN_SEC {
+        warnings.push(format!(
+            "The longest live-ball data gap is {longest_ball_missing_sec:.2}s (>= 1s)"
+        ));
+    }
+    if ball_speed_invalid_pct > BALL_SPEED_INVALID_WARN_PCT {
+        warnings.push(format!(
+            "Ball speed is missing or >= 50 m/s for {ball_speed_invalid_pct:.2}% of evaluated transitions (> 1%)"
+        ));
+    }
+    if longest_ball_speed_invalid_sec > BALL_GAP_WARN_SEC {
+        warnings.push(format!(
+            "The longest invalid ball-speed run is {longest_ball_speed_invalid_sec:.2}s (> 1s)"
+        ));
+    }
+    if player_quality.players_over_speed_threshold > 0 {
+        warnings.push(format!(
+            "{} players exceed 12 m/s for more than 0.5% of observed transitions",
+            player_quality.players_over_speed_threshold
+        ));
+    }
+    if player_quality.players_with_long_tracking_gap > 0 {
+        warnings.push(format!(
+            "{} players contain an internal tracking gap of at least 1s",
+            player_quality.players_with_long_tracking_gap
+        ));
+    }
+    if frame_quality.kickoff_periods_near_center < frame_quality.kickoff_periods_checked {
+        warnings.push(format!(
+            "{} of {} period-start frames satisfy the DataBallPy kickoff-position check",
+            frame_quality.kickoff_periods_near_center, frame_quality.kickoff_periods_checked
+        ));
+    }
+    if !synchronization_allowed {
+        warnings.push(format!(
+            "Default synchronization disabled: live tracking lacks >=7 home players for {alive_home_under_seven_sec:.2}s, >=7 away players for {alive_away_under_seven_sec:.2}s, or the ball for {alive_ball_missing_sec:.2}s (gate > 30s)"
+        ));
+    }
+
+    Ok(ProviderQualityReport {
+        thresholds_version: PROVIDER_QC_THRESHOLDS_VERSION.to_string(),
+        evaluated_frame_count: frame_quality.evaluated_frames,
+        evaluated_alive_frame_count: frame_quality.evaluated_alive_frames,
+        ball_missing_pct_alive: ball_missing_pct,
+        longest_ball_missing_sec_alive: longest_ball_missing_sec,
+        ball_speed_invalid_pct_alive: ball_speed_invalid_pct,
+        longest_ball_speed_invalid_sec_alive: longest_ball_speed_invalid_sec,
+        players_over_speed_threshold: player_quality.players_over_speed_threshold,
+        players_with_long_tracking_gap: player_quality.players_with_long_tracking_gap,
+        longest_player_tracking_gap_sec: player_quality.global_longest_gap_sec,
+        alive_home_under_seven_sec,
+        alive_away_under_seven_sec,
+        alive_ball_missing_sec,
+        kickoff_periods_checked: frame_quality.kickoff_periods_checked,
+        kickoff_periods_near_center: frame_quality.kickoff_periods_near_center,
+        synchronization_allowed,
+        warnings,
+    })
+}
+
+impl DuckDb {
+    pub fn compute_and_store_provider_quality(
+        &self,
+        project_id: &str,
+        dataset_id: &str,
+        frame_rate: f64,
+    ) -> AppResult<ProviderQualityReport> {
+        self.with_conn(|conn| {
+            let report = compute_provider_quality(conn, project_id, dataset_id, frame_rate)?;
+            let report_json = serde_json::to_string(&report)?;
+            conn.execute(
+                "DELETE FROM provider_quality_reports
+                  WHERE project_id = ? AND dataset_id = ?",
+                duckdb::params![project_id, dataset_id],
+            )
+            .map_err(|error| AppError::Database(error.to_string()))?;
+            conn.execute(
+                "INSERT INTO provider_quality_reports
+                    (project_id, dataset_id, thresholds_version,
+                     synchronization_allowed, report_json)
+                 VALUES (?, ?, ?, ?, ?)",
+                duckdb::params![
+                    project_id,
+                    dataset_id,
+                    PROVIDER_QC_THRESHOLDS_VERSION,
+                    report.synchronization_allowed,
+                    report_json
+                ],
+            )
+            .map_err(|error| AppError::Database(error.to_string()))?;
+            Ok(report)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::NewProviderDataset;
+    use crate::models::{
+        BallPosition, ProviderBundleKind, ProviderFrameSample, ProviderPlayerSample,
+        ProviderTeamMetadata,
+    };
+
+    fn frame(
+        timestamp_ms: i64,
+        status_alive: bool,
+        ball: Option<(f64, f64)>,
+        home_players: i64,
+        away_players: i64,
+    ) -> FrameQualitySample {
+        FrameQualitySample {
+            timestamp_ms,
+            period_id: 1,
+            status_alive,
+            ball_x: ball.map(|value| value.0),
+            ball_y: ball.map(|value| value.1),
+            home_players,
+            away_players,
+            home_mean_x: Some(-10.0),
+            away_mean_x: Some(10.0),
+        }
+    }
+
+    #[test]
+    fn live_missing_counts_are_distinct_from_the_sync_gate() {
+        let mut accumulator = FrameQualityAccumulator::default();
+        for index in 0..302 {
+            accumulator.push(&frame(index * 100, true, Some((0.0, 0.0)), 6, 11), true);
+        }
+        let missing_home_sec = seconds(accumulator.missing_home_alive_frames, 10.0);
+        assert_eq!(missing_home_sec, 30.2);
+        assert!(missing_home_sec > LIVE_MISSING_SYNC_GATE_SEC);
+        assert_eq!(accumulator.missing_ball_frames, 0);
+    }
+
+    #[test]
+    fn kickoff_and_ball_speed_thresholds_match_databallpy() {
+        let mut accumulator = FrameQualityAccumulator::default();
+        accumulator.push(&frame(0, true, Some((0.0, 0.0)), 11, 11), true);
+        accumulator.push(&frame(100, true, Some((5.0, 0.0)), 11, 11), true);
+        accumulator.push(&frame(200, true, Some((10.1, 0.0)), 11, 11), true);
+
+        assert_eq!(accumulator.kickoff_periods_checked, 1);
+        assert_eq!(accumulator.kickoff_periods_near_center, 1);
+        assert_eq!(accumulator.ball_speed_frames, 2);
+        assert_eq!(accumulator.invalid_ball_speed_frames, 2);
+    }
+
+    #[test]
+    fn stored_quality_report_blocks_sync_after_thirty_seconds_without_seven_players() {
+        let db = DuckDb::new();
+        db.connect(":memory:").unwrap();
+        db.init_schema().unwrap();
+        db.begin_provider_dataset(NewProviderDataset {
+            project_id: "project",
+            dataset_id: "dataset",
+            kind: ProviderBundleKind::OptaMatchTgv10,
+            match_id: Some("match"),
+            frame_rate: 10.0,
+            archive_path: "sources.zip",
+            manifest_json: "{}",
+        })
+        .unwrap();
+        db.insert_provider_metadata(
+            "project",
+            "dataset",
+            &[
+                ProviderTeamMetadata {
+                    team_id: "home".to_string(),
+                    side: "Home".to_string(),
+                    name: Some("Home".to_string()),
+                },
+                ProviderTeamMetadata {
+                    team_id: "away".to_string(),
+                    side: "Away".to_string(),
+                    name: Some("Away".to_string()),
+                },
+            ],
+            &[],
+        )
+        .unwrap();
+
+        let frames = (0..302)
+            .map(|frame_id| {
+                let mut players = (0..6)
+                    .map(|index| ProviderPlayerSample {
+                        player_id: format!("home-{index}"),
+                        team_id: "home".to_string(),
+                        jersey: Some(index),
+                        is_goalkeeper: index == 0,
+                        x: -10.0,
+                        y: index as f64,
+                    })
+                    .collect::<Vec<_>>();
+                players.extend((0..11).map(|index| ProviderPlayerSample {
+                    player_id: format!("away-{index}"),
+                    team_id: "away".to_string(),
+                    jersey: Some(index),
+                    is_goalkeeper: index == 0,
+                    x: 10.0,
+                    y: index as f64,
+                }));
+                ProviderFrameSample {
+                    frame_id,
+                    provider_frame_id: frame_id.to_string(),
+                    timestamp_ms: frame_id * 100,
+                    absolute_timestamp_ms: None,
+                    period_id: 1,
+                    period_time_ms: frame_id * 100,
+                    ball_status: Some("alive".to_string()),
+                    ball_possession: Some("home".to_string()),
+                    is_gap_fill: false,
+                    players,
+                    ball: Some(BallPosition {
+                        x: 0.0,
+                        y: 0.0,
+                        z: Some(0.0),
+                    }),
+                }
+            })
+            .collect::<Vec<_>>();
+        db.append_provider_frames("project", "dataset", &frames)
+            .unwrap();
+
+        let report = db
+            .compute_and_store_provider_quality("project", "dataset", 10.0)
+            .unwrap();
+        assert_eq!(report.alive_home_under_seven_sec, 30.2);
+        assert!(!report.synchronization_allowed);
+        assert_eq!(report.ball_missing_pct_alive, 0.0);
+
+        let diagnostics = db
+            .activate_provider_dataset(
+                "project",
+                "dataset",
+                ProviderBundleKind::OptaMatchTgv10,
+                Vec::new(),
+                report.warnings.clone(),
+            )
+            .unwrap();
+        assert_eq!(
+            diagnostics.quality.as_ref(),
+            Some(&report),
+            "the activation diagnostics must retain the exact gated QC report"
+        );
+    }
+}

@@ -293,9 +293,95 @@ async getFrameAtTimestamp(projectId: string, timestamp: number) : Promise<Result
     else return { status: "error", error: e  as any };
 }
 },
-async loadImportedTrackingData(projectId: string) : Promise<Result<TrackingFrame[], AppError>> {
+/**
+ * Time span and frame count of the active tracking dataset.
+ * 
+ * Consumers that only need the match extent read this instead of loading
+ * frames, so opening a project no longer scales with match length.
+ */
+async loadTrackingExtent(projectId: string) : Promise<Result<TrackingExtent | null, AppError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("load_imported_tracking_data", { projectId }) };
+    return { status: "ok", data: await TAURI_INVOKE("load_tracking_extent", { projectId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Tracking frames covering a bounded time range, plus the neighbouring frames
+ * needed to interpolate across the window edges.
+ */
+async loadTrackingWindow(projectId: string, startTimestamp: number, endTimestamp: number) : Promise<Result<TrackingWindow, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("load_tracking_window", { projectId, startTimestamp, endTimestamp }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Distinct players in the active tracking dataset.
+ */
+async loadTrackedPlayers(projectId: string) : Promise<Result<TrackedPlayer[], AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("load_tracked_players", { projectId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Every recorded position of one player, for heatmaps.
+ */
+async loadPlayerTrack(projectId: string, teamId: string, playerId: string) : Promise<Result<TrackedPlayerPoint[], AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("load_player_track", { projectId, teamId, playerId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Goalkeeper identities derived from the whole dataset.
+ */
+async loadTrackedGoalkeepers(projectId: string) : Promise<Result<TrackedGoalkeepers, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("load_tracked_goalkeepers", { projectId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Legacy CSV frames that carry event attributes. Empty for native datasets,
+ * whose events come from `load_active_provider_analysis_data`.
+ */
+async loadLegacyEventFrames(projectId: string) : Promise<Result<TrackingFrame[], AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("load_legacy_event_frames", { projectId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Log dataset and AI-isolation diagnostics.
+ * 
+ * These scan whole tables and are not needed to draw a frame, so the frontend
+ * calls this only after the first tracking window is resident — on a real
+ * 25 Hz project the AI-row scan alone cost ~2 s of the project-open path.
+ */
+async logTrackingDiagnostics(projectId: string) : Promise<Result<null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("log_tracking_diagnostics", { projectId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async loadActiveProviderAnalysisData(projectId: string) : Promise<Result<ProviderAnalysisData | null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("load_active_provider_analysis_data", { projectId }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -320,6 +406,30 @@ async computeTeamDistanceTimeline(projectId: string) : Promise<Result<TeamDistan
 async computeTrackingQc(projectId: string) : Promise<Result<TrackingQcReport, AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("compute_tracking_qc", { projectId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async preflightProviderBundle(paths: string[]) : Promise<Result<ProviderBundlePreflight, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("preflight_provider_bundle", { paths }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async cancelProviderImport(datasetId: string) : Promise<Result<boolean, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("cancel_provider_import", { datasetId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async importProviderBundle(project: Project, paths: string[], identityResolutions: ProviderIdentityResolution[]) : Promise<Result<ProviderImportResult, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("import_provider_bundle", { project, paths, identityResolutions }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -426,6 +536,20 @@ async detectDataGaps(projectId: string) : Promise<Result<GapInterval[], AppError
 async exportFusedData(projectDir: string, outputPath: string, videoFps: number) : Promise<Result<null, AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("export_fused_data", { projectDir, outputPath, videoFps }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Export the active native provider projection as CSV or JSON.
+ * 
+ * Tracking and event exports share the same conversion contract used for
+ * automatic project-root CSV materialization after a raw provider import.
+ */
+async exportProviderData(projectDir: string, outputPath: string, kind: ProviderExportKind) : Promise<Result<ProviderExportFile, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("export_provider_data", { projectDir, outputPath, kind }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -967,7 +1091,7 @@ export type Annotation = { id: string; projectId: string; category: string; subc
 /**
  * Application-wide error type for Tauri commands
  */
-export type AppError = { type: "Database"; message: string } | { type: "FileNotFound"; message: string } | { type: "InvalidFormat"; message: string } | { type: "ParseError"; message: string } | { type: "Io"; message: string } | { type: "Validation"; message: string } | { type: "NotFound"; message: string } | { type: "Internal"; message: string } | { type: "Sidecar"; message: string } | { type: "SidecarProtocol"; message: string } | { type: "SidecarBackpressure"; message: string }
+export type AppError = { type: "Database"; message: string } | { type: "FileNotFound"; message: string } | { type: "InvalidFormat"; message: string } | { type: "ParseError"; message: string } | { type: "Io"; message: string } | { type: "Validation"; message: string } | { type: "Cancelled"; message: string } | { type: "NotFound"; message: string } | { type: "Internal"; message: string } | { type: "Sidecar"; message: string } | { type: "SidecarProtocol"; message: string } | { type: "SidecarBackpressure"; message: string }
 /**
  * Application preferences that persist to disk.
  * Only contains settings that should be saved between sessions.
@@ -1218,6 +1342,20 @@ keywords: string | null;
  * Add this back to get original absolute timestamps (e.g., for export).
  */
 trackingEpoch: number }
+export type ProviderAnalysisData = { teams: ProviderAnalysisTeam[]; players: ProviderAnalysisPlayer[]; events: ProviderAnalysisEvent[] }
+export type ProviderAnalysisEvent = { eventId: string; eventType: string; frameId: number | null; timestamp: number; x: number; y: number; teamId: string | null; teamSide: string | null; playerId: string | null }
+export type ProviderAnalysisPlayer = { playerId: string; teamId: string; side: string; name: string | null; jersey: number | null }
+export type ProviderAnalysisTeam = { teamId: string; side: string; name: string | null }
+export type ProviderBundleKind = "canonical_csv" | "opta_f24_tracab_25" | "opta_match_tgv_10" | "opta_match_tgv_25"
+export type ProviderBundlePreflight = { kind: ProviderBundleKind; matchId: string | null; homeTeam: string | null; awayTeam: string | null; matchDate: string | null; frameRate: number; files: ProviderFileSummary[]; warnings: string[]; automaticIdentityMatches: number; identityCandidates: ProviderIdentityCandidate[] }
+export type ProviderExportFile = { kind: ProviderExportKind; path: string; format: string; rowCount: number; sizeBytes: number; sha256: string; schemaVersion: string }
+export type ProviderExportKind = "tracking" | "events"
+export type ProviderFileSummary = { name: string; sizeBytes: number }
+export type ProviderIdentityCandidate = { identityLinkId: string; leftPlayerId: string; leftName: string | null; leftJersey: number | null; leftTeamId: string; rightPlayerId: string; rightName: string | null; rightJersey: number | null; rightTeamId: string; method: string; confidence: number | null; status: string }
+export type ProviderIdentityResolution = { leftPlayerId: string; rightPlayerId: string | null }
+export type ProviderImportDiagnostics = { datasetId: string; kind: ProviderBundleKind; rawEventCount: number; canonicalEventCount: number; databallpyEventCount: number; canonicalEventCounts: Partial<{ [key in string]: number }>; synchronizedEventCount: number; averageSyncConfidence: number | null; frameCount: number; playerRowCount: number; ballFrameCount: number; quality: ProviderQualityReport | null; unmappedEventTypes: string[]; warnings: string[] }
+export type ProviderImportResult = { imported: boolean; diagnostics: ProviderImportDiagnostics; exports: ProviderExportFile[] }
+export type ProviderQualityReport = { thresholdsVersion: string; evaluatedFrameCount: number; evaluatedAliveFrameCount: number; ballMissingPctAlive: number; longestBallMissingSecAlive: number; ballSpeedInvalidPctAlive: number; longestBallSpeedInvalidSecAlive: number; playersOverSpeedThreshold: number; playersWithLongTrackingGap: number; longestPlayerTrackingGapSec: number; aliveHomeUnderSevenSec: number; aliveAwayUnderSevenSec: number; aliveBallMissingSec: number; kickoffPeriodsChecked: number; kickoffPeriodsNearCenter: number; synchronizationAllowed: boolean; warnings: string[] }
 export type ProxyStatus = { 
 /**
  * The clip's true (source) pixel dimensions — the coordinate space the
@@ -1287,6 +1425,25 @@ export type TeamDistanceTimeSeries = { teamId: string; minute: number; distanceK
 export type TrackedDetection = { trackId: number | null; cls: string; bbox: [number, number, number, number]; conf: number; team: number | null }
 export type TrackedFrame = { frameIdx: number; tsMs: number; detections: TrackedDetection[] }
 /**
+ * Goalkeeper identities derived from the whole dataset.
+ */
+export type TrackedGoalkeepers = { homePlayerId: string | null; awayPlayerId: string | null }
+/**
+ * A player that appears in the active tracking dataset.
+ */
+export type TrackedPlayer = { playerId: string; teamId: string }
+/**
+ * One sampled position of a single player, used by heatmaps.
+ */
+export type TrackedPlayerPoint = { timestamp: number; x: number; y: number }
+/**
+ * Time span and size of the active tracking dataset.
+ * 
+ * Consumers that only need "how long is this match" (sync controls, frame
+ * counters) read this instead of holding every frame in the webview.
+ */
+export type TrackingExtent = { startTimestamp: number; endTimestamp: number; frameCount: number }
+/**
  * A single tracking frame with all positions
  */
 export type TrackingFrame = (Partial<{ [key in string]: string }>) & { frameId: number; timestamp: number; players: PlayerPosition[]; ball: BallPosition | null }
@@ -1319,6 +1476,14 @@ duplicateTimestamps: number;
  * Inter-frame intervals longer than 1.5× the median (dropped samples / gaps).
  */
 gapCount: number; largestGapSec: number; minX: number; maxX: number; minY: number; maxY: number; players: PlayerQcRow[] }
+/**
+ * A bounded slice of tracking frames plus the extent it was cut from.
+ * 
+ * `frames` covers the requested range and, when they exist, the frames
+ * immediately outside it, so interpolation at a window edge never needs a
+ * second round trip.
+ */
+export type TrackingWindow = { frames: TrackingFrame[]; requestedStart: number; requestedEnd: number; extent: TrackingExtent | null }
 /**
  * Input for updating an existing annotation
  */

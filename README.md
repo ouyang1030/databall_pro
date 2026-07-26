@@ -15,6 +15,10 @@ This application is designed to bridge the gap between qualitative video analysi
 - **Timeline Interface**: Visual annotation timeline with drag-and-drop editing, duration adjustments, and keyboard shortcuts.
 - **Quick Annotation**: One-key shortcuts for rapid event tagging during playback.
 
+### ✏️ Telestration
+
+- **Broadcast Analysis Graphics**: Draw arrows, halos, linked rings, zones, formations, man-marking, vision cones, measurements, text, and timers; bind supported effects to AI-tracked players, create freeze-frame holds, and burn the result into video exports.
+
 ### 🔴 Live Match Capture & Annotation
 
 - **Local & Network Streams**: Connect directly to capture cards/webcams or network stream URLs (RTSP, HTTP).
@@ -23,11 +27,11 @@ This application is designed to bridge the gap between qualitative video analysi
 
 ### 📍 Tracking Data Integration (Quantitative)
 
-- **Multi-Format Import**: Native support for **Metrica Sports**, **SkillCorner**, and generic CSV tracking data formats.
-- **2D Pitch Visualization**: Synchronized 2D tactical view rendering player positions alongside video.
-- **Live Tactical Overlays**: On-pitch overlays computed every frame from the coordinates — **Formation detection** (e.g. `4-3-3`, re-detected over a sliding window so it tracks the phase of play), a **Defensive Marking Network** (man / zonal / free with stable team sides), **Convex Hull** team shape & area, **Voronoi** space control, and **velocity trails**. Tactical overlays fade out while the ball is dead and resume on the restart.
+- **Multi-Format Import**: Rust-native support for processed CSV (Metrica, SkillCorner, databallpy), **Opta F24/F7 + 25 Hz TRACAB**, and **Opta Match XML + 10/25 Hz TGV**, with bundle preflight and quality validation.
+- **2D Pitch Visualization**: Synchronized tactical view with trustworthy jersey numbers displayed inside player markers.
+- **Live Tactical Overlays**: Real-time velocity trails, Voronoi space control, convex hulls and team dimensions, team centers, phase-aware formation detection, and a stabilized man/zonal/free marking network; formation and marking overlays fade during dead-ball phases.
 - **Automatic Synchronization**: Tools to align video time with tracking data timestamps using visual cues (kickoff, etc.).
-- **Physical Metrics**: Real-time calculation of **Velocity**, **Distance Covered**, **Acceleration**, and **Metabolic Power** using a Rust-based backend.
+- **Physical Metrics**: Rust-based **Velocity**, **Distance Covered**,and **Acceleration**, with sortable player/team columns and a centered, color-coded five-zone speed legend.
 
 ### 📊 Advanced Analysis Tools
 
@@ -39,8 +43,8 @@ This application is designed to bridge the gap between qualitative video analysi
   - **Sankey Diagram**: Trace chronological state transitions and event flows throughout the match to identify tactical patterns and sequential dependencies.
   - Interactive nodes and links with high-resolution export (PNG/SVG) capabilities.
 - **Event Distribution**: Plot primary events (`pass`, `shot`, `dribble`, `tackle`) on a schematic pitch, colored by type with per-type frequencies. Events are attributed to the correct team via possession (passes/dribbles) or attacking direction (shots), with Team/Category/Subcategory/Label filters and an interactive legend.
-- **Reliability Analysis**: Built-in **Cohen's Kappa** calculator to verify inter-rater reliability between annotators.
-- **Data Export**: Export fused datasets (Video Events + Derived Physical Metrics) to CSV/JSON for external analysis (Python/R).
+- **Reliability Analysis**: **Cohen's κ** for two raters and **Fleiss' κ** for multiple raters, with bootstrap confidence intervals, confusion matrix, observed agreement, PABAK/prevalence/bias diagnostics, and temporal IoU.
+- **Data Export**: Export fused datasets (Video Events + Derived annotations + Tracking data) to CSV/JSON for external analysis (Python/R).
 
 ## Technology Stack
 

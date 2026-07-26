@@ -1,8 +1,16 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { DataExportDialog } from './DataExportDialog'
-import { vi, describe, it, expect } from 'vitest'
+import { vi, describe, it, expect, beforeEach } from 'vitest'
 import { mockProject } from '@/test/mocks'
 import { save } from '@tauri-apps/plugin-dialog'
+
+const trackingStoreState = vi.hoisted(() => ({
+  providerAnalysis: null as null | {
+    teams: never[]
+    players: never[]
+    events: never[]
+  },
+}))
 
 // Mock Project Store
 vi.mock('@/shared/stores/projectStore', () => ({
@@ -17,6 +25,10 @@ vi.mock('@/shared/stores/projectStore', () => ({
   ),
 }))
 
+vi.mock('@/shared/stores/trackingStore', () => ({
+  useTrackingStore: vi.fn(selector => selector(trackingStoreState)),
+}))
+
 import { commands } from '@/lib/tauri-bindings'
 
 // Mock Tauri Commands
@@ -26,6 +38,7 @@ vi.mock('@/lib/tauri-bindings', () => ({
     exportAnnotationsOnly: vi
       .fn()
       .mockResolvedValue({ status: 'ok', data: null }),
+    exportProviderData: vi.fn().mockResolvedValue({ status: 'ok', data: null }),
   },
 }))
 
@@ -35,6 +48,50 @@ vi.mock('@tauri-apps/plugin-dialog', () => ({
 }))
 
 describe('DataExportDialog', () => {
+  beforeEach(() => {
+    trackingStoreState.providerAnalysis = null
+    vi.clearAllMocks()
+  })
+
+  it('shows only fused and annotation formats for a legacy CSV project', async () => {
+    render(<DataExportDialog open={true} onOpenChange={vi.fn()} />)
+
+    const formatSelect = screen.getAllByRole('combobox')[0]
+    if (!formatSelect) throw new Error('Format select not found')
+    fireEvent.click(formatSelect)
+
+    const options = await screen.findAllByRole('option')
+    expect(options).toHaveLength(2)
+    expect(options[0]).toHaveTextContent('Fused Data')
+    expect(options[1]).toHaveTextContent('Annotations Only')
+    expect(screen.queryByText('Event Data')).not.toBeInTheDocument()
+    expect(
+      screen.queryByText('Processed Provider Tracking')
+    ).not.toBeInTheDocument()
+  })
+
+  it('adds event data for an active native provider dataset', async () => {
+    trackingStoreState.providerAnalysis = {
+      teams: [],
+      players: [],
+      events: [],
+    }
+    render(<DataExportDialog open={true} onOpenChange={vi.fn()} />)
+
+    const formatSelect = screen.getAllByRole('combobox')[0]
+    if (!formatSelect) throw new Error('Format select not found')
+    fireEvent.click(formatSelect)
+
+    const options = await screen.findAllByRole('option')
+    expect(options).toHaveLength(3)
+    expect(options[0]).toHaveTextContent('Fused Data')
+    expect(options[1]).toHaveTextContent('Event Data')
+    expect(options[2]).toHaveTextContent('Annotations Only')
+    expect(
+      screen.queryByText('Processed Provider Tracking')
+    ).not.toBeInTheDocument()
+  })
+
   it('renders and triggers export', async () => {
     const onOpenChange = vi.fn()
     render(<DataExportDialog open={true} onOpenChange={onOpenChange} />)

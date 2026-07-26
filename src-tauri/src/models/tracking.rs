@@ -33,6 +33,57 @@ pub struct TrackingFrame {
     pub attributes: std::collections::HashMap<String, String>,
 }
 
+/// Time span and size of the active tracking dataset.
+///
+/// Consumers that only need "how long is this match" (sync controls, frame
+/// counters) read this instead of holding every frame in the webview.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackingExtent {
+    pub start_timestamp: f64,
+    pub end_timestamp: f64,
+    pub frame_count: i64,
+}
+
+/// A bounded slice of tracking frames plus the extent it was cut from.
+///
+/// `frames` covers the requested range and, when they exist, the frames
+/// immediately outside it, so interpolation at a window edge never needs a
+/// second round trip.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackingWindow {
+    pub frames: Vec<TrackingFrame>,
+    pub requested_start: f64,
+    pub requested_end: f64,
+    pub extent: Option<TrackingExtent>,
+}
+
+/// A player that appears in the active tracking dataset.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackedPlayer {
+    pub player_id: String,
+    pub team_id: String,
+}
+
+/// One sampled position of a single player, used by heatmaps.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackedPlayerPoint {
+    pub timestamp: f64,
+    pub x: f64,
+    pub y: f64,
+}
+
+/// Goalkeeper identities derived from the whole dataset.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackedGoalkeepers {
+    pub home_player_id: Option<String>,
+    pub away_player_id: Option<String>,
+}
+
 /// Physical metrics computed per player from tracking data
 /// Speed zones (km/h): Walk 0-7, Jog 7-14, Run 14-20, HSR 20-25, Sprint >25
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]

@@ -7,8 +7,10 @@ mod annotation;
 pub mod calibration;
 pub mod code_window;
 mod project;
+mod provider;
 mod tracking;
 
 pub use annotation::*;
 pub use project::*;
+pub use provider::*;
 pub use tracking::*;

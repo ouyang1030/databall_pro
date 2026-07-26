@@ -97,7 +97,7 @@ export async function loadProjectFromDir(
     const {
       reset: resetTracking,
       initFromProject,
-      loadFullTrackingData,
+      loadTrackingData,
     } = useTrackingStore.getState()
     resetTracking()
     initFromProject(project)
@@ -109,7 +109,7 @@ export async function loadProjectFromDir(
     clearAnnotations()
     await loadAnnotations(projectDir, project.id)
 
-    await loadFullTrackingData()
+    await loadTrackingData()
 
     emitProjectChanged({ projectDir })
     return { status: 'opened', project }

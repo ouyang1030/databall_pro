@@ -17,14 +17,20 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { useTrackingStore } from '@/shared/stores/trackingStore'
+import { useProjectStore } from '@/shared/stores/projectStore'
+import { commands, type TrackingFrame } from '@/shared/types'
 import { useAnnotationTimeFilter } from '../hooks/useAnnotationTimeFilter'
 import { AnnotationFilterSelects } from './AnnotationFilterSelects'
 import { findEventInFrame, type EventType } from '../utils/eventAttribution'
+import { providerPlayerLabel, providerTeamLabel } from '../utils/providerLabels'
 
 interface EventDistributionDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
 }
+
+/** Stable empty list so memo deps keep a constant identity while loading. */
+const EMPTY_FRAMES: TrackingFrame[] = []
 
 const EVENT_COLORS: Record<EventType, string> = {
   pass: '#3B82F6', // Blue 500
@@ -41,7 +47,21 @@ interface ParsedEvent {
   x: number
   y: number
   teamId: string
+  teamName: string
   playerId?: string
+  playerName?: string
+}
+
+function displayedEventType(eventType: string): EventType | null {
+  if (
+    eventType === 'pass' ||
+    eventType === 'shot' ||
+    eventType === 'dribble' ||
+    eventType === 'tackle'
+  ) {
+    return eventType
+  }
+  return eventType === 'own_goal' ? 'shot' : null
 }
 
 function formatTimecode(seconds: number): string {
@@ -59,14 +79,43 @@ export function EventDistributionDialog({
   const { t } = useTranslation()
 
   // Store data
-  const frames = useTrackingStore(state => state.frames)
+  const trackedPlayers = useTrackingStore(state => state.trackedPlayers)
   const hasData = useTrackingStore(state => state.hasData)
   const isLoading = useTrackingStore(state => state.isLoading)
+  const providerAnalysis = useTrackingStore(state => state.providerAnalysis)
 
   // Filters
   const [teamFilter, setTeamFilter] = useState<'all' | 'home' | 'away'>('all')
   const annotationFilter = useAnnotationTimeFilter()
   const { computeTimeRanges, resetFilters } = annotationFilter
+
+  // Pre-provider CSV projects keep their events as frame attributes. Those
+  // frames are sparse, so they are fetched on demand instead of requiring the
+  // whole match to be resident; native datasets return an empty list and use
+  // `providerAnalysis.events` below.
+  const [legacyCache, setLegacyCache] = useState<{
+    loaded: boolean
+    frames: TrackingFrame[]
+  }>({ loaded: false, frames: EMPTY_FRAMES })
+  const legacyEventFrames = providerAnalysis ? EMPTY_FRAMES : legacyCache.frames
+  const isLegacyLoading = open && !providerAnalysis && !legacyCache.loaded
+
+  useEffect(() => {
+    if (!open || providerAnalysis) return
+    const projectId = useProjectStore.getState().currentProject?.id
+    if (!projectId) return
+    let cancelled = false
+    void commands.loadLegacyEventFrames(projectId).then(result => {
+      if (cancelled) return
+      setLegacyCache({
+        loaded: true,
+        frames: result.status === 'ok' ? result.data : EMPTY_FRAMES,
+      })
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [open, providerAnalysis])
 
   // Legend toggles
   const [visibleEvents, setVisibleEvents] = useState<
@@ -85,18 +134,11 @@ export function EventDistributionDialog({
     y: number
   } | null>(null)
 
-  // Derive unique team IDs
-  const teamIds = useMemo(() => {
-    const ids = new Set<string>()
-    for (const f of frames) {
-      if (f.players) {
-        for (const p of f.players) {
-          ids.add(p.teamId)
-        }
-      }
-    }
-    return [...ids].sort()
-  }, [frames])
+  // Derive unique team IDs from the dataset roster rather than resident frames.
+  const teamIds = useMemo(
+    () => [...new Set(trackedPlayers.map(player => player.teamId))].sort(),
+    [trackedPlayers]
+  )
 
   const homeTeam = useMemo(() => {
     return (
@@ -113,6 +155,8 @@ export function EventDistributionDialog({
       'Away'
     )
   }, [teamIds])
+  const homeTeamName = providerTeamLabel(providerAnalysis, homeTeam)
+  const awayTeamName = providerTeamLabel(providerAnalysis, awayTeam)
 
   // Reset filters and local state when dialog closes
   useEffect(() => {
@@ -132,8 +176,8 @@ export function EventDistributionDialog({
 
   // Pre-calculate event and player attribute keys once to optimize performance on large datasets
   const schema = useMemo(() => {
-    if (frames.length === 0) return null
-    const firstFrame = frames[0]
+    if (legacyEventFrames.length === 0) return null
+    const firstFrame = legacyEventFrames[0]
     if (!firstFrame) return null
     const frameObj = firstFrame as unknown as Record<string, unknown>
 
@@ -200,16 +244,50 @@ export function EventDistributionDialog({
     }
 
     return { eventKey, playerAttrKeys, otherAttrKeys }
-  }, [frames])
+  }, [legacyEventFrames])
 
   // Extract all event points from frames within scope
   const events = useMemo(() => {
-    if (!hasData || frames.length === 0 || !schema) return []
+    if (!hasData) return []
     const timeRanges = computeTimeRanges()
+
+    if (providerAnalysis) {
+      return providerAnalysis.events.flatMap(event => {
+        const type = displayedEventType(event.eventType)
+        if (!type) return []
+        if (
+          timeRanges &&
+          !timeRanges.some(
+            ([start, end]) => event.timestamp >= start && event.timestamp <= end
+          )
+        ) {
+          return []
+        }
+        const teamId = event.teamSide ?? event.teamId ?? 'Unknown'
+        return [
+          {
+            id: event.eventId,
+            frameId: event.frameId ?? -1,
+            timestamp: event.timestamp,
+            type,
+            x: event.x,
+            y: event.y,
+            teamId,
+            teamName: providerTeamLabel(providerAnalysis, teamId),
+            playerId: event.playerId ?? undefined,
+            playerName: event.playerId
+              ? providerPlayerLabel(providerAnalysis, event.playerId)
+              : undefined,
+          },
+        ]
+      })
+    }
+
+    if (!schema) return []
     const list: ParsedEvent[] = []
     const { eventKey, playerAttrKeys, otherAttrKeys } = schema
 
-    for (const f of frames) {
+    for (const f of legacyEventFrames) {
       if (timeRanges) {
         const inRange = timeRanges.some(
           ([start, end]) => f.timestamp >= start && f.timestamp <= end
@@ -232,12 +310,14 @@ export function EventDistributionDialog({
           x: eventData.x,
           y: eventData.y,
           teamId: eventData.teamId,
+          teamName: eventData.teamId,
           playerId: eventData.playerId,
+          playerName: eventData.playerId,
         })
       }
     }
     return list
-  }, [frames, hasData, computeTimeRanges, schema])
+  }, [legacyEventFrames, hasData, computeTimeRanges, schema, providerAnalysis])
 
   // Filter events by team
   const filteredEvents = useMemo(() => {
@@ -301,7 +381,7 @@ export function EventDistributionDialog({
           </DialogDescription>
         </DialogHeader>
 
-        {isLoading ? (
+        {isLoading || isLegacyLoading ? (
           <div className="flex flex-col items-center justify-center py-20 text-muted-foreground gap-2">
             <Loader2 className="h-6 w-6 animate-spin" />
             <span>
@@ -342,8 +422,8 @@ export function EventDistributionDialog({
                     <SelectItem value="all">
                       {t('analysis.eventDistribution.allTeams', 'All Teams')}
                     </SelectItem>
-                    <SelectItem value="home">{homeTeam}</SelectItem>
-                    <SelectItem value="away">{awayTeam}</SelectItem>
+                    <SelectItem value="home">{homeTeamName}</SelectItem>
+                    <SelectItem value="away">{awayTeamName}</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -559,7 +639,7 @@ export function EventDistributionDialog({
                       {t('analysis.eventDistribution.team', 'Team')}:
                     </span>{' '}
                     <span className="font-medium text-foreground">
-                      {hoveredEvent.event.teamId}
+                      {hoveredEvent.event.teamName}
                     </span>
                   </div>
                   {hoveredEvent.event.playerId && (
@@ -568,7 +648,8 @@ export function EventDistributionDialog({
                         {t('analysis.eventDistribution.player', 'Player')}:
                       </span>{' '}
                       <span className="font-medium text-foreground">
-                        {hoveredEvent.event.playerId}
+                        {hoveredEvent.event.playerName ??
+                          hoveredEvent.event.playerId}
                       </span>
                     </div>
                   )}
