@@ -1,8 +1,18 @@
 import { appDataDir, join } from '@tauri-apps/api/path'
 import { mkdir, writeFile } from '@tauri-apps/plugin-fs'
+import { PITCH_EXPORT_HEIGHT, PITCH_EXPORT_WIDTH } from './exportRaster'
 
-export const PITCH_ANIMATION_WIDTH = 1356
-export const PITCH_ANIMATION_HEIGHT = 912
+/**
+ * Thrown when the caller aborts an export. Distinguishing it from a genuine
+ * failure is what lets the UI stay silent about a cancellation the user asked
+ * for, instead of reporting it as an error.
+ */
+export class PitchAnimationCancelledError extends Error {
+  constructor() {
+    super('Pitch animation export cancelled')
+    this.name = 'PitchAnimationCancelledError'
+  }
+}
 
 export interface AnimationTimeRange {
   startTime: number
@@ -34,6 +44,8 @@ export interface AnimationFrameOptions {
   afterSec: number
   fps: number
   onProgress?: (progress: AnimationRenderProgress) => void
+  /** Aborts the render loop between frames. */
+  signal?: AbortSignal
 }
 
 /**
@@ -99,13 +111,24 @@ export async function makePitchAnimationFrameDir(): Promise<string> {
 /**
  * Render and persist one frame at a time. No RGBA frame array is retained:
  * peak memory is bounded by the current Konva canvas and encoded PNG.
+ *
+ * A full-length export is hundreds of frames of synchronous scene rendering, so
+ * `options.signal` is checked once per frame: the loop is the only place long
+ * enough to be worth interrupting.
  */
 export async function writePitchAnimationFrames(
   renderFrameAtTime: (time: number) => HTMLCanvasElement | null,
   options: AnimationFrameOptions
 ): Promise<AnimationFrameSequence> {
-  const { currentTime, maxDuration, beforeSec, afterSec, fps, onProgress } =
-    options
+  const {
+    currentTime,
+    maxDuration,
+    beforeSec,
+    afterSec,
+    fps,
+    onProgress,
+    signal,
+  } = options
   const timeRange = computeTimeRange(
     currentTime,
     maxDuration,
@@ -121,6 +144,9 @@ export async function writePitchAnimationFrames(
   await mkdir(frameDir, { recursive: true })
 
   for (let frameIndex = 0; frameIndex < frameCount; frameIndex++) {
+    if (signal?.aborted) {
+      throw new PitchAnimationCancelledError()
+    }
     const targetTime = Math.min(
       timeRange.endTime,
       timeRange.startTime + frameIndex / fps
@@ -130,8 +156,8 @@ export async function writePitchAnimationFrames(
       throw new Error(`Failed to render pitch animation frame ${frameIndex}`)
     }
     if (
-      canvas.width !== PITCH_ANIMATION_WIDTH ||
-      canvas.height !== PITCH_ANIMATION_HEIGHT
+      canvas.width !== PITCH_EXPORT_WIDTH ||
+      canvas.height !== PITCH_EXPORT_HEIGHT
     ) {
       throw new Error(
         `Unexpected pitch frame size ${canvas.width}x${canvas.height}`

@@ -292,6 +292,21 @@ async loadTrackingExtent(projectId: string) : Promise<Result<TrackingExtent | nu
 }
 },
 /**
+ * Whether this project's only tracking data predates the provider pipeline.
+ * 
+ * True means the Pitch is blank because the rows cannot be read, not because
+ * nothing was ever imported — a distinction the user needs, since only the
+ * former is fixed by re-importing the source files.
+ */
+async hasUnreadablePrePipelineTracking(projectId: string) : Promise<Result<boolean, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("has_unreadable_pre_pipeline_tracking", { projectId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Tracking frames covering a bounded time range, plus the neighbouring frames
  * needed to interpolate across the window edges.
  */
@@ -1338,7 +1353,13 @@ export type ProviderAnalysisEvent = { eventId: string; eventType: string; frameI
 export type ProviderAnalysisPlayer = { playerId: string; teamId: string; side: string; name: string | null; jersey: number | null }
 export type ProviderAnalysisTeam = { teamId: string; side: string; name: string | null }
 export type ProviderBundleKind = "canonical_csv" | "opta_f24_tracab_25" | "opta_match_tgv_10" | "opta_match_tgv_25"
-export type ProviderBundlePreflight = { kind: ProviderBundleKind; matchId: string | null; homeTeam: string | null; awayTeam: string | null; matchDate: string | null; frameRate: number; files: ProviderFileSummary[]; warnings: string[]; automaticIdentityMatches: number; identityCandidates: ProviderIdentityCandidate[] }
+export type ProviderBundlePreflight = { kind: ProviderBundleKind; matchId: string | null; homeTeam: string | null; awayTeam: string | null; matchDate: string | null; frameRate: number; files: ProviderFileSummary[]; warnings: string[]; automaticIdentityMatches: number; identityCandidates: ProviderIdentityCandidate[]; 
+/**
+ * When `kind` is `CanonicalCsv`, an optional hint describing the CSV's
+ * origin (e.g. `"databallpy"`) so the UI can display a more specific label
+ * without changing the import pipeline.
+ */
+csvSourceHint: string | null }
 export type ProviderExportFile = { kind: ProviderExportKind; path: string; format: string; rowCount: number; sizeBytes: number; sha256: string; schemaVersion: string }
 export type ProviderExportKind = "tracking" | "events"
 export type ProviderFileSummary = { name: string; sizeBytes: number }

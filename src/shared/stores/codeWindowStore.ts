@@ -2,7 +2,17 @@ import { create } from 'zustand'
 import { devtools } from 'zustand/middleware'
 import { commands } from '@/lib/bindings'
 import type { CodeButton, CodeWindowLayout } from '@/lib/bindings'
+import i18n from '@/i18n/config'
 import { logger } from '@/lib/logger'
+
+/**
+ * Labels a duplicated button. Re-copying an already-copied button re-uses the
+ * one suffix rather than stacking `(copy) (copy) (copy)`.
+ */
+function copiedLabel(label: string): string {
+  const suffix = i18n.t('codeWindow.copySuffix')
+  return label.endsWith(suffix) ? label : `${label}${suffix}`
+}
 
 interface CodeWindowState {
   layout: CodeWindowLayout | null
@@ -203,7 +213,7 @@ export const useCodeWindowStore = create<CodeWindowState & CodeWindowActions>()(
           id: crypto.randomUUID(),
           x: Math.min(original.x + 3, 95),
           y: Math.min(original.y + 3, 95),
-          label: `${original.label} (copy)`,
+          label: copiedLabel(original.label),
         }
 
         set({
@@ -238,7 +248,7 @@ export const useCodeWindowStore = create<CodeWindowState & CodeWindowActions>()(
           id: crypto.randomUUID(),
           x: Math.min(b.x + OFFSET, 100 - b.width),
           y: Math.min(b.y + OFFSET, 100 - b.height),
-          label: `${b.label} (copy)`,
+          label: copiedLabel(b.label),
         }))
 
         const newIds = newButtons.map(b => b.id)

@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import type { ProviderAnalysisData } from '@/shared/types'
-import { providerPlayerLabel, providerTeamLabel } from './providerLabels'
+import {
+  formatProviderKind,
+  providerPlayerLabel,
+  providerTeamLabel,
+} from './providerLabels'
 
 const analysis: ProviderAnalysisData = {
   teams: [{ teamId: 'opaque-home', side: 'Home', name: 'Ajax' }],
@@ -25,5 +29,44 @@ describe('provider analysis labels', () => {
   it('resolves player names and preserves ids as fallback', () => {
     expect(providerPlayerLabel(analysis, 'opaque-player')).toBe('Player Name')
     expect(providerPlayerLabel(analysis, 'missing')).toBe('missing')
+  })
+
+  it('replaces home_10 / away_7 with TeamName_10 when team names are set', () => {
+    const csvAnalysis: ProviderAnalysisData = {
+      teams: [
+        { teamId: 'Home', side: 'home', name: 'Ajax' },
+        { teamId: 'Away', side: 'away', name: 'PSV' },
+      ],
+      players: [],
+      events: [],
+    }
+
+    expect(providerPlayerLabel(csvAnalysis, 'home_10')).toBe('Ajax_10')
+    expect(providerPlayerLabel(csvAnalysis, 'Home_10')).toBe('Ajax_10')
+    expect(providerPlayerLabel(csvAnalysis, 'away_7')).toBe('PSV_7')
+    expect(providerPlayerLabel(csvAnalysis, 'Away_7')).toBe('PSV_7')
+  })
+
+  it('keeps original home_10 if user did not input team names', () => {
+    const noTeamAnalysis: ProviderAnalysisData = {
+      teams: [
+        { teamId: 'Home', side: 'home', name: '' },
+        { teamId: 'Away', side: 'away', name: '' },
+      ],
+      players: [],
+      events: [],
+    }
+
+    expect(providerPlayerLabel(noTeamAnalysis, 'home_10')).toBe('home_10')
+    expect(providerPlayerLabel(noTeamAnalysis, 'Home_10')).toBe('Home_10')
+  })
+
+  it('formats provider kind labels by stripping redundant Hz suffixes', () => {
+    expect(formatProviderKind('opta_match_tgv_10')).toBe('opta_match_tgv')
+    expect(formatProviderKind('opta_match_tgv10')).toBe('opta_match_tgv')
+    expect(formatProviderKind('opta_match_tgv_25')).toBe('opta_match_tgv')
+    expect(formatProviderKind('opta_match_tgv25')).toBe('opta_match_tgv')
+    expect(formatProviderKind('opta_f24_tracab_25')).toBe('opta_f24_tracab')
+    expect(formatProviderKind('canonical_csv', 'databallpy')).toBe('databallpy csv')
   })
 })

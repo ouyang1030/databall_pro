@@ -1,4 +1,4 @@
-import type { TrackGroup } from '../hooks/useGroupedTracks'
+import type { TrackGroup } from '../utils/groupAnnotations'
 
 interface TrackLabelsProps {
   groups: TrackGroup[]

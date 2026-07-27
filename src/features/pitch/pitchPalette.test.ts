@@ -47,8 +47,10 @@ describe('pitchPalette', () => {
     )
 
     expect(canvasSource).toContain('<Layer listening={false}>')
+    // The callback is wrapped so Konva's frame object cannot arrive as
+    // `updateFrame`'s override-time argument.
     expect(canvasSource).toMatch(
-      /new Konva\.Animation\(updateFrame, layer\)[\s\S]{0,300}\}, \[width, height\]\)/
+      /new Konva\.Animation\(\(\) => updateFrame\(\), layer\)[\s\S]{0,300}\}, \[width, height\]\)/
     )
   })
 })

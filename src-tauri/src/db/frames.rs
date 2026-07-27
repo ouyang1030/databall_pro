@@ -131,6 +131,34 @@ pub(super) fn project_tactical_coordinate(x: f64, y: f64, scale: (f64, f64)) -> 
 }
 
 impl DuckDb {
+    /// Whether this project holds tracking rows written before the provider
+    /// pipeline and has no dataset to read them through.
+    ///
+    /// Every read above resolves via `active_provider_dataset_id` and returns
+    /// nothing without one, and pre-pipeline rows are deliberately not
+    /// migrated. Without this the two cases — "never imported anything" and
+    /// "imported, but in a format this build no longer reads" — are the same
+    /// blank panel, and only one of them is fixed by re-importing.
+    pub fn has_unreadable_pre_pipeline_tracking(&self, project_id: &str) -> AppResult<bool> {
+        if self.active_provider_dataset_id(project_id)?.is_some() {
+            return Ok(false);
+        }
+        self.with_conn(|conn| {
+            let count: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM (
+                         SELECT 1 FROM tracking_frames
+                          WHERE project_id = ? AND COALESCE(source, 'csv') = 'csv'
+                          LIMIT 1
+                     )",
+                    [project_id],
+                    |row| row.get(0),
+                )
+                .map_err(|error| AppError::Database(error.to_string()))?;
+            Ok(count > 0)
+        })
+    }
+
     /// Query tracking frame at a specific timestamp (in seconds)
     /// Returns the frame closest to the given timestamp
     pub fn get_frame_at_timestamp(

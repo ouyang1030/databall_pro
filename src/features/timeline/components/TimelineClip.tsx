@@ -6,7 +6,7 @@ import { useProjectStore } from '@/shared/stores/projectStore'
 import { cn } from '@/lib/utils'
 import { getContrastColor } from '@/lib/color-contrast'
 import { Video } from 'lucide-react'
-import type { TimelineGroupingMode } from '../hooks/useGroupedTracks'
+import type { TimelineGroupingMode } from '../utils/groupAnnotations'
 
 interface TimelineClipProps {
   annotation: Annotation

@@ -15,10 +15,10 @@ import { Playhead } from './Playhead'
 import { TimelineTracks } from './TimelineTracks'
 import { TrackLabels } from './TrackLabels'
 import {
+  groupAnnotations,
   supportsSubcategoryGrouping,
-  useGroupedTracks,
   type TimelineGroupingMode,
-} from '../hooks/useGroupedTracks'
+} from '../utils/groupAnnotations'
 import {
   ResizableHandle,
   ResizablePanel,
@@ -81,7 +81,7 @@ export function TimelinePanel() {
   const groupingMode = canGroupBySubcategory
     ? requestedGroupingMode
     : 'category'
-  const trackGroups = useGroupedTracks(annotations, groupingMode)
+  const trackGroups = groupAnnotations(annotations, groupingMode)
 
   // Clip preview dialog state
   const [clipPreviewOpen, setClipPreviewOpen] = useState(false)

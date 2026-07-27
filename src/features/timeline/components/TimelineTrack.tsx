@@ -1,6 +1,6 @@
 import type { Annotation } from '@/lib/bindings'
 import { TimelineClip } from './TimelineClip'
-import type { TimelineGroupingMode } from '../hooks/useGroupedTracks'
+import type { TimelineGroupingMode } from '../utils/groupAnnotations'
 
 interface TimelineTrackProps {
   label: string

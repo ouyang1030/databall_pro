@@ -34,7 +34,7 @@ export function supportsSubcategoryGrouping(
 
 export function groupAnnotations(
   annotations: Annotation[],
-  mode: TimelineGroupingMode
+  mode: TimelineGroupingMode = 'category'
 ): TrackGroup[] {
   const groups: Record<string, Annotation[]> = {}
 
@@ -49,11 +49,4 @@ export function groupAnnotations(
   return Object.entries(groups)
     .sort((a, b) => a[0].localeCompare(b[0]))
     .map(([label, items]) => ({ key: label, label, items }))
-}
-
-export function useGroupedTracks(
-  annotations: Annotation[],
-  mode: TimelineGroupingMode = 'category'
-): TrackGroup[] {
-  return groupAnnotations(annotations, mode)
 }

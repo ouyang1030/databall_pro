@@ -17,7 +17,7 @@ import {
   ClipboardCheck,
   CheckCircle2,
 } from 'lucide-react'
-import { providerPlayerLabel } from '../utils/providerLabels'
+import { formatProviderKind, providerPlayerLabel } from '../utils/providerLabels'
 
 interface DataQualityDialogProps {
   open: boolean
@@ -145,7 +145,10 @@ export function DataQualityDialog({
                       <div className="text-xs text-muted-foreground">
                         {t('analysis.dataQuality.providerDataset', {
                           datasetId: providerDiagnostics.datasetId,
-                          kind: providerDiagnostics.kind,
+                          kind: formatProviderKind(
+                            providerDiagnostics.kind,
+                            providerDiagnostics.databallpyEventCount > 0 ? 'databallpy' : null
+                          ),
                           defaultValue: 'Dataset {{datasetId}} · {{kind}}',
                         })}
                       </div>
@@ -154,16 +157,33 @@ export function DataQualityDialog({
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                       <StatCard
                         label={tt('rawEvents', 'Raw events')}
-                        value={providerDiagnostics.rawEventCount.toLocaleString()}
+                        value={
+                          providerDiagnostics.kind === 'canonical_csv'
+                            ? '—'
+                            : providerDiagnostics.rawEventCount.toLocaleString()
+                        }
                       />
                       <StatCard
                         label={tt('canonicalEvents', 'Canonical events')}
-                        value={providerDiagnostics.canonicalEventCount.toLocaleString()}
+                        value={
+                          providerDiagnostics.kind === 'canonical_csv'
+                            ? '—'
+                            : providerDiagnostics.canonicalEventCount.toLocaleString()
+                        }
                       />
                       <StatCard
                         label={tt('synchronizedEvents', 'Synchronized')}
-                        value={providerDiagnostics.synchronizedEventCount.toLocaleString()}
+                        value={
+                          providerDiagnostics.kind === 'canonical_csv'
+                            ? (
+                                providerDiagnostics.databallpyEventCount ||
+                                providerDiagnostics.synchronizedEventCount ||
+                                providerDiagnostics.canonicalEventCount
+                              ).toLocaleString()
+                            : providerDiagnostics.synchronizedEventCount.toLocaleString()
+                        }
                         warn={
+                          providerDiagnostics.kind !== 'canonical_csv' &&
                           providerDiagnostics.canonicalEventCount > 0 &&
                           providerDiagnostics.synchronizedEventCount === 0
                         }

@@ -46,6 +46,7 @@ function mockCanonicalPreflight() {
       warnings: [],
       automaticIdentityMatches: 0,
       identityCandidates: [],
+      csvSourceHint: null,
     },
   })
 }
@@ -258,6 +259,7 @@ describe('PitchPanel provider CSV replacement', () => {
         ],
         warnings: [],
         automaticIdentityMatches: 40,
+        csvSourceHint: null,
         identityCandidates: [
           {
             identityLinkId: 'candidate-1',
@@ -319,5 +321,44 @@ describe('PitchPanel provider CSV replacement', () => {
 
     expect(importTrackingData).not.toHaveBeenCalled()
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+  })
+
+  it('displays databallpy csv hint and allows editing team names', async () => {
+    const importTrackingData = vi.fn().mockResolvedValue('imported')
+    useTrackingStore.setState({ importTrackingData })
+
+    vi.mocked(commands.preflightProviderBundle).mockResolvedValue({
+      status: 'ok',
+      data: {
+        kind: 'canonical_csv',
+        matchId: null,
+        homeTeam: null,
+        awayTeam: null,
+        matchDate: null,
+        frameRate: 25,
+        files: [{ name: 'databallpy_export.csv', sizeBytes: 1000 }],
+        warnings: [],
+        automaticIdentityMatches: 0,
+        identityCandidates: [],
+        csvSourceHint: 'databallpy',
+      },
+    })
+
+    await dropOnPitch('/matches/databallpy_export.csv')
+
+    expect(
+      await screen.findByText('databallpy csv · 25 Hz · 1 files')
+    ).toBeInTheDocument()
+
+    const homeInput = screen.getByPlaceholderText('Home Team')
+    const awayInput = screen.getByPlaceholderText('Away Team')
+    fireEvent.change(homeInput, { target: { value: 'Team A' } })
+    fireEvent.change(awayInput, { target: { value: 'Team B' } })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Replace Tracking' }))
+
+    await waitFor(() => {
+      expect(importTrackingData).toHaveBeenCalled()
+    })
   })
 })

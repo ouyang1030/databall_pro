@@ -35,6 +35,8 @@ interface PitchAnimationExportDialogProps {
     afterSec: number
     fps: number
   }) => Promise<boolean>
+  /** Aborts an in-flight render. Encoding is past the point of no return. */
+  onCancel: () => void
 }
 
 export function PitchAnimationExportDialog({
@@ -44,6 +46,7 @@ export function PitchAnimationExportDialog({
   maxDuration,
   progress,
   onExport,
+  onCancel,
 }: PitchAnimationExportDialogProps) {
   const { t } = useTranslation()
   const beforeSec = usePitchExportStore(state => state.beforeSec)
@@ -229,6 +232,18 @@ export function PitchAnimationExportDialog({
         </div>
 
         <DialogFooter>
+          {/* Rendering is hundreds of frames of synchronous canvas work, so it
+              needs a way out. Once FFmpeg is spawned there is nothing to stop. */}
+          {isExporting && progress?.phase !== 'encode' && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={onCancel}
+              className="text-xs"
+            >
+              {t('pitch.exportDialog.cancel')}
+            </Button>
+          )}
           <Button
             size="sm"
             onClick={() => void handleExport()}

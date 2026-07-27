@@ -303,6 +303,10 @@ pub struct ProviderBundlePreflight {
     pub warnings: Vec<String>,
     pub automatic_identity_matches: u64,
     pub identity_candidates: Vec<ProviderIdentityCandidate>,
+    /// When `kind` is `CanonicalCsv`, an optional hint describing the CSV's
+    /// origin (e.g. `"databallpy"`) so the UI can display a more specific label
+    /// without changing the import pipeline.
+    pub csv_source_hint: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]

@@ -37,11 +37,15 @@ import {
   type PitchAppearance,
   type PitchPalette,
 } from '../pitchPalette'
-import { getTargetPixelRatio, injectPngDpi } from '../utils/pngDpi'
+import { injectPngDpi } from '../utils/pngDpi'
 import {
-  PITCH_ANIMATION_HEIGHT,
-  PITCH_ANIMATION_WIDTH,
-} from '../utils/animationExport'
+  getStageExportPixelRatio,
+  PITCH_EXPORT_HEIGHT,
+  PITCH_EXPORT_WIDTH,
+} from '../utils/exportRaster'
+
+/** DPI the copied still image declares and is actually rendered at. */
+const PITCH_IMAGE_DPI = 300
 
 export interface PitchCanvasRef {
   getStage: () => Konva.Stage | null
@@ -67,6 +71,7 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
     const updateFrameRef = useRef<((overrideTime?: number) => void) | null>(
       null
     )
+    const animationRef = useRef<Konva.Animation | null>(null)
 
     useImperativeHandle(ref, () => ({
       getStage: () => layerRef.current?.getStage() ?? null,
@@ -75,18 +80,21 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
         if (!stage) {
           throw new Error('Pitch canvas is not ready')
         }
-        const targetPixelRatio = getTargetPixelRatio(300)
+        // Size the output from the canonical export raster, not the stage: the
+        // Pitch panel is resizable, and a ratio taken from the stage alone
+        // would make the pixel count — and so the physical size the injected
+        // pHYs chunk promises — depend on how wide the panel happens to be.
         const sourceBlob = (await stage.toBlob({
-          pixelRatio: targetPixelRatio,
+          width: stage.width(),
+          height: stage.height(),
+          pixelRatio: getStageExportPixelRatio(stage.width(), PITCH_IMAGE_DPI),
         })) as Blob | null
         if (!sourceBlob) {
           throw new Error('Failed to encode pitch image')
         }
         const buffer = await sourceBlob.arrayBuffer()
-        const bytes = injectPngDpi(new Uint8Array(buffer), 300)
-        const blob = new Blob([bytes.slice().buffer as ArrayBuffer], {
-          type: 'image/png',
-        })
+        const bytes = injectPngDpi(new Uint8Array(buffer), PITCH_IMAGE_DPI)
+        const blob = new Blob([bytes], { type: 'image/png' })
 
         if (
           navigator.clipboard &&
@@ -114,36 +122,37 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
       renderFrameAtTime: (targetTime: number) => {
         const stage = layerRef.current?.getStage()
         if (!stage) return null
+        // The live loop would keep repainting the layer from `video.currentTime`
+        // between exported frames. Its paused fast path makes that cheap rather
+        // than wrong, but stopping it removes the interleaving entirely.
+        // `restoreLiveFrame` restarts it, and both calls are idempotent.
+        animationRef.current?.stop()
         updateFrameRef.current?.(targetTime)
-        const pixelRatio = PITCH_ANIMATION_WIDTH / stage.width()
         const source = stage.toCanvas({
           width: stage.width(),
           height: stage.height(),
-          pixelRatio,
+          pixelRatio: getStageExportPixelRatio(stage.width()),
         })
         if (
-          source.width === PITCH_ANIMATION_WIDTH &&
-          source.height === PITCH_ANIMATION_HEIGHT
+          source.width === PITCH_EXPORT_WIDTH &&
+          source.height === PITCH_EXPORT_HEIGHT
         ) {
           return source
         }
 
+        // Rounding of the stage's fractional CSS size can leave the raster a
+        // pixel off; the encoder demands an exact size for every frame.
         const output = document.createElement('canvas')
-        output.width = PITCH_ANIMATION_WIDTH
-        output.height = PITCH_ANIMATION_HEIGHT
+        output.width = PITCH_EXPORT_WIDTH
+        output.height = PITCH_EXPORT_HEIGHT
         const context = output.getContext('2d')
         if (!context) return null
-        context.drawImage(
-          source,
-          0,
-          0,
-          PITCH_ANIMATION_WIDTH,
-          PITCH_ANIMATION_HEIGHT
-        )
+        context.drawImage(source, 0, 0, PITCH_EXPORT_WIDTH, PITCH_EXPORT_HEIGHT)
         return output
       },
       restoreLiveFrame: (targetTime: number) => {
         const stage = layerRef.current?.getStage()
+        animationRef.current?.start()
         historyQueueRef.current = []
         markingStateRef.current = createInitialMarkingState()
         lastMarkingFrameIdRef.current = null
@@ -231,11 +240,15 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
         lastMarkingResultRef.current = null
       }
 
-      const updateFrame = (overrideTime?: unknown) => {
+      // `overrideTime` renders a specific instant instead of the playhead, for
+      // frame-by-frame export. It also switches off the live-render bookkeeping
+      // below — the paused fast path, formation detection and the layer
+      // repaint — so an export never disturbs what the panel is showing.
+      const updateFrame = (overrideTime?: number) => {
         recordTick('pitchRaf')
         const video = document.querySelector('video')
         const currentTime =
-          typeof overrideTime === 'number'
+          overrideTime !== undefined
             ? overrideTime
             : video
               ? video.currentTime
@@ -457,8 +470,18 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
             const isHome =
               player.teamId.includes('Home') || player.teamId === '0'
             const isGk = isHome
-              ? player.playerId === store.homeGkId
-              : player.playerId === store.awayGkId
+              ? player.playerId === store.homeGkId ||
+                player.playerId.toLowerCase().endsWith('_gk') ||
+                player.playerId === 'home_1' ||
+                player.playerId === 'Home_1' ||
+                player.playerId === 'home_01' ||
+                player.playerId === 'Home_01'
+              : player.playerId === store.awayGkId ||
+                player.playerId.toLowerCase().endsWith('_gk') ||
+                player.playerId === 'away_1' ||
+                player.playerId === 'Away_1' ||
+                player.playerId === 'away_01' ||
+                player.playerId === 'Away_01'
 
             if (!isGk) {
               const ptProjected = pt
@@ -480,7 +503,13 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
               y,
             })
 
-            const playerColor = isHome ? '#EF4444' : '#3B82F6'
+            const playerColor = isGk
+              ? isHome
+                ? '#FCA5A5'
+                : '#93C5FD'
+              : isHome
+                ? '#EF4444'
+                : '#3B82F6'
             const playerStrokeColor = isGrass ? 'white' : playerColor
             const jerseyLabel = resolvePitchJerseyLabel(
               jerseyLookupRef.current,
@@ -592,7 +621,7 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
                 if (!trailNode) {
                   trailNode = new Konva.Circle({
                     id: circleId,
-                    fill: isHome ? '#EF4444' : '#3B82F6',
+                    fill: playerColor,
                     radius,
                     opacity,
                     listen: false,
@@ -602,6 +631,7 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
                   trailNode.moveToBottom() // z-order set once; other overlays re-sink below it
                 } else {
                   trailNode.radius(radius)
+                  trailNode.fill(playerColor)
                   trailNode.opacity(opacity)
                 }
                 trailNode.position({ x: pt.x, y: pt.y })
@@ -636,10 +666,12 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
                   const speed = dist / ppm / dt // m/s
                   const arrowLength = Math.min(6.0, speed * 0.4) * ppm
 
-                  const startX = p0.x + ux * playerRadius
-                  const startY = p0.y + uy * playerRadius
-                  const endX = p0.x + ux * (playerRadius + arrowLength)
-                  const endY = p0.y + uy * (playerRadius + arrowLength)
+                  // Start arrow just outside player circle's outer stroke ring
+                  const startOffset = playerRadius + 3.5
+                  const startX = p0.x + ux * startOffset
+                  const startY = p0.y + uy * startOffset
+                  const endX = p0.x + ux * (startOffset + arrowLength)
+                  const endY = p0.y + uy * (startOffset + arrowLength)
 
                   if (!arrowNode) {
                     arrowNode = new Konva.Arrow({
@@ -647,8 +679,8 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
                       points: [startX, startY, endX, endY],
                       pointerLength: Math.max(5, 0.4 * ppm),
                       pointerWidth: Math.max(4, 0.3 * ppm),
-                      fill: isHome ? '#EF4444' : '#3B82F6',
-                      stroke: isHome ? '#EF4444' : '#3B82F6',
+                      fill: playerColor,
+                      stroke: playerColor,
                       strokeWidth: Math.max(1.5, 0.12 * ppm),
                       opacity: 0.85,
                       listening: false,
@@ -661,8 +693,8 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
                     arrowNode.pointerLength(Math.max(5, 0.4 * ppm))
                     arrowNode.pointerWidth(Math.max(4, 0.3 * ppm))
                     arrowNode.strokeWidth(Math.max(1.5, 0.12 * ppm))
-                    arrowNode.fill(isHome ? '#EF4444' : '#3B82F6')
-                    arrowNode.stroke(isHome ? '#EF4444' : '#3B82F6')
+                    arrowNode.fill(playerColor)
+                    arrowNode.stroke(playerColor)
                   }
                   arrowNode.visible(true)
                 } else {
@@ -1453,13 +1485,17 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
 
       updateFrameRef.current = updateFrame
 
-      // Start Loop
+      // Start Loop. Konva hands the callback a frame object, so the call is
+      // wrapped rather than passed straight through — otherwise that object
+      // would arrive as `updateFrame`'s override argument.
       const layer = layerRef.current
       if (layer) {
-        const anim = new Konva.Animation(updateFrame, layer)
+        const anim = new Konva.Animation(() => updateFrame(), layer)
+        animationRef.current = anim
         anim.start()
         return () => {
           anim.stop()
+          animationRef.current = null
         }
       }
     }, [width, height])

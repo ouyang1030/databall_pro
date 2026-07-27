@@ -22,5 +22,55 @@ export function providerPlayerLabel(
   const player = analysis.players.find(
     candidate => candidate.playerId === playerId
   )
-  return player?.name?.trim() || playerId
+  if (player?.name?.trim()) {
+    return player.name.trim()
+  }
+
+  const homeTeam = analysis.teams.find(
+    t =>
+      t.side.toLowerCase() === 'home' ||
+      t.teamId.toLowerCase() === 'home'
+  )
+  const awayTeam = analysis.teams.find(
+    t =>
+      t.side.toLowerCase() === 'away' ||
+      t.teamId.toLowerCase() === 'away'
+  )
+
+  if (homeTeam?.name?.trim()) {
+    const homeName = homeTeam.name.trim()
+    if (playerId.startsWith('Home_')) {
+      return playerId.replace(/^Home_/, `${homeName}_`)
+    }
+    if (playerId.startsWith('home_')) {
+      return playerId.replace(/^home_/, `${homeName}_`)
+    }
+  }
+
+  if (awayTeam?.name?.trim()) {
+    const awayName = awayTeam.name.trim()
+    if (playerId.startsWith('Away_')) {
+      return playerId.replace(/^Away_/, `${awayName}_`)
+    }
+    if (playerId.startsWith('away_')) {
+      return playerId.replace(/^away_/, `${awayName}_`)
+    }
+  }
+
+  return playerId
+}
+
+export function formatProviderKind(
+  kind: string,
+  csvSourceHint?: string | null
+): string {
+  if (csvSourceHint === 'databallpy') return 'databallpy csv'
+  const normalized = kind.toLowerCase()
+  if (normalized.startsWith('opta_match_tgv')) {
+    return 'opta_match_tgv'
+  }
+  if (normalized.startsWith('opta_f24_tracab')) {
+    return 'opta_f24_tracab'
+  }
+  return kind
 }

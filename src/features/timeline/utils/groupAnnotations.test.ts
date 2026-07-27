@@ -3,7 +3,7 @@ import type { Annotation, CodeButton, CodeWindowLayout } from '@/lib/bindings'
 import {
   groupAnnotations,
   supportsSubcategoryGrouping,
-} from './useGroupedTracks'
+} from './groupAnnotations'
 
 function button(overrides: Partial<CodeButton> = {}): CodeButton {
   return {

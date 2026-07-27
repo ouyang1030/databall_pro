@@ -43,6 +43,7 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         // Tracking
         tracking::get_frame_at_timestamp,
         tracking::load_tracking_extent,
+        tracking::has_unreadable_pre_pipeline_tracking,
         tracking::load_tracking_window,
         tracking::load_tracked_players,
         tracking::load_player_track,

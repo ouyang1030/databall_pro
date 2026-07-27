@@ -25,12 +25,15 @@ import {
   Palette,
   Film,
   Settings,
+  Pencil,
 } from 'lucide-react'
+import { formatProviderKind } from '@/features/analysis/utils/providerLabels'
 import { usePitchExportStore } from '../stores/usePitchExportStore'
 import {
   computeTimeRange,
   getAnimationFrameCount,
   makePitchAnimationFrameDir,
+  PitchAnimationCancelledError,
   writePitchAnimationFrames,
   type AnimationExportProgress,
 } from '../utils/animationExport'
@@ -102,6 +105,7 @@ function fallbackPreflight(paths: string[]): ProviderBundlePreflight {
     warnings: [],
     automaticIdentityMatches: 0,
     identityCandidates: [],
+    csvSourceHint: null,
   }
 }
 
@@ -116,6 +120,22 @@ function groupIdentityCandidates(candidates: ProviderIdentityCandidate[]) {
     leftPlayerId,
     options,
   }))
+}
+
+/** Assumed clip length when the <video> element reports none yet. */
+const DEFAULT_EXPORT_DURATION_SEC = 60
+
+/**
+ * Reads the playhead straight off the DOM, because the pitch overlay is driven
+ * imperatively from the same element rather than from playback store state.
+ * Call this from an event handler — never while rendering.
+ */
+function readVideoTimeline(): { currentTime: number; maxDuration: number } {
+  const video = document.querySelector('video')
+  return {
+    currentTime: video?.currentTime ?? 0,
+    maxDuration: video?.duration || DEFAULT_EXPORT_DURATION_SEC,
+  }
 }
 
 /**
@@ -138,6 +158,9 @@ export function PitchPanel() {
     state => state.cancelProviderImport
   )
   const error = useTrackingStore(state => state.error)
+  const hasUnreadablePrePipelineTracking = useTrackingStore(
+    state => state.hasUnreadablePrePipelineTracking
+  )
   const hasImportedTrackingData = useTrackingStore(
     state => state.hasImportedTrackingData
   )
@@ -161,6 +184,11 @@ export function PitchPanel() {
   const codeWindowEmbedded = useUIStore(state => state.codeWindowEmbedded)
   const { data: preferences } = usePreferences()
   const updatePreferences = useUpdatePreferences()
+
+  const currentProjectId = useProjectStore(state => state.currentProject?.id)
+  const [editableHomeTeam, setEditableHomeTeam] = useState<string>('')
+  const [editableAwayTeam, setEditableAwayTeam] = useState<string>('')
+  const [isEditingTeams, setIsEditingTeams] = useState<boolean>(false)
 
   const panelRef = useRef<HTMLDivElement>(null)
   const [dragState, setDragState] = useState<DragState>('idle')
@@ -215,6 +243,29 @@ export function PitchPanel() {
       return
     }
     const preflight = preflightResult.data ?? fallbackPreflight(paths)
+
+    const storageKey = currentProjectId
+      ? `provider-teams::${currentProjectId}`
+      : 'provider-teams::default'
+    let rememberedTeams: { homeTeam?: string; awayTeam?: string } = {}
+    try {
+      const raw = localStorage.getItem(storageKey)
+      if (raw)
+        rememberedTeams = JSON.parse(raw) as {
+          homeTeam?: string
+          awayTeam?: string
+        }
+    } catch {
+      // ignore
+    }
+
+    const homeTeam = preflight.homeTeam || rememberedTeams.homeTeam || ''
+    const awayTeam = preflight.awayTeam || rememberedTeams.awayTeam || ''
+
+    setEditableHomeTeam(homeTeam)
+    setEditableAwayTeam(awayTeam)
+    setIsEditingTeams(!homeTeam && !awayTeam)
+
     const initialSelections = Object.fromEntries(
       groupIdentityCandidates(preflight.identityCandidates).map(group => [
         group.leftPlayerId,
@@ -439,9 +490,26 @@ export function PitchPanel() {
   const beforeSec = usePitchExportStore(state => state.beforeSec)
   const afterSec = usePitchExportStore(state => state.afterSec)
   const [exportDialogOpen, setExportDialogOpen] = useState(false)
+  // Snapshot of the playhead taken when the dialog opens. Reading the <video>
+  // element while rendering would be an impure render, and the memoized result
+  // could go stale; the dialog only ever needs the instant it was opened at.
+  const [exportDialogVideo, setExportDialogVideo] = useState({
+    currentTime: 0,
+    maxDuration: DEFAULT_EXPORT_DURATION_SEC,
+  })
   const [animationExportProgress, setAnimationExportProgress] =
     useState<AnimationExportProgress | null>(null)
   const animationExportInFlightRef = useRef(false)
+  const animationExportAbortRef = useRef<AbortController | null>(null)
+
+  const openAnimationExportDialog = () => {
+    setExportDialogVideo(readVideoTimeline())
+    setExportDialogOpen(true)
+  }
+
+  const cancelAnimationExport = () => {
+    animationExportAbortRef.current?.abort()
+  }
 
   const handleCopyPitchImage = async () => {
     try {
@@ -477,10 +545,11 @@ export function PitchPanel() {
     }
     animationExportInFlightRef.current = true
     const video = document.querySelector('video')
-    const currentTime = video ? video.currentTime : 0
-    const maxDuration = video ? video.duration || 60 : 60
+    const { currentTime, maxDuration } = readVideoTimeline()
     const shouldResumeVideo = Boolean(video && !video.paused)
     const defaultFilename = `pitch-animation-${Math.round(currentTime)}s.mp4`
+    const abortController = new AbortController()
+    animationExportAbortRef.current = abortController
 
     let frameDir: string | null = null
     video?.pause()
@@ -515,10 +584,15 @@ export function PitchPanel() {
           beforeSec: bSec,
           afterSec: aSec,
           fps: exportFps,
+          signal: abortController.signal,
           onProgress: progress =>
             setAnimationExportProgress({ phase: 'render', ...progress }),
         }
       )
+      // Last chance to bail: FFmpeg runs to completion once it is spawned.
+      if (abortController.signal.aborted) {
+        throw new PitchAnimationCancelledError()
+      }
       setAnimationExportProgress({ phase: 'encode', completed: 0, total: 1 })
       const result = await commands.exportPitchAnimation(
         sequence.frameDir,
@@ -536,6 +610,11 @@ export function PitchPanel() {
       })
       return true
     } catch (err) {
+      if (err instanceof PitchAnimationCancelledError) {
+        // The user asked for this; the finally block still cleans up.
+        toast.info(t('pitch.exportAnimationCancelled'))
+        return false
+      }
       logger.error('Failed to export pitch animation', { error: err })
       toast.error(t('pitch.exportAnimationFailed'))
       return false
@@ -565,6 +644,7 @@ export function PitchPanel() {
         })
       }
       animationExportInFlightRef.current = false
+      animationExportAbortRef.current = null
     }
   }
 
@@ -598,6 +678,18 @@ export function PitchPanel() {
                       total: animationExportProgress.total,
                     })}
               </span>
+              {/* The quick export never opens the dialog, so this chip is the
+                  only way out of a render that is going to take minutes. */}
+              {animationExportProgress.phase === 'render' && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-5 px-1.5 text-xs text-muted-foreground hover:text-foreground"
+                  onClick={cancelAnimationExport}
+                >
+                  {t('pitch.exportDialog.cancel')}
+                </Button>
+              )}
             </div>
           )}
 
@@ -793,7 +885,7 @@ export function PitchPanel() {
           </span>
         </ContextMenuItem>
         <ContextMenuItem
-          onClick={() => setExportDialogOpen(true)}
+          onClick={openAnimationExportDialog}
           disabled={animationExportProgress !== null}
           className="cursor-pointer gap-2 text-xs"
         >
@@ -819,8 +911,20 @@ export function PitchPanel() {
           </div>
         ) : (
           <>
+            {/* Pre-pipeline rows are deliberately not migrated, so this project
+                really does need its sources imported again. Saying so beats an
+                empty panel that looks identical to "nothing was ever imported". */}
+            {hasUnreadablePrePipelineTracking && (
+              <p className="mb-3 text-xs text-amber-500">
+                {t('pitch.empty.legacyFormat')}
+              </p>
+            )}
             <Button onClick={handleImport} variant="secondary" size="sm">
-              {t('pitch.empty.import')}
+              {t(
+                hasUnreadablePrePipelineTracking
+                  ? 'pitch.empty.reimport'
+                  : 'pitch.empty.import'
+              )}
             </Button>
             <p className="mt-3 text-xs text-foreground-subtle">
               {t('pitch.empty.hint')}
@@ -873,15 +977,59 @@ export function PitchPanel() {
                 )}
               </p>
               {pendingSelection && (
-                <div className="rounded-lg border border-border bg-muted/40 p-3 text-start text-xs">
-                  <p className="font-medium text-foreground">
-                    {pendingSelection.preflight.homeTeam ?? '—'} ·{' '}
-                    {pendingSelection.preflight.awayTeam ?? '—'}
-                  </p>
+                <div className="rounded-lg border border-border bg-muted/40 p-3 text-start text-xs space-y-1.5">
+                  <div>
+                    {isEditingTeams ? (
+                      <div className="flex items-center gap-2 py-0.5">
+                        <input
+                          type="text"
+                          placeholder={t('pitch.importReview.homeTeam', {
+                            defaultValue: 'Home Team',
+                          })}
+                          value={editableHomeTeam}
+                          onChange={e => setEditableHomeTeam(e.target.value)}
+                          className="h-7 w-1/2 rounded border border-input bg-background px-2 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+                          autoFocus
+                        />
+                        <span className="text-muted-foreground font-semibold">
+                          vs
+                        </span>
+                        <input
+                          type="text"
+                          placeholder={t('pitch.importReview.awayTeam', {
+                            defaultValue: 'Away Team',
+                          })}
+                          value={editableAwayTeam}
+                          onChange={e => setEditableAwayTeam(e.target.value)}
+                          className="h-7 w-1/2 rounded border border-input bg-background px-2 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+                        />
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        className="group/teams inline-flex items-center gap-1.5 font-medium text-foreground hover:text-blue-500 transition-colors text-start cursor-pointer"
+                        onClick={() => setIsEditingTeams(true)}
+                        title={t('pitch.importReview.clickToEditTeams', {
+                          defaultValue: 'Click to edit team names',
+                        })}
+                      >
+                        <span>{editableHomeTeam || '—'}</span>
+                        <span className="text-muted-foreground">·</span>
+                        <span>{editableAwayTeam || '—'}</span>
+                        <Pencil className="h-3 w-3 text-muted-foreground opacity-60 group-hover/teams:opacity-100 transition-opacity" />
+                      </button>
+                    )}
+                  </div>
                   <p className="mt-1">
-                    {pendingSelection.preflight.kind} ·{' '}
-                    {pendingSelection.preflight.frameRate || '—'} Hz ·{' '}
-                    {pendingSelection.preflight.files.length}{' '}
+                    {formatProviderKind(
+                      pendingSelection.preflight.kind,
+                      pendingSelection.preflight.csvSourceHint
+                    )}{' '}
+                    ·{' '}
+                    {pendingSelection.preflight.frameRate
+                      ? `${pendingSelection.preflight.frameRate} Hz`
+                      : '— Hz'}{' '}
+                    · {pendingSelection.preflight.files.length}{' '}
                     {t('pitch.importReview.files')}
                   </p>
                 </div>
@@ -963,6 +1111,26 @@ export function PitchPanel() {
               const selection = pendingSelection
               setPendingSelection(null)
               if (selection) {
+                selection.preflight.homeTeam = editableHomeTeam || null
+                selection.preflight.awayTeam = editableAwayTeam || null
+
+                if (
+                  currentProjectId &&
+                  (editableHomeTeam || editableAwayTeam)
+                ) {
+                  const storageKey = `provider-teams::${currentProjectId}`
+                  try {
+                    localStorage.setItem(
+                      storageKey,
+                      JSON.stringify({
+                        homeTeam: editableHomeTeam,
+                        awayTeam: editableAwayTeam,
+                      })
+                    )
+                  } catch {
+                    // ignore
+                  }
+                }
                 const identityResolutions = groupIdentityCandidates(
                   selection.preflight.identityCandidates
                 ).map(group => ({
@@ -1009,10 +1177,11 @@ export function PitchPanel() {
       <PitchAnimationExportDialog
         open={exportDialogOpen}
         onOpenChange={setExportDialogOpen}
-        currentTime={document.querySelector('video')?.currentTime || 0}
-        maxDuration={document.querySelector('video')?.duration || 60}
+        currentTime={exportDialogVideo.currentTime}
+        maxDuration={exportDialogVideo.maxDuration}
         progress={animationExportProgress}
         onExport={handleExportAnimation}
+        onCancel={cancelAnimationExport}
       />
     </>
   )

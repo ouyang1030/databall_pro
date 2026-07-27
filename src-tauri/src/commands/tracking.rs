@@ -17,6 +17,20 @@ pub async fn get_frame_at_timestamp(
     project_db.get_frame_at_timestamp(&project_id, timestamp)
 }
 
+/// Whether this project's only tracking data predates the provider pipeline.
+///
+/// True means the Pitch is blank because the rows cannot be read, not because
+/// nothing was ever imported — a distinction the user needs, since only the
+/// former is fixed by re-importing the source files.
+#[tauri::command]
+#[specta::specta]
+pub async fn has_unreadable_pre_pipeline_tracking(
+    project_db: State<'_, DuckDb>,
+    project_id: String,
+) -> AppResult<bool> {
+    project_db.has_unreadable_pre_pipeline_tracking(&project_id)
+}
+
 /// Time span and frame count of the active tracking dataset.
 ///
 /// Consumers that only need the match extent read this instead of loading

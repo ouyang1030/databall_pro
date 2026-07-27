@@ -147,6 +147,12 @@ interface TrackingState {
   hasData: boolean
   /** Active project-level provider dataset; always separate from video AI rows. */
   hasImportedTrackingData: boolean
+  /**
+   * The project holds tracking rows from before the provider pipeline, which
+   * this build cannot read. Distinguishes "re-import to fix this" from a
+   * project that was simply never imported.
+   */
+  hasUnreadablePrePipelineTracking: boolean
   /** Names and canonical events for the active native provider dataset. */
   providerAnalysis: ProviderAnalysisData | null
   homeGkId: string | null
@@ -240,6 +246,7 @@ export const useTrackingStore = create<TrackingState>()(
       gaps: [],
       hasData: false,
       hasImportedTrackingData: false,
+      hasUnreadablePrePipelineTracking: false,
       providerAnalysis: null,
       homeGkId: null,
       awayGkId: null,
@@ -283,6 +290,7 @@ export const useTrackingStore = create<TrackingState>()(
           gaps: [],
           hasData: false,
           hasImportedTrackingData: false,
+          hasUnreadablePrePipelineTracking: false,
           providerAnalysis: null,
           homeGkId: null,
           awayGkId: null,
@@ -494,14 +502,30 @@ export const useTrackingStore = create<TrackingState>()(
             throw new Error(extentResult.error.message)
           }
           const extent = extentResult.data
+          const hasImported = extent !== null && extent.frameCount > 0
           set({
             frames: [],
             residentWindows: [],
             extent,
-            hasData: extent !== null && extent.frameCount > 0,
-            hasImportedTrackingData: extent !== null && extent.frameCount > 0,
+            hasData: hasImported,
+            hasImportedTrackingData: hasImported,
             isLoading: false,
           })
+
+          // Only worth asking when the panel would otherwise be blank, and it
+          // must not delay the first frame — hence after the set() above.
+          if (!hasImported) {
+            void commands
+              .hasUnreadablePrePipelineTracking(project.id)
+              .then(result => {
+                set({
+                  hasUnreadablePrePipelineTracking:
+                    result.status === 'ok' && result.data,
+                })
+              })
+          } else {
+            set({ hasUnreadablePrePipelineTracking: false })
+          }
 
           // Warm the first window so Pitch renders immediately after opening.
           if (extent) await get().ensureWindowFor(extent.startTimestamp)

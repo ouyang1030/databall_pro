@@ -3,7 +3,7 @@ import { TimelineTrack } from './TimelineTrack'
 import type {
   TimelineGroupingMode,
   TrackGroup,
-} from '../hooks/useGroupedTracks'
+} from '../utils/groupAnnotations'
 import type { Annotation } from '@/lib/bindings'
 
 interface TimelineTracksProps {

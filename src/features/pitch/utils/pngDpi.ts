@@ -27,19 +27,17 @@ export function calculateCrc32(data: Uint8Array): number {
 }
 
 /**
- * Calculates pixelRatio needed for Stage export to reach target DPI (default 300).
- * Standard CSS Web resolution is 96 DPI.
- * 300 DPI / 96 DPI = 3.125 ratio.
- */
-export function getTargetPixelRatio(targetDpi = 300): number {
-  const baseDpi = 96
-  return Math.max(1, targetDpi / baseDpi)
-}
-
-/**
  * Replaces any existing pHYs chunks with one physical-resolution chunk.
  */
-export function injectPngDpi(pngBytes: Uint8Array, dpi = 300): Uint8Array {
+/**
+ * The buffer type is pinned to `ArrayBuffer` (rather than `ArrayBufferLike`) so
+ * the result can go straight into a `Blob` without a copy: every return path is
+ * either the caller's own non-shared input or a freshly allocated array.
+ */
+export function injectPngDpi(
+  pngBytes: Uint8Array<ArrayBuffer>,
+  dpi = 300
+): Uint8Array<ArrayBuffer> {
   if (pngBytes.length < 33) return pngBytes
   for (let i = 0; i < 8; i++) {
     if (pngBytes[i] !== PNG_HEADER[i]) return pngBytes

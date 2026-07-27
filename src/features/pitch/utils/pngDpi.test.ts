@@ -1,12 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { getTargetPixelRatio, injectPngDpi } from './pngDpi'
+import { injectPngDpi } from './pngDpi'
 
 describe('pngDpi utility', () => {
-  it('calculates 300 DPI target pixel ratio correctly', () => {
-    // 300 / 96 = 3.125
-    expect(getTargetPixelRatio(300)).toBe(3.125)
-  })
-
   it('injects pHYs chunk with 300 DPI (11811 ppm) into a mock PNG', () => {
     // Minimal mock PNG: Header + IHDR + IDAT (empty)
     const mockHeader = [137, 80, 78, 71, 13, 10, 26, 10]

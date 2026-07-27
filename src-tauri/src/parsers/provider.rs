@@ -413,6 +413,7 @@ pub fn detect_provider_bundle(paths: &[PathBuf]) -> AppResult<DetectedProviderBu
     if files.len() == 1 && csvs.len() == 1 {
         let csv = csvs[0].clone();
         let size = fs::metadata(&csv)?.len();
+        let probe = crate::parsers::csv::probe_csv_preflight(&csv);
         return Ok(DetectedProviderBundle {
             kind: ProviderBundleKind::CanonicalCsv,
             files: files.clone(),
@@ -429,7 +430,7 @@ pub fn detect_provider_bundle(paths: &[PathBuf]) -> AppResult<DetectedProviderBu
                 home_team: None,
                 away_team: None,
                 match_date: None,
-                frame_rate: 0.0,
+                frame_rate: probe.inferred_frame_rate.unwrap_or(0.0),
                 files: vec![ProviderFileSummary {
                     name: csv
                         .file_name()
@@ -441,6 +442,7 @@ pub fn detect_provider_bundle(paths: &[PathBuf]) -> AppResult<DetectedProviderBu
                 warnings: vec!["CSV import has no byte-complete upstream event bundle".to_string()],
                 automatic_identity_matches: 0,
                 identity_candidates: Vec::new(),
+                csv_source_hint: probe.source_hint,
             },
         });
     }
@@ -498,6 +500,7 @@ pub fn detect_provider_bundle(paths: &[PathBuf]) -> AppResult<DetectedProviderBu
                 warnings: Vec::new(),
                 automatic_identity_matches: 0,
                 identity_candidates: Vec::new(),
+                csv_source_hint: None,
             },
         });
     }
@@ -567,6 +570,7 @@ pub fn detect_provider_bundle(paths: &[PathBuf]) -> AppResult<DetectedProviderBu
                 warnings: Vec::new(),
                 automatic_identity_matches: 0,
                 identity_candidates: Vec::new(),
+                csv_source_hint: None,
             },
         });
     }
@@ -809,9 +813,11 @@ fn tracab_period_direction_flips(
             .split(';')
             .filter(|object| !object.is_empty())
             .filter_map(|object| {
-                let fields = object.split(',').collect::<Vec<_>>();
-                (fields.first().copied() == Some("1"))
-                    .then(|| fields.get(3)?.parse::<f64>().ok())
+                // Reading the two fields off the iterator keeps this loop
+                // allocation-free; it runs once per object per line.
+                let mut fields = object.split(',');
+                (fields.next() == Some("1"))
+                    .then(|| fields.nth(2)?.parse::<f64>().ok())
                     .flatten()
             })
             .map(|centimetres| centimetres / 100.0)
@@ -869,9 +875,17 @@ fn direction_inference_provenance(inferred: bool) -> &'static str {
 /// clear evidence (`MIN_KICKOFF_HALF_MARGIN_M`), so a well-formed feed that did
 /// satisfy the assumption reads back exactly as before; the recorded transform
 /// provenance says which of the two decided each period.
+///
+/// Only the first usable frame of each period decides anything, so a caller
+/// that already knows how many periods the file declares passes `period_count`
+/// and the scan stops as soon as all of them are answered — everything after
+/// the last kick-off, most of a full match, is dead weight. Callers that would
+/// have to scan the file to learn that count pass `None` and read to the end,
+/// which is what a second pass would have cost anyway.
 fn tgv_period_direction_flips(
     tracking_path: &Path,
     pitch_length_m: f64,
+    period_count: Option<usize>,
 ) -> AppResult<HashMap<i32, bool>> {
     let file = File::open(tracking_path)?;
     let mut flips = HashMap::new();
@@ -890,16 +904,21 @@ fn tgv_period_direction_flips(
             .split(';')
             .filter(|actor| !actor.is_empty())
             .filter_map(|actor| {
-                let fields = actor.split(',').collect::<Vec<_>>();
                 // Actor codes 0 and 3 are the home outfielders and keeper.
-                matches!(fields.first().copied(), Some("0") | Some("3"))
-                    .then(|| fields.get(3)?.parse::<f64>().ok())
+                // Reading the two fields off the iterator keeps this loop
+                // allocation-free; it runs once per actor per line.
+                let mut fields = actor.split(',');
+                matches!(fields.next(), Some("0") | Some("3"))
+                    .then(|| fields.nth(2)?.parse::<f64>().ok())
                     .flatten()
             })
             .map(|x| x - pitch_length_m / 2.0)
             .collect::<Vec<_>>();
         if let Some(flip) = kickoff_direction_flip(&home_x) {
             flips.insert(period_id, flip);
+        }
+        if period_count.is_some_and(|count| flips.len() == count) {
+            break;
         }
     }
     Ok(flips)
@@ -909,7 +928,76 @@ pub fn parse_provider_metadata(
     bundle: &DetectedProviderBundle,
 ) -> AppResult<ParsedProviderMetadata> {
     match bundle.kind {
-        ProviderBundleKind::CanonicalCsv => Ok(ParsedProviderMetadata::default()),
+        ProviderBundleKind::CanonicalCsv => {
+            let mut teams = Vec::new();
+            let mut players = Vec::new();
+
+            let home_name = bundle.preflight.home_team.clone();
+            let away_name = bundle.preflight.away_team.clone();
+
+            teams.push(ProviderTeamMetadata {
+                team_id: "Home".to_string(),
+                side: "home".to_string(),
+                name: home_name.clone(),
+            });
+            teams.push(ProviderTeamMetadata {
+                team_id: "Away".to_string(),
+                side: "away".to_string(),
+                name: away_name.clone(),
+            });
+
+            if let Some(csv_path) = &bundle.csv {
+                if let Ok(frames) = crate::parsers::csv::parse_csv_tracking(csv_path) {
+                    let mut seen_players = std::collections::HashSet::new();
+                    for frame in &frames {
+                        for p in &frame.players {
+                            if seen_players.insert(p.player_id.clone()) {
+                                let side = if p.team_id.eq_ignore_ascii_case("home") {
+                                    "home"
+                                } else {
+                                    "away"
+                                };
+                                let team_name = if side == "home" {
+                                    home_name.as_deref()
+                                } else {
+                                    away_name.as_deref()
+                                };
+                                let jersey = p
+                                    .player_id
+                                    .split('_')
+                                    .last()
+                                    .and_then(|s| s.parse::<i32>().ok());
+                                let name = team_name.map(|tn| {
+                                    if let Some(j) = jersey {
+                                        format!("{tn}_{j}")
+                                    } else {
+                                        format!("{tn}_{}", p.player_id)
+                                    }
+                                });
+
+                                players.push(ProviderPlayerMetadata {
+                                    player_id: p.player_id.clone(),
+                                    team_id: p.team_id.clone(),
+                                    side: side.to_string(),
+                                    name,
+                                    jersey,
+                                    is_goalkeeper: false,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+
+            Ok(ParsedProviderMetadata {
+                teams,
+                players,
+                periods: Vec::new(),
+                roster: Vec::new(),
+                identity_links: Vec::new(),
+                transforms: Vec::new(),
+            })
+        }
         ProviderBundleKind::OptaF24Tracab25 => {
             let metadata_path = bundle
                 .tracab_metadata
@@ -995,7 +1083,11 @@ pub fn parse_provider_metadata(
                 .ok_or_else(|| AppError::InvalidFormat("TGV tracking is missing".to_string()))?;
             result.periods = parse_tgv_periods(tracking_path)?;
             let (pitch_length, pitch_width, provided) = parse_match_pitch_dimensions(match_path)?;
-            let direction_flips = tgv_period_direction_flips(tracking_path, pitch_length)?;
+            let direction_flips = tgv_period_direction_flips(
+                tracking_path,
+                pitch_length,
+                Some(result.periods.len()),
+            )?;
             result.transforms = match_tgv_transforms(
                 pitch_length,
                 pitch_width,
@@ -2263,11 +2355,87 @@ impl std::io::Write for HashingWriter<'_> {
 
 pub fn parse_provider_events(bundle: &DetectedProviderBundle) -> AppResult<ParsedProviderEvents> {
     match bundle.kind {
-        ProviderBundleKind::CanonicalCsv => Ok(ParsedProviderEvents {
-            raw: Vec::new(),
-            canonical: Vec::new(),
-            unmapped_types: Vec::new(),
-        }),
+        ProviderBundleKind::CanonicalCsv => {
+            let mut canonical = Vec::new();
+            if let Some(csv_path) = &bundle.csv {
+                if let Ok(frames) = crate::parsers::csv::parse_csv_tracking(csv_path) {
+                    let mut event_ordinal = 1;
+                    for frame in &frames {
+                        let databallpy_val = frame
+                            .attributes
+                            .get("databallpy_event")
+                            .or_else(|| frame.attributes.get("databallpro_event"));
+                        if let Some(event_str) = databallpy_val {
+                            let trimmed = event_str.trim();
+                            if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("nan") {
+                                for raw_type in trimmed.split([';', ',']) {
+                                    let raw_type = raw_type.trim().to_lowercase();
+                                    if raw_type.is_empty() {
+                                        continue;
+                                    }
+                                    let canonical_type = match raw_type.as_str() {
+                                        "pass" => CanonicalEventType::Pass,
+                                        "shot" => CanonicalEventType::Shot,
+                                        "own_goal" | "own goal" | "owngoal" => {
+                                            CanonicalEventType::OwnGoal
+                                        }
+                                        "dribble" => CanonicalEventType::Dribble,
+                                        "tackle" => CanonicalEventType::Tackle,
+                                        "carry" => CanonicalEventType::Carry,
+                                        "reception" => CanonicalEventType::Reception,
+                                        "recovery" => CanonicalEventType::Recovery,
+                                        "clearance" => CanonicalEventType::Clearance,
+                                        _ => continue,
+                                    };
+
+                                    let period_id = frame
+                                        .attributes
+                                        .get("period_id")
+                                        .and_then(|s| s.parse().ok())
+                                        .unwrap_or(1);
+                                    let period_time_ms =
+                                        (frame.timestamp * 1000.0).round() as i64;
+                                    let event_id_attr =
+                                        frame.attributes.get("event_id").cloned();
+
+                                    canonical.push(CanonicalProviderEvent {
+                                        canonical_event_id: uuid::Uuid::new_v4().to_string(),
+                                        source_event_id: event_id_attr.unwrap_or_else(|| {
+                                            format!("csv-{event_ordinal}")
+                                        }),
+                                        event_type: canonical_type,
+                                        subtype: None,
+                                        period_id,
+                                        period_time_ms,
+                                        team_id: None,
+                                        player_id: None,
+                                        opponent_id: None,
+                                        receiver_id: None,
+                                        start_x: frame.ball.as_ref().map(|b| b.x),
+                                        start_y: frame.ball.as_ref().map(|b| b.y),
+                                        end_x: None,
+                                        end_y: None,
+                                        outcome: Some(true),
+                                        facets_json: "{}".to_string(),
+                                        provenance_json: "{}".to_string(),
+                                        frame_id: Some(frame.frame_id as i64),
+                                        sync_offset_ms: Some(0),
+                                        sync_method: Some("csv_direct".to_string()),
+                                        sync_confidence: Some(1.0),
+                                    });
+                                    event_ordinal += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Ok(ParsedProviderEvents {
+                raw: Vec::new(),
+                canonical,
+                unmapped_types: Vec::new(),
+            })
+        }
         ProviderBundleKind::OptaF24Tracab25 => {
             let metadata =
                 parse_tracab_metadata(bundle.tracab_metadata.as_deref().ok_or_else(|| {
@@ -2294,7 +2462,7 @@ pub fn parse_provider_events(bundle: &DetectedProviderBundle) -> AppResult<Parse
             let (pitch_length, _, _) = parse_match_pitch_dimensions(match_path)?;
             // Events and tracking must share one orientation, so both read the
             // same inferred per-period flips instead of assuming period 2.
-            let direction_flips = tgv_period_direction_flips(tracking_path, pitch_length)?;
+            let direction_flips = tgv_period_direction_flips(tracking_path, pitch_length, None)?;
             parse_match_events(match_path, &direction_flips)
         }
     }
@@ -3223,7 +3391,7 @@ where
         .tgv_tracking
         .as_deref()
         .ok_or_else(|| AppError::InvalidFormat("TGV tracking is missing".to_string()))?;
-    let direction_flips = tgv_period_direction_flips(tracking_path, pitch_length_m)?;
+    let direction_flips = tgv_period_direction_flips(tracking_path, pitch_length_m, None)?;
     let match_metadata = parse_match_roster(match_path)?;
     let home_team_id = match_metadata
         .teams
@@ -3836,9 +4004,32 @@ mod tests {
         )
         .expect("failed to write fixture");
 
-        let flips = tgv_period_direction_flips(&path, 105.0).expect("infer flips");
+        let flips = tgv_period_direction_flips(&path, 105.0, None).expect("infer flips");
         assert_eq!(flips.get(&1).copied(), Some(false));
         assert_eq!(flips.get(&2).copied(), Some(true));
+    }
+
+    /// A declared period count lets the scan stop at the last kick-off instead
+    /// of reading the rest of the match. The trailing line would decide period
+    /// 3, so seeing period 3 absent proves the loop really stopped.
+    #[test]
+    fn a_declared_period_count_stops_the_tgv_scan_at_the_last_kickoff() {
+        let directory = tempdir().expect("failed to create temp dir");
+        let path = directory.path().join("tracking_tgv_10fps.txt");
+        std::fs::write(
+            &path,
+            "1700000000000;0,1:0,home-9,9,20,34;3,home-1,1,10,34;:52.5,34,0;\n\
+             1700000060100;0,2:0,home-9,9,85,34;3,home-1,1,95,34;:52.5,34,0;\n\
+             1700000120100;0,3:0,home-9,9,20,34;3,home-1,1,10,34;:52.5,34,0;\n",
+        )
+        .expect("failed to write fixture");
+
+        let stopped = tgv_period_direction_flips(&path, 105.0, Some(2)).expect("infer flips");
+        assert_eq!(stopped.len(), 2, "the scan must stop once both are decided");
+        assert_eq!(stopped.get(&3).copied(), None);
+
+        let full = tgv_period_direction_flips(&path, 105.0, None).expect("infer flips");
+        assert_eq!(full.get(&3).copied(), Some(false));
     }
 
     #[test]
@@ -3852,7 +4043,7 @@ mod tests {
         )
         .expect("failed to write fixture");
 
-        let flips = tgv_period_direction_flips(&path, 105.0).expect("infer flips");
+        let flips = tgv_period_direction_flips(&path, 105.0, None).expect("infer flips");
         // The hard-coded "period 2 is mirrored" rule would have produced the
         // exact opposite and mirrored the whole match.
         assert_eq!(flips.get(&1).copied(), Some(true));
@@ -3899,7 +4090,7 @@ mod tests {
         )
         .expect("failed to write fixture");
 
-        let flips = tgv_period_direction_flips(&path, 105.0).expect("infer flips");
+        let flips = tgv_period_direction_flips(&path, 105.0, None).expect("infer flips");
         assert!(flips.is_empty());
     }
 

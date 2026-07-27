@@ -14,15 +14,15 @@ import {
   computeTimeRange,
   formatAnimationFrameName,
   getAnimationFrameCount,
-  PITCH_ANIMATION_HEIGHT,
-  PITCH_ANIMATION_WIDTH,
+  PitchAnimationCancelledError,
   writePitchAnimationFrames,
 } from './animationExport'
+import { PITCH_EXPORT_HEIGHT, PITCH_EXPORT_WIDTH } from './exportRaster'
 
 function makeCanvas(): HTMLCanvasElement {
   return {
-    width: PITCH_ANIMATION_WIDTH,
-    height: PITCH_ANIMATION_HEIGHT,
+    width: PITCH_EXPORT_WIDTH,
+    height: PITCH_EXPORT_HEIGHT,
     toBlob(callback: BlobCallback) {
       const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47])
       callback({
@@ -101,6 +101,49 @@ describe('animationExport utility', () => {
       expect(renderFrame).toHaveBeenNthCalledWith(1, 4.9)
       expect(renderFrame).toHaveBeenNthCalledWith(2, 5)
       expect(onProgress).toHaveBeenLastCalledWith({ completed: 2, total: 2 })
+    })
+
+    it('stops rendering as soon as the caller aborts', async () => {
+      const controller = new AbortController()
+      // Abort partway through a sequence long enough to prove the loop stopped.
+      const renderFrame = vi.fn(() => {
+        if (renderFrame.mock.calls.length === 3) controller.abort()
+        return makeCanvas()
+      })
+
+      await expect(
+        writePitchAnimationFrames(renderFrame, {
+          frameDir: '/mock/appdata/pitch-animation/cancelled',
+          currentTime: 5,
+          maxDuration: 20,
+          beforeSec: 1,
+          afterSec: 0,
+          fps: 10,
+          signal: controller.signal,
+        })
+      ).rejects.toBeInstanceOf(PitchAnimationCancelledError)
+
+      expect(renderFrame).toHaveBeenCalledTimes(3)
+      expect(writeFile).toHaveBeenCalledTimes(3)
+    })
+
+    it('does not render at all when the signal is already aborted', async () => {
+      const renderFrame = vi.fn(() => makeCanvas())
+
+      await expect(
+        writePitchAnimationFrames(renderFrame, {
+          frameDir: '/mock/appdata/pitch-animation/pre-aborted',
+          currentTime: 5,
+          maxDuration: 20,
+          beforeSec: 1,
+          afterSec: 0,
+          fps: 10,
+          signal: AbortSignal.abort(),
+        })
+      ).rejects.toBeInstanceOf(PitchAnimationCancelledError)
+
+      expect(renderFrame).not.toHaveBeenCalled()
+      expect(writeFile).not.toHaveBeenCalled()
     })
 
     it('rejects a canvas that violates the fixed export dimensions', async () => {

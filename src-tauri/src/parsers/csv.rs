@@ -50,6 +50,157 @@ fn missing_cadence_error(path: &Path) -> AppError {
     ))
 }
 
+/// Lightweight metadata extracted from a CSV header and a handful of data rows
+/// during the preflight check, without parsing the entire file.
+#[derive(Debug, Clone)]
+pub struct CsvPreflight {
+    /// `Some("databallpy")` when the header contains a `databallpy_event` column.
+    pub source_hint: Option<String>,
+    /// Frame rate inferred from consecutive `gametime_td` values, if present.
+    pub inferred_frame_rate: Option<f64>,
+}
+
+/// Parse a timestamp string or number to milliseconds.
+/// Supports:
+/// - `gametime_td` / pandas timedelta: e.g. `0 days 00:00:00.040000`, `00:00:00.040`, `01:20:00.040`
+/// - Milliseconds or seconds numbers: `40`, `40.0`, `1700000000000`
+/// - ISO datetime strings: `2023-11-11 19:00:09.040000+01:00`
+fn parse_timestamp_to_ms(value: &str) -> Option<i64> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("nan") {
+        return None;
+    }
+
+    // 1. Try parsing plain numeric value (ms or sec)
+    if let Ok(num) = trimmed.parse::<f64>() {
+        if num > 1_000_000_000_000.0 {
+            // Unix timestamp in ms
+            return Some(num.round() as i64);
+        } else if num > 1_000_000_000.0 {
+            // Unix timestamp in seconds
+            return Some((num * 1000.0).round() as i64);
+        } else if num >= 0.0 && num < 1_000_000.0 {
+            // Relative seconds or ms offset
+            // If it has decimals or is < 1000, treat as seconds
+            if num < 1000.0 || trimmed.contains('.') {
+                return Some((num * 1000.0).round() as i64);
+            } else {
+                return Some(num.round() as i64);
+            }
+        }
+    }
+
+    // 2. Try clock/timedelta format: e.g. "0 days 00:00:00.040000" or "00:00:00.040"
+    let clock_part = if let Some(idx) = trimmed.find("day") {
+        let after = &trimmed[idx + 3..];
+        let after = after.strip_prefix('s').unwrap_or(after);
+        after.trim()
+    } else {
+        trimmed
+    };
+
+    let mut parts = clock_part.splitn(3, ':');
+    if let (Some(h_str), Some(m_str), Some(s_str)) = (parts.next(), parts.next(), parts.next()) {
+        if let (Ok(hours), Ok(minutes), Ok(seconds_f)) = (
+            h_str.trim().parse::<i64>(),
+            m_str.trim().parse::<i64>(),
+            s_str.trim().parse::<f64>(),
+        ) {
+            return Some(
+                hours * 3_600_000 + minutes * 60_000 + (seconds_f * 1_000.0).round() as i64,
+            );
+        }
+    }
+
+    // 3. Try ISO datetime parse
+    use chrono::DateTime;
+    if let Ok(dt) = DateTime::parse_from_str(trimmed, "%Y-%m-%d %H:%M:%S%.f%:z")
+        .or_else(|_| DateTime::parse_from_rfc3339(trimmed))
+    {
+        return Some(dt.timestamp_millis());
+    }
+
+    None
+}
+
+/// Read only the CSV header and up to 100 data rows to detect:
+/// - whether a `databallpy_event` column exists (→ `source_hint`)
+/// - the frame rate from timestamp columns or filename declared interval (→ `inferred_frame_rate`)
+pub fn probe_csv_preflight(path: &Path) -> CsvPreflight {
+    let Ok(file) = File::open(path) else {
+        return CsvPreflight { source_hint: None, inferred_frame_rate: None };
+    };
+    let mut reader = csv::ReaderBuilder::new()
+        .has_headers(true)
+        .flexible(true)
+        .from_reader(file);
+    let Ok(headers) = reader.headers().cloned() else {
+        return CsvPreflight { source_hint: None, inferred_frame_rate: None };
+    };
+
+    let has_databallpy = headers.iter().any(|h| h.trim().eq_ignore_ascii_case("databallpy_event"));
+    let source_hint = if has_databallpy {
+        Some("databallpy".to_string())
+    } else {
+        None
+    };
+
+    // Candidate timestamp column names in priority order
+    let candidate_cols = [
+        "datetime",
+        "timestamp_ms",
+        "period_time_ms",
+        "timestamp",
+        "time",
+        "gametime_td",
+    ];
+
+    let mut inferred_frame_rate = None;
+
+    for col_name in candidate_cols {
+        if let Some(idx) = headers.iter().position(|h| h.trim().eq_ignore_ascii_case(col_name)) {
+            let Ok(file) = File::open(path) else { continue };
+            let mut rdr = csv::ReaderBuilder::new()
+                .has_headers(true)
+                .flexible(true)
+                .from_reader(file);
+            let mut timestamps_ms = Vec::new();
+            for result in rdr.records().take(100) {
+                let Ok(record) = result else { break };
+                if let Some(value) = record.get(idx) {
+                    if let Some(ms) = parse_timestamp_to_ms(value) {
+                        timestamps_ms.push(ms);
+                    }
+                }
+            }
+            if timestamps_ms.len() >= 2 {
+                let min_delta = timestamps_ms
+                    .windows(2)
+                    .map(|pair| (pair[1] - pair[0]).abs())
+                    .filter(|delta| *delta > 0)
+                    .min();
+                if let Some(delta) = min_delta {
+                    if delta > 0 {
+                        inferred_frame_rate = Some(1_000.0 / delta as f64);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    // Fallback to declared frame interval from filename if timestamps weren't parsable
+    if inferred_frame_rate.is_none() {
+        if let Ok(Some(interval_sec)) = declared_frame_interval_sec(path) {
+            if interval_sec > 0.0 {
+                inferred_frame_rate = Some(1.0 / interval_sec);
+            }
+        }
+    }
+
+    CsvPreflight { source_hint, inferred_frame_rate }
+}
+
 pub fn parse_csv_tracking(path: impl AsRef<Path>) -> AppResult<Vec<TrackingFrame>> {
     let path = path.as_ref();
     let declared_interval_sec = declared_frame_interval_sec(path)?;
@@ -476,5 +627,41 @@ mod tests {
             error.to_string().contains("both 10 and 25"),
             "unexpected error: {error}"
         );
+    }
+
+    #[test]
+    fn test_probe_csv_preflight_databallpy_and_hz() {
+        let directory = tempfile::tempdir().expect("failed to create temp dir");
+        let path = write_named_csv(
+            directory.path(),
+            "databallpy_export.csv",
+            "frame,gametime_td,databallpy_event,home_1_x,home_1_y\n\
+             1,0 days 00:00:00.000000,pass,0.0,0.0\n\
+             2,0 days 00:00:00.040000,,0.1,0.1\n\
+             3,0 days 00:00:00.080000,,0.2,0.2\n",
+        );
+
+        let probe = probe_csv_preflight(&path);
+        assert_eq!(probe.source_hint.as_deref(), Some("databallpy"));
+        assert!(probe.inferred_frame_rate.is_some());
+        assert!((probe.inferred_frame_rate.unwrap() - 25.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn test_probe_csv_preflight_datetime_iso_microsecond() {
+        let directory = tempfile::tempdir().expect("failed to create temp dir");
+        let path = write_named_csv(
+            directory.path(),
+            "tracking_data.csv",
+            "frame,datetime,gametime_td,databallpy_event\n\
+             1802775,2026-05-02 20:01:51+02:00,00:00,\n\
+             1802776,2026-05-02 20:01:51.040000+02:00,00:00,\n\
+             1802777,2026-05-02 20:01:51.080000+02:00,00:00,pass\n",
+        );
+
+        let probe = probe_csv_preflight(&path);
+        assert_eq!(probe.source_hint.as_deref(), Some("databallpy"));
+        assert!(probe.inferred_frame_rate.is_some());
+        assert!((probe.inferred_frame_rate.unwrap() - 25.0).abs() < 1e-3);
     }
 }
