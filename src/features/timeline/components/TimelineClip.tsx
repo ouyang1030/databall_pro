@@ -6,11 +6,13 @@ import { useProjectStore } from '@/shared/stores/projectStore'
 import { cn } from '@/lib/utils'
 import { getContrastColor } from '@/lib/color-contrast'
 import { Video } from 'lucide-react'
+import type { TimelineGroupingMode } from '../hooks/useGroupedTracks'
 
 interface TimelineClipProps {
   annotation: Annotation
   zoomLevel: number
   fps: number
+  groupingMode?: TimelineGroupingMode
   onDoubleClick?: (annotation: Annotation) => void
 }
 
@@ -38,6 +40,7 @@ export function TimelineClip({
   annotation,
   zoomLevel,
   fps,
+  groupingMode = 'category',
   onDoubleClick,
 }: TimelineClipProps) {
   const selectedId = useAnnotationStore(state => state.selectedAnnotationId)
@@ -253,6 +256,14 @@ export function TimelineClip({
     : activeMode === 'move'
       ? 'grab'
       : 'ew-resize'
+  const tooltipContext =
+    groupingMode === 'category'
+      ? annotation.subcategory?.trim()
+      : annotation.category.trim()
+  const frameRange = `${displayStart}${displayEnd != null ? `–${displayEnd}` : ''}`
+  const tooltip = `${tooltipContext ? `${tooltipContext} ` : ''}(${frameRange})${
+    annotation.clipPath ? ' [Clip]' : ''
+  }`
 
   return (
     <div
@@ -272,7 +283,7 @@ export function TimelineClip({
         cursor,
         touchAction: 'none',
       }}
-      title={`${annotation.label} (${displayStart}${displayEnd != null ? `–${displayEnd}` : ''})${annotation.clipPath ? ' [Clip]' : ''}`}
+      title={tooltip}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}

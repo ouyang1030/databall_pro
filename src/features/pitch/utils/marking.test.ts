@@ -11,7 +11,7 @@ import type {
   BallPosition,
 } from '@/shared/types/tracking'
 
-// ── Helpers ──────────────────────────────────────────────────────────────────
+// ── Helpers
 
 function makePlayer(
   teamId: string,
@@ -106,7 +106,7 @@ function zonalScenario() {
   return { frame, ball, homeGkId, awayGkId }
 }
 
-// ── Tests ────────────────────────────────────────────────────────────────────
+// ── Tests
 
 describe('marking', () => {
   describe('detectAttackingTeam', () => {

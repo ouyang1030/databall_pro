@@ -19,30 +19,40 @@ struct ColumnInfo {
     component: String, // "x", "y", "z"
 }
 
-/// Inspect whether a provider CSV declares usable ball coordinates without
-/// parsing the full file. This is used by the import integrity gate: a matching
-/// file hash is only skippable when a CSV that contains `ball_x` + `ball_y`
-/// also has persisted ball rows.
-pub fn csv_has_ball_coordinates(path: impl AsRef<Path>) -> AppResult<bool> {
-    let file =
-        File::open(path).map_err(|e| AppError::Internal(format!("Failed to open file: {e}")))?;
-    let mut rdr = csv::ReaderBuilder::new()
-        .has_headers(true)
-        .flexible(true)
-        .from_reader(file);
-    let headers = rdr
-        .headers()
-        .map_err(|e| AppError::Internal(e.to_string()))?;
-    let normalized = headers
-        .iter()
-        .map(|header| header.trim().to_lowercase())
-        .collect::<Vec<_>>();
+/// Frame intervals a filename may declare, in seconds. A CSV without a usable
+/// timestamp column can only be placed on a timeline if the cadence is stated
+/// somewhere; guessing 25 Hz silently rescaled every 10 Hz export.
+fn declared_frame_interval_sec(path: &Path) -> AppResult<Option<f64>> {
+    let name = path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_lowercase();
+    let declares_10 = name.contains("10fps") || name.contains("10hz");
+    let declares_25 = name.contains("25fps") || name.contains("25hz");
+    match (declares_10, declares_25) {
+        (true, true) => Err(AppError::Validation(format!(
+            "CSV filename declares both 10 and 25 Hz: {}",
+            path.display()
+        ))),
+        (true, false) => Ok(Some(0.1)),
+        (false, true) => Ok(Some(0.04)),
+        (false, false) => Ok(None),
+    }
+}
 
-    Ok(normalized.iter().any(|header| header == "ball_x")
-        && normalized.iter().any(|header| header == "ball_y"))
+fn missing_cadence_error(path: &Path) -> AppError {
+    AppError::Validation(format!(
+        "CSV {} has no parsable timestamp column, so its frame cadence is unknown. \
+         Add a `datetime`, `timestamp` or `time` column, or name the file with \
+         `10fps`/`25fps` to declare the cadence.",
+        path.display()
+    ))
 }
 
 pub fn parse_csv_tracking(path: impl AsRef<Path>) -> AppResult<Vec<TrackingFrame>> {
+    let path = path.as_ref();
+    let declared_interval_sec = declared_frame_interval_sec(path)?;
     let file =
         File::open(path).map_err(|e| AppError::Internal(format!("Failed to open file: {}", e)))?;
     let mut rdr = csv::ReaderBuilder::new()
@@ -153,54 +163,53 @@ pub fn parse_csv_tracking(path: impl AsRef<Path>) -> AppResult<Vec<TrackingFrame
     // Check reasonable sampling rate if needed, or just store all.
     // User mentioned 25Hz or 10Hz. We just read what's there.
 
-    for result in rdr.records() {
+    for (row_index, result) in rdr.records().enumerate() {
         let record = result.map_err(|e| AppError::Internal(e.to_string()))?;
 
-        // Parse Frame ID
-        let frame_id: i32 = record
-            .get(idx_frame)
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(0);
+        // Parse Frame ID. A malformed frame number used to become 0 silently.
+        // When the whole column is unusable — a float frame column such as
+        // `1.0`, `2.0` is the realistic case — every row landed on frame 0 and
+        // the frame-id dedup below then collapsed the match into one frame.
+        let raw_frame = record.get(idx_frame).unwrap_or_default().trim();
+        let frame_id: i32 = raw_frame.parse().map_err(|_| {
+            AppError::ParseError(format!(
+                "CSV row {} has an unusable frame number {raw_frame:?}; the \
+                 `frame` column must be an integer",
+                row_index + 2
+            ))
+        })?;
 
-        // Parse Timestamp (if available) - This parser simplifies string datetime to 0.0 for now if complex
-        // Ideally we'd parse ISO8601, but for visualization simpler sequencing is fine.
-        // If it's a float 'time', use it.
+        // Parse Timestamp. Both the "column present but unparsable" and the
+        // "no column at all" paths used to fall back to a hard-coded 25 Hz,
+        // which rescaled the whole timeline of a 10 Hz export by 2.5x.
         let timestamp: f64 = if let Some(idx) = idx_time {
-            record
-                .get(idx)
-                .and_then(|s| {
-                    // Try parsing as float first (seconds)
-                    if let Ok(f) = s.parse::<f64>() {
-                        Some(f)
-                    } else {
-                        // Try parsing as DateTime
-                        // Sample: 2023-11-11 19:00:09.040000+01:00
-                        // Format: %Y-%m-%d %H:%M:%S%.f%:z (added colon for %:z)
-                        use chrono::DateTime;
-                        if let Ok(dt) = DateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S%.f%:z") {
-                            // Return seconds since epoch (f64)
-                            Some(dt.timestamp_millis() as f64 / 1000.0)
-                        } else if let Ok(dt) = DateTime::parse_from_rfc3339(s) {
-                            Some(dt.timestamp_millis() as f64 / 1000.0)
-                        } else {
-                            // Debug failure
-                            #[cfg(test)]
-                            println!("Failed to parse time: {}", s);
-                            None
-                        }
-                    }
-                })
-                .unwrap_or_else(|| {
-                    if frame_id == 0 {
-                        log::warn!("Timestamp parsing failed, falling back to 25Hz assumption (frame_id * 0.04)");
-                    }
-                    frame_id as f64 * 0.04
-                })
-        } else {
-            if frame_id == 0 {
-                log::warn!("No timestamp column found, using 25Hz assumption (frame_id * 0.04)");
+            let raw = record.get(idx).unwrap_or_default().trim();
+            let parsed = if let Ok(seconds) = raw.parse::<f64>() {
+                Some(seconds)
+            } else {
+                // Sample: 2023-11-11 19:00:09.040000+01:00
+                use chrono::DateTime;
+                DateTime::parse_from_str(raw, "%Y-%m-%d %H:%M:%S%.f%:z")
+                    .or_else(|_| DateTime::parse_from_rfc3339(raw))
+                    .ok()
+                    .map(|dt| dt.timestamp_millis() as f64 / 1000.0)
+            };
+            match parsed {
+                Some(seconds) => seconds,
+                None => {
+                    let interval =
+                        declared_interval_sec.ok_or_else(|| missing_cadence_error(path))?;
+                    log::warn!(
+                        "CSV row {} timestamp {raw:?} is unparsable; using the \
+                         filename-declared {interval}s cadence",
+                        row_index + 2
+                    );
+                    frame_id as f64 * interval
+                }
             }
-            frame_id as f64 * 0.04
+        } else {
+            let interval = declared_interval_sec.ok_or_else(|| missing_cadence_error(path))?;
+            frame_id as f64 * interval
         };
 
         // Group data
@@ -358,21 +367,114 @@ mod tests {
         assert!((p16.y - 4.11).abs() < 1e-6);
     }
 
-    #[test]
-    fn test_detects_ball_coordinate_columns_case_insensitively() {
-        let mut file = NamedTempFile::new().expect("failed to create temp file");
-        writeln!(file, "frame, Ball_X ,BALL_Y,home_1_x,home_1_y").unwrap();
-        writeln!(file, "1,10,20,30,40").unwrap();
-
-        assert!(csv_has_ball_coordinates(file.path()).unwrap());
+    /// Writes a CSV into a directory so the file name (and therefore any
+    /// declared cadence) is under the test's control.
+    fn write_named_csv(directory: &std::path::Path, name: &str, body: &str) -> std::path::PathBuf {
+        let path = directory.join(name);
+        std::fs::write(&path, body).expect("failed to write fixture");
+        path
     }
 
     #[test]
-    fn test_requires_both_ball_coordinate_columns() {
-        let mut file = NamedTempFile::new().expect("failed to create temp file");
-        writeln!(file, "frame,ball_x,home_1_x,home_1_y").unwrap();
-        writeln!(file, "1,10,30,40").unwrap();
+    fn an_unusable_frame_number_fails_instead_of_becoming_frame_zero() {
+        let directory = tempfile::tempdir().expect("failed to create temp dir");
+        let path = write_named_csv(
+            directory.path(),
+            "tracking.csv",
+            "frame,time,home_1_x,home_1_y\n1,0.0,1.0,2.0\n,0.1,1.1,2.1\n",
+        );
 
-        assert!(!csv_has_ball_coordinates(file.path()).unwrap());
+        let error = parse_csv_tracking(&path).expect_err("malformed frame must fail");
+        assert!(
+            error.to_string().contains("row 3"),
+            "the error must name the offending row: {error}"
+        );
+        assert!(
+            error.to_string().contains("frame number"),
+            "unexpected error: {error}"
+        );
+    }
+
+    /// The case that actually cost data: a float frame column parses to nothing
+    /// for every row, so each one became frame 0 and the frame-id dedup kept a
+    /// single frame out of the whole match — reported as a successful import.
+    #[test]
+    fn a_float_frame_column_fails_instead_of_collapsing_the_match() {
+        let directory = tempfile::tempdir().expect("failed to create temp dir");
+        let path = write_named_csv(
+            directory.path(),
+            "tracking.csv",
+            "frame,time,home_1_x,home_1_y\n\
+             1.0,0.0,1.0,2.0\n\
+             2.0,0.1,1.1,2.1\n\
+             3.0,0.2,1.2,2.2\n",
+        );
+
+        let error = parse_csv_tracking(&path).expect_err("a float frame column must fail");
+        assert!(
+            error.to_string().contains("must be an integer"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn a_missing_timestamp_column_without_a_declared_cadence_is_rejected() {
+        let directory = tempfile::tempdir().expect("failed to create temp dir");
+        let path = write_named_csv(
+            directory.path(),
+            "tracking.csv",
+            "frame,home_1_x,home_1_y\n0,1.0,2.0\n1,1.1,2.1\n",
+        );
+
+        let error = parse_csv_tracking(&path).expect_err("unknown cadence must fail");
+        assert!(
+            error.to_string().contains("cadence is unknown"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn a_filename_declared_ten_hertz_cadence_drives_the_timeline() {
+        let directory = tempfile::tempdir().expect("failed to create temp dir");
+        let path = write_named_csv(
+            directory.path(),
+            "match_10fps.csv",
+            "frame,home_1_x,home_1_y\n0,1.0,2.0\n10,1.1,2.1\n",
+        );
+
+        let frames = parse_csv_tracking(&path).expect("failed to parse");
+        assert_eq!(frames.len(), 2);
+        assert!((frames[0].timestamp - 0.0).abs() < 1e-9);
+        // 10 frames at 10 Hz is one second, not the 0.4s a 25 Hz guess produced.
+        assert!((frames[1].timestamp - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_filename_declared_twenty_five_hertz_cadence_drives_the_timeline() {
+        let directory = tempfile::tempdir().expect("failed to create temp dir");
+        let path = write_named_csv(
+            directory.path(),
+            "match_25fps.csv",
+            "frame,home_1_x,home_1_y\n0,1.0,2.0\n10,1.1,2.1\n",
+        );
+
+        let frames = parse_csv_tracking(&path).expect("failed to parse");
+        assert!((frames[1].timestamp - 0.4).abs() < 1e-9);
+    }
+
+    #[test]
+    fn contradictory_filename_cadences_are_rejected() {
+        let directory = tempfile::tempdir().expect("failed to create temp dir");
+        let path = write_named_csv(
+            directory.path(),
+            "match_10fps_25fps.csv",
+            "frame,home_1_x,home_1_y\n0,1.0,2.0\n",
+        );
+
+        let error = parse_csv_tracking(&path).expect_err("ambiguous cadence must fail");
+        assert!(
+            error.to_string().contains("both 10 and 25"),
+            "unexpected error: {error}"
+        );
     }
 }

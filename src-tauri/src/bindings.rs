@@ -3,8 +3,8 @@ use tauri_specta::{collect_commands, Builder};
 pub fn generate_bindings() -> Builder<tauri::Wry> {
     use crate::commands::{
         ai_tracking, annotation, burn_in, code_window, export, field_calibration, frame_index,
-        gaps, live, notifications, preferences, project, provider_import, proxy, quick_pane,
-        recovery, tracking, vfx, video, web_player,
+        gaps, live, notifications, pitch_export, preferences, project, provider_import, proxy,
+        quick_pane, recovery, tracking, vfx, video, web_player,
     };
 
     Builder::<tauri::Wry>::new().commands(collect_commands![
@@ -41,14 +41,12 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         annotation::update_annotation,
         annotation::delete_annotation,
         // Tracking
-        tracking::import_tracking_csv,
         tracking::get_frame_at_timestamp,
         tracking::load_tracking_extent,
         tracking::load_tracking_window,
         tracking::load_tracked_players,
         tracking::load_player_track,
         tracking::load_tracked_goalkeepers,
-        tracking::load_legacy_event_frames,
         tracking::log_tracking_diagnostics,
         tracking::load_active_provider_analysis_data,
         tracking::compute_physical_metrics,
@@ -65,6 +63,9 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         video::copy_clip,
         video::merge_video_segments,
         video::get_media_url,
+        // Pitch animation
+        pitch_export::export_pitch_animation,
+        pitch_export::cleanup_pitch_animation_frames,
         // Gaps
         gaps::detect_data_gaps,
         // Export

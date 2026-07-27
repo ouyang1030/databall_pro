@@ -22,6 +22,16 @@ const FRAME_BATCH_SIZE: usize = 1_000;
 /// seconds, not minutes; a larger jump means a corrupt frame counter or clock,
 /// and materializing it would allocate an unbounded dataset from one bad line.
 const MAX_GAP_FILL_FRAMES: i64 = 30_000;
+/// Highest period a TGV feed may declare: 1-2 regulation, 3-4 extra time,
+/// 5 penalties.
+const MAX_TGV_PERIOD_ID: i32 = 5;
+/// How far from the centre line a team's mean x must sit before it counts as
+/// evidence of which way that team attacks.
+const MIN_KICKOFF_HALF_MARGIN_M: f64 = 5.0;
+/// How far from the halfway line an own goal must sit before its position is
+/// treated as evidence of which goal it went into. A deflection near the centre
+/// circle is not a real own-goal location and is left exactly as provided.
+const OWN_GOAL_END_MARGIN_M: f64 = 5.0;
 type EventAttributes = HashMap<String, String>;
 type F24EventBuffer = (EventAttributes, Vec<EventAttributes>);
 
@@ -428,7 +438,7 @@ pub fn detect_provider_bundle(paths: &[PathBuf]) -> AppResult<DetectedProviderBu
                         .into_owned(),
                     size_bytes: size,
                 }],
-                warnings: vec!["Legacy CSV has no byte-complete upstream event bundle".to_string()],
+                warnings: vec!["CSV import has no byte-complete upstream event bundle".to_string()],
                 automatic_identity_matches: 0,
                 identity_candidates: Vec::new(),
             },
@@ -755,6 +765,22 @@ fn parse_tracab_metadata(path: &Path) -> AppResult<TracabMetadata> {
     Ok(result)
 }
 
+/// Decides a period's orientation from the home team's shape in a single frame,
+/// given their x positions in **metres relative to the pitch centre**.
+///
+/// A team lined up in its own half sits tens of metres from the centre, so a
+/// frame that puts them closer describes something other than a kick-off shape
+/// and must not be allowed to pick a direction — the caller keeps looking at
+/// later frames instead of letting noise decide. Both tracking adapters share
+/// this rule so a TRACAB bundle is judged exactly as strictly as a TGV one.
+fn kickoff_direction_flip(home_x_from_centre_m: &[f64]) -> Option<bool> {
+    if home_x_from_centre_m.is_empty() {
+        return None;
+    }
+    let mean_x = home_x_from_centre_m.iter().sum::<f64>() / home_x_from_centre_m.len() as f64;
+    (mean_x.abs() >= MIN_KICKOFF_HALF_MARGIN_M).then_some(mean_x > 0.0)
+}
+
 fn tracab_period_direction_flips(
     tracking_path: &Path,
     metadata: &TracabMetadata,
@@ -778,6 +804,7 @@ fn tracab_period_direction_flips(
             continue;
         }
         let objects = sections.next().unwrap_or_default();
+        // TRACAB positions are centimetres already centred on the pitch centre.
         let home_x = objects
             .split(';')
             .filter(|object| !object.is_empty())
@@ -787,15 +814,92 @@ fn tracab_period_direction_flips(
                     .then(|| fields.get(3)?.parse::<f64>().ok())
                     .flatten()
             })
+            .map(|centimetres| centimetres / 100.0)
             .collect::<Vec<_>>();
-        if !home_x.is_empty() {
-            flips.insert(
-                *period_id,
-                home_x.iter().sum::<f64>() / home_x.len() as f64 > 0.0,
-            );
+        if let Some(flip) = kickoff_direction_flip(&home_x) {
+            flips.insert(*period_id, flip);
         }
         if flips.len() == metadata.periods.len() {
             break;
+        }
+    }
+    Ok(flips)
+}
+
+/// Fallback orientation when the tracking data cannot settle a period's
+/// direction: teams change ends at half-time, so even periods are mirrored.
+/// This is the rule the Match/TGV adapter previously applied unconditionally,
+/// extended to extra time.
+///
+/// Period 0 is not a playing period — TRACAB frames outside every declared
+/// period land there — so it must stay unmirrored rather than fall into the
+/// "even period" branch.
+fn assumed_period_direction_flip(period_id: i32) -> bool {
+    period_id >= 1 && period_id % 2 == 0
+}
+
+/// The orientation a period is normalized with, and where that decision came
+/// from. Recording the provenance is what makes an inferred flip auditable
+/// against the assumed one in `provider_coordinate_transforms`.
+fn period_direction_flip(direction_flips: &HashMap<i32, bool>, period_id: i32) -> (bool, bool) {
+    match direction_flips.get(&period_id).copied() {
+        Some(flip) => (flip, true),
+        None => (assumed_period_direction_flip(period_id), false),
+    }
+}
+
+fn direction_inference_provenance(inferred: bool) -> &'static str {
+    if inferred {
+        "home_mean_x_at_period_start"
+    } else {
+        "even_period_change_of_ends_assumption"
+    }
+}
+
+/// Per-period orientation for a Match/TGV bundle, read from the tracking data
+/// the same way the TRACAB adapter does it: at a period's first tracked frame
+/// both teams stand in their own half, so the sign of the home side's mean x
+/// says which way they attack.
+///
+/// This replaces an *assumption* rather than a known defect. The adapter used
+/// to hard-code "period 2 is mirrored", which is correct only if the source
+/// always presents the first half with the home team attacking +x — something
+/// this codebase never verified, and which the TRACAB adapter pointedly does
+/// not assume for its own feed. Inference only overrides the assumption on
+/// clear evidence (`MIN_KICKOFF_HALF_MARGIN_M`), so a well-formed feed that did
+/// satisfy the assumption reads back exactly as before; the recorded transform
+/// provenance says which of the two decided each period.
+fn tgv_period_direction_flips(
+    tracking_path: &Path,
+    pitch_length_m: f64,
+) -> AppResult<HashMap<i32, bool>> {
+    let file = File::open(tracking_path)?;
+    let mut flips = HashMap::new();
+    for line in BufReader::new(file).lines() {
+        let line = line?;
+        let Ok((_, _, period_id)) = parse_tgv_clock(&line) else {
+            continue;
+        };
+        if flips.contains_key(&period_id) {
+            continue;
+        }
+        let mut sections = line.split(':');
+        let _prefix = sections.next();
+        let actors = sections.next().unwrap_or_default();
+        let home_x = actors
+            .split(';')
+            .filter(|actor| !actor.is_empty())
+            .filter_map(|actor| {
+                let fields = actor.split(',').collect::<Vec<_>>();
+                // Actor codes 0 and 3 are the home outfielders and keeper.
+                matches!(fields.first().copied(), Some("0") | Some("3"))
+                    .then(|| fields.get(3)?.parse::<f64>().ok())
+                    .flatten()
+            })
+            .map(|x| x - pitch_length_m / 2.0)
+            .collect::<Vec<_>>();
+        if let Some(flip) = kickoff_direction_flip(&home_x) {
+            flips.insert(period_id, flip);
         }
     }
     Ok(flips)
@@ -885,13 +989,20 @@ pub fn parse_provider_metadata(
             if result.roster.is_empty() {
                 result.roster = roster_from_players(&result.players, "opta_match", true);
             }
-            result.periods =
-                parse_tgv_periods(bundle.tgv_tracking.as_deref().ok_or_else(|| {
-                    AppError::InvalidFormat("TGV tracking is missing".to_string())
-                })?)?;
+            let tracking_path = bundle
+                .tgv_tracking
+                .as_deref()
+                .ok_or_else(|| AppError::InvalidFormat("TGV tracking is missing".to_string()))?;
+            result.periods = parse_tgv_periods(tracking_path)?;
             let (pitch_length, pitch_width, provided) = parse_match_pitch_dimensions(match_path)?;
-            result.transforms =
-                match_tgv_transforms(pitch_length, pitch_width, &result.periods, provided);
+            let direction_flips = tgv_period_direction_flips(tracking_path, pitch_length)?;
+            result.transforms = match_tgv_transforms(
+                pitch_length,
+                pitch_width,
+                &result.periods,
+                provided,
+                &direction_flips,
+            );
             Ok(result)
         }
     }
@@ -1643,8 +1754,9 @@ fn parse_f7_roster(path: &Path) -> AppResult<ParsedProviderMetadata> {
             .get("Sec")
             .and_then(|value| value.parse::<f64>().ok())
             .unwrap_or(0.0);
-        let period_minutes = if period_id == 2 && raw_minutes >= 45.0 {
-            raw_minutes - 45.0
+        let period_start_minutes = f24_period_start_minutes(period_id);
+        let period_minutes = if raw_minutes >= period_start_minutes {
+            raw_minutes - period_start_minutes
         } else {
             raw_minutes
         };
@@ -1731,11 +1843,15 @@ fn parse_f7_roster(path: &Path) -> AppResult<ParsedProviderMetadata> {
     })
 }
 
+/// Period bounds in the source's own clock. Canonical frame ids are deliberately
+/// absent: `stream_tgv` inserts gap-fill frames for dropped source frames, so a
+/// line index is not a canonical frame id once a feed drops anything. The import
+/// pipeline backfills the ids from the frames it actually persisted
+/// (`reconcile_provider_period_frame_bounds`), exactly as the TRACAB adapter,
+/// which has always left them empty here.
 fn parse_tgv_periods(path: &Path) -> AppResult<Vec<ProviderPeriodMetadata>> {
     #[derive(Debug)]
     struct Bounds {
-        start_frame_id: i64,
-        end_frame_id: i64,
         start_epoch: i64,
         end_epoch: i64,
         start_period_time_ms: i64,
@@ -1744,7 +1860,7 @@ fn parse_tgv_periods(path: &Path) -> AppResult<Vec<ProviderPeriodMetadata>> {
 
     let file = File::open(path)?;
     let mut periods = BTreeMap::<i32, Bounds>::new();
-    for (frame_id, line) in BufReader::new(file).lines().enumerate() {
+    for line in BufReader::new(file).lines() {
         let line = line?;
         let prefix = line.split(':').next().unwrap_or_default();
         let mut prefix_parts = prefix.split(';');
@@ -1762,17 +1878,13 @@ fn parse_tgv_periods(path: &Path) -> AppResult<Vec<ProviderPeriodMetadata>> {
             .next()
             .and_then(|value| value.parse::<i32>().ok())
             .ok_or_else(|| AppError::ParseError("Invalid TGV period ID".to_string()))?;
-        let frame_id = frame_id as i64;
         periods
             .entry(period_id)
             .and_modify(|bounds| {
-                bounds.end_frame_id = frame_id;
                 bounds.end_epoch = epoch;
                 bounds.end_period_time_ms = period_time_ms;
             })
             .or_insert(Bounds {
-                start_frame_id: frame_id,
-                end_frame_id: frame_id,
                 start_epoch: epoch,
                 end_epoch: epoch,
                 start_period_time_ms: period_time_ms,
@@ -1785,8 +1897,8 @@ fn parse_tgv_periods(path: &Path) -> AppResult<Vec<ProviderPeriodMetadata>> {
         .map(|(period_id, bounds)| ProviderPeriodMetadata {
             period_id,
             source_period_id: period_id.to_string(),
-            start_frame_id: Some(bounds.start_frame_id),
-            end_frame_id: Some(bounds.end_frame_id),
+            start_frame_id: None,
+            end_frame_id: None,
             start_provider_frame_id: Some(bounds.start_epoch.to_string()),
             end_provider_frame_id: Some(bounds.end_epoch.to_string()),
             start_period_time_ms: bounds.start_period_time_ms,
@@ -1926,11 +2038,8 @@ fn f24_tracab_transforms(
         }),
     ];
     transforms.extend(periods.iter().map(|(period_id, _, _)| {
-        let sign = if direction_flips.get(period_id).copied().unwrap_or(false) {
-            -1.0
-        } else {
-            1.0
-        };
+        let (flip, inferred) = period_direction_flip(direction_flips, *period_id);
+        let sign = if flip { -1.0 } else { 1.0 };
         affine_transform(AffineTransformSpec {
             transform_id: format!("tracab-tracking-period-{period_id}"),
             domain: "tracking",
@@ -1945,7 +2054,7 @@ fn f24_tracab_transforms(
             orientation_policy: "home_attacks_left_to_right",
             provenance: json!({
                 "pitch_dimensions": "tracab_metadata",
-                "direction_inference": "home_mean_x_at_period_start"
+                "direction_inference": direction_inference_provenance(inferred)
             }),
         })
     }));
@@ -1957,22 +2066,26 @@ fn match_tgv_transforms(
     pitch_width_m: f64,
     periods: &[ProviderPeriodMetadata],
     pitch_dimensions_provided: bool,
+    direction_flips: &HashMap<i32, bool>,
 ) -> Vec<ProviderCoordinateTransform> {
     let pitch = PitchDimensions {
         length_m: pitch_length_m,
         width_m: pitch_width_m,
     };
-    let provenance = json!({
-        "pitch_dimensions": if pitch_dimensions_provided {
-            "match_xml"
-        } else {
-            "standard_pitch_fallback"
-        }
-    });
+    let pitch_provenance = if pitch_dimensions_provided {
+        "match_xml"
+    } else {
+        "standard_pitch_fallback"
+    };
     periods
         .iter()
         .flat_map(|period| {
-            let sign = if period.period_id == 2 { -1.0 } else { 1.0 };
+            let (flip, inferred) = period_direction_flip(direction_flips, period.period_id);
+            let sign = if flip { -1.0 } else { 1.0 };
+            let provenance = json!({
+                "pitch_dimensions": pitch_provenance,
+                "direction_inference": direction_inference_provenance(inferred)
+            });
             [
                 affine_transform(AffineTransformSpec {
                     transform_id: format!("match-events-period-{}", period.period_id),
@@ -2170,12 +2283,19 @@ pub fn parse_provider_events(bundle: &DetectedProviderBundle) -> AppResult<Parse
             )
         }
         ProviderBundleKind::OptaMatchTgv10 | ProviderBundleKind::OptaMatchTgv25 => {
-            parse_match_events(
-                bundle
-                    .match_xml
-                    .as_deref()
-                    .ok_or_else(|| AppError::InvalidFormat("Match XML is missing".to_string()))?,
-            )
+            let match_path = bundle
+                .match_xml
+                .as_deref()
+                .ok_or_else(|| AppError::InvalidFormat("Match XML is missing".to_string()))?;
+            let tracking_path = bundle
+                .tgv_tracking
+                .as_deref()
+                .ok_or_else(|| AppError::InvalidFormat("TGV tracking is missing".to_string()))?;
+            let (pitch_length, _, _) = parse_match_pitch_dimensions(match_path)?;
+            // Events and tracking must share one orientation, so both read the
+            // same inferred per-period flips instead of assuming period 2.
+            let direction_flips = tgv_period_direction_flips(tracking_path, pitch_length)?;
+            parse_match_events(match_path, &direction_flips)
         }
     }
 }
@@ -2356,6 +2476,20 @@ fn parse_f24_events(
     })
 }
 
+/// Opta counts `min` from kick-off of the match, so every period after the
+/// first carries its predecessors' elapsed minutes. Only the second half used
+/// to be normalized, which left extra-time events at 90+ minutes while the
+/// tracking clock restarted at zero — no extra-time event could ever sync.
+fn f24_period_start_minutes(period_id: i32) -> f64 {
+    match period_id {
+        2 => 45.0,
+        3 => 90.0,
+        4 => 105.0,
+        5 => 120.0,
+        _ => 0.0,
+    }
+}
+
 fn finalize_f24_event(
     attrs: HashMap<String, String>,
     qualifiers: Vec<HashMap<String, String>>,
@@ -2383,8 +2517,9 @@ fn finalize_f24_event(
         .get("sec")
         .and_then(|value| value.parse::<f64>().ok())
         .unwrap_or(0.0);
-    let period_minutes = if period_id == 2 && minutes >= 45.0 {
-        minutes - 45.0
+    let period_start_minutes = f24_period_start_minutes(period_id);
+    let period_minutes = if minutes >= period_start_minutes {
+        minutes - period_start_minutes
     } else {
         minutes
     };
@@ -2409,14 +2544,7 @@ fn finalize_f24_event(
     };
     let end_x_percent = qualifier_value("140").and_then(|value| value.parse::<f64>().ok());
     let end_y_percent = qualifier_value("141").and_then(|value| value.parse::<f64>().ok());
-    let own_goal_qualifier = qualifiers.iter().any(|qualifier| {
-        qualifier
-            .get("qualifier_id")
-            .is_some_and(|value| value == "280")
-            && qualifier
-                .get("value")
-                .is_some_and(|value| value == "OWN_GOAL")
-    });
+    let own_goal_qualifier = qualifiers.iter().any(is_f24_own_goal_qualifier);
     let raw_payload = json!({"attributes": attrs, "qualifiers": qualifiers}).to_string();
     raw.push(RawProviderEvent {
         source_event_id: source_event_id.clone(),
@@ -2471,6 +2599,22 @@ fn finalize_f24_event(
         end_x = end_x.map(|value| -value);
         end_y = end_y.map(|value| -value);
     }
+    // An own goal must sit at the goal of the side credited with it, which in
+    // the normalized frame is negative x for the home team and positive x for
+    // the away team. F24 records the shot location in the *scoring* direction,
+    // so an own goal read through the rule above lands at the opposite end.
+    // Mirroring it back is convention-agnostic: it is a no-op on a feed that
+    // already reports own goals in the conceding team's frame, and idempotent
+    // either way.
+    let own_goal_mirrored = own_goal
+        && start_x
+            .is_some_and(|value| value.abs() >= OWN_GOAL_END_MARGIN_M && (value > 0.0) != is_away);
+    if own_goal_mirrored {
+        start_x = start_x.map(|value| -value);
+        start_y = start_y.map(|value| -value);
+        end_x = end_x.map(|value| -value);
+        end_y = end_y.map(|value| -value);
+    }
     let mut event = base_canonical(CanonicalSeed {
         ordinal,
         source_event_id,
@@ -2494,6 +2638,18 @@ fn finalize_f24_event(
         })
         .to_string();
     }
+    if own_goal {
+        // Which branch of the own-goal rule above ran, so a licensed sample can
+        // be audited without re-deriving it from the coordinates.
+        let mut provenance: Value =
+            serde_json::from_str(&event.provenance_json).unwrap_or_else(|_| json!({}));
+        provenance["own_goal_location"] = json!(if own_goal_mirrored {
+            "mirrored_to_conceding_goal"
+        } else {
+            "as_provided"
+        });
+        event.provenance_json = provenance.to_string();
+    }
     event.outcome = attrs
         .get("outcome")
         .and_then(|value| value.parse::<i32>().ok())
@@ -2505,6 +2661,23 @@ fn finalize_f24_event(
     }
     canonical.push(event);
     Ok(())
+}
+
+/// Whether an F24 qualifier marks its goal as an own goal.
+///
+/// Opta's own-goal marker is the flag qualifier `28`, which carries no value.
+/// Only the `280`/`OWN_GOAL` spelling used to be recognized, so on a feed using
+/// the flag every own goal fell through to a plain `Shot` with `outcome = true`
+/// and was credited to the team that conceded it. Accept both spellings rather
+/// than betting on one.
+fn is_f24_own_goal_qualifier(qualifier: &EventAttributes) -> bool {
+    match qualifier.get("qualifier_id").map(String::as_str) {
+        Some("28") => true,
+        Some("280") => qualifier
+            .get("value")
+            .is_some_and(|value| value.eq_ignore_ascii_case("own_goal")),
+        _ => false,
+    }
 }
 
 fn f24_type_name(type_id: i32) -> &'static str {
@@ -2536,7 +2709,10 @@ fn f24_type_name(type_id: i32) -> &'static str {
     }
 }
 
-fn parse_match_events(path: &Path) -> AppResult<ParsedProviderEvents> {
+fn parse_match_events(
+    path: &Path,
+    direction_flips: &HashMap<i32, bool>,
+) -> AppResult<ParsedProviderEvents> {
     let xml = read_xml_text(path)?;
     let mut reader = Reader::from_str(&xml);
     reader.config_mut().trim_text(true);
@@ -2586,9 +2762,11 @@ fn parse_match_events(path: &Path) -> AppResult<ParsedProviderEvents> {
             }
             Ok(Event::Empty(event)) if event.name().as_ref() == b"Event" => {
                 let attrs = attr_map(&event);
+                let (flip, _) = period_direction_flip(direction_flips, current_period);
                 finalize_match_event(
                     attrs,
                     current_period,
+                    flip,
                     &actor_team,
                     &mut raw,
                     &mut canonical,
@@ -2612,6 +2790,7 @@ fn parse_match_events(path: &Path) -> AppResult<ParsedProviderEvents> {
 fn finalize_match_event(
     attrs: HashMap<String, String>,
     period_id: i32,
+    flip_coordinates: bool,
     actor_team: &HashMap<String, (String, String)>,
     raw: &mut Vec<RawProviderEvent>,
     canonical: &mut Vec<CanonicalProviderEvent>,
@@ -2680,7 +2859,7 @@ fn finalize_match_event(
     };
     let mut start_x = value_f64(&attrs, "LocationX").map(|value| value / 100.0);
     let mut start_y = value_f64(&attrs, "LocationY").map(|value| value / 100.0);
-    if period_id == 2 {
+    if flip_coordinates {
         start_x = start_x.map(|value| -value);
         start_y = start_y.map(|value| -value);
     }
@@ -2875,7 +3054,7 @@ where
             .find(|(_, start, end)| source_frame >= *start && source_frame <= *end)
             .map(|(id, start, _)| (*id, *start))
             .unwrap_or((0, base_frame));
-        let flip = direction_flips.get(&period_id).copied().unwrap_or(false);
+        let (flip, _) = period_direction_flip(&direction_flips, period_id);
         if let Some((previous_source_frame, previous_period_id)) = previous_source_period {
             if previous_period_id == period_id && source_frame > previous_source_frame + 1 {
                 let missing = source_frame - previous_source_frame - 1;
@@ -3040,6 +3219,11 @@ where
         .as_deref()
         .ok_or_else(|| AppError::InvalidFormat("Match XML is missing".to_string()))?;
     let (pitch_length_m, pitch_width_m, _) = parse_match_pitch_dimensions(match_path)?;
+    let tracking_path = bundle
+        .tgv_tracking
+        .as_deref()
+        .ok_or_else(|| AppError::InvalidFormat("TGV tracking is missing".to_string()))?;
+    let direction_flips = tgv_period_direction_flips(tracking_path, pitch_length_m)?;
     let match_metadata = parse_match_roster(match_path)?;
     let home_team_id = match_metadata
         .teams
@@ -3073,7 +3257,10 @@ where
         let actors = sections.next().unwrap_or_default();
         let ball_text = sections.next().unwrap_or_default();
         let (epoch, period_time_ms, period_id) = parse_tgv_clock(&line)?;
-        if !matches!(period_id, 1 | 2) {
+        // Periods 3-5 are extra time and penalties. Rejecting them made every
+        // knockout-stage TGV file unimportable, so the stream now accepts any
+        // regulation-or-later period and only insists that they arrive in order.
+        if !matches!(period_id, 1..=MAX_TGV_PERIOD_ID) {
             return Err(AppError::Validation(format!(
                 "Unexpected TGV period ID {period_id}"
             )));
@@ -3127,9 +3314,7 @@ where
                 }
             } else {
                 period_transition_count += 1;
-                if previous_period != 1
-                    || period_id != 2
-                    || period_transition_count > 1
+                if period_id != previous_period + 1
                     || !(0..=expected_interval_ms).contains(&period_time_ms)
                 {
                     return Err(AppError::Validation(format!(
@@ -3142,7 +3327,7 @@ where
         previous_epoch = Some(epoch);
         previous_period_id = Some(period_id);
         previous_period_time_ms = Some(period_time_ms);
-        let flip = period_id == 2;
+        let (flip, _) = period_direction_flip(&direction_flips, period_id);
         let base_epoch = *first_epoch.get_or_insert(epoch);
         let mut players = Vec::with_capacity(22);
         for actor in actors.split(';').filter(|value| !value.is_empty()) {
@@ -3228,10 +3413,13 @@ where
         update_stats(&mut stats, &batch);
         append_batch(&batch)?;
     }
-    if stats.frame_count > 0 && period_transition_count != 1 {
-        return Err(AppError::Validation(format!(
-            "Expected one TGV first-to-second-half transition, found {period_transition_count}"
-        )));
+    // A full match always contains at least the first-to-second-half break.
+    // Extra time and penalties add further transitions, so only the absence of
+    // any transition still means the file is a fragment rather than a match.
+    if stats.frame_count > 0 && period_transition_count == 0 {
+        return Err(AppError::Validation(
+            "Expected at least one TGV period transition, found none".to_string(),
+        ));
     }
     Ok(stats)
 }
@@ -3473,8 +3661,7 @@ mod tests {
         assert_eq!(frames[3].period_time_ms - frames[2].period_time_ms, 40);
     }
 
-    #[test]
-    fn match_second_half_event_coordinates_follow_tracking_orientation() {
+    fn match_event_start(period_id: i32, flip_coordinates: bool) -> (Option<f64>, Option<f64>) {
         let mut raw = Vec::new();
         let mut canonical = Vec::new();
         let mut unmapped = BTreeSet::new();
@@ -3486,7 +3673,8 @@ mod tests {
                 ("LocationX".to_string(), "1000".to_string()),
                 ("LocationY".to_string(), "2000".to_string()),
             ]),
-            2,
+            period_id,
+            flip_coordinates,
             &HashMap::from([(
                 "home-9".to_string(),
                 ("home".to_string(), "Home".to_string()),
@@ -3495,9 +3683,266 @@ mod tests {
             &mut canonical,
             &mut unmapped,
         );
+        (canonical[0].start_x, canonical[0].start_y)
+    }
 
-        assert_eq!(canonical[0].start_x, Some(-10.0));
-        assert_eq!(canonical[0].start_y, Some(-20.0));
+    #[test]
+    fn match_second_half_event_coordinates_follow_tracking_orientation() {
+        assert_eq!(match_event_start(2, true), (Some(-10.0), Some(-20.0)));
+    }
+
+    #[test]
+    fn match_first_half_event_coordinates_are_the_mirror_of_the_second_half() {
+        assert_eq!(match_event_start(1, false), (Some(10.0), Some(20.0)));
+    }
+
+    #[test]
+    fn match_event_orientation_follows_the_inferred_flip_not_the_period_number() {
+        // A period-2 frame whose tracking shows the home team still attacking
+        // towards +x must not be mirrored, and a period-1 frame that shows the
+        // opposite must be.
+        assert_eq!(match_event_start(2, false), (Some(10.0), Some(20.0)));
+        assert_eq!(match_event_start(1, true), (Some(-10.0), Some(-20.0)));
+    }
+
+    #[test]
+    fn assumed_period_flip_mirrors_every_change_of_ends() {
+        assert!(!assumed_period_direction_flip(1));
+        assert!(assumed_period_direction_flip(2));
+        assert!(!assumed_period_direction_flip(3));
+        assert!(assumed_period_direction_flip(4));
+    }
+
+    #[test]
+    fn period_zero_is_never_mirrored_by_the_change_of_ends_assumption() {
+        // Frames outside every declared period land on period 0, which is not a
+        // playing period; the "even period" branch must not claim it.
+        assert!(!assumed_period_direction_flip(0));
+        assert!(!period_direction_flip(&HashMap::new(), 0).0);
+    }
+
+    #[test]
+    fn an_undecided_period_falls_back_to_the_change_of_ends_assumption() {
+        let flips = HashMap::from([(1, true)]);
+        // An inferred period keeps its inference and is reported as inferred.
+        assert_eq!(period_direction_flip(&flips, 1), (true, true));
+        // An undecided period falls back, and says so.
+        assert_eq!(period_direction_flip(&flips, 2), (true, false));
+        assert_eq!(period_direction_flip(&flips, 3), (false, false));
+    }
+
+    /// One TRACAB tracking line: `frame:objects:ball:`, where each object is
+    /// `team,target,jersey,x,y,speed` with x/y in centimetres.
+    fn tracab_line(frame: i64, home_x_cm: &[i64]) -> String {
+        let objects = home_x_cm
+            .iter()
+            .enumerate()
+            .map(|(index, x)| format!("1,0,{},{x},0,0", index + 1))
+            .collect::<Vec<_>>()
+            .join(";");
+        format!("{frame}:{objects};:0,0,0;\n")
+    }
+
+    fn tracab_flips(lines: &str, periods: Vec<(i32, i64, i64)>) -> HashMap<i32, bool> {
+        let directory = tempdir().expect("failed to create temp dir");
+        let path = directory.path().join("tracking.dat");
+        std::fs::write(&path, lines).expect("failed to write fixture");
+        let metadata = TracabMetadata {
+            periods,
+            ..TracabMetadata::default()
+        };
+        tracab_period_direction_flips(&path, &metadata).expect("infer flips")
+    }
+
+    #[test]
+    fn tracab_direction_flips_are_inferred_from_the_home_teams_own_half() {
+        let flips = tracab_flips(
+            &format!(
+                "{}{}",
+                tracab_line(1, &[-3_000, -2_000]),
+                tracab_line(1_000, &[3_000, 2_000])
+            ),
+            vec![(1, 1, 999), (2, 1_000, 2_000)],
+        );
+        assert_eq!(flips.get(&1).copied(), Some(false));
+        assert_eq!(flips.get(&2).copied(), Some(true));
+    }
+
+    #[test]
+    fn tracab_direction_inference_stays_undecided_near_the_centre_line() {
+        // Two metres from the centre line is noise, not a kick-off shape. This
+        // used to decide the whole period from the sign alone, and the caller
+        // then took `false` as if it had been inferred.
+        let flips = tracab_flips(&tracab_line(1, &[100, 300]), vec![(1, 1, 999)]);
+        assert!(flips.is_empty());
+    }
+
+    #[test]
+    fn tracab_direction_inference_keeps_looking_past_an_undecided_frame() {
+        // The first frame of a period is not always a kick-off shape; the
+        // inference must fall through to a later frame that is one instead of
+        // locking in whatever the first frame happened to show.
+        let flips = tracab_flips(
+            &format!(
+                "{}{}",
+                tracab_line(1, &[100, -200]),
+                tracab_line(2, &[3_000, 2_000])
+            ),
+            vec![(1, 1, 999)],
+        );
+        assert_eq!(flips.get(&1).copied(), Some(true));
+    }
+
+    #[test]
+    fn tracab_transforms_record_which_rule_decided_each_period() {
+        let transforms = f24_tracab_transforms(
+            105.0,
+            68.0,
+            &[(1, 1, 999), (2, 1_000, 2_000)],
+            &HashMap::from([(1, false)]),
+        );
+        let tracking = |period: i32| {
+            transforms
+                .iter()
+                .find(|transform| {
+                    transform.transform_id == format!("tracab-tracking-period-{period}")
+                })
+                .expect("tracking transform")
+        };
+        assert!(tracking(1)
+            .provenance_json
+            .contains("home_mean_x_at_period_start"));
+        // Period 2 was never settled by the frames, so it falls back to the
+        // change-of-ends assumption — and the transform says so rather than
+        // claiming an inference that never happened.
+        assert!(tracking(2)
+            .provenance_json
+            .contains("even_period_change_of_ends_assumption"));
+        assert!(tracking(2).source_to_canonical_json.contains("-0.01"));
+    }
+
+    #[test]
+    fn tgv_direction_flips_are_inferred_from_the_home_teams_own_half() {
+        let directory = tempdir().expect("failed to create temp dir");
+        let path = directory.path().join("tracking_tgv_10fps.txt");
+        // Period 1: home (actor codes 0/3) stands at x≈20 m, i.e. left of the
+        // centre line on a 105 m pitch, so it attacks +x and needs no flip.
+        // Period 2: the same team stands at x≈85 m and must be mirrored.
+        std::fs::write(
+            &path,
+            "1700000000000;0,1:0,home-9,9,20,34;3,home-1,1,10,34;:52.5,34,0;\n\
+             1700000000100;100,1:0,home-9,9,21,34;3,home-1,1,11,34;:52.5,34,0;\n\
+             1700000060100;0,2:0,home-9,9,85,34;3,home-1,1,95,34;:52.5,34,0;\n",
+        )
+        .expect("failed to write fixture");
+
+        let flips = tgv_period_direction_flips(&path, 105.0).expect("infer flips");
+        assert_eq!(flips.get(&1).copied(), Some(false));
+        assert_eq!(flips.get(&2).copied(), Some(true));
+    }
+
+    #[test]
+    fn tgv_direction_flips_detect_a_first_half_attacking_towards_minus_x() {
+        let directory = tempdir().expect("failed to create temp dir");
+        let path = directory.path().join("tracking_tgv_10fps.txt");
+        std::fs::write(
+            &path,
+            "1700000000000;0,1:0,home-9,9,85,34;3,home-1,1,95,34;:52.5,34,0;\n\
+             1700000060100;0,2:0,home-9,9,20,34;3,home-1,1,10,34;:52.5,34,0;\n",
+        )
+        .expect("failed to write fixture");
+
+        let flips = tgv_period_direction_flips(&path, 105.0).expect("infer flips");
+        // The hard-coded "period 2 is mirrored" rule would have produced the
+        // exact opposite and mirrored the whole match.
+        assert_eq!(flips.get(&1).copied(), Some(true));
+        assert_eq!(flips.get(&2).copied(), Some(false));
+    }
+
+    #[test]
+    fn tgv_periods_leave_canonical_frame_ids_to_the_stream() {
+        let directory = tempdir().expect("failed to create temp dir");
+        let path = directory.path().join("tracking_tgv_10fps.txt");
+        // The third line is the fourth *frame*: one frame was dropped, so the
+        // stream inserts a gap fill and every later canonical id shifts by one.
+        std::fs::write(
+            &path,
+            "1700000000000;0,1:0,home-9,9,20,34;:52.5,34,0;\n\
+             1700000000200;200,1:0,home-9,9,21,34;:52.5,34,0;\n\
+             1700000060200;0,2:0,home-9,9,85,34;:52.5,34,0;\n",
+        )
+        .expect("failed to write fixture");
+
+        let periods = parse_tgv_periods(&path).expect("parse periods");
+        assert_eq!(periods.len(), 2);
+        for period in &periods {
+            assert_eq!(period.start_frame_id, None);
+            assert_eq!(period.end_frame_id, None);
+        }
+        // The source clock is still fully described.
+        assert_eq!(periods[0].start_period_time_ms, 0);
+        assert_eq!(periods[0].end_period_time_ms, Some(200));
+        assert_eq!(
+            periods[1].start_absolute_timestamp_ms,
+            Some(1_700_000_060_200)
+        );
+    }
+
+    #[test]
+    fn tgv_direction_inference_stays_undecided_near_the_centre_line() {
+        let directory = tempdir().expect("failed to create temp dir");
+        let path = directory.path().join("tracking_tgv_10fps.txt");
+        // Home players standing on the centre line say nothing about direction.
+        std::fs::write(
+            &path,
+            "1700000000000;0,1:0,home-9,9,52.5,34;3,home-1,1,53.0,34;:52.5,34,0;\n",
+        )
+        .expect("failed to write fixture");
+
+        let flips = tgv_period_direction_flips(&path, 105.0).expect("infer flips");
+        assert!(flips.is_empty());
+    }
+
+    #[test]
+    fn f24_period_start_minutes_cover_extra_time_and_penalties() {
+        assert_eq!(f24_period_start_minutes(1), 0.0);
+        assert_eq!(f24_period_start_minutes(2), 45.0);
+        assert_eq!(f24_period_start_minutes(3), 90.0);
+        assert_eq!(f24_period_start_minutes(4), 105.0);
+        assert_eq!(f24_period_start_minutes(5), 120.0);
+    }
+
+    #[test]
+    fn f24_extra_time_events_use_a_period_relative_clock() {
+        let mut raw = Vec::new();
+        let mut canonical = Vec::new();
+        let mut unmapped = BTreeSet::new();
+        finalize_f24_event(
+            HashMap::from([
+                ("id".to_string(), "9001".to_string()),
+                ("type_id".to_string(), "1".to_string()),
+                ("period_id".to_string(), "3".to_string()),
+                ("min".to_string(), "92".to_string()),
+                ("sec".to_string(), "30".to_string()),
+                ("team_id".to_string(), "home".to_string()),
+                ("x".to_string(), "50.0".to_string()),
+                ("y".to_string(), "50.0".to_string()),
+            ]),
+            Vec::new(),
+            "away",
+            PitchDimensions {
+                length_m: 105.0,
+                width_m: 68.0,
+            },
+            &mut raw,
+            &mut canonical,
+            &mut unmapped,
+        )
+        .expect("finalize extra-time event");
+
+        // 92:30 in the first extra-time half is 2:30 into period 3, not 92:30.
+        assert_eq!(canonical[0].period_time_ms, 150_000);
+        assert_eq!(raw[0].period_time_ms, 150_000);
     }
 
     #[test]
@@ -3790,6 +4235,124 @@ mod tests {
         assert!(canonical[1]
             .provenance_json
             .contains("\"end\":\"provided\""));
+    }
+
+    /// One F24 goal at `x`/`y` percent, credited to `team_id`, with the given
+    /// qualifiers. The away team is always `"away"`.
+    fn f24_goal(
+        team_id: &str,
+        x: &str,
+        y: &str,
+        qualifiers: Vec<EventAttributes>,
+    ) -> CanonicalProviderEvent {
+        let mut raw = Vec::new();
+        let mut canonical = Vec::new();
+        let mut unmapped = BTreeSet::new();
+        finalize_f24_event(
+            HashMap::from([
+                ("id".to_string(), "goal".to_string()),
+                ("type_id".to_string(), "16".to_string()),
+                ("period_id".to_string(), "1".to_string()),
+                ("team_id".to_string(), team_id.to_string()),
+                ("x".to_string(), x.to_string()),
+                ("y".to_string(), y.to_string()),
+            ]),
+            qualifiers,
+            "away",
+            PitchDimensions {
+                length_m: 105.0,
+                width_m: 68.0,
+            },
+            &mut raw,
+            &mut canonical,
+            &mut unmapped,
+        )
+        .unwrap();
+        canonical.pop().expect("canonical goal")
+    }
+
+    fn own_goal_flag_qualifier() -> Vec<EventAttributes> {
+        vec![HashMap::from([(
+            "qualifier_id".to_string(),
+            "28".to_string(),
+        )])]
+    }
+
+    #[test]
+    fn f24_recognizes_the_valueless_own_goal_flag_qualifier() {
+        // Opta's own-goal marker is the flag qualifier 28, which carries no
+        // value. Only `280`/`OWN_GOAL` used to be recognized, so on a feed using
+        // the flag every own goal became a plain shot credited — as a goal — to
+        // the team that conceded it.
+        let event = f24_goal("home", "2", "50", own_goal_flag_qualifier());
+        assert_eq!(event.event_type, CanonicalEventType::OwnGoal);
+        let event = f24_goal(
+            "home",
+            "2",
+            "50",
+            vec![HashMap::from([
+                ("qualifier_id".to_string(), "280".to_string()),
+                ("value".to_string(), "OWN_GOAL".to_string()),
+            ])],
+        );
+        assert_eq!(event.event_type, CanonicalEventType::OwnGoal);
+    }
+
+    #[test]
+    fn a_goal_without_an_own_goal_qualifier_stays_a_shot() {
+        let event = f24_goal("home", "98", "50", Vec::new());
+        assert_eq!(event.event_type, CanonicalEventType::Shot);
+        assert!(event.start_x.is_some_and(|x| x > 0.0));
+        assert!(!event.provenance_json.contains("own_goal_location"));
+    }
+
+    #[test]
+    fn an_own_goal_is_placed_at_the_conceding_teams_goal() {
+        // F24 reports the shot location in the scoring direction, so a home own
+        // goal arrives at x≈98% and normalizes to the *away* goal. It belongs at
+        // the home goal, i.e. negative x.
+        let home = f24_goal("home", "98", "50", own_goal_flag_qualifier());
+        assert!(
+            home.start_x.is_some_and(|x| x < 0.0),
+            "home own goal must sit at negative x: {:?}",
+            home.start_x
+        );
+        assert!(home
+            .provenance_json
+            .contains("\"own_goal_location\":\"mirrored_to_conceding_goal\""));
+
+        // The away team defends positive x, so its own goal mirrors the other
+        // way. Away events are already rotated 180°, which puts the raw 98%
+        // at negative x.
+        let away = f24_goal("away", "98", "50", own_goal_flag_qualifier());
+        assert!(
+            away.start_x.is_some_and(|x| x > 0.0),
+            "away own goal must sit at positive x: {:?}",
+            away.start_x
+        );
+    }
+
+    #[test]
+    fn an_own_goal_already_at_the_conceding_goal_is_left_alone() {
+        // A feed that reports own goals in the conceding team's own frame needs
+        // no correction, and the rule must be a no-op on it rather than
+        // mirroring a correct location away.
+        let event = f24_goal("home", "2", "50", own_goal_flag_qualifier());
+        assert!(event.start_x.is_some_and(|x| x < 0.0));
+        assert!(event
+            .provenance_json
+            .contains("\"own_goal_location\":\"as_provided\""));
+    }
+
+    #[test]
+    fn an_own_goal_near_the_halfway_line_keeps_its_location() {
+        // A deflection around the centre circle says nothing about which goal
+        // it went into, so guessing from its sign would be worse than leaving it.
+        let event = f24_goal("home", "51", "50", own_goal_flag_qualifier());
+        assert!(event.start_x.is_some_and(|x| x > 0.0 && x < 5.0));
+        assert!(event
+            .provenance_json
+            .contains("\"own_goal_location\":\"as_provided\""));
     }
 
     #[test]

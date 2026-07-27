@@ -37,10 +37,17 @@ import {
   type PitchAppearance,
   type PitchPalette,
 } from '../pitchPalette'
+import { getTargetPixelRatio, injectPngDpi } from '../utils/pngDpi'
+import {
+  PITCH_ANIMATION_HEIGHT,
+  PITCH_ANIMATION_WIDTH,
+} from '../utils/animationExport'
 
 export interface PitchCanvasRef {
   getStage: () => Konva.Stage | null
   copyImage: () => Promise<void>
+  renderFrameAtTime: (time: number) => HTMLCanvasElement | null
+  restoreLiveFrame: (time: number) => void
 }
 
 interface PitchCanvasProps {
@@ -57,33 +64,94 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
     useRenderCounter('PitchCanvas')
     const containerRef = useRef<HTMLDivElement>(null)
     const layerRef = useRef<Konva.Layer>(null)
+    const updateFrameRef = useRef<((overrideTime?: number) => void) | null>(
+      null
+    )
 
     useImperativeHandle(ref, () => ({
       getStage: () => layerRef.current?.getStage() ?? null,
       copyImage: async () => {
         const stage = layerRef.current?.getStage()
-        if (!stage) return
-        const dataUrl = stage.toDataURL({
-          pixelRatio: window.devicePixelRatio || 2,
+        if (!stage) {
+          throw new Error('Pitch canvas is not ready')
+        }
+        const targetPixelRatio = getTargetPixelRatio(300)
+        const sourceBlob = (await stage.toBlob({
+          pixelRatio: targetPixelRatio,
+        })) as Blob | null
+        if (!sourceBlob) {
+          throw new Error('Failed to encode pitch image')
+        }
+        const buffer = await sourceBlob.arrayBuffer()
+        const bytes = injectPngDpi(new Uint8Array(buffer), 300)
+        const blob = new Blob([bytes.slice().buffer as ArrayBuffer], {
+          type: 'image/png',
         })
-        const res = await fetch(dataUrl)
-        const blob = await res.blob()
-        const buffer = await blob.arrayBuffer()
-        const bytes = new Uint8Array(buffer)
 
-        try {
-          const { writeImage } =
-            await import('@tauri-apps/plugin-clipboard-manager')
-          const { Image } = await import('@tauri-apps/api/image')
-          const image = await Image.fromBytes(bytes)
-          await writeImage(image)
-        } catch {
-          if (navigator.clipboard && window.ClipboardItem) {
+        if (
+          navigator.clipboard &&
+          window.ClipboardItem &&
+          (typeof ClipboardItem.supports !== 'function' ||
+            ClipboardItem.supports('image/png'))
+        ) {
+          try {
             await navigator.clipboard.write([
               new ClipboardItem({ 'image/png': blob }),
             ])
+            return
+          } catch {
+            // Native fallback below also works when browser clipboard
+            // permissions or WebView format negotiation reject the write.
           }
         }
+
+        const { writeImage } =
+          await import('@tauri-apps/plugin-clipboard-manager')
+        const { Image } = await import('@tauri-apps/api/image')
+        const image = await Image.fromBytes(bytes)
+        await writeImage(image)
+      },
+      renderFrameAtTime: (targetTime: number) => {
+        const stage = layerRef.current?.getStage()
+        if (!stage) return null
+        updateFrameRef.current?.(targetTime)
+        const pixelRatio = PITCH_ANIMATION_WIDTH / stage.width()
+        const source = stage.toCanvas({
+          width: stage.width(),
+          height: stage.height(),
+          pixelRatio,
+        })
+        if (
+          source.width === PITCH_ANIMATION_WIDTH &&
+          source.height === PITCH_ANIMATION_HEIGHT
+        ) {
+          return source
+        }
+
+        const output = document.createElement('canvas')
+        output.width = PITCH_ANIMATION_WIDTH
+        output.height = PITCH_ANIMATION_HEIGHT
+        const context = output.getContext('2d')
+        if (!context) return null
+        context.drawImage(
+          source,
+          0,
+          0,
+          PITCH_ANIMATION_WIDTH,
+          PITCH_ANIMATION_HEIGHT
+        )
+        return output
+      },
+      restoreLiveFrame: (targetTime: number) => {
+        const stage = layerRef.current?.getStage()
+        historyQueueRef.current = []
+        markingStateRef.current = createInitialMarkingState()
+        lastMarkingFrameIdRef.current = null
+        lastMarkingResultRef.current = null
+        lastFormationTimeRef.current = -Infinity
+        lastRenderTimeRef.current = -1
+        updateFrameRef.current?.(targetTime)
+        stage?.draw()
       },
     }))
     const [dimensions, setDimensions] = useState({ width: 400, height: 260 })
@@ -96,7 +164,6 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
     const nodesRef = useRef<Map<string, Konva.Node>>(new Map())
 
     const currentFrame = usePlaybackStore(state => state.currentFrame)
-    const updateFrameRef = useRef<(() => void) | null>(null)
 
     // Last render parameters to skip calculations and draw call if unchanged
     const lastRenderTimeRef = useRef<number>(-1)
@@ -164,10 +231,15 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
         lastMarkingResultRef.current = null
       }
 
-      const updateFrame = () => {
+      const updateFrame = (overrideTime?: unknown) => {
         recordTick('pitchRaf')
         const video = document.querySelector('video')
-        const currentTime = video ? video.currentTime : 0
+        const currentTime =
+          typeof overrideTime === 'number'
+            ? overrideTime
+            : video
+              ? video.currentTime
+              : 0
 
         // If playhead jumped significantly, clear the history queue
         if (
@@ -189,6 +261,7 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
         // Performance Optimization: If the video is paused and no overlays or flip states changed,
         // skip all calculations and Konva updates entirely to achieve 0% CPU overhead.
         if (
+          overrideTime === undefined &&
           currentTime === lastRenderTimeRef.current &&
           isFlipped === lastFlippedRef.current &&
           showTrails === lastShowTrailsRef.current &&
@@ -199,6 +272,10 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
           showTeamCenter === lastShowTeamCenterRef.current
         ) {
           return
+        }
+
+        if (overrideTime === undefined) {
+          lastRenderTimeRef.current = currentTime
         }
 
         // Passed the paused/unchanged guard → this RAF tick does real overlay
@@ -240,7 +317,12 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
         // Re-detect the formation over a sliding window as the playhead advances
         // (or jumps on a scrub), so the label and lines track the current phase.
         // Throttled by playhead delta and deferred off the RAF frame.
-        if (store.showFormation && store.formationWindowSec > 0 && !ballDead) {
+        if (
+          overrideTime === undefined &&
+          store.showFormation &&
+          store.formationWindowSec > 0 &&
+          !ballDead
+        ) {
           if (Math.abs(currentTime - lastFormationTimeRef.current) > 2) {
             lastFormationTimeRef.current = currentTime
             setTimeout(
@@ -1359,8 +1441,9 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
             )
           }
 
-          // Force redraw safely
-          if (layer) {
+          // Export renders directly into a detached canvas below, so scheduling
+          // a live-layer repaint for every generated frame is unnecessary.
+          if (layer && overrideTime === undefined) {
             layer.batchDraw()
           }
         } catch (err) {

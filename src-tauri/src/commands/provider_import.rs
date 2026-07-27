@@ -274,6 +274,10 @@ pub async fn import_provider_bundle(
             Ok(())
         })?;
         cancellation.check(&dataset_id)?;
+        // Canonical frame ids only exist once the tracking stream has run, so
+        // the declared period bounds are reconciled against the persisted frames
+        // before quality and synchronization read them.
+        project_db.reconcile_provider_period_frame_bounds(&project.id, &dataset_id)?;
         let quality = if bundle.kind == ProviderBundleKind::CanonicalCsv {
             None
         } else {

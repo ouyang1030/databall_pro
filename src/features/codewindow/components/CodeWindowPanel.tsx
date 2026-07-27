@@ -167,7 +167,7 @@ export function CodeWindowPanel({
     return () => clearTimeout(timer)
   }, [isDirty, projectDir, layout, embedded])
 
-  // Backspace / Delete keys to remove selected buttons in Edit Mode
+  // Keyboard shortcuts in Edit Mode: Delete, Copy (Cmd+C), Paste (Cmd+V)
   useEffect(() => {
     if (!isEditMode) return
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -177,11 +177,29 @@ export function CodeWindowPanel({
       )
         return
 
+      const isMod = e.metaKey || e.ctrlKey
+
       if (e.key === 'Backspace' || e.key === 'Delete') {
         const store = useCodeWindowStore.getState()
         if (store.selectedButtonIds.length > 0) {
           e.preventDefault()
           store.deleteSelectedButtons()
+        }
+      }
+
+      if (isMod && e.key === 'c') {
+        const store = useCodeWindowStore.getState()
+        if (store.selectedButtonIds.length > 0) {
+          e.preventDefault()
+          store.copySelectedButtons()
+        }
+      }
+
+      if (isMod && e.key === 'v') {
+        const store = useCodeWindowStore.getState()
+        if (store.clipboard.length > 0) {
+          e.preventDefault()
+          store.pasteButtons()
         }
       }
     }

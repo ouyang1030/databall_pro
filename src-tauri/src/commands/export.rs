@@ -11,6 +11,19 @@ use std::io::Write;
 use std::path::Path;
 use tauri::State;
 
+/// Absolute export time for a frame, taken from the adapter's own wall clock.
+///
+/// Falls back to the relative timestamp for a dataset that records no absolute
+/// time — a CSV import whose source column held relative seconds.
+fn absolute_timestamp_sec(frame: &crate::models::TrackingFrame) -> f64 {
+    frame
+        .attributes
+        .get(crate::db::ABSOLUTE_TIMESTAMP_ATTRIBUTE)
+        .and_then(|value| value.parse::<f64>().ok())
+        .map(|milliseconds| milliseconds / 1000.0)
+        .unwrap_or(frame.timestamp)
+}
+
 /// Check if the output path wants JSON format
 fn is_json_output(path: &Path) -> bool {
     path.extension()
@@ -24,7 +37,6 @@ pub struct ExportSyncParams {
     pub sync_offset_ms: f64,
     pub drift_rate: f64,
     pub video_fps: f64,
-    pub tracking_epoch: f64,
 }
 
 #[derive(Debug)]
@@ -271,7 +283,6 @@ pub fn execute_export(
         sync_offset_ms,
         drift_rate,
         video_fps,
-        tracking_epoch,
     } = *sync;
     // 1. Fetch frames
     let frames = project_db.get_all_imported_tracking_frames(project_id)?;
@@ -338,8 +349,6 @@ pub fn execute_export(
 
     let offset_sec = sync_offset_ms / 1000.0;
     let effective_drift = if drift_rate > 0.0 { drift_rate } else { 1.0 };
-    // Restore original absolute timestamps for export by adding epoch back
-    let epoch = tracking_epoch;
 
     if !frames.is_empty() {
         let first_frame = &frames[0];
@@ -379,6 +388,10 @@ pub fn execute_export(
             ));
         }
         for key in frame.attributes.keys() {
+            // Absolute time already has its own `Timestamp_Absolute` column.
+            if key == crate::db::ABSOLUTE_TIMESTAMP_ATTRIBUTE {
+                continue;
+            }
             unique_attributes.insert(key.clone());
         }
     }
@@ -424,7 +437,10 @@ pub fn execute_export(
         for frame in &frames {
             let mut obj = serde_json::Map::new();
             obj.insert("Frame".into(), json!(frame.frame_id));
-            obj.insert("Timestamp_Absolute".into(), json!(frame.timestamp + epoch));
+            obj.insert(
+                "Timestamp_Absolute".into(),
+                json!(absolute_timestamp_sec(frame)),
+            );
             obj.insert("Timestamp".into(), json!(frame.timestamp));
 
             // Ball
@@ -506,7 +522,7 @@ pub fn execute_export(
                 }
             }
 
-            // Synchronized native provider events. Legacy CSV projects have no
+            // Synchronized native provider events. Pre-pipeline projects have no
             // active provider dataset and retain their established schema.
             if let Some(events_by_frame) = provider_events_by_frame.as_ref() {
                 let events = events_by_frame
@@ -620,7 +636,7 @@ pub fn execute_export(
 
             // Frame Info
             record.push(frame.frame_id.to_string());
-            record.push((frame.timestamp + epoch).to_string());
+            record.push(absolute_timestamp_sec(frame).to_string());
             record.push(frame.timestamp.to_string());
 
             // Ball
@@ -759,12 +775,11 @@ pub async fn export_fused_data(
     // then the SQLite annotation read; we keep the lock for both.
     sqlite.with_conn(|sqlite_conn| {
         // Get Project ID, Sync Offset, Drift Rate, and Tracking Epoch
-        let (project_id, sync_offset_ms, drift_rate, tracking_epoch): (String, f64, f64, f64) =
-            sqlite_conn.query_row(
-                "SELECT id, sync_offset_ms, COALESCE(drift_rate, 1.0), COALESCE(tracking_epoch, 0.0) FROM projects LIMIT 1",
-                [],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-            )?;
+        let (project_id, sync_offset_ms, drift_rate): (String, f64, f64) = sqlite_conn.query_row(
+            "SELECT id, sync_offset_ms, COALESCE(drift_rate, 1.0) FROM projects LIMIT 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )?;
 
         execute_export(
             &project_db,
@@ -775,7 +790,6 @@ pub async fn export_fused_data(
                 sync_offset_ms,
                 drift_rate,
                 video_fps,
-                tracking_epoch,
             },
         )?;
         Ok(())
@@ -992,7 +1006,7 @@ pub async fn export_annotations_only(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::NewProviderDataset;
+    use crate::db::{NewProviderDataset, ABSOLUTE_TIMESTAMP_ATTRIBUTE};
     use crate::models::{
         BallPosition, CanonicalEventType, CanonicalProviderEvent, PlayerPosition,
         ProviderBundleKind, ProviderCoordinateTransform, ProviderFrameSample,
@@ -1009,6 +1023,66 @@ mod tests {
         db.connect(path).unwrap();
         db.init_schema().unwrap();
         db
+    }
+
+    /// Stage frames as an active CSV-import dataset, the way
+    /// `stream_provider_tracking` does for the CanonicalCsv adapter.
+    fn stage_csv_import(duck: &DuckDb, project_id: &str, frames: &[TrackingFrame]) {
+        duck.begin_provider_dataset(NewProviderDataset {
+            project_id,
+            dataset_id: "csv-dataset",
+            kind: ProviderBundleKind::CanonicalCsv,
+            match_id: None,
+            frame_rate: 0.0,
+            archive_path: "sources.zip",
+            manifest_json: "{}",
+        })
+        .unwrap();
+        let epoch = frames
+            .iter()
+            .map(|frame| frame.timestamp)
+            .fold(f64::INFINITY, f64::min);
+        let epoch = if epoch.is_finite() { epoch } else { 0.0 };
+        let samples = frames
+            .iter()
+            .map(|frame| {
+                let timestamp_ms = ((frame.timestamp - epoch) * 1000.0).round() as i64;
+                ProviderFrameSample {
+                    frame_id: frame.frame_id as i64,
+                    provider_frame_id: frame.frame_id.to_string(),
+                    timestamp_ms,
+                    absolute_timestamp_ms: None,
+                    period_id: 0,
+                    period_time_ms: timestamp_ms,
+                    ball_status: None,
+                    ball_possession: None,
+                    is_gap_fill: false,
+                    players: frame
+                        .players
+                        .iter()
+                        .map(|player| ProviderPlayerSample {
+                            player_id: player.player_id.clone(),
+                            team_id: player.team_id.clone(),
+                            jersey: None,
+                            is_goalkeeper: false,
+                            x: player.x,
+                            y: player.y,
+                        })
+                        .collect(),
+                    ball: frame.ball.clone(),
+                }
+            })
+            .collect::<Vec<_>>();
+        duck.append_provider_frames(project_id, "csv-dataset", &samples)
+            .unwrap();
+        duck.activate_provider_dataset(
+            project_id,
+            "csv-dataset",
+            ProviderBundleKind::CanonicalCsv,
+            Vec::new(),
+            Vec::new(),
+        )
+        .unwrap();
     }
 
     fn setup_native_fused_fixture(duck: &DuckDb, sqlite: &SqliteDb, project_id: &str) {
@@ -1271,7 +1345,6 @@ mod tests {
             sync_offset_ms: 0.0,
             drift_rate: 1.0,
             video_fps: 25.0,
-            tracking_epoch: 0.0,
         };
         sqlite
             .with_conn(|connection| {
@@ -1371,7 +1444,7 @@ mod tests {
 
             attributes: HashMap::new(),
         };
-        duck.insert_tracking_data(project_id, &[frame]).unwrap();
+        stage_csv_import(&duck, project_id, &[frame]);
 
         // 3. Execute
         sqlite
@@ -1385,7 +1458,6 @@ mod tests {
                         sync_offset_ms: 0.0,
                         drift_rate: 1.0, // no drift
                         video_fps: 25.0, // so frame 5 at 0.2s aligns: 0.2*25 = 5
-                        tracking_epoch: 0.0,
                     },
                 )
             })
@@ -1471,7 +1543,7 @@ mod tests {
 
             attributes: HashMap::new(),
         };
-        duck.insert_tracking_data(project_id, &[frame]).unwrap();
+        stage_csv_import(&duck, project_id, &[frame]);
 
         // 3. Execute
         sqlite
@@ -1485,7 +1557,6 @@ mod tests {
                         sync_offset_ms: 0.0,
                         drift_rate: 1.0,
                         video_fps: 25.0,
-                        tracking_epoch: 0.0,
                     },
                 )
             })
@@ -1507,175 +1578,75 @@ mod tests {
     }
 
     #[test]
-    fn test_export_restores_epoch_in_csv() {
-        // Verify that exported CSV timestamps include the tracking_epoch offset
+    fn native_fused_export_uses_the_providers_own_absolute_timestamps() {
         let dir = tempdir().unwrap();
-        let db_path = dir.path().join("project.sqlite");
-        let csv_path = dir.path().join("output.csv");
-        let project_id = "test_epoch";
-
-        let sqlite = setup_sqlite(&db_path);
-
+        let sqlite_path = dir.path().join("project.sqlite");
+        let csv_path = dir.path().join("fused.csv");
+        let json_path = dir.path().join("fused.json");
+        let project_id = "native-absolute-time";
+        let sqlite = setup_sqlite(&sqlite_path);
         let duck = DuckDb::new();
         duck.connect(":memory:").unwrap();
         duck.init_schema().unwrap();
+        setup_native_fused_fixture(&duck, &sqlite, project_id);
 
+        // `projects.tracking_epoch` is only ever written by the pre-pipeline
+        // importer, so a provider-imported project always passes 0.0 here.
+        let sync = ExportSyncParams {
+            sync_offset_ms: 0.0,
+            drift_rate: 1.0,
+            video_fps: 25.0,
+        };
         sqlite
-            .with_conn(|conn| {
-                conn.execute(
-                    "INSERT INTO projects (id, name, video_path) VALUES (?, ?, ?)",
-                    [project_id, "Epoch Test", "/tmp/vid.mp4"],
-                )?;
-                Ok(())
+            .with_conn(|connection| {
+                execute_export(&duck, connection, &csv_path, project_id, &sync)?;
+                execute_export(&duck, connection, &json_path, project_id, &sync)
             })
             .unwrap();
 
-        // Insert a frame with normalized timestamp (0.2s)
-        // but the original epoch was 1699725600.0
-        let frame = TrackingFrame {
-            frame_id: 5,
-            timestamp: 0.2,
-            players: vec![PlayerPosition {
-                player_id: "p1".into(),
-                team_id: "Home".into(),
-                x: 10.0,
-                y: 20.0,
-            }],
-            ball: None,
-            attributes: HashMap::new(),
-        };
-        duck.insert_tracking_data(project_id, &[frame]).unwrap();
-
-        let epoch = 1699725600.0;
-        sqlite
-            .with_conn(|conn| {
-                execute_export(
-                    &duck,
-                    conn,
-                    &csv_path,
-                    project_id,
-                    &ExportSyncParams {
-                        sync_offset_ms: 0.0,
-                        drift_rate: 1.0,
-                        video_fps: 25.0,
-                        tracking_epoch: epoch, // should be added back
-                    },
-                )
-            })
-            .expect("Export failed");
-
-        // Read CSV and check both timestamp columns
-        let mut rdr = csv::Reader::from_path(&csv_path).unwrap();
-        let headers = rdr.headers().unwrap().clone();
-        let abs_idx = headers
+        let mut reader = csv::Reader::from_path(&csv_path).unwrap();
+        let headers = reader.headers().unwrap().clone();
+        let absolute_index = headers
             .iter()
-            .position(|h| h == "Timestamp_Absolute")
+            .position(|header| header == "Timestamp_Absolute")
             .unwrap();
-        let rel_idx = headers.iter().position(|h| h == "Timestamp").unwrap();
-
-        let record = rdr.records().next().unwrap().unwrap();
-        let abs_ts: f64 = record[abs_idx].parse().unwrap();
-        let rel_ts: f64 = record[rel_idx].parse().unwrap();
-
-        // insert_tracking_data normalizes: stored = 0.0 (only 1 frame)
-        // Absolute = 0.0 + epoch = 1699725600.0
+        let relative_index = headers
+            .iter()
+            .position(|header| header == "Timestamp")
+            .unwrap();
         assert!(
-            (abs_ts - epoch).abs() < 1.0,
-            "Absolute timestamp should be ~{}, got {}",
-            epoch,
-            abs_ts
+            !headers
+                .iter()
+                .any(|header| header == ABSOLUTE_TIMESTAMP_ATTRIBUTE),
+            "the absolute-time attribute must not leak into an extra column"
         );
-        // Relative = 0.0 (normalized)
+
+        let record = reader.records().next().unwrap().unwrap();
+        let absolute: f64 = record[absolute_index].parse().unwrap();
+        let relative: f64 = record[relative_index].parse().unwrap();
+        assert!(relative.abs() < 1e-6);
+        // The fixture's first frame carries 1_700_000_000_000 ms. Before this
+        // was read from the frame metadata the column collapsed to the relative
+        // timestamp, because the epoch was 0.
         assert!(
-            rel_ts.abs() < 0.001,
-            "Relative timestamp should be ~0, got {}",
-            rel_ts
+            (absolute - 1_700_000_000.0).abs() < 1e-3,
+            "expected the provider wall-clock time, got {absolute}"
         );
+
+        let rows: Vec<Value> =
+            serde_json::from_str(&std::fs::read_to_string(&json_path).unwrap()).unwrap();
+        assert!((rows[0]["Timestamp_Absolute"].as_f64().unwrap() - 1_700_000_000.0).abs() < 1e-3);
+        assert!(rows[0].get(ABSOLUTE_TIMESTAMP_ATTRIBUTE).is_none());
     }
 
     #[test]
-    fn test_export_restores_epoch_in_json() {
-        let dir = tempdir().unwrap();
-        let db_path = dir.path().join("project.sqlite");
-        let json_path = dir.path().join("output.json");
-        let project_id = "test_epoch_json";
-
-        let sqlite = setup_sqlite(&db_path);
-
-        let duck = DuckDb::new();
-        duck.connect(":memory:").unwrap();
-        duck.init_schema().unwrap();
-
-        sqlite
-            .with_conn(|conn| {
-                conn.execute(
-                    "INSERT INTO projects (id, name, video_path) VALUES (?, ?, ?)",
-                    [project_id, "Epoch JSON Test", "/tmp/vid.mp4"],
-                )?;
-                Ok(())
-            })
-            .unwrap();
-
-        let frame = TrackingFrame {
-            frame_id: 1,
-            timestamp: 0.5,
-            players: vec![PlayerPosition {
-                player_id: "p1".into(),
-                team_id: "Home".into(),
-                x: 5.0,
-                y: 5.0,
-            }],
-            ball: None,
-            attributes: HashMap::new(),
-        };
-        duck.insert_tracking_data(project_id, &[frame]).unwrap();
-
-        let epoch = 1000000.0;
-        sqlite
-            .with_conn(|conn| {
-                execute_export(
-                    &duck,
-                    conn,
-                    &json_path,
-                    project_id,
-                    &ExportSyncParams {
-                        sync_offset_ms: 0.0,
-                        drift_rate: 1.0,
-                        video_fps: 25.0,
-                        tracking_epoch: epoch,
-                    },
-                )
-            })
-            .expect("Export failed");
-
-        let file = File::open(&json_path).unwrap();
-        let json: Value = serde_json::from_reader(file).unwrap();
-        let rows = json.as_array().unwrap();
-        assert_eq!(rows.len(), 1);
-
-        let abs_ts = rows[0]["Timestamp_Absolute"].as_f64().unwrap();
-        let rel_ts = rows[0]["Timestamp"].as_f64().unwrap();
-        // Stored normalized = 0.0 (single frame)
-        assert!(
-            (abs_ts - epoch).abs() < 1.0,
-            "Absolute timestamp should be ~{}, got {}",
-            epoch,
-            abs_ts
-        );
-        assert!(
-            rel_ts.abs() < 0.001,
-            "Relative timestamp should be ~0, got {}",
-            rel_ts
-        );
-    }
-
-    #[test]
-    fn test_export_zero_epoch_preserves_timestamps() {
-        // When epoch is 0 (already relative data), export should not alter timestamps
+    fn export_falls_back_to_relative_time_without_an_absolute_clock() {
+        // A CSV import whose source held relative seconds records no absolute
+        // timestamp, so both time columns must agree instead of drifting.
         let dir = tempdir().unwrap();
         let db_path = dir.path().join("project.sqlite");
         let csv_path = dir.path().join("output.csv");
-        let project_id = "test_zero_epoch";
+        let project_id = "test_relative_time";
 
         let sqlite = setup_sqlite(&db_path);
 
@@ -1705,7 +1676,7 @@ mod tests {
             ball: None,
             attributes: HashMap::new(),
         };
-        duck.insert_tracking_data(project_id, &[frame]).unwrap();
+        stage_csv_import(&duck, project_id, &[frame]);
 
         sqlite
             .with_conn(|conn| {
@@ -1718,7 +1689,6 @@ mod tests {
                         sync_offset_ms: 0.0,
                         drift_rate: 1.0,
                         video_fps: 25.0,
-                        tracking_epoch: 0.0,
                     },
                 )
             })
@@ -1726,11 +1696,18 @@ mod tests {
 
         let mut rdr = csv::Reader::from_path(&csv_path).unwrap();
         let headers = rdr.headers().unwrap().clone();
-        let ts_idx = headers.iter().position(|h| h == "Timestamp").unwrap();
+        let relative_index = headers.iter().position(|h| h == "Timestamp").unwrap();
+        let absolute_index = headers
+            .iter()
+            .position(|h| h == "Timestamp_Absolute")
+            .unwrap();
         let record = rdr.records().next().unwrap().unwrap();
-        let ts: f64 = record[ts_idx].parse().unwrap();
+        let relative: f64 = record[relative_index].parse().unwrap();
+        let absolute: f64 = record[absolute_index].parse().unwrap();
 
-        // With epoch=0, timestamp should remain as stored (normalized to 0.0 for single frame)
-        assert!(ts.abs() < 0.001, "Timestamp should be ~0, got {}", ts);
+        // A single frame normalizes to 0.0, and without a wall clock the
+        // absolute column can only repeat it.
+        assert!(relative.abs() < 0.001, "expected ~0, got {relative}");
+        assert!((absolute - relative).abs() < 0.001);
     }
 }

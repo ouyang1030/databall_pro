@@ -59,10 +59,9 @@ Whole-match questions are answered by queries rather than resident frames:
 | Player list             | `load_tracked_players`         |
 | One player's positions  | `load_player_track` (heatmaps) |
 | Goalkeepers             | `load_tracked_goalkeepers`     |
-| Legacy CSV event frames | `load_legacy_event_frames`     |
 
-`load_legacy_event_frames` returns nothing for native datasets — their events
-are canonical provider rows read through `load_active_provider_analysis_data`.
+Events are canonical provider rows read through
+`load_active_provider_analysis_data`.
 AI availability and detections must use the existing video-scoped commands
 (`has_ai_tracking_for_video` and `get_ai_detection_frames_for_video`).
 
@@ -94,7 +93,7 @@ The projection does not scale ball height and does not clamp out-of-bounds
 coordinates. A player row at `(0, 0)` is a legal pitch-centre position and is
 rendered by Pitch and its overlays. Native missing positions are represented
 by absent player rows; Pitch Canvas does not use a numeric coordinate sentinel.
-Legacy CSV placeholder migration is outside this contract.
+Pre-pipeline placeholder migration is outside this contract.
 
 Provider replacement stages and validates a new dataset before atomically
 switching the active dataset. It preserves every video-scoped AI row and
@@ -198,6 +197,61 @@ as `1 - |offset_ms| / frame_interval_ms`. Events farther than half a frame from
 the available period grid remain unmatched. This is a TGV-specific direct-clock
 contract, not a DataBallPy row-level parity claim.
 
+### Attacking-direction normalization
+
+Every adapter normalizes to one frame, recorded on each row of
+`provider_coordinate_transforms` as `orientation_policy =
+"home_attacks_left_to_right"`: metres, origin at the pitch centre, **+x is the
+home team's attacking direction for the whole match including extra time**.
+Sources reach it by two different routes, because they state direction
+differently.
+
+**Opta F24 — per team, not per period.** F24 `x`/`y` are 0–100 percentages
+already expressed in the attacking team's direction, so a change of ends is
+already absorbed at the source. Home events are kept as provided and away
+events are rotated 180° (both axes negated); there is no period flip, which is
+why `f24-events-home` / `f24-events-away` carry `period_id = None`.
+
+**Match XML and both tracking feeds — per period.** Match `LocationX/Y`, TRACAB
+`.dat` and TGV positions are absolute pitch coordinates shared by both teams, so
+each period is rotated 180° as a whole. Whether a period is flipped is
+_inferred_, not assumed: `kickoff_direction_flip` reads the home team's mean x
+at the start of the period, and only commits when it is at least
+`MIN_KICKOFF_HALF_MARGIN_M` (5 m) from the halfway line — a frame closer than
+that is not a kick-off shape and the scan moves to the next frame rather than
+letting noise pick a direction. TRACAB and TGV share this rule, and a Match/TGV
+bundle feeds the same flip map to its events and its tracking so the two cannot
+diverge. A period the frames never settle falls back to
+`assumed_period_direction_flip` (even periods are mirrored; period 0 is not a
+playing period and is never mirrored). Every transform row records which of the
+two decided it under `provenance_json.direction_inference`.
+
+Own goals are the one event whose location does not follow from the rule above:
+they are credited to the side that conceded, so in the normalized frame they
+must sit at _that_ side's goal — negative x for home, positive x for away. An
+own goal landing at the other end (by more than `OWN_GOAL_END_MARGIN_M`) is
+mirrored back, which is a no-op on a feed that already reports them in the
+conceding team's frame. `provenance_json.own_goal_location` records which branch
+ran. Both Opta own-goal spellings are accepted: the valueless flag qualifier
+`28` and `280` with value `OWN_GOAL`.
+
+Two QC checks guard the result, both reported through
+`ProviderQualityReport.warnings`:
+
+- **Tracking** — a period opening with the teams in their own halves must show
+  the home side at negative x.
+- **Events against tracking** — per period and side, the mean x of shots must
+  point at the opponent's goal. This is the only thing tying an F24 bundle's
+  events (oriented by team identity) to its TRACAB tracking (oriented by frame
+  inference); nothing else forces the two to agree, and a mismatch degrades
+  event/tracking synchronization silently rather than failing. A side is judged
+  only with at least `MIN_ORIENTATION_SHOTS` (3) shots whose mean sits at least
+  `ORIENTATION_SHOT_MARGIN_M` (5 m) off the halfway line.
+
+Canonical CSV bundles are exempt: they arrive already normalized by DataBallPy,
+carry no periods (`period_id = 0`) and no transform rows, and are stored as
+provided.
+
 Pitch frame reads join original provider team identifiers to
 `provider_teams.side` and expose stable `Home`/`Away` labels to tactical
 rendering. Physical provider rows and exported team identifiers remain
@@ -257,49 +311,33 @@ pinned five-type vocabulary; `databallpro_event` also exposes carry,
 reception, recovery, and clearance.
 
 For native provider datasets, the manual Data Export dialog exposes Event Data
-in both CSV and JSON alongside Fused Data and Annotations Only. Legacy CSV
-projects expose only Fused Data and Annotations Only. Standalone provider
+in both CSV and JSON alongside Fused Data and Annotations Only. The dialog
+gates Event Data on an active provider dataset, so pre-pipeline projects expose
+only Fused Data and Annotations Only; CSV import is offered Event Data but has
+no canonical events to write. Standalone provider
 tracking remains automatically materialized as `tracking_data.csv` instead of
 appearing as a fourth manual format. Both provider serializers consume the same
 projection: CSV nulls are empty cells, while JSON nulls and numbers retain
 their native types and facets/provenance/raw payloads remain JSON objects.
 
-### Legacy CSV epoch normalization
+### Absolute timestamps
 
-Raw tracking data often has Unix timestamps (e.g., `1680000000.123`). These large float64 values lose precision in arithmetic operations.
+Tracking sources state time in two ways: a wall clock (TRACAB frame counters,
+TGV epochs, a CSV `datetime` column) and a match-relative offset. The adapters
+store the relative value in `timestamp_ms` and, when the source has one, the
+wall clock in `provider_frame_metadata.absolute_timestamp_ms`.
 
-**Solution:** Subtract the minimum timestamp (epoch) from all values:
+Exports read the wall clock from that column, falling back to the relative
+timestamp for a source that has none. `projects.tracking_epoch` is a retired
+column from the removed pre-pipeline importer and is no longer read.
 
-```
-tracking_epoch = min(all timestamps)
-stored_timestamp = original_timestamp - tracking_epoch
-```
+### Import replacement
 
-Now stored timestamps are small numbers starting near 0, preserving precision.
-
-The epoch is saved in `project.sqlite` and added back during export to reconstruct absolute timestamps.
-
-### Legacy CSV duplicate detection
-
-Each import computes a SHA-256 hash of the CSV file, but a hash match alone is
-not sufficient to skip parsing. The saved provider-import version must also
-match the current importer, and the persisted dataset must pass a lightweight
-integrity check. In particular, a CSV declaring `ball_x` and `ball_y` is rebuilt
-when `ball_positions` is empty. This lets parser/storage fixes repair an
-unchanged source file.
-
-Provider replacement is staged before it becomes visible:
-
-1. append players, balls and metadata into temporary DuckDB tables;
-2. validate player-row, player-frame, ball-row and metadata-row counts against
-   the parsed dataset;
-3. replace the active provider rows in one transaction;
-4. update the SQLite hash, epoch and importer version only after the swap
-   succeeds.
-
-An append, validation or constraint failure therefore leaves the last
-known-good provider dataset intact. Replacement remains source-scoped and does
-not clear AI tracking or AI checkpoints produced for any project video.
+Every source, CSV included, is staged as a new provider dataset and swapped in
+atomically by `activate_provider_dataset`. Re-importing a match therefore
+supersedes the previous dataset rather than mutating it, and the superseded
+dataset's rows are released in the same transaction. The `provider_datasets`
+row, its archived source bytes and its diagnostics survive as the import record.
 
 ### Importing and replacing provider data from Pitch
 
@@ -402,7 +440,7 @@ while the dataset is staged, and removed only with that staged dataset.
 Datasets have staged, active, or superseded status. Pitch reads, formation/team
 centre caches, physical metrics, team distance, QC, gap detection, provider
 synchronization, and export resolve the active dataset and query provider
-tables directly. Native activation removes an obsolete legacy CSV projection
+tables directly. Activation removes an obsolete pre-pipeline projection
 instead of duplicating the match into `tracking_frames`; video AI rows and
 checkpoints in that table are preserved. Projects without a provider registry
 continue to read their historical CSV rows as a lazy compatibility fallback.
@@ -651,28 +689,11 @@ Pitch, and resolves team/player labels from `provider_teams` and
 period-clock timestamp keeps unsynchronized but spatially valid events
 available when QC has gated synchronization.
 
-Processed legacy CSV remains compatible through per-frame attribution. That
-logic lives in `src/features/analysis/utils/eventAttribution.ts`
-(`findEventInFrame`), extracted out of `EventDistributionDialog.tsx` so it can
-be unit-tested (covered by `EventDistributionDialog.test.tsx`).
-
-`findEventInFrame(frame, eventKey, playerAttrKeys, otherAttrKeys)` resolves an
-event's type, location, team, and (optionally) player from one frame:
-
-1. Read the event type from `eventKey` (e.g. `databallpy_event`); ignore values
-   outside the four known types.
-2. **Player from an id attribute** — scan `playerAttrKeys` then `otherAttrKeys`
-   for a value matching a `playerId` in the frame; use that player's position
-   and team. This is the precise path when the data names the actor.
-3. **Ball-position fallback with team attribution** — when no player attribute
-   matches, place the event at the ball and infer the team:
-   - `shot` → team by pitch side (`ball.x > 0 ? Home : Away`).
-   - `pass` / `dribble` → team from `team_possession`.
-     Then pick the **closest player on that team** to the ball (falling back to the
-     globally closest player if the team has none nearby). This replaced a naive
-     "globally closest player" attribution that frequently credited the wrong team
-     during contested moments.
-4. **Absolute fallback** — first player, else origin with `teamId: 'unknown'`.
+CSV import produces no canonical events: the adapter stores tracking rows only,
+so Event Distribution and the Event Data export are empty for a CSV project. The
+heuristic per-frame attribution that once guessed events from CSV columns has
+been removed — it guessed team ownership from the ball's x sign, which inverts in
+the second half.
 
 ## Frontend Store: `useTrackingStore`
 

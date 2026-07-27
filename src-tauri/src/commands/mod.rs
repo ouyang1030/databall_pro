@@ -10,6 +10,7 @@ pub mod frame_index;
 pub mod live;
 pub mod model_paths;
 pub mod notifications;
+pub mod pitch_export;
 pub mod preferences;
 pub mod project;
 pub mod provider_import;

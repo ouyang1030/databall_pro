@@ -242,7 +242,13 @@ Undo (`Cmd+Z` / `Ctrl+Z`) and redo (`Cmd+Shift+Z` / `Ctrl+Shift+Z`) are supporte
 ### Timeline Features
 
 - **Playhead**: A red vertical line indicating the current frame position
-- **Annotation tracks**: Annotation clips grouped by category
+- **Annotation tracks**: Annotation clips are grouped by category by default.
+  For a Code Window scheme containing real Tag buttons with Category,
+  Subcategory, and Label values, use the selector above the left track list to
+  switch between Category and Subcategory rows. Text-only layout headings do
+  not enable the selector, and Category + Label schemes keep the normal
+  Category view. Switching rows does not alter the annotation label or frame
+  range.
 - **Ruler**: Frame number/time scale display
 - **Zoom**: Adjust the timeline zoom level
 - **Gap layer**: Displays gaps in tracking data (yellow markers)
@@ -365,10 +371,10 @@ frame,datetime,ball_x,ball_y,ball_z,home_1_x,home_1_y,home_2_x,home_2_y,away_1_x
 
 ### Data Normalization
 
-During import, the system calculates the `tracking_epoch` (the earliest timestamp in the dataset) and normalizes all timestamps to relative values:
+During import, the system normalizes all timestamps against the earliest frame in the dataset:
 
 ```
-stored_timestamp = original_absolute_timestamp - tracking_epoch
+stored_timestamp = original_absolute_timestamp - earliest_timestamp
 ```
 
 This avoids floating-point precision issues caused by large absolute Unix timestamps.
@@ -414,6 +420,7 @@ overlay until the replacement frames are ready.
 - **Pitch Flip**: Press the circular **Flip/Rotate** button in the top-right corner to rotate the 2D schematic pitch view by 180 degrees.
 - **Pitch Appearance**: Press the **Palette** button in the top-right corner to switch directly between **Schematic** (the default white analytical view) and **Grass** (a green field with white markings). This choice is saved independently from the app's Light/Dark/System theme.
 - **Interactive Controls**: Toggle buttons fade in on hover in the top-left and top-right corners of the panel to maintain a clean layout.
+- **Copy and Export**: Right-click the panel to copy the current pitch as a 300-DPI PNG, quickly export the saved time range as an H.264 MP4, or adjust the before/after range and 15/20/30 FPS setting. Tactical animation export is MP4-only; playback pauses during rendering and resumes automatically afterward.
 
 ### Advanced Tactical Overlays
 
@@ -477,15 +484,15 @@ Merges tracking data and annotation data into a single file. Each row represents
 
 **Column structure:**
 
-| Column                              | Description                                                       |
-| ----------------------------------- | ----------------------------------------------------------------- |
-| Frame                               | Frame ID                                                          |
-| Timestamp_Absolute                  | Original absolute timestamp (= stored timestamp + tracking_epoch) |
-| Timestamp                           | Stored relative timestamp                                         |
-| Ball_X, Ball_Y, Ball_Z              | Ball coordinates                                                  |
-| {Player}\_X, {Player}\_Y            | Player coordinates                                                |
-| {Attribute}                         | Custom attributes                                                 |
-| Category, Subcategory, Label, Notes | Annotations active at this frame                                  |
+| Column                              | Description                                           |
+| ----------------------------------- | ----------------------------------------------------- |
+| Frame                               | Frame ID                                              |
+| Timestamp_Absolute                  | The source's own wall-clock time, when it records one |
+| Timestamp                           | Stored relative timestamp                             |
+| Ball_X, Ball_Y, Ball_Z              | Ball coordinates                                      |
+| {Player}\_X, {Player}\_Y            | Player coordinates                                    |
+| {Attribute}                         | Custom attributes                                     |
+| Category, Subcategory, Label, Notes | Annotations active at this frame                      |
 
 **Annotation matching logic:**
 

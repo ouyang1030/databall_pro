@@ -17,11 +17,11 @@ export function TrackLabels({ groups }: TrackLabelsProps) {
     <div className="w-full flex flex-col min-h-[100px] bg-panel">
       {groups.map(group => (
         <div
-          key={group.category}
-          className="flex items-center h-8 px-3 border-b border-border/50 text-[10px] font-medium text-muted-foreground truncate bg-panel border-r border-border z-10"
-          title={group.category}
+          key={group.key}
+          className="flex items-center h-8 px-3 border-b border-border/50 text-xs font-medium text-muted-foreground truncate bg-panel border-r border-border z-10"
+          title={group.label}
         >
-          {group.category}
+          {group.label}
         </div>
       ))}
     </div>

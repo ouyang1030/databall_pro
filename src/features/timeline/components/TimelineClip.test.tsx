@@ -63,9 +63,15 @@ describe('TimelineClip drag interactions', () => {
     )
   }
 
+  function getClip(label: string): HTMLElement {
+    const clip = screen.getByText(label).closest<HTMLElement>('[title]')
+    if (!clip) throw new Error(`Expected Timeline clip for ${label}`)
+    return clip
+  }
+
   it('selects on pointerdown without committing on a no-movement click', () => {
     renderClip()
-    const clip = screen.getByTitle(/Test \(100/)
+    const clip = getClip('Test')
 
     fireEvent.pointerDown(clip, { button: 0, clientX: 50, clientY: 5 })
     fireEvent.pointerUp(clip, { button: 0, clientX: 50, clientY: 5 })
@@ -76,7 +82,7 @@ describe('TimelineClip drag interactions', () => {
 
   it('commits a shifted startFrame/endFrame when the body is dragged', () => {
     renderClip()
-    const clip = screen.getByTitle(/Test \(100/)
+    const clip = getClip('Test')
 
     // Mock the bounding rect so the offset-to-edge logic puts us in the
     // body, not on an edge handle. (At zoom 20px/s, 100 frames @ 30fps =
@@ -135,7 +141,7 @@ describe('TimelineClip drag interactions', () => {
 
   it('resizes only the end frame when the right edge is dragged', () => {
     renderClip()
-    const clip = screen.getByTitle(/Test \(100/)
+    const clip = getClip('Test')
 
     const rect = {
       left: 66,
@@ -179,7 +185,7 @@ describe('TimelineClip drag interactions', () => {
 
   it('clamps the move so startFrame never goes negative', () => {
     renderClip()
-    const clip = screen.getByTitle(/Test \(100/)
+    const clip = getClip('Test')
 
     const rect = {
       left: 66,
@@ -265,7 +271,50 @@ describe('TimelineClip drag interactions', () => {
     }
 
     renderClip(defendingFoulAnnotation)
-    const clip = screen.getByTitle(/Foul \(100/)
+    const clip = getClip('Foul')
     expect(clip).toHaveStyle({ backgroundColor: '#0000FF' })
+  })
+
+  it('shows only subcategory and frame range in Category tooltip', () => {
+    const annotation = {
+      ...baseAnnotation,
+      subcategory: 'Low Block',
+      label: '5-4-1',
+    }
+
+    render(
+      <TimelineClip
+        annotation={annotation}
+        zoomLevel={20}
+        fps={30}
+        groupingMode="category"
+      />
+    )
+
+    const clip = screen.getByTitle('Low Block (100–200)')
+    expect(clip).toHaveTextContent('5-4-1')
+    expect(clip.title).not.toContain('5-4-1')
+  })
+
+  it('shows only category and frame range in Subcategory tooltip', () => {
+    const annotation = {
+      ...baseAnnotation,
+      category: 'Defending',
+      subcategory: 'Low Block',
+      label: '5-4-1',
+    }
+
+    render(
+      <TimelineClip
+        annotation={annotation}
+        zoomLevel={20}
+        fps={30}
+        groupingMode="subcategory"
+      />
+    )
+
+    const clip = screen.getByTitle('Defending (100–200)')
+    expect(clip).toHaveTextContent('5-4-1')
+    expect(clip.title).not.toContain('5-4-1')
   })
 })

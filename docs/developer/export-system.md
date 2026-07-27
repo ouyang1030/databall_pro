@@ -1,7 +1,7 @@
 # Export System
 
-Data export for fused tracking+annotation data, native provider events, and
-annotation-only exports.
+Data export for fused tracking+annotation data, native provider events,
+annotation-only exports, and Pitch Panel media.
 
 ## Overview
 
@@ -27,6 +27,31 @@ tracking is already represented by Fused Data and automatically materialized
 as project-root `tracking_data.csv`.
 
 All support **CSV** and **JSON** output formats.
+
+## Pitch Panel Media
+
+- **Frontend orchestration:** `src/features/pitch/components/PitchPanel.tsx`
+- **Frame writer:** `src/features/pitch/utils/animationExport.ts`
+- **Rust encoder:** `src-tauri/src/commands/pitch_export.rs`
+
+The Pitch Panel context menu supports:
+
+- copying the current pitch as a PNG rendered at `300 / 96 = 3.125` scale with
+  one 300-DPI PNG `pHYs` metadata chunk;
+- exporting a tactical animation as H.264 MP4 at 15, 20, or 30 FPS.
+
+Animation export is MP4-only. The previous GIF and animated-clipboard paths
+were removed because browser-side GIF encoding accumulated full RGBA frame
+buffers and blocked the WebView main thread.
+
+For MP4 export, playback is paused temporarily and each 1356×912 frame is
+rendered, PNG-encoded, and written to an isolated app-data temporary directory
+before the next frame begins. This bounds frontend memory to the active canvas
+and one encoded frame. The frontend yields regularly so progress and window
+events remain responsive. A typed Tauri command then runs FFmpeg off the async
+runtime thread to produce an exact-frame-count H.264/yuv420p MP4. Temporary
+frames are removed after success or failure, live pitch caches are reset, and
+playback resumes when it was active before export.
 
 ## Provider Data Conversion
 
@@ -109,26 +134,26 @@ contains a warning.
 
 ### Column Structure
 
-| Column                                    | Source                             | Description                               |
-| ----------------------------------------- | ---------------------------------- | ----------------------------------------- |
-| `Frame`                                   | `frame.frame_id`                   | Tracking frame ID                         |
-| `Timestamp_Absolute`                      | `frame.timestamp + tracking_epoch` | Original absolute timestamp (Unix)        |
-| `Timestamp`                               | `frame.timestamp`                  | Relative timestamp (epoch-subtracted)     |
-| `Ball_X`, `Ball_Y`, `Ball_Z`              | `frame.ball`                       | Ball coordinates                          |
-| `{Side}_{Jersey}_X`, `{Side}_{Jersey}_Y`  | native `frame.players[]`           | Native coordinates by shirt number        |
-| `{Team}_{Player}_X`, `{Team}_{Player}_Y`  | legacy `frame.players[]`           | Legacy CSV player coordinates             |
-| `{Attribute}`                             | `frame.attributes`                 | Custom tracking attributes                |
-| `ball_vx`, `ball_vy`, `ball_velocity`     | native ball finite differences     | Velocity components and magnitude         |
-| `ball_ax`, `ball_ay`, `ball_acceleration` | native ball finite differences     | Acceleration components and magnitude     |
-| `Annotation_Category`                     | matched annotations                | Annotation category                       |
-| `Annotation_Subcategory`                  | matched annotations                | Annotation subcategory                    |
-| `Annotation_Label`                        | matched annotations                | Annotation label                          |
-| `Annotation_Notes`                        | matched annotations                | Annotation notes                          |
-| `databallpy_event`                        | synchronized native events         | Compatible event types on this frame      |
-| `event_id`                                | synchronized native events         | First DataBallPy-compatible event ordinal |
-| `sync_certainty`                          | synchronized native events         | Confidence for that compatible event      |
-| `databallpro_event`                       | synchronized native events         | Extended event types on this frame        |
-| `databallpro_event_ids`                   | synchronized native events         | Canonical event IDs on this frame         |
+| Column                                    | Source                                          | Description                                                        |
+| ----------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------ |
+| `Frame`                                   | `frame.frame_id`                                | Tracking frame ID                                                  |
+| `Timestamp_Absolute`                      | `absolute_timestamp_ms`, else `frame.timestamp` | Provider wall clock, or the relative time when the source has none |
+| `Timestamp`                               | `frame.timestamp`                               | Relative timestamp (epoch-subtracted)                              |
+| `Ball_X`, `Ball_Y`, `Ball_Z`              | `frame.ball`                                    | Ball coordinates                                                   |
+| `{Side}_{Jersey}_X`, `{Side}_{Jersey}_Y`  | native `frame.players[]`                        | Native coordinates by shirt number                                 |
+| `{Team}_{Player}_X`, `{Team}_{Player}_Y`  | legacy `frame.players[]`                        | Pre-pipeline player coordinates                                    |
+| `{Attribute}`                             | `frame.attributes`                              | Custom tracking attributes                                         |
+| `ball_vx`, `ball_vy`, `ball_velocity`     | native ball finite differences                  | Velocity components and magnitude                                  |
+| `ball_ax`, `ball_ay`, `ball_acceleration` | native ball finite differences                  | Acceleration components and magnitude                              |
+| `Annotation_Category`                     | matched annotations                             | Annotation category                                                |
+| `Annotation_Subcategory`                  | matched annotations                             | Annotation subcategory                                             |
+| `Annotation_Label`                        | matched annotations                             | Annotation label                                                   |
+| `Annotation_Notes`                        | matched annotations                             | Annotation notes                                                   |
+| `databallpy_event`                        | synchronized native events                      | Compatible event types on this frame                               |
+| `event_id`                                | synchronized native events                      | First DataBallPy-compatible event ordinal                          |
+| `sync_certainty`                          | synchronized native events                      | Confidence for that compatible event                               |
+| `databallpro_event`                       | synchronized native events                      | Extended event types on this frame                                 |
+| `databallpro_event_ids`                   | synchronized native events                      | Canonical event IDs on this frame                                  |
 
 The synchronized-event and ball-motion columns are present only for an active
 native provider dataset. `event_id` and `sync_certainty` refer to the first
@@ -138,7 +163,7 @@ CSV Fused Data retains its established schema.
 
 ### Timestamp Columns
 
-- **`Timestamp_Absolute`**: The original data timestamp reconstructed by adding `tracking_epoch` back to the stored relative timestamp. Use this when you need the original time from the CSV.
+- **`Timestamp_Absolute`**: The source's own wall-clock time, taken from `provider_frame_metadata.absolute_timestamp_ms`. Sources that record no wall clock (a CSV with relative seconds) repeat the relative timestamp here.
 - **`Timestamp`**: The stored relative timestamp (original minus epoch). Smaller numbers, avoids floating-point precision issues.
 
 ### Annotation Matching Logic
@@ -164,13 +189,12 @@ Multiple annotations can be active simultaneously — their values are pipe-join
 
 The export command receives these parameters:
 
-| Parameter        | Source                  | Description                          |
-| ---------------- | ----------------------- | ------------------------------------ |
-| `project_id`     | Project metadata        | Filter annotations and tracking data |
-| `sync_offset_ms` | `project.syncOffsetMs`  | Sync offset in milliseconds          |
-| `drift_rate`     | `project.driftRate`     | Clock drift rate                     |
-| `video_fps`      | `playbackStore.fps`     | Video frame rate                     |
-| `tracking_epoch` | `project.trackingEpoch` | Epoch subtracted during import       |
+| Parameter        | Source                 | Description                          |
+| ---------------- | ---------------------- | ------------------------------------ |
+| `project_id`     | Project metadata       | Filter annotations and tracking data |
+| `sync_offset_ms` | `project.syncOffsetMs` | Sync offset in milliseconds          |
+| `drift_rate`     | `project.driftRate`    | Clock drift rate                     |
+| `video_fps`      | `playbackStore.fps`    | Video frame rate                     |
 
 ## Annotations-Only Export
 

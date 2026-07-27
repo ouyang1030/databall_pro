@@ -9,8 +9,11 @@
 
 use std::collections::HashMap;
 
-use databallpro_lib::db::{AiTrackedFrame, DuckDb};
-use databallpro_lib::models::{BallPosition, PlayerPosition, TrackingFrame};
+use databallpro_lib::db::{AiTrackedFrame, DuckDb, NewProviderDataset};
+use databallpro_lib::models::{
+    BallPosition, PlayerPosition, ProviderBundleKind, ProviderFrameSample, ProviderPlayerSample,
+    TrackingFrame,
+};
 use databallpro_lib::sidecar::protocol::{TrackedDetection, TrackedFrame};
 
 /// Build a tracking frame with two players, one ball.
@@ -41,6 +44,77 @@ fn frame(frame_id: i32, timestamp: f64, p1: (f64, f64), p2: (f64, f64)) -> Track
     }
 }
 
+/// Stage `frames` as an active CSV-import dataset, mirroring what
+/// `stream_provider_tracking` does for the CanonicalCsv adapter: timestamps are
+/// normalized against the earliest frame and no coordinate transform is
+/// recorded, so rows read back unscaled.
+fn stage_csv_import(db: &DuckDb, project_id: &str, frames: &[TrackingFrame]) {
+    // A fresh id per call so a replacement import supersedes the previous one
+    // instead of reusing its rows, exactly as a real import does.
+    static NEXT_DATASET: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let dataset_id = format!(
+        "csv-dataset-{}",
+        NEXT_DATASET.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    );
+    db.begin_provider_dataset(NewProviderDataset {
+        project_id,
+        dataset_id: &dataset_id,
+        kind: ProviderBundleKind::CanonicalCsv,
+        match_id: None,
+        frame_rate: 0.0,
+        archive_path: "sources.zip",
+        manifest_json: "{}",
+    })
+    .expect("begin dataset");
+    let epoch = frames
+        .iter()
+        .map(|frame| frame.timestamp)
+        .fold(f64::INFINITY, f64::min);
+    let epoch = if epoch.is_finite() { epoch } else { 0.0 };
+    let samples = frames
+        .iter()
+        .map(|frame| {
+            let timestamp_ms = ((frame.timestamp - epoch) * 1000.0).round() as i64;
+            ProviderFrameSample {
+                frame_id: frame.frame_id as i64,
+                provider_frame_id: frame.frame_id.to_string(),
+                timestamp_ms,
+                absolute_timestamp_ms: None,
+                period_id: 0,
+                period_time_ms: timestamp_ms,
+                ball_status: None,
+                ball_possession: None,
+                is_gap_fill: false,
+                players: frame
+                    .players
+                    .iter()
+                    .map(|player| ProviderPlayerSample {
+                        player_id: player.player_id.clone(),
+                        team_id: player.team_id.clone(),
+                        jersey: None,
+                        is_goalkeeper: false,
+                        x: player.x,
+                        y: player.y,
+                    })
+                    .collect(),
+                ball: frame.ball.clone(),
+            }
+        })
+        .collect::<Vec<_>>();
+    db.append_provider_frames(project_id, &dataset_id, &samples)
+        .expect("append frames");
+    if !samples.is_empty() {
+        db.activate_provider_dataset(
+            project_id,
+            &dataset_id,
+            ProviderBundleKind::CanonicalCsv,
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("activate dataset");
+    }
+}
+
 #[test]
 fn tracking_round_trip_then_metrics() {
     let db = DuckDb::new();
@@ -57,8 +131,7 @@ fn tracking_round_trip_then_metrics() {
         let p2x = i as f64 * 0.5;
         frames.push(frame(i, t, (0.0, 0.0), (p2x, 0.0)));
     }
-    db.insert_tracking_data("proj_metrics", &frames)
-        .expect("insert");
+    stage_csv_import(&db, "proj_metrics", &frames);
 
     let metrics = db
         .compute_physical_metrics("proj_metrics", None)
@@ -108,8 +181,7 @@ fn provider_reads_and_reimport_stay_isolated_from_per_video_ai() {
         frame(0, 10.0, (1.0, 2.0), (3.0, 4.0)),
         frame(1, 10.04, (1.5, 2.5), (3.5, 4.5)),
     ];
-    db.insert_tracking_data("isolated_proj", &provider_frames)
-        .expect("initial provider insert");
+    stage_csv_import(&db, "isolated_proj", &provider_frames);
 
     let clip_a = vec![TrackedFrame {
         frame_idx: 0,
@@ -148,7 +220,7 @@ fn provider_reads_and_reimport_stay_isolated_from_per_video_ai() {
     assert_eq!(loaded.len(), 2);
     assert!(loaded
         .iter()
-        .all(|f| f.attributes.get("source").map(String::as_str) == Some("csv")));
+        .all(|f| f.attributes.get("source").map(String::as_str) == Some("provider")));
     assert!(loaded
         .iter()
         .flat_map(|f| &f.players)
@@ -166,8 +238,7 @@ fn provider_reads_and_reimport_stay_isolated_from_per_video_ai() {
         .all(|p| !p.player_id.contains("ai-track")));
 
     let replacement = vec![frame(10, 20.0, (9.0, 8.0), (7.0, 6.0))];
-    db.insert_tracking_data("isolated_proj", &replacement)
-        .expect("provider reimport");
+    stage_csv_import(&db, "isolated_proj", &replacement);
 
     let reloaded = db
         .get_all_imported_tracking_frames("isolated_proj")
@@ -230,8 +301,7 @@ fn implausible_jump_excluded_from_distance_and_zones_match_total() {
         let t = i as f64 * 0.1;
         frames.push(frame(i as i32, t, (x, 0.0), (0.0, 0.0)));
     }
-    db.insert_tracking_data("jump_proj", &frames)
-        .expect("insert");
+    stage_csv_import(&db, "jump_proj", &frames);
 
     let metrics = db
         .compute_physical_metrics("jump_proj", None)
@@ -288,7 +358,7 @@ fn tracking_qc_reports_rate_coverage_and_range() {
         }
         frames.push(f);
     }
-    db.insert_tracking_data("qc_proj", &frames).expect("insert");
+    stage_csv_import(&db, "qc_proj", &frames);
 
     let qc = db.compute_tracking_qc("qc_proj").expect("qc");
 
@@ -340,8 +410,7 @@ fn physical_metrics_exclude_ai_tracking_rows() {
             (-(i as f64), 0.0),
         ));
     }
-    db.insert_tracking_data("mm_proj", &csv_frames)
-        .expect("csv insert");
+    stage_csv_import(&db, "mm_proj", &csv_frames);
 
     let ai_frames_src: Vec<TrackedFrame> = (0..3)
         .map(|f| TrackedFrame {
@@ -404,8 +473,7 @@ fn tracking_qc_excludes_ai_tracking_rows() {
             (-(i as f64), -5.0),
         ));
     }
-    db.insert_tracking_data("mix_proj", &csv_frames)
-        .expect("csv insert");
+    stage_csv_import(&db, "mix_proj", &csv_frames);
 
     // AI-tracker rows for the same project: 3 synthetic tracks over 2 frames.
     let ai_frames_src: Vec<TrackedFrame> = (0..2)
@@ -447,8 +515,7 @@ fn empty_tracking_data_round_trips() {
     let db = DuckDb::new();
     db.connect(":memory:").expect("connect");
     db.init_schema().expect("init_schema");
-    db.insert_tracking_data("empty_proj", &[])
-        .expect("insert []");
+    stage_csv_import(&db, "empty_proj", &[]);
     let metrics = db
         .compute_physical_metrics("empty_proj", None)
         .expect("metrics on empty");
@@ -468,8 +535,7 @@ fn time_range_filter_narrows_metrics() {
         let p1x = i as f64 * 0.1;
         frames.push(frame(i, t, (p1x, 0.0), (0.0, 0.0)));
     }
-    db.insert_tracking_data("range_proj", &frames)
-        .expect("insert");
+    stage_csv_import(&db, "range_proj", &frames);
 
     let full = db
         .compute_physical_metrics("range_proj", None)

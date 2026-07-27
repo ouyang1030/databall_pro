@@ -291,11 +291,22 @@ fn clear_for_video_scopes_to_that_clip_and_keeps_csv() {
         "clip-B survives clip-A's clear"
     );
 
-    let by_source = db
-        .count_tracking_frames_by_source("proj")
-        .expect("count by source");
-    let map: std::collections::HashMap<_, _> = by_source.into_iter().collect();
-    assert_eq!(map.get("csv"), Some(&1), "csv survives");
+    // The clear must be scoped to the clip's AI rows: anything else sharing the
+    // table has to survive untouched.
+    let mut non_ai_rows: i64 = 0;
+    db.with_conn(|conn| {
+        non_ai_rows = conn
+            .query_row(
+                "SELECT COUNT(*) FROM tracking_frames
+                  WHERE project_id = 'proj' AND COALESCE(source, '') NOT IN ('ai', 'ai-raw')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap_or_else(|e| panic!("count non-AI rows failed: {e}"));
+        Ok(())
+    })
+    .expect("count non-AI rows");
+    assert_eq!(non_ai_rows, 1, "non-AI rows survive an AI clear");
 }
 
 #[test]

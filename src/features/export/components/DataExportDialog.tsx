@@ -48,9 +48,12 @@ export function DataExportDialog({
   const fps = usePlaybackStore(state => state.fps)
   const duration = usePlaybackStore(state => state.duration)
   const providerAnalysis = useTrackingStore(state => state.providerAnalysis)
-  const hasNativeProvider = providerAnalysis !== null
+  // Gate on events, not on the dataset: CSV import activates a provider
+  // dataset but produces no canonical events, so keying off the dataset
+  // offered an Event Data export that could only ever write an empty file.
+  const hasProviderEvents = (providerAnalysis?.events.length ?? 0) > 0
   const activeFormat =
-    format === 'provider_events' && !hasNativeProvider ? 'fused' : format
+    format === 'provider_events' && !hasProviderEvents ? 'fused' : format
 
   const handleSelectPath = async () => {
     try {
@@ -180,7 +183,7 @@ export function DataExportDialog({
                 <SelectItem value="fused">
                   {t('export.fused', 'Fused Data (Tracking + Annotations)')}
                 </SelectItem>
-                {hasNativeProvider && (
+                {hasProviderEvents && (
                   <SelectItem value="provider_events">
                     {t('export.providerEvents', 'Event Data')}
                   </SelectItem>

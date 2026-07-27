@@ -17,11 +17,8 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { useTrackingStore } from '@/shared/stores/trackingStore'
-import { useProjectStore } from '@/shared/stores/projectStore'
-import { commands, type TrackingFrame } from '@/shared/types'
 import { useAnnotationTimeFilter } from '../hooks/useAnnotationTimeFilter'
 import { AnnotationFilterSelects } from './AnnotationFilterSelects'
-import { findEventInFrame, type EventType } from '../utils/eventAttribution'
 import { providerPlayerLabel, providerTeamLabel } from '../utils/providerLabels'
 
 interface EventDistributionDialogProps {
@@ -29,8 +26,8 @@ interface EventDistributionDialogProps {
   onOpenChange: (open: boolean) => void
 }
 
-/** Stable empty list so memo deps keep a constant identity while loading. */
-const EMPTY_FRAMES: TrackingFrame[] = []
+/** Event families this dialog plots. */
+type EventType = 'pass' | 'shot' | 'dribble' | 'tackle'
 
 const EVENT_COLORS: Record<EventType, string> = {
   pass: '#3B82F6', // Blue 500
@@ -89,34 +86,6 @@ export function EventDistributionDialog({
   const annotationFilter = useAnnotationTimeFilter()
   const { computeTimeRanges, resetFilters } = annotationFilter
 
-  // Pre-provider CSV projects keep their events as frame attributes. Those
-  // frames are sparse, so they are fetched on demand instead of requiring the
-  // whole match to be resident; native datasets return an empty list and use
-  // `providerAnalysis.events` below.
-  const [legacyCache, setLegacyCache] = useState<{
-    loaded: boolean
-    frames: TrackingFrame[]
-  }>({ loaded: false, frames: EMPTY_FRAMES })
-  const legacyEventFrames = providerAnalysis ? EMPTY_FRAMES : legacyCache.frames
-  const isLegacyLoading = open && !providerAnalysis && !legacyCache.loaded
-
-  useEffect(() => {
-    if (!open || providerAnalysis) return
-    const projectId = useProjectStore.getState().currentProject?.id
-    if (!projectId) return
-    let cancelled = false
-    void commands.loadLegacyEventFrames(projectId).then(result => {
-      if (cancelled) return
-      setLegacyCache({
-        loaded: true,
-        frames: result.status === 'ok' ? result.data : EMPTY_FRAMES,
-      })
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [open, providerAnalysis])
-
   // Legend toggles
   const [visibleEvents, setVisibleEvents] = useState<
     Record<EventType, boolean>
@@ -174,150 +143,42 @@ export function EventDistributionDialog({
     }
   }, [open, resetFilters])
 
-  // Pre-calculate event and player attribute keys once to optimize performance on large datasets
-  const schema = useMemo(() => {
-    if (legacyEventFrames.length === 0) return null
-    const firstFrame = legacyEventFrames[0]
-    if (!firstFrame) return null
-    const frameObj = firstFrame as unknown as Record<string, unknown>
-
-    let eventKey: string | null = null
-
-    // 1. Check direct properties for event columns (case-insensitive)
-    for (const key of Object.keys(frameObj)) {
-      const lowerKey = key.toLowerCase()
-      if (
-        lowerKey === 'databallpy_event' ||
-        lowerKey === 'event' ||
-        lowerKey.includes('databallpy_event')
-      ) {
-        eventKey = key
-        break
-      }
-    }
-
-    // Fallback: Check all other properties (except standard ones) for event values
-    if (!eventKey) {
-      const ignoreKeys = [
-        'frameid',
-        'timestamp',
-        'players',
-        'ball',
-        'source',
-        'id',
-      ]
-      for (const key of Object.keys(frameObj)) {
-        if (ignoreKeys.includes(key.toLowerCase())) continue
-        eventKey = key
-        break
-      }
-    }
-
-    const playerAttrKeys: string[] = []
-    const otherAttrKeys: string[] = []
-
-    if (eventKey) {
-      for (const key of Object.keys(frameObj)) {
-        if (key === eventKey) continue
-        const lowerKey = key.toLowerCase()
-        if (
-          lowerKey.includes('player') ||
-          lowerKey.includes('actor') ||
-          lowerKey.includes('jersey') ||
-          lowerKey.includes('num')
-        ) {
-          playerAttrKeys.push(key)
-        } else {
-          const ignoreKeys = [
-            'frameid',
-            'timestamp',
-            'players',
-            'ball',
-            'source',
-            'id',
-          ]
-          if (!ignoreKeys.includes(lowerKey)) {
-            otherAttrKeys.push(key)
-          }
-        }
-      }
-    }
-
-    return { eventKey, playerAttrKeys, otherAttrKeys }
-  }, [legacyEventFrames])
-
-  // Extract all event points from frames within scope
+  // Canonical provider events within scope. CSV import produces no canonical
+  // events, so its dataset yields an empty plot rather than a guessed one.
   const events = useMemo(() => {
-    if (!hasData) return []
+    if (!hasData || !providerAnalysis) return []
     const timeRanges = computeTimeRanges()
 
-    if (providerAnalysis) {
-      return providerAnalysis.events.flatMap(event => {
-        const type = displayedEventType(event.eventType)
-        if (!type) return []
-        if (
-          timeRanges &&
-          !timeRanges.some(
-            ([start, end]) => event.timestamp >= start && event.timestamp <= end
-          )
-        ) {
-          return []
-        }
-        const teamId = event.teamSide ?? event.teamId ?? 'Unknown'
-        return [
-          {
-            id: event.eventId,
-            frameId: event.frameId ?? -1,
-            timestamp: event.timestamp,
-            type,
-            x: event.x,
-            y: event.y,
-            teamId,
-            teamName: providerTeamLabel(providerAnalysis, teamId),
-            playerId: event.playerId ?? undefined,
-            playerName: event.playerId
-              ? providerPlayerLabel(providerAnalysis, event.playerId)
-              : undefined,
-          },
-        ]
-      })
-    }
-
-    if (!schema) return []
-    const list: ParsedEvent[] = []
-    const { eventKey, playerAttrKeys, otherAttrKeys } = schema
-
-    for (const f of legacyEventFrames) {
-      if (timeRanges) {
-        const inRange = timeRanges.some(
-          ([start, end]) => f.timestamp >= start && f.timestamp <= end
+    return providerAnalysis.events.flatMap(event => {
+      const type = displayedEventType(event.eventType)
+      if (!type) return []
+      if (
+        timeRanges &&
+        !timeRanges.some(
+          ([start, end]) => event.timestamp >= start && event.timestamp <= end
         )
-        if (!inRange) continue
+      ) {
+        return []
       }
-
-      const eventData = findEventInFrame(
-        f,
-        eventKey,
-        playerAttrKeys,
-        otherAttrKeys
-      )
-      if (eventData) {
-        list.push({
-          id: `${f.frameId}_${eventData.type}_${eventData.teamId}`,
-          frameId: f.frameId,
-          timestamp: f.timestamp,
-          type: eventData.type,
-          x: eventData.x,
-          y: eventData.y,
-          teamId: eventData.teamId,
-          teamName: eventData.teamId,
-          playerId: eventData.playerId,
-          playerName: eventData.playerId,
-        })
-      }
-    }
-    return list
-  }, [legacyEventFrames, hasData, computeTimeRanges, schema, providerAnalysis])
+      const teamId = event.teamSide ?? event.teamId ?? 'Unknown'
+      return [
+        {
+          id: event.eventId,
+          frameId: event.frameId ?? -1,
+          timestamp: event.timestamp,
+          type,
+          x: event.x,
+          y: event.y,
+          teamId,
+          teamName: providerTeamLabel(providerAnalysis, teamId),
+          playerId: event.playerId ?? undefined,
+          playerName: event.playerId
+            ? providerPlayerLabel(providerAnalysis, event.playerId)
+            : undefined,
+        },
+      ]
+    })
+  }, [hasData, computeTimeRanges, providerAnalysis])
 
   // Filter events by team
   const filteredEvents = useMemo(() => {
@@ -381,7 +242,7 @@ export function EventDistributionDialog({
           </DialogDescription>
         </DialogHeader>
 
-        {isLoading || isLegacyLoading ? (
+        {isLoading ? (
           <div className="flex flex-col items-center justify-center py-20 text-muted-foreground gap-2">
             <Loader2 className="h-6 w-6 animate-spin" />
             <span>

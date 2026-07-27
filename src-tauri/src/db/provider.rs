@@ -10,6 +10,24 @@ use std::collections::HashMap;
 
 use super::duckdb::DuckDb;
 
+/// Per-dataset tables emptied when a dataset is superseded by a new import.
+/// Deliberately excludes `provider_datasets` — the import record, its archive
+/// path and its diagnostics survive so the project keeps a full import history.
+const SUPERSEDED_PURGE_TABLES: [&str; 12] = [
+    "provider_tracking_frames",
+    "provider_ball_positions",
+    "provider_frame_metadata",
+    "provider_events",
+    "provider_raw_events",
+    "provider_periods",
+    "provider_roster_entries",
+    "provider_identity_links",
+    "provider_coordinate_transforms",
+    "provider_quality_reports",
+    "provider_teams",
+    "provider_players",
+];
+
 pub struct NewProviderDataset<'a> {
     pub project_id: &'a str,
     pub dataset_id: &'a str,
@@ -192,9 +210,12 @@ impl DuckDb {
             .as_mut()
             .ok_or_else(|| AppError::Database("Database not initialized".to_string()))?
             .conn;
+        let tx = conn
+            .transaction()
+            .map_err(|error| AppError::Database(error.to_string()))?;
 
         {
-            let mut appender = conn
+            let mut appender = tx
                 .appender("provider_teams")
                 .map_err(|e| AppError::Database(e.to_string()))?;
             for team in teams {
@@ -214,7 +235,7 @@ impl DuckDb {
         }
 
         {
-            let mut appender = conn
+            let mut appender = tx
                 .appender("provider_players")
                 .map_err(|e| AppError::Database(e.to_string()))?;
             for player in players {
@@ -236,7 +257,8 @@ impl DuckDb {
                 .map_err(|e| AppError::Database(e.to_string()))?;
         }
 
-        Ok(())
+        tx.commit()
+            .map_err(|error| AppError::Database(error.to_string()))
     }
 
     pub fn insert_provider_game_structure(
@@ -400,9 +422,16 @@ impl DuckDb {
             .as_mut()
             .ok_or_else(|| AppError::Database("Database not initialized".to_string()))?
             .conn;
+        // Each batch writes to three tables. Without a transaction a failure on
+        // the second or third appender left frames whose player or ball rows
+        // were missing, and quality and synchronization then ran over a dataset
+        // that looked complete.
+        let tx = conn
+            .transaction()
+            .map_err(|error| AppError::Database(error.to_string()))?;
 
         {
-            let mut appender = conn
+            let mut appender = tx
                 .appender("provider_frame_metadata")
                 .map_err(|e| AppError::Database(e.to_string()))?;
             for frame in frames {
@@ -428,7 +457,7 @@ impl DuckDb {
         }
 
         {
-            let mut appender = conn
+            let mut appender = tx
                 .appender("provider_tracking_frames")
                 .map_err(|e| AppError::Database(e.to_string()))?;
             for frame in frames {
@@ -458,7 +487,7 @@ impl DuckDb {
         }
 
         {
-            let mut appender = conn
+            let mut appender = tx
                 .appender("provider_ball_positions")
                 .map_err(|e| AppError::Database(e.to_string()))?;
             for frame in frames {
@@ -480,7 +509,56 @@ impl DuckDb {
                 .map_err(|e| AppError::Database(e.to_string()))?;
         }
 
-        Ok(())
+        tx.commit()
+            .map_err(|error| AppError::Database(error.to_string()))
+    }
+
+    /// Point each period's canonical frame bounds at the frames that were
+    /// actually persisted.
+    ///
+    /// Only the streaming adapters know a frame's canonical id: they number
+    /// frames sequentially and insert gap-fill frames for dropped source frames,
+    /// so any id a metadata parser derives from the source file drifts by the
+    /// number of gap fills before it. A drifted `start_frame_id` makes the
+    /// period-start join in `active_provider_analysis_data` miss, which silently
+    /// drops every unsynchronized event from the analysis reads.
+    ///
+    /// Periods with no persisted frames keep whatever the adapter declared.
+    pub fn reconcile_provider_period_frame_bounds(
+        &self,
+        project_id: &str,
+        dataset_id: &str,
+    ) -> AppResult<()> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "UPDATE provider_periods
+                    SET start_frame_id = (
+                            SELECT MIN(frame.frame_id)
+                              FROM provider_frame_metadata AS frame
+                             WHERE frame.project_id = provider_periods.project_id
+                               AND frame.dataset_id = provider_periods.dataset_id
+                               AND frame.period_id = provider_periods.period_id
+                        ),
+                        end_frame_id = (
+                            SELECT MAX(frame.frame_id)
+                              FROM provider_frame_metadata AS frame
+                             WHERE frame.project_id = provider_periods.project_id
+                               AND frame.dataset_id = provider_periods.dataset_id
+                               AND frame.period_id = provider_periods.period_id
+                        )
+                  WHERE project_id = ? AND dataset_id = ?
+                    AND EXISTS (
+                            SELECT 1
+                              FROM provider_frame_metadata AS frame
+                             WHERE frame.project_id = provider_periods.project_id
+                               AND frame.dataset_id = provider_periods.dataset_id
+                               AND frame.period_id = provider_periods.period_id
+                        )",
+                duckdb::params![project_id, dataset_id],
+            )
+            .map_err(|error| AppError::Database(error.to_string()))?;
+            Ok(())
+        })
     }
 
     pub fn insert_provider_events(
@@ -498,9 +576,14 @@ impl DuckDb {
             .as_mut()
             .ok_or_else(|| AppError::Database("Database not initialized".to_string()))?
             .conn;
+        // Raw and canonical events describe the same rows from two angles; a
+        // half-written pair makes the export join emit events with no source.
+        let tx = conn
+            .transaction()
+            .map_err(|error| AppError::Database(error.to_string()))?;
 
         {
-            let mut appender = conn
+            let mut appender = tx
                 .appender("provider_raw_events")
                 .map_err(|e| AppError::Database(e.to_string()))?;
             for event in raw_events {
@@ -525,7 +608,7 @@ impl DuckDb {
         }
 
         {
-            let mut appender = conn
+            let mut appender = tx
                 .appender("provider_events")
                 .map_err(|e| AppError::Database(e.to_string()))?;
             for event in events {
@@ -564,7 +647,8 @@ impl DuckDb {
                 .map_err(|e| AppError::Database(e.to_string()))?;
         }
 
-        Ok(())
+        tx.commit()
+            .map_err(|error| AppError::Database(error.to_string()))
     }
 
     pub fn synchronize_provider_events_by_clock(
@@ -900,7 +984,7 @@ impl DuckDb {
         .map_err(|e| AppError::Database(e.to_string()))?;
 
         // Native provider tables are the authoritative read model. Remove any
-        // legacy CSV provider projection left by an older application version,
+        // pre-pipeline tracking projection left by an older application version,
         // while preserving every video-AI row and checkpoint.
         tx.execute(
             "DELETE FROM tracking_frames
@@ -920,6 +1004,27 @@ impl DuckDb {
         .map_err(|e| AppError::Database(e.to_string()))?;
         tx.execute("DELETE FROM data_gaps WHERE project_id = ?", [project_id])
             .map_err(|e| AppError::Database(e.to_string()))?;
+
+        // Reclaim the bulk rows of the datasets this one just replaced. Nothing
+        // reads a superseded dataset — every read resolves through
+        // `active_provider_dataset_id` — so re-importing a match otherwise grew
+        // the database by a full copy of the tracking data each time. The
+        // dataset row itself stays as the import record, and the original bytes
+        // remain in the on-disk archive, so a replaced import is reproducible.
+        for table in SUPERSEDED_PURGE_TABLES {
+            tx.execute(
+                &format!(
+                    "DELETE FROM {table}
+                      WHERE project_id = ?
+                        AND dataset_id IN (
+                            SELECT dataset_id FROM provider_datasets
+                             WHERE project_id = ? AND status = 'superseded'
+                        )"
+                ),
+                duckdb::params![project_id, project_id],
+            )
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        }
         tx.commit().map_err(|e| AppError::Database(e.to_string()))?;
 
         Ok(diagnostics)
@@ -1433,11 +1538,211 @@ mod tests {
             .is_empty());
     }
 
-    /// The legacy CSV adapter records no coordinate transforms, so the Pitch
+    /// A period whose declared frame ids came from source line numbers, plus a
+    /// second period that starts later in the canonical frame space because the
+    /// stream inserted gap fills for dropped frames.
+    fn dataset_with_drifted_period_bounds() -> DuckDb {
+        let db = DuckDb::new();
+        db.connect(":memory:").unwrap();
+        db.init_schema().unwrap();
+        db.begin_provider_dataset(NewProviderDataset {
+            project_id: "project",
+            dataset_id: "dataset",
+            kind: ProviderBundleKind::OptaMatchTgv10,
+            match_id: Some("match"),
+            frame_rate: 10.0,
+            archive_path: "archive.zip",
+            manifest_json: "{}",
+        })
+        .unwrap();
+        let period = |period_id: i32, start_frame_id: Option<i64>, end_frame_id: Option<i64>| {
+            ProviderPeriodMetadata {
+                period_id,
+                source_period_id: period_id.to_string(),
+                start_frame_id,
+                end_frame_id,
+                start_provider_frame_id: None,
+                end_provider_frame_id: None,
+                start_period_time_ms: 0,
+                end_period_time_ms: None,
+                start_absolute_timestamp_ms: None,
+                end_absolute_timestamp_ms: None,
+                is_playing_period: true,
+                provenance_json: "{}".to_string(),
+            }
+        };
+        db.insert_provider_game_structure(
+            "project",
+            "dataset",
+            // Period 2 claims frame 2 because it is the third *line* of the
+            // source file; the stream put it at frame 5 after three gap fills.
+            &[
+                period(1, None, None),
+                period(2, Some(2), Some(2)),
+                period(3, Some(9), Some(9)),
+            ],
+            &[],
+            &[],
+            &[ProviderCoordinateTransform {
+                transform_id: "tgv-tracking-period-1".to_string(),
+                domain: "tracking".to_string(),
+                period_id: Some(1),
+                source_system: "tgv".to_string(),
+                source_units: "metres".to_string(),
+                source_origin: "pitch_centre".to_string(),
+                target_origin: "pitch_centre".to_string(),
+                pitch_length_m: 105.0,
+                pitch_width_m: 68.0,
+                source_to_canonical_json: "{}".to_string(),
+                canonical_to_source_json: "{}".to_string(),
+                orientation_policy: "home_attacks_left_to_right".to_string(),
+                normalization_version: PROVIDER_NORMALIZATION_VERSION.to_string(),
+                provenance_json: "{}".to_string(),
+            }],
+        )
+        .unwrap();
+        let mut frames = vec![frame(0, 0), frame(1, 100)];
+        for frame_id in 2..=5 {
+            let mut sample = frame(frame_id, 0);
+            sample.period_id = 2;
+            sample.period_time_ms = (frame_id - 2) * 100;
+            sample.is_gap_fill = frame_id < 5;
+            frames.push(sample);
+        }
+        db.append_provider_frames("project", "dataset", &frames)
+            .unwrap();
+        db
+    }
+
+    #[test]
+    fn period_frame_bounds_are_reconciled_from_the_streamed_frames() {
+        let db = dataset_with_drifted_period_bounds();
+        db.reconcile_provider_period_frame_bounds("project", "dataset")
+            .unwrap();
+
+        db.with_conn(|conn| {
+            let mut statement = conn
+                .prepare(
+                    "SELECT period_id, start_frame_id, end_frame_id
+                       FROM provider_periods
+                      WHERE project_id = 'project' AND dataset_id = 'dataset'
+                      ORDER BY period_id",
+                )
+                .map_err(|error| AppError::Database(error.to_string()))?;
+            let bounds = statement
+                .query_map([], |row| {
+                    Ok((
+                        row.get::<_, i32>(0)?,
+                        row.get::<_, Option<i64>>(1)?,
+                        row.get::<_, Option<i64>>(2)?,
+                    ))
+                })
+                .map_err(|error| AppError::Database(error.to_string()))?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|error| AppError::Database(error.to_string()))?;
+            assert_eq!(
+                bounds,
+                vec![
+                    // Filled in for an adapter that leaves them empty.
+                    (1, Some(0), Some(1)),
+                    // Corrected from the drifted line-number guess.
+                    (2, Some(2), Some(5)),
+                    // A declared period with no persisted frames is untouched.
+                    (3, Some(9), Some(9)),
+                ]
+            );
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn reconciled_period_bounds_keep_unsynchronized_events_in_the_analysis_read() {
+        let db = dataset_with_drifted_period_bounds();
+        db.insert_provider_metadata(
+            "project",
+            "dataset",
+            &[ProviderTeamMetadata {
+                team_id: "home".to_string(),
+                side: "Home".to_string(),
+                name: Some("Home".to_string()),
+            }],
+            &[],
+        )
+        .unwrap();
+        // A second-half event that synchronization never matched to a frame:
+        // its timestamp can only come from the period's first frame.
+        let mut unsynchronized = event();
+        unsynchronized.period_id = 2;
+        unsynchronized.period_time_ms = 200;
+        unsynchronized.frame_id = None;
+        db.insert_provider_events("project", "dataset", &[], &[unsynchronized])
+            .unwrap();
+        db.activate_provider_dataset(
+            "project",
+            "dataset",
+            ProviderBundleKind::OptaMatchTgv10,
+            Vec::new(),
+            Vec::new(),
+        )
+        .unwrap();
+
+        db.reconcile_provider_period_frame_bounds("project", "dataset")
+            .unwrap();
+        let analysis = db
+            .active_provider_analysis_data("project")
+            .unwrap()
+            .expect("active dataset");
+        assert_eq!(analysis.events.len(), 1);
+        // Period 2 starts at canonical frame 2, whose timestamp is 0 ms, so an
+        // event 200 ms into the period lands at 0.2 s.
+        assert!((analysis.events[0].timestamp - 0.2).abs() < 1e-9);
+    }
+
+    #[test]
+    fn drifted_period_bounds_silently_drop_unsynchronized_events() {
+        let db = dataset_with_drifted_period_bounds();
+        db.insert_provider_metadata(
+            "project",
+            "dataset",
+            &[ProviderTeamMetadata {
+                team_id: "home".to_string(),
+                side: "Home".to_string(),
+                name: Some("Home".to_string()),
+            }],
+            &[],
+        )
+        .unwrap();
+        let mut unsynchronized = event();
+        unsynchronized.period_id = 3;
+        unsynchronized.period_time_ms = 200;
+        unsynchronized.frame_id = None;
+        db.insert_provider_events("project", "dataset", &[], &[unsynchronized])
+            .unwrap();
+        db.activate_provider_dataset(
+            "project",
+            "dataset",
+            ProviderBundleKind::OptaMatchTgv10,
+            Vec::new(),
+            Vec::new(),
+        )
+        .unwrap();
+
+        // Period 3 declares frame 9, which no frame row carries — the exact
+        // shape a drifted line-number bound produces. The analysis read has no
+        // timestamp for the event and omits it rather than reporting a gap.
+        let analysis = db
+            .active_provider_analysis_data("project")
+            .unwrap()
+            .expect("active dataset");
+        assert!(analysis.events.is_empty());
+    }
+
+    /// The CSV import adapter records no coordinate transforms, so the Pitch
     /// and analysis reads must fall back to the raw CSV space instead of
     /// failing on missing pitch dimensions.
     #[test]
-    fn legacy_csv_datasets_stay_readable_without_recorded_pitch_dimensions() {
+    fn csv_import_datasets_stay_readable_without_recorded_pitch_dimensions() {
         let db = DuckDb::new();
         db.connect(":memory:").unwrap();
         db.init_schema().unwrap();
@@ -1466,7 +1771,7 @@ mod tests {
         assert_eq!(frames.len(), 1);
         let player = &frames[0].players[0];
         assert_eq!((player.x, player.y), (1.0, 2.0));
-        let ball = frames[0].ball.as_ref().expect("legacy CSV ball position");
+        let ball = frames[0].ball.as_ref().expect("CSV import ball position");
         assert_eq!((ball.x, ball.y), (1.5, 2.5));
         assert!(db.get_frame_at_timestamp("project", 0.0).unwrap().is_some());
         assert!(db
@@ -1474,7 +1779,7 @@ mod tests {
             .unwrap()
             .is_some());
 
-        // Legacy CSV is served by the same windowed path as native datasets.
+        // CSV import is served by the same windowed path as native datasets.
         let window = db.get_tracking_window("project", 0.0, 60.0).unwrap();
         assert_eq!(window.frames.len(), 1);
         assert_eq!(
@@ -1484,8 +1789,237 @@ mod tests {
         assert_eq!(
             window.extent.map(|extent| extent.frame_count),
             Some(1),
-            "legacy CSV reports its extent like any other dataset"
+            "CSV import reports its extent like any other dataset"
         );
+    }
+
+    /// A batch writes frame metadata, player rows and ball rows separately. If
+    /// a later table rejects a row the earlier ones must not survive, otherwise
+    /// quality and synchronization run over frames whose players are missing.
+    #[test]
+    fn a_rejected_frame_batch_leaves_no_partial_rows() {
+        let db = DuckDb::new();
+        db.connect(":memory:").unwrap();
+        db.init_schema().unwrap();
+        db.begin_provider_dataset(NewProviderDataset {
+            project_id: "project",
+            dataset_id: "dataset",
+            kind: ProviderBundleKind::OptaMatchTgv10,
+            match_id: Some("match"),
+            frame_rate: 10.0,
+            archive_path: "archive.zip",
+            manifest_json: "{}",
+        })
+        .unwrap();
+        db.append_provider_frames("project", "dataset", &[frame(0, 0)])
+            .unwrap();
+
+        // Frame 1 is new, so its metadata row is accepted; the two identical
+        // player ids then collide on provider_tracking_frames' primary key.
+        let mut conflicting = frame(1, 100);
+        conflicting.players.push(conflicting.players[0].clone());
+        let error = db
+            .append_provider_frames("project", "dataset", &[conflicting])
+            .expect_err("the duplicate player row must be rejected");
+        assert!(matches!(error, AppError::Database(_)), "{error:?}");
+
+        db.with_conn(|conn| {
+            let count = |table: &str| -> i64 {
+                conn.query_row(
+                    &format!(
+                        "SELECT COUNT(*) FROM {table}
+                          WHERE project_id = 'project' AND dataset_id = 'dataset'
+                            AND frame_id = 1"
+                    ),
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap()
+            };
+            assert_eq!(
+                count("provider_frame_metadata"),
+                0,
+                "orphaned frame metadata"
+            );
+            assert_eq!(count("provider_tracking_frames"), 0);
+            assert_eq!(count("provider_ball_positions"), 0);
+            // The batch that did succeed is untouched.
+            assert_eq!(
+                conn.query_row(
+                    "SELECT COUNT(*) FROM provider_frame_metadata
+                      WHERE project_id = 'project' AND dataset_id = 'dataset'",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap(),
+                1
+            );
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn superseded_datasets_release_their_rows_but_keep_the_import_record() {
+        let db = DuckDb::new();
+        db.connect(":memory:").unwrap();
+        db.init_schema().unwrap();
+
+        for dataset_id in ["first", "second"] {
+            db.begin_provider_dataset(NewProviderDataset {
+                project_id: "project",
+                dataset_id,
+                kind: ProviderBundleKind::OptaMatchTgv10,
+                match_id: Some("match"),
+                frame_rate: 10.0,
+                archive_path: &format!("{dataset_id}.zip"),
+                manifest_json: "{}",
+            })
+            .unwrap();
+            db.insert_provider_metadata(
+                "project",
+                dataset_id,
+                &[ProviderTeamMetadata {
+                    team_id: "home".to_string(),
+                    side: "Home".to_string(),
+                    name: Some("Home".to_string()),
+                }],
+                &[],
+            )
+            .unwrap();
+            db.insert_provider_game_structure(
+                "project",
+                dataset_id,
+                &[],
+                &[],
+                &[],
+                &[ProviderCoordinateTransform {
+                    transform_id: "tgv-tracking-period-1".to_string(),
+                    domain: "tracking".to_string(),
+                    period_id: Some(1),
+                    source_system: "tgv".to_string(),
+                    source_units: "metres".to_string(),
+                    source_origin: "pitch_centre".to_string(),
+                    target_origin: "pitch_centre".to_string(),
+                    pitch_length_m: 105.0,
+                    pitch_width_m: 68.0,
+                    source_to_canonical_json: "{}".to_string(),
+                    canonical_to_source_json: "{}".to_string(),
+                    orientation_policy: "home_attacks_left_to_right".to_string(),
+                    normalization_version: PROVIDER_NORMALIZATION_VERSION.to_string(),
+                    provenance_json: "{}".to_string(),
+                }],
+            )
+            .unwrap();
+            db.append_provider_frames("project", dataset_id, &[frame(0, 0), frame(1, 100)])
+                .unwrap();
+            db.activate_provider_dataset(
+                "project",
+                dataset_id,
+                ProviderBundleKind::OptaMatchTgv10,
+                Vec::new(),
+                Vec::new(),
+            )
+            .unwrap();
+        }
+
+        db.with_conn(|conn| {
+            let rows_for = |dataset_id: &str| -> i64 {
+                conn.query_row(
+                    "SELECT COUNT(*) FROM provider_tracking_frames
+                      WHERE project_id = 'project' AND dataset_id = ?",
+                    [dataset_id],
+                    |row| row.get(0),
+                )
+                .unwrap()
+            };
+            // Re-importing a match no longer keeps a second copy of its frames.
+            assert_eq!(rows_for("first"), 0);
+            assert_eq!(rows_for("second"), 2);
+            assert_eq!(
+                conn.query_row(
+                    "SELECT COUNT(*) FROM provider_teams
+                      WHERE project_id = 'project' AND dataset_id = 'first'",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap(),
+                0
+            );
+
+            // The import record survives, so the project keeps its history and
+            // the archived source bytes stay addressable.
+            let (status, archive, is_active): (String, String, bool) = conn
+                .query_row(
+                    "SELECT status, archive_path, is_active FROM provider_datasets
+                      WHERE project_id = 'project' AND dataset_id = 'first'",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .unwrap();
+            assert_eq!(status, "superseded");
+            assert_eq!(archive, "first.zip");
+            assert!(!is_active);
+            Ok(())
+        })
+        .unwrap();
+
+        assert_eq!(
+            db.active_provider_dataset_id("project").unwrap().as_deref(),
+            Some("second")
+        );
+        assert_eq!(
+            db.get_all_imported_tracking_frames("project")
+                .unwrap()
+                .len(),
+            2
+        );
+    }
+
+    #[test]
+    fn a_staged_dataset_survives_another_datasets_activation() {
+        let db = DuckDb::new();
+        db.connect(":memory:").unwrap();
+        db.init_schema().unwrap();
+        for dataset_id in ["active", "staging"] {
+            db.begin_provider_dataset(NewProviderDataset {
+                project_id: "project",
+                dataset_id,
+                kind: ProviderBundleKind::OptaMatchTgv10,
+                match_id: Some("match"),
+                frame_rate: 10.0,
+                archive_path: "archive.zip",
+                manifest_json: "{}",
+            })
+            .unwrap();
+            db.append_provider_frames("project", dataset_id, &[frame(0, 0)])
+                .unwrap();
+        }
+        db.activate_provider_dataset(
+            "project",
+            "active",
+            ProviderBundleKind::OptaMatchTgv10,
+            Vec::new(),
+            Vec::new(),
+        )
+        .unwrap();
+
+        // The purge is scoped to 'superseded'; an import still being written
+        // must not lose its rows underneath it.
+        db.with_conn(|conn| {
+            assert_eq!(
+                conn.query_row(
+                    "SELECT COUNT(*) FROM provider_tracking_frames
+                      WHERE project_id = 'project' AND dataset_id = 'staging'",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap(),
+                1
+            );
+            Ok(())
+        })
+        .unwrap();
     }
 
     #[test]

@@ -269,22 +269,6 @@ async deleteAnnotation(projectPath: string, annotationId: string) : Promise<Resu
     else return { status: "error", error: e  as any };
 }
 },
-/**
- * Import tracking data from a CSV.
- * 
- * Returns `true` if new data was actually imported, `false` if the import was
- * skipped because the file hash matches the previously imported one (unchanged
- * data). The frontend uses this to only surface the post-import QC summary when
- * something actually changed.
- */
-async importTrackingCsv(project: Project, csvPath: string) : Promise<Result<boolean, AppError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("import_tracking_csv", { project, csvPath }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
 async getFrameAtTimestamp(projectId: string, timestamp: number) : Promise<Result<TrackingFrame | null, AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_frame_at_timestamp", { projectId, timestamp }) };
@@ -341,24 +325,9 @@ async loadPlayerTrack(projectId: string, teamId: string, playerId: string) : Pro
     else return { status: "error", error: e  as any };
 }
 },
-/**
- * Goalkeeper identities derived from the whole dataset.
- */
 async loadTrackedGoalkeepers(projectId: string) : Promise<Result<TrackedGoalkeepers, AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("load_tracked_goalkeepers", { projectId }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-/**
- * Legacy CSV frames that carry event attributes. Empty for native datasets,
- * whose events come from `load_active_provider_analysis_data`.
- */
-async loadLegacyEventFrames(projectId: string) : Promise<Result<TrackingFrame[], AppError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("load_legacy_event_frames", { projectId }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -517,6 +486,28 @@ async mergeVideoSegments(inputPaths: string[], outputPath: string) : Promise<Res
 async getMediaUrl(path: string) : Promise<Result<string, AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_media_url", { path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Encode a numbered `frame_%05d.png` sequence as H.264 MP4.
+ */
+async exportPitchAnimation(frameDir: string, outputPath: string, fps: number, frameCount: number) : Promise<Result<string, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("export_pitch_animation", { frameDir, outputPath, fps, frameCount }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Remove a frontend-generated pitch animation frame sequence.
+ */
+async cleanupPitchAnimationFrames(frameDir: string) : Promise<Result<null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("cleanup_pitch_animation_frames", { frameDir }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };

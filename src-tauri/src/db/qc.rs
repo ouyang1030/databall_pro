@@ -49,45 +49,6 @@ pub(crate) fn median_i64(vals: &mut [i64]) -> f64 {
 /// - `median_dt_ms`: median of the positive inter-frame intervals (the nominal
 ///   sampling period); backward steps are excluded so they can't skew it.
 /// - `gap_count`: positive intervals exceeding 1.5× the median (dropped samples).
-/// - `largest_gap_ms`: the biggest positive interval.
-pub(crate) fn timeline_stats(timeline: &[(i64, i64)]) -> TimelineStats {
-    let mut pos_dts: Vec<i64> = Vec::with_capacity(timeline.len().saturating_sub(1));
-    let mut out_of_order = 0i64;
-    let mut largest_gap_ms = 0.0f64;
-
-    for w in timeline.windows(2) {
-        let dt = w[1].1 - w[0].1;
-        if dt < 0 {
-            out_of_order += 1;
-        } else {
-            pos_dts.push(dt);
-            if dt as f64 > largest_gap_ms {
-                largest_gap_ms = dt as f64;
-            }
-        }
-    }
-
-    let median_dt_ms = median_i64(&mut pos_dts);
-    let gap_count = if median_dt_ms > 0.0 {
-        let threshold = median_dt_ms * 1.5;
-        pos_dts.iter().filter(|&&dt| dt as f64 > threshold).count() as i64
-    } else {
-        0
-    };
-
-    // Frames sharing a timestamp with another frame = total − distinct timestamps.
-    let distinct: std::collections::HashSet<i64> = timeline.iter().map(|&(_, ts)| ts).collect();
-    let duplicate_timestamps = (timeline.len() - distinct.len()) as i64;
-
-    TimelineStats {
-        median_dt_ms,
-        out_of_order,
-        duplicate_timestamps,
-        gap_count,
-        largest_gap_ms,
-    }
-}
-
 fn provider_timeline_stats(timeline: &[(i64, i64, i32)]) -> TimelineStats {
     let mut pos_dts = Vec::with_capacity(timeline.len().saturating_sub(1));
     let mut out_of_order = 0_i64;
@@ -139,10 +100,33 @@ fn provider_playing_duration_ms(timeline: &[(i64, i64, i32)]) -> i64 {
     spans.values().map(|(start, end)| end - start).sum()
 }
 
+/// The report shape for a project with no readable tracking frames.
+fn empty_qc_report() -> TrackingQcReport {
+    TrackingQcReport {
+        total_frames: 0,
+        total_player_rows: 0,
+        num_players: 0,
+        duration_sec: 0.0,
+        nominal_hz: 0.0,
+        median_dt_ms: 0.0,
+        out_of_order_frames: 0,
+        duplicate_timestamps: 0,
+        gap_count: 0,
+        largest_gap_sec: 0.0,
+        min_x: 0.0,
+        max_x: 0.0,
+        min_y: 0.0,
+        max_y: 0.0,
+        players: Vec::new(),
+    }
+}
+
 impl DuckDb {
     /// Compute a data-quality report for a project's tracking data.
     pub fn compute_tracking_qc(&self, project_id: &str) -> AppResult<TrackingQcReport> {
-        let active_dataset = self.active_provider_dataset_id(project_id)?;
+        let Some(dataset_id) = self.active_provider_dataset_id(project_id)? else {
+            return Ok(empty_qc_report());
+        };
         let guard = self
             .inner
             .lock()
@@ -154,30 +138,14 @@ impl DuckDb {
             .conn;
 
         // --- Frame timeline (one row per frame id) ---
-        let params: Vec<&dyn duckdb::ToSql> = if let Some(dataset_id) = active_dataset.as_ref() {
-            vec![
-                &project_id as &dyn duckdb::ToSql,
-                dataset_id as &dyn duckdb::ToSql,
-            ]
-        } else {
-            vec![&project_id]
-        };
-        let timeline_sql = if active_dataset.is_some() {
-            "SELECT frame_id, timestamp_ms, period_id
-               FROM provider_frame_metadata
-              WHERE project_id = ? AND dataset_id = ?
-              ORDER BY frame_id"
-                .to_string()
-        } else {
-            "SELECT frame_id, MIN(timestamp_ms) AS ts, 0 AS period_id
-               FROM tracking_frames
-              WHERE project_id = ? AND COALESCE(source, 'csv') = 'csv'
-              GROUP BY frame_id
-              ORDER BY frame_id"
-                .to_string()
-        };
+        let params: Vec<&dyn duckdb::ToSql> = vec![&project_id, &dataset_id];
         let mut stmt = conn
-            .prepare(&timeline_sql)
+            .prepare(
+                "SELECT frame_id, timestamp_ms, period_id
+                   FROM provider_frame_metadata
+                  WHERE project_id = ? AND dataset_id = ?
+                  ORDER BY frame_id",
+            )
             .map_err(|e| AppError::Database(e.to_string()))?;
 
         let timeline: Vec<(i64, i64, i32)> = stmt
@@ -189,51 +157,12 @@ impl DuckDb {
             .map_err(|e| AppError::Database(e.to_string()))?;
 
         if timeline.is_empty() {
-            return Ok(TrackingQcReport {
-                total_frames: 0,
-                total_player_rows: 0,
-                num_players: 0,
-                duration_sec: 0.0,
-                nominal_hz: 0.0,
-                median_dt_ms: 0.0,
-                out_of_order_frames: 0,
-                duplicate_timestamps: 0,
-                gap_count: 0,
-                largest_gap_sec: 0.0,
-                min_x: 0.0,
-                max_x: 0.0,
-                min_y: 0.0,
-                max_y: 0.0,
-                players: Vec::new(),
-            });
+            return Ok(empty_qc_report());
         }
 
-        let stats = if active_dataset.is_some() {
-            provider_timeline_stats(&timeline)
-        } else {
-            timeline_stats(
-                &timeline
-                    .iter()
-                    .map(|&(frame_id, timestamp_ms, _)| (frame_id, timestamp_ms))
-                    .collect::<Vec<_>>(),
-            )
-        };
+        let stats = provider_timeline_stats(&timeline);
         let total_frames = timeline.len() as i64;
-        let duration_ms = if active_dataset.is_some() {
-            provider_playing_duration_ms(&timeline)
-        } else {
-            let min_ts = timeline
-                .iter()
-                .map(|&(_, timestamp_ms, _)| timestamp_ms)
-                .min()
-                .unwrap_or(0);
-            let max_ts = timeline
-                .iter()
-                .map(|&(_, timestamp_ms, _)| timestamp_ms)
-                .max()
-                .unwrap_or(0);
-            max_ts - min_ts
-        };
+        let duration_ms = provider_playing_duration_ms(&timeline);
         let duration_sec = duration_ms as f64 / 1000.0;
         let nominal_hz = if stats.median_dt_ms > 0.0 {
             1000.0 / stats.median_dt_ms
@@ -242,8 +171,7 @@ impl DuckDb {
         };
 
         // --- Per-player aggregates ---
-        let players_sql = if active_dataset.is_some() {
-            "WITH per_period AS (
+        let players_sql = "WITH per_period AS (
                  SELECT player_id, team_id, period_id,
                         COUNT(*) AS frames_present,
                         GREATEST(COUNT(*) - 1, 0) AS observed_intervals,
@@ -260,23 +188,9 @@ impl DuckDb {
                     MIN(min_x), MAX(max_x), MIN(min_y), MAX(max_y)
                FROM per_period
               GROUP BY player_id, team_id
-              ORDER BY player_id"
-                .to_string()
-        } else {
-            "SELECT player_id, COALESCE(team_id, 'Unknown') AS team_id,
-                    COUNT(*) AS frames_present,
-                    GREATEST(COUNT(*) - 1, 0) AS observed_intervals,
-                    MAX(timestamp_ms) - MIN(timestamp_ms) AS active_span_ms,
-                    MIN(x) AS min_x, MAX(x) AS max_x,
-                    MIN(y) AS min_y, MAX(y) AS max_y
-               FROM tracking_frames
-              WHERE project_id = ? AND COALESCE(source, 'csv') = 'csv'
-              GROUP BY player_id, team_id
-              ORDER BY player_id"
-                .to_string()
-        };
+              ORDER BY player_id";
         let mut stmt2 = conn
-            .prepare(&players_sql)
+            .prepare(players_sql)
             .map_err(|e| AppError::Database(e.to_string()))?;
 
         #[allow(clippy::type_complexity)]
@@ -385,8 +299,8 @@ mod tests {
     #[test]
     fn regular_10hz_timeline_is_clean() {
         // 6 frames, 100 ms apart, monotonic.
-        let timeline: Vec<(i64, i64)> = (0..6).map(|i| (i, i * 100)).collect();
-        let s = timeline_stats(&timeline);
+        let timeline: Vec<(i64, i64, i32)> = (0..6).map(|i| (i, i * 100, 1)).collect();
+        let s = provider_timeline_stats(&timeline);
         assert_eq!(s.median_dt_ms, 100.0);
         assert_eq!(s.out_of_order, 0);
         assert_eq!(s.duplicate_timestamps, 0);
@@ -398,8 +312,15 @@ mod tests {
     fn detects_gap_out_of_order_and_duplicate() {
         // ts sequence: 0,100,200, 200(dup), 100(backwards), 700(gap of 600ms)
         // frame ids strictly increasing so ordering is by id.
-        let timeline = vec![(0, 0), (1, 100), (2, 200), (3, 200), (4, 100), (5, 700)];
-        let s = timeline_stats(&timeline);
+        let timeline = vec![
+            (0, 0, 1),
+            (1, 100, 1),
+            (2, 200, 1),
+            (3, 200, 1),
+            (4, 100, 1),
+            (5, 700, 1),
+        ];
+        let s = provider_timeline_stats(&timeline);
         // positive dts: 100,100,0,(skip -100),600  → median of [0,100,100,600]=100
         assert_eq!(s.median_dt_ms, 100.0);
         // one backward step (200 → 100)

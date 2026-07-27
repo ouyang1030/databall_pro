@@ -1,18 +1,23 @@
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import { TimelineTrack } from './TimelineTrack'
-import type { TrackGroup } from '../hooks/useGroupedTracks'
+import type {
+  TimelineGroupingMode,
+  TrackGroup,
+} from '../hooks/useGroupedTracks'
 import type { Annotation } from '@/lib/bindings'
 
 interface TimelineTracksProps {
   zoomLevel: number
   duration: number
   groups: TrackGroup[]
+  groupingMode: TimelineGroupingMode
   onClipDoubleClick?: (annotation: Annotation) => void
 }
 
 export function TimelineTracks({
   zoomLevel,
   groups,
+  groupingMode,
   onClipDoubleClick,
 }: TimelineTracksProps) {
   const fps = usePlaybackStore(state => state.fps)
@@ -28,12 +33,13 @@ export function TimelineTracks({
   return (
     <div className="w-full relative min-h-[100px]">
       {groups.map(group => (
-        <div key={group.category} className="relative">
+        <div key={group.key} className="relative">
           <TimelineTrack
-            label={group.category}
+            label={group.label}
             annotations={group.items}
             zoomLevel={zoomLevel}
             fps={fps}
+            groupingMode={groupingMode}
             onClipDoubleClick={onClipDoubleClick}
           />
         </div>

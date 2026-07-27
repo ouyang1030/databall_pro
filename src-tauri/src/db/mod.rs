@@ -14,5 +14,6 @@ pub mod sqlite;
 mod tracking; // Extension impls on DuckDb for AI tracking persistence.
 
 pub use duckdb::{AiTrackedFrame, AiTrackingCheckpoint, DuckDb};
+pub(crate) use frames::ABSOLUTE_TIMESTAMP_ATTRIBUTE;
 pub use provider::NewProviderDataset;
 pub use sqlite::SqliteDb;

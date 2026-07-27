@@ -340,11 +340,14 @@ export const useTrackingStore = create<TrackingState>()(
           const paths = Array.isArray(selectedPaths)
             ? selectedPaths
             : [selectedPaths]
-          const providerImporter = commands.importProviderBundle
-          const result =
-            typeof providerImporter === 'function'
-              ? await providerImporter(project, paths, identityResolutions)
-              : await commands.importTrackingCsv(project, paths[0] ?? '')
+          // Every source — CSV import included — goes through the provider
+          // bundle importer, so there is no boolean-returning fallback to
+          // branch on. The old `typeof` guard silently routed nothing.
+          const result = await commands.importProviderBundle(
+            project,
+            paths,
+            identityResolutions
+          )
           if (result.status === 'error') {
             logger.error('Failed to import tracking data', {
               error: result.error,
@@ -357,14 +360,8 @@ export const useTrackingStore = create<TrackingState>()(
             })
             return 'failed'
           }
-          const imported =
-            typeof result.data === 'boolean'
-              ? result.data
-              : result.data.imported
-          const diagnostics =
-            typeof result.data === 'boolean'
-              ? null
-              : (result.data.diagnostics ?? null)
+          const imported = result.data.imported
+          const diagnostics = result.data.diagnostics ?? null
           set({ importPhase: 'refreshing' })
           // Keep import status visible until Pitch has swapped to the refreshed
           // provider frames; otherwise replacement briefly reports success

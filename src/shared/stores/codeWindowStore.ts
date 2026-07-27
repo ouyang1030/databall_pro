@@ -17,6 +17,8 @@ interface CodeWindowState {
   isDirty: boolean
   /** Keyboard shortcut → button mapping (built from layout.buttons) */
   shortcuts: Record<string, CodeButton>
+  /** In-memory clipboard for copy/paste of buttons */
+  clipboard: CodeButton[]
 }
 
 interface CodeWindowActions {
@@ -32,6 +34,8 @@ interface CodeWindowActions {
   deleteButton: (id: string) => void
   deleteSelectedButtons: () => void
   duplicateButton: (id: string) => void
+  copySelectedButtons: () => void
+  pasteButtons: () => void
 
   setLayout: (layout: CodeWindowLayout) => void
   setPending: (buttonId: string | null, annotationId: string | null) => void
@@ -52,6 +56,7 @@ const initialState: CodeWindowState = {
   isLoading: false,
   isDirty: false,
   shortcuts: {},
+  clipboard: [],
 }
 
 export const useCodeWindowStore = create<CodeWindowState & CodeWindowActions>()(
@@ -209,6 +214,47 @@ export const useCodeWindowStore = create<CodeWindowState & CodeWindowActions>()(
           isDirty: true,
         })
         get().mapShortcuts()
+      },
+
+      copySelectedButtons: () => {
+        const { layout, selectedButtonIds } = get()
+        if (!layout || selectedButtonIds.length === 0) return
+        const copied = layout.buttons.filter(b =>
+          selectedButtonIds.includes(b.id)
+        )
+        set({ clipboard: copied })
+        logger.debug('Code window buttons copied', {
+          count: copied.length,
+        })
+      },
+
+      pasteButtons: () => {
+        const { layout, clipboard } = get()
+        if (!layout || clipboard.length === 0) return
+
+        const OFFSET = 3 // % offset so pasted buttons don't perfectly overlap
+        const newButtons = clipboard.map(b => ({
+          ...b,
+          id: crypto.randomUUID(),
+          x: Math.min(b.x + OFFSET, 100 - b.width),
+          y: Math.min(b.y + OFFSET, 100 - b.height),
+          label: `${b.label} (copy)`,
+        }))
+
+        const newIds = newButtons.map(b => b.id)
+        set({
+          layout: {
+            ...layout,
+            buttons: [...layout.buttons, ...newButtons],
+          },
+          isDirty: true,
+          selectedButtonId: newIds.length === 1 ? newIds[0] : null,
+          selectedButtonIds: newIds,
+        })
+        get().mapShortcuts()
+        logger.debug('Code window buttons pasted', {
+          count: newButtons.length,
+        })
       },
 
       setLayout: layout => {

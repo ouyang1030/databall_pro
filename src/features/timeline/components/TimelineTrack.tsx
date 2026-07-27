@@ -1,11 +1,13 @@
 import type { Annotation } from '@/lib/bindings'
 import { TimelineClip } from './TimelineClip'
+import type { TimelineGroupingMode } from '../hooks/useGroupedTracks'
 
 interface TimelineTrackProps {
   label: string
   annotations: Annotation[]
   zoomLevel: number
   fps: number
+  groupingMode: TimelineGroupingMode
   onClipDoubleClick?: (annotation: Annotation) => void
 }
 
@@ -13,6 +15,7 @@ export function TimelineTrack({
   annotations,
   zoomLevel,
   fps,
+  groupingMode,
   onClipDoubleClick,
 }: TimelineTrackProps) {
   return (
@@ -36,6 +39,7 @@ export function TimelineTrack({
           annotation={a}
           zoomLevel={zoomLevel}
           fps={fps}
+          groupingMode={groupingMode}
           onDoubleClick={onClipDoubleClick}
         />
       ))}

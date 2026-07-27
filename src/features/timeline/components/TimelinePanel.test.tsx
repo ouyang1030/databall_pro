@@ -1,8 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { TimelinePanel } from './TimelinePanel'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
+import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
 
 // Mock sub-components if needed, but integration test with them is better for layout checks
 // However, ResizeObserver often fails in JSDOM.
@@ -32,6 +34,7 @@ describe('TimelinePanel', () => {
         } as any,
       ],
     })
+    useCodeWindowStore.setState({ layout: null })
   })
 
   it('renders no video indicator when no video loaded', () => {
@@ -77,5 +80,116 @@ describe('TimelinePanel', () => {
     // Based on previous code: specific border styling.
     // Just ensuring no crash is good start.
     render(<TimelinePanel />)
+  })
+
+  it('keeps the grouping header blank for category + label schemes', () => {
+    useCodeWindowStore.setState({
+      layout: {
+        version: '1.0',
+        buttons: [
+          {
+            id: 'flat-tag',
+            label: 'Test Clip',
+            color: '#123456',
+            x: 0,
+            y: 0,
+            width: 10,
+            height: 10,
+            category: 'Phase A',
+            subcategory: null,
+            parentId: null,
+            shortcut: null,
+            zIndex: 0,
+          },
+        ],
+      },
+    })
+
+    render(<TimelinePanel />)
+
+    expect(screen.queryByRole('combobox')).toBeNull()
+    expect(screen.getByText('Phase A')).toBeInTheDocument()
+  })
+
+  it('does not infer a hierarchy from text headings', () => {
+    useCodeWindowStore.setState({
+      layout: {
+        version: '1.0',
+        buttons: [
+          {
+            id: 'heading',
+            label: 'Build up',
+            color: '#123456',
+            x: 0,
+            y: 0,
+            width: 10,
+            height: 10,
+            category: 'Phase A',
+            subcategory: 'Build up',
+            parentId: null,
+            shortcut: null,
+            zIndex: 0,
+            buttonType: 'text',
+          },
+        ],
+      },
+    })
+
+    render(<TimelinePanel />)
+
+    expect(screen.queryByRole('combobox')).toBeNull()
+  })
+
+  it('switches only the rendered track dimension for a three-level scheme', async () => {
+    const user = userEvent.setup()
+    useAnnotationStore.setState({
+      annotations: [
+        {
+          id: '1',
+          startFrame: 0,
+          endFrame: 60,
+          label: 'Test Clip',
+          category: 'Phase A',
+          subcategory: 'Build up',
+        } as any,
+      ],
+    })
+    useCodeWindowStore.setState({
+      layout: {
+        version: '1.0',
+        buttons: [
+          {
+            id: 'tag',
+            label: 'Test Clip',
+            color: '#123456',
+            x: 0,
+            y: 0,
+            width: 10,
+            height: 10,
+            category: 'Phase A',
+            subcategory: 'Build up',
+            parentId: null,
+            shortcut: null,
+            zIndex: 0,
+          },
+        ],
+      },
+    })
+
+    render(<TimelinePanel />)
+
+    expect(
+      screen.getByRole('button', { name: 'Group tracks by' })
+    ).toHaveTextContent('Category')
+    expect(screen.getByText('Phase A')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Group tracks by' }))
+
+    expect(
+      screen.getByRole('button', { name: 'Group tracks by' })
+    ).toHaveTextContent('Subcategory')
+    expect(screen.getByText('Build up')).toBeInTheDocument()
+    expect(screen.queryByText('Phase A')).toBeNull()
+    expect(screen.getByText('Test Clip')).toBeInTheDocument()
   })
 })

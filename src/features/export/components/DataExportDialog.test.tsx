@@ -8,7 +8,7 @@ const trackingStoreState = vi.hoisted(() => ({
   providerAnalysis: null as null | {
     teams: never[]
     players: never[]
-    events: never[]
+    events: { eventId: string; eventType: string }[]
   },
 }))
 
@@ -53,7 +53,7 @@ describe('DataExportDialog', () => {
     vi.clearAllMocks()
   })
 
-  it('shows only fused and annotation formats for a legacy CSV project', async () => {
+  it('shows only fused and annotation formats without provider events', async () => {
     render(<DataExportDialog open={true} onOpenChange={vi.fn()} />)
 
     const formatSelect = screen.getAllByRole('combobox')[0]
@@ -70,11 +70,26 @@ describe('DataExportDialog', () => {
     ).not.toBeInTheDocument()
   })
 
-  it('adds event data for an active native provider dataset', async () => {
+  /// CSV import activates a dataset with an empty event list; the dialog must
+  /// treat that exactly like having no provider events at all.
+  it('hides event data for a dataset that carries no events', async () => {
+    trackingStoreState.providerAnalysis = { teams: [], players: [], events: [] }
+    render(<DataExportDialog open={true} onOpenChange={vi.fn()} />)
+
+    const formatSelect = screen.getAllByRole('combobox')[0]
+    if (!formatSelect) throw new Error('Format select not found')
+    fireEvent.click(formatSelect)
+
+    const options = await screen.findAllByRole('option')
+    expect(options).toHaveLength(2)
+    expect(screen.queryByText('Event Data')).not.toBeInTheDocument()
+  })
+
+  it('adds event data for a dataset with canonical events', async () => {
     trackingStoreState.providerAnalysis = {
       teams: [],
       players: [],
-      events: [],
+      events: [{ eventId: 'event-0', eventType: 'pass' }],
     }
     render(<DataExportDialog open={true} onOpenChange={vi.fn()} />)
 

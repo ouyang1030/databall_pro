@@ -53,6 +53,76 @@ pub(super) struct ConnState {
     pub(super) conn: Connection,
 }
 
+/// Schema level reached by the idempotent baseline batch in `init_schema`.
+/// Every database that batch has run against is at this version, including
+/// project files written before `schema_version` existed.
+const BASELINE_SCHEMA_VERSION: i32 = 1;
+
+/// Run-once migrations applied in order after the baseline, for changes the
+/// baseline cannot express idempotently — renames, type changes, data
+/// backfills. Strictly append-only: never edit or renumber an existing entry,
+/// because databases in the field have already recorded it as applied.
+const MIGRATIONS: &[(i32, &str)] = &[];
+
+/// Bring the connected database up to the latest known schema version.
+///
+/// Each pending migration runs inside its own transaction together with its
+/// ledger row, so a failure can never leave `schema_version` claiming a
+/// migration that did not fully apply.
+fn apply_schema_migrations(conn: &mut Connection) -> AppResult<()> {
+    let current_version: i32 = conn
+        .query_row(
+            "SELECT COALESCE(MAX(version), 0) FROM schema_version",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|error| AppError::Database(error.to_string()))?;
+
+    if current_version < BASELINE_SCHEMA_VERSION {
+        conn.execute(
+            "INSERT INTO schema_version (version) VALUES (?)",
+            [BASELINE_SCHEMA_VERSION],
+        )
+        .map_err(|error| AppError::Database(error.to_string()))?;
+    }
+
+    let latest_known = MIGRATIONS
+        .last()
+        .map(|(version, _)| *version)
+        .unwrap_or(BASELINE_SCHEMA_VERSION);
+    if current_version > latest_known {
+        // Opening a project written by a newer build. Every read is
+        // column-name based, so this is usually harmless — but say so rather
+        // than let a puzzling downstream error be the first sign.
+        log::warn!(
+            "DuckDB schema version {current_version} is newer than this build knows \
+             ({latest_known}); the project may have been written by a newer release"
+        );
+        return Ok(());
+    }
+
+    for (version, sql) in MIGRATIONS {
+        if *version <= current_version {
+            continue;
+        }
+        log::info!("Applying DuckDB schema migration v{version}");
+        let tx = conn
+            .transaction()
+            .map_err(|error| AppError::Database(error.to_string()))?;
+        tx.execute_batch(sql)
+            .map_err(|error| AppError::Database(error.to_string()))?;
+        tx.execute(
+            "INSERT INTO schema_version (version) VALUES (?)",
+            [*version],
+        )
+        .map_err(|error| AppError::Database(error.to_string()))?;
+        tx.commit()
+            .map_err(|error| AppError::Database(error.to_string()))?;
+    }
+
+    Ok(())
+}
+
 /// DuckDB database wrapper for tracking data
 pub struct DuckDb {
     // `pub(super)` so sibling modules under `db/` (e.g. metrics.rs) can
@@ -241,16 +311,23 @@ impl DuckDb {
         }
     }
 
-    /// Initialize the database schema for tracking data
-    /// Called once per import, stores player positions for each frame
+    /// Initialize the database schema for tracking data.
+    ///
+    /// The batch below is the *baseline*: every statement is idempotent
+    /// (`CREATE TABLE IF NOT EXISTS` / `ADD COLUMN IF NOT EXISTS`), so it runs
+    /// on every open and brings any database — fresh or from a release that
+    /// predates versioning — up to `BASELINE_SCHEMA_VERSION`. Changes that
+    /// cannot be written idempotently, such as renaming a column, changing a
+    /// type or backfilling rows, belong in `MIGRATIONS` instead, where each
+    /// entry runs exactly once and is recorded in `schema_version`.
     pub fn init_schema(&self) -> AppResult<()> {
-        let guard = self
+        let mut guard = self
             .inner
             .lock()
             .map_err(|_| AppError::Database("Failed to lock database".to_string()))?;
 
-        let conn = &guard
-            .as_ref()
+        let conn = &mut guard
+            .as_mut()
             .ok_or_else(|| AppError::Database("Database not initialized".to_string()))?
             .conn;
 
@@ -547,7 +624,7 @@ impl DuckDb {
 
             -- video_id scopes AI tracking rows so a project with multiple
             -- clips keeps each clip's tracks separate (clear / count / load
-            -- can all filter by video). NULL for legacy CSV rows; populated
+            -- can all filter by video). NULL for pre-pipeline rows; populated
             -- for every ai / ai-raw row inserted by `insert_ai_frames`.
             -- PK is NOT updated here (DuckDB can't drop a PK in place);
             -- per-video uniqueness is achieved by encoding video_id into
@@ -576,264 +653,19 @@ impl DuckDb {
                 updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 PRIMARY KEY (project_id, video_id)
             );
-            "#,
-        )
-        .map_err(|e| AppError::Database(e.to_string()))?;
-        Ok(())
-    }
 
-    /// Insert tracking frames in bulk using DuckDB Appender for performance.
-    /// Timestamps are normalized: the minimum timestamp is subtracted so data starts at ~0.
-    /// Returns the base epoch (seconds) that was subtracted, so it can be stored for later restoration.
-    pub fn insert_tracking_data(
-        &self,
-        project_id: &str,
-        frames: &[crate::models::TrackingFrame],
-    ) -> AppResult<f64> {
-        let mut guard = self
-            .inner
-            .lock()
-            .map_err(|_| AppError::Database("Failed to lock database".to_string()))?;
-
-        let conn = &mut guard
-            .as_mut()
-            .ok_or_else(|| AppError::Database("Database not initialized".to_string()))?
-            .conn;
-
-        // 1. Compute base epoch for normalization.
-        let epoch = frames
-            .iter()
-            .map(|f| f.timestamp)
-            .fold(f64::INFINITY, f64::min);
-        let epoch = if epoch.is_finite() { epoch } else { 0.0 };
-        log::info!("Tracking epoch (base timestamp): {:.3}s", epoch);
-
-        let expected_player_rows = frames
-            .iter()
-            .map(|frame| frame.players.len() as i64)
-            .sum::<i64>();
-        let expected_distinct_frames = frames
-            .iter()
-            .filter(|frame| !frame.players.is_empty())
-            .map(|frame| frame.frame_id)
-            .collect::<std::collections::HashSet<_>>()
-            .len() as i64;
-        let expected_ball_rows = frames.iter().filter(|frame| frame.ball.is_some()).count() as i64;
-        let expected_metadata_rows = frames
-            .iter()
-            .filter(|frame| !frame.attributes.is_empty())
-            .count() as i64;
-
-        // 2. Load into connection-local staging tables. The active provider
-        // dataset remains untouched until all appenders flush and row counts
-        // have been validated.
-        const CLEAR_STAGING_SQL: &str = r#"
-            DROP TABLE IF EXISTS tracking_frames_import_stage;
-            DROP TABLE IF EXISTS ball_positions_import_stage;
-            DROP TABLE IF EXISTS frames_metadata_import_stage;
-        "#;
-        conn.execute_batch(CLEAR_STAGING_SQL)
-            .map_err(|e| AppError::Database(e.to_string()))?;
-        conn.execute_batch(
-            r#"
-            CREATE TEMP TABLE tracking_frames_import_stage AS
-                SELECT * FROM tracking_frames WHERE FALSE;
-            CREATE TEMP TABLE ball_positions_import_stage AS
-                SELECT * FROM ball_positions WHERE FALSE;
-            CREATE TEMP TABLE frames_metadata_import_stage AS
-                SELECT * FROM frames_metadata WHERE FALSE;
+            -- Ordered migration ledger. The baseline above is idempotent, so a
+            -- database that predates this table is already at the baseline and
+            -- is simply stamped below.
+            CREATE TABLE IF NOT EXISTS schema_version (
+                version INTEGER PRIMARY KEY,
+                applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
             "#,
         )
         .map_err(|e| AppError::Database(e.to_string()))?;
 
-        let import_result = (|| -> AppResult<f64> {
-            {
-                let mut appender = conn
-                    .appender("tracking_frames_import_stage")
-                    .map_err(|e| AppError::Database(e.to_string()))?;
-
-                for frame in frames {
-                    // Round, don't truncate: `as i64` floors toward zero,
-                    // biasing every timestamp down by up to ~1 ms.
-                    let timestamp_ms = ((frame.timestamp - epoch) * 1000.0).round() as i64;
-
-                    for player in &frame.players {
-                        appender
-                            .append_row(duckdb::params![
-                                project_id,
-                                frame.frame_id,
-                                timestamp_ms,
-                                player.player_id,
-                                player.team_id,
-                                player.x,
-                                player.y,
-                                None::<f64>,    // speed
-                                None::<f64>,    // bbox_u
-                                None::<f64>,    // bbox_v
-                                None::<f64>,    // bbox_w
-                                None::<f64>,    // bbox_h
-                                None::<String>, // cls
-                                None::<i32>,    // track_id
-                                None::<f64>,    // conf
-                                None::<i16>,    // team
-                                "csv",          // source
-                                None::<String>, // provider data is not video-scoped
-                            ])
-                            .map_err(|e| {
-                                log::error!("Staging appender frame error: {e}");
-                                AppError::Database(e.to_string())
-                            })?;
-                    }
-                }
-                appender.flush().map_err(|e| {
-                    log::error!("Staging appender flush error (frames): {e}");
-                    AppError::Database(e.to_string())
-                })?;
-            }
-
-            {
-                let mut appender = conn
-                    .appender("ball_positions_import_stage")
-                    .map_err(|e| AppError::Database(e.to_string()))?;
-                for frame in frames {
-                    if let Some(ball) = &frame.ball {
-                        appender
-                            .append_row(duckdb::params![
-                                project_id,
-                                frame.frame_id,
-                                ball.x,
-                                ball.y,
-                                ball.z.unwrap_or(0.0)
-                            ])
-                            .map_err(|e| {
-                                log::error!("Staging appender ball error: {e}");
-                                AppError::Database(e.to_string())
-                            })?;
-                    }
-                }
-                appender.flush().map_err(|e| {
-                    log::error!("Staging appender flush error (ball): {e}");
-                    AppError::Database(e.to_string())
-                })?;
-            }
-
-            {
-                let mut appender = conn
-                    .appender("frames_metadata_import_stage")
-                    .map_err(|e| AppError::Database(e.to_string()))?;
-                for frame in frames {
-                    if !frame.attributes.is_empty() {
-                        let json_attr =
-                            serde_json::to_string(&frame.attributes).unwrap_or_default();
-                        appender
-                            .append_row(duckdb::params![project_id, frame.frame_id, json_attr])
-                            .map_err(|e| {
-                                log::error!("Staging appender attributes error: {e}");
-                                AppError::Database(e.to_string())
-                            })?;
-                    }
-                }
-                appender.flush().map_err(|e| {
-                    log::error!("Staging appender flush error (attributes): {e}");
-                    AppError::Database(e.to_string())
-                })?;
-            }
-
-            let actual_player_rows: i64 = conn
-                .query_row(
-                    "SELECT COUNT(*) FROM tracking_frames_import_stage",
-                    [],
-                    |row| row.get(0),
-                )
-                .map_err(|e| AppError::Database(e.to_string()))?;
-            let actual_distinct_frames: i64 = conn
-                .query_row(
-                    "SELECT COUNT(DISTINCT frame_id) FROM tracking_frames_import_stage",
-                    [],
-                    |row| row.get(0),
-                )
-                .map_err(|e| AppError::Database(e.to_string()))?;
-            let actual_ball_rows: i64 = conn
-                .query_row(
-                    "SELECT COUNT(*) FROM ball_positions_import_stage",
-                    [],
-                    |row| row.get(0),
-                )
-                .map_err(|e| AppError::Database(e.to_string()))?;
-            let actual_metadata_rows: i64 = conn
-                .query_row(
-                    "SELECT COUNT(*) FROM frames_metadata_import_stage",
-                    [],
-                    |row| row.get(0),
-                )
-                .map_err(|e| AppError::Database(e.to_string()))?;
-
-            let expected_counts = (
-                expected_player_rows,
-                expected_distinct_frames,
-                expected_ball_rows,
-                expected_metadata_rows,
-            );
-            let actual_counts = (
-                actual_player_rows,
-                actual_distinct_frames,
-                actual_ball_rows,
-                actual_metadata_rows,
-            );
-            if actual_counts != expected_counts {
-                return Err(AppError::Database(format!(
-                    "Provider tracking staging validation failed: expected \
-                     players/frames/balls/metadata={expected_counts:?}, got {actual_counts:?}"
-                )));
-            }
-
-            // 3. Swap only after validation. A constraint or I/O failure in
-            // this transaction rolls back the deletes and preserves the last
-            // known-good provider dataset. Per-video AI rows/checkpoints are
-            // never included in the replacement.
-            let tx = conn
-                .transaction()
-                .map_err(|e| AppError::Database(e.to_string()))?;
-            tx.execute(
-                "DELETE FROM tracking_frames
-                 WHERE project_id = ? AND COALESCE(source, 'csv') = 'csv'",
-                [project_id],
-            )
-            .map_err(|e| AppError::Database(e.to_string()))?;
-            tx.execute(
-                "DELETE FROM ball_positions WHERE project_id = ?",
-                [project_id],
-            )
-            .map_err(|e| AppError::Database(e.to_string()))?;
-            tx.execute(
-                "DELETE FROM frames_metadata WHERE project_id = ?",
-                [project_id],
-            )
-            .map_err(|e| AppError::Database(e.to_string()))?;
-            tx.execute("DELETE FROM data_gaps WHERE project_id = ?", [project_id])
-                .map_err(|e| AppError::Database(e.to_string()))?;
-            tx.execute_batch(
-                r#"
-                INSERT INTO tracking_frames
-                    SELECT * FROM tracking_frames_import_stage;
-                INSERT INTO ball_positions
-                    SELECT * FROM ball_positions_import_stage;
-                INSERT INTO frames_metadata
-                    SELECT * FROM frames_metadata_import_stage;
-                "#,
-            )
-            .map_err(|e| AppError::Database(e.to_string()))?;
-            tx.commit().map_err(|e| AppError::Database(e.to_string()))?;
-
-            Ok(epoch)
-        })();
-
-        // Staging data is never persistent application state.
-        if let Err(error) = conn.execute_batch(CLEAR_STAGING_SQL) {
-            log::warn!("Could not clear provider import staging tables: {error}");
-        }
-
-        import_result
+        apply_schema_migrations(conn)
     }
 }
 
@@ -862,6 +694,72 @@ mod tests {
         }
     }
 
+    /// Stage `frames` as an active CSV-import dataset, mirroring what
+    /// `stream_provider_tracking` does for the CanonicalCsv adapter: timestamps
+    /// are normalized against the earliest frame, and no coordinate transform is
+    /// recorded so the rows read back unscaled.
+    fn stage_csv_import(db: &DuckDb, project_id: &str, frames: &[TrackingFrame]) {
+        use crate::models::{ProviderBundleKind, ProviderFrameSample, ProviderPlayerSample};
+        db.begin_provider_dataset(crate::db::NewProviderDataset {
+            project_id,
+            dataset_id: "csv-dataset",
+            kind: ProviderBundleKind::CanonicalCsv,
+            match_id: None,
+            frame_rate: 0.0,
+            archive_path: "sources.zip",
+            manifest_json: "{}",
+        })
+        .unwrap();
+        let epoch = frames
+            .iter()
+            .map(|frame| frame.timestamp)
+            .fold(f64::INFINITY, f64::min);
+        let epoch = if epoch.is_finite() { epoch } else { 0.0 };
+        let samples = frames
+            .iter()
+            .map(|frame| {
+                let timestamp_ms = ((frame.timestamp - epoch) * 1000.0).round() as i64;
+                ProviderFrameSample {
+                    frame_id: frame.frame_id as i64,
+                    provider_frame_id: frame.frame_id.to_string(),
+                    timestamp_ms,
+                    absolute_timestamp_ms: (frame.timestamp > 1_000_000_000.0)
+                        .then_some((frame.timestamp * 1000.0).round() as i64),
+                    period_id: 0,
+                    period_time_ms: timestamp_ms,
+                    ball_status: None,
+                    ball_possession: None,
+                    is_gap_fill: false,
+                    players: frame
+                        .players
+                        .iter()
+                        .map(|player| ProviderPlayerSample {
+                            player_id: player.player_id.clone(),
+                            team_id: player.team_id.clone(),
+                            jersey: None,
+                            is_goalkeeper: false,
+                            x: player.x,
+                            y: player.y,
+                        })
+                        .collect(),
+                    ball: frame.ball.clone(),
+                }
+            })
+            .collect::<Vec<_>>();
+        db.append_provider_frames(project_id, "csv-dataset", &samples)
+            .unwrap();
+        if !samples.is_empty() {
+            db.activate_provider_dataset(
+                project_id,
+                "csv-dataset",
+                ProviderBundleKind::CanonicalCsv,
+                Vec::new(),
+                Vec::new(),
+            )
+            .unwrap();
+        }
+    }
+
     fn setup_duckdb() -> DuckDb {
         let db = DuckDb::new();
         db.connect(":memory:").unwrap();
@@ -869,67 +767,99 @@ mod tests {
         db
     }
 
+    fn recorded_versions(db: &DuckDb) -> Vec<i32> {
+        db.with_conn(|conn| {
+            let mut statement = conn
+                .prepare("SELECT version FROM schema_version ORDER BY version")
+                .map_err(|error| AppError::Database(error.to_string()))?;
+            let versions = statement
+                .query_map([], |row| row.get::<_, i32>(0))
+                .map_err(|error| AppError::Database(error.to_string()))?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|error| AppError::Database(error.to_string()))?;
+            Ok(versions)
+        })
+        .unwrap()
+    }
+
     #[test]
-    fn test_insert_normalizes_unix_timestamps() {
+    fn a_fresh_database_records_the_baseline_schema_version() {
         let db = setup_duckdb();
+        assert_eq!(recorded_versions(&db), vec![BASELINE_SCHEMA_VERSION]);
+    }
 
-        // Simulate Unix epoch timestamps (e.g., 2023-11-11 19:00:00 UTC)
-        let epoch_base = 1699725600.0;
-        let frames = vec![
-            make_frame(0, epoch_base),
-            make_frame(1, epoch_base + 0.04),
-            make_frame(2, epoch_base + 0.08),
-        ];
+    #[test]
+    fn reopening_a_database_does_not_restamp_the_schema_version() {
+        let db = setup_duckdb();
+        db.init_schema().unwrap();
+        db.init_schema().unwrap();
+        // A duplicate stamp would violate the primary key, so a second row here
+        // would mean init_schema had already started failing on reopen.
+        assert_eq!(recorded_versions(&db), vec![BASELINE_SCHEMA_VERSION]);
+    }
 
-        let epoch = db.insert_tracking_data("p1", &frames).unwrap();
+    /// A project file written before the ledger existed has no `schema_version`
+    /// table, but the idempotent baseline has already brought it up to date, so
+    /// it must be stamped rather than migrated.
+    #[test]
+    fn a_database_predating_the_ledger_is_stamped_at_the_baseline() {
+        let db = setup_duckdb();
+        db.with_conn(|conn| {
+            conn.execute_batch(
+                "INSERT INTO tracking_frames
+                     (project_id, frame_id, timestamp_ms, player_id, x, y)
+                 VALUES ('legacy', 0, 0, 'p1', 1.0, 2.0);
+                 DROP TABLE schema_version;",
+            )
+            .map_err(|error| AppError::Database(error.to_string()))?;
+            Ok(())
+        })
+        .unwrap();
 
-        // Epoch should be the minimum timestamp
-        assert!((epoch - epoch_base).abs() < 0.001);
+        db.init_schema().unwrap();
 
-        // Load back — timestamps should be normalized (starting near 0)
-        let loaded = db.get_all_imported_tracking_frames("p1").unwrap();
-        assert_eq!(loaded.len(), 3);
-        assert!(
-            loaded[0].timestamp.abs() < 0.001,
-            "First frame should be ~0, got {}",
-            loaded[0].timestamp
-        );
-        // Tolerance of 1ms: storage rounds f64 seconds to i64 ms (≤0.5ms error).
-        assert!(
-            (loaded[1].timestamp - 0.04).abs() < 0.001,
-            "Second frame should be ~0.04, got {}",
-            loaded[1].timestamp
-        );
-        assert!(
-            (loaded[2].timestamp - 0.08).abs() < 0.001,
-            "Third frame should be ~0.08, got {}",
-            loaded[2].timestamp
+        assert_eq!(recorded_versions(&db), vec![BASELINE_SCHEMA_VERSION]);
+        let surviving_rows: i64 = db
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT COUNT(*) FROM tracking_frames WHERE project_id = 'legacy'",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(|error| AppError::Database(error.to_string()))
+            })
+            .unwrap();
+        assert_eq!(surviving_rows, 1);
+    }
+
+    #[test]
+    fn a_database_from_a_newer_build_opens_without_rewriting_its_ledger() {
+        let db = setup_duckdb();
+        db.with_conn(|conn| {
+            conn.execute("INSERT INTO schema_version (version) VALUES (?)", [999])
+                .map_err(|error| AppError::Database(error.to_string()))?;
+            Ok(())
+        })
+        .unwrap();
+
+        db.init_schema().unwrap();
+        assert_eq!(
+            recorded_versions(&db),
+            vec![BASELINE_SCHEMA_VERSION, 999],
+            "a newer ledger must be left exactly as found"
         );
     }
 
     #[test]
-    fn test_insert_already_relative_timestamps() {
-        let db = setup_duckdb();
-
-        // Already relative timestamps (starting at 0)
-        let frames = vec![make_frame(0, 0.0), make_frame(1, 0.04), make_frame(2, 0.08)];
-
-        let epoch = db.insert_tracking_data("p1", &frames).unwrap();
-
-        // Epoch should be 0
-        assert!(epoch.abs() < 0.001);
-
-        let loaded = db.get_all_imported_tracking_frames("p1").unwrap();
-        assert!((loaded[0].timestamp - 0.0).abs() < 0.001);
-        assert!((loaded[1].timestamp - 0.04).abs() < 0.001);
-    }
-
-    #[test]
-    fn test_insert_empty_frames_returns_zero_epoch() {
-        let db = setup_duckdb();
-
-        let epoch = db.insert_tracking_data("p1", &[]).unwrap();
-        assert!((epoch - 0.0).abs() < 0.001);
+    fn migrations_are_ordered_and_start_above_the_baseline() {
+        let mut previous = BASELINE_SCHEMA_VERSION;
+        for (version, _) in MIGRATIONS {
+            assert!(
+                *version > previous,
+                "migration v{version} is out of order after v{previous}"
+            );
+            previous = *version;
+        }
     }
 
     #[test]
@@ -939,7 +869,7 @@ mod tests {
         let epoch_base = 1699725600.0;
         let frames = vec![make_frame(0, epoch_base), make_frame(1, epoch_base + 1.0)];
 
-        db.insert_tracking_data("p1", &frames).unwrap();
+        stage_csv_import(&db, "p1", &frames);
 
         // Query with normalized time (0.5s), not Unix time
         let frame = db.get_frame_at_timestamp("p1", 0.5).unwrap();
@@ -989,7 +919,7 @@ mod tests {
         let db = DuckDb::new();
         db.connect(&path_a).unwrap();
         db.init_schema().unwrap();
-        db.insert_tracking_data("a", &[make_frame(0, 0.0)]).unwrap();
+        stage_csv_import(&db, "a", &[make_frame(0, 0.0)]);
 
         // Switch to a different file. This must drop the connection to A
         // and open one to B; A's data must NOT be visible in B.
@@ -1001,96 +931,5 @@ mod tests {
             "switching paths must isolate data; got {} frames in fresh DB",
             frames.len()
         );
-    }
-
-    #[test]
-    fn test_reimport_replaces_data() {
-        let db = setup_duckdb();
-
-        // First import
-        let frames1 = vec![make_frame(0, 100.0), make_frame(1, 100.04)];
-        let epoch1 = db.insert_tracking_data("p1", &frames1).unwrap();
-        assert!((epoch1 - 100.0).abs() < 0.001);
-
-        // Second import with different data
-        let frames2 = vec![make_frame(0, 200.0), make_frame(1, 200.04)];
-        let epoch2 = db.insert_tracking_data("p1", &frames2).unwrap();
-        assert!((epoch2 - 200.0).abs() < 0.001);
-
-        // Should only have the second import's data
-        let loaded = db.get_all_imported_tracking_frames("p1").unwrap();
-        assert_eq!(loaded.len(), 2);
-        assert!(loaded[0].timestamp.abs() < 0.001); // Normalized to ~0
-    }
-
-    #[test]
-    fn test_failed_staged_reimport_preserves_provider_and_ai_data() {
-        let db = setup_duckdb();
-        db.insert_tracking_data("p1", &[make_frame(7, 100.0)])
-            .unwrap();
-
-        db.with_conn(|conn| {
-            conn.execute(
-                "INSERT INTO tracking_frames (
-                    project_id, frame_id, timestamp_ms, player_id, team_id, x, y,
-                    source, video_id
-                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                duckdb::params![
-                    "p1",
-                    9_i64,
-                    360_i64,
-                    "video-a::ai-track-25",
-                    "ai",
-                    400.0,
-                    300.0,
-                    "ai",
-                    "video-a"
-                ],
-            )
-            .map_err(|error| AppError::Database(error.to_string()))?;
-            conn.execute(
-                "INSERT INTO ai_tracking_checkpoint (
-                    project_id, video_id, job_id, last_frame_id, last_timestamp_ms
-                 ) VALUES (?, ?, ?, ?, ?)",
-                duckdb::params!["p1", "video-a", "job-1", 9_i64, 360_i64],
-            )
-            .map_err(|error| AppError::Database(error.to_string()))?;
-            Ok(())
-        })
-        .unwrap();
-
-        // Duplicate provider primary keys are accepted by unconstrained
-        // staging, then deliberately fail during the transactional swap.
-        let duplicate_frames = vec![make_frame(8, 200.0), make_frame(8, 200.04)];
-        assert!(db.insert_tracking_data("p1", &duplicate_frames).is_err());
-
-        let loaded = db.get_all_imported_tracking_frames("p1").unwrap();
-        assert_eq!(loaded.len(), 1);
-        assert_eq!(loaded[0].frame_id, 7);
-        assert!(loaded[0].ball.is_some());
-
-        let (ai_rows, checkpoint_rows): (i64, i64) = db
-            .with_conn(|conn| {
-                let ai_rows = conn
-                    .query_row(
-                        "SELECT COUNT(*) FROM tracking_frames
-                         WHERE project_id = 'p1' AND source = 'ai'",
-                        [],
-                        |row| row.get(0),
-                    )
-                    .map_err(|error| AppError::Database(error.to_string()))?;
-                let checkpoint_rows = conn
-                    .query_row(
-                        "SELECT COUNT(*) FROM ai_tracking_checkpoint
-                         WHERE project_id = 'p1'",
-                        [],
-                        |row| row.get(0),
-                    )
-                    .map_err(|error| AppError::Database(error.to_string()))?;
-                Ok((ai_rows, checkpoint_rows))
-            })
-            .unwrap();
-        assert_eq!(ai_rows, 1);
-        assert_eq!(checkpoint_rows, 1);
     }
 }

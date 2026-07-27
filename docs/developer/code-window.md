@@ -14,6 +14,26 @@ Previously, annotations used two separate systems (Coding Scheme hierarchy + Cod
 | `shortcut`       | Keyboard shortcut key                  |
 | `color`          | Button display color                   |
 
+### Timeline hierarchy consumption
+
+The Timeline reads the active `CodeWindowLayout` as presentation metadata. It
+does not mutate annotations or persist a separate hierarchy:
+
+- buttons with `buttonType: "text"` are layout headings and are excluded;
+- buttons with `buttonType: "tag"` or no `buttonType` are real annotation
+  buttons;
+- when at least one real button has non-empty `category` and `subcategory`
+  values, the Timeline offers Category/Subcategory row grouping;
+- without `code-window.json`, or when real buttons use
+  `category + label`, the Timeline remains grouped by Category and leaves its
+  grouping header blank.
+
+Changing the grouping selector only moves existing clips between displayed
+rows. Clip labels, start/end frames, annotation records, and the Code Window
+layout are unchanged. In Category mode, a clip tooltip shows its subcategory
+and frame range; in Subcategory mode it shows its category and frame range.
+The label remains visible inside the clip and is not repeated in the tooltip.
+
 ## Architecture
 
 ### Store: `useCodeWindowStore`

@@ -22,6 +22,12 @@ const PLAYER_SPEED_INVALID_WARN_PCT: f64 = 0.5;
 const PLAYER_GAP_WARN_SEC: f64 = 1.0;
 const LIVE_MISSING_SYNC_GATE_SEC: f64 = 30.0;
 const KICKOFF_CENTER_LIMIT_M: f64 = 10.0;
+/// Shots a side must have in a period before their mean position is allowed to
+/// judge that period's event orientation.
+const MIN_ORIENTATION_SHOTS: i64 = 3;
+/// How far from the halfway line a side's mean shot position must sit before it
+/// counts as evidence of which way that side attacked.
+const ORIENTATION_SHOT_MARGIN_M: f64 = 5.0;
 
 #[derive(Debug)]
 struct FrameQualitySample {
@@ -52,6 +58,8 @@ struct FrameQualityAccumulator {
     missing_ball_alive_frames: i64,
     kickoff_periods_checked: i64,
     kickoff_periods_near_center: i64,
+    orientation_periods_checked: i64,
+    orientation_periods_home_in_own_half: i64,
     previous_period_id: Option<i32>,
     previous_timestamp_ms: Option<i64>,
     previous_ball: Option<(f64, f64)>,
@@ -75,6 +83,21 @@ impl FrameQualityAccumulator {
                 .is_some_and(|(home, away)| home * away < 0.0);
             if ball_near_center && teams_on_opposite_halves {
                 self.kickoff_periods_near_center += 1;
+            }
+            // Every adapter normalizes to `home_attacks_left_to_right`, so a
+            // period that opens with the teams in their own halves must show the
+            // home side at negative x; a positive mean means that period was
+            // normalized the wrong way round and is mirrored.
+            //
+            // Only periods that actually show that shape can be judged. A
+            // penalty shootout puts both teams in the same half, which says
+            // nothing about attacking direction and must not be reported as a
+            // mirrored period.
+            if teams_on_opposite_halves {
+                self.orientation_periods_checked += 1;
+                if frame.home_mean_x.is_some_and(|home| home < 0.0) {
+                    self.orientation_periods_home_in_own_half += 1;
+                }
             }
             self.missing_ball_run = 0;
             self.invalid_ball_speed_run = 0;
@@ -209,6 +232,97 @@ impl PlayerQualityAccumulator {
         self.previous_x = x;
         self.previous_y = y;
     }
+}
+
+/// One side's mean shot position within one period, in the normalized frame.
+#[derive(Debug)]
+struct ShotOrientationSample {
+    period_id: i32,
+    is_home: bool,
+    shots: i64,
+    mean_x: f64,
+}
+
+#[derive(Default)]
+struct EventOrientationAccumulator {
+    sides_checked: i64,
+    sides_agreeing: i64,
+    conflicting_periods: Vec<i32>,
+}
+
+impl EventOrientationAccumulator {
+    /// Tracking is always normalized to `home_attacks_left_to_right`, so a side
+    /// that shoots towards its own goal is the signature of events and tracking
+    /// disagreeing about a period's orientation.
+    ///
+    /// This is the only cross-check the F24/TRACAB bundle gets: its events are
+    /// oriented from the team the event is attributed to while its tracking is
+    /// oriented from an inference over the frames, and nothing else forces the
+    /// two to agree. A mismatch silently degrades event/tracking synchronization
+    /// rather than failing, so it has to be reported.
+    fn push(&mut self, sample: &ShotOrientationSample) {
+        if sample.shots < MIN_ORIENTATION_SHOTS || sample.mean_x.abs() < ORIENTATION_SHOT_MARGIN_M {
+            return;
+        }
+        self.sides_checked += 1;
+        if (sample.mean_x > 0.0) == sample.is_home {
+            self.sides_agreeing += 1;
+        } else if !self.conflicting_periods.contains(&sample.period_id) {
+            self.conflicting_periods.push(sample.period_id);
+        }
+    }
+
+    fn conflicting_periods_label(&self) -> String {
+        self.conflicting_periods
+            .iter()
+            .map(|period| period.to_string())
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
+
+fn compute_event_orientation(
+    conn: &Connection,
+    project_id: &str,
+    dataset_id: &str,
+) -> AppResult<EventOrientationAccumulator> {
+    let mut statement = conn
+        .prepare(
+            r#"
+            SELECT event.period_id,
+                   LOWER(team.side) = 'home' AS is_home,
+                   COUNT(*) AS shots,
+                   AVG(event.start_x) AS mean_x
+              FROM provider_events AS event
+              JOIN provider_teams AS team
+                ON team.project_id = event.project_id
+               AND team.dataset_id = event.dataset_id
+               AND team.team_id = event.team_id
+             WHERE event.project_id = ? AND event.dataset_id = ?
+               AND event.period_id > 0
+               AND event.event_type = 'shot'
+               AND event.start_x IS NOT NULL
+               AND LOWER(team.side) IN ('home', 'away')
+             GROUP BY event.period_id, LOWER(team.side) = 'home'
+            "#,
+        )
+        .map_err(|error| AppError::Database(error.to_string()))?;
+    let rows = statement
+        .query_map(duckdb::params![project_id, dataset_id], |row| {
+            Ok(ShotOrientationSample {
+                period_id: row.get(0)?,
+                is_home: row.get(1)?,
+                shots: row.get(2)?,
+                mean_x: row.get(3)?,
+            })
+        })
+        .map_err(|error| AppError::Database(error.to_string()))?;
+    let mut accumulator = EventOrientationAccumulator::default();
+    for row in rows {
+        accumulator.push(&row.map_err(|error| AppError::Database(error.to_string()))?);
+    }
+    accumulator.conflicting_periods.sort_unstable();
+    Ok(accumulator)
 }
 
 fn percentage(numerator: i64, denominator: i64) -> f64 {
@@ -353,6 +467,8 @@ fn compute_provider_quality(
     }
     player_quality.finish_player();
 
+    let event_orientation = compute_event_orientation(conn, project_id, dataset_id)?;
+
     let ball_missing_pct = percentage(
         frame_quality.missing_ball_frames,
         frame_quality.evaluated_alive_frames,
@@ -408,6 +524,27 @@ fn compute_provider_quality(
         warnings.push(format!(
             "{} of {} period-start frames satisfy the DataBallPy kickoff-position check",
             frame_quality.kickoff_periods_near_center, frame_quality.kickoff_periods_checked
+        ));
+    }
+    if frame_quality.orientation_periods_home_in_own_half
+        < frame_quality.orientation_periods_checked
+    {
+        warnings.push(format!(
+            "Only {} of {} period-start frames with a kick-off shape place the home team in its \
+             own (negative x) half; the normalized attacking direction may be mirrored for the \
+             other periods",
+            frame_quality.orientation_periods_home_in_own_half,
+            frame_quality.orientation_periods_checked
+        ));
+    }
+    if event_orientation.sides_agreeing < event_orientation.sides_checked {
+        warnings.push(format!(
+            "Events and tracking disagree about the attacking direction in period(s) {}: \
+             {} of {} judged team-periods shoot towards their own goal, so the event and \
+             tracking normalizations are mirrored relative to each other",
+            event_orientation.conflicting_periods_label(),
+            event_orientation.sides_checked - event_orientation.sides_agreeing,
+            event_orientation.sides_checked
         ));
     }
     if !synchronization_allowed {
@@ -524,6 +661,97 @@ mod tests {
         assert_eq!(accumulator.kickoff_periods_near_center, 1);
         assert_eq!(accumulator.ball_speed_frames, 2);
         assert_eq!(accumulator.invalid_ball_speed_frames, 2);
+    }
+
+    #[test]
+    fn a_mirrored_period_fails_the_home_attacking_direction_check() {
+        let mut accumulator = FrameQualityAccumulator::default();
+        accumulator.push(&frame(0, true, Some((0.0, 0.0)), 11, 11), true);
+        assert_eq!(accumulator.orientation_periods_checked, 1);
+        assert_eq!(accumulator.orientation_periods_home_in_own_half, 1);
+
+        // Same kick-off shape, but the home team sits in the positive half — the
+        // signature of a period whose orientation was inferred backwards.
+        let mut mirrored = frame(0, true, Some((0.0, 0.0)), 11, 11);
+        mirrored.home_mean_x = Some(10.0);
+        mirrored.away_mean_x = Some(-10.0);
+        let mut accumulator = FrameQualityAccumulator::default();
+        accumulator.push(&mirrored, true);
+        // The DataBallPy kick-off check still passes, so only the direction
+        // counter distinguishes a mirrored period from a healthy one.
+        assert_eq!(accumulator.kickoff_periods_near_center, 1);
+        assert_eq!(accumulator.orientation_periods_checked, 1);
+        assert_eq!(accumulator.orientation_periods_home_in_own_half, 0);
+    }
+
+    /// A penalty shootout is a period with no kick-off shape: both teams stand
+    /// in the same half, so its mean x says nothing about attacking direction.
+    /// Judging it would flag every shootout as a mirrored period.
+    #[test]
+    fn a_period_without_a_kickoff_shape_is_not_judged_for_orientation() {
+        let mut shootout = frame(0, true, Some((30.0, 0.0)), 11, 11);
+        shootout.period_id = 5;
+        shootout.home_mean_x = Some(25.0);
+        shootout.away_mean_x = Some(30.0);
+
+        let mut accumulator = FrameQualityAccumulator::default();
+        accumulator.push(&shootout, true);
+
+        assert_eq!(accumulator.kickoff_periods_checked, 1);
+        assert_eq!(
+            accumulator.orientation_periods_checked, 0,
+            "a period both teams share cannot be judged for direction"
+        );
+        assert_eq!(accumulator.orientation_periods_home_in_own_half, 0);
+    }
+
+    fn shots(period_id: i32, is_home: bool, shots: i64, mean_x: f64) -> ShotOrientationSample {
+        ShotOrientationSample {
+            period_id,
+            is_home,
+            shots,
+            mean_x,
+        }
+    }
+
+    #[test]
+    fn events_shooting_towards_the_right_goal_agree_with_tracking() {
+        let mut accumulator = EventOrientationAccumulator::default();
+        // Tracking is normalized to home-attacks-+x, so home shots belong at
+        // positive x and away shots at negative x.
+        accumulator.push(&shots(1, true, 8, 40.0));
+        accumulator.push(&shots(1, false, 5, -38.0));
+        assert_eq!(accumulator.sides_checked, 2);
+        assert_eq!(accumulator.sides_agreeing, 2);
+        assert!(accumulator.conflicting_periods.is_empty());
+    }
+
+    /// The F24/TRACAB failure mode: events are oriented from the team the event
+    /// is attributed to, tracking from an inference over the frames, and nothing
+    /// else forces the two to agree. A period the inference got backwards leaves
+    /// both sides shooting at their own goal.
+    #[test]
+    fn events_shooting_towards_their_own_goal_are_reported_as_a_conflict() {
+        let mut accumulator = EventOrientationAccumulator::default();
+        accumulator.push(&shots(1, true, 8, 40.0));
+        accumulator.push(&shots(1, false, 5, -38.0));
+        accumulator.push(&shots(2, true, 6, -35.0));
+        accumulator.push(&shots(2, false, 4, 30.0));
+        assert_eq!(accumulator.sides_checked, 4);
+        assert_eq!(accumulator.sides_agreeing, 2);
+        assert_eq!(accumulator.conflicting_periods, vec![2]);
+        assert_eq!(accumulator.conflicting_periods_label(), "2");
+    }
+
+    #[test]
+    fn too_few_or_too_central_shots_do_not_judge_a_period() {
+        let mut accumulator = EventOrientationAccumulator::default();
+        // Two shots is not a direction; nor is a mean sitting on the halfway
+        // line, which is what a period of blocked long-range efforts looks like.
+        accumulator.push(&shots(1, true, 2, -40.0));
+        accumulator.push(&shots(1, false, 9, 2.0));
+        assert_eq!(accumulator.sides_checked, 0);
+        assert!(accumulator.conflicting_periods.is_empty());
     }
 
     #[test]

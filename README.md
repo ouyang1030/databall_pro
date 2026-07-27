@@ -27,7 +27,7 @@ This application is designed to bridge the gap between qualitative video analysi
 
 ### 📍 Tracking Data Integration (Quantitative)
 
-- **Multi-Format Import**: Rust-native support for processed CSV (Metrica, SkillCorner, databallpy), **Opta F24/F7 + 25 Hz TRACAB**, and **Opta Match XML + 10/25 Hz TGV**, with bundle preflight and quality validation.
+- **Multi-Format Import**: Rust-native support for processed CSV (Metrica, databallpy), **Opta F24/F7 + 25 Hz TRACAB**, and **Opta Match XML + 10/25 Hz TGV**, with bundle preflight and quality validation.
 - **2D Pitch Visualization**: Synchronized tactical view with trustworthy jersey numbers displayed inside player markers.
 - **Live Tactical Overlays**: Real-time velocity trails, Voronoi space control, convex hulls and team dimensions, team centers, phase-aware formation detection, and a stabilized man/zonal/free marking network; formation and marking overlays fade during dead-ball phases.
 - **Automatic Synchronization**: Tools to align video time with tracking data timestamps using visual cues (kickoff, etc.).

@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
-import { open } from '@tauri-apps/plugin-dialog'
+import { open, save } from '@tauri-apps/plugin-dialog'
 import { listen } from '@tauri-apps/api/event'
 import {
   commands,
@@ -8,6 +8,7 @@ import {
   type ProviderIdentityResolution,
 } from '@/lib/tauri-bindings'
 import { Button } from '@/components/ui/button'
+import { useProjectStore } from '@/shared/stores/projectStore'
 import { useTrackingStore } from '@/shared/stores/trackingStore'
 import { useUIStore } from '@/store/ui-store'
 import {
@@ -22,7 +23,18 @@ import {
   Shield,
   Copy,
   Palette,
+  Film,
+  Settings,
 } from 'lucide-react'
+import { usePitchExportStore } from '../stores/usePitchExportStore'
+import {
+  computeTimeRange,
+  getAnimationFrameCount,
+  makePitchAnimationFrameDir,
+  writePitchAnimationFrames,
+  type AnimationExportProgress,
+} from '../utils/animationExport'
+import { PitchAnimationExportDialog } from './PitchAnimationExportDialog'
 import { toast } from 'sonner'
 import { logger } from '@/lib/logger'
 import {
@@ -424,6 +436,13 @@ export function PitchPanel() {
     )
   }
 
+  const beforeSec = usePitchExportStore(state => state.beforeSec)
+  const afterSec = usePitchExportStore(state => state.afterSec)
+  const [exportDialogOpen, setExportDialogOpen] = useState(false)
+  const [animationExportProgress, setAnimationExportProgress] =
+    useState<AnimationExportProgress | null>(null)
+  const animationExportInFlightRef = useRef(false)
+
   const handleCopyPitchImage = async () => {
     try {
       if (pitchCanvasRef.current) {
@@ -444,12 +463,143 @@ export function PitchPanel() {
     }
   }
 
+  const handleExportAnimation = async ({
+    beforeSec: bSec,
+    afterSec: aSec,
+    fps: exportFps,
+  }: {
+    beforeSec: number
+    afterSec: number
+    fps: number
+  }): Promise<boolean> => {
+    if (!pitchCanvasRef.current || animationExportInFlightRef.current) {
+      return false
+    }
+    animationExportInFlightRef.current = true
+    const video = document.querySelector('video')
+    const currentTime = video ? video.currentTime : 0
+    const maxDuration = video ? video.duration || 60 : 60
+    const shouldResumeVideo = Boolean(video && !video.paused)
+    const defaultFilename = `pitch-animation-${Math.round(currentTime)}s.mp4`
+
+    let frameDir: string | null = null
+    video?.pause()
+    try {
+      const currentProject = useProjectStore.getState().currentProject
+      const selectedPath = await save({
+        defaultPath: currentProject?.projectDir
+          ? `${currentProject.projectDir}/${defaultFilename}`
+          : defaultFilename,
+        filters: [{ name: 'MP4 Video', extensions: ['mp4'] }],
+      })
+      if (!selectedPath) return false
+      const outputPath = selectedPath.toLowerCase().endsWith('.mp4')
+        ? selectedPath
+        : `${selectedPath}.mp4`
+
+      frameDir = await makePitchAnimationFrameDir()
+      const timeRange = computeTimeRange(currentTime, maxDuration, bSec, aSec)
+      setAnimationExportProgress({
+        phase: 'render',
+        completed: 0,
+        total: getAnimationFrameCount(timeRange.duration, exportFps),
+      })
+
+      const sequence = await writePitchAnimationFrames(
+        targetTime =>
+          pitchCanvasRef.current?.renderFrameAtTime(targetTime) ?? null,
+        {
+          frameDir,
+          currentTime,
+          maxDuration,
+          beforeSec: bSec,
+          afterSec: aSec,
+          fps: exportFps,
+          onProgress: progress =>
+            setAnimationExportProgress({ phase: 'render', ...progress }),
+        }
+      )
+      setAnimationExportProgress({ phase: 'encode', completed: 0, total: 1 })
+      const result = await commands.exportPitchAnimation(
+        sequence.frameDir,
+        outputPath,
+        sequence.fps,
+        sequence.frameCount
+      )
+      if (result.status === 'error') {
+        throw new Error(result.error.message)
+      }
+
+      setAnimationExportProgress({ phase: 'encode', completed: 1, total: 1 })
+      toast.success(t('pitch.exportAnimationSuccess'), {
+        description: result.data,
+      })
+      return true
+    } catch (err) {
+      logger.error('Failed to export pitch animation', { error: err })
+      toast.error(t('pitch.exportAnimationFailed'))
+      return false
+    } finally {
+      try {
+        if (frameDir) {
+          pitchCanvasRef.current?.restoreLiveFrame(currentTime)
+          const cleanupResult =
+            await commands.cleanupPitchAnimationFrames(frameDir)
+          if (cleanupResult.status === 'error') {
+            logger.warn('Failed to clean pitch animation frames', {
+              error: cleanupResult.error,
+            })
+          }
+        }
+      } catch (cleanupError) {
+        logger.warn('Failed to restore or clean pitch animation export', {
+          error: cleanupError,
+        })
+      }
+      setAnimationExportProgress(null)
+      if (shouldResumeVideo && video) {
+        void video.play().catch(error => {
+          logger.warn('Failed to resume video after pitch animation export', {
+            error,
+          })
+        })
+      }
+      animationExportInFlightRef.current = false
+    }
+  }
+
+  const handleQuickExportAnimation = async () => {
+    const {
+      beforeSec: bSec,
+      afterSec: aSec,
+      fps: exportFps,
+    } = usePitchExportStore.getState()
+    await handleExportAnimation({
+      beforeSec: bSec,
+      afterSec: aSec,
+      fps: exportFps,
+    })
+  }
+
   // ── Pitch content
   const pitchContent = hasImportedTrackingData ? (
     <ContextMenu>
       <ContextMenuTrigger asChild>
         <div ref={panelRef} className="relative h-full w-full group">
           <PitchCanvas ref={pitchCanvasRef} appearance={pitchAppearance} />
+          {animationExportProgress && (
+            <div className="absolute top-4 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-md border border-border bg-panel/95 px-3 py-1.5 text-xs text-foreground shadow">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
+              <span>
+                {animationExportProgress.phase === 'encode'
+                  ? t('pitch.exportDialog.encoding')
+                  : t('pitch.exportDialog.rendering', {
+                      current: animationExportProgress.completed,
+                      total: animationExportProgress.total,
+                    })}
+              </span>
+            </div>
+          )}
 
           {/* Overlay Toggle Buttons (Top-Left) */}
           <div className="absolute top-4 left-4 z-10 flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity duration-200">
@@ -625,7 +775,32 @@ export function PitchPanel() {
           <Copy className="h-3.5 w-3.5" />
           <span>
             {t('pitch.contextMenu.copyImage', {
-              defaultValue: 'Copy Pitch Image',
+              defaultValue: 'Copy Pitch Image (300 DPI)',
+            })}
+          </span>
+        </ContextMenuItem>
+        <ContextMenuItem
+          onClick={() => void handleQuickExportAnimation()}
+          disabled={animationExportProgress !== null}
+          className="cursor-pointer gap-2 text-xs"
+        >
+          <Film className="h-3.5 w-3.5 text-primary" />
+          <span>
+            {t('pitch.contextMenu.quickExportAnimation', {
+              before: beforeSec.toFixed(1),
+              after: afterSec.toFixed(1),
+            })}
+          </span>
+        </ContextMenuItem>
+        <ContextMenuItem
+          onClick={() => setExportDialogOpen(true)}
+          disabled={animationExportProgress !== null}
+          className="cursor-pointer gap-2 text-xs"
+        >
+          <Settings className="h-3.5 w-3.5 text-muted-foreground" />
+          <span>
+            {t('pitch.contextMenu.configureAnimation', {
+              defaultValue: 'Animation Export Settings...',
             })}
           </span>
         </ContextMenuItem>
@@ -831,6 +1006,14 @@ export function PitchPanel() {
     <>
       {content}
       {replacementDialog}
+      <PitchAnimationExportDialog
+        open={exportDialogOpen}
+        onOpenChange={setExportDialogOpen}
+        currentTime={document.querySelector('video')?.currentTime || 0}
+        maxDuration={document.querySelector('video')?.duration || 60}
+        progress={animationExportProgress}
+        onExport={handleExportAnimation}
+      />
     </>
   )
 }

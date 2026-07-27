@@ -8,9 +8,13 @@ import type { TrackingFrame as BindingTrackingFrame } from '@/lib/bindings'
 vi.mock('@/lib/bindings', () => ({
   commands: {
     updateProjectSyncOffset: vi.fn().mockResolvedValue({}),
-    importTrackingCsv: vi.fn(),
+    importProviderBundle: vi.fn(),
     loadTrackingExtent: vi.fn(),
     loadTrackingWindow: vi.fn(),
+    logTrackingDiagnostics: vi.fn().mockResolvedValue({
+      status: 'ok',
+      data: null,
+    }),
     loadTrackedPlayers: vi.fn(),
     loadTrackedGoalkeepers: vi.fn(),
     loadActiveProviderAnalysisData: vi.fn(),
@@ -25,9 +29,13 @@ vi.mock('@/shared/types', async importOriginal => {
     ...actual,
     commands: {
       updateProjectSyncOffset: vi.fn().mockResolvedValue({}),
-      importTrackingCsv: vi.fn(),
+      importProviderBundle: vi.fn(),
       loadTrackingExtent: vi.fn(),
       loadTrackingWindow: vi.fn(),
+      logTrackingDiagnostics: vi.fn().mockResolvedValue({
+        status: 'ok',
+        data: null,
+      }),
       loadTrackedPlayers: vi.fn(),
       loadTrackedGoalkeepers: vi.fn(),
       loadActiveProviderAnalysisData: vi.fn(),
@@ -392,10 +400,43 @@ describe('TrackingStore Sync Logic', () => {
   })
 })
 
+/** Minimal `ProviderImportResult` — the store only reads these two fields. */
+function providerImportResult(imported: boolean) {
+  return {
+    status: 'ok' as const,
+    data: {
+      imported,
+      diagnostics: { datasetId: 'dataset-1', warnings: [] },
+      exports: [],
+    },
+  } as unknown as Awaited<ReturnType<typeof commands.importProviderBundle>>
+}
+
 describe('TrackingStore provider import lifecycle', () => {
   beforeEach(() => {
     useTrackingStore.getState().reset()
-    vi.mocked(commands.importTrackingCsv).mockReset()
+    vi.mocked(commands.importProviderBundle).mockReset()
+  })
+
+  it('routes every import through the provider bundle importer', async () => {
+    useTrackingStore.setState({
+      loadTrackingData: vi.fn().mockResolvedValue(true),
+    })
+    vi.mocked(commands.importProviderBundle).mockResolvedValue(
+      providerImportResult(true)
+    )
+
+    await expect(
+      useTrackingStore.getState().importTrackingData('/tmp/legacy.csv')
+    ).resolves.toBe('imported')
+
+    // A single CSV is still a provider bundle (the CanonicalCsv kind), so it
+    // goes through the one importer like every other source.
+    expect(commands.importProviderBundle).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'test-project' }),
+      ['/tmp/legacy.csv'],
+      []
+    )
   })
 
   it('keeps import status active until refreshed Pitch frames are ready', async () => {
@@ -407,10 +448,9 @@ describe('TrackingStore provider import lifecycle', () => {
         })
     )
     useTrackingStore.setState({ loadTrackingData })
-    vi.mocked(commands.importTrackingCsv).mockResolvedValue({
-      status: 'ok',
-      data: true,
-    })
+    vi.mocked(commands.importProviderBundle).mockResolvedValue(
+      providerImportResult(true)
+    )
 
     const importPromise = useTrackingStore
       .getState()
@@ -434,10 +474,9 @@ describe('TrackingStore provider import lifecycle', () => {
       driftRate: 1.003,
       loadTrackingData: vi.fn().mockResolvedValue(true),
     })
-    vi.mocked(commands.importTrackingCsv).mockResolvedValue({
-      status: 'ok',
-      data: false,
-    })
+    vi.mocked(commands.importProviderBundle).mockResolvedValue(
+      providerImportResult(false)
+    )
 
     await expect(
       useTrackingStore.getState().importTrackingData('/tmp/current.csv')

@@ -1,169 +1,11 @@
 use crate::db::DuckDb;
-use crate::db::SqliteDb;
 use crate::error::AppResult;
 use crate::models::{
-    PlayerPhysicalMetrics, Project, ProviderAnalysisData, TeamDistanceTimeSeries,
-    TrackedGoalkeepers, TrackedPlayer, TrackedPlayerPoint, TrackingExtent, TrackingFrame,
-    TrackingQcReport, TrackingWindow,
+    PlayerPhysicalMetrics, ProviderAnalysisData, TeamDistanceTimeSeries, TrackedGoalkeepers,
+    TrackedPlayer, TrackedPlayerPoint, TrackingExtent, TrackingFrame, TrackingQcReport,
+    TrackingWindow,
 };
-use crate::parsers::csv::{csv_has_ball_coordinates, parse_csv_tracking};
-use crate::utils::path::validate_path;
-use sha2::{Digest, Sha256};
-use std::fs::File;
-use std::io::Read;
-use tauri::{State, Window};
-
-const TRACKING_IMPORT_VERSION: i64 = 2;
-
-fn imported_tracking_is_healthy(
-    player_rows: i64,
-    distinct_frames: i64,
-    ball_rows: i64,
-    csv_has_ball: bool,
-) -> bool {
-    player_rows > 0 && distinct_frames > 0 && (!csv_has_ball || ball_rows > 0)
-}
-
-#[tauri::command]
-#[specta::specta]
-/// Import tracking data from a CSV.
-///
-/// Returns `true` if new data was actually imported, `false` if the import was
-/// skipped because the file hash matches the previously imported one (unchanged
-/// data). The frontend uses this to only surface the post-import QC summary when
-/// something actually changed.
-pub async fn import_tracking_csv(
-    _window: Window,
-    project_db: State<'_, DuckDb>,
-    sqlite: State<'_, SqliteDb>,
-    project: Project,
-    csv_path: String,
-) -> AppResult<bool> {
-    let start = std::time::Instant::now();
-    log::info!("Starting tracking data import from: {}", csv_path);
-
-    // Validate paths to prevent traversal attacks
-    let csv_canonical = validate_path(&csv_path)?;
-    let project_dir = validate_path(&project.project_dir)?;
-    let sqlite_path = project_dir.join("project.sqlite");
-    let csv_path = csv_canonical.to_string_lossy().to_string();
-
-    // 0. Compute File Hash
-    let mut file = File::open(&csv_path).map_err(|e| crate::error::AppError::Io(e.to_string()))?;
-    let mut hasher = Sha256::new();
-    let mut buffer = [0; 65536]; // 64KB buffer
-    loop {
-        let n = file
-            .read(&mut buffer)
-            .map_err(|e| crate::error::AppError::Io(e.to_string()))?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buffer[..n]);
-    }
-    let result = hasher.finalize();
-    let current_hash = format!("{:x}", result);
-
-    // 0.5 Check Existing Hash. The SqliteDb singleton is connected by
-    // open_project; if the file is missing we treat it as "no prior
-    // import" and skip the hash check.
-    if sqlite_path.exists() {
-        let existing_import: Option<(Option<String>, i64)> = sqlite
-            .with_conn(|conn| {
-                conn.query_row(
-                    "SELECT tracking_file_hash, COALESCE(tracking_import_version, 0)
-                     FROM projects WHERE id = ?",
-                    [&project.id],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .map_err(|e| crate::error::AppError::Database(e.to_string()))
-            })
-            .ok();
-
-        if let Some((Some(hash), version)) = existing_import {
-            if hash == current_hash && version == TRACKING_IMPORT_VERSION {
-                let csv_has_ball = csv_has_ball_coordinates(&csv_path)?;
-                let (player_rows, distinct_frames, ball_rows) =
-                    project_db.imported_tracking_summary(&project.id)?;
-                if imported_tracking_is_healthy(
-                    player_rows,
-                    distinct_frames,
-                    ball_rows,
-                    csv_has_ball,
-                ) {
-                    log::info!(
-                        "Tracking data unchanged and healthy (hash/version match), skipping import. Time: {:.2?}",
-                        start.elapsed()
-                    );
-                    return Ok(false);
-                }
-                log::info!(
-                    "Tracking hash matches but persisted provider data is incomplete; rebuilding \
-                     (players={player_rows}, frames={distinct_frames}, balls={ball_rows}, \
-                     csv_has_ball={csv_has_ball})"
-                );
-            } else if hash == current_hash {
-                log::info!(
-                    "Tracking hash matches but importer version changed ({version} -> \
-                     {TRACKING_IMPORT_VERSION}); rebuilding"
-                );
-            }
-        }
-    }
-
-    // 1. Parse CSV
-    let frames = parse_csv_tracking(&csv_path)?;
-
-    let parse_duration = start.elapsed();
-    log::info!("Parsed {} frames in {:.2?}", frames.len(), parse_duration);
-
-    // 2. Insert into DB (bulk) — timestamps are normalized, returns base epoch
-    let db_start = std::time::Instant::now();
-    let epoch = project_db.insert_tracking_data(&project.id, &frames)?;
-
-    let db_duration = db_start.elapsed();
-    log::info!("Inserted tracking data into DB in {:.2?}", db_duration);
-    log_tracking_data_summary(&project_db, &project.id, frames.len());
-
-    // 3. Update Hash and tracking_epoch in SQLite
-    if sqlite_path.exists() {
-        sqlite.with_conn(|conn| {
-            conn.execute(
-                "UPDATE projects
-                 SET tracking_file_hash = ?, tracking_epoch = ?, tracking_import_version = ?
-                 WHERE id = ?",
-                rusqlite::params![current_hash, epoch, TRACKING_IMPORT_VERSION, project.id],
-            )
-            .map_err(|e| crate::error::AppError::Database(e.to_string()))?;
-            Ok(())
-        })?;
-    }
-
-    log::info!("Total import time: {:.2?}", start.elapsed());
-
-    // 4. Notify Frontend — new data was imported.
-    Ok(true)
-}
-
-#[cfg(test)]
-mod import_health_tests {
-    use super::imported_tracking_is_healthy;
-
-    #[test]
-    fn matching_hash_is_not_healthy_when_declared_ball_data_is_missing() {
-        assert!(!imported_tracking_is_healthy(100, 10, 0, true));
-    }
-
-    #[test]
-    fn provider_without_ball_columns_can_be_healthy() {
-        assert!(imported_tracking_is_healthy(100, 10, 0, false));
-    }
-
-    #[test]
-    fn empty_provider_data_is_never_healthy() {
-        assert!(!imported_tracking_is_healthy(0, 0, 0, false));
-    }
-}
+use tauri::State;
 
 #[tauri::command]
 #[specta::specta]
@@ -260,18 +102,6 @@ pub async fn load_player_track(
     project_db.player_track(&project_id, &team_id, &player_id)
 }
 
-/// Legacy CSV frames that carry event attributes. Empty for native datasets,
-/// whose events come from `load_active_provider_analysis_data`.
-#[tauri::command]
-#[specta::specta]
-pub async fn load_legacy_event_frames(
-    project_db: State<'_, DuckDb>,
-    project_id: String,
-) -> AppResult<Vec<TrackingFrame>> {
-    project_db.legacy_event_frames(&project_id)
-}
-
-/// Goalkeeper identities derived from the whole dataset.
 #[tauri::command]
 #[specta::specta]
 pub async fn load_tracked_goalkeepers(
@@ -290,22 +120,28 @@ pub async fn load_active_provider_analysis_data(
     project_db.active_provider_analysis_data(&project_id)
 }
 
+pub(crate) fn calculate_ball_coverage(
+    dataset_frames: usize,
+    frames_with_players: i64,
+    ball_rows: i64,
+) -> f64 {
+    let denominator = (dataset_frames as i64)
+        .max(frames_with_players)
+        .max(ball_rows);
+    if denominator > 0 {
+        (ball_rows as f64 / denominator as f64 * 100.0).min(100.0)
+    } else {
+        0.0
+    }
+}
+
 fn log_tracking_data_summary(project_db: &DuckDb, project_id: &str, dataset_frames: usize) {
     match project_db.imported_tracking_summary(project_id) {
         // Ball coverage is per dataset frame. Dividing by the frames that have
         // player rows reports impossible percentages when a provider records
         // ball-only frames (warm-up, half-time, post-match).
         Ok((player_rows, frames_with_players, ball_rows)) => {
-            let denominator = if dataset_frames > 0 {
-                dataset_frames as i64
-            } else {
-                frames_with_players
-            };
-            let coverage = if denominator > 0 {
-                ball_rows as f64 / denominator as f64 * 100.0
-            } else {
-                0.0
-            };
+            let coverage = calculate_ball_coverage(dataset_frames, frames_with_players, ball_rows);
             log::info!(
                 "Imported provider tracking: dataset_frames={dataset_frames}, \
                  provider_player_rows={player_rows}, \
@@ -394,4 +230,24 @@ pub async fn compute_team_distance_timeline(
         start.elapsed()
     );
     Ok(timeline)
+}
+
+#[cfg(test)]
+mod ball_coverage_tests {
+    use super::calculate_ball_coverage;
+
+    #[test]
+    fn ball_coverage_never_exceeds_100_percent_when_ball_rows_exceed_player_frames() {
+        assert_eq!(calculate_ball_coverage(146253, 146180, 168826), 100.0);
+    }
+
+    #[test]
+    fn ball_coverage_calculates_correct_percentage() {
+        assert_eq!(calculate_ball_coverage(1000, 900, 500), 50.0);
+    }
+
+    #[test]
+    fn ball_coverage_handles_zero_frames() {
+        assert_eq!(calculate_ball_coverage(0, 0, 0), 0.0);
+    }
 }

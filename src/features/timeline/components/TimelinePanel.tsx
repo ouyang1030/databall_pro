@@ -9,11 +9,16 @@ import { useTranslation } from 'react-i18next'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import { useProjectStore } from '@/shared/stores/projectStore' // Added
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
+import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
 import { TimelineRuler } from './TimelineRuler'
 import { Playhead } from './Playhead'
 import { TimelineTracks } from './TimelineTracks'
 import { TrackLabels } from './TrackLabels'
-import { useGroupedTracks } from '../hooks/useGroupedTracks'
+import {
+  supportsSubcategoryGrouping,
+  useGroupedTracks,
+  type TimelineGroupingMode,
+} from '../hooks/useGroupedTracks'
 import {
   ResizableHandle,
   ResizablePanel,
@@ -21,6 +26,7 @@ import {
 } from '@/components/ui/resizable'
 import { ZoomIn, ZoomOut } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+
 import { ClipPreviewDialog } from '@/features/annotation/components/ClipPreviewDialog'
 import { GapLayer } from './GapLayer'
 import type { Annotation } from '@/lib/bindings'
@@ -57,10 +63,25 @@ export function TimelinePanel() {
   const [zoomLevel, setZoomLevel] = useState(20) // pixels per second
   const duration = usePlaybackStore(state => state.duration)
   const isVideoLoaded = usePlaybackStore(state => state.isVideoLoaded)
+  const currentProject = useProjectStore(state => state.currentProject)
 
   // Data for tracks
   const annotations = useAnnotationStore(state => state.annotations)
-  const trackGroups = useGroupedTracks(annotations)
+  const codeWindowLayout = useCodeWindowStore(state => state.layout)
+  const canGroupBySubcategory = supportsSubcategoryGrouping(codeWindowLayout)
+  const [groupingSelection, setGroupingSelection] = useState<{
+    projectId: string | null
+    mode: TimelineGroupingMode
+  }>({ projectId: null, mode: 'category' })
+  const activeProjectId = currentProject?.id ?? null
+  const requestedGroupingMode =
+    groupingSelection.projectId === activeProjectId
+      ? groupingSelection.mode
+      : 'category'
+  const groupingMode = canGroupBySubcategory
+    ? requestedGroupingMode
+    : 'category'
+  const trackGroups = useGroupedTracks(annotations, groupingMode)
 
   // Clip preview dialog state
   const [clipPreviewOpen, setClipPreviewOpen] = useState(false)
@@ -78,7 +99,6 @@ export function TimelinePanel() {
   // =========================================================================
   // Story 6-1: Auto-Save & Session Recovery
   // =========================================================================
-  const currentProject = useProjectStore(state => state.currentProject)
   const currentFrame = usePlaybackStore(state => state.currentFrame)
   const fps = usePlaybackStore(state => state.fps)
   const seekToFrame = usePlaybackStore(state => state.seekToFrame)
@@ -262,7 +282,7 @@ export function TimelinePanel() {
     <div className="flex flex-col h-full w-full bg-workspace border-t border-border">
       {/* Toolkit Header */}
       <div className="flex items-center justify-between px-2 py-1 bg-panel border-b border-border h-8 shrink-0">
-        <span className="text-xs text-muted-foreground font-medium">
+        <span className="text-sm text-muted-foreground font-medium">
           {t('timeline.title')}{' '}
           {!isVideoLoaded && (
             <span className="text-foreground-subtle">
@@ -303,8 +323,28 @@ export function TimelinePanel() {
             maxSize={40}
             className="flex flex-col bg-panel z-20"
           >
-            {/* Header Spacer (Aligns with ruler) */}
-            <div className="h-8 border-b border-border shrink-0 bg-panel/50" />
+            {/* Grouping selector (aligns with ruler) */}
+            <div className="h-8 border-b border-border shrink-0 bg-panel/50 flex items-center px-3">
+              {canGroupBySubcategory && (
+                <button
+                  type="button"
+                  className="w-full text-start text-xs font-medium text-muted-foreground truncate hover:text-foreground transition-colors cursor-pointer select-none"
+                  aria-label={t('timeline.grouping.label')}
+                  onClick={() => {
+                    const nextMode: TimelineGroupingMode =
+                      groupingMode === 'category' ? 'subcategory' : 'category'
+                    setGroupingSelection({
+                      projectId: activeProjectId,
+                      mode: nextMode,
+                    })
+                  }}
+                >
+                  {groupingMode === 'category'
+                    ? t('timeline.grouping.category')
+                    : t('timeline.grouping.subcategory')}
+                </button>
+              )}
+            </div>
 
             {/* Track Labels Scroller (Hidden Scrollbar) */}
             <div
@@ -365,6 +405,7 @@ export function TimelinePanel() {
                     zoomLevel={zoomLevel}
                     duration={effectiveDuration}
                     groups={trackGroups}
+                    groupingMode={groupingMode}
                     onClipDoubleClick={handleClipDoubleClick}
                   />
 
