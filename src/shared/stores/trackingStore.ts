@@ -231,95 +231,67 @@ interface TrackingState {
   recomputeFormation: () => void
 }
 
+/**
+ * Every resettable field, freshly built.
+ *
+ * A function rather than a constant so `reset()` cannot hand out the same
+ * array and nested-object references the previous session was using. Declaring
+ * the shape once is what keeps `reset()` honest: a field added to the store but
+ * forgotten here would otherwise survive a reset and leak into the next project.
+ */
+function createInitialState() {
+  return {
+    isImporting: false,
+    importPhase: 'idle' as TrackingImportPhase,
+    providerImportProgress: null,
+    providerImportDiagnostics: null,
+    isLoading: false,
+    error: null,
+    frames: [],
+    extent: null,
+    residentWindows: [],
+    isWindowLoading: false,
+    trackedPlayers: [],
+    gaps: [],
+    hasData: false,
+    hasImportedTrackingData: false,
+    hasUnreadablePrePipelineTracking: false,
+    providerAnalysis: null,
+    homeGkId: null,
+    awayGkId: null,
+    syncOffset: 0,
+    driftRate: 1.0,
+    pitchFlipped: false,
+    showConvexHull: false,
+    showVoronoi: false,
+    showTrails: false,
+    showFormation: false,
+    showMarking: false,
+    showTeamCenter: false,
+    formationWindowSec: 20,
+    formationResult: null,
+    aiTracking: {
+      isRunning: false,
+      jobId: null,
+      progress: 0,
+      currentFrame: 0,
+      totalFrames: 0,
+      backend: null,
+      etaSeconds: null,
+      error: null,
+      capability: null,
+      queue: [],
+    },
+  }
+}
+
 export const useTrackingStore = create<TrackingState>()(
   devtools(
     (set, get) => ({
-      isImporting: false,
-      importPhase: 'idle',
-      providerImportProgress: null,
-      providerImportDiagnostics: null,
-      isLoading: false,
-      error: null,
-      frames: [],
-      extent: null,
-      residentWindows: [],
-      isWindowLoading: false,
-      trackedPlayers: [],
-      gaps: [],
-      hasData: false,
-      hasImportedTrackingData: false,
-      hasUnreadablePrePipelineTracking: false,
-      providerAnalysis: null,
-      homeGkId: null,
-      awayGkId: null,
-      syncOffset: 0,
-      driftRate: 1.0,
-      pitchFlipped: false,
-      showConvexHull: false,
-      showVoronoi: false,
-      showTrails: false,
-      showFormation: false,
-      showMarking: false,
-      showTeamCenter: false,
-      formationWindowSec: 20,
-      formationResult: null,
-      aiTracking: {
-        isRunning: false,
-        jobId: null,
-        progress: 0,
-        currentFrame: 0,
-        totalFrames: 0,
-        backend: null,
-        etaSeconds: null,
-        error: null,
-        capability: null,
-        queue: [],
-      },
+      ...createInitialState(),
 
       reset: () => {
-        set({
-          isImporting: false,
-          importPhase: 'idle',
-          providerImportProgress: null,
-          providerImportDiagnostics: null,
-          isLoading: false,
-          error: null,
-          frames: [],
-          extent: null,
-          residentWindows: [],
-          isWindowLoading: false,
-          trackedPlayers: [],
-          gaps: [],
-          hasData: false,
-          hasImportedTrackingData: false,
-          hasUnreadablePrePipelineTracking: false,
-          providerAnalysis: null,
-          homeGkId: null,
-          awayGkId: null,
-          syncOffset: 0,
-          driftRate: 1.0,
-          pitchFlipped: false,
-          showConvexHull: false,
-          showVoronoi: false,
-          showTrails: false,
-          showFormation: false,
-          showMarking: false,
-          showTeamCenter: false,
-          formationWindowSec: 20,
-          formationResult: null,
-          aiTracking: {
-            isRunning: false,
-            jobId: null,
-            progress: 0,
-            currentFrame: 0,
-            totalFrames: 0,
-            backend: null,
-            etaSeconds: null,
-            error: null,
-            capability: null,
-            queue: [],
-          },
-        })
+        set(createInitialState())
       },
 
       importTrackingData: async (
