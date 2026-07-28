@@ -411,9 +411,9 @@ async cancelProviderImport(datasetId: string) : Promise<Result<boolean, AppError
     else return { status: "error", error: e  as any };
 }
 },
-async importProviderBundle(project: Project, paths: string[], identityResolutions: ProviderIdentityResolution[]) : Promise<Result<ProviderImportResult, AppError>> {
+async importProviderBundle(project: Project, paths: string[], identityResolutions: ProviderIdentityResolution[], overrides: ProviderImportOverrides) : Promise<Result<ProviderImportResult, AppError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("import_provider_bundle", { project, paths, identityResolutions }) };
+    return { status: "ok", data: await TAURI_INVOKE("import_provider_bundle", { project, paths, identityResolutions, overrides }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1366,6 +1366,15 @@ export type ProviderFileSummary = { name: string; sizeBytes: number }
 export type ProviderIdentityCandidate = { identityLinkId: string; leftPlayerId: string; leftName: string | null; leftJersey: number | null; leftTeamId: string; rightPlayerId: string; rightName: string | null; rightJersey: number | null; rightTeamId: string; method: string; confidence: number | null; status: string }
 export type ProviderIdentityResolution = { leftPlayerId: string; rightPlayerId: string | null }
 export type ProviderImportDiagnostics = { datasetId: string; kind: ProviderBundleKind; rawEventCount: number; canonicalEventCount: number; databallpyEventCount: number; canonicalEventCounts: Partial<{ [key in string]: number }>; synchronizedEventCount: number; averageSyncConfidence: number | null; frameCount: number; playerRowCount: number; ballFrameCount: number; quality: ProviderQualityReport | null; unmappedEventTypes: string[]; warnings: string[] }
+/**
+ * What the user typed in the import dialog, overriding the bundle's own
+ * metadata.
+ * 
+ * Only the canonical-CSV adapter consumes these: that format carries no team
+ * names at all, so the dialog is their only source. Bundles that ship a roster
+ * of their own (F24/F7, TGV) take their names from it and ignore this.
+ */
+export type ProviderImportOverrides = { homeTeam: string | null; awayTeam: string | null }
 export type ProviderImportResult = { imported: boolean; diagnostics: ProviderImportDiagnostics; exports: ProviderExportFile[] }
 export type ProviderQualityReport = { thresholdsVersion: string; evaluatedFrameCount: number; evaluatedAliveFrameCount: number; ballMissingPctAlive: number; longestBallMissingSecAlive: number; ballSpeedInvalidPctAlive: number; longestBallSpeedInvalidSecAlive: number; playersOverSpeedThreshold: number; playersWithLongTrackingGap: number; longestPlayerTrackingGapSec: number; aliveHomeUnderSevenSec: number; aliveAwayUnderSevenSec: number; aliveBallMissingSec: number; kickoffPeriodsChecked: number; kickoffPeriodsNearCenter: number; synchronizationAllowed: boolean; warnings: string[] }
 export type ProxyStatus = { 

@@ -27,14 +27,10 @@ export function providerPlayerLabel(
   }
 
   const homeTeam = analysis.teams.find(
-    t =>
-      t.side.toLowerCase() === 'home' ||
-      t.teamId.toLowerCase() === 'home'
+    t => t.side.toLowerCase() === 'home' || t.teamId.toLowerCase() === 'home'
   )
   const awayTeam = analysis.teams.find(
-    t =>
-      t.side.toLowerCase() === 'away' ||
-      t.teamId.toLowerCase() === 'away'
+    t => t.side.toLowerCase() === 'away' || t.teamId.toLowerCase() === 'away'
   )
 
   if (homeTeam?.name?.trim()) {

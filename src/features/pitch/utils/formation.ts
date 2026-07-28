@@ -19,6 +19,7 @@
  */
 
 import type { TrackingFrame } from '@/shared/types/tracking'
+import { isHomeTeamId } from './teamSide'
 
 /** A single persistent role slot, averaged over the analysis window. */
 export interface FormationRoleAnchor {
@@ -82,10 +83,6 @@ const KNOWN_FORMATIONS = new Set([
   '3-1-4-2',
   '4-2-2-2',
 ])
-
-function isHomeTeam(teamId: string): boolean {
-  return teamId.includes('Home') || teamId === '0'
-}
 
 /**
  * True when the ball is out of play on this frame (`ball_status === 'dead'`).
@@ -606,7 +603,7 @@ function collectTeamFrames(
   for (const f of frames) {
     let c = 0
     for (const pl of f.players) {
-      if (isHomeTeam(pl.teamId) !== isHome) continue
+      if (isHomeTeamId(pl.teamId) !== isHome) continue
       if (pl.playerId === gkId) continue
       c++
     }
@@ -640,7 +637,7 @@ function collectTeamFrames(
     const py = new Float64Array(k)
     let w = 0
     for (const pl of frame.players) {
-      if (isHomeTeam(pl.teamId) !== isHome) continue
+      if (isHomeTeamId(pl.teamId) !== isHome) continue
       if (pl.playerId === gkId) continue
       if (w >= k) break
       // Normalise: home attacks +x already; mirror away through the origin.

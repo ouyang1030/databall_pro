@@ -79,7 +79,7 @@ fn parse_timestamp_to_ms(value: &str) -> Option<i64> {
         } else if num > 1_000_000_000.0 {
             // Unix timestamp in seconds
             return Some((num * 1000.0).round() as i64);
-        } else if num >= 0.0 && num < 1_000_000.0 {
+        } else if (0.0..1_000_000.0).contains(&num) {
             // Relative seconds or ms offset
             // If it has decimals or is < 1000, treat as seconds
             if num < 1000.0 || trimmed.contains('.') {
@@ -128,17 +128,25 @@ fn parse_timestamp_to_ms(value: &str) -> Option<i64> {
 /// - the frame rate from timestamp columns or filename declared interval (→ `inferred_frame_rate`)
 pub fn probe_csv_preflight(path: &Path) -> CsvPreflight {
     let Ok(file) = File::open(path) else {
-        return CsvPreflight { source_hint: None, inferred_frame_rate: None };
+        return CsvPreflight {
+            source_hint: None,
+            inferred_frame_rate: None,
+        };
     };
     let mut reader = csv::ReaderBuilder::new()
         .has_headers(true)
         .flexible(true)
         .from_reader(file);
     let Ok(headers) = reader.headers().cloned() else {
-        return CsvPreflight { source_hint: None, inferred_frame_rate: None };
+        return CsvPreflight {
+            source_hint: None,
+            inferred_frame_rate: None,
+        };
     };
 
-    let has_databallpy = headers.iter().any(|h| h.trim().eq_ignore_ascii_case("databallpy_event"));
+    let has_databallpy = headers
+        .iter()
+        .any(|h| h.trim().eq_ignore_ascii_case("databallpy_event"));
     let source_hint = if has_databallpy {
         Some("databallpy".to_string())
     } else {
@@ -158,7 +166,10 @@ pub fn probe_csv_preflight(path: &Path) -> CsvPreflight {
     let mut inferred_frame_rate = None;
 
     for col_name in candidate_cols {
-        if let Some(idx) = headers.iter().position(|h| h.trim().eq_ignore_ascii_case(col_name)) {
+        if let Some(idx) = headers
+            .iter()
+            .position(|h| h.trim().eq_ignore_ascii_case(col_name))
+        {
             let Ok(file) = File::open(path) else { continue };
             let mut rdr = csv::ReaderBuilder::new()
                 .has_headers(true)
@@ -198,7 +209,10 @@ pub fn probe_csv_preflight(path: &Path) -> CsvPreflight {
         }
     }
 
-    CsvPreflight { source_hint, inferred_frame_rate }
+    CsvPreflight {
+        source_hint,
+        inferred_frame_rate,
+    }
 }
 
 pub fn parse_csv_tracking(path: impl AsRef<Path>) -> AppResult<Vec<TrackingFrame>> {
@@ -483,7 +497,7 @@ mod tests {
         writeln!(file, "{}", row1).unwrap();
 
         let path = file.path();
-        let frames = parse_csv_tracking(&path).expect("failed to parse");
+        let frames = parse_csv_tracking(path).expect("failed to parse");
 
         assert_eq!(frames.len(), 1);
         let frame = &frames[0];

@@ -29,6 +29,7 @@ export type {
   ProviderIdentityCandidate,
   ProviderIdentityResolution,
   ProviderImportDiagnostics,
+  ProviderImportOverrides,
   ProviderQualityReport,
   RecoveryError,
 } from './bindings'

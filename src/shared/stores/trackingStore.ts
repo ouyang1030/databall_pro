@@ -9,6 +9,7 @@ import {
   type QueuedJob,
   type ProviderImportDiagnostics,
   type ProviderIdentityResolution,
+  type ProviderImportOverrides,
   type StartAITrackingRequest,
   type TrackedPlayer,
   type TrackingExtent,
@@ -188,7 +189,8 @@ interface TrackingState {
   // Actions
   importTrackingData: (
     selectedPaths: string | string[],
-    identityResolutions?: ProviderIdentityResolution[]
+    identityResolutions?: ProviderIdentityResolution[],
+    overrides?: ProviderImportOverrides
   ) => Promise<TrackingImportOutcome>
   cancelProviderImport: () => Promise<void>
   /** Loads the dataset extent, roster and the first tracking window. */
@@ -322,7 +324,8 @@ export const useTrackingStore = create<TrackingState>()(
 
       importTrackingData: async (
         selectedPaths: string | string[],
-        identityResolutions: ProviderIdentityResolution[] = []
+        identityResolutions: ProviderIdentityResolution[] = [],
+        overrides: ProviderImportOverrides = { homeTeam: null, awayTeam: null }
       ) => {
         const project = useProjectStore.getState().currentProject
         if (!project) {
@@ -354,7 +357,8 @@ export const useTrackingStore = create<TrackingState>()(
           const result = await commands.importProviderBundle(
             project,
             paths,
-            identityResolutions
+            identityResolutions,
+            overrides
           )
           if (result.status === 'error') {
             logger.error('Failed to import tracking data', {

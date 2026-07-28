@@ -290,6 +290,19 @@ pub struct ProviderIdentityResolution {
     pub right_player_id: Option<String>,
 }
 
+/// What the user typed in the import dialog, overriding the bundle's own
+/// metadata.
+///
+/// Only the canonical-CSV adapter consumes these: that format carries no team
+/// names at all, so the dialog is their only source. Bundles that ship a roster
+/// of their own (F24/F7, TGV) take their names from it and ignore this.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderImportOverrides {
+    pub home_team: Option<String>,
+    pub away_team: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderBundlePreflight {

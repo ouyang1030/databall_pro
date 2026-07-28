@@ -19,7 +19,9 @@ import {
 import { useTrackingStore } from '@/shared/stores/trackingStore'
 import { useAnnotationTimeFilter } from '../hooks/useAnnotationTimeFilter'
 import { AnnotationFilterSelects } from './AnnotationFilterSelects'
+import type { ProviderAnalysisData } from '@/shared/types'
 import { providerPlayerLabel, providerTeamLabel } from '../utils/providerLabels'
+import { isAwayTeamId, isHomeTeamId } from '@/features/pitch/utils/teamSide'
 
 interface EventDistributionDialogProps {
   open: boolean
@@ -44,6 +46,8 @@ interface ParsedEvent {
   x: number
   y: number
   teamId: string
+  rawTeamId?: string
+  teamSide?: string
   teamName: string
   playerId?: string
   playerName?: string
@@ -67,6 +71,34 @@ function formatTimecode(seconds: number): string {
   const mStr = m.toString().padStart(2, '0')
   const sStr = s.toString().padStart(2, '0')
   return `${mStr}:${sStr}`
+}
+
+/**
+ * Which side an event belongs to, or `null` when the dataset never attributed
+ * one. `teamSide` is `provider_teams.side` already resolved by the analysis
+ * query, so it answers first; the raw team id is consulted only for events
+ * naming a team the roster does not list.
+ *
+ * Unattributed events must stay `null` rather than fall into a side: bucketing
+ * them as away is what made a CSV import — whose events carried no team at all —
+ * report every event as the away team's and zero for home.
+ */
+function eventSide(
+  e: ParsedEvent,
+  analysis: ProviderAnalysisData | null
+): 'home' | 'away' | null {
+  for (const candidate of [e.teamSide, e.rawTeamId]) {
+    if (!candidate) continue
+    const roster = analysis?.teams.find(
+      team =>
+        team.teamId === candidate ||
+        team.side.toLowerCase() === candidate.toLowerCase()
+    )
+    const side = roster?.side ?? candidate
+    if (isHomeTeamId(side)) return 'home'
+    if (isAwayTeamId(side)) return 'away'
+  }
+  return null
 }
 
 export function EventDistributionDialog({
@@ -109,21 +141,17 @@ export function EventDistributionDialog({
     [trackedPlayers]
   )
 
-  const homeTeam = useMemo(() => {
-    return (
-      teamIds.find(id => id.toLowerCase().includes('home') || id === '0') ??
-      teamIds[0] ??
-      'Home'
-    )
-  }, [teamIds])
+  // Only used to label the two filter options; classification goes through
+  // `eventSide`, which reads each event's own team.
+  const homeTeam = useMemo(
+    () => teamIds.find(isHomeTeamId) ?? teamIds[0] ?? 'Home',
+    [teamIds]
+  )
 
-  const awayTeam = useMemo(() => {
-    return (
-      teamIds.find(id => id.toLowerCase().includes('away') || id === '1') ??
-      teamIds[1] ??
-      'Away'
-    )
-  }, [teamIds])
+  const awayTeam = useMemo(
+    () => teamIds.find(isAwayTeamId) ?? teamIds[1] ?? 'Away',
+    [teamIds]
+  )
   const homeTeamName = providerTeamLabel(providerAnalysis, homeTeam)
   const awayTeamName = providerTeamLabel(providerAnalysis, awayTeam)
 
@@ -160,6 +188,8 @@ export function EventDistributionDialog({
       ) {
         return []
       }
+      const rawTeamId = event.teamId ?? undefined
+      const teamSide = event.teamSide ?? undefined
       const teamId = event.teamSide ?? event.teamId ?? 'Unknown'
       return [
         {
@@ -170,6 +200,8 @@ export function EventDistributionDialog({
           x: event.x,
           y: event.y,
           teamId,
+          rawTeamId,
+          teamSide,
           teamName: providerTeamLabel(providerAnalysis, teamId),
           playerId: event.playerId ?? undefined,
           playerName: event.playerId
@@ -182,13 +214,9 @@ export function EventDistributionDialog({
 
   // Filter events by team
   const filteredEvents = useMemo(() => {
-    return events.filter(e => {
-      if (teamFilter === 'all') return true
-      if (teamFilter === 'home') return e.teamId === homeTeam
-      if (teamFilter === 'away') return e.teamId === awayTeam
-      return true
-    })
-  }, [events, teamFilter, homeTeam, awayTeam])
+    if (teamFilter === 'all') return events
+    return events.filter(e => eventSide(e, providerAnalysis) === teamFilter)
+  }, [events, teamFilter, providerAnalysis])
 
   // Calculate event frequencies
   const counts = useMemo(() => {

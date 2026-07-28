@@ -6,6 +6,7 @@ import {
   type ProviderBundlePreflight,
   type ProviderIdentityCandidate,
   type ProviderIdentityResolution,
+  type ProviderImportOverrides,
 } from '@/lib/tauri-bindings'
 import { Button } from '@/components/ui/button'
 import { useProjectStore } from '@/shared/stores/projectStore'
@@ -213,11 +214,13 @@ export function PitchPanel() {
 
   const importAndReport = async (
     paths: string[],
-    identityResolutions: ProviderIdentityResolution[] = []
+    identityResolutions: ProviderIdentityResolution[] = [],
+    overrides?: ProviderImportOverrides
   ) => {
     const outcome = await importTrackingData(
       paths.length === 1 ? (paths[0] ?? paths) : paths,
-      identityResolutions
+      identityResolutions,
+      overrides
     )
     if (outcome === 'imported') {
       toast.success(t('pitch.import.success'))
@@ -264,7 +267,12 @@ export function PitchPanel() {
 
     setEditableHomeTeam(homeTeam)
     setEditableAwayTeam(awayTeam)
-    setIsEditingTeams(!homeTeam && !awayTeam)
+    // Only a canonical CSV takes its team names from this dialog; every other
+    // bundle carries its own roster, and the importer ignores the override.
+    // Offering an edit box there would promise something that never applies.
+    setIsEditingTeams(
+      preflight.kind === 'canonical_csv' && !homeTeam && !awayTeam
+    )
 
     const initialSelections = Object.fromEntries(
       groupIdentityCandidates(preflight.identityCandidates).map(group => [
@@ -1004,7 +1012,7 @@ export function PitchPanel() {
                           className="h-7 w-1/2 rounded border border-input bg-background px-2 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
                         />
                       </div>
-                    ) : (
+                    ) : pendingSelection.preflight.kind === 'canonical_csv' ? (
                       <button
                         type="button"
                         className="group/teams inline-flex items-center gap-1.5 font-medium text-foreground hover:text-blue-500 transition-colors text-start cursor-pointer"
@@ -1018,6 +1026,14 @@ export function PitchPanel() {
                         <span>{editableAwayTeam || '—'}</span>
                         <Pencil className="h-3 w-3 text-muted-foreground opacity-60 group-hover/teams:opacity-100 transition-opacity" />
                       </button>
+                    ) : (
+                      // Names come from the bundle's own roster and the
+                      // importer will not take an override for it.
+                      <div className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                        <span>{editableHomeTeam || '—'}</span>
+                        <span className="text-muted-foreground">·</span>
+                        <span>{editableAwayTeam || '—'}</span>
+                      </div>
                     )}
                   </div>
                   <p className="mt-1">
@@ -1111,9 +1127,6 @@ export function PitchPanel() {
               const selection = pendingSelection
               setPendingSelection(null)
               if (selection) {
-                selection.preflight.homeTeam = editableHomeTeam || null
-                selection.preflight.awayTeam = editableAwayTeam || null
-
                 if (
                   currentProjectId &&
                   (editableHomeTeam || editableAwayTeam)
@@ -1138,7 +1151,10 @@ export function PitchPanel() {
                   rightPlayerId: identitySelections[group.leftPlayerId] || null,
                 }))
                 setIdentitySelections({})
-                void importAndReport(selection.paths, identityResolutions)
+                void importAndReport(selection.paths, identityResolutions, {
+                  homeTeam: editableHomeTeam || null,
+                  awayTeam: editableAwayTeam || null,
+                })
               }
             }}
           >

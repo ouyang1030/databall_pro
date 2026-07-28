@@ -18,10 +18,6 @@ pub static FILENAME_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
         .expect("Failed to compile filename regex pattern")
 });
 
-// ============================================================================
-// Preferences
-// ============================================================================
-
 /// Application preferences that persist to disk.
 /// Only contains settings that should be saved between sessions.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]

@@ -182,7 +182,8 @@ describe('PitchPanel provider CSV replacement', () => {
     await waitFor(() => {
       expect(importTrackingData).toHaveBeenCalledWith(
         '/matches/new-provider.csv',
-        []
+        [],
+        { homeTeam: null, awayTeam: null }
       )
     })
   })
@@ -236,7 +237,8 @@ describe('PitchPanel provider CSV replacement', () => {
     await waitFor(() => {
       expect(importTrackingData).toHaveBeenCalledWith(
         '/matches/first-provider.csv',
-        []
+        [],
+        { homeTeam: null, awayTeam: null }
       )
     })
   })
@@ -307,9 +309,11 @@ describe('PitchPanel provider CSV replacement', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Replace Tracking' }))
 
     await waitFor(() => {
-      expect(importTrackingData).toHaveBeenCalledWith('/matches/ajax-psv', [
-        { leftPlayerId: 'p17', rightPlayerId: '17' },
-      ])
+      expect(importTrackingData).toHaveBeenCalledWith(
+        '/matches/ajax-psv',
+        [{ leftPlayerId: 'p17', rightPlayerId: '17' }],
+        { homeTeam: 'Ajax', awayTeam: 'PSV' }
+      )
     })
   })
 

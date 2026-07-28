@@ -2,7 +2,7 @@ use crate::db::{DuckDb, NewProviderDataset};
 use crate::error::{AppError, AppResult};
 use crate::models::{
     Project, ProviderBundleKind, ProviderBundlePreflight, ProviderIdentityResolution,
-    ProviderImportProgress, ProviderImportResult,
+    ProviderImportOverrides, ProviderImportProgress, ProviderImportResult,
 };
 use crate::parsers::provider::{
     apply_provider_identity_resolutions, archive_provider_bundle, detect_provider_bundle,
@@ -148,6 +148,13 @@ pub async fn cancel_provider_import(
     cancellation.cancel(&dataset_id)
 }
 
+/// A blank field means "no override", not "erase the name the bundle declared".
+fn override_name(value: Option<String>) -> Option<String> {
+    value
+        .map(|name| name.trim().to_string())
+        .filter(|name| !name.is_empty())
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn import_provider_bundle(
@@ -157,10 +164,19 @@ pub async fn import_provider_bundle(
     project: Project,
     paths: Vec<String>,
     identity_resolutions: Vec<ProviderIdentityResolution>,
+    overrides: ProviderImportOverrides,
 ) -> AppResult<ProviderImportResult> {
     let paths = validated_paths(paths)?;
     let project_dir = validate_path(&project.project_dir)?;
-    let bundle = detect_provider_bundle(&paths)?;
+    let mut bundle = detect_provider_bundle(&paths)?;
+    // Applied before `parse_provider_metadata`, which is what reads these into
+    // `provider_teams` and the derived player names.
+    if let Some(name) = override_name(overrides.home_team) {
+        bundle.preflight.home_team = Some(name);
+    }
+    if let Some(name) = override_name(overrides.away_team) {
+        bundle.preflight.away_team = Some(name);
+    }
     let dataset_id = Uuid::new_v4().to_string();
     let dataset_dir = project_dir.join("provider-data").join(&dataset_id);
     let archive_path = dataset_dir.join("sources.zip");

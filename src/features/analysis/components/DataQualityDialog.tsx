@@ -17,7 +17,10 @@ import {
   ClipboardCheck,
   CheckCircle2,
 } from 'lucide-react'
-import { formatProviderKind, providerPlayerLabel } from '../utils/providerLabels'
+import {
+  formatProviderKind,
+  providerPlayerLabel,
+} from '../utils/providerLabels'
 
 interface DataQualityDialogProps {
   open: boolean
@@ -147,7 +150,9 @@ export function DataQualityDialog({
                           datasetId: providerDiagnostics.datasetId,
                           kind: formatProviderKind(
                             providerDiagnostics.kind,
-                            providerDiagnostics.databallpyEventCount > 0 ? 'databallpy' : null
+                            providerDiagnostics.databallpyEventCount > 0
+                              ? 'databallpy'
+                              : null
                           ),
                           defaultValue: 'Dataset {{datasetId}} · {{kind}}',
                         })}

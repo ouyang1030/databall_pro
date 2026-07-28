@@ -29,6 +29,7 @@ export type {
   QueuedJob,
   JobStatus,
   ProviderImportDiagnostics,
+  ProviderImportOverrides,
   ProviderIdentityResolution,
   ProviderAnalysisData,
   ProviderAnalysisEvent,

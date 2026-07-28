@@ -1918,13 +1918,9 @@ mod tests {
             .unwrap()
             .expect("interpolated track row");
         assert!(mid.id.starts_with("track-interp@"));
-        for i in 0..4 {
-            assert!(
-                (mid.points_pixel[i][0] - (good_quad()[i][0] + shifted[i][0]) / 2.0).abs() < 1e-6
-            );
-            assert!(
-                (mid.points_pixel[i][1] - (good_quad()[i][1] + shifted[i][1]) / 2.0).abs() < 1e-6
-            );
+        for (i, shift) in shifted.iter().enumerate() {
+            assert!((mid.points_pixel[i][0] - (good_quad()[i][0] + shift[0]) / 2.0).abs() < 1e-6);
+            assert!((mid.points_pixel[i][1] - (good_quad()[i][1] + shift[1]) / 2.0).abs() < 1e-6);
         }
 
         // Exactly on a frame → that frame's corners (a=0).

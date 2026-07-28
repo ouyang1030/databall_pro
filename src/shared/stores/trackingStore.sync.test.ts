@@ -435,7 +435,8 @@ describe('TrackingStore provider import lifecycle', () => {
     expect(commands.importProviderBundle).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'test-project' }),
       ['/tmp/legacy.csv'],
-      []
+      [],
+      { homeTeam: null, awayTeam: null }
     )
   })
 
