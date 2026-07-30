@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   ArrowUpRight,
@@ -27,6 +34,7 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover'
 import { Label } from '@/components/ui/label'
+import { Switch } from '@/components/ui/switch'
 import { ArrowLookControls } from '@/features/vfx/components/ArrowLookControls'
 import { DistanceDisplayControl } from '@/features/vfx/components/DistanceDisplayControl'
 import { ShineControls } from '@/features/vfx/components/ShineControls'
@@ -36,13 +44,19 @@ import {
   ARROW_WIDTH_PRESETS,
   nearestWidthKey,
 } from '@/features/vfx/lib/arrowStyle'
+import { DEFAULT_SPOTLIGHT_TRAIL_DURATION_MS } from '@/features/vfx/lib/spotlightTrail'
 import { useVfxVideo } from '@/features/vfx/context/VfxVideoContext'
 import { maybeAutoStartAiTracking } from '@/features/telestration/hooks/useAutoTrackingPipeline'
 import { cn } from '@/lib/utils'
 import { useVfxStore } from '@/features/vfx/store/vfxStore'
 import { useVfxToolStore } from '@/features/vfx/store/vfxToolStore'
 import { TOOLS } from '@/features/vfx/tools'
-import type { VfxEffect, VfxToolKind } from '@/features/vfx/types'
+import type {
+  TrackedPlayerRingStyle,
+  VfxEffect,
+  VfxToolKind,
+  ZoneFillStyle,
+} from '@/features/vfx/types'
 import { useCalibrationStore } from '@/shared/stores/calibrationStore'
 import { useProjectStore } from '@/shared/stores/projectStore'
 import { useTrackingStore } from '@/shared/stores/trackingStore'
@@ -134,8 +148,9 @@ const CATEGORIES: readonly PresetCategory[] = ['basic', 'common', 'tactics']
  * Halo and Spotlight are two looks of the one player-follow `spotlight` effect
  * (ring vs ring+beam): both place a highlight that can sit statically or ride a
  * clicked player's track, with the same confirm / track / duration / delete bar
- * as the magnifier. They share the `spotlight` tool and seed its `variant`, so
- * they live here rather than being auto-derived once from TOOLS.
+ * as the magnifier. They share the `spotlight` tool but keep independent Trail
+ * defaults and seed their own `variant`, so they live here rather than being
+ * auto-derived once from TOOLS.
  */
 const SPOTLIGHT_PRESETS: readonly Preset[] = [
   {
@@ -270,7 +285,11 @@ function PresetGrid({
       {leading}
       {items.map(preset => (
         <li key={preset.id}>
-          {preset.id === 'linkedRings' || preset.id === 'manMark' ? (
+          {preset.variant ? (
+            <SpotlightSettingsTile preset={preset} />
+          ) : preset.id === 'magnifier' ? (
+            <MagnifierSettingsTile preset={preset} />
+          ) : preset.id === 'linkedRings' || preset.id === 'manMark' ? (
             <RelationshipSettingsTile kind={preset.id} />
           ) : (
             <PresetTile preset={preset} />
@@ -291,6 +310,21 @@ const COLOR_PRESETS = [
   '#ef4444',
   '#a855f7',
   '#ffffff',
+] as const
+
+const MAGNIFIER_ZOOM_PRESETS = [
+  {
+    value: 1.5,
+    i18nKey: 'telestration.vfx.textSizeSmall',
+  },
+  {
+    value: 2,
+    i18nKey: 'telestration.vfx.textSizeMedium',
+  },
+  {
+    value: 3,
+    i18nKey: 'telestration.vfx.textSizeLarge',
+  },
 ] as const
 
 /** The three arrow shapes, in toolbar order. Straight and dribble are the
@@ -344,11 +378,427 @@ function ColorPresetRow({
             className={cn(
               'h-6 w-6 rounded-full border-2 transition',
               color.toLowerCase() === hex.toLowerCase()
-                ? 'scale-110 border-divider-strong'
+                ? 'scale-110 border-sky-300 ring-2 ring-sky-400 ring-offset-1 ring-offset-panel'
                 : 'border-divider-strong hover:border-divider-strong'
             )}
             style={{ backgroundColor: hex }}
           />
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function ZoneFillStylePreview({
+  style,
+  color,
+}: {
+  style: ZoneFillStyle
+  color: string
+}) {
+  const clipId = `zone-fill-${useId().replaceAll(':', '')}`
+  return (
+    <svg viewBox="0 0 24 24" className="h-6 w-6 shrink-0" aria-hidden="true">
+      <defs>
+        <clipPath id={clipId}>
+          <rect x="3" y="3" width="18" height="18" rx="1" />
+        </clipPath>
+      </defs>
+      {style === 'striped' ? (
+        <g clipPath={`url(#${clipId})`} fill={color} fillOpacity="0.4">
+          <rect x="3" y="3" width="3" height="18" />
+          <rect x="9" y="3" width="3" height="18" />
+          <rect x="15" y="3" width="3" height="18" />
+        </g>
+      ) : (
+        <rect
+          x="3"
+          y="3"
+          width="18"
+          height="18"
+          rx="1"
+          fill={color}
+          fillOpacity="0.4"
+        />
+      )}
+      <rect
+        x="3"
+        y="3"
+        width="18"
+        height="18"
+        rx="1"
+        fill="none"
+        stroke="rgba(255,255,255,0.72)"
+        strokeWidth="1.4"
+      />
+    </svg>
+  )
+}
+
+function ZoneFillStyleRow({
+  style,
+  color,
+  onStyle,
+}: {
+  style: ZoneFillStyle
+  color: string
+  onStyle: (style: ZoneFillStyle) => void
+}) {
+  const { t } = useTranslation()
+  const options = [
+    {
+      value: 'solid',
+      label: t('telestration.vfx.zoneFillStyleSolid'),
+    },
+    {
+      value: 'striped',
+      label: t('telestration.vfx.zoneFillStyleStriped'),
+    },
+  ] as const
+
+  return (
+    <div className="space-y-1.5">
+      <Label className="text-xs text-muted-foreground">
+        {t('telestration.vfx.zoneFillStyle')}
+      </Label>
+      <div className="grid grid-cols-2 gap-1.5">
+        {options.map(option => {
+          const selected = style === option.value
+          return (
+            <button
+              key={option.value}
+              type="button"
+              onClick={() => onStyle(option.value)}
+              aria-label={option.label}
+              aria-pressed={selected}
+              className={cn(
+                'flex h-9 items-center justify-center gap-1 rounded border px-1.5 text-[10px] transition-colors',
+                selected
+                  ? 'border-sky-500/60 bg-sky-500/10 text-sky-200'
+                  : 'border-divider-strong text-muted-foreground hover:border-divider-strong hover:text-foreground'
+              )}
+            >
+              <ZoneFillStylePreview style={option.value} color={color} />
+              <span>{option.label}</span>
+            </button>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+function RingStylePreview({
+  style,
+  color,
+}: {
+  style: TrackedPlayerRingStyle
+  color: string
+}) {
+  return (
+    <svg viewBox="0 0 40 24" className="h-5 w-8 shrink-0" aria-hidden="true">
+      {style === 'rise-shadow' ? (
+        <>
+          <ellipse cx="20" cy="16" rx="13" ry="4.5" fill="rgba(9,9,11,0.28)" />
+          <ellipse
+            cx="20"
+            cy="15"
+            rx="14"
+            ry="6"
+            fill="none"
+            stroke={color}
+            strokeWidth="2.5"
+          />
+          <path
+            d="M9 15V5M31 15V5"
+            stroke={color}
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            opacity="0.55"
+          />
+        </>
+      ) : (
+        <>
+          <ellipse
+            cx="20"
+            cy="13"
+            rx="14"
+            ry="7"
+            fill="none"
+            stroke={color}
+            strokeWidth="3"
+            strokeLinecap="round"
+            strokeDasharray="7 4"
+          />
+          <path
+            d="M20 13L12 13A8 4 0 0 1 17.5 9.2Z"
+            fill="rgba(255,255,255,0.82)"
+          />
+        </>
+      )}
+    </svg>
+  )
+}
+
+/** Primary appearance row shared by all tools that paint player rings. */
+function TrackedPlayerRingStyleRow({
+  style,
+  color,
+  onStyle,
+}: {
+  style: TrackedPlayerRingStyle
+  color: string
+  onStyle: (style: TrackedPlayerRingStyle) => void
+}) {
+  const { t } = useTranslation()
+  const styles: readonly TrackedPlayerRingStyle[] = [
+    'rise-shadow',
+    'radar-orbit',
+  ]
+  return (
+    <div className="space-y-1.5">
+      <Label className="text-xs text-muted-foreground">
+        {t('telestration.vfx.ringStyle')}
+      </Label>
+      <div className="grid grid-cols-2 gap-1.5">
+        {styles.map(option => {
+          const selected = style === option
+          const labelKey =
+            option === 'rise-shadow'
+              ? 'telestration.vfx.ringStyleRiseShadow'
+              : 'telestration.vfx.ringStyleRadarOrbit'
+          return (
+            <button
+              key={option}
+              type="button"
+              onClick={() => onStyle(option)}
+              aria-label={t(labelKey)}
+              aria-pressed={selected}
+              className={cn(
+                'flex h-9 items-center justify-center gap-1 rounded border px-1.5 text-[10px] transition-colors',
+                selected
+                  ? 'border-sky-500/60 bg-sky-500/10 text-sky-200'
+                  : 'border-divider-strong text-muted-foreground hover:border-divider-strong hover:text-foreground'
+              )}
+            >
+              <RingStylePreview style={option} color={color} />
+              <span>{t(labelKey)}</span>
+            </button>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+/** Halo and Spotlight share one effect/default bag but seed different variants
+ *  and remember their optional three-second Trail switches independently. */
+function SpotlightSettingsTile({ preset }: { preset: Preset }) {
+  const { t } = useTranslation()
+  const [open, setOpen] = useState(false)
+  const selectedTool = useVfxStore(s => s.selectedTool)
+  const spotlight = useVfxStore(s => s.defaults.spotlight)
+  const Icon = preset.icon
+  const label = t(preset.i18nKey)
+  const variant = preset.variant === 'beam' ? 'beam' : 'ring'
+  const trailEnabled = spotlight.trailEnabled[variant]
+  const active = selectedTool === 'spotlight' && spotlight.variant === variant
+
+  const onTileClick = () => {
+    const store = useVfxStore.getState()
+    store.setSpotlightVariant(variant)
+    store.setTool('spotlight')
+    setOpen(true)
+  }
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          onClick={onTileClick}
+          aria-pressed={active}
+          title={label}
+          className={cn(
+            'group flex aspect-square w-full flex-col items-center justify-center gap-0.5 rounded-md border text-[9px] transition-colors',
+            active
+              ? 'border-sky-500/60 bg-sky-500/10 text-sky-200 shadow-[0_0_0_1px_rgba(56,189,248,0.18)_inset]'
+              : 'border-border bg-panel/60 text-foreground hover:border-divider-strong hover:bg-panel-hover hover:text-foreground'
+          )}
+        >
+          <Icon
+            className={cn(
+              'h-4 w-4 transition-colors',
+              active
+                ? 'text-sky-300'
+                : 'text-muted-foreground group-hover:text-foreground'
+            )}
+          />
+          <span className="max-w-full truncate px-0.5 text-center leading-tight">
+            {label}
+          </span>
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        side="bottom"
+        align="start"
+        className="w-60 border-border bg-panel text-foreground"
+      >
+        <div className="space-y-3">
+          <TrackedPlayerRingStyleRow
+            style={spotlight.ringStyle[variant]}
+            color={spotlight.color[variant]}
+            onStyle={style =>
+              useVfxStore.getState().setSpotlightRingStyle(variant, style)
+            }
+          />
+          <ColorPresetRow
+            color={spotlight.color[variant]}
+            onColor={color =>
+              useVfxStore.getState().setSpotlightColor(variant, color)
+            }
+          />
+          <div
+            className={cn(
+              'flex items-center justify-between gap-3 rounded border px-2.5 py-2 transition-colors',
+              trailEnabled
+                ? 'border-sky-500/60 bg-sky-500/10'
+                : 'border-border bg-workspace/40 hover:border-divider-strong'
+            )}
+          >
+            <div className="min-w-0">
+              <Label
+                className={cn(
+                  'text-xs transition-colors',
+                  trailEnabled ? 'text-sky-300' : 'text-foreground'
+                )}
+              >
+                {t('telestration.vfx.trail')}
+              </Label>
+              <p
+                className={cn(
+                  'mt-0.5 text-[10px] leading-tight transition-colors',
+                  trailEnabled ? 'text-sky-400/70' : 'text-foreground-subtle'
+                )}
+              >
+                {t('telestration.vfx.trailHint', {
+                  seconds: DEFAULT_SPOTLIGHT_TRAIL_DURATION_MS / 1000,
+                })}
+              </p>
+            </div>
+            <Switch
+              className="data-[state=checked]:bg-sky-500 focus-visible:ring-sky-500/35"
+              size="sm"
+              checked={trailEnabled}
+              onCheckedChange={enabled =>
+                useVfxStore
+                  .getState()
+                  .setSpotlightTrailEnabled(variant, enabled)
+              }
+              aria-label={t('telestration.vfx.trail')}
+            />
+          </div>
+        </div>
+      </PopoverContent>
+    </Popover>
+  )
+}
+
+function MagnifierSettingsTile({ preset }: { preset: Preset }) {
+  const { t } = useTranslation()
+  const [open, setOpen] = useState(false)
+  const selectedTool = useVfxStore(s => s.selectedTool)
+  const color = useVfxStore(s => s.defaults.magnifier.color)
+  const zoom = useVfxStore(s => s.defaults.magnifier.zoom)
+  const Icon = preset.icon
+  const label = t(preset.i18nKey)
+  const active = selectedTool === preset.tool
+
+  const onTileClick = () => {
+    if (preset.tool) useVfxStore.getState().setTool(preset.tool)
+    setOpen(true)
+  }
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          onClick={onTileClick}
+          aria-pressed={active}
+          title={label}
+          className={cn(
+            'group flex aspect-square w-full flex-col items-center justify-center gap-0.5 rounded-md border text-[9px] transition-colors',
+            active
+              ? 'border-sky-500/60 bg-sky-500/10 text-sky-200 shadow-[0_0_0_1px_rgba(56,189,248,0.18)_inset]'
+              : 'border-border bg-panel/60 text-foreground hover:border-divider-strong hover:bg-panel-hover hover:text-foreground'
+          )}
+        >
+          <Icon
+            className={cn(
+              'h-4 w-4 transition-colors',
+              active
+                ? 'text-sky-300'
+                : 'text-muted-foreground group-hover:text-foreground'
+            )}
+          />
+          <span className="max-w-full truncate px-0.5 text-center leading-tight">
+            {label}
+          </span>
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        side="bottom"
+        align="start"
+        className="w-60 border-border bg-panel text-foreground"
+      >
+        <div className="space-y-3">
+          <ColorPresetRow
+            color={color}
+            onColor={next =>
+              useVfxStore.getState().setMagnifierDefault({ color: next })
+            }
+          />
+          <MagnifierZoomPresetRow zoom={zoom} />
+        </div>
+      </PopoverContent>
+    </Popover>
+  )
+}
+
+function MagnifierZoomPresetRow({ zoom }: { zoom: number }) {
+  const { t } = useTranslation()
+  const selected = MAGNIFIER_ZOOM_PRESETS.reduce((nearest, preset) =>
+    Math.abs(preset.value - zoom) < Math.abs(nearest.value - zoom)
+      ? preset
+      : nearest
+  ).value
+
+  return (
+    <div className="space-y-1.5">
+      <Label className="text-xs text-muted-foreground">
+        {t('telestration.vfx.magnifierZoom')}
+      </Label>
+      <div className="grid grid-cols-3 gap-1">
+        {MAGNIFIER_ZOOM_PRESETS.map(preset => (
+          <button
+            key={preset.value}
+            type="button"
+            onClick={() =>
+              useVfxStore.getState().setMagnifierDefault({ zoom: preset.value })
+            }
+            aria-label={`${t(preset.i18nKey)} ${preset.value}×`}
+            aria-pressed={selected === preset.value}
+            className={cn(
+              'flex h-11 flex-col items-center justify-center rounded border text-[10px] transition-colors',
+              selected === preset.value
+                ? 'border-sky-500/60 bg-sky-500/10 text-sky-300'
+                : 'border-divider-strong text-muted-foreground hover:text-foreground'
+            )}
+          >
+            <span>{t(preset.i18nKey)}</span>
+            <span className="text-[9px] opacity-75">{preset.value}×</span>
+          </button>
         ))}
       </div>
     </div>
@@ -371,15 +821,15 @@ const CONFIGURABLE_TOOL_META: Record<
 
 const FONT_SIZE_PRESETS = [
   {
-    value: 20,
+    value: 16,
     i18nKey: 'telestration.vfx.textSizeSmall',
   },
   {
-    value: 28,
+    value: 24,
     i18nKey: 'telestration.vfx.textSizeMedium',
   },
   {
-    value: 36,
+    value: 32,
     i18nKey: 'telestration.vfx.textSizeLarge',
   },
 ] as const
@@ -715,6 +1165,24 @@ function ShapeToolSettingsTile({ kind }: { kind: ShapeTileKind }) {
         className="w-60 border-border bg-panel text-foreground"
       >
         <div className="space-y-3">
+          {kind === 'zone' && (
+            <ZoneFillStyleRow
+              style={zone.fillStyle}
+              color={zone.color}
+              onStyle={fillStyle =>
+                useVfxStore.getState().setZoneDefault({ fillStyle })
+              }
+            />
+          )}
+          {kind === 'formationArea' && (
+            <TrackedPlayerRingStyleRow
+              style={formation.ringStyle}
+              color={formation.color}
+              onStyle={ringStyle =>
+                useVfxStore.getState().setFormationDefault({ ringStyle })
+              }
+            />
+          )}
           <ColorPresetRow
             color={color}
             onColor={setColor}
@@ -890,12 +1358,15 @@ function ArrowShapeTile({ shape }: { shape: ArrowShape }) {
 
 type RelationshipToolKind = 'linkedRings' | 'manMark'
 
-/** Linked Rings and Man Marking gain a compact property popover whose final
- * row mirrors the Basic Arrow distance control. */
+/** Linked Rings and Man Marking gain compact property popovers whose final row
+ * mirrors the Basic Arrow distance control; Linked Rings also owns its colour. */
 function RelationshipSettingsTile({ kind }: { kind: RelationshipToolKind }) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const selectedTool = useVfxStore(s => s.selectedTool)
+  const linkedColor = useVfxStore(s => s.defaults.linkedRings.color)
+  const linkedStyle = useVfxStore(s => s.defaults.linkedRings.ringStyle)
+  const manMarkStyle = useVfxStore(s => s.defaults.manMark.ringStyle)
   const showDistance = useVfxStore(s =>
     kind === 'linkedRings'
       ? s.defaults.linkedRings.showDistance
@@ -944,18 +1415,40 @@ function RelationshipSettingsTile({ kind }: { kind: RelationshipToolKind }) {
         align="start"
         className="w-60 border-border bg-panel text-foreground"
       >
-        <DistanceDisplayControl
-          showDistance={showDistance}
-          onShowDistance={next => {
-            const store = useVfxStore.getState()
-            if (kind === 'linkedRings') {
-              store.setLinkedRingsDefault({ showDistance: next })
-            } else {
-              store.setManMarkDefault({ showDistance: next })
-            }
-          }}
-          accent="sky"
-        />
+        <div className="space-y-3">
+          <TrackedPlayerRingStyleRow
+            style={kind === 'linkedRings' ? linkedStyle : manMarkStyle}
+            color={kind === 'linkedRings' ? linkedColor : '#f87171'}
+            onStyle={ringStyle => {
+              const store = useVfxStore.getState()
+              if (kind === 'linkedRings') {
+                store.setLinkedRingsDefault({ ringStyle })
+              } else {
+                store.setManMarkDefault({ ringStyle })
+              }
+            }}
+          />
+          {kind === 'linkedRings' && (
+            <ColorPresetRow
+              color={linkedColor}
+              onColor={color =>
+                useVfxStore.getState().setLinkedRingsDefault({ color })
+              }
+            />
+          )}
+          <DistanceDisplayControl
+            showDistance={showDistance}
+            onShowDistance={next => {
+              const store = useVfxStore.getState()
+              if (kind === 'linkedRings') {
+                store.setLinkedRingsDefault({ showDistance: next })
+              } else {
+                store.setManMarkDefault({ showDistance: next })
+              }
+            }}
+            accent="sky"
+          />
+        </div>
       </PopoverContent>
     </Popover>
   )

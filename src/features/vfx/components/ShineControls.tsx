@@ -100,7 +100,7 @@ export function ShineControls({
               className={cn(
                 'h-5 w-5 rounded-full border-2 transition',
                 color.toLowerCase() === hex.toLowerCase()
-                  ? 'scale-110 border-divider-strong'
+                  ? 'scale-110 border-sky-300 ring-2 ring-sky-400 ring-offset-1 ring-offset-panel'
                   : 'border-divider-strong hover:border-divider-strong'
               )}
               style={{ backgroundColor: hex }}

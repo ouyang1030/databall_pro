@@ -72,6 +72,7 @@ import {
 import type { DrawContext } from '@/features/vfx/drawers/types'
 import {
   anyRevealInProgress,
+  MAX_REVEAL_DURATION_MS,
   revealProgress,
 } from '@/features/vfx/drawers/reveal'
 import { punchOutOccluders } from '@/features/vfx/drawers/occlusion'
@@ -102,6 +103,7 @@ import { hitTestVisionConeControlPoint } from '@/features/vfx/lib/visionConeCont
 import { ADJUSTMENT_HANDLE_HIT_RADIUS_PX } from '@/features/vfx/tools/selectionStyle'
 import {
   BURN_IN_QUALITY_SETTINGS,
+  burnInDefaultOutputName,
   makeBurnInOverlayDir,
   writeBurnInOverlaySequence,
   type BurnInQualityPreset,
@@ -118,8 +120,10 @@ import {
   normalizeHolds,
   presToSource,
   presentationDurationMs,
+  sourceToPres,
 } from '@/features/vfx/lib/presentationTime'
 import { snapMsToFramePts } from '@/features/vfx/lib/frameNav'
+import { resolveSpotlightTrailSegments } from '@/features/vfx/lib/spotlightTrail'
 import {
   detectionFeet,
   projectPlayersToField,
@@ -128,6 +132,7 @@ import {
 import {
   anchorEffectToFeet,
   hitTestPlayerAt,
+  snapPointToVisiblePlayerFeet,
 } from '@/features/vfx/lib/trackAnchor'
 import { toggleTimerAt } from '@/features/vfx/lib/timerTime'
 import {
@@ -445,7 +450,7 @@ export function TelestrationPanel() {
 
   const [projectId, setProjectId] = useState<string | null>(null)
   const selectedVideoId = selectedClip?.name ?? null
-  const { getFrameAt, getTrackAnchorAt } = useDetectionFrames(
+  const { getFrameAt, getTrackAnchorAt, getTrackTrailAt } = useDetectionFrames(
     selectedClip?.path,
     {
       sourceVideoSize: videoSize,
@@ -484,6 +489,7 @@ export function TelestrationPanel() {
     sourceVideoSize: videoSize,
     getFrameAt,
     getTrackAnchorAt,
+    getTrackTrailAt,
   })
   useEffect(() => {
     drawStateRef.current = {
@@ -499,6 +505,7 @@ export function TelestrationPanel() {
       sourceVideoSize: videoSize,
       getFrameAt,
       getTrackAnchorAt,
+      getTrackTrailAt,
     }
     overlayHandleRef.current?.tickOnce()
   }, [
@@ -514,6 +521,7 @@ export function TelestrationPanel() {
     videoSize,
     getFrameAt,
     getTrackAnchorAt,
+    getTrackTrailAt,
   ])
 
   // Editable control-point drag state for Arrow, Terrain Line and Vision Cone.
@@ -594,7 +602,8 @@ export function TelestrationPanel() {
       // that pauses on a drawing animates its reveal to completion.
       const revealing = anyRevealInProgress(
         revealStartRef.current,
-        performance.now()
+        performance.now(),
+        MAX_REVEAL_DURATION_MS
       )
       if (hasShine || revealing) overlayHandleRef.current?.tickOnce()
     }
@@ -1141,6 +1150,7 @@ export function TelestrationPanel() {
         sourceVideoSize,
         getFrameAt,
         getTrackAnchorAt,
+        getTrackTrailAt,
       } = drawStateRef.current
       // Live playback drives the hold state machine from here (one call per
       // displayed frame); export rendering supplies presCtx and must not.
@@ -1236,6 +1246,20 @@ export function TelestrationPanel() {
         // position per node, so they need the interpolated resolver rather than
         // the last sampled frame's raw detections — see `resolveRingCenters`.
         trackAnchorAt: (trackId: number) => getTrackAnchorAt(timeSec, trackId),
+        trackTrailAt: (trackId: number, durationMs: number) =>
+          resolveSpotlightTrailSegments({
+            samples: getTrackTrailAt(timeSec, trackId, durationMs),
+            currentMs,
+            durationMs,
+            dims,
+            source: sourceDimsRef.current,
+            currentCalibration: frameCalib,
+            calibrationAt: sampleMs =>
+              calibrationFromCornerSeries(
+                trackSeriesRef.current ?? [],
+                sampleMs
+              ),
+          }),
       }
 
       // Presentation context for effect visibility: export passes it in;
@@ -1287,6 +1311,16 @@ export function TelestrationPanel() {
         // hidden→visible edge relative to last frame's `revealVisible` set.
         if (presCtx) {
           dctx.reveal = 1
+          const holdSourceMs =
+            effect.holdId == null
+              ? undefined
+              : holds.find(hold => hold.id === effect.holdId)?.sourceMs
+          const entranceSourceMs = holdSourceMs ?? effect.startMs ?? 0
+          dctx.revealElapsedMs = Math.max(
+            0,
+            presCtx.animationMs - sourceToPres(entranceSourceMs, holds)
+          )
+          dctx.revealElapsedFromPresentation = true
         } else {
           revealVisible.add(effect.id)
           let startedAt = revealStartRef.current.get(effect.id)
@@ -1297,7 +1331,9 @@ export function TelestrationPanel() {
             startedAt = revealNow
             revealStartRef.current.set(effect.id, revealNow)
           }
-          dctx.reveal = revealProgress(revealNow - startedAt)
+          dctx.revealElapsedMs = revealNow - startedAt
+          dctx.revealElapsedFromPresentation = false
+          dctx.reveal = revealProgress(dctx.revealElapsedMs)
         }
         revealByEffect.set(effect.id, dctx.reveal)
         ctx.save()
@@ -1366,7 +1402,8 @@ export function TelestrationPanel() {
             ctx,
             frame.detections,
             vfx.manMarkPendingDefenderId,
-            dims
+            dctx,
+            vfx.defaults.manMark.ringStyle
           )
         }
       }
@@ -1505,6 +1542,7 @@ export function TelestrationPanel() {
           {
             points: zoneDraft.points,
             fill: draftFill,
+            fillStyle: defaults.zone.fillStyle,
             stroke: draftStroke,
             strokeWidth: 2,
           },
@@ -1608,11 +1646,17 @@ export function TelestrationPanel() {
                 nodes: linkedRingsDraft.nodes,
                 color: defaults.formationArea.color,
                 radiusM: defaults.linkedRings.radiusM,
+                ringStyle: defaults.formationArea.ringStyle,
                 ...(defaults.formationArea.showDistance
                   ? { showDistance: true }
                   : {}),
               },
-              dctx
+              {
+                ...dctx,
+                reveal: 1,
+                revealElapsedMs: undefined,
+                revealElapsedFromPresentation: false,
+              }
             )
           } else {
             drawLinkedRings(
@@ -1621,13 +1665,19 @@ export function TelestrationPanel() {
                 id: 'linked-rings-draft',
                 kind: 'linkedRings',
                 nodes: linkedRingsDraft.nodes,
-                color: defaults.color,
+                color: defaults.linkedRings.color,
                 radiusM: defaults.linkedRings.radiusM,
+                ringStyle: defaults.linkedRings.ringStyle,
                 ...(defaults.linkedRings.showDistance
                   ? { showDistance: true }
                   : {}),
               },
-              dctx
+              {
+                ...dctx,
+                reveal: 1,
+                revealElapsedMs: undefined,
+                revealElapsedFromPresentation: false,
+              }
             )
           }
           const centers = resolveRingCenters(
@@ -1840,6 +1890,7 @@ export function TelestrationPanel() {
             tracking: false,
             defenderCenter: detectionFeet(defender),
             attackerCenter: detectionFeet(player),
+            ringStyle: store.defaults.manMark.ringStyle,
             ...(store.defaults.manMark.showDistance
               ? { showDistance: true }
               : {}),
@@ -1856,19 +1907,31 @@ export function TelestrationPanel() {
       // player binds it to that track so it follows the feet each frame (via
       // anchorEffectToFeet); clicking empty grass drops a static ring at the
       // point. Either way it can be re-bound / unbound later from the toolbar.
-      // Halo / Spotlight are created STATIC at the click point. Following a
-      // player is an explicit opt-in via the toolbar's follow (crosshair)
-      // action, which runs AI tracking and then binds — see bindOrPickFollow.
+      // Halo / Spotlight are created STATIC. A click inside a visible player
+      // snaps to their feet for clean placement without binding; following is
+      // still an explicit toolbar opt-in — see bindOrPickFollow.
       const point = toNormalized(e)
+      const detections = drawStateRef.current.getFrameAt(
+        overlayHandleRef.current?.video?.currentTime ?? 0
+      )?.detections
+      const center = snapPointToVisiblePlayerFeet(detections ?? [], point)
       const { defaults } = useVfxStore.getState()
       useVfxStore.getState().addEffect(
         {
           id: crypto.randomUUID(),
           kind: 'spotlight',
-          center: point,
+          center,
           variant: defaults.spotlight.variant,
-          color: defaults.color,
+          color: defaults.spotlight.color[defaults.spotlight.variant],
           radiusM: defaults.spotlight.radiusM,
+          ringStyle: defaults.spotlight.ringStyle[defaults.spotlight.variant],
+          ...(defaults.spotlight.trailEnabled[defaults.spotlight.variant]
+            ? {
+                trail: {
+                  durationMs: defaults.spotlight.trailDurationMs,
+                },
+              }
+            : {}),
         },
         { holdAtMs: holdAtMsIfPaused() }
       )
@@ -1925,7 +1988,7 @@ export function TelestrationPanel() {
           center,
           radius: defaults.magnifier.radius,
           zoom: defaults.magnifier.zoom,
-          border: defaults.color,
+          border: defaults.magnifier.color,
         },
         { holdAtMs: holdAtMsIfPaused() }
       )
@@ -1943,10 +2006,9 @@ export function TelestrationPanel() {
       const dets = drawStateRef.current.getFrameAt(
         overlayHandleRef.current?.video?.currentTime ?? 0
       )?.detections
-      const player = dets ? hitTestPlayerAt(dets, point) : null
-      useVfxStore
-        .getState()
-        .addLinkedRingNode({ center: player ? detectionFeet(player) : point })
+      useVfxStore.getState().addLinkedRingNode({
+        center: snapPointToVisiblePlayerFeet(dets ?? [], point),
+      })
       overlayHandleRef.current?.tickOnce()
       return
     }
@@ -2854,7 +2916,7 @@ export function TelestrationPanel() {
     }
 
     const savePath = await save({
-      defaultPath: selectedClip.name.replace(/\.[^.]+$/, '_burn_in.mp4'),
+      defaultPath: burnInDefaultOutputName(selectedClip.name),
       filters: [{ name: 'MP4 Video', extensions: ['mp4'] }],
     })
     if (!savePath) return

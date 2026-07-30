@@ -222,6 +222,8 @@ export interface TextEffect extends VfxEffectBase {
   fontSize: number
 }
 
+export type ZoneFillStyle = 'solid' | 'striped'
+
 export interface ZoneEffect extends VfxEffectBase {
   kind: 'zone'
   /** Polygon vertices in draw order. ≥ 3 points for a closed shape. */
@@ -242,6 +244,8 @@ export interface ZoneEffect extends VfxEffectBase {
   pointsField?: readonly (readonly [number, number])[]
   /** Base fill colour. Rendering always applies the shared tactical-area alpha. */
   color: string
+  /** Missing on older effects means the original uniform fill. */
+  fillStyle?: ZoneFillStyle
   stroke: string
   strokeWidth: number
   /** Colour of the forced clockwise perimeter shine. */
@@ -339,6 +343,8 @@ export interface ManMarkEffect extends VfxEffectBase {
   /** Static foot snapshots used while `tracking === false`. */
   defenderCenter?: Vec2Norm
   attackerCenter?: Vec2Norm
+  /** Visual treatment for both role-coloured player rings. */
+  ringStyle: TrackedPlayerRingStyle
   /** Show the calibrated defender-to-attacker ground distance. */
   showDistance?: boolean
 }
@@ -364,6 +370,17 @@ export interface SpotlightEffect extends VfxEffectBase {
   /** Ring radius in pitch metres — perspective-projected through the per-clip
    *  calibration; falls back to a fixed screen fraction when uncalibrated. */
   radiusM: number
+  /** Required visual treatment for the player-follow ground ring. */
+  ringStyle: TrackedPlayerRingStyle
+  /**
+   * Optional past trajectory for a followed player. Absence means off. The
+   * path itself is derived from detection frames at draw time and is never
+   * persisted, keeping seeks and burn-in export deterministic.
+   */
+  trail?: {
+    /** Source-time history window in milliseconds. */
+    durationMs: number
+  }
 }
 
 /** One node of a {@link LinkedRingsEffect}: a ground ring that either follows a
@@ -372,6 +389,10 @@ export interface LinkedRingNode {
   center: Vec2Norm
   trackId?: number
 }
+
+/** Persisted dispatcher key for player-follow ring visuals. New treatments
+ * extend this union without changing follow, projection or colour plumbing. */
+export type TrackedPlayerRingStyle = 'rise-shadow' | 'radar-orbit'
 
 /**
  * "连线光圈 / Linked rings" — a chain of ground rings (one per node) joined by a
@@ -384,10 +405,12 @@ export interface LinkedRingNode {
 export interface LinkedRingsEffect extends VfxEffectBase {
   kind: 'linkedRings'
   nodes: readonly LinkedRingNode[]
-  /** Ring colour (the connecting line is drawn white for contrast). */
+  /** Ring, shadow-tint and connecting-line colour. */
   color: string
   /** Ring radius in pitch metres — perspective-projected when calibrated. */
   radiusM: number
+  /** Visual treatment for every ring in the chain. */
+  ringStyle: TrackedPlayerRingStyle
   /** Show calibrated distances for the N−1 visible consecutive connectors. */
   showDistance?: boolean
 }
@@ -402,10 +425,12 @@ export interface LinkedRingsEffect extends VfxEffectBase {
 export interface FormationAreaEffect extends VfxEffectBase {
   kind: 'formationArea'
   nodes: readonly LinkedRingNode[]
-  /** Ring + connecting-line colour. */
+  /** Ring, connector, shadow-tint and derived-fill colour. */
   color: string
   /** Per-node ring radius in pitch metres. */
   radiusM: number
+  /** Visual treatment for every ring around the formation. */
+  ringStyle: TrackedPlayerRingStyle
   /** Show calibrated distances for the N−1 visible consecutive connectors. */
   showDistance?: boolean
 }

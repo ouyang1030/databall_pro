@@ -5,6 +5,7 @@ import {
   feetOfTrack,
   hitTestPlayerAt,
   hitTestVisiblePlayerAt,
+  snapPointToVisiblePlayerFeet,
 } from './trackAnchor'
 import type {
   ArrowEffect,
@@ -45,6 +46,15 @@ describe('hitTestPlayerAt', () => {
   it('lets static snapshot tools pick an untracked visible player', () => {
     const detections = [player(undefined, [0.1, 0.1, 0.2, 0.4])]
     expect(hitTestVisiblePlayerAt(detections, [0.2, 0.3])?.cls).toBe('player')
+  })
+
+  it('snaps a static ring click to visible player feet without requiring a track', () => {
+    const detections = [player(undefined, [0.1, 0.1, 0.2, 0.4])]
+    expect(snapPointToVisiblePlayerFeet(detections, [0.2, 0.3])).toEqual([
+      0.2, 0.5,
+    ])
+    const grass: readonly [number, number] = [0.8, 0.8]
+    expect(snapPointToVisiblePlayerFeet(detections, grass)).toBe(grass)
   })
 })
 
@@ -101,6 +111,7 @@ describe('anchorEffectToFeet', () => {
       variant: 'ring',
       color: '#22d3ee',
       radiusM: 1.5,
+      ringStyle: 'rise-shadow',
     }
     const out = anchorEffectToFeet(spot, [0.5, 0.6]) as SpotlightEffect
     expect(out.center).toEqual([0.5, 0.6])

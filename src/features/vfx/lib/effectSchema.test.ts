@@ -161,6 +161,7 @@ describe('parseEffect — round-trip every kind', () => {
       ],
       pointTrackIds: [3, null, 9],
       color: '#ff0000',
+      fillStyle: 'striped',
       stroke: '#f00',
       strokeWidth: 2,
       shineColor: '#fff',
@@ -168,6 +169,24 @@ describe('parseEffect — round-trip every kind', () => {
       showArea: true,
     }
     expect(rt(e)).toEqual(e)
+  })
+
+  it('rejects an unknown Zone fill style', () => {
+    expect(
+      parseEffect({
+        id: 'z',
+        kind: 'zone',
+        points: [
+          [0, 0],
+          [1, 0],
+          [1, 1],
+        ],
+        color: '#ff0000',
+        fillStyle: 'checkerboard',
+        stroke: '#f00',
+        strokeWidth: 2,
+      })
+    ).toBeNull()
   })
 
   it('rejects the removed persisted Zone RGBA fill shape', () => {
@@ -231,6 +250,7 @@ describe('parseEffect — round-trip every kind', () => {
       kind: 'manMark',
       defenderTrackId: 4,
       attackerTrackId: 9,
+      ringStyle: 'radar-orbit',
       showDistance: true,
     }
     expect(rt(e)).toEqual(e)
@@ -245,6 +265,7 @@ describe('parseEffect — round-trip every kind', () => {
       tracking: false,
       defenderCenter: [0.2, 0.8],
       attackerCenter: [0.6, 0.75],
+      ringStyle: 'radar-orbit',
     }
     expect(rt(e)).toEqual(e)
   })
@@ -258,6 +279,10 @@ describe('parseEffect — round-trip every kind', () => {
       variant: 'beam',
       color: '#22d3ee',
       radiusM: 1.5,
+      ringStyle: 'radar-orbit',
+      trail: {
+        durationMs: 3000,
+      },
     }
     expect(rt(e)).toEqual(e)
   })
@@ -275,6 +300,71 @@ describe('parseEffect — round-trip every kind', () => {
     ).toBeNull()
   })
 
+  it('spotlight rejects an invalid trail window', () => {
+    expect(
+      parseEffect({
+        id: 'sp',
+        kind: 'spotlight',
+        center: [0.4, 0.8],
+        variant: 'ring',
+        color: '#fff',
+        radiusM: 1.5,
+        trail: { durationMs: 0 },
+      })
+    ).toBeNull()
+  })
+
+  it('spotlight rejects an unknown tracked-ring style', () => {
+    expect(
+      parseEffect({
+        id: 'sp',
+        kind: 'spotlight',
+        center: [0.4, 0.8],
+        variant: 'ring',
+        color: '#fff',
+        radiusM: 1.5,
+        ringStyle: 'future-style',
+      })
+    ).toBeNull()
+  })
+
+  it.each([
+    {
+      id: 'sp-missing-style',
+      kind: 'spotlight',
+      center: [0.4, 0.8],
+      variant: 'ring',
+      color: '#fff',
+      radiusM: 1.5,
+    },
+    {
+      id: 'lr-missing-style',
+      kind: 'linkedRings',
+      nodes: [{ center: [0.2, 0.5] }, { center: [0.8, 0.5] }],
+      color: '#fff',
+      radiusM: 1.5,
+    },
+    {
+      id: 'fa-missing-style',
+      kind: 'formationArea',
+      nodes: [
+        { center: [0.2, 0.5] },
+        { center: [0.5, 0.3] },
+        { center: [0.8, 0.5] },
+      ],
+      color: '#fff',
+      radiusM: 1.5,
+    },
+    {
+      id: 'mm-missing-style',
+      kind: 'manMark',
+      defenderTrackId: 1,
+      attackerTrackId: 2,
+    },
+  ])('rejects $kind without an explicit ring style', effect => {
+    expect(parseEffect(effect)).toBeNull()
+  })
+
   it('linked rings with mixed static + bound nodes', () => {
     const e: VfxEffect = {
       id: 'lr',
@@ -286,6 +376,7 @@ describe('parseEffect — round-trip every kind', () => {
       ],
       color: '#ef4444',
       radiusM: 1.5,
+      ringStyle: 'rise-shadow',
       showDistance: true,
     }
     expect(rt(e)).toEqual(e)
@@ -314,6 +405,7 @@ describe('parseEffect — round-trip every kind', () => {
       ],
       color: '#ef4444',
       radiusM: 1.5,
+      ringStyle: 'rise-shadow',
       showDistance: true,
     }
     expect(rt(e)).toEqual(e)

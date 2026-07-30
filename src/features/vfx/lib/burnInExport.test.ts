@@ -17,6 +17,7 @@ import { mkdir, writeFile } from '@tauri-apps/plugin-fs'
 import {
   BURN_IN_QUALITY_SETTINGS,
   burnInClipStem,
+  burnInDefaultOutputName,
   formatBurnInFrameName,
   getBurnInFrameCount,
   makeBurnInOverlayDir,
@@ -90,6 +91,21 @@ describe('burnInClipStem', () => {
     expect(burnInClipStem('')).toBe('clip')
     expect(burnInClipStem('/')).toBe('clip')
     expect(burnInClipStem('/path/.hidden')).toBe('clip')
+  })
+})
+
+describe('burnInDefaultOutputName', () => {
+  it('brands the suggested MP4 name with the databallpro suffix', () => {
+    expect(burnInDefaultOutputName('match-1.mp4')).toBe(
+      'match-1_databallpro.mp4'
+    )
+    expect(burnInDefaultOutputName('match.final.mov')).toBe(
+      'match.final_databallpro.mp4'
+    )
+  })
+
+  it('falls back to a usable clip name', () => {
+    expect(burnInDefaultOutputName('')).toBe('clip_databallpro.mp4')
   })
 })
 

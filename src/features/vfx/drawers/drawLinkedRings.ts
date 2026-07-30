@@ -1,19 +1,19 @@
 import type { Detection, LinkedRingNode, Vec2Norm } from '../types'
 import { isDynamicEffect } from '../lib/effectClassify'
+import {
+  trackedPlayerRingEntranceProgress,
+  trackedPlayerRingMotionMs,
+} from '../lib/trackedPlayerRing'
 import { feetOfTrack } from '../lib/trackAnchor'
 import type { DrawContext } from './types'
-import { groundRingRadiusPx, strokeGroundRing } from './groundRing'
+import { drawTrackedPlayerRing } from './drawTrackedPlayerRing'
 import type { EffectDrawer } from './types'
-import type { LinkedRingsEffect } from '../types'
+import type { LinkedRingsEffect, TrackedPlayerRingStyle } from '../types'
 import {
   consecutiveDistanceSegments,
   drawSegmentDistanceLabels,
 } from './drawSegmentDistanceLabels'
 import { DYNAMIC_METRIC_LABEL_SCALE } from './drawDistanceLabel'
-
-/** Connecting-line colour — white for contrast against grass and kit, matching
- *  the reference look (red rings joined by a white line). */
-const LINK_COLOR = 'rgba(255, 255, 255, 0.95)'
 
 /**
  * Resolve each node's on-screen anchor this frame. Static nodes stay at their
@@ -43,6 +43,8 @@ export interface ResolvedRingNode {
   center: Vec2Norm
   /** 0 means a bound track is unavailable past grace; 0–1 fades in grace. */
   opacity: number
+  /** Whether this ring is player-bound and should run the follow entrance. */
+  tracked: boolean
 }
 
 /** Resolve positions together with track availability. When an exact-time
@@ -55,17 +57,19 @@ export function resolveRingNodes(
   ) => { feet: Vec2Norm; opacity: number } | null
 ): ResolvedRingNode[] {
   return nodes.map(node => {
-    if (node.trackId === undefined) return { center: node.center, opacity: 1 }
+    if (node.trackId === undefined) {
+      return { center: node.center, opacity: 1, tracked: false }
+    }
     if (trackAnchorAt) {
       const anchor = trackAnchorAt(node.trackId)
       return anchor
-        ? { center: anchor.feet, opacity: anchor.opacity }
-        : { center: node.center, opacity: 0 }
+        ? { center: anchor.feet, opacity: anchor.opacity, tracked: true }
+        : { center: node.center, opacity: 0, tracked: true }
     }
     const feet = feetOfTrack(detections, node.trackId)
     return feet
-      ? { center: feet, opacity: 1 }
-      : { center: node.center, opacity: 0 }
+      ? { center: feet, opacity: 1, tracked: true }
+      : { center: node.center, opacity: 0, tracked: true }
   })
 }
 
@@ -79,10 +83,23 @@ export function strokeRingChain(
   nodes: readonly ResolvedRingNode[],
   color: string,
   radiusM: number,
-  dctx: DrawContext
+  dctx: DrawContext,
+  options: {
+    ringStyle: TrackedPlayerRingStyle
+    startMs?: number
+  }
 ): void {
   const { dims } = dctx
   if (nodes.length === 0) return
+  const tracked = nodes.some(node => node.tracked)
+  const entranceProgress = trackedPlayerRingEntranceProgress({
+    currentMs: dctx.currentMs,
+    startMs: options.startMs,
+    tracked,
+    revealElapsedMs: dctx.revealElapsedMs,
+    paused: dctx.video?.paused === true,
+    revealElapsedFromPresentation: dctx.revealElapsedFromPresentation,
+  })
   const pts = nodes.map(
     node => [node.center[0] * dims.width, node.center[1] * dims.height] as const
   )
@@ -98,7 +115,7 @@ export function strokeRingChain(
       if (!a || !b || opacity <= 0) continue
       ctx.save()
       ctx.globalAlpha *= opacity
-      ctx.strokeStyle = LINK_COLOR
+      ctx.strokeStyle = color
       ctx.lineWidth = 3
       ctx.lineJoin = 'round'
       ctx.lineCap = 'round'
@@ -112,17 +129,25 @@ export function strokeRingChain(
     }
   }
 
-  nodes.forEach((node, i) => {
+  nodes.forEach(node => {
     if (node.opacity <= 0) return
-    const [x, y] = pts[i] ?? [0, 0]
     ctx.save()
     ctx.globalAlpha *= node.opacity
-    strokeGroundRing(
+    drawTrackedPlayerRing(
       ctx,
-      x,
-      y,
-      groundRingRadiusPx(node.center, radiusM, dctx),
-      color
+      {
+        center: node.center,
+        radiusM,
+        color,
+        style: options.ringStyle,
+        entranceProgress,
+        motionMs: trackedPlayerRingMotionMs(
+          dctx.currentMs,
+          options.startMs,
+          node.tracked
+        ),
+      },
+      dctx
     )
     ctx.restore()
   })
@@ -142,7 +167,10 @@ export const drawLinkedRings: EffectDrawer<LinkedRingsEffect> = (
     dctx.detections,
     dctx.trackAnchorAt
   )
-  strokeRingChain(ctx, nodes, effect.color, effect.radiusM, dctx)
+  strokeRingChain(ctx, nodes, effect.color, effect.radiusM, dctx, {
+    ringStyle: effect.ringStyle,
+    startMs: effect.startMs,
+  })
   if (effect.showDistance) {
     drawSegmentDistanceLabels(ctx, consecutiveDistanceSegments(nodes), dctx, {
       labelScale: isDynamicEffect(effect) ? DYNAMIC_METRIC_LABEL_SCALE : 1,

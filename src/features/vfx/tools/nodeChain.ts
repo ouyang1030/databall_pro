@@ -3,7 +3,7 @@
  * (Linked Rings, Formation Area).
  *
  * Both tools answer "did the user click me?" the same way — near a node centre
- * or near a connecting segment — and both draw the same square handles when
+ * or near a connecting segment — and both draw the same circular handles when
  * selected. Keeping one copy means a change to the grab radius or the handle
  * size cannot land on one tool and not the other, which would read as one of
  * them being broken.
@@ -12,10 +12,13 @@
 import type { VideoOverlayDimensions } from '../components/VideoOverlay'
 import { pointToSegmentDistance, toPixel } from '../lib/hitTest'
 import type { Vec2Norm } from '../types'
-import { OUTLINE_COLOR } from './selectionStyle'
+import {
+  ADJUSTMENT_HANDLE_RADIUS_PX,
+  drawAdjustmentHandle,
+} from './selectionStyle'
 
-/** Half-size (px) of the square handle drawn at each node when selected. */
-export const NODE_HANDLE_HALF_PX = 5
+/** Compact visible radius; the independent grab radius stays forgiving. */
+export const NODE_HANDLE_RADIUS_PX = ADJUSTMENT_HANDLE_RADIUS_PX
 
 /** Grab radius (px) around a node centre, before the caller's tolerance. */
 const NODE_GRAB_RADIUS_PX = 14
@@ -52,22 +55,17 @@ export function nodeChainHitTest(
   return false
 }
 
-/** Draws the square handle every node of a selected chain shows. */
+/** Draws the compact circular handle every node of a selected chain shows. */
 export function drawNodeHandles(
   ctx: CanvasRenderingContext2D,
   centers: readonly Vec2Norm[],
   dims: VideoOverlayDimensions
 ): void {
   ctx.save()
-  ctx.strokeStyle = OUTLINE_COLOR
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.9)'
-  ctx.lineWidth = 1.5
-  const size = NODE_HANDLE_HALF_PX * 2
   for (const c of centers) {
     const x = c[0] * dims.width
     const y = c[1] * dims.height
-    ctx.fillRect(x - NODE_HANDLE_HALF_PX, y - NODE_HANDLE_HALF_PX, size, size)
-    ctx.strokeRect(x - NODE_HANDLE_HALF_PX, y - NODE_HANDLE_HALF_PX, size, size)
+    drawAdjustmentHandle(ctx, x, y)
   }
   ctx.restore()
 }

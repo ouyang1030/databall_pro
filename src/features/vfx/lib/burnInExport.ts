@@ -115,6 +115,13 @@ export function burnInClipStem(clipPath: string): string {
   return stem.length > 0 ? stem : 'clip'
 }
 
+/** Suggested user-facing MP4 name for a completed Databallpro VFX export. */
+export function burnInDefaultOutputName(clipName: string): string {
+  const base = clipName.split(/[\\/]/).pop() ?? ''
+  const stem = base.replace(/\.[^.]+$/, '')
+  return `${stem.length > 0 ? stem : 'clip'}_databallpro.mp4`
+}
+
 export async function makeBurnInOverlayDir(
   projectDir: string,
   clipPath: string

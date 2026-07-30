@@ -6,6 +6,8 @@ import { DEFAULT_ARROW_WIDTH } from '../lib/arrowStyle'
 import { isDynamicEffect } from '../lib/effectClassify'
 import { translateEffect } from '../lib/moveEffect'
 import { holdAtSourceMs, normalizeHolds } from '../lib/presentationTime'
+import { DEFAULT_SPOTLIGHT_TRAIL_DURATION_MS } from '../lib/spotlightTrail'
+import { DEFAULT_TRACKED_PLAYER_RING_STYLE } from '../lib/trackedPlayerRing'
 import type {
   ArrowEffect,
   ArrowHead,
@@ -15,11 +17,13 @@ import type {
   LinkedRingsEffect,
   ManMarkEffect,
   ShineSpec,
+  TrackedPlayerRingStyle,
   Vec2Norm,
   VfxEffect,
   VfxToolKind,
   VisionConeEffect,
   ZoneEffect,
+  ZoneFillStyle,
 } from '../types'
 
 /**
@@ -162,6 +166,8 @@ export interface VfxDefaults {
   zone: {
     /** Base `#rrggbb` fill colour, rendered at the fixed tactical-area alpha. */
     color: string
+    /** Uniform fill or alternating transparent / coloured vertical bands. */
+    fillStyle: ZoneFillStyle
     /** Independent opaque perimeter colour. */
     strokeColor: string
     /** Independent forced clockwise-shine colour. */
@@ -172,6 +178,8 @@ export interface VfxDefaults {
     showArea: boolean
   }
   magnifier: {
+    /** Independently remembered border colour. */
+    color: string
     /** Circle radius as a fraction of overlay `min(w,h)`. */
     radius: number
     /** Source-pixel multiplier. `2` = double size. */
@@ -188,6 +196,8 @@ export interface VfxDefaults {
   formationArea: {
     /** Base `#rrggbb` colour — ring/line opaque, fill uses fixed 40% alpha. */
     color: string
+    /** Visual treatment for new formation rings. */
+    ringStyle: TrackedPlayerRingStyle
     /** Calibrated N−1 connector labels for new formation areas. */
     showDistance: boolean
   }
@@ -206,14 +216,28 @@ export interface VfxDefaults {
     variant: 'ring' | 'beam'
     /** Ring radius in pitch metres (perspective-projected when calibrated). */
     radiusM: number
+    /** Independently remembered Halo / Spotlight colours. */
+    color: Record<'ring' | 'beam', string>
+    /** Independently remembered ring style ids. */
+    ringStyle: Record<'ring' | 'beam', TrackedPlayerRingStyle>
+    /** Per-variant trail defaults: Halo (`ring`) and Spotlight (`beam`). */
+    trailEnabled: Record<'ring' | 'beam', boolean>
+    /** Remembered source-time history window for new trails. */
+    trailDurationMs: number
   }
   linkedRings: {
+    /** Ring and connector colour for new chains. */
+    color: string
+    /** Visual treatment for new chain rings. */
+    ringStyle: TrackedPlayerRingStyle
     /** Per-node ring radius in pitch metres. */
     radiusM: number
     /** Calibrated N−1 connector labels for new ring chains. */
     showDistance: boolean
   }
   manMark: {
+    /** Visual treatment for both role-coloured rings. */
+    ringStyle: TrackedPlayerRingStyle
     /** Calibrated defender-to-attacker label for new man markings. */
     showDistance: boolean
   }
@@ -328,6 +352,17 @@ interface VfxActions {
   /** Seed the next spotlight's look — 'ring' (Halo tile) or 'beam' (Spotlight
    *  tile), which share the one `spotlight` tool. */
   setSpotlightVariant: (variant: 'ring' | 'beam') => void
+  /** Patch remembered Halo / Spotlight appearance defaults. */
+  setSpotlightDefault: (patch: Partial<VfxDefaults['spotlight']>) => void
+  /** Remember Trail independently for the Halo or Spotlight tile. */
+  setSpotlightTrailEnabled: (variant: 'ring' | 'beam', enabled: boolean) => void
+  /** Remember Halo and Spotlight colours independently. */
+  setSpotlightColor: (variant: 'ring' | 'beam', color: string) => void
+  /** Seed a ring style without coupling the two spotlight variants. */
+  setSpotlightRingStyle: (
+    variant: 'ring' | 'beam',
+    style: TrackedPlayerRingStyle
+  ) => void
   /** Select which shape the `arrow` tool draws next (straight / dribble). */
   setActiveArrowShape: (shape: 'straight' | 'dribble') => void
   /** Patch one arrow shape's remembered preferences (colour / width / head /
@@ -339,6 +374,8 @@ interface VfxActions {
   setFreeFormDefault: (patch: Partial<VfxDefaults['freeForm']>) => void
   setTimerDefault: (patch: Partial<VfxDefaults['timer']>) => void
   setTextDefault: (patch: Partial<VfxDefaults['text']>) => void
+  /** Patch the Magnifier remembered border colour / geometry. */
+  setMagnifierDefault: (patch: Partial<VfxDefaults['magnifier']>) => void
   /** Patch the Zone remembered colours and measurement options. */
   setZoneDefault: (patch: Partial<VfxDefaults['zone']>) => void
   /** Patch the Formation Area remembered colour and measurement option. */
@@ -397,28 +434,48 @@ const initialState: VfxState = {
       showDistance: false,
     },
     freeForm: { color: '#facc15', width: DEFAULT_ARROW_WIDTH },
-    timer: { color: '#facc15', fontSize: 28 },
-    text: { color: '#facc15', fontSize: 28 },
+    timer: { color: '#facc15', fontSize: 24 },
+    text: { color: '#facc15', fontSize: 24 },
     zone: {
       color: '#facc15',
+      fillStyle: 'solid',
       strokeColor: '#ef4444',
       shineColor: '#ffffff',
       showDistance: false,
       showArea: false,
     },
-    magnifier: { radius: 0.12, zoom: 2 },
+    magnifier: { color: '#facc15', radius: 0.12, zoom: 2 },
     arrow3d: { shaftWidthM: 0.6 },
     arc3d: { arcHeightM: 5 },
     formationArea: {
-      color: '#facc15',
+      color: '#ef4444',
+      ringStyle: DEFAULT_TRACKED_PLAYER_RING_STYLE,
       showDistance: false,
     },
     // Thin + red by default (matches the reference offside/defensive line look).
     terrainLine: { color: '#ef4444', width: 2 },
     visionCone: { color: '#ef4444' },
-    spotlight: { variant: 'ring', radiusM: 1.5 },
-    linkedRings: { radiusM: 1.5, showDistance: false },
-    manMark: { showDistance: false },
+    spotlight: {
+      variant: 'ring',
+      radiusM: 1.5,
+      color: { ring: '#ef4444', beam: '#ef4444' },
+      ringStyle: {
+        ring: DEFAULT_TRACKED_PLAYER_RING_STYLE,
+        beam: DEFAULT_TRACKED_PLAYER_RING_STYLE,
+      },
+      trailEnabled: { ring: false, beam: false },
+      trailDurationMs: DEFAULT_SPOTLIGHT_TRAIL_DURATION_MS,
+    },
+    linkedRings: {
+      color: '#ef4444',
+      ringStyle: DEFAULT_TRACKED_PLAYER_RING_STYLE,
+      radiusM: 1.5,
+      showDistance: false,
+    },
+    manMark: {
+      ringStyle: DEFAULT_TRACKED_PLAYER_RING_STYLE,
+      showDistance: false,
+    },
     defaultHoldMs: 3000,
   },
 }
@@ -807,6 +864,7 @@ export const useVfxStore = create<VfxState & VfxActions>()(
             ...(fieldOk ? { pointsField: [...pointsField] } : {}),
             ...(target ? { holdId: target.id } : {}),
             color: s.defaults.zone.color,
+            fillStyle: s.defaults.zone.fillStyle,
             stroke: colorWithAlpha(s.defaults.zone.strokeColor, 0.95),
             strokeWidth: 2,
             shineColor: s.defaults.zone.shineColor,
@@ -859,8 +917,9 @@ export const useVfxStore = create<VfxState & VfxActions>()(
             nodes,
             ...(target ? { holdId: target.id } : {}),
             ...(startMs !== undefined ? { startMs } : {}),
-            color: s.defaults.color,
+            color: s.defaults.linkedRings.color,
             radiusM: s.defaults.linkedRings.radiusM,
+            ringStyle: s.defaults.linkedRings.ringStyle,
             ...(s.defaults.linkedRings.showDistance
               ? { showDistance: true }
               : {}),
@@ -895,6 +954,7 @@ export const useVfxStore = create<VfxState & VfxActions>()(
             ...(startMs !== undefined ? { startMs } : {}),
             color: s.defaults.formationArea.color,
             radiusM: s.defaults.linkedRings.radiusM,
+            ringStyle: s.defaults.formationArea.ringStyle,
             ...(s.defaults.formationArea.showDistance
               ? { showDistance: true }
               : {}),
@@ -964,6 +1024,49 @@ export const useVfxStore = create<VfxState & VfxActions>()(
             spotlight: { ...s.defaults.spotlight, variant },
           },
         })),
+      setSpotlightDefault: patch =>
+        set(s => ({
+          defaults: {
+            ...s.defaults,
+            spotlight: { ...s.defaults.spotlight, ...patch },
+          },
+        })),
+      setSpotlightTrailEnabled: (variant, enabled) =>
+        set(s => ({
+          defaults: {
+            ...s.defaults,
+            spotlight: {
+              ...s.defaults.spotlight,
+              trailEnabled: {
+                ...s.defaults.spotlight.trailEnabled,
+                [variant]: enabled,
+              },
+            },
+          },
+        })),
+      setSpotlightColor: (variant, color) =>
+        set(s => ({
+          defaults: {
+            ...s.defaults,
+            spotlight: {
+              ...s.defaults.spotlight,
+              color: { ...s.defaults.spotlight.color, [variant]: color },
+            },
+          },
+        })),
+      setSpotlightRingStyle: (variant, style) =>
+        set(s => ({
+          defaults: {
+            ...s.defaults,
+            spotlight: {
+              ...s.defaults.spotlight,
+              ringStyle: {
+                ...s.defaults.spotlight.ringStyle,
+                [variant]: style,
+              },
+            },
+          },
+        })),
       setActiveArrowShape: shape => set({ activeArrowShape: shape }),
       setArrowDefault: (shape, patch) =>
         set(s => ({
@@ -991,6 +1094,13 @@ export const useVfxStore = create<VfxState & VfxActions>()(
           defaults: {
             ...s.defaults,
             text: { ...s.defaults.text, ...patch },
+          },
+        })),
+      setMagnifierDefault: patch =>
+        set(s => ({
+          defaults: {
+            ...s.defaults,
+            magnifier: { ...s.defaults.magnifier, ...patch },
           },
         })),
       setZoneDefault: patch =>

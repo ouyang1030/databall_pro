@@ -85,6 +85,7 @@ const manMark: ManMarkEffect = {
   kind: 'manMark',
   defenderTrackId: 1,
   attackerTrackId: 2,
+  ringStyle: 'rise-shadow',
 }
 
 const spotlight = (extra: Partial<SpotlightEffect> = {}): SpotlightEffect => ({
@@ -94,6 +95,7 @@ const spotlight = (extra: Partial<SpotlightEffect> = {}): SpotlightEffect => ({
   variant: 'ring',
   color: '#22d3ee',
   radiusM: 1.5,
+  ringStyle: 'rise-shadow',
   ...extra,
 })
 
@@ -191,6 +193,7 @@ describe('isTrackableEffect', () => {
       nodes: [{ center: [0.2, 0.5] }, { center: [0.8, 0.5] }],
       color: '#fff',
       radiusM: 1.5,
+      ringStyle: 'rise-shadow',
     }
     expect(isTrackableEffect(linked)).toBe(false)
     // Static chain → static; a single bound node makes the whole thing dynamic.

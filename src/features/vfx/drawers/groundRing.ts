@@ -16,8 +16,8 @@ export const RING_FORESHORTEN = 0.35
  * the normalized `center`. Perspective-correct through the per-clip calibration
  * (`localGroundScale` → canvas px/metre at that point) so a ring near the camera
  * is big and one far away small; falls back to a fixed screen fraction that
- * still scales with `radiusM` when the clip is uncalibrated. Shared by the
- * spotlight and linked-rings drawers so their rings match.
+ * still scales with `radiusM` when the clip is uncalibrated. Reused by both
+ * legacy/simple ground rings and the extensible tracked-player ring dispatcher.
  */
 export function groundRingRadiusPx(
   center: Vec2Norm,

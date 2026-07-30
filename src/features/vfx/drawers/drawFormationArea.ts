@@ -9,6 +9,7 @@ import {
 import { DYNAMIC_METRIC_LABEL_SCALE } from './drawDistanceLabel'
 import { colorWithAlpha } from '../lib/hexColor'
 import { TACTICAL_AREA_FILL_ALPHA } from '../lib/tacticalAreaStyle'
+import { revealPolygonFromCenter } from './reveal'
 
 /**
  * Formation area — a linked-ring chain (ring at each node + connecting line)
@@ -31,12 +32,16 @@ export const drawFormationArea: EffectDrawer<FormationAreaEffect> = (
 
   const resolvedOpacity = Math.min(...nodes.map(node => node.opacity))
   if (nodes.length >= 3 && resolvedOpacity > 0) {
+    const fillPoints = revealPolygonFromCenter(
+      nodes.map(node => node.center),
+      dctx.reveal ?? 1
+    )
     ctx.save()
     ctx.globalAlpha *= resolvedOpacity
     ctx.beginPath()
-    nodes.forEach((node, i) => {
-      const x = node.center[0] * dims.width
-      const y = node.center[1] * dims.height
+    fillPoints.forEach((point, i) => {
+      const x = point[0] * dims.width
+      const y = point[1] * dims.height
       if (i === 0) ctx.moveTo(x, y)
       else ctx.lineTo(x, y)
     })
@@ -46,7 +51,10 @@ export const drawFormationArea: EffectDrawer<FormationAreaEffect> = (
     ctx.restore()
   }
 
-  strokeRingChain(ctx, nodes, effect.color, effect.radiusM, dctx)
+  strokeRingChain(ctx, nodes, effect.color, effect.radiusM, dctx, {
+    ringStyle: effect.ringStyle,
+    startMs: effect.startMs,
+  })
   if (effect.showDistance) {
     drawSegmentDistanceLabels(ctx, consecutiveDistanceSegments(nodes), dctx, {
       labelScale: isDynamicEffect(effect) ? DYNAMIC_METRIC_LABEL_SCALE : 1,

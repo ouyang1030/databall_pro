@@ -12,20 +12,44 @@ beforeEach(() => {
       straight: { ...state.defaults.straight, showDistance: false },
       dribble: { ...state.defaults.dribble, showDistance: false },
       lob: { ...state.defaults.lob, showDistance: false },
-      linkedRings: { ...state.defaults.linkedRings, showDistance: false },
+      spotlight: {
+        ...state.defaults.spotlight,
+        variant: 'ring',
+        color: { ring: '#ef4444', beam: '#ef4444' },
+        ringStyle: { ring: 'rise-shadow', beam: 'rise-shadow' },
+        trailEnabled: { ring: false, beam: false },
+      },
+      linkedRings: {
+        ...state.defaults.linkedRings,
+        color: '#ef4444',
+        ringStyle: 'rise-shadow',
+        showDistance: false,
+      },
       formationArea: {
         ...state.defaults.formationArea,
+        color: '#ef4444',
+        ringStyle: 'rise-shadow',
         showDistance: false,
+      },
+      magnifier: {
+        ...state.defaults.magnifier,
+        color: '#facc15',
+        zoom: 2,
       },
       zone: {
         ...state.defaults.zone,
+        fillStyle: 'solid',
         showDistance: false,
         showArea: false,
       },
-      manMark: { ...state.defaults.manMark, showDistance: false },
+      manMark: {
+        ...state.defaults.manMark,
+        ringStyle: 'rise-shadow',
+        showDistance: false,
+      },
       freeForm: { color: '#facc15', width: 4 },
-      timer: { color: '#facc15', fontSize: 28 },
-      text: { color: '#facc15', fontSize: 28 },
+      timer: { color: '#facc15', fontSize: 24 },
+      text: { color: '#facc15', fontSize: 24 },
     },
   }))
 })
@@ -117,12 +141,12 @@ describe('RightPanel Basic tool properties', () => {
     expect(screen.getByText('Text size')).toBeInTheDocument()
 
     fireEvent.click(screen.getByLabelText('#3b82f6'))
-    fireEvent.click(screen.getByRole('button', { name: '36px' }))
+    fireEvent.click(screen.getByRole('button', { name: '32px' }))
 
     expect(useVfxStore.getState().selectedTool).toBe('timer')
     expect(useVfxStore.getState().defaults.timer).toEqual({
       color: '#3b82f6',
-      fontSize: 36,
+      fontSize: 32,
     })
   })
 
@@ -134,19 +158,125 @@ describe('RightPanel Basic tool properties', () => {
     expect(screen.getByText('Small')).toBeInTheDocument()
     expect(screen.getByText('Medium')).toBeInTheDocument()
     expect(screen.getByText('Large')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '16px' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '24px' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '32px' })).toBeInTheDocument()
 
     fireEvent.click(screen.getByLabelText('#ef4444'))
-    fireEvent.click(screen.getByRole('button', { name: '20px' }))
+    fireEvent.click(screen.getByRole('button', { name: '16px' }))
 
     expect(useVfxStore.getState().selectedTool).toBe('text')
     expect(useVfxStore.getState().defaults.text).toEqual({
       color: '#ef4444',
-      fontSize: 20,
+      fontSize: 16,
     })
     expect(useVfxStore.getState().defaults.timer).toEqual({
       color: '#facc15',
-      fontSize: 28,
+      fontSize: 24,
     })
+  })
+
+  it('configures independent three-second Halo / Spotlight trail defaults', () => {
+    render(<RightPanel />)
+
+    fireEvent.click(screen.getByTitle('Halo'))
+    expect(screen.getByText('Show the previous 3 seconds')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: '#27272a' })
+    ).not.toBeInTheDocument()
+    const trailSwitch = screen.getByRole('switch', { name: 'Trail' })
+    fireEvent.click(trailSwitch)
+
+    expect(useVfxStore.getState().selectedTool).toBe('spotlight')
+    expect(useVfxStore.getState().defaults.spotlight).toMatchObject({
+      variant: 'ring',
+      trailEnabled: { ring: true, beam: false },
+      trailDurationMs: 3000,
+    })
+    expect(trailSwitch).toHaveClass('data-[state=checked]:bg-sky-500')
+
+    fireEvent.click(screen.getByTitle('Spotlight'))
+    expect(screen.getByRole('switch', { name: 'Trail' })).not.toBeChecked()
+  })
+
+  it('remembers ring-tool colours independently', () => {
+    render(<RightPanel />)
+
+    fireEvent.click(screen.getByTitle('Halo'))
+    fireEvent.click(screen.getByLabelText('#ffffff'))
+
+    fireEvent.click(screen.getByTitle('Spotlight'))
+    fireEvent.click(screen.getByLabelText('#3b82f6'))
+
+    fireEvent.click(screen.getByTitle('Linked rings'))
+    fireEvent.click(screen.getByLabelText('#22c55e'))
+
+    fireEvent.click(screen.getByTitle('Formation area'))
+    fireEvent.click(screen.getByLabelText('#a855f7'))
+
+    const defaults = useVfxStore.getState().defaults
+    expect(defaults.spotlight.color).toEqual({
+      ring: '#ffffff',
+      beam: '#3b82f6',
+    })
+    expect(defaults.linkedRings.color).toBe('#22c55e')
+    expect(defaults.formationArea.color).toBe('#a855f7')
+  })
+
+  it('shows ring style first and remembers it for all five ring tools', () => {
+    render(<RightPanel />)
+
+    for (const title of [
+      'Halo',
+      'Spotlight',
+      'Linked rings',
+      'Man-marking',
+      'Formation area',
+    ]) {
+      fireEvent.click(screen.getByTitle(title))
+      const styleLabel = screen.getByText('Ring style')
+      const nextLabel =
+        title === 'Man-marking'
+          ? screen.getByText('Show distance')
+          : screen.getByText('Color')
+      expect(
+        styleLabel.compareDocumentPosition(nextLabel) &
+          Node.DOCUMENT_POSITION_FOLLOWING
+      ).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: 'Radar' }))
+    }
+
+    const defaults = useVfxStore.getState().defaults
+    expect(defaults.spotlight.ringStyle).toEqual({
+      ring: 'radar-orbit',
+      beam: 'radar-orbit',
+    })
+    expect(defaults.linkedRings.ringStyle).toBe('radar-orbit')
+    expect(defaults.manMark.ringStyle).toBe('radar-orbit')
+    expect(defaults.formationArea.ringStyle).toBe('radar-orbit')
+  })
+
+  it('remembers Magnifier colour and zoom without changing lens size', () => {
+    render(<RightPanel />)
+
+    fireEvent.click(screen.getByTitle('Magnifier'))
+    const colorLabel = screen.getByText('Color')
+    const zoomLabel = screen.getByText('Magnifier zoom')
+    expect(
+      colorLabel.compareDocumentPosition(zoomLabel) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+    const blue = screen.getByLabelText('#3b82f6')
+    fireEvent.click(blue)
+    fireEvent.click(screen.getByRole('button', { name: 'Large 3×' }))
+
+    const defaults = useVfxStore.getState().defaults
+    expect(defaults.magnifier.color).toBe('#3b82f6')
+    expect(defaults.magnifier.zoom).toBe(3)
+    expect(defaults.magnifier.radius).toBe(0.12)
+    expect(defaults.color).toBe('#facc15')
+    expect(blue).toHaveAttribute('aria-pressed', 'true')
+    expect(blue).toHaveClass('ring-sky-400')
   })
 
   it('keeps Terrain Line thin and removes its stroke-width control', () => {
@@ -163,6 +293,31 @@ describe('RightPanel Basic tool properties', () => {
     render(<RightPanel />)
 
     fireEvent.click(screen.getByTitle('Zone'))
+    const fillStyleRow = screen.getByText('Fill style')
+    const fillColorRow = screen.getByText('Fill color')
+    expect(fillStyleRow.parentElement).toHaveClass('space-y-1.5')
+    expect(fillStyleRow.nextElementSibling).toHaveClass(
+      'grid',
+      'grid-cols-2',
+      'gap-1.5'
+    )
+    expect(
+      fillStyleRow.compareDocumentPosition(fillColorRow) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+    const stripedButton = screen.getByRole('button', { name: 'Striped' })
+    expect(stripedButton.querySelector('svg')).toHaveClass('h-6', 'w-6')
+    expect(stripedButton.querySelector('svg > rect')).toHaveAttribute(
+      'width',
+      '18'
+    )
+    expect(screen.getByText('Striped')).toBeInTheDocument()
+    fireEvent.click(stripedButton)
+    expect(stripedButton).toHaveClass(
+      'border-sky-500/60',
+      'bg-sky-500/10',
+      'text-sky-200'
+    )
     const borderRow = screen.getByText('Border color').parentElement
     const shineRow = screen.getByText('Shine color').parentElement
     if (!borderRow || !shineRow) throw new Error('Missing Zone colour rows')
@@ -173,6 +328,7 @@ describe('RightPanel Basic tool properties', () => {
     fireEvent.click(areaSwitch)
 
     expect(screen.queryByText('Fill opacity')).not.toBeInTheDocument()
+    expect(useVfxStore.getState().defaults.zone.fillStyle).toBe('striped')
     expect(useVfxStore.getState().defaults.zone.strokeColor).toBe('#3b82f6')
     expect(useVfxStore.getState().defaults.zone.shineColor).toBe('#a855f7')
     expect(useVfxStore.getState().defaults.zone.showDistance).toBe(true)

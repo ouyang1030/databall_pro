@@ -22,6 +22,7 @@ import type { VideoOverlayDimensions } from '../components/VideoOverlay'
 import type { FieldCalibration } from '@/lib/bindings'
 import type { Detection, VfxEffect } from '../types'
 import type { TrackFollowAnchor } from '../lib/trackFollow'
+import type { SpotlightTrailSegment } from '../lib/spotlightTrail'
 
 export interface DrawContext {
   /** Canvas dimensions + DPR. */
@@ -64,12 +65,31 @@ export interface DrawContext {
    * where callers fall back to `detections`.
    */
   trackAnchorAt?: (trackId: number) => TrackFollowAnchor | null
+  /**
+   * Resolve a followed player's bounded past path into current-canvas pixels.
+   * Supplied by the panel so the drawer stays agnostic to detection buffering
+   * and time-varying calibration.
+   */
+  trackTrailAt?: (
+    trackId: number,
+    durationMs: number
+  ) => readonly SpotlightTrailSegment[]
   /** Progressive draw-in fraction [0,1] for line-shaped effects (arrow, lob
    *  arc, carpet arrow): the effect is drawn only up to this
    *  fraction of its path so it *grows* from tail to tip when it first appears.
    *  Absent / `>= 1` = fully drawn — the default for previews, export, and
    *  effects whose grow-in has finished. See `drawers/reveal.ts`. */
   reveal?: number
+  /**
+   * Raw time since the effect became visible. Interactive preview supplies a
+   * wall clock; burn-in export supplies presentation elapsed time. Specialized
+   * effects map it to their own duration (for example 900 ms player rings
+   * versus the standard 450 ms shape reveal).
+   */
+  revealElapsedMs?: number
+  /** Export uses presentation elapsed time so a static entrance can advance
+   * inside a freeze hold even though `currentMs` remains frozen. */
+  revealElapsedFromPresentation?: boolean
 }
 
 /** The source resolution the homography lives in: the explicit `source`

@@ -14,6 +14,7 @@ describe('EffectActionToolbar Man Marking', () => {
       tracking: false,
       defenderCenter: [0.3, 0.8],
       attackerCenter: [0.6, 0.75],
+      ringStyle: 'rise-shadow',
     }
 
     render(

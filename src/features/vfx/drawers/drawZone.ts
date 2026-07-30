@@ -1,7 +1,7 @@
 import i18n from '@/i18n/config'
 
 import type { VideoOverlayDimensions } from '../components/VideoOverlay'
-import type { Vec2Norm, ZoneEffect } from '../types'
+import type { Vec2Norm, ZoneEffect, ZoneFillStyle } from '../types'
 import { isDynamicEffect } from '../lib/effectClassify'
 import { fieldMToCanvas, type Homography } from '../lib/projection'
 import {
@@ -23,12 +23,23 @@ import {
 } from './drawDistanceLabel'
 import { colorWithAlpha } from '../lib/hexColor'
 import { TACTICAL_AREA_FILL_ALPHA } from '../lib/tacticalAreaStyle'
+import { revealPolygonFromCenter } from './reveal'
 
 export interface ZoneStroke {
   points: readonly Vec2Norm[]
+  /** Optional transient fill geometry; border always uses `points`. */
+  fillPoints?: readonly Vec2Norm[]
   fill: string
+  fillStyle?: ZoneFillStyle
   stroke: string
   strokeWidth: number
+}
+
+export interface ZoneStripeRect {
+  x: number
+  y: number
+  width: number
+  height: number
 }
 
 export interface ResolvedZoneVertices {
@@ -137,7 +148,9 @@ export const drawZone: EffectDrawer<ZoneEffect> = (ctx, effect, dctx) => {
     ctx,
     {
       points,
+      fillPoints: revealPolygonFromCenter(points, dctx.reveal ?? 1),
       fill: colorWithAlpha(effect.color, TACTICAL_AREA_FILL_ALPHA),
+      fillStyle: effect.fillStyle ?? 'solid',
       stroke: effect.stroke,
       strokeWidth: effect.strokeWidth,
     },
@@ -213,6 +226,42 @@ export const drawZone: EffectDrawer<ZoneEffect> = (ctx, effect, dctx) => {
   ctx.restore()
 }
 
+/** Screen-space coloured halves of an alternating vertical stripe pattern.
+ * The untouched halves remain transparent so the video shows through. */
+export function zoneStripeRects(
+  points: readonly Vec2Norm[],
+  dims: VideoOverlayDimensions
+): ZoneStripeRect[] {
+  if (points.length < 3) return []
+
+  const pixels = points.map(
+    point => [point[0] * dims.width, point[1] * dims.height] as const
+  )
+  const minX = Math.min(...pixels.map(point => point[0]))
+  const maxX = Math.max(...pixels.map(point => point[0]))
+  const minY = Math.min(...pixels.map(point => point[1]))
+  const maxY = Math.max(...pixels.map(point => point[1]))
+  if (maxX <= minX || maxY <= minY) return []
+
+  const bandWidth = Math.max(12, Math.min(24, dims.width * 0.02))
+  const pairWidth = bandWidth * 2
+  const firstBandX = Math.floor(minX / pairWidth) * pairWidth
+  const rects: ZoneStripeRect[] = []
+  for (let x = firstBandX; x < maxX; x += pairWidth) {
+    const left = Math.max(x, minX)
+    const right = Math.min(x + bandWidth, maxX)
+    if (right > left) {
+      rects.push({
+        x: left,
+        y: minY,
+        width: right - left,
+        height: maxY - minY,
+      })
+    }
+  }
+  return rects
+}
+
 /**
  * Filled polygon for tactical area highlights (pressing zone, defensive
  * line, etc.). Fill is only drawn once the polygon has ≥ 3 vertices — the
@@ -226,25 +275,44 @@ export function strokeZone(
   if (zone.points.length === 0) return
 
   ctx.save()
+  const fillPoints = zone.fillPoints ?? zone.points
+  if (fillPoints.length >= 3) {
+    traceZonePath(ctx, fillPoints, dims, true)
+    ctx.fillStyle = zone.fill
+    if ((zone.fillStyle ?? 'solid') === 'striped') {
+      ctx.save()
+      ctx.clip()
+      for (const rect of zoneStripeRects(fillPoints, dims)) {
+        ctx.fillRect(rect.x, rect.y, rect.width, rect.height)
+      }
+      ctx.restore()
+    } else {
+      ctx.fill()
+    }
+  }
+
+  traceZonePath(ctx, zone.points, dims, zone.points.length >= 3)
+  ctx.strokeStyle = zone.stroke
+  ctx.lineWidth = zone.strokeWidth
+  ctx.lineJoin = 'round'
+  ctx.stroke()
+  ctx.restore()
+}
+
+function traceZonePath(
+  ctx: CanvasRenderingContext2D,
+  points: readonly Vec2Norm[],
+  dims: VideoOverlayDimensions,
+  close: boolean
+): void {
   ctx.beginPath()
-  for (let i = 0; i < zone.points.length; i++) {
-    const point = zone.points[i]
+  for (let i = 0; i < points.length; i++) {
+    const point = points[i]
     if (!point) continue
     const x = point[0] * dims.width
     const y = point[1] * dims.height
     if (i === 0) ctx.moveTo(x, y)
     else ctx.lineTo(x, y)
   }
-
-  if (zone.points.length >= 3) {
-    ctx.closePath()
-    ctx.fillStyle = zone.fill
-    ctx.fill()
-  }
-
-  ctx.strokeStyle = zone.stroke
-  ctx.lineWidth = zone.strokeWidth
-  ctx.lineJoin = 'round'
-  ctx.stroke()
-  ctx.restore()
+  if (close) ctx.closePath()
 }

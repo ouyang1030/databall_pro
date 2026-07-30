@@ -228,6 +228,7 @@ describe('effectBoundsPx', () => {
           tracking: false,
           defenderCenter: [0.2, 0.8],
           attackerCenter: [0.6, 0.75],
+          ringStyle: 'rise-shadow',
         },
         dims
       )

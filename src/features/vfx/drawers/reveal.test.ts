@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  MAX_REVEAL_DURATION_MS,
   REVEAL_DURATION_MS,
   anyRevealInProgress,
+  revealPolygonFromCenter,
   revealProgress,
 } from './reveal'
 
@@ -31,6 +33,13 @@ describe('revealProgress', () => {
       prev = p
     }
   })
+
+  it('supports the longer player-ring duration', () => {
+    expect(revealProgress(450, MAX_REVEAL_DURATION_MS)).toBeCloseTo(0.875)
+    expect(revealProgress(MAX_REVEAL_DURATION_MS, MAX_REVEAL_DURATION_MS)).toBe(
+      1
+    )
+  })
 })
 
 describe('anyRevealInProgress', () => {
@@ -57,5 +66,36 @@ describe('anyRevealInProgress', () => {
       ['b', now - REVEAL_DURATION_MS - 1000],
     ])
     expect(anyRevealInProgress(clocks, now)).toBe(false)
+  })
+
+  it('can keep the paused redraw alive for a 900 ms ring entrance', () => {
+    const now = 10_000
+    const clocks = new Map([['ring', now - 700]])
+    expect(anyRevealInProgress(clocks, now, MAX_REVEAL_DURATION_MS)).toBe(true)
+  })
+})
+
+describe('revealPolygonFromCenter', () => {
+  const triangle = [
+    [0, 0],
+    [1, 0],
+    [0.5, 0.9],
+  ] as const
+
+  it('collapses every vertex to the arithmetic centre at zero', () => {
+    expect(revealPolygonFromCenter(triangle, 0)).toEqual([
+      [0.5, 0.3],
+      [0.5, 0.3],
+      [0.5, 0.3],
+    ])
+  })
+
+  it('expands halfway and returns final geometry unchanged at one', () => {
+    const halfway = revealPolygonFromCenter(triangle, 0.5)
+    expect(halfway[0]).toEqual([0.25, 0.15])
+    expect(halfway[1]).toEqual([0.75, 0.15])
+    expect(halfway[2]?.[0]).toBeCloseTo(0.5)
+    expect(halfway[2]?.[1]).toBeCloseTo(0.6)
+    expect(revealPolygonFromCenter(triangle, 1)).toBe(triangle)
   })
 })

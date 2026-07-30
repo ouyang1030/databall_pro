@@ -41,6 +41,7 @@ describe('player-follow lock indicators', () => {
         ],
         color: '#fff',
         radiusM: 1.5,
+        ringStyle: 'rise-shadow',
       })
     ).toEqual([3, 9])
     expect(
@@ -49,6 +50,7 @@ describe('player-follow lock indicators', () => {
         kind: 'manMark',
         defenderTrackId: 2,
         attackerTrackId: 8,
+        ringStyle: 'rise-shadow',
       })
     ).toEqual([2, 8])
     expect(
@@ -60,6 +62,7 @@ describe('player-follow lock indicators', () => {
         tracking: false,
         defenderCenter: [0.2, 0.8],
         attackerCenter: [0.6, 0.75],
+        ringStyle: 'rise-shadow',
       })
     ).toEqual([])
   })

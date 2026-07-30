@@ -636,8 +636,10 @@ each effect's floating toolbar / properties panel exposes its settings.
     popover sets the colour. On confirmation the line grows from the first
     endpoint to the second, followed by the shaded veil expanding away from it.
   - **Text** — a text label; its property popover sets an independent colour and
-    Small / Medium / Large size. Type the label and press Enter to save.
-  - **Timer** — a stopwatch placed on the video (see below).
+    16 / 24 / 32 px Small / Medium / Large size. Type the label and press Enter
+    to save.
+  - **Timer** — a stopwatch placed on the video with the same
+    16 / 24 / 32 px size choices (see below).
 
 Zone, Formation area, Vision cone and Terrain line are projected onto the pitch
 and therefore require clip calibration.
@@ -715,7 +717,8 @@ Embed an annotated frozen frame directly into your clip's timeline:
    freeze to stop there and keep editing; scrubbing skips the freeze.
 5. **Export**: burn-in export produces a video that matches the preview —
    the output is longer than the source by the total freeze time, and audio
-   is silent during freezes.
+   is silent during freezes. The save dialog suggests
+   `<source-name>_databallpro.mp4` by default.
 
 Each drawing on a freeze offers three visibility scopes in its properties:
 

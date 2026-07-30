@@ -1,11 +1,14 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import {
   clockwiseZoneEdges,
   clockwiseZonePerimeter,
   resolveZoneVertices,
+  strokeZone,
+  zoneStripeRects,
 } from './drawZone'
 import type { ZoneEffect } from '../types'
+import { revealPolygonFromCenter } from './reveal'
 
 const dims = { width: 100, height: 50, dpr: 1 }
 
@@ -56,6 +59,102 @@ describe('Zone clockwise shine geometry', () => {
         [0, 50],
         [0, 0],
       ],
+    ])
+  })
+})
+
+describe('Zone fill styles', () => {
+  const points = [
+    [0.1, 0.2],
+    [0.9, 0.2],
+    [0.5, 0.8],
+  ] as const
+
+  it('builds alternating coloured bands with transparent gaps', () => {
+    expect(zoneStripeRects(points, dims)).toEqual([
+      { x: 10, y: 10, width: 2, height: 30 },
+      { x: 24, y: 10, width: 12, height: 30 },
+      { x: 48, y: 10, width: 12, height: 30 },
+      { x: 72, y: 10, width: 12, height: 30 },
+    ])
+  })
+
+  it('clips striped fill rectangles while the legacy default remains solid', () => {
+    const makeContext = () =>
+      ({
+        save: vi.fn(),
+        restore: vi.fn(),
+        beginPath: vi.fn(),
+        moveTo: vi.fn(),
+        lineTo: vi.fn(),
+        closePath: vi.fn(),
+        clip: vi.fn(),
+        fill: vi.fn(),
+        fillRect: vi.fn(),
+        stroke: vi.fn(),
+      }) as unknown as CanvasRenderingContext2D
+
+    const striped = makeContext()
+    strokeZone(
+      striped,
+      {
+        points,
+        fill: 'rgba(255,0,0,0.4)',
+        fillStyle: 'striped',
+        stroke: '#fff',
+        strokeWidth: 2,
+      },
+      dims
+    )
+    expect(striped.clip).toHaveBeenCalledOnce()
+    expect(striped.fill).not.toHaveBeenCalled()
+    expect(striped.fillRect).toHaveBeenCalledTimes(4)
+
+    const solid = makeContext()
+    strokeZone(
+      solid,
+      {
+        points,
+        fill: 'rgba(255,0,0,0.4)',
+        stroke: '#fff',
+        strokeWidth: 2,
+      },
+      dims
+    )
+    expect(solid.fill).toHaveBeenCalledOnce()
+    expect(solid.clip).not.toHaveBeenCalled()
+  })
+
+  it('can collapse only the fill while retaining the completed border', () => {
+    const ctx = {
+      save: vi.fn(),
+      restore: vi.fn(),
+      beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      closePath: vi.fn(),
+      fill: vi.fn(),
+      stroke: vi.fn(),
+    } as unknown as CanvasRenderingContext2D
+
+    strokeZone(
+      ctx,
+      {
+        points,
+        fillPoints: revealPolygonFromCenter(points, 0),
+        fill: 'rgba(255,0,0,0.4)',
+        stroke: '#fff',
+        strokeWidth: 2,
+      },
+      dims
+    )
+
+    expect(vi.mocked(ctx.moveTo).mock.calls[0]?.[0]).toBeCloseTo(50)
+    expect(vi.mocked(ctx.moveTo).mock.calls[0]?.[1]).toBeCloseTo(20)
+    expect(vi.mocked(ctx.moveTo).mock.calls[1]).toEqual([10, 10])
+    expect(vi.mocked(ctx.lineTo).mock.calls.slice(-2)).toEqual([
+      [90, 10],
+      [50, 40],
     ])
   })
 })

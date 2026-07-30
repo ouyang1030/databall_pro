@@ -83,6 +83,9 @@ signature stays stable as new needs appear. Key fields:
 - `calibration` — per-clip `FieldCalibration` (homography pair) when present.
 - `detections` — tracked detections for the current frame; effects anchored to a
   `trackId` look up feet here.
+- `trackTrailAt` — resolves a bounded past trajectory for a followed Spotlight
+  into current-canvas pixels. The panel owns sampling and calibration history;
+  the drawer only paints the returned segments.
 - `reveal` — transient progressive draw-in fraction `[0,1]` for effects on
   their hidden→visible edge (`drawers/reveal.ts`, currently 450 ms). Vision Cone
   fans apex→far edge; Terrain Line grows A→B before its veil expands along the
@@ -106,22 +109,39 @@ Most tiles are **auto-derived** from `TOOLS` by category. Exceptions in
 `telestration/components/RightPanel.tsx`:
 
 - **Halo / Spotlight** are two looks (`variant: 'ring' | 'beam'`) of the one
-  `spotlight` tool, so they get explicit `SPOTLIGHT_PRESETS` tiles.
+  `spotlight` tool, so they get explicit `SPOTLIGHT_PRESETS` tiles. Both tiles
+  expose independent remembered ring styles, colours and Trail switches, with
+  Trail disabled initially and a fixed 3 s source-time window. Ring colours
+  default to red `#ef4444`; Trail colour is fixed at near-black `#27272a`.
+- The ring-style selector is the first settings row for Halo, Spotlight, Linked
+  Rings, Man Marking and Formation Area. Magnifier has its own remembered border
+  colour instead of consuming the shared generic colour, followed by Small /
+  Medium / Large zoom presets mapped to 1.5× / 2× / 3×. All shared colour rows
+  show the chosen swatch with the same sky-blue outer ring.
 - Effects with a custom settings popover — `arrow`, `arc3d`, `freeForm`,
-  `text`, `timer`, and the four shape-oriented Tactics tools — render bespoke
-  property-popover tiles instead of the plain auto tile. The complete Tactics
-  section is excluded from auto derivation and rendered from one explicit list
-  so custom and plain tiles keep the product-defined order.
-- Text and Timer independently remember colour plus the shared 20 / 28 / 36 px
-  Small / Medium / Large presets. Terrain Line exposes colour only and creates
-  new lines at the thin 2 px width; the persisted effect width remains readable
-  for old projects.
+  `text`, `timer`, `magnifier`, and the four shape-oriented Tactics tools —
+  render bespoke property-popover tiles instead of the plain auto tile. The
+  complete Tactics section is excluded from auto derivation and rendered from
+  one explicit list so custom and plain tiles keep the product-defined order.
+- Text and Timer independently remember colour and size while sharing compact
+  16 / 24 / 32 px Small / Medium / Large presets. Terrain Line exposes colour
+  only and creates new lines at the thin 2 px width; the persisted effect width
+  remains readable for old projects.
 - Arrow/Dribble, Lob, Terrain Line and Vision Cone share the compact circular
   adjustment-handle renderer. Vision Cone exposes all three persisted vertices
   through a nearest-point hit test with a larger invisible grab radius.
-- Zone is the sole arbitrary area tool. Fill, border and forced clockwise-shine
-  colours are independent, while Zone and Formation Area persist only their
-  base colour and always derive a 40% fill at render time. The removed
+- Zone is the sole arbitrary area tool. Its first settings row matches the
+  Halo Ring Style layout: a label above two equal preview cards containing a
+  polygon SVG plus the Solid / Striped name. The cards choose the existing
+  solid fill or vertical alternating transparent / colour bands.
+  The pattern is clipped to the currently resolved polygon, so tracked-player
+  deformation, paused review and export share the same geometry. On live
+  appearance, the solid or striped fill expands from the resolved polygon
+  centre over the same transient 450 ms reveal used by Vision Cone; its border,
+  shine and labels stay complete. Fill, border
+  and forced clockwise-shine colours are independent, while Zone and Formation
+  Area persist only their base colour and always derive a 40% fill at render
+  time. The removed
   persisted `fill: rgba(...)` shape is intentionally rejected rather than
   migrated. Its optional calibrated labels measure all N closed perimeter edges
   through the shared animated distance-pill renderer. Each edge
@@ -182,6 +202,50 @@ no persisted state and require no migration.
 
 Effects can bind to a player and follow them across frames.
 
+- `drawers/drawTrackedPlayerRing.ts` is the stable visual dispatcher for
+  Spotlight, Linked Rings, Man Marking and Formation Area ground rings.
+  `ringStyle` is required; the schema rejects both missing and unknown ids.
+  `rise-shadow` expands a soft central shadow, raises the taller split
+  front/back contour from a flattened ellipse and briefly lifts two extended
+  side streaks. `radar-orbit` paints a forced-white gradient core inside a
+  colour-controlled seven-segment rim. Followed radar layers rotate clockwise
+  at 1.8 s/core and 3.6 s/rim using elapsed source time; static nodes remain at
+  their fixed phase. `lib/trackedPlayerRing.ts` also derives the 900 ms entrance
+  from `currentMs - startMs`, so playback, paused review, seeking and burn-in
+  export reconstruct the same frame. Projection still flows through
+  `groundRingRadiusPx`, while Man Marking supplies its detection-sized pixel
+  radius to the same dispatcher.
+- Static Halo, Spotlight, Linked Rings, Formation Area and Man Marking reuse
+  that 900 ms entrance. Ordinary playback derives it from `startMs`; paused
+  creation or marker seeks use the live hidden→visible wall clock, and burn-in
+  uses presentation elapsed time so the animation completes while a freeze
+  hold's source frame remains frozen. A chain computes one shared entrance for
+  all nodes, while static radar layers keep a fixed rotation phase after
+  revealing. Formation Area separately expands its resolved fill from the
+  polygon centre over 450 ms beneath its 900 ms rings.
+- Static Halo / Spotlight placement and every Linked Rings / Formation Area
+  node snap a click inside any visible player bbox to that detection's
+  bottom-centre feet without storing a track binding. Man Marking already
+  captures both selected players at the same foot anchors. Empty-grass clicks
+  remain at the pointer position, and Follow stays an explicit later action.
+- Man Marking always overlays a white additive Shine on its unframed
+  blue-to-red role gradient. The shared 2.8 s Shine clock travels strictly from the
+  first-picked blue defender to the second-picked red attacker in live
+  playback, paused review and export. Selected Linked Rings / Formation Area
+  nodes reuse the compact 4 px circular adjustment handle instead of the former
+  10 px square, while retaining the unchanged forgiving hit radius.
+- Halo, Spotlight, Linked Rings and Formation Area each remember a separate
+  base colour. Halo and Spotlight store per-variant defaults despite sharing
+  the `spotlight` effect kind. The colour drives ring contour/shadow tint,
+  Spotlight beam, chain connectors and Formation Area fill; the fixed
+  near-black Trail is deliberately independent. Radar Core never consumes this
+  colour and remains white; Man Marking keeps its blue defender / red attacker
+  role colours.
+- `drawers/drawSpotlightBeam.ts` owns the Spotlight-only triangular column.
+  It reuses the ring's deterministic 900 ms entrance: its fixed
+  overhead apex grows downward and widens to the ring diameter, with a soft
+  moving colour front that fades once it reaches the player's feet. Halo omits
+  the beam, while tracked and static Spotlight share the same generation.
 - `useAutoTrackingPipeline` runs AI tracking on demand (the effect's tracking
   button), reporting frame progress; pitch-projected effects require calibration
   first.
@@ -189,6 +253,14 @@ Effects can bind to a player and follow them across frames.
   timestamp: adjacent `DetectionFrame`s interpolate, and a missing track **holds
   its last position and fades** over `TRACK_FOLLOW_GRACE_MS` (500 ms) instead of
   flickering. `resolveTrackFollowAnchor` returns `{ feet, opacity }`.
+- A Halo / Spotlight can persist an optional `trail` configuration. Its actual
+  points are never stored: `useDetectionFrames.getTrackTrailAt` binary-searches
+  the existing frame buffer for the previous 3 s and caps the result at 64
+  samples. `lib/spotlightTrail.ts` splits gaps longer than the follow grace
+  window and, when moving-camera calibration exists, projects each historical
+  foot point into pitch space at its own timestamp before reprojecting it
+  through the current frame. Seeking, paused review and burn-in export therefore
+  rebuild the same path from source time without stale accumulated canvas state.
 
 ## Persistence and schema
 
@@ -209,6 +281,9 @@ never stored (see [Telestration Holds]).
 | Categories / preset library | `telestration/components/RightPanel.tsx`                                  |
 | Persistence + validation    | `vfx/lib/effectSchema.ts`, `vfx/hooks/useVfxPersistence.ts`               |
 | Player follow               | `vfx/lib/trackFollow.ts`, `telestration/hooks/useAutoTrackingPipeline.ts` |
+| Tracked-player ring styles  | `vfx/lib/trackedPlayerRing.ts`, `vfx/drawers/drawTrackedPlayerRing.ts`    |
+| Spotlight beam entrance     | `vfx/drawers/drawSpotlightBeam.ts`                                        |
+| Spotlight player trails     | `vfx/lib/spotlightTrail.ts`, `vfx/drawers/drawSpotlightTrail.ts`          |
 | Arrow styling / shine       | `vfx/lib/arrowStyle.ts`, `drawers/drawShine.ts`                           |
 | Move Player cutout          | `vfx/lib/playerCutout.ts`, `drawers/drawMovePlayer.ts`                    |
 | Freeze holds / presentation | [Telestration Holds](./telestration-holds.md)                             |

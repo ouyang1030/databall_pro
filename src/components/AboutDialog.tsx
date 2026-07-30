@@ -302,7 +302,7 @@ export function AboutDialog() {
 
           <div className="mt-2 text-xs text-foreground-subtle leading-relaxed">
             <p>
-              &copy; {new Date().getFullYear()} Sport Data Analytics Lab ·
+              &copy; {new Date().getFullYear()} Sports Data Analytics Lab ·
               University of Vienna.
               <br />
               All rights reserved.

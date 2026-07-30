@@ -38,6 +38,7 @@ import type {
   VfxEffect,
   ZoneEffect,
 } from '../types'
+import { isTrackedPlayerRingStyle } from './trackedPlayerRing'
 
 // ─── primitive guards ─────────────────────────────────────────────────────
 
@@ -259,6 +260,13 @@ function parseZone(o: Record<string, unknown>): ZoneEffect | null {
   ) {
     return null
   }
+  if (
+    o.fillStyle !== undefined &&
+    o.fillStyle !== 'solid' &&
+    o.fillStyle !== 'striped'
+  ) {
+    return null
+  }
   // Optional grass-lock field coords: if present, must be one 2-tuple per vertex.
   if (o.pointsField !== undefined) {
     if (
@@ -307,6 +315,7 @@ function parseManMark(o: Record<string, unknown>): ManMarkEffect | null {
   if (o.attackerCenter !== undefined && !isVec2Norm(o.attackerCenter)) {
     return null
   }
+  if (!isTrackedPlayerRingStyle(o.ringStyle)) return null
   if (
     o.tracking === false &&
     (!isVec2Norm(o.defenderCenter) || !isVec2Norm(o.attackerCenter))
@@ -346,6 +355,7 @@ function parseLinkedRings(
   if (o.showDistance !== undefined && typeof o.showDistance !== 'boolean') {
     return null
   }
+  if (!isTrackedPlayerRingStyle(o.ringStyle)) return null
   return o as unknown as LinkedRingsEffect
 }
 
@@ -368,6 +378,7 @@ function parseFormationArea(
   if (o.showDistance !== undefined && typeof o.showDistance !== 'boolean') {
     return null
   }
+  if (!isTrackedPlayerRingStyle(o.ringStyle)) return null
   return o as unknown as FormationAreaEffect
 }
 
@@ -408,6 +419,17 @@ function parseSpotlight(o: Record<string, unknown>): SpotlightEffect | null {
   ) {
     return null
   }
+  if (o.trail !== undefined) {
+    if (!isObject(o.trail)) return null
+    if (
+      !isFiniteNumber(o.trail.durationMs) ||
+      o.trail.durationMs <= 0 ||
+      o.trail.durationMs > 60_000
+    ) {
+      return null
+    }
+  }
+  if (!isTrackedPlayerRingStyle(o.ringStyle)) return null
   return o as unknown as SpotlightEffect
 }
 

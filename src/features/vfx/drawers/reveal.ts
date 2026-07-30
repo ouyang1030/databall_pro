@@ -15,16 +15,27 @@
  * unchanged.
  */
 
+import type { Vec2Norm } from '../types'
+
 /** Total duration of the grow animation, in wall-clock ms. */
 export const REVEAL_DURATION_MS = 450
+/** Longest built-in generation cycle (tracked-player rings and Spotlight). */
+export const MAX_REVEAL_DURATION_MS = 900
 
 /**
  * Length fraction [0,1] drawn at `elapsedMs` after an effect appeared, eased
  * with easeOutCubic so the line shoots out of the tail then settles into its
  * tip. Clamped, so any time past the duration returns exactly 1 (fully drawn).
  */
-export function revealProgress(elapsedMs: number): number {
-  const t = Math.min(Math.max(elapsedMs / REVEAL_DURATION_MS, 0), 1)
+export function revealProgress(
+  elapsedMs: number,
+  durationMs = REVEAL_DURATION_MS
+): number {
+  const safeDuration =
+    Number.isFinite(durationMs) && durationMs > 0
+      ? durationMs
+      : REVEAL_DURATION_MS
+  const t = Math.min(Math.max(elapsedMs / safeDuration, 0), 1)
   return 1 - (1 - t) ** 3
 }
 
@@ -36,10 +47,34 @@ export function revealProgress(elapsedMs: number): number {
  */
 export function anyRevealInProgress(
   startedAt: ReadonlyMap<string, number>,
-  now: number
+  now: number,
+  durationMs = REVEAL_DURATION_MS
 ): boolean {
   for (const t of startedAt.values()) {
-    if (now - t < REVEAL_DURATION_MS + 60) return true
+    if (now - t < durationMs + 60) return true
   }
   return false
+}
+
+/**
+ * Expand a polygon from its arithmetic screen-space centre. The function
+ * stays in normalized coordinates so the same intermediate geometry can feed
+ * Zone and Formation Area drawers before their canvas projection.
+ */
+export function revealPolygonFromCenter(
+  points: readonly Vec2Norm[],
+  progress: number
+): readonly Vec2Norm[] {
+  if (points.length === 0) return points
+  const t = Math.min(Math.max(progress, 0), 1)
+  if (t >= 1) return points
+  const center = points.reduce(
+    (sum, point) => [sum[0] + point[0], sum[1] + point[1]] as const,
+    [0, 0] as const
+  )
+  const cx = center[0] / points.length
+  const cy = center[1] / points.length
+  return points.map(
+    point => [cx + (point[0] - cx) * t, cy + (point[1] - cy) * t] as const
+  )
 }

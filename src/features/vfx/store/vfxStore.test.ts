@@ -43,27 +43,41 @@ function resetStore() {
         showDistance: false,
       },
       freeForm: { color: '#facc15', width: 4 },
-      timer: { color: '#facc15', fontSize: 28 },
-      text: { color: '#facc15', fontSize: 28 },
+      timer: { color: '#facc15', fontSize: 24 },
+      text: { color: '#facc15', fontSize: 24 },
       zone: {
         color: '#facc15',
+        fillStyle: 'solid',
         strokeColor: '#ef4444',
         shineColor: '#ffffff',
         showDistance: false,
         showArea: false,
       },
-      magnifier: { radius: 0.12, zoom: 2 },
+      magnifier: { color: '#facc15', radius: 0.12, zoom: 2 },
       arrow3d: { shaftWidthM: 0.6 },
       arc3d: { arcHeightM: 5 },
       formationArea: {
-        color: '#facc15',
+        color: '#ef4444',
+        ringStyle: 'rise-shadow',
         showDistance: false,
       },
       terrainLine: { color: '#ef4444', width: 2 },
       visionCone: { color: '#ef4444' },
-      spotlight: { variant: 'ring', radiusM: 1.5 },
-      linkedRings: { radiusM: 1.5, showDistance: false },
-      manMark: { showDistance: false },
+      spotlight: {
+        variant: 'ring',
+        radiusM: 1.5,
+        color: { ring: '#ef4444', beam: '#ef4444' },
+        ringStyle: { ring: 'rise-shadow', beam: 'rise-shadow' },
+        trailEnabled: { ring: false, beam: false },
+        trailDurationMs: 3000,
+      },
+      linkedRings: {
+        color: '#ef4444',
+        ringStyle: 'rise-shadow',
+        radiusM: 1.5,
+        showDistance: false,
+      },
+      manMark: { ringStyle: 'rise-shadow', showDistance: false },
       defaultHoldMs: 5000,
     },
   })
@@ -228,6 +242,7 @@ describe('vfxStore — follow start frame', () => {
         kind: 'manMark',
         defenderTrackId: 3,
         attackerTrackId: 8,
+        ringStyle: 'rise-shadow',
         showDistance: true,
       },
       { holdAtMs: 2500 }
@@ -248,6 +263,7 @@ describe('vfxStore — follow start frame', () => {
         tracking: false,
         defenderCenter: [0.2, 0.8],
         attackerCenter: [0.6, 0.75],
+        ringStyle: 'rise-shadow',
       },
       { holdAtMs: 2500 }
     )
@@ -309,23 +325,33 @@ describe('vfxStore — linked-ring chains', () => {
     expect(s.selectedEffectId).toBe(s.effects[0]!.id)
   })
 
-  it('copies the Linked Rings distance default into the committed effect', () => {
-    useVfxStore.getState().setLinkedRingsDefault({ showDistance: true })
+  it('copies the Linked Rings visual defaults into the committed effect', () => {
+    useVfxStore.getState().setLinkedRingsDefault({
+      color: '#3b82f6',
+      showDistance: true,
+    })
     drawChain()
     useVfxStore.getState().commitLinkedRings(2000)
     expect(useVfxStore.getState().effects[0]).toMatchObject({
       kind: 'linkedRings',
+      color: '#3b82f6',
+      ringStyle: 'rise-shadow',
       showDistance: true,
     })
   })
 
-  it('copies the Formation Area distance default into the committed effect', () => {
-    useVfxStore.getState().setFormationDefault({ showDistance: true })
+  it('copies the Formation Area visual defaults into the committed effect', () => {
+    useVfxStore.getState().setFormationDefault({
+      color: '#22c55e',
+      showDistance: true,
+    })
     drawChain()
     useVfxStore.getState().addLinkedRingNode({ center: [0.8, 0.3] })
     useVfxStore.getState().commitFormationArea(2000)
     expect(useVfxStore.getState().effects[0]).toMatchObject({
       kind: 'formationArea',
+      color: '#22c55e',
+      ringStyle: 'rise-shadow',
       showDistance: true,
     })
   })
@@ -425,13 +451,13 @@ describe('vfxStore — tool semantics', () => {
     })
     useVfxStore.getState().setTimerDefault({
       color: '#3b82f6',
-      fontSize: 36,
+      fontSize: 32,
     })
 
     const defaults = useVfxStore.getState().defaults
     expect(defaults.freeForm).toEqual({ color: '#ef4444', width: 7 })
     expect(defaults.text).toEqual({ color: '#22c55e', fontSize: 20 })
-    expect(defaults.timer).toEqual({ color: '#3b82f6', fontSize: 36 })
+    expect(defaults.timer).toEqual({ color: '#3b82f6', fontSize: 32 })
     expect(defaults.straight).toMatchObject({ color: '#facc15', width: 4 })
     expect(defaults.color).toBe('#facc15')
   })
@@ -572,6 +598,54 @@ describe('vfxStore — tool semantics', () => {
 })
 
 describe('vfxStore — defaults', () => {
+  it('remembers Halo and Spotlight trail settings independently', () => {
+    useVfxStore.getState().setSpotlightTrailEnabled('ring', true)
+    expect(useVfxStore.getState().defaults.spotlight).toEqual({
+      variant: 'ring',
+      radiusM: 1.5,
+      color: { ring: '#ef4444', beam: '#ef4444' },
+      ringStyle: { ring: 'rise-shadow', beam: 'rise-shadow' },
+      trailEnabled: { ring: true, beam: false },
+      trailDurationMs: 3000,
+    })
+  })
+
+  it('remembers Halo, Spotlight, Linked Rings and Formation colours independently', () => {
+    useVfxStore.getState().setSpotlightColor('ring', '#ffffff')
+    useVfxStore.getState().setSpotlightColor('beam', '#3b82f6')
+    useVfxStore.getState().setLinkedRingsDefault({ color: '#22c55e' })
+    useVfxStore.getState().setFormationDefault({ color: '#a855f7' })
+
+    const defaults = useVfxStore.getState().defaults
+    expect(defaults.spotlight.color).toEqual({
+      ring: '#ffffff',
+      beam: '#3b82f6',
+    })
+    expect(defaults.linkedRings.color).toBe('#22c55e')
+    expect(defaults.formationArea.color).toBe('#a855f7')
+  })
+
+  it('remembers all five ring styles and Magnifier colour independently', () => {
+    const store = useVfxStore.getState()
+    store.setSpotlightRingStyle('ring', 'radar-orbit')
+    store.setSpotlightRingStyle('beam', 'radar-orbit')
+    store.setLinkedRingsDefault({ ringStyle: 'radar-orbit' })
+    store.setFormationDefault({ ringStyle: 'radar-orbit' })
+    store.setManMarkDefault({ ringStyle: 'radar-orbit' })
+    store.setMagnifierDefault({ color: '#3b82f6' })
+
+    const defaults = useVfxStore.getState().defaults
+    expect(defaults.spotlight.ringStyle).toEqual({
+      ring: 'radar-orbit',
+      beam: 'radar-orbit',
+    })
+    expect(defaults.linkedRings.ringStyle).toBe('radar-orbit')
+    expect(defaults.formationArea.ringStyle).toBe('radar-orbit')
+    expect(defaults.manMark.ringStyle).toBe('radar-orbit')
+    expect(defaults.magnifier.color).toBe('#3b82f6')
+    expect(defaults.color).toBe('#facc15')
+  })
+
   it('per-shape colour setters are independent (no shared global)', () => {
     useVfxStore.getState().setZoneDefault({
       color: '#111111',
@@ -588,13 +662,14 @@ describe('vfxStore — defaults', () => {
     expect(d.formationArea.color).toBe('#333333')
     expect(d.terrainLine.color).toBe('#444444')
     expect(d.visionCone.color).toBe('#555555')
-    // The global shared colour (text/line/magnifier/…) is untouched by them.
+    // The global shared colour is untouched by per-tool defaults.
     expect(d.color).toBe('#facc15')
   })
 
   it('committed zone / formation / vision effects use their own colour', () => {
     useVfxStore.getState().setZoneDefault({
       color: '#abcdef',
+      fillStyle: 'striped',
       strokeColor: '#123456',
       shineColor: '#ffffff',
       showDistance: true,
@@ -608,6 +683,7 @@ describe('vfxStore — defaults', () => {
     const z = useVfxStore.getState().effects.at(-1) as ZoneEffect
     expect(z.kind).toBe('zone')
     expect(z.color).toBe('#abcdef')
+    expect(z.fillStyle).toBe('striped')
     expect(z.stroke).toBe(colorWithAlpha('#123456', 0.95))
     expect(z.shineColor).toBe('#ffffff')
     expect(z.showDistance).toBe(true)

@@ -50,6 +50,16 @@ export function hitTestVisiblePlayerAt(
   return hit
 }
 
+/** Static player-ring placement stays unbound but lands cleanly at the visible
+ * player's ground contact whenever the click falls inside their bbox. */
+export function snapPointToVisiblePlayerFeet(
+  detections: readonly Detection[],
+  point: Vec2Norm
+): Vec2Norm {
+  const player = hitTestVisiblePlayerAt(detections, point)
+  return player ? detectionFeet(player) : point
+}
+
 /** The effect's primary anchor point — the one pinned to the player's feet when
  * the effect follows a single track. Multi-anchor shapes return null. */
 export function primaryAnchor(e: VfxEffect): Vec2Norm | null {

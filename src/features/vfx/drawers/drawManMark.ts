@@ -1,21 +1,25 @@
 import type { Detection, ManMarkEffect, Vec2Norm } from '../types'
-import type { VideoOverlayDimensions } from '../components/VideoOverlay'
 import { isDynamicEffect } from '../lib/effectClassify'
 import { detectionFeet } from '../lib/fieldPosition'
-import type { EffectDrawer } from './types'
+import {
+  trackedPlayerRingEntranceProgress,
+  trackedPlayerRingMotionMs,
+} from '../lib/trackedPlayerRing'
+import type { EffectDrawer, DrawContext } from './types'
 import { drawSegmentDistanceLabels } from './drawSegmentDistanceLabels'
 import type { TrackFollowAnchor } from '../lib/trackFollow'
 import { DYNAMIC_METRIC_LABEL_SCALE } from './drawDistanceLabel'
+import { drawTrackedPlayerRing } from './drawTrackedPlayerRing'
+import { drawShineTrail, shinePhase } from './drawShine'
 
-/** Defender ring — blue (marker). */
-const DEFENDER_FILL = 'rgba(37, 99, 235, 0.28)'
-const DEFENDER_STROKE = 'rgba(59, 130, 246, 0.95)'
-/** Attacker ring — red (marked). */
-const ATTACKER_FILL = 'rgba(220, 38, 38, 0.28)'
-const ATTACKER_STROKE = 'rgba(248, 113, 113, 0.95)'
-/** Connector between the pair. */
-const LINK_STROKE = 'rgba(255, 255, 255, 0.9)'
-const LINK_SHADOW = 'rgba(0, 0, 0, 0.55)'
+/** Role colours remain semantic while both rings share the selected style. */
+const DEFENDER_COLOR = '#3b82f6'
+const ATTACKER_COLOR = '#f87171'
+const LINK_SHINE = {
+  shape: 'circle',
+  color: '#ffffff',
+  scale: 0.85,
+} as const
 
 /** Find a tracked player's detection by id (players/keepers only). */
 function detById(
@@ -56,26 +60,38 @@ export function resolveManMarkPlayer(
     : null
 }
 
-/** A foot-anchored ellipse (perspective-squashed) matching the auto-halo look. */
-function halo(
+function roleRing(
   ctx: CanvasRenderingContext2D,
   feet: Vec2Norm,
   bboxWNorm: number,
-  dims: VideoOverlayDimensions,
-  fill: string,
-  stroke: string
+  color: string,
+  effect: Pick<ManMarkEffect, 'ringStyle' | 'startMs'>,
+  tracked: boolean,
+  dctx: DrawContext
 ): void {
-  const cx = feet[0] * dims.width
-  const cy = feet[1] * dims.height
-  const rx = Math.max(bboxWNorm * dims.width * 0.7, 12)
-  const ry = rx * 0.35
-  ctx.beginPath()
-  ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2)
-  ctx.fillStyle = fill
-  ctx.fill()
-  ctx.lineWidth = 3
-  ctx.strokeStyle = stroke
-  ctx.stroke()
+  drawTrackedPlayerRing(
+    ctx,
+    {
+      center: feet,
+      radiusPx: Math.max(bboxWNorm * dctx.dims.width * 0.7, 12),
+      color,
+      style: effect.ringStyle,
+      entranceProgress: trackedPlayerRingEntranceProgress({
+        currentMs: dctx.currentMs,
+        startMs: effect.startMs,
+        tracked,
+        revealElapsedMs: dctx.revealElapsedMs,
+        paused: dctx.video?.paused === true,
+        revealElapsedFromPresentation: dctx.revealElapsedFromPresentation,
+      }),
+      motionMs: trackedPlayerRingMotionMs(
+        dctx.currentMs,
+        effect.startMs,
+        tracked
+      ),
+    },
+    dctx
+  )
 }
 
 /**
@@ -120,34 +136,43 @@ export const drawManMark: EffectDrawer<ManMarkEffect> = (ctx, effect, dctx) => {
   const dy = dFeet[1] * dims.height
   const ax = aFeet[0] * dims.width
   const ay = aFeet[1] * dims.height
-  ctx.lineWidth = 4
-  ctx.strokeStyle = LINK_SHADOW
-  ctx.beginPath()
-  ctx.moveTo(dx, dy)
-  ctx.lineTo(ax, ay)
-  ctx.stroke()
   ctx.lineWidth = 2
-  ctx.strokeStyle = LINK_STROKE
+  const roleGradient = ctx.createLinearGradient(dx, dy, ax, ay)
+  roleGradient.addColorStop(0, DEFENDER_COLOR)
+  roleGradient.addColorStop(1, ATTACKER_COLOR)
+  ctx.strokeStyle = roleGradient
   ctx.beginPath()
   ctx.moveTo(dx, dy)
   ctx.lineTo(ax, ay)
   ctx.stroke()
 
-  halo(
+  // Default role-direction Shine: the first-picked defender (blue) is always
+  // t=0 and the second-picked attacker (red) is t=1.
+  drawShineTrail(
+    ctx,
+    t => [dx + (ax - dx) * t, dy + (ay - dy) * t],
+    shinePhase(dctx.animationMs ?? performance.now()),
+    LINK_SHINE,
+    2
+  )
+
+  roleRing(
     ctx,
     dFeet,
     defenderAnchor.bboxWNorm,
-    dims,
-    DEFENDER_FILL,
-    DEFENDER_STROKE
+    DEFENDER_COLOR,
+    effect,
+    !staticSnapshot,
+    dctx
   )
-  halo(
+  roleRing(
     ctx,
     aFeet,
     attackerAnchor.bboxWNorm,
-    dims,
-    ATTACKER_FILL,
-    ATTACKER_STROKE
+    ATTACKER_COLOR,
+    effect,
+    !staticSnapshot,
+    dctx
   )
   ctx.restore()
 
@@ -170,18 +195,20 @@ export function drawDefenderPreview(
   ctx: CanvasRenderingContext2D,
   detections: readonly Detection[],
   defenderTrackId: number,
-  dims: VideoOverlayDimensions
+  dctx: DrawContext,
+  ringStyle: ManMarkEffect['ringStyle']
 ): void {
   const defender = detById(detections, defenderTrackId)
   if (!defender) return
   ctx.save()
-  halo(
+  roleRing(
     ctx,
     detectionFeet(defender),
     defender.bbox[2],
-    dims,
-    DEFENDER_FILL,
-    DEFENDER_STROKE
+    DEFENDER_COLOR,
+    { ringStyle },
+    true,
+    dctx
   )
   ctx.restore()
 }

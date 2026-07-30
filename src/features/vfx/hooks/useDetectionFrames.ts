@@ -12,6 +12,11 @@ import {
   TRACK_FOLLOW_GRACE_MS,
   type TrackFollowAnchor,
 } from '../lib/trackFollow'
+import {
+  DEFAULT_SPOTLIGHT_TRAIL_DURATION_MS,
+  sampleTrackTrail,
+  type TrackTrailSample,
+} from '../lib/spotlightTrail'
 
 /**
  * Source of detection frames for the VFX overlay.
@@ -159,6 +164,12 @@ export interface UseDetectionFramesResult {
     timeSec: number,
     trackId: number
   ) => TrackFollowAnchor | null
+  /** Bounded past samples for a player trail, resolved from source time. */
+  getTrackTrailAt: (
+    timeSec: number,
+    trackId: number,
+    durationMs?: number
+  ) => TrackTrailSample[]
 }
 
 export function useDetectionFrames(
@@ -334,5 +345,56 @@ export function useDetectionFrames(
     [options.useMock]
   )
 
-  return { getFrameAt, getTrackAnchorAt }
+  const getTrackTrailAt = useCallback(
+    (
+      timeSec: number,
+      trackId: number,
+      durationMs = DEFAULT_SPOTLIGHT_TRAIL_DURATION_MS
+    ): TrackTrailSample[] => {
+      const targetMs = Math.max(0, timeSec * 1000)
+      if (!Number.isFinite(durationMs) || durationMs <= 0) return []
+
+      if (options.useMock) {
+        const frames: DetectionFrame[] = []
+        const cutoffMs = Math.max(0, targetMs - durationMs)
+        for (let timeMs = cutoffMs; timeMs <= targetMs; timeMs += 100) {
+          frames.push(generateMockFrame(timeMs / 1000))
+        }
+        if (frames.at(-1)?.tsMs !== targetMs) {
+          frames.push(generateMockFrame(targetMs / 1000))
+        }
+        return sampleTrackTrail(frames, targetMs, trackId, durationMs)
+      }
+
+      const frames = buffer.current
+      if (frames.length === 0) return []
+      const cutoffMs = Math.max(0, targetMs - durationMs)
+
+      let lo = 0
+      let hi = frames.length
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1
+        const candidate = frames[mid]
+        if (candidate && candidate.tsMs < cutoffMs) lo = mid + 1
+        else hi = mid
+      }
+
+      const window: DetectionFrame[] = []
+      for (let index = lo; index < frames.length; index += 1) {
+        const raw = frames[index]
+        if (!raw || raw.tsMs > targetMs) break
+        window.push(normalize(raw, sizeRef.current))
+      }
+      const samples = sampleTrackTrail(window, targetMs, trackId, durationMs)
+      const anchor = getTrackAnchorAt(timeSec, trackId)
+      const last = samples.at(-1)
+      if (anchor && (!last || last.tsMs < targetMs)) {
+        samples.push({ tsMs: targetMs, feet: anchor.feet })
+      }
+      return samples
+    },
+    [getTrackAnchorAt, options.useMock]
+  )
+
+  return { getFrameAt, getTrackAnchorAt, getTrackTrailAt }
 }
