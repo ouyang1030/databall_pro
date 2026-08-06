@@ -68,9 +68,9 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDQ1Q0RDQkE5OUI0M0U4NDQKUldSRTZFT2JxY3ZOUlZpQ01XY2N2S3NsV1U3N0tsd1ozd2VEY1VxUmRCY0hKYmYrdGpHbWJQUjEK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEI3NkVFRDk0NUYwOTc2MkMKUldRc2RnbGZsTzF1dCtxR3dDYUJTS1hkcnQzdG16dExJaXlMbXMwY0VTaktyQjhxSTdIKzJTQSsK",
       "endpoints": [
-        "https://github.com/ouyang1030/databallpro/releases/latest/download/latest.json"
+        "https://github.com/ouyang1030/DataballPro/releases/latest/download/latest.json"
       ],
       "windows": {
         "installerArgs": [],

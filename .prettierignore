@@ -10,6 +10,9 @@ coverage/
 src-tauri/target/
 src-tauri/gen/
 
+# Astro generated types (docs-site content is still formatted)
+docs-site/.astro/
+
 # Config files that should keep their formatting
 *.config.js
 *.config.ts

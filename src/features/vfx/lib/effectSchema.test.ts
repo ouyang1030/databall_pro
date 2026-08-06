@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 
 import {
   parseEffect,
+  parseEffectPayload,
   parseHoldsPayload,
+  serializeEffectPayload,
   serializeHoldsPayload,
 } from './effectSchema'
 import type { VfxEffect } from '../types'
@@ -594,6 +596,55 @@ describe('parseEffect — rejection cases', () => {
     ).toBeNull()
   })
 
+  it.each(['not-a-color', '#12', '#ggg', 'rgba(300,0,0,1)', 'rgba(0,0,0,2)'])(
+    'rejects malformed color %s',
+    color => {
+      expect(
+        parseEffect({
+          id: 'a',
+          kind: 'arrow',
+          start: [0, 0],
+          end: [1, 1],
+          color,
+          width: 3,
+        })
+      ).toBeNull()
+    }
+  )
+
+  it('rejects impractically large paint and typography dimensions', () => {
+    expect(
+      parseEffect({
+        id: 'a',
+        kind: 'arrow',
+        start: [0, 0],
+        end: [1, 1],
+        color: '#fff',
+        width: 10_000,
+      })
+    ).toBeNull()
+    expect(
+      parseEffect({
+        id: 't',
+        kind: 'text',
+        pos: [0.5, 0.5],
+        text: 'oversized',
+        color: '#fff',
+        fontSize: 10_000,
+      })
+    ).toBeNull()
+    expect(
+      parseEffect({
+        id: 'm',
+        kind: 'magnifier',
+        center: [0.5, 0.5],
+        radius: 0.1,
+        zoom: 100,
+        border: '#fff',
+      })
+    ).toBeNull()
+  })
+
   it('arrow with unknown style value', () => {
     expect(
       parseEffect({
@@ -806,6 +857,80 @@ describe('holds payload round-trip', () => {
         ],
       })
     ).toEqual([{ id: 'ok', sourceMs: 100, holdDurationMs: 500 }])
+  })
+
+  it('skips duplicate segment ids', () => {
+    expect(
+      parseHoldsPayload({
+        version: 1,
+        holds: [
+          { id: 'h1', sourceMs: 100, holdDurationMs: 500 },
+          { id: 'h1', sourceMs: 200, holdDurationMs: 600 },
+        ],
+      })
+    ).toEqual([{ id: 'h1', sourceMs: 100, holdDurationMs: 500 }])
+  })
+})
+
+describe('versioned effect payload', () => {
+  const effect: VfxEffect = {
+    id: 'a',
+    kind: 'arrow',
+    start: [0, 0],
+    end: [1, 1],
+    color: '#fff',
+    width: 3,
+  }
+
+  it('round-trips the current envelope', () => {
+    expect(
+      parseEffectPayload(JSON.parse(serializeEffectPayload(effect)))
+    ).toEqual(effect)
+  })
+
+  it('migrates the pre-envelope payload and rejects future versions', () => {
+    expect(parseEffectPayload(effect)).toEqual(effect)
+    expect(parseEffectPayload({ version: 99, effect })).toBeNull()
+  })
+})
+
+describe('parseEffect — cross-field invariants', () => {
+  const arrow = {
+    id: 'a',
+    kind: 'arrow',
+    start: [0, 0],
+    end: [1, 1],
+    color: '#fff',
+    width: 3,
+  }
+
+  it('rejects invalid time ranges, coordinates and tracking ids', () => {
+    expect(parseEffect({ ...arrow, startMs: -1 })).toBeNull()
+    expect(parseEffect({ ...arrow, startMs: 200, endMs: 100 })).toBeNull()
+    expect(parseEffect({ ...arrow, start: [-0.01, 0] })).toBeNull()
+    expect(parseEffect({ ...arrow, trackId: 1.5 })).toBeNull()
+    expect(parseEffect({ ...arrow, trackId: 1, holdId: 'h1' })).toBeNull()
+  })
+
+  it('rejects unsorted or duplicate keyframe timestamps', () => {
+    expect(
+      parseEffect({
+        ...arrow,
+        keyframes: [
+          { tMs: 200, start: [0, 0], end: [1, 1] },
+          { tMs: 100, start: [0, 0], end: [1, 1] },
+        ],
+      })
+    ).toBeNull()
+    expect(
+      parseEffect({
+        ...arrow,
+        keyframes: [
+          { tMs: 100, start: [0, 0], end: [1, 1] },
+          { tMs: 100, start: [0, 0], end: [1, 1] },
+        ],
+      })
+    ).toBeNull()
   })
 })
 

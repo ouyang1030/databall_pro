@@ -1,0 +1,170 @@
+import { describe, expect, it } from 'vitest'
+
+import type { FrameIndex } from '@/lib/bindings'
+
+import { BurnInSourceFrameController } from './burnInSourceFrame'
+
+class FakeVideo extends EventTarget {
+  muted = false
+  preload = ''
+  playsInline = false
+  src = ''
+  duration = 10
+  videoWidth = 1920
+  videoHeight = 1080
+  callbackCount = 0
+  decodedOffsetMs = -2
+  failLoad = false
+  emitFrameOnlyDuringSeek = false
+  private current = 0
+  private callback:
+    | ((now: number, metadata: VideoFrameCallbackMetadata) => void)
+    | null = null
+
+  load(): void {
+    if (this.src) {
+      queueMicrotask(() =>
+        this.dispatchEvent(
+          new Event(this.failLoad ? 'error' : 'loadedmetadata')
+        )
+      )
+    }
+  }
+
+  pause(): void {}
+
+  removeAttribute(name: string): void {
+    if (name === 'src') this.src = ''
+  }
+
+  requestVideoFrameCallback(
+    callback: (now: number, metadata: VideoFrameCallbackMetadata) => void
+  ): number {
+    this.callbackCount += 1
+    this.callback = callback
+    if (!this.emitFrameOnlyDuringSeek) {
+      queueMicrotask(() => this.emitFrame())
+    }
+    return this.callbackCount
+  }
+
+  cancelVideoFrameCallback(): void {
+    this.callback = null
+  }
+
+  get currentTime(): number {
+    return this.current
+  }
+
+  set currentTime(value: number) {
+    this.current = value
+    if (this.emitFrameOnlyDuringSeek) this.emitFrame()
+    queueMicrotask(() => {
+      this.dispatchEvent(new Event('seeked'))
+    })
+  }
+
+  private emitFrame(): void {
+    this.callback?.(performance.now(), {
+      mediaTime: this.current + this.decodedOffsetMs / 1000,
+    } as VideoFrameCallbackMetadata)
+    this.callback = null
+  }
+}
+
+const frameIndex: FrameIndex = {
+  fps: 25,
+  count: 5,
+  ptsMs: [0, 40, 80, 1000, 1040],
+}
+
+describe('BurnInSourceFrameController', () => {
+  it('confirms an exact original frame and reuses repeated hold PTS', async () => {
+    const video = new FakeVideo()
+    const controller = new BurnInSourceFrameController({
+      inputPath: '/original.mp4',
+      frameIndex,
+      createVideo: () => video as unknown as HTMLVideoElement,
+      resolveSource: path => `asset://${path}`,
+    })
+
+    const first = await controller.frameAt(1000)
+    const held = await controller.frameAt(1000)
+
+    expect(first.image).toBe(video)
+    expect(first).toEqual(held)
+    expect(first.width).toBe(1920)
+    expect(video.callbackCount).toBe(1)
+    expect(video.src).toBe('asset:///original.mp4')
+    controller.dispose()
+    expect(video.src).toBe('')
+  })
+
+  it('registers frame confirmation before seeking on WebKit-style event order', async () => {
+    const video = new FakeVideo()
+    video.emitFrameOnlyDuringSeek = true
+    const controller = new BurnInSourceFrameController({
+      inputPath: '/original.mp4',
+      frameIndex,
+      createVideo: () => video as unknown as HTMLVideoElement,
+      resolveSource: path => path,
+    })
+
+    await expect(controller.frameAt(1000)).resolves.toMatchObject({
+      width: 1920,
+      height: 1080,
+    })
+    expect(video.callbackCount).toBe(1)
+    controller.dispose()
+  })
+
+  it('fails instead of returning a mismatched decoded frame', async () => {
+    const video = new FakeVideo()
+    video.decodedOffsetMs = 200
+    const controller = new BurnInSourceFrameController({
+      inputPath: '/original.mp4',
+      frameIndex,
+      createVideo: () => video as unknown as HTMLVideoElement,
+      resolveSource: path => path,
+    })
+
+    await expect(controller.frameAt(1000)).rejects.toThrow(
+      'Original-video frame mismatch'
+    )
+    controller.dispose()
+  })
+
+  it('surfaces original-video decode failure', async () => {
+    const video = new FakeVideo()
+    video.failLoad = true
+    const controller = new BurnInSourceFrameController({
+      inputPath: '/broken.mp4',
+      frameIndex,
+      createVideo: () => video as unknown as HTMLVideoElement,
+      resolveSource: path => path,
+    })
+
+    await expect(controller.frameAt(0)).rejects.toThrow(
+      'Original-video decoder failed'
+    )
+    controller.dispose()
+  })
+
+  it('stops waiting immediately when export is cancelled', async () => {
+    const video = new FakeVideo()
+    const abort = new AbortController()
+    abort.abort()
+    const controller = new BurnInSourceFrameController({
+      inputPath: '/original.mp4',
+      frameIndex,
+      signal: abort.signal,
+      createVideo: () => video as unknown as HTMLVideoElement,
+      resolveSource: path => path,
+    })
+
+    await expect(controller.frameAt(0)).rejects.toMatchObject({
+      name: 'AbortError',
+    })
+    controller.dispose()
+  })
+})

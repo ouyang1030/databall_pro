@@ -118,6 +118,7 @@
   "telestration.vfx.chainNeedsPlayers": "追従させる検出選手の上にリングを配置してください",
   "telestration.vfx.trackNeedsPlayer": "追従する検出選手をクリックしてください",
   "telestration.vfx.trackNeedsCalibration": "トラッキングの前にこのクリップを校正してください",
+  "telestration.vfx.trackBusyOtherClip": "別のクリップを追跡中です。完了を待つか、そのクリップに戻ってキャンセルしてください。",
   "telestration.vfx.trackFailed": "選手トラッキングを開始できませんでした",
   "telestration.vfx.timerStart": "タイマー開始",
   "telestration.vfx.timerPause": "タイマー一時停止",

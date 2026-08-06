@@ -42,7 +42,7 @@ crop size/feet anchor. The drawer constructs a forced-shine Basic straight
 arrow at 80% nominal width, with a compact marker and slow-fast-slow sweep, that
 stops at the cutout's visible boundary and never samples a later video frame. Persisted
 images decode into a small bounded cache on clip load, and burn-in export
-primes that cache before its synchronous PNG-sequence draw loop. PNG-only
+primes that cache before its ordered overlay-frame stream. PNG-only
 runtime validation prevents the embedded asset field from loading remote or
 SVG content.
 
@@ -85,22 +85,51 @@ by `HOLDS_PAYLOAD_VERSION` in `effectSchema.ts`. Commands:
 `load_vfx_holds` / `save_vfx_holds` (null payload deletes the row).
 `useVfxPersistence` loads it with the effects (any effect whose hold is
 missing degrades to whole-clip) and mirrors store changes back, debounced,
-with a flush on unmount.
+with a flush on unmount or clip switch. The flush writes every latest pending
+effect update before the subscription is detached, so a quick edit followed by
+navigation cannot lose the final value. Telestration resolves persistence
+against the open project root; choosing a separate clips folder changes media
+browsing only and never redirects VFX rows into a second `project.sqlite`.
 
-## Preview hold state machine (TelestrationPanel, inline)
+Closing the Telestration window additionally waits for pending and in-flight
+effect/hold writes before directly destroying that webview. The main window's
+Rust shutdown path runs from `Destroyed`, not the initial `CloseRequested`,
+preserving persistence ordering on Windows and Linux.
 
-Refs only, driven from the rVFC draw loop (`holdTick` once per displayed
-frame): contiguous forward playback crossing a hold's `sourceMs` → pause,
-seek back to the hold frame (flagged as internal so the `seeking` listener
-ignores it), `setTimeout(holdDurationMs)` → auto-resume. User seeks and
+Frame navigation regression fixtures cover real lossless 24, 25, 29.97 and
+60 fps clips plus an irregular-PTS VFR clip. Rust runs the media through the
+production FFmpeg `showinfo` parser; frontend tests then exercise playback-time
+lookup, scrub boundaries, adjacent-frame stepping and rVFC `mediaTime` use with
+the decoded PTS sequences.
+
+## Preview hold state machine
+
+The panel owns the media-element transitions, while monotonic presentation-time
+math lives in the pure `lib/holdClock.ts` helper. The rVFC draw loop calls
+`holdTick` once per displayed frame: contiguous forward playback crossing a
+hold's `sourceMs` pauses and seeks back to the hold frame (flagged as internal
+so the `seeking` listener ignores it). The deadline is
+`remainingPresentationMs / playbackRate`; a `ratechange` samples the old clock,
+retimes the remainder and replaces the timeout without restarting the hold.
+Generation tokens make the replaced callback harmless. User seeks and
 user-initiated `play` cancel the hold; **Space during a hold cancels the
-auto-resume and stays paused** for editing. This stays inline in the panel —
-the React Compiler forbids extracting canvas-ref/drawFrame logic into hooks.
+auto-resume and stays paused** for editing.
+
+Paused visual animation is demand-driven by `VideoOverlay`: an `onFrame` return
+value requests another rAF only while a reveal or wall-clock Shine is active.
+A completed static frame therefore stops scheduling work, while a paused seek
+can start a finite reveal burst again.
+A hold at source time 0 is armed only by a genuine user playback start at the
+beginning of the clip. Initial metadata/seek callbacks and the hold's own
+auto-resume do not retrigger it.
 
 ## Export
 
-`export_burn_in_video` gained an optional `holds` field (empty = legacy
-pipeline, byte-identical, audio stream-copied). With holds:
+Burn-in is a stateful, typed four-command session:
+`begin_burn_in_export` → one or more awaited
+`push_burn_in_overlay_batch` calls → `finish_burn_in_export`, with
+`cancel_burn_in_export` as the idempotent terminal path. Empty `holds` keeps
+the direct-source base and stream-copied audio. With holds:
 
 1. `build_segment_plan` (pure, unit-tested) alternates source slices and
    frozen frames on the presentation timeline.
@@ -108,11 +137,43 @@ pipeline, byte-identical, audio stream-copied). With holds:
    aac 48 kHz stereo or `-an`); freezes extract their frame by input-seek
    (`-ss` before `-i`, frame-accurate) and loop it with `anullsrc` silence.
 3. The concat demuxer stitches segments (`-c copy`), then the shared overlay
-   pass composites the PNG sequence.
+   pass consumes transparent PNGs through FFmpeg `image2pipe`.
 4. Output duration is probed and warned about if off by more than ~1 frame.
 
-The frontend sizes the overlay PNG sequence with the same math
+The frontend sizes the overlay frame stream with the same math
 (`presentationDurationMs`) and maps each overlay frame presentation → source
 via `presToSource`, passing the active hold to `drawFrame` explicitly (the
-live path derives it from the state machine instead). Progress split is
-50/50 (PNG/FFmpeg) with holds, 70/30 without.
+live path derives it from the state machine instead). Rendering and native
+encoding progress are combined because image production and FFmpeg now overlap.
+
+Export clones the complete effect/hold model before opening the render loop.
+Every streamed frame reads that immutable snapshot, while clip selection, the
+property panel and canvas interaction remain disabled until cleanup finishes.
+Authoring-only state (selection outlines, drafts, player-lock dots and
+calibration handles) is excluded from the export draw state.
+
+The producer keeps at most four PNG frames and 128 MiB in one awaited batch.
+Rust validates sequence number, PNG signature, per-frame/batch limits and the
+final frame count. The global registry lock is released before child-process
+I/O. While export is active, the header action becomes a progress-labelled
+Cancel control; its abort signal immediately reaches native code, including
+the base-video preparation interval. FFmpeg
+writes a sibling partial MP4, and only a successful, verified finish replaces
+the selected output. Failure, cancellation, window close and app exit close
+stdin, terminate/wait for FFmpeg, and remove partial/intermediate files.
+
+The automated five-minute/30 fps, 4K-sized producer stress case renders 9,000
+logical frames as 2,250 acknowledged batches and asserts that no batch exceeds
+four frames. Unlike the former path's 9,000 overlay-file writes, the streamed
+path writes no overlay sequence to disk. A real FFmpeg smoke test additionally
+checks that ten piped PNGs produce ten output frames and a one-second duration;
+hardware encode throughput remains a release-QA measurement rather than a
+timing assertion in CI.
+
+Magnifier uses `BurnInSourceFrameController`, a hidden media element loaded
+from the original clip rather than the interactive proxy. Each presentation
+frame maps to source time, snaps through the frame index, waits for `seeked`
+and `requestVideoFrameCallback`, and verifies the decoded `mediaTime` within
+half a source-frame interval. A repeated PTS in a hold reuses the confirmed
+frame. `DrawContext.sourceFrame` makes this pixel source explicit; the drawer
+never falls back to an unrelated editor frame.

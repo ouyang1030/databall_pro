@@ -180,7 +180,10 @@ Most tiles are **auto-derived** from `TOOLS` by category. Exceptions in
   the horizontal scroller when revealing an off-screen target. Its header
   exposes only the implemented Objects and AI Tracking modes; the retired
   Keying and Appearance placeholders are absent. The right panel likewise does
-  not expose an unimplemented Masking section.
+  not expose an unimplemented Masking section. The playback-bar step buttons
+  and timeline ArrowLeft/ArrowRight shortcuts share `adjacentFrameTime`: they
+  move exactly one neighboring indexed PTS (or one FPS-derived frame when no
+  PTS list exists). There is no separate quarter-second stepping path.
 - Header Clear removes the current cut's complete effects/holds collection; its
   confirmation copy deliberately says “all effects in this cut”, not “this
   frame”.
@@ -248,7 +251,11 @@ Effects can bind to a player and follow them across frames.
   the beam, while tracked and static Spotlight share the same generation.
 - `useAutoTrackingPipeline` runs AI tracking on demand (the effect's tracking
   button), reporting frame progress; pitch-projected effects require calibration
-  first.
+  first. Live frames and lifecycle events carry project, selected-video and job
+  identity. The detection buffer accepts only the exact active job, so switching
+  clips or cancelling/restarting a run cannot inject stale boxes into the new
+  clip. Tracking status in the right panel follows the same selected-clip
+  scope; a different clip's active job is reported as busy rather than reused.
 - `lib/trackFollow.ts` resolves a bound player's feet at an arbitrary source
   timestamp: adjacent `DetectionFrame`s interpolate, and a missing track **holds
   its last position and fades** over `TRACK_FOLLOW_GRACE_MS` (500 ms) instead of
@@ -269,7 +276,56 @@ per clip by `hooks/useVfxPersistence.ts`. The schema is the trust boundary for
 loaded projects — e.g. Move Player's embedded cutout is validated as PNG-only so
 a persisted asset can't smuggle remote or SVG content. Source milliseconds are
 canonical for every persisted time field; presentation time is always derived,
-never stored (see [Telestration Holds]).
+never stored (see [Telestration Holds]). Pending debounced updates are retained
+by effect id and flushed with their original clip identity on unmount or clip
+switch, so navigation cannot redirect or drop the last edit. Telestration-window
+close is a stronger persistence boundary: writes are serialized per clip, and
+`closeFlushGuard` prevents the Tauri close request, awaits pending and already
+in-flight saves, deletes, clears and hold writes (including old-clip writes),
+then awaits active export cancellation before destroying the webview directly.
+The window capability explicitly grants
+destroy; this avoids re-entering `CloseRequested` through a second `close()`
+call. Native process shutdown runs from the main window's `Destroyed` event, so
+Windows/Linux cannot exit ahead of the frontend flush.
+
+New rows store `{ version: 1, effect }`. The parser owns the deterministic
+version-0 migration for the previous bare-effect JSON, rejects unknown future
+versions, and enforces non-empty IDs, finite ordered time ranges, normalized
+screen coordinates, valid integer track IDs, sorted keyframes and per-kind
+numeric bounds. Hydration also rejects row/payload ID or kind mismatches and
+duplicate IDs. SQLite migration v22 makes identity
+`PRIMARY KEY (clip_path, id)`; save and delete commands always use both fields,
+so the same generated ID in two clips cannot overwrite or delete its sibling.
+Color fields accept only supported hex/RGB(A) syntax, and paint, typography,
+zoom and calibrated-size fields have finite upper bounds.
+
+Burn-in freezes effects, holds, source dimensions and calibration samples at
+export start. Each source-time frame first awaits its bounded persisted AI
+detection window, and export is disabled while the selected clip's tracking job
+is still writing frames. Magnifier registers `requestVideoFrameCallback` before
+seeking so WebKit cannot present the requested frame between `seeked` and rVFC
+registration. The native session belongs to its originating window and is
+aborted if that window is destroyed. One PNG is sent per bounded IPC call;
+native guards reject presentation timelines above six hours or one million
+frames and fail fast when estimated output/intermediate storage exceeds free
+space. PNG IPC uses one Base64 string per call instead of JSON-expanded byte
+arrays. Blocking FFmpeg preparation and pipe writes run off the async command
+runtime.
+
+Authoring drags and property edits use the store's gesture transaction:
+`beginGesture` captures one immutable effects/holds snapshot, intermediate
+pointer updates stay out of history, `commitGesture` appends one undo entry and
+`cancelGesture` restores the snapshot. Pointer cancel, lost capture and clip
+switch all take the rollback path.
+
+Paused rendering, toolbar geometry and cache identity are kept outside the
+panel in small pure helpers. `VideoOverlay` only continues a paused rAF when
+`drawFrame` reports active animation work. Dynamic toolbar bounds are resolved
+from the same exact-time player anchors as Canvas rather than the stored pose.
+The overlay independently observes DPR media-query changes, including monitor
+moves that do not resize the video. Timeline thumbnail keys include source,
+millisecond frame identity, width and JPEG encoding parameters, and concurrent
+identical captures share one pending decode.
 
 ## Where to look
 
@@ -282,6 +338,13 @@ never stored (see [Telestration Holds]).
 | Persistence + validation    | `vfx/lib/effectSchema.ts`, `vfx/hooks/useVfxPersistence.ts`               |
 | Player follow               | `vfx/lib/trackFollow.ts`, `telestration/hooks/useAutoTrackingPipeline.ts` |
 | Tracked-player ring styles  | `vfx/lib/trackedPlayerRing.ts`, `vfx/drawers/drawTrackedPlayerRing.ts`    |
+| Frame stepping              | `vfx/lib/frameNav.ts`                                                     |
+| Close persistence boundary  | `vfx/lib/closeFlushGuard.ts`, `vfx/hooks/useVfxPersistence.ts`            |
+| Export model snapshot       | `vfx/lib/exportSnapshot.ts`                                               |
+| Streamed burn-in controller | `telestration/export/burnInExportController.ts`                           |
+| Magnifier export frame      | `telestration/export/burnInSourceFrame.ts`                                |
+| Paused animation demand     | `vfx/lib/pausedAnimation.ts`                                              |
+| Dynamic toolbar geometry    | `vfx/lib/effectToolbarGeometry.ts`                                        |
 | Spotlight beam entrance     | `vfx/drawers/drawSpotlightBeam.ts`                                        |
 | Spotlight player trails     | `vfx/lib/spotlightTrail.ts`, `vfx/drawers/drawSpotlightTrail.ts`          |
 | Arrow styling / shine       | `vfx/lib/arrowStyle.ts`, `drawers/drawShine.ts`                           |

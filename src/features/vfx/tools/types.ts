@@ -38,6 +38,10 @@ export interface SelectionExtras {
  *  the tolerance applies to its geometry. */
 export interface HitTestOptions {
   readonly hitToleranceCSS: number
+  /** Current-frame geometry for effects whose selectable pose is resolved from
+   * tracking rather than stored directly on the effect. */
+  readonly detections?: DrawContext['detections']
+  readonly trackAnchorAt?: DrawContext['trackAnchorAt']
 }
 
 export interface VfxToolDescriptor<E extends VfxEffect> {

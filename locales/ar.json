@@ -135,6 +135,7 @@
   "telestration.vfx.chainNeedsPlayers": "ضع الحلقات على اللاعبين المكتشفين لمتابعتهم",
   "telestration.vfx.trackNeedsPlayer": "انقر على لاعب مكتشف لمتابعته",
   "telestration.vfx.trackNeedsCalibration": "قم بمعايرة هذا المقطع قبل تتبع اللاعبين",
+  "telestration.vfx.trackBusyOtherClip": "يجري تتبع مقطع آخر بالفعل. انتظر اكتماله أو ارجع إليه لإلغاء التتبع.",
   "telestration.vfx.trackFailed": "تعذر بدء تتبع اللاعب",
   "telestration.vfx.timerStart": "بدء المؤقت",
   "telestration.vfx.timerPause": "إيقاف المؤقت",

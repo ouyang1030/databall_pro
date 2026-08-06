@@ -102,6 +102,11 @@ pub enum SidecarMessage {
         job_id: String,
         total_frames: u64,
     },
+    /// Terminal acknowledgement after a cancelled runner flushes its final
+    /// buffered batch. The consumer releases the queue slot only after this.
+    JobCancelled {
+        job_id: String,
+    },
     /// A batch of per-frame field calibrations (Rust solves H + bulk-inserts
     /// them as `source='auto_track'` rows).
     FieldTrackBatch {
@@ -162,13 +167,17 @@ mod tests {
 
     #[test]
     fn sidecar_message_round_trips_via_msgpack() {
-        let msg = SidecarMessage::JobComplete {
-            job_id: "j".into(),
-            total_frames: 42,
-        };
-        let bytes = rmp_serde::to_vec(&msg).unwrap();
-        let decoded: SidecarMessage = rmp_serde::from_slice(&bytes).unwrap();
-        assert_eq!(decoded, msg);
+        for msg in [
+            SidecarMessage::JobComplete {
+                job_id: "j".into(),
+                total_frames: 42,
+            },
+            SidecarMessage::JobCancelled { job_id: "j".into() },
+        ] {
+            let bytes = rmp_serde::to_vec(&msg).unwrap();
+            let decoded: SidecarMessage = rmp_serde::from_slice(&bytes).unwrap();
+            assert_eq!(decoded, msg);
+        }
     }
 
     #[test]

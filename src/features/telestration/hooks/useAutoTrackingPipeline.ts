@@ -18,6 +18,7 @@ export type FollowTrackingReadiness =
   | { status: 'ready' }
   | { status: 'running' }
   | { status: 'started' }
+  | { status: 'busy' }
   | { status: 'calibration-required' }
   | { status: 'failed' }
 
@@ -32,8 +33,14 @@ export async function ensureTrackingForFollow(opts: {
   videoId: string
   videoPath: string
 }): Promise<FollowTrackingReadiness> {
-  if (useTrackingStore.getState().aiTracking.isRunning) {
-    return { status: 'running' }
+  const active = useTrackingStore.getState().aiTracking
+  if (active.isRunning) {
+    return {
+      status:
+        active.projectId === opts.projectId && active.videoId === opts.videoId
+          ? 'running'
+          : 'busy',
+    }
   }
 
   const persisted = await commands.hasAiTrackingForVideo(

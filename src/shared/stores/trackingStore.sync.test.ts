@@ -18,6 +18,10 @@ vi.mock('@/lib/bindings', () => ({
     loadTrackedPlayers: vi.fn(),
     loadTrackedGoalkeepers: vi.fn(),
     loadActiveProviderAnalysisData: vi.fn(),
+    hasUnreadablePrePipelineTracking: vi.fn().mockResolvedValue({
+      status: 'ok',
+      data: false,
+    }),
     detectDataGaps: vi.fn().mockResolvedValue({ status: 'ok', data: [] }),
   },
 }))
@@ -39,6 +43,10 @@ vi.mock('@/shared/types', async importOriginal => {
       loadTrackedPlayers: vi.fn(),
       loadTrackedGoalkeepers: vi.fn(),
       loadActiveProviderAnalysisData: vi.fn(),
+      hasUnreadablePrePipelineTracking: vi.fn().mockResolvedValue({
+        status: 'ok',
+        data: false,
+      }),
       detectDataGaps: vi.fn().mockResolvedValue({ status: 'ok', data: [] }),
     },
   }
@@ -73,6 +81,7 @@ const MOCK_FRAMES: TrackingFrame[] = [
 
 describe('TrackingStore Sync Logic', () => {
   beforeEach(() => {
+    mockProject.state.currentProject.id = 'test-project'
     useTrackingStore.setState({
       frames: MOCK_FRAMES,
       extent: { startTimestamp: 10.0, endTimestamp: 10.2, frameCount: 3 },
@@ -414,6 +423,7 @@ function providerImportResult(imported: boolean) {
 
 describe('TrackingStore provider import lifecycle', () => {
   beforeEach(() => {
+    mockProject.state.currentProject.id = 'test-project'
     useTrackingStore.getState().reset()
     vi.mocked(commands.importProviderBundle).mockReset()
   })
@@ -503,6 +513,7 @@ describe('TrackingStore window residency', () => {
     )
 
   beforeEach(() => {
+    mockProject.state.currentProject.id = 'test-project'
     useTrackingStore.getState().reset()
     vi.mocked(commands.loadTrackingWindow).mockReset()
     vi.mocked(commands.loadTrackingWindow).mockImplementation(
@@ -562,5 +573,62 @@ describe('TrackingStore window residency', () => {
     await useTrackingStore.getState().ensureWindowFor(12)
 
     expect(commands.loadTrackingWindow).not.toHaveBeenCalled()
+  })
+
+  it('does not let a slow window from the previous project populate the new project', async () => {
+    let resolveA!: (
+      value: Awaited<ReturnType<typeof commands.loadTrackingWindow>>
+    ) => void
+    let resolveB!: (
+      value: Awaited<ReturnType<typeof commands.loadTrackingWindow>>
+    ) => void
+    vi.mocked(commands.loadTrackingWindow).mockImplementation(
+      projectId =>
+        new Promise(resolve => {
+          if (projectId === 'project-a') resolveA = resolve
+          else resolveB = resolve
+        })
+    )
+
+    mockProject.state.currentProject.id = 'project-a'
+    const loadA = useTrackingStore.getState().ensureWindowFor(10)
+
+    useTrackingStore.getState().reset()
+    mockProject.state.currentProject.id = 'project-b'
+    useTrackingStore.setState({
+      extent: { startTimestamp: 0, endTimestamp: 3600, frameCount: 3600 },
+      hasData: true,
+    })
+    const loadB = useTrackingStore.getState().ensureWindowFor(10)
+
+    resolveB({
+      status: 'ok',
+      data: {
+        frames: [frameAt(10, 200)],
+        requestedStart: 0,
+        requestedEnd: TRACKING_WINDOW_SEC,
+        extent: null,
+      },
+    })
+    await loadB
+    expect(
+      useTrackingStore.getState().frames.map(frame => frame.frameId)
+    ).toEqual([200])
+
+    resolveA({
+      status: 'ok',
+      data: {
+        frames: [frameAt(10, 100)],
+        requestedStart: 0,
+        requestedEnd: TRACKING_WINDOW_SEC,
+        extent: null,
+      },
+    })
+    await loadA
+    expect(
+      useTrackingStore.getState().frames.map(frame => frame.frameId)
+    ).toEqual([200])
+
+    mockProject.state.currentProject.id = 'test-project'
   })
 })

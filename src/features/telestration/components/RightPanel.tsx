@@ -82,7 +82,7 @@ import {
  *
  * Replaces the flat icon row of the old VfxToolbar in the clip-edit header.
  */
-export function RightPanel() {
+export function RightPanel({ disabled = false }: { disabled?: boolean }) {
   // Widen the panel when the calibration section is expanded so the inline
   // pitch picker + schematic have room to be clickable.
   const expanded = useCalibrationStore(s => s.expanded)
@@ -90,9 +90,11 @@ export function RightPanel() {
     <aside
       className={cn(
         'flex h-full shrink-0 flex-col border-l border-border bg-workspace/95 text-foreground transition-[width]',
+        disabled && 'pointer-events-none opacity-60',
         expanded ? 'w-[26rem]' : 'w-60'
       )}
       aria-label="VFX panel"
+      aria-disabled={disabled}
     >
       <div className="flex flex-1 flex-col overflow-y-auto">
         <PresetLibrary />
@@ -1563,11 +1565,20 @@ function Disclosure({
 // ─── AI Tracking section ──────────────────────────────────────────────────
 
 function AiTrackingStatusPill() {
-  const isRunning = useTrackingStore(s => s.aiTracking.isRunning)
-  const progress = useTrackingStore(s => s.aiTracking.progress)
-  const totalFrames = useTrackingStore(s => s.aiTracking.totalFrames)
-  const error = useTrackingStore(s => s.aiTracking.error)
+  const stateRunning = useTrackingStore(s => s.aiTracking.isRunning)
+  const stateProjectId = useTrackingStore(s => s.aiTracking.projectId)
+  const stateVideoId = useTrackingStore(s => s.aiTracking.videoId)
+  const stateProgress = useTrackingStore(s => s.aiTracking.progress)
+  const stateTotalFrames = useTrackingStore(s => s.aiTracking.totalFrames)
+  const stateError = useTrackingStore(s => s.aiTracking.error)
+  const projectId = useProjectStore(s => s.currentProject?.id ?? null)
   const videoId = useCalibrationStore(s => s.videoId)
+  const isCurrentScope =
+    stateProjectId === projectId && stateVideoId === videoId
+  const isRunning = isCurrentScope && stateRunning
+  const progress = isCurrentScope ? stateProgress : 0
+  const totalFrames = isCurrentScope ? stateTotalFrames : 0
+  const error = isCurrentScope ? stateError : null
 
   // Whether THIS clip already has AI tracking persisted from an earlier
   // session. `totalFrames > 0` only covers runs made this session, so a
@@ -1630,12 +1641,23 @@ function AiTrackingStatusPill() {
 
 function AiTrackingBody() {
   const { t } = useTranslation()
-  const isRunning = useTrackingStore(s => s.aiTracking.isRunning)
-  const progress = useTrackingStore(s => s.aiTracking.progress)
-  const currentFrame = useTrackingStore(s => s.aiTracking.currentFrame)
-  const totalFrames = useTrackingStore(s => s.aiTracking.totalFrames)
+  const stateRunning = useTrackingStore(s => s.aiTracking.isRunning)
+  const stateProjectId = useTrackingStore(s => s.aiTracking.projectId)
+  const stateVideoId = useTrackingStore(s => s.aiTracking.videoId)
+  const stateProgress = useTrackingStore(s => s.aiTracking.progress)
+  const stateCurrentFrame = useTrackingStore(s => s.aiTracking.currentFrame)
+  const stateTotalFrames = useTrackingStore(s => s.aiTracking.totalFrames)
   const backend = useTrackingStore(s => s.aiTracking.backend)
-  const error = useTrackingStore(s => s.aiTracking.error)
+  const stateError = useTrackingStore(s => s.aiTracking.error)
+  const projectId = useProjectStore(s => s.currentProject?.id ?? null)
+  const videoId = useCalibrationStore(s => s.videoId)
+  const isCurrentScope =
+    stateProjectId === projectId && stateVideoId === videoId
+  const isRunning = isCurrentScope && stateRunning
+  const progress = isCurrentScope ? stateProgress : 0
+  const currentFrame = isCurrentScope ? stateCurrentFrame : 0
+  const totalFrames = isCurrentScope ? stateTotalFrames : 0
+  const error = isCurrentScope ? stateError : null
 
   if (error) {
     return (

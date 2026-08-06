@@ -104,6 +104,8 @@ interface VfxState {
   past: HistorySnapshot[]
   /** Future states (for redo after undo). redo() pops from here. */
   future: HistorySnapshot[]
+  /** Pre-edit state captured for one continuous pointer/property gesture. */
+  gestureSnapshot: HistorySnapshot | null
   /**
    * Defaults applied to newly-created effects.  Grouped by kind so that
    * adding tool-specific knobs (e.g. arrow tip size, zone stroke style)
@@ -309,16 +311,14 @@ interface VfxActions {
   /** Set (or clear) the pending man-mark defender after the first click. */
   setManMarkPendingDefender: (trackId: number | null) => void
   /** Patch a specific effect by id; ignored if id missing or kind mismatches.
-   *  NOT historised — slider drags fire dozens of these per second and would
-   *  spam the undo stack. Use the start/commit pattern if a future caller
-   *  wants undoable property edits. */
+   *  Outside a gesture this is one undoable discrete edit. Inside a gesture,
+   *  intermediate patches share the snapshot captured by `beginGesture`. */
   updateEffect: <K extends VfxEffect['kind']>(
     id: string,
     patch: Partial<Extract<VfxEffect, { kind: K }>>
   ) => void
-  /** Translate a whole effect by a normalized delta (dragging its selection
-   *  box). NOT historised — like endpoint/slider drags, a move is a continuous
-   *  gesture that shouldn't spam the undo stack. */
+  /** Translate a whole effect by a normalized delta. Pointer callers wrap
+   *  repeated moves in begin/commitGesture so the drag is one undo step. */
   moveEffectBy: (id: string, dx: number, dy: number) => void
   setPreview: (preview: TwoPointPreview | null) => void
   startZone: () => void
@@ -388,6 +388,9 @@ interface VfxActions {
   setTerrainLineDefault: (patch: Partial<VfxDefaults['terrainLine']>) => void
   /** Patch the vision-cone remembered look (colour). */
   setVisionConeDefault: (patch: Partial<VfxDefaults['visionCone']>) => void
+  beginGesture: () => void
+  commitGesture: () => void
+  cancelGesture: () => void
   /** Pop one snapshot from `past`, apply it, push the current state to
    *  `future`. Selectors `canUndo`/`canRedo` gate the UI buttons. */
   undo: () => void
@@ -406,6 +409,7 @@ const initialState: VfxState = {
   linkedRingsDraft: null,
   past: [],
   future: [],
+  gestureSnapshot: null,
   defaults: {
     color: '#facc15',
     // Each shape starts amber; the dribble is a touch smaller overall.
@@ -493,6 +497,25 @@ function pushHistory(
   const next = [...state.past, snapshot]
   if (next.length > MAX_HISTORY) next.shift()
   return { past: next, future: [] }
+}
+
+function appendHistorySnapshot(
+  past: readonly HistorySnapshot[],
+  snapshot: HistorySnapshot
+): HistorySnapshot[] {
+  const next = [...past, snapshot]
+  if (next.length > MAX_HISTORY) next.shift()
+  return next
+}
+
+/** Continuous edits defer their one history write until commit. */
+function historyForMutation(
+  state: Pick<
+    VfxState,
+    'effects' | 'holds' | 'selectedEffectId' | 'past' | 'gestureSnapshot'
+  >
+): Partial<Pick<VfxState, 'past' | 'future'>> {
+  return state.gestureSnapshot ? {} : pushHistory(state)
 }
 
 /**
@@ -584,6 +607,7 @@ export const useVfxStore = create<VfxState & VfxActions>()(
           manMarkPendingDefenderId: null,
           past: [],
           future: [],
+          gestureSnapshot: null,
         }),
       setHolds: holds =>
         set({
@@ -636,12 +660,13 @@ export const useVfxStore = create<VfxState & VfxActions>()(
       updateHoldDuration: (id, holdDurationMs) =>
         set(s => {
           if (!Number.isFinite(holdDurationMs) || holdDurationMs <= 0) return s
-          if (!s.holds.some(h => h.id === id)) return s
+          const current = s.holds.find(h => h.id === id)
+          if (!current || current.holdDurationMs === holdDurationMs) return s
           return {
             holds: s.holds.map(h =>
               h.id === id ? { ...h, holdDurationMs } : h
             ),
-            ...pushHistory(s),
+            ...historyForMutation(s),
           }
         }),
       removeHold: id =>
@@ -697,7 +722,14 @@ export const useVfxStore = create<VfxState & VfxActions>()(
             if (patch.trackId !== undefined) next.holdId = undefined
             return next
           })
-          return { effects, holds: pruneOrphanHolds(effects, s.holds) }
+          if (effects.every((effect, index) => effect === s.effects[index])) {
+            return s
+          }
+          return {
+            effects,
+            holds: pruneOrphanHolds(effects, s.holds),
+            ...historyForMutation(s),
+          }
         }),
       bindEffectToTrack: (id, trackId, atMs) =>
         set(s => {
@@ -712,7 +744,11 @@ export const useVfxStore = create<VfxState & VfxActions>()(
             if (next.startMs == null && atMs != null) next.startMs = atMs
             return next
           })
-          return { effects, holds: pruneOrphanHolds(effects, s.holds) }
+          return {
+            effects,
+            holds: pruneOrphanHolds(effects, s.holds),
+            ...historyForMutation(s),
+          }
         }),
       setManMarkTracking: (id, tracking, snapshot, atMs) =>
         set(s => {
@@ -737,7 +773,7 @@ export const useVfxStore = create<VfxState & VfxActions>()(
             return {
               effects,
               holds: pruneOrphanHolds(effects, s.holds),
-              ...pushHistory(s),
+              ...historyForMutation(s),
             }
           }
 
@@ -765,7 +801,7 @@ export const useVfxStore = create<VfxState & VfxActions>()(
           return {
             effects,
             holds: existing ? pruned : normalizeHolds([...pruned, target]),
-            ...pushHistory(s),
+            ...historyForMutation(s),
           }
         }),
       setChainNodeTracks: (id, nodes, atMs) =>
@@ -788,7 +824,11 @@ export const useVfxStore = create<VfxState & VfxActions>()(
             if (next.startMs == null && atMs != null) next.startMs = atMs
             return next
           })
-          return { effects, holds: pruneOrphanHolds(effects, s.holds) }
+          return {
+            effects,
+            holds: pruneOrphanHolds(effects, s.holds),
+            ...historyForMutation(s),
+          }
         }),
       setZonePointTracks: (id, points, pointTrackIds, atMs) =>
         set(s => {
@@ -813,14 +853,23 @@ export const useVfxStore = create<VfxState & VfxActions>()(
             }
             return next
           })
-          return { effects, holds: pruneOrphanHolds(effects, s.holds) }
+          return {
+            effects,
+            holds: pruneOrphanHolds(effects, s.holds),
+            ...historyForMutation(s),
+          }
         }),
       moveEffectBy: (id, dx, dy) =>
-        set(s => ({
-          effects: s.effects.map(e =>
+        set(s => {
+          if (dx === 0 && dy === 0) return s
+          const effects = s.effects.map(e =>
             e.id === id ? translateEffect(e, dx, dy) : e
-          ),
-        })),
+          )
+          if (effects.every((effect, index) => effect === s.effects[index])) {
+            return s
+          }
+          return { effects, ...historyForMutation(s) }
+        }),
       setPreview: preview => set({ preview }),
       startZone: () =>
         set({ zoneDraft: { points: [], trackIds: [], cursor: null } }),
@@ -1145,8 +1194,56 @@ export const useVfxStore = create<VfxState & VfxActions>()(
             visionCone: { ...s.defaults.visionCone, ...patch },
           },
         })),
+      beginGesture: () =>
+        set(s => {
+          if (s.gestureSnapshot) return s
+          return {
+            gestureSnapshot: {
+              effects: s.effects,
+              holds: s.holds,
+              selectedEffectId: s.selectedEffectId,
+            },
+          }
+        }),
+      commitGesture: () =>
+        set(s => {
+          const snapshot = s.gestureSnapshot
+          if (!snapshot) return s
+          const changed =
+            snapshot.effects !== s.effects ||
+            snapshot.holds !== s.holds ||
+            snapshot.selectedEffectId !== s.selectedEffectId
+          return {
+            gestureSnapshot: null,
+            ...(changed
+              ? {
+                  past: appendHistorySnapshot(s.past, snapshot),
+                  future: [],
+                }
+              : {}),
+          }
+        }),
+      cancelGesture: () =>
+        set(s => {
+          const snapshot = s.gestureSnapshot
+          if (!snapshot) return s
+          return {
+            effects: snapshot.effects,
+            holds: snapshot.holds,
+            selectedEffectId: snapshot.selectedEffectId,
+            gestureSnapshot: null,
+          }
+        }),
       undo: () =>
         set(s => {
+          if (s.gestureSnapshot) {
+            return {
+              effects: s.gestureSnapshot.effects,
+              holds: s.gestureSnapshot.holds,
+              selectedEffectId: s.gestureSnapshot.selectedEffectId,
+              gestureSnapshot: null,
+            }
+          }
           const prev = s.past.at(-1)
           if (!prev) return s
           const currentSnapshot: HistorySnapshot = {
@@ -1164,6 +1261,7 @@ export const useVfxStore = create<VfxState & VfxActions>()(
         }),
       redo: () =>
         set(s => {
+          if (s.gestureSnapshot) return s
           const next = s.future.at(-1)
           if (!next) return s
           const currentSnapshot: HistorySnapshot = {

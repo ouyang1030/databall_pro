@@ -76,6 +76,30 @@ export function frameCount(index: FrameIndex | null): number | null {
 }
 
 /**
+ * Seek target for one exact neighbouring displayed frame. This is the single
+ * stepping primitive used by both playback controls and timeline shortcuts.
+ */
+export function adjacentFrameTime(
+  index: FrameIndex | null,
+  currentTimeSec: number,
+  direction: -1 | 1,
+  durationSec: number
+): number {
+  const hasDuration = Number.isFinite(durationSec) && durationSec > 0
+  const duration = hasDuration ? durationSec : Number.POSITIVE_INFINITY
+  const currentFrame = frameOfTime(index, currentTimeSec)
+  const knownCount = frameCount(index)
+  const maxFrame =
+    knownCount != null
+      ? Math.max(0, knownCount - 1)
+      : hasDuration
+        ? Math.max(0, Math.ceil(durationSec * effectiveFps(index)) - 1)
+        : currentFrame + 1
+  const targetFrame = Math.min(maxFrame, Math.max(0, currentFrame + direction))
+  return Math.min(duration, Math.max(0, timeOfFrame(index, targetFrame)))
+}
+
+/**
  * Snap a millisecond timestamp to the PTS of the frame displayed at that
  * time. Freeze-frame holds store this so the preview seek, the paused-frame
  * match, and the export's frozen-frame extraction all land on the SAME

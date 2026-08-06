@@ -1,6 +1,6 @@
 # Developer Documentation
 
-Technical documentation for building and extending Research — a Tauri-based video annotation desktop application. These docs describe established patterns and are intended for both human developers and AI coding agents.
+Technical documentation for building and extending Databallpro — a Tauri-based video annotation desktop application. These docs describe established patterns and are intended for both human developers and AI coding agents.
 
 ## Architecture & Patterns
 

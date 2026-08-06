@@ -88,8 +88,11 @@ impl SidecarJobQueue {
         drop(pending);
 
         let mut active = lock(&self.active, "ai sidecar active job")?;
-        if active.as_ref().is_some_and(|job| job.job_id == job_id) {
-            *active = None;
+        if let Some(job) = active.as_mut().filter(|job| job.job_id == job_id) {
+            // Keep the slot occupied until the runner flushes its last batch
+            // and the consumer receives JobCancelled. Releasing it here lets a
+            // replacement job write concurrently with the cancelled one.
+            job.status = JobStatus::Cancelled;
             return Ok(Some(JobStatus::Cancelled));
         }
         Ok(None)
@@ -165,5 +168,20 @@ mod tests {
         queue.enqueue(job("b")).unwrap();
         assert_eq!(queue.cancel("b").unwrap(), Some(JobStatus::Cancelled));
         assert_eq!(queue.list().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn cancel_active_keeps_slot_until_terminal_acknowledgement() {
+        let queue = SidecarJobQueue::new();
+        queue.enqueue(job("a")).unwrap();
+        queue.enqueue(job("b")).unwrap();
+        queue.start_next_if_idle().unwrap().unwrap();
+
+        assert_eq!(queue.cancel("a").unwrap(), Some(JobStatus::Cancelled));
+        assert_eq!(queue.list().unwrap()[0].status, JobStatus::Cancelled);
+        assert!(queue.start_next_if_idle().unwrap().is_none());
+
+        queue.complete_active("a").unwrap();
+        assert_eq!(queue.start_next_if_idle().unwrap().unwrap().job_id, "b");
     }
 }

@@ -3,7 +3,7 @@ import type { EffectDrawer } from './types'
 
 /**
  * Circular loupe — clips to a circle at `effect.center` and
- * `drawImage`s the live `<video>` into it, sampling a window
+ * `drawImage`s the explicit per-frame source into it, sampling a window
  * `1/zoom` the size of the destination so content appears `zoom×`
  * larger.
  *
@@ -15,10 +15,10 @@ export const drawMagnifier: EffectDrawer<MagnifierEffect> = (
   effect,
   dctx
 ) => {
-  const { video, dims } = dctx
-  if (!video) return
-  const intrinsicW = video.videoWidth
-  const intrinsicH = video.videoHeight
+  const { sourceFrame, dims } = dctx
+  if (!sourceFrame) return
+  const intrinsicW = sourceFrame.width
+  const intrinsicH = sourceFrame.height
   if (intrinsicW <= 0 || intrinsicH <= 0) return
 
   const cx = effect.center[0] * dims.width
@@ -42,7 +42,17 @@ export const drawMagnifier: EffectDrawer<MagnifierEffect> = (
   ctx.beginPath()
   ctx.arc(cx, cy, r, 0, Math.PI * 2)
   ctx.clip()
-  ctx.drawImage(video, srcX, srcY, srcW, srcH, cx - r, cy - r, dstSide, dstSide)
+  ctx.drawImage(
+    sourceFrame.image,
+    srcX,
+    srcY,
+    srcW,
+    srcH,
+    cx - r,
+    cy - r,
+    dstSide,
+    dstSide
+  )
   ctx.restore()
 
   ctx.save()

@@ -1,0 +1,70 @@
+---
+title: Databallpro
+description: Guides for annotating football video, drawing telestration, importing tracking data, and analysing the result.
+template: splash
+hero:
+  tagline: Everything you need to go from raw match video to an analysed, exportable dataset.
+  image:
+    file: ../../assets/main_dashboard.png
+  actions:
+    - text: Start here
+      link: ./fundamentals/getting-started/
+      icon: right-arrow
+    - text: View on GitHub
+      link: https://github.com/ouyang1030/DataballPro
+      icon: external
+      variant: minimal
+---
+
+import { Card, CardGrid } from '@astrojs/starlight/components'
+
+## Where do you want to start?
+
+<CardGrid>
+  <Card title="Fundamentals" icon="rocket">
+    Create your first project, learn the workspace, and control playback frame by frame.
+
+    [Get started →](./fundamentals/getting-started/)
+
+  </Card>
+
+  <Card title="Annotation" icon="pencil">
+    Tag events with the Code Window or keyboard shortcuts, then edit them on the timeline.
+
+    [Open the Code Window →](./annotation/code-window/)
+
+  </Card>
+
+  <Card title="Telestration" icon="star">
+    Draw broadcast-style graphics over a clip, bind them to tracked players, and freeze frames.
+
+    [Browse the effect library →](./telestration/effects/)
+
+  </Card>
+
+  <Card title="Tracking Data" icon="seti:csv">
+    Import provider bundles, sync them to video time, and read the 2D tactical view.
+
+    [Import tracking data →](./tracking/importing/)
+
+  </Card>
+
+  <Card title="Analysis" icon="approve-check">
+    Reliability statistics, event distributions, physical metrics and heatmaps.
+
+    [Run an analysis →](./analysis/tools/)
+
+  </Card>
+
+  <Card title="Sharing" icon="download">
+    Export fused data or annotations only, ready for Python or R.
+
+    [Export your data →](./sharing/export/)
+
+  </Card>
+</CardGrid>
+
+## Looking for a specific detail?
+
+The [Reference section](./reference/csv-format/) holds the lookup material — the
+tracking CSV column specification, the full keyboard shortcut list, and application preferences.

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { FrameIndex } from '@/lib/bindings'
 import {
   ASSUMED_FPS,
+  adjacentFrameTime,
   effectiveFps,
   frameCount,
   frameOfTime,
@@ -40,6 +41,13 @@ describe('frameNav with a PTS index', () => {
     expect(back).toBe(start)
   })
 
+  it('adjacentFrameTime advances by exactly one indexed frame', () => {
+    const forward = adjacentFrameTime(cfr25, timeOfFrame(cfr25, 1), 1, 1)
+    expect(frameOfTime(cfr25, forward)).toBe(2)
+    const backward = adjacentFrameTime(cfr25, forward, -1, 1)
+    expect(frameOfTime(cfr25, backward)).toBe(1)
+  })
+
   it('frameCount is the PTS list length', () => {
     expect(frameCount(cfr25)).toBe(5)
   })
@@ -56,6 +64,11 @@ describe('frameNav fps fallback (no PTS list)', () => {
 
   it('timeOfFrame targets the middle of the fps slot', () => {
     expect(timeOfFrame(fpsOnly, 3)).toBeCloseTo(3.5 / 50, 6)
+  })
+
+  it('adjacentFrameTime uses the fps fallback for a single-frame step', () => {
+    const forward = adjacentFrameTime(fpsOnly, 0.1, 1, 1)
+    expect(frameOfTime(fpsOnly, forward)).toBe(6)
   })
 })
 
@@ -86,5 +99,17 @@ describe('snapMsToFramePts', () => {
   it('clamps negatives to zero', () => {
     expect(snapMsToFramePts(index, -10)).toBe(0)
     expect(snapMsToFramePts(null, -10)).toBe(0)
+  })
+})
+
+describe('adjacentFrameTime boundaries', () => {
+  it('stays on the first and last indexed frames', () => {
+    expect(frameOfTime(cfr25, adjacentFrameTime(cfr25, 0, -1, 1))).toBe(0)
+    expect(frameOfTime(cfr25, adjacentFrameTime(cfr25, 999, 1, 1))).toBe(4)
+  })
+
+  it('still steps when video duration metadata is not ready', () => {
+    expect(frameOfTime(cfr25, adjacentFrameTime(cfr25, 0.041, 1, 0))).toBe(2)
+    expect(frameOfTime(null, adjacentFrameTime(null, 0.1, 1, NaN))).toBe(4)
   })
 })

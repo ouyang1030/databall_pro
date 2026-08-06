@@ -42,8 +42,9 @@ pub struct NativeTrackingRequest {
 
 /// Run a full tracking job. Every outcome — success, recoverable failure,
 /// fatal failure — is reported through `emit`; the return is just for logs.
-/// A cancelled job stops quietly (no `JobComplete`), matching the Python
-/// runner: the Rust queue slot is freed by the cancel command itself.
+/// A cancelled job flushes its final checkpoint batch and emits
+/// `JobCancelled`. The command consumer releases the queue slot only after
+/// that terminal acknowledgement, so a replacement job cannot overlap it.
 pub fn run_tracking_job(
     request: &NativeTrackingRequest,
     detector_model: &Path,
@@ -199,6 +200,9 @@ fn run_inner(
         emit(msg);
     }
     if was_cancelled {
+        emit(SidecarMessage::JobCancelled {
+            job_id: request.job_id.clone(),
+        });
         return Ok(());
     }
 

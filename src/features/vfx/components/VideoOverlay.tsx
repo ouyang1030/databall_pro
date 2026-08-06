@@ -60,7 +60,7 @@ export interface VideoOverlayProps {
     ctx: CanvasRenderingContext2D,
     currentTimeSec: number,
     dims: VideoOverlayDimensions
-  ) => void
+  ) => boolean | undefined
   /**
    * When true the overlay canvas swallows pointer events (cursor becomes a
    * crosshair). Defaults to false so the underlying `<video>` controls remain
@@ -76,6 +76,8 @@ export interface VideoOverlayProps {
   onPointerDown?: PointerEventHandler<HTMLCanvasElement>
   onPointerMove?: PointerEventHandler<HTMLCanvasElement>
   onPointerUp?: PointerEventHandler<HTMLCanvasElement>
+  onPointerCancel?: PointerEventHandler<HTMLCanvasElement>
+  onLostPointerCapture?: PointerEventHandler<HTMLCanvasElement>
   onClick?: MouseEventHandler<HTMLCanvasElement>
   /**
    * Optional HTML overlay rendered inside the video/canvas wrapper (whose
@@ -105,6 +107,8 @@ export const VideoOverlay = forwardRef<VideoOverlayHandle, VideoOverlayProps>(
       onPointerDown,
       onPointerMove,
       onPointerUp,
+      onPointerCancel,
+      onLostPointerCapture,
       onClick,
       renderOverlay,
     },
@@ -154,6 +158,21 @@ export const VideoOverlay = forwardRef<VideoOverlayHandle, VideoOverlayProps>(
       const video = videoRef.current
       if (!video) return
 
+      const syncDpr = () => {
+        const dpr = window.devicePixelRatio || 1
+        setDims(prev => (prev.dpr === dpr ? prev : { ...prev, dpr }))
+      }
+      let resolutionQuery: MediaQueryList | null = null
+      const armResolutionQuery = () => {
+        resolutionQuery?.removeEventListener('change', handleResolutionChange)
+        syncDpr()
+        resolutionQuery = window.matchMedia(
+          `(resolution: ${window.devicePixelRatio || 1}dppx)`
+        )
+        resolutionQuery.addEventListener('change', handleResolutionChange)
+      }
+      const handleResolutionChange = () => armResolutionQuery()
+
       const ro = new ResizeObserver(entries => {
         const entry = entries[0]
         if (!entry) return
@@ -166,7 +185,13 @@ export const VideoOverlay = forwardRef<VideoOverlayHandle, VideoOverlayProps>(
         )
       })
       ro.observe(video)
-      return () => ro.disconnect()
+      window.addEventListener('resize', syncDpr)
+      armResolutionQuery()
+      return () => {
+        ro.disconnect()
+        window.removeEventListener('resize', syncDpr)
+        resolutionQuery?.removeEventListener('change', handleResolutionChange)
+      }
     }, [])
 
     // Apply dimensions, run the one-shot static redraw, and request a dynamic
@@ -206,13 +231,13 @@ export const VideoOverlay = forwardRef<VideoOverlayHandle, VideoOverlayProps>(
 
       // `timeSec`: the presented frame's mediaTime under rVFC, else the
       // element's currentTime (paused ticks / rAF fallback).
-      const draw = (timeSec: number) => {
+      const draw = (timeSec: number): boolean => {
         const ctx = canvas.getContext('2d')
         const cb = onFrameRef.current
         const d = dimsRef.current
-        if (!ctx || !cb || d.width === 0 || d.height === 0) return
+        if (!ctx || !cb || d.width === 0 || d.height === 0) return false
         ctx.clearRect(0, 0, d.width, d.height)
-        cb(ctx, timeSec, d)
+        return cb(ctx, timeSec, d) === true
       }
 
       const rafLoop = () => {
@@ -248,10 +273,14 @@ export const VideoOverlay = forwardRef<VideoOverlayHandle, VideoOverlayProps>(
 
       const tickOnce = () => {
         if (running || frameId) return
-        frameId = requestAnimationFrame(() => {
+        const drawPaused = () => {
           frameId = 0
-          draw(video.currentTime)
-        })
+          const wantsAnotherFrame = draw(video.currentTime)
+          if (wantsAnotherFrame && video.paused) {
+            frameId = requestAnimationFrame(drawPaused)
+          }
+        }
+        frameId = requestAnimationFrame(drawPaused)
       }
 
       const handlePause = () => {
@@ -297,6 +326,8 @@ export const VideoOverlay = forwardRef<VideoOverlayHandle, VideoOverlayProps>(
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
+          onPointerCancel={onPointerCancel}
+          onLostPointerCapture={onLostPointerCapture}
           onClick={onClick}
         />
         {renderOverlay && dims.width > 0 && dims.height > 0 && (

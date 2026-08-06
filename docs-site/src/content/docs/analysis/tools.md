@@ -1,0 +1,68 @@
+---
+title: 'Analysis Tools'
+description: 'Reliability analysis, descriptive statistics, event distribution, physical metrics and heatmaps.'
+---
+
+<!-- TODO(screenshot): Reliability analysis result with the confusion matrix -->
+<!-- TODO(screenshot): Sunburst chart of match labels -->
+<!-- TODO(screenshot): Player heatmap with the bandwidth control visible -->
+
+## Reliability Analysis
+
+Evaluates inter-rater agreement between coders who annotated the same video.
+Export each rater's work via **Data Export (annotations)** and load the CSVs
+here.
+
+**Two raters — Cohen's κ**
+
+1. Drop each rater's CSV onto the **Rater A** / **Rater B** card. A loaded card
+   shows a spreadsheet icon and the file name; hover it and click the **✕** in
+   the corner to clear a mistakenly-chosen file.
+2. Pick the **target column** used for agreement (label, category, or
+   subcategory).
+3. **Analyze agreement** reports Cohen's κ with a bootstrap 95 % confidence
+   interval, the observed agreement, a confusion matrix, and an interpretation
+   band (from _poor_ to _almost perfect_).
+4. For present-vs-none event coding it also shows the **event-detection**
+   indices — PABAK, Prevalence, and Bias — which diagnose the "kappa paradox"
+   (a high Prevalence means the background class dominates; a high Bias means
+   one rater over-marks), plus **temporal overlap (IoU)** between the two
+   raters' marked spans.
+
+**Three or more raters — Fleiss' κ**
+
+Expand **Multiple raters — Fleiss' κ** and use **Choose CSV files** to add each
+rater's per-frame annotation CSV for the same video. Selected files appear as
+stacked document tiles inside the box (overlapping when there are several), with
+the count beside them; the **✕** on the right clears the whole selection. You
+can add files one batch at a time — they accumulate and de-duplicate by name.
+Once at least three files are loaded, **Compute** reports the chance-corrected
+Fleiss' κ across all raters. Use the copy button on the result to place the
+figures on the clipboard.
+
+## Descriptive Statistics
+
+Provides comprehensive visual summaries of match events:
+
+- **Sunburst Chart**: Visualizes the hierarchical distribution of your annotations (e.g., Category → Subcategory → Label) with interactive tooltips and proportion breakdowns.
+- **Sankey Diagram**: Traces chronological state transitions and event flows throughout the match to identify tactical patterns and sequential dependencies.
+- Both visualizations support interactive nodes/links and can be exported as high-resolution PNG or SVG files.
+
+## Event Distribution
+
+Visualizes the spatial distribution of primary tracking events (`pass`, `shot`, `dribble`, `tackle`) from `databallpy_event` fields:
+
+- **Schematic Pitch Mapping**: Draws a horizontal schematic pitch showing scatter points of events, colored by event type.
+- **Frequencies**: Displays the frequency count of each of the four primary event types.
+- **Interactive Tooltip**: Hovering over event points shows the event type, team, player, and time (`MM:SS`).
+- **Interactive Legend**: Clicking on an event type in the legend toggles its visibility on the pitch map, dimming disabled labels.
+- **Filters**: Filter events by Team, Category, Subcategory, and Label to narrow down the analysis.
+- **Team attribution**: When the data names the player involved, the event is placed at and credited to that player. Otherwise it is placed at the ball and attributed to the most likely team — by **possession** for passes and dribbles, and by **attacking direction (pitch side)** for shots — then to the closest player on that team. This avoids mis-crediting an event to the nearer opponent during contested moments.
+
+## Physical Metrics
+
+Calculates player physical performance metrics (distance covered, speed, etc.) based on tracking data.
+
+## Player Heatmap
+
+Generates activity zone heatmaps for players based on tracking data.

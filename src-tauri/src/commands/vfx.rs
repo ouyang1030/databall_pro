@@ -83,12 +83,12 @@ pub async fn save_vfx_effect(
 
     sqlite.with_conn(|conn| {
         conn.execute(
-            "INSERT INTO vfx_effects (id, clip_path, kind, payload_json)
+            "INSERT INTO vfx_effects (clip_path, id, kind, payload_json)
              VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT(id) DO UPDATE SET
+             ON CONFLICT(clip_path, id) DO UPDATE SET
                  kind = excluded.kind,
                  payload_json = excluded.payload_json",
-            params![effect.id, clip_path, effect.kind, effect.payload_json],
+            params![clip_path, effect.id, effect.kind, effect.payload_json],
         )
         .map_err(|e| AppError::Database(format!("Failed to save VFX effect: {e}")))?;
         Ok(())
@@ -100,13 +100,17 @@ pub async fn save_vfx_effect(
 pub async fn delete_vfx_effect(
     sqlite: State<'_, SqliteDb>,
     project_path: String,
+    clip_path: String,
     effect_id: String,
 ) -> AppResult<()> {
     ensure_project_db(&project_path)?;
 
     sqlite.with_conn(|conn| {
-        conn.execute("DELETE FROM vfx_effects WHERE id = ?1", params![effect_id])
-            .map_err(|e| AppError::Database(format!("Failed to delete VFX effect: {e}")))?;
+        conn.execute(
+            "DELETE FROM vfx_effects WHERE clip_path = ?1 AND id = ?2",
+            params![clip_path, effect_id],
+        )
+        .map_err(|e| AppError::Database(format!("Failed to delete VFX effect: {e}")))?;
         Ok(())
     })
 }
@@ -292,20 +296,26 @@ mod tests {
     }
 
     #[test]
-    fn test_upsert_overwrites_existing_id() {
+    fn test_upsert_overwrites_existing_id_within_clip_only() {
         let (db, _dir) = setup_project_db();
 
         db.with_conn(|conn| {
             conn.execute(
-                "INSERT INTO vfx_effects (id, clip_path, kind, payload_json) VALUES (?1, ?2, ?3, ?4)
-                 ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, payload_json = excluded.payload_json",
-                params!["x", "/c.mp4", "arrow", "{\"v\":1}"],
+                "INSERT INTO vfx_effects (clip_path, id, kind, payload_json) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(clip_path, id) DO UPDATE SET kind = excluded.kind, payload_json = excluded.payload_json",
+                params!["/c.mp4", "x", "arrow", "{\"v\":1}"],
             )
             .unwrap();
             conn.execute(
-                "INSERT INTO vfx_effects (id, clip_path, kind, payload_json) VALUES (?1, ?2, ?3, ?4)
-                 ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, payload_json = excluded.payload_json",
-                params!["x", "/c.mp4", "arrow", "{\"v\":2}"],
+                "INSERT INTO vfx_effects (clip_path, id, kind, payload_json) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(clip_path, id) DO UPDATE SET kind = excluded.kind, payload_json = excluded.payload_json",
+                params!["/c.mp4", "x", "arrow", "{\"v\":2}"],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO vfx_effects (clip_path, id, kind, payload_json) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(clip_path, id) DO UPDATE SET kind = excluded.kind, payload_json = excluded.payload_json",
+                params!["/other.mp4", "x", "arrow", "{\"v\":3}"],
             )
             .unwrap();
             Ok(())
@@ -316,13 +326,30 @@ mod tests {
             .with_conn(|conn| {
                 Ok(conn
                     .query_row(
-                        "SELECT payload_json FROM vfx_effects WHERE id = ?1",
-                        params!["x"],
+                        "SELECT payload_json FROM vfx_effects
+                         WHERE clip_path = ?1 AND id = ?2",
+                        params!["/c.mp4", "x"],
                         |row| row.get(0),
                     )
                     .unwrap())
             })
             .unwrap();
         assert_eq!(payload, "{\"v\":2}");
+
+        db.with_conn(|conn| {
+            conn.execute(
+                "DELETE FROM vfx_effects WHERE clip_path = ?1 AND id = ?2",
+                params!["/c.mp4", "x"],
+            )?;
+            let other_count: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM vfx_effects
+                 WHERE clip_path = ?1 AND id = ?2",
+                params!["/other.mp4", "x"],
+                |row| row.get(0),
+            )?;
+            assert_eq!(other_count, 1);
+            Ok(())
+        })
+        .unwrap();
     }
 }

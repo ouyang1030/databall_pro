@@ -24,6 +24,9 @@ beforeEach(() => {
     aiTracking: {
       ...state.aiTracking,
       isRunning: false,
+      jobId: null,
+      projectId: null,
+      videoId: null,
       progress: 0,
       error: null,
     },
@@ -31,6 +34,40 @@ beforeEach(() => {
 })
 
 describe('ensureTrackingForFollow', () => {
+  it('reuses the running job only for the same clip', async () => {
+    useTrackingStore.setState(state => ({
+      aiTracking: {
+        ...state.aiTracking,
+        isRunning: true,
+        jobId: 'job-1',
+        projectId: request.projectId,
+        videoId: request.videoId,
+      },
+    }))
+
+    await expect(ensureTrackingForFollow(request)).resolves.toEqual({
+      status: 'running',
+    })
+    expect(commandMocks.hasAiTrackingForVideo).not.toHaveBeenCalled()
+  })
+
+  it('reports busy when another clip owns the running job', async () => {
+    useTrackingStore.setState(state => ({
+      aiTracking: {
+        ...state.aiTracking,
+        isRunning: true,
+        jobId: 'job-1',
+        projectId: request.projectId,
+        videoId: 'other-clip.mp4',
+      },
+    }))
+
+    await expect(ensureTrackingForFollow(request)).resolves.toEqual({
+      status: 'busy',
+    })
+    expect(commandMocks.hasAiTrackingForVideo).not.toHaveBeenCalled()
+  })
+
   it('reuses persisted tracks without starting another job', async () => {
     commandMocks.hasAiTrackingForVideo.mockResolvedValue({
       status: 'ok',

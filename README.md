@@ -2,7 +2,7 @@
 
 A high-performance desktop application for **Sport Science Video Analysis**, integrating manual event annotation with varying-frequency tracking data (GPS/Optical). Built with **Tauri v2**, **React**, and **Rust**.
 
-![Main Dashboard](docs/userguide/pics/main_dashboard.png)
+![Main Dashboard](docs-site/src/assets/main_dashboard.png)
 
 ## Core Functionality
 
@@ -59,7 +59,7 @@ This application is designed to bridge the gap between qualitative video analysi
 
 ### Prerequisites
 
-- **Node.js**: 20+
+- **Node.js**: 24+ (see `.nvmrc`)
 - **Rust**: Latest stable
 - **OS**: macOS, Windows, or Linux (AppImage)
 
@@ -67,16 +67,13 @@ This application is designed to bridge the gap between qualitative video analysi
 
 ```bash
 # 1. Clone the repository
-git clone <your-repo>
-cd Research
+git clone https://github.com/ouyang1030/databall_pro.git
+cd databall_pro
 
 # 2. Install dependencies
 npm install
 
 # 3. Run Development Server
-#    AI inference runs in-process (Rust `ort` + a bundled FFmpeg); no Python
-#    interpreter or extra setup is needed. ONNX weights live in
-#    src-tauri/resources/models/.
 npm run tauri:dev
 
 # 4. Build Development software
@@ -99,8 +96,8 @@ npm run release:prepare v0.1.1
 
 ## Documentation
 
-- **[User Guide](docs/userguide/userguide.md)**: User guide for workflows (Import, Annotation, Analysis, Export).
-- **[Developer Docs](docs/developer/)**: Architecture overview and pattern guides.
+- **[Help Center](https://ouyang1030.github.io/databall_pro/)**: User-facing guides — Fundamentals, Annotation, Telestration, Tracking Data, Analysis, Sharing — plus a reference section. Source in [`docs-site/`](docs-site/README.md).
+- **[Developer Docs](docs/developer/README.md)**: Architecture overview and pattern guides.
 
 ## License
 

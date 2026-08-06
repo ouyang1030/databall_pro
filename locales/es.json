@@ -135,6 +135,7 @@
   "telestration.vfx.chainNeedsPlayers": "Coloca los aros sobre jugadores detectados para seguirlos",
   "telestration.vfx.trackNeedsPlayer": "Haz clic en un jugador detectado para seguirlo",
   "telestration.vfx.trackNeedsCalibration": "Calibra este clip antes de seguir jugadores",
+  "telestration.vfx.trackBusyOtherClip": "Ya se está rastreando otro clip. Espera a que termine o vuelve a ese clip para cancelarlo.",
   "telestration.vfx.trackFailed": "No se pudo iniciar el seguimiento de jugadores",
   "telestration.vfx.timerStart": "Iniciar temporizador",
   "telestration.vfx.timerPause": "Pausar temporizador",

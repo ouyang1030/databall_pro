@@ -37,7 +37,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v6
         with:
-          node-version: 'lts/*'
+          node-version-file: '.nvmrc'
           cache: 'npm'
 
       - name: Install Rust stable
@@ -83,7 +83,10 @@ jobs:
       - name: Build and release
         uses: tauri-apps/tauri-action@v0
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Publishing goes to the PUBLIC DataballPro repo, so the
+          # default GITHUB_TOKEN (scoped to this private repo) is not enough.
+          # RELEASE_REPO_TOKEN must be a PAT with contents:write on that repo.
+          GITHUB_TOKEN: ${{ secrets.RELEASE_REPO_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           # macOS notarization (Commented out to prevent empty-string notarization failures)
@@ -98,6 +101,13 @@ jobs:
           # Remove this line once the Windows Code Window bug is resolved.
           VITE_ENABLE_LOGS: 'true'
         with:
+          # Artifacts are published to the public releases repo; the source
+          # stays private. The updater endpoint in tauri.conf.json points here.
+          owner: ouyang1030
+          repo: DataballPro
+          # The current commit SHA does not exist in the releases repo, so the
+          # tag must be cut from that repo's default branch instead.
+          releaseCommitish: main
           tagName: ${{ github.ref_name || inputs.version }}
           releaseName: 'Databallpro ${{ github.ref_name || inputs.version }}'
           releaseBody: |
@@ -108,7 +118,7 @@ jobs:
             - **Windows**: Download the `.msi` or `.exe` installer and run it
             - **Linux**: Download the `.AppImage` file, make it executable (`chmod +x`), and run
 
-            **Full Changelog**: https://github.com/${{ github.repository }}/commits/${{ github.ref_name || inputs.version }}
+            Documentation: https://ouyang1030.github.io/databall_pro/
           releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}

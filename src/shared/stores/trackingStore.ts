@@ -23,6 +23,10 @@ import {
   isFrameDead,
   type FormationResult,
 } from '@/features/pitch/utils/formation'
+import {
+  matchesAiTrackingEventScope,
+  type AiTrackingEventScope,
+} from '@/features/tracking-ai/utils/aiTrackingEvent'
 import { logger } from '@/lib/logger'
 
 // Module-level listener handles so live job subscriptions survive hot
@@ -34,21 +38,46 @@ let aiTrackingUnlistens: UnlistenFn[] = []
  * Window indices with a load in flight. Module-level so concurrent render-tick
  * calls to `ensureWindowFor` cannot queue the same window twice.
  */
-const pendingWindows = new Set<number>()
+const pendingWindows = new Set<string>()
+let providerWindowProjectId: string | null = null
+let providerWindowGeneration = 0
 
-interface AiTrackingProgressPayload {
-  jobId: string
+function activateProviderWindowScope(projectId: string | null): number {
+  providerWindowGeneration += 1
+  providerWindowProjectId = projectId
+  pendingWindows.clear()
+  return providerWindowGeneration
+}
+
+function providerWindowRequestKey(
+  projectId: string,
+  generation: number,
+  index: number
+): string {
+  return `${projectId}:${generation}:${index}`
+}
+
+function isCurrentProviderWindowScope(
+  projectId: string,
+  generation: number
+): boolean {
+  return (
+    providerWindowProjectId === projectId &&
+    providerWindowGeneration === generation &&
+    useProjectStore.getState().currentProject?.id === projectId
+  )
+}
+
+interface AiTrackingProgressPayload extends AiTrackingEventScope {
   currentFrame: number
   totalFrames: number
 }
 
-interface AiTrackingCompletePayload {
-  jobId: string
+interface AiTrackingCompletePayload extends AiTrackingEventScope {
   totalFrames: number
 }
 
-interface AiTrackingErrorPayload {
-  jobId?: string
+interface AiTrackingErrorPayload extends AiTrackingEventScope {
   message: string
   recoverable?: boolean
 }
@@ -65,6 +94,8 @@ interface ProviderImportProgressPayload {
   total: number | null
   message: string
 }
+
+type StartAITrackingInput = Omit<StartAITrackingRequest, 'jobId'>
 
 // Sidecar-wide listener (lives outside `subscribeToAiTrackingEvents` since
 // BackendBenchmark fires once per sidecar warm-up, not per job). Registered
@@ -176,6 +207,8 @@ interface TrackingState {
   aiTracking: {
     isRunning: boolean
     jobId: string | null
+    projectId: string | null
+    videoId: string | null
     progress: number
     currentFrame: number
     totalFrames: number
@@ -210,7 +243,7 @@ interface TrackingState {
   /** Surface a non-fatal reason AI tracking did not auto-start (e.g. the dense
    *  field track hasn't run yet), shown in the AI Tracking panel. */
   setAITrackingNotice: (message: string | null) => void
-  startAITracking: (request: StartAITrackingRequest) => Promise<string | null>
+  startAITracking: (request: StartAITrackingInput) => Promise<string | null>
   cancelAITracking: (jobId?: string) => Promise<void>
   loadAITrackingQueue: () => Promise<void>
   reset: () => void
@@ -273,6 +306,8 @@ function createInitialState() {
     aiTracking: {
       isRunning: false,
       jobId: null,
+      projectId: null,
+      videoId: null,
       progress: 0,
       currentFrame: 0,
       totalFrames: 0,
@@ -291,6 +326,17 @@ export const useTrackingStore = create<TrackingState>()(
       ...createInitialState(),
 
       reset: () => {
+        const activeTracking = get().aiTracking
+        cleanupAiTrackingListeners()
+        if (activeTracking.isRunning && activeTracking.jobId) {
+          // Project teardown owns the active UI subscription. Stop the native
+          // job too so it cannot occupy the single runner slot after the next
+          // project opens. The reset itself remains synchronous.
+          void commands.cancelAiTracking(activeTracking.jobId).catch(error => {
+            logger.warn('Failed to cancel AI tracking during reset', { error })
+          })
+        }
+        activateProviderWindowScope(null)
         set(createInitialState())
       },
 
@@ -402,9 +448,13 @@ export const useTrackingStore = create<TrackingState>()(
       loadGaps: async () => {
         const project = useProjectStore.getState().currentProject
         if (!project) return
+        const projectId = project.id
         try {
-          const result = await commands.detectDataGaps(project.id)
-          if (result.status === 'ok') {
+          const result = await commands.detectDataGaps(projectId)
+          if (
+            result.status === 'ok' &&
+            useProjectStore.getState().currentProject?.id === projectId
+          ) {
             set({ gaps: result.data })
           }
         } catch (e) {
@@ -460,6 +510,7 @@ export const useTrackingStore = create<TrackingState>()(
       loadTrackingData: async () => {
         const project = useProjectStore.getState().currentProject
         if (!project) return false
+        const loadGeneration = activateProviderWindowScope(project.id)
 
         const openedAt = performance.now()
         set({ isLoading: true, error: null })
@@ -469,11 +520,17 @@ export const useTrackingStore = create<TrackingState>()(
 
           // Trigger gap loading sequentially to avoid DB contention
           await get().loadGaps()
+          if (!isCurrentProviderWindowScope(project.id, loadGeneration)) {
+            return false
+          }
 
           // Critical path: only what Pitch needs to draw. The roster, canonical
           // events and goalkeeper identities feed dialogs and overlays, so they
           // load after the first frame rather than delaying it.
           const extentResult = await commands.loadTrackingExtent(project.id)
+          if (!isCurrentProviderWindowScope(project.id, loadGeneration)) {
+            return false
+          }
           if (extentResult.status === 'error') {
             throw new Error(extentResult.error.message)
           }
@@ -494,17 +551,26 @@ export const useTrackingStore = create<TrackingState>()(
             void commands
               .hasUnreadablePrePipelineTracking(project.id)
               .then(result => {
+                if (!isCurrentProviderWindowScope(project.id, loadGeneration)) {
+                  return
+                }
                 set({
                   hasUnreadablePrePipelineTracking:
                     result.status === 'ok' && result.data,
                 })
               })
+              .catch(error =>
+                logger.warn('Failed to inspect legacy tracking rows', { error })
+              )
           } else {
             set({ hasUnreadablePrePipelineTracking: false })
           }
 
           // Warm the first window so Pitch renders immediately after opening.
           if (extent) await get().ensureWindowFor(extent.startTimestamp)
+          if (!isCurrentProviderWindowScope(project.id, loadGeneration)) {
+            return false
+          }
           logger.info('Tracking ready for first frame', {
             elapsedMs: Math.round(performance.now() - openedAt),
             datasetFrames: extent?.frameCount ?? 0,
@@ -518,6 +584,9 @@ export const useTrackingStore = create<TrackingState>()(
                 commands.loadTrackedPlayers(project.id),
                 commands.loadTrackedGoalkeepers(project.id),
               ])
+            if (!isCurrentProviderWindowScope(project.id, loadGeneration)) {
+              return
+            }
             set({
               providerAnalysis:
                 analysisResult.status === 'ok' ? analysisResult.data : null,
@@ -542,6 +611,9 @@ export const useTrackingStore = create<TrackingState>()(
           void commands.logTrackingDiagnostics(project.id)
           return true
         } catch (error) {
+          if (!isCurrentProviderWindowScope(project.id, loadGeneration)) {
+            return false
+          }
           logger.error('Failed to load tracking data', { error })
           set({ isLoading: false, error: String(error) })
           return false
@@ -551,6 +623,12 @@ export const useTrackingStore = create<TrackingState>()(
       ensureWindowFor: async (dataTimestamp: number) => {
         const { extent, residentWindows } = get()
         if (!extent) return
+        const projectId = useProjectStore.getState().currentProject?.id
+        if (!projectId) return
+        const requestGeneration =
+          providerWindowProjectId === projectId
+            ? providerWindowGeneration
+            : activateProviderWindowScope(projectId)
         const origin = extent.startTimestamp
         const current = windowIndexFor(dataTimestamp, origin)
 
@@ -568,16 +646,19 @@ export const useTrackingStore = create<TrackingState>()(
             index >= 0 &&
             index <= lastIndex &&
             !residentWindows.includes(index) &&
-            !pendingWindows.has(index)
+            !pendingWindows.has(
+              providerWindowRequestKey(projectId, requestGeneration, index)
+            )
         )
         if (missing.length === 0) return
-
-        const projectId = useProjectStore.getState().currentProject?.id
-        if (!projectId) return
         const currentIsMissing = missing.includes(current)
         if (currentIsMissing) set({ isWindowLoading: true })
 
-        for (const index of missing) pendingWindows.add(index)
+        for (const index of missing) {
+          pendingWindows.add(
+            providerWindowRequestKey(projectId, requestGeneration, index)
+          )
+        }
         try {
           const loaded = await Promise.all(
             missing.map(async index => {
@@ -590,6 +671,9 @@ export const useTrackingStore = create<TrackingState>()(
               return { index, result }
             })
           )
+          if (!isCurrentProviderWindowScope(projectId, requestGeneration)) {
+            return
+          }
 
           // A seek during the load may have moved the playhead away; only keep
           // windows that are still wanted.
@@ -636,10 +720,17 @@ export const useTrackingStore = create<TrackingState>()(
             isWindowLoading: false,
           })
         } catch (error) {
+          if (!isCurrentProviderWindowScope(projectId, requestGeneration)) {
+            return
+          }
           logger.error('Failed to load tracking window', { error })
           set({ isWindowLoading: false })
         } finally {
-          for (const index of missing) pendingWindows.delete(index)
+          for (const index of missing) {
+            pendingWindows.delete(
+              providerWindowRequestKey(projectId, requestGeneration, index)
+            )
+          }
         }
       },
 
@@ -737,15 +828,31 @@ export const useTrackingStore = create<TrackingState>()(
           aiTracking: { ...state.aiTracking, error: message },
         })),
 
-      startAITracking: async (request: StartAITrackingRequest) => {
+      startAITracking: async (request: StartAITrackingInput) => {
+        const active = get().aiTracking
+        if (active.isRunning) {
+          return active.projectId === request.projectId &&
+            active.videoId === request.videoId
+            ? active.jobId
+            : null
+        }
         // Register the backend listener before the Rust command spawns the
         // sidecar — BackendBenchmark fires within ~hundreds of ms of warm-up
         // and we don't want to miss it on the first job of the session.
         ensureBackendListener(set)
+        const jobId = crypto.randomUUID()
+        const eventScope: AiTrackingEventScope = {
+          jobId,
+          projectId: request.projectId,
+          videoId: request.videoId,
+        }
         set(state => ({
           aiTracking: {
             ...state.aiTracking,
             isRunning: true,
+            jobId,
+            projectId: request.projectId,
+            videoId: request.videoId,
             progress: 0,
             currentFrame: 0,
             totalFrames: 0,
@@ -753,26 +860,34 @@ export const useTrackingStore = create<TrackingState>()(
           },
         }))
         try {
-          const result = await commands.startAiTracking(request)
+          // Install all listeners before starting Rust. The client-allocated
+          // job id lets them filter exactly even if a tiny clip completes
+          // before the command promise resolves.
+          await subscribeToAiTrackingEvents(eventScope, set)
+          const result = await commands.startAiTracking({
+            ...request,
+            jobId,
+          })
           if (result.status === 'error') {
             throw new Error(JSON.stringify(result.error))
           }
-          set(state => ({
-            aiTracking: {
-              ...state.aiTracking,
-              isRunning: true,
-              jobId: result.data,
-            },
-          }))
-          await subscribeToAiTrackingEvents(result.data, set)
+          if (result.data !== jobId) {
+            throw new Error(
+              `AI tracking job identity mismatch: expected ${jobId}, received ${result.data}`
+            )
+          }
           await get().loadAITrackingQueue()
-          return result.data
+          return jobId
         } catch (error) {
+          cleanupAiTrackingListeners()
           logger.error('Failed to start AI tracking', { error })
           set(state => ({
             aiTracking: {
               ...state.aiTracking,
               isRunning: false,
+              jobId: null,
+              projectId: null,
+              videoId: null,
               error: String(error),
             },
           }))
@@ -802,6 +917,14 @@ export const useTrackingStore = create<TrackingState>()(
               state.aiTracking.jobId === targetJobId
                 ? null
                 : state.aiTracking.jobId,
+            projectId:
+              state.aiTracking.jobId === targetJobId
+                ? null
+                : state.aiTracking.projectId,
+            videoId:
+              state.aiTracking.jobId === targetJobId
+                ? null
+                : state.aiTracking.videoId,
           },
         }))
         await get().loadAITrackingQueue()
@@ -874,7 +997,7 @@ export const useTrackingStore = create<TrackingState>()(
  * — that's the F8 leak fix: store self-manages, no useEffect needed.
  */
 async function subscribeToAiTrackingEvents(
-  jobId: string,
+  scope: AiTrackingEventScope,
   set: (
     fn: (state: { aiTracking: AiTrackingSlice }) => {
       aiTracking: AiTrackingSlice
@@ -883,59 +1006,65 @@ async function subscribeToAiTrackingEvents(
 ): Promise<void> {
   cleanupAiTrackingListeners()
 
-  const progress = await listen<AiTrackingProgressPayload>(
-    'ai-tracking-progress',
-    event => {
-      if (event.payload.jobId !== jobId) return
-      const total = event.payload.totalFrames
-      const current = event.payload.currentFrame
-      const pct = total > 0 ? Math.min(100, (current / total) * 100) : 0
-      set(state => ({
-        aiTracking: {
-          ...state.aiTracking,
-          currentFrame: current,
-          totalFrames: total,
-          progress: pct,
-        },
-      }))
-    }
-  )
-
-  const complete = await listen<AiTrackingCompletePayload>(
-    'ai-tracking-complete',
-    event => {
-      if (event.payload.jobId !== jobId) return
-      set(state => ({
-        aiTracking: {
-          ...state.aiTracking,
-          isRunning: false,
-          progress: 100,
-          totalFrames: event.payload.totalFrames,
-          currentFrame: event.payload.totalFrames,
-        },
-      }))
-      cleanupAiTrackingListeners()
-    }
-  )
-
-  const errored = await listen<AiTrackingErrorPayload>(
-    'ai-tracking-error',
-    event => {
-      if (event.payload.jobId && event.payload.jobId !== jobId) return
-      set(state => ({
-        aiTracking: {
-          ...state.aiTracking,
-          isRunning: event.payload.recoverable ?? false,
-          error: event.payload.message,
-        },
-      }))
-      if (event.payload.recoverable !== true) {
+  const registered: UnlistenFn[] = []
+  try {
+    registered.push(
+      await listen<AiTrackingProgressPayload>('ai-tracking-progress', event => {
+        if (!matchesAiTrackingEventScope(event.payload, scope)) return
+        const total = event.payload.totalFrames
+        const current = event.payload.currentFrame
+        const pct = total > 0 ? Math.min(100, (current / total) * 100) : 0
+        set(state => ({
+          aiTracking: {
+            ...state.aiTracking,
+            currentFrame: current,
+            totalFrames: total,
+            progress: pct,
+          },
+        }))
+      })
+    )
+    registered.push(
+      await listen<AiTrackingCompletePayload>('ai-tracking-complete', event => {
+        if (!matchesAiTrackingEventScope(event.payload, scope)) return
+        set(state => ({
+          aiTracking: {
+            ...state.aiTracking,
+            isRunning: false,
+            progress: 100,
+            totalFrames: event.payload.totalFrames,
+            currentFrame: event.payload.totalFrames,
+          },
+        }))
         cleanupAiTrackingListeners()
+      })
+    )
+    registered.push(
+      await listen<AiTrackingErrorPayload>('ai-tracking-error', event => {
+        if (!matchesAiTrackingEventScope(event.payload, scope)) return
+        set(state => ({
+          aiTracking: {
+            ...state.aiTracking,
+            // Recoverable means "a new attempt may succeed", not that this
+            // native run continues after emitting its terminal Error.
+            isRunning: false,
+            error: event.payload.message,
+          },
+        }))
+        cleanupAiTrackingListeners()
+      })
+    )
+    aiTrackingUnlistens = registered
+  } catch (error) {
+    for (const unlisten of registered) {
+      try {
+        unlisten()
+      } catch {
+        // Preserve the original listener-registration failure.
       }
     }
-  )
-
-  aiTrackingUnlistens = [progress, complete, errored]
+    throw error
+  }
 }
 
 function cleanupAiTrackingListeners(): void {

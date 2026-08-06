@@ -1,6 +1,11 @@
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { commands } from '@/lib/bindings'
+import {
+  matchesAiTrackingEventScope,
+  type AiTrackingEventScope,
+} from '@/features/tracking-ai/utils/aiTrackingEvent'
+import { useTrackingStore } from '@/shared/stores/trackingStore'
 import type {
   Detection,
   DetectionClass,
@@ -17,6 +22,10 @@ import {
   sampleTrackTrail,
   type TrackTrailSample,
 } from '../lib/spotlightTrail'
+import {
+  DetectionWindowCache,
+  type DetectionWindowRange,
+} from '../lib/detectionWindowCache'
 
 /**
  * Source of detection frames for the VFX overlay.
@@ -100,6 +109,10 @@ interface TrackingFramePayload {
   }[]
 }
 
+interface TrackingFrameEventPayload extends AiTrackingEventScope {
+  frame: TrackingFramePayload
+}
+
 interface NormalizeBy {
   width: number
   height: number
@@ -157,6 +170,8 @@ export interface UseDetectionFramesOptions {
 }
 
 export interface UseDetectionFramesResult {
+  /** Ensure the resident DB window for an offline/export frame is hydrated. */
+  prepareFrameAt: (timeSec: number) => Promise<void>
   /** Detection frame nearest to the given video time, or null if none. */
   getFrameAt: (timeSec: number) => DetectionFrame | null
   /** Smooth player anchor with short track-loss grace for bound effects. */
@@ -182,73 +197,124 @@ export function useDetectionFrames(
   // renders correctly once the size is known — hydration used to normalize
   // against a null size and leave every overlay offscreen.
   const buffer = useRef<TrackingFramePayload[]>([])
+  const windowCache = useRef(new DetectionWindowCache<TrackingFramePayload>())
+  const ensureWindowRef = useRef<(timeSec: number) => Promise<void>>(() =>
+    Promise.resolve()
+  )
   const sizeRef = useRef<NormalizeBy | null>(options.sourceVideoSize ?? null)
+  const [hydrationRevision, setHydrationRevision] = useState(0)
 
   useEffect(() => {
     sizeRef.current = options.sourceVideoSize ?? null
   }, [options.sourceVideoSize])
 
   useEffect(() => {
+    const cache = windowCache.current
     // Always reset the buffer when the clip changes — even before the new
     // listener attaches. Without this, a stale frame from the previous clip
     // could survive the listener swap and get returned by `getFrameAt` for
     // an unrelated time on the new clip.
     buffer.current = []
+    cache.clear()
+    ensureWindowRef.current = () => Promise.resolve()
 
     if (options.useMock) return
 
     let unlisten: UnlistenFn | null = null
     let cancelled = false
-    if (options.projectId && options.videoId) {
-      void commands
-        .loadAiDetectionFramesForVideo(options.projectId, options.videoId)
+    let loadEpoch = 0
+    let liveJobId: string | null = null
+    const pending = new Map<number, { epoch: number; promise: Promise<void> }>()
+
+    const refreshBuffer = (notify: boolean) => {
+      buffer.current = cache.frames()
+      if (notify) setHydrationRevision(revision => revision + 1)
+    }
+
+    const loadWindow = (range: DetectionWindowRange): Promise<void> => {
+      if (!options.projectId || !options.videoId || cache.has(range.index)) {
+        return Promise.resolve()
+      }
+      const requestEpoch = loadEpoch
+      const existing = pending.get(range.index)
+      if (existing?.epoch === requestEpoch) return existing.promise
+
+      const request = commands
+        .loadAiDetectionFrameWindow(
+          options.projectId,
+          options.videoId,
+          range.startMs,
+          range.endMs
+        )
         .then(result => {
-          if (cancelled || result.status !== 'ok') return
-          // Only seed from persisted rows when the live stream hasn't already
-          // delivered frames for this clip. A running / just-finished job is
-          // the fresher source; clobbering it with a stale snapshot — or with
-          // an empty read taken before the job wrote its first batch — is what
-          // used to blank the overlay after a re-track.
-          if (buffer.current.length > 0) return
-          buffer.current = (result.data as TrackingFramePayload[])
-            .slice()
-            .sort((a, b) => a.tsMs - b.tsMs)
+          if (
+            cancelled ||
+            requestEpoch !== loadEpoch ||
+            result.status !== 'ok'
+          ) {
+            return
+          }
+          cache.put(range.index, result.data as TrackingFramePayload[])
+          refreshBuffer(true)
         })
         .catch(() => {
           // Hydration failure is non-fatal; live events can still populate.
         })
+      pending.set(range.index, { epoch: requestEpoch, promise: request })
+      void request.finally(() => {
+        if (pending.get(range.index)?.promise === request) {
+          pending.delete(range.index)
+        }
+      })
+      return request
+    }
+
+    const ensureWindow = async (timeSec: number): Promise<void> => {
+      const ranges = cache.activate(Math.max(0, timeSec * 1000))
+      // A far seek can synchronously evict the previous resident range.
+      refreshBuffer(false)
+      await Promise.all(ranges.map(loadWindow))
+    }
+    ensureWindowRef.current = ensureWindow
+
+    if (options.projectId && options.videoId) {
+      void ensureWindow(0)
     }
     void (async () => {
       try {
-        const fn = await listen<TrackingFramePayload>(
+        const fn = await listen<TrackingFrameEventPayload>(
           'tracking-frame',
           event => {
-            // Late-arriving event from a previous clip's job — drop it
-            // instead of poisoning the new clip's buffer. Tauri events are
-            // window-scoped so the same listener fires for every job; we
-            // can't filter by jobId without protocol churn, so this is a
-            // best-effort guard against the clip-switch race window.
             if (cancelled) return
-            const payload = event.payload
-            const buf = buffer.current
-            const last = buf[buf.length - 1]
-            // A live frame at or before the last buffered timestamp marks a new
-            // tracking run (a re-track restarts at tsMs 0) or replayed /
-            // out-of-order delivery. The prior run's frames share this clip's
-            // tsMs grid, so appending would leave the buffer non-monotonic —
-            // and the getFrameAt binary search (which assumes ascending tsMs)
-            // would then resolve every earlier time to a STALE frame, leaving
-            // the overlay blank until the final frame. Drop the stale run so
-            // the new one fully replaces it and the buffer stays sorted.
-            if (last && payload.tsMs <= last.tsMs) {
-              buf.length = 0
+            const active = useTrackingStore.getState().aiTracking
+            if (
+              !active.jobId ||
+              !active.projectId ||
+              !active.videoId ||
+              !options.projectId ||
+              !options.videoId ||
+              active.projectId !== options.projectId ||
+              active.videoId !== options.videoId ||
+              !matchesAiTrackingEventScope(event.payload, {
+                jobId: active.jobId,
+                projectId: active.projectId,
+                videoId: active.videoId,
+              })
+            ) {
+              return
             }
-            buf.push(payload)
-            // Cap memory — 30 fps × 1 h = 108k frames × ~25 entries each.
-            // splice(0, N) is O(remaining); fine at this rate, switch to
-            // a ring buffer if call frequency ever climbs.
-            if (buf.length > 200_000) {
-              buf.splice(0, buf.length - 200_000)
+            const payload = event.payload.frame
+            if (liveJobId !== event.payload.jobId) {
+              liveJobId = event.payload.jobId
+              loadEpoch += 1
+              pending.clear()
+              cache.clear()
+              cache.activate(payload.tsMs)
+            }
+            if (cache.mergeLive(payload)) {
+              // Playback already redraws for live frames; avoid a React render
+              // per event and let draw callbacks read the refreshed ref.
+              refreshBuffer(false)
             }
           }
         )
@@ -266,12 +332,27 @@ export function useDetectionFrames(
       cancelled = true
       if (unlisten) unlisten()
       buffer.current = []
+      cache.clear()
+      ensureWindowRef.current = () => Promise.resolve()
+      pending.clear()
     }
   }, [options.useMock, _clipPath, options.projectId, options.videoId])
 
+  const prepareFrameAt = useCallback(
+    async (timeSec: number): Promise<void> => {
+      if (options.useMock) return
+      await ensureWindowRef.current(timeSec)
+    },
+    [options.useMock]
+  )
+
   const getFrameAt = useCallback(
     (timeSec: number): DetectionFrame | null => {
+      // Loading a window increments this value to publish the ref-backed
+      // buffer and intentionally replace the callback for paused redraws.
+      void hydrationRevision
       if (options.useMock) return generateMockFrame(timeSec)
+      ensureWindowRef.current(timeSec)
       const targetMs = timeSec * 1000
       const frames = buffer.current
       if (frames.length === 0) return null
@@ -296,11 +377,12 @@ export function useDetectionFrames(
       // frame arrived — see the buffer comment above.
       return raw ? normalize(raw, sizeRef.current) : null
     },
-    [options.useMock]
+    [options.useMock, hydrationRevision]
   )
 
   const getTrackAnchorAt = useCallback(
     (timeSec: number, trackId: number): TrackFollowAnchor | null => {
+      void hydrationRevision
       if (options.useMock) {
         return resolveTrackFollowAnchor(
           [generateMockFrame(timeSec)],
@@ -308,6 +390,7 @@ export function useDetectionFrames(
           trackId
         )
       }
+      ensureWindowRef.current(timeSec)
       const targetMs = timeSec * 1000
       const frames = buffer.current
       if (frames.length === 0) return null
@@ -342,7 +425,7 @@ export function useDetectionFrames(
       }
       return resolveTrackFollowAnchor(window, targetMs, trackId)
     },
-    [options.useMock]
+    [options.useMock, hydrationRevision]
   )
 
   const getTrackTrailAt = useCallback(
@@ -366,6 +449,7 @@ export function useDetectionFrames(
         return sampleTrackTrail(frames, targetMs, trackId, durationMs)
       }
 
+      ensureWindowRef.current(timeSec)
       const frames = buffer.current
       if (frames.length === 0) return []
       const cutoffMs = Math.max(0, targetMs - durationMs)
@@ -396,5 +480,5 @@ export function useDetectionFrames(
     [getTrackAnchorAt, options.useMock]
   )
 
-  return { getFrameAt, getTrackAnchorAt, getTrackTrailAt }
+  return { prepareFrameAt, getFrameAt, getTrackAnchorAt, getTrackTrailAt }
 }

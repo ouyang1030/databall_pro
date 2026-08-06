@@ -168,6 +168,7 @@ pub fn run() {
         .manage(commands::provider_import::ProviderImportCancellation::default())
         .manage(commands::live::LiveStreamManager::new())
         .manage(commands::live::LivePreviewManager::new())
+        .manage(commands::burn_in::BurnInExportManager::default())
         .manage(sidecar::SidecarManager::new())
         .setup(|app| {
             log::info!("Application starting up");
@@ -245,7 +246,12 @@ pub fn run() {
                 }
             }
 
-            // Window-close behaviour on the main window.
+            // Main-window shutdown runs only after the webview is destroyed.
+            // A `tauri://close-requested` JS listener may prevent the first
+            // close while it flushes debounced VFX writes. Exiting directly
+            // from `CloseRequested` would race that flush; the allowed second
+            // close destroys the webview, and `Destroyed` is therefore the
+            // durable shutdown boundary.
             //
             // Windows / Linux: we call `app_handle.exit(0)` here because
             // otherwise hidden quick-pane windows keep the process alive
@@ -275,10 +281,14 @@ pub fn run() {
             if let Some(window) = app.get_webview_window("main") {
                 let app_handle = app.handle().clone();
                 window.on_window_event(move |event| {
-                    if !matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
+                    if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
+                        log::info!("Main window close requested; waiting for webview flush guard");
                         return;
                     }
-                    log::info!("Main window close requested");
+                    if !matches!(event, tauri::WindowEvent::Destroyed) {
+                        return;
+                    }
+                    log::info!("Main window destroyed; performing clean shutdown");
 
                     #[cfg(target_os = "macos")]
                     {
@@ -301,6 +311,11 @@ pub fn run() {
                         if let Some(sidecar) = app_handle.try_state::<sidecar::SidecarManager>() {
                             sidecar.force_stop();
                         }
+                        if let Some(burn_in) =
+                            app_handle.try_state::<commands::burn_in::BurnInExportManager>()
+                        {
+                            burn_in.force_stop();
+                        }
                         // Intentional: do not call app_handle.exit(0)
                         // here. See block comment above.
                     }
@@ -319,6 +334,17 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app_handle, event| match event {
+            tauri::RunEvent::WindowEvent {
+                label,
+                event: tauri::WindowEvent::Destroyed,
+                ..
+            } => {
+                if let Some(burn_in) =
+                    app_handle.try_state::<commands::burn_in::BurnInExportManager>()
+                {
+                    burn_in.abort_for_window(&label);
+                }
+            }
             #[cfg(target_os = "macos")]
             tauri::RunEvent::Reopen { .. } => {
                 if let Some(window) = app_handle.get_webview_window("main") {
@@ -346,6 +372,12 @@ pub fn run() {
                     sidecar.force_stop();
                 }
 
+                if let Some(burn_in) =
+                    app_handle.try_state::<commands::burn_in::BurnInExportManager>()
+                {
+                    burn_in.force_stop();
+                }
+
                 // Close DuckDB connection
                 if let Some(db) = app_handle.try_state::<db::DuckDb>() {
                     db.close();
@@ -360,6 +392,11 @@ pub fn run() {
                 let _ = api;
             }
             tauri::RunEvent::Exit => {
+                if let Some(burn_in) =
+                    app_handle.try_state::<commands::burn_in::BurnInExportManager>()
+                {
+                    burn_in.force_stop();
+                }
                 log::info!("App exiting");
             }
             _ => {}

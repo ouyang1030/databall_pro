@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use specta::{specta, Type};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
@@ -39,9 +40,17 @@ fn index_path_for(project_dir: &Path, video_path: &Path) -> PathBuf {
         .file_stem()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_else(|| "clip".to_string());
+    // A custom clips directory can contain `camera-a/match.mp4` and
+    // `camera-b/match.mp4`. Basename-only caching made those clips overwrite
+    // each other's PTS index and caused incorrect frame stepping.
+    let digest = Sha256::digest(video_path.to_string_lossy().as_bytes());
+    let path_hash = digest[..8]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
     project_dir
         .join("proxies")
-        .join(format!("{stem}.index.json"))
+        .join(format!("{stem}-{path_hash}.index.json"))
 }
 
 fn is_fresh(index: &Path, source: &Path) -> bool {
@@ -71,15 +80,28 @@ pub async fn build_frame_index(project_dir: String, video_path: String) -> AppRe
     }
 
     let ffmpeg = get_ffmpeg_path()?;
-    let fps = crate::inference::video::probe(&ffmpeg, &source)
+    let index = decode_frame_index(&ffmpeg, &source).await?;
+
+    // Best-effort cache — a write failure just means we rebuild next time.
+    if let Some(parent) = cache.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(json) = serde_json::to_vec(&index) {
+        let _ = std::fs::write(&cache, json);
+    }
+    Ok(index)
+}
+
+async fn decode_frame_index(ffmpeg: &Path, source: &Path) -> AppResult<FrameIndex> {
+    let fps = crate::inference::video::probe(ffmpeg, source)
         .map(|p| p.fps)
         .unwrap_or(0.0);
 
     // Decode every frame, print showinfo (which carries `pts_time`), discard
     // pixels via the null muxer — much cheaper than piping rawvideo.
-    let mut child = Command::new(&ffmpeg)
+    let mut child = Command::new(ffmpeg)
         .args(["-hide_banner", "-nostats", "-i"])
-        .arg(&source)
+        .arg(source)
         .args(["-map", "0:v:0", "-an", "-vf", "showinfo", "-f", "null", "-"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -115,29 +137,101 @@ pub async fn build_frame_index(project_dir: String, video_path: String) -> AppRe
     // list is strictly ascending in presentation time.
     pts_ms.sort_unstable();
 
-    let index = FrameIndex {
+    Ok(FrameIndex {
         fps,
         count: pts_ms.len() as u32,
         pts_ms,
-    };
-
-    // Best-effort cache — a write failure just means we rebuild next time.
-    if let Some(parent) = cache.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    if let Ok(json) = serde_json::to_vec(&index) {
-        let _ = std::fs::write(&cache, json);
-    }
-    Ok(index)
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn media_fixture(name: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join("fixtures")
+            .join("frame_index")
+            .join(name)
+    }
+
+    fn assert_strict_pts(index: &FrameIndex) {
+        assert_eq!(index.count as usize, index.pts_ms.len());
+        assert!(
+            index.pts_ms.windows(2).all(|pair| pair[0] < pair[1]),
+            "PTS must be strictly increasing: {:?}",
+            index.pts_ms
+        );
+    }
+
     #[test]
     fn index_path_is_under_project_proxies() {
         let p = index_path_for(Path::new("/proj"), Path::new("/proj/clips/A.mp4"));
-        assert_eq!(p, PathBuf::from("/proj/proxies/A.index.json"));
+        assert_eq!(p.parent(), Some(Path::new("/proj/proxies")));
+        assert!(p
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with("A-") && name.ends_with(".index.json")));
+    }
+
+    #[test]
+    fn same_basename_in_different_directories_has_distinct_cache_path() {
+        let project = Path::new("/proj");
+        let a = index_path_for(project, Path::new("/clips/camera-a/match.mp4"));
+        let b = index_path_for(project, Path::new("/clips/camera-b/match.mp4"));
+        assert_ne!(a, b);
+    }
+
+    #[tokio::test]
+    async fn indexes_real_cfr_fixtures_at_24_25_2997_and_60_fps() {
+        let ffmpeg = crate::commands::video::get_ffmpeg_path().expect("ffmpeg is required");
+        let fixtures = [
+            ("cfr-24.mkv", 24.0, 42.0),
+            ("cfr-25.mkv", 25.0, 40.0),
+            ("cfr-2997.mkv", 30_000.0 / 1001.0, 1001.0 / 30.0),
+            ("cfr-60.mkv", 60.0, 1000.0 / 60.0),
+        ];
+
+        for (name, expected_fps, expected_delta_ms) in fixtures {
+            let index = decode_frame_index(&ffmpeg, &media_fixture(name))
+                .await
+                .unwrap_or_else(|error| panic!("failed to index {name}: {error}"));
+            assert_eq!(index.count, 8, "unexpected frame count for {name}");
+            assert!(
+                (index.fps - expected_fps).abs() < 0.02,
+                "{name}: {}",
+                index.fps
+            );
+            assert_strict_pts(&index);
+            for pair in index.pts_ms.windows(2) {
+                let delta = (pair[1] - pair[0]) as f64;
+                assert!(
+                    (delta - expected_delta_ms).abs() <= 1.1,
+                    "unexpected {name} frame delta: {delta}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn indexes_real_vfr_fixture_without_collapsing_irregular_pts() {
+        let ffmpeg = crate::commands::video::get_ffmpeg_path().expect("ffmpeg is required");
+        let index = decode_frame_index(&ffmpeg, &media_fixture("vfr.mkv"))
+            .await
+            .expect("VFR fixture should decode");
+
+        assert_eq!(index.count, 6);
+        assert_strict_pts(&index);
+        let deltas: Vec<i64> = index
+            .pts_ms
+            .windows(2)
+            .map(|pair| pair[1] - pair[0])
+            .collect();
+        assert!(
+            deltas.windows(2).any(|pair| pair[0] != pair[1]),
+            "fixture must remain variable-frame-rate: {deltas:?}"
+        );
+        assert!(deltas.iter().copied().max().unwrap_or_default() >= 4 * 33);
     }
 }

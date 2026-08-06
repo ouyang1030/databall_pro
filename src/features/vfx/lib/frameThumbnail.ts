@@ -6,7 +6,9 @@
  * `<video>` (reused across calls, kept on whatever source was last asked for)
  * seeks and paints into a canvas; requests are serialised because one element
  * can only serve one seek at a time. Results are memoised per source+ms since
- * the same dots get hovered over and over.
+ * the same dots get hovered over and over. Cache identity includes every
+ * render parameter so a later larger request cannot receive a stale small
+ * bitmap.
  */
 
 const MAX_CACHED = 60
@@ -14,15 +16,21 @@ const SEEK_TIMEOUT_MS = 4000
 const DEFAULT_WIDTH = 384
 
 const cache = new Map<string, string>()
+const pending = new Map<string, Promise<string | null>>()
 let worker: HTMLVideoElement | null = null
 let workerSrc: string | null = null
 let queue: Promise<unknown> = Promise.resolve()
 
-const keyOf = (src: string, ms: number) => `${src}@${ms}`
+export const thumbnailCacheKey = (src: string, ms: number, width: number) =>
+  `${src}@frame-ms=${Number.isFinite(ms) ? ms.toFixed(3) : String(ms)}@w=${Math.round(width)}@jpeg-q=72`
 
 /** Already-decoded thumbnail for this frame, if one is cached. */
-export function cachedThumbnail(src: string, ms: number): string | null {
-  return cache.get(keyOf(src, ms)) ?? null
+export function cachedThumbnail(
+  src: string,
+  ms: number,
+  width = DEFAULT_WIDTH
+): string | null {
+  return cache.get(thumbnailCacheKey(src, ms, width)) ?? null
 }
 
 /**
@@ -35,22 +43,29 @@ export async function captureThumbnail(
   ms: number,
   width = DEFAULT_WIDTH
 ): Promise<string | null> {
-  const key = keyOf(src, ms)
+  const key = thumbnailCacheKey(src, ms, width)
   const hit = cache.get(key)
   if (hit) return hit
+  const inFlight = pending.get(key)
+  if (inFlight) return inFlight
 
   const run = queue.then(() => capture(src, ms, width).catch(() => null))
   queue = run
-  const url = await run
-  if (url) {
-    // Bounded LRU-ish: drop the oldest insertion once over budget.
-    if (cache.size >= MAX_CACHED) {
-      const oldest = cache.keys().next().value
-      if (oldest !== undefined) cache.delete(oldest)
+  pending.set(key, run)
+  try {
+    const url = await run
+    if (url) {
+      // Bounded LRU-ish: drop the oldest insertion once over budget.
+      if (cache.size >= MAX_CACHED) {
+        const oldest = cache.keys().next().value
+        if (oldest !== undefined) cache.delete(oldest)
+      }
+      cache.set(key, url)
     }
-    cache.set(key, url)
+    return url
+  } finally {
+    pending.delete(key)
   }
-  return url
 }
 
 async function capture(

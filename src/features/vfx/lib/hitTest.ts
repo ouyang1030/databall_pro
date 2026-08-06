@@ -1,7 +1,13 @@
 import type { Vec2Norm, VfxEffect } from '../types'
 import type { VideoOverlayDimensions } from '../components/VideoOverlay'
 import type { TextBbox } from '../drawers/drawText'
+import type { DrawContext } from '../drawers/types'
 import { toolFor } from '../tools'
+
+export type RuntimeHitTestContext = Pick<
+  DrawContext,
+  'detections' | 'trackAnchorAt'
+>
 
 /**
  * Convert a normalized point to absolute CSS pixels.  Hit-test logic
@@ -70,7 +76,9 @@ export function hitTestEffects(
   dims: VideoOverlayDimensions,
   textBboxes: ReadonlyMap<string, TextBbox>,
   /** Click forgiveness in CSS pixels for line/segment hits. */
-  hitToleranceCSS = 8
+  hitToleranceCSS = 8,
+  /** Exact-frame inputs for effects whose geometry follows tracked players. */
+  runtime?: RuntimeHitTestContext
 ): VfxEffect | null {
   // Descriptors hit-test in pixel space — see `toPixel` + the per-tool
   // implementations.  The previous reduce-to-normalized approach used
@@ -79,7 +87,7 @@ export function hitTestEffects(
   // px below the same segment.  Pixel-space distance compares apples
   // to apples.
   const [px, py] = toPixel(point, dims)
-  const opts = { hitToleranceCSS }
+  const opts = { hitToleranceCSS, ...runtime }
 
   for (let i = effects.length - 1; i >= 0; i--) {
     const effect = effects[i]

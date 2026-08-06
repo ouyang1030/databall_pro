@@ -531,6 +531,30 @@ const MIGRATIONS: &[(i32, &str)] = &[
         21,
         "ALTER TABLE projects ADD COLUMN tracking_import_version INTEGER DEFAULT 0;",
     ),
+    // v22 — effect ids are only unique inside a clip. Rebuild the table so
+    // two clips may safely contain independently-generated identical ids,
+    // and every update/delete can be scoped by (clip_path, id).
+    (
+        22,
+        r#"
+        DROP INDEX IF EXISTS idx_vfx_effects_clip;
+        CREATE TABLE vfx_effects_v22 (
+            clip_path TEXT NOT NULL,
+            id TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            PRIMARY KEY (clip_path, id)
+        );
+        INSERT INTO vfx_effects_v22
+            (clip_path, id, kind, payload_json, created_at)
+        SELECT clip_path, id, kind, payload_json, created_at
+        FROM vfx_effects;
+        DROP TABLE vfx_effects;
+        ALTER TABLE vfx_effects_v22 RENAME TO vfx_effects;
+        CREATE INDEX idx_vfx_effects_clip ON vfx_effects(clip_path);
+        "#,
+    ),
 ];
 
 #[cfg(test)]
@@ -594,6 +618,31 @@ mod tests {
                 |row| row.get(0),
             )?;
             assert_eq!(version, 0);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn test_vfx_effect_identity_is_scoped_to_clip() {
+        let dir = tempdir().unwrap();
+        let db_path = dir.path().join("test.sqlite");
+        let db = setup_sqlite(&db_path);
+
+        db.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO vfx_effects (clip_path, id, kind, payload_json)
+                 VALUES (?1, ?2, ?3, ?4)",
+                rusqlite::params!["/a.mp4", "same", "arrow", "{}"],
+            )?;
+            conn.execute(
+                "INSERT INTO vfx_effects (clip_path, id, kind, payload_json)
+                 VALUES (?1, ?2, ?3, ?4)",
+                rusqlite::params!["/b.mp4", "same", "arrow", "{}"],
+            )?;
+            let count: i64 =
+                conn.query_row("SELECT COUNT(*) FROM vfx_effects", [], |row| row.get(0))?;
+            assert_eq!(count, 2);
             Ok(())
         })
         .unwrap();

@@ -1260,9 +1260,10 @@ pub struct CalibrationTrackSample {
 }
 
 /// The full dense corner track for a clip, time-ordered, with manual keyframe
-/// corrections blended in (same delta math as [`calibration_at_time`]). Returns
-/// an empty vec when there's no dense `auto_track` (manual-only clips keep using
-/// `calibration_at_time`). The corners are already SavGol-smoothed at write time
+/// corrections blended in (same delta math as [`calibration_at_time`]). For a
+/// manual-only clip the sparse manual keyframes are returned directly, allowing
+/// preview and export to use the same immutable, locally interpolated series.
+/// Dense corners are already SavGol-smoothed at write time
 /// (`smooth_persisted_track`), so the client only has to interpolate between
 /// samples and solve the homography locally.
 #[tauri::command]
@@ -1289,13 +1290,18 @@ pub async fn calibration_track_series(
                 Ok((t, c))
             })
             .collect::<AppResult<Vec<_>>>()?;
-        if base.is_empty() {
-            return Ok(Vec::new());
-        }
-
         // Manual keyframe corner deltas vs the track at their time (same blend as
         // `calibration_at_time`), so hand corrections carry into the series.
         let manual = load_manual_corner_keyframes(conn, &project_id, &video_id)?;
+        if base.is_empty() {
+            return Ok(manual
+                .into_iter()
+                .map(|(time_ms, points_pixel)| CalibrationTrackSample {
+                    time_ms,
+                    points_pixel,
+                })
+                .collect());
+        }
         let mut deltas: Vec<(i64, [[f64; 2]; 4])> = Vec::with_capacity(manual.len());
         for (mt, mc) in &manual {
             if let Some(track_at_kf) = auto_track_corners_at(conn, &project_id, &video_id, *mt)? {

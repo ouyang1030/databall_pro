@@ -135,6 +135,7 @@
   "telestration.vfx.chainNeedsPlayers": "Placez les cercles sur des joueurs détectés pour les suivre",
   "telestration.vfx.trackNeedsPlayer": "Cliquez sur un joueur détecté à suivre",
   "telestration.vfx.trackNeedsCalibration": "Calibrez ce clip avant de suivre les joueurs",
+  "telestration.vfx.trackBusyOtherClip": "Un autre clip est déjà en cours de suivi. Attendez la fin ou revenez à ce clip pour l’annuler.",
   "telestration.vfx.trackFailed": "Impossible de démarrer le suivi des joueurs",
   "telestration.vfx.timerStart": "Démarrer le chronomètre",
   "telestration.vfx.timerPause": "Mettre le chronomètre en pause",

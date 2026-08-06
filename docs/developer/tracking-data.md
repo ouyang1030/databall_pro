@@ -62,8 +62,29 @@ Whole-match questions are answered by queries rather than resident frames:
 
 Events are canonical provider rows read through
 `load_active_provider_analysis_data`.
-AI availability and detections must use the existing video-scoped commands
-(`has_ai_tracking_for_video` and `get_ai_detection_frames_for_video`).
+AI availability uses `has_ai_tracking_for_video`. Telestration detection reads
+use `load_ai_detection_frame_window(project, video, start_ms, end_ms)`, never
+the legacy whole-video command. `DetectionWindowCache` keeps at most three
+30-second windows, queries with a four-second overlap for follow/trail
+continuity, prefetches the next window and evicts distant windows after seeks.
+Persisted rows and live job frames are deduplicated by `frameIdx`.
+Both provider and AI window requests carry an active project/clip generation;
+responses from a previous project or superseded tracking run are discarded.
+Offline telestration export explicitly awaits each required detection window
+before drawing, rather than treating the asynchronous playback prefetch as a
+synchronous frame source.
+
+Live AI events use the stricter `{projectId, videoId, jobId}` envelope.
+`tracking-frame`, progress, completion and error consumers reject any event
+that does not exactly match their active scope. The frontend allocates `jobId`
+and installs all three lifecycle listeners before invoking
+`start_ai_tracking`, so even a very short clip cannot complete before the UI is
+subscribed. Cancelling a native job keeps the single-runner queue slot occupied
+until its final checkpoint batch is flushed and `JobCancelled` terminates the
+Rust consumer; a replacement job therefore cannot overlap stale writes.
+Runner errors are terminal for that attempt even when marked recoverable:
+recoverable means the analyst may retry after correcting calibration or input,
+not that the failed native job still owns the queue.
 
 The provider ball belongs to `provider_ball_positions`. An AI detection whose
 class is `ball` remains in the selected video's pixel detection stream; it

@@ -135,6 +135,7 @@
   "telestration.vfx.chainNeedsPlayers": "Place the rings on detected players to follow them",
   "telestration.vfx.trackNeedsPlayer": "Click a detected player to follow",
   "telestration.vfx.trackNeedsCalibration": "Calibrate this clip before tracking players",
+  "telestration.vfx.trackBusyOtherClip": "Another clip is already being tracked. Wait for it to finish or return to that clip to cancel it.",
   "telestration.vfx.trackFailed": "Player tracking could not be started",
   "telestration.vfx.timerStart": "Start timer",
   "telestration.vfx.timerPause": "Pause timer",

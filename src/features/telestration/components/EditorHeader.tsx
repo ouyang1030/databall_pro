@@ -1,13 +1,6 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import {
-  Loader2,
-  MousePointer2,
-  Redo2,
-  Share,
-  Trash2,
-  Undo2,
-} from 'lucide-react'
+import { MousePointer2, Redo2, Share, Trash2, Undo2, X } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
 import {
@@ -67,11 +60,13 @@ export function EditorHeader({
 
         <div className="flex items-center gap-1">
           <HeaderToolButton
-            icon={isExportingBurnIn ? Loader2 : Share}
-            title={t('telestration.export.burnIn')}
+            icon={isExportingBurnIn ? X : Share}
+            title={
+              isExportingBurnIn
+                ? `${t('common.cancel')} · ${Math.round(burnInProgress)}%`
+                : t('telestration.export.burnIn')
+            }
             active={isExportingBurnIn}
-            disabled={isExportingBurnIn}
-            spin={isExportingBurnIn}
             onClick={onExportBurnIn}
           />
           <select
@@ -176,7 +171,6 @@ interface HeaderToolButtonProps {
   title: string
   active?: boolean
   disabled?: boolean
-  spin?: boolean
   onClick: () => void
 }
 
@@ -185,7 +179,6 @@ function HeaderToolButton({
   title,
   active,
   disabled,
-  spin,
   onClick,
 }: HeaderToolButtonProps) {
   return (
@@ -204,7 +197,7 @@ function HeaderToolButton({
         'disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent'
       )}
     >
-      <Icon className={cn('h-3.5 w-3.5', spin && 'animate-spin')} />
+      <Icon className="h-3.5 w-3.5" />
     </button>
   )
 }

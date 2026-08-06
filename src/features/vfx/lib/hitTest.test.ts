@@ -143,6 +143,16 @@ function timer(id: string) {
   }
 }
 
+function manMark(id: string) {
+  return {
+    id,
+    kind: 'manMark' as const,
+    defenderTrackId: 2,
+    attackerTrackId: 8,
+    ringStyle: 'rise-shadow' as const,
+  }
+}
+
 describe('hitTestEffects', () => {
   it('returns null when no effects', () => {
     expect(hitTestEffects([], [0.5, 0.5], dims, emptyTextBboxes)).toBeNull()
@@ -258,6 +268,53 @@ describe('hitTestEffects', () => {
     expect(
       hitTestEffects([a as VfxEffect], [0.5, 0.5], dims, emptyTextBboxes)?.id
     ).toBe('a3d')
+  })
+
+  it('hits a dynamic man marking at its current tracked position after playback', () => {
+    const effect = manMark('mark')
+    const runtime = {
+      detections: [],
+      trackAnchorAt: (trackId: number) =>
+        trackId === 2
+          ? { feet: [0.2, 0.7] as const, opacity: 1 }
+          : trackId === 8
+            ? { feet: [0.8, 0.5] as const, opacity: 1 }
+            : null,
+    }
+
+    expect(
+      hitTestEffects([effect], [0.5, 0.6], dims, emptyTextBboxes, 12, runtime)
+        ?.id
+    ).toBe('mark')
+    expect(
+      hitTestEffects([effect], [0.2, 0.7], dims, emptyTextBboxes, 12, runtime)
+        ?.id
+    ).toBe('mark')
+  })
+
+  it('hits a static man marking from its saved paused-frame snapshot', () => {
+    const effect = {
+      ...manMark('static-mark'),
+      tracking: false,
+      defenderCenter: [0.25, 0.7] as const,
+      attackerCenter: [0.75, 0.55] as const,
+    }
+
+    expect(
+      hitTestEffects([effect], [0.5, 0.625], dims, emptyTextBboxes, 12)?.id
+    ).toBe('static-mark')
+  })
+
+  it('does not hit a man marking whose current track is unavailable', () => {
+    const effect = manMark('missing-mark')
+
+    expect(
+      hitTestEffects([effect], [0.5, 0.6], dims, emptyTextBboxes, 12, {
+        detections: [],
+        trackAnchorAt: trackId =>
+          trackId === 2 ? { feet: [0.2, 0.7], opacity: 1 } : null,
+      })
+    ).toBeNull()
   })
 
   it('hits a text effect using the supplied bbox map', () => {

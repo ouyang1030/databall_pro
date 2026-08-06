@@ -285,6 +285,24 @@ impl DuckDb {
         project_id: &str,
         video_id: &str,
     ) -> AppResult<Vec<TrackedFrame>> {
+        self.get_ai_detection_frame_window(project_id, video_id, 0, i64::MAX)
+    }
+
+    /// Load one bounded timestamp range of persisted AI detections. Inclusive
+    /// bounds allow adjacent frontend windows to overlap for interpolation and
+    /// player trails without retaining the full clip.
+    pub fn get_ai_detection_frame_window(
+        &self,
+        project_id: &str,
+        video_id: &str,
+        start_ms: i64,
+        end_ms: i64,
+    ) -> AppResult<Vec<TrackedFrame>> {
+        if start_ms < 0 || end_ms < start_ms {
+            return Err(AppError::Validation(
+                "Invalid AI detection timestamp window".to_string(),
+            ));
+        }
         let guard = self
             .inner
             .lock()
@@ -302,6 +320,8 @@ impl DuckDb {
                   WHERE project_id = ?
                     AND video_id = ?
                     AND source IN ('ai', 'ai-raw')
+                    AND timestamp_ms >= ?
+                    AND timestamp_ms <= ?
                     AND track_id IS NOT NULL
                     AND cls IS NOT NULL
                     AND bbox_u IS NOT NULL
@@ -313,20 +333,23 @@ impl DuckDb {
             .map_err(|e| AppError::Database(e.to_string()))?;
 
         let rows = stmt
-            .query_map(duckdb::params![project_id, video_id], |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, i64>(1)?,
-                    row.get::<_, i64>(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, f64>(4)?,
-                    row.get::<_, f64>(5)?,
-                    row.get::<_, f64>(6)?,
-                    row.get::<_, f64>(7)?,
-                    row.get::<_, Option<f64>>(8)?,
-                    row.get::<_, Option<i16>>(9)?,
-                ))
-            })
+            .query_map(
+                duckdb::params![project_id, video_id, start_ms, end_ms],
+                |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, i64>(1)?,
+                        row.get::<_, i64>(2)?,
+                        row.get::<_, String>(3)?,
+                        row.get::<_, f64>(4)?,
+                        row.get::<_, f64>(5)?,
+                        row.get::<_, f64>(6)?,
+                        row.get::<_, f64>(7)?,
+                        row.get::<_, Option<f64>>(8)?,
+                        row.get::<_, Option<i16>>(9)?,
+                    ))
+                },
+            )
             .map_err(|e| AppError::Database(e.to_string()))?;
 
         let mut frames = Vec::<TrackedFrame>::new();

@@ -16,6 +16,28 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, renderHook } from '@testing-library/react'
 
+const windowMocks = vi.hoisted(() => ({
+  closeHandler: null as
+    | null
+    | ((event: { preventDefault: () => void }) => void | Promise<void>),
+  destroy: vi.fn(async () => undefined),
+  unlisten: vi.fn(),
+}))
+
+vi.mock('@tauri-apps/api/window', () => ({
+  getCurrentWindow: () => ({
+    onCloseRequested: vi.fn(
+      async (
+        handler: (event: { preventDefault: () => void }) => void | Promise<void>
+      ) => {
+        windowMocks.closeHandler = handler
+        return windowMocks.unlisten
+      }
+    ),
+    destroy: windowMocks.destroy,
+  }),
+}))
+
 vi.mock('@/lib/tauri-bindings', () => ({
   commands: {
     listVfxEffects: vi.fn(),
@@ -51,6 +73,10 @@ function payloadRow(effect: VfxEffect) {
   }
 }
 
+function savedEffect(payloadJson: string): VfxEffect {
+  return (JSON.parse(payloadJson) as { effect: VfxEffect }).effect
+}
+
 /**
  * Pump the microtask queue twice — once for the listVfxEffects mock
  * resolution, once for the subsequent setEffects → subscribe chain.
@@ -71,6 +97,9 @@ beforeEach(() => {
   vi.mocked(commands.clearVfxEffects).mockClear()
   vi.mocked(commands.loadVfxHolds).mockReset()
   vi.mocked(commands.saveVfxHolds).mockClear()
+  windowMocks.closeHandler = null
+  windowMocks.destroy.mockClear()
+  windowMocks.unlisten.mockClear()
   // Default: empty DB.
   vi.mocked(commands.listVfxEffects).mockResolvedValue({
     status: 'ok',
@@ -168,6 +197,7 @@ describe('useVfxPersistence — load + autosave + delete flow', () => {
     act(() => {
       vi.advanceTimersByTime(300)
     })
+    await act(async () => Promise.resolve())
     expect(commands.saveVfxEffect).toHaveBeenCalledTimes(1)
   })
 
@@ -194,10 +224,186 @@ describe('useVfxPersistence — load + autosave + delete flow', () => {
     act(() => {
       vi.advanceTimersByTime(300)
     })
+    await act(async () => Promise.resolve())
     // Only the final value should hit the DB.
     expect(commands.saveVfxEffect).toHaveBeenCalledTimes(1)
     const finalRow = vi.mocked(commands.saveVfxEffect).mock.calls.at(-1)![2]
-    expect(JSON.parse(finalRow.payloadJson).width).toBe(10)
+    expect(savedEffect(finalRow.payloadJson)).toMatchObject({ width: 10 })
+  })
+
+  it('flushes the latest pending update when the hook unmounts', async () => {
+    const a = arrow('a')
+    vi.mocked(commands.listVfxEffects).mockResolvedValue({
+      status: 'ok',
+      data: [payloadRow(a)],
+    })
+    const { unmount } = renderHook(() => useVfxPersistence('/p', '/p/clip.mp4'))
+    await flush()
+    vi.mocked(commands.saveVfxEffect).mockClear()
+    vi.useFakeTimers()
+
+    act(() => {
+      useVfxStore.getState().updateEffect<'arrow'>('a', { width: 9 })
+    })
+    unmount()
+
+    expect(commands.saveVfxEffect).toHaveBeenCalledTimes(1)
+    const [project, clip, row] = vi.mocked(commands.saveVfxEffect).mock
+      .calls[0]!
+    expect(project).toBe('/p')
+    expect(clip).toBe('/p/clip.mp4')
+    expect(savedEffect(row.payloadJson)).toMatchObject({ width: 9 })
+  })
+
+  it('flushes a pending update to the old clip before switching clips', async () => {
+    const a = arrow('a')
+    vi.mocked(commands.listVfxEffects).mockResolvedValue({
+      status: 'ok',
+      data: [payloadRow(a)],
+    })
+    interface Props {
+      clip: string
+    }
+    const { rerender } = renderHook<unknown, Props>(
+      ({ clip }) => useVfxPersistence('/p', clip),
+      { initialProps: { clip: '/p/a.mp4' } }
+    )
+    await flush()
+    vi.mocked(commands.saveVfxEffect).mockClear()
+    vi.useFakeTimers()
+
+    act(() => {
+      useVfxStore.getState().updateEffect<'arrow'>('a', { width: 7 })
+    })
+    rerender({ clip: '/p/b.mp4' })
+
+    expect(commands.saveVfxEffect).toHaveBeenCalledTimes(1)
+    const [, clip, row] = vi.mocked(commands.saveVfxEffect).mock.calls[0]!
+    expect(clip).toBe('/p/a.mp4')
+    expect(savedEffect(row.payloadJson)).toMatchObject({ width: 7 })
+  })
+
+  it('waits for the final pending write before allowing the window to close', async () => {
+    const a = arrow('a')
+    vi.mocked(commands.listVfxEffects).mockResolvedValue({
+      status: 'ok',
+      data: [payloadRow(a)],
+    })
+    renderHook(() => useVfxPersistence('/p', '/p/clip.mp4'))
+    await flush()
+    expect(windowMocks.closeHandler).not.toBeNull()
+    vi.useFakeTimers()
+
+    let finishWrite!: (value: { status: 'ok'; data: null }) => void
+    vi.mocked(commands.saveVfxEffect).mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          finishWrite = resolve
+        })
+    )
+    act(() => {
+      useVfxStore.getState().updateEffect<'arrow'>('a', { width: 11 })
+    })
+
+    const preventDefault = vi.fn()
+    let closeRequest!: Promise<void>
+    act(() => {
+      closeRequest = Promise.resolve(
+        windowMocks.closeHandler?.({ preventDefault })
+      ).then(() => undefined)
+    })
+    expect(preventDefault).toHaveBeenCalledOnce()
+    expect(commands.saveVfxEffect).toHaveBeenCalledOnce()
+    expect(windowMocks.destroy).not.toHaveBeenCalled()
+
+    finishWrite({ status: 'ok', data: null })
+    await act(async () => closeRequest)
+    expect(windowMocks.destroy).toHaveBeenCalledOnce()
+  })
+
+  it('waits for an in-flight delete before allowing the window to close', async () => {
+    const a = arrow('a')
+    const b = arrow('b')
+    vi.mocked(commands.listVfxEffects).mockResolvedValue({
+      status: 'ok',
+      data: [payloadRow(a), payloadRow(b)],
+    })
+    renderHook(() => useVfxPersistence('/p', '/p/clip.mp4'))
+    await flush()
+
+    let finishDelete!: (value: { status: 'ok'; data: null }) => void
+    vi.mocked(commands.deleteVfxEffect).mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          finishDelete = resolve
+        })
+    )
+    act(() => useVfxStore.getState().removeEffect('a'))
+
+    let closeRequest!: Promise<void>
+    act(() => {
+      closeRequest = Promise.resolve(
+        windowMocks.closeHandler?.({ preventDefault: vi.fn() })
+      ).then(() => undefined)
+    })
+    expect(windowMocks.destroy).not.toHaveBeenCalled()
+
+    finishDelete({ status: 'ok', data: null })
+    await act(async () => closeRequest)
+    expect(windowMocks.destroy).toHaveBeenCalledOnce()
+  })
+
+  it('ignores a slow stale clip load that resolves after the new clip', async () => {
+    let resolveA!: (value: {
+      status: 'ok'
+      data: ReturnType<typeof payloadRow>[]
+    }) => void
+    let resolveB!: (value: {
+      status: 'ok'
+      data: ReturnType<typeof payloadRow>[]
+    }) => void
+    const loadA = new Promise<{
+      status: 'ok'
+      data: ReturnType<typeof payloadRow>[]
+    }>(resolve => {
+      resolveA = resolve
+    })
+    const loadB = new Promise<{
+      status: 'ok'
+      data: ReturnType<typeof payloadRow>[]
+    }>(resolve => {
+      resolveB = resolve
+    })
+    vi.mocked(commands.listVfxEffects).mockImplementation((_project, clip) =>
+      clip === '/p/a.mp4' ? loadA : loadB
+    )
+
+    interface Props {
+      clip: string
+    }
+    const { rerender } = renderHook<unknown, Props>(
+      ({ clip }) => useVfxPersistence('/p', clip),
+      { initialProps: { clip: '/p/a.mp4' } }
+    )
+    rerender({ clip: '/p/b.mp4' })
+
+    await act(async () => {
+      resolveB({ status: 'ok', data: [payloadRow(arrow('b'))] })
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(useVfxStore.getState().effects.map(effect => effect.id)).toEqual([
+      'b',
+    ])
+
+    await act(async () => {
+      resolveA({ status: 'ok', data: [payloadRow(arrow('a'))] })
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(useVfxStore.getState().effects.map(effect => effect.id)).toEqual([
+      'b',
+    ])
   })
 
   it('remove (non-last) → deleteVfxEffect for that id only', async () => {
@@ -213,7 +419,11 @@ describe('useVfxPersistence — load + autosave + delete flow', () => {
     act(() => {
       useVfxStore.getState().removeEffect('a')
     })
-    expect(commands.deleteVfxEffect).toHaveBeenCalledWith('/p', 'a')
+    expect(commands.deleteVfxEffect).toHaveBeenCalledWith(
+      '/p',
+      '/p/clip.mp4',
+      'a'
+    )
     expect(commands.clearVfxEffects).not.toHaveBeenCalled()
   })
 
@@ -252,6 +462,31 @@ describe('useVfxPersistence — load + autosave + delete flow', () => {
     })
     expect(commands.clearVfxEffects).toHaveBeenCalledWith('/p', '/p/clip.mp4')
     expect(commands.deleteVfxEffect).not.toHaveBeenCalled()
+  })
+
+  it('serializes clear after an unresolved save so stale data cannot reappear', async () => {
+    renderHook(() => useVfxPersistence('/p', '/p/clip.mp4'))
+    await flush()
+
+    let finishSave!: (value: { status: 'ok'; data: null }) => void
+    vi.mocked(commands.saveVfxEffect).mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          finishSave = resolve
+        })
+    )
+    act(() => useVfxStore.getState().addEffect(arrow('a')))
+    act(() => useVfxStore.getState().clearAll())
+
+    expect(commands.saveVfxEffect).toHaveBeenCalledOnce()
+    expect(commands.clearVfxEffects).not.toHaveBeenCalled()
+
+    finishSave({ status: 'ok', data: null })
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(commands.clearVfxEffects).toHaveBeenCalledOnce()
   })
 })
 
@@ -298,6 +533,17 @@ describe('useVfxPersistence — schema validation gate', () => {
     renderHook(() => useVfxPersistence('/p', '/p/clip.mp4'))
     await flush()
     expect(useVfxStore.getState().effects).toEqual([])
+  })
+
+  it('skips row kind mismatches and duplicate ids', async () => {
+    const e = arrow('a')
+    vi.mocked(commands.listVfxEffects).mockResolvedValue({
+      status: 'ok',
+      data: [{ ...payloadRow(e), kind: 'text' }, payloadRow(e), payloadRow(e)],
+    })
+    renderHook(() => useVfxPersistence('/p', '/p/clip.mp4'))
+    await flush()
+    expect(useVfxStore.getState().effects).toEqual([e])
   })
 
   it('skips rows with non-JSON payloads', async () => {

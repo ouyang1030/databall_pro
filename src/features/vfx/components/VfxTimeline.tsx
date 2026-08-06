@@ -15,9 +15,11 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
+import type { FrameIndex } from '@/lib/bindings'
 import { useVfxStore } from '../store/vfxStore'
 import { useVfxToolStore } from '../store/vfxToolStore'
 import { cachedThumbnail, captureThumbnail } from '../lib/frameThumbnail'
+import { adjacentFrameTime } from '../lib/frameNav'
 import type { FieldPosition } from '../lib/fieldPosition'
 import {
   buildDrawingDotGroups,
@@ -32,6 +34,8 @@ interface VfxTimelineProps {
    *  the React tree. */
   video: HTMLVideoElement | null
   effects: readonly VfxEffect[]
+  /** Exact frame timing shared with the playback bar. */
+  frameIndex?: FrameIndex | null
   /** AI detection lookup for the current playhead — feeds the AI Tracking
    *  tab's per-player readout. Same source the video overlay draws from. */
   getFrameAt?: (timeSec: number) => DetectionFrame | null
@@ -150,6 +154,7 @@ function DrawingMarkerJumpIcon({ direction }: { direction: 'prev' | 'next' }) {
 export function VfxTimeline({
   video,
   effects,
+  frameIndex = null,
   getFrameAt,
   getFieldPositions,
 }: VfxTimelineProps) {
@@ -194,15 +199,16 @@ export function VfxTimeline({
       event.preventDefault()
       const duration = Number.isFinite(video.duration) ? video.duration : 0
       const direction = event.key === 'ArrowRight' ? 1 : -1
+      video.pause()
       seekVideo(
         video,
-        Math.min(duration, Math.max(0, video.currentTime + direction / 30))
+        adjacentFrameTime(frameIndex, video.currentTime, direction, duration)
       )
     }
 
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [video])
+  }, [video, frameIndex])
 
   useEffect(() => {
     if (!video) return

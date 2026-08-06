@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { ArrowEffect } from '../types'
+import type { FrameIndex } from '@/lib/bindings'
 import { scrollDrawingDotIntoView } from '../lib/timelineDrawingDots'
 import { TIMELINE_LEADING_GUTTER_PX, VfxTimeline } from './VfxTimeline'
 
@@ -130,5 +131,25 @@ describe('VfxTimeline frame-zero gutter', () => {
 
     expect(scroller.scrollLeft).toBe(270)
     expect(scroller.clientWidth).toBe(100)
+  })
+
+  it('uses the shared PTS index for adjacent-frame keyboard stepping', () => {
+    const video = document.createElement('video')
+    Object.defineProperties(video, {
+      duration: { configurable: true, value: 1 },
+      currentTime: { configurable: true, writable: true, value: 0.041 },
+      pause: { configurable: true, value: vi.fn() },
+    })
+    const frameIndex: FrameIndex = {
+      fps: 25,
+      count: 4,
+      ptsMs: [0, 40, 80, 120],
+    }
+    render(<VfxTimeline video={video} effects={[]} frameIndex={frameIndex} />)
+
+    fireEvent.keyDown(window, { key: 'ArrowRight' })
+
+    expect(video.pause).toHaveBeenCalled()
+    expect(video.currentTime).toBeCloseTo(0.082)
   })
 })

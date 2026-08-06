@@ -664,9 +664,9 @@ async saveVfxEffect(projectPath: string, clipPath: string, effect: StoredVfxEffe
     else return { status: "error", error: e  as any };
 }
 },
-async deleteVfxEffect(projectPath: string, effectId: string) : Promise<Result<null, AppError>> {
+async deleteVfxEffect(projectPath: string, clipPath: string, effectId: string) : Promise<Result<null, AppError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("delete_vfx_effect", { projectPath, effectId }) };
+    return { status: "ok", data: await TAURI_INVOKE("delete_vfx_effect", { projectPath, clipPath, effectId }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -704,25 +704,33 @@ async saveVfxHolds(projectPath: string, clipPath: string, payloadJson: string | 
     else return { status: "error", error: e  as any };
 }
 },
-/**
- * Run the FFmpeg overlay pipeline. Returns the canonicalized output path
- * on success. Blocking — call from an `async` Tauri command which runs on
- * the Tauri runtime thread, so the UI thread isn't pinned during encode.
- */
-async exportBurnInVideo(request: BurnInExportRequest) : Promise<Result<string, AppError>> {
+async beginBurnInExport(request: BurnInExportRequest) : Promise<Result<BurnInSessionInfo, AppError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("export_burn_in_video", { request }) };
+    return { status: "ok", data: await TAURI_INVOKE("begin_burn_in_export", { request }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
 },
-/**
- * Remove a burn-in PNG sequence directory created under app data.
- */
-async cleanupBurnInOverlayDir(overlayDir: string) : Promise<Result<null, AppError>> {
+async pushBurnInOverlayBatch(exportId: string, startFrame: number, framesBase64: string[]) : Promise<Result<number, AppError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("cleanup_burn_in_overlay_dir", { overlayDir }) };
+    return { status: "ok", data: await TAURI_INVOKE("push_burn_in_overlay_batch", { exportId, startFrame, framesBase64 }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async finishBurnInExport(exportId: string, frameCount: number) : Promise<Result<string, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("finish_burn_in_export", { exportId, frameCount }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async cancelBurnInExport(exportId: string) : Promise<Result<null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("cancel_burn_in_export", { exportId }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -799,6 +807,14 @@ async hasAiTrackingForVideo(projectId: string, videoId: string) : Promise<Result
 async loadAiDetectionFramesForVideo(projectId: string, videoId: string) : Promise<Result<TrackedFrame[], AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("load_ai_detection_frames_for_video", { projectId, videoId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async loadAiDetectionFrameWindow(projectId: string, videoId: string, startMs: number, endMs: number) : Promise<Result<TrackedFrame[], AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("load_ai_detection_frame_window", { projectId, videoId, startMs, endMs }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -882,9 +898,10 @@ async calibrationAtTime(projectId: string, videoId: string, timeMs: number) : Pr
 },
 /**
  * The full dense corner track for a clip, time-ordered, with manual keyframe
- * corrections blended in (same delta math as [`calibration_at_time`]). Returns
- * an empty vec when there's no dense `auto_track` (manual-only clips keep using
- * `calibration_at_time`). The corners are already SavGol-smoothed at write time
+ * corrections blended in (same delta math as [`calibration_at_time`]). For a
+ * manual-only clip the sparse manual keyframes are returned directly, allowing
+ * preview and export to use the same immutable, locally interpolated series.
+ * Dense corners are already SavGol-smoothed at write time
  * (`smooth_persisted_track`), so the client only has to interpolate between
  * samples and solve the homography locally.
  */
@@ -1151,23 +1168,14 @@ export type BBox = { x: number; y: number; width: number; height: number }
  * Ball position at a frame
  */
 export type BallPosition = { x: number; y: number; z: number | null }
-export type BurnInExportRequest = { inputPath: string; outputPath: string; overlayDir: string; fps: number; 
-/**
- * SOURCE duration. With holds, the presentation duration is derived
- * (`duration_sec` + Σ hold durations) — the frontend sizes the overlay
- * PNG sequence with the same math so `overlay=shortest=1` stays aligned.
- */
-durationSec: number; quality: BurnInQualityPreset; exportId: string; 
-/**
- * Freeze-frame holds; empty/omitted = legacy pipeline.
- */
-holds?: BurnInHold[] }
+export type BurnInExportRequest = { inputPath: string; outputPath: string; fps: number; durationSec: number; quality: BurnInQualityPreset; exportId: string; holds?: BurnInHold[] }
 /**
  * One freeze-frame hold on the presentation timeline. Times are source ms
  * (frontend snaps `source_ms` to a frame PTS via the frame index).
  */
 export type BurnInHold = { sourceMs: number; holdDurationMs: number }
 export type BurnInQualityPreset = "fast" | "balanced" | "highQuality"
+export type BurnInSessionInfo = { exportId: string; expectedFrameCount: number }
 /**
  * One (pixel, field) correspondence the calibration was solved from.
  * `pixel_xy` is in source-frame pixels, `field_xy` is in meters (the same
@@ -1428,7 +1436,7 @@ export type SceneCutScan = {
  * Cut timestamps in seconds, ordered ascending.
  */
 cuts: number[] }
-export type StartAITrackingRequest = { projectId: string; videoId: string; videoPath: string; calibrationId: string; frameSkip: number }
+export type StartAITrackingRequest = { jobId: string; projectId: string; videoId: string; videoPath: string; calibrationId: string; frameSkip: number }
 export type StoredVfxEffect = { id: string; 
 /**
  * Discriminator copied from the payload for cheap filtering / debug

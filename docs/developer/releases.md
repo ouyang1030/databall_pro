@@ -11,46 +11,67 @@ The release system provides:
 - Auto-updater for seamless user updates
 - Cross-platform builds (macOS, Windows, Linux)
 
+## Two-repository layout
+
+The source repo is **private**, but the updater endpoint must be readable by
+every installed client with no credentials. Artifacts therefore go to a separate
+**public** repo:
+
+| Repo                      | Visibility | Holds                                           |
+| ------------------------- | ---------- | ----------------------------------------------- |
+| `ouyang1030/databall_pro` | private    | Source, CI, this documentation                  |
+| `ouyang1030/DataballPro`  | public     | Release tags, installers, `latest.json`, `.sig` |
+
+`release.yml` builds in the private repo and publishes to the public one via
+`tauri-action`'s `owner` / `repo` inputs. Two consequences worth remembering:
+
+- The default `GITHUB_TOKEN` is scoped to the private repo and **cannot** write
+  there. A PAT (`RELEASE_REPO_TOKEN`) is required.
+- The build commit does not exist in the releases repo, so `releaseCommitish`
+  must name a branch in _that_ repo (`main`), not a SHA.
+
 ## Initial Setup
 
-### 1. Generate Signing Keys
+### 1. Signing keys
 
 ```bash
-npm install -g @tauri-apps/cli
-tauri signer generate -w ~/.tauri/myapp.key
-# Outputs private key (saved) and public key (displayed)
+npx tauri signer generate -w ~/.tauri/databallpro.key
 ```
 
-### 2. Configure GitHub Repository
+The public key goes in `tauri.conf.json` → `plugins.updater.pubkey`; the private
+key goes in the `TAURI_SIGNING_PRIVATE_KEY` secret.
 
-Add these secrets (Settings → Secrets and variables → Actions):
+**Never rotate these keys once a version has shipped.** The public key is
+compiled into every installed client, and a client only accepts updates signed
+by the key it was built with. Rotating strands every existing install on its
+current version — they can only move forward by reinstalling manually.
 
-- `TAURI_PRIVATE_KEY`: Content of `~/.tauri/myapp.key`
-- `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`: Password you set (if any)
+To check which key a build was signed with, decode the `.sig` and compare its
+minisign key ID against the one in the `pubkey` comment.
 
-### 3. Update Configuration
+### 2. Secrets on the private repo
 
-**`src-tauri/tauri.conf.json`:**
+Settings → Secrets and variables → Actions:
 
-```json
-{
-  "plugins": {
-    "updater": {
-      "active": true,
-      "endpoints": [
-        "https://github.com/YOUR_USERNAME/YOUR_REPO/releases/latest/download/latest.json"
-      ],
-      "dialog": false,
-      "pubkey": "YOUR_PUBLIC_KEY_FROM_STEP_1"
-    }
-  }
-}
+| Secret                                   | Purpose                                     |
+| ---------------------------------------- | ------------------------------------------- |
+| `RELEASE_REPO_TOKEN`                     | PAT with `contents: write` on `DataballPro` |
+| `TAURI_SIGNING_PRIVATE_KEY`              | Updater signing key                         |
+| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`     | Its password, if one was set                |
+| `APPLE_CERTIFICATE` + password           | macOS code signing                          |
+| `WINDOWS_SIGNING_CERTIFICATE` + password | Windows code signing                        |
+
+### 3. Configuration
+
+`src-tauri/tauri.conf.json` → `plugins.updater.endpoints` must point at the
+**public** repo:
+
+```
+https://github.com/ouyang1030/DataballPro/releases/latest/download/latest.json
 ```
 
-**Bundle info in `tauri.conf.json`:**
-
-- Update `publisher`, `shortDescription`, `longDescription`
-- Update `productName` and `identifier`
+Pointing it at the private repo returns 404 for every client — the update check
+fails silently, with no signature error to hint at the cause.
 
 ## Release Process
 
@@ -70,11 +91,10 @@ This will:
 Then GitHub Actions will:
 
 1. Build the app for all platforms
-2. Create a draft release
+2. Create the release on `DataballPro` (published directly —
+   `releaseDraft: false`, so it is live as soon as the last platform finishes)
 3. Generate `latest.json` for auto-updates
 4. Upload all installers and signatures
-
-Finally, manually publish the draft release on GitHub.
 
 ### Manual Method
 

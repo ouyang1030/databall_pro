@@ -135,6 +135,7 @@
   "telestration.vfx.chainNeedsPlayers": "Ringe auf erkannte Spieler setzen, um ihnen zu folgen",
   "telestration.vfx.trackNeedsPlayer": "Erkannten Spieler zum Verfolgen anklicken",
   "telestration.vfx.trackNeedsCalibration": "Clip vor der Spielerverfolgung kalibrieren",
+  "telestration.vfx.trackBusyOtherClip": "Ein anderer Clip wird bereits verfolgt. Warte auf den Abschluss oder kehre zum Abbrechen zu diesem Clip zurück.",
   "telestration.vfx.trackFailed": "Spielerverfolgung konnte nicht gestartet werden",
   "telestration.vfx.timerStart": "Timer starten",
   "telestration.vfx.timerPause": "Timer pausieren",

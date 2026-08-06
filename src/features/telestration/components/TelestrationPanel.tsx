@@ -39,6 +39,10 @@ import {
 } from '@/features/vfx/lib/arc3dGeometry'
 import { effectBoundsPx, isMovableEffect } from '@/features/vfx/lib/moveEffect'
 import {
+  applyEffectToolbarPosition,
+  resolveEffectForToolbar,
+} from '@/features/vfx/lib/effectToolbarGeometry'
+import {
   isChainEffect,
   isDynamicEffect,
   isTrackableEffect,
@@ -69,12 +73,16 @@ import {
   normToFieldM,
   type Homography,
 } from '@/features/vfx/lib/projection'
-import type { DrawContext } from '@/features/vfx/drawers/types'
+import type { DrawContext, DrawSourceFrame } from '@/features/vfx/drawers/types'
 import {
   anyRevealInProgress,
   MAX_REVEAL_DURATION_MS,
   revealProgress,
 } from '@/features/vfx/drawers/reveal'
+import {
+  hasContinuousPausedDraftAnimation,
+  hasContinuousPausedEffectAnimation,
+} from '@/features/vfx/lib/pausedAnimation'
 import { punchOutOccluders } from '@/features/vfx/drawers/occlusion'
 import { toolFor } from '@/features/vfx/tools'
 import { drawSelectionOutline } from '@/features/vfx/drawers/drawSelectionOutline'
@@ -104,11 +112,12 @@ import { ADJUSTMENT_HANDLE_HIT_RADIUS_PX } from '@/features/vfx/tools/selectionS
 import {
   BURN_IN_QUALITY_SETTINGS,
   burnInDefaultOutputName,
-  makeBurnInOverlayDir,
-  writeBurnInOverlaySequence,
   type BurnInQualityPreset,
 } from '@/features/vfx/lib/burnInExport'
+import { runBurnInExport } from '@/features/telestration/export/burnInExportController'
+import { BurnInSourceFrameController } from '@/features/telestration/export/burnInSourceFrame'
 import type {
+  HoldSegment,
   MovePlayerEffect,
   Vec2Norm,
   VfxEffect,
@@ -135,6 +144,20 @@ import {
   snapPointToVisiblePlayerFeet,
 } from '@/features/vfx/lib/trackAnchor'
 import { toggleTimerAt } from '@/features/vfx/lib/timerTime'
+import { resolveVfxPersistenceRoot } from '../lib/persistenceRoot'
+import { findCrossedHold } from '@/features/vfx/lib/holdPlayback'
+import {
+  holdClockDelayMs,
+  retimeHoldClock,
+  sampleHoldClock,
+  startHoldClock,
+  type HoldClock,
+} from '@/features/vfx/lib/holdClock'
+import {
+  createVfxExportModelSnapshot,
+  hasMagnifierEffect,
+} from '@/features/vfx/lib/exportSnapshot'
+import { registerCloseTask } from '@/features/vfx/lib/closeFlushGuard'
 import {
   createMovePlayerDraft,
   primePlayerCutouts,
@@ -153,6 +176,7 @@ import { useTimelineResize } from '../hooks/useTimelineResize'
 import { useVideoElementInfo } from '../hooks/useVideoElementInfo'
 import type { Clip } from '../types'
 import { writeArrowEndpoint, writeArrowMid } from '../lib/arrowGeometry'
+import { shouldComputeFrameCalibration } from '../lib/frameCalibrationDemand'
 import {
   calibrationFromCornerSeries,
   previewCalibrationFromWorkingPoints,
@@ -221,6 +245,8 @@ export function TelestrationPanel() {
     reorderClips,
   } = useClipDiscovery()
   const [selectedClip, setSelectedClip] = useState<Clip | null>(null)
+  const selectedVideoId = selectedClip?.name ?? null
+  const [projectId, setProjectId] = useState<string | null>(null)
 
   // Bookmarked clips (for batch burn-in export). Independent of selection.
   const [bookmarkedPaths, setBookmarkedPaths] = useState<Set<string>>(
@@ -239,6 +265,7 @@ export function TelestrationPanel() {
   }, [])
 
   const effectiveDir = activeDir ?? projectDir
+  const persistenceProjectDir = resolveVfxPersistenceRoot(projectDir, activeDir)
 
   // Clear the selected clip and bookmarks whenever the folder changes so that
   // a clip from folder A is never left playing when the user switches to B.
@@ -270,7 +297,7 @@ export function TelestrationPanel() {
   // Persist user-drawn effects (Arrow / Text / Zone) to the project's
   // SQLite — see useVfxPersistence for load / debounced-save / delete /
   // one-shot-clear semantics.
-  useVfxPersistence(effectiveDir, selectedClip?.path ?? null)
+  useVfxPersistence(persistenceProjectDir, selectedClip?.path ?? null)
 
   const showBoxes = useVfxToolStore(s => s.showBoxes)
   const showFieldLines = useVfxToolStore(s => s.showFieldLines)
@@ -303,13 +330,34 @@ export function TelestrationPanel() {
   // starts or the clip switches / the panel unmounts, so a late `onDone`
   // can't fire setState against an abandoned operation.
   const bindCancelRef = useRef<(() => void) | null>(null)
-  const aiTrackingRunning = useTrackingStore(s => s.aiTracking.isRunning)
-  const aiTrackingProgress = useTrackingStore(s => s.aiTracking.progress)
-  const aiTrackingCurrentFrame = useTrackingStore(
+  const aiTrackingStateRunning = useTrackingStore(s => s.aiTracking.isRunning)
+  const aiTrackingStateProjectId = useTrackingStore(s => s.aiTracking.projectId)
+  const aiTrackingStateVideoId = useTrackingStore(s => s.aiTracking.videoId)
+  const aiTrackingStateProgress = useTrackingStore(s => s.aiTracking.progress)
+  const aiTrackingStateCurrentFrame = useTrackingStore(
     s => s.aiTracking.currentFrame
   )
-  const aiTrackingTotalFrames = useTrackingStore(s => s.aiTracking.totalFrames)
-  const aiTrackingError = useTrackingStore(s => s.aiTracking.error)
+  const aiTrackingStateTotalFrames = useTrackingStore(
+    s => s.aiTracking.totalFrames
+  )
+  const aiTrackingStateError = useTrackingStore(s => s.aiTracking.error)
+  const aiTrackingMatchesSelectedClip =
+    aiTrackingStateProjectId === projectId &&
+    aiTrackingStateVideoId === selectedVideoId
+  const aiTrackingRunning =
+    aiTrackingMatchesSelectedClip && aiTrackingStateRunning
+  const aiTrackingProgress = aiTrackingMatchesSelectedClip
+    ? aiTrackingStateProgress
+    : 0
+  const aiTrackingCurrentFrame = aiTrackingMatchesSelectedClip
+    ? aiTrackingStateCurrentFrame
+    : 0
+  const aiTrackingTotalFrames = aiTrackingMatchesSelectedClip
+    ? aiTrackingStateTotalFrames
+    : 0
+  const aiTrackingError = aiTrackingMatchesSelectedClip
+    ? aiTrackingStateError
+    : null
   useEffect(() => {
     setTrackPickHint(false)
   }, [selectedEffectId])
@@ -393,6 +441,9 @@ export function TelestrationPanel() {
   const [burnInQuality, setBurnInQuality] =
     useState<BurnInQualityPreset>('balanced')
   const exportIdRef = useRef<string | null>(null)
+  const exportAbortRef = useRef<AbortController | null>(null)
+  const exportSettledRef = useRef<Promise<void> | null>(null)
+  const exportProgressRef = useRef({ render: 0, native: 0 })
   const arrowDragRef = useRef<Vec2Norm | null>(null)
   const freeFormDraftRef = useRef<Vec2Norm[] | null>(null)
   const movePlayerDraftRef = useRef<MovePlayerEffect | null>(null)
@@ -429,6 +480,7 @@ export function TelestrationPanel() {
   // Populated during drawFrame so the 'select' tool's pointerdown can do an
   // accurate text bbox hit-test without measuring the canvas twice per frame.
   const textBboxRef = useRef<Map<string, TextBbox>>(new Map())
+  const effectToolbarRef = useRef<HTMLDivElement | null>(null)
   // Lets keyboard shortcuts reach the underlying <video> when the canvas is
   // covering native controls in an interactive tool mode. We keep the ref
   // for synchronous handler closures and a state mirror so children (e.g.
@@ -448,16 +500,12 @@ export function TelestrationPanel() {
   // overlay) and live paused state (gates the inline calibration editor).
   const { videoSize, videoPaused } = useVideoElementInfo(videoEl)
 
-  const [projectId, setProjectId] = useState<string | null>(null)
-  const selectedVideoId = selectedClip?.name ?? null
-  const { getFrameAt, getTrackAnchorAt, getTrackTrailAt } = useDetectionFrames(
-    selectedClip?.path,
-    {
+  const { prepareFrameAt, getFrameAt, getTrackAnchorAt, getTrackTrailAt } =
+    useDetectionFrames(selectedClip?.path, {
       sourceVideoSize: videoSize,
       projectId,
       videoId: selectedVideoId,
-    }
-  )
+    })
 
   // True while a follow is being set up (tracking prepared / picking a
   // player): suppress the selected effect's dashed outline so the confirm
@@ -482,6 +530,7 @@ export function TelestrationPanel() {
     preview,
     zoneDraft,
     linkedRingsDraft,
+    selectedTool,
     selectedEffectId,
     followConfirmActive,
     showBoxes,
@@ -498,6 +547,7 @@ export function TelestrationPanel() {
       preview,
       zoneDraft,
       linkedRingsDraft,
+      selectedTool,
       selectedEffectId,
       followConfirmActive,
       showBoxes,
@@ -514,6 +564,7 @@ export function TelestrationPanel() {
     preview,
     zoneDraft,
     linkedRingsDraft,
+    selectedTool,
     selectedEffectId,
     followConfirmActive,
     showBoxes,
@@ -533,6 +584,14 @@ export function TelestrationPanel() {
   const arcHeightDragRef = useRef<{ effectId: string } | null>(null)
   // Whole-effect move drag (grab inside the selection box and drag it around).
   const moveDragRef = useRef<{ effectId: string; last: Vec2Norm } | null>(null)
+  useEffect(() => {
+    return () => {
+      endpointDragRef.current = null
+      arcHeightDragRef.current = null
+      moveDragRef.current = null
+      useVfxStore.getState().cancelGesture()
+    }
+  }, [selectedClip?.path])
   // Progressive draw-in ("逐步绘制"): per-effect wall-clock start time (ms) for
   // the grow animation, plus the set of effect ids drawn last frame. An effect
   // (re)starts its reveal when it flips hidden→visible — during playback as the
@@ -565,51 +624,6 @@ export function TelestrationPanel() {
   useEffect(() => {
     return () => bindCancelRef.current?.()
   }, [selectedClip?.path])
-
-  // Animate shine markers while the video is static (paused / held): a rAF
-  // loop redraws the overlay so the shine travels even without playback. The
-  // play loop (rVFC) already redraws during playback, so the loop only needs
-  // to exist while paused — gating the effect on `videoPaused` stops it from
-  // pumping 60 rAF/sec for the component's whole lifetime (P1 perf). The inner
-  // `video.paused` check stays as a guard against the one-frame lag between the
-  // React state and the element's real play/pause transition.
-  useEffect(() => {
-    if (!videoPaused) return
-    let raf = 0
-    const loop = () => {
-      raf = requestAnimationFrame(loop)
-      const video = overlayHandleRef.current?.video
-      if (!video || !video.paused) return
-      const vfx = useVfxStore.getState()
-      const hasShine =
-        vfx.effects.some(
-          e =>
-            ((e.kind === 'arrow' || e.kind === 'arc3d') && e.shine) ||
-            e.kind === 'zone' ||
-            ('showDistance' in e && e.showDistance === true) ||
-            // Move Player always borrows the Basic Arrow shine treatment.
-            e.kind === 'movePlayer' ||
-            // A vision cone's fill is always a sweeping shine, so it keeps the
-            // paused loop alive whenever one exists.
-            e.kind === 'visionCone'
-        ) ||
-        (vfx.linkedRingsDraft != null &&
-          ((vfx.selectedTool === 'linkedRings' &&
-            vfx.defaults.linkedRings.showDistance) ||
-            (vfx.selectedTool === 'formationArea' &&
-              vfx.defaults.formationArea.showDistance)))
-      // Keep redrawing while any effect is still growing in, so a blue-dot seek
-      // that pauses on a drawing animates its reveal to completion.
-      const revealing = anyRevealInProgress(
-        revealStartRef.current,
-        performance.now(),
-        MAX_REVEAL_DURATION_MS
-      )
-      if (hasShine || revealing) overlayHandleRef.current?.tickOnce()
-    }
-    raf = requestAnimationFrame(loop)
-    return () => cancelAnimationFrame(raf)
-  }, [videoPaused])
 
   // Invisible auto-tracking pipeline (Sprint 5.5a) — full state
   // machine lives in `useAutoTrackingPipeline`; this panel only routes
@@ -688,9 +702,10 @@ export function TelestrationPanel() {
   // Whole-clip dense corner track, fetched once and cached so the overlay can
   // interpolate the pitch pose LOCALLY every displayed frame (no per-frame IPC,
   // no 150ms throttle — that's what made the lines lag-then-snap during a pan).
-  // Empty for manual-only clips → the draw loop keeps the throttled
-  // `calibrationAtTime` fallback. Refetched on clip switch and whenever a
-  // per-frame pass finishes (`trackEpoch`) so a fresh, smoothed track loads.
+  // Manual-only clips return their sparse keyframes through the same series,
+  // so preview and export share local interpolation. Refetched on clip switch
+  // and whenever a per-frame pass finishes (`trackEpoch`) so a fresh, smoothed
+  // track loads.
   useEffect(() => {
     let cancelled = false
     trackSeriesRef.current = null
@@ -984,19 +999,17 @@ export function TelestrationPanel() {
 
   const onManualCalibrationSaved = autoTracking.resumeWithCalibration
 
-  // FFmpeg mux progress arrives keyed by the active exportId so a stale run
-  // can't move the bar. The PNG-writing/FFmpeg split depends on the export
-  // shape: 70/30 for the legacy pipeline, 50/50 when freeze-frame holds add
-  // the segment+concat encodes on the Rust side.
-  const exportProgressSplitRef = useRef({ pngSpan: 70, ffmpegSpan: 30 })
+  // Rendering and native encoding now overlap through image2pipe. Combine both
+  // monotonic clocks instead of treating them as sequential phases.
   useEffect(() => {
     let cancelled = false
     const unlisten = listen<BurnInProgressEvent>(
       'burn-in-export-progress',
       event => {
         if (event.payload.exportId !== exportIdRef.current) return
-        const { pngSpan, ffmpegSpan } = exportProgressSplitRef.current
-        setBurnInProgress(pngSpan + (event.payload.progress / 100) * ffmpegSpan)
+        exportProgressRef.current.native = event.payload.progress
+        const { render, native } = exportProgressRef.current
+        setBurnInProgress(render * 0.4 + native * 0.6)
       }
     )
     return () => {
@@ -1007,65 +1020,140 @@ export function TelestrationPanel() {
     }
   }, [])
 
+  useEffect(() => {
+    const cancelActiveExport = async () => {
+      exportAbortRef.current?.abort()
+      const exportId = exportIdRef.current
+      if (exportId) {
+        // Await the native acknowledgement before the webview is destroyed;
+        // otherwise FFmpeg can outlive a Telestration-only window close.
+        await commands.cancelBurnInExport(exportId).catch(() => undefined)
+      }
+      await exportSettledRef.current
+    }
+    const unregister = registerCloseTask(cancelActiveExport)
+    return () => {
+      unregister()
+      // Normal route/panel unmount is not a window close, so it does not pass
+      // through the close-task registry and still needs explicit teardown.
+      exportAbortRef.current?.abort()
+      const exportId = exportIdRef.current
+      if (exportId) void commands.cancelBurnInExport(exportId)
+    }
+  }, [])
+
   // ─── Freeze-frame hold playback (telestration-scenario-ux P0) ───────────
   // Small state machine: playing → holding(segment) → playing. Lives in refs
   // (no React state) because it's driven from the rVFC draw loop; inline in
   // the panel per the React-Compiler constraint on canvas-ref hooks.
   const holdPlaybackRef = useRef<{
     holdId: string
-    timeout: ReturnType<typeof setTimeout>
-    startedAt: number
+    sourceMs: number
+    generation: number
+    clock: HoldClock
+    timeout: ReturnType<typeof setTimeout> | null
   } | null>(null)
+  const holdGenerationRef = useRef(0)
   // Last draw-loop source ms; -1 = "reset" (after a seek / clip switch) so a
   // jump is never mistaken for playback crossing a hold.
   const lastDrawMsRef = useRef(-1)
   // Set around our own hold-enter seek so the 'seeking' listener doesn't
   // read it as a user scrub and cancel the hold it just started.
   const internalSeekRef = useRef(false)
+  // Armed for exactly the first presented frame after a user starts playback
+  // from the beginning. The normal strict crossing test cannot see a 0 ms hold.
+  const includeStartHoldRef = useRef(false)
+  const resumingFromHoldRef = useRef(false)
 
   const cancelHoldPlayback = useCallback(() => {
     const active = holdPlaybackRef.current
     if (!active) return
-    clearTimeout(active.timeout)
+    if (active.timeout) clearTimeout(active.timeout)
+    holdGenerationRef.current += 1
     holdPlaybackRef.current = null
     overlayHandleRef.current?.tickOnce()
   }, [])
 
+  const completeHoldPlayback = useCallback(
+    (holdId: string, generation: number) => {
+      const active = holdPlaybackRef.current
+      if (
+        !active ||
+        active.holdId !== holdId ||
+        active.generation !== generation
+      ) {
+        return
+      }
+      if (active.timeout) clearTimeout(active.timeout)
+      holdPlaybackRef.current = null
+      lastDrawMsRef.current = active.sourceMs
+      const video = overlayHandleRef.current?.video
+      if (!video) return
+      resumingFromHoldRef.current = true
+      video.play().catch(() => {
+        resumingFromHoldRef.current = false
+        /* focus/autoplay rejection — the user can resume manually */
+      })
+      overlayHandleRef.current?.tickOnce()
+    },
+    []
+  )
+
+  const scheduleHoldCompletion = useCallback(
+    (active: NonNullable<typeof holdPlaybackRef.current>) => {
+      if (active.timeout) clearTimeout(active.timeout)
+      const delayMs = holdClockDelayMs(active.clock)
+      if (delayMs <= 0) {
+        completeHoldPlayback(active.holdId, active.generation)
+        return
+      }
+      active.timeout = setTimeout(
+        () => completeHoldPlayback(active.holdId, active.generation),
+        delayMs
+      )
+    },
+    [completeHoldPlayback]
+  )
+
   /** Called once per drawn frame with the source ms: detects contiguous
    *  playback crossing a hold's frame and freezes there. */
-  const holdTick = useCallback((timeMs: number) => {
-    const lastMs = lastDrawMsRef.current
-    lastDrawMsRef.current = timeMs
-    const video = overlayHandleRef.current?.video
-    if (!video || video.paused || video.ended) return
-    if (holdPlaybackRef.current) return
-    // Only trigger on contiguous forward playback — never on seeks/jumps.
-    if (lastMs < 0 || timeMs <= lastMs || timeMs - lastMs > 1000) return
-    const holds = useVfxStore.getState().holds
-    for (const h of holds) {
-      if (h.sourceMs > lastMs && h.sourceMs <= timeMs) {
+  const holdTick = useCallback(
+    (timeMs: number) => {
+      const lastMs = lastDrawMsRef.current
+      lastDrawMsRef.current = timeMs
+      const includeStart = includeStartHoldRef.current
+      includeStartHoldRef.current = false
+      const video = overlayHandleRef.current?.video
+      if (!video || video.paused || video.ended) return
+      if (holdPlaybackRef.current) return
+      const holds = useVfxStore.getState().holds
+      const crossed = findCrossedHold(holds, lastMs, timeMs, includeStart)
+      if (crossed) {
+        const h = crossed
         video.pause()
         // Land exactly on the hold's frame (playback overshot by ≤1 frame).
         internalSeekRef.current = true
         video.currentTime = h.sourceMs / 1000
-        const timeout = setTimeout(() => {
-          if (holdPlaybackRef.current?.holdId !== h.id) return
-          holdPlaybackRef.current = null
-          video.play().catch(() => {
-            /* focus/autoplay rejection — the user can resume manually */
-          })
-          overlayHandleRef.current?.tickOnce()
-        }, h.holdDurationMs)
-        holdPlaybackRef.current = {
+        const generation = ++holdGenerationRef.current
+        const active = {
           holdId: h.id,
-          timeout,
-          startedAt: performance.now(),
+          sourceMs: h.sourceMs,
+          generation,
+          clock: startHoldClock(
+            h.holdDurationMs,
+            video.playbackRate,
+            performance.now()
+          ),
+          timeout: null,
         }
+        holdPlaybackRef.current = active
+        scheduleHoldCompletion(active)
         overlayHandleRef.current?.tickOnce()
         return
       }
-    }
-  }, [])
+    },
+    [scheduleHoldCompletion]
+  )
 
   // User scrubs/seeks abandon an in-progress hold; our own hold-enter seek
   // (flagged) only resets the crossing detector. A user-initiated play
@@ -1080,18 +1168,40 @@ export function TelestrationPanel() {
       }
       cancelHoldPlayback()
     }
-    const onPlay = () => cancelHoldPlayback()
+    const onPlay = () => {
+      const wasHolding = holdPlaybackRef.current != null
+      const resumingFromHold = resumingFromHoldRef.current
+      resumingFromHoldRef.current = false
+      cancelHoldPlayback()
+      includeStartHoldRef.current =
+        !wasHolding && !resumingFromHold && videoEl.currentTime <= 0.05
+    }
+    const onRateChange = () => {
+      const active = holdPlaybackRef.current
+      if (!active) return
+      active.clock = retimeHoldClock(
+        active.clock,
+        videoEl.playbackRate,
+        performance.now()
+      )
+      scheduleHoldCompletion(active)
+      overlayHandleRef.current?.tickOnce()
+    }
     videoEl.addEventListener('seeking', onSeeking)
     videoEl.addEventListener('play', onPlay)
+    videoEl.addEventListener('ratechange', onRateChange)
     return () => {
       videoEl.removeEventListener('seeking', onSeeking)
       videoEl.removeEventListener('play', onPlay)
+      videoEl.removeEventListener('ratechange', onRateChange)
     }
-  }, [videoEl, cancelHoldPlayback])
+  }, [videoEl, cancelHoldPlayback, scheduleHoldCompletion])
 
   // Clip switch / unmount: drop any pending resume timer.
   useEffect(() => {
     lastDrawMsRef.current = -1
+    includeStartHoldRef.current = false
+    resumingFromHoldRef.current = false
     return cancelHoldPlayback
   }, [selectedClip?.path, cancelHoldPlayback])
 
@@ -1124,6 +1234,15 @@ export function TelestrationPanel() {
     )
   }
 
+  const currentHitTestContext = () => {
+    const timeSec = overlayHandleRef.current?.video?.currentTime ?? 0
+    return {
+      detections: drawStateRef.current.getFrameAt(timeSec)?.detections ?? [],
+      trackAnchorAt: (trackId: number) =>
+        drawStateRef.current.getTrackAnchorAt(timeSec, trackId),
+    }
+  }
+
   const drawFrame = useCallback(
     (
       ctx: CanvasRenderingContext2D,
@@ -1132,17 +1251,46 @@ export function TelestrationPanel() {
       /** Export-only: explicit presentation context (active hold), computed
        *  by the burn-in wrapper from presToSource. Absent in live playback,
        *  where the hold machine + paused-frame match derive it. */
-      presCtx?: { activeHoldId: string | null; animationMs: number }
+      presCtx?: {
+        activeHoldId: string | null
+        animationMs: number
+        sourceFrame?: DrawSourceFrame | null
+        effects: readonly VfxEffect[]
+        holds: readonly HoldSegment[]
+        showBoxes: boolean
+        showFieldLines: boolean
+        calibrationSeries: readonly CalibrationTrackSample[]
+        fallbackCalibration: FieldCalibration | null
+        sourceVideoSize: { width: number; height: number }
+      }
     ) => {
       // Snapshot the entire dynamic draw state for this frame.  Reading
       // from the ref (not closures) is what lets this callback be stable
       // — see the comment block at `drawStateRef` for the why.
+      const liveDrawState = drawStateRef.current
+      const frameDrawState = presCtx
+        ? {
+            ...liveDrawState,
+            effects: presCtx.effects,
+            holds: presCtx.holds,
+            preview: null,
+            zoneDraft: null,
+            linkedRingsDraft: null,
+            selectedTool: 'none' as const,
+            selectedEffectId: null,
+            followConfirmActive: false,
+            showBoxes: presCtx.showBoxes,
+            showFieldLines: presCtx.showFieldLines,
+            sourceVideoSize: presCtx.sourceVideoSize,
+          }
+        : liveDrawState
       const {
         effects,
         holds,
         preview,
         zoneDraft,
         linkedRingsDraft,
+        selectedTool,
         selectedEffectId,
         followConfirmActive,
         showBoxes,
@@ -1151,7 +1299,7 @@ export function TelestrationPanel() {
         getFrameAt,
         getTrackAnchorAt,
         getTrackTrailAt,
-      } = drawStateRef.current
+      } = frameDrawState
       // Live playback drives the hold state machine from here (one call per
       // displayed frame); export rendering supplies presCtx and must not.
       if (!presCtx) holdTick(timeSec * 1000)
@@ -1164,17 +1312,27 @@ export function TelestrationPanel() {
       // `calibrationAtTime` cache. Computing it ONCE here keeps all consumers on
       // the same moving-camera pose — otherwise the lines track the camera but
       // the distances / effects drift against a stale calibration.
-      const needsCalibration = showFieldLines || effects.length > 0
+      const needsCalibration = shouldComputeFrameCalibration({
+        showFieldLines,
+        effectCount: effects.length,
+        selectedTool,
+        previewKind: preview?.kind,
+        zoneTrackIds: zoneDraft?.trackIds,
+        linkedRingNodeCount: linkedRingsDraft?.nodes.length,
+      })
       let frameCalib: FieldCalibration | null = null
       if (needsCalibration) {
         const calibTimeMs = Math.max(0, timeSec * 1000)
-        frameCalib = calibrationFromCornerSeries(
-          trackSeriesRef.current ?? [],
-          calibTimeMs
-        )
+        const calibrationSeries =
+          presCtx?.calibrationSeries ?? trackSeriesRef.current ?? []
+        frameCalib = calibrationFromCornerSeries(calibrationSeries, calibTimeMs)
         if (!frameCalib) {
-          syncInterpolatedCalibration(Math.round(calibTimeMs))
-          frameCalib = interpCalibRef.current ?? calibrationRef.current
+          if (presCtx) {
+            frameCalib = presCtx.fallbackCalibration
+          } else {
+            syncInterpolatedCalibration(Math.round(calibTimeMs))
+            frameCalib = interpCalibRef.current ?? calibrationRef.current
+          }
         }
       }
 
@@ -1185,7 +1343,7 @@ export function TelestrationPanel() {
       // here would freeze the closure on the initial-render `null`.
       if (showFieldLines && sourceVideoSize) {
         const calibState = useCalibrationStore.getState()
-        if (calibState.editing) {
+        if (!presCtx && calibState.editing) {
           // Inline editor: overlay follows the (unsaved) working points live,
           // and the reference points render as draggable handles on top.
           const entries = Object.values(calibState.workingPoints)
@@ -1232,14 +1390,28 @@ export function TelestrationPanel() {
       // reads the same view of (video, calibration, currentMs, dims).
       const currentMs = timeSec * 1000
       const drawVideo = overlayHandleRef.current?.video ?? null
+      const activeHoldClock = holdPlaybackRef.current?.clock
+      const liveAnimationMs = activeHoldClock
+        ? sourceToPres(currentMs, holds) +
+          sampleHoldClock(activeHoldClock, performance.now()).elapsedMs
+        : drawVideo?.paused
+          ? performance.now()
+          : currentMs
       const dctx: DrawContext = {
         dims,
         currentMs,
-        animationMs:
-          presCtx?.animationMs ??
-          (drawVideo?.paused ? performance.now() : currentMs),
+        animationMs: presCtx?.animationMs ?? liveAnimationMs,
         video: drawVideo,
-        source: sourceDimsRef.current,
+        sourceFrame: presCtx
+          ? (presCtx.sourceFrame ?? null)
+          : drawVideo
+            ? {
+                image: drawVideo,
+                width: drawVideo.videoWidth,
+                height: drawVideo.videoHeight,
+              }
+            : null,
+        source: presCtx?.sourceVideoSize ?? sourceDimsRef.current,
         calibration: frameCalib,
         detections: frame?.detections ?? [],
         // Multi-anchor effects (linked rings / formation area) resolve one
@@ -1252,11 +1424,11 @@ export function TelestrationPanel() {
             currentMs,
             durationMs,
             dims,
-            source: sourceDimsRef.current,
+            source: presCtx?.sourceVideoSize ?? sourceDimsRef.current,
             currentCalibration: frameCalib,
             calibrationAt: sampleMs =>
               calibrationFromCornerSeries(
-                trackSeriesRef.current ?? [],
+                presCtx?.calibrationSeries ?? trackSeriesRef.current ?? [],
                 sampleMs
               ),
           }),
@@ -1291,6 +1463,11 @@ export function TelestrationPanel() {
       const drawUserEffect = (effect: VfxEffect) => {
         if (!isEffectVisibleInPresentation(effect, currentMs, activeHoldId))
           return
+        const positionsSelectedToolbar =
+          !presCtx && effect.id === selectedEffectId
+        if (positionsSelectedToolbar) {
+          applyEffectToolbarPosition(effectToolbarRef.current, null, dims)
+        }
         // Track-anchored effects follow their bound player: translate the
         // effect so its primary point sits at the player's feet this frame.
         // Interpolate sparse detections and bridge a brief track loss; after
@@ -1351,6 +1528,14 @@ export function TelestrationPanel() {
             measureTimerEffectBbox(ctx, drawEffect, dims, currentMs)
           )
         }
+        if (positionsSelectedToolbar) {
+          applyEffectToolbarPosition(
+            effectToolbarRef.current,
+            resolveEffectForToolbar(drawEffect, dctx),
+            dims,
+            textBboxRef.current.get(effect.id)
+          )
+        }
       }
 
       textBboxRef.current.clear()
@@ -1392,7 +1577,7 @@ export function TelestrationPanel() {
 
       // Man-mark pick-in-progress: show the chosen defender's blue ring while
       // the analyst is clicking the attacker, so the two-step selection reads.
-      if (frame) {
+      if (!presCtx && frame) {
         const vfx = useVfxStore.getState()
         if (
           vfx.selectedTool === 'manMark' &&
@@ -1468,7 +1653,7 @@ export function TelestrationPanel() {
         }
       }
 
-      const freeFormDraft = freeFormDraftRef.current
+      const freeFormDraft = presCtx ? null : freeFormDraftRef.current
       if (freeFormDraft && freeFormDraft.length > 1) {
         const { defaults } = useVfxStore.getState()
         strokeFreeForm(
@@ -1480,7 +1665,7 @@ export function TelestrationPanel() {
         )
       }
 
-      const movePlayerDraft = movePlayerDraftRef.current
+      const movePlayerDraft = presCtx ? null : movePlayerDraftRef.current
       if (movePlayerDraft) {
         drawMovePlayer(ctx, movePlayerDraft, { ...dctx, reveal: 1 })
       }
@@ -1586,7 +1771,7 @@ export function TelestrationPanel() {
       // Point-chain draft preview (linked rings / formation area / vision cone).
       if (linkedRingsDraft && linkedRingsDraft.nodes.length > 0) {
         const { defaults } = useVfxStore.getState()
-        const chainTool = useVfxStore.getState().selectedTool
+        const chainTool = selectedTool
         if (chainTool === 'visionCone') {
           // Cone-in-progress: red edges from the apex (first click) to each
           // placed point + a dashed edge to the live cursor, with dot handles.
@@ -1701,6 +1886,23 @@ export function TelestrationPanel() {
           }
         }
       }
+
+      if (presCtx) return false
+      const vfx = useVfxStore.getState()
+      return (
+        hasContinuousPausedEffectAnimation(effects, revealVisible) ||
+        hasContinuousPausedDraftAnimation({
+          hasDraft: linkedRingsDraft != null,
+          selectedTool: vfx.selectedTool,
+          linkedRingsShowDistance: vfx.defaults.linkedRings.showDistance,
+          formationAreaShowDistance: vfx.defaults.formationArea.showDistance,
+        }) ||
+        anyRevealInProgress(
+          revealStartRef.current,
+          performance.now(),
+          MAX_REVEAL_DURATION_MS
+        )
+      )
     },
     // All dynamic inputs flow through `drawStateRef.current` so this
     // callback's identity stays stable across re-renders — that's what
@@ -2087,6 +2289,7 @@ export function TelestrationPanel() {
           const sd = Math.hypot(sx, sy)
           const ed = Math.hypot(ex, ey)
           if (sd < ADJUSTMENT_HANDLE_HIT_RADIUS_PX && sd <= ed) {
+            useVfxStore.getState().beginGesture()
             endpointDragRef.current = {
               effectId: selected.id,
               which: 'start',
@@ -2095,6 +2298,7 @@ export function TelestrationPanel() {
             return
           }
           if (ed < ADJUSTMENT_HANDLE_HIT_RADIUS_PX) {
+            useVfxStore.getState().beginGesture()
             endpointDragRef.current = { effectId: selected.id, which: 'end' }
             e.currentTarget.setPointerCapture(e.pointerId)
             return
@@ -2116,6 +2320,7 @@ export function TelestrationPanel() {
               (point[1] - mny) * dimsApprox.height
             )
             if (md < ADJUSTMENT_HANDLE_HIT_RADIUS_PX) {
+              useVfxStore.getState().beginGesture()
               endpointDragRef.current = { effectId: selected.id, which: 'mid' }
               e.currentTarget.setPointerCapture(e.pointerId)
               return
@@ -2133,6 +2338,7 @@ export function TelestrationPanel() {
           if (
             Math.hypot(ppx - sxp, ppy - syp) < ADJUSTMENT_HANDLE_HIT_RADIUS_PX
           ) {
+            useVfxStore.getState().beginGesture()
             endpointDragRef.current = { effectId: selected.id, which: 'start' }
             e.currentTarget.setPointerCapture(e.pointerId)
             return
@@ -2140,6 +2346,7 @@ export function TelestrationPanel() {
           if (
             Math.hypot(ppx - exp, ppy - eyp) < ADJUSTMENT_HANDLE_HIT_RADIUS_PX
           ) {
+            useVfxStore.getState().beginGesture()
             endpointDragRef.current = { effectId: selected.id, which: 'end' }
             e.currentTarget.setPointerCapture(e.pointerId)
             return
@@ -2155,6 +2362,7 @@ export function TelestrationPanel() {
           if (apex) {
             const hd = Math.hypot(ppx - apex.apex[0], ppy - apex.apex[1])
             if (hd < ADJUSTMENT_HANDLE_HIT_RADIUS_PX) {
+              useVfxStore.getState().beginGesture()
               arcHeightDragRef.current = { effectId: selected.id }
               e.currentTarget.setPointerCapture(e.pointerId)
               return
@@ -2190,6 +2398,7 @@ export function TelestrationPanel() {
           if (
             Math.hypot(ppx - axp, ppy - ayp) < ADJUSTMENT_HANDLE_HIT_RADIUS_PX
           ) {
+            useVfxStore.getState().beginGesture()
             endpointDragRef.current = { effectId: selected.id, which: 'start' }
             e.currentTarget.setPointerCapture(e.pointerId)
             return
@@ -2197,6 +2406,7 @@ export function TelestrationPanel() {
           if (
             Math.hypot(ppx - bxp, ppy - byp) < ADJUSTMENT_HANDLE_HIT_RADIUS_PX
           ) {
+            useVfxStore.getState().beginGesture()
             endpointDragRef.current = { effectId: selected.id, which: 'end' }
             e.currentTarget.setPointerCapture(e.pointerId)
             return
@@ -2213,6 +2423,7 @@ export function TelestrationPanel() {
             ADJUSTMENT_HANDLE_HIT_RADIUS_PX
           )
           if (which) {
+            useVfxStore.getState().beginGesture()
             endpointDragRef.current = { effectId: selected.id, which }
             e.currentTarget.setPointerCapture(e.pointerId)
             return
@@ -2254,6 +2465,7 @@ export function TelestrationPanel() {
               ppy >= bounds.minY - M &&
               ppy <= bounds.maxY + M
             ) {
+              useVfxStore.getState().beginGesture()
               moveDragRef.current = { effectId: selected.id, last: point }
               e.currentTarget.setPointerCapture(e.pointerId)
               return
@@ -2267,7 +2479,8 @@ export function TelestrationPanel() {
         point,
         dimsApprox,
         textBboxRef.current,
-        12
+        12,
+        currentHitTestContext()
       )
       if (hit) {
         useVfxStore.getState().selectEffect(hit.id)
@@ -2351,7 +2564,9 @@ export function TelestrationPanel() {
     if (endpointDragRef.current) {
       const drag = endpointDragRef.current
       const point = toNormalized(e)
-      const eff = effects.find(x => x.id === drag.effectId)
+      const eff = useVfxStore
+        .getState()
+        .effects.find(x => x.id === drag.effectId)
       if (!eff) return
       if (
         eff.kind === 'visionCone' &&
@@ -2399,9 +2614,9 @@ export function TelestrationPanel() {
       return
     }
     if (arcHeightDragRef.current) {
-      const arc = effects.find(
-        eff => eff.id === arcHeightDragRef.current?.effectId
-      )
+      const arc = useVfxStore
+        .getState()
+        .effects.find(eff => eff.id === arcHeightDragRef.current?.effectId)
       if (!arc || arc.kind !== 'arc3d') return
       const rect = e.currentTarget.getBoundingClientRect()
       const dimsApprox = { width: rect.width, height: rect.height }
@@ -2437,7 +2652,8 @@ export function TelestrationPanel() {
         point,
         dimsApprox,
         textBboxRef.current,
-        12
+        12,
+        currentHitTestContext()
       )
       let cursor = ''
       if (overEffect) {
@@ -2713,7 +2929,9 @@ export function TelestrationPanel() {
       // endpoints' pitch-metre positions from their new screen points so it
       // keeps hugging the grass on future camera pans.
       const drag = endpointDragRef.current
-      const eff = effects.find(x => x.id === drag.effectId)
+      const eff = useVfxStore
+        .getState()
+        .effects.find(x => x.id === drag.effectId)
       if (eff && eff.kind === 'terrainLine') {
         const calib = computeFrameCalibration()
         const src = sourceDimsRef.current
@@ -2729,6 +2947,7 @@ export function TelestrationPanel() {
         }
       }
       endpointDragRef.current = null
+      useVfxStore.getState().commitGesture()
       return
     }
     if (arcHeightDragRef.current) {
@@ -2738,6 +2957,7 @@ export function TelestrationPanel() {
         // ignore — pointer may already be released
       }
       arcHeightDragRef.current = null
+      useVfxStore.getState().commitGesture()
       return
     }
     if (moveDragRef.current) {
@@ -2747,6 +2967,7 @@ export function TelestrationPanel() {
         // ignore — pointer may already be released
       }
       moveDragRef.current = null
+      useVfxStore.getState().commitGesture()
       return
     }
     if (selectedTool === 'freeForm' && freeFormDraftRef.current) {
@@ -2871,6 +3092,24 @@ export function TelestrationPanel() {
     }
   }
 
+  const handlePointerCancel = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const hadEffectGesture =
+      endpointDragRef.current != null ||
+      arcHeightDragRef.current != null ||
+      moveDragRef.current != null
+    endpointDragRef.current = null
+    arcHeightDragRef.current = null
+    moveDragRef.current = null
+    calibDragRef.current = null
+    movePlayerDraftRef.current = null
+    freeFormDraftRef.current = null
+    arrowDragRef.current = null
+    useVfxStore.getState().setPreview(null)
+    if (hadEffectGesture) useVfxStore.getState().cancelGesture()
+    e.currentTarget.style.cursor = ''
+    overlayHandleRef.current?.tickOnce()
+  }
+
   const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
     if (selectedTool !== 'text') return
     setPendingText({
@@ -2900,11 +3139,18 @@ export function TelestrationPanel() {
     setPendingText(null)
   }
 
-  // Burn-in export lives inline (not a hook): its `drawFrame` painter closes
-  // over the canvas/calibration refs this component mutates, and the React
-  // Compiler forbids those refs from flowing into a custom hook's arguments.
+  // The bounded native-session orchestration lives in export/, while this
+  // painter adapter stays inline: it closes over canvas/calibration refs that
+  // the React Compiler forbids passing through a custom hook.
   const handleExportBurnIn = async () => {
     if (!selectedClip || !projectDir || isExportingBurnIn) return
+    // Persisted detection windows are the export source of truth. Exporting
+    // while the selected clip's tracking job is still writing them would make
+    // the snapshot depend on timing and can silently omit followed effects.
+    if (aiTrackingRunning) {
+      toast.info(t('telestration.vfx.trackProcessing'))
+      return
+    }
     const video = overlayHandleRef.current?.video
     if (!video || !Number.isFinite(video.duration) || video.duration <= 0) {
       toast.error(t('telestration.export.metadataMissing'))
@@ -2914,6 +3160,12 @@ export function TelestrationPanel() {
       toast.error(t('telestration.export.metadataMissing'))
       return
     }
+    const liveVfx = useVfxStore.getState()
+    const exportModel = createVfxExportModelSnapshot(
+      liveVfx.effects,
+      liveVfx.holds
+    )
+    const exportHasMagnifier = hasMagnifierEffect(exportModel)
 
     const savePath = await save({
       defaultPath: burnInDefaultOutputName(selectedClip.name),
@@ -2925,6 +3177,9 @@ export function TelestrationPanel() {
     setBurnInProgress(0)
     const exportId = crypto.randomUUID()
     exportIdRef.current = exportId
+    exportProgressRef.current = { render: 0, native: 0 }
+    const abortController = new AbortController()
+    exportAbortRef.current = abortController
     const quality = burnInQuality
     const { fps } = BURN_IN_QUALITY_SETTINGS[quality]
 
@@ -2933,33 +3188,69 @@ export function TelestrationPanel() {
     // back to its source time (frozen inside holds), while the Rust side
     // rebuilds the video track from the same hold list. No holds → both
     // collapse to the legacy 1:1 pipeline.
-    const clipHolds = normalizeHolds(useVfxStore.getState().holds)
+    const clipHolds = normalizeHolds(exportModel.holds)
+    const exportEffects = exportModel.effects
+    const exportShowBoxes = drawStateRef.current.showBoxes
+    const exportShowFieldLines = drawStateRef.current.showFieldLines
+    const exportDimensions = sourceDimsRef.current ?? {
+      width: video.videoWidth,
+      height: video.videoHeight,
+    }
     const sourceDurationSec = video.duration
     const presentationSec =
       presentationDurationMs(sourceDurationSec * 1000, clipHolds) / 1000
-    exportProgressSplitRef.current =
-      clipHolds.length > 0
-        ? { pngSpan: 50, ffmpegSpan: 50 }
-        : { pngSpan: 70, ffmpegSpan: 30 }
-    const { pngSpan } = exportProgressSplitRef.current
-
-    let overlayDir: string | null = null
+    let exportCalibrationSeries: readonly CalibrationTrackSample[] =
+      structuredClone(trackSeriesRef.current ?? [])
+    const exportFallbackCalibration = calibrationRef.current
+      ? structuredClone(calibrationRef.current)
+      : null
+    let settleExport!: () => void
+    const exportSettled = new Promise<void>(resolve => {
+      settleExport = resolve
+    })
+    exportSettledRef.current = exportSettled
+    let sourceFrames: BurnInSourceFrameController | null = null
     try {
+      if (projectId && selectedVideoId) {
+        const calibrationResult = await commands.calibrationTrackSeries(
+          projectId,
+          selectedVideoId
+        )
+        if (calibrationResult.status !== 'ok') {
+          throw new Error(JSON.stringify(calibrationResult.error))
+        }
+        exportCalibrationSeries = structuredClone(calibrationResult.data)
+      }
       await primePlayerCutouts(
-        useVfxStore
-          .getState()
-          .effects.filter(
-            (effect): effect is MovePlayerEffect => effect.kind === 'movePlayer'
-          )
+        exportEffects.filter(
+          (effect): effect is MovePlayerEffect => effect.kind === 'movePlayer'
+        )
       )
-      overlayDir = await makeBurnInOverlayDir(projectDir, selectedClip.path)
-      await writeBurnInOverlaySequence({
-        overlayDir,
-        durationSec: presentationSec,
-        fps,
-        width: video.videoWidth,
-        height: video.videoHeight,
-        drawFrame: (ctx, presSec, dims) => {
+      if (exportHasMagnifier) {
+        sourceFrames = new BurnInSourceFrameController({
+          inputPath: selectedClip.path,
+          frameIndex: frameIndexRef.current,
+          signal: abortController.signal,
+        })
+      }
+      await runBurnInExport({
+        request: {
+          inputPath: selectedClip.path,
+          outputPath: savePath,
+          fps,
+          durationSec: sourceDurationSec,
+          quality,
+          exportId,
+          holds: clipHolds.map(h => ({
+            sourceMs: h.sourceMs,
+            holdDurationMs: h.holdDurationMs,
+          })),
+        },
+        presentationDurationSec: presentationSec,
+        width: exportDimensions.width,
+        height: exportDimensions.height,
+        signal: abortController.signal,
+        drawFrame: async (ctx, presSec, dims) => {
           // Same clip-end bound as presentationDurationMs above, so the overlay
           // sequence length and this mapping agree on which holds count.
           const point = presToSource(
@@ -2967,30 +3258,29 @@ export function TelestrationPanel() {
             clipHolds,
             sourceDurationSec * 1000
           )
+          await prepareFrameAt(point.sourceMs / 1000)
+          const sourceFrame = sourceFrames
+            ? await sourceFrames.frameAt(point.sourceMs)
+            : null
           drawFrame(ctx, point.sourceMs / 1000, dims, {
             activeHoldId: point.holdId,
             animationMs: presSec * 1000,
+            sourceFrame,
+            effects: exportEffects,
+            holds: clipHolds,
+            showBoxes: exportShowBoxes,
+            showFieldLines: exportShowFieldLines,
+            calibrationSeries: exportCalibrationSeries,
+            fallbackCalibration: exportFallbackCalibration,
+            sourceVideoSize: exportDimensions,
           })
         },
-        onProgress: pct =>
-          setBurnInProgress(Math.min(pngSpan, (pct / 100) * pngSpan)),
+        onRenderProgress: progress => {
+          exportProgressRef.current.render = progress
+          const current = exportProgressRef.current
+          setBurnInProgress(current.render * 0.4 + current.native * 0.6)
+        },
       })
-      const result = await commands.exportBurnInVideo({
-        inputPath: selectedClip.path,
-        outputPath: savePath,
-        overlayDir,
-        fps,
-        durationSec: sourceDurationSec,
-        quality,
-        exportId,
-        holds: clipHolds.map(h => ({
-          sourceMs: h.sourceMs,
-          holdDurationMs: h.holdDurationMs,
-        })),
-      })
-      if (result.status === 'error') {
-        throw new Error(result.error?.message ?? String(result.error))
-      }
       setBurnInProgress(100)
       toast.success(t('telestration.export.completed'))
     } catch (err) {
@@ -2999,17 +3289,16 @@ export function TelestrationPanel() {
         description: err instanceof Error ? err.message : String(err),
       })
     } finally {
-      if (overlayDir) {
-        const cleanupResult = await commands.cleanupBurnInOverlayDir(overlayDir)
-        if (cleanupResult.status === 'error') {
-          logger.warn('[telestration] failed to clean burn-in overlay dir', {
-            error: cleanupResult.error,
-            overlayDir,
-          })
-        }
+      sourceFrames?.dispose()
+      if (exportAbortRef.current === abortController) {
+        exportAbortRef.current = null
       }
       exportIdRef.current = null
       setIsExportingBurnIn(false)
+      settleExport()
+      if (exportSettledRef.current === exportSettled) {
+        exportSettledRef.current = null
+      }
     }
   }
 
@@ -3253,7 +3542,9 @@ export function TelestrationPanel() {
           t(
             readiness.status === 'calibration-required'
               ? 'telestration.vfx.trackNeedsCalibration'
-              : 'telestration.vfx.trackFailed'
+              : readiness.status === 'busy'
+                ? 'telestration.vfx.trackBusyOtherClip'
+                : 'telestration.vfx.trackFailed'
           )
         )
         setFollowPreparation(null)
@@ -3281,15 +3572,15 @@ export function TelestrationPanel() {
             <ClipsList
               clips={clips}
               selectedPath={selectedClip?.path ?? null}
-              onSelect={setSelectedClip}
+              onSelect={isExportingBurnIn ? () => undefined : setSelectedClip}
               loading={loading}
               loadError={loadError}
               projectDir={effectiveDir}
-              onRefresh={refresh}
-              onOpenFolder={openCustomDir}
+              onRefresh={isExportingBurnIn ? undefined : refresh}
+              onOpenFolder={isExportingBurnIn ? undefined : openCustomDir}
               bookmarkedPaths={bookmarkedPaths}
               onToggleBookmark={toggleBookmark}
-              onReorder={reorderClips}
+              onReorder={isExportingBurnIn ? undefined : reorderClips}
             />
           </ResizablePanel>
 
@@ -3303,7 +3594,10 @@ export function TelestrationPanel() {
                   onBurnInQualityChange={setBurnInQuality}
                   isExportingBurnIn={isExportingBurnIn}
                   burnInProgress={burnInProgress}
-                  onExportBurnIn={() => void handleExportBurnIn()}
+                  onExportBurnIn={() => {
+                    if (isExportingBurnIn) exportAbortRef.current?.abort()
+                    else void handleExportBurnIn()
+                  }}
                 />
                 <div className="flex flex-1 overflow-hidden">
                   <div className="flex flex-1 flex-col overflow-hidden">
@@ -3312,7 +3606,10 @@ export function TelestrationPanel() {
                         ref={handleOverlayRef}
                         src={convertFileSrc(playbackPath ?? selectedClip.path)}
                         onFrame={drawFrame}
-                        interactive={selectedTool !== 'none' || calibActive}
+                        interactive={
+                          !isExportingBurnIn &&
+                          (selectedTool !== 'none' || calibActive)
+                        }
                         cursorClassName={
                           selectedTool === 'select' && !calibActive
                             ? 'cursor-default'
@@ -3321,6 +3618,8 @@ export function TelestrationPanel() {
                         onPointerDown={handlePointerDown}
                         onPointerMove={handlePointerMove}
                         onPointerUp={handlePointerUp}
+                        onPointerCancel={handlePointerCancel}
+                        onLostPointerCapture={handlePointerCancel}
                         onClick={handleCanvasClick}
                         controls={false}
                         className="max-h-full"
@@ -3328,6 +3627,7 @@ export function TelestrationPanel() {
                           showEffectToolbar && selectedEffect
                             ? dims => (
                                 <EffectActionToolbar
+                                  ref={effectToolbarRef}
                                   effect={selectedEffect}
                                   dims={dims}
                                   textBbox={textBboxRef.current.get(
@@ -3351,6 +3651,15 @@ export function TelestrationPanel() {
                                               ms
                                             )
                                       : undefined
+                                  }
+                                  onBeginGesture={() =>
+                                    useVfxStore.getState().beginGesture()
+                                  }
+                                  onCommitGesture={() =>
+                                    useVfxStore.getState().commitGesture()
+                                  }
+                                  onCancelGesture={() =>
+                                    useVfxStore.getState().cancelGesture()
                                   }
                                 />
                               )
@@ -3419,7 +3728,7 @@ export function TelestrationPanel() {
                     </div>
                     <VideoPlaybackBar video={videoEl} frameIndex={frameIndex} />
                   </div>
-                  <RightPanel />
+                  <RightPanel disabled={isExportingBurnIn} />
                 </div>
 
                 <div
@@ -3442,6 +3751,7 @@ export function TelestrationPanel() {
                     <VfxTimeline
                       video={videoEl}
                       effects={effects}
+                      frameIndex={frameIndex}
                       getFrameAt={getFrameAt}
                       getFieldPositions={getFieldPositions}
                     />

@@ -2,7 +2,13 @@ import { beforeEach, describe, expect, it } from 'vitest'
 
 import { colorWithAlpha, makeArrowFromPreview, useVfxStore } from './vfxStore'
 import { isDynamicEffect } from '../lib/effectClassify'
-import type { ArrowEffect, FormationAreaEffect, ZoneEffect } from '../types'
+import type {
+  Arc3dEffect,
+  ArrowEffect,
+  FormationAreaEffect,
+  TimerEffect,
+  ZoneEffect,
+} from '../types'
 
 // Re-init the store between tests — Zustand keeps a single global instance.
 function resetStore() {
@@ -16,6 +22,7 @@ function resetStore() {
     zoneDraft: null,
     past: [],
     future: [],
+    gestureSnapshot: null,
     defaults: {
       color: '#facc15',
       straight: {
@@ -197,13 +204,147 @@ describe('vfxStore — undo / redo', () => {
     expect(s.selectedEffectId).toBeNull()
   })
 
-  it('updateEffect is NOT historised (slider drags would otherwise spam undo)', () => {
-    const { addEffect, updateEffect } = useVfxStore.getState()
+  it('a discrete updateEffect is undoable', () => {
+    const { addEffect, updateEffect, undo } = useVfxStore.getState()
     addEffect(arrow('a'))
-    const pastLen = useVfxStore.getState().past.length
     updateEffect<'arrow'>('a', { width: 99 })
-    expect(useVfxStore.getState().past).toHaveLength(pastLen) // unchanged
     expect((useVfxStore.getState().effects[0] as ArrowEffect).width).toBe(99)
+    undo()
+    expect((useVfxStore.getState().effects[0] as ArrowEffect).width).toBe(3)
+  })
+
+  it('commits many gesture updates as one undo entry', () => {
+    const store = useVfxStore.getState()
+    store.addEffect(arrow('a'))
+    const historyBefore = useVfxStore.getState().past.length
+    useVfxStore.getState().beginGesture()
+    useVfxStore.getState().updateEffect<'arrow'>('a', { width: 4 })
+    useVfxStore.getState().updateEffect<'arrow'>('a', { width: 8 })
+    useVfxStore.getState().moveEffectBy('a', 0.1, 0.2)
+    useVfxStore.getState().commitGesture()
+
+    expect(useVfxStore.getState().past).toHaveLength(historyBefore + 1)
+    useVfxStore.getState().undo()
+    expect(useVfxStore.getState().effects[0]).toEqual(arrow('a'))
+  })
+
+  it('rolls back a cancelled gesture without adding history', () => {
+    useVfxStore.getState().addEffect(arrow('a'))
+    const historyBefore = useVfxStore.getState().past.length
+    useVfxStore.getState().beginGesture()
+    useVfxStore.getState().moveEffectBy('a', 0.3, 0.2)
+    useVfxStore.getState().cancelGesture()
+
+    expect(useVfxStore.getState().effects[0]).toEqual(arrow('a'))
+    expect(useVfxStore.getState().past).toHaveLength(historyBefore)
+  })
+
+  it('undoes and redoes a whole-effect move as one gesture transaction', () => {
+    useVfxStore.getState().addEffect(arrow('move'))
+    const historyBefore = useVfxStore.getState().past.length
+    useVfxStore.getState().beginGesture()
+    useVfxStore.getState().moveEffectBy('move', 0.1, 0.05)
+    useVfxStore.getState().moveEffectBy('move', 0.05, 0.05)
+    useVfxStore.getState().commitGesture()
+
+    expect(useVfxStore.getState().past).toHaveLength(historyBefore + 1)
+    let moved = (useVfxStore.getState().effects[0] as ArrowEffect).start
+    expect(moved[0]).toBeCloseTo(0.15)
+    expect(moved[1]).toBeCloseTo(0.1)
+    useVfxStore.getState().undo()
+    expect(useVfxStore.getState().effects[0]).toEqual(arrow('move'))
+    useVfxStore.getState().redo()
+    moved = (useVfxStore.getState().effects[0] as ArrowEffect).start
+    expect(moved[0]).toBeCloseTo(0.15)
+    expect(moved[1]).toBeCloseTo(0.1)
+  })
+
+  it('undoes an endpoint drag without retaining intermediate endpoints', () => {
+    useVfxStore.getState().addEffect(arrow('endpoint'))
+    useVfxStore.getState().beginGesture()
+    useVfxStore
+      .getState()
+      .updateEffect<'arrow'>('endpoint', { end: [0.8, 0.7] })
+    useVfxStore
+      .getState()
+      .updateEffect<'arrow'>('endpoint', { end: [0.6, 0.4] })
+    useVfxStore.getState().commitGesture()
+
+    useVfxStore.getState().undo()
+    expect((useVfxStore.getState().effects[0] as ArrowEffect).end).toEqual([
+      1, 1,
+    ])
+    useVfxStore.getState().redo()
+    expect((useVfxStore.getState().effects[0] as ArrowEffect).end).toEqual([
+      0.6, 0.4,
+    ])
+  })
+
+  it('undoes an arc-height drag as one gesture transaction', () => {
+    const arc: Arc3dEffect = {
+      id: 'arc',
+      kind: 'arc3d',
+      start: [0.2, 0.8],
+      end: [0.8, 0.4],
+      color: '#fff',
+      arcHeightM: 5,
+      shaftWidthM: 0.6,
+    }
+    useVfxStore.getState().addEffect(arc)
+    useVfxStore.getState().beginGesture()
+    useVfxStore.getState().updateEffect<'arc3d'>('arc', { arcHeightM: 7 })
+    useVfxStore.getState().updateEffect<'arc3d'>('arc', { arcHeightM: 9 })
+    useVfxStore.getState().commitGesture()
+
+    useVfxStore.getState().undo()
+    expect((useVfxStore.getState().effects[0] as Arc3dEffect).arcHeightM).toBe(
+      5
+    )
+    useVfxStore.getState().redo()
+    expect((useVfxStore.getState().effects[0] as Arc3dEffect).arcHeightM).toBe(
+      9
+    )
+  })
+
+  it('undoes and redoes a Timer property edit', () => {
+    const timer: TimerEffect = {
+      id: 'timer',
+      kind: 'timer',
+      pos: [0.2, 0.3],
+      color: '#fff',
+      fontSize: 24,
+      segments: [{ startMs: 1000 }],
+    }
+    useVfxStore.getState().addEffect(timer)
+    useVfxStore.getState().updateEffect<'timer'>('timer', { fontSize: 18 })
+
+    useVfxStore.getState().undo()
+    expect((useVfxStore.getState().effects[0] as TimerEffect).fontSize).toBe(24)
+    useVfxStore.getState().redo()
+    expect((useVfxStore.getState().effects[0] as TimerEffect).fontSize).toBe(18)
+  })
+
+  it('undoes track binding together with its timeline and hold changes', () => {
+    useVfxStore.getState().addEffect(arrow('tracked'), { holdAtMs: 1000 })
+    expect(useVfxStore.getState().holds).toHaveLength(1)
+
+    useVfxStore.getState().bindEffectToTrack('tracked', 7, 2500)
+    let effect = useVfxStore.getState().effects[0] as ArrowEffect
+    expect(effect).toMatchObject({ trackId: 7, startMs: 2500 })
+    expect(effect.holdId).toBeUndefined()
+    expect(useVfxStore.getState().holds).toHaveLength(0)
+
+    useVfxStore.getState().undo()
+    effect = useVfxStore.getState().effects[0] as ArrowEffect
+    expect(effect.trackId).toBeUndefined()
+    expect(effect.holdId).toBeDefined()
+    expect(useVfxStore.getState().holds).toHaveLength(1)
+    useVfxStore.getState().redo()
+    expect(useVfxStore.getState().effects[0]).toMatchObject({
+      trackId: 7,
+      startMs: 2500,
+    })
+    expect(useVfxStore.getState().holds).toHaveLength(0)
   })
 })
 
@@ -756,6 +897,8 @@ describe('vfxStore — freeze-frame holds', () => {
     expect(useVfxStore.getState().holds[0]?.holdDurationMs).toBe(8_000)
     useVfxStore.getState().undo()
     expect(useVfxStore.getState().holds[0]?.holdDurationMs).toBe(5_000)
+    useVfxStore.getState().redo()
+    expect(useVfxStore.getState().holds[0]?.holdDurationMs).toBe(8_000)
   })
 
   it('removeHold deletes attached effects too, and one undo restores both', () => {

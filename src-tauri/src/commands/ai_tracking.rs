@@ -25,6 +25,7 @@ pub struct AICapability {
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct StartAITrackingRequest {
+    pub job_id: String,
     pub project_id: String,
     pub video_id: String,
     pub video_path: String,
@@ -58,7 +59,9 @@ pub async fn start_ai_tracking(
 ) -> AppResult<String> {
     let video_path = validate_path(&request.video_path)?;
     let calibration_payload = load_calibration_payload(&sqlite, &request.calibration_id)?;
-    let job_id = Uuid::new_v4().to_string();
+    let job_id = Uuid::parse_str(&request.job_id)
+        .map_err(|error| AppError::Validation(format!("Invalid AI tracking job id: {error}")))?
+        .to_string();
     let job = QueuedJob {
         job_id: job_id.clone(),
         project_id: request.project_id.clone(),
@@ -94,9 +97,18 @@ async fn start_next_ai_tracking_job(app: AppHandle) -> AppResult<Option<String>>
     };
 
     let active_job_id = active.job_id.clone();
+    let project_id = active.project_id.clone();
+    let video_id = active.video_id.clone();
     let fail_start = |err: AppError| {
         let _ = manager.queue.complete_active(&active_job_id);
-        emit_ai_tracking_error(&app, Some(&active_job_id), err.to_string(), false);
+        emit_ai_tracking_error(
+            &app,
+            &active_job_id,
+            &project_id,
+            &video_id,
+            err.to_string(),
+            false,
+        );
         err
     };
 
@@ -162,8 +174,6 @@ async fn start_next_ai_tracking_job(app: AppHandle) -> AppResult<Option<String>>
         }
     });
 
-    let project_id = active.project_id.clone();
-    let video_id = active.video_id.clone();
     tauri::async_runtime::spawn(consume_job_events(
         app,
         events,
@@ -223,10 +233,20 @@ async fn consume_job_events(
                 }
                 if let Err(err) = persist_frame_batch(&app, &project_id, &video_id, &frames) {
                     log::error!("AI tracking: failed to persist frame batch: {err}");
-                    emit_ai_tracking_error(&app, Some(&job_id), err.to_string(), false);
+                    emit_ai_tracking_error(
+                        &app,
+                        &job_id,
+                        &project_id,
+                        &video_id,
+                        err.to_string(),
+                        false,
+                    );
                 }
                 for frame in &frames {
-                    let _ = app.emit("tracking-frame", frame);
+                    let _ = app.emit(
+                        "tracking-frame",
+                        tracking_frame_event(&job_id, &project_id, &video_id, frame),
+                    );
                 }
             }
             SidecarMessage::SmoothedTrackBatch {
@@ -240,7 +260,14 @@ async fn consume_job_events(
                         }
                         Err(err) => {
                             log::error!("AI tracking: smoother UPDATE failed: {err}");
-                            emit_ai_tracking_error(&app, Some(&job_id), err.to_string(), true);
+                            emit_ai_tracking_error(
+                                &app,
+                                &job_id,
+                                &project_id,
+                                &video_id,
+                                err.to_string(),
+                                true,
+                            );
                         }
                     }
                 }
@@ -268,6 +295,8 @@ async fn consume_job_events(
                     "ai-tracking-progress",
                     serde_json::json!({
                         "jobId": &job_id,
+                        "projectId": &project_id,
+                        "videoId": &video_id,
                         "currentFrame": current_frame,
                         "totalFrames": total_frames,
                     }),
@@ -284,9 +313,17 @@ async fn consume_job_events(
                     "ai-tracking-complete",
                     serde_json::json!({
                         "jobId": &job_id,
+                        "projectId": &project_id,
+                        "videoId": &video_id,
                         "totalFrames": total_frames,
                     }),
                 );
+                break;
+            }
+            SidecarMessage::JobCancelled { job_id: mid } if mid == job_id => {
+                if let Some(manager) = app.try_state::<SidecarManager>() {
+                    let _ = manager.queue.complete_active(&job_id);
+                }
                 break;
             }
             SidecarMessage::Error {
@@ -296,13 +333,22 @@ async fn consume_job_events(
             } => {
                 let matches_us = mid.as_deref() == Some(job_id.as_str());
                 if matches_us || mid.is_none() {
-                    emit_ai_tracking_error(&app, Some(&job_id), message, recoverable);
-                    if !recoverable {
-                        if let Some(manager) = app.try_state::<SidecarManager>() {
-                            let _ = manager.queue.complete_active(&job_id);
-                        }
-                        break;
+                    emit_ai_tracking_error(
+                        &app,
+                        &job_id,
+                        &project_id,
+                        &video_id,
+                        message,
+                        recoverable,
+                    );
+                    // The native runner emits Error only as its terminal
+                    // outcome. `recoverable` means the user may retry after
+                    // changing calibration/input; it does not mean this job
+                    // keeps running.
+                    if let Some(manager) = app.try_state::<SidecarManager>() {
+                        let _ = manager.queue.complete_active(&job_id);
                     }
+                    break;
                 }
             }
             SidecarMessage::BackendBenchmark { provider, fps } => {
@@ -320,7 +366,9 @@ async fn consume_job_events(
 
 fn emit_ai_tracking_error(
     app: &AppHandle,
-    job_id: Option<&str>,
+    job_id: &str,
+    project_id: &str,
+    video_id: &str,
     message: impl Into<String>,
     recoverable: bool,
 ) {
@@ -328,6 +376,8 @@ fn emit_ai_tracking_error(
         "ai-tracking-error",
         serde_json::json!({
             "jobId": job_id,
+            "projectId": project_id,
+            "videoId": video_id,
             "message": message.into(),
             "recoverable": recoverable,
         }),
@@ -349,6 +399,20 @@ fn persist_frame_batch(
     duckdb.insert_ai_frames(project_id, video_id, &ai_frames)
 }
 
+fn tracking_frame_event(
+    job_id: &str,
+    project_id: &str,
+    video_id: &str,
+    frame: &TrackedFrame,
+) -> serde_json::Value {
+    serde_json::json!({
+        "jobId": job_id,
+        "projectId": project_id,
+        "videoId": video_id,
+        "frame": frame,
+    })
+}
+
 #[tauri::command]
 #[specta]
 pub async fn cancel_ai_tracking(
@@ -366,10 +430,9 @@ pub async fn cancel_ai_tracking(
     }
     // Signal the native runner to stop between frames.
     manager.cancel_native_job(&job_id);
-    if matches!(status, Some(JobStatus::Cancelled)) {
-        // Queue slot is now free. New requests start explicitly through
-        // start_ai_tracking; busy requests are not left pending.
-    }
+    // An active slot remains occupied until the runner flushes its final batch
+    // and consume_job_events receives JobCancelled. Pending cancellations are
+    // removed immediately and have no runner to acknowledge.
     Ok(())
 }
 
@@ -401,6 +464,29 @@ pub fn load_ai_detection_frames_for_video(
     video_id: String,
 ) -> AppResult<Vec<TrackedFrame>> {
     duckdb.get_ai_detection_frames_for_video(&project_id, &video_id)
+}
+
+const MAX_AI_DETECTION_WINDOW_MS: u64 = 120_000;
+
+#[tauri::command]
+#[specta]
+pub fn load_ai_detection_frame_window(
+    duckdb: State<'_, DuckDb>,
+    project_id: String,
+    video_id: String,
+    start_ms: u64,
+    end_ms: u64,
+) -> AppResult<Vec<TrackedFrame>> {
+    if end_ms < start_ms || end_ms.saturating_sub(start_ms) > MAX_AI_DETECTION_WINDOW_MS {
+        return Err(AppError::Validation(format!(
+            "AI detection window must be ordered and no longer than {MAX_AI_DETECTION_WINDOW_MS} ms"
+        )));
+    }
+    let start = i64::try_from(start_ms)
+        .map_err(|_| AppError::Validation("AI detection window start is too large".into()))?;
+    let end = i64::try_from(end_ms)
+        .map_err(|_| AppError::Validation("AI detection window end is too large".into()))?;
+    duckdb.get_ai_detection_frame_window(&project_id, &video_id, start, end)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -545,4 +631,25 @@ pub fn get_ai_tracking_resume_info(
         raw_row_count,
         smoothed_row_count,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tracking_frame_event_carries_full_job_scope() {
+        let frame = TrackedFrame {
+            frame_idx: 12,
+            ts_ms: 480,
+            detections: Vec::new(),
+        };
+        let event = tracking_frame_event("job-a", "project-a", "clip-a.mp4", &frame);
+
+        assert_eq!(event["jobId"], "job-a");
+        assert_eq!(event["projectId"], "project-a");
+        assert_eq!(event["videoId"], "clip-a.mp4");
+        assert_eq!(event["frame"]["frameIdx"], 12);
+        assert_eq!(event["frame"]["tsMs"], 480);
+    }
 }

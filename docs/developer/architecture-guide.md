@@ -1,6 +1,6 @@
 # Architecture Guide
 
-High-level architectural overview and mental models for Research — a Tauri-based video annotation desktop application.
+High-level architectural overview and mental models for Databallpro — a Tauri-based video annotation desktop application.
 
 ## Philosophy
 
@@ -12,7 +12,7 @@ High-level architectural overview and mental models for Research — a Tauri-bas
 
 ## Application Overview
 
-Research is a multi-window desktop app for video annotation and movement data analysis. The main window provides video playback, timeline editing, pitch visualization, and annotation management. A separate Code Window provides a button-based annotation interface.
+Databallpro is a multi-window desktop app for video annotation and movement data analysis. The main window provides video playback, timeline editing, pitch visualization, and annotation management. A separate Code Window provides a button-based annotation interface.
 
 ## Mental Models
 

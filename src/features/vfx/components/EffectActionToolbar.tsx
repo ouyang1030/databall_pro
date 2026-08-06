@@ -1,3 +1,4 @@
+import { forwardRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Check, Crosshair, Loader2, Timer, Trash2 } from 'lucide-react'
 
@@ -11,7 +12,7 @@ import {
 } from '@/components/ui/popover'
 import type { VfxEffect } from '../types'
 import type { VideoOverlayDimensions } from './VideoOverlay'
-import { effectBoundsPx } from '../lib/moveEffect'
+import { effectToolbarPosition } from '../lib/effectToolbarGeometry'
 import {
   isChainEffect,
   isDynamicEffect,
@@ -34,12 +35,10 @@ interface EffectActionToolbarProps {
    *  (its freeze hold's length) can be edited from the bar. */
   durationMs?: number
   onSetDuration?: (ms: number) => void
+  onBeginGesture?: () => void
+  onCommitGesture?: () => void
+  onCancelGesture?: () => void
 }
-
-/** Vertical gap (px) between the bar and the top of the effect's box. */
-const GAP_PX = 12
-/** Approximate bar height (px) used when clamping it inside the frame. */
-const BAR_H = 32
 
 /**
  * Floating action bar shown above a selected effect (Metrica-style): confirm
@@ -49,31 +48,33 @@ const BAR_H = 32
  * coincides with the canvas, so `effectBoundsPx` coordinates map straight to
  * `left`/`top`.
  *
- * Positioning reads the effect's stored pose, so for a player-anchored ("dynamic")
- * effect the bar sits at the un-followed location — acceptable for now since the
- * three arrow shapes that dominate telestration are static.
+ * The panel updates this element from the exact geometry resolved for each
+ * presented video frame, so dynamic effects keep the bar over the players.
  */
-export function EffectActionToolbar({
-  effect,
-  dims,
-  textBbox,
-  onConfirm,
-  onTrack,
-  trackPending = false,
-  onDelete,
-  durationMs,
-  onSetDuration,
-}: EffectActionToolbarProps) {
+export const EffectActionToolbar = forwardRef<
+  HTMLDivElement,
+  EffectActionToolbarProps
+>(function EffectActionToolbar(
+  {
+    effect,
+    dims,
+    textBbox,
+    onConfirm,
+    onTrack,
+    trackPending = false,
+    onDelete,
+    durationMs,
+    onSetDuration,
+    onBeginGesture,
+    onCommitGesture,
+    onCancelGesture,
+  },
+  ref
+) {
   const { t } = useTranslation()
   if (dims.width === 0 || dims.height === 0) return null
 
-  const bounds = effectBoundsPx(effect, dims, textBbox)
-  // Man-mark (and an as-yet-unmeasured text mark) has no free-geometry box —
-  // fall back to a top-centre anchor so the bar is still reachable.
-  const centerX = bounds ? (bounds.minX + bounds.maxX) / 2 : dims.width / 2
-  const topRaw = bounds ? bounds.minY - GAP_PX - BAR_H : GAP_PX
-  const left = Math.max(4, Math.min(dims.width - 4, centerX))
-  const top = Math.max(4, Math.min(dims.height - BAR_H - 4, topRaw))
+  const position = effectToolbarPosition(effect, dims, textBbox)
 
   // Node chains (linked rings / formation area) get the same follow toggle as
   // the single-anchor effects — it pins every node at once instead of binding
@@ -89,8 +90,9 @@ export function EffectActionToolbar({
 
   return (
     <div
+      ref={ref}
       className="pointer-events-auto absolute z-30 flex -translate-x-1/2 items-center gap-0.5 rounded-md border border-white/15 bg-media-overlay p-0.5 text-media-overlay-foreground shadow-lg backdrop-blur-sm"
-      style={{ left: `${left}px`, top: `${top}px` }}
+      style={{ left: `${position.left}px`, top: `${position.top}px` }}
       // Keep clicks on the bar from reaching the canvas (which would hit-test /
       // deselect the effect the bar acts on).
       onPointerDown={e => e.stopPropagation()}
@@ -133,6 +135,9 @@ export function EffectActionToolbar({
         <DurationControl
           durationMs={durationMs}
           onSetDuration={onSetDuration}
+          onBeginGesture={onBeginGesture}
+          onCommitGesture={onCommitGesture}
+          onCancelGesture={onCancelGesture}
           title={t('telestration.vfx.duration')}
           label={t('telestration.vfx.holdDuration')}
         />
@@ -146,7 +151,7 @@ export function EffectActionToolbar({
       </ToolbarButton>
     </div>
   )
-}
+})
 
 /** Clock button + popover to set the static effect's display duration (seconds).
  *  Mirrors the freeze-hold editor that previously lived on the timeline. */
@@ -155,11 +160,17 @@ function DurationControl({
   onSetDuration,
   title,
   label,
+  onBeginGesture,
+  onCommitGesture,
+  onCancelGesture,
 }: {
   durationMs: number
   onSetDuration: (ms: number) => void
   title: string
   label: string
+  onBeginGesture?: () => void
+  onCommitGesture?: () => void
+  onCancelGesture?: () => void
 }) {
   return (
     <Popover>
@@ -184,6 +195,14 @@ function DurationControl({
             min={0.5}
             step={0.5}
             value={durationMs / 1000}
+            onFocus={onBeginGesture}
+            onBlur={onCommitGesture}
+            onKeyDown={event => {
+              if (event.key === 'Escape') {
+                onCancelGesture?.()
+                event.currentTarget.blur()
+              }
+            }}
             onChange={e => {
               const v = Number.parseFloat(e.target.value)
               if (Number.isFinite(v) && v > 0) onSetDuration(v * 1000)

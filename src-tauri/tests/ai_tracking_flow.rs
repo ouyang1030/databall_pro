@@ -98,6 +98,42 @@ fn untracked_detections_are_dropped_on_insert() {
 }
 
 #[test]
+fn ai_detection_window_returns_only_requested_timestamps() {
+    let db = setup();
+    let frames = vec![
+        frame(
+            0,
+            0,
+            vec![detection(Some(7), "player", [0.0, 0.0, 10.0, 20.0])],
+        ),
+        frame(
+            1,
+            1_000,
+            vec![detection(Some(7), "player", [1.0, 0.0, 10.0, 20.0])],
+        ),
+        frame(
+            2,
+            2_000,
+            vec![detection(Some(7), "player", [2.0, 0.0, 10.0, 20.0])],
+        ),
+    ];
+    let ai_frames: Vec<AiTrackedFrame> = frames.iter().map(AiTrackedFrame::from).collect();
+    db.insert_ai_frames("proj", "clip-A", &ai_frames)
+        .expect("insert");
+
+    let window = db
+        .get_ai_detection_frame_window("proj", "clip-A", 500, 1_500)
+        .expect("window");
+
+    assert_eq!(window.len(), 1);
+    assert_eq!(window[0].frame_idx, 1);
+    assert_eq!(window[0].ts_ms, 1_000);
+    assert!(db
+        .get_ai_detection_frame_window("proj", "clip-A", 2_000, 1_000)
+        .is_err());
+}
+
+#[test]
 fn apply_smoothed_tracks_promotes_ai_raw_to_ai() {
     // Round-trip: insert ai-raw, then UPDATE via apply_smoothed_tracks,
     // then assert source='ai' takes over.  This is the central F36

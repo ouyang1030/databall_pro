@@ -87,8 +87,10 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         vfx::load_vfx_holds,
         vfx::save_vfx_holds,
         // VFX burn-in export (E5-α)
-        burn_in::export_burn_in_video,
-        burn_in::cleanup_burn_in_overlay_dir,
+        burn_in::begin_burn_in_export,
+        burn_in::push_burn_in_overlay_batch,
+        burn_in::finish_burn_in_export,
+        burn_in::cancel_burn_in_export,
         // Playback proxies (4K smoothness)
         proxy::get_proxy_status,
         proxy::generate_proxy,
@@ -101,6 +103,7 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         ai_tracking::list_ai_tracking_queue,
         ai_tracking::has_ai_tracking_for_video,
         ai_tracking::load_ai_detection_frames_for_video,
+        ai_tracking::load_ai_detection_frame_window,
         ai_tracking::detect_scene_cuts,
         ai_tracking::get_ai_tracking_resume_info,
         // Field calibration (Epic 4 Sprint 2)

@@ -118,6 +118,7 @@
   "telestration.vfx.chainNeedsPlayers": "감지된 선수 위에 링을 배치하여 추적하세요",
   "telestration.vfx.trackNeedsPlayer": "추적할 감지된 선수를 클릭하세요",
   "telestration.vfx.trackNeedsCalibration": "선수를 추적하기 전에 이 클립을 보정하세요",
+  "telestration.vfx.trackBusyOtherClip": "다른 클립을 추적 중입니다. 완료될 때까지 기다리거나 해당 클립으로 돌아가 취소하세요.",
   "telestration.vfx.trackFailed": "선수 추적을 시작할 수 없습니다",
   "telestration.vfx.timerStart": "타이머 시작",
   "telestration.vfx.timerPause": "타이머 일시정지",

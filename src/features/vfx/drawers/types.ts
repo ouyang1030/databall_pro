@@ -24,6 +24,12 @@ import type { Detection, VfxEffect } from '../types'
 import type { TrackFollowAnchor } from '../lib/trackFollow'
 import type { SpotlightTrailSegment } from '../lib/spotlightTrail'
 
+export interface DrawSourceFrame {
+  image: CanvasImageSource
+  width: number
+  height: number
+}
+
 export interface DrawContext {
   /** Canvas dimensions + DPR. */
   dims: VideoOverlayDimensions
@@ -36,10 +42,17 @@ export interface DrawContext {
    * time so looping shine effects animate consistently in every surface.
    */
   animationMs?: number
-  /** Live `<video>` element under the canvas.  Magnifier samples it
-   *  via `drawImage`.  `null` between unmount cycles or before
-   *  `loadedmetadata`. */
+  /** Live `<video>` element under the canvas. Used for preview metadata and
+   *  legacy source-dimension fallback; pixel-copying effects use
+   *  `sourceFrame`. `null` between unmount cycles or before metadata. */
   video: HTMLVideoElement | null
+  /**
+   * Explicit pixel source for effects that copy the underlying video.
+   * Preview supplies the editor video; offline export supplies a separately
+   * confirmed original-video frame. Magnifier never reaches through `video`
+   * because that may be a proxy or show a different playback time.
+   */
+  sourceFrame?: DrawSourceFrame | null
   /** The clip's **source** resolution — the pixel space the calibration
    *  homography lives in. Decoupled from `video.videoWidth/Height` because
    *  the element may be playing a lower-res *proxy* (4K-smoothness feature):

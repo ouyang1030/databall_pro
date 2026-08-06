@@ -1,0 +1,240 @@
+import { convertFileSrc } from '@tauri-apps/api/core'
+
+import type { FrameIndex } from '@/lib/bindings'
+import {
+  effectiveFps,
+  frameOfTime,
+  snapMsToFramePts,
+} from '@/features/vfx/lib/frameNav'
+import type { DrawSourceFrame } from '@/features/vfx/drawers/types'
+
+const DEFAULT_TIMEOUT_MS = 10_000
+
+export interface BurnInSourceFrameOptions {
+  inputPath: string
+  frameIndex: FrameIndex | null
+  timeoutMs?: number
+  createVideo?: () => HTMLVideoElement
+  resolveSource?: (path: string) => string
+  signal?: AbortSignal
+}
+
+function waitForEvent(
+  target: HTMLVideoElement,
+  eventName: 'loadedmetadata' | 'seeked',
+  timeoutMs: number,
+  signal?: AbortSignal
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException('Burn-in export was cancelled', 'AbortError'))
+      return
+    }
+    const timeout = window.setTimeout(() => {
+      cleanup()
+      reject(new Error(`Timed out waiting for video ${eventName}`))
+    }, timeoutMs)
+    const onSuccess = () => {
+      cleanup()
+      resolve()
+    }
+    const onError = () => {
+      cleanup()
+      reject(new Error(`Original-video decoder failed during ${eventName}`))
+    }
+    const onAbort = () => {
+      cleanup()
+      reject(new DOMException('Burn-in export was cancelled', 'AbortError'))
+    }
+    const cleanup = () => {
+      window.clearTimeout(timeout)
+      target.removeEventListener(eventName, onSuccess)
+      target.removeEventListener('error', onError)
+      signal?.removeEventListener('abort', onAbort)
+    }
+    target.addEventListener(eventName, onSuccess, { once: true })
+    target.addEventListener('error', onError, { once: true })
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+function frameToleranceMs(index: FrameIndex | null, frame: number): number {
+  const pts = index?.ptsMs ?? []
+  const current = pts[frame]
+  if (current !== undefined) {
+    const next = pts[frame + 1]
+    const previous = pts[frame - 1]
+    const interval =
+      next !== undefined
+        ? next - current
+        : previous !== undefined
+          ? current - previous
+          : 1000 / effectiveFps(index)
+    if (Number.isFinite(interval) && interval > 0) {
+      return interval / 2 + 1
+    }
+  }
+  return 500 / effectiveFps(index) + 1
+}
+
+/**
+ * Decoder surface used only by offline Magnifier rendering. It is loaded from
+ * the original file and confirms the requested frame independently of editor
+ * playback/proxy state.
+ */
+export class BurnInSourceFrameController {
+  private readonly video: HTMLVideoElement
+  private readonly frameIndex: FrameIndex | null
+  private readonly timeoutMs: number
+  private readonly signal: AbortSignal | undefined
+  private ready: Promise<void> | null = null
+  private lastPtsMs: number | null = null
+
+  constructor({
+    inputPath,
+    frameIndex,
+    timeoutMs = DEFAULT_TIMEOUT_MS,
+    createVideo = () => document.createElement('video'),
+    resolveSource = convertFileSrc,
+    signal,
+  }: BurnInSourceFrameOptions) {
+    this.video = createVideo()
+    this.frameIndex = frameIndex
+    this.timeoutMs = timeoutMs
+    this.signal = signal
+    this.video.muted = true
+    this.video.preload = 'auto'
+    this.video.playsInline = true
+    this.video.src = resolveSource(inputPath)
+  }
+
+  async frameAt(sourceMs: number): Promise<DrawSourceFrame> {
+    await this.ensureReady()
+    const ptsMs = snapMsToFramePts(this.frameIndex, sourceMs)
+    if (this.lastPtsMs !== ptsMs) {
+      await this.seekAndConfirm(ptsMs)
+      this.lastPtsMs = ptsMs
+    }
+    if (this.video.videoWidth <= 0 || this.video.videoHeight <= 0) {
+      throw new Error('Original-video decoder returned an empty frame')
+    }
+    return {
+      image: this.video,
+      width: this.video.videoWidth,
+      height: this.video.videoHeight,
+    }
+  }
+
+  dispose(): void {
+    this.lastPtsMs = null
+    this.video.pause()
+    this.video.removeAttribute('src')
+    this.video.load()
+  }
+
+  private async seekAndConfirm(ptsMs: number): Promise<void> {
+    if (this.signal?.aborted) {
+      throw new DOMException('Burn-in export was cancelled', 'AbortError')
+    }
+    if (typeof this.video.requestVideoFrameCallback !== 'function') {
+      throw new Error(
+        'Exact Magnifier export requires requestVideoFrameCallback support'
+      )
+    }
+    const frame = frameOfTime(this.frameIndex, ptsMs / 1000)
+    const toleranceMs = frameToleranceMs(this.frameIndex, frame)
+    const targetSec = Math.min(
+      Number.isFinite(this.video.duration) ? this.video.duration : Infinity,
+      (ptsMs + 2) / 1000
+    )
+
+    await new Promise<void>((resolve, reject) => {
+      if (this.signal?.aborted) {
+        reject(new DOMException('Burn-in export was cancelled', 'AbortError'))
+        return
+      }
+      let callbackHandle = 0
+      let seekComplete = false
+      let lastMediaTimeMs: number | null = null
+      let settled = false
+      const isTargetFrame = (mediaTimeMs: number) =>
+        Math.abs(mediaTimeMs - ptsMs) <= toleranceMs
+      const cleanup = () => {
+        window.clearTimeout(timeout)
+        this.video.removeEventListener('seeked', onSeeked)
+        this.video.removeEventListener('error', onError)
+        this.signal?.removeEventListener('abort', onAbort)
+        if (callbackHandle !== 0) {
+          this.video.cancelVideoFrameCallback(callbackHandle)
+          callbackHandle = 0
+        }
+      }
+      const finish = (error?: Error) => {
+        if (settled) return
+        settled = true
+        cleanup()
+        if (error) reject(error)
+        else resolve()
+      }
+      const onAbort = () => {
+        finish(new DOMException('Burn-in export was cancelled', 'AbortError'))
+      }
+      const onError = () => {
+        finish(new Error('Original-video decoder failed during seeked'))
+      }
+      const armFrameConfirmation = () => {
+        if (settled || callbackHandle !== 0) return
+        callbackHandle = this.video.requestVideoFrameCallback(
+          (_now, metadata) => {
+            callbackHandle = 0
+            lastMediaTimeMs = metadata.mediaTime * 1000
+            if (!seekComplete) return
+            if (isTargetFrame(lastMediaTimeMs)) {
+              finish()
+            } else {
+              finish(
+                new Error(
+                  `Original-video frame mismatch: requested ${ptsMs.toFixed(1)}ms, decoded ${lastMediaTimeMs.toFixed(1)}ms`
+                )
+              )
+            }
+          }
+        )
+      }
+      const onSeeked = () => {
+        seekComplete = true
+        if (lastMediaTimeMs !== null && isTargetFrame(lastMediaTimeMs)) {
+          finish()
+          return
+        }
+        // A frame callback can run before the seeked event. If it represented
+        // the old frame, arm a second callback for the newly presented frame.
+        armFrameConfirmation()
+      }
+      const timeout = window.setTimeout(() => {
+        finish(new Error('Timed out confirming original-video export frame'))
+      }, this.timeoutMs)
+      this.video.addEventListener('seeked', onSeeked, { once: true })
+      this.video.addEventListener('error', onError, { once: true })
+      this.signal?.addEventListener('abort', onAbort, { once: true })
+      // Register rVFC before changing currentTime. Some WebKit builds present
+      // the target frame before dispatching `seeked`; registering afterwards
+      // misses the only callback and stalls Magnifier export.
+      armFrameConfirmation()
+      this.video.currentTime = targetSec
+    })
+  }
+
+  private ensureReady(): Promise<void> {
+    if (!this.ready) {
+      this.ready = waitForEvent(
+        this.video,
+        'loadedmetadata',
+        this.timeoutMs,
+        this.signal
+      )
+      this.video.load()
+    }
+    return this.ready
+  }
+}

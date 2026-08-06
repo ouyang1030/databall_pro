@@ -135,6 +135,7 @@
   "telestration.vfx.chainNeedsPlayers": "请把光圈放在已检测球员身上才能跟随",
   "telestration.vfx.trackNeedsPlayer": "请点击需要跟随的已检测球员",
   "telestration.vfx.trackNeedsCalibration": "追踪球员前请先完成此片段的场地校准",
+  "telestration.vfx.trackBusyOtherClip": "正在追踪另一个片段。请等待完成，或返回该片段取消追踪。",
   "telestration.vfx.trackFailed": "无法启动球员追踪",
   "telestration.vfx.timerStart": "开始计时",
   "telestration.vfx.timerPause": "暂停计时",
