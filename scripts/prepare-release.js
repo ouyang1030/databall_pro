@@ -65,10 +65,12 @@ async function prepareRelease() {
 
     // Update package.json
     console.log('\n📝 Updating package.json...')
-    const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'))
-    const oldPkgVersion = pkg.version
-    pkg.version = cleanVersion
-    fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n')
+    const pkgSource = fs.readFileSync('package.json', 'utf8')
+    const oldPkgVersion = JSON.parse(pkgSource).version
+    fs.writeFileSync(
+      'package.json',
+      pkgSource.replace(/"version":\s*"[^"]*"/, `"version": "${cleanVersion}"`)
+    )
     console.log(`   ${oldPkgVersion} → ${cleanVersion}`)
 
     // Update Cargo.toml
@@ -86,14 +88,20 @@ async function prepareRelease() {
     )
 
     // Update tauri.conf.json
+    // Patch the version string in place instead of re-serializing: a
+    // JSON.stringify round-trip reflows the file away from Prettier's
+    // formatting and breaks `npm run format:check` in CI.
     console.log('📝 Updating tauri.conf.json...')
     const tauriConfigPath = 'src-tauri/tauri.conf.json'
-    const tauriConfig = JSON.parse(fs.readFileSync(tauriConfigPath, 'utf8'))
+    const tauriConfigSource = fs.readFileSync(tauriConfigPath, 'utf8')
+    const tauriConfig = JSON.parse(tauriConfigSource)
     const oldTauriVersion = tauriConfig.version
-    tauriConfig.version = cleanVersion
     fs.writeFileSync(
       tauriConfigPath,
-      JSON.stringify(tauriConfig, null, 2) + '\n'
+      tauriConfigSource.replace(
+        /"version":\s*"[^"]*"/,
+        `"version": "${cleanVersion}"`
+      )
     )
     console.log(`   ${oldTauriVersion} → ${cleanVersion}`)
 

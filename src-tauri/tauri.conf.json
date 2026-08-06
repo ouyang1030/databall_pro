@@ -35,11 +35,7 @@
       "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: https://asset.localhost http://asset.localhost data:; font-src 'self' data:; media-src 'self' asset: https://asset.localhost http://asset.localhost blob: mediastream: http://127.0.0.1:*; connect-src 'self' tauri: ipc: http://ipc.localhost asset: https://asset.localhost http://asset.localhost http://127.0.0.1:*",
       "assetProtocol": {
         "enable": true,
-        "scope": [
-          "**",
-          "$HOME/**",
-          "$RESOURCE/**"
-        ]
+        "scope": ["**", "$HOME/**", "$RESOURCE/**"]
       }
     },
     "macOSPrivateApi": true
@@ -56,10 +52,7 @@
       "icons/icon.ico"
     ],
     "publisher": "Databallpro",
-    "resources": [
-      "resources/models",
-      "resources/bin"
-    ],
+    "resources": ["resources/models", "resources/bin"],
     "category": "DeveloperTool",
     "shortDescription": "Football video annotation tool for sports science research",
     "longDescription": "A desktop application for sports science researchers to annotate football match video with synchronized tracking data visualization and fused data export.",
