@@ -1,7 +1,7 @@
 {
   "name": "databallpro",
   "private": true,
-  "version": "0.2.2",
+  "version": "0.2.3",
   "type": "module",
   "description": "Football video annotation tool for sports science research",
   "author": "krystal",
