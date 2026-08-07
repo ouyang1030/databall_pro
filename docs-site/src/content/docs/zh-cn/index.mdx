@@ -1,0 +1,69 @@
+---
+title: Databallpro
+description: 关于足球视频事件标注、战术板绘制、导入追踪数据以及分析结果的使用指南。
+template: splash
+hero:
+  tagline: 从原始比赛视频到可导出分析的完整数据集，你所需要的一切都在这里。
+  image:
+    file: ../../../assets/main_dashboard.png
+  actions:
+    - text: 从这里开始
+      link: ./fundamentals/getting-started/
+      icon: right-arrow
+    - text: 在 GitHub 上查看
+      link: https://github.com/ouyang1030/DataballPro
+      icon: external
+      variant: minimal
+---
+
+import { Card, CardGrid } from '@astrojs/starlight/components'
+
+## 从哪里开始？
+
+<CardGrid>
+  <Card title="基础" icon="open-book">
+    创建你的第一个项目，了解工作区布局，并逐帧控制播放。
+
+    [开始使用 →](./fundamentals/getting-started/)
+
+  </Card>
+
+  <Card title="事件标注" icon="list-format">
+    通过 Code Window 或键盘快捷键标注事件，再到时间线上编辑它们。
+
+    [打开 Code Window →](./annotation/code-window/)
+
+  </Card>
+
+  <Card title="战术板绘制" icon="pencil">
+    在视频片段上绘制转播风格的图形，将其绑定到被追踪的球员，并制作定格画面。
+
+    [浏览效果库 →](./telestration/effects/)
+
+  </Card>
+
+  <Card title="追踪数据" icon="database">
+    导入数据提供商的数据包，将其与视频时间同步，并读取 2D 战术视图。
+
+    [导入追踪数据 →](./tracking/importing/)
+
+  </Card>
+
+  <Card title="分析" icon="analytics">
+    信度统计、事件分布、体能指标与热区图。
+
+    [运行一次分析 →](./analysis/tools/)
+
+  </Card>
+
+  <Card title="导出与分享" icon="download">
+    导出融合数据，或仅导出标注数据，可直接用于 Python 或 R。
+
+    [导出你的数据 →](./sharing/export/)
+
+  </Card>
+</CardGrid>
+
+## 需要查阅具体细节？
+
+[参考章节](./reference/csv-format/)提供了查阅材料——追踪数据 CSV 的列格式规范、完整的键盘快捷键列表，以及应用程序偏好设置。

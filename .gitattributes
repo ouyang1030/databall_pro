@@ -1,0 +1,8 @@
+# The Windows runner checks out with core.autocrlf=true. Checksum manifests
+# are read by sha256sum/shasum, which treat a trailing \r as part of the
+# filename, so they must stay LF on every platform.
+*.sha256 text eol=lf
+
+# Shell scripts are executed by bash (including Git Bash on Windows), which
+# chokes on CRLF in shebangs and here-documents.
+*.sh text eol=lf

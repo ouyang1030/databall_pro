@@ -79,7 +79,11 @@ jobs:
       - name: Install Linux system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+          # ffmpeg is a test dependency, not just a runtime one: the
+          # frame_index tests decode the committed CFR/VFR fixtures through
+          # the same `showinfo` path the app uses, and get_ffmpeg_path()
+          # resolves it from PATH here.
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf ffmpeg
 
       - name: Cargo fmt check
         working-directory: src-tauri

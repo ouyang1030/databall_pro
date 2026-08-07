@@ -1,0 +1,65 @@
+---
+// Overrides Starlight's built-in three-way (Light/Dark/Auto) <select> with a
+// plain icon button that just toggles between light and dark. Renders twice
+// per page (desktop header + mobile menu footer, see MobileMenuFooter.astro),
+// so state is synced across instances via the shared `data-theme` attribute
+// and CSS rather than by writing to each instance individually.
+import { Icon } from '@astrojs/starlight/components'
+---
+
+<starlight-theme-toggle>
+  <button type="button" aria-label={Astro.locals.t('themeSelect.accessibleLabel')}>
+    <Icon name="sun" class="icon dark:sl-hidden" />
+    <Icon name="moon" class="icon light:sl-hidden" />
+  </button>
+</starlight-theme-toggle>
+
+<script>
+  type Theme = 'dark' | 'light'
+
+  /** Same key Starlight's inline anti-FOUC script (ThemeProvider.astro) reads on load. */
+  const storageKey = 'starlight-theme'
+
+  function storeTheme(theme: Theme): void {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(storageKey, theme)
+  }
+
+  function setTheme(theme: Theme): void {
+    document.documentElement.dataset.theme = theme
+    storeTheme(theme)
+  }
+
+  class StarlightThemeToggle extends HTMLElement {
+    constructor() {
+      super()
+      this.querySelector('button')?.addEventListener('click', () => {
+        const current = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark'
+        setTheme(current === 'light' ? 'dark' : 'light')
+      })
+    }
+  }
+  customElements.define('starlight-theme-toggle', StarlightThemeToggle)
+</script>
+
+<style>
+  @layer starlight.components {
+    button {
+      display: flex;
+      color: var(--sl-color-gray-2);
+      /* Larger invisible hit area than the visible icon, same trick
+         SocialIcons.astro uses, so the click target stays comfortable even
+         though the control now occupies only the icon's own width. */
+      padding: 0.5em;
+      margin: -0.5em;
+      background: transparent;
+      border: 0;
+      cursor: pointer;
+    }
+    button:hover {
+      color: var(--sl-color-white);
+    }
+    .icon {
+      font-size: 1rem;
+    }
+  }
+</style>

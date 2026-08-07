@@ -1,0 +1,69 @@
+---
+title: Databallpro
+description: Anleitungen zur Annotation von Fußballvideos, zum Zeichnen von Telestration-Grafiken, zum Importieren von Tracking-Daten und zur Analyse der Ergebnisse.
+template: splash
+hero:
+  tagline: Alles, was du brauchst, um von rohem Spielvideo zu einem analysierten, exportierbaren Datensatz zu gelangen.
+  image:
+    file: ../../../assets/main_dashboard.png
+  actions:
+    - text: Hier starten
+      link: ./fundamentals/getting-started/
+      icon: right-arrow
+    - text: Auf GitHub ansehen
+      link: https://github.com/ouyang1030/DataballPro
+      icon: external
+      variant: minimal
+---
+
+import { Card, CardGrid } from '@astrojs/starlight/components'
+
+## Wo möchtest du beginnen?
+
+<CardGrid>
+  <Card title="Grundlagen" icon="open-book">
+    Erstelle dein erstes Projekt, lerne den Arbeitsbereich kennen und steuere die Wiedergabe Bild für Bild.
+
+    [Jetzt starten →](./fundamentals/getting-started/)
+
+  </Card>
+
+  <Card title="Annotation" icon="list-format">
+    Markiere Ereignisse mit dem Code Window oder Tastenkürzeln und bearbeite sie anschließend auf der Zeitleiste.
+
+    [Code Window öffnen →](./annotation/code-window/)
+
+  </Card>
+
+  <Card title="Telestration" icon="pencil">
+    Zeichne Grafiken im Übertragungsstil über einen Clip, binde sie an getrackte Spieler und friere Einzelbilder ein.
+
+    [Effektbibliothek durchsuchen →](./telestration/effects/)
+
+  </Card>
+
+  <Card title="Tracking-Daten" icon="database">
+    Importiere Anbieter-Datenpakete, synchronisiere sie mit der Videozeit und lies die 2D-Taktikansicht.
+
+    [Tracking-Daten importieren →](./tracking/importing/)
+
+  </Card>
+
+  <Card title="Analyse" icon="analytics">
+    Reliabilitätsstatistiken, Ereignisverteilungen, physische Kennzahlen und Heatmaps.
+
+    [Eine Analyse durchführen →](./analysis/tools/)
+
+  </Card>
+
+  <Card title="Teilen" icon="download">
+    Exportiere fusionierte Daten oder nur Annotationen, direkt einsatzbereit für Python oder R.
+
+    [Deine Daten exportieren →](./sharing/export/)
+
+  </Card>
+</CardGrid>
+
+## Suchst du ein bestimmtes Detail?
+
+Der [Referenzbereich](./reference/csv-format/) enthält Nachschlagematerial — die Spaltenspezifikation der Tracking-CSV, die vollständige Liste der Tastenkürzel und die Anwendungseinstellungen.

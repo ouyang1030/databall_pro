@@ -84,7 +84,15 @@ jobs:
             --pattern '*.onnx' \
             --dir src-tauri/resources/models \
             --clobber
-          shasum -a 256 -c .github/model-weights.sha256
+          # Linux and Git Bash on Windows ship coreutils' sha256sum; macOS
+          # ships only perl's shasum. Neither is present on all three.
+          # The Windows runner checks out with core.autocrlf=true, and a
+          # trailing \r would be read as part of the filename, so strip it.
+          if command -v sha256sum >/dev/null 2>&1; then
+            tr -d '\r' < .github/model-weights.sha256 | sha256sum -c -
+          else
+            tr -d '\r' < .github/model-weights.sha256 | shasum -a 256 -c -
+          fi
 
       # macOS: Import Apple Developer ID certificate for code signing
       - name: Import Apple Developer ID certificate
