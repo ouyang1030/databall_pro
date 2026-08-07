@@ -40,7 +40,7 @@ log = "0.4"
 # Native ONNX inference (Rust replacement for the Python AI sidecar's model
 # execution layer). Hardware execution providers are enabled per platform in
 # the target-specific dependency sections below.
-ort = { version = "2.0.0-rc.10" }
+ort = { version = "=2.0.0-rc.12" }
 regex = "1"
 libc = "0.2"
 thiserror = "2"
@@ -80,14 +80,14 @@ tauri-plugin-window-state = "2"
 tauri-nspanel = { git = "https://github.com/ahkohd/tauri-nspanel", branch = "v2.1" }
 # CoreML execution provider (Apple Silicon GPU/ANE) — mirrors the Python
 # sidecar's provider ladder CoreML → CPU.
-ort = { version = "2.0.0-rc.10", features = ["coreml"] }
+ort = { version = "=2.0.0-rc.12", features = ["coreml"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.59", features = ["Win32_System_JobObjects", "Win32_Foundation", "Win32_System_Threading"] }
 # DirectML execution provider — mirrors the Python sidecar's DML → CPU ladder.
 # (CUDA is deliberately not enabled yet: it multiplies the download/bundle
 # size; revisit when a Windows GPU build is benchmarked.)
-ort = { version = "2.0.0-rc.10", features = ["directml"] }
+ort = { version = "=2.0.0-rc.12", features = ["directml"] }
 
 # Optimize for release builds (balanced for DuckDB C++ compatibility)
 [profile.release]
