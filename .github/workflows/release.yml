@@ -64,6 +64,28 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
+      # The ONNX weights are too large for git (best_stg2.onnx is 119 MB, over
+      # GitHub's 100 MB blob limit) and are git-ignored, so they are stored as
+      # assets on this repository's `models-v1` release and pulled in here.
+      # Without them the shipped app has no AI detection/tracking and no
+      # automatic pitch calibration, so a missing or truncated file must fail
+      # the build rather than silently produce a crippled installer.
+      # To publish new weights: bump MODELS_TAG, cut a release with that tag,
+      # attach the .onnx files, and update .github/model-weights.sha256.
+      - name: Fetch ONNX model weights
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MODELS_TAG: models-v1
+        run: |
+          set -euo pipefail
+          gh release download "$MODELS_TAG" \
+            --repo "${{ github.repository }}" \
+            --pattern '*.onnx' \
+            --dir src-tauri/resources/models \
+            --clobber
+          shasum -a 256 -c .github/model-weights.sha256
+
       # macOS: Import Apple Developer ID certificate for code signing
       - name: Import Apple Developer ID certificate
         if: matrix.platform == 'macos-latest' && env.APPLE_CERTIFICATE != ''
@@ -125,7 +147,7 @@ jobs:
             - **Windows**: Download the `.msi` or `.exe` installer and run it
             - **Linux**: Download the `.AppImage` file, make it executable (`chmod +x`), and run
 
-            Documentation: https://ouyang1030.github.io/databall_pro/
+            Documentation: https://ouyang1030.github.io/DataballPro/
           releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}

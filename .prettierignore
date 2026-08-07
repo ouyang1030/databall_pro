@@ -13,6 +13,10 @@ src-tauri/gen/
 # Astro generated types (docs-site content is still formatted)
 docs-site/.astro/
 
+# Verbatim upstream license text — must stay byte-identical to
+# https://polyformproject.org/licenses/noncommercial/1.0.0
+LICENSE.md
+
 # Config files that should keep their formatting
 *.config.js
 *.config.ts

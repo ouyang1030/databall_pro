@@ -96,9 +96,10 @@ npm run release:prepare v0.1.1
 
 ## Documentation
 
-- **[Help Center](https://ouyang1030.github.io/databall_pro/)**: User-facing guides — Fundamentals, Annotation, Telestration, Tracking Data, Analysis, Sharing — plus a reference section. Source in [`docs-site/`](docs-site/README.md).
+- **[Help Center](https://ouyang1030.github.io/DataballPro/)**: User-facing guides — Fundamentals, Annotation, Telestration, Tracking Data, Analysis, Sharing — plus a reference section. Source in [`docs-site/`](docs-site/README.md); `docs.yml` builds it here and publishes the HTML to the public repo's Pages branch.
 - **[Developer Docs](docs/developer/README.md)**: Architecture overview and pattern guides.
 
 ## License
 
-MIT
+[PolyForm Noncommercial License 1.0.0](LICENSE.md) — free for research, teaching,
+and other noncommercial use;
