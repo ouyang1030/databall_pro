@@ -7,10 +7,9 @@ use crate::models::{
 use chrono::{TimeZone, Utc};
 use serde::Serialize;
 use serde_json::{json, Map, Value};
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};
-use std::io::{BufReader, BufWriter, Read, Write};
+use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
@@ -786,20 +785,6 @@ fn write_projection(
     }
 }
 
-fn file_sha256(path: &Path) -> AppResult<String> {
-    let mut reader = BufReader::new(File::open(path)?);
-    let mut hasher = Sha256::new();
-    let mut buffer = [0_u8; 64 * 1024];
-    loop {
-        let read = reader.read(&mut buffer)?;
-        if read == 0 {
-            break;
-        }
-        hasher.update(&buffer[..read]);
-    }
-    Ok(format!("{:x}", hasher.finalize()))
-}
-
 fn describe_export(
     kind: ProviderExportKind,
     path: &Path,
@@ -812,7 +797,6 @@ fn describe_export(
         format: format.as_str().to_string(),
         row_count,
         size_bytes: fs::metadata(path)?.len(),
-        sha256: file_sha256(path)?,
         schema_version: PROVIDER_EXPORT_SCHEMA_VERSION.to_string(),
     })
 }
@@ -1448,8 +1432,8 @@ mod tests {
 
         let root_tracking = directory.path().join(TRACKING_EXPORT_FILENAME);
         let root_events = directory.path().join(EVENT_EXPORT_FILENAME);
-        let tracking_hash = file_sha256(&root_tracking).unwrap();
-        let event_hash = file_sha256(&root_events).unwrap();
+        let tracking_bytes = fs::read(&root_tracking).unwrap();
+        let event_bytes = fs::read(&root_events).unwrap();
         let event_source = materialized
             .files
             .iter()
@@ -1457,8 +1441,8 @@ mod tests {
             .unwrap();
         fs::remove_file(&event_source.path).unwrap();
         assert!(publish_provider_exports(directory.path(), &materialized).is_err());
-        assert_eq!(file_sha256(&root_tracking).unwrap(), tracking_hash);
-        assert_eq!(file_sha256(&root_events).unwrap(), event_hash);
+        assert_eq!(fs::read(&root_tracking).unwrap(), tracking_bytes);
+        assert_eq!(fs::read(&root_events).unwrap(), event_bytes);
     }
 
     #[test]

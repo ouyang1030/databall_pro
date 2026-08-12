@@ -361,8 +361,9 @@ impl DuckDb {
             let (frame_id, ts_ms, track_id, cls, u, v, w, h, conf, team) =
                 row.map_err(|e| AppError::Database(e.to_string()))?;
             if current_frame_id.is_some_and(|fid| fid != frame_id) {
+                let previous_frame_id = current_frame_id.expect("checked as Some above");
                 frames.push(TrackedFrame {
-                    frame_idx: current_frame_id.unwrap_or_default() as u64,
+                    frame_idx: previous_frame_id as u64,
                     ts_ms: current_ts_ms as u64,
                     detections: std::mem::take(&mut detections),
                 });

@@ -26,7 +26,7 @@ export function ImportSchemeDialog() {
         directory: false,
       })
 
-      if (!selected || typeof selected !== 'string') return
+      if (!selected) return
 
       setIsLoading(true)
       const projectDir = currentProject.projectDir

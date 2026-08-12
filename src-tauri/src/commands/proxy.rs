@@ -21,6 +21,10 @@ use tauri::{Emitter, Window};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 
+use crate::commands::ffmpeg_encoder::{
+    attempt_output_path, offline_encoder_candidates, publish_output, EncoderCandidate,
+    OfflineEncodeJob,
+};
 use crate::commands::video::get_ffmpeg_path;
 use crate::error::{AppError, AppResult};
 use crate::utils::path::validate_path;
@@ -65,7 +69,7 @@ fn proxy_path_for(project_dir: &Path, video_path: &Path) -> PathBuf {
         .join(format!("{stem}.proxy.mp4"))
 }
 
-/// A proxy is fresh when it exists and is at least as new as its source (so
+/// A proxy is fresh when it is at least as new as its source (so
 /// re-trimming / replacing a clip invalidates a stale proxy by mtime).
 fn proxy_is_fresh(proxy: &Path, source: &Path) -> bool {
     let (Ok(pm), Ok(sm)) = (
@@ -89,7 +93,7 @@ pub async fn get_proxy_status(project_dir: String, video_path: String) -> AppRes
     let source_is_small = probe.width.max(probe.height) as u32 <= PROXY_LONG_EDGE;
 
     let proxy = proxy_path_for(&project, &source);
-    let fresh = proxy.exists() && proxy_is_fresh(&proxy, &source);
+    let fresh = proxy_is_fresh(&proxy, &source);
 
     Ok(ProxyStatus {
         source_width: probe.width as u32,
@@ -113,7 +117,7 @@ pub async fn generate_proxy(
     let ffmpeg = get_ffmpeg_path()?;
 
     let proxy = proxy_path_for(&project, &source);
-    if proxy.exists() && proxy_is_fresh(&proxy, &source) {
+    if proxy_is_fresh(&proxy, &source) {
         return Ok(proxy.to_string_lossy().to_string());
     }
     if let Some(parent) = proxy.parent() {
@@ -126,27 +130,84 @@ pub async fn generate_proxy(
         .map(|p| p.duration_s)
         .unwrap_or(0.0);
 
-    // Encode to a temp file, then atomically rename — a crash mid-encode never
-    // leaves a truncated proxy that would be treated as "fresh".
-    let tmp = proxy.with_extension("mp4.part");
-
     // Downscale to fit within the long-edge cap, preserving aspect, only
     // shrinking (`force_original_aspect_ratio=decrease`), even dims
     // (`force_divisible_by=2`).
     let scale = format!(
         "scale={PROXY_LONG_EDGE}:{PROXY_LONG_EDGE}:force_original_aspect_ratio=decrease:force_divisible_by=2"
     );
-    let mut child = Command::new(&ffmpeg)
+    let candidates = offline_encoder_candidates(OfflineEncodeJob::Proxy)?;
+    let mut reported_progress = 0.0_f64;
+    let mut failures = Vec::new();
+    for candidate in &candidates {
+        let tmp = attempt_output_path(&proxy, candidate);
+        match run_proxy_attempt(
+            &window,
+            &ffmpeg,
+            &source,
+            &tmp,
+            &scale,
+            duration_s,
+            &video_path,
+            candidate,
+            &mut reported_progress,
+        )
+        .await
+        {
+            Ok(()) => {
+                publish_output(&tmp, &proxy)?;
+                let _ = window.emit(
+                    "proxy-progress",
+                    ProxyProgressPayload {
+                        video_path: video_path.clone(),
+                        progress: 100.0,
+                    },
+                );
+                log::info!(
+                    "Proxy encoded with {}: {}",
+                    candidate.name(),
+                    proxy.display()
+                );
+                return Ok(proxy.to_string_lossy().to_string());
+            }
+            Err(error) => {
+                let _ = std::fs::remove_file(&tmp);
+                log::warn!(
+                    "Proxy encoder {} failed; trying next candidate: {}",
+                    candidate.name(),
+                    error
+                );
+                failures.push(format!("{}: {error}", candidate.name()));
+            }
+        }
+    }
+
+    Err(AppError::Internal(format!(
+        "all FFmpeg proxy encoders failed: {}",
+        failures.join("; ")
+    )))
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_proxy_attempt(
+    window: &Window,
+    ffmpeg: &Path,
+    source: &Path,
+    temp_output: &Path,
+    scale: &str,
+    duration_s: f64,
+    video_path: &str,
+    candidate: &EncoderCandidate,
+    reported_progress: &mut f64,
+) -> Result<(), String> {
+    let mut command = Command::new(ffmpeg);
+    command
         .args(["-hide_banner", "-nostats", "-y", "-i"])
-        .arg(&source)
-        .args(["-vf", &scale])
+        .arg(source)
+        .args(["-vf", scale]);
+    command
+        .args(&candidate.args)
         .args([
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-crf",
-            "25",
             "-pix_fmt",
             "yuv420p",
             "-movflags",
@@ -157,35 +218,37 @@ pub async fn generate_proxy(
             "128k",
         ])
         .args(["-progress", "pipe:2", "-loglevel", "error"])
-        .arg(&tmp)
+        .arg(temp_output)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command
         .spawn()
-        .map_err(|e| AppError::Internal(format!("failed to spawn ffmpeg for proxy: {e}")))?;
+        .map_err(|error| format!("failed to spawn FFmpeg: {error}"))?;
 
     let stderr = child
         .stderr
         .take()
-        .ok_or_else(|| AppError::Internal("ffmpeg stderr unavailable".into()))?;
-
-    // `-progress pipe:2` prints `out_time_ms=…` lines; convert to a percentage.
+        .ok_or_else(|| "FFmpeg stderr unavailable".to_string())?;
     let mut lines = BufReader::new(stderr).lines();
     let mut last_err_line = String::new();
     while let Ok(Some(line)) = lines.next_line().await {
         if let Some(us) = line
             .strip_prefix("out_time_us=")
-            .and_then(|v| v.parse::<i64>().ok())
+            .and_then(|value| value.parse::<i64>().ok())
         {
             if duration_s > 0.0 {
-                let pct = (us as f64 / 1_000_000.0 / duration_s * 100.0).clamp(0.0, 100.0);
-                let _ = window.emit(
-                    "proxy-progress",
-                    ProxyProgressPayload {
-                        video_path: video_path.clone(),
-                        progress: pct,
-                    },
-                );
+                let pct = (us as f64 / 1_000_000.0 / duration_s * 95.0).clamp(0.0, 95.0);
+                if pct > *reported_progress {
+                    *reported_progress = pct;
+                    let _ = window.emit(
+                        "proxy-progress",
+                        ProxyProgressPayload {
+                            video_path: video_path.to_string(),
+                            progress: pct,
+                        },
+                    );
+                }
             }
         } else if !line.starts_with("out_")
             && !line.starts_with("frame=")
@@ -199,24 +262,19 @@ pub async fn generate_proxy(
     let status = child
         .wait()
         .await
-        .map_err(|e| AppError::Internal(format!("ffmpeg proxy wait failed: {e}")))?;
+        .map_err(|error| format!("FFmpeg wait failed: {error}"))?;
     if !status.success() {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(AppError::Internal(format!(
-            "ffmpeg proxy encode failed ({status}): {last_err_line}"
-        )));
+        return Err(format!("FFmpeg exited with {status}: {last_err_line}"));
     }
-
-    std::fs::rename(&tmp, &proxy)
-        .map_err(|e| AppError::Io(format!("could not finalize proxy: {e}")))?;
-    let _ = window.emit(
-        "proxy-progress",
-        ProxyProgressPayload {
-            video_path,
-            progress: 100.0,
-        },
-    );
-    Ok(proxy.to_string_lossy().to_string())
+    let probe = crate::inference::video::probe(ffmpeg, temp_output)
+        .map_err(|error| format!("encoded output validation failed: {error}"))?;
+    if probe.width.max(probe.height) > PROXY_LONG_EDGE as usize {
+        return Err(format!(
+            "encoded proxy exceeds {PROXY_LONG_EDGE}px long-edge cap: {}x{}",
+            probe.width, probe.height
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

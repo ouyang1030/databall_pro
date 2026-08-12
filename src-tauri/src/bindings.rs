@@ -2,9 +2,9 @@ use tauri_specta::{collect_commands, Builder};
 
 pub fn generate_bindings() -> Builder<tauri::Wry> {
     use crate::commands::{
-        ai_tracking, annotation, burn_in, code_window, export, field_calibration, frame_index,
-        gaps, live, notifications, pitch_export, preferences, project, provider_import, proxy,
-        quick_pane, recovery, tracking, vfx, video, web_player,
+        ai_tracking, annotation, burn_in, code_window, export, ffmpeg_runtime, field_calibration,
+        frame_index, gaps, live, notifications, pitch_export, preferences, project,
+        provider_import, proxy, quick_pane, recovery, tracking, vfx, video, web_player,
     };
 
     Builder::<tauri::Wry>::new().commands(collect_commands![
@@ -64,6 +64,7 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         video::copy_clip,
         video::merge_video_segments,
         video::get_media_url,
+        ffmpeg_runtime::get_ffmpeg_runtime_info,
         // Pitch animation
         pitch_export::export_pitch_animation,
         pitch_export::cleanup_pitch_animation_frames,
@@ -97,7 +98,6 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         // Frame-accurate seek / step
         frame_index::build_frame_index,
         // AI tracking sidecar foundation (Epic 4 Sprint 1)
-        ai_tracking::detect_ai_capability,
         ai_tracking::start_ai_tracking,
         ai_tracking::cancel_ai_tracking,
         ai_tracking::list_ai_tracking_queue,

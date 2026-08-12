@@ -232,8 +232,8 @@ from provider commands — see
 
 **Overlay actions:** `setShowConvexHull`, `setShowVoronoi`, `setShowTrails`, `setShowFormation`, `setFormationWindowSec`, `recomputeFormation` (re-runs detection over the window centered on the current playhead — see [Tracking Data → Formation Detection](./tracking-data.md#4-formation-detection))
 
-**AI sidecar actions:** `detectAICapability`, `startAITracking`,
-`cancelAITracking`, `loadAITrackingQueue`
+**AI sidecar actions:** `startAITracking`, `cancelAITracking`,
+`loadAITrackingQueue`
 
 **Sync formula:** `T_data = T_video × driftRate + syncOffset`
 

@@ -315,10 +315,7 @@ pub fn execute_export(
             coder_id: row.get(7)?,
             scheme_version: row.get(8)?,
             notes: row.get(9)?,
-            tags: row
-                .get::<_, Option<String>>(10)?
-                .and_then(|s| serde_json::from_str(&s).ok())
-                .unwrap_or_default(),
+            tags: super::annotation::parse_annotation_tags(row.get(10)?, 10)?,
             clip_path: row.get(11)?,
             created_at: row.get(12)?,
             updated_at: row.get(13)?,
@@ -862,10 +859,7 @@ pub fn execute_export_annotations_only(
             coder_id: row.get(7)?,
             scheme_version: row.get(8)?,
             notes: row.get(9)?,
-            tags: row
-                .get::<_, Option<String>>(10)?
-                .and_then(|s| serde_json::from_str(&s).ok())
-                .unwrap_or_default(),
+            tags: super::annotation::parse_annotation_tags(row.get(10)?, 10)?,
             clip_path: row.get(11)?,
             created_at: row.get(12)?,
             updated_at: row.get(13)?,

@@ -3,7 +3,7 @@
 //! Tauri commands for project creation and management.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 use crate::commands::live::LiveStreamManager;
@@ -20,10 +20,14 @@ use tauri::State;
 /// Read the full Project record from the SQLite singleton, populating
 /// `project_dir` from the caller-provided path. Centralised because every
 /// project command (create/open/update_*) returns the same shape.
-fn load_project(sqlite: &SqliteDb, project_dir_str: &str) -> AppResult<Project> {
-    sqlite.with_conn(|conn| {
+fn load_project(sqlite: &SqliteDb, project_dir: &Path) -> AppResult<Project> {
+    let project_dir_str = project_dir.to_string_lossy().to_string();
+    sqlite.with_conn_at(project_dir.join("project.sqlite"), |conn| {
         conn.query_row(
-            "SELECT id, name, video_path, scheme_path, sync_offset_ms, drift_rate, created_at, updated_at, last_video_time, last_zoom, author, description, keywords, tracking_epoch
+            "SELECT id, name, video_path, scheme_path, sync_offset_ms,
+                    COALESCE(drift_rate, 1.0), created_at, updated_at,
+                    COALESCE(last_video_time, 0.0), COALESCE(last_zoom, 20.0),
+                    author, description, keywords, COALESCE(tracking_epoch, 0.0)
              FROM projects LIMIT 1",
             [],
             |row| {
@@ -31,18 +35,18 @@ fn load_project(sqlite: &SqliteDb, project_dir_str: &str) -> AppResult<Project> 
                     id: row.get(0)?,
                     name: row.get(1)?,
                     video_path: row.get(2)?,
-                    project_dir: project_dir_str.to_string(),
+                    project_dir: project_dir_str.clone(),
                     scheme_path: row.get(3)?,
                     sync_offset_ms: row.get(4)?,
-                    drift_rate: row.get(5).unwrap_or(1.0),
+                    drift_rate: row.get(5)?,
                     created_at: row.get(6)?,
                     updated_at: row.get(7)?,
-                    last_video_time: row.get(8).unwrap_or(0.0),
-                    last_zoom: row.get(9).unwrap_or(20.0),
-                    author: row.get(10).ok(),
-                    description: row.get(11).ok(),
-                    keywords: row.get(12).ok(),
-                    tracking_epoch: row.get(13).unwrap_or(0.0),
+                    last_video_time: row.get(8)?,
+                    last_zoom: row.get(9)?,
+                    author: row.get::<_, Option<String>>(10)?,
+                    description: row.get::<_, Option<String>>(11)?,
+                    keywords: row.get::<_, Option<String>>(12)?,
+                    tracking_epoch: row.get(13)?,
                 })
             },
         )
@@ -95,7 +99,7 @@ pub async fn create_project(
     // Insert project metadata. Store the canonicalised video_path so future
     // opens compare cleanly across windows/sessions.
     let video_path_str = video_path.to_string_lossy().to_string();
-    sqlite.with_conn(|conn| {
+    sqlite.with_conn_at(&sqlite_path, |conn| {
         conn.execute(
             "INSERT INTO projects (id, name, video_path, scheme_path, sync_offset_ms, created_at, updated_at)
              VALUES (?1, ?2, ?3, ?4, 0, ?5, ?5)",
@@ -188,27 +192,24 @@ pub async fn open_project(
     duckdb.init_schema()?;
     log::info!("DuckDB connected and initialized.");
 
-    let project_dir_str = project_dir.to_string_lossy().to_string();
-
     // Load project metadata
     log::info!("Loading project metadata from SQLite...");
-    let project = load_project(&sqlite, &project_dir_str)?;
+    let project = load_project(&sqlite, &project_dir)?;
     log::info!("Metadata loaded for project: {}", project.name);
 
-    // Save to global preferences (Auto-Save Session)
-    // We ignore errors here as it shouldn't block opening the project
-    let _ = (async {
-        use crate::commands::preferences::{load_preferences, save_preferences};
-        if let Ok(mut prefs) = load_preferences(app.clone()).await {
+    // Persisting the convenience "last project" pointer must not make an
+    // otherwise valid project fail to open, but failures remain observable.
+    use crate::commands::preferences::{load_preferences, save_preferences};
+    match load_preferences(app.clone()).await {
+        Ok(mut prefs) => {
+            let project_dir_str = project_dir.to_string_lossy().to_string();
             prefs.last_project_path = Some(project_dir_str.clone());
-
-            // Save
-            if let Err(e) = save_preferences(app, prefs).await {
-                log::warn!("Failed to save last_project_path: {}", e);
+            if let Err(error) = save_preferences(app, prefs).await {
+                log::warn!("Failed to save last_project_path: {error}");
             }
         }
-    })
-    .await;
+        Err(error) => log::warn!("Failed to load preferences: {error}"),
+    }
 
     log::info!("Opened project '{}' from {:?}", project.name, project_dir);
 
@@ -234,14 +235,7 @@ pub async fn update_project_video_path(
 ) -> AppResult<Project> {
     let project_dir = validate_path(&project_dir)?;
     let new_video_canonical = validate_path(&new_video_path)?;
-
-    // Validate new video path exists
-    if !new_video_canonical.exists() {
-        return Err(AppError::FileNotFound(format!(
-            "Video file not found: {}",
-            new_video_path
-        )));
-    }
+    let new_video_path = new_video_canonical.to_string_lossy().to_string();
 
     // Check for marker file
     let marker_path = project_dir.join(PROJECT_MARKER);
@@ -254,14 +248,10 @@ pub async fn update_project_video_path(
     // Sanity-check the SQLite path (the singleton should already be
     // connected, but error out clearly if open_project was never called).
     let sqlite_path = project_dir.join("project.sqlite");
-    if !sqlite_path.exists() {
-        return Err(AppError::FileNotFound("Project database not found".into()));
-    }
-
     let now = chrono_now();
 
     // Update video path
-    sqlite.with_conn(|conn| {
+    sqlite.with_conn_at(&sqlite_path, |conn| {
         conn.execute(
             "UPDATE projects SET video_path = ?1, updated_at = ?2",
             rusqlite::params![new_video_path, now],
@@ -269,8 +259,7 @@ pub async fn update_project_video_path(
         Ok(())
     })?;
 
-    let project_dir_str = project_dir.to_string_lossy().to_string();
-    let project = load_project(&sqlite, &project_dir_str)?;
+    let project = load_project(&sqlite, &project_dir)?;
 
     log::info!(
         "Updated video path for project '{}' to: {}",
@@ -301,15 +290,11 @@ pub async fn update_project_sync_offset(
     }
 
     let sqlite_path = project_dir.join("project.sqlite");
-    if !sqlite_path.exists() {
-        return Err(AppError::FileNotFound("Project database not found".into()));
-    }
-
     let now = chrono_now();
     let drift = drift_rate.unwrap_or(1.0);
 
     // Update sync offset and drift rate
-    sqlite.with_conn(|conn| {
+    sqlite.with_conn_at(&sqlite_path, |conn| {
         conn.execute(
             "UPDATE projects SET sync_offset_ms = ?1, drift_rate = ?2, updated_at = ?3",
             rusqlite::params![offset_ms, drift, now],
@@ -317,8 +302,7 @@ pub async fn update_project_sync_offset(
         Ok(())
     })?;
 
-    let project_dir_str = project_dir.to_string_lossy().to_string();
-    let project = load_project(&sqlite, &project_dir_str)?;
+    let project = load_project(&sqlite, &project_dir)?;
 
     log::info!(
         "Updated sync params for project '{}': offset={}ms, drift={}",
@@ -343,17 +327,10 @@ pub async fn update_project_state(
 ) -> AppResult<()> {
     let project_dir = validate_path(&project_dir)?;
 
-    // Sanity-check the SQLite path. The singleton should already be
-    // connected by open_project; we verify the file is present so a
-    // dangling caller produces a clear error rather than a confusing
-    // "Database not initialized".
     let sqlite_path = project_dir.join("project.sqlite");
-    if !sqlite_path.exists() {
-        return Err(AppError::FileNotFound("Project database not found".into()));
-    }
 
     let now = chrono_now();
-    sqlite.with_conn(|conn| {
+    sqlite.with_conn_at(&sqlite_path, |conn| {
         conn.execute(
             "UPDATE projects SET last_video_time = ?1, last_zoom = ?2, updated_at = ?3",
             rusqlite::params![video_time, zoom, now],
@@ -377,12 +354,8 @@ pub async fn update_project_metadata(
     let project_dir = validate_path(&project_dir)?;
     let sqlite_path = project_dir.join("project.sqlite");
 
-    if !sqlite_path.exists() {
-        return Err(AppError::FileNotFound("Project database not found".into()));
-    }
-
     let now = chrono_now();
-    sqlite.with_conn(|conn| {
+    sqlite.with_conn_at(&sqlite_path, |conn| {
         conn.execute(
             "UPDATE projects SET author = ?1, description = ?2, keywords = ?3, updated_at = ?4",
             rusqlite::params![author, description, keywords, now],
@@ -390,8 +363,7 @@ pub async fn update_project_metadata(
         Ok(())
     })?;
 
-    let project_dir_str = project_dir.to_string_lossy().to_string();
-    let project = load_project(&sqlite, &project_dir_str)?;
+    let project = load_project(&sqlite, &project_dir)?;
 
     log::info!("Updated metadata for project '{}'", project.name);
     Ok(project)
@@ -443,7 +415,7 @@ mod tests {
         })
         .unwrap();
 
-        let project = load_project(&db, &dir.path().to_string_lossy()).unwrap();
+        let project = load_project(&db, dir.path()).unwrap();
 
         assert_eq!(project.id, "p1");
         assert_eq!(project.name, "Test Project");

@@ -4,6 +4,10 @@
 //! This command turns that sequence into a standards-compatible H.264 MP4 with
 //! the same FFmpeg discovery path used by the rest of the video subsystem.
 
+use crate::commands::ffmpeg_encoder::{
+    attempt_output_path, offline_encoder_candidates, publish_output, EncoderCandidate,
+    OfflineEncodeJob,
+};
 use crate::commands::video::get_ffmpeg_path;
 use crate::error::{AppError, AppResult};
 use crate::utils::path::{validate_parent_path, validate_path};
@@ -58,8 +62,9 @@ fn build_pitch_animation_args(
     output_path: &Path,
     fps: f64,
     frame_count: u32,
+    candidate: &EncoderCandidate,
 ) -> Vec<String> {
-    vec![
+    let mut args = vec![
         "-y".into(),
         "-nostats".into(),
         "-loglevel".into(),
@@ -73,18 +78,70 @@ fn build_pitch_animation_args(
         "-frames:v".into(),
         frame_count.to_string(),
         "-an".into(),
-        "-c:v".into(),
-        "libx264".into(),
-        "-preset".into(),
-        "medium".into(),
-        "-crf".into(),
-        "18".into(),
+    ];
+    args.extend(candidate.args.iter().cloned());
+    args.extend([
         "-pix_fmt".into(),
         "yuv420p".into(),
         "-movflags".into(),
         "+faststart".into(),
         output_path.to_string_lossy().to_string(),
-    ]
+    ]);
+    args
+}
+
+fn encode_pitch_animation_with_candidates(
+    ffmpeg: &Path,
+    frame_pattern: &Path,
+    output_path: &Path,
+    fps: f64,
+    frame_count: u32,
+    candidates: &[EncoderCandidate],
+) -> AppResult<String> {
+    let mut failures = Vec::new();
+    for candidate in candidates {
+        let attempt = attempt_output_path(output_path, candidate);
+        let args = build_pitch_animation_args(frame_pattern, &attempt, fps, frame_count, candidate);
+        let result = Command::new(ffmpeg)
+            .args(&args)
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .output();
+        match result {
+            Ok(output)
+                if output.status.success()
+                    && std::fs::metadata(&attempt).is_ok_and(|metadata| metadata.len() > 0) =>
+            {
+                if let Err(error) = publish_output(&attempt, output_path) {
+                    let _ = std::fs::remove_file(&attempt);
+                    return Err(error);
+                }
+                return Ok(candidate.name().to_string());
+            }
+            Ok(output) => {
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                let last = stderr.lines().last().unwrap_or("Unknown FFmpeg error");
+                log::warn!(
+                    "Pitch animation encoder {} failed; trying next candidate: {stderr}",
+                    candidate.name()
+                );
+                failures.push(format!("{}: {last}", candidate.name()));
+            }
+            Err(error) => failures.push(format!("{}: {error}", candidate.name())),
+        }
+        if let Err(error) = std::fs::remove_file(&attempt) {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                log::warn!(
+                    "Could not remove failed Pitch animation attempt {}: {error}",
+                    attempt.display()
+                );
+            }
+        }
+    }
+    Err(AppError::Internal(format!(
+        "All FFmpeg Pitch animation encoders failed: {}",
+        failures.join("; ")
+    )))
 }
 
 /// Encode a numbered `frame_%05d.png` sequence as H.264 MP4.
@@ -125,32 +182,24 @@ pub async fn export_pitch_animation(
     let output_path = validate_parent_path(&output_path)?;
     let frame_pattern = frame_dir.join("frame_%05d.png");
     let ffmpeg = get_ffmpeg_path()?;
-    let args = build_pitch_animation_args(&frame_pattern, &output_path, fps, frame_count);
-    let output_for_error = output_path.clone();
+    let candidates = offline_encoder_candidates(OfflineEncodeJob::PitchAnimation)?;
+    let output_for_task = output_path.clone();
 
-    let output = tauri::async_runtime::spawn_blocking(move || {
-        Command::new(&ffmpeg)
-            .args(&args)
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .output()
+    let selected_encoder = tauri::async_runtime::spawn_blocking(move || -> AppResult<String> {
+        encode_pitch_animation_with_candidates(
+            &ffmpeg,
+            &frame_pattern,
+            &output_for_task,
+            fps,
+            frame_count,
+            &candidates,
+        )
     })
     .await
-    .map_err(|e| AppError::Internal(format!("Pitch animation encoder task failed: {e}")))?
-    .map_err(|e| AppError::Internal(format!("Failed to execute FFmpeg: {e}")))?;
-
-    if !output.status.success() {
-        let _ = std::fs::remove_file(&output_for_error);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let last = stderr.lines().last().unwrap_or("Unknown FFmpeg error");
-        log::error!("Pitch animation export failed: {stderr}");
-        return Err(AppError::Internal(format!(
-            "Pitch animation export failed: {last}"
-        )));
-    }
+    .map_err(|e| AppError::Internal(format!("Pitch animation encoder task failed: {e}")))??;
 
     log::info!(
-        "Pitch animation export complete: {} frames at {fps:.3} FPS -> {}",
+        "Pitch animation export complete with {selected_encoder}: {} frames at {fps:.3} FPS -> {}",
         frame_count,
         output_path.display()
     );
@@ -228,6 +277,16 @@ pub fn cleanup_stale_pitch_animation_frames(app: &tauri::AppHandle) {
 mod tests {
     use super::*;
 
+    fn candidate(
+        kind: crate::commands::ffmpeg_encoder::EncoderKind,
+        args: &[&str],
+    ) -> EncoderCandidate {
+        EncoderCandidate {
+            kind,
+            args: args.iter().map(|value| (*value).to_string()).collect(),
+        }
+    }
+
     #[test]
     fn the_sweep_removes_only_directories_older_than_the_stale_age() {
         let root = tempfile::tempdir().expect("failed to create temp dir");
@@ -264,11 +323,78 @@ mod tests {
             Path::new("/tmp/pitch.mp4"),
             20.0,
             120,
+            &EncoderCandidate {
+                kind: crate::commands::ffmpeg_encoder::EncoderKind::X264,
+                args: ["-c:v", "libx264", "-preset", "medium", "-crf", "18"]
+                    .into_iter()
+                    .map(str::to_string)
+                    .collect(),
+            },
         );
         assert!(args.windows(2).any(|pair| pair == ["-framerate", "20.000"]));
         assert!(args.windows(2).any(|pair| pair == ["-frames:v", "120"]));
         assert!(args.windows(2).any(|pair| pair == ["-c:v", "libx264"]));
         assert!(args.windows(2).any(|pair| pair == ["-pix_fmt", "yuv420p"]));
         assert_eq!(args.last().map(String::as_str), Some("/tmp/pitch.mp4"));
+    }
+
+    #[test]
+    fn pitch_animation_retries_from_persisted_frames_and_preserves_destination() {
+        let Ok(ffmpeg) = get_ffmpeg_path() else {
+            return;
+        };
+        let directory = tempfile::tempdir().unwrap();
+        let pattern = directory.path().join("frame_%05d.png");
+        let generated = Command::new(&ffmpeg)
+            .args([
+                "-y",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=64x64:rate=5:duration=0.6",
+                "-frames:v",
+                "3",
+                "-threads",
+                "1",
+            ])
+            .arg(&pattern)
+            .status()
+            .unwrap();
+        assert!(generated.success());
+
+        let output = directory.path().join("pitch.mp4");
+        std::fs::write(&output, b"existing destination").unwrap();
+        let invalid = candidate(
+            crate::commands::ffmpeg_encoder::EncoderKind::Nvenc,
+            &["-c:v", "databallpro_missing_encoder"],
+        );
+        assert!(encode_pitch_animation_with_candidates(
+            &ffmpeg,
+            &pattern,
+            &output,
+            5.0,
+            3,
+            std::slice::from_ref(&invalid),
+        )
+        .is_err());
+        assert_eq!(std::fs::read(&output).unwrap(), b"existing destination");
+
+        let x264 = candidate(
+            crate::commands::ffmpeg_encoder::EncoderKind::X264,
+            &["-c:v", "libx264", "-preset", "medium", "-crf", "18"],
+        );
+        let selected = encode_pitch_animation_with_candidates(
+            &ffmpeg,
+            &pattern,
+            &output,
+            5.0,
+            3,
+            &[invalid, x264],
+        )
+        .unwrap();
+        assert_eq!(selected, "libx264");
+        assert!(std::fs::metadata(&output).unwrap().len() > 20);
     }
 }

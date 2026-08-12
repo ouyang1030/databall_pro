@@ -666,9 +666,17 @@ export function TelestrationPanel() {
     commands
       .calibrationAtTime(project.id, videoId, currentMs)
       .then(res => {
-        if (res.status === 'ok' && res.data) interpCalibRef.current = res.data
+        if (res.status === 'error') {
+          logger.warn('[calibration] interpolation failed', {
+            error: res.error,
+          })
+          return
+        }
+        if (res.data) interpCalibRef.current = res.data
       })
-      .catch(() => undefined)
+      .catch(error =>
+        logger.warn('[calibration] interpolation IPC failed', { error })
+      )
       .finally(() => {
         calibSyncRef.current.inFlight = false
       })
@@ -716,12 +724,16 @@ export function TelestrationPanel() {
       .calibrationTrackSeries(project.id, vid)
       .then(res => {
         if (cancelled) return
-        if (res.status === 'ok') {
-          trackSeriesRef.current = res.data.length > 0 ? res.data : null
-          overlayHandleRef.current?.tickOnce()
+        if (res.status === 'error') {
+          logger.warn('[calibration] track series failed', { error: res.error })
+          return
         }
+        trackSeriesRef.current = res.data.length > 0 ? res.data : null
+        overlayHandleRef.current?.tickOnce()
       })
-      .catch(() => undefined)
+      .catch(error =>
+        logger.warn('[calibration] track series IPC failed', { error })
+      )
     return () => {
       cancelled = true
     }
@@ -800,11 +812,16 @@ export function TelestrationPanel() {
     const vid = useCalibrationStore.getState().videoId
     if (!project || !vid) return
     const exact = await commands.loadCalibration(project.id, vid, timeMs)
-    let calib: FieldCalibration | null =
-      exact.status === 'ok' ? (exact.data ?? null) : null
+    if (exact.status === 'error') {
+      throw new Error(exact.error.message)
+    }
+    let calib: FieldCalibration | null = exact.data
     if (!calib) {
       const interp = await commands.calibrationAtTime(project.id, vid, timeMs)
-      calib = interp.status === 'ok' ? (interp.data ?? null) : null
+      if (interp.status === 'error') {
+        throw new Error(interp.error.message)
+      }
+      calib = interp.data
     }
     const points: Record<
       string,
@@ -887,6 +904,8 @@ export function TelestrationPanel() {
       if (useCalibrationStore.getState().manualFromScratch) return
       void seedWorkingPoints(
         Math.max(0, Math.round((video?.currentTime ?? 0) * 1000))
+      ).catch(error =>
+        logger.warn('[calibration] failed to seed working points', { error })
       )
     }
     seedNow()
@@ -937,7 +956,15 @@ export function TelestrationPanel() {
         project.id,
         vid
       )
-      const overall = overallRes.status === 'ok' ? (overallRes.data ?? 0) : 0
+      const overall =
+        overallRes.status === 'ok'
+          ? (overallRes.data ?? useCalibrationStore.getState().confidence)
+          : useCalibrationStore.getState().confidence
+      if (overallRes.status === 'error') {
+        logger.warn('[calibration] overall confidence failed', {
+          error: overallRes.error,
+        })
+      }
       useCalibrationStore
         .getState()
         .setResolved(saved.data, 'manual', 'manual', overall)
@@ -948,7 +975,9 @@ export function TelestrationPanel() {
         projectId: project.id,
         videoId: vid,
         videoPath: `${project.projectDir}/clips/${vid}`,
-      })
+      }).catch(error =>
+        logger.warn('[calibration] AI tracking start failed', { error })
+      )
     } else {
       logger.warn('[calibration] inline save failed', { error: saved.error })
     }
@@ -1027,7 +1056,16 @@ export function TelestrationPanel() {
       if (exportId) {
         // Await the native acknowledgement before the webview is destroyed;
         // otherwise FFmpeg can outlive a Telestration-only window close.
-        await commands.cancelBurnInExport(exportId).catch(() => undefined)
+        try {
+          const result = await commands.cancelBurnInExport(exportId)
+          if (result.status === 'error') {
+            logger.warn('Failed to cancel burn-in export during close', {
+              error: result.error,
+            })
+          }
+        } catch (error) {
+          logger.warn('Burn-in cancellation IPC failed during close', { error })
+        }
       }
       await exportSettledRef.current
     }

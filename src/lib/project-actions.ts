@@ -103,7 +103,14 @@ export async function loadProjectFromDir(
     initFromProject(project)
 
     // Load Code Window layout → populates keyboard shortcuts.
-    await useCodeWindowStore.getState().loadLayout(projectDir)
+    try {
+      await useCodeWindowStore.getState().loadLayout(projectDir)
+    } catch (error) {
+      logger.warn('Project opened without its code window layout', { error })
+      toast.warning(
+        'Project opened, but its code window layout could not be loaded'
+      )
+    }
 
     const { loadAnnotations, clearAnnotations } = useAnnotationStore.getState()
     clearAnnotations()

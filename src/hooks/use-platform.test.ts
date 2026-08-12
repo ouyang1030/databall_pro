@@ -6,16 +6,6 @@ vi.mock('@tauri-apps/plugin-os', () => ({
   platform: vi.fn(() => 'macos'),
 }))
 
-// Mock the logger
-vi.mock('@/lib/logger', () => ({
-  logger: {
-    warn: vi.fn(),
-    error: vi.fn(),
-    debug: vi.fn(),
-    info: vi.fn(),
-  },
-}))
-
 // Import the module under test after mocks are set up
 const { platform } = await import('@tauri-apps/plugin-os')
 const {
@@ -50,9 +40,11 @@ describe('Platform Detection', () => {
       expect(getPlatform()).toBe('linux')
     })
 
-    it('returns linux for other unix-like platforms', () => {
+    it('rejects unsupported platforms', () => {
       vi.mocked(platform).mockReturnValue('freebsd')
-      expect(getPlatform()).toBe('linux')
+      expect(() => getPlatform()).toThrow(
+        'Unsupported Databallpro platform: freebsd'
+      )
     })
 
     it('caches the platform value', () => {
@@ -65,18 +57,12 @@ describe('Platform Detection', () => {
       expect(platform).toHaveBeenCalledTimes(1)
     })
 
-    it('falls back to macos when platform() throws', async () => {
+    it('surfaces platform detection failures', () => {
       vi.mocked(platform).mockImplementation(() => {
         throw new Error('Not in Tauri context')
       })
 
-      const result = getPlatform()
-
-      expect(result).toBe('macos')
-      const { logger } = await import('@/lib/logger')
-      expect(logger.warn).toHaveBeenCalledWith(
-        'Platform detection failed, defaulting to macOS'
-      )
+      expect(() => getPlatform()).toThrow('Not in Tauri context')
     })
   })
 

@@ -1,0 +1,68 @@
+{
+  "version": "9.0",
+  "codename": "Lei",
+  "released": "2026-08-04",
+  "sourceUrl": "https://ffmpeg.org/releases/ffmpeg-9.0.tar.xz",
+  "sourceSha256": "7f607a00dd0d28a729d5a4811205812eef01cf6ef6155025febb6f36a9062d52",
+  "signingKeyFingerprint": "FCF986EA15E6E293A5644F10B4322F04D67658D8",
+  "supportedHosts": ["darwin-arm64", "win32-x64", "linux-x64"],
+  "dependencies": {
+    "x264": {
+      "commit": "b35605ace3ddf7c1a5d67a2eb553f034aef41d55",
+      "sourceUrl": "https://code.videolan.org/videolan/x264/-/archive/b35605ace3ddf7c1a5d67a2eb553f034aef41d55/x264-b35605ace3ddf7c1a5d67a2eb553f034aef41d55.tar.gz",
+      "sourceSha256": "cd71a7515b0e9a012e1ac9b1f8415bebcaf6fc97d4db32286642ac4c0fbe24f9",
+      "license": "GPL-2.0-or-later"
+    },
+    "openssl": {
+      "version": "3.5.7",
+      "sourceUrl": "https://github.com/openssl/openssl/releases/download/openssl-3.5.7/openssl-3.5.7.tar.gz",
+      "sourceSha256": "a8c0d28a529ca480f9f36cf5792e2cd21984552a3c8e4aa11a24aa31aeac98e8",
+      "license": "Apache-2.0",
+      "hosts": ["linux-x64"]
+    }
+  },
+  "allowedDynamicDependencies": {
+    "linux-x64": [
+      "ld-linux-x86-64.so.2",
+      "libc.so.6",
+      "libdl.so.2",
+      "libgcc_s.so.1",
+      "libm.so.6",
+      "libpthread.so.0",
+      "librt.so.1",
+      "linux-vdso.so.1"
+    ],
+    "win32-x64": [
+      "advapi32.dll",
+      "avicap32.dll",
+      "bcrypt.dll",
+      "crypt32.dll",
+      "gdi32.dll",
+      "kernel32.dll",
+      "mf.dll",
+      "mfplat.dll",
+      "mfreadwrite.dll",
+      "msvcrt.dll",
+      "mfuuid.dll",
+      "ncrypt.dll",
+      "ole32.dll",
+      "oleaut32.dll",
+      "psapi.dll",
+      "secur32.dll",
+      "shell32.dll",
+      "shlwapi.dll",
+      "user32.dll",
+      "ucrtbase.dll",
+      "version.dll",
+      "winmm.dll",
+      "ws2_32.dll"
+    ]
+  },
+  "required": {
+    "encoders": ["libx264", "aac", "png"],
+    "decoders": ["h264"],
+    "filters": ["scale", "overlay", "showinfo"],
+    "muxers": ["mp4", "hls", "tee"],
+    "protocols": ["file", "pipe", "http", "https", "tcp"]
+  }
+}

@@ -111,13 +111,22 @@ export function PlayerHeatmapDialog({
     const [teamId, playerId] = selectedPlayer.split('__')
     if (!teamId || !playerId) return
     let cancelled = false
-    void commands.loadPlayerTrack(projectId, teamId, playerId).then(result => {
-      if (cancelled) return
-      setTrackCache({
-        key: selectedPlayer,
-        points: result.status === 'ok' ? result.data : [],
+    void commands
+      .loadPlayerTrack(projectId, teamId, playerId)
+      .then(result => {
+        if (cancelled) return
+        if (result.status === 'error') {
+          logger.error('Failed to load player track', { error: result.error })
+          toast.error(result.error.message)
+          return
+        }
+        setTrackCache({ key: selectedPlayer, points: result.data })
       })
-    })
+      .catch(error => {
+        if (cancelled) return
+        logger.error('Failed to load player track', { error })
+        toast.error(String(error))
+      })
     return () => {
       cancelled = true
     }
@@ -466,10 +475,7 @@ export function PlayerHeatmapDialog({
 
       // Ensure parent directory exists
       const dir = path.substring(0, path.lastIndexOf('/'))
-      if (dir)
-        await mkdir(dir, { recursive: true }).catch(() => {
-          /* ignore if exists */
-        })
+      if (dir) await mkdir(dir, { recursive: true })
 
       await writeFile(path, bytes)
       toast.success(t('toast.success.heatmapSaved'), { description: path })

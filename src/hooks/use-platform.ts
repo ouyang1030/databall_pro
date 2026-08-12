@@ -1,5 +1,4 @@
 import { platform, type Platform } from '@tauri-apps/plugin-os'
-import { logger } from '@/lib/logger'
 
 /**
  * Supported desktop platforms for this template.
@@ -20,13 +19,17 @@ export function __resetPlatformCache(): void {
 }
 
 /**
- * Maps the Tauri platform string to our supported platform types.
- * Linux and any other Unix-like systems are treated as 'linux'.
+ * Maps the Tauri platform string to one of Databallpro's supported targets.
  */
 function mapPlatform(p: Platform): AppPlatform {
-  if (p === 'macos') return 'macos'
-  if (p === 'windows') return 'windows'
-  return 'linux'
+  switch (p) {
+    case 'macos':
+    case 'windows':
+    case 'linux':
+      return p
+    default:
+      throw new Error(`Unsupported Databallpro platform: ${p}`)
+  }
 }
 
 /**
@@ -35,13 +38,7 @@ function mapPlatform(p: Platform): AppPlatform {
  */
 function initPlatform(): AppPlatform {
   if (cachedPlatform === null) {
-    try {
-      cachedPlatform = mapPlatform(platform())
-    } catch {
-      // Fallback if platform() fails (e.g., in non-Tauri environment during tests)
-      logger.warn('Platform detection failed, defaulting to macOS')
-      cachedPlatform = 'macos'
-    }
+    cachedPlatform = mapPlatform(platform())
   }
   return cachedPlatform
 }

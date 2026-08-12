@@ -1,5 +1,5 @@
 use crate::db::DuckDb;
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 use crate::models::{GapInterval, GapType};
 use tauri::{State, Window};
 
@@ -15,31 +15,45 @@ pub async fn detect_data_gaps(
         return Ok(Vec::new());
     };
     // 1. Check if gaps already exist in DB
-    let gaps = project_db.with_conn(|conn| {
+    let (gaps, should_persist) = project_db.with_conn(|conn| {
         // A. Check for existing gaps
         let mut stmt = conn
             .prepare("SELECT start_ts, end_ts, type FROM data_gaps WHERE project_id = ? ORDER BY start_ts")
             .map_err(|e| crate::error::AppError::Database(e.to_string()))?;
 
-        let existing_gaps: Vec<GapInterval> = stmt
+        let existing_rows = stmt
             .query_map([&project_id], |row| {
-                 let type_str: String = row.get(2)?;
-                 let gap_type = match type_str.as_str() {
-                     "Macro" => GapType::Macro,
-                     _ => GapType::Minor,
-                 };
-                 Ok(GapInterval {
-                     start: row.get(0)?,
-                     end: row.get(1)?,
-                     gap_type,
-                 })
+                Ok((
+                    row.get::<_, f64>(0)?,
+                    row.get::<_, f64>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
             })
-            .map_err(|e| crate::error::AppError::Database(e.to_string()))?
-            .filter_map(|r| r.ok())
-            .collect();
+            .map_err(|e| AppError::Database(e.to_string()))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        let existing_gaps = existing_rows
+            .into_iter()
+            .map(|(start, end, type_name)| {
+                let gap_type = match type_name.as_str() {
+                    "Macro" => GapType::Macro,
+                    "Minor" => GapType::Minor,
+                    _ => {
+                        return Err(AppError::InvalidFormat(format!(
+                            "Unknown data gap type: {type_name}"
+                        )))
+                    }
+                };
+                Ok(GapInterval {
+                    start,
+                    end,
+                    gap_type,
+                })
+            })
+            .collect::<AppResult<Vec<_>>>()?;
 
         if !existing_gaps.is_empty() {
-            return Ok(existing_gaps);
+            return Ok((existing_gaps, false));
         }
 
         // B. Calculate Median Interval
@@ -55,12 +69,12 @@ pub async fn detect_data_gaps(
 
         let timestamps: Vec<i64> = stmt
             .query_map(params.as_slice(), |row| row.get(0))
-            .map_err(|e| crate::error::AppError::Database(e.to_string()))?
-            .filter_map(|r| r.ok())
-            .collect();
+            .map_err(|e| AppError::Database(e.to_string()))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| AppError::Database(e.to_string()))?;
 
         if timestamps.len() < 2 {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), false));
         }
 
         let mut intervals: Vec<i64> = timestamps.windows(2).map(|w| w[1] - w[0]).collect();
@@ -77,31 +91,28 @@ pub async fn detect_data_gaps(
         for window in timestamps.windows(2) {
             let diff = (window[1] - window[0]) as f64;
             if diff > threshold_ms {
-                 // Found a gap!
-                 // Start = prev_ts, End = next_ts.
-                 let start_ts = window[0] as f64 / 1000.0;
-                 let end_ts = window[1] as f64 / 1000.0;
-                 let gap_type = if diff > 500.0 { GapType::Macro } else { GapType::Minor };
+                // Found a gap! Start = prev_ts, End = next_ts.
+                let start_ts = window[0] as f64 / 1000.0;
+                let end_ts = window[1] as f64 / 1000.0;
+                let gap_type = if diff > 500.0 {
+                    GapType::Macro
+                } else {
+                    GapType::Minor
+                };
 
-                 detected_gaps.push(GapInterval {
-                     start: start_ts,
-                     end: end_ts,
-                     gap_type,
-                 });
+                detected_gaps.push(GapInterval {
+                    start: start_ts,
+                    end: end_ts,
+                    gap_type,
+                });
             }
         }
 
-        Ok(detected_gaps)
+        Ok((detected_gaps, true))
     })?;
 
     // 2. Persist to DB if new
-    if !gaps.is_empty() {
-        // We need to check if we just fetched them or calculated them.
-        // The check was done inside the closure, but we returned the result.
-        // Logic: If we returned gaps, they might be new OR existing.
-        // Optimization: We could have returned a flag.
-        // Robustness: Just call insert. It does a DELETE then INSERT.
-        // It's a bit duplicate if they already existed, but safe.
+    if should_persist && !gaps.is_empty() {
         project_db.insert_data_gaps(&project_id, &gaps)?;
     }
 

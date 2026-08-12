@@ -6,6 +6,7 @@ use crate::models::{
     ProviderPlayerMetadata, ProviderRosterEntry, ProviderTeamMetadata, RawProviderEvent,
     DATABALLPRO_PROFILE, PROVIDER_NORMALIZATION_VERSION,
 };
+use duckdb::OptionalExt;
 use std::collections::HashMap;
 
 use super::duckdb::DuckDb;
@@ -1118,15 +1119,14 @@ impl DuckDb {
 
     pub fn active_provider_dataset_id(&self, project_id: &str) -> AppResult<Option<String>> {
         self.with_conn(|conn| {
-            let result = conn
-                .query_row(
-                    "SELECT dataset_id FROM provider_datasets
+            conn.query_row(
+                "SELECT dataset_id FROM provider_datasets
                      WHERE project_id = ? AND is_active = TRUE LIMIT 1",
-                    [project_id],
-                    |row| row.get(0),
-                )
-                .ok();
-            Ok(result)
+                [project_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|error| AppError::Database(error.to_string()))
         })
     }
 }

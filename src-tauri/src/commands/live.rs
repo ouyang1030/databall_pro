@@ -5,17 +5,17 @@
 //! - Network streams (RTSP/RTMP/HLS URLs)
 //!
 //! Architecture: FFmpeg runs as a child process producing dual output:
-//! 1. High-quality recording to disk (fragmented MP4 for crash resilience)
-//! 2. Low-latency MPEG-TS stream to stdout, piped through a Rust HTTP server
+//! 1. An MP4 recording that is finalized with `+faststart` after local capture.
+//! 2. One-second HLS segments served by the token-gated local HTTP server.
 
-use crate::commands::video::{get_ffmpeg_path, get_ytdlp_path};
+use crate::commands::ffmpeg_encoder::{live_encoder_candidates, EncoderCandidate};
+use crate::commands::video::get_ffmpeg_path;
 use crate::error::{AppError, AppResult};
 use crate::utils::path::validate_parent_path;
 use crate::utils::redact::redact_url_userinfo;
 use serde::{Deserialize, Serialize};
 use specta::{specta, Type};
 use std::collections::{HashMap, VecDeque};
-use std::fs::File;
 #[cfg(not(unix))]
 use std::io::Write;
 use std::net::TcpListener;
@@ -34,8 +34,6 @@ pub use pid::{install_exit_handler, DBP_FFMPEG_PID, DBP_PREVIEW_PID};
 // HLS-over-HTTP server for the live preview pipeline — token-gated
 // playlist + segment streaming.  See live/hls_server.rs.
 mod hls_server;
-#[cfg(test)]
-use hls_server::rewrite_playlist_with_token;
 use hls_server::{start_hls_server, ProxyParams};
 
 // Local camera / capture-device enumeration (macOS / Windows / Linux).
@@ -51,22 +49,32 @@ use devices::resolve_macos_device_index;
 // with no shared state — see live/ffmpeg.rs.  Re-export the symbols the
 // capture/preview flows below call so the import surface stays compact.
 mod ffmpeg;
-use ffmpeg::{
-    build_device_input_args, build_network_input_args, drain_stderr, get_hw_encoder_args,
-    wait_for_m3u8,
-};
+use ffmpeg::{build_device_input_args, build_network_input_args, drain_stderr, wait_for_m3u8};
 // Used by the inline test module to exercise progress-line + segment-
 // readiness helpers without exposing them from the public surface.
 #[cfg(test)]
 use ffmpeg::{find_first_ready_segment, is_ffmpeg_progress_line};
 
+// Network URL classification and YouTube resolution are intentionally free of
+// capture-manager state; the lifecycle consumes only their resolved result.
+mod source;
+use source::{is_hls_playlist_url, is_youtube_stream, resolve_youtube_url};
+
 /// Maximum number of recent stderr lines retained for crash diagnostics.
 const STDERR_RING_CAPACITY: usize = 200;
+
+/// Files smaller than this cannot contain a useful MP4 media fragment.
+const MIN_USEFUL_MP4_BYTES: u64 = 4 * 1024;
+
+/// Grace periods for user-requested shutdown and app-exit cleanup.
+const CAPTURE_STOP_TIMEOUT: Duration = Duration::from_secs(10);
+const CAPTURE_EXIT_TIMEOUT: Duration = Duration::from_secs(12);
+const PREVIEW_STOP_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Maximum time to wait for FFmpeg to produce the first HLS segment before
 /// returning an error. Device startup (avfoundation + videotoolbox init +
 /// camera warm-up) can take several seconds, then the encoder still has to
-/// produce a full 2-second segment before FFmpeg commits it to the playlist.
+/// produce a full one-second segment before FFmpeg commits it to the playlist.
 pub(super) const M3U8_READY_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Minimum size of the first HLS segment file before we consider the
@@ -159,7 +167,7 @@ pub struct LiveStreamManager {
     /// background thread so a crashed process leaves diagnostic context behind.
     stderr_tail: StderrRing,
     /// True when the current session's MP4 output is **not** moov-at-front
-    /// after a graceful close, so callers must run `finalize_fragmented_mp4`
+    /// after a graceful close, so callers must run `finalize_mp4_faststart`
     /// to relocate moov. This is the case for the tee-based device path,
     /// which writes a plain MP4 (moov at end) to share the encoder between
     /// outputs. The multi-output network path uses `-movflags +faststart`
@@ -202,7 +210,7 @@ impl LiveStreamManager {
     /// the failure-to-finalise rate down to "essentially never" in
     /// testing.
     ///
-    /// `finalize_fragmented_mp4` is invoked **only** when the graceful
+    /// `finalize_mp4_faststart` is invoked **only** when the graceful
     /// path timed out and we had to SIGKILL FFmpeg (`ShutdownResult::
     /// Forced`). On the graceful path FFmpeg has already produced a
     /// moov-at-front MP4 on its own; re-muxing it would waste time and
@@ -238,7 +246,7 @@ impl LiveStreamManager {
         let shutdown_result = if let Ok(mut process) = self.process.lock() {
             process
                 .take()
-                .map(|mut child| shutdown_ffmpeg_with_grace(&mut child, Duration::from_secs(12)))
+                .map(|mut child| shutdown_ffmpeg_with_grace(&mut child, CAPTURE_EXIT_TIMEOUT))
         } else {
             None
         };
@@ -270,13 +278,13 @@ impl LiveStreamManager {
         //     moov-at-end after a graceful close, OR
         //   - we SIGKILLed FFmpeg before it could finish its own
         //     `+faststart` pass on the network multi-output path.
-        let should_remux = matches!(shutdown_result, Some(ShutdownResult::Graceful)) && needs_post
-            || matches!(shutdown_result, Some(ShutdownResult::Forced));
+        let should_remux = shutdown_result
+            .is_some_and(|result| should_finalize_after_shutdown(result, needs_post));
 
         if should_remux {
             if let Some(path) = recording_path {
                 if Path::new(&path).exists() {
-                    if let Err(e) = finalize_fragmented_mp4(&path) {
+                    if let Err(e) = finalize_mp4_faststart(&path) {
                         log::warn!("force_stop: MP4 remux failed: {e}");
                     }
                 }
@@ -286,7 +294,7 @@ impl LiveStreamManager {
 }
 
 /// Outcome of a graceful FFmpeg shutdown. Callers use this to decide
-/// whether to run the safety-net `finalize_fragmented_mp4` remux: on
+/// whether to run the safety-net `finalize_mp4_faststart` remux: on
 /// `Graceful`, FFmpeg has already run its own `+faststart` pass and the
 /// MP4 is moov-at-front; on `Forced`, we SIGKILLed before it could
 /// finish, so the file may need a remux to be playable.
@@ -297,9 +305,16 @@ enum ShutdownResult {
     Graceful,
     /// We had to SIGKILL — either the graceful signal couldn't be sent,
     /// or FFmpeg didn't exit before the timeout. The on-disk MP4 may be
-    /// in any state; callers should attempt `finalize_fragmented_mp4`
+    /// in any state; callers should attempt `finalize_mp4_faststart`
     /// as a recovery step.
     Forced,
+}
+
+/// A device recording needs a faststart remux after a graceful tee shutdown;
+/// every forced shutdown gets a best-effort recovery remux.
+fn should_finalize_after_shutdown(result: ShutdownResult, needs_post_finalize: bool) -> bool {
+    matches!(result, ShutdownResult::Forced)
+        || matches!(result, ShutdownResult::Graceful) && needs_post_finalize
 }
 
 /// Tell FFmpeg to exit cleanly and wait up to `timeout` for it to do so,
@@ -405,10 +420,6 @@ pub(super) fn summarize_stderr(tail: &StderrRing) -> String {
 }
 
 // ============================================================================
-// Helper functions
-// ============================================================================
-
-// ============================================================================
 // Disk-space guard
 // ============================================================================
 
@@ -445,9 +456,6 @@ fn get_available_bytes(_dir: &std::path::Path) -> u64 {
 fn check_disk_space(output_path: &str) -> AppResult<()> {
     let path = std::path::Path::new(output_path);
     let dir = path.parent().unwrap_or_else(|| std::path::Path::new("."));
-
-    // Create the directory now so statvfs can stat an existing path
-    let _ = std::fs::create_dir_all(dir);
 
     let available = get_available_bytes(dir);
     if available < MIN_FREE_BYTES {
@@ -492,126 +500,50 @@ fn find_available_port() -> AppResult<u16> {
 // Tauri Commands
 // ============================================================================
 
+/// Validate and canonicalize the user-selected capture destination before any
+/// manager state changes. The leaf may not exist, but its parent must.
+fn validate_capture_output(output_path: &str) -> AppResult<String> {
+    let validated = validate_parent_path(output_path)?;
+    let is_mp4 = validated
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("mp4"));
+    if !is_mp4 {
+        return Err(AppError::Validation(
+            "Live capture output must be a .mp4 file".into(),
+        ));
+    }
+    Ok(validated.to_string_lossy().to_string())
+}
+
+/// Atomically claim the manager's startup state. The process lock is acquired
+/// before the status lock everywhere the watchdog needs both, avoiding a lock
+/// order inversion while also preventing two concurrent starts.
+fn begin_capture_startup(manager: &LiveStreamManager) -> AppResult<()> {
+    let process = lock(&manager.process, "process")?;
+    if process.is_some() {
+        return Err(AppError::Validation(
+            "A live capture session is already running. Stop it first.".to_string(),
+        ));
+    }
+
+    let mut status = lock(&manager.status, "status")?;
+    if matches!(
+        *status,
+        CaptureStatus::Starting | CaptureStatus::Running | CaptureStatus::Stopping
+    ) {
+        return Err(AppError::Validation(
+            "A live capture session is already starting or running. Stop it first.".to_string(),
+        ));
+    }
+    *status = CaptureStatus::Starting;
+    Ok(())
+}
+
 /// Start a live capture session.
-///
-/// Launches FFmpeg as a child process with two outputs (native multi-output,
-/// not `-f tee` — see the in-line comment in the body for why):
-/// 1. Standard MP4 recording to `output_path` (`-movflags +faststart`, so the
-///    moov atom is relocated to the front on graceful shutdown — no extra
-///    remux pass needed in the happy path).
-/// 2. HLS segments + playlist in a temp dir, served via an internal HTTP
-///    server on a dynamic port (token-authenticated, see `start_hls_server`).
-///
-/// Returns only after FFmpeg has produced the first playlist, so hls.js never
-/// sees a 404 on its initial manifest load.
-fn is_hls_playlist_url(url_str: &str) -> bool {
-    if let Ok(parsed) = url::Url::parse(url_str) {
-        if parsed.scheme() == "http" || parsed.scheme() == "https" {
-            let path = parsed.path().to_ascii_lowercase();
-            return path.contains(".m3u8") || path.contains("manifest/hls");
-        }
-    }
-    false
-}
-
-/// True if a detected network stream belongs to YouTube — either a
-/// youtube.com / youtu.be page URL or a googlevideo.com manifest/segment URL.
-///
-/// YouTube binds its HLS manifests to the playback session (PO token / nsig),
-/// so the CDN returns `403 Forbidden` for every segment when FFmpeg fetches
-/// them directly from the captured manifest. We detect these and re-resolve a
-/// fetchable URL through yt-dlp instead.
-fn is_youtube_stream(url_str: &str) -> bool {
-    url::Url::parse(url_str)
-        .ok()
-        .and_then(|u| u.host_str().map(|h| h.to_ascii_lowercase()))
-        .map(|h| {
-            h.contains("googlevideo.com")
-                || h == "youtube.com"
-                || h.ends_with(".youtube.com")
-                || h == "youtu.be"
-        })
-        .unwrap_or(false)
-}
-
-/// Extract the YouTube video id, preferring a googlevideo manifest's
-/// `/id/<VIDEOID>.<part>` path segment, then a `v=` query param on the URL,
-/// then the same on the captured `Referer` (the watch page).
-fn youtube_video_id(url_str: &str, referer: Option<&str>) -> Option<String> {
-    let parsed = url::Url::parse(url_str).ok()?;
-
-    if let Some(segs) = parsed.path_segments() {
-        let segs: Vec<&str> = segs.collect();
-        if let Some(pos) = segs.iter().position(|s| *s == "id") {
-            if let Some(id_seg) = segs.get(pos + 1) {
-                let id = id_seg.split('.').next().unwrap_or(id_seg);
-                if !id.is_empty() {
-                    return Some(id.to_string());
-                }
-            }
-        }
-    }
-
-    if let Some((_, v)) = parsed.query_pairs().find(|(k, _)| k == "v") {
-        return Some(v.into_owned());
-    }
-
-    referer
-        .and_then(|r| url::Url::parse(r).ok())
-        .and_then(|ru| {
-            ru.query_pairs()
-                .find(|(k, _)| k == "v")
-                .map(|(_, v)| v.into_owned())
-        })
-}
-
-/// Resolve a fetchable HLS manifest URL for a YouTube live stream via yt-dlp.
-///
-/// yt-dlp performs the full player handshake (client negotiation, JS-challenge
-/// / nsig solving) and `-g` prints a manifest URL whose segments are absolute
-/// and fetchable, which we hand straight to FFmpeg — no local proxy needed.
-fn resolve_youtube_url(source_url: &str, referer: Option<&str>) -> AppResult<String> {
-    let ytdlp = get_ytdlp_path()?;
-    let video_id = youtube_video_id(source_url, referer).ok_or_else(|| {
-        AppError::Validation(
-            "Could not determine the YouTube video id from the detected stream".to_string(),
-        )
-    })?;
-    let watch_url = format!("https://www.youtube.com/watch?v={video_id}");
-    log::info!("Resolving YouTube live stream via yt-dlp: {watch_url}");
-
-    let output = Command::new(&ytdlp)
-        .args([
-            "--no-warnings",
-            "--no-playlist",
-            "--socket-timeout",
-            "20",
-            "-f",
-            "best",
-            "-g",
-            &watch_url,
-        ])
-        .output()
-        .map_err(|e| AppError::Internal(format!("Failed to run yt-dlp: {e}")))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let mut lines: Vec<&str> = stderr.lines().filter(|l| !l.trim().is_empty()).collect();
-        let tail = lines.split_off(lines.len().saturating_sub(4)).join("; ");
-        return Err(AppError::Internal(format!(
-            "yt-dlp could not resolve the YouTube stream: {tail}"
-        )));
-    }
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    stdout
-        .lines()
-        .map(str::trim)
-        .find(|l| l.starts_with("http"))
-        .map(str::to_string)
-        .ok_or_else(|| AppError::Internal("yt-dlp returned no stream URL".to_string()))
-}
-
+/// This public IPC boundary owns validation and the manager state transition.
+/// `start_live_capture_inner` owns source preparation and process startup. Any
+/// error crossing this boundary triggers the same complete rollback.
 #[tauri::command]
 #[specta]
 pub async fn start_live_capture(
@@ -620,41 +552,28 @@ pub async fn start_live_capture(
     manager: tauri::State<'_, LiveStreamManager>,
     app: tauri::AppHandle,
 ) -> AppResult<LiveCaptureSession> {
-    // Ensure no existing capture is running
-    if lock(&manager.process, "process")?.is_some() {
-        return Err(AppError::Validation(
-            "A live capture session is already running. Stop it first.".to_string(),
-        ));
+    let output_path = validate_capture_output(&output_path)?;
+    check_disk_space(&output_path)?;
+    begin_capture_startup(&manager)?;
+
+    match start_live_capture_inner(source, output_path, &manager, app) {
+        Ok(session) => Ok(session),
+        Err(error) => {
+            log::error!("Live capture startup failed: {error}");
+            rollback_startup(&manager);
+            Err(error)
+        }
     }
+}
 
-    // Validate the destination before doing anything else: the parent
-    // directory must exist and be canonicalisable, and the leaf must be a
-    // `.mp4` file. This prevents a malicious IPC caller from coercing
-    // FFmpeg into writing over arbitrary system files (e.g.
-    // `~/.ssh/authorized_keys`) via the `tee` muxer.
-    let validated = validate_parent_path(&output_path)?;
-    let output_ext = validated
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|s| s.to_ascii_lowercase());
-    if output_ext.as_deref() != Some("mp4") {
-        return Err(AppError::Validation(
-            "Live capture output must be a .mp4 file".into(),
-        ));
-    }
-    // Shadow `output_path` with the canonical form so the rest of the
-    // function (FFmpeg `tee` muxer string, recording_path persistence, etc.)
-    // operates on a verified path.
-    let output_path = validated.to_string_lossy().to_string();
-
-    *lock(&manager.status, "status")? = CaptureStatus::Starting;
-
-    // Fail fast if there isn't enough disk space before spawning FFmpeg
-    if let Err(e) = check_disk_space(&output_path) {
-        *lock(&manager.status, "status")? = CaptureStatus::Idle;
-        return Err(e);
-    }
-
+/// Prepare the source, HLS relay and FFmpeg candidates after the command
+/// boundary has claimed `CaptureStatus::Starting`.
+fn start_live_capture_inner(
+    source: CaptureSource,
+    output_path: String,
+    manager: &LiveStreamManager,
+    app: tauri::AppHandle,
+) -> AppResult<LiveCaptureSession> {
     // Shut down any previous HLS server and clean up its temp dir before starting a new session.
     *lock(&manager.server_shutdown, "shutdown")? = true;
     thread::sleep(Duration::from_millis(150)); // let old server thread notice
@@ -670,6 +589,7 @@ pub async fn start_live_capture(
 
     // Create temp directory for HLS segments
     let hls_dir = create_hls_temp_dir()?;
+    *lock(&manager.current_hls_dir, "hls_dir")? = Some(hls_dir.clone());
     let hls_m3u8 = hls_dir.join("live.m3u8");
     let hls_seg_pattern = hls_dir.join("seg%05d.ts");
 
@@ -677,20 +597,6 @@ pub async fn start_live_capture(
     let token = uuid::Uuid::new_v4().to_string().replace('-', "");
     let hls_url = format!("http://127.0.0.1:{port}/live.m3u8?token={token}");
     *lock(&manager.hls_token, "hls_token")? = Some(token.clone());
-
-    // Ensure the output directory exists (frontend may target ~/Desktop/LiveCaptures/)
-    if let Some(parent) = Path::new(&output_path).parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| AppError::Internal(format!("Failed to create output directory: {e}")))?;
-    }
-
-    // Touch the output file so that backend validation checks (like create_project) don't fail parsing.
-    // FFmpeg is invoked with -y so it will seamlessly overwrite this file.
-    if let Err(e) = File::create(&output_path) {
-        return Err(AppError::Internal(format!(
-            "Failed to touch output recording file: {e}"
-        )));
-    }
 
     // YouTube live streams: the captured manifest is player-session-bound and
     // the CDN 403s its segments when FFmpeg fetches them directly. Re-resolve to
@@ -703,11 +609,7 @@ pub async fn start_live_capture(
                 .as_ref()
                 .and_then(|h| h.get("Referer"))
                 .map(String::as_str);
-            let resolved = resolve_youtube_url(&url, referer).inspect_err(|_| {
-                if let Ok(mut s) = manager.status.lock() {
-                    *s = CaptureStatus::Idle;
-                }
-            })?;
+            let resolved = resolve_youtube_url(&url, referer)?;
             log::info!("YouTube live resolved via yt-dlp; bypassing HLS proxy");
             youtube_direct = true;
             CaptureSource::NetworkStream {
@@ -751,11 +653,7 @@ pub async fn start_live_capture(
         CaptureSource::LocalDevice { device_id } => {
             #[cfg(target_os = "macos")]
             {
-                let resolved = resolve_macos_device_index(device_id).inspect_err(|_| {
-                    if let Ok(mut s) = manager.status.lock() {
-                        *s = CaptureStatus::Idle;
-                    }
-                })?;
+                let resolved = resolve_macos_device_index(device_id)?;
                 log::info!("Resolved camera '{device_id}' -> AVFoundation index '{resolved}'");
                 build_device_input_args(&resolved)
             }
@@ -785,13 +683,6 @@ pub async fn start_live_capture(
         }
     };
 
-    let mut cmd = Command::new(&ffmpeg);
-    cmd.arg("-y"); // overwrite
-
-    for arg in &input_args {
-        cmd.arg(arg);
-    }
-
     // Output topology depends on the source — see comment per branch.
     //
     // The HLS sub-muxer always writes 1-second segments aligned to a
@@ -813,124 +704,89 @@ pub async fn start_live_capture(
         CaptureSource::NetworkStream { .. } => false,
     };
 
-    // Helper: emit `-map 0:v:0?` plus the audio map (if any) onto `cmd`.
-    // Centralising this keeps both branches honest about which streams
-    // are being routed to each output muxer.
-    let apply_stream_maps = |cmd: &mut Command| {
-        cmd.args(["-map", "0:v:0?"]);
-        if let Some(am) = &audio_map {
-            cmd.args(["-map", am]);
+    let encoder_plan: Vec<Option<EncoderCandidate>> = match &source {
+        CaptureSource::LocalDevice { .. } => {
+            live_encoder_candidates()?.into_iter().map(Some).collect()
         }
+        CaptureSource::NetworkStream { .. } => vec![None],
     };
 
-    match &source {
-        CaptureSource::LocalDevice { .. } => {
-            // **Device path: `-f tee` so the hardware encoder runs once
-            // and fans out to MP4 + HLS sub-muxers.** Multi-output
-            // would force two independent encoder invocations — on
-            // older Intel Macs with a single H.264 hardware slot one
-            // would fall back to libx264 software and double per-frame
-            // CPU.
-            //
-            // Trade-offs of tee vs multi-output here:
-            //   - MP4 sub-muxer is plain (no `+faststart`). FFmpeg's
-            //     tee AVIOContext doesn't support the seek-back pass
-            //     the faststart flag would require; trying it
-            //     produces a 0-byte MP4 (observed bug). Instead we
-            //     write moov-at-end and run our own remux pass on
-            //     graceful close, which is cheap (`-c copy`).
-            //   - Shutdown is faster because FFmpeg doesn't do its own
-            //     faststart pass — moov-at-end means "flush mdat,
-            //     write moov, close".
-            apply_stream_maps(&mut cmd);
-            for arg in &get_hw_encoder_args() {
-                cmd.arg(arg);
+    // Construct each attempt from scratch. Local devices get one candidate
+    // at a time so a compiled-but-unusable hardware wrapper can fail during
+    // real initialization without preventing a software fallback. Network
+    // streams remain stream-copy and therefore have a single attempt.
+    let build_command = |candidate: Option<&EncoderCandidate>| -> Command {
+        let mut cmd = Command::new(&ffmpeg);
+        cmd.arg("-y");
+        cmd.args(&input_args);
+
+        let apply_stream_maps = |cmd: &mut Command| {
+            cmd.args(["-map", "0:v:0?"]);
+            if let Some(am) = &audio_map {
+                cmd.args(["-map", am]);
             }
-            // Only emit `-c:a` when there's actually an audio stream to
-            // encode — passing it without a mapped audio input makes
-            // FFmpeg complain about an option with no matching stream.
-            if audio_map.is_some() {
-                cmd.args(["-c:a", "aac", "-b:a", "128k"]);
-            }
-            cmd.arg("-f").arg("tee");
-            let mp4_path = output_path.replace('\\', "/");
-            cmd.arg(format!("[f=mp4]{mp4_path}|{hls_sub_args}"));
-        }
-        CaptureSource::NetworkStream { .. } => {
-            // **Network path: native multi-output.** `-c copy` for the
-            // video stream means there's no encoder to share, so the
-            // two outputs cost essentially the same as one (both are
-            // remux). Multi-output lets us use `-movflags +faststart`
-            // on the MP4 muxer — FFmpeg does the moov-relocation pass
-            // internally on graceful close and we skip the post-step.
-            //
-            // Each block restates `-map` and codec args because FFmpeg
-            // option scoping is "applies to the next output URL".
-            let has_audio = audio_map.is_some();
-            let apply_codec_args = |cmd: &mut Command| {
-                cmd.args(["-c:v", "copy"]);
-                if has_audio {
-                    cmd.args(["-c:a", "aac"]);
+        };
+
+        match &source {
+            CaptureSource::LocalDevice { .. } => {
+                // Encode once and fan out to MP4 + HLS. The MP4 is finalized
+                // after capture because tee cannot perform faststart safely.
+                apply_stream_maps(&mut cmd);
+                let candidate = candidate.expect("local capture requires an encoder candidate");
+                cmd.args(&candidate.args);
+                if audio_map.is_some() {
+                    cmd.args(["-c:a", "aac", "-b:a", "128k"]);
                 }
-            };
+                cmd.arg("-f").arg("tee");
+                let mp4_path = output_path.replace('\\', "/");
+                cmd.arg(format!("[f=mp4]{mp4_path}|{hls_sub_args}"));
+            }
+            CaptureSource::NetworkStream { .. } => {
+                let has_audio = audio_map.is_some();
+                let apply_codec_args = |cmd: &mut Command| {
+                    cmd.args(["-c:v", "copy"]);
+                    if has_audio {
+                        cmd.args(["-c:a", "aac"]);
+                    }
+                };
 
-            apply_stream_maps(&mut cmd);
-            apply_codec_args(&mut cmd);
-            cmd.args(["-f", "mp4", "-movflags", "+faststart"]);
-            cmd.arg(&output_path);
+                apply_stream_maps(&mut cmd);
+                apply_codec_args(&mut cmd);
+                cmd.args(["-f", "mp4", "-movflags", "+faststart"]);
+                cmd.arg(&output_path);
 
-            apply_stream_maps(&mut cmd);
-            apply_codec_args(&mut cmd);
-            cmd.args([
-                "-f",
-                "hls",
-                "-hls_time",
-                "1",
-                "-hls_list_size",
-                "0",
-                "-hls_flags",
-                "independent_segments",
-                "-hls_segment_filename",
-                &seg_str,
-            ]);
-            cmd.arg(&m3u8_str);
+                apply_stream_maps(&mut cmd);
+                apply_codec_args(&mut cmd);
+                cmd.args([
+                    "-f",
+                    "hls",
+                    "-hls_time",
+                    "1",
+                    "-hls_list_size",
+                    "0",
+                    "-hls_flags",
+                    "independent_segments",
+                    "-hls_segment_filename",
+                    &seg_str,
+                ]);
+                cmd.arg(&m3u8_str);
+            }
         }
-    }
 
-    cmd.stdin(Stdio::piped());
-    cmd.stdout(Stdio::null());
-    cmd.stderr(Stdio::piped());
+        cmd.stdin(Stdio::piped());
+        cmd.stdout(Stdio::null());
+        cmd.stderr(Stdio::piped());
+        cmd
+    };
 
-    // Redact `user:pass@host` userinfo before logging — RTSP / HTTP / RTMP
-    // network sources may carry credentials and the log file is persisted
-    // on disk.
-    log::info!(
-        "Starting FFmpeg live capture: {}",
-        redact_url_userinfo(&format!("{cmd:?}"))
-    );
+    // Publish stable session metadata before starting the server and before
+    // readiness polling. The attempt cleanup deliberately keeps these values
+    // so the same token/URL can survive a hardware-to-software retry.
+    *lock(&manager.current_recording_path, "recording_path")? = Some(output_path.clone());
+    *lock(&manager.needs_post_finalize, "needs_post_finalize")? = needs_post_finalize;
 
-    let mut child = cmd.spawn().map_err(|e| {
-        log::error!("Failed to spawn FFmpeg: {e}");
-        if let Ok(mut s) = manager.status.lock() {
-            *s = CaptureStatus::Error {
-                message: e.to_string(),
-            };
-        }
-        AppError::Internal(format!("Failed to start FFmpeg: {e}"))
-    })?;
-
-    // Publish the PID so the atexit hook can SIGKILL it if the app quits
-    // through a path that skips LiveStreamManager::force_stop (see the
-    // DBP_FFMPEG_PID docstring for why this matters on macOS).
-    DBP_FFMPEG_PID.store(child.id() as i32, Ordering::SeqCst);
-
-    // Start draining stderr IMMEDIATELY so its pipe never fills and so we
-    // capture diagnostics even for a process that dies during startup.
-    if let Some(stderr) = child.stderr.take() {
-        drain_stderr(stderr, Arc::clone(&manager.stderr_tail));
-    }
-
-    // Start the HLS file server (keeps running even after recording stops for DVR seeking)
+    // The server must be available before a proxied network HLS input starts.
+    // It also remains stable across local-device encoder retries.
     start_hls_server(
         port,
         hls_dir.clone(),
@@ -939,24 +795,54 @@ pub async fn start_live_capture(
         Arc::clone(&manager.proxy_params),
     );
 
-    // Persist state BEFORE waiting so wait_for_m3u8 can see the child via the manager.
-    let hls_dir_for_wait = hls_dir.clone();
-    *lock(&manager.process, "process")? = Some(child);
-    *lock(&manager.current_recording_path, "recording_path")? = Some(output_path.clone());
-    *lock(&manager.current_hls_dir, "hls_dir")? = Some(hls_dir);
-    *lock(&manager.needs_post_finalize, "needs_post_finalize")? = needs_post_finalize;
+    let mut startup_error: Option<AppError> = None;
+    let selected_encoder = 'attempts: {
+        for candidate in &encoder_plan {
+            let attempt_name = candidate
+                .as_ref()
+                .map(EncoderCandidate::name)
+                .unwrap_or("stream-copy");
+            let hardware = candidate
+                .as_ref()
+                .is_some_and(|value| value.kind.is_hardware());
+            log::info!("Trying live capture encoder: {attempt_name} (hardware={hardware})");
 
-    // Wait for FFmpeg to produce the first playable segment. If it fails, roll back state.
-    if let Err(e) = wait_for_m3u8(
-        &hls_m3u8,
-        &hls_dir_for_wait,
-        &manager.process,
-        &manager.stderr_tail,
-    ) {
-        log::error!("Live capture startup failed: {e}");
-        rollback_startup(&manager);
-        return Err(e);
-    }
+            let mut cmd = build_command(candidate.as_ref());
+            log::info!(
+                "Starting FFmpeg live capture: {}",
+                redact_url_userinfo(&format!("{cmd:?}"))
+            );
+
+            let mut child = match cmd.spawn() {
+                Ok(child) => child,
+                Err(error) => {
+                    log::warn!("Live encoder {attempt_name} could not spawn FFmpeg: {error}");
+                    cleanup_failed_live_attempt(manager, &hls_dir, &output_path);
+                    startup_error = Some(AppError::Internal(format!(
+                        "Failed to start FFmpeg with {attempt_name}: {error}"
+                    )));
+                    continue;
+                }
+            };
+
+            DBP_FFMPEG_PID.store(child.id() as i32, Ordering::SeqCst);
+            if let Some(stderr) = child.stderr.take() {
+                drain_stderr(stderr, Arc::clone(&manager.stderr_tail));
+            }
+            *lock(&manager.process, "process")? = Some(child);
+
+            match wait_for_m3u8(&hls_m3u8, &hls_dir, &manager.process, &manager.stderr_tail) {
+                Ok(()) => break 'attempts attempt_name,
+                Err(error) => {
+                    log::warn!("Live encoder {attempt_name} failed before readiness: {error}");
+                    cleanup_failed_live_attempt(manager, &hls_dir, &output_path);
+                    startup_error = Some(error);
+                }
+            }
+        }
+        let error = startup_error.expect("every failed FFmpeg attempt records its error");
+        return Err(error);
+    };
 
     *lock(&manager.status, "status")? = CaptureStatus::Running;
 
@@ -968,7 +854,10 @@ pub async fn start_live_capture(
         app,
     );
 
-    log::info!("Live capture started — recording to: {output_path}, HLS on {hls_url}");
+    log::info!(
+        "Live capture started with {} — recording to: {output_path}, HLS on {hls_url}",
+        selected_encoder
+    );
 
     Ok(LiveCaptureSession {
         hls_url,
@@ -976,16 +865,41 @@ pub async fn start_live_capture(
     })
 }
 
+/// Fully release one failed startup attempt while preserving the session's
+/// HLS server, token, and stable URL for the next encoder candidate.
+fn cleanup_failed_live_attempt(manager: &LiveStreamManager, hls_dir: &Path, output_path: &str) {
+    DBP_FFMPEG_PID.store(0, Ordering::SeqCst);
+
+    // Killing and reaping before deleting outputs is what releases the camera
+    // handle and prevents the next FFmpeg process from racing the old writer.
+    if let Ok(mut process) = manager.process.lock() {
+        if let Some(mut child) = process.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+
+    let _ = std::fs::remove_file(output_path);
+    if let Ok(entries) = std::fs::read_dir(hls_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                let _ = std::fs::remove_dir_all(path);
+            } else {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
+    if let Ok(mut tail) = manager.stderr_tail.lock() {
+        tail.clear();
+    }
+}
+
 /// Tear down any partially-initialized session state after a startup failure.
 /// Never panics — best-effort cleanup under lock poisoning.
 ///
-/// Also deletes the 0-byte MP4 stub that `start_live_capture` touched
-/// before spawning FFmpeg. Without this, every failed startup leaves an
-/// empty file in the project directory — and if the frontend has
-/// already mkdir'd the project folder, the user ends up staring at a
-/// 0-byte `live_*.mp4` they can't play and don't know where it came
-/// from. Only delete on the failure path: a successful startup leaves
-/// the file alone so FFmpeg can fragment-write into it.
+/// Also deletes an unusably small MP4 that FFmpeg may have created before
+/// failing. Larger partial recordings are preserved for potential recovery.
 fn rollback_startup(manager: &LiveStreamManager) {
     DBP_FFMPEG_PID.store(0, Ordering::SeqCst);
 
@@ -1016,6 +930,12 @@ fn rollback_startup(manager: &LiveStreamManager) {
     if let Ok(mut t) = manager.hls_token.lock() {
         *t = None;
     }
+    if let Ok(mut proxy) = manager.proxy_params.lock() {
+        *proxy = None;
+    }
+    if let Ok(mut tail) = manager.stderr_tail.lock() {
+        tail.clear();
+    }
     if let Ok(mut sh) = manager.server_shutdown.lock() {
         *sh = true;
     }
@@ -1026,13 +946,9 @@ fn rollback_startup(manager: &LiveStreamManager) {
         *npf = false;
     }
 
-    // Remove the 0-byte (or tiny) stub that `File::create` touched. We
-    // guard on size to avoid clobbering anything FFmpeg may have managed
-    // to write before dying — `MIN_USEFUL_MP4_BYTES` from the watchdog
-    // path applies here too: anything under one fmp4 fragment header is
-    // unusable and not worth keeping.
+    // Guard on size to avoid clobbering anything FFmpeg may have managed to
+    // write before dying. Anything under one fMP4 fragment header is unusable.
     if let Some(path) = touched_path {
-        const MIN_USEFUL_MP4_BYTES: u64 = 4 * 1024;
         if let Ok(meta) = std::fs::metadata(&path) {
             if meta.len() < MIN_USEFUL_MP4_BYTES {
                 let _ = std::fs::remove_file(&path);
@@ -1103,7 +1019,7 @@ pub async fn stop_live_capture(manager: tauri::State<'_, LiveStreamManager>) -> 
     // flush mdat, write moov, and — for the network path — do its own
     // `+faststart` seek-back pass.
     log::info!("Sending graceful shutdown signal to FFmpeg...");
-    let shutdown_result = shutdown_ffmpeg_with_grace(&mut child, Duration::from_secs(10));
+    let shutdown_result = shutdown_ffmpeg_with_grace(&mut child, CAPTURE_STOP_TIMEOUT);
 
     // Clear process state (HLS server and dir intentionally kept for DVR)
     *lock(&manager.current_recording_path, "recording_path")? = None;
@@ -1117,10 +1033,8 @@ pub async fn stop_live_capture(manager: tauri::State<'_, LiveStreamManager>) -> 
     //     a seek-back pass), OR
     //   - we SIGKILLed FFmpeg mid-shutdown on the network path, so
     //     its own `+faststart` pass didn't get to finish.
-    let should_remux = matches!(shutdown_result, ShutdownResult::Graceful) && needs_post
-        || matches!(shutdown_result, ShutdownResult::Forced);
-    if should_remux {
-        if let Err(e) = finalize_fragmented_mp4(&recording_path) {
+    if should_finalize_after_shutdown(shutdown_result, needs_post) {
+        if let Err(e) = finalize_mp4_faststart(&recording_path) {
             log::warn!("stop_live_capture: MP4 remux failed: {e}");
         }
     }
@@ -1140,11 +1054,9 @@ pub async fn stop_live_capture(manager: tauri::State<'_, LiveStreamManager>) -> 
 /// rename, so any concurrent reader either sees the old file or the new
 /// finalized one — never a half-written copy.
 ///
-/// Name kept as `finalize_fragmented_mp4` for historical continuity in
-/// log lines and call sites; the actual operation no longer requires
-/// the input to be a fragmented MP4 — `-c copy -movflags +faststart`
+/// The input does not need to be fragmented; `-c copy -movflags +faststart`
 /// works on any well-formed MP4.
-fn finalize_fragmented_mp4(path: &str) -> AppResult<()> {
+fn finalize_mp4_faststart(path: &str) -> AppResult<()> {
     let ffmpeg = get_ffmpeg_path()?;
     let src = PathBuf::from(path);
 
@@ -1211,7 +1123,7 @@ fn finalize_fragmented_mp4(path: &str) -> AppResult<()> {
 ///   1. Emits a `live-capture-interrupted` Tauri event to the frontend
 ///      with a stderr summary so the user / auto-reconnect sees why.
 ///   2. Updates manager status to `Error`.
-///   3. Tries `finalize_fragmented_mp4` on the recording — FFmpeg's own
+///   3. Tries `finalize_mp4_faststart` on the recording — FFmpeg's own
 ///      `+faststart` pass almost certainly didn't run on a crash, so the
 ///      MP4 may be moov-at-end (recoverable) or truncated (not).
 ///   4. Deletes the file outright if it's below `MIN_USEFUL_MP4_BYTES`
@@ -1298,7 +1210,6 @@ fn spawn_watchdog(
                             // forces reconnect to recreate the file from
                             // a clean state and avoids the "project mp4
                             // is 0 bytes" surprise the user reported.
-                            const MIN_USEFUL_MP4_BYTES: u64 = 4 * 1024;
                             let file_len = std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
                             if file_len < MIN_USEFUL_MP4_BYTES {
                                 log::warn!(
@@ -1314,7 +1225,7 @@ fn spawn_watchdog(
                                 // truncated mid-write. Try to recover via a
                                 // remux pass; if it fails, the file stays as
                                 // whatever FFmpeg left behind.
-                                if let Err(e) = finalize_fragmented_mp4(&path) {
+                                if let Err(e) = finalize_mp4_faststart(&path) {
                                     log::warn!(
                                         "Watchdog: MP4 remux after crash failed for {path:?}: \
                                          {e} (file remains as-is)"
@@ -1414,7 +1325,7 @@ impl LivePreviewManager {
         }
         if let Ok(mut process) = self.process.lock() {
             if let Some(mut child) = process.take() {
-                shutdown_ffmpeg_with_grace(&mut child, Duration::from_secs(2));
+                shutdown_ffmpeg_with_grace(&mut child, PREVIEW_STOP_TIMEOUT);
             }
         }
         if let Ok(mut hls_dir) = self.current_hls_dir.lock() {
@@ -1424,6 +1335,9 @@ impl LivePreviewManager {
         }
         if let Ok(mut token) = self.hls_token.lock() {
             *token = None;
+        }
+        if let Ok(mut tail) = self.stderr_tail.lock() {
+            tail.clear();
         }
     }
 }
@@ -1588,6 +1502,86 @@ mod tests {
         // Ensure we can bind to it (it was released)
         let listener = TcpListener::bind(format!("127.0.0.1:{port}"));
         assert!(listener.is_ok(), "Should be able to bind to the found port");
+    }
+
+    #[test]
+    fn failed_live_attempt_removes_partial_files_but_keeps_session_identity() {
+        let manager = LiveStreamManager::new();
+        let base = std::env::temp_dir().join(format!(
+            "dbp_live_retry_test_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&base).unwrap();
+        let output = base.join("capture.mp4");
+        let hls_dir = base.join("hls");
+        std::fs::create_dir_all(&hls_dir).unwrap();
+        std::fs::write(&output, b"partial mp4").unwrap();
+        std::fs::write(hls_dir.join("live.m3u8"), b"partial playlist").unwrap();
+        std::fs::write(hls_dir.join("seg00000.ts"), b"partial segment").unwrap();
+
+        *manager.current_recording_path.lock().unwrap() =
+            Some(output.to_string_lossy().to_string());
+        *manager.current_hls_dir.lock().unwrap() = Some(hls_dir.clone());
+        *manager.hls_token.lock().unwrap() = Some("stable-token".into());
+        manager
+            .stderr_tail
+            .lock()
+            .unwrap()
+            .push_back("old failure".into());
+
+        cleanup_failed_live_attempt(&manager, &hls_dir, &output.to_string_lossy());
+
+        assert!(!output.exists());
+        assert_eq!(std::fs::read_dir(&hls_dir).unwrap().count(), 0);
+        assert!(manager.process.lock().unwrap().is_none());
+        assert!(manager.stderr_tail.lock().unwrap().is_empty());
+        assert_eq!(
+            manager.hls_token.lock().unwrap().as_deref(),
+            Some("stable-token")
+        );
+        assert_eq!(
+            manager.current_hls_dir.lock().unwrap().as_ref(),
+            Some(&hls_dir)
+        );
+
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn startup_rollback_clears_all_session_owned_state() {
+        let manager = LiveStreamManager::new();
+        let hls_dir = std::env::temp_dir().join(format!(
+            "dbp_live_rollback_test_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&hls_dir).unwrap();
+
+        *manager.current_hls_dir.lock().unwrap() = Some(hls_dir.clone());
+        *manager.hls_token.lock().unwrap() = Some("token".into());
+        *manager.proxy_params.lock().unwrap() = Some(ProxyParams {
+            remote_url: "https://example.test/live.m3u8".into(),
+            headers: HashMap::new(),
+            port: 1234,
+            token: "token".into(),
+        });
+        manager
+            .stderr_tail
+            .lock()
+            .unwrap()
+            .push_back("error".into());
+        *manager.status.lock().unwrap() = CaptureStatus::Starting;
+
+        rollback_startup(&manager);
+
+        assert!(!hls_dir.exists());
+        assert!(manager.current_hls_dir.lock().unwrap().is_none());
+        assert!(manager.hls_token.lock().unwrap().is_none());
+        assert!(manager.proxy_params.lock().unwrap().is_none());
+        assert!(manager.stderr_tail.lock().unwrap().is_empty());
+        assert!(matches!(
+            *manager.status.lock().unwrap(),
+            CaptureStatus::Idle
+        ));
     }
 
     #[test]
@@ -1865,121 +1859,50 @@ mod tests {
     }
 
     #[test]
+    fn capture_startup_claim_rejects_a_second_start() {
+        let manager = LiveStreamManager::new();
+        begin_capture_startup(&manager).expect("first startup should claim the manager");
+
+        let error = begin_capture_startup(&manager).expect_err("second startup must be rejected");
+        assert!(error.to_string().contains("already starting or running"));
+    }
+
+    #[test]
+    fn shutdown_finalization_policy_covers_tee_and_forced_exit() {
+        assert!(should_finalize_after_shutdown(
+            ShutdownResult::Graceful,
+            true
+        ));
+        assert!(!should_finalize_after_shutdown(
+            ShutdownResult::Graceful,
+            false
+        ));
+        assert!(should_finalize_after_shutdown(
+            ShutdownResult::Forced,
+            false
+        ));
+    }
+
+    #[test]
+    fn capture_output_validation_requires_mp4_in_existing_parent() {
+        let base = std::env::temp_dir().join(format!(
+            "dbp_live_output_test_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&base).unwrap();
+
+        assert!(validate_capture_output(&base.join("capture.MP4").to_string_lossy()).is_ok());
+        assert!(validate_capture_output(&base.join("capture.mov").to_string_lossy()).is_err());
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
     fn test_build_device_no_resolution_forced() {
         // Verify we don't force 1920x1080 anymore
         let (args, _) = build_device_input_args("0");
         assert!(
             !args.contains(&"1920x1080".to_string()),
             "Should not hardcode resolution — let device auto-negotiate"
-        );
-    }
-
-    // Tests for `is_desk_view_camera` moved into live/devices.rs.
-
-    #[test]
-    fn test_rewrite_playlist_appends_token_to_segments() {
-        let playlist = concat!(
-            "#EXTM3U\n",
-            "#EXT-X-VERSION:3\n",
-            "#EXTINF:2.000000,\n",
-            "seg00000.ts\n",
-            "#EXTINF:2.000000,\n",
-            "seg00001.ts\n",
-        );
-        let rewritten = rewrite_playlist_with_token(playlist, "abc123");
-        assert!(rewritten.contains("seg00000.ts?token=abc123"));
-        assert!(rewritten.contains("seg00001.ts?token=abc123"));
-        // Comments and tags must be preserved untouched
-        assert!(rewritten.contains("#EXTM3U\n"));
-        assert!(rewritten.contains("#EXTINF:2.000000,\n"));
-    }
-
-    #[test]
-    fn test_rewrite_playlist_preserves_crlf_endings() {
-        let playlist = "#EXTM3U\r\nseg00000.ts\r\n";
-        let rewritten = rewrite_playlist_with_token(playlist, "xyz");
-        // Token lands BEFORE the \r\n, not between CR and LF.
-        assert!(rewritten.contains("seg00000.ts?token=xyz\r\n"));
-    }
-
-    #[test]
-    fn test_rewrite_playlist_uses_ampersand_when_query_exists() {
-        let playlist = "#EXTM3U\nseg00000.ts?foo=1\n";
-        let rewritten = rewrite_playlist_with_token(playlist, "tok");
-        assert!(rewritten.contains("seg00000.ts?foo=1&token=tok"));
-    }
-
-    #[test]
-    fn test_hw_encoder_args_force_keyframes_for_hls_alignment() {
-        // Regression guard: -keyint_min / -sc_threshold are libx264-only and
-        // silently ignored by videotoolbox / nvenc. We rely on
-        // -force_key_frames to align IDR frames with HLS segment boundaries.
-        //
-        // We force an IDR every 1 second to match `hls_time=1`, which is the
-        // segment duration we picked to keep live latency around 2-3 s.
-        let args = get_hw_encoder_args();
-        assert!(
-            args.contains(&"-force_key_frames".to_string()),
-            "encoder args must force keyframes for HLS independent_segments"
-        );
-        assert!(
-            args.iter().any(|a| a.starts_with("expr:gte(t,n_forced)")),
-            "force_key_frames must use 1-second expr matching hls_time=1"
-        );
-        // GOP must match too — without -g 30 a clever encoder is free to skip
-        // mid-second I-frames between our forced ones.
-        let g_idx = args.iter().position(|a| a == "-g").expect("must set -g");
-        assert_eq!(
-            args[g_idx + 1],
-            "30",
-            "GOP must be 30 (1-second at 30fps) for hls_time=1"
-        );
-        assert!(
-            args.contains(&"-pix_fmt".to_string()) && args.contains(&"yuv420p".to_string()),
-            "yuv420p is required for WebView H.264 decode"
-        );
-    }
-
-    #[test]
-    fn test_hw_encoder_args_force_square_pixels_and_even_dims() {
-        // Regression guard for the "stretched/zoomed live preview" bug —
-        // capture cards (esp. dshow on Windows) advertise non-square SAR
-        // which makes hls.js render the stream distorted unless we rewrite
-        // SAR to 1:1 in the encoder. The scale filter also pins dims to even
-        // numbers (H.264 requires it).
-        let args = get_hw_encoder_args();
-        let vf_idx = args
-            .iter()
-            .position(|a| a == "-vf")
-            .expect("encoder args must include -vf for setsar normalisation");
-        let vf_value = &args[vf_idx + 1];
-        assert!(
-            vf_value.contains("setsar=1"),
-            "video filter must include setsar=1, got: {vf_value}"
-        );
-        assert!(
-            vf_value.contains("trunc"),
-            "video filter must round dims to even via trunc(...)*2, got: {vf_value}"
-        );
-    }
-
-    #[test]
-    fn test_hw_encoder_args_have_rate_control_ceiling() {
-        // Regression guard: live capture must cap peak bitrate so HLS
-        // segments stay predictable. Without -maxrate/-bufsize the encoder
-        // can briefly spike to 20 Mbps+ on scene changes and stall hls.js.
-        let args = get_hw_encoder_args();
-        assert!(
-            args.contains(&"-b:v".to_string()),
-            "missing -b:v target bitrate"
-        );
-        assert!(
-            args.contains(&"-maxrate".to_string()),
-            "missing -maxrate ceiling"
-        );
-        assert!(
-            args.contains(&"-bufsize".to_string()),
-            "missing -bufsize VBV buffer"
         );
     }
 
@@ -2013,54 +1936,5 @@ mod tests {
         let found = find_first_ready_segment(&m3u8, &tmp, 1024).expect("segment should be ready");
         assert!(found.ends_with("seg00000.ts"));
         let _ = std::fs::remove_dir_all(&tmp);
-    }
-
-    // Tests for `extract_token` moved to live/hls_server.rs with the
-    // function itself.
-
-    #[test]
-    fn test_is_youtube_stream_matches_google_and_youtube_hosts() {
-        // googlevideo manifest (what the Web Player hook captures) and the
-        // youtube page hosts must all route to the yt-dlp resolver.
-        assert!(is_youtube_stream(
-            "https://manifest.googlevideo.com/api/manifest/hls_playlist/expire/1/id/abc.2/itag/91/playlist/index.m3u8"
-        ));
-        assert!(is_youtube_stream(
-            "https://rr1---sn-h0jeln7l.googlevideo.com/videoplayback/id/abc.2/itag/91/file/seg.ts"
-        ));
-        assert!(is_youtube_stream("https://www.youtube.com/watch?v=abc"));
-        assert!(is_youtube_stream("https://m.youtube.com/watch?v=abc"));
-        assert!(is_youtube_stream("https://youtu.be/abc"));
-        // Unrelated CDNs must NOT be diverted to yt-dlp.
-        assert!(!is_youtube_stream("https://cdn.example.com/live.m3u8"));
-        assert!(!is_youtube_stream(
-            "https://notyoutube.com.evil.example/live.m3u8"
-        ));
-    }
-
-    #[test]
-    fn test_youtube_video_id_prefers_googlevideo_id_segment() {
-        // The `/id/<VIDEOID>.<part>` path segment is the most reliable source
-        // — the `.2` stream-part suffix must be stripped.
-        let url = "https://manifest.googlevideo.com/api/manifest/hls_playlist/expire/1/id/ogFlhfQD2KE.2/itag/91/playlist/index.m3u8";
-        assert_eq!(youtube_video_id(url, None).as_deref(), Some("ogFlhfQD2KE"));
-    }
-
-    #[test]
-    fn test_youtube_video_id_falls_back_to_referer_v_param() {
-        // When the source URL carries no `/id/` segment (e.g. a bare watch
-        // URL was captured), fall back to the `v=` param on URL then Referer.
-        assert_eq!(
-            youtube_video_id("https://www.youtube.com/watch?v=ogFlhfQD2KE", None).as_deref(),
-            Some("ogFlhfQD2KE")
-        );
-        assert_eq!(
-            youtube_video_id(
-                "https://example.com/no-id-here.m3u8",
-                Some("https://m.youtube.com/watch?v=fromReferer")
-            )
-            .as_deref(),
-            Some("fromReferer")
-        );
     }
 }

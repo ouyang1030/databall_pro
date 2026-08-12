@@ -16,6 +16,9 @@
 //!   the overlay pass runs on the concatenated base. Audio is re-encoded
 //!   (stream copy is impossible across the silence inserts).
 
+use crate::commands::ffmpeg_encoder::{
+    offline_encoder_candidates, publish_output, EncoderCandidate, OfflineEncodeJob,
+};
 use crate::commands::video::get_ffmpeg_path;
 use crate::error::{AppError, AppResult};
 use crate::utils::path::{validate_parent_path, validate_path};
@@ -38,6 +41,7 @@ const MAX_BATCH_BYTES: usize = 64 * 1024 * 1024;
 const MAX_EXPORT_DURATION_SEC: f64 = 6.0 * 60.0 * 60.0;
 const MAX_EXPORT_FRAMES: f64 = 1_000_000.0;
 const MIN_EXPORT_FREE_BYTES: u64 = 1024 * 1024 * 1024;
+const BURN_IN_ENCODER_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, Copy, serde::Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -53,6 +57,14 @@ impl BurnInQualityPreset {
             Self::Fast => ("veryfast", "23"),
             Self::Balanced => ("medium", "20"),
             Self::HighQuality => ("slow", "18"),
+        }
+    }
+
+    fn encoder_job(self) -> OfflineEncodeJob {
+        match self {
+            Self::Fast => OfflineEncodeJob::BurnInFast,
+            Self::Balanced => OfflineEncodeJob::BurnInBalanced,
+            Self::HighQuality => OfflineEncodeJob::BurnInHighQuality,
         }
     }
 }
@@ -108,6 +120,7 @@ struct BurnInSession {
     output_path: PathBuf,
     partial_output_path: PathBuf,
     work_dir: Option<PathBuf>,
+    encoder_name: &'static str,
 }
 
 impl BurnInSession {
@@ -152,8 +165,53 @@ impl BurnInSession {
     }
 }
 
+struct PendingBurnInSession {
+    ffmpeg_path: PathBuf,
+    video_input: PathBuf,
+    output_path: PathBuf,
+    partial_output_path: PathBuf,
+    work_dir: Option<PathBuf>,
+    fps: f64,
+    presentation_sec: f64,
+    expected_frame_count: u32,
+    progress_base: f64,
+    progress_span: f64,
+    candidates: Vec<EncoderCandidate>,
+}
+
+impl PendingBurnInSession {
+    fn cleanup_files(&self) {
+        if let Some(work_dir) = &self.work_dir {
+            if let Err(error) = std::fs::remove_dir_all(work_dir) {
+                if error.kind() != std::io::ErrorKind::NotFound {
+                    log::warn!("Failed to clean burn-in work dir: {error}");
+                }
+            }
+        }
+        if let Err(error) = std::fs::remove_file(&self.partial_output_path) {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                log::warn!("Failed to clean partial burn-in output: {error}");
+            }
+        }
+    }
+}
+
+enum BurnInSessionState {
+    Pending(PendingBurnInSession),
+    Active(BurnInSession),
+}
+
+impl BurnInSessionState {
+    fn abort(self) {
+        match self {
+            Self::Pending(pending) => pending.cleanup_files(),
+            Self::Active(session) => session.abort(),
+        }
+    }
+}
+
 struct BurnInSessionSlot {
-    session: Mutex<Option<BurnInSession>>,
+    session: Mutex<Option<BurnInSessionState>>,
     cancelled: AtomicBool,
     owner_window_label: String,
 }
@@ -239,8 +297,8 @@ impl BurnInExportManager {
         for slot in sessions {
             slot.cancelled.store(true, Ordering::Release);
             if let Ok(mut guard) = slot.session.lock() {
-                if let Some(session) = guard.take() {
-                    session.abort();
+                if let Some(state) = guard.take() {
+                    state.abort();
                 }
             }
         }
@@ -266,8 +324,8 @@ impl BurnInExportManager {
         for slot in sessions {
             slot.cancelled.store(true, Ordering::Release);
             if let Ok(mut guard) = slot.session.lock() {
-                if let Some(session) = guard.take() {
-                    session.abort();
+                if let Some(state) = guard.take() {
+                    state.abort();
                 }
             }
         }
@@ -509,10 +567,9 @@ fn build_overlay_args(
     video_input: &Path,
     partial_output_path: &Path,
     fps: f64,
-    quality: BurnInQualityPreset,
+    candidate: &EncoderCandidate,
 ) -> Vec<String> {
-    let (preset, crf) = quality.ffmpeg_args();
-    [
+    let mut args = [
         "-y",
         "-nostats",
         "-loglevel",
@@ -527,25 +584,27 @@ fn build_overlay_args(
         "pipe:0",
         "-filter_complex",
         "[0:v][1:v]overlay=shortest=1:format=auto",
-        "-c:v",
-        "libx264",
-        "-preset",
-        preset,
-        "-crf",
-        crf,
-        "-pix_fmt",
-        "yuv420p",
-        "-c:a",
-        "copy",
-        "-map_metadata",
-        "0",
-        "-progress",
-        "pipe:1",
-        &partial_output_path.to_string_lossy(),
     ]
     .iter()
     .map(|value| value.to_string())
-    .collect()
+    .collect::<Vec<_>>();
+    args.extend(candidate.args.iter().cloned());
+    args.extend(
+        [
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "copy",
+            "-map_metadata",
+            "0",
+            "-progress",
+            "pipe:1",
+            &partial_output_path.to_string_lossy(),
+        ]
+        .iter()
+        .map(|value| value.to_string()),
+    );
+    args
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -560,11 +619,11 @@ fn spawn_overlay_session(
     fps: f64,
     presentation_sec: f64,
     expected_frame_count: u32,
-    quality: BurnInQualityPreset,
+    candidate: &EncoderCandidate,
     progress_base: f64,
     progress_span: f64,
 ) -> AppResult<BurnInSession> {
-    let args = build_overlay_args(video_input, partial_output_path, fps, quality);
+    let args = build_overlay_args(video_input, partial_output_path, fps, candidate);
     let mut child = Command::new(ffmpeg)
         .args(&args)
         .stdin(Stdio::piped())
@@ -634,7 +693,198 @@ fn spawn_overlay_session(
         output_path,
         partial_output_path: partial_output_path.to_path_buf(),
         work_dir,
+        encoder_name: candidate.name(),
     })
+}
+
+fn probe_burn_in_encoder(
+    ffmpeg: &Path,
+    video_input: &Path,
+    fps: f64,
+    first_overlay_png: &[u8],
+    candidate: &EncoderCandidate,
+    cancelled: &AtomicBool,
+) -> Result<(), String> {
+    let mut args = [
+        "-y".to_string(),
+        "-nostats".to_string(),
+        "-loglevel".to_string(),
+        "error".to_string(),
+        "-i".to_string(),
+        video_input.to_string_lossy().to_string(),
+        "-f".to_string(),
+        "image2pipe".to_string(),
+        "-framerate".to_string(),
+        format!("{fps:.3}"),
+        "-i".to_string(),
+        "pipe:0".to_string(),
+        "-filter_complex".to_string(),
+        "[0:v][1:v]overlay=shortest=1:format=auto".to_string(),
+    ]
+    .into_iter()
+    .collect::<Vec<_>>();
+    args.extend(candidate.args.iter().cloned());
+    args.extend([
+        "-pix_fmt".to_string(),
+        "yuv420p".to_string(),
+        "-frames:v".to_string(),
+        "1".to_string(),
+        "-an".to_string(),
+        "-f".to_string(),
+        "null".to_string(),
+        "-".to_string(),
+    ]);
+
+    let mut child = Command::new(ffmpeg)
+        .args(&args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("could not start FFmpeg: {error}"))?;
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| "could not open FFmpeg probe input".to_string())?;
+    let write_result = stdin.write_all(first_overlay_png);
+    drop(stdin);
+
+    let stderr_buf = Arc::new(Mutex::new(Vec::new()));
+    let stderr_handle = child.stderr.take().map(|mut stderr| {
+        let stderr_buf = Arc::clone(&stderr_buf);
+        thread::spawn(move || {
+            let mut buffer = Vec::new();
+            let read_result = stderr.read_to_end(&mut buffer);
+            if let Ok(mut destination) = stderr_buf.lock() {
+                *destination = buffer;
+                if let Err(error) = read_result {
+                    destination.extend_from_slice(
+                        format!("\nCould not read FFmpeg stderr: {error}").as_bytes(),
+                    );
+                }
+            }
+        })
+    });
+
+    if let Err(error) = write_result {
+        let _ = child.kill();
+        let _ = child.wait();
+        if let Some(handle) = stderr_handle {
+            let _ = handle.join();
+        }
+        return Err(format!("could not write first overlay frame: {error}"));
+    }
+
+    let deadline = std::time::Instant::now() + BURN_IN_ENCODER_PROBE_TIMEOUT;
+    let status = loop {
+        if cancelled.load(Ordering::Acquire) {
+            let _ = child.kill();
+            let _ = child.wait();
+            if let Some(handle) = stderr_handle {
+                let _ = handle.join();
+            }
+            return Err("export was cancelled".to_string());
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if std::time::Instant::now() < deadline => {
+                thread::sleep(Duration::from_millis(20));
+            }
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                if let Some(handle) = stderr_handle {
+                    let _ = handle.join();
+                }
+                return Err("encoder initialization timed out".to_string());
+            }
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                if let Some(handle) = stderr_handle {
+                    let _ = handle.join();
+                }
+                return Err(format!("could not wait for encoder probe: {error}"));
+            }
+        }
+    };
+    if let Some(handle) = stderr_handle {
+        let _ = handle.join();
+    }
+    if status.success() {
+        return Ok(());
+    }
+    let stderr = stderr_buf
+        .lock()
+        .ok()
+        .map(|buffer| String::from_utf8_lossy(&buffer).to_string())
+        .unwrap_or_default();
+    Err(stderr
+        .lines()
+        .last()
+        .unwrap_or("unknown FFmpeg encoder error")
+        .to_string())
+}
+
+fn activate_burn_in_session(
+    app: &tauri::AppHandle,
+    export_id: &str,
+    pending: PendingBurnInSession,
+    first_overlay_png: &[u8],
+    cancelled: &AtomicBool,
+) -> AppResult<BurnInSession> {
+    let mut failures = Vec::new();
+    for candidate in &pending.candidates {
+        match probe_burn_in_encoder(
+            &pending.ffmpeg_path,
+            &pending.video_input,
+            pending.fps,
+            first_overlay_png,
+            candidate,
+            cancelled,
+        ) {
+            Ok(()) => match spawn_overlay_session(
+                app,
+                export_id,
+                &pending.ffmpeg_path,
+                &pending.video_input,
+                &pending.partial_output_path,
+                pending.output_path.clone(),
+                pending.work_dir.clone(),
+                pending.fps,
+                pending.presentation_sec,
+                pending.expected_frame_count,
+                candidate,
+                pending.progress_base,
+                pending.progress_span,
+            ) {
+                Ok(session) => {
+                    log::info!(
+                        "Burn-in selected encoder {} after first-frame initialization",
+                        candidate.name()
+                    );
+                    return Ok(session);
+                }
+                Err(error) => failures.push(format!("{}: {error}", candidate.name())),
+            },
+            Err(error) => {
+                log::warn!(
+                    "Burn-in encoder {} failed first-frame initialization; trying next candidate: {error}",
+                    candidate.name()
+                );
+                failures.push(format!("{}: {error}", candidate.name()));
+                if cancelled.load(Ordering::Acquire) {
+                    pending.cleanup_files();
+                    return Err(AppError::Internal("Burn-in export was cancelled".into()));
+                }
+            }
+        }
+    }
+    pending.cleanup_files();
+    Err(AppError::Internal(format!(
+        "All FFmpeg Burn-in encoders failed first-frame initialization: {}",
+        failures.join("; ")
+    )))
 }
 
 /// Parse `HH:MM:SS.xx` out of an FFmpeg `Duration: …` stderr line.
@@ -970,38 +1220,6 @@ fn decode_base64_frame(encoded: &str) -> AppResult<Vec<u8>> {
     Ok(decoded)
 }
 
-fn publish_output(partial: &Path, output: &Path) -> AppResult<()> {
-    if !output.exists() {
-        return std::fs::rename(partial, output).map_err(|error| {
-            AppError::Internal(format!("Failed to publish burn-in output: {error}"))
-        });
-    }
-
-    let file_name = output
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or_else(|| AppError::Validation("Burn-in output filename is invalid".into()))?;
-    let backup = output.with_file_name(format!(".{file_name}.burn-in-backup"));
-    if backup.exists() {
-        std::fs::remove_file(&backup).map_err(AppError::from)?;
-    }
-    std::fs::rename(output, &backup).map_err(AppError::from)?;
-    if let Err(error) = std::fs::rename(partial, output) {
-        if let Err(restore_error) = std::fs::rename(&backup, output) {
-            return Err(AppError::Internal(format!(
-                "Failed to publish burn-in output: {error}; failed to restore previous output: {restore_error}"
-            )));
-        }
-        return Err(AppError::Internal(format!(
-            "Failed to publish burn-in output: {error}"
-        )));
-    }
-    if let Err(error) = std::fs::remove_file(backup) {
-        log::warn!("Failed to remove replaced burn-in output backup: {error}");
-    }
-    Ok(())
-}
-
 #[tauri::command]
 #[specta]
 pub async fn begin_burn_in_export(
@@ -1041,18 +1259,16 @@ pub async fn begin_burn_in_export(
 
     let input_canonical = validate_path(&input_path)?;
     let input_path_str = input_canonical.to_string_lossy().to_string();
-    if !input_canonical.exists() {
-        return Err(AppError::NotFound(format!(
-            "Input video not found: {input_path_str}"
-        )));
-    }
     let output_canonical = validate_parent_path(&output_path)?;
     let partial_output = partial_output_path(&output_canonical, &export_id)?;
-    if partial_output.exists() {
-        std::fs::remove_file(&partial_output).map_err(AppError::from)?;
+    if let Err(error) = std::fs::remove_file(&partial_output) {
+        if error.kind() != std::io::ErrorKind::NotFound {
+            return Err(AppError::from(error));
+        }
     }
 
     let ffmpeg = get_ffmpeg_path()?;
+    let candidates = offline_encoder_candidates(quality.encoder_job())?;
     emit_burn_in_progress(&app, &export_id, "ffmpeg", 0.0);
 
     let plan = build_segment_plan(duration_sec, &holds);
@@ -1085,13 +1301,16 @@ pub async fn begin_burn_in_export(
     let prep_output_canonical = output_canonical.clone();
     let prep_plan = plan.clone();
     let prep_slot = Arc::clone(&slot);
+    let prep_candidates = candidates;
     let preparation_task =
-        tauri::async_runtime::spawn_blocking(move || -> AppResult<BurnInSession> {
+        tauri::async_runtime::spawn_blocking(move || -> AppResult<PendingBurnInSession> {
             let (video_input, work_dir, progress_base, progress_span) = if has_freezes {
                 let work_dir =
                     app_burn_in_root(&prep_app)?.join(format!("segments-{prep_export_id}"));
-                if work_dir.exists() {
-                    std::fs::remove_dir_all(&work_dir).map_err(AppError::from)?;
+                if let Err(error) = std::fs::remove_dir_all(&work_dir) {
+                    if error.kind() != std::io::ErrorKind::NotFound {
+                        return Err(AppError::from(error));
+                    }
                 }
                 std::fs::create_dir_all(&work_dir).map_err(AppError::from)?;
                 let base = build_presentation_base(
@@ -1111,21 +1330,19 @@ pub async fn begin_burn_in_export(
                 (prep_input_canonical, None, 0.0, 100.0)
             };
 
-            spawn_overlay_session(
-                &prep_app,
-                &prep_export_id,
-                &prep_ffmpeg,
-                &video_input,
-                &prep_partial_output,
-                prep_output_canonical,
+            Ok(PendingBurnInSession {
+                ffmpeg_path: prep_ffmpeg,
+                video_input,
+                output_path: prep_output_canonical,
+                partial_output_path: prep_partial_output,
                 work_dir,
                 fps,
                 presentation_sec,
                 expected_frame_count,
-                quality,
                 progress_base,
                 progress_span,
-            )
+                candidates: prep_candidates,
+            })
         });
     let preparation = preparation_task.await.unwrap_or_else(|error| {
         Err(AppError::Internal(format!(
@@ -1134,17 +1351,17 @@ pub async fn begin_burn_in_export(
     });
 
     match preparation {
-        Ok(session) => {
+        Ok(pending) => {
             let mut guard = slot
                 .session
                 .lock()
                 .map_err(|_| AppError::Internal("Burn-in session is poisoned".into()))?;
             if slot.cancelled.load(Ordering::Acquire) {
                 drop(guard);
-                session.abort();
+                pending.cleanup_files();
                 return Err(AppError::Internal("Burn-in export was cancelled".into()));
             }
-            *guard = Some(session);
+            *guard = Some(BurnInSessionState::Pending(pending));
             Ok(BurnInSessionInfo {
                 export_id,
                 expected_frame_count,
@@ -1171,6 +1388,7 @@ pub async fn begin_burn_in_export(
 #[tauri::command]
 #[specta]
 pub async fn push_burn_in_overlay_batch(
+    app: tauri::AppHandle,
     manager: State<'_, BurnInExportManager>,
     export_id: String,
     start_frame: u32,
@@ -1188,23 +1406,73 @@ pub async fn push_burn_in_overlay_batch(
     let slot = manager.get(&export_id)?;
     let write_slot = Arc::clone(&slot);
     let write_export_id = export_id.clone();
+    let write_app = app.clone();
     let result = tauri::async_runtime::spawn_blocking(move || -> AppResult<u32> {
         let mut guard = write_slot
             .session
             .lock()
             .map_err(|_| AppError::Internal("Burn-in session is poisoned".into()))?;
-        let session = guard.as_mut().ok_or_else(|| {
-            AppError::Validation(format!(
-                "Burn-in export is still preparing: {write_export_id}"
-            ))
-        })?;
+        let pending_expected = match guard.as_ref() {
+            Some(BurnInSessionState::Pending(pending)) => Some(pending.expected_frame_count),
+            Some(BurnInSessionState::Active(_)) => None,
+            None => {
+                return Err(AppError::Validation(format!(
+                    "Burn-in export is activating: {write_export_id}"
+                )))
+            }
+        };
+        if let Some(expected_frame_count) = pending_expected {
+            validate_overlay_batch(0, expected_frame_count, start_frame, &frames)?;
+            let Some(BurnInSessionState::Pending(pending)) = guard.take() else {
+                unreachable!()
+            };
+            drop(guard);
+
+            let mut session = activate_burn_in_session(
+                &write_app,
+                &write_export_id,
+                pending,
+                &frames[0],
+                &write_slot.cancelled,
+            )?;
+            let write_result = (|| -> std::io::Result<()> {
+                let stdin = session.stdin.as_mut().ok_or_else(|| {
+                    std::io::Error::new(std::io::ErrorKind::BrokenPipe, "FFmpeg input is closed")
+                })?;
+                for frame in &frames {
+                    stdin.write_all(frame)?;
+                }
+                stdin.flush()
+            })();
+            if let Err(error) = write_result {
+                session.abort();
+                return Err(AppError::Internal(format!(
+                    "Failed to start the selected Burn-in encoder: {error}"
+                )));
+            }
+            session.expected_frame = frames.len() as u32;
+            if write_slot.cancelled.load(Ordering::Acquire) {
+                session.abort();
+                return Err(AppError::Internal("Burn-in export was cancelled".into()));
+            }
+            let expected_frame = session.expected_frame;
+            let mut guard = write_slot
+                .session
+                .lock()
+                .map_err(|_| AppError::Internal("Burn-in session is poisoned".into()))?;
+            *guard = Some(BurnInSessionState::Active(session));
+            return Ok(expected_frame);
+        }
+
+        let Some(BurnInSessionState::Active(session)) = guard.as_mut() else {
+            unreachable!()
+        };
         validate_overlay_batch(
             session.expected_frame,
             session.expected_frame_count,
             start_frame,
             &frames,
         )?;
-
         let write_result = (|| -> std::io::Result<()> {
             let stdin = session.stdin.as_mut().ok_or_else(|| {
                 std::io::Error::new(std::io::ErrorKind::BrokenPipe, "FFmpeg input is closed")
@@ -1214,18 +1482,16 @@ pub async fn push_burn_in_overlay_batch(
             }
             stdin.flush()
         })();
-
         if let Err(error) = write_result {
             let failed = guard.take();
             drop(guard);
-            if let Some(session) = failed {
-                session.abort();
+            if let Some(state) = failed {
+                state.abort();
             }
             return Err(AppError::Internal(format!(
                 "Failed to stream burn-in overlay frames: {error}"
             )));
         }
-
         session.expected_frame += frames.len() as u32;
         Ok(session.expected_frame)
     })
@@ -1250,10 +1516,19 @@ pub async fn finish_burn_in_export(
         .session
         .lock()
         .map_err(|_| AppError::Internal("Burn-in session is poisoned".into()))?;
-    let mut session = guard.take().ok_or_else(|| {
+    let state = guard.take().ok_or_else(|| {
         AppError::Validation(format!("Burn-in export is still preparing: {export_id}"))
     })?;
     drop(guard);
+    let mut session = match state {
+        BurnInSessionState::Active(session) => session,
+        BurnInSessionState::Pending(pending) => {
+            pending.cleanup_files();
+            return Err(AppError::Validation(
+                "Burn-in export received no overlay frames".into(),
+            ));
+        }
+    };
 
     if frame_count != session.expected_frame_count || session.expected_frame != frame_count {
         let expected = session.expected_frame_count;
@@ -1292,6 +1567,13 @@ pub async fn finish_burn_in_export(
         return Err(AppError::Internal(format!("FFmpeg failed: {last}")));
     }
 
+    if !std::fs::metadata(&session.partial_output_path).is_ok_and(|metadata| metadata.len() > 0) {
+        session.cleanup_files();
+        return Err(AppError::Internal(
+            "FFmpeg completed without a non-empty Burn-in output".into(),
+        ));
+    }
+
     if let Some(actual) = probe_duration_sec(&session.ffmpeg_path, &session.partial_output_path) {
         let tolerance = 1.5 / session.fps;
         if (actual - session.presentation_sec).abs() > tolerance {
@@ -1316,7 +1598,10 @@ pub async fn finish_burn_in_export(
 
     emit_burn_in_progress(&app, &export_id, "ffmpeg", 100.0);
     let output = session.output_path.to_string_lossy().to_string();
-    log::info!("Burn-in export complete: {output}");
+    log::info!(
+        "Burn-in export complete with {}: {output}",
+        session.encoder_name
+    );
     Ok(output)
 }
 
@@ -1487,6 +1772,16 @@ mod tests {
         frame
     }
 
+    fn x264_candidate(preset: &str, crf: &str) -> EncoderCandidate {
+        EncoderCandidate {
+            kind: crate::commands::ffmpeg_encoder::EncoderKind::X264,
+            args: ["-c:v", "libx264", "-preset", preset, "-crf", crf]
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
+        }
+    }
+
     #[test]
     fn overlay_batch_accepts_only_the_next_bounded_png_frames() {
         assert_eq!(validate_overlay_batch(4, 10, 4, &[png(16)]).unwrap(), 16);
@@ -1519,7 +1814,7 @@ mod tests {
             Path::new("/tmp/base.mp4"),
             Path::new("/tmp/partial.mp4"),
             25.0,
-            BurnInQualityPreset::Balanced,
+            &x264_candidate("medium", "20"),
         );
         let pipe_index = args.iter().position(|arg| arg == "pipe:0").unwrap();
         let image2pipe_index = args.iter().position(|arg| arg == "image2pipe").unwrap();
@@ -1627,7 +1922,7 @@ mod tests {
             .unwrap();
         assert!(overlay_status.success());
 
-        let args = build_overlay_args(&base, &output, 10.0, BurnInQualityPreset::Fast);
+        let args = build_overlay_args(&base, &output, 10.0, &x264_candidate("veryfast", "23"));
         let mut child = Command::new(&ffmpeg)
             .args(args)
             .stdin(Stdio::piped())
@@ -1669,5 +1964,68 @@ mod tests {
             })
             .unwrap();
         assert_eq!(frame_count, 10);
+    }
+
+    #[test]
+    fn first_real_frame_probe_rejects_a_bad_candidate_and_accepts_x264() {
+        let Ok(ffmpeg) = get_ffmpeg_path() else {
+            return;
+        };
+        let directory = tempfile::tempdir().unwrap();
+        let base = directory.path().join("base.mp4");
+        let overlay = directory.path().join("overlay.png");
+        assert!(Command::new(&ffmpeg)
+            .args([
+                "-y",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=blue:s=64x64:d=1:r=10",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+            ])
+            .arg(&base)
+            .status()
+            .unwrap()
+            .success());
+        assert!(Command::new(&ffmpeg)
+            .args([
+                "-y",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=red@0.25:s=64x64,format=rgba",
+                "-frames:v",
+                "1",
+            ])
+            .arg(&overlay)
+            .status()
+            .unwrap()
+            .success());
+        let png = std::fs::read(&overlay).unwrap();
+        let cancelled = AtomicBool::new(false);
+        let invalid = EncoderCandidate {
+            kind: crate::commands::ffmpeg_encoder::EncoderKind::X264,
+            args: ["-c:v", "databallpro_missing_encoder"]
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
+        };
+        assert!(probe_burn_in_encoder(&ffmpeg, &base, 10.0, &png, &invalid, &cancelled).is_err());
+        probe_burn_in_encoder(
+            &ffmpeg,
+            &base,
+            10.0,
+            &png,
+            &x264_candidate("veryfast", "23"),
+            &cancelled,
+        )
+        .unwrap();
     }
 }

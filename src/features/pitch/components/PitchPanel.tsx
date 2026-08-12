@@ -91,25 +91,6 @@ function fileNameFromPath(path: string) {
   return path.split(/[/\\]/).pop() ?? path
 }
 
-function fallbackPreflight(paths: string[]): ProviderBundlePreflight {
-  return {
-    kind: 'canonical_csv',
-    matchId: null,
-    homeTeam: null,
-    awayTeam: null,
-    matchDate: null,
-    frameRate: 0,
-    files: paths.map(path => ({
-      name: fileNameFromPath(path),
-      sizeBytes: 0,
-    })),
-    warnings: [],
-    automaticIdentityMatches: 0,
-    identityCandidates: [],
-    csvSourceHint: null,
-  }
-}
-
 function groupIdentityCandidates(candidates: ProviderIdentityCandidate[]) {
   const groups = new Map<string, ProviderIdentityCandidate[]>()
   for (const candidate of candidates) {
@@ -218,7 +199,7 @@ export function PitchPanel() {
     overrides?: ProviderImportOverrides
   ) => {
     const outcome = await importTrackingData(
-      paths.length === 1 ? (paths[0] ?? paths) : paths,
+      paths,
       identityResolutions,
       overrides
     )
@@ -233,19 +214,12 @@ export function PitchPanel() {
 
   const requestProviderImport = async (paths: string[]) => {
     if (isImporting) return
-    const preflightCommand = commands.preflightProviderBundle
-    const preflightResult =
-      typeof preflightCommand === 'function'
-        ? await preflightCommand(paths)
-        : {
-            status: 'ok' as const,
-            data: fallbackPreflight(paths),
-          }
+    const preflightResult = await commands.preflightProviderBundle(paths)
     if (preflightResult.status === 'error') {
       toast.error(preflightResult.error.message)
       return
     }
-    const preflight = preflightResult.data ?? fallbackPreflight(paths)
+    const preflight = preflightResult.data
 
     const storageKey = currentProjectId
       ? `provider-teams::${currentProjectId}`
@@ -380,8 +354,7 @@ export function PitchPanel() {
       title: t('pitch.import.selectFolder'),
     })
     if (selected) {
-      const paths = Array.isArray(selected) ? selected : [selected]
-      void requestProviderImport(paths)
+      void requestProviderImport(selected)
     }
   }
 

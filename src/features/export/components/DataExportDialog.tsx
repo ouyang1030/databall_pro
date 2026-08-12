@@ -124,11 +124,7 @@ export function DataExportDialog({
         )
       })()
       if (result.status === 'error') {
-        throw new Error(
-          typeof result.error === 'string'
-            ? result.error
-            : JSON.stringify(result.error)
-        )
+        throw new Error(result.error.message)
       }
 
       toast.success(t('export.success', 'Data exported successfully'), {

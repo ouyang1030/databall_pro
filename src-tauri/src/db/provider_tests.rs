@@ -94,6 +94,18 @@ fn windowed_dataset(frame_count: i64, interval_ms: i64) -> DuckDb {
     db
 }
 
+#[test]
+fn absent_active_dataset_is_none() {
+    let db = DuckDb::new();
+    db.connect(":memory:").unwrap();
+    db.init_schema().unwrap();
+
+    assert_eq!(
+        db.active_provider_dataset_id("missing-project").unwrap(),
+        None
+    );
+}
+
 /// A window must decode to exactly what the whole-match read produces for
 /// the same frames, including the neighbours needed to interpolate across
 /// the window edges.

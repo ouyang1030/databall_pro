@@ -14,7 +14,7 @@ const {
     pendingAnnotationId: null,
     isLoading: false,
     isDirty: false,
-    loadLayout: vi.fn(),
+    loadLayout: vi.fn().mockResolvedValue(undefined),
     saveLayout: vi.fn().mockResolvedValue(undefined),
     setLayout: vi.fn(),
     setEditMode: vi.fn(),

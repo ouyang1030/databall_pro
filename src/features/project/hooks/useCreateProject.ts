@@ -9,6 +9,7 @@ import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
 import { readTextFile } from '@tauri-apps/plugin-fs'
 import type { Project, CreateProjectInput } from '../types'
+import { logger } from '@/lib/logger'
 
 interface UseCreateProjectReturn {
   isCreating: boolean
@@ -33,7 +34,7 @@ export function useCreateProject(): UseCreateProjectReturn {
         },
       ],
     })
-    return result ?? null
+    return result
   }
 
   const selectLayoutFile = async (): Promise<string | null> => {
@@ -46,7 +47,7 @@ export function useCreateProject(): UseCreateProjectReturn {
         },
       ],
     })
-    return result ?? null
+    return result
   }
 
   const selectProjectDir = async (): Promise<string | null> => {
@@ -54,7 +55,7 @@ export function useCreateProject(): UseCreateProjectReturn {
       directory: true,
       multiple: false,
     })
-    return result ?? null
+    return result
   }
 
   const createProject = async (
@@ -92,13 +93,25 @@ export function useCreateProject(): UseCreateProjectReturn {
             store.setLayout(parsed)
             await store.saveLayout(project.projectDir)
           }
-        } catch {
-          // Non-fatal — app works fine without a pre-loaded layout
+        } catch (error) {
+          logger.warn('Failed to import the selected code window layout', {
+            error,
+          })
+          toast.warning(
+            'Project created, but the selected layout could not be imported'
+          )
         }
       }
 
       // Load code window layout (picks up what we just saved, or existing)
-      await useCodeWindowStore.getState().loadLayout(project.projectDir)
+      try {
+        await useCodeWindowStore.getState().loadLayout(project.projectDir)
+      } catch (error) {
+        logger.warn('Failed to load the project code window layout', { error })
+        toast.warning(
+          'Project created, but its code window layout could not be loaded'
+        )
+      }
 
       const { loadAnnotations, clearAnnotations } =
         useAnnotationStore.getState()

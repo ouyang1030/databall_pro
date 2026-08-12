@@ -1,0 +1,136 @@
+name: 'Build FFmpeg 9 release artifacts'
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  frontend-tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'npm'
+      - run: npm ci
+      - run: npm run test:run
+
+  build:
+    name: FFmpeg ${{ matrix.host }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - host: darwin-arm64
+            platform: macos-15
+            binary: ffmpeg
+          - host: win32-x64
+            platform: windows-2025
+            binary: ffmpeg.exe
+          - host: linux-x64
+            platform: ubuntu-24.04
+            binary: ffmpeg
+
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'npm'
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+
+      - name: Install macOS build dependencies
+        if: runner.os == 'macOS'
+        run: brew install gnupg nasm pkg-config
+
+      - name: Install Linux build and Tauri dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential curl gnupg libappindicator3-dev \
+            libwebkit2gtk-4.1-dev nasm patchelf perl pkg-config \
+            librsvg2-dev xz-utils zlib1g-dev
+
+      - name: Setup MSYS2 build environment
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          path-type: inherit
+          install: >-
+            curl diffutils gnupg make mingw-w64-ucrt-x86_64-binutils
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-nasm
+            mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-zlib
+            perl tar xz
+
+      - name: Install application dependencies
+        run: npm ci
+
+      - name: Build FFmpeg on macOS or Linux
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          scripts/build-ffmpeg-release.sh \
+            '${{ matrix.host }}' \
+            '${{ runner.temp }}/ffmpeg-build' \
+            '${{ runner.temp }}/ffmpeg-artifact'
+
+      - name: Build FFmpeg on Windows
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: |
+          scripts/build-ffmpeg-release.sh \
+            '${{ matrix.host }}' \
+            '${{ runner.temp }}/ffmpeg-build' \
+            '${{ runner.temp }}/ffmpeg-artifact'
+
+      - name: Run native and media tests with the release artifact
+        env:
+          DATABALLPRO_FFMPEG: ${{ runner.temp }}/ffmpeg-artifact/package/${{ matrix.binary }}
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Upload verified FFmpeg artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: ffmpeg-${{ matrix.host }}
+          path: ${{ runner.temp }}/ffmpeg-artifact/package
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload GPL corresponding sources
+        if: matrix.host == 'darwin-arm64'
+        uses: actions/upload-artifact@v6
+        with:
+          name: ffmpeg-gpl-sources
+          path: ${{ runner.temp }}/ffmpeg-artifact/sources
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload Linux TLS corresponding source
+        if: matrix.host == 'linux-x64'
+        uses: actions/upload-artifact@v6
+        with:
+          name: ffmpeg-linux-tls-sources
+          path: ${{ runner.temp }}/ffmpeg-artifact/sources/openssl-*.tar.gz
+          if-no-files-found: error
+          retention-days: 14

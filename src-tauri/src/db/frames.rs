@@ -13,7 +13,7 @@
 use super::duckdb::DuckDb;
 use crate::error::{AppError, AppResult};
 use crate::models::ProviderBundleKind;
-use duckdb::Connection;
+use duckdb::{Connection, OptionalExt};
 
 const STANDARD_PITCH_LENGTH_M: f64 = 105.0;
 const STANDARD_PITCH_WIDTH_M: f64 = 68.0;
@@ -202,7 +202,8 @@ impl DuckDb {
                 ],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
-            .ok();
+            .optional()
+            .map_err(|e| AppError::Database(e.to_string()))?;
 
         let Some((frame_id, actual_ts)) = frame_info else {
             return Ok(None);
@@ -261,11 +262,12 @@ impl DuckDb {
                     Ok(crate::models::BallPosition {
                         x,
                         y,
-                        z: row.get(2).ok(),
+                        z: row.get::<_, Option<f64>>(2)?,
                     })
                 },
             )
-            .ok();
+            .optional()
+            .map_err(|e| AppError::Database(e.to_string()))?;
 
         // Provider frame semantics; never the video-AI tables.
         let mut attributes = std::collections::HashMap::new();
@@ -284,7 +286,8 @@ impl DuckDb {
                     ))
                 },
             )
-            .ok();
+            .optional()
+            .map_err(|e| AppError::Database(e.to_string()))?;
         if let Some((period_id, period_time_ms, ball_status, ball_possession)) = metadata {
             attributes.insert("period_id".to_string(), period_id.to_string());
             attributes.insert("period_time_ms".to_string(), period_time_ms.to_string());
@@ -604,9 +607,10 @@ impl DuckDb {
                 let mut statement = conn
                     .prepare(sql.as_str())
                     .map_err(|error| AppError::Database(error.to_string()))?;
-                Ok(statement
+                statement
                     .query_row(params.as_slice(), |row| row.get::<_, String>(0))
-                    .ok())
+                    .optional()
+                    .map_err(|error| AppError::Database(error.to_string()))
             };
             Ok(crate::models::TrackedGoalkeepers {
                 home_player_id: match home_team.as_deref() {
@@ -809,7 +813,7 @@ fn collect_tracking_frames(
                     crate::models::BallPosition {
                         x,
                         y,
-                        z: row.get(3).ok(),
+                        z: row.get::<_, Option<f64>>(3)?,
                     },
                 ))
             })

@@ -27,6 +27,7 @@ import {
   onEmbedCodeWindow,
   onRequestCurrentProject,
 } from '@/lib/cross-window-sync'
+import { logger } from '@/lib/logger'
 
 /**
  * Main application window - Research video annotation tool
@@ -58,13 +59,18 @@ export function MainWindow() {
     let unlisten: (() => void) | null = null
     let cancelled = false
     onAnnotationChanged(({ projectDir, projectId }) => {
-      useAnnotationStore.getState().loadAnnotations(projectDir, projectId)
+      void useAnnotationStore
+        .getState()
+        .loadAnnotations(projectDir, projectId)
+        .catch(error => logger.error('Failed to reload annotations', { error }))
     })
       .then(fn => {
         if (cancelled) fn()
         else unlisten = fn
       })
-      .catch(() => undefined)
+      .catch(error =>
+        logger.error('Failed to subscribe to annotation changes', { error })
+      )
     return () => {
       cancelled = true
       unlisten?.()
@@ -76,13 +82,18 @@ export function MainWindow() {
     let unlisten: (() => void) | null = null
     let cancelled = false
     onLayoutChanged(({ projectDir }) => {
-      useCodeWindowStore.getState().loadLayout(projectDir)
+      void useCodeWindowStore
+        .getState()
+        .loadLayout(projectDir)
+        .catch(error => logger.error('Failed to reload code layout', { error }))
     })
       .then(fn => {
         if (cancelled) fn()
         else unlisten = fn
       })
-      .catch(() => undefined)
+      .catch(error =>
+        logger.error('Failed to subscribe to layout changes', { error })
+      )
     return () => {
       cancelled = true
       unlisten?.()
@@ -100,7 +111,9 @@ export function MainWindow() {
         if (cancelled) fn()
         else unlisten = fn
       })
-      .catch(() => undefined)
+      .catch(error =>
+        logger.error('Failed to subscribe to embed changes', { error })
+      )
     return () => {
       cancelled = true
       unlisten?.()
@@ -127,7 +140,9 @@ export function MainWindow() {
         if (cancelled) fn()
         else unlisten = fn
       })
-      .catch(() => undefined)
+      .catch(error =>
+        logger.error('Failed to subscribe to project requests', { error })
+      )
     return () => {
       cancelled = true
       unlisten?.()

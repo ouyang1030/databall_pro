@@ -59,6 +59,10 @@ Settings → Secrets and variables → Actions:
 | `TAURI_SIGNING_PRIVATE_KEY`              | Updater signing key                         |
 | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`     | Its password, if one was set                |
 | `APPLE_CERTIFICATE` + password           | macOS code signing                          |
+| `APPLE_SIGNING_IDENTITY`                 | Developer ID Application identity           |
+| `APPLE_ID` / `APPLE_PASSWORD`            | Apple notarization credentials              |
+| `APPLE_TEAM_ID`                          | Apple Developer team used for notarization  |
+| `KEYCHAIN_PASSWORD`                      | Temporary CI signing-keychain password      |
 | `WINDOWS_SIGNING_CERTIFICATE` + password | Windows code signing                        |
 
 ### 3. Configuration
@@ -90,11 +94,15 @@ This will:
 
 Then GitHub Actions will:
 
-1. Build the app for all platforms
-2. Create the release on `DataballPro` (published directly —
-   `releaseDraft: false`, so it is live as soon as the last platform finishes)
-3. Generate `latest.json` for auto-updates
-4. Upload all installers and signatures
+1. Build FFmpeg 9.0 from pinned source on macOS arm64, Windows x64 and Linux x64.
+2. Verify each binary's architecture, dynamic linkage, platform target and
+   required FFmpeg capabilities, then run native/media tests against it.
+3. Download and reverify the matching artifact before installing it in the
+   Tauri resource directory.
+4. Sign the embedded macOS FFmpeg executable, then sign and notarize the app.
+5. Create a draft release, upload installers, updater signatures, licenses and
+   exact corresponding FFmpeg/x264/OpenSSL sources.
+6. Publish the draft only after every platform and the source upload succeed.
 
 ### Manual Method
 
@@ -182,6 +190,16 @@ Each release creates:
 - **Windows**: `.msi` installer (when configured)
 - **Linux**: `.deb` and `.AppImage` (when configured)
 - **Auto-updater**: `latest.json` manifest and `.sig` signature files
+
+### FFmpeg sidecar
+
+Each desktop target receives the repository-built FFmpeg sidecar from the
+reusable `build-ffmpeg.yml` workflow. `release.yml` directly verifies the
+downloaded executable's version, build configuration, architecture, platform
+compatibility, dynamic dependencies, and functional components before copying
+it and the notices into `resources/bin`. macOS verifies the embedded executable
+again after signing. See [FFmpeg Runtime](./ffmpeg-runtime.md) and
+`src-tauri/resources/bin/README.md`.
 
 ## Security
 

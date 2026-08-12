@@ -47,7 +47,13 @@ export async function ensureTrackingForFollow(opts: {
     opts.projectId,
     opts.videoId
   )
-  if (persisted.status === 'ok' && persisted.data) {
+  if (persisted.status === 'error') {
+    logger.error('[telestration] failed to inspect persisted AI tracking', {
+      error: persisted.error,
+    })
+    return { status: 'failed' }
+  }
+  if (persisted.data) {
     return { status: 'ready' }
   }
 
@@ -59,7 +65,13 @@ export async function ensureTrackingForFollow(opts: {
     opts.videoId,
     0
   )
-  if (calibration.status !== 'ok' || !calibration.data) {
+  if (calibration.status === 'error') {
+    logger.error('[telestration] failed to load tracking calibration', {
+      error: calibration.error,
+    })
+    return { status: 'failed' }
+  }
+  if (!calibration.data) {
     return { status: 'calibration-required' }
   }
 
@@ -108,13 +120,19 @@ export async function maybeAutoStartAiTracking(opts: {
   if (useTrackingStore.getState().aiTracking.isRunning) return
   if (!force) {
     const tracked = await commands.hasAiTrackingForVideo(projectId, videoId)
-    if (tracked.status === 'ok' && tracked.data) return
+    if (tracked.status === 'error') {
+      throw new Error(tracked.error.message)
+    }
+    if (tracked.data) return
   }
 
   let confidence = opts.confidence ?? null
   if (confidence == null) {
     const res = await commands.calibrationOverallConfidence(projectId, videoId)
-    confidence = res.status === 'ok' ? (res.data ?? null) : null
+    if (res.status === 'error') {
+      throw new Error(res.error.message)
+    }
+    confidence = res.data
     if (confidence != null) {
       useCalibrationStore.getState().setConfidence(confidence)
     }
@@ -129,13 +147,18 @@ export async function maybeAutoStartAiTracking(opts: {
   // avoid — so skip and surface "run Auto map first". A static single-keyframe
   // clip needs no dense track and proceeds unchanged.
   const hasDense = await commands.hasFieldTrackForVideo(projectId, videoId)
-  const denseOk = hasDense.status === 'ok' && hasDense.data
-  if (!denseOk) {
+  if (hasDense.status === 'error') {
+    throw new Error(hasDense.error.message)
+  }
+  if (!hasDense.data) {
     const keyframes = await commands.listCalibrationKeyframes(
       projectId,
       videoId
     )
-    const movingCamera = keyframes.status === 'ok' && keyframes.data.length >= 2
+    if (keyframes.status === 'error') {
+      throw new Error(keyframes.error.message)
+    }
+    const movingCamera = keyframes.data.length >= 2
     if (movingCamera) {
       logger.warn(
         '[telestration] skipping AI tracking: moving-camera clip has no dense field track',
@@ -151,7 +174,10 @@ export async function maybeAutoStartAiTracking(opts: {
   }
 
   const cal = await commands.loadCalibration(projectId, videoId, 0)
-  if (cal.status !== 'ok' || !cal.data) return
+  if (cal.status === 'error') {
+    throw new Error(cal.error.message)
+  }
+  if (!cal.data) return
   await useTrackingStore.getState().startAITracking({
     projectId,
     videoId,
@@ -255,7 +281,10 @@ export function useAutoTrackingPipeline({
         // (RightPanel's Auto-map-complete handler + resumeWithCalibration).
         const existing = await commands.loadCalibration(projectId, videoId, 0)
         if (cancelled) return
-        if (existing.status === 'ok' && existing.data) {
+        if (existing.status === 'error') {
+          throw new Error(existing.error.message)
+        }
+        if (existing.data) {
           calibrationRef.current = existing.data
           // Cached calibration carries no live confidence → ✓, not 100%.
           useCalibrationStore

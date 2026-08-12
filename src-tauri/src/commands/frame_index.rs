@@ -71,7 +71,7 @@ pub async fn build_frame_index(project_dir: String, video_path: String) -> AppRe
     let project = validate_path(&project_dir)?;
     let cache = index_path_for(&project, &source);
 
-    if cache.exists() && is_fresh(&cache, &source) {
+    if is_fresh(&cache, &source) {
         if let Ok(bytes) = std::fs::read(&cache) {
             if let Ok(index) = serde_json::from_slice::<FrameIndex>(&bytes) {
                 return Ok(index);

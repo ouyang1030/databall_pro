@@ -214,11 +214,7 @@ export function NPointCalibrationDialog({
         null
       )
       if (result.status !== 'ok') {
-        throw new Error(
-          typeof result.error === 'string'
-            ? result.error
-            : JSON.stringify(result.error)
-        )
+        throw new Error(result.error.message)
       }
       const saved = result.data
       lastSavedRef.current = saved

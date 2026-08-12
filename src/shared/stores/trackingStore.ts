@@ -3,13 +3,13 @@ import { devtools } from 'zustand/middleware'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import {
   commands,
-  type AICapability,
   type GapInterval,
   type ProviderAnalysisData,
   type QueuedJob,
   type ProviderImportDiagnostics,
   type ProviderIdentityResolution,
   type ProviderImportOverrides,
+  type Project,
   type StartAITrackingRequest,
   type TrackedPlayer,
   type TrackingExtent,
@@ -122,8 +122,10 @@ function ensureBackendListener(
     .then(fn => {
       backendUnlisten = fn
     })
-    .catch(() => {
-      // Non-Tauri context (unit tests) — silently skip.
+    .catch(error => {
+      logger.error('Failed to subscribe to AI tracking backend events', {
+        error,
+      })
     })
 }
 
@@ -215,13 +217,12 @@ interface TrackingState {
     backend: string | null
     etaSeconds: number | null
     error: string | null
-    capability: AICapability | null
     queue: QueuedJob[]
   }
 
   // Actions
   importTrackingData: (
-    selectedPaths: string | string[],
+    selectedPaths: string[],
     identityResolutions?: ProviderIdentityResolution[],
     overrides?: ProviderImportOverrides
   ) => Promise<TrackingImportOutcome>
@@ -239,7 +240,6 @@ interface TrackingState {
   setSyncOffset: (offset: number) => void
   setDriftRate: (rate: number) => void
   getFrameAtTime: (videoTimestamp: number) => TrackingFrame | null
-  detectAICapability: () => Promise<AICapability>
   /** Surface a non-fatal reason AI tracking did not auto-start (e.g. the dense
    *  field track hasn't run yet), shown in the AI Tracking panel. */
   setAITrackingNotice: (message: string | null) => void
@@ -247,11 +247,9 @@ interface TrackingState {
   cancelAITracking: (jobId?: string) => Promise<void>
   loadAITrackingQueue: () => Promise<void>
   reset: () => void
-  initFromProject: (project: {
-    syncOffsetMs: number
-    driftRate: number
-    projectDir?: string
-  }) => void
+  initFromProject: (
+    project: Pick<Project, 'syncOffsetMs' | 'driftRate' | 'projectDir'>
+  ) => void
   setPitchFlipped: (flipped: boolean) => void
   setShowConvexHull: (show: boolean) => void
   setShowVoronoi: (show: boolean) => void
@@ -314,7 +312,6 @@ function createInitialState() {
       backend: null,
       etaSeconds: null,
       error: null,
-      capability: null,
       queue: [],
     },
   }
@@ -341,7 +338,7 @@ export const useTrackingStore = create<TrackingState>()(
       },
 
       importTrackingData: async (
-        selectedPaths: string | string[],
+        selectedPaths: string[],
         identityResolutions: ProviderIdentityResolution[] = [],
         overrides: ProviderImportOverrides = { homeTeam: null, awayTeam: null }
       ) => {
@@ -366,15 +363,12 @@ export const useTrackingStore = create<TrackingState>()(
               set({ providerImportProgress: event.payload })
             }
           )
-          const paths = Array.isArray(selectedPaths)
-            ? selectedPaths
-            : [selectedPaths]
           // Every source — CSV import included — goes through the provider
           // bundle importer, so there is no boolean-returning fallback to
           // branch on. The old `typeof` guard silently routed nothing.
           const result = await commands.importProviderBundle(
             project,
-            paths,
+            selectedPaths,
             identityResolutions,
             overrides
           )
@@ -391,7 +385,7 @@ export const useTrackingStore = create<TrackingState>()(
             return 'failed'
           }
           const imported = result.data.imported
-          const diagnostics = result.data.diagnostics ?? null
+          const diagnostics = result.data.diagnostics
           set({ importPhase: 'refreshing' })
           // Keep import status visible until Pitch has swapped to the refreshed
           // provider frames; otherwise replacement briefly reports success
@@ -451,14 +445,15 @@ export const useTrackingStore = create<TrackingState>()(
         const projectId = project.id
         try {
           const result = await commands.detectDataGaps(projectId)
-          if (
-            result.status === 'ok' &&
-            useProjectStore.getState().currentProject?.id === projectId
-          ) {
+          if (result.status === 'error') {
+            throw new Error(result.error.message)
+          }
+          if (useProjectStore.getState().currentProject?.id === projectId) {
             set({ gaps: result.data })
           }
-        } catch (e) {
-          logger.error('Failed to load gaps', { error: e })
+        } catch (error) {
+          logger.error('Failed to load gaps', { error })
+          set({ error: String(error) })
         }
       },
 
@@ -475,34 +470,26 @@ export const useTrackingStore = create<TrackingState>()(
             driftRate
           )
 
-          if (result.status === 'ok') {
-            // Update project store with new metadata
-            useProjectStore.getState().setCurrentProject(result.data)
+          if (result.status === 'error') {
+            throw new Error(result.error.message)
           }
-
+          useProjectStore.getState().setCurrentProject(result.data)
           logger.info('Saved sync params', { offsetMs, driftRate })
         } catch (error) {
           logger.error('Failed to save sync params', { error })
+          set({ error: String(error) })
         }
       },
 
-      initFromProject: (project: {
-        syncOffsetMs: number
-        driftRate: number
-        projectDir?: string
-      }) => {
+      initFromProject: project => {
         // Restore the per-project pitch flip preference (defaults to false).
-        const flipped = project.projectDir
-          ? (useProjectStore.getState().pitchFlippedByProject[
-              project.projectDir
-            ] ?? false)
-          : false
+        const flipped =
+          useProjectStore.getState().pitchFlippedByProject[
+            project.projectDir
+          ] ?? false
         set({
-          syncOffset:
-            project.syncOffsetMs !== undefined
-              ? project.syncOffsetMs / 1000.0
-              : 0,
-          driftRate: project.driftRate ?? 1.0,
+          syncOffset: project.syncOffsetMs / 1000.0,
+          driftRate: project.driftRate,
           pitchFlipped: flipped,
         })
       },
@@ -554,14 +541,15 @@ export const useTrackingStore = create<TrackingState>()(
                 if (!isCurrentProviderWindowScope(project.id, loadGeneration)) {
                   return
                 }
-                set({
-                  hasUnreadablePrePipelineTracking:
-                    result.status === 'ok' && result.data,
-                })
+                if (result.status === 'error') {
+                  throw new Error(result.error.message)
+                }
+                set({ hasUnreadablePrePipelineTracking: result.data })
               })
-              .catch(error =>
+              .catch(error => {
                 logger.warn('Failed to inspect legacy tracking rows', { error })
-              )
+                set({ error: String(error) })
+              })
           } else {
             set({ hasUnreadablePrePipelineTracking: false })
           }
@@ -587,28 +575,44 @@ export const useTrackingStore = create<TrackingState>()(
             if (!isCurrentProviderWindowScope(project.id, loadGeneration)) {
               return
             }
+            if (analysisResult.status === 'error') {
+              throw new Error(analysisResult.error.message)
+            }
+            if (playersResult.status === 'error') {
+              throw new Error(playersResult.error.message)
+            }
+            if (goalkeeperResult.status === 'error') {
+              throw new Error(goalkeeperResult.error.message)
+            }
             set({
-              providerAnalysis:
-                analysisResult.status === 'ok' ? analysisResult.data : null,
-              trackedPlayers:
-                playersResult.status === 'ok' ? playersResult.data : [],
-              homeGkId:
-                goalkeeperResult.status === 'ok'
-                  ? goalkeeperResult.data.homePlayerId
-                  : null,
-              awayGkId:
-                goalkeeperResult.status === 'ok'
-                  ? goalkeeperResult.data.awayPlayerId
-                  : null,
+              providerAnalysis: analysisResult.data,
+              trackedPlayers: playersResult.data,
+              homeGkId: goalkeeperResult.data.homePlayerId,
+              awayGkId: goalkeeperResult.data.awayPlayerId,
             })
             logger.info('Tracking metadata ready', {
               elapsedMs: Math.round(performance.now() - openedAt),
             })
-          })()
+          })().catch(error => {
+            if (!isCurrentProviderWindowScope(project.id, loadGeneration)) {
+              return
+            }
+            logger.error('Failed to load tracking metadata', { error })
+            set({ error: String(error) })
+          })
 
           // Whole-table diagnostics run after the first window so they cannot
           // delay the first frame.
-          void commands.logTrackingDiagnostics(project.id)
+          void commands
+            .logTrackingDiagnostics(project.id)
+            .then(result => {
+              if (result.status === 'error') {
+                throw new Error(result.error.message)
+              }
+            })
+            .catch(error =>
+              logger.warn('Failed to log tracking diagnostics', { error })
+            )
           return true
         } catch (error) {
           if (!isCurrentProviderWindowScope(project.id, loadGeneration)) {
@@ -688,11 +692,9 @@ export const useTrackingStore = create<TrackingState>()(
           }
           for (const { index, result } of loaded) {
             if (result.status === 'error') {
-              logger.error('Failed to load tracking window', {
-                index,
-                error: result.error,
-              })
-              continue
+              throw new Error(
+                `Failed to load tracking window ${index}: ${result.error.message}`
+              )
             }
             byIndex.set(index, result.data.frames)
             keep.add(index)
@@ -724,7 +726,7 @@ export const useTrackingStore = create<TrackingState>()(
             return
           }
           logger.error('Failed to load tracking window', { error })
-          set({ isWindowLoading: false })
+          set({ isWindowLoading: false, error: String(error) })
         } finally {
           for (const index of missing) {
             pendingWindows.delete(
@@ -815,14 +817,6 @@ export const useTrackingStore = create<TrackingState>()(
         }
       },
 
-      detectAICapability: async () => {
-        const capability = await commands.detectAiCapability()
-        set(state => ({
-          aiTracking: { ...state.aiTracking, capability },
-        }))
-        return capability
-      },
-
       setAITrackingNotice: (message: string | null) =>
         set(state => ({
           aiTracking: { ...state.aiTracking, error: message },
@@ -869,12 +863,7 @@ export const useTrackingStore = create<TrackingState>()(
             jobId,
           })
           if (result.status === 'error') {
-            throw new Error(JSON.stringify(result.error))
-          }
-          if (result.data !== jobId) {
-            throw new Error(
-              `AI tracking job identity mismatch: expected ${jobId}, received ${result.data}`
-            )
+            throw new Error(result.error.message)
           }
           await get().loadAITrackingQueue()
           return jobId
@@ -903,7 +892,7 @@ export const useTrackingStore = create<TrackingState>()(
           set(state => ({
             aiTracking: {
               ...state.aiTracking,
-              error: JSON.stringify(result.error),
+              error: result.error.message,
             },
           }))
           return

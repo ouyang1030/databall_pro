@@ -169,7 +169,7 @@ export function useClipDiscovery(): ClipDiscovery {
           defaultValue: 'Select Clips Directory',
         }),
       })
-      if (selected && typeof selected === 'string') {
+      if (selected) {
         setCustomDir(selected)
       }
     } catch (err) {

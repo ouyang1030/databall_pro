@@ -140,6 +140,12 @@ the direct-source base and stream-copied audio. With holds:
    pass consumes transparent PNGs through FFmpeg `image2pipe`.
 4. Output duration is probed and warned about if off by more than ~1 frame.
 
+All hold intermediates intentionally remain `libx264` in the first hardware
+export phase. On the first real overlay frame, native code tries eligible
+VideoToolbox/NVENC/QSV final encoders and then `libx264`. The selected final
+encoder is fixed once the streamed export starts because acknowledged PNG
+frames are not retained for replay.
+
 The frontend sizes the overlay frame stream with the same math
 (`presentationDurationMs`) and maps each overlay frame presentation → source
 via `presToSource`, passing the active hold to `drawFrame` explicitly (the
@@ -152,7 +158,7 @@ property panel and canvas interaction remain disabled until cleanup finishes.
 Authoring-only state (selection outlines, drafts, player-lock dots and
 calibration handles) is excluded from the export draw state.
 
-The producer keeps at most four PNG frames and 128 MiB in one awaited batch.
+The producer keeps at most one PNG frame and 64 MiB in one awaited batch.
 Rust validates sequence number, PNG signature, per-frame/batch limits and the
 final frame count. The global registry lock is released before child-process
 I/O. While export is active, the header action becomes a progress-labelled
@@ -163,8 +169,8 @@ the selected output. Failure, cancellation, window close and app exit close
 stdin, terminate/wait for FFmpeg, and remove partial/intermediate files.
 
 The automated five-minute/30 fps, 4K-sized producer stress case renders 9,000
-logical frames as 2,250 acknowledged batches and asserts that no batch exceeds
-four frames. Unlike the former path's 9,000 overlay-file writes, the streamed
+logical frames as 9,000 acknowledged calls and asserts that no call exceeds
+one frame. Unlike the former path's 9,000 overlay-file writes, the streamed
 path writes no overlay sequence to disk. A real FFmpeg smoke test additionally
 checks that ten piped PNGs produce ten output frames and a one-second duration;
 hardware encode throughput remains a release-QA measurement rather than a

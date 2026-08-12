@@ -109,7 +109,9 @@ export function CodeWindowPanel({
         if (cancelled) fn()
         else unlisten = fn
       })
-      .catch(() => undefined)
+      .catch(error =>
+        logger.error('Failed to subscribe to playback sync', { error })
+      )
     return () => {
       cancelled = true
       unlisten?.()
@@ -149,7 +151,10 @@ export function CodeWindowPanel({
   useEffect(() => {
     if (embedded) return
     if (projectDir) {
-      useCodeWindowStore.getState().loadLayout(projectDir)
+      void useCodeWindowStore
+        .getState()
+        .loadLayout(projectDir)
+        .catch(error => logger.error('Failed to load layout', { error }))
     }
   }, [projectDir, embedded])
 
@@ -233,8 +238,12 @@ export function CodeWindowPanel({
     const targetLayout =
       type === 'tactical' ? TACTICAL_PHASES_LAYOUT : DEFAULT_CODE_WINDOW_LAYOUT
     store.setLayout(targetLayout)
-    await store.saveLayout(projectDir)
-    emitLayoutChanged({ projectDir })
+    try {
+      await store.saveLayout(projectDir)
+      emitLayoutChanged({ projectDir })
+    } catch (error) {
+      logger.error('Failed to save layout template', { error })
+    }
   }
 
   const handleToggleButton = (buttonId: string) => {

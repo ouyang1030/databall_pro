@@ -1,9 +1,8 @@
 //! Byte-preserving snapshot of the provider's original files.
 //!
-//! Every import writes the sources it was given into one zip and proves, before
-//! the dataset is staged, that each entry decompresses back to the bytes and
-//! SHA-256 it recorded. The archive — not the parsed tables — is what a later
-//! reprocessing run reads.
+//! Every import writes the sources it was given into one zip and records a
+//! SHA-256 while streaming those bytes. The archive — not the parsed tables —
+//! is what a later reprocessing run reads and verifies.
 
 use super::*;
 
@@ -18,39 +17,26 @@ pub fn archive_provider_bundle(
     let mut zip = zip::ZipWriter::new(file);
     let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
     let mut manifest = Vec::new();
-    let mut expected = Vec::new();
     for source in &bundle.files {
         let name = source
             .file_name()
-            .unwrap_or_default()
+            .ok_or_else(|| AppError::Validation("Provider source has no file name".to_string()))?
             .to_string_lossy()
             .into_owned();
-        let mut hasher = Sha256::new();
-        let mut hash_file = File::open(source)?;
-        let mut buffer = [0_u8; 64 * 1024];
-        loop {
-            let read = hash_file.read(&mut buffer)?;
-            if read == 0 {
-                break;
-            }
-            hasher.update(&buffer[..read]);
-        }
-        let hash = format!("{:x}", hasher.finalize());
-        let size_bytes = fs::metadata(source)?.len();
+        let encoding = source_encoding(source)?;
         zip.start_file(&name, options)
             .map_err(|e| AppError::Io(e.to_string()))?;
-        let mut source_file = File::open(source)?;
+        let mut source_file = HashingReader::new(File::open(source)?);
         std::io::copy(&mut source_file, &mut zip)?;
-        expected.push((name.clone(), size_bytes, hash.clone()));
+        let (size_bytes, hash) = source_file.finish();
         manifest.push(json!({
             "name": name,
             "size_bytes": size_bytes,
             "sha256": hash,
-            "encoding": source_encoding(source)?,
+            "encoding": encoding,
         }));
     }
     zip.finish().map_err(|e| AppError::Io(e.to_string()))?;
-    verify_provider_archive(archive_path, &expected)?;
     Ok(json!({
         "format": bundle.kind.as_str(),
         "adapter": bundle.kind.as_str(),
@@ -84,39 +70,32 @@ pub(super) fn source_encoding(path: &Path) -> AppResult<&'static str> {
     }
 }
 
-pub(super) fn verify_provider_archive(
-    archive_path: &Path,
-    expected: &[(String, u64, String)],
-) -> AppResult<()> {
-    let file = File::open(archive_path)?;
-    let mut archive =
-        zip::ZipArchive::new(file).map_err(|error| AppError::Io(error.to_string()))?;
-    for (name, size, hash) in expected {
-        let mut entry = archive
-            .by_name(name)
-            .map_err(|error| AppError::Io(error.to_string()))?;
-        let mut hasher = Sha256::new();
-        let copied = std::io::copy(&mut entry, &mut HashingWriter(&mut hasher))?;
-        let archive_hash = format!("{:x}", hasher.finalize());
-        if copied != *size || archive_hash != *hash {
-            return Err(AppError::Validation(format!(
-                "Archived source verification failed for {name}"
-            )));
-        }
-    }
-    Ok(())
+struct HashingReader<R> {
+    inner: R,
+    hasher: Sha256,
+    bytes_read: u64,
 }
 
-pub(super) struct HashingWriter<'a>(&'a mut Sha256);
-
-impl std::io::Write for HashingWriter<'_> {
-    fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
-        self.0.update(buffer);
-        Ok(buffer.len())
+impl<R> HashingReader<R> {
+    fn new(inner: R) -> Self {
+        Self {
+            inner,
+            hasher: Sha256::new(),
+            bytes_read: 0,
+        }
     }
 
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
+    fn finish(self) -> (u64, String) {
+        (self.bytes_read, format!("{:x}", self.hasher.finalize()))
+    }
+}
+
+impl<R: Read> Read for HashingReader<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let read = self.inner.read(buffer)?;
+        self.hasher.update(&buffer[..read]);
+        self.bytes_read += read as u64;
+        Ok(read)
     }
 }
 
@@ -126,7 +105,7 @@ mod tests {
     use tempfile::tempdir;
 
     #[test]
-    fn archives_and_verifies_original_provider_bytes() {
+    fn archives_original_provider_bytes_with_reprocessing_hash() {
         let directory = tempdir().unwrap();
         let source = directory.path().join("tracking.csv");
         fs::write(&source, "frame_id,timestamp,player_id,x,y\n").unwrap();

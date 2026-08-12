@@ -78,15 +78,14 @@ export const useCodeWindowStore = create<CodeWindowState & CodeWindowActions>()(
         set({ isLoading: true })
         try {
           const result = await commands.loadCodeWindowLayout(projectPath)
-          if (result.status === 'ok') {
-            set({ layout: result.data, isDirty: false })
-            get().mapShortcuts()
-            logger.info('Code window layout loaded', {
-              buttons: result.data?.buttons.length ?? 0,
-            })
+          if (result.status === 'error') {
+            throw new Error(result.error.message)
           }
-        } catch (e) {
-          logger.error('Failed to load code window layout', { error: e })
+          set({ layout: result.data, isDirty: false })
+          get().mapShortcuts()
+          logger.info('Code window layout loaded', {
+            buttons: result.data?.buttons.length ?? 0,
+          })
         } finally {
           set({ isLoading: false })
         }
@@ -96,18 +95,12 @@ export const useCodeWindowStore = create<CodeWindowState & CodeWindowActions>()(
         const { layout, isDirty } = get()
         if (!layout || !isDirty) return
 
-        try {
-          const result = await commands.saveCodeWindowLayout(
-            projectPath,
-            layout
-          )
-          if (result.status === 'ok') {
-            set({ isDirty: false })
-            logger.debug('Code window layout saved')
-          }
-        } catch (e) {
-          logger.error('Failed to save code window layout', { error: e })
+        const result = await commands.saveCodeWindowLayout(projectPath, layout)
+        if (result.status === 'error') {
+          throw new Error(result.error.message)
         }
+        set({ isDirty: false })
+        logger.debug('Code window layout saved')
       },
 
       setEditMode: edit => {

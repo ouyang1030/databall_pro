@@ -134,7 +134,7 @@ Import/load diagnostics keep units explicit:
 Provider selection
   → content probe and preflight
   → compressed byte-preserving source archive
-  → archived SHA-256 verification
+  → source SHA-256 recorded while archiving
   → lossless raw-event retention
   → canonical event normalization
   → batched tracking and ball staging
@@ -185,7 +185,7 @@ The dataset-scoped files are generated first and are the recoverable converted
 artifacts. The project-root files are managed publications for the active
 dataset. They are staged under temporary names and replaced as a set; the
 manifest is published last and records dataset ID, schema/profile versions,
-row counts, sizes, SHA-256 hashes, and the ball-motion derivation method.
+row counts, sizes, and the ball-motion derivation method.
 
 `tracking_data.csv` is a deterministic wide table with one row per provider
 frame. Its leading fields follow the established DataBallPy workflow:

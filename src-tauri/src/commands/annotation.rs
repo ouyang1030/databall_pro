@@ -4,20 +4,30 @@ use crate::models::{Annotation, CreateAnnotation};
 use crate::utils::path::validate_path;
 use rusqlite::params;
 use specta::specta;
+use std::path::PathBuf;
 use tauri::State;
 use uuid::Uuid;
 
-/// Internal helper: validate the project path and confirm the SQLite file
-/// is on disk. The singleton itself was connected by `open_project`; this
-/// helper just gatekeeps obviously-bad inputs (path traversal, missing DB)
-/// before we delegate the actual work to the singleton.
-fn ensure_project_db(project_path: &str) -> AppResult<()> {
-    let canonical = validate_path(project_path)?;
-    let db_path = canonical.join("project.sqlite");
-    if !db_path.exists() {
-        return Err(AppError::FileNotFound("Project database not found".into()));
+pub(crate) fn parse_annotation_tags(
+    raw: Option<String>,
+    column_index: usize,
+) -> rusqlite::Result<Vec<String>> {
+    match raw {
+        Some(raw) => serde_json::from_str(&raw).map_err(|error| {
+            rusqlite::Error::FromSqlConversionFailure(
+                column_index,
+                rusqlite::types::Type::Text,
+                Box::new(error),
+            )
+        }),
+        None => Ok(Vec::new()),
     }
-    Ok(())
+}
+
+/// Validate the project path and resolve the database expected to be active.
+fn project_db_path(project_path: &str) -> AppResult<PathBuf> {
+    let canonical = validate_path(project_path)?;
+    Ok(canonical.join("project.sqlite"))
 }
 
 #[tauri::command]
@@ -27,17 +37,17 @@ pub async fn create_annotation(
     project_path: String,
     input: CreateAnnotation,
 ) -> AppResult<Annotation> {
-    ensure_project_db(&project_path)?;
+    let db_path = project_db_path(&project_path)?;
 
     let id = input
         .id
         .clone()
         .unwrap_or_else(|| Uuid::new_v4().to_string());
 
-    let tags_json =
-        serde_json::to_string(&input.tags.clone().unwrap_or_default()).unwrap_or_default();
+    let tags = input.tags.unwrap_or_default();
+    let tags_json = serde_json::to_string(&tags)?;
 
-    sqlite.with_conn(|conn| {
+    sqlite.with_conn_at(&db_path, |conn| {
         conn.execute(
             "INSERT INTO annotations (
                 id, project_id, category, subcategory, label,
@@ -73,7 +83,7 @@ pub async fn create_annotation(
         coder_id: input.coder_id,
         scheme_version: input.scheme_version,
         notes: input.notes,
-        tags: input.tags.unwrap_or_default(),
+        tags,
         clip_path: None,
         created_at: chrono::Local::now().to_rfc3339(),
         updated_at: chrono::Local::now().to_rfc3339(),
@@ -87,9 +97,9 @@ pub async fn get_project_annotations(
     project_path: String,
     project_id: String,
 ) -> AppResult<Vec<Annotation>> {
-    ensure_project_db(&project_path)?;
+    let db_path = project_db_path(&project_path)?;
 
-    sqlite.with_conn(|conn| {
+    sqlite.with_conn_at(&db_path, |conn| {
         let mut stmt = conn.prepare(
             "SELECT id, project_id, category, subcategory, label, start_frame, end_frame, coder_id, scheme_version, notes, tags, clip_path, created_at, updated_at
              FROM annotations
@@ -99,9 +109,6 @@ pub async fn get_project_annotations(
 
         let rows = stmt
             .query_map(params![project_id], |row| {
-                let tags_str: String = row.get(10).unwrap_or_default();
-                let tags: Vec<String> = serde_json::from_str(&tags_str).unwrap_or_default();
-
                 Ok(Annotation {
                     id: row.get(0)?,
                     project_id: row.get(1)?,
@@ -113,7 +120,7 @@ pub async fn get_project_annotations(
                     coder_id: row.get(7)?,
                     scheme_version: row.get(8)?,
                     notes: row.get(9)?,
-                    tags,
+                    tags: parse_annotation_tags(row.get(10)?, 10)?,
                     clip_path: row.get(11)?,
                     created_at: row.get(12)?,
                     updated_at: row.get(13)?,
@@ -137,19 +144,16 @@ pub async fn update_annotation(
     project_path: String,
     input: crate::models::UpdateAnnotation,
 ) -> AppResult<Annotation> {
-    ensure_project_db(&project_path)?;
+    let db_path = project_db_path(&project_path)?;
 
     // Fetch existing record, apply partial updates, save back
-    let existing: Annotation = sqlite.with_conn(|conn| {
+    let existing: Annotation = sqlite.with_conn_at(&db_path, |conn| {
         let mut stmt = conn.prepare(
             "SELECT category, subcategory, label, start_frame, end_frame, coder_id, scheme_version, notes, tags, clip_path, created_at
              FROM annotations WHERE id = ?1 AND project_id = ?2"
         ).map_err(|e| AppError::Database(e.to_string()))?;
 
         stmt.query_row(params![input.id, input.project_id], |row| {
-            let tags_str: String = row.get(8).unwrap_or_default();
-            let tags: Vec<String> = serde_json::from_str(&tags_str).unwrap_or_default();
-
             Ok(Annotation {
                 id: input.id.clone(),
                 project_id: input.project_id.clone(),
@@ -161,7 +165,7 @@ pub async fn update_annotation(
                 coder_id: row.get(5)?,
                 scheme_version: row.get(6)?,
                 notes: row.get(7)?,
-                tags,
+                tags: parse_annotation_tags(row.get(8)?, 8)?,
                 clip_path: row.get(9)?,
                 created_at: row.get(10)?,
                 updated_at: String::new(),
@@ -178,7 +182,7 @@ pub async fn update_annotation(
 
     let updated_at = chrono::Local::now().to_rfc3339();
 
-    sqlite.with_conn(|conn| {
+    sqlite.with_conn_at(&db_path, |conn| {
         conn.execute(
             "UPDATE annotations SET
                 start_frame = ?1,
@@ -226,9 +230,9 @@ pub async fn delete_annotation(
     project_path: String,
     annotation_id: String,
 ) -> AppResult<()> {
-    ensure_project_db(&project_path)?;
+    let db_path = project_db_path(&project_path)?;
 
-    let affected = sqlite.with_conn(|conn| {
+    let affected = sqlite.with_conn_at(&db_path, |conn| {
         conn.execute(
             "DELETE FROM annotations WHERE id = ?1",
             params![annotation_id],
@@ -244,4 +248,26 @@ pub async fn delete_annotation(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_annotation_tags;
+
+    #[test]
+    fn null_tags_remain_an_empty_business_value() {
+        assert_eq!(
+            parse_annotation_tags(None, 10).unwrap(),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn malformed_tags_are_not_silently_replaced() {
+        let error = parse_annotation_tags(Some("not-json".to_string()), 10).unwrap_err();
+        assert!(matches!(
+            error,
+            rusqlite::Error::FromSqlConversionFailure(10, _, _)
+        ));
+    }
 }

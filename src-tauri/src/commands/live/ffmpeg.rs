@@ -327,129 +327,6 @@ pub(super) fn build_network_input_args(
     args
 }
 
-/// Get the platform-appropriate hardware-accelerated encoder, falling back to libx264.
-///
-/// All variants output 8-bit 4:2:0 chroma (`yuv420p`) with a **1-second**
-/// key-frame interval aligned to `hls_time=1`. Both are REQUIRED for:
-///   - Browser / WebView decoding (WebKit only reliably plays yuv420p H.264).
-///   - HLS segment boundaries starting on an IDR frame (otherwise hls.js cannot
-///     independently decode a segment and reports duration≈0, width=0, height=0).
-///
-/// Why 1-second segments (down from 2 s): end-to-end live latency is dominated
-/// by `hls_time + hls.js liveSync`, both of which drop with segment size. Cuts
-/// perceived latency roughly in half at the cost of ~doubling segment file
-/// count and a slight bitrate uptick from more frequent I-frames.
-pub(super) fn get_hw_encoder_args() -> Vec<String> {
-    // Common output constraints enforced on every platform.
-    //
-    // -vf scale=...:trunc(...)*2,setsar=1
-    //                    → force even dimensions (H.264 needs them) AND
-    //                      square pixels. Capture cards and dshow devices on
-    //                      Windows often advertise non-square SAR (e.g. 16:9
-    //                      anamorphic with SAR 4:3), which makes hls.js /
-    //                      WebView render the stream noticeably stretched.
-    //                      `setsar=1` writes square-pixel SAR into the H.264
-    //                      VUI so the player sizes the frame correctly.
-    // -pix_fmt yuv420p   → WebView H.264 decode compatibility.
-    // -r 30              → constant frame rate output (avfoundation can drift,
-    //                      which makes HLS segment timing unreliable).
-    // -g 30              → 1-second GOP at 30 fps so every HLS segment is one
-    //                      GOP. Lower latency at small bitrate cost.
-    // -force_key_frames  → encoder-agnostic IDR interval. -keyint_min and
-    //                      -sc_threshold only work on libx264, so on
-    //                      videotoolbox / nvenc the encoder was free to skip
-    //                      keyframes between our 1-second segment boundaries.
-    //                      The expr form inserts an IDR at t = 0, 1, 2, …
-    //                      which aligns exactly with hls_time=1.
-    let common = || -> Vec<String> {
-        vec![
-            "-vf".to_string(),
-            "scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1".to_string(),
-            "-pix_fmt".to_string(),
-            "yuv420p".to_string(),
-            "-r".to_string(),
-            "30".to_string(),
-            "-profile:v".to_string(),
-            "main".to_string(),
-            "-g".to_string(),
-            "30".to_string(),
-            "-force_key_frames".to_string(),
-            "expr:gte(t,n_forced)".to_string(),
-        ]
-    };
-
-    // Bitrate ceiling shared across HW encoders. 5 Mbps targets a 1080p30
-    // broadcast that still fits comfortably under the WebView's HTTP buffer
-    // and stays smooth on consumer Wi-Fi. `-maxrate` + `-bufsize` cap peak
-    // spikes (action scenes, scene cuts) so HLS segment sizes remain
-    // predictable — without them, VBR encoders can briefly output 20 Mbps+
-    // and stall hls.js on slower clients.
-    let rate_control = || -> Vec<String> {
-        vec![
-            "-b:v".to_string(),
-            "5000k".to_string(),
-            "-maxrate".to_string(),
-            "6000k".to_string(),
-            "-bufsize".to_string(),
-            "10000k".to_string(),
-        ]
-    };
-
-    #[cfg(target_os = "macos")]
-    {
-        let mut args = vec![
-            "-c:v".to_string(),
-            "h264_videotoolbox".to_string(),
-            "-realtime".to_string(),
-            "1".to_string(),
-            "-allow_sw".to_string(),
-            "1".to_string(), // fall back to software encoding if the GPU encoder rejects the format
-        ];
-        args.extend(rate_control());
-        args.extend(common());
-        args
-    }
-
-    #[cfg(target_os = "windows")]
-    {
-        // p1 is the fastest preset (lowest quality), p4 the balanced default.
-        // For live capture analysis quality matters — p4 buys substantially
-        // cleaner frames at modest CPU/GPU cost while still hitting realtime
-        // at 1080p30 on entry-level NVIDIA hardware. `tune=ull` keeps the
-        // encoder in ultra-low-latency mode regardless of preset.
-        let mut args = vec![
-            "-c:v".to_string(),
-            "h264_nvenc".to_string(),
-            "-preset".to_string(),
-            "p4".to_string(),
-            "-tune".to_string(),
-            "ull".to_string(),
-            "-rc".to_string(),
-            "cbr".to_string(),
-            "-zerolatency".to_string(),
-            "1".to_string(),
-        ];
-        args.extend(rate_control());
-        args.extend(common());
-        args
-    }
-
-    #[cfg(target_os = "linux")]
-    {
-        let mut args = vec![
-            "-c:v".to_string(),
-            "libx264".to_string(),
-            "-preset".to_string(),
-            "ultrafast".to_string(),
-            "-tune".to_string(),
-            "zerolatency".to_string(),
-        ];
-        args.extend(rate_control());
-        args.extend(common());
-        args
-    }
-}
-
 /// Returns true if a stderr line is one of FFmpeg's progress-bar updates
 /// (`frame= N fps= M ... bitrate=X speed=Y ...`). FFmpeg emits these every
 /// ~33 ms at 30 fps via `\r` overwrites, and `BufReader::lines()` glues
@@ -493,7 +370,7 @@ pub(super) fn drain_stderr(stderr: std::process::ChildStderr, tail: StderrRing) 
 /// Poll until the HLS playlist references at least one fully-written segment,
 /// or a timeout elapses. Merely checking `live.m3u8.exists()` is not enough:
 /// FFmpeg creates the file early, then only writes `#EXTINF:` / segment-URI
-/// pairs once each 2-second segment is flushed. If we hand hls.js an empty
+/// pairs once each one-second segment is flushed. If we hand hls.js an empty
 /// playlist, it parses the init headers but can't resolve any track (duration
 /// rounds to ~0, width/height stay 0, and the video renders as a single frame
 /// with pause/play frozen).

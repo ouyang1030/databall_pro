@@ -506,6 +506,14 @@ async getMediaUrl(path: string) : Promise<Result<string, AppError>> {
     else return { status: "error", error: e  as any };
 }
 },
+async getFfmpegRuntimeInfo() : Promise<Result<FfmpegRuntimeInfo, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_ffmpeg_runtime_info") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 /**
  * Encode a numbered `frame_%05d.png` sequence as H.264 MP4.
  */
@@ -586,6 +594,12 @@ async discoverLocalCameras() : Promise<Result<CameraDevice[], AppError>> {
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Start a live capture session.
+ * This public IPC boundary owns validation and the manager state transition.
+ * `start_live_capture_inner` owns source preparation and process startup. Any
+ * error crossing this boundary triggers the same complete rollback.
+ */
 async startLiveCapture(source: CaptureSource, outputPath: string) : Promise<Result<LiveCaptureSession, AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("start_live_capture", { source, outputPath }) };
@@ -762,9 +776,6 @@ async buildFrameIndex(projectDir: string, videoPath: string) : Promise<Result<Fr
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
-},
-async detectAiCapability() : Promise<AICapability> {
-    return await TAURI_INVOKE("detect_ai_capability");
 },
 async startAiTracking(request: StartAITrackingRequest) : Promise<Result<string, AppError>> {
     try {
@@ -1083,7 +1094,6 @@ async reportDetectedStream(url: string, headers: Partial<{ [key in string]: stri
 
 /** user-defined types **/
 
-export type AICapability = { supported: boolean; reason: string | null }
 /**
  * Snapshot of the streaming checkpoint marker. Surfaced to the frontend
  * via the `get_ai_tracking_checkpoint` command so the UI can offer Resume
@@ -1246,6 +1256,8 @@ export type CreateAnnotation = { id: string | null; projectId: string; startFram
  * Input for creating a new project
  */
 export type CreateProjectInput = { name: string; videoPath: string; schemePath: string | null; projectDir: string }
+export type FfmpegRuntimeInfo = { path: string; source: FfmpegRuntimeSource; version: string; configuration: string | null; hostArchitecture: string; availableH264Encoders: string[] }
+export type FfmpegRuntimeSource = "override" | "bundled" | "system"
 export type FieldCalibration = { id: string; projectId: string; videoId: string; segmentIdx: number; pointsPixel: [([number, number]), ([number, number]), ([number, number]), ([number, number])]; homography: [number, number, number, number, number, number, number, number, number]; inverseHomography: [number, number, number, number, number, number, number, number, number]; fieldCorners: [([number, number]), ([number, number]), ([number, number]), ([number, number])]; 
 /**
  * The (pixel, field) pairs the homography was solved from. `None` for
@@ -1368,7 +1380,7 @@ export type ProviderBundlePreflight = { kind: ProviderBundleKind; matchId: strin
  * without changing the import pipeline.
  */
 csvSourceHint: string | null }
-export type ProviderExportFile = { kind: ProviderExportKind; path: string; format: string; rowCount: number; sizeBytes: number; sha256: string; schemaVersion: string }
+export type ProviderExportFile = { kind: ProviderExportKind; path: string; format: string; rowCount: number; sizeBytes: number; schemaVersion: string }
 export type ProviderExportKind = "tracking" | "events"
 export type ProviderFileSummary = { name: string; sizeBytes: number }
 export type ProviderIdentityCandidate = { identityLinkId: string; leftPlayerId: string; leftName: string | null; leftJersey: number | null; leftTeamId: string; rightPlayerId: string; rightName: string | null; rightJersey: number | null; rightTeamId: string; method: string; confidence: number | null; status: string }

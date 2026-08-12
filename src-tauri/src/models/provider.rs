@@ -387,7 +387,6 @@ pub struct ProviderExportFile {
     pub format: String,
     pub row_count: u64,
     pub size_bytes: u64,
-    pub sha256: String,
     pub schema_version: String,
 }
 

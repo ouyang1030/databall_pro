@@ -3,117 +3,14 @@ use crate::utils::path::{validate_parent_path, validate_path};
 use specta::specta;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::OnceLock;
 
-/// A bundled, **statically-linked** ffmpeg resolved once at startup (which has
-/// an `AppHandle`) so the AppHandle-free [`get_ffmpeg_path`] can prefer it over
-/// any system ffmpeg. `None` = no usable bundled binary (dev without one, or a
-/// drop-in that failed to launch) → fall back to the system search. Bundling
-/// removes the app's last hard external dependency; it must be a *static* build
-/// so it can't break the way a Homebrew ffmpeg does when a linked dylib
-/// (libvpx, …) is upgraded out from under it.
-static BUNDLED_FFMPEG: OnceLock<Option<PathBuf>> = OnceLock::new();
-
-const BUNDLED_FFMPEG_RESOURCE: &str = if cfg!(target_os = "windows") {
-    "resources/bin/ffmpeg.exe"
-} else {
-    "resources/bin/ffmpeg"
+use super::ffmpeg_encoder::{
+    attempt_output_path, offline_encoder_candidates, publish_output, EncoderCandidate,
+    OfflineEncodeJob,
 };
-
-/// Locate + verify the bundled ffmpeg once, at app startup. Runs `-version`
-/// before trusting it, so a missing or broken drop-in transparently falls back
-/// to the system search rather than failing every video feature.
-pub fn init_bundled_ffmpeg(app: &tauri::AppHandle) {
-    use tauri::Manager;
-    let resolved = app
-        .path()
-        .resolve(
-            BUNDLED_FFMPEG_RESOURCE,
-            tauri::path::BaseDirectory::Resource,
-        )
-        .ok()
-        .filter(|p| p.exists())
-        .or_else(bundled_ffmpeg_dev_fallback)
-        .filter(|p| ffmpeg_runs(p));
-    match &resolved {
-        Some(p) => log::info!("Using bundled ffmpeg at: {}", p.display()),
-        None => log::info!("No bundled ffmpeg; will use the system ffmpeg"),
-    }
-    let _ = BUNDLED_FFMPEG.set(resolved);
-}
-
-/// Dev fallback — the built dev binary's cwd is the project root or `src-tauri`.
-fn bundled_ffmpeg_dev_fallback() -> Option<PathBuf> {
-    let cwd = std::env::current_dir().ok()?;
-    [
-        cwd.join("src-tauri").join(BUNDLED_FFMPEG_RESOURCE),
-        cwd.join(BUNDLED_FFMPEG_RESOURCE),
-    ]
-    .into_iter()
-    .find(|p| p.exists())
-}
-
-fn ffmpeg_runs(path: &Path) -> bool {
-    let ok = Command::new(path)
-        .arg("-version")
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false);
-    if !ok {
-        log::warn!(
-            "bundled ffmpeg at {} did not run; falling back to system ffmpeg",
-            path.display()
-        );
-    }
-    ok
-}
-
-/// Returns a list of platform-specific potential installation paths for ffmpeg.
-fn get_ffmpeg_candidates() -> Vec<PathBuf> {
-    #[cfg(target_os = "windows")]
-    {
-        let mut paths = vec![
-            PathBuf::from(r"C:\ffmpeg\bin\ffmpeg.exe"),
-            PathBuf::from(r"C:\Program Files\ffmpeg\bin\ffmpeg.exe"),
-            PathBuf::from(r"C:\ProgramData\chocolatey\bin\ffmpeg.exe"),
-        ];
-
-        if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
-            paths.push(PathBuf::from(format!(
-                "{local_app_data}\\ffmpeg\\bin\\ffmpeg.exe"
-            )));
-            // Winget creates shims here
-            paths.push(PathBuf::from(format!(
-                "{local_app_data}\\Microsoft\\WinGet\\Links\\ffmpeg.exe"
-            )));
-        }
-
-        if let Ok(user_profile) = std::env::var("USERPROFILE") {
-            // Scoop creates shims here
-            paths.push(PathBuf::from(format!(
-                "{user_profile}\\scoop\\shims\\ffmpeg.exe"
-            )));
-        }
-
-        paths
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        vec![
-            // macOS Homebrew (Apple Silicon)
-            PathBuf::from("/opt/homebrew/bin/ffmpeg"),
-            // macOS Homebrew (Intel) / Linux common
-            PathBuf::from("/usr/local/bin/ffmpeg"),
-            // Linux system
-            PathBuf::from("/usr/bin/ffmpeg"),
-            // MacPorts
-            PathBuf::from("/opt/local/bin/ffmpeg"),
-            // Nix
-            PathBuf::from("/run/current-system/sw/bin/ffmpeg"),
-        ]
-    }
-}
+#[cfg(test)]
+use super::ffmpeg_runtime::get_ffmpeg_candidates;
+pub use super::ffmpeg_runtime::{get_ffmpeg_path, init_ffmpeg_runtime as init_bundled_ffmpeg};
 
 /// Returns a list of platform-specific potential installation paths for yt-dlp.
 fn get_ytdlp_candidates() -> Vec<PathBuf> {
@@ -186,61 +83,6 @@ pub fn get_ytdlp_path() -> AppResult<PathBuf> {
     ))
 }
 
-/// GUI apps often have a minimal PATH that does NOT include common installation
-/// directories. This function searches platform-specific locations to find ffmpeg
-/// regardless of how the app was launched.
-pub fn get_ffmpeg_path() -> AppResult<PathBuf> {
-    // 0. Explicit override (QA / a custom install).
-    if let Ok(path) = std::env::var("DATABALLPRO_FFMPEG") {
-        let path = PathBuf::from(path);
-        if path.exists() {
-            return Ok(path);
-        }
-    }
-
-    // 1. Bundled, self-contained ffmpeg — resolved AND verified at startup.
-    //    Preferred so the app doesn't depend on (or break with) a system
-    //    ffmpeg. `None` here means none was bundled / it failed to run.
-    if let Some(Some(bundled)) = BUNDLED_FFMPEG.get() {
-        return Ok(bundled.clone());
-    }
-
-    // 2. Well-known system paths.
-    let candidates = get_ffmpeg_candidates();
-    for candidate in &candidates {
-        if candidate.exists() {
-            log::info!("Found ffmpeg at: {}", candidate.display());
-            return Ok(candidate.clone());
-        }
-    }
-
-    // Fallback: try plain "ffmpeg" in case it's in PATH (works in dev mode / terminal launch)
-    if let Ok(output) = Command::new("ffmpeg").arg("-version").output() {
-        if output.status.success() {
-            log::info!("Found ffmpeg in PATH");
-            return Ok(PathBuf::from("ffmpeg"));
-        }
-    }
-
-    // Fallback 2: On Windows, explicitly try "ffmpeg.exe" in case of Command::new behavior differences
-    #[cfg(target_os = "windows")]
-    if let Ok(output) = Command::new("ffmpeg.exe").arg("-version").output() {
-        if output.status.success() {
-            log::info!("Found ffmpeg.exe in PATH");
-            return Ok(PathBuf::from("ffmpeg.exe"));
-        }
-    }
-
-    log::error!("ffmpeg not found in any known location");
-    Err(AppError::Validation(
-         "FFmpeg is not installed or not found. Please install FFmpeg to use video clip features.\n\n\
-        Installation instructions:\n\
-        • macOS: brew install ffmpeg\n\
-        • Windows: Download ffmpeg and extract it to C:\\ffmpeg\\bin\\ffmpeg.exe, or install via winget: winget install ffmpeg. (If recently added to PATH, please restart your computer)\n\
-        • Linux: sudo apt install ffmpeg".to_string()
-    ))
-}
-
 /// Trim a video using ffmpeg
 ///
 /// Creates a new trimmed video file without modifying the original.
@@ -259,19 +101,10 @@ pub async fn trim_video(
     let input_path = input_canonical.to_string_lossy().to_string();
 
     // Output may not yet exist; verify the parent and reject `..`.
-    let output_path = validate_parent_path(&output_path)?
-        .to_string_lossy()
-        .to_string();
+    let output_path = validate_parent_path(&output_path)?;
 
     // Resolve ffmpeg path (handles macOS GUI app PATH issue)
     let ffmpeg = get_ffmpeg_path()?;
-
-    // Validate input file exists
-    if !input_canonical.exists() {
-        return Err(AppError::NotFound(format!(
-            "Input video not found: {input_path}"
-        )));
-    }
 
     // Validate time range
     if start_time < 0.0 || end_time <= start_time {
@@ -280,7 +113,7 @@ pub async fn trim_video(
         ));
     }
 
-    // Build ffmpeg command.
+    // Build FFmpeg command candidates.
     // `-ss` before `-i` for the fast keyframe seek, then re-encode so the cut is
     // exact and the first output frame is a real keyframe. A stream copy (`-c
     // copy`) would keep whole GOPs and open on a mid-GOP P/B frame whose
@@ -288,53 +121,117 @@ pub async fn trim_video(
     // thumbnail) until the next keyframe. Re-encoding costs a short encode but
     // guarantees real pixels from frame one; yuv420p + faststart keep it broadly
     // decodable and quick to open.
-    let output = Command::new(&ffmpeg)
+    let candidates = offline_encoder_candidates(OfflineEncodeJob::Trim)?;
+    let duration = end_time - start_time;
+    let mut failures = Vec::new();
+    let selected_encoder = 'attempts: {
+        for candidate in &candidates {
+            let temp_output = attempt_output_path(&output_path, candidate);
+            match run_trim_attempt(
+                &ffmpeg,
+                &input_canonical,
+                &temp_output,
+                start_time,
+                duration,
+                candidate,
+            ) {
+                Ok(()) => {
+                    publish_output(&temp_output, &output_path)?;
+                    break 'attempts candidate.name();
+                }
+                Err(error) => {
+                    let _ = std::fs::remove_file(&temp_output);
+                    log::warn!(
+                        "Trim encoder {} failed; trying next candidate: {}",
+                        candidate.name(),
+                        error
+                    );
+                    failures.push(format!("{}: {error}", candidate.name()));
+                }
+            }
+        }
+        return Err(AppError::Internal(format!(
+            "all FFmpeg trim encoders failed: {}",
+            failures.join("; ")
+        )));
+    };
+
+    log::info!(
+        "Video trimmed successfully: {} -> {} ({}s to {}s)",
+        input_path,
+        output_path.display(),
+        start_time,
+        end_time
+    );
+    log::info!("Exact trim encoder: {selected_encoder}");
+
+    Ok(output_path.to_string_lossy().to_string())
+}
+
+fn run_trim_attempt(
+    ffmpeg: &Path,
+    input_path: &Path,
+    temp_output: &Path,
+    start_time: f64,
+    duration: f64,
+    candidate: &EncoderCandidate,
+) -> Result<(), String> {
+    let mut command = Command::new(ffmpeg);
+    command
+        .args(["-hide_banner", "-nostats", "-y", "-ss"])
+        .arg(format!("{start_time:.3}"))
+        .arg("-i")
+        .arg(input_path)
+        .args(["-t", &format!("{duration:.3}")]);
+    command
+        .args(&candidate.args)
         .args([
-            "-y", // Overwrite output file
-            "-ss",
-            &format!("{:.3}", start_time), // Start time
-            "-i",
-            &input_path, // Input file
-            "-to",
-            &format!("{:.3}", end_time - start_time), // Duration from start
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-crf",
-            "20",
             "-pix_fmt",
             "yuv420p",
             "-c:a",
             "aac",
             "-movflags",
             "+faststart",
-            &output_path,
         ])
+        .arg(temp_output);
+    let output = command
         .output()
-        .map_err(|e| {
-            log::error!("Failed to execute ffmpeg: {}", e);
-            AppError::Internal(format!("Failed to execute ffmpeg: {}", e))
-        })?;
-
+        .map_err(|error| format!("failed to execute FFmpeg: {error}"))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        log::error!("ffmpeg failed: {}", stderr);
-        return Err(AppError::Internal(format!(
-            "ffmpeg failed: {}",
-            stderr.lines().last().unwrap_or("Unknown error")
-        )));
+        return Err(format!(
+            "FFmpeg exited with {}: {}",
+            output.status,
+            stderr.lines().last().unwrap_or("unknown error")
+        ));
     }
 
-    log::info!(
-        "Video trimmed successfully: {} -> {} ({}s to {}s)",
-        input_path,
-        output_path,
-        start_time,
-        end_time
-    );
+    let probe = crate::inference::video::probe(ffmpeg, temp_output)
+        .map_err(|error| format!("trim output validation failed: {error}"))?;
+    if probe.duration_s > 0.0 {
+        let tolerance = (duration * 0.02).max(0.5);
+        if (probe.duration_s - duration).abs() > tolerance {
+            return Err(format!(
+                "trim duration mismatch: expected {duration:.3}s, got {:.3}s",
+                probe.duration_s
+            ));
+        }
+    }
 
-    Ok(output_path)
+    let decode = Command::new(ffmpeg)
+        .args(["-hide_banner", "-v", "error", "-i"])
+        .arg(temp_output)
+        .args(["-map", "0:v:0", "-frames:v", "1", "-f", "null", "-"])
+        .output()
+        .map_err(|error| format!("failed to validate first frame: {error}"))?;
+    if !decode.status.success() {
+        let stderr = String::from_utf8_lossy(&decode.stderr);
+        return Err(format!(
+            "first output frame is not decodable: {}",
+            stderr.lines().last().unwrap_or("unknown error")
+        ));
+    }
+    Ok(())
 }
 
 /// Replace a file with another file
@@ -346,11 +243,6 @@ pub async fn trim_video(
 pub async fn replace_file(source_path: String, dest_path: String) -> AppResult<()> {
     // Validate and canonicalize source path
     let source_canonical = validate_path(&source_path)?;
-    if !source_canonical.exists() {
-        return Err(AppError::NotFound(format!(
-            "Source file not found: {source_path}"
-        )));
-    }
     let source_path = source_canonical.to_string_lossy().to_string();
 
     // Validate the destination — its parent must exist; the leaf may not
@@ -402,11 +294,6 @@ pub async fn auto_clip_annotation(
 
     // Validate and canonicalize paths
     let video_canonical = validate_path(&video_path)?;
-    if !video_canonical.exists() {
-        return Err(AppError::NotFound(format!(
-            "Video file not found: {video_path}"
-        )));
-    }
     let video_path = video_canonical.to_string_lossy().to_string();
     let project_canonical = validate_path(&project_path)?;
 
@@ -520,11 +407,8 @@ pub async fn update_annotation_clip_path(
 
     let project_canonical = validate_path(&project_path)?;
     let db_path = project_canonical.join("project.sqlite");
-    if !db_path.exists() {
-        return Err(AppError::NotFound("Project database not found".into()));
-    }
 
-    sqlite.with_conn(|conn| {
+    sqlite.with_conn_at(&db_path, |conn| {
         conn.execute(
             "UPDATE annotations SET clip_path = ?1, updated_at = datetime('now') WHERE id = ?2",
             params![clip_path, annotation_id],
@@ -546,11 +430,6 @@ pub async fn update_annotation_clip_path(
 #[specta]
 pub async fn copy_clip(source_path: String, dest_path: String) -> AppResult<()> {
     let source_canonical = validate_path(&source_path)?;
-    if !source_canonical.exists() {
-        return Err(AppError::NotFound(format!(
-            "Clip file not found: {source_path}"
-        )));
-    }
     let source_path = source_canonical.to_string_lossy().to_string();
 
     // Verify the destination's parent exists and reject `..` segments —
@@ -594,9 +473,6 @@ pub async fn merge_video_segments(input_paths: Vec<String>, output_path: String)
     let mut validated_paths = Vec::new();
     for path in &input_paths {
         let canonical = validate_path(path)?;
-        if !canonical.exists() {
-            return Err(AppError::NotFound(format!("Input file not found: {path}")));
-        }
         validated_paths.push(canonical.to_string_lossy().to_string());
     }
 
@@ -802,11 +678,6 @@ fn handle_media_request(mut stream: TcpStream, server_token: &str) {
         }
     };
 
-    if !validated_path.exists() {
-        let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\n\r\n");
-        return;
-    }
-
     let extension = validated_path
         .extension()
         .and_then(|e| e.to_str())
@@ -919,9 +790,6 @@ pub async fn get_media_url(
     path: String,
 ) -> AppResult<String> {
     let canonical = validate_path(&path)?;
-    if !canonical.exists() {
-        return Err(AppError::NotFound(format!("File not found: {path}")));
-    }
     let path_str = canonical.to_string_lossy().to_string();
     let encoded_path = encode_hex(&path_str);
     Ok(format!(
@@ -933,6 +801,15 @@ pub async fn get_media_url(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::ffmpeg_encoder::EncoderKind;
+
+    fn media_fixture(name: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join("fixtures")
+            .join("frame_index")
+            .join(name)
+    }
 
     #[test]
     fn test_get_ffmpeg_candidates() {
@@ -973,6 +850,61 @@ mod tests {
             assert!(candidates.contains(&PathBuf::from("/usr/local/bin/ffmpeg")));
             assert!(candidates.contains(&PathBuf::from("/usr/bin/ffmpeg")));
         }
+    }
+
+    #[test]
+    fn exact_trim_produces_valid_first_frame_and_expected_duration() {
+        let ffmpeg = get_ffmpeg_path().expect("ffmpeg is required for media integration tests");
+        let base =
+            std::env::temp_dir().join(format!("dbp_trim_test_{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&base).unwrap();
+        let output = base.join("trim.mp4");
+        let candidate = EncoderCandidate {
+            kind: EncoderKind::X264,
+            args: ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"]
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
+        };
+
+        run_trim_attempt(
+            &ffmpeg,
+            &media_fixture("cfr-25.mkv"),
+            &output,
+            0.04,
+            0.20,
+            &candidate,
+        )
+        .expect("exact trim should validate its media output");
+
+        let probe = crate::inference::video::probe(&ffmpeg, &output).unwrap();
+        assert!(probe.width > 0 && probe.height > 0);
+        assert!((probe.duration_s - 0.20).abs() <= 0.05, "{probe:?}");
+        assert!(std::fs::metadata(&output).unwrap().len() > 0);
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn attempt_publication_replaces_destination_only_after_success() {
+        let base = std::env::temp_dir().join(format!(
+            "dbp_publish_test_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&base).unwrap();
+        let destination = base.join("output.mp4");
+        std::fs::write(&destination, b"old").unwrap();
+        let candidate = EncoderCandidate {
+            kind: EncoderKind::X264,
+            args: vec![],
+        };
+        let attempt = attempt_output_path(&destination, &candidate);
+        std::fs::write(&attempt, b"new validated bytes").unwrap();
+
+        assert_eq!(std::fs::read(&destination).unwrap(), b"old");
+        publish_output(&attempt, &destination).unwrap();
+        assert_eq!(std::fs::read(&destination).unwrap(), b"new validated bytes");
+        assert!(!attempt.exists());
+        let _ = std::fs::remove_dir_all(base);
     }
 
     #[test]

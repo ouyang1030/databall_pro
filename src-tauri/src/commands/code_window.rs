@@ -13,11 +13,6 @@ pub async fn save_code_window_layout(
     layout: CodeWindowLayout,
 ) -> AppResult<()> {
     let project_dir = validate_path(&project_path)?;
-    if !project_dir.exists() {
-        return Err(AppError::NotFound(format!(
-            "Project directory not found: {project_path}"
-        )));
-    }
 
     let json = serde_json::to_string_pretty(&layout)
         .map_err(|e| AppError::Internal(format!("Failed to serialize layout: {e}")))?;

@@ -118,4 +118,31 @@ describe('ensureTrackingForFollow', () => {
       status: 'calibration-required',
     })
   })
+
+  it('does not treat a tracking IPC error as no persisted tracks', async () => {
+    commandMocks.hasAiTrackingForVideo.mockResolvedValue({
+      status: 'error',
+      error: { type: 'Database', message: 'query failed' },
+    })
+
+    await expect(ensureTrackingForFollow(request)).resolves.toEqual({
+      status: 'failed',
+    })
+    expect(commandMocks.loadCalibration).not.toHaveBeenCalled()
+  })
+
+  it('does not treat a calibration IPC error as a missing calibration', async () => {
+    commandMocks.hasAiTrackingForVideo.mockResolvedValue({
+      status: 'ok',
+      data: false,
+    })
+    commandMocks.loadCalibration.mockResolvedValue({
+      status: 'error',
+      error: { type: 'Database', message: 'query failed' },
+    })
+
+    await expect(ensureTrackingForFollow(request)).resolves.toEqual({
+      status: 'failed',
+    })
+  })
 })

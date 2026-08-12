@@ -4,10 +4,30 @@ import { vi, describe, it, expect, beforeEach } from 'vitest'
 import { commands, type TrackingFrame } from '@/shared/types'
 import type { TrackingFrame as BindingTrackingFrame } from '@/lib/bindings'
 
+const savedProject = vi.hoisted(() => ({
+  id: 'test-project',
+  name: 'Test',
+  videoPath: '/tmp/test/video.mp4',
+  projectDir: '/tmp/test',
+  schemePath: null,
+  syncOffsetMs: 0,
+  driftRate: 1,
+  createdAt: '2026-01-01',
+  updatedAt: '2026-01-01',
+  lastVideoTime: 0,
+  lastZoom: 20,
+  author: null,
+  description: null,
+  keywords: null,
+  trackingEpoch: 0,
+}))
+
 // Mock Bindings (both direct and via shared/types)
 vi.mock('@/lib/bindings', () => ({
   commands: {
-    updateProjectSyncOffset: vi.fn().mockResolvedValue({}),
+    updateProjectSyncOffset: vi
+      .fn()
+      .mockResolvedValue({ status: 'ok', data: savedProject }),
     importProviderBundle: vi.fn(),
     loadTrackingExtent: vi.fn(),
     loadTrackingWindow: vi.fn(),
@@ -32,7 +52,9 @@ vi.mock('@/shared/types', async importOriginal => {
   return {
     ...actual,
     commands: {
-      updateProjectSyncOffset: vi.fn().mockResolvedValue({}),
+      updateProjectSyncOffset: vi
+        .fn()
+        .mockResolvedValue({ status: 'ok', data: savedProject }),
       importProviderBundle: vi.fn(),
       loadTrackingExtent: vi.fn(),
       loadTrackingWindow: vi.fn(),
@@ -65,6 +87,7 @@ const mockProject = vi.hoisted(() => ({
     setProjectPitchFlipped: vi.fn((dir: string, flipped: boolean) => {
       mockProject.state.pitchFlippedByProject[dir] = flipped
     }),
+    setCurrentProject: vi.fn(),
   },
 }))
 
@@ -315,7 +338,11 @@ describe('TrackingStore Sync Logic', () => {
 
       // Simulate a project where sync offset was saved as 500ms
       act(() => {
-        result.current.initFromProject({ syncOffsetMs: 500, driftRate: 1.0 })
+        result.current.initFromProject({
+          syncOffsetMs: 500,
+          driftRate: 1.0,
+          projectDir: '/tmp/test-project',
+        })
       })
 
       // 500ms = 0.5s
@@ -327,20 +354,25 @@ describe('TrackingStore Sync Logic', () => {
       const { result } = renderHook(() => useTrackingStore())
 
       act(() => {
-        result.current.initFromProject({ syncOffsetMs: 1000, driftRate: 1.002 })
+        result.current.initFromProject({
+          syncOffsetMs: 1000,
+          driftRate: 1.002,
+          projectDir: '/tmp/test-project',
+        })
       })
 
       expect(result.current.syncOffset).toBeCloseTo(1.0)
       expect(result.current.driftRate).toBeCloseTo(1.002)
     })
 
-    it('defaults to 0 offset when syncOffsetMs is undefined', () => {
+    it('restores an explicit zero offset', () => {
       const { result } = renderHook(() => useTrackingStore())
 
       act(() => {
         result.current.initFromProject({
-          syncOffsetMs: undefined as unknown as number,
+          syncOffsetMs: 0,
           driftRate: 1.0,
+          projectDir: '/tmp/test-project',
         })
       })
 
@@ -366,7 +398,11 @@ describe('TrackingStore Sync Logic', () => {
         // Sync offset 0.5s means video t=0 maps to data t=0.5
         // But our data starts at 0, so video needs negative offset
         // to see the data start: offset = 0 means video 0 → data 0
-        result.current.initFromProject({ syncOffsetMs: 0, driftRate: 1.0 })
+        result.current.initFromProject({
+          syncOffsetMs: 0,
+          driftRate: 1.0,
+          projectDir: '/tmp/test-project',
+        })
       })
 
       // Video at 0s → data at 0s → should find first frame
@@ -437,7 +473,7 @@ describe('TrackingStore provider import lifecycle', () => {
     )
 
     await expect(
-      useTrackingStore.getState().importTrackingData('/tmp/legacy.csv')
+      useTrackingStore.getState().importTrackingData(['/tmp/legacy.csv'])
     ).resolves.toBe('imported')
 
     // A single CSV is still a provider bundle (the CanonicalCsv kind), so it
@@ -465,7 +501,7 @@ describe('TrackingStore provider import lifecycle', () => {
 
     const importPromise = useTrackingStore
       .getState()
-      .importTrackingData('/tmp/new.csv')
+      .importTrackingData(['/tmp/new.csv'])
 
     await vi.waitFor(() => {
       expect(loadTrackingData).toHaveBeenCalled()
@@ -490,10 +526,43 @@ describe('TrackingStore provider import lifecycle', () => {
     )
 
     await expect(
-      useTrackingStore.getState().importTrackingData('/tmp/current.csv')
+      useTrackingStore.getState().importTrackingData(['/tmp/current.csv'])
     ).resolves.toBe('unchanged')
     expect(useTrackingStore.getState().syncOffset).toBe(12.5)
     expect(useTrackingStore.getState().driftRate).toBe(1.003)
+  })
+})
+
+describe('TrackingStore command errors', () => {
+  beforeEach(() => {
+    mockProject.state.currentProject.id = 'test-project'
+    useTrackingStore.getState().reset()
+  })
+
+  it('surfaces a gap query error without replacing existing gaps', async () => {
+    useTrackingStore.setState({
+      gaps: [{ start: 1, end: 2, gap_type: 'Minor' }],
+    })
+    vi.mocked(commands.detectDataGaps).mockResolvedValueOnce({
+      status: 'error',
+      error: { type: 'Database', message: 'damaged gap row' },
+    })
+
+    await useTrackingStore.getState().loadGaps()
+
+    expect(useTrackingStore.getState().gaps).toHaveLength(1)
+    expect(useTrackingStore.getState().error).toContain('damaged gap row')
+  })
+
+  it('surfaces a failed sync save', async () => {
+    vi.mocked(commands.updateProjectSyncOffset).mockResolvedValueOnce({
+      status: 'error',
+      error: { type: 'Database', message: 'sync write failed' },
+    })
+
+    await useTrackingStore.getState().saveSyncParams()
+
+    expect(useTrackingStore.getState().error).toContain('sync write failed')
   })
 })
 

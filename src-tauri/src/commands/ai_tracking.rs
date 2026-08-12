@@ -17,13 +17,6 @@ use uuid::Uuid;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
-pub struct AICapability {
-    pub supported: bool,
-    pub reason: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
 pub struct StartAITrackingRequest {
     pub job_id: String,
     pub project_id: String,
@@ -31,22 +24,6 @@ pub struct StartAITrackingRequest {
     pub video_path: String,
     pub calibration_id: String,
     pub frame_skip: u32,
-}
-
-#[tauri::command]
-#[specta]
-pub fn detect_ai_capability() -> AICapability {
-    if std::env::consts::OS == "macos" && std::env::consts::ARCH != "aarch64" {
-        return AICapability {
-            supported: false,
-            reason: Some("AI tracking requires an Apple Silicon Mac.".into()),
-        };
-    }
-
-    AICapability {
-        supported: true,
-        reason: None,
-    }
 }
 
 #[tauri::command]

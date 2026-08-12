@@ -51,6 +51,17 @@ fn write_error(stream: &mut TcpStream, status_line: &str, body: &str) {
     let _ = stream.write_all(body.as_bytes());
 }
 
+/// Write a non-cacheable HLS playlist response with the common CORS contract.
+fn write_playlist(stream: &mut TcpStream, body: &str) {
+    let header = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.apple.mpegurl\r\nContent-Length: {}\r\n{HLS_CORS_HEADERS}Cache-Control: no-cache, no-store\r\n\r\n",
+        body.len()
+    );
+    if stream.write_all(header.as_bytes()).is_ok() {
+        let _ = stream.write_all(body.as_bytes());
+    }
+}
+
 /// Parse the `token` query parameter out of a raw path like `/live.m3u8?token=abc`.
 fn extract_token(raw_path: &str) -> Option<&str> {
     let query = raw_path.split('?').nth(1)?;
@@ -304,15 +315,13 @@ fn serve_playlist(stream: &mut TcpStream, file_path: &Path, token: &Arc<Mutex<Op
         Some(tok) => rewrite_playlist_with_token(&text, &tok),
         None => text,
     };
-    let bytes = body.as_bytes();
+    write_playlist(stream, &body);
+}
 
-    let header = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.apple.mpegurl\r\nContent-Length: {}\r\n{HLS_CORS_HEADERS}Cache-Control: no-cache, no-store\r\n\r\n",
-        bytes.len()
-    );
-    if stream.write_all(header.as_bytes()).is_ok() {
-        let _ = stream.write_all(bytes);
-    }
+/// Separate a playlist line's content from its original LF or CRLF ending.
+fn split_line_ending(line: &str) -> (&str, &str) {
+    line.find(['\n', '\r'])
+        .map_or((line, ""), |index| (&line[..index], &line[index..]))
 }
 
 /// Append `?token=<tok>` (or `&token=<tok>`) to every non-comment, non-blank
@@ -323,10 +332,7 @@ pub(super) fn rewrite_playlist_with_token(playlist: &str, token: &str) -> String
     for line in playlist.split_inclusive('\n') {
         // Separate the textual content from the trailing line terminator
         // so our injection never lands between CR/LF bytes.
-        let (body, terminator) = match line.find(['\n', '\r']) {
-            Some(idx) => (&line[..idx], &line[idx..]),
-            None => (line, ""),
-        };
+        let (body, terminator) = split_line_ending(line);
         let trimmed = body.trim();
         if trimmed.is_empty() || trimmed.starts_with('#') {
             out.push_str(line);
@@ -441,15 +447,7 @@ fn serve_proxy_playlist(
     };
 
     let body = rewrite_playlist_to_absolute(&text, &remote_url, params.port, &params.token);
-    let bytes = body.as_bytes();
-
-    let header = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.apple.mpegurl\r\nContent-Length: {}\r\n{HLS_CORS_HEADERS}Cache-Control: no-cache, no-store\r\n\r\n",
-        bytes.len()
-    );
-    if stream.write_all(header.as_bytes()).is_ok() {
-        let _ = stream.write_all(bytes);
-    }
+    write_playlist(stream, &body);
 }
 
 fn extract_query_param(raw_path: &str, param_name: &str) -> Option<String> {
@@ -477,10 +475,7 @@ pub(super) fn rewrite_playlist_to_absolute(
 
     let mut out = String::with_capacity(playlist.len() + playlist.len() / 4);
     for line in playlist.split_inclusive('\n') {
-        let (body, terminator) = match line.find(['\n', '\r']) {
-            Some(idx) => (&line[..idx], &line[idx..]),
-            None => (line, ""),
-        };
+        let (body, terminator) = split_line_ending(line);
         let trimmed = body.trim();
         if trimmed.is_empty() || trimmed.starts_with('#') {
             out.push_str(line);
@@ -535,6 +530,32 @@ mod tests {
         assert_eq!(extract_token("/live.m3u8?token=abc"), Some("abc"));
         assert_eq!(extract_token("/live.m3u8?x=1&token=abc"), Some("abc"));
         assert_eq!(extract_token("/live.m3u8"), None);
+    }
+
+    #[test]
+    fn rewrite_playlist_appends_token_to_segments() {
+        let playlist = concat!(
+            "#EXTM3U\n",
+            "#EXT-X-VERSION:3\n",
+            "#EXTINF:2.000000,\n",
+            "seg00000.ts\n",
+            "#EXTINF:2.000000,\n",
+            "seg00001.ts\n",
+        );
+        let rewritten = rewrite_playlist_with_token(playlist, "abc123");
+        assert!(rewritten.contains("seg00000.ts?token=abc123"));
+        assert!(rewritten.contains("seg00001.ts?token=abc123"));
+        assert!(rewritten.contains("#EXTM3U\n"));
+        assert!(rewritten.contains("#EXTINF:2.000000,\n"));
+    }
+
+    #[test]
+    fn rewrite_playlist_preserves_line_endings_and_existing_queries() {
+        let crlf = rewrite_playlist_with_token("#EXTM3U\r\nseg00000.ts\r\n", "xyz");
+        assert!(crlf.contains("seg00000.ts?token=xyz\r\n"));
+
+        let query = rewrite_playlist_with_token("#EXTM3U\nseg00000.ts?foo=1\n", "tok");
+        assert!(query.contains("seg00000.ts?foo=1&token=tok"));
     }
 
     #[test]

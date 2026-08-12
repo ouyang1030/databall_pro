@@ -121,6 +121,30 @@ impl SqliteDb {
         }
     }
 
+    /// Access the connection only when it belongs to the requested project.
+    /// Commands carrying a project path use this to enforce the singleton's
+    /// active-project invariant instead of separately probing the database file.
+    pub fn with_conn_at<F, T>(&self, path: impl AsRef<Path>, f: F) -> AppResult<T>
+    where
+        F: FnOnce(&Connection) -> AppResult<T>,
+    {
+        let expected = path.as_ref();
+        let guard = self
+            .inner
+            .lock()
+            .map_err(|_| AppError::Database("Failed to lock database".to_string()))?;
+
+        match guard.as_ref() {
+            Some(state) if state.path == expected => f(&state.conn),
+            Some(state) => Err(AppError::Database(format!(
+                "Database is connected to {}, not {}",
+                state.path.display(),
+                expected.display()
+            ))),
+            None => Err(AppError::Database("Database not initialized".to_string())),
+        }
+    }
+
     /// Write access to the connection. Required for `transaction()` because
     /// rusqlite needs `&mut Connection` to start a transaction.
     pub fn with_conn_mut<F, T>(&self, f: F) -> AppResult<T>
@@ -167,13 +191,17 @@ impl SqliteDb {
                     "SELECT COALESCE(MAX(version), 0) FROM schema_version",
                     [],
                     |row| row.get(0),
-                )
-                .unwrap_or(0);
+                )?;
+
+            let target_version = MIGRATIONS
+                .last()
+                .expect("MIGRATIONS must contain at least the base schema")
+                .0;
 
             log::info!(
                 "SqliteDb schema current_version={}, target={}",
                 current_version,
-                MIGRATIONS.last().map(|(v, _)| *v).unwrap_or(0)
+                target_version
             );
 
             // Apply each pending migration inside its own transaction so
@@ -266,13 +294,11 @@ fn migration_columns_already_present(conn: &Connection, version: i32) -> AppResu
         return Ok(false);
     };
     for (table, col) in *columns {
-        let count: i32 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM pragma_table_info(?1) WHERE name = ?2",
-                rusqlite::params![table, col],
-                |row| row.get(0),
-            )
-            .unwrap_or(0);
+        let count: i32 = conn.query_row(
+            "SELECT COUNT(*) FROM pragma_table_info(?1) WHERE name = ?2",
+            rusqlite::params![table, col],
+            |row| row.get(0),
+        )?;
         if count == 0 {
             return Ok(false);
         }
@@ -568,6 +594,20 @@ mod tests {
         db.connect(path).unwrap();
         db.init_schema().unwrap();
         db
+    }
+
+    #[test]
+    fn with_conn_at_rejects_a_different_project_database() {
+        let first = tempdir().unwrap();
+        let second = tempdir().unwrap();
+        let first_path = first.path().join("project.sqlite");
+        let db = setup_sqlite(&first_path);
+
+        let error = db
+            .with_conn_at(second.path().join("project.sqlite"), |_| Ok(()))
+            .unwrap_err();
+        assert!(matches!(error, AppError::Database(_)));
+        assert!(error.to_string().contains("not"));
     }
 
     #[test]

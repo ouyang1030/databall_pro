@@ -59,6 +59,12 @@ Object.defineProperty(window, '__TAURI_INTERNALS__', {
   },
 })
 
+Object.defineProperty(window, '__TAURI_OS_PLUGIN_INTERNALS__', {
+  configurable: true,
+  writable: true,
+  value: { platform: 'macos' },
+})
+
 // Higher-level mocks for common APIs whose default mock value matters for
 // component behaviour (returning a concrete stub vs. `null`).
 vi.mock('@tauri-apps/api/event', () => ({
@@ -82,7 +88,6 @@ vi.mock('@/lib/tauri-bindings', () => ({
       .fn()
       .mockResolvedValue({ status: 'ok', data: null }),
     saveEmergencyData: vi.fn().mockResolvedValue({ status: 'ok', data: null }),
-    loadEmergencyData: vi.fn().mockResolvedValue({ status: 'ok', data: null }),
     loadImportedTrackingData: vi
       .fn()
       .mockResolvedValue({ status: 'ok', data: [] }),

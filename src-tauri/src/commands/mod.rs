@@ -5,6 +5,8 @@
 pub mod ai_tracking;
 pub mod annotation;
 pub mod code_window;
+pub mod ffmpeg_encoder;
+pub mod ffmpeg_runtime;
 pub mod field_calibration;
 pub mod frame_index;
 pub mod live;

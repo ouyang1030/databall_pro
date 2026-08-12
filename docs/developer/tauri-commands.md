@@ -227,13 +227,12 @@ Epic 4 introduces a Python sidecar foundation for AI tracking. Commands live in
 `src-tauri/src/commands/ai_tracking.rs` and communicate with the singleton
 `SidecarManager` in `src-tauri/src/sidecar/`.
 
-| Command               | Purpose                                           |
-| --------------------- | ------------------------------------------------- |
-| `detectAiCapability`  | Runtime support check, including Intel macOS gate |
-| `startAiTracking`     | Validate video path, enqueue job, start sidecar   |
-| `cancelAiTracking`    | Cancel queued/running sidecar job                 |
-| `listAiTrackingQueue` | Inspect active + pending FIFO jobs                |
-| `detectSceneCuts`     | Request scene-cut scan over IPC, await result     |
+| Command               | Purpose                                         |
+| --------------------- | ----------------------------------------------- |
+| `startAiTracking`     | Validate video path, enqueue job, start sidecar |
+| `cancelAiTracking`    | Cancel queued/running sidecar job               |
+| `listAiTrackingQueue` | Inspect active + pending FIFO jobs              |
+| `detectSceneCuts`     | Request scene-cut scan over IPC, await result   |
 
 ### AI tracking pipeline events (Sprint 3)
 

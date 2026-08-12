@@ -57,11 +57,7 @@ export function RelinkVideoDialog({
         result
       )
       if (ipcResult.status !== 'ok') {
-        throw new Error(
-          typeof ipcResult.error === 'string'
-            ? ipcResult.error
-            : JSON.stringify(ipcResult.error)
-        )
+        throw new Error(ipcResult.error.message)
       }
       setCurrentProject(ipcResult.data)
       addRecentProject(projectDir)

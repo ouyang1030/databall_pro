@@ -308,14 +308,7 @@ export function NewLiveProjectDialog() {
 
     try {
       // 1. Create the project directory if it doesn't exist
-      try {
-        await mkdir(projectDir, { recursive: true })
-      } catch (e) {
-        logger.warn('Mkdir failed, ignoring (might exist)', {
-          dir: projectDir,
-          err: e,
-        })
-      }
+      await mkdir(projectDir, { recursive: true })
 
       // 2. Start Live Capture natively
       useLiveStore.getState().setStatus('starting')

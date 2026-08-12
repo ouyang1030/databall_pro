@@ -216,9 +216,7 @@ pub fn resolve_decode_source(
         proj.join("proxies").join(format!("{stem}.proxy.mp4"))
     });
     match (source_dims, proxy) {
-        (Some(dims), Some(px)) if px.exists() && proxy_newer_than(&px, clip_path) => {
-            (px, Some(dims))
-        }
+        (Some(dims), Some(px)) if proxy_newer_than(&px, clip_path) => (px, Some(dims)),
         _ => (clip_path.to_path_buf(), None),
     }
 }
@@ -327,7 +325,7 @@ impl FrameStream {
             .arg(video_path)
             .args(["-an", "-sn", "-dn"])
             .args(["-vf", &filters.join(",")])
-            .args(["-vsync", "0"])
+            .args(["-fps_mode", "passthrough"])
             .args(["-f", "rawvideo", "-pix_fmt", "bgr24", "-"])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())

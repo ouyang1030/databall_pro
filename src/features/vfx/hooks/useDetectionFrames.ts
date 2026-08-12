@@ -6,6 +6,7 @@ import {
   type AiTrackingEventScope,
 } from '@/features/tracking-ai/utils/aiTrackingEvent'
 import { useTrackingStore } from '@/shared/stores/trackingStore'
+import { logger } from '@/lib/logger'
 import type {
   Detection,
   DetectionClass,
@@ -323,8 +324,8 @@ export function useDetectionFrames(
         } else {
           unlisten = fn
         }
-      } catch {
-        // Listen failures are non-fatal: the overlay just stays empty.
+      } catch (error) {
+        logger.error('Failed to subscribe to live detection frames', { error })
       }
     })()
 
