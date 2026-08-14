@@ -104,6 +104,19 @@ jobs:
             '${{ runner.temp }}/ffmpeg-build' \
             '${{ runner.temp }}/ffmpeg-artifact'
 
+      # The verified artifact is already packaged under ffmpeg-artifact, so the
+      # build tree is dead weight while cargo links a debug Tauri binary on the
+      # same disk. A full disk surfaces as the linker dying with SIGBUS.
+      - name: Reclaim disk space before the native suite
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          df -h /
+          rm -rf '${{ runner.temp }}/ffmpeg-build/src' \
+            '${{ runner.temp }}/ffmpeg-build/downloads'
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          df -h /
+
       - name: Run native and media tests with the release artifact
         env:
           DATABALLPRO_FFMPEG: ${{ runner.temp }}/ffmpeg-artifact/package/${{ matrix.binary }}
@@ -126,11 +139,13 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Upload Linux TLS corresponding source
+      - name: Upload Linux static dependency sources
         if: matrix.host == 'linux-x64'
         uses: actions/upload-artifact@v6
         with:
           name: ffmpeg-linux-tls-sources
-          path: ${{ runner.temp }}/ffmpeg-artifact/sources/openssl-*.tar.gz
+          path: |
+            ${{ runner.temp }}/ffmpeg-artifact/sources/openssl-*.tar.gz
+            ${{ runner.temp }}/ffmpeg-artifact/sources/zlib-*.tar.gz
           if-no-files-found: error
           retention-days: 14

@@ -17,6 +17,9 @@ Databallpro source repository.
   `x264-b35605ace3ddf7c1a5d67a2eb553f034aef41d55.tar.gz`, from VideoLAN
 - Linux only: OpenSSL 3.5.7, statically linked for HTTPS support:
   `openssl-3.5.7.tar.gz`, from the OpenSSL project
+- Linux and Windows only: zlib 1.3.2, statically linked for PNG and container
+  support: `zlib-1.3.2.tar.gz`, from the zlib project. macOS uses the zlib
+  provided by the operating system.
 
 The FFmpeg archive signature, public release-signing key, release policy and
 exact build scripts are supplied beside the source archives. Build instructions
@@ -29,6 +32,8 @@ automated by `build-ffmpeg-release.sh`.
 - x264: GPL-2.0-or-later; its `COPYING` file is included as `x264-COPYING`.
 - OpenSSL (Linux only): Apache-2.0; its `LICENSE.txt` is included as
   `OpenSSL-LICENSE.txt`.
+- zlib (Linux and Windows only): Zlib license; its `LICENSE` file is included as
+  `zlib-LICENSE`.
 
 This notice covers the separately bundled FFmpeg runtime. Databallpro's own
 license and the notices for its other dependencies remain separate.

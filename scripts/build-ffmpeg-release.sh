@@ -8,8 +8,21 @@ if [[ $# -ne 3 ]]; then
 fi
 
 host="$1"
-build_root="$2"
-artifact_root="$3"
+
+# GitHub Actions hands Windows runners paths such as `D:\a\_temp/ffmpeg-build`.
+# Backslashes confuse MSYS2 tooling and make GNU coreutils escape file names in
+# checksum output, so normalise every incoming path to a POSIX-style one.
+normalize_path() {
+  local path="$1"
+  if command -v cygpath >/dev/null 2>&1; then
+    cygpath -u "$path"
+  else
+    printf '%s\n' "${path//\\//}"
+  fi
+}
+
+build_root="$(normalize_path "$2")"
+artifact_root="$(normalize_path "$3")"
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 policy_path="$repo_root/config/ffmpeg-release-policy.json"
 package_dir="$artifact_root/package"
@@ -30,6 +43,9 @@ x264_sha="$(policy_value dependencies.x264.sourceSha256)"
 openssl_version="$(policy_value dependencies.openssl.version)"
 openssl_url="$(policy_value dependencies.openssl.sourceUrl)"
 openssl_sha="$(policy_value dependencies.openssl.sourceSha256)"
+zlib_version="$(policy_value dependencies.zlib.version)"
+zlib_url="$(policy_value dependencies.zlib.sourceUrl)"
+zlib_sha="$(policy_value dependencies.zlib.sourceSha256)"
 macos_minimum="$(node -e "console.log(require(process.argv[1]).bundle.macOS.minimumSystemVersion)" "$repo_root/src-tauri/tauri.conf.json")"
 
 case "$host" in
@@ -46,7 +62,10 @@ mkdir -p "$build_root/downloads" "$build_root/src" "$build_root/prefix" \
 download() {
   local url="$1"
   local destination="$2"
-  curl --fail --location --retry 4 --retry-all-errors --output "$destination" "$url"
+  # ffmpeg.org intermittently resets connections, so ride out a longer backoff
+  # rather than failing the whole release build on a transient TLS error.
+  curl --fail --location --retry 6 --retry-all-errors --connect-timeout 30 \
+    --output "$destination" "$url"
 }
 
 download_if_missing() {
@@ -57,15 +76,20 @@ download_if_missing() {
   fi
 }
 
+sha256_of() {
+  # Read through stdin so the digest never carries an escaped file name.
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum <"$1" | awk '{print $1}'
+  else
+    shasum -a 256 <"$1" | awk '{print $1}'
+  fi
+}
+
 verify_sha256() {
   local path="$1"
   local expected="$2"
   local actual
-  if command -v sha256sum >/dev/null 2>&1; then
-    actual="$(sha256sum "$path" | awk '{print $1}')"
-  else
-    actual="$(shasum -a 256 "$path" | awk '{print $1}')"
-  fi
+  actual="$(sha256_of "$path")"
   if [[ "$actual" != "$expected" ]]; then
     echo "SHA-256 mismatch for $path: expected $expected, found $actual" >&2
     exit 1
@@ -78,11 +102,7 @@ download_verified() {
   local expected="$3"
   if [[ -f "$destination" ]]; then
     local actual
-    if command -v sha256sum >/dev/null 2>&1; then
-      actual="$(sha256sum "$destination" | awk '{print $1}')"
-    else
-      actual="$(shasum -a 256 "$destination" | awk '{print $1}')"
-    fi
+    actual="$(sha256_of "$destination")"
     if [[ "$actual" == "$expected" ]]; then
       return
     fi
@@ -101,12 +121,14 @@ fi
 
 ffmpeg_archive="$build_root/downloads/ffmpeg-$ffmpeg_version.tar.xz"
 ffmpeg_signature="$ffmpeg_archive.asc"
-ffmpeg_public_key="$build_root/downloads/ffmpeg-devel.asc"
+# The release key is vendored rather than downloaded. Fetching it from the same
+# host that serves the signature would add no trust, and its fingerprint is
+# asserted against the release policy below either way.
+ffmpeg_public_key="$repo_root/config/ffmpeg-devel.asc"
 x264_archive="$build_root/downloads/x264-$x264_commit.tar.gz"
 
 download_verified "$ffmpeg_url" "$ffmpeg_archive" "$ffmpeg_sha"
 download_if_missing "$ffmpeg_url.asc" "$ffmpeg_signature"
-download_if_missing "https://ffmpeg.org/ffmpeg-devel.asc" "$ffmpeg_public_key"
 download_verified "$x264_url" "$x264_archive" "$x264_sha"
 
 gpg_home="$build_root/gnupg"
@@ -143,10 +165,10 @@ if [[ "$host" == "darwin-arm64" ]]; then
     "--extra-ldflags=-mmacosx-version-min=$macos_minimum"
   )
 elif [[ "$host" == "win32-x64" ]]; then
-  x264_options+=(
-    --host=x86_64-w64-mingw32
-    --cross-prefix=x86_64-w64-mingw32-
-  )
+  # The MSYS2 UCRT64 toolchain is native, so it only ships unprefixed binutils.
+  # Naming a cross prefix here makes configure look for tools such as
+  # x86_64-w64-mingw32-strings, which do not exist in that environment.
+  x264_options+=(--host=x86_64-w64-mingw32)
 fi
 
 if [[ ! -f "$x264_prefix/lib/libx264.a" ]]; then
@@ -159,6 +181,34 @@ if [[ ! -f "$x264_prefix/lib/libx264.a" ]]; then
   make -j"$jobs"
   make install
   popd >/dev/null
+fi
+
+# macOS resolves -lz to the system libz in /usr/lib, which the dependency audit
+# accepts. Linux and Windows would otherwise pick up a distribution libz.so.1 or
+# zlib1.dll, so both link the pinned source statically instead.
+zlib_prefix=""
+if [[ "$host" == "linux-x64" || "$host" == "win32-x64" ]]; then
+  zlib_archive="$build_root/downloads/zlib-$zlib_version.tar.gz"
+  zlib_source="$build_root/src/zlib"
+  zlib_prefix="$build_root/prefix/zlib"
+  download_verified "$zlib_url" "$zlib_archive" "$zlib_sha"
+  mkdir -p "$zlib_source" "$zlib_prefix/include" "$zlib_prefix/lib"
+  tar -xf "$zlib_archive" --strip-components=1 -C "$zlib_source"
+  pushd "$zlib_source" >/dev/null
+  if [[ "$host" == "win32-x64" ]]; then
+    # zlib's own configure is unsupported on mingw; build only the archive so no
+    # import library is produced for the linker to prefer.
+    make -f win32/Makefile.gcc -j"$jobs" libz.a
+    cp zlib.h zconf.h "$zlib_prefix/include/"
+    cp libz.a "$zlib_prefix/lib/"
+  else
+    CFLAGS="-O3 -fPIC" ./configure --static "--prefix=$zlib_prefix"
+    make -j"$jobs"
+    make install
+  fi
+  popd >/dev/null
+  cp "$zlib_archive" "$source_artifact_dir/"
+  cp "$zlib_source/LICENSE" "$license_dir/zlib-LICENSE"
 fi
 
 openssl_prefix=""
@@ -213,7 +263,6 @@ elif [[ "$host" == "win32-x64" ]]; then
   ffmpeg_options+=(
     --arch=x86_64
     --target-os=mingw32
-    --cross-prefix=x86_64-w64-mingw32-
     --enable-schannel
     --enable-indev=dshow
     --extra-ldflags=-static-libgcc
@@ -228,19 +277,31 @@ else
   )
 fi
 
+# FFmpeg resolves zlib with a plain -lz, so the pinned prefix has to be searched
+# before the system directories. Only libz.a lives there.
+if [[ -n "$zlib_prefix" ]]; then
+  ffmpeg_options+=(
+    "--extra-cflags=-I$zlib_prefix/include"
+    "--extra-ldflags=-L$zlib_prefix/lib"
+  )
+fi
+
+binary_name=ffmpeg
+if [[ "$host" == "win32-x64" ]]; then
+  binary_name=ffmpeg.exe
+fi
+
 pushd "$ffmpeg_source" >/dev/null
 FFMPEG_X264_PREFIX="$x264_prefix" \
 FFMPEG_OPENSSL_PREFIX="$openssl_prefix" \
 FFMPEG_OPENSSL_VERSION="$openssl_version" \
 FFMPEG_RELEASE_HOST="$host" \
   ./configure "${ffmpeg_options[@]}"
-make -j"$jobs" ffmpeg
+# fftools/Makefile names the program %$(PROGSSUF)$(EXESUF), so the only make
+# target that exists on Windows is ffmpeg.exe.
+make -j"$jobs" "$binary_name"
 popd >/dev/null
 
-binary_name=ffmpeg
-if [[ "$host" == "win32-x64" ]]; then
-  binary_name=ffmpeg.exe
-fi
 cp "$ffmpeg_source/$binary_name" "$package_dir/$binary_name"
 strip "$package_dir/$binary_name"
 chmod +x "$package_dir/$binary_name"

@@ -98,13 +98,18 @@ The reusable `.github/workflows/build-ffmpeg.yml` workflow builds on native
 macOS arm64, Windows x64 and Linux x64 runners using
 `scripts/build-ffmpeg-release.sh`. It verifies the official FFmpeg signature,
 all pinned source hashes, binary architecture, dynamic dependencies, macOS
-deployment compatibility and baseline capabilities. Each artifact contains the
+deployment compatibility and baseline capabilities. The release-signing key is
+vendored as `config/ffmpeg-devel.asc` and its fingerprint is asserted against
+the policy before the signature is checked; downloading the key from the host
+that also serves the signature would add no trust. Each artifact contains the
 executable and license notices. The release workflow directly inspects the
 downloaded executable again before resource installation.
 
 Linux statically links the pinned OpenSSL LTS source for HTTPS; macOS uses
 SecureTransport and Windows uses Schannel. x264 is statically linked on every
-host. Only Apple/Windows system libraries and the allowlisted Linux C runtime
+host. Linux and Windows also statically link the pinned zlib source, because a
+distribution `libz.so.1` or an MSYS2 `zlib1.dll` would leave a non-system
+runtime dependency; macOS keeps the zlib shipped in `/usr/lib`. Only Apple/Windows system libraries and the allowlisted Linux C runtime
 may remain dynamic. CI runs the frontend and native/media suites with
 `DATABALLPRO_FFMPEG` pointing at the newly built artifact.
 
