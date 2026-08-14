@@ -11,7 +11,11 @@ fi
 mode=exists
 variable=""
 package=""
+constraints=()
 
+# FFmpeg's test_pkg_config passes the whole module spec as a single argument,
+# for example `--exists --print-errors "openssl >= 3.0.0"`, so split the package
+# name from any version constraint that travels with it.
 for argument in "$@"; do
   case "$argument" in
     --cflags) mode=cflags ;;
@@ -23,7 +27,16 @@ for argument in "$@"; do
       ;;
     --exists|--print-errors|--static) ;;
     --*) ;;
-    x264|openssl) package="$argument" ;;
+    *)
+      read -r -a spec <<<"$argument"
+      case "${spec[0]}" in
+        x264|openssl) package="${spec[0]}" ;;
+        *) continue ;;
+      esac
+      if [[ ${#spec[@]} -ge 3 ]]; then
+        constraints+=("${spec[1]} ${spec[2]}")
+      fi
+      ;;
   esac
 done
 
@@ -54,6 +67,47 @@ esac
 if [[ ! -d "$prefix/include" ]]; then
   exit 1
 fi
+
+# Prints -1, 0 or 1 when "$1" is older than, equal to, or newer than "$2".
+compare_versions() {
+  local left="${1//-/.}"
+  local right="${2//-/.}"
+  local -a left_parts right_parts
+  IFS=. read -r -a left_parts <<<"$left"
+  IFS=. read -r -a right_parts <<<"$right"
+  local count=${#left_parts[@]}
+  ((${#right_parts[@]} > count)) && count=${#right_parts[@]}
+  local index
+  for ((index = 0; index < count; index++)); do
+    local a="${left_parts[index]:-0}"
+    local b="${right_parts[index]:-0}"
+    a="${a//[^0-9]/}"
+    b="${b//[^0-9]/}"
+    if ((10#${a:-0} > 10#${b:-0})); then
+      printf '1\n'
+      return
+    elif ((10#${a:-0} < 10#${b:-0})); then
+      printf -- '-1\n'
+      return
+    fi
+  done
+  printf '0\n'
+}
+
+for constraint in ${constraints[@]+"${constraints[@]}"}; do
+  operator="${constraint%% *}"
+  required="${constraint#* }"
+  result="$(compare_versions "$version" "$required")"
+  case "$operator" in
+    '>=') [[ "$result" != "-1" ]] || exit 1 ;;
+    '>') [[ "$result" == "1" ]] || exit 1 ;;
+    '<=') [[ "$result" != "1" ]] || exit 1 ;;
+    '<') [[ "$result" == "-1" ]] || exit 1 ;;
+    '='|'==') [[ "$result" == "0" ]] || exit 1 ;;
+    '!=') [[ "$result" != "0" ]] || exit 1 ;;
+    *) exit 1 ;;
+  esac
+done
 
 case "$mode" in
   exists) ;;

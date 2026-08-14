@@ -2,6 +2,7 @@ import { WebviewWindow } from '@tauri-apps/api/webviewWindow'
 import { useProjectStore } from '@/shared/stores/projectStore'
 import { useUIStore } from '@/store/ui-store'
 import { logger } from './logger'
+import i18n from '@/i18n/config'
 
 /**
  * Open the Code Window as an independent Tauri window.
@@ -44,9 +45,12 @@ export async function openCodeWindow(): Promise<void> {
     decodedProjectDirInUrl: params.get('projectDir'),
   })
 
+  const baseTitle = i18n.t('codeWindow.title', { defaultValue: 'Code Window' })
+  const title = project ? `${baseTitle} — ${project.name}` : baseTitle
+
   const codeWindow = new WebviewWindow('code-window', {
     url,
-    title: project ? `Code Window — ${project.name}` : 'Code Window',
+    title,
     width: 700,
     height: 550,
     minWidth: 400,

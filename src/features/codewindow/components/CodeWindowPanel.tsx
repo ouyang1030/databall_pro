@@ -118,6 +118,20 @@ export function CodeWindowPanel({
     }
   }, [embedded])
 
+  // Sync window title with current project and language (standalone window only)
+  useEffect(() => {
+    if (embedded) return
+    const baseTitle = t('codeWindow.title', { defaultValue: 'Code Window' })
+    const title = currentProject
+      ? `${baseTitle} — ${currentProject.name}`
+      : baseTitle
+    getCurrentWindow()
+      .setTitle(title)
+      .catch(err => {
+        logger.warn('Failed to set Code Window title', { error: err })
+      })
+  }, [embedded, currentProject, t])
+
   // Spacebar & Arrow keys → toggle playback / step frames in main window — standalone only
   useEffect(() => {
     if (embedded) return

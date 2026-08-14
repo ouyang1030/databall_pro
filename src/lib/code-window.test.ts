@@ -20,6 +20,7 @@ vi.mock('@tauri-apps/api/webviewWindow', () => ({
 import { openCodeWindow } from './code-window'
 import { useUIStore } from '@/store/ui-store'
 import { useProjectStore } from '@/shared/stores/projectStore'
+import i18n from '@/i18n/config'
 
 describe('openCodeWindow', () => {
   beforeEach(() => {
@@ -68,5 +69,24 @@ describe('openCodeWindow', () => {
       `projectDir=${encodeURIComponent('/tmp/match-a')}`
     )
     expect((opts as { title: string }).title).toBe('Code Window — Match A')
+  })
+
+  it('uses localized title based on current language', async () => {
+    getByLabel.mockResolvedValue(null)
+    useProjectStore.setState({
+      currentProject: {
+        id: 'p1',
+        name: 'Match A',
+        projectDir: '/tmp/match-a',
+      } as never,
+    })
+
+    await i18n.changeLanguage('zh')
+    await openCodeWindow()
+
+    const [, opts] = (webviewCtor.mock.calls[0] as any[]) || []
+    expect((opts as { title: string }).title).toBe('代码窗口 — Match A')
+
+    await i18n.changeLanguage('en')
   })
 })

@@ -1,6 +1,7 @@
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow'
 import { useProjectStore } from '@/shared/stores/projectStore'
 import { logger } from './logger'
+import i18n from '@/i18n/config'
 
 /**
  * Open the Telestration window as an independent Tauri window.
@@ -29,9 +30,14 @@ export async function openTelestrationWindow(): Promise<void> {
     projectName: project?.name ?? '(none)',
   })
 
+  const baseTitle = i18n.t('telestration.title', {
+    defaultValue: 'Telestration',
+  })
+  const title = project ? `${baseTitle} — ${project.name}` : baseTitle
+
   const telestrationWindow = new WebviewWindow('telestration', {
     url,
-    title: project ? `Telestration — ${project.name}` : 'Telestration',
+    title,
     width: 900,
     height: 600,
     minWidth: 500,

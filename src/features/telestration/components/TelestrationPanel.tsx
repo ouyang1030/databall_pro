@@ -4,6 +4,7 @@ import { Loader2, GripVerticalIcon } from 'lucide-react'
 import { convertFileSrc } from '@tauri-apps/api/core'
 import { save } from '@tauri-apps/plugin-dialog'
 import { listen } from '@tauri-apps/api/event'
+import { getCurrentWindow } from '@tauri-apps/api/window'
 import { toast } from 'sonner'
 
 import {
@@ -234,6 +235,7 @@ const GROUND_EFFECT_KINDS: ReadonlySet<VfxEffect['kind']> = new Set([
 
 export function TelestrationPanel() {
   const { t } = useTranslation()
+  const currentProject = useProjectStore(state => state.currentProject)
   const {
     projectDir,
     activeDir,
@@ -247,6 +249,21 @@ export function TelestrationPanel() {
   const [selectedClip, setSelectedClip] = useState<Clip | null>(null)
   const selectedVideoId = selectedClip?.name ?? null
   const [projectId, setProjectId] = useState<string | null>(null)
+
+  // Sync window title with current project and language
+  useEffect(() => {
+    const baseTitle = t('telestration.title', {
+      defaultValue: 'Telestration',
+    })
+    const title = currentProject
+      ? `${baseTitle} — ${currentProject.name}`
+      : baseTitle
+    getCurrentWindow()
+      .setTitle(title)
+      .catch(err => {
+        logger.warn('Failed to set Telestration window title', { error: err })
+      })
+  }, [currentProject, t])
 
   // Bookmarked clips (for batch burn-in export). Independent of selection.
   const [bookmarkedPaths, setBookmarkedPaths] = useState<Set<string>>(
