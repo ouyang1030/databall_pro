@@ -266,6 +266,7 @@ elif [[ "$host" == "win32-x64" ]]; then
     --enable-schannel
     --enable-indev=dshow
     --extra-ldflags=-static-libgcc
+    "--extra-ldflags=-Wl,-Bstatic -lwinpthread -Wl,-Bdynamic"
   )
 else
   ffmpeg_options+=(
