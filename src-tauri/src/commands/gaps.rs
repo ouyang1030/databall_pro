@@ -18,7 +18,7 @@ pub async fn detect_data_gaps(
     let (gaps, should_persist) = project_db.with_conn(|conn| {
         // A. Check for existing gaps
         let mut stmt = conn
-            .prepare("SELECT start_ts, end_ts, type FROM data_gaps WHERE project_id = ? ORDER BY start_ts")
+            .prepare("SELECT start_ts, end_ts, gap_type FROM data_gaps WHERE project_id = ? ORDER BY start_ts")
             .map_err(|e| crate::error::AppError::Database(e.to_string()))?;
 
         let existing_rows = stmt

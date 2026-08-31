@@ -287,9 +287,19 @@ export function useAutoTrackingPipeline({
         if (existing.data) {
           calibrationRef.current = existing.data
           // Cached calibration carries no live confidence → ✓, not 100%.
-          useCalibrationStore
-            .getState()
-            .setResolved(existing.data, 'auto', 'cached', 0)
+          //
+          // Only fill in when nothing better is known. The load above is not
+          // cancelled by a running Auto map, so it can resolve *after* that
+          // pass has written a real per-frame confidence — and because this
+          // stamp sets `method: 'cached'`, which the panel reads as "already
+          // tracked", it would both zero the confidence and hide the
+          // "Auto map complete (… %)" line. `beginClip` leaves the status at
+          // `idle`, so anything else means a live result exists or is in
+          // flight, and the cached fallback is not wanted.
+          const store = useCalibrationStore.getState()
+          if (store.videoId === videoId && store.status === 'idle') {
+            store.setResolved(existing.data, 'auto', 'cached', 0)
+          }
         }
       } catch (err) {
         if (cancelled) return

@@ -9,17 +9,6 @@
 
 export const commands = {
 /**
- * Simple greeting command for demonstration purposes.
- */
-async greet(name: string) : Promise<Result<string, string>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("greet", { name }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-/**
  * Loads user preferences from disk.
  * Returns default preferences if the file doesn't exist.
  */
@@ -826,6 +815,19 @@ async loadAiDetectionFramesForVideo(projectId: string, videoId: string) : Promis
 async loadAiDetectionFrameWindow(projectId: string, videoId: string, startMs: number, endMs: number) : Promise<Result<TrackedFrame[], AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("load_ai_detection_frame_window", { projectId, videoId, startMs, endMs }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Every AI track id a clip currently has, so the telestration editor can tell
+ * a bound effect whose player is merely occluded from one whose identity no
+ * longer exists at all.
+ */
+async loadAiTrackIdsForVideo(projectId: string, videoId: string) : Promise<Result<number[], AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("load_ai_track_ids_for_video", { projectId, videoId }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };

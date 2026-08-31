@@ -6,7 +6,7 @@ description: 'Insert a held frame into the timeline and draw on it without cutti
 <!-- TODO(screenshot): Timeline showing an inserted hold segment -->
 <!-- TODO(screenshot): The frozen frame with drawings on it -->
 
-## Freeze-Frame Drawing (定格绘图)
+## Freeze-Frame Drawing
 
 Embed an annotated frozen frame directly into your clip's timeline:
 

@@ -1,5 +1,8 @@
+import { act, renderHook, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type { FieldCalibration } from '@/lib/bindings'
+import { useCalibrationStore } from '@/shared/stores/calibrationStore'
 import { useTrackingStore } from '@/shared/stores/trackingStore'
 
 const commandMocks = vi.hoisted(() => ({
@@ -9,7 +12,10 @@ const commandMocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/bindings', () => ({ commands: commandMocks }))
 
-import { ensureTrackingForFollow } from './useAutoTrackingPipeline'
+import {
+  ensureTrackingForFollow,
+  useAutoTrackingPipeline,
+} from './useAutoTrackingPipeline'
 
 const request = {
   projectId: 'project-1',
@@ -144,5 +150,80 @@ describe('ensureTrackingForFollow', () => {
     await expect(ensureTrackingForFollow(request)).resolves.toEqual({
       status: 'failed',
     })
+  })
+})
+
+describe('clip-entry cached calibration stamp', () => {
+  const cal = { id: 'cal-1' } as unknown as FieldCalibration
+
+  beforeEach(() => {
+    useCalibrationStore.getState().beginClip(null)
+  })
+
+  it('fills in the cached calibration when nothing better is known', async () => {
+    commandMocks.loadCalibration.mockResolvedValue({ status: 'ok', data: cal })
+
+    renderHook(() => useAutoTrackingPipeline(request))
+
+    await waitFor(() => {
+      expect(useCalibrationStore.getState().method).toBe('cached')
+    })
+    expect(useCalibrationStore.getState().status).toBe('auto')
+  })
+
+  it('does not overwrite a live result that landed while the load was in flight', async () => {
+    // The load is not cancelled by a running Auto map, so it can resolve after
+    // that pass has written a real confidence. Stamping `cached` there would
+    // zero the confidence AND hide the "Auto map complete (…%)" line, because
+    // the panel reads method === 'cached' as "already tracked".
+    let releaseLoad: ((value: unknown) => void) | undefined
+    commandMocks.loadCalibration.mockReturnValue(
+      new Promise(resolve => {
+        releaseLoad = resolve
+      })
+    )
+
+    renderHook(() => useAutoTrackingPipeline(request))
+    expect(useCalibrationStore.getState().status).toBe('idle')
+
+    // Auto map finishes first.
+    act(() => {
+      useCalibrationStore
+        .getState()
+        .setResolved(cal, 'auto', 'per-frame', 0.9132)
+    })
+
+    // …and only now does the clip-entry load come back.
+    await act(async () => {
+      releaseLoad?.({ status: 'ok', data: cal })
+      await Promise.resolve()
+    })
+
+    const store = useCalibrationStore.getState()
+    expect(store.method).toBe('per-frame')
+    expect(store.confidence).toBeCloseTo(0.9132)
+  })
+
+  it('does not stamp over a clip the store has already moved away from', async () => {
+    let releaseLoad: ((value: unknown) => void) | undefined
+    commandMocks.loadCalibration.mockReturnValue(
+      new Promise(resolve => {
+        releaseLoad = resolve
+      })
+    )
+
+    renderHook(() => useAutoTrackingPipeline(request))
+    act(() => {
+      useCalibrationStore.getState().beginClip('another-clip.mp4')
+    })
+
+    await act(async () => {
+      releaseLoad?.({ status: 'ok', data: cal })
+      await Promise.resolve()
+    })
+
+    const store = useCalibrationStore.getState()
+    expect(store.videoId).toBe('another-clip.mp4')
+    expect(store.calibration).toBeNull()
   })
 })

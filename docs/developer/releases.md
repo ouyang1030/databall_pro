@@ -53,17 +53,41 @@ minisign key ID against the one in the `pubkey` comment.
 
 Settings → Secrets and variables → Actions:
 
-| Secret                                   | Purpose                                     |
-| ---------------------------------------- | ------------------------------------------- |
-| `RELEASE_REPO_TOKEN`                     | PAT with `contents: write` on `DataballPro` |
-| `TAURI_SIGNING_PRIVATE_KEY`              | Updater signing key                         |
-| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`     | Its password, if one was set                |
-| `APPLE_CERTIFICATE` + password           | macOS code signing                          |
-| `APPLE_SIGNING_IDENTITY`                 | Developer ID Application identity           |
-| `APPLE_ID` / `APPLE_PASSWORD`            | Apple notarization credentials              |
-| `APPLE_TEAM_ID`                          | Apple Developer team used for notarization  |
-| `KEYCHAIN_PASSWORD`                      | Temporary CI signing-keychain password      |
-| `WINDOWS_SIGNING_CERTIFICATE` + password | Windows code signing                        |
+| Secret                                   | Required | Purpose                                     |
+| ---------------------------------------- | -------- | ------------------------------------------- |
+| `RELEASE_REPO_TOKEN`                     | yes      | PAT with `contents: write` on `DataballPro` |
+| `TAURI_SIGNING_PRIVATE_KEY`              | yes      | Updater signing key                         |
+| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`     | yes      | Its password, if one was set                |
+| `APPLE_CERTIFICATE` + password           | no       | macOS code signing                          |
+| `APPLE_SIGNING_IDENTITY`                 | no       | Developer ID Application identity           |
+| `KEYCHAIN_PASSWORD`                      | no       | Temporary CI signing-keychain password      |
+| `APPLE_ID` / `APPLE_PASSWORD`            | no       | Apple notarization credentials              |
+| `APPLE_TEAM_ID`                          | no       | Apple Developer team used for notarization  |
+| `WINDOWS_SIGNING_CERTIFICATE` + password | no       | Windows code signing                        |
+
+### 2a. Code signing is optional
+
+Only the first three secrets are required. The workflow's `Detect code-signing
+secrets` step decides per platform what it can do, and skips the rest:
+
+- **macOS signing** needs all four of `APPLE_CERTIFICATE`,
+  `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY` and
+  `KEYCHAIN_PASSWORD`. Miss any one and the `.app` and the bundled `ffmpeg`
+  ship unsigned, and users have to run `xattr -cr /Applications/DataballPro.app`
+  before macOS will open it.
+- **macOS notarization** additionally needs `APPLE_ID`, `APPLE_PASSWORD` and
+  `APPLE_TEAM_ID`. These are exported from the certificate-import step rather
+  than declared on the build step, because the bundler reads them as plain
+  environment variables and an empty value makes it notarize with no
+  credentials and fail the build. Never re-add them to the build step's `env:`.
+- **Windows signing** needs `WINDOWS_SIGNING_CERTIFICATE` and
+  `WINDOWS_SIGNING_CERTIFICATE_PASSWORD`. Without them the installers and
+  `ffmpeg.exe` ship unsigned and SmartScreen warns on first run.
+
+Each skipped platform emits a `::warning::` on the run's summary, so an
+unintentionally unsigned release is visible rather than silent. Updater
+signing (`TAURI_SIGNING_PRIVATE_KEY`) is unrelated to OS code signing and
+always runs.
 
 ### 3. Configuration
 

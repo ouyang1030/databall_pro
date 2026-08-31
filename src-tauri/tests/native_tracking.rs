@@ -19,6 +19,30 @@ use databallpro_lib::inference::pipeline::{run_tracking_job, NativeTrackingReque
 use databallpro_lib::models::calibration::{solve_homography, FIFA_FIELD_CORNERS};
 use databallpro_lib::sidecar::protocol::SidecarMessage;
 
+/// Minimal stderr logger, so the tracker's `DBP_TRACK_DEBUG` lines — abstention
+/// rate and jersey-arbitration counts, both emitted through `log::debug!` — are
+/// actually visible while tuning on a real clip. Without a logger installed the
+/// `log` facade drops them and the run reports nothing.
+struct StderrLogger;
+
+impl log::Log for StderrLogger {
+    fn enabled(&self, _metadata: &log::Metadata) -> bool {
+        true
+    }
+    fn log(&self, record: &log::Record) {
+        eprintln!("[{}] {}", record.level(), record.args());
+    }
+    fn flush(&self) {}
+}
+
+static LOGGER: StderrLogger = StderrLogger;
+
+fn init_logger() {
+    if log::set_logger(&LOGGER).is_ok() {
+        log::set_max_level(log::LevelFilter::Debug);
+    }
+}
+
 fn detector_model() -> Option<PathBuf> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/models/best_stg2.onnx");
     path.exists().then_some(path)
@@ -27,6 +51,7 @@ fn detector_model() -> Option<PathBuf> {
 #[test]
 #[ignore = "requires bundled ONNX weights + DBP_TEST_CLIP video"]
 fn full_pipeline_runs_on_a_real_clip() {
+    init_logger();
     let Some(model) = detector_model() else {
         eprintln!("skipping: detector weights not present");
         return;
@@ -45,6 +70,7 @@ fn full_pipeline_runs_on_a_real_clip() {
         [20.0, 1050.0],
     ];
     let request = NativeTrackingRequest {
+        track_id_base: 0,
         job_id: "smoke-test".into(),
         video_path: PathBuf::from(&clip),
         calibration: Calibration {
@@ -77,6 +103,7 @@ fn full_pipeline_runs_on_a_real_clip() {
     let mut got_benchmark = false;
     let mut got_complete = false;
     let mut smoothed_tracks = 0usize;
+    let mut merged_identities = 0usize;
     for msg in &messages {
         match msg {
             SidecarMessage::BackendBenchmark { provider, fps } => {
@@ -94,7 +121,10 @@ fn full_pipeline_runs_on_a_real_clip() {
                     }
                 }
             }
-            SidecarMessage::SmoothedTrackBatch { tracks, .. } => smoothed_tracks = tracks.len(),
+            SidecarMessage::SmoothedTrackBatch { merges, tracks, .. } => {
+                smoothed_tracks = tracks.len();
+                merged_identities = merges.len();
+            }
             SidecarMessage::JobComplete { total_frames, .. } => {
                 got_complete = true;
                 eprintln!("complete: {total_frames} frames");
@@ -113,7 +143,7 @@ fn full_pipeline_runs_on_a_real_clip() {
     eprintln!(
         "processed {frames_seen} frames in {elapsed:.1}s ({:.1} fps), \
          {detections_seen} tracked detections, {} unique track ids, \
-         {smoothed_tracks} smoothed tracks",
+         {smoothed_tracks} smoothed tracks after {merged_identities} merges",
         frames_seen as f64 / elapsed,
         track_ids.len(),
     );
@@ -129,9 +159,17 @@ fn full_pipeline_runs_on_a_real_clip() {
         "implausible track id count: {}",
         track_ids.len()
     );
+    // Offline tracklet association runs between the live stream and the
+    // smoother, so the two counts are no longer equal — and that gap is the
+    // point of the pass, not a defect. Every identity reported live must still
+    // be accounted for: either it was smoothed under its own id, or it was
+    // merged into an earlier one.
     assert_eq!(
-        smoothed_tracks,
+        smoothed_tracks + merged_identities,
         track_ids.len(),
-        "every track should be smoothed"
+        "identities went missing between the live stream and the smoother: \
+         {track_ids:?} reported, {smoothed_tracks} smoothed, \
+         {merged_identities} merged",
+        track_ids = track_ids.len(),
     );
 }

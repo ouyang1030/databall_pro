@@ -1,7 +1,7 @@
 {
   "name": "databallpro",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.4.0",
   "type": "module",
   "description": "Football video annotation tool for sports science research",
   "author": "krystal",
@@ -41,6 +41,7 @@
     "install:ffmpeg-artifact": "node scripts/install-ffmpeg-artifact.mjs",
     "task:complete": "node scripts/complete-task.js",
     "task:rename-done": "node scripts/complete-task.js --rename-existing",
+    "i18n:sync": "node scripts/sync-i18n.js",
     "knip": "knip",
     "jscpd": "jscpd",
     "ast:lint": "ast-grep scan",

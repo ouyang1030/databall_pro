@@ -110,6 +110,48 @@ pub fn state_position(mean: &State) -> [f64; 2] {
     [mean[0], mean[1]]
 }
 
+/// Shrink a *lost* track's velocity toward zero as a first-order Gauss-Markov
+/// process with per-step retention `factor = exp(−dt/τ) ∈ [0,1]`.
+///
+/// A track that stops matching is usually **occluded, not stopped** — and when
+/// two players cross, their opposite headings are the only thing distinguishing
+/// two otherwise identical same-team detections. Hard-zeroing the velocity (what
+/// this replaces) discarded that heading on the very first unmatched frame.
+/// Decaying keeps it through the handful of frames a crossing lasts, while
+/// still bounding the total extrapolated drift to `v·τ` (≈1.5 m at a jog, ≤3.3 m
+/// at a full sprint) — so a long occlusion converges to a hold instead of
+/// sailing the prediction off the pitch, which is what the zeroing was for.
+///
+/// The velocity covariance reverts toward the fresh-track prior by the same
+/// factor. That matters independently of the decay: the previous in-place
+/// zeroing edited `mean` behind the filter's back, leaving it *confidently*
+/// wrong — certain of a velocity it had just invented — until process noise
+/// widened it again.
+pub fn decay_velocity(mean: &State, cov: &StateCov, factor: f64) -> (State, StateCov) {
+    let f = factor.clamp(0.0, 1.0);
+
+    let mut mean = *mean;
+    mean[2] *= f;
+    mean[3] *= f;
+
+    // `v ← f·v` is a linear map on the state, so each covariance entry picks up
+    // one factor of `f` per velocity index it touches: `f²` for velocity-
+    // velocity, `f` for position-velocity, unchanged for position-position.
+    let mut cov = *cov;
+    for i in 0..4 {
+        for j in 0..4 {
+            let velocity_indices = i32::from(i >= 2) + i32::from(j >= 2);
+            cov[(i, j)] *= f.powi(velocity_indices);
+        }
+    }
+    // Mean-reversion noise, so the velocity block heads back toward the
+    // fresh-track prior rather than collapsing to a false certainty of zero.
+    for v in 2..4 {
+        cov[(v, v)] += (1.0 - f * f) * INIT_VEL_STD_MS * INIT_VEL_STD_MS;
+    }
+    (mean, cov)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -154,6 +196,57 @@ mod tests {
             "fx {} vs {}",
             mean[0],
             2.0 * t
+        );
+    }
+
+    #[test]
+    fn decay_velocity_shrinks_speed_and_widens_its_variance() {
+        let (mut mean, mut cov) = initiate(&Measurement::new(10.0, 10.0));
+        mean[2] = 6.0;
+        mean[3] = -2.0;
+        // A converged velocity estimate is *tight*; the decay must not leave it
+        // tight while quietly moving the mean.
+        cov[(2, 2)] = 0.25;
+        cov[(3, 3)] = 0.25;
+
+        let (decayed, wider) = decay_velocity(&mean, &cov, 0.5);
+        assert!((decayed[2] - 3.0).abs() < 1e-12);
+        assert!((decayed[3] + 1.0).abs() < 1e-12);
+        // Position untouched by the decay itself.
+        assert_eq!(decayed[0], mean[0]);
+        assert_eq!(decayed[1], mean[1]);
+        assert!(wider[(2, 2)] > cov[(2, 2)], "velocity variance must grow");
+        assert!(
+            wider[(0, 0)] - cov[(0, 0)] < 1e-12,
+            "position variance held"
+        );
+    }
+
+    #[test]
+    fn repeated_decay_bounds_total_drift() {
+        // A sprinter lost for a long time: the prediction must converge, and the
+        // total distance it extrapolates must stay bounded by ≈ v·τ — the
+        // property that lets us keep the heading without the runaway drift the
+        // old hard-zeroing existed to prevent.
+        const TAU: f64 = 0.3;
+        const DT: f64 = 0.066;
+        let (mut mean, mut cov) = initiate(&Measurement::new(0.0, 34.0));
+        mean[2] = 10.0;
+        let start_x = mean[0];
+
+        let mut last_step = f64::INFINITY;
+        for _ in 0..60 {
+            let previous_x = mean[0];
+            (mean, cov) = decay_velocity(&mean, &cov, (-DT / TAU).exp());
+            (mean, cov) = predict(&mean, &cov, DT);
+            last_step = mean[0] - previous_x;
+        }
+        assert!(last_step < 0.001, "prediction still creeping: {last_step}");
+        let drift = mean[0] - start_x;
+        assert!(drift < 10.0 * TAU + 0.1, "unbounded drift: {drift}");
+        assert!(
+            drift > 1.0,
+            "decayed instantly instead of coasting: {drift}"
         );
     }
 

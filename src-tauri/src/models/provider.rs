@@ -27,10 +27,6 @@ impl ProviderBundleKind {
             Self::OptaMatchTgv25 => "opta_match_tgv_25",
         }
     }
-
-    pub fn is_match_tgv(self) -> bool {
-        matches!(self, Self::OptaMatchTgv10 | Self::OptaMatchTgv25)
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

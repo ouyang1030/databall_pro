@@ -19,8 +19,8 @@ use crate::sidecar::protocol::{
 
 use super::backend::load_model_cached;
 use super::detector::{Calibration, FootballDetector};
-use super::smoother::{gather_tracks, interpolate_tracks, smooth_tracks};
-use super::tracking::{FootballTracker, TrackedDetection};
+use super::smoother::{apply_track_merges, gather_tracks, interpolate_tracks, smooth_tracks};
+use super::tracking::{tracklet, FootballTracker, TrackedDetection};
 use super::video::{FrameStream, DEFAULT_TARGET_MAX_DIM};
 use super::InferenceError;
 
@@ -38,6 +38,11 @@ pub struct NativeTrackingRequest {
     pub video_path: PathBuf,
     pub calibration: Calibration,
     pub frame_skip: u32,
+    /// Highest track id this clip has ever been given, so a re-run mints new
+    /// identities above it instead of reusing them. A telestration effect binds
+    /// to a bare track id, so a reused id silently re-points it at a different
+    /// player — see [`FootballTracker::continuing_from`].
+    pub track_id_base: u32,
 }
 
 /// Run a full tracking job. Every outcome — success, recoverable failure,
@@ -128,9 +133,17 @@ fn run_inner(
     let source_fps = stream.probe().fps;
     let total_frames_estimate = stream.total_frames_estimate();
     let detector = FootballDetector::new(model, request.calibration.clone());
-    let mut tracker = FootballTracker::new(
+    // The tracker measures durations in the frames it actually sees, so it gets
+    // the *processed* rate — source fps over the stride. Passing the source rate
+    // made the lost-track buffer and the fallback frame period wrong by exactly
+    // the stride, which is how a `DBP_FRAME_SKIP` comparison silently halved the
+    // occlusion tolerance it was meant to hold constant.
+    let stride = request.frame_skip.max(1) as f64;
+    let processed_fps = if source_fps > 0.0 { source_fps } else { 30.0 } / stride;
+    let mut tracker = FootballTracker::continuing_from(
         request.calibration.clone(),
-        if source_fps > 0.0 { source_fps } else { 30.0 },
+        processed_fps,
+        request.track_id_base,
     );
     let mut batcher = CheckpointBatcher::new(request.job_id.clone(), CHECKPOINT_BATCH_SIZE);
 
@@ -212,8 +225,28 @@ fn run_inner(
     if !all_frames.is_empty() {
         let tracks = gather_tracks(&all_frames);
         if !tracks.is_empty() {
+            // Rejoin the fragments one player was split into before anything
+            // else looks at the tracks: interpolation bridges gaps *within* a
+            // track, so merging first turns a join into an ordinary gap it can
+            // fill.
+            let merges = tracklet::associate(&tracker.finished_tracklets(), tracker.frame_period());
+            let tracks = if merges.is_empty() {
+                tracks
+            } else {
+                log::info!(
+                    "native tracking job {}: tracklet association merged {} \
+                     identities",
+                    request.job_id,
+                    merges.len()
+                );
+                apply_track_merges(tracks, &merges)
+            };
+            // Sorted so the batch — and the DB work and log lines it drives —
+            // is reproducible; `merges` is a `HashMap` and iterates arbitrarily.
+            let mut merges: Vec<(u32, u32)> = merges.into_iter().collect();
+            merges.sort_unstable();
             let smoothed = smooth_tracks(interpolate_tracks(tracks));
-            emit(smoothed_batch_message(&request.job_id, smoothed));
+            emit(smoothed_batch_message(&request.job_id, merges, smoothed));
         }
     }
 
@@ -312,10 +345,12 @@ fn wire_detection(det: &TrackedDetection) -> WireDetection {
 
 fn smoothed_batch_message(
     job_id: &str,
+    merges: Vec<(u32, u32)>,
     tracks: std::collections::HashMap<u32, Vec<super::smoother::TrackPoint>>,
 ) -> SidecarMessage {
     SidecarMessage::SmoothedTrackBatch {
         job_id: job_id.into(),
+        merges,
         tracks: tracks
             .into_iter()
             .map(|(track_id, points)| SmoothedTrack {

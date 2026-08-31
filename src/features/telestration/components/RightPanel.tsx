@@ -60,6 +60,7 @@ import type {
 import { useCalibrationStore } from '@/shared/stores/calibrationStore'
 import { useProjectStore } from '@/shared/stores/projectStore'
 import { useTrackingStore } from '@/shared/stores/trackingStore'
+import { logger } from '@/lib/logger'
 import { PitchSchematic } from '@/features/tracking-ai/components/PitchSchematic'
 import {
   lookupReference,
@@ -2001,7 +2002,18 @@ function CalibrationBody() {
           } else {
             store.setStatus('idle')
           }
-        })()
+        })().catch((err: unknown) => {
+          // This handler is fire-and-forget, so without a catch a throw from
+          // `maybeAutoStartAiTracking` (its IPC calls all throw on error)
+          // vanishes as an unhandled rejection: tracking silently never starts
+          // and nothing says why. The calibration itself succeeded, so this
+          // surfaces as a tracking notice rather than a calibration error.
+          const message = err instanceof Error ? err.message : String(err)
+          logger.warn('[telestration] auto-map tracking start failed', {
+            error: message,
+          })
+          useTrackingStore.getState().setAITrackingNotice(message)
+        })
       })
       const unErr = await listen<{ jobId: string; message: string }>(
         'field-tracking-error',

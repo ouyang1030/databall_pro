@@ -57,6 +57,40 @@ pub fn gather_tracks(
     tracks
 }
 
+/// Fold every merged tracklet's points into the identity it joins.
+///
+/// Must run **before** [`interpolate_tracks`]. Interpolation bridges gaps
+/// inside one track, so if it ran first each fragment would be filled
+/// separately and the join between them would stay a hole; merging first
+/// presents the join as an ordinary gap that interpolation then bridges under
+/// the usual limit. A join longer than that limit stays empty on purpose —
+/// knowing who a player is does not license inventing where they were for a
+/// second and a half.
+pub fn apply_track_merges(
+    tracks: HashMap<u32, Vec<TrackPoint>>,
+    mapping: &HashMap<u32, u32>,
+) -> HashMap<u32, Vec<TrackPoint>> {
+    if mapping.is_empty() {
+        return tracks;
+    }
+    let mut out: HashMap<u32, Vec<TrackPoint>> = HashMap::with_capacity(tracks.len());
+    for (id, points) in tracks {
+        let target = *mapping.get(&id).unwrap_or(&id);
+        out.entry(target).or_default().extend(points);
+    }
+    for points in out.values_mut() {
+        points.sort_by_key(|p| p.frame_idx);
+        // `tracklet::can_merge` admits a short overlap when the two fragments
+        // are coincident, because that is how a duplicate detection looks. The
+        // overlapping frames therefore arrive twice — two boxes for one player,
+        // a pixel or so apart. Keep one: everything downstream reads a track as
+        // one position per frame, and the database key
+        // `(project, frame, player)` cannot hold both.
+        points.dedup_by_key(|p| p.frame_idx);
+    }
+    out
+}
+
 /// Insert linearly-interpolated points at every integer frame between two
 /// consecutive detections of the same track (gap ≤ [`MAX_INTERPOLATION_GAP`]).
 pub fn interpolate_tracks(tracks: HashMap<u32, Vec<TrackPoint>>) -> HashMap<u32, Vec<TrackPoint>> {
@@ -327,6 +361,91 @@ mod tests {
         assert!((series[1].bbox[0] - 110.0).abs() < 1e-9);
         assert!((series[2].bbox[0] - 120.0).abs() < 1e-9);
         assert_eq!(series[1].ts_ms, 40);
+    }
+
+    /// The join two merged fragments leave behind is an ordinary gap, and the
+    /// ordinary limit applies to it — which is the entire reason
+    /// `apply_track_merges` has to run *before* `interpolate_tracks`. Run the
+    /// other way round, each fragment is densified on its own and the join
+    /// between them stays a hole no matter how short it is.
+    ///
+    /// The boundary is the interesting part in both directions: a join inside
+    /// the limit must come out with positions across it (that is what keeps a
+    /// bound effect on screen through the occlusion), and one beyond it must
+    /// stay empty — knowing *who* a player is does not license inventing
+    /// *where* they were for the better part of a second.
+    #[test]
+    fn a_merged_join_is_bridged_only_within_the_interpolation_limit() {
+        let fragments = |second_start: u64| {
+            let mut tracks = HashMap::new();
+            tracks.insert(1u32, vec![point(0, 100.0), point(2, 120.0)]);
+            tracks.insert(
+                9u32,
+                vec![point(second_start, 300.0), point(second_start + 2, 320.0)],
+            );
+            tracks
+        };
+        let mapping = HashMap::from([(9u32, 1u32)]);
+        let frames = |tracks| -> Vec<u64> {
+            let dense = interpolate_tracks(apply_track_merges(tracks, &mapping));
+            assert_eq!(dense.len(), 1, "the merged id did not absorb the fragment");
+            dense[&1].iter().map(|p| p.frame_idx).collect()
+        };
+
+        // Join of exactly MAX_INTERPOLATION_GAP: 2 → 8, bridged.
+        let at_limit = frames(fragments(2 + MAX_INTERPOLATION_GAP));
+        assert_eq!(at_limit, vec![0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+
+        // One frame further and the join is left empty — while the gaps
+        // *inside* each fragment are still filled, so this is the join being
+        // refused rather than interpolation failing wholesale.
+        let past_limit = frames(fragments(2 + MAX_INTERPOLATION_GAP + 1));
+        assert_eq!(past_limit, vec![0, 1, 2, 9, 10, 11]);
+    }
+
+    #[test]
+    fn a_merge_across_a_duplicate_detection_keeps_one_point_per_frame() {
+        // `tracklet::can_merge` admits a short overlap between coincident
+        // fragments — the NMS-free detector's spare box. Those frames arrive
+        // twice, a pixel apart. Everything downstream reads a track as one
+        // position per frame, and the database key cannot hold both.
+        let mut tracks = HashMap::new();
+        tracks.insert(
+            7u32,
+            vec![point(0, 100.0), point(1, 110.0), point(2, 120.0)],
+        );
+        tracks.insert(46u32, vec![point(2, 120.4), point(3, 130.0)]);
+
+        let merged = apply_track_merges(tracks, &HashMap::from([(46u32, 7u32)]));
+
+        let frames: Vec<u64> = merged[&7].iter().map(|p| p.frame_idx).collect();
+        assert_eq!(frames, vec![0, 1, 2, 3], "frame 2 survived twice");
+        assert_eq!(merged.len(), 1);
+    }
+
+    #[test]
+    fn merged_points_are_ordered_and_nothing_is_dropped() {
+        // Fragments are concatenated in `HashMap` order, so without the sort
+        // the series order would depend on which one happened to be visited
+        // first. `interpolate_tracks` re-sorts and so does not care, but this
+        // is a `pub fn` returning one track's history and every other consumer
+        // reads such a series positionally — the guarantee belongs here rather
+        // than resting on what the next caller in the chain happens to do.
+        let mut tracks = HashMap::new();
+        tracks.insert(9u32, vec![point(10, 300.0), point(11, 310.0)]);
+        tracks.insert(1u32, vec![point(0, 100.0), point(1, 110.0)]);
+        tracks.insert(4u32, vec![point(20, 500.0)]);
+
+        let merged = apply_track_merges(tracks, &HashMap::from([(9u32, 1u32)]));
+
+        let joined: Vec<u64> = merged[&1].iter().map(|p| p.frame_idx).collect();
+        assert_eq!(joined, vec![0, 1, 10, 11], "sorted by frame after merging");
+        assert_eq!(
+            merged[&4].len(),
+            1,
+            "a track named by no mapping must pass through untouched"
+        );
+        assert!(!merged.contains_key(&9), "the merged id should be gone");
     }
 
     #[test]

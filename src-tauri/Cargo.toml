@@ -1,6 +1,6 @@
 [package]
 name = "Databallpro"
-version = "0.3.0"
+version = "0.4.0"
 description = "Football video annotation tool for sports science research"
 authors = ["krystal"]
 edition = "2021"
@@ -45,7 +45,6 @@ regex = "1"
 libc = "0.2"
 thiserror = "2"
 uuid = { version = "1", features = ["v4", "serde"] }
-byteorder = "1.5"
 rmp-serde = "1.3"
 nalgebra = "0.33"
 tokio = { version = "1", features = ["process", "io-util", "sync", "macros", "rt-multi-thread", "time"] }

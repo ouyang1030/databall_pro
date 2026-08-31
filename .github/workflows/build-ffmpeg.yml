@@ -117,75 +117,23 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
           df -h /
 
-      # The Windows harness dies at startup with 0xc0000139
-      # STATUS_ENTRYPOINT_NOT_FOUND before running a single test: some imported
-      # DLL is missing an export. ort links ONNX Runtime statically here and
-      # imports DirectML.dll, d3d12.dll and dxgi.dll at load time.
+      # The Windows harness used to die at startup with 0xc0000139
+      # STATUS_ENTRYPOINT_NOT_FOUND before running a single test, and this step
+      # was non-blocking there as a result. The cause was comctl32: muda's
+      # `common-controls-v6` feature imports TaskDialogIndirect, which only the
+      # v6 side-by-side assembly exports, and a test harness is linked without
+      # the application manifest that asks for it, so the loader bound it to the
+      # System32 v5.82. src-tauri/src/lib.rs now declares the dependency in a
+      # .drectve section, which reaches every binary linking the rlib.
       #
-      # Already ruled out, do not re-investigate without new evidence. A public
-      # reproducer built the same stack on the same runner image and started
-      # cleanly every time, with ort, DirectML, comctl32 and the tao/wry GUI
-      # layer linked in:
-      #   * missing/mismatched DirectML.dll - the dist's DLL exports exactly
-      #     DMLCreateDevice and DMLCreateDevice1, which covers every DirectML,
-      #     d3d12 and dxgi symbol onnxruntime.lib references, and ort links it
-      #     into both target/debug and target/debug/deps already
-      #   * an outdated MSVC runtime - the runner image ships VC++ 2022
-      #     14.51.36247, newer than any __std_* batch onnxruntime.lib needs
-      #   * MSYS2 leaking onto PATH - setup-msys2's path-type only controls
-      #     what flows into MSYS2, not the other way around
-      #   * comctl32 v5 versus the v6 side-by-side assembly - an unmanifested
-      #     test binary imports SetWindowSubclass from System32 without trouble
-      #   * the windowing and webview stack - tao 0.34.5 and wry 0.54.1 linked
-      #     into a test harness load fine on their own
-      #
-      # Reconstructing the binary has therefore stopped paying. Record the
-      # inventory here and let the diagnostics below analyse the real one.
-      - name: Inspect Windows test dependencies
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          cargo test --manifest-path src-tauri/Cargo.toml --no-run
-          function Show-Dlls($label, $path) {
-            Write-Host "--- $label ---"
-            if (-not (Test-Path $path)) { Write-Host 'absent'; return }
-            Get-ChildItem $path -Filter *.dll -ErrorAction SilentlyContinue |
-              Select-Object Name, Length,
-                @{ n = 'FileVersion'; e = { $_.VersionInfo.FileVersion } } |
-              Format-Table -AutoSize
-          }
-          Show-Dlls 'DLLs beside the test binaries' 'src-tauri/target/debug/deps'
-          # The prebuilt onnxruntime.lib is compiled elsewhere and references a
-          # large set of recent __std_* STL helpers, so a System32 CRT older
-          # than the toolset it was built with is the prime suspect. duckdb is
-          # compiled here and therefore always matches.
-          Write-Host '--- System32 runtime versions ---'
-          foreach ($name in @(
-              'MSVCP140.dll', 'MSVCP140_1.dll',
-              'VCRUNTIME140.dll', 'VCRUNTIME140_1.dll', 'DirectML.dll'
-            )) {
-            $path = Join-Path $env:SystemRoot "System32\$name"
-            if (Test-Path $path) {
-              Write-Host "$name $((Get-Item $path).VersionInfo.FileVersion)"
-            } else { Write-Host "$name absent" }
-          }
-          Write-Host '--- redistributables shipped with the toolset ---'
-          Get-ChildItem 'C:\Program Files\Microsoft Visual Studio' -Recurse `
-            -Filter 'MSVCP140.dll' -ErrorAction SilentlyContinue |
-            Select-Object -First 5 FullName,
-              @{ n = 'FileVersion'; e = { $_.VersionInfo.FileVersion } } |
-            Format-Table -AutoSize
-
-      # Non-blocking on Windows only. The harness there dies at load with
-      # 0xc0000139 before running a test, which is a defect in how the test
-      # binary is built rather than anything about the FFmpeg artifact this
-      # workflow produces - and that artifact has already passed its own
-      # verification by this point. The step still runs so the diagnostics
-      # below keep collecting evidence. Remove this once the loader failure is
-      # understood; macOS and Linux stay blocking.
+      # An earlier note here recorded comctl32 as ruled out. That was wrong: it
+      # was cleared by observing an unmanifested binary import SetWindowSubclass
+      # from System32, but v5.82 exports that too, so the experiment never
+      # touched what separates the two versions. DirectML, the MSVC runtime and
+      # MSYS2 on PATH were genuinely ruled out - a full recursive walk of the
+      # import graph found TaskDialogIndirect to be the only unresolved entry.
       - name: Run native and media tests with the release artifact
         id: native-tests
-        continue-on-error: ${{ runner.os == 'Windows' }}
         env:
           DATABALLPRO_FFMPEG: ${{ runner.temp }}/ffmpeg-artifact/package/${{ matrix.binary }}
         run: cargo test --manifest-path src-tauri/Cargo.toml
@@ -199,18 +147,30 @@ jobs:
           $exe = Get-ChildItem 'src-tauri/target/debug/deps' `
             -Filter 'databallpro_lib-*.exe' | Select-Object -First 1
           Write-Host "--- running $($exe.Name) directly ---"
-          & $exe.FullName --list 2>&1 | Select-Object -First 20
-          Write-Host "exit=$LASTEXITCODE"
+          # Drain the output before reading the exit code. `Select-Object
+          # -First n` tears the pipeline down early, which kills the child and
+          # leaves $LASTEXITCODE holding the previous command's value, so a
+          # binary that started perfectly well reads as dying at load.
+          $out = (& $exe.FullName --list 2>&1 | Out-String)
+          $code = $LASTEXITCODE
+          ($out -split "`n" | Select-Object -First 20) | Write-Host
+          Write-Host "exit=$code"
           Write-Host '--- recent Application errors ---'
           Get-WinEvent -LogName Application -MaxEvents 40 -ErrorAction SilentlyContinue |
             Where-Object { $_.LevelDisplayName -eq 'Error' } |
             Select-Object -First 5 TimeCreated, ProviderName, Message |
             Format-List
 
-      # Resolves the import graph twice: by parsing export tables, and by asking
-      # the loader through GetProcAddress. The second pass is the authoritative
-      # one because it sees through api-ms-win-* API sets, which have no file on
-      # disk and which export-table parsing therefore cannot check.
+      # Resolves the graph twice: recursively parsing export tables, and asking
+      # the loader through GetProcAddress. Neither pass is authoritative on its
+      # own. GetProcAddress sees through api-ms-win-* API sets, which have no
+      # file on disk and cannot be checked by parsing; but it runs inside
+      # python.exe and inherits *its* activation context, so for side-by-side
+      # assemblies it answers for the wrong process. That is exactly how it
+      # cleared the comctl32 fault: python carries a Common-Controls v6
+      # manifest, so LoadLibrary handed it v6 while the harness under
+      # investigation was getting v5.82. Where the two passes disagree, the
+      # static resolution against System32 is the one describing the binary.
       - name: Name the unresolved Windows import
         if: always() && runner.os == 'Windows' && steps.native-tests.outcome == 'failure'
         shell: pwsh

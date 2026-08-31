@@ -9,7 +9,6 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
 
     Builder::<tauri::Wry>::new().commands(collect_commands![
         // Preferences
-        preferences::greet,
         preferences::load_preferences,
         preferences::save_preferences,
         // Notifications
@@ -104,6 +103,7 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         ai_tracking::has_ai_tracking_for_video,
         ai_tracking::load_ai_detection_frames_for_video,
         ai_tracking::load_ai_detection_frame_window,
+        ai_tracking::load_ai_track_ids_for_video,
         ai_tracking::detect_scene_cuts,
         ai_tracking::get_ai_tracking_resume_info,
         // Field calibration (Epic 4 Sprint 2)

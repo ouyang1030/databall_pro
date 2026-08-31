@@ -4,9 +4,8 @@ version = 4
 
 [[package]]
 name = "Databallpro"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
- "byteorder",
  "chrono",
  "csv",
  "duckdb",

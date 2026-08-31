@@ -82,31 +82,6 @@ pub fn validate_parent_path(path: &str) -> AppResult<PathBuf> {
     Ok(canonical_parent.join(file_name))
 }
 
-/// Validate that a child path resides within the expected parent directory.
-///
-/// Prevents an attacker from supplying a path that escapes the project directory
-/// (e.g., via symlinks that resolve outside the parent).
-///
-/// TODO: callers — annotation-clip output paths, export commands, anything
-/// that takes both `project_dir` and a sub-path should use this. Currently
-/// nothing does, but keep the helper around so the audit fix has a landing
-/// spot.
-#[allow(dead_code)]
-pub fn validate_within(child: &str, parent: &str) -> AppResult<PathBuf> {
-    let child_canonical = validate_path(child)?;
-    let parent_canonical = validate_path(parent)?;
-
-    if !child_canonical.starts_with(&parent_canonical) {
-        return Err(AppError::Validation(format!(
-            "Path '{}' is not within expected directory '{}'",
-            child_canonical.display(),
-            parent_canonical.display()
-        )));
-    }
-
-    Ok(child_canonical)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -123,24 +98,6 @@ mod tests {
         let dir = tempdir().unwrap();
         let path = dir.path().to_str().unwrap();
         let result = validate_path(path);
-        assert!(result.is_ok());
-    }
-
-    #[test]
-    fn test_validate_within_rejects_escape() {
-        let dir = tempdir().unwrap();
-        let parent = dir.path().to_str().unwrap();
-        // /tmp is definitely not within our temp dir
-        let result = validate_within("/tmp", parent);
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn test_validate_within_accepts_child() {
-        let dir = tempdir().unwrap();
-        let child_dir = dir.path().join("subdir");
-        std::fs::create_dir_all(&child_dir).unwrap();
-        let result = validate_within(child_dir.to_str().unwrap(), dir.path().to_str().unwrap());
         assert!(result.is_ok());
     }
 

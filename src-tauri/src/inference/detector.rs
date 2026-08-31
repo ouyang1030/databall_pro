@@ -21,11 +21,13 @@
 //! tracks through confidence dips (fixes player flicker). Everything else
 //! still matches the Python behavior.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use crate::models::calibration::solve_homography_n;
 use crate::sidecar::protocol::CalibrationPayload;
 
+use super::appearance::{self, Appearance};
 use super::backend::LoadedModel;
 use super::frame::BgrFrame;
 use super::geometry::{apply_homography, expand_quad, lerp_quad, point_in_polygon, Quad};
@@ -63,6 +65,38 @@ const ROI_BUFFER_PX: f64 = 50.0;
 const FIELD_OUTLIER_MULTIPLIER: f64 = 1.5;
 const MODEL_INPUT_NAME: &str = "input";
 const MIN_BOX_SIDE_PX: f64 = 2.0;
+/// Overlap at which two same-class boxes are one object read twice. See
+/// [`suppress_duplicates`] for why this is far above a detection-tuned NMS.
+const DUPLICATE_IOU: f64 = 0.7;
+/// Distance below which a track's start or end counts as a boundary crossing,
+/// in box heights. Applied by *attribution*, not by the measurement — see
+/// [`Detection::edge_dist_boxes`], which records a distance precisely so this
+/// threshold can be re-read from the data instead of being baked in.
+///
+/// The detectable region is the **intersection** of the video frame and the ROI
+/// polygon, and the test has to be against both — this took three attempts,
+/// each of which silently reported zero:
+///
+/// 1. *Frame border only.* Fails wherever the calibration quad sits inside the
+///    frame (the `native_tracking` rig): the ROI mask discards the outer band
+///    before any detection can reach the border.
+/// 2. *ROI boundary only.* Fails on real footage, which is the opposite case —
+///    the pitch extends past a wide broadcast shot, so most of the ROI polygon
+///    is off-screen and a player at the frame's edge is deep *inside* it.
+/// 3. Either boundary. A player leaving the shot and a player leaving the
+///    pitch region are both legitimate ends to a track, and which one applies
+///    depends entirely on how the camera is framed.
+///
+/// A silent zero is the dangerous failure here: attribution exists to decide
+/// whether excess identities are the camera panning or the tracker losing
+/// people, and a test that never fires answers "never the camera" no matter
+/// what the footage does.
+///
+/// One box height makes the margin scale-adaptive for free: a near-side player
+/// is a tall box and gets a wide margin, a far-side player a narrow one, which
+/// is the right behaviour when a single pixel margin would mean metres at one
+/// end of the pitch and centimetres at the other.
+pub const EDGE_MARGIN_BOX_HEIGHTS: f32 = 1.0;
 
 /// Detection classes in ONNX logit-index order (index 1..=4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,6 +139,36 @@ pub struct Detection {
     /// (x, y, w, h) — top-left corner + size, source pixels.
     pub bbox_xywh: [f64; 4],
     pub conf: f32,
+    /// Jersey-colour descriptor sampled from this box's torso, for the
+    /// tracker's ambiguity arbitration. `None` for the ball (no jersey) and
+    /// whenever the box is too small to sample. Filled by
+    /// [`FootballDetector::detect`], not by [`postprocess`], which is pure and
+    /// never sees pixels.
+    pub appearance: Option<Appearance>,
+    /// Distance from this box to the nearest boundary of the detectable region
+    /// — the video frame, or the ROI polygon, whichever is closer — measured in
+    /// multiples of the box's own height.
+    ///
+    /// Track *attribution* depends on this and nothing else does. A panning
+    /// camera makes players cross the boundary constantly, and each crossing
+    /// legitimately ends one track and starts another, so a raw count of
+    /// identities cannot tell normal camera work from a player the tracker
+    /// actually lost.
+    ///
+    /// Deliberately a **distance rather than a boolean**. A thresholded flag
+    /// silently reported zero three times running — first because the ROI mask
+    /// keeps detections away from the frame border, then because on real
+    /// footage the pitch runs past the shot so the ROI boundary is off-screen,
+    /// then again for reasons a single bit could not distinguish from "this
+    /// footage genuinely has no crossings". A distance cannot hide that: its
+    /// distribution shows immediately whether anything is near an edge, and the
+    /// threshold becomes a reading of the data instead of a guess baked into
+    /// the measurement.
+    ///
+    /// Box heights rather than pixels so it is comparable across a clip: a
+    /// near-side player and a far-side one differ several-fold in pixel size,
+    /// and "one body-length from the edge" means the same thing for both.
+    pub edge_dist_boxes: f32,
 }
 
 /// Runtime subset of a persisted field calibration, including the optional
@@ -261,6 +325,13 @@ pub struct FootballDetector {
     conf_threshold: f32,
     field_bounds: [f64; 4],
     field_diagonal: f64,
+    /// How often [`suppress_duplicates`] fired, against how many boxes
+    /// survived. Reported on drop under `DBP_TRACK_DEBUG`, because the honest
+    /// duplicate rate is not knowable from the tracking output — association
+    /// already hides duplicates by refusing to give two tracks one box, so the
+    /// only place to count them is where they are produced.
+    duplicates_suppressed: AtomicU64,
+    boxes_kept: AtomicU64,
 }
 
 impl FootballDetector {
@@ -276,6 +347,8 @@ impl FootballDetector {
             conf_threshold: DEFAULT_CONF_THRESHOLD,
             field_bounds,
             field_diagonal,
+            duplicates_suppressed: AtomicU64::new(0),
+            boxes_kept: AtomicU64::new(0),
         }
     }
 
@@ -337,14 +410,115 @@ impl FootballDetector {
             )));
         }
 
-        Ok(postprocess(
-            &dets.data,
-            &logits.data,
-            num_queries,
-            num_classes,
-            &ctx,
-        ))
+        let mut detections = postprocess(&dets.data, &logits.data, num_queries, num_classes, &ctx);
+        // After the ROI and scale filters, before the descriptors: a suppressed
+        // box must not cost a jersey sample, and suppression must see only the
+        // boxes that would otherwise have reached the tracker.
+        let suppressed = suppress_duplicates(&mut detections);
+        self.duplicates_suppressed
+            .fetch_add(suppressed as u64, Ordering::Relaxed);
+        self.boxes_kept
+            .fetch_add(detections.len() as u64, Ordering::Relaxed);
+        for det in &mut detections {
+            det.appearance = sample_appearance(det, frame, scale);
+        }
+        Ok(detections)
     }
+}
+
+/// Report how often the detector emitted two boxes for one object. Dropping the
+/// detector is the end of the job, and this needs no plumbing to observe.
+impl Drop for FootballDetector {
+    fn drop(&mut self) {
+        if std::env::var_os("DBP_TRACK_DEBUG").is_none() {
+            return;
+        }
+        let (dup, kept) = (
+            self.duplicates_suppressed.load(Ordering::Relaxed),
+            self.boxes_kept.load(Ordering::Relaxed),
+        );
+        if kept == 0 {
+            return;
+        }
+        log::debug!(
+            "detector duplicate suppression: {dup} boxes removed, {kept} kept \
+             ({:.2}% of what post-process produced) at IoU ≥ {DUPLICATE_IOU}",
+            dup as f64 / (dup + kept) as f64 * 100.0,
+        );
+    }
+}
+
+/// Drop boxes that are a second reading of an object already in the list,
+/// keeping the more confident one. Returns how many were removed.
+///
+/// RF-DETR is NMS-free — it is trained to make one query win per object — so
+/// this is a backstop for where that training does not hold, not a port of the
+/// usual NMS. It is deliberately much stricter than a detection-tuned NMS
+/// (which typically sits around 0.5) because the two failure directions are not
+/// symmetric here: a surviving duplicate founds a second track that then
+/// contests its twin's detections, while an over-eager suppression **deletes a
+/// player** and no downstream stage can recover them.
+///
+/// Only same-class pairs are compared. A ball at a player's feet overlaps their
+/// box almost entirely and is not a duplicate of anything.
+///
+/// What this does *not* fix, measured rather than assumed: the 2026-08-23
+/// track 7 / 46 split. Their boxes reach IoU ≈ 0.85 on frame 82 and would be
+/// suppressed there, but the spare box that founded track 46 appeared on frame
+/// 81 at IoU ≈ 0.10 — differently sized and offset, geometrically
+/// indistinguishable from a genuinely adjacent player. That case is repaired by
+/// `tracklet::can_merge`'s overlap tolerance, not here.
+fn suppress_duplicates(detections: &mut Vec<Detection>) -> usize {
+    if detections.len() < 2 {
+        return 0;
+    }
+    let before = detections.len();
+    // Confidence order, so the survivor of any pair is the better reading.
+    detections.sort_by(|a, b| b.conf.total_cmp(&a.conf));
+    let mut keep = vec![true; before];
+    for i in 0..before {
+        if !keep[i] {
+            continue;
+        }
+        for j in (i + 1)..before {
+            if keep[j]
+                && detections[i].cls == detections[j].cls
+                && iou_xywh(detections[i].bbox_xywh, detections[j].bbox_xywh) >= DUPLICATE_IOU
+            {
+                keep[j] = false;
+            }
+        }
+    }
+    let mut verdict = keep.iter();
+    detections.retain(|_| *verdict.next().unwrap_or(&true));
+    before - detections.len()
+}
+
+/// Intersection over union for two `(x, y, w, h)` boxes.
+fn iou_xywh(a: [f64; 4], b: [f64; 4]) -> f64 {
+    let (ax2, ay2) = (a[0] + a[2], a[1] + a[3]);
+    let (bx2, by2) = (b[0] + b[2], b[1] + b[3]);
+    let ix = (ax2.min(bx2) - a[0].max(b[0])).max(0.0);
+    let iy = (ay2.min(by2) - a[1].max(b[1])).max(0.0);
+    let inter = ix * iy;
+    let union = a[2] * a[3] + b[2] * b[3] - inter;
+    if union <= 0.0 {
+        0.0
+    } else {
+        inter / union
+    }
+}
+
+/// Jersey-colour descriptor for one detection, sampled from the frame the model
+/// just ran on. The ball has no jersey and is far too small to sample, so it
+/// gets none; players, goalkeepers, and referees all do — the referee's kit is
+/// as distinguishing as anyone's.
+fn sample_appearance(det: &Detection, frame: &BgrFrame, scale: f64) -> Option<Appearance> {
+    if det.cls == DetectionClass::Ball {
+        return None;
+    }
+    let [x, y, w, h] = det.bbox_xywh;
+    appearance::sample(frame, [x, y, x + w, y + h], scale)
 }
 
 /// Sigmoid clipped exactly like the Python port: logits beyond ±30 are
@@ -410,9 +584,53 @@ fn postprocess(
             cls,
             bbox_xywh: [x1, y1, w, h],
             conf,
+            // Filled by `detect`, which is the only caller that holds pixels.
+            appearance: None,
+            edge_dist_boxes: edge_distance_boxes([x1, y1, w, h], ctx),
         });
     }
     detections
+}
+
+/// Distance from a detection to the nearest edge of the detectable region — the
+/// frame border or the ROI polygon, whichever is closer — in box heights.
+/// See [`Detection::edge_dist_boxes`].
+fn edge_distance_boxes(bbox: [f64; 4], ctx: &FilterContext) -> f32 {
+    let [x, y, w, h] = bbox;
+    let to_frame = [x, y, ctx.source_w - (x + w), ctx.source_h - (y + h)]
+        .into_iter()
+        .fold(f64::INFINITY, f64::min);
+    // The ROI is a hard filter on the bbox bottom-center, so that is the point
+    // whose distance to it decides whether this player is about to be culled.
+    let bottom_center = [x + w / 2.0, y + h];
+    let to_roi = distance_to_polygon(bottom_center, &ctx.roi_polygon);
+    (to_frame.min(to_roi).max(0.0) / h.max(1.0)) as f32
+}
+
+/// Shortest distance from a point to a closed polygon's boundary.
+fn distance_to_polygon(pt: [f64; 2], polygon: &[[f64; 2]]) -> f64 {
+    if polygon.len() < 2 {
+        return f64::INFINITY;
+    }
+    (0..polygon.len())
+        .map(|i| {
+            let a = polygon[i];
+            let b = polygon[(i + 1) % polygon.len()];
+            distance_to_segment(pt, a, b)
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
+fn distance_to_segment(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let len_sq = dx * dx + dy * dy;
+    let t = if len_sq <= f64::EPSILON {
+        0.0
+    } else {
+        (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len_sq).clamp(0.0, 1.0)
+    };
+    let (cx, cy) = (a[0] + dx * t, a[1] + dy * t);
+    ((p[0] - cx).powi(2) + (p[1] - cy).powi(2)).sqrt()
 }
 
 /// Project the bbox bottom-center to field meters; reject when it lands
@@ -473,6 +691,147 @@ mod tests {
 
     const LOW: f32 = -10.0; // sigmoid ≈ 0
     const HIGH: f32 = 5.0; // sigmoid ≈ 0.993
+
+    /// A wide broadcast shot: the pitch runs past the frame on every side, so
+    /// the ROI polygon is mostly off-screen and the frame is the only boundary
+    /// a player can actually cross. This is the framing that made a
+    /// ROI-boundary-only test report zero on real footage.
+    fn wide_shot_context() -> FilterContext {
+        let quad: Quad = [
+            [-800.0, -400.0],
+            [1800.0, -400.0],
+            [2200.0, 1000.0],
+            [-1200.0, 1000.0],
+        ];
+        FilterContext {
+            source_w: 1000.0,
+            source_h: 600.0,
+            conf_threshold: DEFAULT_CONF_THRESHOLD,
+            roi_polygon: expand_quad(&quad, ROI_BUFFER_PX),
+            homography: solve_homography(quad, FIFA_FIELD_CORNERS).unwrap(),
+            field_bounds: [0.0, 0.0, 105.0, 68.0],
+            field_diagonal: (105.0f64.powi(2) + 68.0f64.powi(2)).sqrt(),
+        }
+    }
+
+    #[test]
+    fn edge_flag_fires_on_both_boundaries() {
+        // Attribution's whole job is to separate "the camera panned" from "the
+        // tracker lost someone", so a test that never fires answers "never the
+        // camera" regardless of the footage. Two framings, opposite failures —
+        // see `EDGE_MARGIN_BOX_HEIGHTS`.
+        let player =
+            |cx: f32| build_tensors(&[([cx, 0.5, 0.05, 0.1], [LOW, LOW, LOW, HIGH, LOW, LOW])]);
+
+        let margin = EDGE_MARGIN_BOX_HEIGHTS;
+        let dist = |ctx: &FilterContext, cx: f32| {
+            let (d, l) = player(cx);
+            let out = postprocess(&d, &l, 1, 6, ctx);
+            assert_eq!(
+                out.len(),
+                1,
+                "detection at cx={cx} was filtered out entirely"
+            );
+            out[0].edge_dist_boxes
+        };
+
+        // Quad inside the frame: the ROI is the binding boundary.
+        let ctx = test_context();
+        assert!(
+            dist(&ctx, 0.5) > margin,
+            "mid-pitch player read as at the edge"
+        );
+        assert!(
+            dist(&ctx, 0.07) <= margin,
+            "player at the ROI boundary read as {} box heights away",
+            dist(&ctx, 0.07)
+        );
+
+        // Pitch overruns the frame: the ROI can never bind, only the frame can.
+        let wide = wide_shot_context();
+        assert!(
+            dist(&wide, 0.5) > margin,
+            "mid-shot player read as at the edge in a wide shot"
+        );
+        assert!(
+            dist(&wide, 0.03) <= margin,
+            "player leaving the shot read as {} box heights away — the ROI is \
+             off-screen here, so only the frame border can catch this",
+            dist(&wide, 0.03)
+        );
+    }
+
+    /// A detection at `(x, y)` with size `(w, h)` in source pixels.
+    fn det_at(cls: DetectionClass, x: f64, y: f64, w: f64, h: f64, conf: f32) -> Detection {
+        Detection {
+            cls,
+            bbox_xywh: [x, y, w, h],
+            conf,
+            appearance: None,
+            edge_dist_boxes: f32::INFINITY,
+        }
+    }
+
+    #[test]
+    fn a_second_box_on_one_player_is_dropped_keeping_the_better_reading() {
+        // The measured shape: RF-DETR is NMS-free and occasionally lets two
+        // queries win the same object. On 2026-08-23 that founded a second
+        // track whose twin then lost the contest and died, taking a bound
+        // spotlight with it. These are the two boxes from frame 82, 1.3 px
+        // apart — IoU ≈ 0.85.
+        let mut dets = vec![
+            det_at(DetectionClass::Player, 1436.0, 731.5, 23.0, 27.0, 0.84),
+            det_at(DetectionClass::Player, 1435.8, 728.6, 22.0, 29.0, 0.86),
+        ];
+        assert_eq!(suppress_duplicates(&mut dets), 1);
+        assert_eq!(dets.len(), 1);
+        assert!(
+            (dets[0].conf - 0.86).abs() < 1e-6,
+            "the less confident reading survived"
+        );
+    }
+
+    #[test]
+    fn adjacent_players_are_not_duplicates() {
+        // The failure direction that matters: over-eager suppression deletes a
+        // player outright and nothing downstream can recover them. Two players
+        // shoulder to shoulder overlap substantially — a 40×100 box offset by
+        // 20 px is IoU 0.33 — and must both survive.
+        let mut dets = vec![
+            det_at(DetectionClass::Player, 100.0, 200.0, 40.0, 100.0, 0.9),
+            det_at(DetectionClass::Player, 120.0, 200.0, 40.0, 100.0, 0.88),
+        ];
+        assert_eq!(suppress_duplicates(&mut dets), 0);
+        assert_eq!(dets.len(), 2);
+    }
+
+    #[test]
+    fn the_ball_at_a_players_feet_is_not_a_duplicate_of_them() {
+        // A ball box can sit almost entirely inside a player's, which is why
+        // the comparison is class-aware. Suppressing across classes would
+        // delete the ball on every close-control frame.
+        let mut dets = vec![
+            det_at(DetectionClass::Player, 100.0, 200.0, 40.0, 100.0, 0.9),
+            det_at(DetectionClass::Ball, 110.0, 285.0, 12.0, 12.0, 0.7),
+        ];
+        assert_eq!(suppress_duplicates(&mut dets), 0);
+
+        // Two readings of the *ball* still collapse.
+        let mut balls = vec![
+            det_at(DetectionClass::Ball, 110.0, 285.0, 12.0, 12.0, 0.7),
+            det_at(DetectionClass::Ball, 110.5, 285.5, 12.0, 12.0, 0.6),
+        ];
+        assert_eq!(suppress_duplicates(&mut balls), 1);
+    }
+
+    #[test]
+    fn suppression_is_a_no_op_on_a_clean_frame() {
+        let mut none: Vec<Detection> = Vec::new();
+        assert_eq!(suppress_duplicates(&mut none), 0);
+        let mut one = vec![det_at(DetectionClass::Player, 0.0, 0.0, 30.0, 60.0, 0.9)];
+        assert_eq!(suppress_duplicates(&mut one), 0);
+        assert_eq!(one.len(), 1);
+    }
 
     #[test]
     fn keeps_confident_player_inside_roi() {

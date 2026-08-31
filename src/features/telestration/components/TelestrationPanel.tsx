@@ -25,6 +25,7 @@ import { RightPanel } from './RightPanel'
 import { ClipsList } from './ClipsList'
 import { useDetectionFrames } from '@/features/vfx/hooks/useDetectionFrames'
 import { useVfxPersistence } from '@/features/vfx/hooks/useVfxPersistence'
+import { useStaleTrackBindings } from '@/features/vfx/hooks/useStaleTrackBindings'
 import { useVfxToolStore } from '@/features/vfx/store/vfxToolStore'
 import {
   colorWithAlpha,
@@ -315,6 +316,11 @@ export function TelestrationPanel() {
   // SQLite — see useVfxPersistence for load / debounced-save / delete /
   // one-shot-clear semantics.
   useVfxPersistence(persistenceProjectDir, selectedClip?.path ?? null)
+
+  // Re-tracking renumbers every player, so an effect bound before it now names
+  // an id the clip no longer has. That hides the effect exactly like an
+  // occlusion does; this tells the two apart.
+  useStaleTrackBindings(projectId, selectedVideoId)
 
   const showBoxes = useVfxToolStore(s => s.showBoxes)
   const showFieldLines = useVfxToolStore(s => s.showFieldLines)

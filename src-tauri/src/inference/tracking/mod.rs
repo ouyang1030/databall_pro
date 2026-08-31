@@ -12,6 +12,7 @@
 pub mod assignment;
 pub mod byte_track;
 pub mod kalman;
+pub mod tracklet;
 
 use super::detector::{Calibration, Detection, DetectionClass};
 use super::geometry::apply_homography;
@@ -22,6 +23,17 @@ use byte_track::{ByteTracker, InputBox};
 const MAX_PLAYER_SPEED_MS: f64 = 11.0;
 /// Balls fly much faster (free kicks exceed 30 m/s).
 const MAX_BALL_SPEED_MS: f64 = 40.0;
+
+/// The speed cap that sizes every physical gate for one class, online and
+/// offline alike. Single-sourced here because the two passes must agree: an
+/// offline merge accepted under a cap the online association would have refused
+/// is a merge no evidence supports.
+pub(crate) fn max_speed_for(cls: DetectionClass) -> f64 {
+    match cls {
+        DetectionClass::Ball => MAX_BALL_SPEED_MS,
+        _ => MAX_PLAYER_SPEED_MS,
+    }
+}
 /// Mean pitch-corner pixel motion between processed frames at/above which the
 /// camera is treated as fully moving (shape term off). Below it, the shape
 /// discriminator ramps in linearly toward a fully static camera (0 px).
@@ -47,11 +59,29 @@ pub struct FootballTracker {
 }
 
 impl FootballTracker {
-    pub fn new(calibration: Calibration, fps: f64) -> Self {
+    pub fn new(calibration: Calibration, processed_fps: f64) -> Self {
+        Self::continuing_from(calibration, processed_fps, 0)
+    }
+
+    /// A tracker whose identities start above `track_id_base` — the highest id
+    /// this clip has ever been given. See [`ByteTracker::with_track_id_base`]:
+    /// re-tracking must not hand an old id to a new player, because a bound
+    /// telestration effect holds nothing but that number.
+    ///
+    /// `processed_fps` is the rate frames reach the tracker — the video's fps
+    /// divided by the pipeline's frame stride. Both things derived from it are
+    /// per-*processed*-frame quantities: the fallback `dt` when timestamps are
+    /// unusable, and the lost-track buffer. Handing it the source rate instead
+    /// made both wrong by exactly the stride, silently.
+    pub fn continuing_from(
+        calibration: Calibration,
+        processed_fps: f64,
+        track_id_base: u32,
+    ) -> Self {
         Self {
-            byte: ByteTracker::for_football(fps),
+            byte: ByteTracker::for_football(processed_fps).with_track_id_base(track_id_base),
             calibration,
-            default_dt: 1.0 / fps.max(1.0),
+            default_dt: 1.0 / processed_fps.max(1.0),
             last_ts_ms: None,
         }
     }
@@ -83,6 +113,17 @@ impl FootballTracker {
             .sum::<f64>()
             / 4.0;
         (1.0 - disp / CAMERA_STILL_DISP_PX).clamp(0.0, 1.0)
+    }
+
+    /// Every finished identity, for the offline tracklet-association pass.
+    /// Meaningful once the clip has been fully tracked.
+    pub fn finished_tracklets(&self) -> Vec<tracklet::Tracklet> {
+        self.byte.finished_tracklets()
+    }
+
+    /// Seconds per processed frame, as the offline pass needs it.
+    pub fn frame_period(&self) -> f64 {
+        self.byte.frame_period()
     }
 
     /// Run one frame through field-space ByteTrack. Returns one
@@ -117,11 +158,9 @@ impl FootballTracker {
                         d.bbox_xywh[1] + d.bbox_xywh[3],
                     ],
                     score: d.conf,
-                    max_speed_ms: if d.cls == DetectionClass::Ball {
-                        MAX_BALL_SPEED_MS
-                    } else {
-                        MAX_PLAYER_SPEED_MS
-                    },
+                    cls: d.cls,
+                    appearance: d.appearance,
+                    edge_dist_boxes: d.edge_dist_boxes,
                 }
             })
             .collect();
@@ -163,6 +202,8 @@ mod tests {
             cls: DetectionClass::Player,
             bbox_xywh: [x, y, 20.0, 40.0],
             conf: 0.9,
+            appearance: None,
+            edge_dist_boxes: f32::INFINITY,
         }
     }
 

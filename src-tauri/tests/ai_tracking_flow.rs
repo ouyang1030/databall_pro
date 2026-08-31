@@ -177,10 +177,11 @@ fn apply_smoothed_tracks_promotes_ai_raw_to_ai() {
             },
         ],
     }];
-    let updated = db
-        .apply_smoothed_tracks("proj", "clip-A", &smoothed)
+    let (_, _, updated, bridged) = db
+        .apply_smoothed_tracks("proj", "clip-A", &[], &smoothed)
         .expect("smooth");
     assert_eq!(updated, 2, "both raw rows UPDATEd to ai");
+    assert_eq!(bridged, 0, "no gaps to bridge in a contiguous track");
 
     let raw_after = db
         .count_ai_tracking_rows("proj", "clip-A", "ai-raw")
@@ -190,6 +191,289 @@ fn apply_smoothed_tracks_promotes_ai_raw_to_ai() {
         .expect("count ai");
     assert_eq!(raw_after, 0, "ai-raw drained after smoother");
     assert_eq!(ai_after, 2, "ai rows populated");
+}
+
+#[test]
+fn smoother_bridges_frames_the_track_was_missing_from() {
+    // The regression this exists for: the tracker abstains (or the player is
+    // occluded) for a couple of frames, so no `ai-raw` row is ever written for
+    // them. The smoother interpolates those frames back, but an UPDATE-only
+    // pass matched nothing and dropped them — leaving a hole in the persisted
+    // track. The telestration overlay looks a bound track up per frame, so a
+    // hole makes the effect blink out exactly when two players converge.
+    let db = setup();
+    let frames = vec![
+        frame(
+            0,
+            0,
+            vec![detection(Some(1), "player", [10.0, 20.0, 30.0, 60.0])],
+        ),
+        // frames 1 and 2: the track abstained — nothing persisted at all.
+        frame(
+            3,
+            120,
+            vec![detection(Some(1), "player", [16.0, 26.0, 30.0, 60.0])],
+        ),
+    ];
+    let ai_frames: Vec<AiTrackedFrame> = frames.iter().map(AiTrackedFrame::from).collect();
+    db.insert_ai_frames("proj", "clip-A", &ai_frames)
+        .expect("insert");
+
+    // What `smoother::interpolate_tracks` hands back: the two real frames plus
+    // the bridge across the gap.
+    let points: Vec<SmoothedTrackPoint> = (0..4)
+        .map(|k| SmoothedTrackPoint {
+            frame_idx: k,
+            ts_ms: k * 40,
+            cls: "player".into(),
+            bbox: [10.0 + 2.0 * k as f64, 20.0 + 2.0 * k as f64, 30.0, 60.0],
+            conf: 0.9,
+            team: Some(0),
+        })
+        .collect();
+    let smoothed = vec![SmoothedTrack {
+        track_id: 1,
+        points,
+    }];
+
+    let (_, _, updated, bridged) = db
+        .apply_smoothed_tracks("proj", "clip-A", &[], &smoothed)
+        .expect("smooth");
+    assert_eq!(updated, 2, "the two rows that existed are UPDATEd");
+    assert_eq!(bridged, 2, "the two gap frames are INSERTed, not dropped");
+
+    // The overlay's view: every frame of the track is now present.
+    let window = db
+        .get_ai_detection_frame_window("proj", "clip-A", 0, 200)
+        .expect("window");
+    assert_eq!(window.len(), 4, "track has a hole the overlay would see");
+    for (k, f) in window.iter().enumerate() {
+        assert_eq!(f.frame_idx, k as u64);
+        assert_eq!(
+            f.detections.len(),
+            1,
+            "frame {k} lost its detection in persistence"
+        );
+        assert_eq!(f.detections[0].track_id, Some(1));
+    }
+}
+
+#[test]
+fn re_smoothing_rewrites_an_already_smoothed_row() {
+    // A Re-smooth runs over rows an earlier pass already promoted to 'ai'. It
+    // has to actually rewrite them: when the UPDATE was restricted to 'ai-raw'
+    // it matched nothing, the bridge INSERT then hit `ON CONFLICT DO NOTHING`,
+    // and the whole pass reported success while changing nothing at all.
+    // Repeating it must still leave exactly one row — rewritten, not
+    // duplicated, and never a primary-key error.
+    let db = setup();
+    let frames = vec![frame(
+        0,
+        0,
+        vec![detection(Some(1), "player", [10.0, 20.0, 30.0, 60.0])],
+    )];
+    let ai_frames: Vec<AiTrackedFrame> = frames.iter().map(AiTrackedFrame::from).collect();
+    db.insert_ai_frames("proj", "clip-A", &ai_frames)
+        .expect("insert");
+
+    let smoothed = vec![SmoothedTrack {
+        track_id: 1,
+        points: vec![SmoothedTrackPoint {
+            frame_idx: 0,
+            ts_ms: 0,
+            cls: "player".into(),
+            bbox: [10.5, 20.5, 30.0, 60.0],
+            conf: 0.9,
+            team: Some(0),
+        }],
+    }];
+    let first = db
+        .apply_smoothed_tracks("proj", "clip-A", &[], &smoothed)
+        .expect("smooth");
+    assert_eq!(first, (0, 0, 1, 0));
+
+    // A second pass carrying *different* values — the only way to tell a
+    // rewrite from a silent skip, since both leave one 'ai' row behind.
+    let mut retuned = smoothed.clone();
+    retuned[0].points[0].bbox = [99.0, 88.0, 30.0, 60.0];
+    let second = db
+        .apply_smoothed_tracks("proj", "clip-A", &[], &retuned)
+        .expect("re-smooth");
+    assert_eq!(
+        second,
+        (0, 0, 1, 0),
+        "a re-smooth must rewrite the row, not silently skip it"
+    );
+    assert_eq!(
+        db.count_ai_tracking_rows("proj", "clip-A", "ai")
+            .expect("count ai"),
+        1,
+        "rewritten in place, not duplicated"
+    );
+    let window = db
+        .get_ai_detection_frame_window("proj", "clip-A", 0, 100)
+        .expect("window");
+    assert_eq!(
+        window[0].detections[0].bbox,
+        [99.0, 88.0, 30.0, 60.0],
+        "the second pass's values are the ones that stuck"
+    );
+}
+
+#[test]
+fn track_merges_rewrite_persisted_rows_onto_one_identity() {
+    // What the user sees when this works: an effect bound before an occlusion
+    // still resolves after it, because the two fragments now share an id.
+    let db = setup();
+    let frames = vec![
+        frame(
+            0,
+            0,
+            vec![detection(Some(7), "player", [10.0, 20.0, 30.0, 60.0])],
+        ),
+        frame(
+            1,
+            40,
+            vec![detection(Some(7), "player", [11.0, 21.0, 30.0, 60.0])],
+        ),
+        // The player reappears under a fresh identity after the occlusion.
+        frame(
+            5,
+            200,
+            vec![detection(Some(9), "player", [16.0, 26.0, 30.0, 60.0])],
+        ),
+    ];
+    let ai_frames: Vec<AiTrackedFrame> = frames.iter().map(AiTrackedFrame::from).collect();
+    db.insert_ai_frames("proj", "clip-A", &ai_frames)
+        .expect("insert");
+
+    let (rows, _, _, _) = db
+        .apply_smoothed_tracks("proj", "clip-A", &[(9, 7)], &[])
+        .expect("remap");
+    assert_eq!(rows, 1, "the later fragment's row was re-keyed");
+
+    let window = db
+        .get_ai_detection_frame_window("proj", "clip-A", 0, 500)
+        .expect("window");
+    let ids: Vec<Option<u32>> = window
+        .iter()
+        .flat_map(|f| f.detections.iter().map(|d| d.track_id))
+        .collect();
+    assert_eq!(
+        ids,
+        vec![Some(7), Some(7), Some(7)],
+        "one identity throughout"
+    );
+}
+
+#[test]
+fn a_short_overlap_drops_the_duplicate_row_instead_of_failing() {
+    // `tracklet::can_merge` admits a brief overlap between coincident
+    // fragments, because that is what a spare box from the NMS-free detector
+    // looks like: two rows on one frame, a pixel apart, describing one player.
+    // Exactly one can survive `(project, frame, player)`, so the merge drops
+    // the old identity's row and keeps the survivor's.
+    let db = setup();
+    let frames = vec![
+        frame(
+            3,
+            120,
+            vec![
+                detection(Some(1), "player", [10.0, 20.0, 30.0, 60.0]),
+                detection(Some(2), "player", [10.4, 20.3, 30.0, 60.0]),
+            ],
+        ),
+        frame(
+            4,
+            160,
+            vec![detection(Some(2), "player", [11.0, 21.0, 30.0, 60.0])],
+        ),
+    ];
+    let ai_frames: Vec<AiTrackedFrame> = frames.iter().map(AiTrackedFrame::from).collect();
+    db.insert_ai_frames("proj", "clip-A", &ai_frames)
+        .expect("insert");
+
+    let (re_keyed, dropped, _, _) = db
+        .apply_smoothed_tracks("proj", "clip-A", &[(2, 1)], &[])
+        .expect("a one-frame overlap is within the duplicate-detection tolerance");
+    assert_eq!(dropped, 1, "the duplicate row on frame 3 was not removed");
+    assert_eq!(re_keyed, 1, "frame 4 adopted the surviving identity");
+
+    let window = db
+        .get_ai_detection_frame_window("proj", "clip-A", 0, 500)
+        .expect("window");
+    let ids: Vec<Option<u32>> = window
+        .iter()
+        .flat_map(|f| f.detections.iter().map(|d| d.track_id))
+        .collect();
+    assert_eq!(
+        ids,
+        vec![Some(1), Some(1)],
+        "one identity, one row per frame"
+    );
+}
+
+#[test]
+fn a_colliding_merge_is_refused_rather_than_corrupting_the_key() {
+    // Beyond the duplicate-detection tolerance an overlap is two *different*
+    // players, and welding them is the worst thing this path can do. It stays a
+    // named error rather than a primary-key violation with no context — the
+    // safety net for `tracklet::can_merge`, which lives a module away.
+    let db = setup();
+    let frames: Vec<TrackedFrame> = (0..5)
+        .map(|i| {
+            frame(
+                i,
+                i * 40,
+                vec![
+                    detection(Some(1), "player", [10.0, 20.0, 30.0, 60.0]),
+                    detection(Some(2), "player", [80.0, 20.0, 30.0, 60.0]),
+                ],
+            )
+        })
+        .collect();
+    let ai_frames: Vec<AiTrackedFrame> = frames.iter().map(AiTrackedFrame::from).collect();
+    db.insert_ai_frames("proj", "clip-A", &ai_frames)
+        .expect("insert");
+
+    // The smoothed batch rides along, so this also pins the transaction
+    // boundary: a refused merge must take the smoothing down with it. Applying
+    // the smoothed points alone would insert this player's span a second time
+    // under the surviving id, since those points already carry it.
+    let smoothed = vec![SmoothedTrack {
+        track_id: 1,
+        points: vec![SmoothedTrackPoint {
+            frame_idx: 3,
+            ts_ms: 120,
+            cls: "player".into(),
+            bbox: [10.5, 20.5, 30.0, 60.0],
+            conf: 0.9,
+            team: Some(0),
+        }],
+    }];
+    let err = db
+        .apply_smoothed_tracks("proj", "clip-A", &[(2, 1)], &smoothed)
+        .expect_err("merging two tracks that share five frames must not be allowed");
+    let msg = err.to_string();
+    assert!(msg.contains("share"), "unhelpful error: {msg}");
+    assert_eq!(
+        db.count_ai_tracking_rows("proj", "clip-A", "ai")
+            .expect("count ai"),
+        0,
+        "the failed merge rolled back, so no row was promoted to 'ai' either"
+    );
+    assert_eq!(
+        db.count_ai_tracking_rows("proj", "clip-A", "ai-raw")
+            .expect("count raw"),
+        10,
+        "every raw row survives untouched, ready for a Re-smooth"
+    );
+
+    assert_eq!(
+        db.apply_smoothed_tracks("proj", "clip-A", &[], &[])
+            .expect("empty mapping is a no-op"),
+        (0, 0, 0, 0)
+    );
 }
 
 #[test]
@@ -220,6 +504,53 @@ fn ai_detection_frames_load_scoped_to_video() {
     assert_eq!(loaded[0].ts_ms, 160);
     assert_eq!(loaded[0].detections.len(), 1);
     assert_eq!(loaded[0].detections[0].bbox[0], 10.0);
+}
+
+#[test]
+fn re_tracking_continues_ids_above_the_clips_high_water_mark() {
+    // A telestration effect binds to a bare track id. Re-tracking used to mint
+    // ids from 1 again, so every id a bound effect held was reassigned to
+    // whichever player the new run founded in that position — the effect
+    // silently followed a stranger. Continuing above the clip's highest id
+    // makes the stale binding *dangle* instead, which is reportable.
+    let db = setup();
+    assert_eq!(
+        db.highest_ai_track_id("proj", "clip-A")
+            .expect("no rows yet"),
+        0,
+        "an untracked clip starts numbering from scratch"
+    );
+
+    let frames = vec![frame(
+        0,
+        0,
+        vec![
+            detection(Some(3), "player", [10.0, 20.0, 30.0, 60.0]),
+            detection(Some(41), "player", [80.0, 20.0, 30.0, 60.0]),
+        ],
+    )];
+    let ai_frames: Vec<AiTrackedFrame> = frames.iter().map(AiTrackedFrame::from).collect();
+    db.insert_ai_frames("proj", "clip-A", &ai_frames)
+        .expect("insert");
+
+    assert_eq!(
+        db.highest_ai_track_id("proj", "clip-A")
+            .expect("high water"),
+        41
+    );
+    assert_eq!(
+        db.ai_track_ids_for_video("proj", "clip-A")
+            .expect("track ids"),
+        vec![3, 41],
+        "the id set is what tells a stale binding from an occluded player"
+    );
+    // Scoped per clip, or one busy clip would push every other clip's
+    // numbering up for no reason.
+    assert_eq!(
+        db.highest_ai_track_id("proj", "clip-B")
+            .expect("other clip"),
+        0
+    );
 }
 
 #[test]

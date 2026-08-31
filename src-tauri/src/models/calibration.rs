@@ -53,25 +53,6 @@ pub struct FieldCalibration {
     pub created_at: String,
 }
 
-impl FieldCalibration {
-    /// The reference points to draw / drag in the inline editor: the persisted
-    /// correspondences when present, else the four pitch corners synthesized
-    /// from `field_corners ↔ points_pixel`.
-    pub fn editable_correspondences(&self) -> Vec<CalibrationCorrespondence> {
-        if let Some(c) = &self.correspondences {
-            if !c.is_empty() {
-                return c.clone();
-            }
-        }
-        (0..4)
-            .map(|i| CalibrationCorrespondence {
-                pixel_xy: self.points_pixel[i],
-                field_xy: self.field_corners[i],
-            })
-            .collect()
-    }
-}
-
 #[derive(Debug, Error)]
 pub enum CalibrationError {
     #[error("Calibration points are collinear or degenerate (matrix is singular)")]

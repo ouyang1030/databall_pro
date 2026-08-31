@@ -4,6 +4,31 @@
 //! Command implementations are organized in the `commands` module,
 //! and shared types are in the `types` module.
 
+// Ask the linker for a Common-Controls v6 dependency in the application
+// manifest of anything that links this crate.
+//
+// muda's `common-controls-v6` feature, which Tauri enables by default, imports
+// comctl32's TaskDialogIndirect. That entry point exists only in the v6
+// side-by-side assembly; a binary whose manifest does not ask for it binds to
+// the System32 comctl32 (v5.82) instead and the loader kills the process with
+// STATUS_ENTRYPOINT_NOT_FOUND (0xc0000139) before main runs. tauri-build
+// embeds the dependency for the application binary, which is why only the test
+// harnesses ever failed.
+//
+// This lives here rather than in build.rs because a .drectve directive travels
+// with the object file into every binary that links the rlib. Cargo's
+// `rustc-link-arg-tests` reaches integration tests but not the unit-test
+// harness built from the library itself, which is the one that actually dies -
+// and an external <exe>.manifest does not rescue it either.
+//
+// Only the dependency is declared. rustc already arranges manifest embedding
+// for windows-msvc executables, and .drectve rejects /MANIFEST:EMBED with
+// LNK4229 rather than honouring it.
+#[cfg(all(target_os = "windows", target_env = "msvc"))]
+#[link_section = ".drectve"]
+#[used]
+static COMMON_CONTROLS_V6: [u8; 167] = *b" /MANIFESTDEPENDENCY:\"type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"";
+
 mod bindings;
 mod commands;
 pub mod db;

@@ -18,6 +18,7 @@
 //! | [`frame`]           | decoded-frame container, resize, ImageNet NCHW      |
 //! | [`geometry`]        | homography apply/solve, deterministic RANSAC, quads |
 //! | [`detector`]        | RF-DETR post-process (detection)                    |
+//! | [`appearance`]      | jersey-colour descriptor for association arbitration |
 //! | [`pitch_keypoints`] | pitch-keypoint heatmap fit                          |
 //! | [`field_calib`]     | calibration ladder: chamfer refine, classical CV, per-frame tracking |
 //! | [`scene_cut`]       | HSV-histogram scene-cut detection                   |
@@ -30,6 +31,7 @@
 //! in-process job bus; `commands::ai_tracking` / `commands::field_calibration`
 //! consume them for persistence + UI, unchanged from the sidecar era.
 
+pub mod appearance;
 pub mod backend;
 pub mod detector;
 pub mod field_calib;

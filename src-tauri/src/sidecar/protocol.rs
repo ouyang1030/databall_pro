@@ -93,6 +93,23 @@ pub enum SidecarMessage {
     /// (F36 two-state design).
     SmoothedTrackBatch {
         job_id: String,
+        /// Identities the offline tracklet association merged, as
+        /// `(old_track_id, surviving_track_id)`, sorted for determinism.
+        ///
+        /// Rows are written to the database *while the job runs*, under the ids
+        /// the online tracker assigned, so a merge decided after the clip
+        /// finishes has to be expressed as a mutation of rows that already
+        /// exist.
+        ///
+        /// It rides on this message rather than its own because `tracks` has
+        /// **already been folded onto the surviving ids** — the two are one
+        /// decision and describe the same state. Split across two messages on a
+        /// lossy `broadcast` bus (the consumer handles `RecvError::Lagged` by
+        /// dropping), losing the merge while keeping the batch would re-key
+        /// nothing and then insert the merged span again under the surviving
+        /// id: the same player twice, in two identities, on the same frames.
+        /// Together they are one all-or-nothing transaction.
+        merges: Vec<(u32, u32)>,
         tracks: Vec<SmoothedTrack>,
     },
     /// Final pipeline event — emitted after the last FrameBatch + Checkpoint

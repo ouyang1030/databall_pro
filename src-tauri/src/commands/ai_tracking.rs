@@ -12,6 +12,7 @@ use chrono::Utc;
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use specta::{specta, Type};
+use std::ffi::OsStr;
 use tauri::{AppHandle, Emitter, Manager, State, Window};
 use uuid::Uuid;
 
@@ -24,6 +25,53 @@ pub struct StartAITrackingRequest {
     pub video_path: String,
     pub calibration_id: String,
     pub frame_skip: u32,
+}
+
+/// The frame stride a job will actually run at, honouring `DBP_FRAME_SKIP`.
+///
+/// The stride is the single biggest inference-side lever on association
+/// quality — halving it halves the motion between processed frames, and with it
+/// the geometric ambiguity when two players cross — but the *cost* is
+/// proportional, so the right value is a measurement rather than an opinion.
+/// The caller's value is a compile-time constant on the frontend, which makes a
+/// stride A/B a rebuild each way; an override turns it into two runs.
+///
+/// Applied here, where the queue entry is built, so a single place decides it
+/// and the queued job carries the effective value to the pipeline, the logs and
+/// the UI.
+fn effective_frame_skip(requested: u32) -> u32 {
+    resolve_frame_skip(requested, std::env::var_os("DBP_FRAME_SKIP").as_deref())
+}
+
+/// [`effective_frame_skip`] with the environment passed in. Ignores `raw` if it
+/// is absent or unparseable, and clamps to at least 1 like the caller's value.
+///
+/// Split from the env read so the rules can be tested without touching the
+/// process environment. `setenv` is not safe against a concurrent `getenv`, and
+/// this crate's tests run in parallel in one binary alongside code that reads
+/// `DBP_TRACK_DEBUG` on every `ByteTracker::new` — so a test that set the
+/// variable would be racing that read, not merely being untidy.
+fn resolve_frame_skip(requested: u32, raw: Option<&OsStr>) -> u32 {
+    let requested = requested.max(1);
+    let Some(raw) = raw else {
+        return requested;
+    };
+    match raw.to_str().and_then(|v| v.trim().parse::<u32>().ok()) {
+        Some(override_value) if override_value >= 1 => {
+            log::info!(
+                "AI tracking: DBP_FRAME_SKIP overrides the requested stride \
+                 {requested} with {override_value}"
+            );
+            override_value
+        }
+        _ => {
+            log::warn!(
+                "AI tracking: DBP_FRAME_SKIP={raw:?} is not a positive integer — \
+                 keeping the requested stride {requested}"
+            );
+            requested
+        }
+    }
 }
 
 #[tauri::command]
@@ -45,7 +93,7 @@ pub async fn start_ai_tracking(
         video_id: request.video_id.clone(),
         video_path: video_path.to_string_lossy().to_string(),
         calibration_id: request.calibration_id.clone(),
-        frame_skip: request.frame_skip.max(1),
+        frame_skip: effective_frame_skip(request.frame_skip),
         window_label: window.label().to_string(),
         queued_at: Utc::now().to_rfc3339(),
         status: JobStatus::Queued,
@@ -116,6 +164,39 @@ async fn start_next_ai_tracking_job(app: AppHandle) -> AppResult<Option<String>>
     // producing any replacement rows. The clear happens lazily on the first
     // FrameBatch we successfully receive.
 
+    // Read the clip's highest existing track id *now*, while its rows are still
+    // there — the clear above is deferred to the consumer, so by the time the
+    // job produces anything this is gone. Identities continue above it so a
+    // re-track cannot hand an old id to a new player, which is what silently
+    // re-pointed bound telestration effects at strangers.
+    let track_id_base = app
+        .try_state::<DuckDb>()
+        .map(|duckdb| {
+            duckdb
+                .highest_ai_track_id(&active.project_id, &active.video_id)
+                .unwrap_or_else(|err| {
+                    // Not fatal, but say so: falling back to 0 means this run
+                    // reuses ids, and any effect bound from an earlier run will
+                    // follow the wrong player rather than simply going blank.
+                    log::warn!(
+                        "AI tracking: could not read the clip's highest track id ({err}); \
+                         re-used identities may re-point existing bound effects"
+                    );
+                    0
+                })
+        })
+        // Same consequence as the error above — ids restart at 1 and an effect
+        // bound from an earlier run follows a stranger — so it gets the same
+        // warning rather than passing for a clip that has simply never been
+        // tracked.
+        .unwrap_or_else(|| {
+            log::warn!(
+                "AI tracking: no database handle when reading the clip's highest \
+                 track id; re-used identities may re-point existing bound effects"
+            );
+            0
+        });
+
     // Subscribe BEFORE spawning the job so we don't miss the first FrameBatch
     // on a fast start (small clip + warm session cache).
     let events = manager.subscribe();
@@ -125,15 +206,23 @@ async fn start_next_ai_tracking_job(app: AppHandle) -> AppResult<Option<String>>
         video_path: std::path::PathBuf::from(&active.video_path),
         calibration: crate::inference::detector::Calibration::from_payload(&calibration_payload),
         frame_skip: active.frame_skip.max(1),
+        track_id_base,
     };
     let cancel_flag = manager.register_native_job(&active.job_id);
     let sender = manager.event_sender();
     let app_for_cleanup = app.clone();
     let job_for_cleanup = active.job_id.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        // Stamp the stride and the id base on every run. Two comparison runs
+        // are otherwise indistinguishable in the log, and the numbers they
+        // produce — abstention rate, ambiguous groups, identity count — are
+        // only comparable against a known stride.
         log::info!(
-            "AI tracking job {} running on the native engine",
-            request.job_id
+            "AI tracking job {} running on the native engine (frame_skip={}, \
+             track ids continue above {})",
+            request.job_id,
+            request.frame_skip,
+            request.track_id_base
         );
         crate::inference::pipeline::run_tracking_job(
             &request,
@@ -228,12 +317,20 @@ async fn consume_job_events(
             }
             SidecarMessage::SmoothedTrackBatch {
                 job_id: mid,
+                merges,
                 tracks,
             } if mid == job_id => {
                 if let Some(duckdb) = app.try_state::<DuckDb>() {
-                    match duckdb.apply_smoothed_tracks(&project_id, &video_id, &tracks) {
-                        Ok(updated) => {
-                            log::info!("AI tracking: smoothed {} rows for job {}", updated, job_id)
+                    match duckdb.apply_smoothed_tracks(&project_id, &video_id, &merges, &tracks) {
+                        Ok((re_keyed, dropped, updated, bridged)) => {
+                            log::info!(
+                                "AI tracking: smoothed {updated} rows for job {job_id} \
+                                 ({bridged} interpolated rows bridged gaps where the track \
+                                  had no detection; tracklet association merged {} identities, \
+                                  {re_keyed} rows re-keyed, {dropped} duplicate rows dropped \
+                                  where a merge crossed a double detection)",
+                                merges.len()
+                            )
                         }
                         Err(err) => {
                             log::error!("AI tracking: smoother UPDATE failed: {err}");
@@ -443,6 +540,19 @@ pub fn load_ai_detection_frames_for_video(
     duckdb.get_ai_detection_frames_for_video(&project_id, &video_id)
 }
 
+/// Every AI track id a clip currently has, so the telestration editor can tell
+/// a bound effect whose player is merely occluded from one whose identity no
+/// longer exists at all.
+#[tauri::command]
+#[specta]
+pub fn load_ai_track_ids_for_video(
+    duckdb: State<'_, DuckDb>,
+    project_id: String,
+    video_id: String,
+) -> AppResult<Vec<u32>> {
+    duckdb.ai_track_ids_for_video(&project_id, &video_id)
+}
+
 const MAX_AI_DETECTION_WINDOW_MS: u64 = 120_000;
 
 #[tauri::command]
@@ -628,5 +738,29 @@ mod tests {
         assert_eq!(event["videoId"], "clip-a.mp4");
         assert_eq!(event["frame"]["frameIdx"], 12);
         assert_eq!(event["frame"]["tsMs"], 480);
+    }
+
+    /// The override's rules, exercised on [`resolve_frame_skip`] rather than by
+    /// setting `DBP_FRAME_SKIP` for real. `setenv` races any concurrent
+    /// `getenv`, and this binary runs its tests in parallel next to
+    /// `ByteTracker::new`, which reads `DBP_TRACK_DEBUG` on construction — so
+    /// the process environment is not ours to mutate, whatever we do with the
+    /// value afterwards.
+    #[test]
+    fn frame_skip_override_is_opt_in_and_refuses_nonsense() {
+        let skip =
+            |requested, raw: Option<&str>| resolve_frame_skip(requested, raw.map(OsStr::new));
+
+        assert_eq!(skip(2, None), 2, "unset must change nothing");
+        assert_eq!(skip(0, None), 1, "still clamped to a real stride");
+
+        assert_eq!(skip(2, Some("1")), 1);
+        assert_eq!(skip(2, Some(" 4 ")), 4, "surrounding space is tolerated");
+
+        // A typo must not silently produce stride 0 (an infinite loop) or 1 (a
+        // 2× slowdown the operator did not ask for) — it keeps the caller's.
+        for bad in ["0", "-1", "two", ""] {
+            assert_eq!(skip(2, Some(bad)), 2, "DBP_FRAME_SKIP={bad:?}");
+        }
     }
 }

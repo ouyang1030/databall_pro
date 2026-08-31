@@ -1531,8 +1531,6 @@ mod tests {
             assert_eq!(c.pixel_xy, good_quad()[i]);
             assert_eq!(c.field_xy, FIFA_FIELD_CORNERS[i]);
         }
-        // editable_correspondences returns the persisted set verbatim.
-        assert_eq!(calib.editable_correspondences().len(), 4);
     }
 
     #[tokio::test]
@@ -1599,7 +1597,6 @@ mod tests {
             loaded.correspondences.as_deref(),
             Some(correspondences.as_slice())
         );
-        assert_eq!(loaded.editable_correspondences().len(), 5);
     }
 
     #[tokio::test]
