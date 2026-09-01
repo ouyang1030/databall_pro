@@ -266,6 +266,101 @@ fn player_prefix(
         .unwrap_or_else(|| legacy_player_prefix(team_id, player_id))
 }
 
+/// Map every annotation onto the tracking frames it is active on.
+///
+/// `frame_timestamps` are the tracking rows' data-clock timestamps in seconds,
+/// in row order. The returned vector is parallel to it: `by_frame[i]` holds the
+/// indices into `annotations` that are active on row `i`.
+///
+/// ## Why this is not "round the frame number and compare"
+///
+/// The previous implementation mapped each tracking row forward onto a video
+/// frame — `((t - offset) / drift * fps).round()` — and matched a point
+/// annotation with `video_frame == start_frame`. Whenever the video runs faster
+/// than the tracking, that rounded mapping cannot produce every video frame
+/// number, and an annotation sitting on an unreachable number matched nothing
+/// and vanished from the export. It is not an edge case: live capture records
+/// at 30 fps (`commands/live/ffmpeg.rs`) and provider tracking is typically
+/// 25 Hz, which leaves one video frame in six unreachable; 10 Hz tracking
+/// against 25 fps video leaves 60% of them unreachable.
+///
+/// So the containment is inverted. Each annotation is converted to the data
+/// clock once, and a point annotation attaches to the single tracking row whose
+/// span `[t_k, t_k+1)` contains it. Every annotation inside the tracking extent
+/// therefore lands on exactly one row at any cadence ratio, and two annotations
+/// that fall in the same row simply both appear there — which the `"; "`-joined
+/// columns already express.
+///
+/// Ranges keep their existing meaning (a row is active when its own time falls
+/// inside the range), minus the rounding.
+fn annotations_by_frame_index(
+    frame_timestamps: &[f64],
+    annotations: &[Annotation],
+    offset_sec: f64,
+    drift: f64,
+    video_fps: f64,
+) -> Vec<Vec<usize>> {
+    let mut by_frame: Vec<Vec<usize>> = vec![Vec::new(); frame_timestamps.len()];
+    if frame_timestamps.is_empty() || annotations.is_empty() || video_fps <= 0.0 {
+        return by_frame;
+    }
+
+    // Frames arrive ordered by frame_id, which is normally also time order, but
+    // the binary searches below must not depend on that holding. Sorting an
+    // index once keeps the mapping correct either way.
+    let mut order: Vec<usize> = (0..frame_timestamps.len()).collect();
+    order.sort_by(|a, b| {
+        frame_timestamps[*a]
+            .partial_cmp(&frame_timestamps[*b])
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let sorted_ts: Vec<f64> = order.iter().map(|i| frame_timestamps[*i]).collect();
+
+    // T_data = T_video * driftRate + syncOffset  (inverse of the read path).
+    let to_data_time = |video_frame: f64| -> f64 { (video_frame / video_fps) * drift + offset_sec };
+
+    // How far past the final sample a point annotation may still attach. Using
+    // the last observed interval keeps this in the tracking cadence rather than
+    // the video's; a single-frame dataset falls back to one video frame.
+    let trailing_span = if sorted_ts.len() >= 2 {
+        sorted_ts[sorted_ts.len() - 1] - sorted_ts[sorted_ts.len() - 2]
+    } else {
+        drift / video_fps
+    };
+
+    for (annotation_index, annotation) in annotations.iter().enumerate() {
+        let start = annotation.start_frame as f64;
+        let end = annotation.end_frame.unwrap_or(annotation.start_frame) as f64;
+
+        if end > start {
+            // Range: every row whose own time falls in [start, end).
+            let from = to_data_time(start);
+            let until = to_data_time(end);
+            let lo = sorted_ts.partition_point(|ts| *ts < from);
+            let hi = sorted_ts.partition_point(|ts| *ts < until);
+            for slot in &order[lo..hi] {
+                by_frame[*slot].push(annotation_index);
+            }
+        } else {
+            // Point: the one row whose span contains it.
+            let at = to_data_time(start);
+            let after = sorted_ts.partition_point(|ts| *ts <= at);
+            if after == 0 {
+                // Before the tracking extent starts.
+                continue;
+            }
+            let position = after - 1;
+            if position == sorted_ts.len() - 1 && at - sorted_ts[position] >= trailing_span {
+                // Past the end of the extent, not merely inside the last row.
+                continue;
+            }
+            by_frame[order[position]].push(annotation_index);
+        }
+    }
+
+    by_frame
+}
+
 /// Logic to export fused data, separated for testing.
 ///
 /// Takes a `&Connection` rather than the `SqliteDb` singleton so tests
@@ -393,35 +488,49 @@ pub fn execute_export(
         }
     }
 
-    // Helper: resolve active annotations for a given tracking frame
-    // Sync formula: T_data = T_video * driftRate + syncOffset
-    // Inverse:      T_video = (T_data - syncOffset) / driftRate
+    // Which annotations are active on which tracking row. Resolved once for the
+    // whole export instead of re-tested per (frame, annotation) pair: the old
+    // closure was O(frames x annotations) and recomputed the row's video time
+    // inside the annotation loop, where it does not vary.
+    let annotation_slots = annotations_by_frame_index(
+        &frames
+            .iter()
+            .map(|frame| frame.timestamp)
+            .collect::<Vec<_>>(),
+        &annotations,
+        offset_sec,
+        effective_drift,
+        video_fps,
+    );
+
+    let matched_annotations: std::collections::HashSet<usize> =
+        annotation_slots.iter().flatten().copied().collect();
+    if matched_annotations.len() < annotations.len() {
+        // Annotations outside the tracking extent have nowhere to go. Say so
+        // rather than letting the row count quietly disagree with the project.
+        log::warn!(
+            "Export: {} of {} annotations fall outside the tracking extent and are not in the output",
+            annotations.len() - matched_annotations.len(),
+            annotations.len()
+        );
+    }
+
+    // Helper: resolve active annotations for a given tracking row.
     let resolve_annotations =
-        |frame_timestamp: f64| -> (Vec<String>, Vec<String>, Vec<String>, Vec<String>) {
+        |frame_index: usize| -> (Vec<String>, Vec<String>, Vec<String>, Vec<String>) {
             let mut cats = Vec::new();
             let mut subs = Vec::new();
             let mut labels = Vec::new();
             let mut notes_v = Vec::new();
 
-            for ann in &annotations {
-                let video_time = (frame_timestamp - offset_sec) / effective_drift;
-                let video_frame = (video_time * video_fps).round() as i64;
-
-                let end = ann.end_frame.unwrap_or(ann.start_frame) as i64;
-                let start = ann.start_frame as i64;
-
-                let is_match = if start == end {
-                    video_frame == start
-                } else {
-                    video_frame >= start && video_frame < end
+            for annotation_index in annotation_slots.get(frame_index).into_iter().flatten() {
+                let Some(ann) = annotations.get(*annotation_index) else {
+                    continue;
                 };
-
-                if is_match {
-                    cats.push(ann.category.clone());
-                    subs.push(ann.subcategory.clone().unwrap_or_default());
-                    labels.push(ann.label.clone());
-                    notes_v.push(ann.notes.clone().unwrap_or_default());
-                }
+                cats.push(ann.category.clone());
+                subs.push(ann.subcategory.clone().unwrap_or_default());
+                labels.push(ann.label.clone());
+                notes_v.push(ann.notes.clone().unwrap_or_default());
             }
             (cats, subs, labels, notes_v)
         };
@@ -431,7 +540,7 @@ pub fn execute_export(
         // ── JSON Export ──
         let mut rows: Vec<Value> = Vec::with_capacity(frames.len());
 
-        for frame in &frames {
+        for (frame_index, frame) in frames.iter().enumerate() {
             let mut obj = serde_json::Map::new();
             obj.insert("Frame".into(), json!(frame.frame_id));
             obj.insert(
@@ -554,7 +663,7 @@ pub fn execute_export(
             }
 
             // Active Annotations
-            let (cats, subs, labels, notes_v) = resolve_annotations(frame.timestamp);
+            let (cats, subs, labels, notes_v) = resolve_annotations(frame_index);
             obj.insert("Annotation_Category".into(), json!(cats.join("; ")));
             obj.insert("Annotation_Subcategory".into(), json!(subs.join("; ")));
             obj.insert("Annotation_Label".into(), json!(labels.join("; ")));
@@ -628,7 +737,7 @@ pub fn execute_export(
         wtr.write_record(&header)?;
 
         // Rows
-        for frame in &frames {
+        for (frame_index, frame) in frames.iter().enumerate() {
             let mut record = Vec::with_capacity(header.len());
 
             // Frame Info
@@ -729,7 +838,7 @@ pub fn execute_export(
             }
 
             // Active Annotations
-            let (cats, subs, labels, notes_v) = resolve_annotations(frame.timestamp);
+            let (cats, subs, labels, notes_v) = resolve_annotations(frame_index);
             record.push(cats.join("; "));
             record.push(subs.join("; "));
             record.push(labels.join("; "));
@@ -1703,5 +1812,201 @@ mod tests {
         // absolute column can only repeat it.
         assert!(relative.abs() < 0.001, "expected ~0, got {relative}");
         assert!((absolute - relative).abs() < 0.001);
+    }
+
+    // ── Annotation → tracking-row mapping ───────────────────────────────
+    //
+    // The regression: the old mapping rounded each tracking row forward onto a
+    // video frame and matched point annotations by equality, so every video
+    // frame number the rounding could not produce silently swallowed its
+    // annotations. `annotations_by_frame_index` inverts the containment, which
+    // makes the loss impossible at any cadence ratio.
+
+    fn point_annotation(id: &str, frame: i32) -> Annotation {
+        Annotation {
+            id: id.to_string(),
+            project_id: "p".into(),
+            category: "Phase".into(),
+            subcategory: None,
+            label: format!("point-{frame}"),
+            start_frame: frame,
+            end_frame: Some(frame),
+            coder_id: "me".into(),
+            scheme_version: "v1".into(),
+            notes: None,
+            tags: Vec::new(),
+            clip_path: None,
+            created_at: String::new(),
+            updated_at: String::new(),
+        }
+    }
+
+    fn range_annotation(id: &str, start: i32, end: i32) -> Annotation {
+        Annotation {
+            end_frame: Some(end),
+            ..point_annotation(id, start)
+        }
+    }
+
+    /// Tracking timestamps for `count` samples at `hz`, starting at zero.
+    fn timestamps(hz: f64, count: usize) -> Vec<f64> {
+        (0..count).map(|k| k as f64 / hz).collect()
+    }
+
+    /// Every annotation must land on exactly one row.
+    fn assert_each_point_lands_once(tracking_hz: f64, video_fps: f64, video_frames: i32) {
+        // Cover the whole tracking extent so no annotation is legitimately
+        // outside it.
+        let seconds = 4.0;
+        let frames = timestamps(tracking_hz, (tracking_hz * seconds) as usize);
+        let annotations: Vec<Annotation> = (0..video_frames)
+            .map(|f| point_annotation(&format!("a{f}"), f))
+            .collect();
+
+        let by_frame = annotations_by_frame_index(&frames, &annotations, 0.0, 1.0, video_fps);
+
+        let mut placements = vec![0usize; annotations.len()];
+        for slots in &by_frame {
+            for index in slots {
+                placements[*index] += 1;
+            }
+        }
+        let lost: Vec<usize> = placements
+            .iter()
+            .enumerate()
+            .filter(|(_, count)| **count == 0)
+            .map(|(index, _)| index)
+            .collect();
+        assert!(
+            lost.is_empty(),
+            "{tracking_hz} Hz tracking / {video_fps} fps video lost {} of {} point annotations \
+             (video frames {lost:?})",
+            lost.len(),
+            annotations.len()
+        );
+        assert!(
+            placements.iter().all(|count| *count == 1),
+            "each point annotation must land on exactly one row, got {placements:?}"
+        );
+    }
+
+    #[test]
+    fn point_annotations_survive_a_faster_video_at_30fps() {
+        // The app's own live capture records at 30 fps; provider tracking is
+        // 25 Hz. The old mapping lost one video frame in six here.
+        assert_each_point_lands_once(25.0, 30.0, 90);
+    }
+
+    #[test]
+    fn point_annotations_survive_a_much_sparser_tracking_cadence() {
+        // The CSV parser advertises 10 Hz support; against 25 fps video the old
+        // mapping could not reach 60% of the video frames.
+        assert_each_point_lands_once(10.0, 25.0, 75);
+    }
+
+    #[test]
+    fn point_annotations_survive_50fps_and_5994fps_video() {
+        assert_each_point_lands_once(25.0, 50.0, 150);
+        assert_each_point_lands_once(25.0, 59.94, 170);
+    }
+
+    #[test]
+    fn point_annotations_survive_a_sync_offset_and_drift() {
+        let frames = timestamps(25.0, 100);
+        let annotations: Vec<Annotation> = (0..90)
+            .map(|f| point_annotation(&format!("a{f}"), f))
+            .collect();
+        // Offset the data clock by 0.37 s and stretch it slightly.
+        let by_frame = annotations_by_frame_index(&frames, &annotations, 0.37, 1.001, 30.0);
+
+        let placed: usize = by_frame.iter().map(Vec::len).sum();
+        assert_eq!(
+            placed, 90,
+            "offset and drift must shift which row an annotation lands on, not whether it lands"
+        );
+    }
+
+    #[test]
+    fn a_point_annotation_lands_on_the_row_whose_span_contains_it() {
+        // 25 Hz rows at 0.00, 0.04, 0.08 …; video frame 3 at 30 fps is 0.1 s,
+        // which sits inside row 2's span [0.08, 0.12).
+        let frames = timestamps(25.0, 10);
+        let by_frame =
+            annotations_by_frame_index(&frames, &[point_annotation("a", 3)], 0.0, 1.0, 30.0);
+        assert_eq!(by_frame[2], vec![0]);
+        assert!(by_frame
+            .iter()
+            .enumerate()
+            .all(|(i, s)| i == 2 || s.is_empty()));
+    }
+
+    #[test]
+    fn two_annotations_in_the_same_row_both_appear() {
+        // At 50 fps, video frames 4 and 5 (0.08 s and 0.10 s) both fall in the
+        // 25 Hz row spanning [0.08, 0.12). One row, both labels.
+        let frames = timestamps(25.0, 10);
+        let annotations = vec![point_annotation("a", 4), point_annotation("b", 5)];
+        let by_frame = annotations_by_frame_index(&frames, &annotations, 0.0, 1.0, 50.0);
+        assert_eq!(by_frame[2], vec![0, 1]);
+    }
+
+    #[test]
+    fn a_range_annotation_covers_the_rows_inside_it() {
+        // Rows at 25 Hz; the range covers video frames [25, 50) at 25 fps,
+        // i.e. 1.0 s up to (not including) 2.0 s.
+        let frames = timestamps(25.0, 100);
+        let by_frame =
+            annotations_by_frame_index(&frames, &[range_annotation("r", 25, 50)], 0.0, 1.0, 25.0);
+        let covered: Vec<usize> = by_frame
+            .iter()
+            .enumerate()
+            .filter(|(_, slots)| !slots.is_empty())
+            .map(|(index, _)| index)
+            .collect();
+        assert_eq!(covered.first(), Some(&25));
+        assert_eq!(covered.last(), Some(&49));
+        assert_eq!(covered.len(), 25);
+    }
+
+    #[test]
+    fn annotations_outside_the_tracking_extent_are_dropped() {
+        let frames = timestamps(25.0, 10); // 0.00 .. 0.36 s
+        let annotations = vec![
+            point_annotation("before", -30), // negative video time
+            point_annotation("after", 600),  // 24 s in, far past the extent
+        ];
+        let by_frame = annotations_by_frame_index(&frames, &annotations, 0.0, 1.0, 25.0);
+        assert!(
+            by_frame.iter().all(Vec::is_empty),
+            "out-of-extent annotations must not be forced onto the nearest row"
+        );
+    }
+
+    #[test]
+    fn a_point_annotation_on_the_final_row_still_lands() {
+        let frames = timestamps(25.0, 10); // last row at 0.36 s
+                                           // Video frame 9 at 25 fps is exactly 0.36 s.
+        let by_frame =
+            annotations_by_frame_index(&frames, &[point_annotation("last", 9)], 0.0, 1.0, 25.0);
+        assert_eq!(by_frame[9], vec![0]);
+    }
+
+    #[test]
+    fn mapping_tolerates_unsorted_and_degenerate_input() {
+        // Rows out of time order must still map correctly.
+        let frames = vec![0.08, 0.00, 0.04];
+        let by_frame =
+            annotations_by_frame_index(&frames, &[point_annotation("a", 1)], 0.0, 1.0, 25.0);
+        assert_eq!(by_frame[2], vec![0], "0.04 s row is at index 2");
+
+        // Degenerate inputs must not panic.
+        assert!(
+            annotations_by_frame_index(&[], &[point_annotation("a", 1)], 0.0, 1.0, 25.0).is_empty()
+        );
+        assert_eq!(
+            annotations_by_frame_index(&[0.0], &[point_annotation("a", 1)], 0.0, 1.0, 0.0),
+            vec![Vec::<usize>::new()],
+            "a non-positive fps must not divide by zero"
+        );
     }
 }
