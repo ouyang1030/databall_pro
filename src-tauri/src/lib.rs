@@ -212,11 +212,13 @@ pub fn run() {
                 token: media_token,
             });
 
-            // Register a libc::atexit hook that SIGKILLs any FFmpeg child
-            // on process shutdown. Required on macOS: the vendored tao
-            // skips AppState::exit() in applicationWillTerminate, so
-            // RunEvent::ExitRequested never fires on Cmd+Q and without
-            // this hook the camera stays captured after the app quits.
+            // Register a libc::atexit hook that SIGTERMs any FFmpeg child
+            // (recording and preview) on process shutdown. Required on
+            // macOS: the vendored tao skips AppState::exit() in
+            // applicationWillTerminate, so RunEvent::ExitRequested never
+            // fires on Cmd+Q and without this hook the camera stays
+            // captured after the app quits. SIGTERM rather than SIGKILL so
+            // FFmpeg still writes the moov atom — see pid.rs.
             commands::live::install_exit_handler();
             // Locate a bundled static ffmpeg (if shipped) so video features
             // don't depend on a system install. Falls back to system ffmpeg.
