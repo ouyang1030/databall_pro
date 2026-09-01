@@ -187,12 +187,17 @@ fn handle_hls_request(
         }
     };
 
-    // Token auth: reject requests without a matching token (if one is set).
+    // Token auth. The token is mandatory: the capture and preview flows both
+    // publish one before `start_hls_server` is called, so "no token set" only
+    // happens between a teardown clearing it and the accept loop noticing the
+    // shutdown flag. Serving unauthenticated during that window is a strictly
+    // worse answer than refusing, so an absent token rejects everything.
     {
         let expected = token.lock().ok().and_then(|g| g.clone());
-        if let Some(expected) = expected {
-            let supplied = extract_token(raw_path).unwrap_or("");
-            if supplied != expected {
+        let supplied = extract_token(raw_path).unwrap_or("");
+        match expected {
+            Some(expected) if supplied == expected => {}
+            _ => {
                 write_error(&mut stream, "HTTP/1.1 401 Unauthorized", "Unauthorized");
                 return;
             }
@@ -211,13 +216,23 @@ fn handle_hls_request(
         return;
     }
 
-    let file_path = dir.join(path_clean);
-
-    // Security: reject path traversal attempts
-    if !file_path.starts_with(&dir) {
-        write_error(&mut stream, "HTTP/1.1 403 Forbidden", "Forbidden");
-        return;
-    }
+    // Confine the request to the serving directory. `dir.join(p)` followed by
+    // `starts_with(&dir)` — what this used to do — is not a guard at all:
+    // `Path::starts_with` compares components lexically and never resolves
+    // `..`, so every traversal passed it. `resolve_within` canonicalizes both
+    // sides before comparing, which also stops a symlink planted in the HLS
+    // tempdir from pointing out of it.
+    let file_path = match crate::utils::path::resolve_within(&dir, path_clean) {
+        Ok(path) => path,
+        Err(crate::error::AppError::FileNotFound(_)) => {
+            write_error(&mut stream, "HTTP/1.1 404 Not Found", "Not Found");
+            return;
+        }
+        Err(_) => {
+            write_error(&mut stream, "HTTP/1.1 403 Forbidden", "Forbidden");
+            return;
+        }
+    };
 
     let extension = file_path
         .extension()
@@ -590,6 +605,221 @@ mod tests {
         assert_eq!(
             lines[5],
             "http://127.0.0.1:8080/proxy_playlist.m3u8?token=abc&remote_url=https%3A%2F%2Fmanifest%2Egooglevideo%2Ecom%2Fapi%2Fmanifest%2Fhls%5Fplaylist%2Fsgoap%2Fgir%253Dyes%253Bitag%253D140%2Fplaylist%2Fsub%5Fvariant%2Em3u8"
+        );
+    }
+
+    // ── Request-path confinement (end to end over a real socket) ────────
+    //
+    // These drive `start_hls_server` itself rather than a helper, because the
+    // bug being pinned lived in the request handler: it joined the client path
+    // onto the serving directory and then "checked" it with
+    // `Path::starts_with`, which is lexical and never resolves `..`. Every
+    // traversal passed. See `utils::path::resolve_within`.
+
+    use std::net::TcpStream;
+
+    /// Send one raw request line and return the whole response, or `None` when
+    /// nothing is listening yet (the readiness probe polls through this).
+    fn try_request(port: u16, raw_path: &str) -> Option<String> {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
+        stream
+            .write_all(format!("GET {raw_path} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").as_bytes())
+            .ok()?;
+        stream.flush().ok()?;
+        let mut response = Vec::new();
+        // The handler always closes after responding, so read to EOF.
+        let _ = stream.read_to_end(&mut response);
+        Some(String::from_utf8_lossy(&response).into_owned())
+    }
+
+    /// Same, for assertions — by then the server is known to be up.
+    fn request(port: u16, raw_path: &str) -> String {
+        try_request(port, raw_path).expect("test server should be listening")
+    }
+
+    /// The response's status line.
+    fn request_status(port: u16, raw_path: &str) -> String {
+        request(port, raw_path)
+            .lines()
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_string()
+    }
+
+    struct TestServer {
+        port: u16,
+        dir: tempfile::TempDir,
+        shutdown: Arc<Mutex<bool>>,
+    }
+
+    impl Drop for TestServer {
+        fn drop(&mut self) {
+            if let Ok(mut flag) = self.shutdown.lock() {
+                *flag = true;
+            }
+        }
+    }
+
+    /// Start a server on a free port and hand back a handle that shuts it down
+    /// on drop.
+    ///
+    /// `start_hls_server` takes a port number rather than a bound listener, so
+    /// the port has to be probed and released before it can be handed over —
+    /// and under `cargo test`'s parallelism another test can take it in that
+    /// gap, leaving our server unbound and our requests answered by whoever
+    /// won. Rather than assert against a stranger's responses, each attempt
+    /// writes a marker unique to this server and only accepts the port once a
+    /// probe reads that marker back. (The same probe-then-release race exists
+    /// in `find_available_port`; here it only costs a retry.)
+    fn spawn_test_server(token: Option<&str>) -> TestServer {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join("seg00001.ts"), b"segment-bytes").expect("write segment");
+        // The tempdir name is unique per server, so a probe that reads this
+        // back proves we are talking to our own listener and not to another
+        // test's server that won the port.
+        let marker = format!(
+            "probe-{}",
+            dir.path().file_name().unwrap_or_default().to_string_lossy()
+        );
+        std::fs::write(dir.path().join("probe.ts"), marker.as_bytes()).expect("write probe");
+
+        let shutdown = Arc::new(Mutex::new(false));
+        let probe_token = token.unwrap_or_default().to_string();
+
+        for _ in 0..20 {
+            let listener = TcpListener::bind("127.0.0.1:0").expect("probe port");
+            let port = listener.local_addr().expect("addr").port();
+            drop(listener);
+
+            start_hls_server(
+                port,
+                dir.path().to_path_buf(),
+                Arc::clone(&shutdown),
+                Arc::new(Mutex::new(token.map(str::to_string))),
+                Arc::new(Mutex::new(None)),
+            );
+
+            // The listener binds on a spawned thread. Confirm the server that
+            // answers on this port is ours by reading back our own marker —
+            // for the no-token case a 401 is the only proof available, since
+            // that server refuses to serve anything.
+            for _ in 0..100 {
+                let Some(response) = try_request(port, &format!("/probe.ts?token={probe_token}"))
+                else {
+                    // Nothing listening yet — the bind happens on a spawned
+                    // thread. Keep polling this port.
+                    thread::sleep(Duration::from_millis(10));
+                    continue;
+                };
+                let ours = if token.is_some() {
+                    response.contains(&marker)
+                } else {
+                    response.starts_with("HTTP/1.1 401")
+                };
+                if ours {
+                    return TestServer {
+                        port,
+                        dir,
+                        shutdown,
+                    };
+                }
+                if !response.is_empty() {
+                    // Someone else won this port; take a new one.
+                    break;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+
+        panic!("could not obtain a port for the test HLS server");
+    }
+
+    #[test]
+    fn serves_a_segment_inside_the_serving_directory() {
+        let server = spawn_test_server(Some("t0ken"));
+        let response = request(server.port, "/seg00001.ts?token=t0ken");
+        assert!(
+            response.starts_with("HTTP/1.1 200 OK"),
+            "a normal segment request must still be served, got: {:?}",
+            response.lines().next()
+        );
+        assert!(
+            response.ends_with("segment-bytes"),
+            "the served body must be the file inside the serving directory"
+        );
+    }
+
+    #[test]
+    fn rejects_a_traversal_out_of_the_serving_directory() {
+        let server = spawn_test_server(Some("t0ken"));
+        let outside = server
+            .dir
+            .path()
+            .parent()
+            .unwrap()
+            .join("hls_escape_probe.txt");
+        std::fs::write(&outside, b"must-not-be-served").expect("write probe");
+
+        let status = request_status(server.port, "/../hls_escape_probe.txt?token=t0ken");
+        let _ = std::fs::remove_file(&outside);
+
+        assert_eq!(
+            status, "HTTP/1.1 403 Forbidden",
+            "`dir.join(\"..\")` still `starts_with(dir)`, so a lexical guard would serve this"
+        );
+    }
+
+    #[test]
+    fn rejects_a_deep_traversal_to_a_system_file() {
+        let server = spawn_test_server(Some("t0ken"));
+        assert_eq!(
+            request_status(server.port, "/../../../../../../etc/passwd?token=t0ken"),
+            "HTTP/1.1 403 Forbidden"
+        );
+    }
+
+    #[test]
+    fn rejects_a_traversing_playlist_request() {
+        // `.m3u8` takes a different branch (read_to_string + rewrite), so it
+        // needs its own coverage.
+        let server = spawn_test_server(Some("t0ken"));
+        assert_eq!(
+            request_status(
+                server.port,
+                "/../../../../../../etc/passwd.m3u8?token=t0ken"
+            ),
+            "HTTP/1.1 403 Forbidden"
+        );
+    }
+
+    #[test]
+    fn rejects_a_missing_segment_as_not_found() {
+        let server = spawn_test_server(Some("t0ken"));
+        assert_eq!(
+            request_status(server.port, "/seg99999.ts?token=t0ken"),
+            "HTTP/1.1 404 Not Found",
+            "a path inside the root that does not exist must not read as Forbidden"
+        );
+    }
+
+    #[test]
+    fn rejects_a_wrong_token() {
+        let server = spawn_test_server(Some("t0ken"));
+        assert_eq!(
+            request_status(server.port, "/seg00001.ts?token=wrong"),
+            "HTTP/1.1 401 Unauthorized"
+        );
+    }
+
+    #[test]
+    fn rejects_every_request_when_no_token_is_set() {
+        // Teardown clears the token a few statements before it raises the
+        // shutdown flag; that window must refuse rather than serve openly.
+        let server = spawn_test_server(None);
+        assert_eq!(
+            request_status(server.port, "/seg00001.ts"),
+            "HTTP/1.1 401 Unauthorized"
         );
     }
 }
