@@ -281,16 +281,13 @@ function computeCrowdingIndex(
   players: PlayerPosition[],
   defendingIsHome: boolean
 ): number {
-  // Home defends toward -x (own goal at x ≈ -52.5)
-  // Away defends toward +x (own goal at x ≈ +52.5)
-  const goalX = defendingIsHome ? -52.5 : 52.5
+  // Home defends toward -x (own goal at x ≈ -52.5), away toward +x, so these
+  // bounds already are the defending team's own penalty box — the goal side is
+  // encoded in the box selection and needs no separate goal coordinate.
   const boxXMin = defendingIsHome ? -52.5 : 52.5 - PENALTY_BOX_DEPTH
   const boxXMax = defendingIsHome ? -52.5 + PENALTY_BOX_DEPTH : 52.5
   const boxYMin = -PENALTY_BOX_WIDTH / 2
   const boxYMax = PENALTY_BOX_WIDTH / 2
-
-  // Discard the goal-side check if goalX is unused (lint)
-  void goalX
 
   let count = 0
   for (const p of players) {

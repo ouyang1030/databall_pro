@@ -26,6 +26,17 @@
 //! — keeps `total_distance` equal to the sum of the speed-zone
 //! distances and stops noise from systematically inflating totals.
 //!
+//! ## Coordinate space
+//!
+//! These queries read `provider_tracking_frames` directly, so they work in the
+//! provider's own metres on the real pitch. That is deliberate — a distance is
+//! only meaningful in true metres — but it is *not* the space the rest of the
+//! app sees: every frame-reading path in `db::frames` applies a tactical
+//! projection that rescales the match onto a standard 105 x 68 pitch, and the
+//! frontend's constants assume it has. Both spaces are "metres", which is what
+//! makes the difference easy to miss; anything added here inherits the
+//! unprojected one.
+//!
 //! ## Time-range scoping
 //!
 //! `compute_physical_metrics` can be scoped to annotation-derived time ranges.
