@@ -54,6 +54,31 @@ pub(super) fn canonical_csv_period_time_ms(timestamp: f64, epoch: f64) -> i64 {
     ((timestamp - epoch) * 1000.0).round() as i64
 }
 
+/// Period a canonical-CSV row belongs to, read from the optional `period_id`
+/// column.
+///
+/// Both the tracking stream and the event stream go through here so the two
+/// cannot drift: the tracking side used to hard-code `0` for every row while
+/// the event side read the column, which left every CSV dataset claiming a
+/// single period covering the whole match. `provider_export` gates ball
+/// velocity on `previous.period_id == period_id`, so with one flat period it
+/// differentiated straight across the half-time break instead of restarting
+/// after it.
+///
+/// Files without the column keep the single-period reading, as `1` rather than
+/// `0` so it matches the event side and reads as "first period" rather than as
+/// a sentinel.
+///
+/// Note that `period_time_ms` deliberately stays relative to the first frame of
+/// the file rather than restarting each period: it is the shared origin the
+/// event clock is aligned to (see `canonical_csv_period_time_ms`).
+pub(super) fn canonical_csv_period_id(attributes: &HashMap<String, String>) -> i32 {
+    attributes
+        .get("period_id")
+        .and_then(|value| value.trim().parse().ok())
+        .unwrap_or(1)
+}
+
 /// Teams and players for a canonical CSV.
 ///
 /// The format names neither, so the two team ids are synthesised and the
@@ -173,11 +198,7 @@ pub(super) fn parse_events(bundle: &DetectedProviderBundle) -> AppResult<ParsedP
                                 _ => continue,
                             };
 
-                            let period_id = frame
-                                .attributes
-                                .get("period_id")
-                                .and_then(|s| s.parse().ok())
-                                .unwrap_or(1);
+                            let period_id = canonical_csv_period_id(&frame.attributes);
                             let period_time_ms =
                                 canonical_csv_period_time_ms(frame.timestamp, epoch);
                             let event_id_attr = frame.attributes.get("event_id").cloned();
@@ -274,7 +295,7 @@ where
                 timestamp_ms: canonical_csv_period_time_ms(frame.timestamp, epoch),
                 absolute_timestamp_ms: (frame.timestamp > 1_000_000_000.0)
                     .then_some((frame.timestamp * 1000.0).round() as i64),
-                period_id: 0,
+                period_id: canonical_csv_period_id(&frame.attributes),
                 period_time_ms: canonical_csv_period_time_ms(frame.timestamp, epoch),
                 ball_status: frame.attributes.get("ball_status").cloned(),
                 ball_possession: frame.attributes.get("ball_possession").cloned(),
@@ -303,4 +324,78 @@ where
         append_batch(&samples)?;
     }
     Ok(stats)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parsers::provider::{
+        detect_provider_bundle, stream_provider_tracking, DetectedProviderBundle,
+    };
+    use std::io::Write;
+
+    /// Write a minimal wide-format tracking CSV and detect it as a bundle.
+    fn csv_bundle(dir: &std::path::Path, body: &str) -> DetectedProviderBundle {
+        let path = dir.join("tracking-25fps.csv");
+        let mut file = std::fs::File::create(&path).expect("write csv");
+        file.write_all(body.as_bytes()).expect("write csv body");
+        drop(file);
+        detect_provider_bundle(&[path]).expect("detect bundle")
+    }
+
+    fn stream_period_ids(bundle: &DetectedProviderBundle) -> Vec<i32> {
+        let mut periods = Vec::new();
+        stream_provider_tracking(bundle, |batch| {
+            periods.extend(batch.iter().map(|frame| frame.period_id));
+            Ok(())
+        })
+        .expect("stream tracking");
+        periods
+    }
+
+    #[test]
+    fn tracking_rows_carry_the_period_id_column() {
+        // Two frames either side of half time. The tracking stream used to
+        // hard-code period_id = 0 for every row while the event stream in this
+        // same file read the column, so a CSV dataset claimed one flat period
+        // covering the whole match.
+        let dir = tempfile::tempdir().unwrap();
+        let bundle = csv_bundle(
+            dir.path(),
+            "frame,timestamp,period_id,ball_x,ball_y,home_1_x,home_1_y,away_1_x,away_1_y\n\
+             0,0.00,1,0,0,-10,0,10,0\n\
+             1,0.04,1,1,0,-9,0,11,0\n\
+             2,2700.00,2,0,0,-10,0,10,0\n\
+             3,2700.04,2,1,0,-9,0,11,0\n",
+        );
+
+        assert_eq!(stream_period_ids(&bundle), vec![1, 1, 2, 2]);
+    }
+
+    #[test]
+    fn a_file_without_the_column_reads_as_a_single_first_period() {
+        // Not zero: zero is a sentinel, and the event stream in this file has
+        // always defaulted to 1.
+        let dir = tempfile::tempdir().unwrap();
+        let bundle = csv_bundle(
+            dir.path(),
+            "frame,timestamp,ball_x,ball_y,home_1_x,home_1_y,away_1_x,away_1_y\n\
+             0,0.00,0,0,-10,0,10,0\n\
+             1,0.04,1,0,-9,0,11,0\n",
+        );
+
+        assert_eq!(stream_period_ids(&bundle), vec![1, 1]);
+    }
+
+    #[test]
+    fn an_unparseable_period_falls_back_to_the_first_period() {
+        let mut attributes = HashMap::new();
+        assert_eq!(canonical_csv_period_id(&attributes), 1);
+
+        attributes.insert("period_id".to_string(), "  2 ".to_string());
+        assert_eq!(canonical_csv_period_id(&attributes), 2);
+
+        attributes.insert("period_id".to_string(), "second half".to_string());
+        assert_eq!(canonical_csv_period_id(&attributes), 1);
+    }
 }
