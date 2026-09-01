@@ -108,17 +108,32 @@ function getLinearFrame(
 
   const alpha = (targetTime - frameA.timestamp) / totalDuration
 
-  // Initializing result
+  // Interpolate over the UNION of both frames' players, not just the ones
+  // frame A and frame B agree on. Keeping only the intersection meant a single
+  // dropped sample removed a player for the whole inter-frame interval: a
+  // flicker on the pitch view, and — worse — a silently short squad for every
+  // per-frame calculation downstream (Voronoi areas, formation assignment,
+  // marking). A player seen in only one of the two frames holds that frame's
+  // position and is flagged `isGhost`, which the canvas already renders at
+  // reduced opacity.
   const interpolatedPlayers: InterpolatedPlayer[] = []
 
-  // Map Frame B for O(1) lookup
   const mapB = new Map<string, PlayerPosition>()
   frameB.players.forEach(p => mapB.set(`${p.teamId}_${p.playerId}`, p))
 
+  const seen = new Set<string>()
   frameA.players.forEach(pA => {
-    const pB = mapB.get(`${pA.teamId}_${pA.playerId}`)
-    if (pB) {
-      interpolatedPlayers.push(lerpPlayer(pA, pB, alpha))
+    const key = `${pA.teamId}_${pA.playerId}`
+    seen.add(key)
+    const pB = mapB.get(key)
+    interpolatedPlayers.push(
+      pB ? lerpPlayer(pA, pB, alpha) : { ...pA, isGhost: true }
+    )
+  })
+  frameB.players.forEach(pB => {
+    const key = `${pB.teamId}_${pB.playerId}`
+    if (!seen.has(key)) {
+      interpolatedPlayers.push({ ...pB, isGhost: true })
     }
   })
 
@@ -233,11 +248,17 @@ function getSmoothedFrame(
   >()
 
   // --- Smooth Ball ---
+  // `ballSumZ` carries its own weight: height is optional per sample, and
+  // dividing it by the position weight pulled the ball towards the ground in
+  // proportion to how many samples in the window had no height at all (a ball
+  // at 5 m reported as 1.7 m with two of three samples missing z, and an
+  // all-missing window reported 0 — on the ground — instead of unknown).
   const ballSigma = ballWindow / 2
   let ballSumX = 0,
     ballSumY = 0,
     ballSumZ = 0,
     ballWeight = 0,
+    ballZWeight = 0,
     ballBase: BallPosition | null = null
 
   // Iterate over frames in window
@@ -265,7 +286,10 @@ function getSmoothedFrame(
       const w = getWeight(f.timestamp, targetTime, ballSigma)
       ballSumX += f.ball.x * w
       ballSumY += f.ball.y * w
-      if (f.ball.z != null) ballSumZ += f.ball.z * w
+      if (f.ball.z != null) {
+        ballSumZ += f.ball.z * w
+        ballZWeight += w
+      }
       ballWeight += w
       if (!ballBase) ballBase = f.ball // Take first available as base structure
     }
@@ -289,7 +313,9 @@ function getSmoothedFrame(
     smoothedBall = {
       x: ballSumX / ballWeight,
       y: ballSumY / ballWeight,
-      z: ballSumZ / ballWeight, // If mixed undefined, this might be weird, but usually valid
+      // Null, not 0: "we do not know the height" and "the ball is on the
+      // ground" are different claims, and z is optional for a reason.
+      z: ballZWeight > 0.0001 ? ballSumZ / ballZWeight : null,
     }
   }
 

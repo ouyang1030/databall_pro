@@ -26,6 +26,16 @@
 //! — keeps `total_distance` equal to the sum of the speed-zone
 //! distances and stops noise from systematically inflating totals.
 //!
+//! ## Time-range scoping
+//!
+//! `compute_physical_metrics` can be scoped to annotation-derived time ranges.
+//! The ranges filter the finished per-sample rows, never the input to the
+//! `LAG` window: displacement is a property of the interval between two
+//! consecutive samples, so it has to be derived from the full ordered series
+//! and only then attributed to the range containing the sample that ends it.
+//! Splitting a match into adjacent ranges therefore yields the same total as
+//! not scoping at all.
+//!
 //! Extracted from `db/duckdb.rs` to keep the SQL strings and their
 //! row-decoders close together — both are 80+ line beasts that don't
 //! interact with the rest of the DuckDb API.
@@ -70,7 +80,7 @@ impl DuckDb {
                 .iter()
                 .map(|(start, end)| format!("(timestamp_ms BETWEEN {start} AND {end})"))
                 .collect();
-            format!("AND ({})", conditions.join(" OR "))
+            format!("WHERE ({})", conditions.join(" OR "))
         } else {
             String::new()
         };
@@ -85,13 +95,21 @@ impl DuckDb {
         let sql = format!(
             r#"
             WITH ordered AS (
+                -- The time-range filter deliberately does NOT belong here. A
+                -- sample's displacement comes from its predecessor in the full
+                -- series, so filtering before the LAG window would strand the
+                -- first sample of every range without one (a systematic
+                -- under-count) and let a sample whose true predecessor was
+                -- filtered out borrow a distant one instead (motion from
+                -- outside the range counted inside it). The filter is applied
+                -- to the finished per-sample rows further down.
                 SELECT
                     player_id, team_id, frame_id, timestamp_ms, x, y,
                     LAG(x) OVER w AS prev_x,
                     LAG(y) OVER w AS prev_y,
                     LAG(timestamp_ms) OVER w AS prev_ts
                 FROM provider_tracking_frames
-                WHERE project_id = ? AND dataset_id = ? {time_filter}
+                WHERE project_id = ? AND dataset_id = ?
                 WINDOW w AS (PARTITION BY player_id ORDER BY frame_id)
             ),
             with_dt AS (
@@ -130,6 +148,9 @@ impl DuckDb {
                 COALESCE(MAX(CASE WHEN speed_ms <= 13.0 THEN speed_ms ELSE NULL END), 0) AS max_speed,
                 COALESCE(AVG(CASE WHEN speed_ms IS NOT NULL AND speed_ms <= 13.0 THEN speed_ms ELSE NULL END), 0) AS avg_speed
             FROM with_speed
+            -- Each interval is attributed to the sample that ends it, matching
+            -- how `compute_team_distance_timeline` buckets by minute.
+            {time_filter}
             GROUP BY player_id, team_id
             ORDER BY player_id
             "#
@@ -503,6 +524,76 @@ mod tests {
         assert!(db
             .compute_physical_metrics("project", Some(vec![(f64::NAN, 1.0)]))
             .is_err());
+    }
+
+    // ── Annotation-scoped ranges ────────────────────────────────────────
+    //
+    // The displacement of a sample belongs to the interval that ends at it, so
+    // it has to be computed over the whole ordered series and only then
+    // filtered. Applying the range filter before the LAG window instead means
+    // the first sample of every range loses its predecessor (a systematic
+    // under-count that grows with how finely the analyst coded the match), and
+    // a sample whose true predecessor was filtered out silently borrows a
+    // distant one instead (motion from outside the range counted inside it).
+
+    #[test]
+    fn a_range_keeps_the_displacement_of_its_own_first_sample() {
+        // 0.2 m per 100 ms from t=0. The range [1000, 2000] ms holds the 11
+        // samples 1000..2000, and every one of them has a predecessor in the
+        // full series — including 1000, whose predecessor is 900.
+        let db = dataset_from(&straight_line(51, 100, 0.2));
+        let m = &db
+            .compute_physical_metrics("project", Some(vec![(1000.0, 2000.0)]))
+            .unwrap()[0];
+
+        assert_close(m.total_distance_km, 0.0022, "11 intervals x 0.2 m");
+    }
+
+    #[test]
+    fn a_range_does_not_absorb_motion_from_the_gap_before_it() {
+        // Two ranges with three samples excluded between them (1300, 1400 are
+        // outside both). The sample at 1500 must take its displacement from
+        // 1400, not from 1200 — otherwise 300 ms of motion that happened
+        // between the ranges is counted inside the second one.
+        let db = dataset_from(&straight_line(51, 100, 0.2));
+        let m = &db
+            .compute_physical_metrics("project", Some(vec![(1000.0, 1200.0), (1500.0, 1700.0)]))
+            .unwrap()[0];
+
+        // 3 samples per range, each contributing one 0.2 m interval.
+        assert_close(m.total_distance_km, 0.0012, "6 intervals x 0.2 m");
+        // And the borrowed interval would have been 0.6 m over 300 ms, which
+        // still reads as 2 m/s — so the total is the only place it shows.
+        assert_close(m.max_speed, 2.0, "max speed");
+    }
+
+    #[test]
+    fn contiguous_ranges_sum_to_the_unfiltered_total() {
+        // Splitting the match into adjacent ranges must not change the answer.
+        let db = dataset_from(&straight_line(51, 100, 0.2));
+        let whole = db.compute_physical_metrics("project", None).unwrap()[0].total_distance_km;
+
+        // [100, 2500] and [2600, 5000] together cover every interval except the
+        // very first sample, which has no predecessor at all.
+        let split = db
+            .compute_physical_metrics("project", Some(vec![(100.0, 2500.0), (2600.0, 5000.0)]))
+            .unwrap()[0]
+            .total_distance_km;
+
+        assert_close(
+            split,
+            whole,
+            "a split range must not lose or invent distance",
+        );
+    }
+
+    #[test]
+    fn a_range_that_selects_nothing_reports_no_player_rows() {
+        let db = dataset_from(&straight_line(51, 100, 0.2));
+        assert!(db
+            .compute_physical_metrics("project", Some(vec![(90_000.0, 95_000.0)]))
+            .unwrap()
+            .is_empty());
     }
 
     // ── Timeline ────────────────────────────────────────────────────────
