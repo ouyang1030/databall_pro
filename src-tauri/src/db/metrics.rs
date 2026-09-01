@@ -242,3 +242,310 @@ impl DuckDb {
         Ok(results)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::provider::NewProviderDataset;
+    use super::DuckDb;
+    use crate::models::{
+        BallPosition, ProviderBundleKind, ProviderFrameSample, ProviderPlayerSample,
+    };
+
+    /// One player's position at one sample, in metres on the data clock.
+    struct Step {
+        at_ms: i64,
+        x: f64,
+        y: f64,
+    }
+
+    /// Build an activated single-player dataset from an explicit path, so each
+    /// test states the exact geometry its expectation is derived from.
+    fn dataset_from(path: &[Step]) -> DuckDb {
+        let db = DuckDb::new();
+        db.connect(":memory:").unwrap();
+        db.init_schema().unwrap();
+        db.begin_provider_dataset(NewProviderDataset {
+            project_id: "project",
+            dataset_id: "dataset",
+            kind: ProviderBundleKind::CanonicalCsv,
+            match_id: None,
+            frame_rate: 10.0,
+            archive_path: "sources.zip",
+            manifest_json: "{}",
+        })
+        .unwrap();
+
+        let frames = path
+            .iter()
+            .enumerate()
+            .map(|(index, step)| ProviderFrameSample {
+                frame_id: index as i64,
+                provider_frame_id: format!("source-{index}"),
+                timestamp_ms: step.at_ms,
+                absolute_timestamp_ms: Some(1_700_000_000_000 + step.at_ms),
+                period_id: 1,
+                period_time_ms: step.at_ms,
+                ball_status: Some("alive".to_string()),
+                ball_possession: Some("home".to_string()),
+                is_gap_fill: false,
+                players: vec![ProviderPlayerSample {
+                    player_id: "player-1".to_string(),
+                    team_id: "home".to_string(),
+                    jersey: Some(9),
+                    is_goalkeeper: false,
+                    x: step.x,
+                    y: step.y,
+                }],
+                ball: Some(BallPosition {
+                    x: 0.0,
+                    y: 0.0,
+                    z: Some(0.0),
+                }),
+            })
+            .collect::<Vec<_>>();
+
+        db.append_provider_frames("project", "dataset", &frames)
+            .unwrap();
+        db.activate_provider_dataset(
+            "project",
+            "dataset",
+            ProviderBundleKind::CanonicalCsv,
+            Vec::new(),
+            Vec::new(),
+        )
+        .unwrap();
+        db
+    }
+
+    /// A straight run along +x: `samples` positions, `interval_ms` apart,
+    /// `step_m` between each.
+    fn straight_line(samples: usize, interval_ms: i64, step_m: f64) -> Vec<Step> {
+        (0..samples)
+            .map(|index| Step {
+                at_ms: index as i64 * interval_ms,
+                x: index as f64 * step_m,
+                y: 0.0,
+            })
+            .collect()
+    }
+
+    fn assert_close(actual: f64, expected: f64, what: &str) {
+        assert!(
+            (actual - expected).abs() < 1e-9,
+            "{what}: expected {expected}, got {actual}"
+        );
+    }
+
+    // ── Distance and speed ──────────────────────────────────────────────
+
+    #[test]
+    fn total_distance_is_the_sum_of_the_sampled_displacements() {
+        // 51 samples 100 ms apart, 0.2 m each → 50 intervals → 10 m.
+        let db = dataset_from(&straight_line(51, 100, 0.2));
+        let metrics = db.compute_physical_metrics("project", None).unwrap();
+
+        assert_eq!(metrics.len(), 1);
+        assert_close(metrics[0].total_distance_km, 0.010, "total distance");
+    }
+
+    #[test]
+    fn distance_lands_in_the_speed_zone_the_pace_belongs_to() {
+        // 0.2 m per 100 ms = 2.0 m/s → jog (1.944 < v <= 3.889).
+        let db = dataset_from(&straight_line(51, 100, 0.2));
+        let m = &db.compute_physical_metrics("project", None).unwrap()[0];
+
+        assert_close(m.jog_distance_km, 0.010, "jog distance");
+        assert_close(m.walk_distance_km, 0.0, "walk distance");
+        assert_close(m.run_distance_km, 0.0, "run distance");
+        assert_close(m.hsr_distance_km, 0.0, "hsr distance");
+        assert_close(m.sprint_distance_km, 0.0, "sprint distance");
+        assert_close(m.max_speed, 2.0, "max speed");
+        assert_close(m.avg_speed, 2.0, "average speed");
+    }
+
+    #[test]
+    fn each_zone_gets_its_own_share_of_a_mixed_pace() {
+        // Three legs of 10 intervals each at 100 ms: 1 m/s (walk),
+        // 5 m/s (run) and 7 m/s (sprint).
+        let mut path = Vec::new();
+        let mut x = 0.0;
+        let mut at_ms = 0;
+        path.push(Step { at_ms, x, y: 0.0 });
+        for step_m in [0.1, 0.5, 0.7] {
+            for _ in 0..10 {
+                x += step_m;
+                at_ms += 100;
+                path.push(Step { at_ms, x, y: 0.0 });
+            }
+        }
+        let db = dataset_from(&path);
+        let m = &db.compute_physical_metrics("project", None).unwrap()[0];
+
+        assert_close(m.walk_distance_km, 0.001, "walk distance");
+        assert_close(m.run_distance_km, 0.005, "run distance");
+        assert_close(m.sprint_distance_km, 0.007, "sprint distance");
+        assert_close(m.total_distance_km, 0.013, "total distance");
+        assert_close(m.max_speed, 7.0, "max speed");
+    }
+
+    // ── The data-quality gates ──────────────────────────────────────────
+
+    #[test]
+    fn a_teleport_is_excluded_from_the_total_and_from_every_zone() {
+        // Ten honest 0.2 m steps, then a 100 m jump in 100 ms (1000 m/s),
+        // then ten more honest steps.
+        let mut path = straight_line(11, 100, 0.2);
+        let jump_from = path.last().unwrap().x;
+        path.push(Step {
+            at_ms: 1_100,
+            x: jump_from + 100.0,
+            y: 0.0,
+        });
+        for index in 1..=10 {
+            path.push(Step {
+                at_ms: 1_100 + index * 100,
+                x: jump_from + 100.0 + index as f64 * 0.2,
+                y: 0.0,
+            });
+        }
+
+        let db = dataset_from(&path);
+        let m = &db.compute_physical_metrics("project", None).unwrap()[0];
+
+        // 20 honest intervals of 0.2 m; the 100 m artifact contributes nothing.
+        assert_close(m.total_distance_km, 0.004, "total distance");
+        let zones = m.walk_distance_km
+            + m.jog_distance_km
+            + m.run_distance_km
+            + m.hsr_distance_km
+            + m.sprint_distance_km;
+        assert_close(zones, m.total_distance_km, "zones must sum to the total");
+        assert!(
+            m.max_speed <= 13.0,
+            "the implausible speed must not surface as max_speed, got {}",
+            m.max_speed
+        );
+    }
+
+    #[test]
+    fn a_gap_longer_than_the_dt_gate_contributes_no_distance() {
+        // Two 0.2 m steps, then a 600 ms hole, then two more.
+        let path = vec![
+            Step {
+                at_ms: 0,
+                x: 0.0,
+                y: 0.0,
+            },
+            Step {
+                at_ms: 100,
+                x: 0.2,
+                y: 0.0,
+            },
+            Step {
+                at_ms: 700,
+                x: 0.4,
+                y: 0.0,
+            },
+            Step {
+                at_ms: 800,
+                x: 0.6,
+                y: 0.0,
+            },
+        ];
+        let db = dataset_from(&path);
+        let m = &db.compute_physical_metrics("project", None).unwrap()[0];
+
+        // Only the two intervals inside the gate count: 0.2 + 0.2 = 0.4 m.
+        assert_close(m.total_distance_km, 0.0004, "total distance");
+    }
+
+    #[test]
+    fn a_stationary_player_reports_no_distance_and_no_speed() {
+        let db = dataset_from(&straight_line(20, 100, 0.0));
+        let m = &db.compute_physical_metrics("project", None).unwrap()[0];
+
+        assert_close(m.total_distance_km, 0.0, "total distance");
+        assert_close(m.max_speed, 0.0, "max speed");
+        assert_close(m.avg_speed, 0.0, "average speed");
+    }
+
+    #[test]
+    fn a_project_without_an_active_dataset_reports_nothing() {
+        let db = DuckDb::new();
+        db.connect(":memory:").unwrap();
+        db.init_schema().unwrap();
+
+        assert!(db
+            .compute_physical_metrics("project", None)
+            .unwrap()
+            .is_empty());
+        assert!(db
+            .compute_team_distance_timeline("project")
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    fn an_empty_time_range_list_reports_nothing() {
+        let db = dataset_from(&straight_line(51, 100, 0.2));
+        assert!(db
+            .compute_physical_metrics("project", Some(Vec::new()))
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    fn a_non_finite_time_range_is_rejected() {
+        let db = dataset_from(&straight_line(51, 100, 0.2));
+        assert!(db
+            .compute_physical_metrics("project", Some(vec![(0.0, f64::INFINITY)]))
+            .is_err());
+        assert!(db
+            .compute_physical_metrics("project", Some(vec![(f64::NAN, 1.0)]))
+            .is_err());
+    }
+
+    // ── Timeline ────────────────────────────────────────────────────────
+
+    #[test]
+    fn the_team_timeline_buckets_distance_by_minute_from_the_first_sample() {
+        // 0.2 m per 100 ms for 90 s → 2 m/s, so 120 m in each of the first two
+        // minutes minus the one interval each bucket boundary consumes.
+        let db = dataset_from(&straight_line(901, 100, 0.2));
+        let timeline = db.compute_team_distance_timeline("project").unwrap();
+
+        assert_eq!(timeline.len(), 2, "90 s spans minute 0 and minute 1");
+        assert_eq!(timeline[0].minute, 0);
+        assert_eq!(timeline[1].minute, 1);
+        assert_eq!(timeline[0].team_id, "home");
+        // An interval is attributed to the minute of its *later* sample, so the
+        // one straddling the boundary counts towards minute 1.
+        // Minute 0 holds the 600 samples at 0.0..59.9 s; the very first has no
+        // predecessor, leaving 599 x 0.2 m = 119.8 m.
+        assert_close(timeline[0].distance_km, 0.1198, "minute 0 distance");
+        // Minute 1 holds the 301 samples at 60.0..90.0 s, every one of which
+        // has a predecessor: 301 x 0.2 m = 60.2 m.
+        assert_close(timeline[1].distance_km, 0.0602, "minute 1 distance");
+        // 900 intervals in total, matching the 901 samples.
+        assert_close(
+            timeline[0].distance_km + timeline[1].distance_km,
+            0.1800,
+            "timeline total",
+        );
+    }
+
+    #[test]
+    fn the_timeline_totals_agree_with_the_per_player_total() {
+        let db = dataset_from(&straight_line(901, 100, 0.2));
+        let per_player = db.compute_physical_metrics("project", None).unwrap();
+        let timeline = db.compute_team_distance_timeline("project").unwrap();
+
+        let timeline_total: f64 = timeline.iter().map(|row| row.distance_km).sum();
+        let player_total: f64 = per_player.iter().map(|row| row.total_distance_km).sum();
+        assert_close(
+            timeline_total,
+            player_total,
+            "the two queries share a data-quality gate and must agree",
+        );
+    }
+}
