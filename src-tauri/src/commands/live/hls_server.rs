@@ -221,6 +221,34 @@ fn serve_proxy_playlist(
         None => params.remote_url.clone(),
     };
 
+    // 2. Refuse to fetch anywhere but the origin the capture session is for.
+    //
+    //    `params.headers` carries whatever the Web Player harvested from the
+    //    page the user was logged into — session cookies included. This
+    //    endpoint used to fetch whichever URL the query string named and
+    //    attach those headers to it, so a hostile or compromised upstream
+    //    playlist naming `https://evil.example/x.m3u8` collected the victim's
+    //    cookie for the streaming site. The same freedom made this a general
+    //    SSRF primitive for anything holding the token: internal hosts,
+    //    169.254.169.254, localhost services.
+    //
+    //    Origin equality rather than credential-stripping: there is no
+    //    legitimate reason for this proxy to fetch a third party at all.
+    //    Off-origin playlists are passed through to the player verbatim by
+    //    `rewrite_playlist_to_absolute` and never routed here.
+    if !same_origin(&params.remote_url, &remote_url) {
+        log::warn!(
+            "HLS proxy refused an off-origin playlist fetch: {}",
+            crate::utils::redact::redact_url_for_log(&remote_url)
+        );
+        http::write_error(
+            stream,
+            "HTTP/1.1 403 Forbidden",
+            "Playlist is not on the capture session's origin",
+        );
+        return;
+    }
+
     let client = match reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(10))
         .build()
@@ -284,6 +312,47 @@ fn serve_proxy_playlist(
     );
 }
 
+/// Whether two URLs share a scheme, host and port.
+///
+/// Cookies are host-scoped, so host equality is the property that matters;
+/// scheme and port are compared too because a downgrade to `http` or a
+/// redirect to a different port on the same host is not something a capture
+/// session ever needs and is not something we want to hand credentials to.
+fn same_origin_urls(a: &url::Url, b: &url::Url) -> bool {
+    a.scheme() == b.scheme()
+        && a.host_str() == b.host_str()
+        && a.port_or_known_default() == b.port_or_known_default()
+}
+
+/// Same, for the string form the session and the query string carry.
+/// An unparseable URL on either side is not the session's origin.
+fn same_origin(session_url: &str, candidate_url: &str) -> bool {
+    match (url::Url::parse(session_url), url::Url::parse(candidate_url)) {
+        (Ok(session), Ok(candidate)) => same_origin_urls(&session, &candidate),
+        _ => false,
+    }
+}
+
+/// Whether a URL names an HLS playlist rather than a media segment.
+///
+/// Classified on the final path segment's extension, not on substring
+/// containment anywhere in the URL. The previous rule — "contains `.m3u8` or
+/// `manifest/hls`, and does not contain `.ts` or `/file/seg.ts`" — was three
+/// overlapping probes tuned to one CDN's URL shapes, and it decides whether
+/// the session's credentials get attached, so a misfire is a security
+/// question rather than a playback one. YouTube's segment paths embed
+/// `index.m3u8` mid-path and end in `.ts`; reading the extension gets that
+/// right without naming the CDN.
+fn is_playlist_url(url: &url::Url) -> bool {
+    let last_segment = url.path().rsplit('/').next().unwrap_or("");
+    if let Some((_, extension)) = last_segment.rsplit_once('.') {
+        return extension.eq_ignore_ascii_case("m3u8");
+    }
+    // The one documented exception: YouTube serves extensionless manifest
+    // endpoints under `/api/manifest/hls_playlist/...`.
+    last_segment.is_empty() && url.path().contains("/manifest/hls")
+}
+
 pub(super) fn rewrite_playlist_to_absolute(
     playlist: &str,
     base_url_str: &str,
@@ -312,12 +381,17 @@ pub(super) fn rewrite_playlist_to_absolute(
                 }
             };
 
-            // If it is another playlist (.m3u8), route it through our proxy too!
-            // Exclude segments containing /file/seg.ts or .ts since YouTube segment paths include index.m3u8.
-            let is_playlist_file = (abs_url_str.contains(".m3u8")
-                || abs_url_str.contains("manifest/hls"))
-                && !abs_url_str.contains("/file/seg.ts")
-                && !abs_url_str.contains(".ts");
+            // Route nested playlists back through our proxy so they are
+            // fetched with the session's headers; everything else is the
+            // player's business and is passed through untouched.
+            //
+            // Only same-origin playlists are proxied. An absolute URL on
+            // another host is emitted verbatim: the proxy attaches the
+            // capture session's cookies, and those belong to this origin
+            // alone.
+            let is_playlist_file = url::Url::parse(&abs_url_str)
+                .map(|parsed| is_playlist_url(&parsed) && same_origin_urls(&base_url, &parsed))
+                .unwrap_or(false);
 
             if is_playlist_file {
                 let encoded_remote = percent_encoding::utf8_percent_encode(
@@ -473,6 +547,12 @@ mod tests {
     /// probe reads that marker back. (The same probe-then-release race exists
     /// in `find_available_port`; here it only costs a retry.)
     fn spawn_test_server(token: Option<&str>) -> TestServer {
+        spawn_test_server_with_proxy(token, None)
+    }
+
+    /// Same, with the capture session's proxy parameters published — the
+    /// state the credential-forwarding tests need.
+    fn spawn_test_server_with_proxy(token: Option<&str>, proxy: Option<ProxyParams>) -> TestServer {
         let dir = tempfile::tempdir().expect("tempdir");
         std::fs::write(dir.path().join("seg00001.ts"), b"segment-bytes").expect("write segment");
         // The tempdir name is unique per server, so a probe that reads this
@@ -497,7 +577,7 @@ mod tests {
                 dir.path().to_path_buf(),
                 Arc::clone(&shutdown),
                 Arc::new(Mutex::new(token.map(str::to_string))),
-                Arc::new(Mutex::new(None)),
+                Arc::new(Mutex::new(proxy.clone())),
             );
 
             // The listener binds on a spawned thread. Confirm the server that
@@ -533,6 +613,129 @@ mod tests {
         }
 
         panic!("could not obtain a port for the test HLS server");
+    }
+
+    // ── Credential forwarding and SSRF ──────────────────────────────────
+    //
+    // `ProxyParams.headers` carries what the Web Player harvested from the
+    // page the user was logged into, session cookies included. The proxy used
+    // to fetch whichever URL its query string named and attach those headers
+    // to it, so a playlist line pointing at an attacker's host collected the
+    // victim's cookie — and the same freedom made the endpoint a general SSRF
+    // primitive.
+
+    fn session_params(port: u16, token: &str) -> ProxyParams {
+        let mut headers = HashMap::new();
+        headers.insert("Cookie".to_string(), "SID=super-secret-session".to_string());
+        ProxyParams {
+            remote_url: "https://stream.example/live/index.m3u8".to_string(),
+            headers,
+            port,
+            token: token.to_string(),
+        }
+    }
+
+    #[test]
+    fn refuses_to_fetch_a_playlist_off_the_session_origin() {
+        // A listener standing in for the attacker's host. If the proxy fetches
+        // it, it accepts a connection; the test asserts it never does.
+        let attacker = TcpListener::bind("127.0.0.1:0").expect("attacker listener");
+        attacker.set_nonblocking(true).expect("nonblocking");
+        let attacker_port = attacker.local_addr().expect("addr").port();
+
+        let server = spawn_test_server_with_proxy(Some("t0ken"), Some(session_params(0, "t0ken")));
+        let target = format!("http://127.0.0.1:{attacker_port}/steal.m3u8");
+        let encoded =
+            percent_encoding::utf8_percent_encode(&target, percent_encoding::NON_ALPHANUMERIC)
+                .to_string();
+
+        let status = request_status(
+            server.port,
+            &format!("/proxy_playlist.m3u8?token=t0ken&remote_url={encoded}"),
+        );
+        assert_eq!(
+            status, "HTTP/1.1 403 Forbidden",
+            "a playlist outside the capture session's origin must be refused"
+        );
+
+        // Give a would-be fetch time to land before concluding it never came.
+        thread::sleep(Duration::from_millis(200));
+        assert!(
+            attacker.accept().is_err(),
+            "the proxy connected to the attacker's host — credentials would have gone with it"
+        );
+    }
+
+    #[test]
+    fn off_origin_playlists_are_passed_through_rather_than_proxied() {
+        // The rewriter is the other half of the same control: a playlist line
+        // naming another host must reach the player as itself, never as a
+        // local proxy URL that would be fetched with the session's cookies.
+        let playlist = concat!(
+            "#EXTM3U\n",
+            "#EXTINF:5.000,\n",
+            "variant.m3u8\n",
+            "#EXTINF:5.000,\n",
+            "https://evil.example/steal.m3u8\n",
+        );
+        let rewritten = rewrite_playlist_to_absolute(
+            playlist,
+            "https://stream.example/live/index.m3u8",
+            8080,
+            "tok",
+        );
+        let lines: Vec<&str> = rewritten.lines().collect();
+
+        assert!(
+            lines[2].starts_with("http://127.0.0.1:8080/proxy_playlist.m3u8"),
+            "a same-origin variant is still proxied: {}",
+            lines[2]
+        );
+        assert_eq!(
+            lines[4], "https://evil.example/steal.m3u8",
+            "an off-origin playlist must be passed through verbatim"
+        );
+    }
+
+    #[test]
+    fn same_origin_compares_scheme_host_and_port() {
+        let session = "https://stream.example/live/index.m3u8";
+        assert!(same_origin(session, "https://stream.example/live/v2.m3u8"));
+        assert!(same_origin(
+            session,
+            "https://stream.example:443/other.m3u8"
+        ));
+
+        assert!(!same_origin(session, "https://evil.example/x.m3u8"));
+        // A sibling CDN host is still a different host, and cookies are
+        // host-scoped.
+        assert!(!same_origin(session, "https://cdn.stream.example/x.m3u8"));
+        // No cleartext downgrade, no port hop.
+        assert!(!same_origin(session, "http://stream.example/x.m3u8"));
+        assert!(!same_origin(session, "https://stream.example:8443/x.m3u8"));
+        assert!(!same_origin(session, "not a url"));
+    }
+
+    #[test]
+    fn playlists_are_classified_by_the_path_extension() {
+        let is_playlist = |url: &str| is_playlist_url(&url::Url::parse(url).expect("url"));
+
+        assert!(is_playlist("https://h/live/index.m3u8"));
+        assert!(is_playlist("https://h/live/index.M3U8"));
+        assert!(is_playlist("https://h/live/index.m3u8?token=abc"));
+        // YouTube's extensionless manifest endpoint, the one documented
+        // exception the substring rule existed for.
+        assert!(is_playlist(
+            "https://manifest.googlevideo.com/api/manifest/hls_playlist/expire/123/"
+        ));
+
+        // A segment whose path embeds `.m3u8` — the case that made the old
+        // `contains(".m3u8")` rule need two negative probes to walk back.
+        assert!(!is_playlist(
+            "https://h/videoplayback/index.m3u8/sq/722/goap/lmt=1/file/seg.ts"
+        ));
+        assert!(!is_playlist("https://h/live/seg00001.ts"));
+        assert!(!is_playlist("https://h/live/init.mp4"));
     }
 
     #[test]
