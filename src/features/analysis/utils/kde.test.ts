@@ -95,3 +95,200 @@ describe('computeKDE', () => {
     )
   })
 })
+
+// ── Separable form ─────────────────────────────────────────────────────────
+//
+// The estimate used to be built by splatting a 2D Gaussian around every
+// point: O(points × kernel²) `Math.exp` calls on the UI thread, ≈185 million
+// of them for a 90-minute track at the dialog's default bandwidth. These
+// tests pin the two properties that replacement rests on — that the values
+// are the same, and that the work no longer scales with the number of points.
+
+describe('computeKDE — separable convolution', () => {
+  const PITCH_W = 100
+  const PITCH_H = 50
+  const GRID_W = 100
+  const GRID_H = 50
+  const BANDWIDTH = 2
+
+  /** The pre-existing implementation, kept here as the reference. */
+  function splatKDE(
+    points: { x: number; y: number }[],
+    bandwidth: number
+  ): Float64Array {
+    const grid = new Float64Array(GRID_W * GRID_H)
+    const sigma2 = bandwidth * bandwidth
+    const cellW = PITCH_W / GRID_W
+    const cellH = PITCH_H / GRID_H
+    const radiusCols = Math.ceil((3 * bandwidth) / cellW)
+    const radiusRows = Math.ceil((3 * bandwidth) / cellH)
+    for (const pt of points) {
+      const gx = ((pt.x + PITCH_W / 2) / PITCH_W) * GRID_W
+      const gy = ((-pt.y + PITCH_H / 2) / PITCH_H) * GRID_H
+      const colCenter = Math.round(gx)
+      const rowCenter = Math.round(gy)
+      for (
+        let r = Math.max(0, rowCenter - radiusRows);
+        r <= Math.min(GRID_H - 1, rowCenter + radiusRows);
+        r++
+      ) {
+        for (
+          let c = Math.max(0, colCenter - radiusCols);
+          c <= Math.min(GRID_W - 1, colCenter + radiusCols);
+          c++
+        ) {
+          const dx = (c - gx) * cellW
+          const dy = (r - gy) * cellH
+          grid[r * GRID_W + c]! += Math.exp(-(dx * dx + dy * dy) / (2 * sigma2))
+        }
+      }
+    }
+    return grid
+  }
+
+  it('reproduces the splatting form for points on cell centres', () => {
+    // Cell centres are integer grid coordinates here, so the deposit is exact
+    // and the two forms must agree to floating-point precision.
+    const points = [
+      { x: 0, y: 0 },
+      { x: -20, y: 10 },
+      { x: 30, y: -5 },
+    ]
+    const separable = computeKDE(
+      points,
+      PITCH_W,
+      PITCH_H,
+      GRID_W,
+      GRID_H,
+      BANDWIDTH
+    )
+    const reference = splatKDE(points, BANDWIDTH)
+
+    for (let i = 0; i < reference.length; i++) {
+      expect(separable.grid[i]!).toBeCloseTo(reference[i]!, 10)
+    }
+  })
+
+  it('stays within the bilinear deposit error off-centre', () => {
+    // Off a cell centre the deposit splits the point between neighbours
+    // instead of re-evaluating the kernel at its exact position. Measured on
+    // the dialog's own geometry (0.5 m cells, 3 m bandwidth) the worst cell
+    // differs from the splatting form by ~0.3% of the peak, single point or
+    // full track; this bound is that measurement with room to spare.
+    const DIALOG_PITCH_W = 105
+    const DIALOG_PITCH_H = 68
+    const DIALOG_GRID_W = 210
+    const DIALOG_GRID_H = 136
+    const DIALOG_BANDWIDTH = 3
+
+    const dialogSplat = (points: { x: number; y: number }[]) => {
+      const grid = new Float64Array(DIALOG_GRID_W * DIALOG_GRID_H)
+      const sigma2 = DIALOG_BANDWIDTH * DIALOG_BANDWIDTH
+      const cellW = DIALOG_PITCH_W / DIALOG_GRID_W
+      const cellH = DIALOG_PITCH_H / DIALOG_GRID_H
+      const radiusCols = Math.ceil((3 * DIALOG_BANDWIDTH) / cellW)
+      const radiusRows = Math.ceil((3 * DIALOG_BANDWIDTH) / cellH)
+      for (const pt of points) {
+        const gx =
+          ((pt.x + DIALOG_PITCH_W / 2) / DIALOG_PITCH_W) * DIALOG_GRID_W
+        const gy =
+          ((-pt.y + DIALOG_PITCH_H / 2) / DIALOG_PITCH_H) * DIALOG_GRID_H
+        const colCenter = Math.round(gx)
+        const rowCenter = Math.round(gy)
+        for (
+          let r = Math.max(0, rowCenter - radiusRows);
+          r <= Math.min(DIALOG_GRID_H - 1, rowCenter + radiusRows);
+          r++
+        ) {
+          for (
+            let c = Math.max(0, colCenter - radiusCols);
+            c <= Math.min(DIALOG_GRID_W - 1, colCenter + radiusCols);
+            c++
+          ) {
+            const dx = (c - gx) * cellW
+            const dy = (r - gy) * cellH
+            grid[r * DIALOG_GRID_W + c]! += Math.exp(
+              -(dx * dx + dy * dy) / (2 * sigma2)
+            )
+          }
+        }
+      }
+      return grid
+    }
+
+    // A deterministic scatter, so the bound is reproducible.
+    let seed = 42
+    const random = () => {
+      seed = (seed * 1103515245 + 12345) % 2147483648
+      return seed / 2147483648
+    }
+    const points = Array.from({ length: 2000 }, () => ({
+      x: (random() - 0.5) * 80,
+      y: (random() - 0.5) * 50,
+    }))
+
+    const separable = computeKDE(
+      points,
+      DIALOG_PITCH_W,
+      DIALOG_PITCH_H,
+      DIALOG_GRID_W,
+      DIALOG_GRID_H,
+      DIALOG_BANDWIDTH
+    )
+    const reference = dialogSplat(points)
+
+    let peak = 0
+    let worst = 0
+    for (let i = 0; i < reference.length; i++) {
+      peak = Math.max(peak, reference[i]!)
+      worst = Math.max(worst, Math.abs(separable.grid[i]! - reference[i]!))
+    }
+    expect(worst / peak).toBeLessThan(0.01)
+  })
+
+  it('costs the same kernel evaluations whatever the track length', () => {
+    // The regression this guards: kernel cost per point. `Math.exp` is now
+    // called only while sampling the two 1-D kernels, so the count is a
+    // function of bandwidth and grid, never of how long the player played.
+    const exp = Math.exp
+    let calls = 0
+    const counted = (value: number) => {
+      calls++
+      return exp(value)
+    }
+
+    const measure = (n: number) => {
+      const points = Array.from({ length: n }, (_, i) => ({
+        x: (i % 80) - 40,
+        y: (i % 40) - 20,
+      }))
+      calls = 0
+      Math.exp = counted
+      try {
+        computeKDE(points, PITCH_W, PITCH_H, GRID_W, GRID_H, BANDWIDTH)
+      } finally {
+        Math.exp = exp
+      }
+      return calls
+    }
+
+    const few = measure(10)
+    const many = measure(50_000)
+    expect(many).toBe(few)
+    // Two 1-D kernels of radius ceil(3σ/cell) = 6 → 13 samples each.
+    expect(few).toBe(26)
+  })
+
+  it('returns the bare histogram for a non-positive bandwidth', () => {
+    const result = computeKDE(
+      [{ x: 0, y: 0 }],
+      PITCH_W,
+      PITCH_H,
+      GRID_W,
+      GRID_H,
+      0
+    )
+    expect(result.max).toBe(1)
+    expect(result.grid[25 * GRID_W + 50]).toBe(1)
+  })
+})
