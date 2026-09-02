@@ -317,7 +317,10 @@ pub async fn report_detected_stream(
 
         // 1. Retrieve cookies for the current webpage URL (where the user navigated/logged in)
         if let Ok(current_url) = helper.url() {
-            log::debug!("Retrieving cookies for helper page URL: {current_url}");
+            log::debug!(
+                "Retrieving cookies for helper page URL: {}",
+                crate::utils::redact::redact_url_for_log(current_url.as_str())
+            );
             if let Ok(cookies) = helper.cookies_for_url(current_url.clone()) {
                 for c in cookies {
                     let name = c.name().to_string();
@@ -329,7 +332,11 @@ pub async fn report_detected_stream(
 
         // 2. Retrieve cookies for the stream URL itself (if different)
         if let Ok(parsed_stream_url) = url::Url::parse(&url) {
-            log::debug!("Retrieving cookies for stream URL: {url}");
+            // A stream URL's query is where signed CDN authorisation lives.
+            log::debug!(
+                "Retrieving cookies for stream URL: {}",
+                crate::utils::redact::redact_url_for_log(&url)
+            );
             if let Ok(cookies) = helper.cookies_for_url(parsed_stream_url) {
                 for c in cookies {
                     let name = c.name().to_string();

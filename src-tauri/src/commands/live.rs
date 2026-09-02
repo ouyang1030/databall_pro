@@ -12,7 +12,7 @@ use crate::commands::ffmpeg_encoder::{live_encoder_candidates, EncoderCandidate}
 use crate::commands::video::get_ffmpeg_path;
 use crate::error::{AppError, AppResult};
 use crate::utils::path::validate_parent_path;
-use crate::utils::redact::redact_url_userinfo;
+use crate::utils::redact::{command_for_log, redact_url_for_log};
 use serde::{Deserialize, Serialize};
 use specta::{specta, Type};
 use std::collections::{HashMap, VecDeque};
@@ -666,7 +666,12 @@ fn start_live_capture_inner(
             if is_hls_playlist_url(url) && !youtube_direct {
                 let proxy_url =
                     format!("http://127.0.0.1:{port}/proxy_playlist.m3u8?token={token}");
-                log::info!("Routing HLS playlist capture through local proxy: {proxy_url}");
+                // Without the query: `proxy_url` carries the per-session
+                // token that gates the local server.
+                log::info!(
+                    "Routing HLS playlist capture through local proxy: {}",
+                    redact_url_for_log(&proxy_url)
+                );
                 (
                     build_network_input_args(&proxy_url, headers.as_ref()),
                     Some("0:a:0?".to_string()),
@@ -805,10 +810,7 @@ fn start_live_capture_inner(
             log::info!("Trying live capture encoder: {attempt_name} (hardware={hardware})");
 
             let mut cmd = build_command(candidate.as_ref());
-            log::info!(
-                "Starting FFmpeg live capture: {}",
-                redact_url_userinfo(&format!("{cmd:?}"))
-            );
+            log::info!("Starting FFmpeg live capture: {}", command_for_log(&cmd));
 
             let mut child = match cmd.spawn() {
                 Ok(child) => child,
@@ -1427,10 +1429,7 @@ pub async fn start_network_preview(
     cmd.stdout(Stdio::null());
     cmd.stderr(Stdio::piped());
 
-    log::info!(
-        "Starting FFmpeg network preview: {}",
-        redact_url_userinfo(&format!("{cmd:?}"))
-    );
+    log::info!("Starting FFmpeg network preview: {}", command_for_log(&cmd));
 
     let mut child = cmd.spawn().map_err(|e| {
         log::error!("Failed to spawn preview FFmpeg: {e}");
@@ -1470,7 +1469,7 @@ pub async fn start_network_preview(
         return Err(e);
     }
 
-    log::info!("Preview started — HLS on {hls_url}");
+    log::info!("Preview started — HLS on {}", redact_url_for_log(&hls_url));
 
     Ok(NetworkPreviewSession { hls_url })
 }
