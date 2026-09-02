@@ -26,7 +26,6 @@ import type {
   BallPosition,
 } from '@/shared/types/tracking'
 import { solveAssignment } from './formation'
-import { isHomeTeamId } from './teamSide'
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -230,7 +229,7 @@ export function detectAttackingTeam(
   //    only trust proximity when one team is clearly closer; otherwise we vote.
   if (ball && frame.players.length > 0) {
     const distances = frame.players.map(p => ({
-      home: isHomeTeamId(p.teamId),
+      home: p.side === 'home',
       d: euclidean(p.x, p.y, ball.x, ball.y),
     }))
 
@@ -362,7 +361,7 @@ export function computeMarking(
   const defenders: PlayerPosition[] = []
   const attackers: PlayerPosition[] = []
   for (const p of frame.players) {
-    const pIsHome = isHomeTeamId(p.teamId)
+    const pIsHome = p.side === 'home'
     const isGk = pIsHome ? p.playerId === homeGkId : p.playerId === awayGkId
     if (isGk) continue
 

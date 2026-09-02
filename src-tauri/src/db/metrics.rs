@@ -171,12 +171,18 @@ impl DuckDb {
             .prepare(&sql)
             .map_err(|e| AppError::Database(e.to_string()))?;
 
+        // Sides come from the roster rather than from the grouped team id, so
+        // this agrees with every other read path in the app.
+        let sides = super::frames::roster_sides(conn, project_id, &dataset_id)?;
+
         let params: Vec<&dyn duckdb::ToSql> = vec![&project_id, &dataset_id];
         let metrics: Vec<crate::models::PlayerPhysicalMetrics> = stmt
             .query_map(params.as_slice(), |row| {
+                let team_id: String = row.get(1)?;
                 Ok(crate::models::PlayerPhysicalMetrics {
                     player_id: row.get(0)?,
-                    team_id: row.get(1)?,
+                    side: sides.get(&team_id).copied(),
+                    team_id,
                     total_distance_km: row.get(2)?,
                     walk_distance_km: row.get(3)?,
                     jog_distance_km: row.get(4)?,
@@ -257,12 +263,16 @@ impl DuckDb {
             .prepare(sql)
             .map_err(|e| AppError::Database(e.to_string()))?;
 
+        let sides = super::frames::roster_sides(conn, project_id, &dataset_id)?;
+
         let params: Vec<&dyn duckdb::ToSql> =
             vec![&project_id, &dataset_id, &project_id, &dataset_id];
         let results: Vec<crate::models::TeamDistanceTimeSeries> = stmt
             .query_map(params.as_slice(), |row| {
+                let team_id: String = row.get(0)?;
                 Ok(crate::models::TeamDistanceTimeSeries {
-                    team_id: row.get(0)?,
+                    side: sides.get(&team_id).copied(),
+                    team_id,
                     minute: row.get(1)?,
                     distance_km: row.get(2)?,
                 })

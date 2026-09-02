@@ -315,6 +315,19 @@ CSV File → parse_csv_tracking() → Normalize (subtract epoch) → DuckDB
 Export ← Add epoch back ← DuckDB query ← Interpolation ← Video time conversion
 ```
 
+### Team Sides
+
+A team's side (home / away) is resolved **once**, in Rust, from the provider
+roster (`provider_teams.side`), and travels on the wire as `side: TeamSide |
+null` on player positions, the player list and the physical-metric rows.
+
+Nothing downstream re-derives it. Two heuristics used to guess a side by
+substring-matching the team id (`teamSide.ts` in the webview, an `is_home`
+closure in `db/frames.rs`), which mislabelled any club whose id contains
+"Home" while playing away — colouring, grouping and measuring it as the home
+team for the whole match. `null` means the dataset never attributed the player
+to a side and must not be treated as "away".
+
 ### Annotation Data Flow
 
 ```

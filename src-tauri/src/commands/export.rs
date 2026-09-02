@@ -1586,6 +1586,7 @@ mod tests {
             players: vec![PlayerPosition {
                 player_id: "p1".into(),
                 team_id: "Home".into(),
+                side: Some(crate::models::TeamSide::Home),
                 x: 10.0,
                 y: 20.0,
             }],
@@ -1685,6 +1686,7 @@ mod tests {
             players: vec![PlayerPosition {
                 player_id: "p1".into(),
                 team_id: "Home".into(),
+                side: Some(crate::models::TeamSide::Home),
                 x: 10.0,
                 y: 20.0,
             }],
@@ -1823,6 +1825,7 @@ mod tests {
             players: vec![PlayerPosition {
                 player_id: "p1".into(),
                 team_id: "Home".into(),
+                side: Some(crate::models::TeamSide::Home),
                 x: 1.0,
                 y: 2.0,
             }],

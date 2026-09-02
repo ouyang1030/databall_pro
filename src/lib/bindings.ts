@@ -1315,11 +1315,20 @@ export type NetworkPreviewSession = { hlsUrl: string }
  * Physical metrics computed per player from tracking data
  * Speed zones (km/h): Walk 0-7, Jog 7-14, Run 14-20, HSR 20-25, Sprint >25
  */
-export type PlayerPhysicalMetrics = { playerId: string; teamId: string; totalDistanceKm: number; walkDistanceKm: number; jogDistanceKm: number; runDistanceKm: number; hsrDistanceKm: number; sprintDistanceKm: number; maxSpeed: number; avgSpeed: number }
+export type PlayerPhysicalMetrics = { playerId: string; teamId: string; 
+/**
+ * Resolved from the provider roster, like every other side in the app.
+ */
+side: TeamSide | null; totalDistanceKm: number; walkDistanceKm: number; jogDistanceKm: number; runDistanceKm: number; hsrDistanceKm: number; sprintDistanceKm: number; maxSpeed: number; avgSpeed: number }
 /**
  * A single player position at a frame
  */
-export type PlayerPosition = { playerId: string; teamId: string; x: number; y: number }
+export type PlayerPosition = { playerId: string; teamId: string; 
+/**
+ * The roster's answer, or `None` when this dataset never attributed the
+ * player to a side.
+ */
+side: TeamSide | null; x: number; y: number }
 /**
  * Per-player data-quality row for the import QC summary.
  */
@@ -1468,7 +1477,19 @@ payloadJson: string }
 /**
  * Team cumulative distance per minute for time-series visualization
  */
-export type TeamDistanceTimeSeries = { teamId: string; minute: number; distanceKm: number }
+export type TeamDistanceTimeSeries = { teamId: string; side: TeamSide | null; minute: number; distanceKm: number }
+/**
+ * Which side of the match a team is playing.
+ * 
+ * Resolved once, at the database boundary, from the provider roster's
+ * `provider_teams.side` column — the only place that answer is authoritative.
+ * It exists so nothing downstream has to guess a side from a team id string.
+ * Two heuristics used to do exactly that (`teamSide.ts` in the webview and an
+ * `is_home` closure in `db/frames.rs`), and they classified by substring, so
+ * a club whose id contains "Home" while playing away was drawn, grouped and
+ * measured as the home team.
+ */
+export type TeamSide = "home" | "away"
 export type TrackedDetection = { trackId: number | null; cls: string; bbox: [number, number, number, number]; conf: number; team: number | null }
 export type TrackedFrame = { frameIdx: number; tsMs: number; detections: TrackedDetection[] }
 /**
@@ -1478,7 +1499,7 @@ export type TrackedGoalkeepers = { homePlayerId: string | null; awayPlayerId: st
 /**
  * A player that appears in the active tracking dataset.
  */
-export type TrackedPlayer = { playerId: string; teamId: string }
+export type TrackedPlayer = { playerId: string; teamId: string; side: TeamSide | null }
 /**
  * One sampled position of a single player, used by heatmaps.
  */

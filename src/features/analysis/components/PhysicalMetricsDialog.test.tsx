@@ -12,6 +12,7 @@ const mockMetrics: PlayerPhysicalMetrics[] = [
   {
     playerId: 'Player1',
     teamId: 'Home',
+    side: 'home',
     totalDistanceKm: 10.5,
     walkDistanceKm: 4.0,
     jogDistanceKm: 3.5,
@@ -24,6 +25,7 @@ const mockMetrics: PlayerPhysicalMetrics[] = [
   {
     playerId: 'Player2',
     teamId: 'Away',
+    side: 'away',
     totalDistanceKm: 9.8,
     walkDistanceKm: 3.8,
     jogDistanceKm: 3.2,
@@ -36,10 +38,10 @@ const mockMetrics: PlayerPhysicalMetrics[] = [
 ]
 
 const mockTimeline: TeamDistanceTimeSeries[] = [
-  { teamId: 'Home', minute: 0, distanceKm: 0.1 },
-  { teamId: 'Away', minute: 0, distanceKm: 0.08 },
-  { teamId: 'Home', minute: 1, distanceKm: 0.12 },
-  { teamId: 'Away', minute: 1, distanceKm: 0.11 },
+  { teamId: 'Home', side: 'home', minute: 0, distanceKm: 0.1 },
+  { teamId: 'Away', side: 'away', minute: 0, distanceKm: 0.08 },
+  { teamId: 'Home', side: 'home', minute: 1, distanceKm: 0.12 },
+  { teamId: 'Away', side: 'away', minute: 1, distanceKm: 0.11 },
 ]
 
 // Mock i18n

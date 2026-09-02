@@ -220,11 +220,18 @@ function buildSyntheticFrames(frameCount: number): TrackingFrame[] {
       players.push({
         playerId: `H${idIdx + 1}`,
         teamId: 'Home',
+        side: 'home',
         x: slot.x + shiftX + rng() * 0.8,
         y: slot.y + shiftY + rng() * 0.8,
       })
     })
-    players.push({ playerId: 'H-GK', teamId: 'Home', x: -50, y: shiftY })
+    players.push({
+      playerId: 'H-GK',
+      teamId: 'Home',
+      side: 'home',
+      x: -50,
+      y: shiftY,
+    })
 
     // Away: de-normalise the 4-4-2 slots into data coordinates.
     AWAY_SLOTS_NORM.forEach((slot, slotIdx) => {
@@ -232,11 +239,18 @@ function buildSyntheticFrames(frameCount: number): TrackingFrame[] {
       players.push({
         playerId: `A${idIdx + 1}`,
         teamId: 'Away',
+        side: 'away',
         x: -slot.x - shiftX + rng() * 0.8,
         y: -slot.y - shiftY + rng() * 0.8,
       })
     })
-    players.push({ playerId: 'A-GK', teamId: 'Away', x: 50, y: -shiftY })
+    players.push({
+      playerId: 'A-GK',
+      teamId: 'Away',
+      side: 'away',
+      x: 50,
+      y: -shiftY,
+    })
 
     frames.push({
       frameId: f,

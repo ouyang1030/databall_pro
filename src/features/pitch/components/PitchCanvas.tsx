@@ -18,7 +18,6 @@ import type { InterpolatedPlayer } from '@/features/sync/utils/interpolation'
 import { computeConvexHull, computePolygonArea } from '../utils/convexHull'
 import { computeVoronoi, type VoronoiInputPlayer } from '../utils/voronoi'
 import { assignPlayersToLines, isFrameDead } from '../utils/formation'
-import { isHomeTeamId } from '../utils/teamSide'
 import {
   buildPitchJerseyLookup,
   resolvePitchJerseyLabel,
@@ -468,7 +467,7 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
             livePos.set(`${player.teamId}-${player.playerId}`, pt)
 
             // Collect coordinates for the convex hull if it's not a goalkeeper
-            const isHome = isHomeTeamId(player.teamId)
+            const isHome = player.side === 'home'
             const isGk = isHome
               ? player.playerId === store.homeGkId ||
                 player.playerId.toLowerCase().endsWith('_gk') ||

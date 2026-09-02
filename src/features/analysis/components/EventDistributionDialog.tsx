@@ -20,8 +20,8 @@ import { useTrackingStore } from '@/shared/stores/trackingStore'
 import { useAnnotationTimeFilter } from '../hooks/useAnnotationTimeFilter'
 import { AnnotationFilterSelects } from './AnnotationFilterSelects'
 import type { ProviderAnalysisData } from '@/shared/types'
+import type { TeamSide } from '@/shared/types/tracking'
 import { providerPlayerLabel, providerTeamLabel } from '../utils/providerLabels'
-import { isAwayTeamId, isHomeTeamId } from '@/features/pitch/utils/teamSide'
 
 interface EventDistributionDialogProps {
   open: boolean
@@ -86,7 +86,7 @@ function formatTimecode(seconds: number): string {
 function eventSide(
   e: ParsedEvent,
   analysis: ProviderAnalysisData | null
-): 'home' | 'away' | null {
+): TeamSide | null {
   for (const candidate of [e.teamSide, e.rawTeamId]) {
     if (!candidate) continue
     const roster = analysis?.teams.find(
@@ -94,9 +94,8 @@ function eventSide(
         team.teamId === candidate ||
         team.side.toLowerCase() === candidate.toLowerCase()
     )
-    const side = roster?.side ?? candidate
-    if (isHomeTeamId(side)) return 'home'
-    if (isAwayTeamId(side)) return 'away'
+    const side = (roster?.side ?? candidate).trim().toLowerCase()
+    if (side === 'home' || side === 'away') return side
   }
   return null
 }
@@ -142,15 +141,27 @@ export function EventDistributionDialog({
   )
 
   // Only used to label the two filter options; classification goes through
-  // `eventSide`, which reads each event's own team.
+  // `eventSide`, which reads each event's own team. The side comes resolved
+  // from the roster, so a dataset that never attributed one falls back to
+  // ordering rather than to guessing from the id.
+  const teamIdForSide = useMemo(() => {
+    const bySide = new Map<TeamSide, string>()
+    for (const player of trackedPlayers) {
+      if (player.side && !bySide.has(player.side)) {
+        bySide.set(player.side, player.teamId)
+      }
+    }
+    return bySide
+  }, [trackedPlayers])
+
   const homeTeam = useMemo(
-    () => teamIds.find(isHomeTeamId) ?? teamIds[0] ?? 'Home',
-    [teamIds]
+    () => teamIdForSide.get('home') ?? teamIds[0] ?? 'Home',
+    [teamIdForSide, teamIds]
   )
 
   const awayTeam = useMemo(
-    () => teamIds.find(isAwayTeamId) ?? teamIds[1] ?? 'Away',
-    [teamIds]
+    () => teamIdForSide.get('away') ?? teamIds[1] ?? 'Away',
+    [teamIdForSide, teamIds]
   )
   const homeTeamName = providerTeamLabel(providerAnalysis, homeTeam)
   const awayTeamName = providerTeamLabel(providerAnalysis, awayTeam)

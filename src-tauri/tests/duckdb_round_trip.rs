@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use databallpro_lib::db::{AiTrackedFrame, DuckDb, NewProviderDataset};
 use databallpro_lib::models::{
     BallPosition, PlayerPosition, ProviderBundleKind, ProviderFrameSample, ProviderPlayerSample,
-    TrackingFrame,
+    TeamSide, TrackingFrame,
 };
 use databallpro_lib::sidecar::protocol::{TrackedDetection, TrackedFrame};
 
@@ -25,12 +25,14 @@ fn frame(frame_id: i32, timestamp: f64, p1: (f64, f64), p2: (f64, f64)) -> Track
             PlayerPosition {
                 player_id: "p1".into(),
                 team_id: "home".into(),
+                side: Some(TeamSide::Home),
                 x: p1.0,
                 y: p1.1,
             },
             PlayerPosition {
                 player_id: "p2".into(),
                 team_id: "away".into(),
+                side: Some(TeamSide::Away),
                 x: p2.0,
                 y: p2.1,
             },

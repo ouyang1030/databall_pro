@@ -161,14 +161,15 @@ export function PhysicalMetricsDialog({
   const annotationFilter = useAnnotationTimeFilter()
   const { computeTimeRanges, resetFilters } = annotationFilter
 
-  // Derive unique team IDs from metrics
+  // Derive unique team IDs from metrics. The side is resolved from the
+  // provider roster before the rows leave Rust, so the id itself is only a
+  // label here — the ordering fallback covers a dataset that never attributed
+  // sides, where either assignment is equally arbitrary.
   const teamIds = [...new Set(metrics.map(m => m.teamId))].sort()
   const homeTeam =
-    teamIds.find(id => id.toLowerCase().includes('home') || id === '0') ??
-    teamIds[0] ??
-    'Home'
+    metrics.find(m => m.side === 'home')?.teamId ?? teamIds[0] ?? 'Home'
   const awayTeam =
-    teamIds.find(id => id.toLowerCase().includes('away') || id === '1') ??
+    metrics.find(m => m.side === 'away')?.teamId ??
     teamIds.find(id => id !== homeTeam) ??
     'Away'
   const homeTeamName = providerTeamLabel(providerAnalysis, homeTeam)

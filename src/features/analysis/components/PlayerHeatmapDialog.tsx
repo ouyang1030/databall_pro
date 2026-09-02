@@ -34,6 +34,7 @@ import {
 } from '@/components/ui/context-menu'
 import { useTrackingStore } from '@/shared/stores/trackingStore'
 import { commands, type TrackedPlayerPoint } from '@/shared/types'
+import type { TeamSide } from '@/shared/types/tracking'
 import { AlertCircle, Flame, Copy, Download } from 'lucide-react'
 import { computeKDE } from '../utils/kde'
 import { toast } from 'sonner'
@@ -138,7 +139,12 @@ export function PlayerHeatmapDialog({
   const playerList = (() => {
     const map = new Map<
       string,
-      { playerId: string; teamId: string; displayName: string }
+      {
+        playerId: string
+        teamId: string
+        side: TeamSide | null
+        displayName: string
+      }
     >()
     for (const player of trackedPlayers) {
       const key = `${player.teamId}__${player.playerId}`
@@ -146,6 +152,7 @@ export function PlayerHeatmapDialog({
         map.set(key, {
           playerId: player.playerId,
           teamId: player.teamId,
+          side: player.side,
           displayName: providerPlayerLabel(providerAnalysis, player.playerId),
         })
     }
@@ -159,7 +166,7 @@ export function PlayerHeatmapDialog({
 
   // useMemo / useCallback retained: `isHome` is referenced by the
   // metrics-rendering effect's deps below, and React Compiler can only
-  // preserve memoization here if the dep chain (teamIds → homeTeamId →
+  // preserve memoization here if the dep chain (playerList → homeTeamId →
   // isHome) is itself memoised. Removing any of these wrappers makes
   // Compiler bail out on the surrounding component with
   // `react-compiler/react-compiler`.
@@ -168,11 +175,13 @@ export function PlayerHeatmapDialog({
     [playerList]
   )
 
+  // The side arrives resolved from the provider roster. Falling back to the
+  // first team id only matters for a dataset that never attributed sides at
+  // all — and there the colour is arbitrary rather than wrong.
   const homeTeamId = useMemo(
     () =>
-      teamIds.find(id => id.toLowerCase().includes('home') || id === '0') ??
-      teamIds[0],
-    [teamIds]
+      playerList.find(player => player.side === 'home')?.teamId ?? teamIds[0],
+    [playerList, teamIds]
   )
 
   const isHome = useCallback(
