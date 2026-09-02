@@ -3,8 +3,8 @@
     {
       "frame": "1700000000000",
       "ball_x": "0.0",
-      "match_away_1_x": "7.5",
-      "match_home_9_x": "0.0",
+      "away_1_x": "7.5",
+      "home_9_x": "0.0",
       "period_id": "1",
       "datetime": "2023-11-14T22:13:20+00:00",
       "gametime_td": "00:00:00.000",

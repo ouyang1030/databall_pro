@@ -76,55 +76,6 @@ struct PreviousBallMotion {
     vy: Option<f64>,
 }
 
-fn active_provider_player_prefixes(
-    project_db: &DuckDb,
-    project_id: &str,
-) -> AppResult<Option<HashMap<(String, String), String>>> {
-    let Some(dataset_id) = project_db.active_provider_dataset_id(project_id)? else {
-        return Ok(None);
-    };
-
-    project_db.with_conn(|connection| {
-        let mut statement = connection
-            .prepare(
-                "SELECT COALESCE(NULLIF(team.side, ''), tracking.team_id),
-                        tracking.player_id, MAX(tracking.jersey)
-                   FROM provider_tracking_frames AS tracking
-                   LEFT JOIN provider_teams AS team
-                     ON team.project_id = tracking.project_id
-                    AND team.dataset_id = tracking.dataset_id
-                    AND team.team_id = tracking.team_id
-                  WHERE tracking.project_id = ? AND tracking.dataset_id = ?
-                  GROUP BY COALESCE(NULLIF(team.side, ''), tracking.team_id),
-                           tracking.player_id",
-            )
-            .map_err(|error| AppError::Database(error.to_string()))?;
-        let rows = statement
-            .query_map(duckdb::params![project_id, dataset_id], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, Option<i32>>(2)?,
-                ))
-            })
-            .map_err(|error| AppError::Database(error.to_string()))?;
-
-        let mut prefixes = HashMap::new();
-        for row in rows {
-            let (team_id, player_id, jersey) =
-                row.map_err(|error| AppError::Database(error.to_string()))?;
-            let identity = jersey
-                .map(|number| number.to_string())
-                .unwrap_or_else(|| player_id.clone());
-            prefixes.insert(
-                (team_id.clone(), player_id),
-                format!("{team_id}_{identity}"),
-            );
-        }
-        Ok(Some(prefixes))
-    })
-}
-
 fn active_provider_events_by_frame(
     project_db: &DuckDb,
     project_id: &str,
@@ -247,6 +198,8 @@ fn ball_motion_by_frame(frames: &[crate::models::TrackingFrame]) -> HashMap<i32,
     result
 }
 
+/// Column prefix for a player in a dataset that predates the provider
+/// pipeline and therefore has no column layout to read.
 fn legacy_player_prefix(team_id: &str, player_id: &str) -> String {
     if player_id.starts_with(team_id) {
         player_id.to_string()
@@ -255,14 +208,21 @@ fn legacy_player_prefix(team_id: &str, player_id: &str) -> String {
     }
 }
 
+/// The fused export's player column prefix.
+///
+/// Delegates to `provider_export`'s layout so the two exports name the same
+/// player identically. They used to disagree — this path joined the roster but
+/// did not sanitize or map `0`/`1`, so the same player could be `home_7` in one
+/// file and `Home Team FC_7` in the other, and joining the two on column name
+/// silently dropped rows.
 fn player_prefix(
-    provider_prefixes: Option<&HashMap<(String, String), String>>,
+    layout: Option<&crate::provider_export::PlayerColumnLayout>,
     team_id: &str,
     player_id: &str,
 ) -> String {
-    provider_prefixes
-        .and_then(|prefixes| prefixes.get(&(team_id.to_string(), player_id.to_string())))
-        .cloned()
+    layout
+        .and_then(|layout| layout.prefix_of(team_id, player_id))
+        .map(str::to_string)
         .unwrap_or_else(|| legacy_player_prefix(team_id, player_id))
 }
 
@@ -387,7 +347,8 @@ pub fn execute_export(
         ));
     }
     let provider_events_by_frame = active_provider_events_by_frame(project_db, project_id)?;
-    let provider_player_prefixes = active_provider_player_prefixes(project_db, project_id)?;
+    let provider_player_prefixes =
+        crate::provider_export::active_player_column_layout(project_db, project_id)?;
     let is_native_provider = provider_events_by_frame.is_some();
     let ball_motion_by_frame = is_native_provider.then(|| ball_motion_by_frame(frames.as_slice()));
 
@@ -1481,6 +1442,78 @@ mod tests {
         .unwrap();
     }
 
+    /// The naming contract between the two export pipelines.
+    ///
+    /// They used to derive player column names separately: this module joined
+    /// the roster and interpolated `COALESCE(side, team_id)` with no
+    /// sanitisation, while `provider_export` sanitised, mapped `0`/`1` onto a
+    /// side by substring, and de-duplicated. The same player was `Home_9` in
+    /// the fused export and `tracking_home_9` in the provider export, so an
+    /// analyst joining the two files on column name silently lost every row —
+    /// a correctness bug that looked like a tidiness one.
+    ///
+    /// Both now read `provider_export::player_column_layout`. This asserts the
+    /// property that matters rather than the implementation: run both exports
+    /// over one dataset and require the player columns to be the same names.
+    #[test]
+    fn both_exports_name_players_identically() {
+        let dir = tempdir().unwrap();
+        let sqlite_path = dir.path().join("project.sqlite");
+        let project_id = "naming-contract";
+        let sqlite = setup_sqlite(&sqlite_path);
+        let duck = DuckDb::new();
+        duck.connect(":memory:").unwrap();
+        duck.init_schema().unwrap();
+        setup_native_fused_fixture(&duck, &sqlite, project_id);
+
+        let fused_path = dir.path().join("fused.csv");
+        let sync = ExportSyncParams {
+            sync_offset_ms: 0.0,
+            drift_rate: 1.0,
+            video_fps: 25.0,
+        };
+        sqlite
+            .with_conn(|connection| {
+                execute_export(&duck, connection, &fused_path, project_id, &sync)
+            })
+            .unwrap();
+
+        let provider_path = dir.path().join("provider.csv");
+        crate::provider_export::export_active_provider_data(
+            &duck,
+            project_id,
+            &provider_path,
+            ProviderExportKind::Tracking,
+        )
+        .unwrap();
+
+        /// Player column bases, with each file's own coordinate suffix removed.
+        fn player_columns(path: &Path, suffix: &str) -> BTreeSet<String> {
+            let mut reader = csv::Reader::from_path(path).unwrap();
+            reader
+                .headers()
+                .unwrap()
+                .iter()
+                .filter_map(|header| header.strip_suffix(suffix))
+                .filter(|base| !base.eq_ignore_ascii_case("ball"))
+                .map(str::to_string)
+                .collect()
+        }
+
+        let fused = player_columns(&fused_path, "_X");
+        let provider = player_columns(&provider_path, "_x");
+
+        assert!(
+            !fused.is_empty(),
+            "the fixture must produce at least one player column"
+        );
+        assert_eq!(
+            fused, provider,
+            "the two exports named the same players differently; a join on \
+             column name between the two files would drop rows"
+        );
+    }
+
     #[test]
     fn native_fused_export_contains_synced_events_and_annotations() {
         let dir = tempdir().unwrap();
@@ -1514,8 +1547,12 @@ mod tests {
             let index = headers.iter().position(|header| header == name).unwrap();
             record.get(index).unwrap().to_string()
         };
-        assert!(headers.iter().any(|header| header == "Home_9_X"));
-        assert!(!headers.iter().any(|header| header == "Home_player-1_X"));
+        // Column names come from the roster's side and the jersey, through
+        // the one layout both exports share — `home_9`, not `Home_9` from the
+        // fused path's own naming and not `tracking_home_9` from the provider
+        // path's. See `provider_export::player_column_layout`.
+        assert!(headers.iter().any(|header| header == "home_9_X"));
+        assert!(!headers.iter().any(|header| header == "home_player_1_X"));
         assert_eq!(value(event_record, "ball_vx"), "10");
         assert_eq!(value(&records[2], "ball_ax"), "100");
         assert_eq!(value(event_record, "databallpy_event"), "pass");
@@ -1531,8 +1568,8 @@ mod tests {
 
         let json: Value = serde_json::from_reader(File::open(&json_path).unwrap()).unwrap();
         let row = &json.as_array().unwrap()[1];
-        assert_eq!(row["Home_9_X"], 10.5);
-        assert!(row.get("Home_player-1_X").is_none());
+        assert_eq!(row["home_9_X"], 10.5);
+        assert!(row.get("home_player_1_X").is_none());
         assert_eq!(row["ball_vx"], 10.0);
         assert_eq!(json.as_array().unwrap()[2]["ball_ax"], 100.0);
         assert_eq!(row["databallpy_event"], "pass");
@@ -1622,7 +1659,7 @@ mod tests {
         let headers = rdr.headers().unwrap().clone();
 
         // Check Headers
-        assert!(headers.iter().any(|h| h == "Home_p1_X"));
+        assert!(headers.iter().any(|h| h == "home_p1_X"));
         assert!(headers.iter().any(|h| h == "Annotation_Label"));
         assert!(headers.iter().any(|h| h == "Annotation_Category"));
 
@@ -1646,7 +1683,7 @@ mod tests {
         assert_eq!(val, "Attack");
 
         // Find Player X index
-        let px_idx = headers.iter().position(|h| h == "Home_p1_X").unwrap();
+        let px_idx = headers.iter().position(|h| h == "home_p1_X").unwrap();
         let val = &record[px_idx];
         assert_eq!(val, "10");
     }
@@ -1727,7 +1764,7 @@ mod tests {
 
         let row = &rows[0];
         assert_eq!(row["Frame"], 5);
-        assert_eq!(row["Home_p1_X"], 10.0);
+        assert_eq!(row["home_p1_X"], 10.0);
         assert_eq!(row["Annotation_Label"], "Attack");
         assert_eq!(row["Annotation_Category"], "Phase");
     }
