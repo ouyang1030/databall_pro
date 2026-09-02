@@ -2,9 +2,9 @@ use tauri_specta::{collect_commands, Builder};
 
 pub fn generate_bindings() -> Builder<tauri::Wry> {
     use crate::commands::{
-        ai_tracking, annotation, burn_in, code_window, export, ffmpeg_runtime, field_calibration,
-        frame_index, gaps, live, notifications, pitch_export, preferences, project,
-        provider_import, proxy, quick_pane, recovery, tracking, vfx, video, web_player,
+        ai_tracking, annotation, burn_in, code_window, export, field_calibration, frame_index,
+        gaps, live, notifications, pitch_export, preferences, project, provider_import, proxy,
+        quick_pane, recovery, tracking, vfx, video, web_player,
     };
 
     Builder::<tauri::Wry>::new().commands(collect_commands![
@@ -15,14 +15,9 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         notifications::send_native_notification,
         // Recovery
         recovery::save_emergency_data,
-        recovery::load_emergency_data,
         recovery::cleanup_old_recovery_files,
         // Quick pane
-        quick_pane::show_quick_pane,
         quick_pane::dismiss_quick_pane,
-        quick_pane::toggle_quick_pane,
-        quick_pane::get_default_quick_pane_shortcut,
-        quick_pane::update_quick_pane_shortcut,
         // Project management
         project::create_project,
         project::open_project,
@@ -40,7 +35,6 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         annotation::update_annotation,
         annotation::delete_annotation,
         // Tracking
-        tracking::get_frame_at_timestamp,
         tracking::load_tracking_extent,
         tracking::has_unreadable_pre_pipeline_tracking,
         tracking::load_tracking_window,
@@ -63,7 +57,6 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         video::copy_clip,
         video::merge_video_segments,
         video::get_media_url,
-        ffmpeg_runtime::get_ffmpeg_runtime_info,
         // Pitch animation
         pitch_export::export_pitch_animation,
         pitch_export::cleanup_pitch_animation_frames,
@@ -101,13 +94,9 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         ai_tracking::cancel_ai_tracking,
         ai_tracking::list_ai_tracking_queue,
         ai_tracking::has_ai_tracking_for_video,
-        ai_tracking::load_ai_detection_frames_for_video,
         ai_tracking::load_ai_detection_frame_window,
         ai_tracking::load_ai_track_ids_for_video,
-        ai_tracking::detect_scene_cuts,
-        ai_tracking::get_ai_tracking_resume_info,
         // Field calibration (Epic 4 Sprint 2)
-        field_calibration::validate_calibration_geometry,
         field_calibration::save_calibration,
         field_calibration::save_calibration_from_correspondences,
         field_calibration::load_calibration,
@@ -117,7 +106,6 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         field_calibration::has_field_track_for_video,
         field_calibration::list_calibration_keyframes,
         field_calibration::delete_calibration_keyframe,
-        field_calibration::set_keyframe_confidence,
         field_calibration::verify_calibration_with_frame,
         field_calibration::auto_calibrate_field,
         field_calibration::start_field_tracking,

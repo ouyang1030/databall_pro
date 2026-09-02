@@ -1,7 +1,7 @@
 //! AI tracking commands (native in-process engine).
 
 use crate::commands::blocking;
-use crate::db::{AiTrackedFrame, AiTrackingCheckpoint, DuckDb, SqliteDb};
+use crate::db::{AiTrackedFrame, DuckDb, SqliteDb};
 use crate::error::{AppError, AppResult};
 use crate::sidecar::protocol::{
     CalibrationKeyframePayload, CalibrationPayload, SidecarMessage, TrackedFrame,
@@ -534,19 +534,6 @@ pub async fn has_ai_tracking_for_video(
     .await
 }
 
-#[tauri::command]
-#[specta]
-pub async fn load_ai_detection_frames_for_video(
-    app: AppHandle,
-    project_id: String,
-    video_id: String,
-) -> AppResult<Vec<TrackedFrame>> {
-    blocking::with(app, move |db: &DuckDb| {
-        db.get_ai_detection_frames_for_video(&project_id, &video_id)
-    })
-    .await
-}
-
 /// Every AI track id a clip currently has, so the telestration editor can tell
 /// a bound effect whose player is merely occluded from one whose identity no
 /// longer exists at all.
@@ -587,32 +574,6 @@ pub async fn load_ai_detection_frame_window(
         db.get_ai_detection_frame_window(&project_id, &video_id, start, end)
     })
     .await
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct SceneCutScan {
-    /// Cut timestamps in seconds, ordered ascending.
-    pub cuts: Vec<f64>,
-}
-
-#[tauri::command]
-#[specta]
-pub async fn detect_scene_cuts(
-    _window: Window,
-    _manager: State<'_, SidecarManager>,
-    video_path: String,
-    threshold: Option<f32>,
-) -> AppResult<SceneCutScan> {
-    let video_path = validate_path(&video_path)?;
-    let ffmpeg = super::video::get_ffmpeg_path()?;
-    let thr = threshold.unwrap_or(0.4);
-    let cuts = tauri::async_runtime::spawn_blocking(move || {
-        crate::inference::scene_cut::detect_scene_cuts(&ffmpeg, &video_path, thr)
-    })
-    .await
-    .map_err(|e| AppError::Internal(format!("scene-cut task panicked: {e}")))??;
-    Ok(SceneCutScan { cuts })
 }
 
 /// Read a saved calibration row by id and pack it into the wire payload the
@@ -699,41 +660,6 @@ fn load_calibration_payload(
             keyframes,
         })
     })
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct AiTrackingResumeInfo {
-    /// Last checkpoint for the (project, video) pair if a previous run
-    /// recorded one. `None` = no checkpoint yet.
-    pub checkpoint: Option<AiTrackingCheckpoint>,
-    /// Count of `source='ai-raw'` rows currently in tracking_frames for
-    /// this project. > 0 means a job crashed before the smoother could
-    /// rewrite them — UI can show "Re-smooth" instead of "Run tracking".
-    pub raw_row_count: i64,
-    /// Count of fully smoothed `source='ai'` rows — a positive number
-    /// means an earlier run finished successfully.
-    pub smoothed_row_count: i64,
-}
-
-#[tauri::command]
-#[specta]
-pub async fn get_ai_tracking_resume_info(
-    app: AppHandle,
-    project_id: String,
-    video_id: String,
-) -> AppResult<AiTrackingResumeInfo> {
-    blocking::with(app, move |db: &DuckDb| {
-        let checkpoint = db.ai_tracking_checkpoint(&project_id, &video_id)?;
-        let raw_row_count = db.count_ai_tracking_rows(&project_id, &video_id, "ai-raw")?;
-        let smoothed_row_count = db.count_ai_tracking_rows(&project_id, &video_id, "ai")?;
-        Ok(AiTrackingResumeInfo {
-            checkpoint,
-            raw_row_count,
-            smoothed_row_count,
-        })
-    })
-    .await
 }
 
 #[cfg(test)]

@@ -3,8 +3,7 @@ use crate::db::DuckDb;
 use crate::error::AppResult;
 use crate::models::{
     PlayerPhysicalMetrics, ProviderAnalysisData, TeamDistanceTimeSeries, TrackedGoalkeepers,
-    TrackedPlayer, TrackedPlayerPoint, TrackingExtent, TrackingFrame, TrackingQcReport,
-    TrackingWindow,
+    TrackedPlayer, TrackedPlayerPoint, TrackingExtent, TrackingQcReport, TrackingWindow,
 };
 use tauri::AppHandle;
 
@@ -12,19 +11,6 @@ use tauri::AppHandle;
 // the match is long. They therefore run through `blocking::with`, which hands
 // the body to the blocking pool instead of parking a tokio worker for its
 // duration — see `commands/blocking.rs` and `docs/developer/tauri-commands.md`.
-
-#[tauri::command]
-#[specta::specta]
-pub async fn get_frame_at_timestamp(
-    app: AppHandle,
-    project_id: String,
-    timestamp: f64,
-) -> AppResult<Option<TrackingFrame>> {
-    blocking::with(app, move |db: &DuckDb| {
-        db.get_frame_at_timestamp(&project_id, timestamp)
-    })
-    .await
-}
 
 /// Whether this project's only tracking data predates the provider pipeline.
 ///

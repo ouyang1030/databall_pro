@@ -57,18 +57,6 @@ async saveEmergencyData(filename: string, data: JsonValue) : Promise<Result<null
 }
 },
 /**
- * Loads emergency data from a previously saved JSON file.
- * Returns FileNotFound if the file doesn't exist.
- */
-async loadEmergencyData(filename: string) : Promise<Result<JsonValue, RecoveryError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("load_emergency_data", { filename }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-/**
  * Removes recovery files older than 7 days.
  * Returns the count of removed files.
  */
@@ -81,52 +69,12 @@ async cleanupOldRecoveryFiles() : Promise<Result<number, RecoveryError>> {
 }
 },
 /**
- * Shows the quick pane window and makes it the key window (for keyboard input).
- */
-async showQuickPane() : Promise<Result<null, string>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("show_quick_pane") };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-/**
  * Dismisses the quick pane window.
  * On macOS, resigns key window status before hiding to avoid activating main window.
  */
 async dismissQuickPane() : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("dismiss_quick_pane") };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-/**
- * Toggles the quick pane window visibility.
- */
-async toggleQuickPane() : Promise<Result<null, string>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("toggle_quick_pane") };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-/**
- * Returns the default shortcut constant for frontend use.
- */
-async getDefaultQuickPaneShortcut() : Promise<string> {
-    return await TAURI_INVOKE("get_default_quick_pane_shortcut");
-},
-/**
- * Updates the global shortcut for the quick pane.
- * Pass None to reset to default.
- */
-async updateQuickPaneShortcut(shortcut: string | null) : Promise<Result<null, string>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("update_quick_pane_shortcut", { shortcut }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -253,14 +201,6 @@ async updateAnnotation(projectPath: string, input: UpdateAnnotation) : Promise<R
 async deleteAnnotation(projectPath: string, annotationId: string) : Promise<Result<null, AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("delete_annotation", { projectPath, annotationId }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async getFrameAtTimestamp(projectId: string, timestamp: number) : Promise<Result<TrackingFrame | null, AppError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("get_frame_at_timestamp", { projectId, timestamp }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -490,14 +430,6 @@ async mergeVideoSegments(inputPaths: string[], outputPath: string) : Promise<Res
 async getMediaUrl(path: string) : Promise<Result<string, AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_media_url", { path }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async getFfmpegRuntimeInfo() : Promise<Result<FfmpegRuntimeInfo, AppError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("get_ffmpeg_runtime_info") };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -808,14 +740,6 @@ async hasAiTrackingForVideo(projectId: string, videoId: string) : Promise<Result
     else return { status: "error", error: e  as any };
 }
 },
-async loadAiDetectionFramesForVideo(projectId: string, videoId: string) : Promise<Result<TrackedFrame[], AppError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("load_ai_detection_frames_for_video", { projectId, videoId }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
 async loadAiDetectionFrameWindow(projectId: string, videoId: string, startMs: number, endMs: number) : Promise<Result<TrackedFrame[], AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("load_ai_detection_frame_window", { projectId, videoId, startMs, endMs }) };
@@ -832,30 +756,6 @@ async loadAiDetectionFrameWindow(projectId: string, videoId: string, startMs: nu
 async loadAiTrackIdsForVideo(projectId: string, videoId: string) : Promise<Result<number[], AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("load_ai_track_ids_for_video", { projectId, videoId }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async detectSceneCuts(videoPath: string, threshold: number | null) : Promise<Result<SceneCutScan, AppError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("detect_scene_cuts", { videoPath, threshold }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async getAiTrackingResumeInfo(projectId: string, videoId: string) : Promise<Result<AiTrackingResumeInfo, AppError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("get_ai_tracking_resume_info", { projectId, videoId }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async validateCalibrationGeometry(pointsPixel: [([number, number]), ([number, number]), ([number, number]), ([number, number])]) : Promise<Result<GeometryReport, AppError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("validate_calibration_geometry", { pointsPixel }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -986,19 +886,6 @@ async deleteCalibrationKeyframe(projectId: string, videoId: string, timeMs: numb
     else return { status: "error", error: e  as any };
 }
 },
-/**
- * Tag a keyframe (by exact time) with its auto-calibration confidence, so the
- * keyframe list can flag low-confidence frames for manual review. Called right
- * after an auto save; no-op if no keyframe matches that time.
- */
-async setKeyframeConfidence(projectId: string, videoId: string, timeMs: number, confidence: number) : Promise<Result<null, AppError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("set_keyframe_confidence", { projectId, videoId, timeMs, confidence }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
 async verifyCalibrationWithFrame(calibrationId: string, sampleDetections: BBox[]) : Promise<Result<VerifyReport, AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("verify_calibration_with_frame", { calibrationId, sampleDetections }) };
@@ -1100,29 +987,6 @@ async reportDetectedStream(url: string, headers: Partial<{ [key in string]: stri
 
 /** user-defined types **/
 
-/**
- * Snapshot of the streaming checkpoint marker. Surfaced to the frontend
- * via the `get_ai_tracking_checkpoint` command so the UI can offer Resume
- * when a previous job left ai-raw rows behind.
- */
-export type AiTrackingCheckpoint = { jobId: string; lastFrameId: number; lastTimestampMs: number }
-export type AiTrackingResumeInfo = { 
-/**
- * Last checkpoint for the (project, video) pair if a previous run
- * recorded one. `None` = no checkpoint yet.
- */
-checkpoint: AiTrackingCheckpoint | null; 
-/**
- * Count of `source='ai-raw'` rows currently in tracking_frames for
- * this project. > 0 means a job crashed before the smoother could
- * rewrite them — UI can show "Re-smooth" instead of "Run tracking".
- */
-rawRowCount: number; 
-/**
- * Count of fully smoothed `source='ai'` rows — a positive number
- * means an earlier run finished successfully.
- */
-smoothedRowCount: number }
 /**
  * A single annotation
  */
@@ -1262,8 +1126,6 @@ export type CreateAnnotation = { id: string | null; projectId: string; startFram
  * Input for creating a new project
  */
 export type CreateProjectInput = { name: string; videoPath: string; schemePath: string | null; projectDir: string }
-export type FfmpegRuntimeInfo = { path: string; source: FfmpegRuntimeSource; version: string; configuration: string | null; hostArchitecture: string; availableH264Encoders: string[] }
-export type FfmpegRuntimeSource = "override" | "bundled" | "system"
 export type FieldCalibration = { id: string; projectId: string; videoId: string; segmentIdx: number; pointsPixel: [([number, number]), ([number, number]), ([number, number]), ([number, number])]; homography: [number, number, number, number, number, number, number, number, number]; inverseHomography: [number, number, number, number, number, number, number, number, number]; fieldCorners: [([number, number]), ([number, number]), ([number, number]), ([number, number])]; 
 /**
  * The (pixel, field) pairs the homography was solved from. `None` for
@@ -1286,11 +1148,6 @@ count: number;
  */
 ptsMs: number[] }
 export type GapInterval = { start: number; end: number; gap_type: string }
-/**
- * Outcome of `geometry_check`.  Variants drive the dialog's inline
- * status messages; localized on the frontend.
- */
-export type GeometryReport = { status: "convex" } | { status: "concave" } | { status: "too_narrow" } | { status: "too_wide" } | { status: "angle_violation"; vertex: number; degrees: number }
 export type JobStatus = "queued" | "running" | "cancelled"
 export type JsonValue = null | boolean | number | string | JsonValue[] | Partial<{ [key in string]: JsonValue }>
 /**
@@ -1458,11 +1315,6 @@ export type RecoveryError =
  * JSON serialization/deserialization error
  */
 { type: "ParseError"; message: string }
-export type SceneCutScan = { 
-/**
- * Cut timestamps in seconds, ordered ascending.
- */
-cuts: number[] }
 export type StartAITrackingRequest = { jobId: string; projectId: string; videoId: string; videoPath: string; calibrationId: string; frameSkip: number }
 export type StoredVfxEffect = { id: string; 
 /**

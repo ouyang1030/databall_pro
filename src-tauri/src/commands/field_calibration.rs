@@ -134,12 +134,6 @@ fn calibration_from_row(row: CalibrationRow) -> AppResult<FieldCalibration> {
 
 #[tauri::command]
 #[specta]
-pub fn validate_calibration_geometry(points_pixel: [[f64; 2]; 4]) -> AppResult<GeometryReport> {
-    Ok(geometry_check(points_pixel))
-}
-
-#[tauri::command]
-#[specta]
 pub async fn save_calibration(
     sqlite: State<'_, SqliteDb>,
     project_id: String,
@@ -844,28 +838,6 @@ pub async fn list_calibration_keyframes(
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| AppError::Database(e.to_string()))?;
         Ok(rows)
-    })
-}
-
-/// Tag a keyframe (by exact time) with its auto-calibration confidence, so the
-/// keyframe list can flag low-confidence frames for manual review. Called right
-/// after an auto save; no-op if no keyframe matches that time.
-#[tauri::command]
-#[specta]
-pub async fn set_keyframe_confidence(
-    sqlite: State<'_, SqliteDb>,
-    project_id: String,
-    video_id: String,
-    time_ms: i64,
-    confidence: f32,
-) -> AppResult<()> {
-    sqlite.with_conn(|conn| {
-        conn.execute(
-            "UPDATE video_calibrations SET confidence = ?4
-             WHERE project_id = ?1 AND video_id = ?2 AND time_ms = ?3",
-            params![project_id, video_id, time_ms, confidence],
-        )?;
-        Ok(())
     })
 }
 

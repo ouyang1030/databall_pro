@@ -6,8 +6,6 @@
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager, WebviewUrl};
 
-use crate::types::DEFAULT_QUICK_PANE_SHORTCUT;
-
 // ============================================================================
 // Constants
 // ============================================================================
@@ -239,8 +237,8 @@ fn is_quick_pane_visible(app: &AppHandle) -> bool {
 }
 
 /// Shows the quick pane window and makes it the key window (for keyboard input).
-#[tauri::command]
-#[specta::specta]
+///
+/// Not an IPC command: the pane is only ever shown by the global shortcut.
 pub fn show_quick_pane(app: AppHandle) -> Result<(), String> {
     log::info!("Showing quick pane window");
 
@@ -312,9 +310,8 @@ pub fn dismiss_quick_pane(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// Toggles the quick pane window visibility.
-#[tauri::command]
-#[specta::specta]
+/// Toggles the quick pane window visibility. Driven by the global shortcut
+/// registered in `register_quick_pane_shortcut`, not by the webview.
 pub fn toggle_quick_pane(app: AppHandle) -> Result<(), String> {
     log::info!("Toggling quick pane window");
 
@@ -377,37 +374,6 @@ pub fn register_quick_pane_shortcut(app: &AppHandle, shortcut: &str) -> Result<(
     // Store the new shortcut for future unregistration
     *current_shortcut = Some(shortcut.to_string());
     log::debug!("Registered quick pane shortcut: {shortcut}");
-
-    Ok(())
-}
-
-/// Returns the default shortcut constant for frontend use.
-#[tauri::command]
-#[specta::specta]
-pub fn get_default_quick_pane_shortcut() -> String {
-    DEFAULT_QUICK_PANE_SHORTCUT.to_string()
-}
-
-/// Updates the global shortcut for the quick pane.
-/// Pass None to reset to default.
-#[tauri::command]
-#[specta::specta]
-pub fn update_quick_pane_shortcut(app: AppHandle, shortcut: Option<String>) -> Result<(), String> {
-    #[cfg(desktop)]
-    {
-        let new_shortcut = shortcut.as_deref().unwrap_or(DEFAULT_QUICK_PANE_SHORTCUT);
-        log::info!("Updating quick pane shortcut to: {new_shortcut}");
-
-        register_quick_pane_shortcut(&app, new_shortcut)?;
-
-        log::info!("Quick pane shortcut updated successfully");
-    }
-
-    #[cfg(not(desktop))]
-    {
-        let _ = (app, shortcut);
-        log::warn!("Global shortcuts not supported on this platform");
-    }
 
     Ok(())
 }

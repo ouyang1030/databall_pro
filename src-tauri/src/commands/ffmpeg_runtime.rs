@@ -13,7 +13,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use specta::{specta, Type};
+use specta::Type;
 
 use crate::error::{AppError, AppResult};
 
@@ -131,12 +131,6 @@ pub fn get_ffmpeg_runtime() -> AppResult<&'static FfmpegRuntime> {
     result
         .as_ref()
         .map_err(|error| AppError::Validation(error.clone()))
-}
-
-#[tauri::command]
-#[specta]
-pub async fn get_ffmpeg_runtime_info() -> AppResult<FfmpegRuntimeInfo> {
-    Ok(get_ffmpeg_runtime()?.info())
 }
 
 fn resolve_and_inspect_ffmpeg(bundled: Option<&Path>) -> AppResult<FfmpegRuntime> {
