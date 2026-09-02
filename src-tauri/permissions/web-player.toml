@@ -1,0 +1,16 @@
+# Application ACL — the Web Player helper browser.
+#
+# This window loads whatever site the user navigates to in order to capture a
+# stream, so any script on that page — including an injected ad or a
+# compromised CDN asset — speaks to this ACL. It gets exactly the one command
+# the injected `INIT_SCRIPT` calls when it intercepts a manifest URL, and
+# nothing else.
+#
+# `open_web_player` / `close_web_player` are deliberately absent: both are
+# invoked from the main window (`NewLiveProjectDialog.tsx`), never from the
+# captured page.
+
+[[permission]]
+identifier = "web-player-report-stream"
+description = "Report a detected stream URL from the captured page. The only command reachable from remote content."
+commands.allow = ["report_detected_stream"]

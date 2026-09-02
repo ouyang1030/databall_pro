@@ -1,8 +1,16 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "web-player-capability",
-  "description": "Capability for the Web Player helper browser — loads an external page and invokes report_detected_stream once the injected hook intercepts an HLS/DASH manifest. Only the minimum IPC surface needed to call our own custom command is granted; this window has no access to file system, dialog, or shell APIs.",
+  "description": "Capability for the Web Player helper browser. It loads an arbitrary remote page, so it is the app's only untrusted window: of the application's own commands it may call exactly report_detected_stream, which the injected hook uses to hand back a detected HLS/DASH manifest. `local: false` because this window never loads bundled content, and the `:*` port component in each pattern is required — without it URLPattern matches only the scheme's default port, so a stream served on :8080 would silently stop being reported.",
   "windows": ["web-player"],
-  "permissions": ["core:default", "core:window:allow-close"],
+  "local": false,
+  "remote": {
+    "urls": ["http://*:*", "https://*:*"]
+  },
+  "permissions": [
+    "web-player-report-stream",
+    "core:default",
+    "core:window:allow-close"
+  ],
   "platforms": ["macOS", "windows", "linux"]
 }

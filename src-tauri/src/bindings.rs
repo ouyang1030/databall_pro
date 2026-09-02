@@ -137,6 +137,102 @@ pub fn export_ts_bindings() {
 mod tests {
     use super::*;
 
+    /// The application ACL is a hand-written list of command names
+    /// (`permissions/first-party-commands.toml`), and Tauri rejects any
+    /// command that no capability grants. A command added to
+    /// `collect_commands!` without being added there compiles, ships, and
+    /// then fails at runtime with "not allowed by ACL" — so the two lists are
+    /// compared here instead.
+    ///
+    /// Deliberately excluded from the first-party set: nothing, today. If a
+    /// command should be unreachable from first-party windows, exclude it here
+    /// with the reason rather than silently dropping it from the TOML.
+    const FIRST_PARTY_EXCLUSIONS: &[&str] = &[];
+
+    fn registered_commands() -> Vec<String> {
+        let source = include_str!("bindings.rs");
+        let body = source
+            .split_once("collect_commands![")
+            .expect("collect_commands! block")
+            .1
+            .split_once("])")
+            .expect("end of collect_commands!")
+            .0;
+        body.lines()
+            .filter_map(|line| {
+                let line = line.trim();
+                if line.starts_with("//") {
+                    return None;
+                }
+                let path = line.strip_suffix(',')?;
+                path.rsplit("::").next().map(str::to_string)
+            })
+            .collect()
+    }
+
+    fn permission_commands(toml: &str) -> Vec<String> {
+        let list = toml
+            .split_once("commands.allow = [")
+            .expect("commands.allow list")
+            .1
+            .split_once(']')
+            .expect("end of list")
+            .0;
+        list.split(',')
+            .map(|entry| entry.trim().trim_matches('"').to_string())
+            .filter(|entry| !entry.is_empty())
+            .collect()
+    }
+
+    #[test]
+    fn first_party_permission_matches_the_registered_commands() {
+        let mut registered = registered_commands();
+        registered.retain(|command| !FIRST_PARTY_EXCLUSIONS.contains(&command.as_str()));
+        registered.sort();
+        assert!(
+            registered.len() > 50,
+            "command extraction looks wrong: found {}",
+            registered.len()
+        );
+
+        let mut granted =
+            permission_commands(include_str!("../permissions/first-party-commands.toml"));
+        granted.sort();
+
+        let missing: Vec<_> = registered
+            .iter()
+            .filter(|command| !granted.contains(command))
+            .collect();
+        let stale: Vec<_> = granted
+            .iter()
+            .filter(|command| !registered.contains(command))
+            .collect();
+
+        assert!(
+            missing.is_empty(),
+            "these commands are registered but no capability grants them, so they will be \
+             rejected at runtime — add them to permissions/first-party-commands.toml: {missing:?}"
+        );
+        assert!(
+            stale.is_empty(),
+            "these commands are granted but no longer registered — drop them from \
+             permissions/first-party-commands.toml: {stale:?}"
+        );
+    }
+
+    /// The Web Player window loads a remote page, so its grant is the app's
+    /// actual trust boundary. It must stay at exactly one command.
+    #[test]
+    fn web_player_permission_grants_only_the_stream_report() {
+        let granted = permission_commands(include_str!("../permissions/web-player.toml"));
+        assert_eq!(
+            granted,
+            vec!["report_detected_stream"],
+            "the Web Player runs untrusted remote content; widening this grant widens what any \
+             page the user browses to can call"
+        );
+    }
+
     /// Generate TypeScript bindings file.
     /// This test is ignored by default so it doesn't run in CI.
     /// Run manually with: cargo test export_bindings -- --ignored

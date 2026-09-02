@@ -4,6 +4,7 @@
   "description": "Minimal capability for the code window (annotation buttons only)",
   "windows": ["code-window"],
   "permissions": [
+    "first-party-commands",
     "core:default",
     "core:window:allow-minimize",
     "core:window:allow-close",

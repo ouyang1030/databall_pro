@@ -498,6 +498,53 @@ mod tests {
         );
     }
 
+    /// The capability that gates this window declares `remote.urls`, and the
+    /// injected hook only reaches `report_detected_stream` if the page's URL
+    /// matches one of those patterns. The user browses anywhere, so the
+    /// patterns have to match anywhere — including URLs with paths, ports,
+    /// query strings and subdomains. A pattern that silently matched only
+    /// bare origins would break stream detection on every real site.
+    ///
+    /// Tauri parses these with the URLPattern standard and tests them with
+    /// `RemoteUrlPattern::test`, which is what this exercises directly.
+    #[test]
+    fn web_player_remote_patterns_match_the_sites_users_browse_to() {
+        use std::str::FromStr;
+        use tauri::utils::acl::RemoteUrlPattern;
+
+        let capability: serde_json::Value =
+            serde_json::from_str(include_str!("../../capabilities/web_player.json"))
+                .expect("web_player.json parses");
+        let patterns: Vec<RemoteUrlPattern> = capability["remote"]["urls"]
+            .as_array()
+            .expect("remote.urls is declared")
+            .iter()
+            .map(|value| {
+                RemoteUrlPattern::from_str(value.as_str().expect("url pattern is a string"))
+                    .expect("url pattern parses")
+            })
+            .collect();
+
+        let matches = |url: &str| {
+            let parsed = url::Url::parse(url).expect("test url parses");
+            patterns.iter().any(|pattern| pattern.test(&parsed))
+        };
+
+        for url in [
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            "https://sport.example.co.uk/live/match/123?token=abc",
+            "http://192.168.1.10:8080/stream",
+            "https://example.com",
+        ] {
+            assert!(matches(url), "capture flow would break on {url}");
+        }
+
+        // The window is http(s)-only: it is opened with a validated stream or
+        // page URL, and nothing else should be able to reach the IPC.
+        assert!(!matches("file:///etc/passwd"));
+        assert!(!matches("tauri://localhost"));
+    }
+
     #[test]
     fn validate_stream_url_rejects_garbage() {
         // Malformed input should also surface as Validation (not Internal)

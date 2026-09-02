@@ -4,6 +4,7 @@
   "description": "Capability for the quick pane floating window",
   "windows": ["quick-pane"],
   "permissions": [
+    "first-party-commands",
     "core:default",
     "core:window:allow-show",
     "core:window:allow-hide",
