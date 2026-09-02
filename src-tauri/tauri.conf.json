@@ -35,7 +35,7 @@
       "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: https://asset.localhost http://asset.localhost data:; font-src 'self' data:; media-src 'self' asset: https://asset.localhost http://asset.localhost blob: mediastream: http://127.0.0.1:*; connect-src 'self' tauri: ipc: http://ipc.localhost asset: https://asset.localhost http://asset.localhost http://127.0.0.1:*",
       "assetProtocol": {
         "enable": true,
-        "scope": ["**", "$HOME/**", "$RESOURCE/**"]
+        "scope": ["$HOME/**", "$RESOURCE/**"]
       }
     },
     "macOSPrivateApi": true

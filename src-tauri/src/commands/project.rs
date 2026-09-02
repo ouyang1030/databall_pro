@@ -65,10 +65,19 @@ pub async fn create_project(
 ) -> AppResult<Project> {
     // Creating a project runs schema migrations against two databases and
     // writes to disk; none of it belongs on an async worker.
-    crate::commands::blocking::run(app, move |app| {
+    let handle = app.clone();
+    let project = crate::commands::blocking::run(app, move |app| {
         create_project_blocking(&app.state::<DuckDb>(), &app.state::<SqliteDb>(), input)
     })
-    .await
+    .await?;
+
+    crate::commands::scope::grant_project_paths(
+        &handle,
+        Path::new(&project.project_dir),
+        Some(Path::new(&project.video_path)),
+    );
+
+    Ok(project)
 }
 
 fn create_project_blocking(
@@ -164,6 +173,15 @@ pub async fn open_project(app: tauri::AppHandle, project_dir: String) -> AppResu
         )
     })
     .await?;
+
+    // Authorise the webview to read this project's media before anything
+    // tries to. Replaces the `**` asset-protocol wildcard the app used to
+    // ship; see `commands::scope`.
+    crate::commands::scope::grant_project_paths(
+        &handle,
+        Path::new(&project.project_dir),
+        Some(Path::new(&project.video_path)),
+    );
 
     // Persisting the convenience "last project" pointer must not make an
     // otherwise valid project fail to open, but failures remain observable.
@@ -261,12 +279,16 @@ pub fn check_video_exists(video_path: String) -> bool {
 #[tauri::command]
 #[specta::specta]
 pub async fn update_project_video_path(
+    app: tauri::AppHandle,
     sqlite: State<'_, SqliteDb>,
     project_dir: String,
     new_video_path: String,
 ) -> AppResult<Project> {
     let project_dir = validate_path(&project_dir)?;
     let new_video_canonical = validate_path(&new_video_path)?;
+    // The relinked file is usually outside the project directory, so it needs
+    // its own grant before the webview asks the asset protocol for it.
+    crate::commands::scope::grant_media_file(&app, &new_video_canonical);
     let new_video_path = new_video_canonical.to_string_lossy().to_string();
 
     // Check for marker file

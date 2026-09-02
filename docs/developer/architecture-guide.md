@@ -353,6 +353,26 @@ Tauri v2 uses a permission-based capabilities system. Each window only gets the 
 - Only add permissions actually needed
 - Remote content (if any) should have minimal permissions
 
+### Runtime Scope Grants
+
+The webview reads project media directly through the asset protocol
+(`convertFileSrc`) and a few files through `@tauri-apps/plugin-fs`. Both are
+gated by a scope, and the project directory and video path are only known at
+runtime — which is why `assetProtocol.scope` used to carry a bare `**`.
+
+It no longer does. Paths are granted as they become known:
+
+| When                  | Grant                                                      |
+| --------------------- | ---------------------------------------------------------- |
+| Project open / create | project directory (recursive) + the project's video (file) |
+| Video relink          | the newly linked video (file)                              |
+
+`commands::scope` is the only place that hands a path to a scope, and
+`tauri-plugin-persisted-scope` writes the grants to disk so the next launch
+starts with them. **When adding a flow where the webview reads a new location,
+grant it there** — the symptom of a missing grant is a file the user picked
+that the app then cannot display.
+
 ### Rust-First Security
 
 All file operations happen in Rust with built-in validation:
