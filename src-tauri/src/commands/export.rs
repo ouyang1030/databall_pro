@@ -9,7 +9,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::fs::File;
 use std::io::Write;
 use std::path::Path;
-use tauri::State;
+use tauri::Manager;
 
 /// Absolute export time for a frame, taken from the adapter's own wall clock.
 ///
@@ -857,13 +857,30 @@ pub fn execute_export(
 #[tauri::command]
 #[specta::specta]
 pub async fn export_fused_data(
-    project_db: State<'_, DuckDb>,
-    sqlite: State<'_, SqliteDb>,
+    app: tauri::AppHandle,
     project_dir: String,
     output_path: String,
     video_fps: f64,
 ) -> AppResult<()> {
-    log::info!("Starting fused data export to: {}", output_path);
+    // A fused export reads the whole match out of DuckDB and writes a row per
+    // frame; on the async runtime that parks a worker for the several seconds
+    // it takes. See `commands/blocking.rs`.
+    crate::commands::blocking::run(app, move |app| {
+        let project_db = app.state::<DuckDb>();
+        let sqlite = app.state::<SqliteDb>();
+        export_fused_data_blocking(&project_db, &sqlite, project_dir, output_path, video_fps)
+    })
+    .await
+}
+
+fn export_fused_data_blocking(
+    project_db: &DuckDb,
+    sqlite: &SqliteDb,
+    project_dir: String,
+    output_path: String,
+    video_fps: f64,
+) -> AppResult<()> {
+    log::info!("Starting fused data export to: {output_path}");
     let start_time = std::time::Instant::now();
     let project_dir = validate_path(&project_dir)?;
 
@@ -888,7 +905,7 @@ pub async fn export_fused_data(
         )?;
 
         execute_export(
-            &project_db,
+            project_db,
             sqlite_conn,
             Path::new(&output_path),
             &project_id,
@@ -915,8 +932,22 @@ pub async fn export_fused_data(
 #[tauri::command]
 #[specta::specta]
 pub async fn export_provider_data(
-    project_db: State<'_, DuckDb>,
-    sqlite: State<'_, SqliteDb>,
+    app: tauri::AppHandle,
+    project_dir: String,
+    output_path: String,
+    kind: ProviderExportKind,
+) -> AppResult<ProviderExportFile> {
+    crate::commands::blocking::run(app, move |app| {
+        let project_db = app.state::<DuckDb>();
+        let sqlite = app.state::<SqliteDb>();
+        export_provider_data_blocking(&project_db, &sqlite, project_dir, output_path, kind)
+    })
+    .await
+}
+
+fn export_provider_data_blocking(
+    project_db: &DuckDb,
+    sqlite: &SqliteDb,
     project_dir: String,
     output_path: String,
     kind: ProviderExportKind,
@@ -930,7 +961,7 @@ pub async fn export_provider_data(
     sqlite.with_conn(|connection| {
         let project_id: String =
             connection.query_row("SELECT id FROM projects LIMIT 1", [], |row| row.get(0))?;
-        export_active_provider_data(&project_db, &project_id, &output_path, kind)
+        export_active_provider_data(project_db, &project_id, &output_path, kind)
     })
 }
 
@@ -1070,13 +1101,32 @@ pub fn execute_export_annotations_only(
 #[tauri::command]
 #[specta::specta]
 pub async fn export_annotations_only(
-    sqlite: State<'_, SqliteDb>,
+    app: tauri::AppHandle,
     project_dir: String,
     output_path: String,
     total_frames: u32,
     video_fps: f64,
 ) -> AppResult<()> {
-    log::info!("Starting annotation-only export to: {}", output_path);
+    crate::commands::blocking::run(app, move |app| {
+        export_annotations_only_blocking(
+            &app.state::<SqliteDb>(),
+            project_dir,
+            output_path,
+            total_frames,
+            video_fps,
+        )
+    })
+    .await
+}
+
+fn export_annotations_only_blocking(
+    sqlite: &SqliteDb,
+    project_dir: String,
+    output_path: String,
+    total_frames: u32,
+    video_fps: f64,
+) -> AppResult<()> {
+    log::info!("Starting annotation-only export to: {output_path}");
     let start_time = std::time::Instant::now();
     let project_dir = validate_path(&project_dir)?;
 

@@ -4,6 +4,7 @@
 
 pub mod ai_tracking;
 pub mod annotation;
+pub mod blocking;
 pub mod code_window;
 pub mod ffmpeg_encoder;
 pub mod ffmpeg_runtime;

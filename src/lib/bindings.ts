@@ -525,6 +525,10 @@ async cleanupPitchAnimationFrames(frameDir: string) : Promise<Result<null, AppEr
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Gap detection reads every frame timestamp in the dataset, so it runs off
+ * the async runtime — see `commands/blocking.rs`.
+ */
 async detectDataGaps(projectId: string) : Promise<Result<GapInterval[], AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("detect_data_gaps", { projectId }) };

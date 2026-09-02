@@ -1,5 +1,6 @@
 //! AI tracking commands (native in-process engine).
 
+use crate::commands::blocking;
 use crate::db::{AiTrackedFrame, AiTrackingCheckpoint, DuckDb, SqliteDb};
 use crate::error::{AppError, AppResult};
 use crate::sidecar::protocol::{
@@ -522,22 +523,28 @@ pub fn list_ai_tracking_queue(manager: State<'_, SidecarManager>) -> AppResult<V
 /// `ai-raw` or `ai` row exists for (project_id, video_id).
 #[tauri::command]
 #[specta]
-pub fn has_ai_tracking_for_video(
-    duckdb: State<'_, DuckDb>,
+pub async fn has_ai_tracking_for_video(
+    app: AppHandle,
     project_id: String,
     video_id: String,
 ) -> AppResult<bool> {
-    duckdb.has_ai_tracking_for_video(&project_id, &video_id)
+    blocking::with(app, move |db: &DuckDb| {
+        db.has_ai_tracking_for_video(&project_id, &video_id)
+    })
+    .await
 }
 
 #[tauri::command]
 #[specta]
-pub fn load_ai_detection_frames_for_video(
-    duckdb: State<'_, DuckDb>,
+pub async fn load_ai_detection_frames_for_video(
+    app: AppHandle,
     project_id: String,
     video_id: String,
 ) -> AppResult<Vec<TrackedFrame>> {
-    duckdb.get_ai_detection_frames_for_video(&project_id, &video_id)
+    blocking::with(app, move |db: &DuckDb| {
+        db.get_ai_detection_frames_for_video(&project_id, &video_id)
+    })
+    .await
 }
 
 /// Every AI track id a clip currently has, so the telestration editor can tell
@@ -545,20 +552,23 @@ pub fn load_ai_detection_frames_for_video(
 /// longer exists at all.
 #[tauri::command]
 #[specta]
-pub fn load_ai_track_ids_for_video(
-    duckdb: State<'_, DuckDb>,
+pub async fn load_ai_track_ids_for_video(
+    app: AppHandle,
     project_id: String,
     video_id: String,
 ) -> AppResult<Vec<u32>> {
-    duckdb.ai_track_ids_for_video(&project_id, &video_id)
+    blocking::with(app, move |db: &DuckDb| {
+        db.ai_track_ids_for_video(&project_id, &video_id)
+    })
+    .await
 }
 
 const MAX_AI_DETECTION_WINDOW_MS: u64 = 120_000;
 
 #[tauri::command]
 #[specta]
-pub fn load_ai_detection_frame_window(
-    duckdb: State<'_, DuckDb>,
+pub async fn load_ai_detection_frame_window(
+    app: AppHandle,
     project_id: String,
     video_id: String,
     start_ms: u64,
@@ -573,7 +583,10 @@ pub fn load_ai_detection_frame_window(
         .map_err(|_| AppError::Validation("AI detection window start is too large".into()))?;
     let end = i64::try_from(end_ms)
         .map_err(|_| AppError::Validation("AI detection window end is too large".into()))?;
-    duckdb.get_ai_detection_frame_window(&project_id, &video_id, start, end)
+    blocking::with(app, move |db: &DuckDb| {
+        db.get_ai_detection_frame_window(&project_id, &video_id, start, end)
+    })
+    .await
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -705,19 +718,22 @@ pub struct AiTrackingResumeInfo {
 
 #[tauri::command]
 #[specta]
-pub fn get_ai_tracking_resume_info(
-    duckdb: State<'_, DuckDb>,
+pub async fn get_ai_tracking_resume_info(
+    app: AppHandle,
     project_id: String,
     video_id: String,
 ) -> AppResult<AiTrackingResumeInfo> {
-    let checkpoint = duckdb.ai_tracking_checkpoint(&project_id, &video_id)?;
-    let raw_row_count = duckdb.count_ai_tracking_rows(&project_id, &video_id, "ai-raw")?;
-    let smoothed_row_count = duckdb.count_ai_tracking_rows(&project_id, &video_id, "ai")?;
-    Ok(AiTrackingResumeInfo {
-        checkpoint,
-        raw_row_count,
-        smoothed_row_count,
+    blocking::with(app, move |db: &DuckDb| {
+        let checkpoint = db.ai_tracking_checkpoint(&project_id, &video_id)?;
+        let raw_row_count = db.count_ai_tracking_rows(&project_id, &video_id, "ai-raw")?;
+        let smoothed_row_count = db.count_ai_tracking_rows(&project_id, &video_id, "ai")?;
+        Ok(AiTrackingResumeInfo {
+            checkpoint,
+            raw_row_count,
+            smoothed_row_count,
+        })
     })
+    .await
 }
 
 #[cfg(test)]

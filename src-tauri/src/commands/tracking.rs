@@ -1,3 +1,4 @@
+use crate::commands::blocking;
 use crate::db::DuckDb;
 use crate::error::AppResult;
 use crate::models::{
@@ -5,16 +6,24 @@ use crate::models::{
     TrackedPlayer, TrackedPlayerPoint, TrackingExtent, TrackingFrame, TrackingQcReport,
     TrackingWindow,
 };
-use tauri::State;
+use tauri::AppHandle;
+
+// Every command here queries DuckDB, and every one of those queries costs what
+// the match is long. They therefore run through `blocking::with`, which hands
+// the body to the blocking pool instead of parking a tokio worker for its
+// duration — see `commands/blocking.rs` and `docs/developer/tauri-commands.md`.
 
 #[tauri::command]
 #[specta::specta]
 pub async fn get_frame_at_timestamp(
-    project_db: State<'_, DuckDb>,
+    app: AppHandle,
     project_id: String,
     timestamp: f64,
 ) -> AppResult<Option<TrackingFrame>> {
-    project_db.get_frame_at_timestamp(&project_id, timestamp)
+    blocking::with(app, move |db: &DuckDb| {
+        db.get_frame_at_timestamp(&project_id, timestamp)
+    })
+    .await
 }
 
 /// Whether this project's only tracking data predates the provider pipeline.
@@ -25,10 +34,13 @@ pub async fn get_frame_at_timestamp(
 #[tauri::command]
 #[specta::specta]
 pub async fn has_unreadable_pre_pipeline_tracking(
-    project_db: State<'_, DuckDb>,
+    app: AppHandle,
     project_id: String,
 ) -> AppResult<bool> {
-    project_db.has_unreadable_pre_pipeline_tracking(&project_id)
+    blocking::with(app, move |db: &DuckDb| {
+        db.has_unreadable_pre_pipeline_tracking(&project_id)
+    })
+    .await
 }
 
 /// Time span and frame count of the active tracking dataset.
@@ -38,20 +50,23 @@ pub async fn has_unreadable_pre_pipeline_tracking(
 #[tauri::command]
 #[specta::specta]
 pub async fn load_tracking_extent(
-    project_db: State<'_, DuckDb>,
+    app: AppHandle,
     project_id: String,
 ) -> AppResult<Option<TrackingExtent>> {
-    let started = std::time::Instant::now();
-    let extent = project_db.tracking_extent(&project_id)?;
-    let frame_count = extent
-        .as_ref()
-        .map(|extent| extent.frame_count as usize)
-        .unwrap_or_default();
-    log::info!(
-        "Tracking extent resolved in {:.1?} (dataset_frames={frame_count})",
-        started.elapsed()
-    );
-    Ok(extent)
+    blocking::with(app, move |db: &DuckDb| {
+        let started = std::time::Instant::now();
+        let extent = db.tracking_extent(&project_id)?;
+        let frame_count = extent
+            .as_ref()
+            .map(|extent| extent.frame_count as usize)
+            .unwrap_or_default();
+        log::info!(
+            "Tracking extent resolved in {:.1?} (dataset_frames={frame_count})",
+            started.elapsed()
+        );
+        Ok(extent)
+    })
+    .await
 }
 
 /// Log dataset and AI-isolation diagnostics.
@@ -61,16 +76,16 @@ pub async fn load_tracking_extent(
 /// 25 Hz project the AI-row scan alone cost ~2 s of the project-open path.
 #[tauri::command]
 #[specta::specta]
-pub async fn log_tracking_diagnostics(
-    project_db: State<'_, DuckDb>,
-    project_id: String,
-) -> AppResult<()> {
-    let extent = project_db.tracking_extent(&project_id)?;
-    let frame_count = extent
-        .map(|extent| extent.frame_count as usize)
-        .unwrap_or_default();
-    log_tracking_data_summary(&project_db, &project_id, frame_count);
-    Ok(())
+pub async fn log_tracking_diagnostics(app: AppHandle, project_id: String) -> AppResult<()> {
+    blocking::with(app, move |db: &DuckDb| {
+        let extent = db.tracking_extent(&project_id)?;
+        let frame_count = extent
+            .map(|extent| extent.frame_count as usize)
+            .unwrap_or_default();
+        log_tracking_data_summary(db, &project_id, frame_count);
+        Ok(())
+    })
+    .await
 }
 
 /// Tracking frames covering a bounded time range, plus the neighbouring frames
@@ -78,60 +93,69 @@ pub async fn log_tracking_diagnostics(
 #[tauri::command]
 #[specta::specta]
 pub async fn load_tracking_window(
-    project_db: State<'_, DuckDb>,
+    app: AppHandle,
     project_id: String,
     start_timestamp: f64,
     end_timestamp: f64,
 ) -> AppResult<TrackingWindow> {
-    let started = std::time::Instant::now();
-    let window = project_db.get_tracking_window(&project_id, start_timestamp, end_timestamp)?;
-    log::info!(
-        "Tracking window [{start_timestamp:.1}, {end_timestamp:.1}] resolved in {:.1?} \
-         ({} frames)",
-        started.elapsed(),
-        window.frames.len()
-    );
-    Ok(window)
+    blocking::with(app, move |db: &DuckDb| {
+        let started = std::time::Instant::now();
+        let window = db.get_tracking_window(&project_id, start_timestamp, end_timestamp)?;
+        log::info!(
+            "Tracking window [{start_timestamp:.1}, {end_timestamp:.1}] resolved in {:.1?} \
+             ({} frames)",
+            started.elapsed(),
+            window.frames.len()
+        );
+        Ok(window)
+    })
+    .await
 }
 
 /// Distinct players in the active tracking dataset.
 #[tauri::command]
 #[specta::specta]
 pub async fn load_tracked_players(
-    project_db: State<'_, DuckDb>,
+    app: AppHandle,
     project_id: String,
 ) -> AppResult<Vec<TrackedPlayer>> {
-    project_db.tracked_players(&project_id)
+    blocking::with(app, move |db: &DuckDb| db.tracked_players(&project_id)).await
 }
 
 /// Every recorded position of one player, for heatmaps.
 #[tauri::command]
 #[specta::specta]
 pub async fn load_player_track(
-    project_db: State<'_, DuckDb>,
+    app: AppHandle,
     project_id: String,
     team_id: String,
     player_id: String,
 ) -> AppResult<Vec<TrackedPlayerPoint>> {
-    project_db.player_track(&project_id, &team_id, &player_id)
+    blocking::with(app, move |db: &DuckDb| {
+        db.player_track(&project_id, &team_id, &player_id)
+    })
+    .await
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn load_tracked_goalkeepers(
-    project_db: State<'_, DuckDb>,
+    app: AppHandle,
     project_id: String,
 ) -> AppResult<TrackedGoalkeepers> {
-    project_db.tracked_goalkeepers(&project_id)
+    blocking::with(app, move |db: &DuckDb| db.tracked_goalkeepers(&project_id)).await
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn load_active_provider_analysis_data(
-    project_db: State<'_, DuckDb>,
+    app: AppHandle,
     project_id: String,
 ) -> AppResult<Option<ProviderAnalysisData>> {
-    project_db.active_provider_analysis_data(&project_id)
+    blocking::with(app, move |db: &DuckDb| {
+        db.active_provider_analysis_data(&project_id)
+    })
+    .await
 }
 
 pub(crate) fn calculate_ball_coverage(
@@ -189,61 +213,67 @@ fn log_tracking_data_summary(project_db: &DuckDb, project_id: &str, dataset_fram
 #[tauri::command]
 #[specta::specta]
 pub async fn compute_physical_metrics(
-    project_db: State<'_, DuckDb>,
+    app: AppHandle,
     project_id: String,
     time_ranges: Option<Vec<(f64, f64)>>,
 ) -> AppResult<Vec<PlayerPhysicalMetrics>> {
-    log::info!(
-        "Computing physical metrics for project: {}, time_ranges: {:?}",
-        project_id,
-        time_ranges.as_ref().map(|r| r.len())
-    );
-    let start = std::time::Instant::now();
-    let metrics = project_db.compute_physical_metrics(&project_id, time_ranges)?;
-    log::info!(
-        "Computed metrics for {} players in {:.2?}",
-        metrics.len(),
-        start.elapsed()
-    );
-    Ok(metrics)
+    blocking::with(app, move |db: &DuckDb| {
+        log::info!(
+            "Computing physical metrics for project: {}, time_ranges: {:?}",
+            project_id,
+            time_ranges.as_ref().map(|r| r.len())
+        );
+        let start = std::time::Instant::now();
+        let metrics = db.compute_physical_metrics(&project_id, time_ranges)?;
+        log::info!(
+            "Computed metrics for {} players in {:.2?}",
+            metrics.len(),
+            start.elapsed()
+        );
+        Ok(metrics)
+    })
+    .await
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn compute_tracking_qc(
-    project_db: State<'_, DuckDb>,
+    app: AppHandle,
     project_id: String,
 ) -> AppResult<TrackingQcReport> {
-    log::info!("Computing tracking QC report for project: {}", project_id);
-    let start = std::time::Instant::now();
-    let report = project_db.compute_tracking_qc(&project_id)?;
-    log::info!(
-        "Computed QC for {} players / {} frames in {:.2?}",
-        report.num_players,
-        report.total_frames,
-        start.elapsed()
-    );
-    Ok(report)
+    blocking::with(app, move |db: &DuckDb| {
+        log::info!("Computing tracking QC report for project: {project_id}");
+        let start = std::time::Instant::now();
+        let report = db.compute_tracking_qc(&project_id)?;
+        log::info!(
+            "Computed QC for {} players / {} frames in {:.2?}",
+            report.num_players,
+            report.total_frames,
+            start.elapsed()
+        );
+        Ok(report)
+    })
+    .await
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn compute_team_distance_timeline(
-    project_db: State<'_, DuckDb>,
+    app: AppHandle,
     project_id: String,
 ) -> AppResult<Vec<TeamDistanceTimeSeries>> {
-    log::info!(
-        "Computing team distance timeline for project: {}",
-        project_id
-    );
-    let start = std::time::Instant::now();
-    let timeline = project_db.compute_team_distance_timeline(&project_id)?;
-    log::info!(
-        "Computed {} timeline points in {:.2?}",
-        timeline.len(),
-        start.elapsed()
-    );
-    Ok(timeline)
+    blocking::with(app, move |db: &DuckDb| {
+        log::info!("Computing team distance timeline for project: {project_id}");
+        let start = std::time::Instant::now();
+        let timeline = db.compute_team_distance_timeline(&project_id)?;
+        log::info!(
+            "Computed {} timeline points in {:.2?}",
+            timeline.len(),
+            start.elapsed()
+        );
+        Ok(timeline)
+    })
+    .await
 }
 
 #[cfg(test)]

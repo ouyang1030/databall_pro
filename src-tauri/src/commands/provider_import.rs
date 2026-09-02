@@ -14,7 +14,7 @@ use crate::utils::path::validate_path;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Mutex;
-use tauri::{Emitter, State, Window};
+use tauri::{Emitter, Manager, State, Window};
 use uuid::Uuid;
 
 #[derive(Default)]
@@ -158,9 +158,35 @@ fn override_name(value: Option<String>) -> Option<String> {
 #[tauri::command]
 #[specta::specta]
 pub async fn import_provider_bundle(
+    app: tauri::AppHandle,
     window: Window,
-    project_db: State<'_, DuckDb>,
-    cancellation: State<'_, ProviderImportCancellation>,
+    project: Project,
+    paths: Vec<String>,
+    identity_resolutions: Vec<ProviderIdentityResolution>,
+    overrides: ProviderImportOverrides,
+) -> AppResult<ProviderImportResult> {
+    // An import parses, archives and streams a whole match into DuckDB — the
+    // longest-running command in the app. It emits progress from the blocking
+    // thread, which `Window::emit` supports from any thread.
+    crate::commands::blocking::run(app, move |app| {
+        import_provider_bundle_blocking(
+            &app.state::<DuckDb>(),
+            &app.state::<ProviderImportCancellation>(),
+            window,
+            project,
+            paths,
+            identity_resolutions,
+            overrides,
+        )
+    })
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+fn import_provider_bundle_blocking(
+    project_db: &DuckDb,
+    cancellation: &ProviderImportCancellation,
+    window: Window,
     project: Project,
     paths: Vec<String>,
     identity_resolutions: Vec<ProviderIdentityResolution>,
@@ -342,7 +368,7 @@ pub async fn import_provider_bundle(
                 "Converting provider tracking and events",
             );
             let materialized =
-                materialize_provider_csvs(&project_db, &project_dir, &project.id, &dataset_id)?;
+                materialize_provider_csvs(project_db, &project_dir, &project.id, &dataset_id)?;
             cancellation.check(&dataset_id)?;
             emit_progress(
                 &window,

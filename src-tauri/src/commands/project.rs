@@ -15,7 +15,7 @@ use crate::utils::path::{validate_parent_path, validate_path};
 /// Marker file name to identify research project folders
 const PROJECT_MARKER: &str = ".research-project";
 
-use tauri::State;
+use tauri::{Manager, State};
 
 /// Read the full Project record from the SQLite singleton, populating
 /// `project_dir` from the caller-provided path. Centralised because every
@@ -60,8 +60,20 @@ fn load_project(sqlite: &SqliteDb, project_dir: &Path) -> AppResult<Project> {
 #[tauri::command]
 #[specta::specta]
 pub async fn create_project(
-    duckdb: State<'_, DuckDb>,
-    sqlite: State<'_, SqliteDb>,
+    app: tauri::AppHandle,
+    input: CreateProjectInput,
+) -> AppResult<Project> {
+    // Creating a project runs schema migrations against two databases and
+    // writes to disk; none of it belongs on an async worker.
+    crate::commands::blocking::run(app, move |app| {
+        create_project_blocking(&app.state::<DuckDb>(), &app.state::<SqliteDb>(), input)
+    })
+    .await
+}
+
+fn create_project_blocking(
+    duckdb: &DuckDb,
+    sqlite: &SqliteDb,
     input: CreateProjectInput,
 ) -> AppResult<Project> {
     if input.name.trim().is_empty() {
@@ -138,11 +150,47 @@ pub async fn create_project(
 /// Open an existing project from a directory
 #[tauri::command]
 #[specta::specta]
-pub async fn open_project(
-    app: tauri::AppHandle,
-    duckdb: State<'_, DuckDb>,
-    sqlite: State<'_, SqliteDb>,
-    live: State<'_, LiveStreamManager>,
+pub async fn open_project(app: tauri::AppHandle, project_dir: String) -> AppResult<Project> {
+    // Everything up to the preferences write is blocking: two connections,
+    // two schema migrations and a metadata read. The preference update is
+    // async and stays on the runtime, after the handoff returns.
+    let handle = app.clone();
+    let project = crate::commands::blocking::run(app, move |app| {
+        open_project_blocking(
+            &app.state::<DuckDb>(),
+            &app.state::<SqliteDb>(),
+            &app.state::<LiveStreamManager>(),
+            project_dir,
+        )
+    })
+    .await?;
+
+    // Persisting the convenience "last project" pointer must not make an
+    // otherwise valid project fail to open, but failures remain observable.
+    use crate::commands::preferences::{load_preferences, save_preferences};
+    match load_preferences(handle.clone()).await {
+        Ok(mut prefs) => {
+            prefs.last_project_path = Some(project.project_dir.clone());
+            if let Err(error) = save_preferences(handle, prefs).await {
+                log::warn!("Failed to save last_project_path: {error}");
+            }
+        }
+        Err(error) => log::warn!("Failed to load preferences: {error}"),
+    }
+
+    log::info!(
+        "Opened project '{}' from {}",
+        project.name,
+        project.project_dir
+    );
+
+    Ok(project)
+}
+
+fn open_project_blocking(
+    duckdb: &DuckDb,
+    sqlite: &SqliteDb,
+    live: &LiveStreamManager,
     project_dir: String,
 ) -> AppResult<Project> {
     let project_dir = validate_path(&project_dir)?;
@@ -194,24 +242,8 @@ pub async fn open_project(
 
     // Load project metadata
     log::info!("Loading project metadata from SQLite...");
-    let project = load_project(&sqlite, &project_dir)?;
+    let project = load_project(sqlite, &project_dir)?;
     log::info!("Metadata loaded for project: {}", project.name);
-
-    // Persisting the convenience "last project" pointer must not make an
-    // otherwise valid project fail to open, but failures remain observable.
-    use crate::commands::preferences::{load_preferences, save_preferences};
-    match load_preferences(app.clone()).await {
-        Ok(mut prefs) => {
-            let project_dir_str = project_dir.to_string_lossy().to_string();
-            prefs.last_project_path = Some(project_dir_str.clone());
-            if let Err(error) = save_preferences(app, prefs).await {
-                log::warn!("Failed to save last_project_path: {error}");
-            }
-        }
-        Err(error) => log::warn!("Failed to load preferences: {error}"),
-    }
-
-    log::info!("Opened project '{}' from {:?}", project.name, project_dir);
 
     Ok(project)
 }

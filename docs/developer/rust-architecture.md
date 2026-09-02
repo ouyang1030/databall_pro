@@ -26,6 +26,7 @@ src-tauri/src/
 │   ├── mod.rs
 │   ├── ai_tracking.rs
 │   ├── annotation.rs
+│   ├── blocking.rs      # async-runtime → blocking-pool handoff
 │   ├── burn_in.rs
 │   ├── code_window.rs
 │   ├── export.rs
