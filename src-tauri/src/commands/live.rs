@@ -84,9 +84,6 @@ pub(super) const M3U8_READY_TIMEOUT: Duration = Duration::from_secs(15);
 /// just guards against the unlikely race of peeking mid-flush.
 pub(super) const MIN_SEGMENT_BYTES: u64 = 8 * 1024;
 
-/// Chunk size used when streaming HLS responses from disk.
-const STREAM_CHUNK_BYTES: usize = 64 * 1024;
-
 /// Helper that locks a `Mutex` and converts poisoning into an `AppError`.
 fn lock<'a, T>(m: &'a Mutex<T>, label: &str) -> AppResult<MutexGuard<'a, T>> {
     m.lock().map_err(|e: PoisonError<MutexGuard<'a, T>>| {

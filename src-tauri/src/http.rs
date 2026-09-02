@@ -1,0 +1,479 @@
+//! The app's local HTTP serving: request parsing, token check, content types,
+//! Range replies and the accept loop.
+//!
+//! Two servers run inside the app — the media server that streams project
+//! videos to the webview (`commands::video`) and the HLS server that serves
+//! the live-capture preview (`commands::live::hls_server`). They were written
+//! separately and drifted: both parsed a request line out of an 8 KB buffer,
+//! checked a token, resolved a path and answered Range requests, but only one
+//! of them confined the path correctly — the other rolled its own guard, which
+//! `Path::starts_with` made into no guard at all (see `utils::path`). The
+//! duplication was not the bug; the *divergence* was.
+//!
+//! So the shared parts live here and the two servers keep only what genuinely
+//! differs: where their files come from and how a path is authorised.
+//! `handle` is the single place a request is parsed, authenticated and turned
+//! into bytes on the wire.
+
+use crate::error::AppError;
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+/// Bytes streamed per write while sending a file body.
+pub const STREAM_CHUNK_BYTES: usize = 64 * 1024;
+
+/// Largest request head we will buffer. Requests here are short GETs; anything
+/// larger is a client error or an attempt to make us allocate.
+const MAX_REQUEST_HEAD_BYTES: usize = 8192;
+
+/// How long a client has to finish sending its request head.
+const REQUEST_READ_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// CORS contract shared by every response, errors included — the webview needs
+/// the headers on failures too, or it reports a CORS violation instead of the
+/// status we sent.
+///
+/// `Connection: close` because both servers write one response per connection
+/// and then drop the socket. A client that assumed keep-alive (FFmpeg's HLS
+/// demuxer does, via `http_persistent`) would reuse it and read "connection
+/// reset by peer"; this tells it to reconnect instead.
+pub const CORS_HEADERS: &str = concat!(
+    "Access-Control-Allow-Origin: *\r\n",
+    "Access-Control-Allow-Methods: GET, OPTIONS\r\n",
+    "Access-Control-Allow-Headers: Range\r\n",
+    "Access-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges\r\n",
+    "Connection: close\r\n",
+);
+
+const PREFLIGHT_RESPONSE: &str = concat!(
+    "HTTP/1.1 204 No Content\r\n",
+    "Access-Control-Allow-Origin: *\r\n",
+    "Access-Control-Allow-Methods: GET, OPTIONS\r\n",
+    "Access-Control-Allow-Headers: Range\r\n",
+    "Access-Control-Max-Age: 86400\r\n",
+    "Connection: close\r\n",
+    "\r\n",
+);
+
+/// A parsed request head.
+pub struct Request {
+    /// Verb, uppercased by the client; compared as sent.
+    pub method: String,
+    /// Request target exactly as received, query string included. The HLS
+    /// playlist rewriter re-emits query values verbatim, so this stays raw.
+    pub target: String,
+    /// Header lines, name lowercased, value trimmed.
+    headers: Vec<(String, String)>,
+}
+
+impl Request {
+    /// Read and parse one request head from `stream`.
+    ///
+    /// Reads until the blank line that ends the head rather than trusting a
+    /// single `read()` to have delivered it — TCP never promised that, and
+    /// both servers used to assume it. Returns `None` when the peer hangs up,
+    /// sends nothing, or sends more than [`MAX_REQUEST_HEAD_BYTES`].
+    pub fn read(stream: &mut TcpStream) -> Option<Request> {
+        let _ = stream.set_read_timeout(Some(REQUEST_READ_TIMEOUT));
+
+        let mut head = Vec::new();
+        let mut buf = [0u8; 1024];
+        loop {
+            if let Some(end) = find_head_end(&head) {
+                return Request::parse(&head[..end]);
+            }
+            if head.len() > MAX_REQUEST_HEAD_BYTES {
+                return None;
+            }
+            match stream.read(&mut buf) {
+                Ok(0) | Err(_) => return None,
+                Ok(n) => head.extend_from_slice(&buf[..n]),
+            }
+        }
+    }
+
+    fn parse(head: &[u8]) -> Option<Request> {
+        let text = String::from_utf8_lossy(head);
+        let mut lines = text.split("\r\n").flat_map(|line| line.split('\n'));
+        let request_line = lines.next()?;
+        let mut parts = request_line.split_whitespace();
+        let method = parts.next()?.to_string();
+        let target = parts.next()?.to_string();
+
+        let headers = lines
+            .filter_map(|line| {
+                let (name, value) = line.split_once(':')?;
+                Some((name.trim().to_ascii_lowercase(), value.trim().to_string()))
+            })
+            .collect();
+
+        Some(Request {
+            method,
+            target,
+            headers,
+        })
+    }
+
+    /// The target with its query string removed and no leading `/`.
+    pub fn path(&self) -> &str {
+        self.target
+            .split('?')
+            .next()
+            .unwrap_or("")
+            .trim_start_matches('/')
+    }
+
+    /// A query parameter's **raw** (still percent-encoded) value.
+    ///
+    /// Raw on purpose: the HLS proxy carries a whole URL in `remote_url` and
+    /// decodes it itself, and YouTube's CDN rejects a segment URL whose
+    /// sub-delimiters have been round-tripped through a decoder.
+    pub fn query_param(&self, name: &str) -> Option<&str> {
+        let query = self.target.split('?').nth(1)?;
+        query.split('&').find_map(|pair| {
+            let (key, value) = match pair.split_once('=') {
+                Some(split) => split,
+                None => (pair, ""),
+            };
+            (key == name).then_some(value)
+        })
+    }
+
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.as_str())
+    }
+
+    pub fn is_preflight(&self) -> bool {
+        self.method == "OPTIONS"
+    }
+
+    /// Whether the request carries `expected` as its `token` parameter.
+    ///
+    /// An absent `expected` rejects: both flows publish a token before their
+    /// server starts, so "no token set" only happens in the window between a
+    /// teardown clearing it and the accept loop noticing the shutdown flag.
+    /// Serving unauthenticated during that window is strictly worse than
+    /// refusing.
+    pub fn token_matches(&self, expected: Option<&str>) -> bool {
+        match expected {
+            Some(expected) if !expected.is_empty() => self.query_param("token") == Some(expected),
+            _ => false,
+        }
+    }
+}
+
+fn find_head_end(buffer: &[u8]) -> Option<usize> {
+    // Tolerate bare LF line endings as well as CRLF; some clients send them.
+    buffer
+        .windows(4)
+        .position(|window| window == b"\r\n\r\n")
+        .map(|index| index + 4)
+        .or_else(|| {
+            buffer
+                .windows(2)
+                .position(|window| window == b"\n\n")
+                .map(|index| index + 2)
+        })
+}
+
+/// Answer an `OPTIONS` preflight.
+pub fn write_preflight(stream: &mut TcpStream) {
+    let _ = stream.write_all(PREFLIGHT_RESPONSE.as_bytes());
+}
+
+/// Write a status line with a short plain-text body, CORS headers attached.
+pub fn write_error(stream: &mut TcpStream, status_line: &str, body: &str) {
+    let header = format!(
+        "{status_line}\r\nContent-Type: text/plain\r\nContent-Length: {}\r\n{CORS_HEADERS}\r\n",
+        body.len()
+    );
+    if stream.write_all(header.as_bytes()).is_ok() {
+        let _ = stream.write_all(body.as_bytes());
+    }
+}
+
+/// Map a path-policy rejection onto the response it deserves: a request that
+/// escaped the serving root is Forbidden, one that simply is not there is Not
+/// Found. Callers share this so the two servers cannot disagree about which
+/// failure leaks which fact.
+pub fn write_path_error(stream: &mut TcpStream, error: &AppError) {
+    match error {
+        AppError::FileNotFound(_) => write_error(stream, "HTTP/1.1 404 Not Found", "Not Found"),
+        _ => write_error(stream, "HTTP/1.1 403 Forbidden", "Forbidden"),
+    }
+}
+
+/// Write an in-memory body (a rewritten playlist, in practice).
+pub fn write_body(stream: &mut TcpStream, content_type: &str, cache_control: &str, body: &str) {
+    let header = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n{CORS_HEADERS}{cache_control}\r\n",
+        body.len()
+    );
+    if stream.write_all(header.as_bytes()).is_ok() {
+        let _ = stream.write_all(body.as_bytes());
+    }
+}
+
+/// Serve a file, honouring a `Range` header when the request carries a usable
+/// one. This is the only place either server turns a path into bytes.
+pub fn serve_file(
+    stream: &mut TcpStream,
+    request: &Request,
+    path: &Path,
+    content_type: &str,
+    cache_control: &str,
+) {
+    let mut file = match File::open(path) {
+        Ok(file) => file,
+        Err(_) => {
+            write_error(stream, "HTTP/1.1 404 Not Found", "Not Found");
+            return;
+        }
+    };
+    let total = match file.metadata().map(|meta| meta.len()) {
+        Ok(size) => size as usize,
+        Err(_) => {
+            write_error(stream, "HTTP/1.1 500 Internal Server Error", "stat failed");
+            return;
+        }
+    };
+
+    if let Some((start, end)) = request
+        .header("range")
+        .and_then(|range| parse_range_header(range, total))
+    {
+        let len = (end - start + 1) as u64;
+        if file.seek(SeekFrom::Start(start as u64)).is_err() {
+            write_error(stream, "HTTP/1.1 500 Internal Server Error", "seek failed");
+            return;
+        }
+        let header = format!(
+            "HTTP/1.1 206 Partial Content\r\nContent-Type: {content_type}\r\nContent-Length: {len}\r\nContent-Range: bytes {start}-{end}/{total}\r\nAccept-Ranges: bytes\r\n{CORS_HEADERS}{cache_control}\r\n"
+        );
+        if stream.write_all(header.as_bytes()).is_ok() {
+            stream_range(&mut file, stream, len);
+        }
+        return;
+    }
+
+    let header = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {total}\r\nAccept-Ranges: bytes\r\n{CORS_HEADERS}{cache_control}\r\n"
+    );
+    if stream.write_all(header.as_bytes()).is_ok() {
+        stream_range(&mut file, stream, total as u64);
+    }
+}
+
+/// Copy `remaining` bytes from `file` (already positioned) to `stream`.
+/// Returns early on the first write error, which is the normal case when the
+/// client cancels a request mid-segment.
+fn stream_range(file: &mut File, stream: &mut TcpStream, mut remaining: u64) {
+    let mut buf = [0u8; STREAM_CHUNK_BYTES];
+    while remaining > 0 {
+        let want = remaining.min(buf.len() as u64) as usize;
+        let read = match file.read(&mut buf[..want]) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(_) => break,
+        };
+        if stream.write_all(&buf[..read]).is_err() {
+            break;
+        }
+        remaining -= read as u64;
+    }
+}
+
+/// Parse `bytes=start-end`, rejecting anything that does not name a range
+/// inside a `total`-byte file.
+pub fn parse_range_header(range: &str, total: usize) -> Option<(usize, usize)> {
+    let stripped = range.strip_prefix("bytes=")?;
+    let (start_str, end_str) = stripped.split_once('-')?;
+    let start: usize = start_str.trim().parse().ok()?;
+    let end: usize = if end_str.trim().is_empty() {
+        total.saturating_sub(1)
+    } else {
+        end_str.trim().parse().ok()?
+    };
+    if start <= end && end < total {
+        Some((start, end))
+    } else {
+        None
+    }
+}
+
+/// Look a file extension up in a server's own content-type table.
+pub fn content_type_for(
+    path: &Path,
+    table: &[(&str, &'static str)],
+    fallback: &'static str,
+) -> &'static str {
+    let extension = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(str::to_ascii_lowercase);
+    match extension {
+        Some(extension) => table
+            .iter()
+            .find(|(candidate, _)| *candidate == extension)
+            .map(|(_, content_type)| *content_type)
+            .unwrap_or(fallback),
+        None => fallback,
+    }
+}
+
+/// Accept connections until `shutdown` is raised, handing each to `handler` on
+/// its own thread.
+///
+/// `shutdown: None` serves for the life of the process (the media server);
+/// `Some(flag)` polls the flag between accepts (the HLS server, which stops
+/// when its capture does). Requests that fail to parse are dropped without a
+/// response — there is no request to answer.
+pub fn serve(
+    name: &'static str,
+    listener: TcpListener,
+    shutdown: Option<Arc<Mutex<bool>>>,
+    handler: impl Fn(Request, TcpStream) + Send + Sync + 'static,
+) {
+    let handler = Arc::new(handler);
+    std::thread::spawn(move || {
+        if shutdown.is_some() {
+            listener.set_nonblocking(true).ok();
+        }
+        log::info!("{name} listening on {:?}", listener.local_addr());
+
+        loop {
+            if let Some(flag) = shutdown.as_ref() {
+                if *flag.lock().unwrap_or_else(|error| error.into_inner()) {
+                    log::info!("{name} shutting down");
+                    break;
+                }
+            }
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let handler = Arc::clone(&handler);
+                    std::thread::spawn(move || {
+                        // A non-blocking listener hands over non-blocking
+                        // sockets; the handler reads and writes blocking.
+                        let _ = stream.set_nonblocking(false);
+                        if let Some(request) = Request::read(&mut stream) {
+                            handler(request, stream);
+                        }
+                    });
+                }
+                Err(ref error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                Err(error) => {
+                    log::warn!("{name} accept error: {error}");
+                    break;
+                }
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(head: &str) -> Request {
+        Request::parse(head.as_bytes()).expect("request should parse")
+    }
+
+    #[test]
+    fn parses_the_request_line_and_headers() {
+        let request =
+            parse("GET /seg1.ts?token=abc HTTP/1.1\r\nHost: 127.0.0.1\r\nRange: bytes=0-99\r\n");
+        assert_eq!(request.method, "GET");
+        assert_eq!(request.target, "/seg1.ts?token=abc");
+        assert_eq!(request.path(), "seg1.ts");
+        assert_eq!(request.header("range"), Some("bytes=0-99"));
+        // Header lookup is case-insensitive on the wire name.
+        assert_eq!(request.header("host"), Some("127.0.0.1"));
+    }
+
+    #[test]
+    fn reads_query_parameters_without_decoding_them() {
+        // The HLS proxy hands a whole percent-encoded URL through this and
+        // decodes it itself; decoding here would corrupt segment URLs whose
+        // sub-delimiters the CDN expects verbatim.
+        let request =
+            parse("GET /proxy_playlist.m3u8?token=t&remote_url=https%3A%2F%2Fa.b%2Fc HTTP/1.1\r\n");
+        assert_eq!(request.query_param("token"), Some("t"));
+        assert_eq!(
+            request.query_param("remote_url"),
+            Some("https%3A%2F%2Fa.b%2Fc")
+        );
+        assert_eq!(request.query_param("missing"), None);
+    }
+
+    #[test]
+    fn token_is_mandatory() {
+        let request = parse("GET /seg1.ts?token=abc HTTP/1.1\r\n");
+        assert!(request.token_matches(Some("abc")));
+        assert!(!request.token_matches(Some("wrong")));
+        // No token configured: refuse rather than serve openly.
+        assert!(!request.token_matches(None));
+        assert!(!request.token_matches(Some("")));
+
+        let untokened = parse("GET /seg1.ts HTTP/1.1\r\n");
+        assert!(!untokened.token_matches(Some("abc")));
+    }
+
+    #[test]
+    fn detects_the_end_of_a_head_across_reads() {
+        // The regression this pins: both servers used to assume one `read()`
+        // delivered the whole request, which TCP does not promise.
+        assert_eq!(find_head_end(b"GET / HTTP/1.1\r\nHost: x\r\n"), None);
+        assert_eq!(
+            find_head_end(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n"),
+            Some(27)
+        );
+        assert_eq!(find_head_end(b"GET / HTTP/1.1\nHost: x\n\n"), Some(24));
+    }
+
+    #[test]
+    fn preflight_is_recognised_by_method() {
+        assert!(parse("OPTIONS /seg1.ts HTTP/1.1\r\n").is_preflight());
+        assert!(!parse("GET /seg1.ts HTTP/1.1\r\n").is_preflight());
+    }
+
+    #[test]
+    fn parses_range_headers() {
+        assert_eq!(parse_range_header("bytes=0-100", 1000), Some((0, 100)));
+        assert_eq!(parse_range_header("bytes=500-", 1000), Some((500, 999)));
+        assert_eq!(parse_range_header("bytes=0-", 100), Some((0, 99)));
+        assert_eq!(parse_range_header("bytes=100-50", 1000), None);
+        assert_eq!(parse_range_header("bytes=0-1000", 1000), None);
+        assert_eq!(parse_range_header("bytes=abc-100", 1000), None);
+        assert_eq!(parse_range_header("notrange", 1000), None);
+    }
+
+    #[test]
+    fn resolves_content_types_case_insensitively() {
+        const TABLE: &[(&str, &str)] = &[("mp4", "video/mp4"), ("ts", "video/mp2t")];
+        assert_eq!(
+            content_type_for(Path::new("a.MP4"), TABLE, "application/octet-stream"),
+            "video/mp4"
+        );
+        assert_eq!(
+            content_type_for(Path::new("a.ts"), TABLE, "application/octet-stream"),
+            "video/mp2t"
+        );
+        assert_eq!(
+            content_type_for(Path::new("a.zzz"), TABLE, "application/octet-stream"),
+            "application/octet-stream"
+        );
+        assert_eq!(
+            content_type_for(Path::new("noext"), TABLE, "application/octet-stream"),
+            "application/octet-stream"
+        );
+    }
+}

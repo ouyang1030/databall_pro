@@ -14,6 +14,7 @@ src-tauri/src/
 ├── bindings.rs          # tauri-specta command registration
 ├── types.rs             # Shared types, constants, validation
 ├── error/               # AppError + AppResult
+├── http.rs              # Shared local-HTTP serving (both local servers)
 ├── parsers/             # CSV / JSON tracking-data importers
 ├── models/              # Domain types (TrackingFrame, GapInterval, ...)
 ├── sidecar/             # AI sidecar process manager + IPC protocol
@@ -50,6 +51,23 @@ src-tauri/src/
     ├── path.rs
     └── redact.rs
 ```
+
+### The two local HTTP servers
+
+The app runs two loopback servers: `commands::video`'s media server, which
+streams project videos to the webview, and `commands::live::hls_server`, which
+serves the live-capture preview. They were written separately and drifted —
+same request parsing, same token check, same Range logic, but only one of them
+confined the served path correctly, and the other's guard
+(`dir.join(p).starts_with(dir)`) was lexical and therefore no guard at all.
+
+Everything shared now lives in `src/http.rs`: request parsing (which reads
+until the head is complete rather than trusting one `read()`), the token
+check, CORS, content-type lookup, Range replies and the accept loop. Each
+server keeps only its own routing and path policy — `validate_path` for the
+media server's absolute, user-chosen files, `resolve_within` for the HLS
+server's confinement to a serving directory. **A third local server should
+extend `http.rs`, not copy either handler.**
 
 Large command files (`live.rs`, `field_calibration.rs`) have been split
 into sibling submodules under directories of the same name — see Rust

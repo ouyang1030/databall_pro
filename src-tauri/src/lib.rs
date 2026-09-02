@@ -33,6 +33,7 @@ mod bindings;
 mod commands;
 pub mod db;
 mod error;
+pub mod http;
 pub mod inference;
 pub mod models;
 mod parsers;

@@ -549,8 +549,7 @@ pub async fn merge_video_segments(input_paths: Vec<String>, output_path: String)
     Ok(())
 }
 
-use std::fs::File;
-use std::io::{Read, Seek, SeekFrom, Write};
+use crate::http::{self, Request};
 use std::net::{TcpListener, TcpStream};
 
 pub struct MediaServerState {
@@ -558,28 +557,36 @@ pub struct MediaServerState {
     pub token: String,
 }
 
-/// Start the local media server using a pre-bound TcpListener.
+/// Media types the webview asks this server for. Anything else is served as
+/// bytes rather than guessed at.
+const MEDIA_CONTENT_TYPES: &[(&str, &str)] = &[
+    ("mp4", "video/mp4"),
+    ("m4v", "video/mp4"),
+    ("mov", "video/quicktime"),
+    ("webm", "video/webm"),
+    ("ogg", "video/ogg"),
+    ("ogv", "video/ogg"),
+    ("mkv", "video/x-matroska"),
+    ("avi", "video/x-msvideo"),
+];
+
+/// Project videos are edited between sessions and re-fetched by path, so a
+/// cached response could outlive the file it describes.
+const MEDIA_CACHE: &str = "Cache-Control: no-cache, no-store\r\n";
+
+/// Start the local media server on a pre-bound listener.
+///
+/// Serves one file per request, addressed by a hex-encoded absolute path and
+/// gated on the session token. Request parsing, the token check, Range replies
+/// and the accept loop are shared with the HLS server — see `crate::http`.
 pub fn start_media_server(listener: TcpListener, token: String) {
-    std::thread::spawn(move || {
-        log::info!("Local media server thread started");
-        for stream in listener.incoming() {
-            match stream {
-                Ok(stream) => {
-                    let token_clone = token.clone();
-                    std::thread::spawn(move || {
-                        handle_media_request(stream, &token_clone);
-                    });
-                }
-                Err(e) => {
-                    log::error!("Local media server stream error: {e}");
-                }
-            }
-        }
+    http::serve("Media server", listener, None, move |request, stream| {
+        handle_media_request(request, stream, &token)
     });
 }
 
 fn encode_hex(s: &str) -> String {
-    s.bytes().map(|b| format!("{:02x}", b)).collect()
+    s.bytes().map(|b| format!("{b:02x}")).collect()
 }
 
 fn decode_hex(s: &str) -> Option<String> {
@@ -594,193 +601,41 @@ fn decode_hex(s: &str) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
-fn handle_media_request(mut stream: TcpStream, server_token: &str) {
-    let mut buf = [0u8; 8192];
-    let n = match stream.read(&mut buf) {
-        Ok(0) | Err(_) => return,
-        Ok(n) => n,
-    };
-
-    let request = String::from_utf8_lossy(&buf[..n]);
-    let first_line = request.lines().next().unwrap_or("");
-
-    // OPTIONS preflight
-    if first_line.starts_with("OPTIONS") {
-        let _ = stream.write_all(
-            concat!(
-                "HTTP/1.1 204 No Content\r\n",
-                "Access-Control-Allow-Origin: *\r\n",
-                "Access-Control-Allow-Methods: GET, OPTIONS\r\n",
-                "Access-Control-Allow-Headers: Range\r\n",
-                "Access-Control-Max-Age: 86400\r\n",
-                "\r\n"
-            )
-            .as_bytes(),
-        );
+fn handle_media_request(request: Request, mut stream: TcpStream, server_token: &str) {
+    if request.is_preflight() {
+        http::write_preflight(&mut stream);
         return;
     }
 
-    // Parse path from "GET /video?path=...&token=... HTTP/1.1"
-    let raw_path = match first_line.split_whitespace().nth(1) {
-        Some(p) => p,
-        None => {
-            let _ = stream.write_all(b"HTTP/1.1 400 Bad Request\r\n\r\n");
-            return;
-        }
-    };
-
-    let parsed_url = match url::Url::parse(&format!("http://127.0.0.1{}", raw_path)) {
-        Ok(u) => u,
-        Err(_) => {
-            let _ = stream.write_all(b"HTTP/1.1 400 Bad Request\r\n\r\n");
-            return;
-        }
-    };
-
-    let mut hex_path: Option<String> = None;
-    let mut supplied_token: Option<String> = None;
-
-    for (k, v) in parsed_url.query_pairs() {
-        if k == "path" {
-            hex_path = Some(v.into_owned());
-        } else if k == "token" {
-            supplied_token = Some(v.into_owned());
-        }
-    }
-
-    // Token authentication
-    if supplied_token.as_deref() != Some(server_token) {
-        let _ = stream.write_all(b"HTTP/1.1 401 Unauthorized\r\n\r\n");
+    if !request.token_matches(Some(server_token)) {
+        http::write_error(&mut stream, "HTTP/1.1 401 Unauthorized", "Unauthorized");
         return;
     }
 
-    let hex_path = match hex_path {
-        Some(p) => p,
-        None => {
-            let _ = stream.write_all(b"HTTP/1.1 400 Bad Request\r\n\r\n");
+    // Unlike the HLS server this one serves absolute paths the user chose
+    // (their video files, anywhere on disk), so the policy is `validate_path`
+    // — reject traversal, canonicalize, require the file to exist — rather
+    // than confinement to a serving root.
+    let file_path = match request
+        .query_param("path")
+        .and_then(decode_hex)
+        .ok_or(())
+        .and_then(|path| validate_path(&path).map_err(|_| ()))
+    {
+        Ok(path) => path,
+        Err(()) => {
+            http::write_error(&mut stream, "HTTP/1.1 403 Forbidden", "Forbidden");
             return;
         }
     };
 
-    let file_path_str = match decode_hex(&hex_path) {
-        Some(p) => p,
-        None => {
-            let _ = stream.write_all(b"HTTP/1.1 400 Bad Request\r\n\r\n");
-            return;
-        }
-    };
-
-    let validated_path = match validate_path(&file_path_str) {
-        Ok(p) => p,
-        Err(_) => {
-            let _ = stream.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n");
-            return;
-        }
-    };
-
-    let extension = validated_path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|ext| ext.to_lowercase());
-
-    let content_type = match extension.as_deref() {
-        Some("mp4") | Some("m4v") => "video/mp4",
-        Some("mov") => "video/quicktime",
-        Some("webm") => "video/webm",
-        Some("ogg") | Some("ogv") => "video/ogg",
-        Some("mkv") => "video/x-matroska",
-        Some("avi") => "video/x-msvideo",
-        _ => "application/octet-stream",
-    };
-
-    let mut file = match File::open(&validated_path) {
-        Ok(f) => f,
-        Err(_) => {
-            let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\n\r\n");
-            return;
-        }
-    };
-
-    let total = match file.metadata().map(|m| m.len()) {
-        Ok(s) => s as usize,
-        Err(_) => {
-            let _ = stream.write_all(b"HTTP/1.1 500 Internal Server Error\r\n\r\n");
-            return;
-        }
-    };
-
-    // Parse Range header
-    let range_header = request
-        .lines()
-        .find(|l| l.to_ascii_lowercase().starts_with("range:"))
-        .and_then(|l| l.split_once(':').map(|(_, v)| v))
-        .map(|v| v.trim().to_string());
-
-    let cors_headers = concat!(
-        "Access-Control-Allow-Origin: *\r\n",
-        "Access-Control-Allow-Methods: GET, OPTIONS\r\n",
-        "Access-Control-Allow-Headers: Range\r\n",
-        "Access-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges\r\n",
+    http::serve_file(
+        &mut stream,
+        &request,
+        &file_path,
+        http::content_type_for(&file_path, MEDIA_CONTENT_TYPES, "application/octet-stream"),
+        MEDIA_CACHE,
     );
-    let cache = "Cache-Control: no-cache, no-store\r\n";
-
-    if let Some(range) = range_header {
-        if let Some((start, end)) = parse_range_header(&range, total) {
-            let len = (end - start + 1) as u64;
-            if file.seek(SeekFrom::Start(start as u64)).is_err() {
-                let _ = stream.write_all(b"HTTP/1.1 500 Internal Server Error\r\n\r\n");
-                return;
-            }
-            let header = format!(
-                "HTTP/1.1 206 Partial Content\r\nContent-Type: {content_type}\r\nContent-Length: {len}\r\nContent-Range: bytes {start}-{end}/{total}\r\nAccept-Ranges: bytes\r\n{cors_headers}{cache}\r\n"
-            );
-            if stream.write_all(header.as_bytes()).is_ok() {
-                stream_media_range(&mut file, &mut stream, len);
-            }
-            return;
-        }
-    }
-
-    let header = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {total}\r\nAccept-Ranges: bytes\r\n{cors_headers}{cache}\r\n"
-    );
-    if stream.write_all(header.as_bytes()).is_ok() {
-        stream_media_range(&mut file, &mut stream, total as u64);
-    }
-}
-
-const STREAM_CHUNK_BYTES: usize = 64 * 1024;
-
-fn stream_media_range(file: &mut File, stream: &mut TcpStream, mut remaining: u64) {
-    let mut buf = [0u8; STREAM_CHUNK_BYTES];
-    while remaining > 0 {
-        let want = remaining.min(buf.len() as u64) as usize;
-        let read = match file.read(&mut buf[..want]) {
-            Ok(0) => break,
-            Ok(n) => n,
-            Err(_) => break,
-        };
-        if stream.write_all(&buf[..read]).is_err() {
-            break;
-        }
-        remaining -= read as u64;
-    }
-}
-
-fn parse_range_header(range: &str, total: usize) -> Option<(usize, usize)> {
-    let stripped = range.strip_prefix("bytes=")?;
-    let (start_str, end_str) = stripped.split_once('-')?;
-    let start: usize = start_str.trim().parse().ok()?;
-    let end: usize = if end_str.trim().is_empty() {
-        total.saturating_sub(1)
-    } else {
-        end_str.trim().parse().ok()?
-    };
-    if start <= end && end < total {
-        Some((start, end))
-    } else {
-        None
-    }
 }
 
 #[tauri::command]
@@ -919,47 +774,186 @@ mod tests {
         assert!(decode_hex("1").is_none()); // odd length
     }
 
-    #[test]
-    fn test_parse_range_header_helper() {
-        assert_eq!(parse_range_header("bytes=0-100", 1000), Some((0, 100)));
-        assert_eq!(parse_range_header("bytes=500-", 1000), Some((500, 999)));
-        assert_eq!(parse_range_header("bytes=0-", 100), Some((0, 99)));
-        // invalid cases
-        assert_eq!(parse_range_header("bytes=100-50", 1000), None);
-        assert_eq!(parse_range_header("bytes=0-1000", 1000), None); // out of bounds
-        assert_eq!(parse_range_header("bytes=abc-100", 1000), None);
-        assert_eq!(parse_range_header("notrange", 1000), None);
+    // ── The media server, end to end over a real socket ────────────────
+    //
+    // `start_media_server` takes an already-bound listener, so these drive the
+    // real accept loop and handler on a port nobody can race us for.
+
+    use std::io::{Read as _, Write as _};
+    use std::net::TcpStream;
+
+    struct TestMediaServer {
+        port: u16,
+        token: String,
+        _dir: tempfile::TempDir,
+        video: PathBuf,
+    }
+
+    fn spawn_media_server() -> TestMediaServer {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let video = dir.path().join("clip.mp4");
+        std::fs::write(&video, b"0123456789").expect("write clip");
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let token = "media-t0ken".to_string();
+        start_media_server(listener, token.clone());
+
+        TestMediaServer {
+            port,
+            token,
+            _dir: dir,
+            video: video.canonicalize().expect("canonicalize clip"),
+        }
+    }
+
+    /// Send a request, optionally split into two writes, and read the answer.
+    fn media_request(port: u16, raw_path: &str, extra: &str, split: bool) -> String {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+        let request = format!("GET {raw_path} HTTP/1.1\r\nHost: 127.0.0.1\r\n{extra}\r\n");
+        if split {
+            let (first, second) = request.split_at(request.len() / 2);
+            stream.write_all(first.as_bytes()).expect("write head");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            stream.write_all(second.as_bytes()).expect("write tail");
+        } else {
+            stream.write_all(request.as_bytes()).expect("write");
+        }
+        stream.flush().ok();
+        let mut response = Vec::new();
+        let _ = stream.read_to_end(&mut response);
+        String::from_utf8_lossy(&response).into_owned()
+    }
+
+    fn media_status(response: &str) -> &str {
+        response.lines().next().unwrap_or("").trim_end()
     }
 
     #[test]
-    fn test_content_type_resolution() {
-        let get_content_type = |path_str: &str| -> &'static str {
-            let path = Path::new(path_str);
-            let extension = path
-                .extension()
-                .and_then(|e| e.to_str())
-                .map(|ext| ext.to_lowercase());
-            match extension.as_deref() {
-                Some("mp4") | Some("m4v") => "video/mp4",
-                Some("mov") => "video/quicktime",
-                Some("webm") => "video/webm",
-                Some("ogg") | Some("ogv") => "video/ogg",
-                Some("mkv") => "video/x-matroska",
-                Some("avi") => "video/x-msvideo",
-                _ => "application/octet-stream",
-            }
+    fn media_server_serves_an_authorised_file() {
+        let server = spawn_media_server();
+        let path = encode_hex(&server.video.to_string_lossy());
+        let response = media_request(
+            server.port,
+            &format!("/video?path={path}&token={}", server.token),
+            "",
+            false,
+        );
+
+        assert_eq!(media_status(&response), "HTTP/1.1 200 OK");
+        assert!(response.contains("Content-Type: video/mp4"));
+        assert!(response.ends_with("0123456789"), "body: {response:?}");
+    }
+
+    #[test]
+    fn media_server_answers_a_range_request() {
+        let server = spawn_media_server();
+        let path = encode_hex(&server.video.to_string_lossy());
+        let response = media_request(
+            server.port,
+            &format!("/video?path={path}&token={}", server.token),
+            "Range: bytes=2-4\r\n",
+            false,
+        );
+
+        assert_eq!(media_status(&response), "HTTP/1.1 206 Partial Content");
+        assert!(response.contains("Content-Range: bytes 2-4/10"));
+        assert!(response.ends_with("234"), "body: {response:?}");
+    }
+
+    #[test]
+    fn media_server_reassembles_a_request_split_across_reads() {
+        // The regression: both local servers used to read once and parse
+        // whatever had arrived, which TCP never promised was the whole head.
+        let server = spawn_media_server();
+        let path = encode_hex(&server.video.to_string_lossy());
+        let response = media_request(
+            server.port,
+            &format!("/video?path={path}&token={}", server.token),
+            "",
+            true,
+        );
+
+        assert_eq!(media_status(&response), "HTTP/1.1 200 OK");
+        assert!(response.ends_with("0123456789"));
+    }
+
+    #[test]
+    fn media_server_rejects_a_wrong_or_missing_token() {
+        let server = spawn_media_server();
+        let path = encode_hex(&server.video.to_string_lossy());
+
+        assert_eq!(
+            media_status(&media_request(
+                server.port,
+                &format!("/video?path={path}&token=wrong"),
+                "",
+                false
+            )),
+            "HTTP/1.1 401 Unauthorized"
+        );
+        assert_eq!(
+            media_status(&media_request(
+                server.port,
+                &format!("/video?path={path}"),
+                "",
+                false
+            )),
+            "HTTP/1.1 401 Unauthorized"
+        );
+    }
+
+    #[test]
+    fn media_server_rejects_a_traversing_path() {
+        let server = spawn_media_server();
+        let escape = format!("{}/../../etc/passwd", server.video.display());
+        let response = media_request(
+            server.port,
+            &format!("/video?path={}&token={}", encode_hex(&escape), server.token),
+            "",
+            false,
+        );
+
+        assert_eq!(media_status(&response), "HTTP/1.1 403 Forbidden");
+        assert!(!response.contains("root:"));
+    }
+
+    #[test]
+    fn media_server_answers_a_preflight() {
+        let server = spawn_media_server();
+        let mut stream = TcpStream::connect(("127.0.0.1", server.port)).expect("connect");
+        stream
+            .write_all(b"OPTIONS /video HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+            .expect("write");
+        let mut response = Vec::new();
+        let _ = stream.read_to_end(&mut response);
+        let response = String::from_utf8_lossy(&response);
+
+        assert_eq!(media_status(&response), "HTTP/1.1 204 No Content");
+        assert!(response.contains("Access-Control-Allow-Methods: GET, OPTIONS"));
+    }
+
+    #[test]
+    fn media_content_types_cover_every_container_the_app_opens() {
+        // Range parsing and the lookup itself are tested in `crate::http`;
+        // what is specific here is the table.
+        let content_type = |name: &str| {
+            http::content_type_for(
+                Path::new(name),
+                MEDIA_CONTENT_TYPES,
+                "application/octet-stream",
+            )
         };
 
-        assert_eq!(get_content_type("video.mp4"), "video/mp4");
-        assert_eq!(get_content_type("video.MP4"), "video/mp4");
-        assert_eq!(get_content_type("video.mov"), "video/quicktime");
-        assert_eq!(get_content_type("video.MOV"), "video/quicktime");
-        assert_eq!(get_content_type("video.mkv"), "video/x-matroska");
-        assert_eq!(get_content_type("video.webm"), "video/webm");
-        assert_eq!(get_content_type("video.avi"), "video/x-msvideo");
-        assert_eq!(
-            get_content_type("video.unknown"),
-            "application/octet-stream"
-        );
+        assert_eq!(content_type("video.mp4"), "video/mp4");
+        assert_eq!(content_type("video.MP4"), "video/mp4");
+        assert_eq!(content_type("video.m4v"), "video/mp4");
+        assert_eq!(content_type("video.mov"), "video/quicktime");
+        assert_eq!(content_type("video.MOV"), "video/quicktime");
+        assert_eq!(content_type("video.mkv"), "video/x-matroska");
+        assert_eq!(content_type("video.webm"), "video/webm");
+        assert_eq!(content_type("video.ogv"), "video/ogg");
+        assert_eq!(content_type("video.avi"), "video/x-msvideo");
+        assert_eq!(content_type("video.unknown"), "application/octet-stream");
     }
 }
