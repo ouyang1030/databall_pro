@@ -1272,7 +1272,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn sanitized_native_exports_match_field_golden_and_csv_json_round_trip() {
         for fixture_name in ["f24_tracab", "match_tgv"] {
             MAX_TRACKING_EVENT_BUFFER.with(|maximum| maximum.set(0));

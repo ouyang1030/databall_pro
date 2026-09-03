@@ -185,7 +185,7 @@ fn provider_reads_and_reimport_stay_isolated_from_per_video_ai() {
     ];
     stage_csv_import(&db, "isolated_proj", &provider_frames);
 
-    let clip_a = vec![TrackedFrame {
+    let clip_a = [TrackedFrame {
         frame_idx: 0,
         ts_ms: 0,
         detections: vec![TrackedDetection {
@@ -196,7 +196,7 @@ fn provider_reads_and_reimport_stay_isolated_from_per_video_ai() {
             team: Some(0),
         }],
     }];
-    let clip_b = vec![TrackedFrame {
+    let clip_b = [TrackedFrame {
         frame_idx: 0,
         ts_ms: 0,
         detections: vec![TrackedDetection {

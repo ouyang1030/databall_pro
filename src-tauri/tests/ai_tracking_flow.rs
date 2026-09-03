@@ -51,7 +51,7 @@ fn insert_ai_frames_lands_rows_as_ai_raw() {
     // Single frame, two tracked detections — both should persist as
     // 'ai-raw' awaiting the post-job smoother UPDATE.
     let db = setup();
-    let frames = vec![frame(
+    let frames = [frame(
         0,
         0,
         vec![
@@ -79,7 +79,7 @@ fn untracked_detections_are_dropped_on_insert() {
     // (project_id, frame_id, player_id) PK because ai-track-None ⇒
     // every dropped detection shared the same synthesized id.
     let db = setup();
-    let frames = vec![frame(
+    let frames = [frame(
         0,
         0,
         vec![
@@ -100,7 +100,7 @@ fn untracked_detections_are_dropped_on_insert() {
 #[test]
 fn ai_detection_window_returns_only_requested_timestamps() {
     let db = setup();
-    let frames = vec![
+    let frames = [
         frame(
             0,
             0,
@@ -140,7 +140,7 @@ fn apply_smoothed_tracks_promotes_ai_raw_to_ai() {
     // two-state design we'd lose if a future smoother refactor broke
     // the UPDATE matching.
     let db = setup();
-    let frames = vec![
+    let frames = [
         frame(
             0,
             0,
@@ -202,7 +202,7 @@ fn smoother_bridges_frames_the_track_was_missing_from() {
     // track. The telestration overlay looks a bound track up per frame, so a
     // hole makes the effect blink out exactly when two players converge.
     let db = setup();
-    let frames = vec![
+    let frames = [
         frame(
             0,
             0,
@@ -267,7 +267,7 @@ fn re_smoothing_rewrites_an_already_smoothed_row() {
     // Repeating it must still leave exactly one row — rewritten, not
     // duplicated, and never a primary-key error.
     let db = setup();
-    let frames = vec![frame(
+    let frames = [frame(
         0,
         0,
         vec![detection(Some(1), "player", [10.0, 20.0, 30.0, 60.0])],
@@ -325,7 +325,7 @@ fn track_merges_rewrite_persisted_rows_onto_one_identity() {
     // What the user sees when this works: an effect bound before an occlusion
     // still resolves after it, because the two fragments now share an id.
     let db = setup();
-    let frames = vec![
+    let frames = [
         frame(
             0,
             0,
@@ -374,7 +374,7 @@ fn a_short_overlap_drops_the_duplicate_row_instead_of_failing() {
     // Exactly one can survive `(project, frame, player)`, so the merge drops
     // the old identity's row and keeps the survivor's.
     let db = setup();
-    let frames = vec![
+    let frames = [
         frame(
             3,
             120,
@@ -479,12 +479,12 @@ fn a_colliding_merge_is_refused_rather_than_corrupting_the_key() {
 #[test]
 fn ai_detection_frames_load_scoped_to_video() {
     let db = setup();
-    let frames_a = vec![frame(
+    let frames_a = [frame(
         4,
         160,
         vec![detection(Some(9), "player", [10.0, 20.0, 30.0, 60.0])],
     )];
-    let frames_b = vec![frame(
+    let frames_b = [frame(
         4,
         160,
         vec![detection(Some(9), "player", [99.0, 20.0, 30.0, 60.0])],
@@ -521,7 +521,7 @@ fn re_tracking_continues_ids_above_the_clips_high_water_mark() {
         "an untracked clip starts numbering from scratch"
     );
 
-    let frames = vec![frame(
+    let frames = [frame(
         0,
         0,
         vec![
@@ -556,12 +556,12 @@ fn re_tracking_continues_ids_above_the_clips_high_water_mark() {
 #[test]
 fn ai_tracking_row_counts_are_scoped_to_video() {
     let db = setup();
-    let frames_a = vec![frame(
+    let frames_a = [frame(
         0,
         0,
         vec![detection(Some(1), "player", [10.0, 20.0, 30.0, 60.0])],
     )];
-    let frames_b = vec![frame(
+    let frames_b = [frame(
         0,
         0,
         vec![detection(Some(1), "player", [11.0, 22.0, 30.0, 60.0])],
@@ -598,12 +598,12 @@ fn clear_for_video_scopes_to_that_clip_and_keeps_csv() {
     // Without per-video scoping, the consume_job_events first-batch clear
     // wiped the project flat each time the user switched clips.
     let db = setup();
-    let frames_a = vec![frame(
+    let frames_a = [frame(
         0,
         0,
         vec![detection(Some(1), "player", [10.0, 20.0, 30.0, 60.0])],
     )];
-    let frames_b = vec![frame(
+    let frames_b = [frame(
         0,
         0,
         vec![detection(Some(1), "player", [11.0, 22.0, 30.0, 60.0])],
