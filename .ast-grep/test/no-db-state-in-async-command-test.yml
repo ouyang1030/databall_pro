@@ -1,0 +1,32 @@
+id: no-db-state-in-async-command
+valid:
+  # The shape the rule is steering towards.
+  - |
+    pub async fn load_tracked_players(app: AppHandle, project_id: String) -> AppResult<Vec<T>> {
+        blocking::with(app, move |db: &DuckDb| db.tracked_players(&project_id)).await
+    }
+  # Non-command helpers take the database by reference, not as State.
+  - |
+    fn log_summary(project_db: &DuckDb, project_id: &str) {
+        let _ = project_db.summary(project_id);
+    }
+  # Other State types are unaffected — only the two database handles block.
+  - |
+    pub async fn cancel(manager: State<'_, SidecarManager>, id: String) -> AppResult<()> {
+        manager.cancel(&id)
+    }
+invalid:
+  - |
+    pub async fn load_thing(db: State<'_, DuckDb>, id: String) -> AppResult<T> {
+        db.query(&id)
+    }
+  - |
+    pub async fn save_thing(sqlite: State<'_, SqliteDb>, id: String) -> AppResult<()> {
+        sqlite.with_conn(|c| c.execute("...", []))
+    }
+  # Fully-qualified paths are the same violation, and are how the one
+  # remaining offender hid from a grep for `State<'_, SqliteDb>`.
+  - |
+    pub async fn update_clip(sqlite: tauri::State<'_, crate::db::SqliteDb>, id: String) -> AppResult<()> {
+        sqlite.with_conn(|c| c.execute("...", []))
+    }

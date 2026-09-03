@@ -83,42 +83,6 @@ pub async fn save_emergency_data(
     Ok(())
 }
 
-/// Loads emergency data from a previously saved JSON file.
-/// Returns FileNotFound if the file doesn't exist.
-#[tauri::command]
-#[specta::specta]
-pub async fn load_emergency_data(app: AppHandle, filename: String) -> Result<Value, RecoveryError> {
-    log::info!("Loading emergency data from file: {filename}");
-
-    // Validate filename with proper security checks
-    validate_filename(&filename).map_err(|e| RecoveryError::ValidationError { message: e })?;
-
-    let recovery_dir = get_recovery_dir(&app).map_err(|e| RecoveryError::IoError { message: e })?;
-    let file_path = recovery_dir.join(format!("{filename}.json"));
-
-    if !file_path.exists() {
-        log::info!("Recovery file not found: {file_path:?}");
-        return Err(RecoveryError::FileNotFound);
-    }
-
-    let contents = std::fs::read_to_string(&file_path).map_err(|e| {
-        log::error!("Failed to read recovery file: {e}");
-        RecoveryError::IoError {
-            message: e.to_string(),
-        }
-    })?;
-
-    let data: Value = serde_json::from_str(&contents).map_err(|e| {
-        log::error!("Failed to parse recovery JSON: {e}");
-        RecoveryError::ParseError {
-            message: e.to_string(),
-        }
-    })?;
-
-    log::info!("Successfully loaded emergency data");
-    Ok(data)
-}
-
 /// Removes recovery files older than 7 days.
 /// Returns the count of removed files.
 #[tauri::command]

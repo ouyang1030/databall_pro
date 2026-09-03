@@ -129,27 +129,36 @@ extern "C" fn did_finish_launching(this: &Object, _: Sel, _: id) {
   trace!("Completed `applicationDidFinishLaunching`");
 }
 
-// PID of the host app's active FFmpeg child, published as a `#[no_mangle]`
-// `AtomicI32` by `research_lib::commands::live`. We reference it as an extern
-// static so we can signal the camera-capturing process from inside
+// PIDs of the host app's active FFmpeg children, published as `#[no_mangle]`
+// `AtomicI32`s by `research_lib::commands::live`. We reference them as extern
+// statics so we can signal the camera-capturing processes from inside
 // `applicationWillTerminate` — BEFORE AppKit reaches `exit()`, which on
 // modern macOS may skip `libc::atexit` handlers entirely and leave the
 // camera pinned until logout.
+//
+// Both roles must be listed. `DBP_FFMPEG_PID` is the recording child and
+// `DBP_PREVIEW_PID` the network-stream preview that runs before the user
+// commits to a capture; the preview has the same claim on the camera, and
+// Cmd+Q is the one shutdown path where nothing else stops it (window close
+// and `RunEvent::ExitRequested` both call `LivePreviewManager::force_stop`,
+// but Cmd+Q reaches neither). Keep this list in step with
+// `commands::live::pid::kill_ffmpeg_on_exit`, which signals the same set.
 //
 // This coupling is intentional: tao is vendored in-tree specifically for
 // this app, so wiring in a host symbol here is safer than hoping atexit
 // fires under every Cocoa shutdown path.
 extern "C" {
   static DBP_FFMPEG_PID: std::sync::atomic::AtomicI32;
+  static DBP_PREVIEW_PID: std::sync::atomic::AtomicI32;
 }
 
 extern "C" fn application_will_terminate(_: &Object, _: Sel, _: id) {
   trace!("Triggered `applicationWillTerminate`");
 
-  // Signal the live-capture child NOW — before NSApplication reaches
+  // Signal the live-capture children NOW — before NSApplication reaches
   // exit() and the process image starts being torn down. Keep this
-  // signal-safe: one atomic swap + one libc::kill. No allocations, no
-  // Rust panics.
+  // signal-safe: an atomic swap and a libc::kill per role. No allocations,
+  // no Rust panics.
   //
   // SIGTERM (not SIGKILL): FFmpeg's default signal handler responds to
   // SIGTERM the same way it responds to `q` on stdin — it flushes the
@@ -162,9 +171,11 @@ extern "C" fn application_will_terminate(_: &Object, _: Sel, _: id) {
   // happy to host it until it cleans up.
   unsafe {
     use std::sync::atomic::Ordering;
-    let pid = DBP_FFMPEG_PID.swap(0, Ordering::SeqCst);
-    if pid > 0 {
-      libc::kill(pid, libc::SIGTERM);
+    for tracker in [&DBP_FFMPEG_PID, &DBP_PREVIEW_PID] {
+      let pid = tracker.swap(0, Ordering::SeqCst);
+      if pid > 0 {
+        libc::kill(pid, libc::SIGTERM);
+      }
     }
   }
 

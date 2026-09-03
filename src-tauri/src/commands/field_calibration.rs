@@ -5,6 +5,7 @@
 //! drags markers, and verify the saved calibration against a sample
 //! detection batch after save.
 
+use crate::commands::blocking;
 use crate::db::SqliteDb;
 use crate::error::{AppError, AppResult};
 use crate::models::calibration::{
@@ -134,67 +135,65 @@ fn calibration_from_row(row: CalibrationRow) -> AppResult<FieldCalibration> {
 
 #[tauri::command]
 #[specta]
-pub fn validate_calibration_geometry(points_pixel: [[f64; 2]; 4]) -> AppResult<GeometryReport> {
-    Ok(geometry_check(points_pixel))
-}
-
-#[tauri::command]
-#[specta]
 pub async fn save_calibration(
-    sqlite: State<'_, SqliteDb>,
+    app: AppHandle,
     project_id: String,
     video_id: String,
     time_ms: i64,
     points_pixel: [[f64; 2]; 4],
 ) -> AppResult<FieldCalibration> {
-    // Surface geometry problems as a typed validation error rather than
-    // letting the homography solver burn cycles on a bad layout.
-    match geometry_check(points_pixel) {
-        GeometryReport::Convex => {}
-        other => {
-            return Err(AppError::Validation(format!(
-                "Calibration geometry rejected: {other:?}"
-            )));
+    blocking::with(app, move |sqlite: &SqliteDb| {
+        // Surface geometry problems as a typed validation error rather than
+        // letting the homography solver burn cycles on a bad layout.
+        match geometry_check(points_pixel) {
+            GeometryReport::Convex => {}
+            other => {
+                return Err(AppError::Validation(format!(
+                    "Calibration geometry rejected: {other:?}"
+                )));
+            }
         }
-    }
 
-    let homography = solve_homography(points_pixel, FIFA_FIELD_CORNERS).map_err(map_calib_err)?;
-    let inverse = invert_3x3(homography).map_err(map_calib_err)?;
+        let homography =
+            solve_homography(points_pixel, FIFA_FIELD_CORNERS).map_err(map_calib_err)?;
+        let inverse = invert_3x3(homography).map_err(map_calib_err)?;
 
-    let id = Uuid::new_v4().to_string();
-    let created_at = now_iso();
-    let points_json = serde_json::to_string(&points_pixel)?;
-    let homography_json = serde_json::to_string(&homography)?;
-    let inverse_json = serde_json::to_string(&inverse)?;
-    let corners_json = serde_json::to_string(&FIFA_FIELD_CORNERS)?;
-    // Persist the four corner pairs as correspondences so the inline editor
-    // can redraw + drag this calibration even though it came in as a quad.
-    let corner_correspondences: Vec<CalibrationCorrespondence> = (0..4)
-        .map(|i| CalibrationCorrespondence {
-            pixel_xy: points_pixel[i],
-            field_xy: FIFA_FIELD_CORNERS[i],
-        })
-        .collect();
-    let correspondences_json = Some(serde_json::to_string(&corner_correspondences)?);
+        let id = Uuid::new_v4().to_string();
+        let created_at = now_iso();
+        let points_json = serde_json::to_string(&points_pixel)?;
+        let homography_json = serde_json::to_string(&homography)?;
+        let inverse_json = serde_json::to_string(&inverse)?;
+        let corners_json = serde_json::to_string(&FIFA_FIELD_CORNERS)?;
+        // Persist the four corner pairs as correspondences so the inline editor
+        // can redraw + drag this calibration even though it came in as a quad.
+        let corner_correspondences: Vec<CalibrationCorrespondence> = (0..4)
+            .map(|i| CalibrationCorrespondence {
+                pixel_xy: points_pixel[i],
+                field_xy: FIFA_FIELD_CORNERS[i],
+            })
+            .collect();
+        let correspondences_json = Some(serde_json::to_string(&corner_correspondences)?);
 
-    persist_calibration(
-        &sqlite,
-        &id,
-        &project_id,
-        &video_id,
-        time_ms,
-        &points_json,
-        &homography_json,
-        &inverse_json,
-        &corners_json,
-        correspondences_json.as_deref(),
-        &created_at,
-    )?;
+        persist_calibration(
+            sqlite,
+            &id,
+            &project_id,
+            &video_id,
+            time_ms,
+            &points_json,
+            &homography_json,
+            &inverse_json,
+            &corners_json,
+            correspondences_json.as_deref(),
+            &created_at,
+        )?;
 
-    // ON CONFLICT may have replaced an existing keyframe at this time; re-read so
-    // the caller gets the canonical row (which may keep a different `id`).
-    let loaded = load_calibration_internal(&sqlite, &project_id, &video_id, time_ms)?;
-    loaded.ok_or_else(|| AppError::Database("Calibration row missing after insert".into()))
+        // ON CONFLICT may have replaced an existing keyframe at this time; re-read so
+        // the caller gets the canonical row (which may keep a different `id`).
+        let loaded = load_calibration_internal(sqlite, &project_id, &video_id, time_ms)?;
+        loaded.ok_or_else(|| AppError::Database("Calibration row missing after insert".into()))
+    })
+    .await
 }
 
 /// LiveTagPro-style N-point calibration: accepts ≥4 arbitrary (pixel,
@@ -212,7 +211,7 @@ pub async fn save_calibration(
 #[tauri::command]
 #[specta]
 pub async fn save_calibration_from_correspondences(
-    sqlite: State<'_, SqliteDb>,
+    app: AppHandle,
     project_id: String,
     video_id: String,
     time_ms: i64,
@@ -223,72 +222,75 @@ pub async fn save_calibration_from_correspondences(
     // uniform least-squares.
     weights: Option<Vec<f32>>,
 ) -> AppResult<FieldCalibration> {
-    if correspondences.len() < 4 {
-        return Err(AppError::Validation(format!(
-            "Calibration requires ≥ 4 reference points, got {}",
-            correspondences.len()
-        )));
-    }
-
-    // Snap to an existing manual keyframe within one frame so re-correcting the
-    // same frame upserts it instead of spawning a near-duplicate (sub-frame
-    // playhead drift between seeks). Done here, not on the client, so the lookup
-    // shares the save's transaction — one IPC round-trip instead of two.
-    let time_ms = snap_to_manual_keyframe(&sqlite, &project_id, &video_id, time_ms)?;
-
-    let pairs: Vec<([f64; 2], [f64; 2])> = correspondences
-        .iter()
-        .map(|c| (c.pixel_xy, c.field_xy))
-        .collect();
-    let homography = match &weights {
-        Some(w) if w.len() == pairs.len() => {
-            let w64: Vec<f64> = w.iter().map(|&x| x as f64).collect();
-            solve_homography_n_weighted(&pairs, &w64).map_err(map_calib_err)?
+    blocking::with(app, move |sqlite: &SqliteDb| {
+        if correspondences.len() < 4 {
+            return Err(AppError::Validation(format!(
+                "Calibration requires ≥ 4 reference points, got {}",
+                correspondences.len()
+            )));
         }
-        _ => solve_homography_n(&pairs).map_err(map_calib_err)?,
-    };
-    let inverse = invert_3x3(homography).map_err(map_calib_err)?;
 
-    // `points_pixel` is what the sidecar's detector reads to build the ROI
-    // polygon — it MUST represent the four pitch corners in pixel space, NOT
-    // the user's first four reference clicks (which can be anywhere on the
-    // pitch: center spot, penalty spots, etc.). With the wrong polygon every
-    // real detection gets dropped and the sanity check fails with
-    // `mean_count ≈ 0`. Reproject the canonical FIFA corners through the
-    // freshly-solved inverse-H to get the correct pitch boundary in pixels.
-    let points_pixel: [[f64; 2]; 4] = [
-        apply_homography(&inverse, FIFA_FIELD_CORNERS[0]),
-        apply_homography(&inverse, FIFA_FIELD_CORNERS[1]),
-        apply_homography(&inverse, FIFA_FIELD_CORNERS[2]),
-        apply_homography(&inverse, FIFA_FIELD_CORNERS[3]),
-    ];
+        // Snap to an existing manual keyframe within one frame so re-correcting the
+        // same frame upserts it instead of spawning a near-duplicate (sub-frame
+        // playhead drift between seeks). Done here, not on the client, so the lookup
+        // shares the save's transaction — one IPC round-trip instead of two.
+        let time_ms = snap_to_manual_keyframe(sqlite, &project_id, &video_id, time_ms)?;
 
-    let id = Uuid::new_v4().to_string();
-    let created_at = now_iso();
-    let points_json = serde_json::to_string(&points_pixel)?;
-    let homography_json = serde_json::to_string(&homography)?;
-    let inverse_json = serde_json::to_string(&inverse)?;
-    let corners_json = serde_json::to_string(&FIFA_FIELD_CORNERS)?;
-    // Persist the exact reference points the user / auto-map placed so the
-    // inline editor redraws + drags them (not just the four pitch corners).
-    let correspondences_json = Some(serde_json::to_string(&correspondences)?);
+        let pairs: Vec<([f64; 2], [f64; 2])> = correspondences
+            .iter()
+            .map(|c| (c.pixel_xy, c.field_xy))
+            .collect();
+        let homography = match &weights {
+            Some(w) if w.len() == pairs.len() => {
+                let w64: Vec<f64> = w.iter().map(|&x| x as f64).collect();
+                solve_homography_n_weighted(&pairs, &w64).map_err(map_calib_err)?
+            }
+            _ => solve_homography_n(&pairs).map_err(map_calib_err)?,
+        };
+        let inverse = invert_3x3(homography).map_err(map_calib_err)?;
 
-    persist_calibration(
-        &sqlite,
-        &id,
-        &project_id,
-        &video_id,
-        time_ms,
-        &points_json,
-        &homography_json,
-        &inverse_json,
-        &corners_json,
-        correspondences_json.as_deref(),
-        &created_at,
-    )?;
+        // `points_pixel` is what the sidecar's detector reads to build the ROI
+        // polygon — it MUST represent the four pitch corners in pixel space, NOT
+        // the user's first four reference clicks (which can be anywhere on the
+        // pitch: center spot, penalty spots, etc.). With the wrong polygon every
+        // real detection gets dropped and the sanity check fails with
+        // `mean_count ≈ 0`. Reproject the canonical FIFA corners through the
+        // freshly-solved inverse-H to get the correct pitch boundary in pixels.
+        let points_pixel: [[f64; 2]; 4] = [
+            apply_homography(&inverse, FIFA_FIELD_CORNERS[0]),
+            apply_homography(&inverse, FIFA_FIELD_CORNERS[1]),
+            apply_homography(&inverse, FIFA_FIELD_CORNERS[2]),
+            apply_homography(&inverse, FIFA_FIELD_CORNERS[3]),
+        ];
 
-    let loaded = load_calibration_internal(&sqlite, &project_id, &video_id, time_ms)?;
-    loaded.ok_or_else(|| AppError::Database("Calibration row missing after insert".into()))
+        let id = Uuid::new_v4().to_string();
+        let created_at = now_iso();
+        let points_json = serde_json::to_string(&points_pixel)?;
+        let homography_json = serde_json::to_string(&homography)?;
+        let inverse_json = serde_json::to_string(&inverse)?;
+        let corners_json = serde_json::to_string(&FIFA_FIELD_CORNERS)?;
+        // Persist the exact reference points the user / auto-map placed so the
+        // inline editor redraws + drags them (not just the four pitch corners).
+        let correspondences_json = Some(serde_json::to_string(&correspondences)?);
+
+        persist_calibration(
+            sqlite,
+            &id,
+            &project_id,
+            &video_id,
+            time_ms,
+            &points_json,
+            &homography_json,
+            &inverse_json,
+            &corners_json,
+            correspondences_json.as_deref(),
+            &created_at,
+        )?;
+
+        let loaded = load_calibration_internal(sqlite, &project_id, &video_id, time_ms)?;
+        loaded.ok_or_else(|| AppError::Database("Calibration row missing after insert".into()))
+    })
+    .await
 }
 
 /// Snap a manual save's `time_ms` to the nearest existing manual (non-
@@ -370,60 +372,66 @@ fn persist_calibration(
 #[tauri::command]
 #[specta]
 pub async fn load_calibration(
-    sqlite: State<'_, SqliteDb>,
+    app: AppHandle,
     project_id: String,
     video_id: String,
     time_ms: i64,
 ) -> AppResult<Option<FieldCalibration>> {
-    load_calibration_internal(&sqlite, &project_id, &video_id, time_ms)
+    blocking::with(app, move |sqlite: &SqliteDb| {
+        load_calibration_internal(sqlite, &project_id, &video_id, time_ms)
+    })
+    .await
 }
 
 #[tauri::command]
 #[specta]
 pub async fn verify_calibration_with_frame(
-    sqlite: State<'_, SqliteDb>,
+    app: AppHandle,
     calibration_id: String,
     sample_detections: Vec<BBox>,
 ) -> AppResult<VerifyReport> {
-    let calib = sqlite.with_conn(|conn| {
-        conn.query_row(
-            &format!("SELECT {CALIBRATION_COLUMNS} FROM video_calibrations WHERE id = ?1"),
-            params![calibration_id],
-            read_calibration_row,
-        )
-        .optional()
-        .map_err(|e| AppError::Database(e.to_string()))?
-        .ok_or_else(|| AppError::NotFound(format!("Calibration not found: {calibration_id}")))
-        .and_then(calibration_from_row)
-    })?;
+    blocking::with(app, move |sqlite: &SqliteDb| {
+        let calib = sqlite.with_conn(|conn| {
+            conn.query_row(
+                &format!("SELECT {CALIBRATION_COLUMNS} FROM video_calibrations WHERE id = ?1"),
+                params![calibration_id],
+                read_calibration_row,
+            )
+            .optional()
+            .map_err(|e| AppError::Database(e.to_string()))?
+            .ok_or_else(|| AppError::NotFound(format!("Calibration not found: {calibration_id}")))
+            .and_then(calibration_from_row)
+        })?;
 
-    let total = sample_detections.len() as u32;
-    let mut inside = 0u32;
-    let [min_x, min_y, max_x, max_y] = bounds_of(&calib.field_corners);
+        let total = sample_detections.len() as u32;
+        let mut inside = 0u32;
+        let [min_x, min_y, max_x, max_y] = bounds_of(&calib.field_corners);
 
-    // `homography` is pixel → field (built by solve_homography). The
-    // `inverse_homography` is field → pixel and is what the Python detector
-    // uses for ROI culling; verification just needs to know whether the
-    // pixel-space bbox lands inside the field, so we go pixel → field here.
-    for bbox in &sample_detections {
-        let bottom_center = [bbox.x + bbox.width / 2.0, bbox.y + bbox.height];
-        let field = apply_homography(&calib.homography, bottom_center);
-        if field[0] >= min_x && field[0] <= max_x && field[1] >= min_y && field[1] <= max_y {
-            inside += 1;
+        // `homography` is pixel → field (built by solve_homography). The
+        // `inverse_homography` is field → pixel and is what the Python detector
+        // uses for ROI culling; verification just needs to know whether the
+        // pixel-space bbox lands inside the field, so we go pixel → field here.
+        for bbox in &sample_detections {
+            let bottom_center = [bbox.x + bbox.width / 2.0, bbox.y + bbox.height];
+            let field = apply_homography(&calib.homography, bottom_center);
+            if field[0] >= min_x && field[0] <= max_x && field[1] >= min_y && field[1] <= max_y {
+                inside += 1;
+            }
         }
-    }
 
-    let passed = if total == 0 {
-        false
-    } else {
-        (inside as f64 / total as f64) >= VERIFY_PASS_RATIO
-    };
+        let passed = if total == 0 {
+            false
+        } else {
+            (inside as f64 / total as f64) >= VERIFY_PASS_RATIO
+        };
 
-    Ok(VerifyReport {
-        total,
-        inside,
-        passed,
+        Ok(VerifyReport {
+            total,
+            inside,
+            passed,
+        })
     })
+    .await
 }
 
 fn map_calib_err(e: CalibrationError) -> AppError {
@@ -819,73 +827,57 @@ pub struct CalibrationKeyframe {
 #[tauri::command]
 #[specta]
 pub async fn list_calibration_keyframes(
-    sqlite: State<'_, SqliteDb>,
+    app: AppHandle,
     project_id: String,
     video_id: String,
 ) -> AppResult<Vec<CalibrationKeyframe>> {
-    sqlite.with_conn(|conn| {
-        // Only sparse user/auto keyframes belong in the timeline list — the
-        // dense per-frame `auto_track` rows would flood it with hundreds of
-        // entries, so they're excluded here (the overlay reads them directly).
-        let mut stmt = conn.prepare(
-            "SELECT id, time_ms, confidence FROM video_calibrations
-             WHERE project_id = ?1 AND video_id = ?2
-               AND (source IS NULL OR source != 'auto_track')
-             ORDER BY time_ms ASC",
-        )?;
-        let rows = stmt
-            .query_map(params![project_id, video_id], |r| {
-                Ok(CalibrationKeyframe {
-                    id: r.get(0)?,
-                    time_ms: r.get(1)?,
-                    confidence: r.get(2)?,
-                })
-            })?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| AppError::Database(e.to_string()))?;
-        Ok(rows)
+    blocking::with(app, move |sqlite: &SqliteDb| {
+        sqlite.with_conn(|conn| {
+            // Only sparse user/auto keyframes belong in the timeline list — the
+            // dense per-frame `auto_track` rows would flood it with hundreds of
+            // entries, so they're excluded here (the overlay reads them directly).
+            let mut stmt = conn.prepare(
+                "SELECT id, time_ms, confidence FROM video_calibrations
+                 WHERE project_id = ?1 AND video_id = ?2
+                   AND (source IS NULL OR source != 'auto_track')
+                 ORDER BY time_ms ASC",
+            )?;
+            let rows = stmt
+                .query_map(params![project_id, video_id], |r| {
+                    Ok(CalibrationKeyframe {
+                        id: r.get(0)?,
+                        time_ms: r.get(1)?,
+                        confidence: r.get(2)?,
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| AppError::Database(e.to_string()))?;
+            Ok(rows)
+        })
     })
-}
-
-/// Tag a keyframe (by exact time) with its auto-calibration confidence, so the
-/// keyframe list can flag low-confidence frames for manual review. Called right
-/// after an auto save; no-op if no keyframe matches that time.
-#[tauri::command]
-#[specta]
-pub async fn set_keyframe_confidence(
-    sqlite: State<'_, SqliteDb>,
-    project_id: String,
-    video_id: String,
-    time_ms: i64,
-    confidence: f32,
-) -> AppResult<()> {
-    sqlite.with_conn(|conn| {
-        conn.execute(
-            "UPDATE video_calibrations SET confidence = ?4
-             WHERE project_id = ?1 AND video_id = ?2 AND time_ms = ?3",
-            params![project_id, video_id, time_ms, confidence],
-        )?;
-        Ok(())
-    })
+    .await
 }
 
 /// Delete one calibration keyframe (by exact time). No-op if none matches.
 #[tauri::command]
 #[specta]
 pub async fn delete_calibration_keyframe(
-    sqlite: State<'_, SqliteDb>,
+    app: AppHandle,
     project_id: String,
     video_id: String,
     time_ms: i64,
 ) -> AppResult<()> {
-    sqlite.with_conn(|conn| {
-        conn.execute(
-            "DELETE FROM video_calibrations
-             WHERE project_id = ?1 AND video_id = ?2 AND time_ms = ?3",
-            params![project_id, video_id, time_ms],
-        )?;
-        Ok(())
+    blocking::with(app, move |sqlite: &SqliteDb| {
+        sqlite.with_conn(|conn| {
+            conn.execute(
+                "DELETE FROM video_calibrations
+                 WHERE project_id = ?1 AND video_id = ?2 AND time_ms = ?3",
+                params![project_id, video_id, time_ms],
+            )?;
+            Ok(())
+        })
     })
+    .await
 }
 
 /// Linearly interpolate the four FIFA-corner pixel positions between the
@@ -1147,103 +1139,109 @@ fn interpolate_corner_pixels(
 #[tauri::command]
 #[specta]
 pub async fn calibration_at_time(
-    sqlite: State<'_, SqliteDb>,
+    app: AppHandle,
     project_id: String,
     video_id: String,
     time_ms: i64,
 ) -> AppResult<Option<FieldCalibration>> {
-    // Two regimes:
-    //
-    //  • A dense per-frame `auto_track` exists → the track supplies the moving
-    //    camera's pose every frame, and each manual keyframe is layered on as a
-    //    *delta* (corner-pixel offset vs the track at that same time) that's
-    //    blended across time by `blend_corner_delta`. A correction therefore
-    //    holds for the frames around it and tweens smoothly between corrections,
-    //    instead of being discarded a few frames later (the old hard 120 ms
-    //    override window). Outside the corrected spans the delta decays to zero
-    //    and the bare track shows through.
-    //
-    //  • No track → classic sparse interpolation across the manual keyframes.
-    if let Some(result) = sqlite.with_conn(|conn| {
-        let Some(base) = auto_track_corners_at(conn, &project_id, &video_id, time_ms)? else {
-            return Ok(None); // no dense track → handled by the sparse path below
-        };
-        let manual = load_manual_corner_keyframes(conn, &project_id, &video_id)?;
-        let mut deltas: Vec<(i64, [[f64; 2]; 4])> = Vec::with_capacity(manual.len());
-        for (mt, mc) in &manual {
-            if let Some(track_at_kf) = auto_track_corners_at(conn, &project_id, &video_id, *mt)? {
-                deltas.push((*mt, sub_corners(*mc, track_at_kf)));
+    blocking::with(app, move |sqlite: &SqliteDb| {
+        // Two regimes:
+        //
+        //  • A dense per-frame `auto_track` exists → the track supplies the moving
+        //    camera's pose every frame, and each manual keyframe is layered on as a
+        //    *delta* (corner-pixel offset vs the track at that same time) that's
+        //    blended across time by `blend_corner_delta`. A correction therefore
+        //    holds for the frames around it and tweens smoothly between corrections,
+        //    instead of being discarded a few frames later (the old hard 120 ms
+        //    override window). Outside the corrected spans the delta decays to zero
+        //    and the bare track shows through.
+        //
+        //  • No track → classic sparse interpolation across the manual keyframes.
+        if let Some(result) = sqlite.with_conn(|conn| {
+            let Some(base) = auto_track_corners_at(conn, &project_id, &video_id, time_ms)? else {
+                return Ok(None); // no dense track → handled by the sparse path below
+            };
+            let manual = load_manual_corner_keyframes(conn, &project_id, &video_id)?;
+            let mut deltas: Vec<(i64, [[f64; 2]; 4])> = Vec::with_capacity(manual.len());
+            for (mt, mc) in &manual {
+                if let Some(track_at_kf) = auto_track_corners_at(conn, &project_id, &video_id, *mt)?
+                {
+                    deltas.push((*mt, sub_corners(*mc, track_at_kf)));
+                }
             }
+            let points_pixel =
+                add_corners(base, blend_corner_delta(&deltas, time_ms, MANUAL_BLEND_MS));
+            let homography =
+                solve_homography(points_pixel, FIFA_FIELD_CORNERS).map_err(map_calib_err)?;
+            let inverse = invert_3x3(homography).map_err(map_calib_err)?;
+            Ok(Some(FieldCalibration {
+                id: format!("track+manual@{time_ms}"),
+                project_id: project_id.clone(),
+                video_id: video_id.clone(),
+                segment_idx: 0,
+                points_pixel,
+                homography,
+                inverse_homography: inverse,
+                field_corners: FIFA_FIELD_CORNERS,
+                correspondences: None,
+                created_at: now_iso(),
+            }))
+        })? {
+            return Ok(Some(result));
         }
-        let points_pixel = add_corners(base, blend_corner_delta(&deltas, time_ms, MANUAL_BLEND_MS));
+
+        // Load (time, inverse-H) for every *keyframe* (excluding the dense track);
+        // inverse-H is field → pixel, so projecting the FIFA corners through it gives
+        // each keyframe's 4 corner pixels — the consistent basis we interpolate across.
+        let keyframes: Vec<(i64, [[f64; 2]; 4])> = sqlite.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT time_ms, inverse_homography_json FROM video_calibrations
+                 WHERE project_id = ?1 AND video_id = ?2
+                   AND (source IS NULL OR source != 'auto_track')
+                 ORDER BY time_ms ASC",
+            )?;
+            let rows = stmt.query_map(params![project_id, video_id], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+            })?;
+            let mut out = Vec::new();
+            for row in rows {
+                let (t, inv_json) = row.map_err(|e| AppError::Database(e.to_string()))?;
+                let inv: [f64; 9] = serde_json::from_str(&inv_json).map_err(AppError::from)?;
+                out.push((
+                    t,
+                    [
+                        apply_homography(&inv, FIFA_FIELD_CORNERS[0]),
+                        apply_homography(&inv, FIFA_FIELD_CORNERS[1]),
+                        apply_homography(&inv, FIFA_FIELD_CORNERS[2]),
+                        apply_homography(&inv, FIFA_FIELD_CORNERS[3]),
+                    ],
+                ));
+            }
+            Ok(out)
+        })?;
+
+        let Some(points_pixel) = interpolate_corner_pixels(&keyframes, time_ms) else {
+            return Ok(None);
+        };
         let homography =
             solve_homography(points_pixel, FIFA_FIELD_CORNERS).map_err(map_calib_err)?;
         let inverse = invert_3x3(homography).map_err(map_calib_err)?;
         Ok(Some(FieldCalibration {
-            id: format!("track+manual@{time_ms}"),
-            project_id: project_id.clone(),
-            video_id: video_id.clone(),
+            id: format!("interp@{time_ms}"),
+            project_id,
+            video_id,
             segment_idx: 0,
             points_pixel,
             homography,
             inverse_homography: inverse,
             field_corners: FIFA_FIELD_CORNERS,
+            // Interpolated between keyframes — there are no real reference points
+            // here, so the inline editor falls back to the four synthesized corners.
             correspondences: None,
             created_at: now_iso(),
         }))
-    })? {
-        return Ok(Some(result));
-    }
-
-    // Load (time, inverse-H) for every *keyframe* (excluding the dense track);
-    // inverse-H is field → pixel, so projecting the FIFA corners through it gives
-    // each keyframe's 4 corner pixels — the consistent basis we interpolate across.
-    let keyframes: Vec<(i64, [[f64; 2]; 4])> = sqlite.with_conn(|conn| {
-        let mut stmt = conn.prepare(
-            "SELECT time_ms, inverse_homography_json FROM video_calibrations
-             WHERE project_id = ?1 AND video_id = ?2
-               AND (source IS NULL OR source != 'auto_track')
-             ORDER BY time_ms ASC",
-        )?;
-        let rows = stmt.query_map(params![project_id, video_id], |r| {
-            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
-        })?;
-        let mut out = Vec::new();
-        for row in rows {
-            let (t, inv_json) = row.map_err(|e| AppError::Database(e.to_string()))?;
-            let inv: [f64; 9] = serde_json::from_str(&inv_json).map_err(AppError::from)?;
-            out.push((
-                t,
-                [
-                    apply_homography(&inv, FIFA_FIELD_CORNERS[0]),
-                    apply_homography(&inv, FIFA_FIELD_CORNERS[1]),
-                    apply_homography(&inv, FIFA_FIELD_CORNERS[2]),
-                    apply_homography(&inv, FIFA_FIELD_CORNERS[3]),
-                ],
-            ));
-        }
-        Ok(out)
-    })?;
-
-    let Some(points_pixel) = interpolate_corner_pixels(&keyframes, time_ms) else {
-        return Ok(None);
-    };
-    let homography = solve_homography(points_pixel, FIFA_FIELD_CORNERS).map_err(map_calib_err)?;
-    let inverse = invert_3x3(homography).map_err(map_calib_err)?;
-    Ok(Some(FieldCalibration {
-        id: format!("interp@{time_ms}"),
-        project_id,
-        video_id,
-        segment_idx: 0,
-        points_pixel,
-        homography,
-        inverse_homography: inverse,
-        field_corners: FIFA_FIELD_CORNERS,
-        // Interpolated between keyframes — there are no real reference points
-        // here, so the inline editor falls back to the four synthesized corners.
-        correspondences: None,
-        created_at: now_iso(),
-    }))
+    })
+    .await
 }
 
 /// One sample of the dense, smoothed field-corner track: the four pitch-corner
@@ -1269,55 +1267,59 @@ pub struct CalibrationTrackSample {
 #[tauri::command]
 #[specta]
 pub async fn calibration_track_series(
-    sqlite: State<'_, SqliteDb>,
+    app: AppHandle,
     project_id: String,
     video_id: String,
 ) -> AppResult<Vec<CalibrationTrackSample>> {
-    sqlite.with_conn(|conn| {
-        // Persisted (already-smoothed) dense corners, time-ordered.
-        let mut stmt = conn.prepare(
-            "SELECT time_ms, points_pixel_json FROM video_calibrations
-             WHERE project_id = ?1 AND video_id = ?2 AND source = 'auto_track'
-             ORDER BY time_ms ASC",
-        )?;
-        let base: Vec<(i64, [[f64; 2]; 4])> = stmt
-            .query_map(params![project_id, video_id], |r| {
-                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
-            })?
-            .map(|row| {
-                let (t, j) = row.map_err(|e| AppError::Database(e.to_string()))?;
-                let c: [[f64; 2]; 4] = serde_json::from_str(&j).map_err(AppError::from)?;
-                Ok((t, c))
-            })
-            .collect::<AppResult<Vec<_>>>()?;
-        // Manual keyframe corner deltas vs the track at their time (same blend as
-        // `calibration_at_time`), so hand corrections carry into the series.
-        let manual = load_manual_corner_keyframes(conn, &project_id, &video_id)?;
-        if base.is_empty() {
-            return Ok(manual
-                .into_iter()
-                .map(|(time_ms, points_pixel)| CalibrationTrackSample {
-                    time_ms,
-                    points_pixel,
+    blocking::with(app, move |sqlite: &SqliteDb| {
+        sqlite.with_conn(|conn| {
+            // Persisted (already-smoothed) dense corners, time-ordered.
+            let mut stmt = conn.prepare(
+                "SELECT time_ms, points_pixel_json FROM video_calibrations
+                 WHERE project_id = ?1 AND video_id = ?2 AND source = 'auto_track'
+                 ORDER BY time_ms ASC",
+            )?;
+            let base: Vec<(i64, [[f64; 2]; 4])> = stmt
+                .query_map(params![project_id, video_id], |r| {
+                    Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+                })?
+                .map(|row| {
+                    let (t, j) = row.map_err(|e| AppError::Database(e.to_string()))?;
+                    let c: [[f64; 2]; 4] = serde_json::from_str(&j).map_err(AppError::from)?;
+                    Ok((t, c))
                 })
-                .collect());
-        }
-        let mut deltas: Vec<(i64, [[f64; 2]; 4])> = Vec::with_capacity(manual.len());
-        for (mt, mc) in &manual {
-            if let Some(track_at_kf) = auto_track_corners_at(conn, &project_id, &video_id, *mt)? {
-                deltas.push((*mt, sub_corners(*mc, track_at_kf)));
+                .collect::<AppResult<Vec<_>>>()?;
+            // Manual keyframe corner deltas vs the track at their time (same blend as
+            // `calibration_at_time`), so hand corrections carry into the series.
+            let manual = load_manual_corner_keyframes(conn, &project_id, &video_id)?;
+            if base.is_empty() {
+                return Ok(manual
+                    .into_iter()
+                    .map(|(time_ms, points_pixel)| CalibrationTrackSample {
+                        time_ms,
+                        points_pixel,
+                    })
+                    .collect());
             }
-        }
+            let mut deltas: Vec<(i64, [[f64; 2]; 4])> = Vec::with_capacity(manual.len());
+            for (mt, mc) in &manual {
+                if let Some(track_at_kf) = auto_track_corners_at(conn, &project_id, &video_id, *mt)?
+                {
+                    deltas.push((*mt, sub_corners(*mc, track_at_kf)));
+                }
+            }
 
-        let out = base
-            .into_iter()
-            .map(|(t, c)| CalibrationTrackSample {
-                time_ms: t,
-                points_pixel: add_corners(c, blend_corner_delta(&deltas, t, MANUAL_BLEND_MS)),
-            })
-            .collect();
-        Ok(out)
+            let out = base
+                .into_iter()
+                .map(|(t, c)| CalibrationTrackSample {
+                    time_ms: t,
+                    points_pixel: add_corners(c, blend_corner_delta(&deltas, t, MANUAL_BLEND_MS)),
+                })
+                .collect();
+            Ok(out)
+        })
     })
+    .await
 }
 
 /// Overall calibration confidence for a clip, in [0, 1] — the signal the UI
@@ -1332,11 +1334,14 @@ pub async fn calibration_track_series(
 #[tauri::command]
 #[specta]
 pub async fn calibration_overall_confidence(
-    sqlite: State<'_, SqliteDb>,
+    app: AppHandle,
     project_id: String,
     video_id: String,
 ) -> AppResult<Option<f32>> {
-    compute_overall_confidence(&sqlite, &project_id, &video_id)
+    blocking::with(app, move |sqlite: &SqliteDb| {
+        compute_overall_confidence(sqlite, &project_id, &video_id)
+    })
+    .await
 }
 
 /// Whether a dense per-frame field track (`source = 'auto_track'`) exists for a
@@ -1346,19 +1351,22 @@ pub async fn calibration_overall_confidence(
 #[tauri::command]
 #[specta]
 pub async fn has_field_track_for_video(
-    sqlite: State<'_, SqliteDb>,
+    app: AppHandle,
     project_id: String,
     video_id: String,
 ) -> AppResult<bool> {
-    sqlite.with_conn(|conn| {
-        let count: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM video_calibrations
-             WHERE project_id = ?1 AND video_id = ?2 AND source = 'auto_track'",
-            params![project_id, video_id],
-            |r| r.get(0),
-        )?;
-        Ok(count > 0)
+    blocking::with(app, move |sqlite: &SqliteDb| {
+        sqlite.with_conn(|conn| {
+            let count: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM video_calibrations
+                 WHERE project_id = ?1 AND video_id = ?2 AND source = 'auto_track'",
+                params![project_id, video_id],
+                |r| r.get(0),
+            )?;
+            Ok(count > 0)
+        })
     })
+    .await
 }
 
 fn compute_overall_confidence(

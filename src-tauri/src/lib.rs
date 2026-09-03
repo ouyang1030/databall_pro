@@ -33,6 +33,7 @@ mod bindings;
 mod commands;
 pub mod db;
 mod error;
+pub mod http;
 pub mod inference;
 pub mod models;
 mod parsers;
@@ -169,20 +170,23 @@ pub fn run() {
     app_builder
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_shell::init())
-        // KNOWN SECURITY DEBT — `tauri.conf.json` `assetProtocol.scope` and
-        // `capabilities/default.json` `fs:scope` both include a wildcard `**`
-        // entry. This was added as a pragmatic fix for Windows video reload
-        // (asset protocol scope mismatch) and for tracking-data CSV imports
-        // landing outside `$HOME`. The wildcard grants the app/webview the
-        // ability to read any file the OS user can read.
+        // Scope note — the bare `**` entry that used to sit in
+        // `tauri.conf.json`'s `assetProtocol.scope` is gone. It granted the
+        // webview every file the OS user can read, and it was there because
+        // the project directory and the video are only known at runtime
+        // (which also produced the Windows video-reload failure: the scope
+        // and the request disagreed about the `\\?\` path spelling).
         //
-        // TODO: replace `**` with runtime scope extension. When the user picks
-        // a video / project / tracking CSV via the Tauri dialog, call
-        // `tauri_plugin_fs::scope::Scope::allow_directory(...)` (or the asset
-        // protocol equivalent) to authorise that specific path. The
-        // `persisted-scope` plugin will then store the grant on disk and
-        // restore it on next launch — covering the second-open scenario
-        // without leaving a wide-open scope at rest.
+        // Those paths are now granted as they become known —
+        // `commands::scope::grant_project_paths` on project open and create,
+        // `grant_media_file` on relink — and `persisted-scope` (below) writes
+        // the grants to disk so the next launch starts with them.
+        //
+        // What remains is `$HOME/**` plus `$RESOURCE/**`, the template's own
+        // defaults. Narrowing those further is a separate step: it needs every
+        // webview read of a user-chosen path outside a project to go through a
+        // grant first, and the failure mode of missing one is a file the user
+        // can see in the picker but not open.
         .plugin(tauri_plugin_persisted_scope::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
@@ -212,11 +216,13 @@ pub fn run() {
                 token: media_token,
             });
 
-            // Register a libc::atexit hook that SIGKILLs any FFmpeg child
-            // on process shutdown. Required on macOS: the vendored tao
-            // skips AppState::exit() in applicationWillTerminate, so
-            // RunEvent::ExitRequested never fires on Cmd+Q and without
-            // this hook the camera stays captured after the app quits.
+            // Register a libc::atexit hook that SIGTERMs any FFmpeg child
+            // (recording and preview) on process shutdown. Required on
+            // macOS: the vendored tao skips AppState::exit() in
+            // applicationWillTerminate, so RunEvent::ExitRequested never
+            // fires on Cmd+Q and without this hook the camera stays
+            // captured after the app quits. SIGTERM rather than SIGKILL so
+            // FFmpeg still writes the moov atom — see pid.rs.
             commands::live::install_exit_handler();
             // Locate a bundled static ffmpeg (if shipped) so video features
             // don't depend on a system install. Falls back to system ffmpeg.

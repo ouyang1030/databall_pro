@@ -1,0 +1,123 @@
+# Application ACL — the command set granted to windows that load our own
+# bundled UI (main, code-window, quick-pane, telestration).
+#
+# WHY THIS FILE EXISTS AT ALL. Tauri v2 only ACL-checks application commands
+# when the app defines an ACL manifest — `webview/mod.rs`:
+#
+#     // we only check ACL on plugin commands or if the app defined its ACL manifest
+#     if (plugin_command.is_some() || has_app_acl_manifest) && invoke.acl.is_none() { reject }
+#
+# `has_app_acl_manifest` is true exactly when this `permissions/` directory
+# exists. Without it every window — including the Web Player, which loads an
+# arbitrary remote page the user browses to — could invoke every registered
+# command. That was verified in the running app: a page in the Web Player
+# window called `get_ffmpeg_runtime_info` through
+# `window.__TAURI_INTERNALS__.invoke` and got a result back. The same route
+# reached `get_media_url` (arbitrary local file read, returned as a tokenised
+# localhost URL) and `replace_file` (arbitrary delete).
+#
+# THE BOUNDARY THIS DRAWS. Not per-window least privilege — per-*origin*. The
+# four windows below all load HTML we ship, so they are one trust domain and
+# share this set. The Web Player loads a remote origin and is a different
+# domain entirely: `web-player.toml` grants it exactly one command.
+#
+# Narrowing this set per first-party window is a worthwhile follow-up, but it
+# is a different exercise with a different failure mode (a missed command is a
+# feature that silently stops working), and it does not change the boundary
+# that matters.
+#
+# KEEPING IT IN SYNC. `commands_permission_matches_the_registered_commands` in
+# `src/bindings.rs` fails if this list and `collect_commands!` disagree, so a
+# new command cannot be added without deciding whether it belongs here.
+
+[[permission]]
+identifier = "first-party-commands"
+description = "Every application command, for windows that load bundled first-party UI."
+commands.allow = [
+  "load_preferences",
+  "save_preferences",
+  "send_native_notification",
+  "save_emergency_data",
+  "cleanup_old_recovery_files",
+  "dismiss_quick_pane",
+  "create_project",
+  "open_project",
+  "check_video_exists",
+  "update_project_video_path",
+  "update_project_sync_offset",
+  "update_project_state",
+  "update_project_metadata",
+  "save_code_window_layout",
+  "load_code_window_layout",
+  "create_annotation",
+  "get_project_annotations",
+  "update_annotation",
+  "delete_annotation",
+  "load_tracking_extent",
+  "has_unreadable_pre_pipeline_tracking",
+  "load_tracking_window",
+  "load_tracked_players",
+  "load_player_track",
+  "load_tracked_goalkeepers",
+  "log_tracking_diagnostics",
+  "load_active_provider_analysis_data",
+  "compute_physical_metrics",
+  "compute_team_distance_timeline",
+  "compute_tracking_qc",
+  "preflight_provider_bundle",
+  "cancel_provider_import",
+  "import_provider_bundle",
+  "trim_video",
+  "replace_file",
+  "auto_clip_annotation",
+  "update_annotation_clip_path",
+  "copy_clip",
+  "merge_video_segments",
+  "get_media_url",
+  "export_pitch_animation",
+  "cleanup_pitch_animation_frames",
+  "detect_data_gaps",
+  "export_fused_data",
+  "export_provider_data",
+  "export_annotations_only",
+  "discover_local_cameras",
+  "start_live_capture",
+  "stop_live_capture",
+  "start_network_preview",
+  "stop_network_preview",
+  "list_vfx_effects",
+  "save_vfx_effect",
+  "delete_vfx_effect",
+  "clear_vfx_effects",
+  "load_vfx_holds",
+  "save_vfx_holds",
+  "begin_burn_in_export",
+  "push_burn_in_overlay_batch",
+  "finish_burn_in_export",
+  "cancel_burn_in_export",
+  "get_proxy_status",
+  "generate_proxy",
+  "build_frame_index",
+  "start_ai_tracking",
+  "cancel_ai_tracking",
+  "list_ai_tracking_queue",
+  "has_ai_tracking_for_video",
+  "load_ai_detection_frame_window",
+  "load_ai_track_ids_for_video",
+  "save_calibration",
+  "save_calibration_from_correspondences",
+  "load_calibration",
+  "calibration_at_time",
+  "calibration_track_series",
+  "calibration_overall_confidence",
+  "has_field_track_for_video",
+  "list_calibration_keyframes",
+  "delete_calibration_keyframe",
+  "verify_calibration_with_frame",
+  "auto_calibrate_field",
+  "start_field_tracking",
+  "cancel_field_tracking",
+  "open_web_player",
+  "close_web_player",
+  "report_detected_stream"
+]

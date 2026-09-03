@@ -1,21 +1,24 @@
 //! HLS-over-HTTP server for the live-capture preview pipeline.
 //!
-//! Spawns a TCP listener on a free port and serves the m3u8 playlist +
-//! .ts segments FFmpeg writes to a tempdir.  Token-gated (the FE reads
-//! the URL from `start_live_capture`'s response), CORS-open, supports
-//! Range requests for segment streaming.
+//! Serves the m3u8 playlist + `.ts` segments FFmpeg writes to a tempdir, and
+//! proxies a remote playlist for network sources. Token-gated (the FE reads
+//! the URL from `start_live_capture`'s response), CORS-open, Range-capable.
 //!
-//! Self-contained: nothing outside this module needs the request
-//! handlers; only `start_hls_server` is `pub(super)` so the capture
-//! flow can wire it into the preview URL.
+//! Request parsing, the token check, content types, Range replies and the
+//! accept loop live in `crate::http`, shared with the media server in
+//! `commands::video` — see that module for why. What stays here is what is
+//! actually specific to HLS: confinement to the serving directory, the
+//! playlist token rewrite, and the remote-playlist proxy.
+//!
+//! Self-contained: nothing outside this module needs the request handlers;
+//! only `start_hls_server` is `pub(super)` so the capture flow can wire it
+//! into the preview URL.
 
+use crate::http::{self, Request};
 use std::collections::HashMap;
-use std::fs::File;
-use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::thread;
 use std::time::Duration;
 
 #[derive(Debug, Clone)]
@@ -26,81 +29,24 @@ pub struct ProxyParams {
     pub token: String,
 }
 
-use super::STREAM_CHUNK_BYTES;
+/// Extensions this server answers for; anything else falls back to bytes.
+const HLS_CONTENT_TYPES: &[(&str, &str)] = &[
+    ("m3u8", "application/vnd.apple.mpegurl"),
+    ("ts", "video/mp2t"),
+    ("m4s", "video/mp4"),
+    ("mp4", "video/mp4"),
+];
 
-const HLS_CORS_HEADERS: &str = concat!(
-    "Access-Control-Allow-Origin: *\r\n",
-    "Access-Control-Allow-Methods: GET, OPTIONS\r\n",
-    "Access-Control-Allow-Headers: Range\r\n",
-    "Access-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges\r\n",
-    // We serve one response per connection then close the socket. FFmpeg's HLS
-    // demuxer keeps connections alive by default (`http_persistent`) and would
-    // reuse the socket for its next request, getting "Connection reset by peer"
-    // when our handler thread has already dropped the stream. Tell the client
-    // not to reuse the connection so it reconnects cleanly each request.
-    "Connection: close\r\n",
-);
+/// Segments are immutable once written, so they cache forever; playlists are
+/// rewritten on every poll and must not be cached at all.
+const SEGMENT_CACHE: &str = "Cache-Control: public, max-age=31536000\r\n";
+const PLAYLIST_CACHE: &str = "Cache-Control: no-cache, no-store\r\n";
 
-/// Write a minimal HTTP error response with CORS headers attached.
-fn write_error(stream: &mut TcpStream, status_line: &str, body: &str) {
-    let header = format!(
-        "{status_line}\r\nContent-Type: text/plain\r\nContent-Length: {}\r\n{HLS_CORS_HEADERS}\r\n",
-        body.len()
-    );
-    let _ = stream.write_all(header.as_bytes());
-    let _ = stream.write_all(body.as_bytes());
-}
-
-/// Write a non-cacheable HLS playlist response with the common CORS contract.
-fn write_playlist(stream: &mut TcpStream, body: &str) {
-    let header = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.apple.mpegurl\r\nContent-Length: {}\r\n{HLS_CORS_HEADERS}Cache-Control: no-cache, no-store\r\n\r\n",
-        body.len()
-    );
-    if stream.write_all(header.as_bytes()).is_ok() {
-        let _ = stream.write_all(body.as_bytes());
-    }
-}
-
-/// Parse the `token` query parameter out of a raw path like `/live.m3u8?token=abc`.
-fn extract_token(raw_path: &str) -> Option<&str> {
-    let query = raw_path.split('?').nth(1)?;
-    for kv in query.split('&') {
-        if let Some(v) = kv.strip_prefix("token=") {
-            return Some(v);
-        }
-    }
-    None
-}
-
-/// Copy `len` bytes from `file` (already positioned) to `stream` in small chunks.
-/// Returns early on the first write error, which is the normal case when the
-/// client (hls.js) cancels a request mid-segment.
-fn stream_range(file: &mut File, stream: &mut TcpStream, mut remaining: u64) {
-    let mut buf = [0u8; STREAM_CHUNK_BYTES];
-    while remaining > 0 {
-        let want = remaining.min(buf.len() as u64) as usize;
-        let read = match file.read(&mut buf[..want]) {
-            Ok(0) => break,
-            Ok(n) => n,
-            Err(_) => break,
-        };
-        if stream.write_all(&buf[..read]).is_err() {
-            break;
-        }
-        remaining -= read as u64;
-    }
-}
-
-/// Start a lightweight HTTP file server that serves HLS segments and playlists.
+/// Start the HLS file server on `port`.
 ///
-/// Handles concurrent client connections (one thread per request).
-/// Supports:
-/// - GET for `.m3u8`, `.ts`, `.m4s` files
-/// - Range requests (needed for some seek operations)
-/// - CORS headers on EVERY response, including errors (required for WebView)
-/// - OPTIONS preflight
-/// - Bearer-like `?token=...` authentication
+/// Serves `.m3u8` playlists (rewritten so every segment URI carries the
+/// token), `.ts` / `.m4s` segments with Range support, and the remote-playlist
+/// proxy for network sources. Stops when `shutdown` is raised.
 pub(super) fn start_hls_server(
     port: u16,
     hls_dir: PathBuf,
@@ -108,193 +54,87 @@ pub(super) fn start_hls_server(
     token: Arc<Mutex<Option<String>>>,
     proxy_params: Arc<Mutex<Option<ProxyParams>>>,
 ) {
-    thread::spawn(move || {
-        let listener = match TcpListener::bind(format!("127.0.0.1:{port}")) {
-            Ok(l) => l,
-            Err(e) => {
-                log::error!("HLS server failed to bind on port {port}: {e}");
-                return;
-            }
-        };
-        listener.set_nonblocking(true).ok();
-        log::info!(
-            "HLS file server on 127.0.0.1:{port}, serving {}",
-            hls_dir.display()
-        );
-
-        loop {
-            if *shutdown.lock().unwrap_or_else(|e| e.into_inner()) {
-                log::info!("HLS server shutting down");
-                break;
-            }
-            match listener.accept() {
-                Ok((stream, _)) => {
-                    let dir = hls_dir.clone();
-                    let token = Arc::clone(&token);
-                    let proxy = Arc::clone(&proxy_params);
-                    thread::spawn(move || handle_hls_request(stream, dir, token, proxy));
-                }
-                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                    thread::sleep(Duration::from_millis(50));
-                }
-                Err(e) => {
-                    log::warn!("HLS server accept error: {e}");
-                    break;
-                }
-            }
+    let listener = match TcpListener::bind(format!("127.0.0.1:{port}")) {
+        Ok(listener) => listener,
+        Err(error) => {
+            log::error!("HLS server failed to bind on port {port}: {error}");
+            return;
         }
-    });
+    };
+    log::info!(
+        "HLS file server on 127.0.0.1:{port}, serving {}",
+        hls_dir.display()
+    );
+    http::serve(
+        "HLS server",
+        listener,
+        Some(shutdown),
+        move |request, stream| {
+            handle_hls_request(
+                request,
+                stream,
+                hls_dir.clone(),
+                Arc::clone(&token),
+                Arc::clone(&proxy_params),
+            )
+        },
+    );
 }
 
 fn handle_hls_request(
+    request: Request,
     mut stream: TcpStream,
     dir: PathBuf,
     token: Arc<Mutex<Option<String>>>,
     proxy_params: Arc<Mutex<Option<ProxyParams>>>,
 ) {
-    let mut buf = [0u8; 8192];
-    let n = match stream.read(&mut buf) {
-        Ok(0) | Err(_) => return,
-        Ok(n) => n,
-    };
-
-    let request = String::from_utf8_lossy(&buf[..n]);
-    let first_line = request.lines().next().unwrap_or("");
-
-    // OPTIONS preflight
-    if first_line.starts_with("OPTIONS") {
-        let _ = stream.write_all(
-            concat!(
-                "HTTP/1.1 204 No Content\r\n",
-                "Access-Control-Allow-Origin: *\r\n",
-                "Access-Control-Allow-Methods: GET, OPTIONS\r\n",
-                "Access-Control-Allow-Headers: Range\r\n",
-                "Access-Control-Max-Age: 86400\r\n",
-                "Connection: close\r\n",
-                "\r\n"
-            )
-            .as_bytes(),
-        );
+    if request.is_preflight() {
+        http::write_preflight(&mut stream);
         return;
     }
 
-    // Parse path from "GET /filename HTTP/1.1"
-    let raw_path = match first_line.split_whitespace().nth(1) {
-        Some(p) => p,
-        None => {
-            write_error(&mut stream, "HTTP/1.1 400 Bad Request", "Bad Request");
+    let expected = token.lock().ok().and_then(|guard| guard.clone());
+    if !request.token_matches(expected.as_deref()) {
+        http::write_error(&mut stream, "HTTP/1.1 401 Unauthorized", "Unauthorized");
+        return;
+    }
+
+    let path_clean = request.path();
+
+    if path_clean == "proxy_playlist.m3u8" {
+        serve_proxy_playlist(&mut stream, &request, &proxy_params);
+        return;
+    }
+
+    // Confine the request to the serving directory. `dir.join(p)` followed by
+    // `starts_with(&dir)` — what this used to do — is not a guard at all:
+    // `Path::starts_with` compares components lexically and never resolves
+    // `..`, so every traversal passed it. `resolve_within` canonicalizes both
+    // sides before comparing, which also stops a symlink planted in the HLS
+    // tempdir from pointing out of it.
+    let file_path = match crate::utils::path::resolve_within(&dir, path_clean) {
+        Ok(path) => path,
+        Err(error) => {
+            http::write_path_error(&mut stream, &error);
             return;
         }
     };
-
-    // Token auth: reject requests without a matching token (if one is set).
-    {
-        let expected = token.lock().ok().and_then(|g| g.clone());
-        if let Some(expected) = expected {
-            let supplied = extract_token(raw_path).unwrap_or("");
-            if supplied != expected {
-                write_error(&mut stream, "HTTP/1.1 401 Unauthorized", "Unauthorized");
-                return;
-            }
-        }
-    }
-
-    // Strip query string
-    let path_clean = raw_path
-        .split('?')
-        .next()
-        .unwrap_or("")
-        .trim_start_matches('/');
-
-    if path_clean == "proxy_playlist.m3u8" {
-        serve_proxy_playlist(&mut stream, raw_path, &proxy_params);
-        return;
-    }
-
-    let file_path = dir.join(path_clean);
-
-    // Security: reject path traversal attempts
-    if !file_path.starts_with(&dir) {
-        write_error(&mut stream, "HTTP/1.1 403 Forbidden", "Forbidden");
-        return;
-    }
-
-    let extension = file_path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|ext| ext.to_lowercase());
-
-    let content_type = match extension.as_deref() {
-        Some("m3u8") => "application/vnd.apple.mpegurl",
-        Some("ts") => "video/mp2t",
-        Some("m4s") | Some("mp4") => "video/mp4",
-        _ => "application/octet-stream",
-    };
-    let is_playlist = path_clean.ends_with(".m3u8");
 
     // Playlists need a rewrite so every segment URI carries the ?token=...
     // that the WebView won't forward automatically from the manifest request
     // (HTTP relative URLs don't inherit a parent URL's query string).
-    if is_playlist {
+    if path_clean.ends_with(".m3u8") {
         serve_playlist(&mut stream, &file_path, &token);
         return;
     }
 
-    let mut file = match File::open(&file_path) {
-        Ok(f) => f,
-        Err(_) => {
-            write_error(&mut stream, "HTTP/1.1 404 Not Found", "Not Found");
-            return;
-        }
-    };
-    let total = match file.metadata().map(|m| m.len()) {
-        Ok(s) => s as usize,
-        Err(_) => {
-            write_error(
-                &mut stream,
-                "HTTP/1.1 500 Internal Server Error",
-                "stat failed",
-            );
-            return;
-        }
-    };
-
-    // Parse Range header
-    let range_header = request
-        .lines()
-        .find(|l| l.to_ascii_lowercase().starts_with("range:"))
-        .and_then(|l| l.split_once(':').map(|(_, v)| v))
-        .map(|v| v.trim().to_string());
-
-    let cache = "Cache-Control: public, max-age=31536000\r\n";
-
-    if let Some(range) = range_header {
-        if let Some((start, end)) = parse_range_header(&range, total) {
-            let len = (end - start + 1) as u64;
-            if file.seek(SeekFrom::Start(start as u64)).is_err() {
-                write_error(
-                    &mut stream,
-                    "HTTP/1.1 500 Internal Server Error",
-                    "seek failed",
-                );
-                return;
-            }
-            let header = format!(
-                "HTTP/1.1 206 Partial Content\r\nContent-Type: {content_type}\r\nContent-Length: {len}\r\nContent-Range: bytes {start}-{end}/{total}\r\nAccept-Ranges: bytes\r\n{HLS_CORS_HEADERS}{cache}\r\n"
-            );
-            if stream.write_all(header.as_bytes()).is_ok() {
-                stream_range(&mut file, &mut stream, len);
-            }
-            return;
-        }
-    }
-
-    let header = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {total}\r\nAccept-Ranges: bytes\r\n{HLS_CORS_HEADERS}{cache}\r\n"
+    http::serve_file(
+        &mut stream,
+        &request,
+        &file_path,
+        http::content_type_for(&file_path, HLS_CONTENT_TYPES, "application/octet-stream"),
+        SEGMENT_CACHE,
     );
-    if stream.write_all(header.as_bytes()).is_ok() {
-        stream_range(&mut file, &mut stream, total as u64);
-    }
 }
 
 /// Serve an HLS playlist, rewriting each segment URI so it carries the same
@@ -302,20 +142,23 @@ fn handle_hls_request(
 /// would request `/seg00000.ts` without the token and the server would 401.
 fn serve_playlist(stream: &mut TcpStream, file_path: &Path, token: &Arc<Mutex<Option<String>>>) {
     let text = match std::fs::read_to_string(file_path) {
-        Ok(t) => t,
+        Ok(text) => text,
         Err(_) => {
-            write_error(stream, "HTTP/1.1 404 Not Found", "Not Found");
+            http::write_error(stream, "HTTP/1.1 404 Not Found", "Not Found");
             return;
         }
     };
 
-    let token_value = token.lock().ok().and_then(|g| g.clone());
-
-    let body = match token_value {
-        Some(tok) => rewrite_playlist_with_token(&text, &tok),
+    let body = match token.lock().ok().and_then(|guard| guard.clone()) {
+        Some(token) => rewrite_playlist_with_token(&text, &token),
         None => text,
     };
-    write_playlist(stream, &body);
+    http::write_body(
+        stream,
+        "application/vnd.apple.mpegurl",
+        PLAYLIST_CACHE,
+        &body,
+    );
 }
 
 /// Separate a playlist line's content from its original LF or CRLF ending.
@@ -347,41 +190,27 @@ pub(super) fn rewrite_playlist_with_token(playlist: &str, token: &str) -> String
     out
 }
 
-fn parse_range_header(range: &str, total: usize) -> Option<(usize, usize)> {
-    let stripped = range.strip_prefix("bytes=")?;
-    let (start_str, end_str) = stripped.split_once('-')?;
-    let start: usize = start_str.trim().parse().ok()?;
-    let end: usize = if end_str.trim().is_empty() {
-        total.saturating_sub(1)
-    } else {
-        end_str.trim().parse().ok()?
-    };
-    if start <= end && end < total {
-        Some((start, end))
-    } else {
-        None
-    }
-}
-
 fn serve_proxy_playlist(
     stream: &mut TcpStream,
-    raw_path: &str,
+    request: &Request,
     proxy_params: &Arc<Mutex<Option<ProxyParams>>>,
 ) {
     let params = match proxy_params.lock().ok().and_then(|g| g.clone()) {
         Some(p) => p,
         None => {
-            write_error(stream, "HTTP/1.1 404 Not Found", "Proxy parameters not set");
+            http::write_error(stream, "HTTP/1.1 404 Not Found", "Proxy parameters not set");
             return;
         }
     };
 
-    // 1. Extract and decode the target remote URL from query params
-    let remote_url = match extract_query_param(raw_path, "remote_url") {
-        Some(u) => match percent_encoding::percent_decode_str(&u).decode_utf8() {
+    // 1. Extract and decode the target remote URL from query params. The
+    //    shared parser hands back the raw value precisely so this decode is
+    //    the only one that happens.
+    let remote_url = match request.query_param("remote_url") {
+        Some(u) => match percent_encoding::percent_decode_str(u).decode_utf8() {
             Ok(decoded) => decoded.into_owned(),
             Err(_) => {
-                write_error(
+                http::write_error(
                     stream,
                     "HTTP/1.1 400 Bad Request",
                     "Invalid remote_url encoding",
@@ -392,13 +221,60 @@ fn serve_proxy_playlist(
         None => params.remote_url.clone(),
     };
 
+    // 2. Refuse to fetch anywhere but the origin the capture session is for.
+    //
+    //    `params.headers` carries whatever the Web Player harvested from the
+    //    page the user was logged into — session cookies included. This
+    //    endpoint used to fetch whichever URL the query string named and
+    //    attach those headers to it, so a hostile or compromised upstream
+    //    playlist naming `https://evil.example/x.m3u8` collected the victim's
+    //    cookie for the streaming site. The same freedom made this a general
+    //    SSRF primitive for anything holding the token: internal hosts,
+    //    169.254.169.254, localhost services.
+    //
+    //    Origin equality rather than credential-stripping: there is no
+    //    legitimate reason for this proxy to fetch a third party at all.
+    //    Off-origin playlists are passed through to the player verbatim by
+    //    `rewrite_playlist_to_absolute` and never routed here.
+    if !same_origin(&params.remote_url, &remote_url) {
+        log::warn!(
+            "HLS proxy refused an off-origin playlist fetch: {}",
+            crate::utils::redact::redact_url_for_log(&remote_url)
+        );
+        http::write_error(
+            stream,
+            "HTTP/1.1 403 Forbidden",
+            "Playlist is not on the capture session's origin",
+        );
+        return;
+    }
+
+    // Redirects have to be confined too, not just the URL we were asked for.
+    // reqwest follows up to ten by default, so an on-origin playlist that
+    // 302s to an internal host — 169.254.169.254, a localhost service —
+    // would be fetched and its body handed back, which is the SSRF this
+    // endpoint's origin check exists to close. reqwest drops `Cookie` and
+    // `Authorization` across hosts, but `params.headers` is whatever the
+    // page carried, so a custom auth header would still travel.
+    //
+    // Same-origin hops are allowed rather than refusing redirects outright:
+    // CDNs redirect within a host routinely, and breaking that would break
+    // capture for no security gain.
+    let session_origin = params.remote_url.clone();
     let client = match reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(10))
+        .redirect(reqwest::redirect::Policy::custom(move |attempt| {
+            if same_origin(&session_origin, attempt.url().as_str()) {
+                attempt.follow()
+            } else {
+                attempt.stop()
+            }
+        }))
         .build()
     {
         Ok(c) => c,
         Err(e) => {
-            write_error(
+            http::write_error(
                 stream,
                 "HTTP/1.1 500 Internal Server Error",
                 &format!("Failed to build HTTP client: {e}"),
@@ -415,7 +291,7 @@ fn serve_proxy_playlist(
     let response = match req.send() {
         Ok(r) => r,
         Err(e) => {
-            write_error(
+            http::write_error(
                 stream,
                 "HTTP/1.1 502 Bad Gateway",
                 &format!("Failed to fetch remote playlist: {e}"),
@@ -426,7 +302,7 @@ fn serve_proxy_playlist(
 
     if !response.status().is_success() {
         let status = response.status();
-        write_error(
+        http::write_error(
             stream,
             &format!("HTTP/1.1 {status}"),
             &format!("Remote playlist request failed with status: {status}"),
@@ -437,7 +313,7 @@ fn serve_proxy_playlist(
     let text = match response.text() {
         Ok(t) => t,
         Err(e) => {
-            write_error(
+            http::write_error(
                 stream,
                 "HTTP/1.1 500 Internal Server Error",
                 &format!("Failed to read remote playlist body: {e}"),
@@ -447,19 +323,53 @@ fn serve_proxy_playlist(
     };
 
     let body = rewrite_playlist_to_absolute(&text, &remote_url, params.port, &params.token);
-    write_playlist(stream, &body);
+    http::write_body(
+        stream,
+        "application/vnd.apple.mpegurl",
+        PLAYLIST_CACHE,
+        &body,
+    );
 }
 
-fn extract_query_param(raw_path: &str, param_name: &str) -> Option<String> {
-    let query = raw_path.split('?').nth(1)?;
-    for kv in query.split('&') {
-        let mut parts = kv.splitn(2, '=');
-        let k = parts.next()?;
-        if k == param_name {
-            return parts.next().map(|v| v.to_string());
-        }
+/// Whether two URLs share a scheme, host and port.
+///
+/// Cookies are host-scoped, so host equality is the property that matters;
+/// scheme and port are compared too because a downgrade to `http` or a
+/// redirect to a different port on the same host is not something a capture
+/// session ever needs and is not something we want to hand credentials to.
+fn same_origin_urls(a: &url::Url, b: &url::Url) -> bool {
+    a.scheme() == b.scheme()
+        && a.host_str() == b.host_str()
+        && a.port_or_known_default() == b.port_or_known_default()
+}
+
+/// Same, for the string form the session and the query string carry.
+/// An unparseable URL on either side is not the session's origin.
+fn same_origin(session_url: &str, candidate_url: &str) -> bool {
+    match (url::Url::parse(session_url), url::Url::parse(candidate_url)) {
+        (Ok(session), Ok(candidate)) => same_origin_urls(&session, &candidate),
+        _ => false,
     }
-    None
+}
+
+/// Whether a URL names an HLS playlist rather than a media segment.
+///
+/// Classified on the final path segment's extension, not on substring
+/// containment anywhere in the URL. The previous rule — "contains `.m3u8` or
+/// `manifest/hls`, and does not contain `.ts` or `/file/seg.ts`" — was three
+/// overlapping probes tuned to one CDN's URL shapes, and it decides whether
+/// the session's credentials get attached, so a misfire is a security
+/// question rather than a playback one. YouTube's segment paths embed
+/// `index.m3u8` mid-path and end in `.ts`; reading the extension gets that
+/// right without naming the CDN.
+fn is_playlist_url(url: &url::Url) -> bool {
+    let last_segment = url.path().rsplit('/').next().unwrap_or("");
+    if let Some((_, extension)) = last_segment.rsplit_once('.') {
+        return extension.eq_ignore_ascii_case("m3u8");
+    }
+    // The one documented exception: YouTube serves extensionless manifest
+    // endpoints under `/api/manifest/hls_playlist/...`.
+    last_segment.is_empty() && url.path().contains("/manifest/hls")
 }
 
 pub(super) fn rewrite_playlist_to_absolute(
@@ -490,12 +400,17 @@ pub(super) fn rewrite_playlist_to_absolute(
                 }
             };
 
-            // If it is another playlist (.m3u8), route it through our proxy too!
-            // Exclude segments containing /file/seg.ts or .ts since YouTube segment paths include index.m3u8.
-            let is_playlist_file = (abs_url_str.contains(".m3u8")
-                || abs_url_str.contains("manifest/hls"))
-                && !abs_url_str.contains("/file/seg.ts")
-                && !abs_url_str.contains(".ts");
+            // Route nested playlists back through our proxy so they are
+            // fetched with the session's headers; everything else is the
+            // player's business and is passed through untouched.
+            //
+            // Only same-origin playlists are proxied. An absolute URL on
+            // another host is emitted verbatim: the proxy attaches the
+            // capture session's cookies, and those belong to this origin
+            // alone.
+            let is_playlist_file = url::Url::parse(&abs_url_str)
+                .map(|parsed| is_playlist_url(&parsed) && same_origin_urls(&base_url, &parsed))
+                .unwrap_or(false);
 
             if is_playlist_file {
                 let encoded_remote = percent_encoding::utf8_percent_encode(
@@ -524,13 +439,8 @@ pub(super) fn rewrite_playlist_to_absolute(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn test_extract_token_parses_query() {
-        assert_eq!(extract_token("/live.m3u8?token=abc"), Some("abc"));
-        assert_eq!(extract_token("/live.m3u8?x=1&token=abc"), Some("abc"));
-        assert_eq!(extract_token("/live.m3u8"), None);
-    }
+    use std::io::{Read, Write};
+    use std::thread;
 
     #[test]
     fn rewrite_playlist_appends_token_to_segments() {
@@ -590,6 +500,396 @@ mod tests {
         assert_eq!(
             lines[5],
             "http://127.0.0.1:8080/proxy_playlist.m3u8?token=abc&remote_url=https%3A%2F%2Fmanifest%2Egooglevideo%2Ecom%2Fapi%2Fmanifest%2Fhls%5Fplaylist%2Fsgoap%2Fgir%253Dyes%253Bitag%253D140%2Fplaylist%2Fsub%5Fvariant%2Em3u8"
+        );
+    }
+
+    // ── Request-path confinement (end to end over a real socket) ────────
+    //
+    // These drive `start_hls_server` itself rather than a helper, because the
+    // bug being pinned lived in the request handler: it joined the client path
+    // onto the serving directory and then "checked" it with
+    // `Path::starts_with`, which is lexical and never resolves `..`. Every
+    // traversal passed. See `utils::path::resolve_within`.
+
+    /// Send one raw request line and return the whole response, or `None` when
+    /// nothing is listening yet (the readiness probe polls through this).
+    fn try_request(port: u16, raw_path: &str) -> Option<String> {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
+        stream
+            .write_all(format!("GET {raw_path} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").as_bytes())
+            .ok()?;
+        stream.flush().ok()?;
+        let mut response = Vec::new();
+        // The handler always closes after responding, so read to EOF.
+        let _ = stream.read_to_end(&mut response);
+        Some(String::from_utf8_lossy(&response).into_owned())
+    }
+
+    /// Same, for assertions — by then the server is known to be up.
+    fn request(port: u16, raw_path: &str) -> String {
+        try_request(port, raw_path).expect("test server should be listening")
+    }
+
+    /// The response's status line.
+    fn request_status(port: u16, raw_path: &str) -> String {
+        request(port, raw_path)
+            .lines()
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_string()
+    }
+
+    struct TestServer {
+        port: u16,
+        dir: tempfile::TempDir,
+        shutdown: Arc<Mutex<bool>>,
+    }
+
+    impl Drop for TestServer {
+        fn drop(&mut self) {
+            if let Ok(mut flag) = self.shutdown.lock() {
+                *flag = true;
+            }
+        }
+    }
+
+    /// Start a server on a free port and hand back a handle that shuts it down
+    /// on drop.
+    ///
+    /// `start_hls_server` takes a port number rather than a bound listener, so
+    /// the port has to be probed and released before it can be handed over —
+    /// and under `cargo test`'s parallelism another test can take it in that
+    /// gap, leaving our server unbound and our requests answered by whoever
+    /// won. Rather than assert against a stranger's responses, each attempt
+    /// writes a marker unique to this server and only accepts the port once a
+    /// probe reads that marker back. (The same probe-then-release race exists
+    /// in `find_available_port`; here it only costs a retry.)
+    fn spawn_test_server(token: Option<&str>) -> TestServer {
+        spawn_test_server_with_proxy(token, None)
+    }
+
+    /// Same, with the capture session's proxy parameters published — the
+    /// state the credential-forwarding tests need.
+    fn spawn_test_server_with_proxy(token: Option<&str>, proxy: Option<ProxyParams>) -> TestServer {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join("seg00001.ts"), b"segment-bytes").expect("write segment");
+        // The tempdir name is unique per server, so a probe that reads this
+        // back proves we are talking to our own listener and not to another
+        // test's server that won the port.
+        let marker = format!(
+            "probe-{}",
+            dir.path().file_name().unwrap_or_default().to_string_lossy()
+        );
+        std::fs::write(dir.path().join("probe.ts"), marker.as_bytes()).expect("write probe");
+
+        let shutdown = Arc::new(Mutex::new(false));
+        let probe_token = token.unwrap_or_default().to_string();
+
+        for _ in 0..20 {
+            let listener = TcpListener::bind("127.0.0.1:0").expect("probe port");
+            let port = listener.local_addr().expect("addr").port();
+            drop(listener);
+
+            start_hls_server(
+                port,
+                dir.path().to_path_buf(),
+                Arc::clone(&shutdown),
+                Arc::new(Mutex::new(token.map(str::to_string))),
+                Arc::new(Mutex::new(proxy.clone())),
+            );
+
+            // The listener binds on a spawned thread. Confirm the server that
+            // answers on this port is ours by reading back our own marker —
+            // for the no-token case a 401 is the only proof available, since
+            // that server refuses to serve anything.
+            for _ in 0..100 {
+                let Some(response) = try_request(port, &format!("/probe.ts?token={probe_token}"))
+                else {
+                    // Nothing listening yet — the bind happens on a spawned
+                    // thread. Keep polling this port.
+                    thread::sleep(Duration::from_millis(10));
+                    continue;
+                };
+                let ours = if token.is_some() {
+                    response.contains(&marker)
+                } else {
+                    response.starts_with("HTTP/1.1 401")
+                };
+                if ours {
+                    return TestServer {
+                        port,
+                        dir,
+                        shutdown,
+                    };
+                }
+                if !response.is_empty() {
+                    // Someone else won this port; take a new one.
+                    break;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+
+        panic!("could not obtain a port for the test HLS server");
+    }
+
+    // ── Credential forwarding and SSRF ──────────────────────────────────
+    //
+    // `ProxyParams.headers` carries what the Web Player harvested from the
+    // page the user was logged into, session cookies included. The proxy used
+    // to fetch whichever URL its query string named and attach those headers
+    // to it, so a playlist line pointing at an attacker's host collected the
+    // victim's cookie — and the same freedom made the endpoint a general SSRF
+    // primitive.
+
+    fn session_params(port: u16, token: &str) -> ProxyParams {
+        let mut headers = HashMap::new();
+        headers.insert("Cookie".to_string(), "SID=super-secret-session".to_string());
+        ProxyParams {
+            remote_url: "https://stream.example/live/index.m3u8".to_string(),
+            headers,
+            port,
+            token: token.to_string(),
+        }
+    }
+
+    #[test]
+    fn refuses_to_fetch_a_playlist_off_the_session_origin() {
+        // A listener standing in for the attacker's host. If the proxy fetches
+        // it, it accepts a connection; the test asserts it never does.
+        let attacker = TcpListener::bind("127.0.0.1:0").expect("attacker listener");
+        attacker.set_nonblocking(true).expect("nonblocking");
+        let attacker_port = attacker.local_addr().expect("addr").port();
+
+        let server = spawn_test_server_with_proxy(Some("t0ken"), Some(session_params(0, "t0ken")));
+        let target = format!("http://127.0.0.1:{attacker_port}/steal.m3u8");
+        let encoded =
+            percent_encoding::utf8_percent_encode(&target, percent_encoding::NON_ALPHANUMERIC)
+                .to_string();
+
+        let status = request_status(
+            server.port,
+            &format!("/proxy_playlist.m3u8?token=t0ken&remote_url={encoded}"),
+        );
+        assert_eq!(
+            status, "HTTP/1.1 403 Forbidden",
+            "a playlist outside the capture session's origin must be refused"
+        );
+
+        // Give a would-be fetch time to land before concluding it never came.
+        thread::sleep(Duration::from_millis(200));
+        assert!(
+            attacker.accept().is_err(),
+            "the proxy connected to the attacker's host — credentials would have gone with it"
+        );
+    }
+
+    #[test]
+    fn a_redirect_off_the_session_origin_is_not_followed() {
+        // The origin check on the requested URL is not enough on its own:
+        // reqwest follows ten redirects by default, so an on-origin playlist
+        // that 302s to an internal address would still be fetched and its
+        // body returned. Two listeners stand in for the two hops.
+        let redirector = TcpListener::bind("127.0.0.1:0").expect("redirector");
+        let redirector_port = redirector.local_addr().expect("addr").port();
+        let internal = TcpListener::bind("127.0.0.1:0").expect("internal service");
+        internal.set_nonblocking(true).expect("nonblocking");
+        let internal_port = internal.local_addr().expect("addr").port();
+
+        // The first hop answers 302 to the "internal" host, which differs by
+        // port — enough for `same_origin`, which compares scheme, host and
+        // port.
+        thread::spawn(move || {
+            if let Ok((mut stream, _)) = redirector.accept() {
+                let mut scratch = [0u8; 1024];
+                let _ = stream.read(&mut scratch);
+                let _ = stream.write_all(
+                    format!(
+                        "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{internal_port}/secret.m3u8\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    )
+                    .as_bytes(),
+                );
+            }
+        });
+
+        let session = format!("http://127.0.0.1:{redirector_port}/live/index.m3u8");
+        let mut params = session_params(0, "t0ken");
+        params.remote_url = session.clone();
+        let server = spawn_test_server_with_proxy(Some("t0ken"), Some(params));
+
+        let encoded =
+            percent_encoding::utf8_percent_encode(&session, percent_encoding::NON_ALPHANUMERIC)
+                .to_string();
+        let _ = try_request(
+            server.port,
+            &format!("/proxy_playlist.m3u8?token=t0ken&remote_url={encoded}"),
+        );
+
+        thread::sleep(Duration::from_millis(300));
+        assert!(
+            internal.accept().is_err(),
+            "the proxy followed a redirect off the session's origin"
+        );
+    }
+
+    #[test]
+    fn off_origin_playlists_are_passed_through_rather_than_proxied() {
+        // The rewriter is the other half of the same control: a playlist line
+        // naming another host must reach the player as itself, never as a
+        // local proxy URL that would be fetched with the session's cookies.
+        let playlist = concat!(
+            "#EXTM3U\n",
+            "#EXTINF:5.000,\n",
+            "variant.m3u8\n",
+            "#EXTINF:5.000,\n",
+            "https://evil.example/steal.m3u8\n",
+        );
+        let rewritten = rewrite_playlist_to_absolute(
+            playlist,
+            "https://stream.example/live/index.m3u8",
+            8080,
+            "tok",
+        );
+        let lines: Vec<&str> = rewritten.lines().collect();
+
+        assert!(
+            lines[2].starts_with("http://127.0.0.1:8080/proxy_playlist.m3u8"),
+            "a same-origin variant is still proxied: {}",
+            lines[2]
+        );
+        assert_eq!(
+            lines[4], "https://evil.example/steal.m3u8",
+            "an off-origin playlist must be passed through verbatim"
+        );
+    }
+
+    #[test]
+    fn same_origin_compares_scheme_host_and_port() {
+        let session = "https://stream.example/live/index.m3u8";
+        assert!(same_origin(session, "https://stream.example/live/v2.m3u8"));
+        assert!(same_origin(
+            session,
+            "https://stream.example:443/other.m3u8"
+        ));
+
+        assert!(!same_origin(session, "https://evil.example/x.m3u8"));
+        // A sibling CDN host is still a different host, and cookies are
+        // host-scoped.
+        assert!(!same_origin(session, "https://cdn.stream.example/x.m3u8"));
+        // No cleartext downgrade, no port hop.
+        assert!(!same_origin(session, "http://stream.example/x.m3u8"));
+        assert!(!same_origin(session, "https://stream.example:8443/x.m3u8"));
+        assert!(!same_origin(session, "not a url"));
+    }
+
+    #[test]
+    fn playlists_are_classified_by_the_path_extension() {
+        let is_playlist = |url: &str| is_playlist_url(&url::Url::parse(url).expect("url"));
+
+        assert!(is_playlist("https://h/live/index.m3u8"));
+        assert!(is_playlist("https://h/live/index.M3U8"));
+        assert!(is_playlist("https://h/live/index.m3u8?token=abc"));
+        // YouTube's extensionless manifest endpoint, the one documented
+        // exception the substring rule existed for.
+        assert!(is_playlist(
+            "https://manifest.googlevideo.com/api/manifest/hls_playlist/expire/123/"
+        ));
+
+        // A segment whose path embeds `.m3u8` — the case that made the old
+        // `contains(".m3u8")` rule need two negative probes to walk back.
+        assert!(!is_playlist(
+            "https://h/videoplayback/index.m3u8/sq/722/goap/lmt=1/file/seg.ts"
+        ));
+        assert!(!is_playlist("https://h/live/seg00001.ts"));
+        assert!(!is_playlist("https://h/live/init.mp4"));
+    }
+
+    #[test]
+    fn serves_a_segment_inside_the_serving_directory() {
+        let server = spawn_test_server(Some("t0ken"));
+        let response = request(server.port, "/seg00001.ts?token=t0ken");
+        assert!(
+            response.starts_with("HTTP/1.1 200 OK"),
+            "a normal segment request must still be served, got: {:?}",
+            response.lines().next()
+        );
+        assert!(
+            response.ends_with("segment-bytes"),
+            "the served body must be the file inside the serving directory"
+        );
+    }
+
+    #[test]
+    fn rejects_a_traversal_out_of_the_serving_directory() {
+        let server = spawn_test_server(Some("t0ken"));
+        let outside = server
+            .dir
+            .path()
+            .parent()
+            .unwrap()
+            .join("hls_escape_probe.txt");
+        std::fs::write(&outside, b"must-not-be-served").expect("write probe");
+
+        let status = request_status(server.port, "/../hls_escape_probe.txt?token=t0ken");
+        let _ = std::fs::remove_file(&outside);
+
+        assert_eq!(
+            status, "HTTP/1.1 403 Forbidden",
+            "`dir.join(\"..\")` still `starts_with(dir)`, so a lexical guard would serve this"
+        );
+    }
+
+    #[test]
+    fn rejects_a_deep_traversal_to_a_system_file() {
+        let server = spawn_test_server(Some("t0ken"));
+        assert_eq!(
+            request_status(server.port, "/../../../../../../etc/passwd?token=t0ken"),
+            "HTTP/1.1 403 Forbidden"
+        );
+    }
+
+    #[test]
+    fn rejects_a_traversing_playlist_request() {
+        // `.m3u8` takes a different branch (read_to_string + rewrite), so it
+        // needs its own coverage.
+        let server = spawn_test_server(Some("t0ken"));
+        assert_eq!(
+            request_status(
+                server.port,
+                "/../../../../../../etc/passwd.m3u8?token=t0ken"
+            ),
+            "HTTP/1.1 403 Forbidden"
+        );
+    }
+
+    #[test]
+    fn rejects_a_missing_segment_as_not_found() {
+        let server = spawn_test_server(Some("t0ken"));
+        assert_eq!(
+            request_status(server.port, "/seg99999.ts?token=t0ken"),
+            "HTTP/1.1 404 Not Found",
+            "a path inside the root that does not exist must not read as Forbidden"
+        );
+    }
+
+    #[test]
+    fn rejects_a_wrong_token() {
+        let server = spawn_test_server(Some("t0ken"));
+        assert_eq!(
+            request_status(server.port, "/seg00001.ts?token=wrong"),
+            "HTTP/1.1 401 Unauthorized"
+        );
+    }
+
+    #[test]
+    fn rejects_every_request_when_no_token_is_set() {
+        // Teardown clears the token a few statements before it raises the
+        // shutdown flag; that window must refuse rather than serve openly.
+        let server = spawn_test_server(None);
+        assert_eq!(
+            request_status(server.port, "/seg00001.ts"),
+            "HTTP/1.1 401 Unauthorized"
         );
     }
 }

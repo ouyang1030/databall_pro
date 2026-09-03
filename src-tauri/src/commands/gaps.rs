@@ -1,17 +1,20 @@
+use crate::commands::blocking;
 use crate::db::DuckDb;
 use crate::error::{AppError, AppResult};
 use crate::models::{GapInterval, GapType};
-use tauri::{State, Window};
+use tauri::AppHandle;
 
+/// Gap detection reads every frame timestamp in the dataset, so it runs off
+/// the async runtime — see `commands/blocking.rs`.
 #[tauri::command]
 #[specta::specta]
-pub async fn detect_data_gaps(
-    _window: Window,
-    project_db: State<'_, DuckDb>,
-    project_id: String,
-) -> AppResult<Vec<GapInterval>> {
-    log::info!("Starting gap detection for project: {}", project_id);
-    let Some(dataset_id) = project_db.active_provider_dataset_id(&project_id)? else {
+pub async fn detect_data_gaps(app: AppHandle, project_id: String) -> AppResult<Vec<GapInterval>> {
+    blocking::with(app, move |db: &DuckDb| detect_gaps(db, &project_id)).await
+}
+
+fn detect_gaps(project_db: &DuckDb, project_id: &str) -> AppResult<Vec<GapInterval>> {
+    log::info!("Starting gap detection for project: {project_id}");
+    let Some(dataset_id) = project_db.active_provider_dataset_id(project_id)? else {
         return Ok(Vec::new());
     };
     // 1. Check if gaps already exist in DB
@@ -22,7 +25,7 @@ pub async fn detect_data_gaps(
             .map_err(|e| crate::error::AppError::Database(e.to_string()))?;
 
         let existing_rows = stmt
-            .query_map([&project_id], |row| {
+            .query_map([project_id], |row| {
                 Ok((
                     row.get::<_, f64>(0)?,
                     row.get::<_, f64>(1)?,
@@ -113,7 +116,7 @@ pub async fn detect_data_gaps(
 
     // 2. Persist to DB if new
     if should_persist && !gaps.is_empty() {
-        project_db.insert_data_gaps(&project_id, &gaps)?;
+        project_db.insert_data_gaps(project_id, &gaps)?;
     }
 
     Ok(gaps)

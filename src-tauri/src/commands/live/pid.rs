@@ -12,12 +12,13 @@ use std::sync::atomic::AtomicI32;
 ///
 /// Exported with `#[no_mangle]` so the vendored `tao`'s
 /// `applicationWillTerminate` callback can read it directly (see
-/// `vendor/tao/src/platform_impl/macos/app_delegate.rs`) and SIGKILL the
-/// child BEFORE AppKit reaches `exit()`. The atexit path is also wired
-/// below as a secondary safety net — in practice, some macOS termination
-/// paths skip atexit entirely (Cocoa's `_exit` fallback under shutdown
-/// pressure), so the `applicationWillTerminate` hook is what reliably
-/// releases the camera on Cmd+Q.
+/// `vendor/tao/src/platform_impl/macos/app_delegate.rs`) and SIGTERM the
+/// child BEFORE AppKit reaches `exit()` — SIGTERM, not SIGKILL, for the
+/// reason spelled out on `kill_ffmpeg_on_exit` below. The atexit path is
+/// also wired below as a secondary safety net — in practice, some macOS
+/// termination paths skip atexit entirely (Cocoa's `_exit` fallback under
+/// shutdown pressure), so the `applicationWillTerminate` hook is what
+/// reliably releases the camera on Cmd+Q.
 ///
 /// Type is `AtomicI32` for lock-free access from signal-safe contexts;
 /// repr matches C `int32_t`, so the extern declaration on the tao side
@@ -29,7 +30,11 @@ pub static DBP_FFMPEG_PID: AtomicI32 = AtomicI32::new(0);
 /// preview before the user commits to a capture), or 0 if none. Tracked
 /// separately from `DBP_FFMPEG_PID` so the preview pipeline can run
 /// alongside an in-progress recording without either kill stomping on
-/// the other. Same atexit / `applicationWillTerminate` cleanup applies.
+/// the other. Same atexit / `applicationWillTerminate` cleanup applies —
+/// the tao hook must list this static alongside `DBP_FFMPEG_PID`, or a
+/// Cmd+Q with only a preview running leaks the child (window close and
+/// `RunEvent::ExitRequested` stop it by other means; Cmd+Q reaches
+/// neither).
 #[no_mangle]
 pub static DBP_PREVIEW_PID: AtomicI32 = AtomicI32::new(0);
 

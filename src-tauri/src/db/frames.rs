@@ -126,6 +126,66 @@ pub(super) fn active_provider_tactical_scale(
     ))
 }
 
+/// Turn the roster's `side` column into the resolved side carried on the wire.
+///
+/// The column is `NULL` when a dataset has no roster row for the team, which
+/// stays `None`: "this dataset never said" is a different answer from "away",
+/// and only one of them is safe to draw.
+fn resolve_team_side(
+    roster_side: Option<String>,
+    team_label: &str,
+) -> Option<crate::models::TeamSide> {
+    if let Some(side) = roster_side
+        .as_deref()
+        .and_then(crate::models::TeamSide::from_roster)
+    {
+        return Some(side);
+    }
+    // The roster is the authority, but it can be silent: the join misses when
+    // a dataset has no `provider_teams` row for a team, and the column can be
+    // empty. Falling through to `None` there is not neutral — the frontend
+    // renders `null` as "not home", so both teams would draw in the away
+    // colour and the home formation would come out empty.
+    //
+    // So a team whose id *is* the word `home` or `away` still resolves. This
+    // is exact matching, not the substring rule this replaced: "Home United"
+    // does not become home, which was the whole point. It only fires when no
+    // authoritative answer exists, and it agrees with the
+    // `COALESCE(NULLIF(side, ''), team_id)` label the same queries select.
+    crate::models::TeamSide::from_roster(team_label)
+}
+
+/// The dataset's team-id → side map, straight from the roster.
+///
+/// Queries that read `provider_tracking_frames` without joining the roster
+/// (the metrics aggregates, which group by the raw team id) resolve their
+/// sides through this instead of pattern-matching the id.
+pub(super) fn roster_sides(
+    conn: &Connection,
+    project_id: &str,
+    dataset_id: &str,
+) -> AppResult<std::collections::HashMap<String, crate::models::TeamSide>> {
+    let mut statement = conn
+        .prepare(
+            "SELECT team_id, side FROM provider_teams
+              WHERE project_id = ? AND dataset_id = ?",
+        )
+        .map_err(|error| AppError::Database(error.to_string()))?;
+    let rows = statement
+        .query_map(duckdb::params![project_id, dataset_id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+        })
+        .map_err(|error| AppError::Database(error.to_string()))?;
+    let mut sides = std::collections::HashMap::new();
+    for row in rows {
+        let (team_id, side) = row.map_err(|error| AppError::Database(error.to_string()))?;
+        if let Some(side) = resolve_team_side(side, &team_id) {
+            sides.insert(team_id, side);
+        }
+    }
+    Ok(sides)
+}
+
 pub(super) fn project_tactical_coordinate(x: f64, y: f64, scale: (f64, f64)) -> (f64, f64) {
     (x * scale.0, y * scale.1)
 }
@@ -216,6 +276,7 @@ impl DuckDb {
                 r#"
                 SELECT tracking.player_id,
                        COALESCE(NULLIF(team.side, ''), tracking.team_id) AS team_side,
+                       team.side AS roster_side,
                        tracking.x, tracking.y
                 FROM provider_tracking_frames AS tracking
                 LEFT JOIN provider_teams AS team
@@ -232,10 +293,14 @@ impl DuckDb {
                 [&project_id as &dyn duckdb::ToSql, &dataset_id, &frame_id],
                 |row| {
                     let (x, y) =
-                        project_tactical_coordinate(row.get(2)?, row.get(3)?, tactical_scale);
+                        project_tactical_coordinate(row.get(3)?, row.get(4)?, tactical_scale);
                     Ok(crate::models::PlayerPosition {
                         player_id: row.get(0)?,
                         team_id: row.get(1)?,
+                        side: resolve_team_side(
+                            row.get::<_, Option<String>>(2)?,
+                            &row.get::<_, String>(1)?,
+                        ),
                         x,
                         y,
                     })
@@ -402,7 +467,8 @@ impl DuckDb {
             let mut statement = conn
                 .prepare(
                     "SELECT DISTINCT tracking.player_id,
-                            COALESCE(NULLIF(team.side, ''), tracking.team_id) AS team_side
+                            COALESCE(NULLIF(team.side, ''), tracking.team_id) AS team_side,
+                            team.side AS roster_side
                        FROM provider_tracking_frames AS tracking
                        LEFT JOIN provider_teams AS team
                          ON team.project_id = tracking.project_id
@@ -417,6 +483,10 @@ impl DuckDb {
                     Ok(crate::models::TrackedPlayer {
                         player_id: row.get(0)?,
                         team_id: row.get(1)?,
+                        side: resolve_team_side(
+                            row.get::<_, Option<String>>(2)?,
+                            &row.get::<_, String>(1)?,
+                        ),
                     })
                 })
                 .map_err(|error| AppError::Database(error.to_string()))?;
@@ -566,11 +636,19 @@ impl DuckDb {
         } else {
             team_labels
         };
-        let is_home = |team_id: &str| {
-            let normalized = team_id.to_lowercase();
-            normalized.contains("home") || team_id == "0"
-        };
-        let home_team = team_labels.iter().find(|team_id| is_home(team_id)).cloned();
+        // `team_labels` is `COALESCE(side, team_id)`, so a dataset with a roster
+        // hands us the resolved side and this reads it rather than pattern
+        // matching an id. One without a roster has no authoritative answer at
+        // all, and the positional fallback below then runs against whichever
+        // label sorted first — the same two teams, possibly swapped, which is
+        // strictly better than confidently mislabelling on a substring.
+        let home_team = team_labels
+            .iter()
+            .find(|label| {
+                crate::models::TeamSide::from_roster(label) == Some(crate::models::TeamSide::Home)
+            })
+            .or_else(|| team_labels.first())
+            .cloned();
         let away_team = team_labels
             .iter()
             .find(|team_id| Some(*team_id) != home_team.as_ref())
@@ -725,6 +803,7 @@ fn collect_tracking_frames(
         SELECT tracking.frame_id, tracking.timestamp_ms,
                tracking.player_id,
                COALESCE(NULLIF(team.side, ''), tracking.team_id) AS team_side,
+               team.side AS roster_side,
                tracking.x, tracking.y
         FROM provider_tracking_frames AS tracking
         LEFT JOIN provider_teams AS team
@@ -758,10 +837,14 @@ fn collect_tracking_frames(
             .query_map(params.as_slice(), |row| {
                 let frame_id: i32 = row.get(0)?;
                 let timestamp_ms: i64 = row.get(1)?;
-                let (x, y) = project_tactical_coordinate(row.get(4)?, row.get(5)?, tactical_scale);
+                let (x, y) = project_tactical_coordinate(row.get(5)?, row.get(6)?, tactical_scale);
                 let player = crate::models::PlayerPosition {
                     player_id: row.get(2)?,
                     team_id: row.get(3)?,
+                    side: resolve_team_side(
+                        row.get::<_, Option<String>>(4)?,
+                        &row.get::<_, String>(3)?,
+                    ),
                     x,
                     y,
                 };

@@ -34,6 +34,7 @@ import {
 } from '@/components/ui/context-menu'
 import { useTrackingStore } from '@/shared/stores/trackingStore'
 import { commands, type TrackedPlayerPoint } from '@/shared/types'
+import type { TeamSide } from '@/shared/types/tracking'
 import { AlertCircle, Flame, Copy, Download } from 'lucide-react'
 import { computeKDE } from '../utils/kde'
 import { toast } from 'sonner'
@@ -65,6 +66,8 @@ const EMPTY_TRACK: TrackedPlayerPoint[] = []
 
 const KDE_GRID_W = 210 // density grid resolution
 const KDE_GRID_H = 136
+/** How long the bandwidth slider must settle before the heatmap re-renders. */
+const BANDWIDTH_DEBOUNCE_MS = 80
 
 interface PlayerHeatmapDialogProps {
   open: boolean
@@ -90,6 +93,21 @@ export function PlayerHeatmapDialog({
   // UI state
   const [selectedPlayer, setSelectedPlayer] = useState<string>('none')
   const [bandwidth, setBandwidth] = useState<number>(3)
+  // The slider's value drives the label immediately; the estimate follows it
+  // one debounce interval later. Dragging emits a value per pointer move, and
+  // even the separable KDE plus the canvas repaint is more work than a drag
+  // should schedule per frame — this collapses a drag into a single redraw
+  // once the pointer settles.
+  const [renderBandwidth, setRenderBandwidth] = useState<number>(3)
+
+  useEffect(() => {
+    if (renderBandwidth === bandwidth) return
+    const timer = setTimeout(
+      () => setRenderBandwidth(bandwidth),
+      BANDWIDTH_DEBOUNCE_MS
+    )
+    return () => clearTimeout(timer)
+  }, [bandwidth, renderBandwidth])
   // Keyed by selection so switching player derives an empty track during
   // render instead of clearing state from inside the effect.
   const [trackCache, setTrackCache] = useState<{
@@ -138,7 +156,12 @@ export function PlayerHeatmapDialog({
   const playerList = (() => {
     const map = new Map<
       string,
-      { playerId: string; teamId: string; displayName: string }
+      {
+        playerId: string
+        teamId: string
+        side: TeamSide | null
+        displayName: string
+      }
     >()
     for (const player of trackedPlayers) {
       const key = `${player.teamId}__${player.playerId}`
@@ -146,6 +169,7 @@ export function PlayerHeatmapDialog({
         map.set(key, {
           playerId: player.playerId,
           teamId: player.teamId,
+          side: player.side,
           displayName: providerPlayerLabel(providerAnalysis, player.playerId),
         })
     }
@@ -159,7 +183,7 @@ export function PlayerHeatmapDialog({
 
   // useMemo / useCallback retained: `isHome` is referenced by the
   // metrics-rendering effect's deps below, and React Compiler can only
-  // preserve memoization here if the dep chain (teamIds → homeTeamId →
+  // preserve memoization here if the dep chain (playerList → homeTeamId →
   // isHome) is itself memoised. Removing any of these wrappers makes
   // Compiler bail out on the surrounding component with
   // `react-compiler/react-compiler`.
@@ -168,11 +192,13 @@ export function PlayerHeatmapDialog({
     [playerList]
   )
 
+  // The side arrives resolved from the provider roster. Falling back to the
+  // first team id only matters for a dataset that never attributed sides at
+  // all — and there the colour is arbitrary rather than wrong.
   const homeTeamId = useMemo(
     () =>
-      teamIds.find(id => id.toLowerCase().includes('home') || id === '0') ??
-      teamIds[0],
-    [teamIds]
+      playerList.find(player => player.side === 'home')?.teamId ?? teamIds[0],
+    [playerList, teamIds]
   )
 
   const isHome = useCallback(
@@ -306,7 +332,7 @@ export function PlayerHeatmapDialog({
           PITCH_H,
           KDE_GRID_W,
           KDE_GRID_H,
-          bandwidth
+          renderBandwidth
         )
 
         if (kde.max > 0) {
@@ -421,7 +447,7 @@ export function PlayerHeatmapDialog({
       }
     }) // end requestAnimationFrame
     return () => cancelAnimationFrame(raf)
-  }, [open, selectedPlayer, playerPoints, bandwidth, isHome, t])
+  }, [open, selectedPlayer, playerPoints, renderBandwidth, isHome, t])
 
   // ── Export helpers ─────────────────────────────────────────────────────────
 
@@ -625,7 +651,9 @@ export function PlayerHeatmapDialog({
                 {t('analysis.heatmap.infoPts', {
                   pts: playerPoints.length.toLocaleString(),
                 })}{' '}
-                · σ = {bandwidth.toFixed(1)}m ·{' '}
+                {/* The caption describes the drawn image, so it follows the
+                    debounced value rather than the slider's live one. */}
+                · σ = {renderBandwidth.toFixed(1)}m ·{' '}
                 {t('analysis.heatmap.infoGrid', {
                   w: KDE_GRID_W,
                   h: KDE_GRID_H,

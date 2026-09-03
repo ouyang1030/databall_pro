@@ -4,7 +4,9 @@
 //! body of `db::provider::tests` — `super` is the provider DB module.
 
 use super::*;
-use crate::models::{BallPosition, CanonicalEventType, ProviderPlayerSample, RawProviderEvent};
+use crate::models::{
+    BallPosition, CanonicalEventType, ProviderPlayerSample, RawProviderEvent, TeamSide,
+};
 use crate::parsers::provider::{
     detect_provider_bundle, merge_provider_game_identities, parse_provider_events,
     parse_provider_metadata, stream_provider_tracking,
@@ -427,6 +429,200 @@ fn tracked_players_and_tracks_serve_the_analysis_dialogs() {
         .player_track("project", &players[0].team_id, "missing")
         .unwrap()
         .is_empty());
+}
+
+/// A dataset whose team ids say the opposite of the roster: the team playing
+/// away is called `Home United`, the team playing at home is `FC Away`.
+///
+/// This is the case the deleted heuristics got wrong. `teamSide.ts` and
+/// `db/frames.rs`'s `is_home` both classified by substring, so both would call
+/// `Home United` the home team — drawing it in the home colour, grouping it
+/// into the home formation and pointing marking at the wrong goal for the
+/// whole match.
+fn dataset_with_misleading_team_ids() -> DuckDb {
+    let db = DuckDb::new();
+    db.connect(":memory:").unwrap();
+    db.init_schema().unwrap();
+    db.begin_provider_dataset(NewProviderDataset {
+        project_id: "project",
+        dataset_id: "dataset",
+        kind: ProviderBundleKind::CanonicalCsv,
+        match_id: None,
+        frame_rate: 10.0,
+        archive_path: "sources.zip",
+        manifest_json: "{}",
+    })
+    .unwrap();
+    db.insert_provider_metadata(
+        "project",
+        "dataset",
+        &[
+            ProviderTeamMetadata {
+                team_id: "Home United".to_string(),
+                side: "away".to_string(),
+                name: Some("Home United".to_string()),
+            },
+            ProviderTeamMetadata {
+                team_id: "FC Away".to_string(),
+                side: "home".to_string(),
+                name: Some("FC Away".to_string()),
+            },
+        ],
+        &[],
+    )
+    .unwrap();
+
+    let mut sample = frame(0, 0);
+    sample.players = vec![
+        ProviderPlayerSample {
+            player_id: "visitor-9".to_string(),
+            team_id: "Home United".to_string(),
+            jersey: Some(9),
+            is_goalkeeper: false,
+            x: 1.0,
+            y: 2.0,
+        },
+        ProviderPlayerSample {
+            player_id: "host-9".to_string(),
+            team_id: "FC Away".to_string(),
+            jersey: Some(9),
+            is_goalkeeper: false,
+            x: -1.0,
+            y: -2.0,
+        },
+    ];
+    db.append_provider_frames("project", "dataset", &[sample])
+        .unwrap();
+    db.activate_provider_dataset(
+        "project",
+        "dataset",
+        ProviderBundleKind::CanonicalCsv,
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+    db
+}
+
+#[test]
+fn player_sides_come_from_the_roster_not_from_the_team_id() {
+    let db = dataset_with_misleading_team_ids();
+
+    let frame = db
+        .get_frame_at_timestamp("project", 0.0)
+        .unwrap()
+        .expect("the dataset has a frame at t=0");
+    let side_of = |player_id: &str| {
+        frame
+            .players
+            .iter()
+            .find(|player| player.player_id == player_id)
+            .expect("player is in the frame")
+            .side
+    };
+    assert_eq!(side_of("visitor-9"), Some(TeamSide::Away));
+    assert_eq!(side_of("host-9"), Some(TeamSide::Home));
+
+    // The bulk read assembles frames through a different query; it must agree.
+    let windowed = db
+        .get_tracking_window("project", 0.0, 1.0)
+        .unwrap()
+        .frames
+        .into_iter()
+        .next()
+        .expect("the window covers the only frame");
+    for player in &windowed.players {
+        assert_eq!(
+            player.side,
+            side_of(&player.player_id),
+            "the windowed read disagreed with the single-frame read for {}",
+            player.player_id
+        );
+    }
+
+    // And so must the player list the analysis dialogs group by.
+    let players = db.tracked_players("project").unwrap();
+    for player in &players {
+        assert_eq!(player.side, side_of(&player.player_id));
+    }
+}
+
+#[test]
+fn a_team_the_roster_does_not_list_falls_back_to_its_own_id() {
+    // The roster is the authority, but the join misses when a dataset has no
+    // `provider_teams` row for a team. `None` is not a safe answer there: the
+    // frontend renders it as "not home", so both teams would draw in the away
+    // colour and the home formation would be empty — which is what the
+    // deleted `isHomeTeamId` was covering.
+    let db = DuckDb::new();
+    db.connect(":memory:").unwrap();
+    db.init_schema().unwrap();
+    db.begin_provider_dataset(NewProviderDataset {
+        project_id: "project",
+        dataset_id: "dataset",
+        kind: ProviderBundleKind::CanonicalCsv,
+        match_id: None,
+        frame_rate: 10.0,
+        archive_path: "sources.zip",
+        manifest_json: "{}",
+    })
+    .unwrap();
+    // No `insert_provider_metadata` call: the roster is empty on purpose.
+    let mut sample = frame(0, 0);
+    sample.players = vec![
+        ProviderPlayerSample {
+            player_id: "Home_9".to_string(),
+            team_id: "Home".to_string(),
+            jersey: Some(9),
+            is_goalkeeper: false,
+            x: 1.0,
+            y: 2.0,
+        },
+        ProviderPlayerSample {
+            player_id: "Away_9".to_string(),
+            team_id: "Away".to_string(),
+            jersey: Some(9),
+            is_goalkeeper: false,
+            x: -1.0,
+            y: -2.0,
+        },
+        // Exact matching, not the substring rule this replaced: a club whose
+        // id merely contains "Home" stays unattributed rather than being
+        // guessed onto a side.
+        ProviderPlayerSample {
+            player_id: "hu-7".to_string(),
+            team_id: "Home United".to_string(),
+            jersey: Some(7),
+            is_goalkeeper: false,
+            x: 3.0,
+            y: 4.0,
+        },
+    ];
+    db.append_provider_frames("project", "dataset", &[sample])
+        .unwrap();
+    db.activate_provider_dataset(
+        "project",
+        "dataset",
+        ProviderBundleKind::CanonicalCsv,
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+
+    let frame = db.get_frame_at_timestamp("project", 0.0).unwrap().unwrap();
+    let side_of = |player_id: &str| {
+        frame
+            .players
+            .iter()
+            .find(|player| player.player_id == player_id)
+            .expect("player is in the frame")
+            .side
+    };
+    assert_eq!(side_of("Home_9"), Some(TeamSide::Home));
+    assert_eq!(side_of("Away_9"), Some(TeamSide::Away));
+    // "Not attributed" stays distinct from "away": a dataset that never
+    // named this team must not have a side invented for it.
+    assert_eq!(side_of("hu-7"), None);
 }
 
 /// A period whose declared frame ids came from source line numbers, plus a

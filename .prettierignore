@@ -34,3 +34,6 @@ src-tauri/sidecar/databallpro-ai/.pytest_cache/
 # Untracked tooling artifacts (managed outside this repo's formatting policy)
 .agents/
 .codex/
+
+# ast-grep writes these; `ast-grep test --update-all` would undo any reformat.
+.ast-grep/test/__snapshots__/

@@ -6,6 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
+use crate::commands::blocking;
 use crate::commands::live::LiveStreamManager;
 use crate::db::{DuckDb, SqliteDb};
 use crate::error::{AppError, AppResult};
@@ -15,7 +16,7 @@ use crate::utils::path::{validate_parent_path, validate_path};
 /// Marker file name to identify research project folders
 const PROJECT_MARKER: &str = ".research-project";
 
-use tauri::State;
+use tauri::{AppHandle, Manager};
 
 /// Read the full Project record from the SQLite singleton, populating
 /// `project_dir` from the caller-provided path. Centralised because every
@@ -60,8 +61,29 @@ fn load_project(sqlite: &SqliteDb, project_dir: &Path) -> AppResult<Project> {
 #[tauri::command]
 #[specta::specta]
 pub async fn create_project(
-    duckdb: State<'_, DuckDb>,
-    sqlite: State<'_, SqliteDb>,
+    app: tauri::AppHandle,
+    input: CreateProjectInput,
+) -> AppResult<Project> {
+    // Creating a project runs schema migrations against two databases and
+    // writes to disk; none of it belongs on an async worker.
+    let handle = app.clone();
+    let project = crate::commands::blocking::run(app, move |app| {
+        create_project_blocking(&app.state::<DuckDb>(), &app.state::<SqliteDb>(), input)
+    })
+    .await?;
+
+    crate::commands::scope::grant_project_paths(
+        &handle,
+        Path::new(&project.project_dir),
+        Some(Path::new(&project.video_path)),
+    );
+
+    Ok(project)
+}
+
+fn create_project_blocking(
+    duckdb: &DuckDb,
+    sqlite: &SqliteDb,
     input: CreateProjectInput,
 ) -> AppResult<Project> {
     if input.name.trim().is_empty() {
@@ -138,11 +160,56 @@ pub async fn create_project(
 /// Open an existing project from a directory
 #[tauri::command]
 #[specta::specta]
-pub async fn open_project(
-    app: tauri::AppHandle,
-    duckdb: State<'_, DuckDb>,
-    sqlite: State<'_, SqliteDb>,
-    live: State<'_, LiveStreamManager>,
+pub async fn open_project(app: tauri::AppHandle, project_dir: String) -> AppResult<Project> {
+    // Everything up to the preferences write is blocking: two connections,
+    // two schema migrations and a metadata read. The preference update is
+    // async and stays on the runtime, after the handoff returns.
+    let handle = app.clone();
+    let project = crate::commands::blocking::run(app, move |app| {
+        open_project_blocking(
+            &app.state::<DuckDb>(),
+            &app.state::<SqliteDb>(),
+            &app.state::<LiveStreamManager>(),
+            project_dir,
+        )
+    })
+    .await?;
+
+    // Authorise the webview to read this project's media before anything
+    // tries to. Replaces the `**` asset-protocol wildcard the app used to
+    // ship; see `commands::scope`.
+    crate::commands::scope::grant_project_paths(
+        &handle,
+        Path::new(&project.project_dir),
+        Some(Path::new(&project.video_path)),
+    );
+
+    // Persisting the convenience "last project" pointer must not make an
+    // otherwise valid project fail to open, but failures remain observable.
+    use crate::commands::preferences::{load_preferences, save_preferences};
+    match load_preferences(handle.clone()).await {
+        Ok(mut prefs) => {
+            prefs.last_project_path = Some(project.project_dir.clone());
+            if let Err(error) = save_preferences(handle, prefs).await {
+                log::warn!("Failed to save last_project_path: {error}");
+            }
+        }
+        Err(error) => log::warn!("Failed to load preferences: {error}"),
+    }
+
+    log::info!(
+        "Opened project '{}' from {}",
+        project.name,
+        project.project_dir
+    );
+
+    Ok(project)
+}
+
+fn open_project_blocking(
+    duckdb: &DuckDb,
+    sqlite: &SqliteDb,
+    live: &LiveStreamManager,
     project_dir: String,
 ) -> AppResult<Project> {
     let project_dir = validate_path(&project_dir)?;
@@ -194,24 +261,8 @@ pub async fn open_project(
 
     // Load project metadata
     log::info!("Loading project metadata from SQLite...");
-    let project = load_project(&sqlite, &project_dir)?;
+    let project = load_project(sqlite, &project_dir)?;
     log::info!("Metadata loaded for project: {}", project.name);
-
-    // Persisting the convenience "last project" pointer must not make an
-    // otherwise valid project fail to open, but failures remain observable.
-    use crate::commands::preferences::{load_preferences, save_preferences};
-    match load_preferences(app.clone()).await {
-        Ok(mut prefs) => {
-            let project_dir_str = project_dir.to_string_lossy().to_string();
-            prefs.last_project_path = Some(project_dir_str.clone());
-            if let Err(error) = save_preferences(app, prefs).await {
-                log::warn!("Failed to save last_project_path: {error}");
-            }
-        }
-        Err(error) => log::warn!("Failed to load preferences: {error}"),
-    }
-
-    log::info!("Opened project '{}' from {:?}", project.name, project_dir);
 
     Ok(project)
 }
@@ -229,89 +280,101 @@ pub fn check_video_exists(video_path: String) -> bool {
 #[tauri::command]
 #[specta::specta]
 pub async fn update_project_video_path(
-    sqlite: State<'_, SqliteDb>,
+    app: AppHandle,
     project_dir: String,
     new_video_path: String,
 ) -> AppResult<Project> {
-    let project_dir = validate_path(&project_dir)?;
     let new_video_canonical = validate_path(&new_video_path)?;
-    let new_video_path = new_video_canonical.to_string_lossy().to_string();
+    // The relinked file is usually outside the project directory, so it needs
+    // its own grant before the webview asks the asset protocol for it. Done
+    // here rather than inside the handoff: a scope grant is cheap and belongs
+    // with the command, not with the database work.
+    crate::commands::scope::grant_media_file(&app, &new_video_canonical);
 
-    // Check for marker file
-    let marker_path = project_dir.join(PROJECT_MARKER);
-    if !marker_path.exists() {
-        return Err(AppError::Validation(
-            "Not a valid research project folder".into(),
-        ));
-    }
+    blocking::with(app, move |sqlite: &SqliteDb| {
+        let project_dir = validate_path(&project_dir)?;
+        let new_video_path = new_video_canonical.to_string_lossy().to_string();
 
-    // Sanity-check the SQLite path (the singleton should already be
-    // connected, but error out clearly if open_project was never called).
-    let sqlite_path = project_dir.join("project.sqlite");
-    let now = chrono_now();
+        // Check for marker file
+        let marker_path = project_dir.join(PROJECT_MARKER);
+        if !marker_path.exists() {
+            return Err(AppError::Validation(
+                "Not a valid research project folder".into(),
+            ));
+        }
 
-    // Update video path
-    sqlite.with_conn_at(&sqlite_path, |conn| {
-        conn.execute(
-            "UPDATE projects SET video_path = ?1, updated_at = ?2",
-            rusqlite::params![new_video_path, now],
-        )?;
-        Ok(())
-    })?;
+        // Sanity-check the SQLite path (the singleton should already be
+        // connected, but error out clearly if open_project was never called).
+        let sqlite_path = project_dir.join("project.sqlite");
+        let now = chrono_now();
 
-    let project = load_project(&sqlite, &project_dir)?;
+        // Update video path
+        sqlite.with_conn_at(&sqlite_path, |conn| {
+            conn.execute(
+                "UPDATE projects SET video_path = ?1, updated_at = ?2",
+                rusqlite::params![new_video_path, now],
+            )?;
+            Ok(())
+        })?;
 
-    log::info!(
-        "Updated video path for project '{}' to: {}",
-        project.name,
-        new_video_path
-    );
+        let project = load_project(sqlite, &project_dir)?;
 
-    Ok(project)
+        log::info!(
+            "Updated video path for project '{}' to: {}",
+            project.name,
+            new_video_path
+        );
+
+        Ok(project)
+    })
+    .await
 }
 
 /// Update the sync parameters (offset and drift rate) for a project
 #[tauri::command]
 #[specta::specta]
 pub async fn update_project_sync_offset(
-    sqlite: State<'_, SqliteDb>,
+    app: AppHandle,
     project_dir: String,
     offset_ms: f64,
     drift_rate: Option<f64>,
 ) -> AppResult<Project> {
-    let project_dir = validate_path(&project_dir)?;
+    blocking::with(app, move |sqlite: &SqliteDb| {
+        let project_dir = validate_path(&project_dir)?;
 
-    // Check for marker file
-    let marker_path = project_dir.join(PROJECT_MARKER);
-    if !marker_path.exists() {
-        return Err(AppError::Validation(
-            "Not a valid research project folder".into(),
-        ));
-    }
+        // Check for marker file
+        let marker_path = project_dir.join(PROJECT_MARKER);
+        if !marker_path.exists() {
+            return Err(AppError::Validation(
+                "Not a valid research project folder".into(),
+            ));
+        }
 
-    let sqlite_path = project_dir.join("project.sqlite");
-    let now = chrono_now();
-    let drift = drift_rate.unwrap_or(1.0);
+        let sqlite_path = project_dir.join("project.sqlite");
+        let now = chrono_now();
+        let drift = drift_rate.unwrap_or(1.0);
 
-    // Update sync offset and drift rate
-    sqlite.with_conn_at(&sqlite_path, |conn| {
-        conn.execute(
-            "UPDATE projects SET sync_offset_ms = ?1, drift_rate = ?2, updated_at = ?3",
-            rusqlite::params![offset_ms, drift, now],
-        )?;
-        Ok(())
-    })?;
+        // Update sync offset and drift rate
+        sqlite.with_conn_at(&sqlite_path, |conn| {
+            conn.execute(
+                "UPDATE projects SET sync_offset_ms = ?1, drift_rate = ?2, updated_at = ?3",
+                rusqlite::params![offset_ms, drift, now],
+            )?;
+            Ok(())
+        })?;
 
-    let project = load_project(&sqlite, &project_dir)?;
+        let project = load_project(sqlite, &project_dir)?;
 
-    log::info!(
-        "Updated sync params for project '{}': offset={}ms, drift={}",
-        project.name,
-        offset_ms,
-        drift
-    );
+        log::info!(
+            "Updated sync params for project '{}': offset={}ms, drift={}",
+            project.name,
+            offset_ms,
+            drift
+        );
 
-    Ok(project)
+        Ok(project)
+    })
+    .await
 }
 
 /// Update the project state (last video time, zoom)
@@ -320,53 +383,59 @@ pub async fn update_project_sync_offset(
 #[tauri::command]
 #[specta::specta]
 pub async fn update_project_state(
-    sqlite: State<'_, SqliteDb>,
+    app: AppHandle,
     project_dir: String,
     video_time: f64,
     zoom: f64,
 ) -> AppResult<()> {
-    let project_dir = validate_path(&project_dir)?;
+    blocking::with(app, move |sqlite: &SqliteDb| {
+        let project_dir = validate_path(&project_dir)?;
 
-    let sqlite_path = project_dir.join("project.sqlite");
+        let sqlite_path = project_dir.join("project.sqlite");
 
-    let now = chrono_now();
-    sqlite.with_conn_at(&sqlite_path, |conn| {
-        conn.execute(
-            "UPDATE projects SET last_video_time = ?1, last_zoom = ?2, updated_at = ?3",
-            rusqlite::params![video_time, zoom, now],
-        )?;
+        let now = chrono_now();
+        sqlite.with_conn_at(&sqlite_path, |conn| {
+            conn.execute(
+                "UPDATE projects SET last_video_time = ?1, last_zoom = ?2, updated_at = ?3",
+                rusqlite::params![video_time, zoom, now],
+            )?;
+            Ok(())
+        })?;
+
         Ok(())
-    })?;
-
-    Ok(())
+    })
+    .await
 }
 
 /// Update project metadata (Author, Description, Keywords)
 #[tauri::command]
 #[specta::specta]
 pub async fn update_project_metadata(
-    sqlite: State<'_, SqliteDb>,
+    app: AppHandle,
     project_dir: String,
     author: Option<String>,
     description: Option<String>,
     keywords: Option<String>,
 ) -> AppResult<Project> {
-    let project_dir = validate_path(&project_dir)?;
-    let sqlite_path = project_dir.join("project.sqlite");
+    blocking::with(app, move |sqlite: &SqliteDb| {
+        let project_dir = validate_path(&project_dir)?;
+        let sqlite_path = project_dir.join("project.sqlite");
 
-    let now = chrono_now();
-    sqlite.with_conn_at(&sqlite_path, |conn| {
-        conn.execute(
-            "UPDATE projects SET author = ?1, description = ?2, keywords = ?3, updated_at = ?4",
-            rusqlite::params![author, description, keywords, now],
-        )?;
-        Ok(())
-    })?;
+        let now = chrono_now();
+        sqlite.with_conn_at(&sqlite_path, |conn| {
+            conn.execute(
+                "UPDATE projects SET author = ?1, description = ?2, keywords = ?3, updated_at = ?4",
+                rusqlite::params![author, description, keywords, now],
+            )?;
+            Ok(())
+        })?;
 
-    let project = load_project(&sqlite, &project_dir)?;
+        let project = load_project(sqlite, &project_dir)?;
 
-    log::info!("Updated metadata for project '{}'", project.name);
-    Ok(project)
+        log::info!("Updated metadata for project '{}'", project.name);
+        Ok(project)
+    })
+    .await
 }
 
 /// Get current ISO 8601 timestamp

@@ -2,9 +2,9 @@ use tauri_specta::{collect_commands, Builder};
 
 pub fn generate_bindings() -> Builder<tauri::Wry> {
     use crate::commands::{
-        ai_tracking, annotation, burn_in, code_window, export, ffmpeg_runtime, field_calibration,
-        frame_index, gaps, live, notifications, pitch_export, preferences, project,
-        provider_import, proxy, quick_pane, recovery, tracking, vfx, video, web_player,
+        ai_tracking, annotation, burn_in, code_window, export, field_calibration, frame_index,
+        gaps, live, notifications, pitch_export, preferences, project, provider_import, proxy,
+        quick_pane, recovery, tracking, vfx, video, web_player,
     };
 
     Builder::<tauri::Wry>::new().commands(collect_commands![
@@ -15,14 +15,9 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         notifications::send_native_notification,
         // Recovery
         recovery::save_emergency_data,
-        recovery::load_emergency_data,
         recovery::cleanup_old_recovery_files,
         // Quick pane
-        quick_pane::show_quick_pane,
         quick_pane::dismiss_quick_pane,
-        quick_pane::toggle_quick_pane,
-        quick_pane::get_default_quick_pane_shortcut,
-        quick_pane::update_quick_pane_shortcut,
         // Project management
         project::create_project,
         project::open_project,
@@ -40,7 +35,6 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         annotation::update_annotation,
         annotation::delete_annotation,
         // Tracking
-        tracking::get_frame_at_timestamp,
         tracking::load_tracking_extent,
         tracking::has_unreadable_pre_pipeline_tracking,
         tracking::load_tracking_window,
@@ -63,7 +57,6 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         video::copy_clip,
         video::merge_video_segments,
         video::get_media_url,
-        ffmpeg_runtime::get_ffmpeg_runtime_info,
         // Pitch animation
         pitch_export::export_pitch_animation,
         pitch_export::cleanup_pitch_animation_frames,
@@ -101,13 +94,9 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         ai_tracking::cancel_ai_tracking,
         ai_tracking::list_ai_tracking_queue,
         ai_tracking::has_ai_tracking_for_video,
-        ai_tracking::load_ai_detection_frames_for_video,
         ai_tracking::load_ai_detection_frame_window,
         ai_tracking::load_ai_track_ids_for_video,
-        ai_tracking::detect_scene_cuts,
-        ai_tracking::get_ai_tracking_resume_info,
         // Field calibration (Epic 4 Sprint 2)
-        field_calibration::validate_calibration_geometry,
         field_calibration::save_calibration,
         field_calibration::save_calibration_from_correspondences,
         field_calibration::load_calibration,
@@ -117,7 +106,6 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         field_calibration::has_field_track_for_video,
         field_calibration::list_calibration_keyframes,
         field_calibration::delete_calibration_keyframe,
-        field_calibration::set_keyframe_confidence,
         field_calibration::verify_calibration_with_frame,
         field_calibration::auto_calibrate_field,
         field_calibration::start_field_tracking,
@@ -148,6 +136,124 @@ pub fn export_ts_bindings() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The application ACL is a hand-written list of command names
+    /// (`permissions/first-party-commands.toml`), and Tauri rejects any
+    /// command that no capability grants. A command added to
+    /// `collect_commands!` without being added there compiles, ships, and
+    /// then fails at runtime with "not allowed by ACL" — so the two lists are
+    /// compared here instead.
+    ///
+    /// Deliberately excluded from the first-party set: nothing, today. If a
+    /// command should be unreachable from first-party windows, exclude it here
+    /// with the reason rather than silently dropping it from the TOML.
+    const FIRST_PARTY_EXCLUSIONS: &[&str] = &[];
+
+    fn registered_commands() -> Vec<String> {
+        let source = include_str!("bindings.rs");
+        let body = source
+            .split_once("collect_commands![")
+            .expect("collect_commands! block")
+            .1
+            .split_once("])")
+            .expect("end of collect_commands!")
+            .0;
+        body.lines()
+            .filter_map(|line| {
+                let line = line.trim();
+                if line.starts_with("//") {
+                    return None;
+                }
+                // An optional trailing comma: `strip_suffix(',')?` would
+                // silently skip a final entry written without one, dropping
+                // that command out of this very check and shipping it
+                // un-granted.
+                let path = line.trim_end_matches(',');
+                if path.is_empty() || !path.contains("::") {
+                    return None;
+                }
+                path.rsplit("::").next().map(str::to_string)
+            })
+            .collect()
+    }
+
+    fn permission_commands(toml: &str) -> Vec<String> {
+        let list = toml
+            .split_once("commands.allow = [")
+            .expect("commands.allow list")
+            .1
+            .split_once(']')
+            .expect("end of list")
+            .0;
+        list.split(',')
+            .map(|entry| entry.trim().trim_matches('"').to_string())
+            .filter(|entry| !entry.is_empty())
+            .collect()
+    }
+
+    #[test]
+    fn the_command_extractor_does_not_skip_a_trailing_entry() {
+        // The extractor reads this file's own text, so a parsing quirk fails
+        // open: an entry it skips is one this check cannot notice is missing
+        // from the ACL, and the command then ships un-granted. Guard the
+        // shape that would do it — a last entry written without a comma.
+        let names = registered_commands();
+        assert!(names.contains(&"report_detected_stream".to_string()));
+        assert!(names.contains(&"load_preferences".to_string()));
+        // No stray empties or unparsed paths.
+        assert!(names
+            .iter()
+            .all(|name| !name.is_empty() && !name.contains("::") && !name.contains(',')));
+    }
+
+    #[test]
+    fn first_party_permission_matches_the_registered_commands() {
+        let mut registered = registered_commands();
+        registered.retain(|command| !FIRST_PARTY_EXCLUSIONS.contains(&command.as_str()));
+        registered.sort();
+        assert!(
+            registered.len() > 50,
+            "command extraction looks wrong: found {}",
+            registered.len()
+        );
+
+        let mut granted =
+            permission_commands(include_str!("../permissions/first-party-commands.toml"));
+        granted.sort();
+
+        let missing: Vec<_> = registered
+            .iter()
+            .filter(|command| !granted.contains(command))
+            .collect();
+        let stale: Vec<_> = granted
+            .iter()
+            .filter(|command| !registered.contains(command))
+            .collect();
+
+        assert!(
+            missing.is_empty(),
+            "these commands are registered but no capability grants them, so they will be \
+             rejected at runtime — add them to permissions/first-party-commands.toml: {missing:?}"
+        );
+        assert!(
+            stale.is_empty(),
+            "these commands are granted but no longer registered — drop them from \
+             permissions/first-party-commands.toml: {stale:?}"
+        );
+    }
+
+    /// The Web Player window loads a remote page, so its grant is the app's
+    /// actual trust boundary. It must stay at exactly one command.
+    #[test]
+    fn web_player_permission_grants_only_the_stream_report() {
+        let granted = permission_commands(include_str!("../permissions/web-player.toml"));
+        assert_eq!(
+            granted,
+            vec!["report_detected_stream"],
+            "the Web Player runs untrusted remote content; widening this grant widens what any \
+             page the user browses to can call"
+        );
+    }
 
     /// Generate TypeScript bindings file.
     /// This test is ignored by default so it doesn't run in CI.

@@ -21,7 +21,6 @@
 //! | [`appearance`]      | jersey-colour descriptor for association arbitration |
 //! | [`pitch_keypoints`] | pitch-keypoint heatmap fit                          |
 //! | [`field_calib`]     | calibration ladder: chamfer refine, classical CV, per-frame tracking |
-//! | [`scene_cut`]       | HSV-histogram scene-cut detection                   |
 //! | [`tracking`]        | ByteTrack (Kalman + two-stage association) + speed filter |
 //! | [`smoother`]        | interpolation + Savitzky-Golay bbox smoothing       |
 //! | [`pipeline`]        | the tracking-job runner tying it all together       |
@@ -39,7 +38,6 @@ pub mod frame;
 pub mod geometry;
 pub mod pipeline;
 pub mod pitch_keypoints;
-pub mod scene_cut;
 pub mod smoother;
 pub mod tracking;
 pub mod video;

@@ -82,7 +82,7 @@ describe('labelFormation', () => {
 })
 
 describe('isFrameDead', () => {
-  const frameWith = (attrs: Record<string, string>): TrackingFrame =>
+  const frameWith = (attrs: Record<string, unknown>): TrackingFrame =>
     ({
       frameId: 1,
       timestamp: 0,
@@ -102,6 +102,27 @@ describe('isFrameDead', () => {
 
   it('defaults to alive when status is absent', () => {
     expect(isFrameDead(frameWith({}))).toBe(false)
+  })
+
+  // The frame is read as `Record<string, unknown>`, so a provider that encodes
+  // ball status numerically (0/1) or as a boolean used to reach `.toLowerCase()`
+  // on a non-string and throw inside the render tick.
+  it('treats a non-string status as alive instead of throwing', () => {
+    expect(isFrameDead(frameWith({ ball_status: 1 }))).toBe(false)
+    expect(isFrameDead(frameWith({ ball_status: 0 }))).toBe(false)
+    expect(isFrameDead(frameWith({ ball_status: true }))).toBe(false)
+    expect(isFrameDead(frameWith({ ball_status: null }))).toBe(false)
+    expect(isFrameDead(frameWith({ ballStatus: { value: 'dead' } }))).toBe(
+      false
+    )
+  })
+
+  // A null/undefined snake_case key must still fall through to the camelCase
+  // variant rather than short-circuiting the whole chain.
+  it('falls through nullish variants to the next spelling', () => {
+    expect(
+      isFrameDead(frameWith({ ball_status: null, ballStatus: 'dead' }))
+    ).toBe(true)
   })
 })
 
@@ -199,11 +220,18 @@ function buildSyntheticFrames(frameCount: number): TrackingFrame[] {
       players.push({
         playerId: `H${idIdx + 1}`,
         teamId: 'Home',
+        side: 'home',
         x: slot.x + shiftX + rng() * 0.8,
         y: slot.y + shiftY + rng() * 0.8,
       })
     })
-    players.push({ playerId: 'H-GK', teamId: 'Home', x: -50, y: shiftY })
+    players.push({
+      playerId: 'H-GK',
+      teamId: 'Home',
+      side: 'home',
+      x: -50,
+      y: shiftY,
+    })
 
     // Away: de-normalise the 4-4-2 slots into data coordinates.
     AWAY_SLOTS_NORM.forEach((slot, slotIdx) => {
@@ -211,11 +239,18 @@ function buildSyntheticFrames(frameCount: number): TrackingFrame[] {
       players.push({
         playerId: `A${idIdx + 1}`,
         teamId: 'Away',
+        side: 'away',
         x: -slot.x - shiftX + rng() * 0.8,
         y: -slot.y - shiftY + rng() * 0.8,
       })
     })
-    players.push({ playerId: 'A-GK', teamId: 'Away', x: 50, y: -shiftY })
+    players.push({
+      playerId: 'A-GK',
+      teamId: 'Away',
+      side: 'away',
+      x: 50,
+      y: -shiftY,
+    })
 
     frames.push({
       frameId: f,

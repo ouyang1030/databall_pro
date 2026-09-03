@@ -19,7 +19,6 @@
  */
 
 import type { TrackingFrame } from '@/shared/types/tracking'
-import { isHomeTeamId } from './teamSide'
 
 /** A single persistent role slot, averaged over the analysis window. */
 export interface FormationRoleAnchor {
@@ -90,13 +89,18 @@ const KNOWN_FORMATIONS = new Set([
  * status is absent (e.g. tracking data without a status column). Dead frames are
  * excluded from formation averaging and suppress the overlay — players stand in
  * non-tactical positions during throw-ins, free kicks, etc.
+ *
+ * The attribute is flattened onto the frame as `unknown`, so the value is only
+ * trusted when it is actually a string: a provider that encodes ball status
+ * numerically (0/1) or as a boolean previously reached `.toLowerCase()` on a
+ * non-string and threw inside the render tick. Anything unusable falls back to
+ * the same "alive" default as an absent status rather than guessing which
+ * numeric value means dead.
  */
 export function isFrameDead(frame: TrackingFrame): boolean {
   const raw = frame as unknown as Record<string, unknown>
-  const status = (raw.ball_status ??
-    raw.ballStatus ??
-    raw.status ??
-    'alive') as string
+  const status = raw.ball_status ?? raw.ballStatus ?? raw.status
+  if (typeof status !== 'string') return false
   return status.toLowerCase().trim() === 'dead'
 }
 
@@ -603,7 +607,7 @@ function collectTeamFrames(
   for (const f of frames) {
     let c = 0
     for (const pl of f.players) {
-      if (isHomeTeamId(pl.teamId) !== isHome) continue
+      if ((pl.side === 'home') !== isHome) continue
       if (pl.playerId === gkId) continue
       c++
     }
@@ -637,7 +641,7 @@ function collectTeamFrames(
     const py = new Float64Array(k)
     let w = 0
     for (const pl of frame.players) {
-      if (isHomeTeamId(pl.teamId) !== isHome) continue
+      if ((pl.side === 'home') !== isHome) continue
       if (pl.playerId === gkId) continue
       if (w >= k) break
       // Normalise: home attacks +x already; mirror away through the origin.

@@ -1,0 +1,74 @@
+id: no-db-state-in-async-command
+snapshots:
+  ? |
+    pub async fn load_thing(db: State<'_, DuckDb>, id: String) -> AppResult<T> {
+        db.query(&id)
+    }
+  : labels:
+    - source: |-
+        pub async fn load_thing(db: State<'_, DuckDb>, id: String) -> AppResult<T> {
+            db.query(&id)
+        }
+      style: primary
+      start: 0
+      end: 96
+    - source: async
+      style: secondary
+      start: 4
+      end: 9
+    - source: 'db: State<''_, DuckDb>'
+      style: secondary
+      start: 24
+      end: 45
+    - source: '(db: State<''_, DuckDb>, id: String)'
+      style: secondary
+      start: 23
+      end: 58
+  ? |
+    pub async fn save_thing(sqlite: State<'_, SqliteDb>, id: String) -> AppResult<()> {
+        sqlite.with_conn(|c| c.execute("...", []))
+    }
+  : labels:
+    - source: |-
+        pub async fn save_thing(sqlite: State<'_, SqliteDb>, id: String) -> AppResult<()> {
+            sqlite.with_conn(|c| c.execute("...", []))
+        }
+      style: primary
+      start: 0
+      end: 132
+    - source: async
+      style: secondary
+      start: 4
+      end: 9
+    - source: 'sqlite: State<''_, SqliteDb>'
+      style: secondary
+      start: 24
+      end: 51
+    - source: '(sqlite: State<''_, SqliteDb>, id: String)'
+      style: secondary
+      start: 23
+      end: 64
+  ? |
+    pub async fn update_clip(sqlite: tauri::State<'_, crate::db::SqliteDb>, id: String) -> AppResult<()> {
+        sqlite.with_conn(|c| c.execute("...", []))
+    }
+  : labels:
+    - source: |-
+        pub async fn update_clip(sqlite: tauri::State<'_, crate::db::SqliteDb>, id: String) -> AppResult<()> {
+            sqlite.with_conn(|c| c.execute("...", []))
+        }
+      style: primary
+      start: 0
+      end: 151
+    - source: async
+      style: secondary
+      start: 4
+      end: 9
+    - source: 'sqlite: tauri::State<''_, crate::db::SqliteDb>'
+      style: secondary
+      start: 25
+      end: 70
+    - source: '(sqlite: tauri::State<''_, crate::db::SqliteDb>, id: String)'
+      style: secondary
+      start: 24
+      end: 83

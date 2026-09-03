@@ -315,6 +315,19 @@ CSV File → parse_csv_tracking() → Normalize (subtract epoch) → DuckDB
 Export ← Add epoch back ← DuckDB query ← Interpolation ← Video time conversion
 ```
 
+### Team Sides
+
+A team's side (home / away) is resolved **once**, in Rust, from the provider
+roster (`provider_teams.side`), and travels on the wire as `side: TeamSide |
+null` on player positions, the player list and the physical-metric rows.
+
+Nothing downstream re-derives it. Two heuristics used to guess a side by
+substring-matching the team id (`teamSide.ts` in the webview, an `is_home`
+closure in `db/frames.rs`), which mislabelled any club whose id contains
+"Home" while playing away — colouring, grouping and measuring it as the home
+team for the whole match. `null` means the dataset never attributed the player
+to a side and must not be treated as "away".
+
 ### Annotation Data Flow
 
 ```
@@ -339,6 +352,26 @@ Tauri v2 uses a permission-based capabilities system. Each window only gets the 
 - Use specific window labels, not `["*"]`
 - Only add permissions actually needed
 - Remote content (if any) should have minimal permissions
+
+### Runtime Scope Grants
+
+The webview reads project media directly through the asset protocol
+(`convertFileSrc`) and a few files through `@tauri-apps/plugin-fs`. Both are
+gated by a scope, and the project directory and video path are only known at
+runtime — which is why `assetProtocol.scope` used to carry a bare `**`.
+
+It no longer does. Paths are granted as they become known:
+
+| When                  | Grant                                                      |
+| --------------------- | ---------------------------------------------------------- |
+| Project open / create | project directory (recursive) + the project's video (file) |
+| Video relink          | the newly linked video (file)                              |
+
+`commands::scope` is the only place that hands a path to a scope, and
+`tauri-plugin-persisted-scope` writes the grants to disk so the next launch
+starts with them. **When adding a flow where the webview reads a new location,
+grant it there** — the symptom of a missing grant is a file the user picked
+that the app then cannot display.
 
 ### Rust-First Security
 

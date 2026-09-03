@@ -167,72 +167,158 @@ fn sanitize_column_component(value: &str) -> String {
     result.trim_matches('_').to_string()
 }
 
-fn side_prefix(team_id: &str) -> String {
-    if team_id.eq_ignore_ascii_case("home") || team_id == "0" {
-        "home".to_string()
-    } else if team_id.eq_ignore_ascii_case("away") || team_id == "1" {
-        "away".to_string()
-    } else {
-        sanitize_column_component(team_id)
-    }
-}
-
+/// The CSV column prefix for every player in a dataset — `home_7`, `away_11`.
+///
+/// One implementation for both export paths. There were two: this one, and
+/// `commands::export`'s `active_provider_player_prefixes`, which joined the
+/// roster but did not sanitize, did not map `0`/`1` onto a side, and had no
+/// collision handling. The same player was therefore `home_7` in the provider
+/// export and `Home Team FC_7` (or `0_7`) in the fused export, and an analyst
+/// joining the two files on column name silently lost every row.
+///
+/// The side comes from `provider_teams.side`, like every other side in the
+/// app — never from pattern-matching the team id. A dataset with no roster row
+/// for a team keeps that team's sanitized id as the prefix, which is honest
+/// about not knowing rather than guessing a side from the string.
 #[derive(Debug)]
-struct PlayerColumnLayout {
-    headers: Vec<String>,
+pub(crate) struct PlayerColumnLayout {
+    /// Column bases in header order.
+    pub(crate) headers: Vec<String>,
+    /// Column index for a player, keyed by the raw provider team id **and**
+    /// by the resolved side, so a caller can look up with whichever of the two
+    /// its rows carry. `commands::export` reads frames whose `team_id` is
+    /// already `COALESCE(side, team_id)`; this module reads the raw column.
     indices: HashMap<(String, String), usize>,
 }
 
-fn player_column_layout(
+impl PlayerColumnLayout {
+    pub(crate) fn index_of(&self, team_id: &str, player_id: &str) -> Option<usize> {
+        self.indices
+            .get(&(team_id.to_string(), player_id.to_string()))
+            .copied()
+    }
+
+    /// The column base for a player, e.g. `home_7`.
+    pub(crate) fn prefix_of(&self, team_id: &str, player_id: &str) -> Option<&str> {
+        self.index_of(team_id, player_id)
+            .and_then(|index| self.headers.get(index))
+            .map(String::as_str)
+    }
+}
+
+pub(crate) fn player_column_layout(
     conn: &duckdb::Connection,
     project_id: &str,
     dataset_id: &str,
 ) -> AppResult<PlayerColumnLayout> {
     let mut statement = conn
         .prepare(
-            "SELECT team_id, player_id, MAX(jersey)
-             FROM provider_tracking_frames
-             WHERE project_id = ? AND dataset_id = ?
-             GROUP BY team_id, player_id",
+            "SELECT tracking.team_id, team.side, tracking.player_id, MAX(tracking.jersey)
+             FROM provider_tracking_frames AS tracking
+             LEFT JOIN provider_teams AS team
+               ON team.project_id = tracking.project_id
+              AND team.dataset_id = tracking.dataset_id
+              AND team.team_id = tracking.team_id
+             WHERE tracking.project_id = ? AND tracking.dataset_id = ?
+             GROUP BY tracking.team_id, team.side, tracking.player_id",
         )
         .map_err(|error| AppError::Database(error.to_string()))?;
     let rows = statement
         .query_map(duckdb::params![project_id, dataset_id], |row| {
             Ok((
                 row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, Option<i32>>(2)?,
+                row.get::<_, Option<String>>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, Option<i32>>(3)?,
             ))
         })
         .map_err(|error| AppError::Database(error.to_string()))?;
     let mut players = rows
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| AppError::Database(error.to_string()))?;
+
+    let side_of = |team_id: &str, roster_side: &Option<String>| -> String {
+        roster_side
+            .as_deref()
+            .and_then(crate::models::TeamSide::from_roster)
+            .map(|side| match side {
+                crate::models::TeamSide::Home => "home".to_string(),
+                crate::models::TeamSide::Away => "away".to_string(),
+            })
+            .unwrap_or_else(|| sanitize_column_component(team_id))
+    };
+
     players.sort_by(|left, right| {
-        let left_side = side_prefix(&left.0);
-        let right_side = side_prefix(&right.0);
-        left_side
-            .cmp(&right_side)
-            .then(left.2.unwrap_or(i32::MAX).cmp(&right.2.unwrap_or(i32::MAX)))
-            .then(left.1.cmp(&right.1))
+        side_of(&left.0, &left.1)
+            .cmp(&side_of(&right.0, &right.1))
+            .then(left.3.unwrap_or(i32::MAX).cmp(&right.3.unwrap_or(i32::MAX)))
+            .then(left.2.cmp(&right.2))
     });
 
     let mut base_indices = BTreeMap::<String, usize>::new();
     let mut indices = HashMap::new();
-    for (team_id, player_id, jersey) in players {
+    for (team_id, roster_side, player_id, jersey) in players {
+        let side = side_of(&team_id, &roster_side);
         let identity = jersey
             .map(|number| number.to_string())
             .unwrap_or_else(|| sanitize_column_component(&player_id));
-        let base = format!("{}_{}", side_prefix(&team_id), identity);
+        let mut base = format!("{side}_{identity}");
+        // Two players cannot share a column: the second would overwrite the
+        // first's coordinates on every frame. Collisions are pathological (a
+        // duplicated jersey, or two ids that sanitize alike) but silent, so
+        // disambiguate rather than merge.
+        if let Some(existing) = base_indices.get(&base) {
+            let taken_by_other_player = indices
+                .iter()
+                .any(|((_, other_player), index)| index == existing && other_player != &player_id);
+            if taken_by_other_player {
+                base = format!("{base}_{}", sanitize_column_component(&player_id));
+            }
+        }
         let next_index = base_indices.len();
         let index = *base_indices.entry(base).or_insert(next_index);
-        indices.insert((team_id, player_id), index);
+        // A player is registered under every spelling of its team the two
+        // callers can present. This module reads `provider_tracking_frames`
+        // directly and holds the raw provider team id; `commands::export`
+        // reads assembled frames whose team id is already
+        // `COALESCE(team.side, team_id)` — the roster's own string, "Home",
+        // not the normalised "home" the column is named after. All three keys
+        // point at one column, which is the whole point of sharing this.
+        for key in [
+            team_id.as_str(),
+            side.as_str(),
+            roster_side.as_deref().unwrap_or(""),
+        ] {
+            if !key.is_empty() {
+                indices.insert((key.to_string(), player_id.clone()), index);
+            }
+        }
     }
 
-    Ok(PlayerColumnLayout {
-        headers: base_indices.into_keys().collect(),
-        indices,
-    })
+    // `headers[i]` must name the column `indices` maps to `i`, because
+    // `write_provider_tracking` writes `player_values[index]` positionally
+    // against it. A BTreeMap yields keys lexicographically, not in insertion
+    // order, so collecting them directly put `home_10` and `home_11` between
+    // `home_1` and `home_2` and shifted every subsequent player's data under
+    // someone else's column name. Place each base at its own index instead.
+    let mut headers = vec![String::new(); base_indices.len()];
+    for (base, index) in base_indices {
+        headers[index] = base;
+    }
+
+    Ok(PlayerColumnLayout { headers, indices })
+}
+
+/// The layout for the project's active dataset, for callers outside this
+/// module that hold a `DuckDb` rather than a connection.
+pub(crate) fn active_player_column_layout(
+    project_db: &crate::db::DuckDb,
+    project_id: &str,
+) -> AppResult<Option<PlayerColumnLayout>> {
+    let Some(dataset_id) = project_db.active_provider_dataset_id(project_id)? else {
+        return Ok(None);
+    };
+    project_db.with_conn(|conn| player_column_layout(conn, project_id, &dataset_id).map(Some))
 }
 
 #[derive(Debug)]
@@ -448,11 +534,8 @@ fn write_provider_tracking(
                 .is_some_and(|player| player.frame_id == frame_id)
             {
                 let player = next_player.take().expect("checked player row");
-                if let Some(index) = layout
-                    .indices
-                    .get(&(player.team_id.clone(), player.player_id.clone()))
-                {
-                    player_values[*index] = Some((player.x, player.y));
+                if let Some(index) = layout.index_of(&player.team_id, &player.player_id) {
+                    player_values[index] = Some((player.x, player.y));
                 }
                 next_player = player_rows
                     .next()
@@ -1256,6 +1339,191 @@ mod tests {
             sync_method: None,
             sync_confidence: None,
         }
+    }
+
+    /// A dataset whose team ids contradict the roster, plus two players who
+    /// collide on the same column base.
+    fn dataset_for_column_naming() -> DuckDb {
+        let database = DuckDb::new();
+        database.connect(":memory:").unwrap();
+        database.init_schema().unwrap();
+        database
+            .begin_provider_dataset(NewProviderDataset {
+                project_id: "project",
+                dataset_id: "dataset",
+                kind: ProviderBundleKind::OptaMatchTgv10,
+                match_id: Some("match"),
+                frame_rate: 10.0,
+                archive_path: "sources.zip",
+                manifest_json: "{}",
+            })
+            .unwrap();
+        database
+            .insert_provider_metadata(
+                "project",
+                "dataset",
+                &[
+                    // The club is called "Home United" and is playing away.
+                    ProviderTeamMetadata {
+                        team_id: "Home United".to_string(),
+                        side: "away".to_string(),
+                        name: Some("Home United".to_string()),
+                    },
+                    ProviderTeamMetadata {
+                        team_id: "FC Away".to_string(),
+                        side: "home".to_string(),
+                        name: Some("FC Away".to_string()),
+                    },
+                ],
+                &[],
+            )
+            .unwrap();
+        let sample = ProviderFrameSample {
+            frame_id: 0,
+            provider_frame_id: "0".to_string(),
+            timestamp_ms: 0,
+            absolute_timestamp_ms: None,
+            period_id: 1,
+            period_time_ms: 0,
+            ball_status: Some("alive".to_string()),
+            ball_possession: None,
+            is_gap_fill: false,
+            players: vec![
+                ProviderPlayerSample {
+                    player_id: "visitor-9".to_string(),
+                    team_id: "Home United".to_string(),
+                    jersey: Some(9),
+                    is_goalkeeper: false,
+                    x: 1.0,
+                    y: 2.0,
+                },
+                ProviderPlayerSample {
+                    player_id: "host-9".to_string(),
+                    team_id: "FC Away".to_string(),
+                    jersey: Some(9),
+                    is_goalkeeper: false,
+                    x: -1.0,
+                    y: -2.0,
+                },
+                // Same side, same jersey as the player above: a collision that
+                // used to put both players in one column, the second
+                // overwriting the first on every frame.
+                ProviderPlayerSample {
+                    player_id: "host-9-duplicate".to_string(),
+                    team_id: "FC Away".to_string(),
+                    jersey: Some(9),
+                    is_goalkeeper: false,
+                    x: -3.0,
+                    y: -4.0,
+                },
+                // Jerseys 2 and 10 on one side: they insert in numeric order
+                // but sort lexicographically the other way round, which is
+                // what the header/index correspondence has to survive.
+                ProviderPlayerSample {
+                    player_id: "host-2".to_string(),
+                    team_id: "FC Away".to_string(),
+                    jersey: Some(2),
+                    is_goalkeeper: false,
+                    x: -5.0,
+                    y: -6.0,
+                },
+                ProviderPlayerSample {
+                    player_id: "host-10".to_string(),
+                    team_id: "FC Away".to_string(),
+                    jersey: Some(10),
+                    is_goalkeeper: false,
+                    x: -7.0,
+                    y: -8.0,
+                },
+            ],
+            ball: None,
+        };
+        database
+            .append_provider_frames("project", "dataset", &[sample])
+            .unwrap();
+        database
+    }
+
+    #[test]
+    fn column_names_come_from_the_roster_not_the_team_id() {
+        let database = dataset_for_column_naming();
+        database
+            .with_conn(|conn| {
+                let layout = player_column_layout(conn, "project", "dataset")?;
+
+                // "Home United" plays away; the substring rule this replaced
+                // would have named its player `home_9`.
+                assert_eq!(layout.prefix_of("Home United", "visitor-9"), Some("away_9"));
+                assert_eq!(layout.prefix_of("FC Away", "host-9"), Some("home_9"));
+
+                // The fused export presents the roster's own side string
+                // rather than the raw team id; same column either way.
+                assert_eq!(layout.prefix_of("away", "visitor-9"), Some("away_9"));
+                assert_eq!(layout.prefix_of("home", "host-9"), Some("home_9"));
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn header_names_line_up_with_the_column_indices() {
+        // `headers[i]` names the column that `indices` maps to `i`, and
+        // `write_provider_tracking` writes `player_values[index]` positionally
+        // against that header. If the two orderings disagree, every player is
+        // written under someone else's column name — silently, because the
+        // file is still well-formed and still has the right column count.
+        //
+        // They disagree the moment a squad has two-digit jerseys: indices are
+        // assigned in insertion order (side, then jersey numerically) while a
+        // BTreeMap yields its keys lexicographically, so 10 and 11 sort
+        // between 1 and 2.
+        let database = dataset_for_column_naming();
+        database
+            .with_conn(|conn| {
+                let layout = player_column_layout(conn, "project", "dataset")?;
+
+                for (team_id, player_id, expected) in [
+                    ("FC Away", "host-2", "home_2"),
+                    ("FC Away", "host-9", "home_9"),
+                    ("FC Away", "host-10", "home_10"),
+                    ("Home United", "visitor-9", "away_9"),
+                ] {
+                    let index = layout.index_of(team_id, player_id).expect(player_id);
+                    assert_eq!(
+                        layout.headers[index], expected,
+                        "{player_id} is written into column {index}, which is \
+                         headed `{}` rather than `{expected}`",
+                        layout.headers[index]
+                    );
+                    // `prefix_of` reads the same table, so the fused export
+                    // and the provider export cannot drift apart here either.
+                    assert_eq!(layout.prefix_of(team_id, player_id), Some(expected));
+                }
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn colliding_players_get_separate_columns() {
+        let database = dataset_for_column_naming();
+        database
+            .with_conn(|conn| {
+                let layout = player_column_layout(conn, "project", "dataset")?;
+
+                let first = layout.index_of("FC Away", "host-9").unwrap();
+                let second = layout.index_of("FC Away", "host-9-duplicate").unwrap();
+                assert_ne!(
+                    first, second,
+                    "two players sharing a column means the second overwrites \
+                     the first's coordinates on every frame"
+                );
+                // Five players, five columns: the colliding pair does not
+                // collapse into one.
+                assert_eq!(layout.headers.len(), 5);
+                Ok(())
+            })
+            .unwrap();
     }
 
     fn setup_provider_database() -> DuckDb {

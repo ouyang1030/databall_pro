@@ -24,7 +24,7 @@
     "test:coverage": "vitest run --coverage",
     "rust:fmt": "source ~/.cargo/env && cd src-tauri && cargo fmt",
     "rust:fmt:check": "source ~/.cargo/env && cd src-tauri && cargo fmt --check",
-    "rust:clippy": "source ~/.cargo/env && cd src-tauri && cargo clippy -- -D warnings",
+    "rust:clippy": "source ~/.cargo/env && cd src-tauri && cargo clippy --all-targets -- -D warnings",
     "rust:clippy:fix": "source ~/.cargo/env && cd src-tauri && cargo clippy --fix --allow-dirty",
     "rust:test": "source ~/.cargo/env && cd src-tauri && cargo test",
     "rust:bindings": "source ~/.cargo/env && cd src-tauri && cargo test export_bindings -- --ignored --nocapture",
@@ -33,7 +33,7 @@
     "tauri:build": "npm run tauri build",
     "tauri:check": "npm run typecheck && npm run tauri build --check",
     "test:all": "npm run test:run && npm run rust:test",
-    "check:all": "npm run typecheck && npm run lint && npm run ast:lint && npm run format:check && npm run rust:fmt:check && npm run rust:clippy",
+    "check:all": "npm run typecheck && npm run lint && npm run ast:lint && npm run ast:test && npm run format:check && npm run rust:fmt:check && npm run rust:clippy",
     "fix:all": "npm run lint:fix && npm run format && npm run rust:fmt && npm run rust:clippy:fix",
     "build:analyze": "vite build && echo '\\n📊 Bundle analysis complete. Check dist/ folder sizes or use a tool like webpack-bundle-analyzer on the dist folder.'",
     "release:prepare": "node scripts/prepare-release.js",
@@ -45,7 +45,8 @@
     "knip": "knip",
     "jscpd": "jscpd",
     "ast:lint": "ast-grep scan",
-    "ast:fix": "ast-grep scan --fix"
+    "ast:fix": "ast-grep scan --fix",
+    "ast:test": "ast-grep test"
   },
   "dependencies": {
     "@radix-ui/react-alert-dialog": "^1.1.15",

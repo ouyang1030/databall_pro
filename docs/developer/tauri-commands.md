@@ -157,6 +157,76 @@ Always commit:
 - Rust changes (`src-tauri/src/lib.rs`, `src-tauri/src/bindings.rs`)
 - Generated TypeScript (`src/lib/bindings.ts`)
 
+## Threading: where a command body runs
+
+Tauri v2 decides this from the signature, and the two answers are opposites:
+
+> Async commands are executed on a separate async task using `async_runtime::spawn`.
+> Commands without the async keyword are executed on the main thread unless defined
+> with `#[tauri::command(async)]`.
+> — [Tauri v2 command docs](https://v2.tauri.app/develop/calling-rust/)
+
+So a **non-async command blocks the UI thread**, and an **async command whose body
+blocks parks a tokio worker** for its whole duration. Neither is where a DuckDB
+query belongs: enough concurrent ones (two analysis dialogs opened during playback,
+say) and other commands and `emit` calls queue behind them, producing
+unresponsiveness with no error to trace.
+
+### The rule
+
+**A command body that can take longer than a few milliseconds is `async fn` and
+hands its work to `commands::blocking`.** That covers:
+
+- every DuckDB query (their cost scales with match length),
+- reads and writes over a whole match's rows in SQLite — exports, imports,
+- FFmpeg invocations and other `Command::output()` calls,
+- model inference and frame decoding.
+
+```rust
+use crate::commands::blocking;
+
+#[tauri::command]
+#[specta::specta]
+pub async fn load_tracked_players(
+    app: AppHandle,
+    project_id: String,
+) -> AppResult<Vec<TrackedPlayer>> {
+    blocking::with(app, move |db: &DuckDb| db.tracked_players(&project_id)).await
+}
+```
+
+Take `AppHandle` rather than `State<'_, T>`: a `State` borrows the invocation and
+cannot cross into the blocking closure, so the state is resolved on the blocking
+thread instead (`blocking::with` does this for one state; `blocking::run` hands you
+the handle for several). `Window` and `AppHandle` are both `Send`, so progress
+`emit`s work unchanged from the blocking thread.
+
+### What may stay inline
+
+- A single-row SQLite read or write (preferences, one annotation, project
+  metadata): bounded work, no dependence on match length.
+- Pure computation on arguments already in memory (validation, geometry checks).
+- Commands that **must** run on the main thread — window creation, menu and panel
+  manipulation, anything touching the webview. These stay non-async deliberately;
+  `quick_pane.rs` is the example.
+
+If you are unsure which side a new command falls on, the question to answer is
+"can this take a second on a 90-minute match?" If yes, it hands off.
+
+### The rule is enforced
+
+`.ast-grep/rules/rust/no-db-state-in-async-command.yml` fails `check:all` if a
+`#[tauri::command] async fn` takes a `State<'_, DuckDb>` or
+`State<'_, SqliteDb>`. Take `AppHandle` instead and let `blocking::with`
+resolve the state on the blocking thread.
+
+There are no exceptions in the tree today, deliberately: one command did a
+single indexed row read that would have been defensible inline, and it goes
+through the handoff anyway so that the rule has nothing to remember. The rule
+has its own tests under `.ast-grep/test/`, including a fully-qualified
+`tauri::State<'_, crate::db::SqliteDb>` — which is how the last offender
+avoided a grep for the short form.
+
 ## File Structure
 
 ```

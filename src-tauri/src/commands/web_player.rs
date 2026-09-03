@@ -317,7 +317,10 @@ pub async fn report_detected_stream(
 
         // 1. Retrieve cookies for the current webpage URL (where the user navigated/logged in)
         if let Ok(current_url) = helper.url() {
-            log::debug!("Retrieving cookies for helper page URL: {current_url}");
+            log::debug!(
+                "Retrieving cookies for helper page URL: {}",
+                crate::utils::redact::redact_url_for_log(current_url.as_str())
+            );
             if let Ok(cookies) = helper.cookies_for_url(current_url.clone()) {
                 for c in cookies {
                     let name = c.name().to_string();
@@ -329,7 +332,11 @@ pub async fn report_detected_stream(
 
         // 2. Retrieve cookies for the stream URL itself (if different)
         if let Ok(parsed_stream_url) = url::Url::parse(&url) {
-            log::debug!("Retrieving cookies for stream URL: {url}");
+            // A stream URL's query is where signed CDN authorisation lives.
+            log::debug!(
+                "Retrieving cookies for stream URL: {}",
+                crate::utils::redact::redact_url_for_log(&url)
+            );
             if let Ok(cookies) = helper.cookies_for_url(parsed_stream_url) {
                 for c in cookies {
                     let name = c.name().to_string();
@@ -496,6 +503,92 @@ mod tests {
             "src/lib/events.ts must export a TS constant whose value is the literal `{STREAM_DETECTED_EVENT}` — \
              rename one side without the other and this guard catches it"
         );
+    }
+
+    /// The Web Player must hold no `core:` permission at all.
+    ///
+    /// `core:default` reads like "the baseline every window needs", but it
+    /// includes `core:event:default` — `allow-emit` and `allow-emit-to`. The
+    /// app's windows coordinate over events (`cross:annotation-changed`,
+    /// `cross:project-cleared`, `cross:request-current-project`, …) and the
+    /// main window acts on them: reloading annotations, clearing the project,
+    /// re-broadcasting state. A script on the remote page holding `allow-emit`
+    /// could therefore drive the privileged window without ever calling a
+    /// command itself, reaching around the command ACL rather than through it.
+    ///
+    /// The injected hook uses `invoke` and nothing else, and `invoke` is gated
+    /// by the command grant rather than by a `core:` permission — so the right
+    /// number of `core:` entries here is zero.
+    #[test]
+    fn web_player_holds_no_core_permissions() {
+        let capability: serde_json::Value =
+            serde_json::from_str(include_str!("../../capabilities/web_player.json"))
+                .expect("web_player.json parses");
+        let permissions: Vec<&str> = capability["permissions"]
+            .as_array()
+            .expect("permissions is an array")
+            .iter()
+            .map(|value| value.as_str().expect("permission is a string"))
+            .collect();
+
+        assert_eq!(
+            permissions,
+            vec!["web-player-report-stream"],
+            "the Web Player runs untrusted remote content; every entry here is \
+             something a hostile page can use"
+        );
+        assert!(
+            !permissions.iter().any(|p| p.starts_with("core:")),
+            "a `core:` permission on this window hands remote content part of \
+             the app's own IPC surface: {permissions:?}"
+        );
+    }
+
+    /// The capability that gates this window declares `remote.urls`, and the
+    /// injected hook only reaches `report_detected_stream` if the page's URL
+    /// matches one of those patterns. The user browses anywhere, so the
+    /// patterns have to match anywhere — including URLs with paths, ports,
+    /// query strings and subdomains. A pattern that silently matched only
+    /// bare origins would break stream detection on every real site.
+    ///
+    /// Tauri parses these with the URLPattern standard and tests them with
+    /// `RemoteUrlPattern::test`, which is what this exercises directly.
+    #[test]
+    fn web_player_remote_patterns_match_the_sites_users_browse_to() {
+        use std::str::FromStr;
+        use tauri::utils::acl::RemoteUrlPattern;
+
+        let capability: serde_json::Value =
+            serde_json::from_str(include_str!("../../capabilities/web_player.json"))
+                .expect("web_player.json parses");
+        let patterns: Vec<RemoteUrlPattern> = capability["remote"]["urls"]
+            .as_array()
+            .expect("remote.urls is declared")
+            .iter()
+            .map(|value| {
+                RemoteUrlPattern::from_str(value.as_str().expect("url pattern is a string"))
+                    .expect("url pattern parses")
+            })
+            .collect();
+
+        let matches = |url: &str| {
+            let parsed = url::Url::parse(url).expect("test url parses");
+            patterns.iter().any(|pattern| pattern.test(&parsed))
+        };
+
+        for url in [
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            "https://sport.example.co.uk/live/match/123?token=abc",
+            "http://192.168.1.10:8080/stream",
+            "https://example.com",
+        ] {
+            assert!(matches(url), "capture flow would break on {url}");
+        }
+
+        // The window is http(s)-only: it is opened with a validated stream or
+        // page URL, and nothing else should be able to reach the IPC.
+        assert!(!matches("file:///etc/passwd"));
+        assert!(!matches("tauri://localhost"));
     }
 
     #[test]

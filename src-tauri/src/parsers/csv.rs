@@ -428,9 +428,14 @@ pub fn parse_csv_tracking(path: impl AsRef<Path>) -> AppResult<Vec<TrackingFrame
             .into_iter()
             .filter_map(|((team, pid), (x_opt, y_opt))| {
                 if let (Some(x), Some(y)) = (x_opt, y_opt) {
+                    // The CSV's column prefix *is* the side ("Home_11_x"), and
+                    // the import writes the roster from the same strings, so
+                    // this is where the side is resolved for this format.
+                    let side = crate::models::TeamSide::from_roster(&team);
                     Some(PlayerPosition {
                         player_id: pid,
                         team_id: team,
+                        side,
                         x,
                         y,
                     })

@@ -1872,7 +1872,7 @@ mod tests {
         // bridges the gap it leaves; if either constant moves, this must fail.
         use crate::inference::smoother::MAX_INTERPOLATION_GAP;
         assert!(
-            MAX_CONSECUTIVE_ABSTAIN as u64 + 1 <= MAX_INTERPOLATION_GAP,
+            (MAX_CONSECUTIVE_ABSTAIN as u64) < MAX_INTERPOLATION_GAP,
             "{MAX_CONSECUTIVE_ABSTAIN} abstentions leave a gap the smoother \
              (max {MAX_INTERPOLATION_GAP}) cannot bridge"
         );

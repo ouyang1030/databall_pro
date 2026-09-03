@@ -3,12 +3,47 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
+/// Which side of the match a team is playing.
+///
+/// Resolved once, at the database boundary, from the provider roster's
+/// `provider_teams.side` column — the only place that answer is authoritative.
+/// It exists so nothing downstream has to guess a side from a team id string.
+/// Two heuristics used to do exactly that (`teamSide.ts` in the webview and an
+/// `is_home` closure in `db/frames.rs`), and they classified by substring, so
+/// a club whose id contains "Home" while playing away was drawn, grouped and
+/// measured as the home team.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "lowercase")]
+pub enum TeamSide {
+    Home,
+    Away,
+}
+
+impl TeamSide {
+    /// Read the roster's `side` column. `None` for a row that names neither
+    /// side, which callers must treat as "unattributed" rather than as away.
+    pub fn from_roster(side: &str) -> Option<TeamSide> {
+        match side.trim().to_ascii_lowercase().as_str() {
+            "home" => Some(TeamSide::Home),
+            "away" => Some(TeamSide::Away),
+            _ => None,
+        }
+    }
+
+    pub fn is_home(self) -> bool {
+        matches!(self, TeamSide::Home)
+    }
+}
+
 /// A single player position at a frame
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct PlayerPosition {
     pub player_id: String,
     pub team_id: String,
+    /// The roster's answer, or `None` when this dataset never attributed the
+    /// player to a side.
+    pub side: Option<TeamSide>,
     pub x: f64,
     pub y: f64,
 }
@@ -65,6 +100,7 @@ pub struct TrackingWindow {
 pub struct TrackedPlayer {
     pub player_id: String,
     pub team_id: String,
+    pub side: Option<TeamSide>,
 }
 
 /// One sampled position of a single player, used by heatmaps.
@@ -91,6 +127,8 @@ pub struct TrackedGoalkeepers {
 pub struct PlayerPhysicalMetrics {
     pub player_id: String,
     pub team_id: String,
+    /// Resolved from the provider roster, like every other side in the app.
+    pub side: Option<TeamSide>,
     pub total_distance_km: f64,
     pub walk_distance_km: f64,
     pub jog_distance_km: f64,
@@ -106,6 +144,7 @@ pub struct PlayerPhysicalMetrics {
 #[serde(rename_all = "camelCase")]
 pub struct TeamDistanceTimeSeries {
     pub team_id: String,
+    pub side: Option<TeamSide>,
     pub minute: i32,
     pub distance_km: f64,
 }

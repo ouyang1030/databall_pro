@@ -9,7 +9,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::fs::File;
 use std::io::Write;
 use std::path::Path;
-use tauri::State;
+use tauri::Manager;
 
 /// Absolute export time for a frame, taken from the adapter's own wall clock.
 ///
@@ -74,55 +74,6 @@ struct PreviousBallMotion {
     y: f64,
     vx: Option<f64>,
     vy: Option<f64>,
-}
-
-fn active_provider_player_prefixes(
-    project_db: &DuckDb,
-    project_id: &str,
-) -> AppResult<Option<HashMap<(String, String), String>>> {
-    let Some(dataset_id) = project_db.active_provider_dataset_id(project_id)? else {
-        return Ok(None);
-    };
-
-    project_db.with_conn(|connection| {
-        let mut statement = connection
-            .prepare(
-                "SELECT COALESCE(NULLIF(team.side, ''), tracking.team_id),
-                        tracking.player_id, MAX(tracking.jersey)
-                   FROM provider_tracking_frames AS tracking
-                   LEFT JOIN provider_teams AS team
-                     ON team.project_id = tracking.project_id
-                    AND team.dataset_id = tracking.dataset_id
-                    AND team.team_id = tracking.team_id
-                  WHERE tracking.project_id = ? AND tracking.dataset_id = ?
-                  GROUP BY COALESCE(NULLIF(team.side, ''), tracking.team_id),
-                           tracking.player_id",
-            )
-            .map_err(|error| AppError::Database(error.to_string()))?;
-        let rows = statement
-            .query_map(duckdb::params![project_id, dataset_id], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, Option<i32>>(2)?,
-                ))
-            })
-            .map_err(|error| AppError::Database(error.to_string()))?;
-
-        let mut prefixes = HashMap::new();
-        for row in rows {
-            let (team_id, player_id, jersey) =
-                row.map_err(|error| AppError::Database(error.to_string()))?;
-            let identity = jersey
-                .map(|number| number.to_string())
-                .unwrap_or_else(|| player_id.clone());
-            prefixes.insert(
-                (team_id.clone(), player_id),
-                format!("{team_id}_{identity}"),
-            );
-        }
-        Ok(Some(prefixes))
-    })
 }
 
 fn active_provider_events_by_frame(
@@ -247,6 +198,8 @@ fn ball_motion_by_frame(frames: &[crate::models::TrackingFrame]) -> HashMap<i32,
     result
 }
 
+/// Column prefix for a player in a dataset that predates the provider
+/// pipeline and therefore has no column layout to read.
 fn legacy_player_prefix(team_id: &str, player_id: &str) -> String {
     if player_id.starts_with(team_id) {
         player_id.to_string()
@@ -255,15 +208,117 @@ fn legacy_player_prefix(team_id: &str, player_id: &str) -> String {
     }
 }
 
+/// The fused export's player column prefix.
+///
+/// Delegates to `provider_export`'s layout so the two exports name the same
+/// player identically. They used to disagree — this path joined the roster but
+/// did not sanitize or map `0`/`1`, so the same player could be `home_7` in one
+/// file and `Home Team FC_7` in the other, and joining the two on column name
+/// silently dropped rows.
 fn player_prefix(
-    provider_prefixes: Option<&HashMap<(String, String), String>>,
+    layout: Option<&crate::provider_export::PlayerColumnLayout>,
     team_id: &str,
     player_id: &str,
 ) -> String {
-    provider_prefixes
-        .and_then(|prefixes| prefixes.get(&(team_id.to_string(), player_id.to_string())))
-        .cloned()
+    layout
+        .and_then(|layout| layout.prefix_of(team_id, player_id))
+        .map(str::to_string)
         .unwrap_or_else(|| legacy_player_prefix(team_id, player_id))
+}
+
+/// Map every annotation onto the tracking frames it is active on.
+///
+/// `frame_timestamps` are the tracking rows' data-clock timestamps in seconds,
+/// in row order. The returned vector is parallel to it: `by_frame[i]` holds the
+/// indices into `annotations` that are active on row `i`.
+///
+/// ## Why this is not "round the frame number and compare"
+///
+/// The previous implementation mapped each tracking row forward onto a video
+/// frame — `((t - offset) / drift * fps).round()` — and matched a point
+/// annotation with `video_frame == start_frame`. Whenever the video runs faster
+/// than the tracking, that rounded mapping cannot produce every video frame
+/// number, and an annotation sitting on an unreachable number matched nothing
+/// and vanished from the export. It is not an edge case: live capture records
+/// at 30 fps (`commands/live/ffmpeg.rs`) and provider tracking is typically
+/// 25 Hz, which leaves one video frame in six unreachable; 10 Hz tracking
+/// against 25 fps video leaves 60% of them unreachable.
+///
+/// So the containment is inverted. Each annotation is converted to the data
+/// clock once, and a point annotation attaches to the single tracking row whose
+/// span `[t_k, t_k+1)` contains it. Every annotation inside the tracking extent
+/// therefore lands on exactly one row at any cadence ratio, and two annotations
+/// that fall in the same row simply both appear there — which the `"; "`-joined
+/// columns already express.
+///
+/// Ranges keep their existing meaning (a row is active when its own time falls
+/// inside the range), minus the rounding.
+fn annotations_by_frame_index(
+    frame_timestamps: &[f64],
+    annotations: &[Annotation],
+    offset_sec: f64,
+    drift: f64,
+    video_fps: f64,
+) -> Vec<Vec<usize>> {
+    let mut by_frame: Vec<Vec<usize>> = vec![Vec::new(); frame_timestamps.len()];
+    if frame_timestamps.is_empty() || annotations.is_empty() || video_fps <= 0.0 {
+        return by_frame;
+    }
+
+    // Frames arrive ordered by frame_id, which is normally also time order, but
+    // the binary searches below must not depend on that holding. Sorting an
+    // index once keeps the mapping correct either way.
+    let mut order: Vec<usize> = (0..frame_timestamps.len()).collect();
+    order.sort_by(|a, b| {
+        frame_timestamps[*a]
+            .partial_cmp(&frame_timestamps[*b])
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let sorted_ts: Vec<f64> = order.iter().map(|i| frame_timestamps[*i]).collect();
+
+    // T_data = T_video * driftRate + syncOffset  (inverse of the read path).
+    let to_data_time = |video_frame: f64| -> f64 { (video_frame / video_fps) * drift + offset_sec };
+
+    // How far past the final sample a point annotation may still attach. Using
+    // the last observed interval keeps this in the tracking cadence rather than
+    // the video's; a single-frame dataset falls back to one video frame.
+    let trailing_span = if sorted_ts.len() >= 2 {
+        sorted_ts[sorted_ts.len() - 1] - sorted_ts[sorted_ts.len() - 2]
+    } else {
+        drift / video_fps
+    };
+
+    for (annotation_index, annotation) in annotations.iter().enumerate() {
+        let start = annotation.start_frame as f64;
+        let end = annotation.end_frame.unwrap_or(annotation.start_frame) as f64;
+
+        if end > start {
+            // Range: every row whose own time falls in [start, end).
+            let from = to_data_time(start);
+            let until = to_data_time(end);
+            let lo = sorted_ts.partition_point(|ts| *ts < from);
+            let hi = sorted_ts.partition_point(|ts| *ts < until);
+            for slot in &order[lo..hi] {
+                by_frame[*slot].push(annotation_index);
+            }
+        } else {
+            // Point: the one row whose span contains it.
+            let at = to_data_time(start);
+            let after = sorted_ts.partition_point(|ts| *ts <= at);
+            if after == 0 {
+                // Before the tracking extent starts.
+                continue;
+            }
+            let position = after - 1;
+            if position == sorted_ts.len() - 1 && at - sorted_ts[position] >= trailing_span {
+                // Past the end of the extent, not merely inside the last row.
+                continue;
+            }
+            by_frame[order[position]].push(annotation_index);
+        }
+    }
+
+    by_frame
 }
 
 /// Logic to export fused data, separated for testing.
@@ -292,7 +347,8 @@ pub fn execute_export(
         ));
     }
     let provider_events_by_frame = active_provider_events_by_frame(project_db, project_id)?;
-    let provider_player_prefixes = active_provider_player_prefixes(project_db, project_id)?;
+    let provider_player_prefixes =
+        crate::provider_export::active_player_column_layout(project_db, project_id)?;
     let is_native_provider = provider_events_by_frame.is_some();
     let ball_motion_by_frame = is_native_provider.then(|| ball_motion_by_frame(frames.as_slice()));
 
@@ -393,35 +449,49 @@ pub fn execute_export(
         }
     }
 
-    // Helper: resolve active annotations for a given tracking frame
-    // Sync formula: T_data = T_video * driftRate + syncOffset
-    // Inverse:      T_video = (T_data - syncOffset) / driftRate
+    // Which annotations are active on which tracking row. Resolved once for the
+    // whole export instead of re-tested per (frame, annotation) pair: the old
+    // closure was O(frames x annotations) and recomputed the row's video time
+    // inside the annotation loop, where it does not vary.
+    let annotation_slots = annotations_by_frame_index(
+        &frames
+            .iter()
+            .map(|frame| frame.timestamp)
+            .collect::<Vec<_>>(),
+        &annotations,
+        offset_sec,
+        effective_drift,
+        video_fps,
+    );
+
+    let matched_annotations: std::collections::HashSet<usize> =
+        annotation_slots.iter().flatten().copied().collect();
+    if matched_annotations.len() < annotations.len() {
+        // Annotations outside the tracking extent have nowhere to go. Say so
+        // rather than letting the row count quietly disagree with the project.
+        log::warn!(
+            "Export: {} of {} annotations fall outside the tracking extent and are not in the output",
+            annotations.len() - matched_annotations.len(),
+            annotations.len()
+        );
+    }
+
+    // Helper: resolve active annotations for a given tracking row.
     let resolve_annotations =
-        |frame_timestamp: f64| -> (Vec<String>, Vec<String>, Vec<String>, Vec<String>) {
+        |frame_index: usize| -> (Vec<String>, Vec<String>, Vec<String>, Vec<String>) {
             let mut cats = Vec::new();
             let mut subs = Vec::new();
             let mut labels = Vec::new();
             let mut notes_v = Vec::new();
 
-            for ann in &annotations {
-                let video_time = (frame_timestamp - offset_sec) / effective_drift;
-                let video_frame = (video_time * video_fps).round() as i64;
-
-                let end = ann.end_frame.unwrap_or(ann.start_frame) as i64;
-                let start = ann.start_frame as i64;
-
-                let is_match = if start == end {
-                    video_frame == start
-                } else {
-                    video_frame >= start && video_frame < end
+            for annotation_index in annotation_slots.get(frame_index).into_iter().flatten() {
+                let Some(ann) = annotations.get(*annotation_index) else {
+                    continue;
                 };
-
-                if is_match {
-                    cats.push(ann.category.clone());
-                    subs.push(ann.subcategory.clone().unwrap_or_default());
-                    labels.push(ann.label.clone());
-                    notes_v.push(ann.notes.clone().unwrap_or_default());
-                }
+                cats.push(ann.category.clone());
+                subs.push(ann.subcategory.clone().unwrap_or_default());
+                labels.push(ann.label.clone());
+                notes_v.push(ann.notes.clone().unwrap_or_default());
             }
             (cats, subs, labels, notes_v)
         };
@@ -431,7 +501,7 @@ pub fn execute_export(
         // ── JSON Export ──
         let mut rows: Vec<Value> = Vec::with_capacity(frames.len());
 
-        for frame in &frames {
+        for (frame_index, frame) in frames.iter().enumerate() {
             let mut obj = serde_json::Map::new();
             obj.insert("Frame".into(), json!(frame.frame_id));
             obj.insert(
@@ -554,7 +624,7 @@ pub fn execute_export(
             }
 
             // Active Annotations
-            let (cats, subs, labels, notes_v) = resolve_annotations(frame.timestamp);
+            let (cats, subs, labels, notes_v) = resolve_annotations(frame_index);
             obj.insert("Annotation_Category".into(), json!(cats.join("; ")));
             obj.insert("Annotation_Subcategory".into(), json!(subs.join("; ")));
             obj.insert("Annotation_Label".into(), json!(labels.join("; ")));
@@ -628,7 +698,7 @@ pub fn execute_export(
         wtr.write_record(&header)?;
 
         // Rows
-        for frame in &frames {
+        for (frame_index, frame) in frames.iter().enumerate() {
             let mut record = Vec::with_capacity(header.len());
 
             // Frame Info
@@ -729,7 +799,7 @@ pub fn execute_export(
             }
 
             // Active Annotations
-            let (cats, subs, labels, notes_v) = resolve_annotations(frame.timestamp);
+            let (cats, subs, labels, notes_v) = resolve_annotations(frame_index);
             record.push(cats.join("; "));
             record.push(subs.join("; "));
             record.push(labels.join("; "));
@@ -748,13 +818,30 @@ pub fn execute_export(
 #[tauri::command]
 #[specta::specta]
 pub async fn export_fused_data(
-    project_db: State<'_, DuckDb>,
-    sqlite: State<'_, SqliteDb>,
+    app: tauri::AppHandle,
     project_dir: String,
     output_path: String,
     video_fps: f64,
 ) -> AppResult<()> {
-    log::info!("Starting fused data export to: {}", output_path);
+    // A fused export reads the whole match out of DuckDB and writes a row per
+    // frame; on the async runtime that parks a worker for the several seconds
+    // it takes. See `commands/blocking.rs`.
+    crate::commands::blocking::run(app, move |app| {
+        let project_db = app.state::<DuckDb>();
+        let sqlite = app.state::<SqliteDb>();
+        export_fused_data_blocking(&project_db, &sqlite, project_dir, output_path, video_fps)
+    })
+    .await
+}
+
+fn export_fused_data_blocking(
+    project_db: &DuckDb,
+    sqlite: &SqliteDb,
+    project_dir: String,
+    output_path: String,
+    video_fps: f64,
+) -> AppResult<()> {
+    log::info!("Starting fused data export to: {output_path}");
     let start_time = std::time::Instant::now();
     let project_dir = validate_path(&project_dir)?;
 
@@ -779,7 +866,7 @@ pub async fn export_fused_data(
         )?;
 
         execute_export(
-            &project_db,
+            project_db,
             sqlite_conn,
             Path::new(&output_path),
             &project_id,
@@ -806,8 +893,22 @@ pub async fn export_fused_data(
 #[tauri::command]
 #[specta::specta]
 pub async fn export_provider_data(
-    project_db: State<'_, DuckDb>,
-    sqlite: State<'_, SqliteDb>,
+    app: tauri::AppHandle,
+    project_dir: String,
+    output_path: String,
+    kind: ProviderExportKind,
+) -> AppResult<ProviderExportFile> {
+    crate::commands::blocking::run(app, move |app| {
+        let project_db = app.state::<DuckDb>();
+        let sqlite = app.state::<SqliteDb>();
+        export_provider_data_blocking(&project_db, &sqlite, project_dir, output_path, kind)
+    })
+    .await
+}
+
+fn export_provider_data_blocking(
+    project_db: &DuckDb,
+    sqlite: &SqliteDb,
     project_dir: String,
     output_path: String,
     kind: ProviderExportKind,
@@ -821,7 +922,7 @@ pub async fn export_provider_data(
     sqlite.with_conn(|connection| {
         let project_id: String =
             connection.query_row("SELECT id FROM projects LIMIT 1", [], |row| row.get(0))?;
-        export_active_provider_data(&project_db, &project_id, &output_path, kind)
+        export_active_provider_data(project_db, &project_id, &output_path, kind)
     })
 }
 
@@ -961,13 +1062,32 @@ pub fn execute_export_annotations_only(
 #[tauri::command]
 #[specta::specta]
 pub async fn export_annotations_only(
-    sqlite: State<'_, SqliteDb>,
+    app: tauri::AppHandle,
     project_dir: String,
     output_path: String,
     total_frames: u32,
     video_fps: f64,
 ) -> AppResult<()> {
-    log::info!("Starting annotation-only export to: {}", output_path);
+    crate::commands::blocking::run(app, move |app| {
+        export_annotations_only_blocking(
+            &app.state::<SqliteDb>(),
+            project_dir,
+            output_path,
+            total_frames,
+            video_fps,
+        )
+    })
+    .await
+}
+
+fn export_annotations_only_blocking(
+    sqlite: &SqliteDb,
+    project_dir: String,
+    output_path: String,
+    total_frames: u32,
+    video_fps: f64,
+) -> AppResult<()> {
+    log::info!("Starting annotation-only export to: {output_path}");
     let start_time = std::time::Instant::now();
     let project_dir = validate_path(&project_dir)?;
 
@@ -1322,6 +1442,78 @@ mod tests {
         .unwrap();
     }
 
+    /// The naming contract between the two export pipelines.
+    ///
+    /// They used to derive player column names separately: this module joined
+    /// the roster and interpolated `COALESCE(side, team_id)` with no
+    /// sanitisation, while `provider_export` sanitised, mapped `0`/`1` onto a
+    /// side by substring, and de-duplicated. The same player was `Home_9` in
+    /// the fused export and `tracking_home_9` in the provider export, so an
+    /// analyst joining the two files on column name silently lost every row —
+    /// a correctness bug that looked like a tidiness one.
+    ///
+    /// Both now read `provider_export::player_column_layout`. This asserts the
+    /// property that matters rather than the implementation: run both exports
+    /// over one dataset and require the player columns to be the same names.
+    #[test]
+    fn both_exports_name_players_identically() {
+        let dir = tempdir().unwrap();
+        let sqlite_path = dir.path().join("project.sqlite");
+        let project_id = "naming-contract";
+        let sqlite = setup_sqlite(&sqlite_path);
+        let duck = DuckDb::new();
+        duck.connect(":memory:").unwrap();
+        duck.init_schema().unwrap();
+        setup_native_fused_fixture(&duck, &sqlite, project_id);
+
+        let fused_path = dir.path().join("fused.csv");
+        let sync = ExportSyncParams {
+            sync_offset_ms: 0.0,
+            drift_rate: 1.0,
+            video_fps: 25.0,
+        };
+        sqlite
+            .with_conn(|connection| {
+                execute_export(&duck, connection, &fused_path, project_id, &sync)
+            })
+            .unwrap();
+
+        let provider_path = dir.path().join("provider.csv");
+        crate::provider_export::export_active_provider_data(
+            &duck,
+            project_id,
+            &provider_path,
+            ProviderExportKind::Tracking,
+        )
+        .unwrap();
+
+        /// Player column bases, with each file's own coordinate suffix removed.
+        fn player_columns(path: &Path, suffix: &str) -> BTreeSet<String> {
+            let mut reader = csv::Reader::from_path(path).unwrap();
+            reader
+                .headers()
+                .unwrap()
+                .iter()
+                .filter_map(|header| header.strip_suffix(suffix))
+                .filter(|base| !base.eq_ignore_ascii_case("ball"))
+                .map(str::to_string)
+                .collect()
+        }
+
+        let fused = player_columns(&fused_path, "_X");
+        let provider = player_columns(&provider_path, "_x");
+
+        assert!(
+            !fused.is_empty(),
+            "the fixture must produce at least one player column"
+        );
+        assert_eq!(
+            fused, provider,
+            "the two exports named the same players differently; a join on \
+             column name between the two files would drop rows"
+        );
+    }
+
     #[test]
     fn native_fused_export_contains_synced_events_and_annotations() {
         let dir = tempdir().unwrap();
@@ -1355,8 +1547,12 @@ mod tests {
             let index = headers.iter().position(|header| header == name).unwrap();
             record.get(index).unwrap().to_string()
         };
-        assert!(headers.iter().any(|header| header == "Home_9_X"));
-        assert!(!headers.iter().any(|header| header == "Home_player-1_X"));
+        // Column names come from the roster's side and the jersey, through
+        // the one layout both exports share — `home_9`, not `Home_9` from the
+        // fused path's own naming and not `tracking_home_9` from the provider
+        // path's. See `provider_export::player_column_layout`.
+        assert!(headers.iter().any(|header| header == "home_9_X"));
+        assert!(!headers.iter().any(|header| header == "home_player_1_X"));
         assert_eq!(value(event_record, "ball_vx"), "10");
         assert_eq!(value(&records[2], "ball_ax"), "100");
         assert_eq!(value(event_record, "databallpy_event"), "pass");
@@ -1372,8 +1568,8 @@ mod tests {
 
         let json: Value = serde_json::from_reader(File::open(&json_path).unwrap()).unwrap();
         let row = &json.as_array().unwrap()[1];
-        assert_eq!(row["Home_9_X"], 10.5);
-        assert!(row.get("Home_player-1_X").is_none());
+        assert_eq!(row["home_9_X"], 10.5);
+        assert!(row.get("home_player_1_X").is_none());
         assert_eq!(row["ball_vx"], 10.0);
         assert_eq!(json.as_array().unwrap()[2]["ball_ax"], 100.0);
         assert_eq!(row["databallpy_event"], "pass");
@@ -1427,6 +1623,7 @@ mod tests {
             players: vec![PlayerPosition {
                 player_id: "p1".into(),
                 team_id: "Home".into(),
+                side: Some(crate::models::TeamSide::Home),
                 x: 10.0,
                 y: 20.0,
             }],
@@ -1462,7 +1659,7 @@ mod tests {
         let headers = rdr.headers().unwrap().clone();
 
         // Check Headers
-        assert!(headers.iter().any(|h| h == "Home_p1_X"));
+        assert!(headers.iter().any(|h| h == "home_p1_X"));
         assert!(headers.iter().any(|h| h == "Annotation_Label"));
         assert!(headers.iter().any(|h| h == "Annotation_Category"));
 
@@ -1486,7 +1683,7 @@ mod tests {
         assert_eq!(val, "Attack");
 
         // Find Player X index
-        let px_idx = headers.iter().position(|h| h == "Home_p1_X").unwrap();
+        let px_idx = headers.iter().position(|h| h == "home_p1_X").unwrap();
         let val = &record[px_idx];
         assert_eq!(val, "10");
     }
@@ -1526,6 +1723,7 @@ mod tests {
             players: vec![PlayerPosition {
                 player_id: "p1".into(),
                 team_id: "Home".into(),
+                side: Some(crate::models::TeamSide::Home),
                 x: 10.0,
                 y: 20.0,
             }],
@@ -1566,7 +1764,7 @@ mod tests {
 
         let row = &rows[0];
         assert_eq!(row["Frame"], 5);
-        assert_eq!(row["Home_p1_X"], 10.0);
+        assert_eq!(row["home_p1_X"], 10.0);
         assert_eq!(row["Annotation_Label"], "Attack");
         assert_eq!(row["Annotation_Category"], "Phase");
     }
@@ -1664,6 +1862,7 @@ mod tests {
             players: vec![PlayerPosition {
                 player_id: "p1".into(),
                 team_id: "Home".into(),
+                side: Some(crate::models::TeamSide::Home),
                 x: 1.0,
                 y: 2.0,
             }],
@@ -1703,5 +1902,201 @@ mod tests {
         // absolute column can only repeat it.
         assert!(relative.abs() < 0.001, "expected ~0, got {relative}");
         assert!((absolute - relative).abs() < 0.001);
+    }
+
+    // ── Annotation → tracking-row mapping ───────────────────────────────
+    //
+    // The regression: the old mapping rounded each tracking row forward onto a
+    // video frame and matched point annotations by equality, so every video
+    // frame number the rounding could not produce silently swallowed its
+    // annotations. `annotations_by_frame_index` inverts the containment, which
+    // makes the loss impossible at any cadence ratio.
+
+    fn point_annotation(id: &str, frame: i32) -> Annotation {
+        Annotation {
+            id: id.to_string(),
+            project_id: "p".into(),
+            category: "Phase".into(),
+            subcategory: None,
+            label: format!("point-{frame}"),
+            start_frame: frame,
+            end_frame: Some(frame),
+            coder_id: "me".into(),
+            scheme_version: "v1".into(),
+            notes: None,
+            tags: Vec::new(),
+            clip_path: None,
+            created_at: String::new(),
+            updated_at: String::new(),
+        }
+    }
+
+    fn range_annotation(id: &str, start: i32, end: i32) -> Annotation {
+        Annotation {
+            end_frame: Some(end),
+            ..point_annotation(id, start)
+        }
+    }
+
+    /// Tracking timestamps for `count` samples at `hz`, starting at zero.
+    fn timestamps(hz: f64, count: usize) -> Vec<f64> {
+        (0..count).map(|k| k as f64 / hz).collect()
+    }
+
+    /// Every annotation must land on exactly one row.
+    fn assert_each_point_lands_once(tracking_hz: f64, video_fps: f64, video_frames: i32) {
+        // Cover the whole tracking extent so no annotation is legitimately
+        // outside it.
+        let seconds = 4.0;
+        let frames = timestamps(tracking_hz, (tracking_hz * seconds) as usize);
+        let annotations: Vec<Annotation> = (0..video_frames)
+            .map(|f| point_annotation(&format!("a{f}"), f))
+            .collect();
+
+        let by_frame = annotations_by_frame_index(&frames, &annotations, 0.0, 1.0, video_fps);
+
+        let mut placements = vec![0usize; annotations.len()];
+        for slots in &by_frame {
+            for index in slots {
+                placements[*index] += 1;
+            }
+        }
+        let lost: Vec<usize> = placements
+            .iter()
+            .enumerate()
+            .filter(|(_, count)| **count == 0)
+            .map(|(index, _)| index)
+            .collect();
+        assert!(
+            lost.is_empty(),
+            "{tracking_hz} Hz tracking / {video_fps} fps video lost {} of {} point annotations \
+             (video frames {lost:?})",
+            lost.len(),
+            annotations.len()
+        );
+        assert!(
+            placements.iter().all(|count| *count == 1),
+            "each point annotation must land on exactly one row, got {placements:?}"
+        );
+    }
+
+    #[test]
+    fn point_annotations_survive_a_faster_video_at_30fps() {
+        // The app's own live capture records at 30 fps; provider tracking is
+        // 25 Hz. The old mapping lost one video frame in six here.
+        assert_each_point_lands_once(25.0, 30.0, 90);
+    }
+
+    #[test]
+    fn point_annotations_survive_a_much_sparser_tracking_cadence() {
+        // The CSV parser advertises 10 Hz support; against 25 fps video the old
+        // mapping could not reach 60% of the video frames.
+        assert_each_point_lands_once(10.0, 25.0, 75);
+    }
+
+    #[test]
+    fn point_annotations_survive_50fps_and_5994fps_video() {
+        assert_each_point_lands_once(25.0, 50.0, 150);
+        assert_each_point_lands_once(25.0, 59.94, 170);
+    }
+
+    #[test]
+    fn point_annotations_survive_a_sync_offset_and_drift() {
+        let frames = timestamps(25.0, 100);
+        let annotations: Vec<Annotation> = (0..90)
+            .map(|f| point_annotation(&format!("a{f}"), f))
+            .collect();
+        // Offset the data clock by 0.37 s and stretch it slightly.
+        let by_frame = annotations_by_frame_index(&frames, &annotations, 0.37, 1.001, 30.0);
+
+        let placed: usize = by_frame.iter().map(Vec::len).sum();
+        assert_eq!(
+            placed, 90,
+            "offset and drift must shift which row an annotation lands on, not whether it lands"
+        );
+    }
+
+    #[test]
+    fn a_point_annotation_lands_on_the_row_whose_span_contains_it() {
+        // 25 Hz rows at 0.00, 0.04, 0.08 …; video frame 3 at 30 fps is 0.1 s,
+        // which sits inside row 2's span [0.08, 0.12).
+        let frames = timestamps(25.0, 10);
+        let by_frame =
+            annotations_by_frame_index(&frames, &[point_annotation("a", 3)], 0.0, 1.0, 30.0);
+        assert_eq!(by_frame[2], vec![0]);
+        assert!(by_frame
+            .iter()
+            .enumerate()
+            .all(|(i, s)| i == 2 || s.is_empty()));
+    }
+
+    #[test]
+    fn two_annotations_in_the_same_row_both_appear() {
+        // At 50 fps, video frames 4 and 5 (0.08 s and 0.10 s) both fall in the
+        // 25 Hz row spanning [0.08, 0.12). One row, both labels.
+        let frames = timestamps(25.0, 10);
+        let annotations = vec![point_annotation("a", 4), point_annotation("b", 5)];
+        let by_frame = annotations_by_frame_index(&frames, &annotations, 0.0, 1.0, 50.0);
+        assert_eq!(by_frame[2], vec![0, 1]);
+    }
+
+    #[test]
+    fn a_range_annotation_covers_the_rows_inside_it() {
+        // Rows at 25 Hz; the range covers video frames [25, 50) at 25 fps,
+        // i.e. 1.0 s up to (not including) 2.0 s.
+        let frames = timestamps(25.0, 100);
+        let by_frame =
+            annotations_by_frame_index(&frames, &[range_annotation("r", 25, 50)], 0.0, 1.0, 25.0);
+        let covered: Vec<usize> = by_frame
+            .iter()
+            .enumerate()
+            .filter(|(_, slots)| !slots.is_empty())
+            .map(|(index, _)| index)
+            .collect();
+        assert_eq!(covered.first(), Some(&25));
+        assert_eq!(covered.last(), Some(&49));
+        assert_eq!(covered.len(), 25);
+    }
+
+    #[test]
+    fn annotations_outside_the_tracking_extent_are_dropped() {
+        let frames = timestamps(25.0, 10); // 0.00 .. 0.36 s
+        let annotations = vec![
+            point_annotation("before", -30), // negative video time
+            point_annotation("after", 600),  // 24 s in, far past the extent
+        ];
+        let by_frame = annotations_by_frame_index(&frames, &annotations, 0.0, 1.0, 25.0);
+        assert!(
+            by_frame.iter().all(Vec::is_empty),
+            "out-of-extent annotations must not be forced onto the nearest row"
+        );
+    }
+
+    #[test]
+    fn a_point_annotation_on_the_final_row_still_lands() {
+        let frames = timestamps(25.0, 10); // last row at 0.36 s
+                                           // Video frame 9 at 25 fps is exactly 0.36 s.
+        let by_frame =
+            annotations_by_frame_index(&frames, &[point_annotation("last", 9)], 0.0, 1.0, 25.0);
+        assert_eq!(by_frame[9], vec![0]);
+    }
+
+    #[test]
+    fn mapping_tolerates_unsorted_and_degenerate_input() {
+        // Rows out of time order must still map correctly.
+        let frames = vec![0.08, 0.00, 0.04];
+        let by_frame =
+            annotations_by_frame_index(&frames, &[point_annotation("a", 1)], 0.0, 1.0, 25.0);
+        assert_eq!(by_frame[2], vec![0], "0.04 s row is at index 2");
+
+        // Degenerate inputs must not panic.
+        assert!(
+            annotations_by_frame_index(&[], &[point_annotation("a", 1)], 0.0, 1.0, 25.0).is_empty()
+        );
+        assert_eq!(
+            annotations_by_frame_index(&[0.0], &[point_annotation("a", 1)], 0.0, 1.0, 0.0),
+            vec![Vec::<usize>::new()],
+            "a non-positive fps must not divide by zero"
+        );
     }
 }

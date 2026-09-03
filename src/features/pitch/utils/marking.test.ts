@@ -19,7 +19,10 @@ function makePlayer(
   x: number,
   y: number
 ): PlayerPosition {
-  return { teamId, playerId, x, y }
+  // Sides arrive resolved from the provider roster; these fixtures name their
+  // teams "Home"/"Away", so the roster answer is the obvious one.
+  const side = teamId.toLowerCase() === 'home' ? 'home' : 'away'
+  return { teamId, playerId, side, x, y }
 }
 
 function makeBall(x: number, y: number): BallPosition {
@@ -135,6 +138,20 @@ describe('marking', () => {
       ]
       const frame = makeFrame(players, ball)
       expect(detectAttackingTeam(frame, ball, null)).toBe('home')
+    })
+
+    it('follows the resolved side, not the team id', () => {
+      // The regression: sides used to be guessed from the id by substring, so
+      // a club called "Home United" playing away was classified as the home
+      // team for the whole match. The side now arrives resolved from the
+      // provider roster and the id is only a label.
+      const ball = makeBall(10, 5)
+      const players: PlayerPosition[] = [
+        { teamId: 'Home United', playerId: 'V1', side: 'away', x: 11, y: 5 },
+        { teamId: 'FC Away', playerId: 'H1', side: 'home', x: 30, y: 20 },
+      ]
+      const frame = makeFrame(players, ball)
+      expect(detectAttackingTeam(frame, ball, null)).toBe('away')
     })
 
     it('trusts ball proximity when one team is clearly closer (margin)', () => {

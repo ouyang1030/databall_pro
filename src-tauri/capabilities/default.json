@@ -4,6 +4,7 @@
   "description": "Capability for the main window",
   "windows": ["main"],
   "permissions": [
+    "first-party-commands",
     "core:default",
     "core:window:allow-minimize",
     "core:window:allow-maximize",
