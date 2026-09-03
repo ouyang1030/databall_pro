@@ -24,8 +24,9 @@ pub mod track;
 use super::frame::BgrFrame;
 use super::geometry::{apply_homography, order_quad, ransac_homography, Quad};
 use super::pitch_keypoints::{
-    minor_axis_spread_frac, pitch_keypoints, DetectedKeypoint, PitchKeypointModel, FIFA_CORNERS,
-    MIN_KEYPOINTS, MIN_RAW_CONFIDENCE, MIN_SPREAD_FRAC, RANSAC_ITERATIONS, RANSAC_REPROJ_PX,
+    minor_axis_spread_frac, pitch_keypoints, score_keypoint_fit, DetectedKeypoint,
+    PitchKeypointModel, FIFA_CORNERS, MIN_KEYPOINTS, MIN_SPREAD_FRAC, RANSAC_ITERATIONS,
+    RANSAC_REPROJ_PX,
 };
 use super::InferenceResult;
 use crate::models::calibration::solve_homography;
@@ -187,28 +188,12 @@ pub fn keypoint_calibrate(
 
     // Refine declined (few markings) → the raw keypoint fit, with confidence
     // down-weighted on ill-conditioned clusters so they surface for review.
-    if fit.inlier_count < MIN_KEYPOINTS {
-        return None; // narrow-spread 3-inlier case was only worth a refine try
-    }
-    let inlier_confs: Vec<f32> = keypoints
-        .iter()
-        .zip(fit.inliers.iter())
-        .filter(|(_, &keep)| keep)
-        .map(|(k, _)| k.conf)
-        .collect();
-    let inlier_conf = inlier_confs.iter().sum::<f32>() / inlier_confs.len() as f32;
-    let spread = minor_axis_spread_frac(&pixel, &fit.inliers, src_w, src_h);
-    let cond_factor = (spread / MIN_SPREAD_FRAC).min(1.0) as f32;
-    let confidence = (inlier_conf * (fit.inlier_count as f32 / 8.0)).min(1.0) * cond_factor;
-    if confidence < MIN_RAW_CONFIDENCE {
-        return None;
-    }
-    let correspondences: Vec<[f64; 4]> = keypoints
-        .iter()
-        .zip(fit.inliers.iter())
-        .filter(|(_, &keep)| keep)
-        .map(|(k, _)| [k.pixel[0], k.pixel[1], k.field[0], k.field[1]])
-        .collect();
+    // Shared with `fit_from_keypoints`: the same score decides what the user
+    // is shown and what gates auto-calibration, whichever strategy in the
+    // ladder answered. (The narrow-spread 3-inlier case reaching here was
+    // only ever worth a refine attempt; `score_keypoint_fit` rejects it on
+    // the same `MIN_KEYPOINTS` floor.)
+    let (confidence, correspondences) = score_keypoint_fit(keypoints, &fit, src_w, src_h)?;
     Some(AutoCalibResult {
         points_pixel: quad,
         confidence,

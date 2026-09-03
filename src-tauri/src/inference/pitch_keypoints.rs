@@ -340,6 +340,58 @@ fn soft_argmax(hm: &[f32], hm_w: usize, hm_h: usize, px: usize, py: usize) -> (f
     (sx / total, sy / total)
 }
 
+/// Confidence and inlier correspondences for a RANSAC keypoint fit.
+///
+/// One implementation for both callers — `fit_from_keypoints` here and the
+/// refine-declined path in `field_calib` — because this number is shown to
+/// the user as calibration confidence *and* gates auto-calibration. The two
+/// copies were identical for 22 lines, so retuning the `/ 8.0` divisor or the
+/// spread factor in one of them would have produced two different
+/// confidences for the same frame depending on which strategy in the ladder
+/// answered.
+///
+/// `None` when the fit has too few inliers to trust, or when the score falls
+/// under [`MIN_RAW_CONFIDENCE`].
+pub(crate) fn score_keypoint_fit(
+    keypoints: &[DetectedKeypoint],
+    fit: &crate::inference::geometry::RansacFit,
+    src_w: f64,
+    src_h: f64,
+) -> Option<(f32, Vec<[f64; 4]>)> {
+    if fit.inlier_count < MIN_KEYPOINTS {
+        return None;
+    }
+
+    // Mean inlier heatmap peak, scaled by inlier count (8 ⇒ full weight) and
+    // by the conditioning factor: narrow-spread clusters — a
+    // centre-circle-only view — are ill-conditioned and get down-weighted so
+    // they surface as "review me" instead of silently wrong.
+    let inlier_confs: Vec<f32> = keypoints
+        .iter()
+        .zip(fit.inliers.iter())
+        .filter(|(_, &keep)| keep)
+        .map(|(k, _)| k.conf)
+        .collect();
+    let inlier_conf = inlier_confs.iter().sum::<f32>() / inlier_confs.len() as f32;
+
+    let pixel: Vec<[f64; 2]> = keypoints.iter().map(|k| k.pixel).collect();
+    let spread = minor_axis_spread_frac(&pixel, &fit.inliers, src_w, src_h);
+    let cond_factor = (spread / MIN_SPREAD_FRAC).min(1.0) as f32;
+    let confidence = (inlier_conf * (fit.inlier_count as f32 / 8.0)).min(1.0) * cond_factor;
+    if confidence < MIN_RAW_CONFIDENCE {
+        return None;
+    }
+
+    let correspondences: Vec<[f64; 4]> = keypoints
+        .iter()
+        .zip(fit.inliers.iter())
+        .filter(|(_, &keep)| keep)
+        .map(|(k, _)| [k.pixel[0], k.pixel[1], k.field[0], k.field[1]])
+        .collect();
+
+    Some((confidence, correspondences))
+}
+
 /// RANSAC + confidence gating from detected keypoints. Pure — unit-testable
 /// without a model.
 fn fit_from_keypoints(
@@ -365,30 +417,7 @@ fn fit_from_keypoints(
     }
     let quad = order_quad(&quad);
 
-    // Confidence: mean inlier heatmap peak, scaled by inlier count (8 ⇒ full
-    // weight) and by the conditioning factor (narrow-spread clusters — a
-    // center-circle-only view — are ill-conditioned and get down-weighted so
-    // they surface as "review me" instead of silently wrong).
-    let inlier_confs: Vec<f32> = keypoints
-        .iter()
-        .zip(fit.inliers.iter())
-        .filter(|(_, &keep)| keep)
-        .map(|(k, _)| k.conf)
-        .collect();
-    let inlier_conf = inlier_confs.iter().sum::<f32>() / inlier_confs.len() as f32;
-    let spread = minor_axis_spread_frac(&pixel, &fit.inliers, src_w, src_h);
-    let cond_factor = (spread / MIN_SPREAD_FRAC).min(1.0) as f32;
-    let confidence = (inlier_conf * (fit.inlier_count as f32 / 8.0)).min(1.0) * cond_factor;
-    if confidence < MIN_RAW_CONFIDENCE {
-        return None;
-    }
-
-    let correspondences: Vec<[f64; 4]> = keypoints
-        .iter()
-        .zip(fit.inliers.iter())
-        .filter(|(_, &keep)| keep)
-        .map(|(k, _)| [k.pixel[0], k.pixel[1], k.field[0], k.field[1]])
-        .collect();
+    let (confidence, correspondences) = score_keypoint_fit(keypoints, &fit, src_w, src_h)?;
 
     Some(KeypointFit {
         points_pixel: quad,
@@ -447,6 +476,81 @@ mod tests {
     use super::*;
     use crate::inference::geometry::apply_homography;
     use crate::models::calibration::solve_homography;
+
+    /// The scorer both calibration strategies now share.
+    ///
+    /// The number it returns is shown to the user as calibration confidence
+    /// and gates auto-calibration, so it has to mean the same thing whichever
+    /// strategy in the ladder produced the fit. These pin the two decisions
+    /// that make it a shared concern rather than a shared line count: the
+    /// inlier floor and the ill-conditioning penalty.
+    fn keypoint(field: [f64; 2], pixel: [f64; 2], conf: f32) -> DetectedKeypoint {
+        DetectedKeypoint { field, pixel, conf }
+    }
+
+    fn ransac_fit(inliers: Vec<bool>) -> crate::inference::geometry::RansacFit {
+        let inlier_count = inliers.iter().filter(|keep| **keep).count();
+        crate::inference::geometry::RansacFit {
+            homography: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+            inliers,
+            inlier_count,
+        }
+    }
+
+    #[test]
+    fn scoring_rejects_a_fit_below_the_inlier_floor() {
+        let keypoints: Vec<DetectedKeypoint> = (0..4)
+            .map(|i| {
+                let v = i as f64 * 200.0;
+                keypoint([v, v], [v, v], 0.95)
+            })
+            .collect();
+        // Three inliers, one short of MIN_KEYPOINTS.
+        let fit = ransac_fit(vec![true, true, true, false]);
+        assert!(score_keypoint_fit(&keypoints, &fit, 1920.0, 1080.0).is_none());
+    }
+
+    #[test]
+    fn a_clustered_fit_scores_below_a_well_spread_one() {
+        // The conditioning factor is the reason this scorer exists rather
+        // than a plain mean: a centre-circle-only view can have four
+        // confident keypoints and still be an ill-conditioned homography, and
+        // it has to surface as "review me" rather than as a good fit.
+        let spread: Vec<DetectedKeypoint> = [
+            ([0.0, 0.0], [100.0, 100.0]),
+            ([105.0, 0.0], [1800.0, 120.0]),
+            ([105.0, 68.0], [1780.0, 980.0]),
+            ([0.0, 68.0], [120.0, 960.0]),
+        ]
+        .into_iter()
+        .map(|(field, pixel)| keypoint(field, pixel, 0.95))
+        .collect();
+        let clustered: Vec<DetectedKeypoint> = [
+            ([52.0, 34.0], [950.0, 540.0]),
+            ([53.0, 34.0], [962.0, 541.0]),
+            ([53.0, 35.0], [961.0, 553.0]),
+            ([52.0, 35.0], [949.0, 552.0]),
+        ]
+        .into_iter()
+        .map(|(field, pixel)| keypoint(field, pixel, 0.95))
+        .collect();
+        let fit = ransac_fit(vec![true; 4]);
+
+        let (spread_conf, correspondences) =
+            score_keypoint_fit(&spread, &fit, 1920.0, 1080.0).expect("well-spread fit scores");
+        assert_eq!(correspondences.len(), 4, "every inlier is carried through");
+
+        match score_keypoint_fit(&clustered, &fit, 1920.0, 1080.0) {
+            // Either rejected outright or scored strictly lower — both are the
+            // penalty working; what must not happen is scoring the same.
+            None => {}
+            Some((clustered_conf, _)) => assert!(
+                clustered_conf < spread_conf,
+                "a clustered fit scored {clustered_conf}, no lower than the \
+                 well-spread {spread_conf}"
+            ),
+        }
+    }
 
     #[test]
     fn atlas_has_41_unique_named_points_inside_the_pitch() {
