@@ -206,29 +206,21 @@ pub fn resolve_decode_source(
     clip_path: &Path,
 ) -> (std::path::PathBuf, Option<(usize, usize)>) {
     let source_dims = probe(ffmpeg, clip_path).ok().map(|p| (p.width, p.height));
-    // The proxy sits at `<clip>/../../proxies/<stem>.proxy.mp4` (clips live under
-    // `<projectDir>/clips/`). Only use it when we also know the source dims.
-    let proxy = clip_path.parent().and_then(|p| p.parent()).map(|proj| {
-        let stem = clip_path
-            .file_stem()
-            .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_else(|| "clip".into());
-        proj.join("proxies").join(format!("{stem}.proxy.mp4"))
-    });
+    // Clips live under `<projectDir>/clips/`, so the project directory is two
+    // parents up. The path and the freshness rule come from `commands::proxy`,
+    // which owns them — this module used to carry its own copy of both, and a
+    // divergence would silently drop the pipeline back to full-resolution
+    // decode rather than raising anything.
+    let proxy = clip_path
+        .parent()
+        .and_then(|clips| clips.parent())
+        .map(|project_dir| crate::commands::proxy::proxy_path_for(project_dir, clip_path));
     match (source_dims, proxy) {
-        (Some(dims), Some(px)) if proxy_newer_than(&px, clip_path) => (px, Some(dims)),
+        (Some(dims), Some(px)) if crate::commands::proxy::proxy_is_fresh(&px, clip_path) => {
+            (px, Some(dims))
+        }
         _ => (clip_path.to_path_buf(), None),
     }
-}
-
-fn proxy_newer_than(proxy: &Path, source: &Path) -> bool {
-    let (Ok(pm), Ok(sm)) = (
-        std::fs::metadata(proxy).and_then(|m| m.modified()),
-        std::fs::metadata(source).and_then(|m| m.modified()),
-    ) else {
-        return false;
-    };
-    pm >= sm
 }
 
 // ─── Streaming decoder (phase 2) ────────────────────────────────────────────
@@ -448,6 +440,37 @@ impl Drop for FrameStream {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The decode path and `commands::proxy` must agree on where a proxy
+    /// lives and when it counts as fresh. They had separate copies of both,
+    /// and a divergence has no error path: the pipeline just decodes the 4K
+    /// original instead, which looks like slowness rather than a bug.
+    #[test]
+    fn the_decode_path_looks_where_the_proxy_writer_writes() {
+        let clip = Path::new("/proj/clips/In-Possession_1.mp4");
+        let project_dir = clip.parent().and_then(|c| c.parent()).expect("project dir");
+
+        assert_eq!(
+            crate::commands::proxy::proxy_path_for(project_dir, clip),
+            std::path::PathBuf::from("/proj/proxies/In-Possession_1.proxy.mp4"),
+            "the decode path derives the project dir two parents up from the clip"
+        );
+    }
+
+    #[test]
+    fn a_clip_with_no_proxy_decodes_the_original() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let clips = dir.path().join("clips");
+        std::fs::create_dir_all(&clips).expect("clips dir");
+        let clip = clips.join("match.mp4");
+        std::fs::write(&clip, b"not really a video").expect("write clip");
+
+        // No ffmpeg probe will succeed on this, so the source dims are unknown
+        // and the original is used — the same answer a missing proxy gives.
+        let (source, dims) = resolve_decode_source(Path::new("/nonexistent/ffmpeg"), &clip);
+        assert_eq!(source, clip);
+        assert_eq!(dims, None);
+    }
 
     const TYPICAL_STDERR: &str = "\
 Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'match.mp4':

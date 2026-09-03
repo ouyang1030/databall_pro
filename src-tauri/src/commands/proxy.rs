@@ -59,7 +59,14 @@ struct ProxyProgressPayload {
 }
 
 /// `<projectDir>/proxies/<clip-stem>.proxy.mp4`.
-fn proxy_path_for(project_dir: &Path, video_path: &Path) -> PathBuf {
+///
+/// `pub(crate)` because the AI decode path needs the same answer: it opens
+/// the proxy instead of the 4K original, and it had its own copy of both this
+/// and the freshness rule. A silent disagreement between them is the worst
+/// kind — changing the filename or the rule here would just make tracking
+/// fall back to full-resolution decode with no error, which reads as the
+/// pipeline being slow rather than as a bug.
+pub(crate) fn proxy_path_for(project_dir: &Path, video_path: &Path) -> PathBuf {
     let stem = video_path
         .file_stem()
         .map(|s| s.to_string_lossy().to_string())
@@ -71,7 +78,7 @@ fn proxy_path_for(project_dir: &Path, video_path: &Path) -> PathBuf {
 
 /// A proxy is fresh when it is at least as new as its source (so
 /// re-trimming / replacing a clip invalidates a stale proxy by mtime).
-fn proxy_is_fresh(proxy: &Path, source: &Path) -> bool {
+pub(crate) fn proxy_is_fresh(proxy: &Path, source: &Path) -> bool {
     let (Ok(pm), Ok(sm)) = (
         std::fs::metadata(proxy).and_then(|m| m.modified()),
         std::fs::metadata(source).and_then(|m| m.modified()),
