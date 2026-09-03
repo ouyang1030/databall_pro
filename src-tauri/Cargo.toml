@@ -20,9 +20,13 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-# `devtools` enables F12 / Ctrl+Shift+I in release builds. Keep on while
-# diagnosing the Windows Code Window bug; remove once resolved to slim binary.
-tauri = { version = "2", features = ["protocol-asset", "macos-private-api", "image-png", "devtools"] }
+# No `devtools` feature: tauri gates the devtools APIs on
+# `any(debug_assertions, feature = "devtools")`, so a debug build still has
+# F12 / Ctrl+Shift+I and a release build does not. The feature was switched on
+# to diagnose the Windows Code Window crash — fixed since, by the manifest
+# dependency in `lib.rs` — and left on, which shipped DevTools on every window
+# including the Web Player, where the page is untrusted remote content.
+tauri = { version = "2", features = ["protocol-asset", "macos-private-api", "image-png"] }
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
