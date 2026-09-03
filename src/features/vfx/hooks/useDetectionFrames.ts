@@ -110,8 +110,9 @@ interface TrackingFramePayload {
   }[]
 }
 
-interface TrackingFrameEventPayload extends AiTrackingEventScope {
-  frame: TrackingFramePayload
+interface TrackingFrameBatchEventPayload extends AiTrackingEventScope {
+  /** Frames in capture order; the cache merges them as a live sequence. */
+  frames: TrackingFramePayload[]
 }
 
 interface NormalizeBy {
@@ -283,8 +284,13 @@ export function useDetectionFrames(
     }
     void (async () => {
       try {
-        const fn = await listen<TrackingFrameEventPayload>(
-          'tracking-frame',
+        // Frames arrive one batch per event rather than one event per frame:
+        // the pipeline already produces and persists them in batches, and
+        // re-emitting them individually cost ~135,000 IPC messages per match,
+        // each waking every open window to run the scope check below and then
+        // discard the payload.
+        const fn = await listen<TrackingFrameBatchEventPayload>(
+          'tracking-frame-batch',
           event => {
             if (cancelled) return
             const active = useTrackingStore.getState().aiTracking
@@ -304,15 +310,23 @@ export function useDetectionFrames(
             ) {
               return
             }
-            const payload = event.payload.frame
+            const frames = event.payload.frames
+            const first = frames[0]
+            if (!first) return
             if (liveJobId !== event.payload.jobId) {
               liveJobId = event.payload.jobId
               loadEpoch += 1
               pending.clear()
               cache.clear()
-              cache.activate(payload.tsMs)
+              cache.activate(first.tsMs)
             }
-            if (cache.mergeLive(payload)) {
+            // Merge every frame, then refresh once: the refresh is per batch
+            // rather than per frame, which is the other half of the saving.
+            let merged = false
+            for (const frame of frames) {
+              if (cache.mergeLive(frame)) merged = true
+            }
+            if (merged) {
               // Playback already redraws for live frames; avoid a React render
               // per event and let draw callbacks read the refreshed ref.
               refreshBuffer(false)

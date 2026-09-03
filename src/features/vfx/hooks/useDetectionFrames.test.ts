@@ -10,7 +10,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@tauri-apps/api/event', () => ({
   listen: vi.fn(async (name: string, handler: FrameEventHandler) => {
-    if (name === 'tracking-frame') mocks.frameHandler = handler
+    if (name === 'tracking-frame-batch') mocks.frameHandler = handler
     return () => {
       if (mocks.frameHandler === handler) mocks.frameHandler = null
     }
@@ -147,11 +147,13 @@ describe('useDetectionFrames live event scope', () => {
         payload: {
           ...scope,
           jobId: 'cancelled-job',
-          frame: {
-            frameIdx: 0,
-            tsMs: 0,
-            detections: [],
-          },
+          frames: [
+            {
+              frameIdx: 0,
+              tsMs: 0,
+              detections: [],
+            },
+          ],
         },
       })
     })
@@ -161,18 +163,20 @@ describe('useDetectionFrames live event scope', () => {
       mocks.frameHandler?.({
         payload: {
           ...scope,
-          frame: {
-            frameIdx: 0,
-            tsMs: 0,
-            detections: [
-              {
-                trackId: 7,
-                cls: 'player',
-                bbox: [100, 50, 20, 40],
-                conf: 0.9,
-              },
-            ],
-          },
+          frames: [
+            {
+              frameIdx: 0,
+              tsMs: 0,
+              detections: [
+                {
+                  trackId: 7,
+                  cls: 'player',
+                  bbox: [100, 50, 20, 40],
+                  conf: 0.9,
+                },
+              ],
+            },
+          ],
         },
       })
     })
@@ -181,6 +185,52 @@ describe('useDetectionFrames live event scope', () => {
       trackId: 7,
       bbox: [0.1, 0.1, 0.02, 0.08],
     })
+    unmount()
+  })
+
+  it('merges every frame in a batch, not just the first', async () => {
+    // The pipeline emits one event per batch of 300 frames. Handling only the
+    // first — or refreshing once and dropping the rest — would leave the
+    // overlay showing one frame in every 300 during a live job, which looks
+    // like a slow tracker rather than a bug.
+    const { result, unmount } = renderHook(() =>
+      useDetectionFrames('/project/clips/clip-a.mp4', {
+        projectId: scope.projectId,
+        videoId: scope.videoId,
+        sourceVideoSize: { width: 1000, height: 500 },
+      })
+    )
+
+    await waitFor(() => expect(mocks.frameHandler).not.toBeNull())
+    await flushWindowLoads()
+
+    act(() => {
+      mocks.frameHandler?.({
+        payload: {
+          ...scope,
+          frames: [0, 1, 2].map(index => ({
+            frameIdx: index,
+            tsMs: index * 40,
+            detections: [
+              {
+                trackId: 10 + index,
+                cls: 'player',
+                bbox: [100, 50, 20, 40],
+                conf: 0.9,
+              },
+            ],
+          })),
+        },
+      })
+    })
+
+    // `getFrameAt` takes seconds; the frames are 40 ms apart.
+    for (const index of [0, 1, 2]) {
+      expect(
+        result.current.getFrameAt((index * 40) / 1000)?.detections[0]?.trackId,
+        `frame ${index} of the batch was dropped`
+      ).toBe(10 + index)
+    }
     unmount()
   })
 })

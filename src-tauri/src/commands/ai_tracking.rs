@@ -318,12 +318,16 @@ async fn consume_job_events(
                         false,
                     );
                 }
-                for frame in &frames {
-                    let _ = app.emit(
-                        "tracking-frame",
-                        tracking_frame_event(&job_id, &project_id, &video_id, frame),
-                    );
-                }
+                // One event per batch, not per frame. Frames arrive in
+                // batches of `CHECKPOINT_BATCH_SIZE` and are persisted as a
+                // batch; re-emitting them one at a time meant ~135,000
+                // serialized IPC messages for a 90-minute match at 25 fps,
+                // each one waking every open window to run the same
+                // seven-condition scope check before discarding it.
+                let _ = app.emit(
+                    TRACKING_FRAME_BATCH_EVENT,
+                    tracking_frame_batch_event(&job_id, &project_id, &video_id, &frames),
+                );
             }
             SidecarMessage::SmoothedTrackBatch {
                 job_id: mid,
@@ -483,17 +487,25 @@ fn persist_frame_batch(
     duckdb.insert_ai_frames(project_id, video_id, &ai_frames)
 }
 
-fn tracking_frame_event(
+/// Event carrying a batch of freshly tracked frames to the overlay.
+///
+/// Deliberately broadcast rather than sent to one window: the main window and
+/// the Telestration window both render `TelestrationPanel`, so both subscribe
+/// through `useDetectionFrames`, and targeting either one would leave the
+/// other's overlay frozen mid-job.
+pub(crate) const TRACKING_FRAME_BATCH_EVENT: &str = "tracking-frame-batch";
+
+fn tracking_frame_batch_event(
     job_id: &str,
     project_id: &str,
     video_id: &str,
-    frame: &TrackedFrame,
+    frames: &[TrackedFrame],
 ) -> serde_json::Value {
     serde_json::json!({
         "jobId": job_id,
         "projectId": project_id,
         "videoId": video_id,
-        "frame": frame,
+        "frames": frames,
     })
 }
 
@@ -676,19 +688,41 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tracking_frame_event_carries_full_job_scope() {
-        let frame = TrackedFrame {
-            frame_idx: 12,
-            ts_ms: 480,
-            detections: Vec::new(),
-        };
-        let event = tracking_frame_event("job-a", "project-a", "clip-a.mp4", &frame);
+    fn tracking_frame_batch_carries_full_job_scope_and_every_frame() {
+        // The scope fields gate the whole batch on the subscriber's side, so
+        // they have to survive batching — and the frames have to stay in
+        // order, because the overlay cache merges them as a live sequence.
+        let frames: Vec<TrackedFrame> = [12, 13, 14]
+            .into_iter()
+            .map(|frame_idx| TrackedFrame {
+                frame_idx,
+                ts_ms: frame_idx * 40,
+                detections: Vec::new(),
+            })
+            .collect();
+        let event = tracking_frame_batch_event("job-a", "project-a", "clip-a.mp4", &frames);
 
         assert_eq!(event["jobId"], "job-a");
         assert_eq!(event["projectId"], "project-a");
         assert_eq!(event["videoId"], "clip-a.mp4");
-        assert_eq!(event["frame"]["frameIdx"], 12);
-        assert_eq!(event["frame"]["tsMs"], 480);
+
+        let emitted = event["frames"].as_array().expect("frames is an array");
+        assert_eq!(emitted.len(), 3, "a batch must not drop frames");
+        assert_eq!(emitted[0]["frameIdx"], 12);
+        assert_eq!(emitted[0]["tsMs"], 480);
+        assert_eq!(emitted[2]["frameIdx"], 14);
+    }
+
+    #[test]
+    fn the_batch_event_name_matches_the_typescript_listener() {
+        // Rust emits it, `useDetectionFrames` subscribes to it, and nothing
+        // connects the two but the string. A rename on one side alone leaves
+        // the overlay silently blank during a job.
+        let hook = include_str!("../../../src/features/vfx/hooks/useDetectionFrames.ts");
+        assert!(
+            hook.contains(&format!("'{TRACKING_FRAME_BATCH_EVENT}'")),
+            "useDetectionFrames must listen for `{TRACKING_FRAME_BATCH_EVENT}`"
+        );
     }
 
     /// The override's rules, exercised on [`resolve_frame_skip`] rather than by
