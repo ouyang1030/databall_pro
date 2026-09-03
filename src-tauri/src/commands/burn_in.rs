@@ -356,35 +356,6 @@ fn app_burn_in_root(app: &tauri::AppHandle) -> AppResult<PathBuf> {
     Ok(app_data.join("burn-in"))
 }
 
-#[cfg(unix)]
-fn available_bytes(path: &Path) -> u64 {
-    use std::ffi::CString;
-    use std::os::unix::ffi::OsStrExt;
-
-    let Ok(path) = CString::new(path.as_os_str().as_bytes()) else {
-        return u64::MAX;
-    };
-    // SAFETY: statvfs accepts a valid NUL-terminated path and initializes the
-    // supplied struct when it returns zero.
-    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
-    if unsafe { libc::statvfs(path.as_ptr(), &mut stat) } != 0 {
-        return u64::MAX;
-    }
-    stat.f_bavail as u64 * stat.f_frsize as u64
-}
-
-#[cfg(windows)]
-fn available_bytes(_path: &Path) -> u64 {
-    // Keep parity with the existing live-recording guard until the Windows
-    // system API is wired into the desktop build.
-    u64::MAX
-}
-
-#[cfg(not(any(unix, windows)))]
-fn available_bytes(_path: &Path) -> u64 {
-    u64::MAX
-}
-
 fn validate_export_extent(duration_sec: f64, fps: f64) -> AppResult<u32> {
     if duration_sec > MAX_EXPORT_DURATION_SEC {
         return Err(AppError::Validation(format!(
@@ -423,7 +394,7 @@ fn check_export_disk_space(
     let required = estimated.max(MIN_EXPORT_FREE_BYTES);
     let output_root = output.parent().unwrap_or_else(|| Path::new("."));
     for target in [Some(output_root), work_root].into_iter().flatten() {
-        let available = available_bytes(target);
+        let available = crate::utils::disk::available_bytes(target);
         if available < required {
             return Err(AppError::Validation(format!(
                 "Not enough disk space for burn-in export on {}: {:.1} GB available, approximately {:.1} GB required",

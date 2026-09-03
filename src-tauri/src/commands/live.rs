@@ -423,38 +423,12 @@ pub(super) fn summarize_stderr(tail: &StderrRing) -> String {
 /// Minimum free space required to start a live recording (500 MB).
 const MIN_FREE_BYTES: u64 = 500 * 1024 * 1024;
 
-/// Returns the number of free bytes available on the volume containing `dir`.
-/// Returns `u64::MAX` if the check cannot be performed (e.g. unknown platform).
-#[cfg(unix)]
-fn get_available_bytes(dir: &std::path::Path) -> u64 {
-    use std::ffi::CString;
-    use std::os::unix::ffi::OsStrExt;
-
-    let Ok(c_path) = CString::new(dir.as_os_str().as_bytes()) else {
-        return u64::MAX;
-    };
-
-    // SAFETY: statvfs is a well-defined POSIX syscall; the struct is zeroed before use.
-    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
-    let rc = unsafe { libc::statvfs(c_path.as_ptr(), &mut stat) };
-    if rc != 0 {
-        return u64::MAX;
-    }
-    stat.f_bavail as u64 * stat.f_frsize as u64
-}
-
-#[cfg(windows)]
-fn get_available_bytes(_dir: &std::path::Path) -> u64 {
-    // Windows check requires the `windows` crate; skip for now and allow the operation.
-    u64::MAX
-}
-
 /// Fail fast if the target directory has less than `MIN_FREE_BYTES` available.
 fn check_disk_space(output_path: &str) -> AppResult<()> {
     let path = std::path::Path::new(output_path);
     let dir = path.parent().unwrap_or_else(|| std::path::Path::new("."));
 
-    let available = get_available_bytes(dir);
+    let available = crate::utils::disk::available_bytes(dir);
     if available < MIN_FREE_BYTES {
         return Err(AppError::Validation(format!(
             "Not enough disk space: {:.1} GB available, need at least {:.1} GB",
