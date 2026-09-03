@@ -295,10 +295,18 @@ pub(crate) fn player_column_layout(
         }
     }
 
-    Ok(PlayerColumnLayout {
-        headers: base_indices.into_keys().collect(),
-        indices,
-    })
+    // `headers[i]` must name the column `indices` maps to `i`, because
+    // `write_provider_tracking` writes `player_values[index]` positionally
+    // against it. A BTreeMap yields keys lexicographically, not in insertion
+    // order, so collecting them directly put `home_10` and `home_11` between
+    // `home_1` and `home_2` and shifted every subsequent player's data under
+    // someone else's column name. Place each base at its own index instead.
+    let mut headers = vec![String::new(); base_indices.len()];
+    for (base, index) in base_indices {
+        headers[index] = base;
+    }
+
+    Ok(PlayerColumnLayout { headers, indices })
 }
 
 /// The layout for the project's active dataset, for callers outside this
@@ -1408,6 +1416,25 @@ mod tests {
                     x: -3.0,
                     y: -4.0,
                 },
+                // Jerseys 2 and 10 on one side: they insert in numeric order
+                // but sort lexicographically the other way round, which is
+                // what the header/index correspondence has to survive.
+                ProviderPlayerSample {
+                    player_id: "host-2".to_string(),
+                    team_id: "FC Away".to_string(),
+                    jersey: Some(2),
+                    is_goalkeeper: false,
+                    x: -5.0,
+                    y: -6.0,
+                },
+                ProviderPlayerSample {
+                    player_id: "host-10".to_string(),
+                    team_id: "FC Away".to_string(),
+                    jersey: Some(10),
+                    is_goalkeeper: false,
+                    x: -7.0,
+                    y: -8.0,
+                },
             ],
             ball: None,
         };
@@ -1439,6 +1466,45 @@ mod tests {
     }
 
     #[test]
+    fn header_names_line_up_with_the_column_indices() {
+        // `headers[i]` names the column that `indices` maps to `i`, and
+        // `write_provider_tracking` writes `player_values[index]` positionally
+        // against that header. If the two orderings disagree, every player is
+        // written under someone else's column name — silently, because the
+        // file is still well-formed and still has the right column count.
+        //
+        // They disagree the moment a squad has two-digit jerseys: indices are
+        // assigned in insertion order (side, then jersey numerically) while a
+        // BTreeMap yields its keys lexicographically, so 10 and 11 sort
+        // between 1 and 2.
+        let database = dataset_for_column_naming();
+        database
+            .with_conn(|conn| {
+                let layout = player_column_layout(conn, "project", "dataset")?;
+
+                for (team_id, player_id, expected) in [
+                    ("FC Away", "host-2", "home_2"),
+                    ("FC Away", "host-9", "home_9"),
+                    ("FC Away", "host-10", "home_10"),
+                    ("Home United", "visitor-9", "away_9"),
+                ] {
+                    let index = layout.index_of(team_id, player_id).expect(player_id);
+                    assert_eq!(
+                        layout.headers[index], expected,
+                        "{player_id} is written into column {index}, which is \
+                         headed `{}` rather than `{expected}`",
+                        layout.headers[index]
+                    );
+                    // `prefix_of` reads the same table, so the fused export
+                    // and the provider export cannot drift apart here either.
+                    assert_eq!(layout.prefix_of(team_id, player_id), Some(expected));
+                }
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
     fn colliding_players_get_separate_columns() {
         let database = dataset_for_column_naming();
         database
@@ -1452,7 +1518,9 @@ mod tests {
                     "two players sharing a column means the second overwrites \
                      the first's coordinates on every frame"
                 );
-                assert_eq!(layout.headers.len(), 3);
+                // Five players, five columns: the colliding pair does not
+                // collapse into one.
+                assert_eq!(layout.headers.len(), 5);
                 Ok(())
             })
             .unwrap();

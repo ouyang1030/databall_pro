@@ -505,6 +505,45 @@ mod tests {
         );
     }
 
+    /// The Web Player must hold no `core:` permission at all.
+    ///
+    /// `core:default` reads like "the baseline every window needs", but it
+    /// includes `core:event:default` — `allow-emit` and `allow-emit-to`. The
+    /// app's windows coordinate over events (`cross:annotation-changed`,
+    /// `cross:project-cleared`, `cross:request-current-project`, …) and the
+    /// main window acts on them: reloading annotations, clearing the project,
+    /// re-broadcasting state. A script on the remote page holding `allow-emit`
+    /// could therefore drive the privileged window without ever calling a
+    /// command itself, reaching around the command ACL rather than through it.
+    ///
+    /// The injected hook uses `invoke` and nothing else, and `invoke` is gated
+    /// by the command grant rather than by a `core:` permission — so the right
+    /// number of `core:` entries here is zero.
+    #[test]
+    fn web_player_holds_no_core_permissions() {
+        let capability: serde_json::Value =
+            serde_json::from_str(include_str!("../../capabilities/web_player.json"))
+                .expect("web_player.json parses");
+        let permissions: Vec<&str> = capability["permissions"]
+            .as_array()
+            .expect("permissions is an array")
+            .iter()
+            .map(|value| value.as_str().expect("permission is a string"))
+            .collect();
+
+        assert_eq!(
+            permissions,
+            vec!["web-player-report-stream"],
+            "the Web Player runs untrusted remote content; every entry here is \
+             something a hostile page can use"
+        );
+        assert!(
+            !permissions.iter().any(|p| p.starts_with("core:")),
+            "a `core:` permission on this window hands remote content part of \
+             the app's own IPC surface: {permissions:?}"
+        );
+    }
+
     /// The capability that gates this window declares `remote.urls`, and the
     /// injected hook only reaches `report_detected_stream` if the page's URL
     /// matches one of those patterns. The user browses anywhere, so the

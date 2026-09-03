@@ -33,6 +33,15 @@ const MAX_REQUEST_HEAD_BYTES: usize = 8192;
 /// How long a client has to finish sending its request head.
 const REQUEST_READ_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// How long a single write to a client may block.
+///
+/// Without this, a client that opens a connection and then stops reading
+/// parks its handler thread inside `write_all` indefinitely, holding an open
+/// file handle — and `serve` spawns a thread per connection, so a handful of
+/// such clients is a slow resource leak. Generous enough that a real player
+/// stalling on a large segment is not cut off.
+const RESPONSE_WRITE_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// CORS contract shared by every response, errors included — the webview needs
 /// the headers on failures too, or it reports a CORS violation instead of the
 /// status we sent.
@@ -79,6 +88,7 @@ impl Request {
     /// sends nothing, or sends more than [`MAX_REQUEST_HEAD_BYTES`].
     pub fn read(stream: &mut TcpStream) -> Option<Request> {
         let _ = stream.set_read_timeout(Some(REQUEST_READ_TIMEOUT));
+        let _ = stream.set_write_timeout(Some(RESPONSE_WRITE_TIMEOUT));
 
         let mut head = Vec::new();
         let mut buf = [0u8; 1024];

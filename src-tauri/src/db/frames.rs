@@ -131,10 +131,28 @@ pub(super) fn active_provider_tactical_scale(
 /// The column is `NULL` when a dataset has no roster row for the team, which
 /// stays `None`: "this dataset never said" is a different answer from "away",
 /// and only one of them is safe to draw.
-fn resolve_team_side(roster_side: Option<String>) -> Option<crate::models::TeamSide> {
-    roster_side
+fn resolve_team_side(
+    roster_side: Option<String>,
+    team_label: &str,
+) -> Option<crate::models::TeamSide> {
+    if let Some(side) = roster_side
         .as_deref()
         .and_then(crate::models::TeamSide::from_roster)
+    {
+        return Some(side);
+    }
+    // The roster is the authority, but it can be silent: the join misses when
+    // a dataset has no `provider_teams` row for a team, and the column can be
+    // empty. Falling through to `None` there is not neutral — the frontend
+    // renders `null` as "not home", so both teams would draw in the away
+    // colour and the home formation would come out empty.
+    //
+    // So a team whose id *is* the word `home` or `away` still resolves. This
+    // is exact matching, not the substring rule this replaced: "Home United"
+    // does not become home, which was the whole point. It only fires when no
+    // authoritative answer exists, and it agrees with the
+    // `COALESCE(NULLIF(side, ''), team_id)` label the same queries select.
+    crate::models::TeamSide::from_roster(team_label)
 }
 
 /// The dataset's team-id → side map, straight from the roster.
@@ -161,7 +179,7 @@ pub(super) fn roster_sides(
     let mut sides = std::collections::HashMap::new();
     for row in rows {
         let (team_id, side) = row.map_err(|error| AppError::Database(error.to_string()))?;
-        if let Some(side) = resolve_team_side(side) {
+        if let Some(side) = resolve_team_side(side, &team_id) {
             sides.insert(team_id, side);
         }
     }
@@ -279,7 +297,10 @@ impl DuckDb {
                     Ok(crate::models::PlayerPosition {
                         player_id: row.get(0)?,
                         team_id: row.get(1)?,
-                        side: resolve_team_side(row.get::<_, Option<String>>(2)?),
+                        side: resolve_team_side(
+                            row.get::<_, Option<String>>(2)?,
+                            &row.get::<_, String>(1)?,
+                        ),
                         x,
                         y,
                     })
@@ -462,7 +483,10 @@ impl DuckDb {
                     Ok(crate::models::TrackedPlayer {
                         player_id: row.get(0)?,
                         team_id: row.get(1)?,
-                        side: resolve_team_side(row.get::<_, Option<String>>(2)?),
+                        side: resolve_team_side(
+                            row.get::<_, Option<String>>(2)?,
+                            &row.get::<_, String>(1)?,
+                        ),
                     })
                 })
                 .map_err(|error| AppError::Database(error.to_string()))?;
@@ -817,7 +841,10 @@ fn collect_tracking_frames(
                 let player = crate::models::PlayerPosition {
                     player_id: row.get(2)?,
                     team_id: row.get(3)?,
-                    side: resolve_team_side(row.get::<_, Option<String>>(4)?),
+                    side: resolve_team_side(
+                        row.get::<_, Option<String>>(4)?,
+                        &row.get::<_, String>(3)?,
+                    ),
                     x,
                     y,
                 };

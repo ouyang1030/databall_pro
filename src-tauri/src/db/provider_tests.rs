@@ -548,12 +548,81 @@ fn player_sides_come_from_the_roster_not_from_the_team_id() {
 }
 
 #[test]
-fn a_player_with_no_roster_row_has_no_side() {
-    // "Not attributed" has to stay distinct from "away": a dataset that never
-    // named sides must not have one invented for it.
-    let db = windowed_dataset(2, 100);
+fn a_team_the_roster_does_not_list_falls_back_to_its_own_id() {
+    // The roster is the authority, but the join misses when a dataset has no
+    // `provider_teams` row for a team. `None` is not a safe answer there: the
+    // frontend renders it as "not home", so both teams would draw in the away
+    // colour and the home formation would be empty — which is what the
+    // deleted `isHomeTeamId` was covering.
+    let db = DuckDb::new();
+    db.connect(":memory:").unwrap();
+    db.init_schema().unwrap();
+    db.begin_provider_dataset(NewProviderDataset {
+        project_id: "project",
+        dataset_id: "dataset",
+        kind: ProviderBundleKind::CanonicalCsv,
+        match_id: None,
+        frame_rate: 10.0,
+        archive_path: "sources.zip",
+        manifest_json: "{}",
+    })
+    .unwrap();
+    // No `insert_provider_metadata` call: the roster is empty on purpose.
+    let mut sample = frame(0, 0);
+    sample.players = vec![
+        ProviderPlayerSample {
+            player_id: "Home_9".to_string(),
+            team_id: "Home".to_string(),
+            jersey: Some(9),
+            is_goalkeeper: false,
+            x: 1.0,
+            y: 2.0,
+        },
+        ProviderPlayerSample {
+            player_id: "Away_9".to_string(),
+            team_id: "Away".to_string(),
+            jersey: Some(9),
+            is_goalkeeper: false,
+            x: -1.0,
+            y: -2.0,
+        },
+        // Exact matching, not the substring rule this replaced: a club whose
+        // id merely contains "Home" stays unattributed rather than being
+        // guessed onto a side.
+        ProviderPlayerSample {
+            player_id: "hu-7".to_string(),
+            team_id: "Home United".to_string(),
+            jersey: Some(7),
+            is_goalkeeper: false,
+            x: 3.0,
+            y: 4.0,
+        },
+    ];
+    db.append_provider_frames("project", "dataset", &[sample])
+        .unwrap();
+    db.activate_provider_dataset(
+        "project",
+        "dataset",
+        ProviderBundleKind::CanonicalCsv,
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+
     let frame = db.get_frame_at_timestamp("project", 0.0).unwrap().unwrap();
-    assert!(frame.players.iter().all(|player| player.side.is_none()));
+    let side_of = |player_id: &str| {
+        frame
+            .players
+            .iter()
+            .find(|player| player.player_id == player_id)
+            .expect("player is in the frame")
+            .side
+    };
+    assert_eq!(side_of("Home_9"), Some(TeamSide::Home));
+    assert_eq!(side_of("Away_9"), Some(TeamSide::Away));
+    // "Not attributed" stays distinct from "away": a dataset that never
+    // named this team must not have a side invented for it.
+    assert_eq!(side_of("hu-7"), None);
 }
 
 /// A period whose declared frame ids came from source line numbers, plus a

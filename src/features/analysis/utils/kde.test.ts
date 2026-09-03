@@ -279,6 +279,57 @@ describe('computeKDE — separable convolution', () => {
     expect(few).toBe(26)
   })
 
+  it('keeps points on and just outside the pitch boundary', () => {
+    // The grid covers the pitch exactly, so a player on the touchline maps to
+    // `gy === gridH` and a keeper behind his line maps past `gridW`. Dropping
+    // those emptied the lines of the players who spend their match on them;
+    // before the border clamp every one of these contributed nothing at all.
+    const onPitch = computeKDE(
+      [{ x: 0, y: 0 }],
+      PITCH_W,
+      PITCH_H,
+      GRID_W,
+      GRID_H,
+      BANDWIDTH
+    )
+
+    for (const [label, point] of [
+      ['right touchline', { x: PITCH_W / 2, y: 0 }],
+      ['bottom goal line', { x: 0, y: -PITCH_H / 2 }],
+      ['one metre outside', { x: 0, y: -PITCH_H / 2 - 1 }],
+      ['keeper two metres behind the line', { x: PITCH_W / 2 + 2, y: 0 }],
+    ] as const) {
+      const result = computeKDE(
+        [point],
+        PITCH_W,
+        PITCH_H,
+        GRID_W,
+        GRID_H,
+        BANDWIDTH
+      )
+      expect(result.max, `${label} contributed nothing`).toBeGreaterThan(0)
+      // A border point is spread against the grid edge rather than over a
+      // full neighbourhood, so it peaks higher than one in open play — never
+      // lower, which is the failure mode being guarded.
+      expect(result.max, label).toBeGreaterThanOrEqual(onPitch.max * 0.9)
+    }
+  })
+
+  it('drops points beyond the kernel reach instead of stacking them on the border', () => {
+    // Clamping without a cutoff would put a point 30 m off the pitch at full
+    // weight on the edge cell and invent a hotspot there. The splatting form
+    // it replaced deposited essentially nothing at that distance.
+    const farOutside = computeKDE(
+      [{ x: PITCH_W / 2 + 30, y: 0 }],
+      PITCH_W,
+      PITCH_H,
+      GRID_W,
+      GRID_H,
+      BANDWIDTH
+    )
+    expect(farOutside.max).toBe(0)
+  })
+
   it('returns the bare histogram for a non-positive bandwidth', () => {
     const result = computeKDE(
       [{ x: 0, y: 0 }],

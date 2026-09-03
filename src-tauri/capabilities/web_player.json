@@ -1,16 +1,12 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "web-player-capability",
-  "description": "Capability for the Web Player helper browser. It loads an arbitrary remote page, so it is the app's only untrusted window: of the application's own commands it may call exactly report_detected_stream, which the injected hook uses to hand back a detected HLS/DASH manifest. `local: false` because this window never loads bundled content, and the `:*` port component in each pattern is required — without it URLPattern matches only the scheme's default port, so a stream served on :8080 would silently stop being reported.",
+  "description": "Capability for the Web Player helper browser. It loads an arbitrary remote page, so it is the app's only untrusted window: of the application's own commands it may call exactly report_detected_stream, which the injected hook uses to hand back a detected HLS/DASH manifest. `local: false` because this window never loads bundled content, and the `:*` port component in each pattern is required — without it URLPattern matches only the scheme's default port, so a stream served on :8080 would silently stop being reported. `core:default` is deliberately absent: it pulls in `core:event:default`, whose `allow-emit` would let a script on the page fire the app's own cross-window events (`cross:annotation-changed`, `cross:project-cleared`, …) at the privileged windows that listen for them — reaching around this boundary rather than through it. The injected hook uses only `invoke`.",
   "windows": ["web-player"],
   "local": false,
   "remote": {
     "urls": ["http://*:*", "https://*:*"]
   },
-  "permissions": [
-    "web-player-report-stream",
-    "core:default",
-    "core:window:allow-close"
-  ],
+  "permissions": ["web-player-report-stream"],
   "platforms": ["macOS", "windows", "linux"]
 }

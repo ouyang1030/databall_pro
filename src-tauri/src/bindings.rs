@@ -164,7 +164,14 @@ mod tests {
                 if line.starts_with("//") {
                     return None;
                 }
-                let path = line.strip_suffix(',')?;
+                // An optional trailing comma: `strip_suffix(',')?` would
+                // silently skip a final entry written without one, dropping
+                // that command out of this very check and shipping it
+                // un-granted.
+                let path = line.trim_end_matches(',');
+                if path.is_empty() || !path.contains("::") {
+                    return None;
+                }
                 path.rsplit("::").next().map(str::to_string)
             })
             .collect()
@@ -182,6 +189,21 @@ mod tests {
             .map(|entry| entry.trim().trim_matches('"').to_string())
             .filter(|entry| !entry.is_empty())
             .collect()
+    }
+
+    #[test]
+    fn the_command_extractor_does_not_skip_a_trailing_entry() {
+        // The extractor reads this file's own text, so a parsing quirk fails
+        // open: an entry it skips is one this check cannot notice is missing
+        // from the ACL, and the command then ships un-granted. Guard the
+        // shape that would do it — a last entry written without a comma.
+        let names = registered_commands();
+        assert!(names.contains(&"report_detected_stream".to_string()));
+        assert!(names.contains(&"load_preferences".to_string()));
+        // No stray empties or unparsed paths.
+        assert!(names
+            .iter()
+            .all(|name| !name.is_empty() && !name.contains("::") && !name.contains(',')));
     }
 
     #[test]

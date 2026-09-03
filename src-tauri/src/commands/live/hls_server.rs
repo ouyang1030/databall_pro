@@ -249,8 +249,27 @@ fn serve_proxy_playlist(
         return;
     }
 
+    // Redirects have to be confined too, not just the URL we were asked for.
+    // reqwest follows up to ten by default, so an on-origin playlist that
+    // 302s to an internal host — 169.254.169.254, a localhost service —
+    // would be fetched and its body handed back, which is the SSRF this
+    // endpoint's origin check exists to close. reqwest drops `Cookie` and
+    // `Authorization` across hosts, but `params.headers` is whatever the
+    // page carried, so a custom auth header would still travel.
+    //
+    // Same-origin hops are allowed rather than refusing redirects outright:
+    // CDNs redirect within a host routinely, and breaking that would break
+    // capture for no security gain.
+    let session_origin = params.remote_url.clone();
     let client = match reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(10))
+        .redirect(reqwest::redirect::Policy::custom(move |attempt| {
+            if same_origin(&session_origin, attempt.url().as_str()) {
+                attempt.follow()
+            } else {
+                attempt.stop()
+            }
+        }))
         .build()
     {
         Ok(c) => c,
@@ -663,6 +682,54 @@ mod tests {
         assert!(
             attacker.accept().is_err(),
             "the proxy connected to the attacker's host — credentials would have gone with it"
+        );
+    }
+
+    #[test]
+    fn a_redirect_off_the_session_origin_is_not_followed() {
+        // The origin check on the requested URL is not enough on its own:
+        // reqwest follows ten redirects by default, so an on-origin playlist
+        // that 302s to an internal address would still be fetched and its
+        // body returned. Two listeners stand in for the two hops.
+        let redirector = TcpListener::bind("127.0.0.1:0").expect("redirector");
+        let redirector_port = redirector.local_addr().expect("addr").port();
+        let internal = TcpListener::bind("127.0.0.1:0").expect("internal service");
+        internal.set_nonblocking(true).expect("nonblocking");
+        let internal_port = internal.local_addr().expect("addr").port();
+
+        // The first hop answers 302 to the "internal" host, which differs by
+        // port — enough for `same_origin`, which compares scheme, host and
+        // port.
+        thread::spawn(move || {
+            if let Ok((mut stream, _)) = redirector.accept() {
+                let mut scratch = [0u8; 1024];
+                let _ = stream.read(&mut scratch);
+                let _ = stream.write_all(
+                    format!(
+                        "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{internal_port}/secret.m3u8\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    )
+                    .as_bytes(),
+                );
+            }
+        });
+
+        let session = format!("http://127.0.0.1:{redirector_port}/live/index.m3u8");
+        let mut params = session_params(0, "t0ken");
+        params.remote_url = session.clone();
+        let server = spawn_test_server_with_proxy(Some("t0ken"), Some(params));
+
+        let encoded =
+            percent_encoding::utf8_percent_encode(&session, percent_encoding::NON_ALPHANUMERIC)
+                .to_string();
+        let _ = try_request(
+            server.port,
+            &format!("/proxy_playlist.m3u8?token=t0ken&remote_url={encoded}"),
+        );
+
+        thread::sleep(Duration::from_millis(300));
+        assert!(
+            internal.accept().is_err(),
+            "the proxy followed a redirect off the session's origin"
         );
     }
 

@@ -118,32 +118,64 @@ export function computeKDE(
     return { grid, max: 0, width: gridW, height: gridH }
   }
 
+  const cellW = pitchW / gridW
+  const cellH = pitchH / gridH
+
   // ── 1. Deposit the points ────────────────────────────────────────────────
   //
   // Bilinear rather than nearest-cell: at the dialog's 0.5 m cell a whole
   // point snapped to the nearest centre would move by up to 0.25 m, and the
   // whole reason to keep sub-cell precision is that the convolution below
   // cannot recover it.
+  //
+  // Off-grid points are clamped onto the border rather than dropped. The grid
+  // covers the pitch exactly, and tracking data goes outside it routinely —
+  // throw-ins, a keeper behind his line, projection noise. Measured before
+  // this clamp: a point on the right edge, one on the bottom edge, one a
+  // metre outside the touchline and a keeper two metres behind the goal line
+  // *all* contributed nothing at all, so the touchlines and goal lines were
+  // systematically empty of exactly the players who live there. The splatting
+  // form this replaced clamped its box to the grid and still deposited on the
+  // border cells.
+  //
+  // Past the kernel's own reach the point is dropped, which is also what the
+  // splatting form did: beyond 3σ outside, its contribution to any in-grid
+  // cell was already negligible, and clamping it instead would stack full
+  // weight on the border and invent a hotspot there.
+  const marginCols = bandwidth > 0 ? (KERNEL_SIGMAS * bandwidth) / cellW : 0
+  const marginRows = bandwidth > 0 ? (KERNEL_SIGMAS * bandwidth) / cellH : 0
+
   for (const pt of points) {
     // Pitch coords: X ∈ [-pitchW/2, pitchW/2], Y ∈ [-pitchH/2, pitchH/2]
     const gx = ((pt.x + pitchW / 2) / pitchW) * gridW
     const gy = ((-pt.y + pitchH / 2) / pitchH) * gridH // Invert Y
+
+    if (
+      gx < -marginCols ||
+      gx > gridW + marginCols ||
+      gy < -marginRows ||
+      gy > gridH + marginRows
+    ) {
+      continue
+    }
 
     const col = Math.floor(gx)
     const row = Math.floor(gy)
     const fx = gx - col
     const fy = gy - row
 
-    for (const [r, wr] of [
+    for (const [rawRow, wr] of [
       [row, 1 - fy],
       [row + 1, fy],
     ] as const) {
-      if (r < 0 || r >= gridH || wr === 0) continue
-      for (const [c, wc] of [
+      if (wr === 0) continue
+      const r = Math.min(Math.max(rawRow, 0), gridH - 1)
+      for (const [rawCol, wc] of [
         [col, 1 - fx],
         [col + 1, fx],
       ] as const) {
-        if (c < 0 || c >= gridW || wc === 0) continue
+        if (wc === 0) continue
+        const c = Math.min(Math.max(rawCol, 0), gridW - 1)
         const idx = r * gridW + c
         grid[idx] = (grid[idx] ?? 0) + wr * wc
       }
@@ -159,8 +191,6 @@ export function computeKDE(
   }
 
   // ── 2. Convolve, once per axis ───────────────────────────────────────────
-  const cellW = pitchW / gridW
-  const cellH = pitchH / gridH
   const scratch = new Float64Array(gridW * gridH)
 
   convolveAxis(
