@@ -398,31 +398,30 @@ pub async fn auto_clip_annotation(
 #[tauri::command]
 #[specta]
 pub async fn update_annotation_clip_path(
-    sqlite: tauri::State<'_, crate::db::SqliteDb>,
+    app: tauri::AppHandle,
     project_path: String,
     annotation_id: String,
     clip_path: String,
 ) -> AppResult<()> {
     use rusqlite::params;
 
-    let project_canonical = validate_path(&project_path)?;
-    let db_path = project_canonical.join("project.sqlite");
+    crate::commands::blocking::with(app, move |sqlite: &crate::db::SqliteDb| {
+        let project_canonical = validate_path(&project_path)?;
+        let db_path = project_canonical.join("project.sqlite");
 
-    sqlite.with_conn_at(&db_path, |conn| {
-        conn.execute(
-            "UPDATE annotations SET clip_path = ?1, updated_at = datetime('now') WHERE id = ?2",
-            params![clip_path, annotation_id],
-        )
-        .map_err(|e| AppError::Database(format!("Failed to update clip path: {}", e)))?;
+        sqlite.with_conn_at(&db_path, |conn| {
+            conn.execute(
+                "UPDATE annotations SET clip_path = ?1, updated_at = datetime('now') WHERE id = ?2",
+                params![clip_path, annotation_id],
+            )
+            .map_err(|e| AppError::Database(format!("Failed to update clip path: {e}")))?;
+            Ok(())
+        })?;
+
+        log::info!("Updated clip_path for annotation {annotation_id}: {clip_path}");
         Ok(())
-    })?;
-
-    log::info!(
-        "Updated clip_path for annotation {}: {}",
-        annotation_id,
-        clip_path
-    );
-    Ok(())
+    })
+    .await
 }
 
 /// Copy a clip to a user-selected destination

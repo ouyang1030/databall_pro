@@ -1,0 +1,46 @@
+id: no-db-state-in-async-command
+message: |
+  A `#[tauri::command] async fn` must not take a database `State`.
+
+  Tauri v2 runs an `async fn` command on a tokio worker, so a synchronous
+  DuckDB or SQLite query in the body parks that worker for the whole query.
+  Enough concurrent ones and every other command and `emit` queues behind
+  them, with no error to trace it by.
+
+  BAD:
+    pub async fn load_thing(db: State<'_, DuckDb>, id: String) -> AppResult<T> {
+        db.query(&id)
+    }
+
+  GOOD:
+    pub async fn load_thing(app: AppHandle, id: String) -> AppResult<T> {
+        blocking::with(app, move |db: &DuckDb| db.query(&id)).await
+    }
+
+  Take `AppHandle` and hand the body to `commands::blocking`, which resolves
+  the state on the blocking pool — a `State<'_, _>` borrows the invocation and
+  cannot cross that boundary.
+
+  See docs/developer/tauri-commands.md, "Threading: where a command body runs".
+severity: error
+language: Rust
+files:
+  - 'src-tauri/src/commands/**/*.rs'
+rule:
+  kind: function_item
+  all:
+    - has:
+        kind: function_modifiers
+        regex: '\basync\b'
+    - has:
+        kind: parameters
+        has:
+          kind: parameter
+          regex: 'State\s*<[^>]*\b(DuckDb|SqliteDb)\b'
+note: |
+  Non-async is not the fix: Tauri runs those on the *main* thread, which is
+  strictly worse. The command stays `async fn`; only the body moves.
+
+  Genuinely bounded work — a single-row read keyed by primary key — would be
+  defensible inline, but no command in this repo does that today, so the rule
+  has no exceptions to remember.

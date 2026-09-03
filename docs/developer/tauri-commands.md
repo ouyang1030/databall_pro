@@ -213,6 +213,20 @@ the handle for several). `Window` and `AppHandle` are both `Send`, so progress
 If you are unsure which side a new command falls on, the question to answer is
 "can this take a second on a 90-minute match?" If yes, it hands off.
 
+### The rule is enforced
+
+`.ast-grep/rules/rust/no-db-state-in-async-command.yml` fails `check:all` if a
+`#[tauri::command] async fn` takes a `State<'_, DuckDb>` or
+`State<'_, SqliteDb>`. Take `AppHandle` instead and let `blocking::with`
+resolve the state on the blocking thread.
+
+There are no exceptions in the tree today, deliberately: one command did a
+single indexed row read that would have been defensible inline, and it goes
+through the handoff anyway so that the rule has nothing to remember. The rule
+has its own tests under `.ast-grep/test/`, including a fully-qualified
+`tauri::State<'_, crate::db::SqliteDb>` — which is how the last offender
+avoided a grep for the short form.
+
 ## File Structure
 
 ```

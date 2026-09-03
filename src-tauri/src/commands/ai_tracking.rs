@@ -80,11 +80,20 @@ fn resolve_frame_skip(requested: u32, raw: Option<&OsStr>) -> u32 {
 pub async fn start_ai_tracking(
     window: Window,
     manager: State<'_, SidecarManager>,
-    sqlite: State<'_, SqliteDb>,
     request: StartAITrackingRequest,
 ) -> AppResult<String> {
     let video_path = validate_path(&request.video_path)?;
-    let calibration_payload = load_calibration_payload(&sqlite, &request.calibration_id)?;
+    // A single indexed row read, so this is well inside what may stay on the
+    // runtime — but it goes through the handoff anyway, so the rule that
+    // no `#[tauri::command] async fn` takes a database `State` has no
+    // exceptions to remember. The cost is a thread hop on a path that is
+    // about to decode video.
+    let calibration_id = request.calibration_id.clone();
+    let calibration_payload =
+        blocking::with(window.app_handle().clone(), move |sqlite: &SqliteDb| {
+            load_calibration_payload(sqlite, &calibration_id)
+        })
+        .await?;
     let job_id = Uuid::parse_str(&request.job_id)
         .map_err(|error| AppError::Validation(format!("Invalid AI tracking job id: {error}")))?
         .to_string();
