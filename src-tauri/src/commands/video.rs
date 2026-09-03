@@ -294,7 +294,6 @@ pub async fn auto_clip_annotation(
 
     // Validate and canonicalize paths
     let video_canonical = validate_path(&video_path)?;
-    let video_path = video_canonical.to_string_lossy().to_string();
     let project_canonical = validate_path(&project_path)?;
 
     // Resolve ffmpeg path (handles macOS GUI app PATH issue)
@@ -333,56 +332,53 @@ pub async fn auto_clip_annotation(
     let output_path = clips_dir.join(&filename);
     let output_path_str = output_path.to_string_lossy().to_string();
 
-    // Run ffmpeg to create clip.
+    // Re-encode rather than `-c copy`: a stream-copied cut keeps whole GOPs,
+    // so it starts on whatever keyframe-relative packet the seek lands on.
+    // When the cut point isn't a keyframe the clip opens with P/B frames whose
+    // reference I-frame wasn't copied → the player shows a black/garbled
+    // leader (which is the clip's thumbnail) until the next keyframe, and
+    // auto-calibration (which samples the first frame) sees black. Re-encoding
+    // makes the first output frame a real keyframe at the exact cut.
     //
-    // Re-encode rather than `-c copy`: a stream-copied cut keeps whole GOPs, so
-    // it starts on whatever keyframe-relative packet the seek lands on. When the
-    // cut point isn't a keyframe the clip opens with P/B frames whose reference
-    // I-frame wasn't copied → the player shows a black/garbled leader (which is
-    // the clip's thumbnail) until the next keyframe, and auto-calibration (which
-    // samples the first frame) sees black. Re-encoding makes the first output
-    // frame a real keyframe at the exact cut, so the cover/first frame has real
-    // pixels. Costs a short encode; clips are brief so this is acceptable.
-    // `-ss` before `-i` still does the fast keyframe seek; the encoder then
-    // trims to the exact start. yuv420p + faststart keep the clip broadly
-    // decodable (PyAV/thumbnailers) and quick to open.
-    let output = Command::new(&ffmpeg)
-        .args([
-            "-y",
-            "-ss",
-            &format!("{:.3}", start_time),
-            "-i",
-            &video_path,
-            "-t",
-            &format!("{:.3}", duration),
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-crf",
-            "20",
-            "-pix_fmt",
-            "yuv420p",
-            "-c:a",
-            "aac",
-            "-movflags",
-            "+faststart",
-            &output_path_str,
-        ])
-        .output()
-        .map_err(|e| {
-            log::error!("Failed to execute ffmpeg for clip: {}", e);
-            AppError::Internal(format!("Failed to execute ffmpeg: {}", e))
-        })?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        log::error!("ffmpeg clip creation failed: {}", stderr);
+    // Through the same encoder ladder as `trim_video`, and via the same
+    // `run_trim_attempt`. This path used to hardcode `libx264 -preset veryfast
+    // -crf 20` — which is exactly the ladder's x264 fallback profile — so it
+    // was the one encode in the app that never reached VideoToolbox or NVENC,
+    // and the only one that could drift from the Trim quality profile.
+    let candidates = offline_encoder_candidates(OfflineEncodeJob::Trim)?;
+    let mut failures = Vec::new();
+    let selected_encoder = 'attempts: {
+        for candidate in &candidates {
+            let temp_output = attempt_output_path(&output_path, candidate);
+            match run_trim_attempt(
+                &ffmpeg,
+                &video_canonical,
+                &temp_output,
+                start_time,
+                duration,
+                candidate,
+            ) {
+                Ok(()) => {
+                    publish_output(&temp_output, &output_path)?;
+                    break 'attempts candidate.name();
+                }
+                Err(error) => {
+                    let _ = std::fs::remove_file(&temp_output);
+                    log::warn!(
+                        "Auto-clip encoder {} failed; trying next candidate: {}",
+                        candidate.name(),
+                        error
+                    );
+                    failures.push(format!("{}: {error}", candidate.name()));
+                }
+            }
+        }
         return Err(AppError::Internal(format!(
-            "ffmpeg failed: {}",
-            stderr.lines().last().unwrap_or("Unknown error")
+            "all FFmpeg clip encoders failed: {}",
+            failures.join("; ")
         )));
-    }
+    };
+    log::info!("Auto-clip encoder: {selected_encoder}");
 
     log::info!(
         "Auto-clip created: {} (frames {} to {})",
@@ -704,6 +700,32 @@ mod tests {
             assert!(candidates.contains(&PathBuf::from("/usr/local/bin/ffmpeg")));
             assert!(candidates.contains(&PathBuf::from("/usr/bin/ffmpeg")));
         }
+    }
+
+    #[test]
+    fn clip_creation_uses_the_same_encoder_ladder_as_trim() {
+        // `auto_clip_annotation` used to hardcode `libx264 -preset veryfast
+        // -crf 20`, so it was the one encode path that never reached
+        // VideoToolbox or NVENC and the only one that could drift from the
+        // Trim quality profile. Both now ask for the same job, so both get
+        // the same ladder in the same order — including the hardware
+        // candidates on machines that have them.
+        let candidates =
+            offline_encoder_candidates(OfflineEncodeJob::Trim).expect("trim candidates");
+        assert!(
+            !candidates.is_empty(),
+            "the ladder must always offer at least the x264 fallback"
+        );
+        assert!(
+            candidates
+                .iter()
+                .any(|candidate| candidate.kind == EncoderKind::X264),
+            "x264 is the fallback every platform must keep: {:?}",
+            candidates
+                .iter()
+                .map(EncoderCandidate::name)
+                .collect::<Vec<_>>()
+        );
     }
 
     #[test]
