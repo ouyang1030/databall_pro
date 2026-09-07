@@ -22,6 +22,71 @@ use std::path::Path;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_fs::FsExt;
 
+/// File `tauri-plugin-persisted-scope` restores the asset-protocol scope from.
+/// Its name is the plugin's, not ours (`ASSET_SCOPE_STATE_FILENAME`).
+const PERSISTED_ASSET_SCOPE: &str = ".persisted-scope-asset";
+
+/// Marker recording that [`reset_persisted_asset_scope`] has already run.
+const ASSET_SCOPE_RESET_MARKER: &str = ".asset-scope-reset";
+
+/// Drop the asset scope this installation persisted under the old config,
+/// once, before `persisted-scope` can restore it.
+///
+/// Removing `**` from `tauri.conf.json` does not narrow an existing install.
+/// `Scope::new` seeds its allowed set from the config, `allowed_patterns()`
+/// returns that whole set, and `persisted-scope` writes it out on every
+/// `PathAllowed` event — and one fires on every file the user picks, because
+/// `tauri-plugin-dialog` calls `tauri::scope::Scopes::allow_file`, which *is*
+/// the asset-protocol scope. So anyone who ran a build carrying `**` and then
+/// opened a file has `**` on disk, and it is re-allowed at every launch no
+/// matter what the config now says: the runtime grants in this module would
+/// be decoration rather than the boundary.
+///
+/// There is no API to withdraw a pattern from a live scope, so the file has to
+/// go before the plugin reads it — hence a plugin registered ahead of it in
+/// `lib.rs` rather than the app's own `setup`.
+///
+/// Deleting it costs nothing: every path in it is re-granted by
+/// [`grant_project_paths`] when the project is opened, which is also how the
+/// first launch after a fresh install works. The marker keeps this to one run,
+/// so persistence behaves normally from then on.
+pub fn reset_persisted_asset_scope(app: &AppHandle) {
+    let Ok(dir) = app.path().app_data_dir() else {
+        return;
+    };
+    reset_persisted_asset_scope_in(&dir);
+}
+
+/// The file half of [`reset_persisted_asset_scope`], separated from the app
+/// handle so the once-only contract is testable.
+fn reset_persisted_asset_scope_in(dir: &Path) {
+    let marker = dir.join(ASSET_SCOPE_RESET_MARKER);
+    if marker.exists() {
+        return;
+    }
+
+    let persisted = dir.join(PERSISTED_ASSET_SCOPE);
+    match std::fs::remove_file(&persisted) {
+        Ok(()) => log::info!(
+            "Cleared the asset scope persisted under the previous configuration ({})",
+            persisted.display()
+        ),
+        // Nothing to clear is the normal case on a fresh install.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            // Leave the marker unwritten so the next launch tries again.
+            log::warn!("Could not clear {}: {error}", persisted.display());
+            return;
+        }
+    }
+
+    if let Err(error) = std::fs::create_dir_all(dir).and_then(|()| std::fs::write(&marker, b"1")) {
+        log::warn!(
+            "Could not write the asset-scope reset marker ({error}); the reset will run again next launch"
+        );
+    }
+}
+
 /// Authorise everything under a project directory, plus the project's video
 /// wherever it lives.
 ///
@@ -121,5 +186,52 @@ mod tests {
                 std::path::PathBuf::from(r"C:\videos\match.mp4"),
             ]
         );
+    }
+
+    fn tempdir() -> std::path::PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("dbp_scope_reset_{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).expect("tempdir");
+        dir
+    }
+
+    #[test]
+    fn the_stale_asset_scope_is_cleared_once() {
+        // The scope an old build persisted carries the `**` that used to be in
+        // the config, and `persisted-scope` re-allows it at every launch. It
+        // has to be gone before that plugin reads it.
+        let dir = tempdir();
+        let persisted = dir.join(PERSISTED_ASSET_SCOPE);
+        std::fs::write(&persisted, b"stale scope").expect("write");
+
+        reset_persisted_asset_scope_in(&dir);
+
+        assert!(!persisted.exists(), "the stale scope must be cleared");
+        assert!(
+            dir.join(ASSET_SCOPE_RESET_MARKER).exists(),
+            "the marker records that it happened"
+        );
+
+        // A scope persisted *after* the reset is a legitimate set of runtime
+        // grants and must survive every later launch.
+        std::fs::write(&persisted, b"grants from this version").expect("rewrite");
+        reset_persisted_asset_scope_in(&dir);
+        assert!(persisted.exists(), "the reset must not run twice");
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_fresh_install_is_marked_without_anything_to_clear() {
+        // Nothing to delete is the normal case, and it still has to be
+        // recorded — otherwise every launch retries the migration and the
+        // first legitimately persisted scope gets deleted with it.
+        let dir = tempdir();
+
+        reset_persisted_asset_scope_in(&dir);
+
+        assert!(dir.join(ASSET_SCOPE_RESET_MARKER).exists());
+
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

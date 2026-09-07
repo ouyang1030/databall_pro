@@ -187,6 +187,18 @@ pub fn run() {
         // webview read of a user-chosen path outside a project to go through a
         // grant first, and the failure mode of missing one is a file the user
         // can see in the picker but not open.
+        // Registered *before* `persisted-scope`: plugins initialise in
+        // registration order, and this has to delete the stale scope file
+        // before that plugin reads it back in. See the function's own comment
+        // for why removing `**` from the config was not enough on its own.
+        .plugin(
+            tauri::plugin::Builder::<tauri::Wry, ()>::new("asset-scope-reset")
+                .setup(|app, _api| {
+                    commands::scope::reset_persisted_asset_scope(app);
+                    Ok(())
+                })
+                .build(),
+        )
         .plugin(tauri_plugin_persisted_scope::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
