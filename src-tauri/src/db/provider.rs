@@ -203,63 +203,57 @@ impl DuckDb {
         teams: &[ProviderTeamMetadata],
         players: &[ProviderPlayerMetadata],
     ) -> AppResult<()> {
-        let mut guard = self
-            .inner
-            .lock()
-            .map_err(|_| AppError::Database("Failed to lock database".to_string()))?;
-        let conn = &mut guard
-            .as_mut()
-            .ok_or_else(|| AppError::Database("Database not initialized".to_string()))?
-            .conn;
-        let tx = conn
-            .transaction()
-            .map_err(|error| AppError::Database(error.to_string()))?;
+        self.with_conn_mut(|conn| {
+            let tx = conn
+                .transaction()
+                .map_err(|error| AppError::Database(error.to_string()))?;
 
-        {
-            let mut appender = tx
-                .appender("provider_teams")
-                .map_err(|e| AppError::Database(e.to_string()))?;
-            for team in teams {
+            {
+                let mut appender = tx
+                    .appender("provider_teams")
+                    .map_err(|e| AppError::Database(e.to_string()))?;
+                for team in teams {
+                    appender
+                        .append_row(duckdb::params![
+                            project_id,
+                            dataset_id,
+                            team.team_id,
+                            team.side,
+                            team.name
+                        ])
+                        .map_err(|e| AppError::Database(e.to_string()))?;
+                }
                 appender
-                    .append_row(duckdb::params![
-                        project_id,
-                        dataset_id,
-                        team.team_id,
-                        team.side,
-                        team.name
-                    ])
+                    .flush()
                     .map_err(|e| AppError::Database(e.to_string()))?;
             }
-            appender
-                .flush()
-                .map_err(|e| AppError::Database(e.to_string()))?;
-        }
 
-        {
-            let mut appender = tx
-                .appender("provider_players")
-                .map_err(|e| AppError::Database(e.to_string()))?;
-            for player in players {
+            {
+                let mut appender = tx
+                    .appender("provider_players")
+                    .map_err(|e| AppError::Database(e.to_string()))?;
+                for player in players {
+                    appender
+                        .append_row(duckdb::params![
+                            project_id,
+                            dataset_id,
+                            player.player_id,
+                            player.team_id,
+                            player.side,
+                            player.name,
+                            player.jersey,
+                            player.is_goalkeeper
+                        ])
+                        .map_err(|e| AppError::Database(e.to_string()))?;
+                }
                 appender
-                    .append_row(duckdb::params![
-                        project_id,
-                        dataset_id,
-                        player.player_id,
-                        player.team_id,
-                        player.side,
-                        player.name,
-                        player.jersey,
-                        player.is_goalkeeper
-                    ])
+                    .flush()
                     .map_err(|e| AppError::Database(e.to_string()))?;
             }
-            appender
-                .flush()
-                .map_err(|e| AppError::Database(e.to_string()))?;
-        }
 
-        tx.commit()
-            .map_err(|error| AppError::Database(error.to_string()))
+            tx.commit()
+                .map_err(|error| AppError::Database(error.to_string()))
+        })
     }
 
     pub fn insert_provider_game_structure(
@@ -271,142 +265,136 @@ impl DuckDb {
         identity_links: &[ProviderIdentityLink],
         transforms: &[ProviderCoordinateTransform],
     ) -> AppResult<()> {
-        let mut guard = self
-            .inner
-            .lock()
-            .map_err(|_| AppError::Database("Failed to lock database".to_string()))?;
-        let conn = &mut guard
-            .as_mut()
-            .ok_or_else(|| AppError::Database("Database not initialized".to_string()))?
-            .conn;
-        let tx = conn
-            .transaction()
-            .map_err(|error| AppError::Database(error.to_string()))?;
+        self.with_conn_mut(|conn| {
+            let tx = conn
+                .transaction()
+                .map_err(|error| AppError::Database(error.to_string()))?;
 
-        for period in periods {
-            tx.execute(
-                "INSERT INTO provider_periods
-                    (project_id, dataset_id, period_id, source_period_id,
-                     start_frame_id, end_frame_id, start_provider_frame_id,
-                     end_provider_frame_id, start_period_time_ms,
-                     end_period_time_ms, start_absolute_timestamp_ms,
-                     end_absolute_timestamp_ms, is_playing_period,
-                     provenance_json)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                duckdb::params![
-                    project_id,
-                    dataset_id,
-                    period.period_id,
-                    period.source_period_id,
-                    period.start_frame_id,
-                    period.end_frame_id,
-                    period.start_provider_frame_id,
-                    period.end_provider_frame_id,
-                    period.start_period_time_ms,
-                    period.end_period_time_ms,
-                    period.start_absolute_timestamp_ms,
-                    period.end_absolute_timestamp_ms,
-                    period.is_playing_period,
-                    period.provenance_json
-                ],
-            )
-            .map_err(|error| AppError::Database(error.to_string()))?;
-        }
+            for period in periods {
+                tx.execute(
+                    "INSERT INTO provider_periods
+                        (project_id, dataset_id, period_id, source_period_id,
+                         start_frame_id, end_frame_id, start_provider_frame_id,
+                         end_provider_frame_id, start_period_time_ms,
+                         end_period_time_ms, start_absolute_timestamp_ms,
+                         end_absolute_timestamp_ms, is_playing_period,
+                         provenance_json)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    duckdb::params![
+                        project_id,
+                        dataset_id,
+                        period.period_id,
+                        period.source_period_id,
+                        period.start_frame_id,
+                        period.end_frame_id,
+                        period.start_provider_frame_id,
+                        period.end_provider_frame_id,
+                        period.start_period_time_ms,
+                        period.end_period_time_ms,
+                        period.start_absolute_timestamp_ms,
+                        period.end_absolute_timestamp_ms,
+                        period.is_playing_period,
+                        period.provenance_json
+                    ],
+                )
+                .map_err(|error| AppError::Database(error.to_string()))?;
+            }
 
-        for entry in roster {
-            tx.execute(
-                "INSERT INTO provider_roster_entries
-                    (project_id, dataset_id, roster_entry_id, source_system,
-                     source_player_id, canonical_player_id, team_id, side,
-                     display_name, jersey, position, is_starting, is_goalkeeper,
-                     active_from_period_id, active_from_ms, active_to_period_id,
-                     active_to_ms, provenance_json)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                duckdb::params![
-                    project_id,
-                    dataset_id,
-                    entry.roster_entry_id,
-                    entry.source_system,
-                    entry.source_player_id,
-                    entry.canonical_player_id,
-                    entry.team_id,
-                    entry.side,
-                    entry.display_name,
-                    entry.jersey,
-                    entry.position,
-                    entry.is_starting,
-                    entry.is_goalkeeper,
-                    entry.active_from_period_id,
-                    entry.active_from_ms,
-                    entry.active_to_period_id,
-                    entry.active_to_ms,
-                    entry.provenance_json
-                ],
-            )
-            .map_err(|error| AppError::Database(error.to_string()))?;
-        }
+            for entry in roster {
+                tx.execute(
+                    "INSERT INTO provider_roster_entries
+                        (project_id, dataset_id, roster_entry_id, source_system,
+                         source_player_id, canonical_player_id, team_id, side,
+                         display_name, jersey, position, is_starting, is_goalkeeper,
+                         active_from_period_id, active_from_ms, active_to_period_id,
+                         active_to_ms, provenance_json)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    duckdb::params![
+                        project_id,
+                        dataset_id,
+                        entry.roster_entry_id,
+                        entry.source_system,
+                        entry.source_player_id,
+                        entry.canonical_player_id,
+                        entry.team_id,
+                        entry.side,
+                        entry.display_name,
+                        entry.jersey,
+                        entry.position,
+                        entry.is_starting,
+                        entry.is_goalkeeper,
+                        entry.active_from_period_id,
+                        entry.active_from_ms,
+                        entry.active_to_period_id,
+                        entry.active_to_ms,
+                        entry.provenance_json
+                    ],
+                )
+                .map_err(|error| AppError::Database(error.to_string()))?;
+            }
 
-        for link in identity_links {
-            tx.execute(
-                "INSERT INTO provider_identity_links
-                    (project_id, dataset_id, identity_link_id,
-                     left_source_system, left_player_id, right_source_system,
-                     right_player_id, canonical_player_id, team_id, method,
-                     confidence, status, user_confirmed, evidence_json)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                duckdb::params![
-                    project_id,
-                    dataset_id,
-                    link.identity_link_id,
-                    link.left_source_system,
-                    link.left_player_id,
-                    link.right_source_system,
-                    link.right_player_id,
-                    link.canonical_player_id,
-                    link.team_id,
-                    link.method,
-                    link.confidence,
-                    link.status,
-                    link.user_confirmed,
-                    link.evidence_json
-                ],
-            )
-            .map_err(|error| AppError::Database(error.to_string()))?;
-        }
+            for link in identity_links {
+                tx.execute(
+                    "INSERT INTO provider_identity_links
+                        (project_id, dataset_id, identity_link_id,
+                         left_source_system, left_player_id, right_source_system,
+                         right_player_id, canonical_player_id, team_id, method,
+                         confidence, status, user_confirmed, evidence_json)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    duckdb::params![
+                        project_id,
+                        dataset_id,
+                        link.identity_link_id,
+                        link.left_source_system,
+                        link.left_player_id,
+                        link.right_source_system,
+                        link.right_player_id,
+                        link.canonical_player_id,
+                        link.team_id,
+                        link.method,
+                        link.confidence,
+                        link.status,
+                        link.user_confirmed,
+                        link.evidence_json
+                    ],
+                )
+                .map_err(|error| AppError::Database(error.to_string()))?;
+            }
 
-        for transform in transforms {
-            tx.execute(
-                "INSERT INTO provider_coordinate_transforms
-                    (project_id, dataset_id, transform_id, domain, period_id,
-                     source_system, source_units, source_origin, target_origin,
-                     pitch_length_m, pitch_width_m, source_to_canonical_json,
-                     canonical_to_source_json, orientation_policy,
-                     normalization_version, provenance_json)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                duckdb::params![
-                    project_id,
-                    dataset_id,
-                    transform.transform_id,
-                    transform.domain,
-                    transform.period_id,
-                    transform.source_system,
-                    transform.source_units,
-                    transform.source_origin,
-                    transform.target_origin,
-                    transform.pitch_length_m,
-                    transform.pitch_width_m,
-                    transform.source_to_canonical_json,
-                    transform.canonical_to_source_json,
-                    transform.orientation_policy,
-                    transform.normalization_version,
-                    transform.provenance_json
-                ],
-            )
-            .map_err(|error| AppError::Database(error.to_string()))?;
-        }
+            for transform in transforms {
+                tx.execute(
+                    "INSERT INTO provider_coordinate_transforms
+                        (project_id, dataset_id, transform_id, domain, period_id,
+                         source_system, source_units, source_origin, target_origin,
+                         pitch_length_m, pitch_width_m, source_to_canonical_json,
+                         canonical_to_source_json, orientation_policy,
+                         normalization_version, provenance_json)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    duckdb::params![
+                        project_id,
+                        dataset_id,
+                        transform.transform_id,
+                        transform.domain,
+                        transform.period_id,
+                        transform.source_system,
+                        transform.source_units,
+                        transform.source_origin,
+                        transform.target_origin,
+                        transform.pitch_length_m,
+                        transform.pitch_width_m,
+                        transform.source_to_canonical_json,
+                        transform.canonical_to_source_json,
+                        transform.orientation_policy,
+                        transform.normalization_version,
+                        transform.provenance_json
+                    ],
+                )
+                .map_err(|error| AppError::Database(error.to_string()))?;
+            }
 
-        tx.commit()
-            .map_err(|error| AppError::Database(error.to_string()))
+            tx.commit()
+                .map_err(|error| AppError::Database(error.to_string()))
+        })
     }
 
     pub fn append_provider_frames(
@@ -415,54 +403,20 @@ impl DuckDb {
         dataset_id: &str,
         frames: &[ProviderFrameSample],
     ) -> AppResult<()> {
-        let mut guard = self
-            .inner
-            .lock()
-            .map_err(|_| AppError::Database("Failed to lock database".to_string()))?;
-        let conn = &mut guard
-            .as_mut()
-            .ok_or_else(|| AppError::Database("Database not initialized".to_string()))?
-            .conn;
-        // Each batch writes to three tables. Without a transaction a failure on
-        // the second or third appender left frames whose player or ball rows
-        // were missing, and quality and synchronization then ran over a dataset
-        // that looked complete.
-        let tx = conn
-            .transaction()
-            .map_err(|error| AppError::Database(error.to_string()))?;
+        self.with_conn_mut(|conn| {
+            // Each batch writes to three tables. Without a transaction a failure on
+            // the second or third appender left frames whose player or ball rows
+            // were missing, and quality and synchronization then ran over a dataset
+            // that looked complete.
+            let tx = conn
+                .transaction()
+                .map_err(|error| AppError::Database(error.to_string()))?;
 
-        {
-            let mut appender = tx
-                .appender("provider_frame_metadata")
-                .map_err(|e| AppError::Database(e.to_string()))?;
-            for frame in frames {
-                appender
-                    .append_row(duckdb::params![
-                        project_id,
-                        dataset_id,
-                        frame.frame_id,
-                        frame.provider_frame_id,
-                        frame.timestamp_ms,
-                        frame.period_id,
-                        frame.period_time_ms,
-                        frame.ball_status,
-                        frame.ball_possession,
-                        frame.absolute_timestamp_ms,
-                        frame.is_gap_fill
-                    ])
+            {
+                let mut appender = tx
+                    .appender("provider_frame_metadata")
                     .map_err(|e| AppError::Database(e.to_string()))?;
-            }
-            appender
-                .flush()
-                .map_err(|e| AppError::Database(e.to_string()))?;
-        }
-
-        {
-            let mut appender = tx
-                .appender("provider_tracking_frames")
-                .map_err(|e| AppError::Database(e.to_string()))?;
-            for frame in frames {
-                for player in &frame.players {
+                for frame in frames {
                     appender
                         .append_row(duckdb::params![
                             project_id,
@@ -472,46 +426,74 @@ impl DuckDb {
                             frame.timestamp_ms,
                             frame.period_id,
                             frame.period_time_ms,
-                            player.player_id,
-                            player.team_id,
-                            player.jersey,
-                            player.is_goalkeeper,
-                            player.x,
-                            player.y
+                            frame.ball_status,
+                            frame.ball_possession,
+                            frame.absolute_timestamp_ms,
+                            frame.is_gap_fill
                         ])
                         .map_err(|e| AppError::Database(e.to_string()))?;
                 }
+                appender
+                    .flush()
+                    .map_err(|e| AppError::Database(e.to_string()))?;
             }
-            appender
-                .flush()
-                .map_err(|e| AppError::Database(e.to_string()))?;
-        }
 
-        {
-            let mut appender = tx
-                .appender("provider_ball_positions")
-                .map_err(|e| AppError::Database(e.to_string()))?;
-            for frame in frames {
-                if let Some(ball) = &frame.ball {
-                    appender
-                        .append_row(duckdb::params![
-                            project_id,
-                            dataset_id,
-                            frame.frame_id,
-                            ball.x,
-                            ball.y,
-                            ball.z
-                        ])
-                        .map_err(|e| AppError::Database(e.to_string()))?;
+            {
+                let mut appender = tx
+                    .appender("provider_tracking_frames")
+                    .map_err(|e| AppError::Database(e.to_string()))?;
+                for frame in frames {
+                    for player in &frame.players {
+                        appender
+                            .append_row(duckdb::params![
+                                project_id,
+                                dataset_id,
+                                frame.frame_id,
+                                frame.provider_frame_id,
+                                frame.timestamp_ms,
+                                frame.period_id,
+                                frame.period_time_ms,
+                                player.player_id,
+                                player.team_id,
+                                player.jersey,
+                                player.is_goalkeeper,
+                                player.x,
+                                player.y
+                            ])
+                            .map_err(|e| AppError::Database(e.to_string()))?;
+                    }
                 }
+                appender
+                    .flush()
+                    .map_err(|e| AppError::Database(e.to_string()))?;
             }
-            appender
-                .flush()
-                .map_err(|e| AppError::Database(e.to_string()))?;
-        }
 
-        tx.commit()
-            .map_err(|error| AppError::Database(error.to_string()))
+            {
+                let mut appender = tx
+                    .appender("provider_ball_positions")
+                    .map_err(|e| AppError::Database(e.to_string()))?;
+                for frame in frames {
+                    if let Some(ball) = &frame.ball {
+                        appender
+                            .append_row(duckdb::params![
+                                project_id,
+                                dataset_id,
+                                frame.frame_id,
+                                ball.x,
+                                ball.y,
+                                ball.z
+                            ])
+                            .map_err(|e| AppError::Database(e.to_string()))?;
+                    }
+                }
+                appender
+                    .flush()
+                    .map_err(|e| AppError::Database(e.to_string()))?;
+            }
+
+            tx.commit()
+                .map_err(|error| AppError::Database(error.to_string()))
+        })
     }
 
     /// Point each period's canonical frame bounds at the frames that were
@@ -569,87 +551,81 @@ impl DuckDb {
         raw_events: &[RawProviderEvent],
         events: &[CanonicalProviderEvent],
     ) -> AppResult<()> {
-        let mut guard = self
-            .inner
-            .lock()
-            .map_err(|_| AppError::Database("Failed to lock database".to_string()))?;
-        let conn = &mut guard
-            .as_mut()
-            .ok_or_else(|| AppError::Database("Database not initialized".to_string()))?
-            .conn;
-        // Raw and canonical events describe the same rows from two angles; a
-        // half-written pair makes the export join emit events with no source.
-        let tx = conn
-            .transaction()
-            .map_err(|error| AppError::Database(error.to_string()))?;
+        self.with_conn_mut(|conn| {
+            // Raw and canonical events describe the same rows from two angles; a
+            // half-written pair makes the export join emit events with no source.
+            let tx = conn
+                .transaction()
+                .map_err(|error| AppError::Database(error.to_string()))?;
 
-        {
-            let mut appender = tx
-                .appender("provider_raw_events")
-                .map_err(|e| AppError::Database(e.to_string()))?;
-            for event in raw_events {
+            {
+                let mut appender = tx
+                    .appender("provider_raw_events")
+                    .map_err(|e| AppError::Database(e.to_string()))?;
+                for event in raw_events {
+                    appender
+                        .append_row(duckdb::params![
+                            project_id,
+                            dataset_id,
+                            event.source_event_id,
+                            event.ordinal,
+                            event.period_id,
+                            event.period_time_ms,
+                            event.original_type,
+                            event.team_id,
+                            event.player_id,
+                            event.raw_payload
+                        ])
+                        .map_err(|e| AppError::Database(e.to_string()))?;
+                }
                 appender
-                    .append_row(duckdb::params![
-                        project_id,
-                        dataset_id,
-                        event.source_event_id,
-                        event.ordinal,
-                        event.period_id,
-                        event.period_time_ms,
-                        event.original_type,
-                        event.team_id,
-                        event.player_id,
-                        event.raw_payload
-                    ])
+                    .flush()
                     .map_err(|e| AppError::Database(e.to_string()))?;
             }
-            appender
-                .flush()
-                .map_err(|e| AppError::Database(e.to_string()))?;
-        }
 
-        {
-            let mut appender = tx
-                .appender("provider_events")
-                .map_err(|e| AppError::Database(e.to_string()))?;
-            for event in events {
+            {
+                let mut appender = tx
+                    .appender("provider_events")
+                    .map_err(|e| AppError::Database(e.to_string()))?;
+                for event in events {
+                    appender
+                        .append_row(duckdb::params![
+                            project_id,
+                            dataset_id,
+                            event.canonical_event_id,
+                            event.source_event_id,
+                            DATABALLPRO_PROFILE,
+                            event.event_type.as_str(),
+                            event.subtype,
+                            event.period_id,
+                            event.period_time_ms,
+                            event.team_id,
+                            event.player_id,
+                            event.opponent_id,
+                            event.receiver_id,
+                            event.start_x,
+                            event.start_y,
+                            event.end_x,
+                            event.end_y,
+                            event.outcome,
+                            event.facets_json,
+                            event.provenance_json,
+                            event.frame_id,
+                            event.sync_offset_ms,
+                            event.sync_method,
+                            event.sync_confidence,
+                            PROVIDER_NORMALIZATION_VERSION
+                        ])
+                        .map_err(|e| AppError::Database(e.to_string()))?;
+                }
                 appender
-                    .append_row(duckdb::params![
-                        project_id,
-                        dataset_id,
-                        event.canonical_event_id,
-                        event.source_event_id,
-                        DATABALLPRO_PROFILE,
-                        event.event_type.as_str(),
-                        event.subtype,
-                        event.period_id,
-                        event.period_time_ms,
-                        event.team_id,
-                        event.player_id,
-                        event.opponent_id,
-                        event.receiver_id,
-                        event.start_x,
-                        event.start_y,
-                        event.end_x,
-                        event.end_y,
-                        event.outcome,
-                        event.facets_json,
-                        event.provenance_json,
-                        event.frame_id,
-                        event.sync_offset_ms,
-                        event.sync_method,
-                        event.sync_confidence,
-                        PROVIDER_NORMALIZATION_VERSION
-                    ])
+                    .flush()
                     .map_err(|e| AppError::Database(e.to_string()))?;
             }
-            appender
-                .flush()
-                .map_err(|e| AppError::Database(e.to_string()))?;
-        }
 
-        tx.commit()
-            .map_err(|error| AppError::Database(error.to_string()))
+            tx.commit()
+                .map_err(|error| AppError::Database(error.to_string()))
+        })
     }
 
     pub fn synchronize_provider_events_by_clock(
@@ -836,208 +812,201 @@ impl DuckDb {
         unmapped_event_types: Vec<String>,
         warnings: Vec<String>,
     ) -> AppResult<ProviderImportDiagnostics> {
-        let mut guard = self
-            .inner
-            .lock()
-            .map_err(|_| AppError::Database("Failed to lock database".to_string()))?;
-        let conn = &mut guard
-            .as_mut()
-            .ok_or_else(|| AppError::Database("Database not initialized".to_string()))?
-            .conn;
-
-        let player_rows: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM provider_tracking_frames
-                 WHERE project_id = ? AND dataset_id = ?",
-                duckdb::params![project_id, dataset_id],
-                |row| row.get(0),
-            )
-            .map_err(|e| AppError::Database(e.to_string()))?;
-        let frame_count: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM provider_frame_metadata
-                 WHERE project_id = ? AND dataset_id = ?",
-                duckdb::params![project_id, dataset_id],
-                |row| row.get(0),
-            )
-            .map_err(|e| AppError::Database(e.to_string()))?;
-        let ball_count: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM provider_ball_positions
-                 WHERE project_id = ? AND dataset_id = ?",
-                duckdb::params![project_id, dataset_id],
-                |row| row.get(0),
-            )
-            .map_err(|e| AppError::Database(e.to_string()))?;
-        let raw_event_count: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM provider_raw_events
-                 WHERE project_id = ? AND dataset_id = ?",
-                duckdb::params![project_id, dataset_id],
-                |row| row.get(0),
-            )
-            .map_err(|e| AppError::Database(e.to_string()))?;
-        let canonical_event_count: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM provider_events
-                 WHERE project_id = ? AND dataset_id = ?",
-                duckdb::params![project_id, dataset_id],
-                |row| row.get(0),
-            )
-            .map_err(|e| AppError::Database(e.to_string()))?;
-        let databallpy_event_count: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM provider_events
-                 WHERE project_id = ? AND dataset_id = ?
-                   AND event_type IN ('pass','shot','own_goal','dribble','tackle')",
-                duckdb::params![project_id, dataset_id],
-                |row| row.get(0),
-            )
-            .map_err(|e| AppError::Database(e.to_string()))?;
-        let canonical_event_counts = {
-            let mut statement = conn
-                .prepare(
-                    "SELECT event_type, COUNT(*)
-                     FROM provider_events
-                     WHERE project_id = ? AND dataset_id = ?
-                     GROUP BY event_type",
+        self.with_conn_mut(|conn| {
+            let player_rows: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM provider_tracking_frames
+                     WHERE project_id = ? AND dataset_id = ?",
+                    duckdb::params![project_id, dataset_id],
+                    |row| row.get(0),
                 )
                 .map_err(|e| AppError::Database(e.to_string()))?;
-            statement
-                .query_map(duckdb::params![project_id, dataset_id], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
-                })
-                .map_err(|e| AppError::Database(e.to_string()))?
-                .collect::<Result<HashMap<_, _>, _>>()
-                .map_err(|e| AppError::Database(e.to_string()))?
-        };
-        // "Synchronized" means the event resolves to a frame that was actually
-        // stored, not merely that it carries a non-null frame_id. Counting the
-        // column alone reported a fully synchronized import even when every id
-        // pointed at a frame that does not exist (e.g. provider frame counters
-        // written against renumbered canonical frames).
-        let (synchronized_event_count, average_sync_confidence): (i64, Option<f64>) = conn
-            .query_row(
-                "SELECT COUNT(frame.frame_id), AVG(event.sync_confidence)
-                 FROM provider_events AS event
-                 LEFT JOIN provider_frame_metadata AS frame
-                   ON frame.project_id = event.project_id
-                  AND frame.dataset_id = event.dataset_id
-                  AND frame.frame_id = event.frame_id
-                 WHERE event.project_id = ? AND event.dataset_id = ?",
-                duckdb::params![project_id, dataset_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .map_err(|e| AppError::Database(e.to_string()))?;
-        let quality = {
-            let mut statement = conn
-                .prepare(
-                    "SELECT report_json
-                       FROM provider_quality_reports
-                      WHERE project_id = ? AND dataset_id = ?",
+            let frame_count: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM provider_frame_metadata
+                     WHERE project_id = ? AND dataset_id = ?",
+                    duckdb::params![project_id, dataset_id],
+                    |row| row.get(0),
                 )
-                .map_err(|error| AppError::Database(error.to_string()))?;
-            let mut rows = statement
-                .query(duckdb::params![project_id, dataset_id])
-                .map_err(|error| AppError::Database(error.to_string()))?;
-            rows.next()
-                .map_err(|error| AppError::Database(error.to_string()))?
-                .map(|row| {
-                    let report_json: String = row
-                        .get(0)
-                        .map_err(|error| AppError::Database(error.to_string()))?;
-                    serde_json::from_str(&report_json).map_err(AppError::from)
-                })
-                .transpose()?
-        };
+                .map_err(|e| AppError::Database(e.to_string()))?;
+            let ball_count: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM provider_ball_positions
+                     WHERE project_id = ? AND dataset_id = ?",
+                    duckdb::params![project_id, dataset_id],
+                    |row| row.get(0),
+                )
+                .map_err(|e| AppError::Database(e.to_string()))?;
+            let raw_event_count: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM provider_raw_events
+                     WHERE project_id = ? AND dataset_id = ?",
+                    duckdb::params![project_id, dataset_id],
+                    |row| row.get(0),
+                )
+                .map_err(|e| AppError::Database(e.to_string()))?;
+            let canonical_event_count: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM provider_events
+                     WHERE project_id = ? AND dataset_id = ?",
+                    duckdb::params![project_id, dataset_id],
+                    |row| row.get(0),
+                )
+                .map_err(|e| AppError::Database(e.to_string()))?;
+            let databallpy_event_count: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM provider_events
+                     WHERE project_id = ? AND dataset_id = ?
+                       AND event_type IN ('pass','shot','own_goal','dribble','tackle')",
+                    duckdb::params![project_id, dataset_id],
+                    |row| row.get(0),
+                )
+                .map_err(|e| AppError::Database(e.to_string()))?;
+            let canonical_event_counts = {
+                let mut statement = conn
+                    .prepare(
+                        "SELECT event_type, COUNT(*)
+                         FROM provider_events
+                         WHERE project_id = ? AND dataset_id = ?
+                         GROUP BY event_type",
+                    )
+                    .map_err(|e| AppError::Database(e.to_string()))?;
+                statement
+                    .query_map(duckdb::params![project_id, dataset_id], |row| {
+                        Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+                    })
+                    .map_err(|e| AppError::Database(e.to_string()))?
+                    .collect::<Result<HashMap<_, _>, _>>()
+                    .map_err(|e| AppError::Database(e.to_string()))?
+            };
+            // "Synchronized" means the event resolves to a frame that was actually
+            // stored, not merely that it carries a non-null frame_id. Counting the
+            // column alone reported a fully synchronized import even when every id
+            // pointed at a frame that does not exist (e.g. provider frame counters
+            // written against renumbered canonical frames).
+            let (synchronized_event_count, average_sync_confidence): (i64, Option<f64>) = conn
+                .query_row(
+                    "SELECT COUNT(frame.frame_id), AVG(event.sync_confidence)
+                     FROM provider_events AS event
+                     LEFT JOIN provider_frame_metadata AS frame
+                       ON frame.project_id = event.project_id
+                      AND frame.dataset_id = event.dataset_id
+                      AND frame.frame_id = event.frame_id
+                     WHERE event.project_id = ? AND event.dataset_id = ?",
+                    duckdb::params![project_id, dataset_id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .map_err(|e| AppError::Database(e.to_string()))?;
+            let quality = {
+                let mut statement = conn
+                    .prepare(
+                        "SELECT report_json
+                           FROM provider_quality_reports
+                          WHERE project_id = ? AND dataset_id = ?",
+                    )
+                    .map_err(|error| AppError::Database(error.to_string()))?;
+                let mut rows = statement
+                    .query(duckdb::params![project_id, dataset_id])
+                    .map_err(|error| AppError::Database(error.to_string()))?;
+                rows.next()
+                    .map_err(|error| AppError::Database(error.to_string()))?
+                    .map(|row| {
+                        let report_json: String = row
+                            .get(0)
+                            .map_err(|error| AppError::Database(error.to_string()))?;
+                        serde_json::from_str(&report_json).map_err(AppError::from)
+                    })
+                    .transpose()?
+            };
 
-        if frame_count == 0 || player_rows == 0 {
-            return Err(AppError::Validation(
-                "Provider dataset contains no usable player frames".to_string(),
-            ));
-        }
+            if frame_count == 0 || player_rows == 0 {
+                return Err(AppError::Validation(
+                    "Provider dataset contains no usable player frames".to_string(),
+                ));
+            }
 
-        let diagnostics = ProviderImportDiagnostics {
-            dataset_id: dataset_id.to_string(),
-            kind,
-            raw_event_count,
-            canonical_event_count,
-            databallpy_event_count,
-            canonical_event_counts,
-            synchronized_event_count,
-            average_sync_confidence,
-            frame_count,
-            player_row_count: player_rows,
-            ball_frame_count: ball_count,
-            quality,
-            unmapped_event_types,
-            warnings,
-        };
-        let diagnostics_json = serde_json::to_string(&diagnostics)?;
+            let diagnostics = ProviderImportDiagnostics {
+                dataset_id: dataset_id.to_string(),
+                kind,
+                raw_event_count,
+                canonical_event_count,
+                databallpy_event_count,
+                canonical_event_counts,
+                synchronized_event_count,
+                average_sync_confidence,
+                frame_count,
+                player_row_count: player_rows,
+                ball_frame_count: ball_count,
+                quality,
+                unmapped_event_types,
+                warnings,
+            };
+            let diagnostics_json = serde_json::to_string(&diagnostics)?;
 
-        let tx = conn
-            .transaction()
-            .map_err(|e| AppError::Database(e.to_string()))?;
-        tx.execute(
-            "UPDATE provider_datasets
-             SET is_active = FALSE, status = 'superseded'
-             WHERE project_id = ? AND is_active = TRUE",
-            [project_id],
-        )
-        .map_err(|e| AppError::Database(e.to_string()))?;
-        tx.execute(
-            "UPDATE provider_datasets
-             SET is_active = TRUE, status = 'active', diagnostics_json = ?
-             WHERE project_id = ? AND dataset_id = ?",
-            duckdb::params![diagnostics_json, project_id, dataset_id],
-        )
-        .map_err(|e| AppError::Database(e.to_string()))?;
-
-        // Native provider tables are the authoritative read model. Remove any
-        // pre-pipeline tracking projection left by an older application version,
-        // while preserving every video-AI row and checkpoint.
-        tx.execute(
-            "DELETE FROM tracking_frames
-             WHERE project_id = ? AND COALESCE(source, 'csv') = 'csv'",
-            [project_id],
-        )
-        .map_err(|e| AppError::Database(e.to_string()))?;
-        tx.execute(
-            "DELETE FROM ball_positions WHERE project_id = ?",
-            [project_id],
-        )
-        .map_err(|e| AppError::Database(e.to_string()))?;
-        tx.execute(
-            "DELETE FROM frames_metadata WHERE project_id = ?",
-            [project_id],
-        )
-        .map_err(|e| AppError::Database(e.to_string()))?;
-        tx.execute("DELETE FROM data_gaps WHERE project_id = ?", [project_id])
-            .map_err(|e| AppError::Database(e.to_string()))?;
-
-        // Reclaim the bulk rows of the datasets this one just replaced. Nothing
-        // reads a superseded dataset — every read resolves through
-        // `active_provider_dataset_id` — so re-importing a match otherwise grew
-        // the database by a full copy of the tracking data each time. The
-        // dataset row itself stays as the import record, and the original bytes
-        // remain in the on-disk archive, so a replaced import is reproducible.
-        for table in SUPERSEDED_PURGE_TABLES {
+            let tx = conn
+                .transaction()
+                .map_err(|e| AppError::Database(e.to_string()))?;
             tx.execute(
-                &format!(
-                    "DELETE FROM {table}
-                      WHERE project_id = ?
-                        AND dataset_id IN (
-                            SELECT dataset_id FROM provider_datasets
-                             WHERE project_id = ? AND status = 'superseded'
-                        )"
-                ),
-                duckdb::params![project_id, project_id],
+                "UPDATE provider_datasets
+                 SET is_active = FALSE, status = 'superseded'
+                 WHERE project_id = ? AND is_active = TRUE",
+                [project_id],
             )
             .map_err(|e| AppError::Database(e.to_string()))?;
-        }
-        tx.commit().map_err(|e| AppError::Database(e.to_string()))?;
+            tx.execute(
+                "UPDATE provider_datasets
+                 SET is_active = TRUE, status = 'active', diagnostics_json = ?
+                 WHERE project_id = ? AND dataset_id = ?",
+                duckdb::params![diagnostics_json, project_id, dataset_id],
+            )
+            .map_err(|e| AppError::Database(e.to_string()))?;
 
-        Ok(diagnostics)
+            // Native provider tables are the authoritative read model. Remove any
+            // pre-pipeline tracking projection left by an older application version,
+            // while preserving every video-AI row and checkpoint.
+            tx.execute(
+                "DELETE FROM tracking_frames
+                 WHERE project_id = ? AND COALESCE(source, 'csv') = 'csv'",
+                [project_id],
+            )
+            .map_err(|e| AppError::Database(e.to_string()))?;
+            tx.execute(
+                "DELETE FROM ball_positions WHERE project_id = ?",
+                [project_id],
+            )
+            .map_err(|e| AppError::Database(e.to_string()))?;
+            tx.execute(
+                "DELETE FROM frames_metadata WHERE project_id = ?",
+                [project_id],
+            )
+            .map_err(|e| AppError::Database(e.to_string()))?;
+            tx.execute("DELETE FROM data_gaps WHERE project_id = ?", [project_id])
+                .map_err(|e| AppError::Database(e.to_string()))?;
+
+            // Reclaim the bulk rows of the datasets this one just replaced. Nothing
+            // reads a superseded dataset — every read resolves through
+            // `active_provider_dataset_id` — so re-importing a match otherwise grew
+            // the database by a full copy of the tracking data each time. The
+            // dataset row itself stays as the import record, and the original bytes
+            // remain in the on-disk archive, so a replaced import is reproducible.
+            for table in SUPERSEDED_PURGE_TABLES {
+                tx.execute(
+                    &format!(
+                        "DELETE FROM {table}
+                          WHERE project_id = ?
+                            AND dataset_id IN (
+                                SELECT dataset_id FROM provider_datasets
+                                 WHERE project_id = ? AND status = 'superseded'
+                            )"
+                    ),
+                    duckdb::params![project_id, project_id],
+                )
+                .map_err(|e| AppError::Database(e.to_string()))?;
+            }
+            tx.commit().map_err(|e| AppError::Database(e.to_string()))?;
+
+            Ok(diagnostics)
+        })
     }
 
     pub fn discard_provider_dataset(&self, project_id: &str, dataset_id: &str) {

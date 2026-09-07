@@ -65,139 +65,131 @@ impl DuckDb {
         let Some(dataset_id) = self.active_provider_dataset_id(project_id)? else {
             return Ok(Vec::new());
         };
-        let guard = self
-            .inner
-            .lock()
-            .map_err(|_| AppError::Database("Failed to lock database".to_string()))?;
-
-        let conn = &guard
-            .as_ref()
-            .ok_or_else(|| AppError::Database("Database not initialized".to_string()))?
-            .conn;
-
-        // Build time range filter clause (validate floats to prevent SQL injection)
-        let time_filter = if let Some(ref ranges) = time_ranges {
-            if ranges.is_empty() {
-                return Ok(Vec::new());
-            }
-            for (start, end) in ranges {
-                if !start.is_finite() || !end.is_finite() {
-                    return Err(AppError::Validation(
-                        "Invalid time range: values must be finite".into(),
-                    ));
+        self.with_conn(|conn| {
+            // Build time range filter clause (validate floats to prevent SQL injection)
+            let time_filter = if let Some(ref ranges) = time_ranges {
+                if ranges.is_empty() {
+                    return Ok(Vec::new());
                 }
-            }
-            let conditions: Vec<String> = ranges
-                .iter()
-                .map(|(start, end)| format!("(timestamp_ms BETWEEN {start} AND {end})"))
-                .collect();
-            format!("WHERE ({})", conditions.join(" OR "))
-        } else {
-            String::new()
-        };
+                for (start, end) in ranges {
+                    if !start.is_finite() || !end.is_finite() {
+                        return Err(AppError::Validation(
+                            "Invalid time range: values must be finite".into(),
+                        ));
+                    }
+                }
+                let conditions: Vec<String> = ranges
+                    .iter()
+                    .map(|(start, end)| format!("(timestamp_ms BETWEEN {start} AND {end})"))
+                    .collect();
+                format!("WHERE ({})", conditions.join(" OR "))
+            } else {
+                String::new()
+            };
 
-        // Speed zone thresholds (m/s, converted from km/h):
-        //   Walk:   0 - 1.944 m/s  (0 - 7 km/h)
-        //   Jog:    1.944 - 3.889  (7 - 14 km/h)
-        //   Run:    3.889 - 5.556  (14 - 20 km/h)
-        //   HSR:    5.556 - 6.944  (20 - 25 km/h)
-        //   Sprint: > 6.944        (> 25 km/h)
-        // Data quality: max dt 500ms, speed cap 13.0 m/s
-        let sql = format!(
-            r#"
-            WITH ordered AS (
-                -- The time-range filter deliberately does NOT belong here. A
-                -- sample's displacement comes from its predecessor in the full
-                -- series, so filtering before the LAG window would strand the
-                -- first sample of every range without one (a systematic
-                -- under-count) and let a sample whose true predecessor was
-                -- filtered out borrow a distant one instead (motion from
-                -- outside the range counted inside it). The filter is applied
-                -- to the finished per-sample rows further down.
+            // Speed zone thresholds (m/s, converted from km/h):
+            //   Walk:   0 - 1.944 m/s  (0 - 7 km/h)
+            //   Jog:    1.944 - 3.889  (7 - 14 km/h)
+            //   Run:    3.889 - 5.556  (14 - 20 km/h)
+            //   HSR:    5.556 - 6.944  (20 - 25 km/h)
+            //   Sprint: > 6.944        (> 25 km/h)
+            // Data quality: max dt 500ms, speed cap 13.0 m/s
+            let sql = format!(
+                r#"
+                WITH ordered AS (
+                    -- The time-range filter deliberately does NOT belong here. A
+                    -- sample's displacement comes from its predecessor in the full
+                    -- series, so filtering before the LAG window would strand the
+                    -- first sample of every range without one (a systematic
+                    -- under-count) and let a sample whose true predecessor was
+                    -- filtered out borrow a distant one instead (motion from
+                    -- outside the range counted inside it). The filter is applied
+                    -- to the finished per-sample rows further down.
+                    SELECT
+                        player_id, team_id, frame_id, timestamp_ms, x, y,
+                        LAG(x) OVER w AS prev_x,
+                        LAG(y) OVER w AS prev_y,
+                        LAG(timestamp_ms) OVER w AS prev_ts
+                    FROM provider_tracking_frames
+                    WHERE project_id = ? AND dataset_id = ?
+                    WINDOW w AS (PARTITION BY player_id ORDER BY frame_id)
+                ),
+                with_dt AS (
+                    SELECT *,
+                        CASE WHEN prev_ts IS NOT NULL
+                            THEN timestamp_ms - prev_ts
+                            ELSE NULL END AS dt_ms
+                    FROM ordered
+                ),
+                with_speed AS (
+                    SELECT *,
+                        CASE WHEN dt_ms IS NOT NULL AND dt_ms > 0 AND dt_ms <= 500
+                            THEN SQRT(POW(x - prev_x, 2) + POW(y - prev_y, 2))
+                                 / (dt_ms / 1000.0)
+                            ELSE NULL END AS speed_ms,
+                        -- Distance shares the speed plausibility gate (<= 13 m/s) so
+                        -- the total equals the sum of the speed zones and excludes
+                        -- teleport/identity-swap artifacts (see module docs).
+                        CASE WHEN dt_ms IS NOT NULL AND dt_ms > 0 AND dt_ms <= 500
+                                AND SQRT(POW(x - prev_x, 2) + POW(y - prev_y, 2))
+                                    / (dt_ms / 1000.0) <= 13.0
+                            THEN SQRT(POW(x - prev_x, 2) + POW(y - prev_y, 2))
+                            ELSE 0 END AS dist_m
+                    FROM with_dt
+                )
                 SELECT
-                    player_id, team_id, frame_id, timestamp_ms, x, y,
-                    LAG(x) OVER w AS prev_x,
-                    LAG(y) OVER w AS prev_y,
-                    LAG(timestamp_ms) OVER w AS prev_ts
-                FROM provider_tracking_frames
-                WHERE project_id = ? AND dataset_id = ?
-                WINDOW w AS (PARTITION BY player_id ORDER BY frame_id)
-            ),
-            with_dt AS (
-                SELECT *,
-                    CASE WHEN prev_ts IS NOT NULL
-                        THEN timestamp_ms - prev_ts
-                        ELSE NULL END AS dt_ms
-                FROM ordered
-            ),
-            with_speed AS (
-                SELECT *,
-                    CASE WHEN dt_ms IS NOT NULL AND dt_ms > 0 AND dt_ms <= 500
-                        THEN SQRT(POW(x - prev_x, 2) + POW(y - prev_y, 2))
-                             / (dt_ms / 1000.0)
-                        ELSE NULL END AS speed_ms,
-                    -- Distance shares the speed plausibility gate (<= 13 m/s) so
-                    -- the total equals the sum of the speed zones and excludes
-                    -- teleport/identity-swap artifacts (see module docs).
-                    CASE WHEN dt_ms IS NOT NULL AND dt_ms > 0 AND dt_ms <= 500
-                            AND SQRT(POW(x - prev_x, 2) + POW(y - prev_y, 2))
-                                / (dt_ms / 1000.0) <= 13.0
-                        THEN SQRT(POW(x - prev_x, 2) + POW(y - prev_y, 2))
-                        ELSE 0 END AS dist_m
-                FROM with_dt
-            )
-            SELECT
-                player_id,
-                COALESCE(team_id, 'Unknown') AS team_id,
-                COALESCE(SUM(dist_m) / 1000.0, 0) AS total_distance_km,
-                -- 5 speed zones (km/h thresholds converted to m/s)
-                COALESCE(SUM(CASE WHEN speed_ms IS NOT NULL AND speed_ms <= 1.944 THEN dist_m ELSE 0 END) / 1000.0, 0) AS walk_distance_km,
-                COALESCE(SUM(CASE WHEN speed_ms > 1.944 AND speed_ms <= 3.889 THEN dist_m ELSE 0 END) / 1000.0, 0) AS jog_distance_km,
-                COALESCE(SUM(CASE WHEN speed_ms > 3.889 AND speed_ms <= 5.556 THEN dist_m ELSE 0 END) / 1000.0, 0) AS run_distance_km,
-                COALESCE(SUM(CASE WHEN speed_ms > 5.556 AND speed_ms <= 6.944 THEN dist_m ELSE 0 END) / 1000.0, 0) AS hsr_distance_km,
-                COALESCE(SUM(CASE WHEN speed_ms > 6.944 AND speed_ms <= 13.0 THEN dist_m ELSE 0 END) / 1000.0, 0) AS sprint_distance_km,
-                COALESCE(MAX(CASE WHEN speed_ms <= 13.0 THEN speed_ms ELSE NULL END), 0) AS max_speed,
-                COALESCE(AVG(CASE WHEN speed_ms IS NOT NULL AND speed_ms <= 13.0 THEN speed_ms ELSE NULL END), 0) AS avg_speed
-            FROM with_speed
-            -- Each interval is attributed to the sample that ends it, matching
-            -- how `compute_team_distance_timeline` buckets by minute.
-            {time_filter}
-            GROUP BY player_id, team_id
-            ORDER BY player_id
-            "#
-        );
+                    player_id,
+                    COALESCE(team_id, 'Unknown') AS team_id,
+                    COALESCE(SUM(dist_m) / 1000.0, 0) AS total_distance_km,
+                    -- 5 speed zones (km/h thresholds converted to m/s)
+                    COALESCE(SUM(CASE WHEN speed_ms IS NOT NULL AND speed_ms <= 1.944 THEN dist_m ELSE 0 END) / 1000.0, 0) AS walk_distance_km,
+                    COALESCE(SUM(CASE WHEN speed_ms > 1.944 AND speed_ms <= 3.889 THEN dist_m ELSE 0 END) / 1000.0, 0) AS jog_distance_km,
+                    COALESCE(SUM(CASE WHEN speed_ms > 3.889 AND speed_ms <= 5.556 THEN dist_m ELSE 0 END) / 1000.0, 0) AS run_distance_km,
+                    COALESCE(SUM(CASE WHEN speed_ms > 5.556 AND speed_ms <= 6.944 THEN dist_m ELSE 0 END) / 1000.0, 0) AS hsr_distance_km,
+                    COALESCE(SUM(CASE WHEN speed_ms > 6.944 AND speed_ms <= 13.0 THEN dist_m ELSE 0 END) / 1000.0, 0) AS sprint_distance_km,
+                    COALESCE(MAX(CASE WHEN speed_ms <= 13.0 THEN speed_ms ELSE NULL END), 0) AS max_speed,
+                    COALESCE(AVG(CASE WHEN speed_ms IS NOT NULL AND speed_ms <= 13.0 THEN speed_ms ELSE NULL END), 0) AS avg_speed
+                FROM with_speed
+                -- Each interval is attributed to the sample that ends it, matching
+                -- how `compute_team_distance_timeline` buckets by minute.
+                {time_filter}
+                GROUP BY player_id, team_id
+                ORDER BY player_id
+                "#
+            );
 
-        let mut stmt = conn
-            .prepare(&sql)
-            .map_err(|e| AppError::Database(e.to_string()))?;
+            let mut stmt = conn
+                .prepare(&sql)
+                .map_err(|e| AppError::Database(e.to_string()))?;
 
-        // Sides come from the roster rather than from the grouped team id, so
-        // this agrees with every other read path in the app.
-        let sides = super::frames::roster_sides(conn, project_id, &dataset_id)?;
+            // Sides come from the roster rather than from the grouped team id, so
+            // this agrees with every other read path in the app.
+            let sides = super::frames::roster_sides(conn, project_id, &dataset_id)?;
 
-        let params: Vec<&dyn duckdb::ToSql> = vec![&project_id, &dataset_id];
-        let metrics: Vec<crate::models::PlayerPhysicalMetrics> = stmt
-            .query_map(params.as_slice(), |row| {
-                let team_id: String = row.get(1)?;
-                Ok(crate::models::PlayerPhysicalMetrics {
-                    player_id: row.get(0)?,
-                    side: sides.get(&team_id).copied(),
-                    team_id,
-                    total_distance_km: row.get(2)?,
-                    walk_distance_km: row.get(3)?,
-                    jog_distance_km: row.get(4)?,
-                    run_distance_km: row.get(5)?,
-                    hsr_distance_km: row.get(6)?,
-                    sprint_distance_km: row.get(7)?,
-                    max_speed: row.get(8)?,
-                    avg_speed: row.get(9)?,
+            let params: Vec<&dyn duckdb::ToSql> = vec![&project_id, &dataset_id];
+            let metrics: Vec<crate::models::PlayerPhysicalMetrics> = stmt
+                .query_map(params.as_slice(), |row| {
+                    let team_id: String = row.get(1)?;
+                    Ok(crate::models::PlayerPhysicalMetrics {
+                        player_id: row.get(0)?,
+                        side: sides.get(&team_id).copied(),
+                        team_id,
+                        total_distance_km: row.get(2)?,
+                        walk_distance_km: row.get(3)?,
+                        jog_distance_km: row.get(4)?,
+                        run_distance_km: row.get(5)?,
+                        hsr_distance_km: row.get(6)?,
+                        sprint_distance_km: row.get(7)?,
+                        max_speed: row.get(8)?,
+                        avg_speed: row.get(9)?,
+                    })
                 })
-            })
-            .map_err(|e| AppError::Database(e.to_string()))?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| AppError::Database(e.to_string()))?;
+                .map_err(|e| AppError::Database(e.to_string()))?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| AppError::Database(e.to_string()))?;
 
-        Ok(metrics)
+            Ok(metrics)
+        })
     }
 
     /// Compute cumulative team distance per minute for time-series chart
@@ -208,80 +200,72 @@ impl DuckDb {
         let Some(dataset_id) = self.active_provider_dataset_id(project_id)? else {
             return Ok(Vec::new());
         };
-        let guard = self
-            .inner
-            .lock()
-            .map_err(|_| AppError::Database("Failed to lock database".to_string()))?;
-
-        let conn = &guard
-            .as_ref()
-            .ok_or_else(|| AppError::Database("Database not initialized".to_string()))?
-            .conn;
-
-        let sql = r#"
-            WITH ts_bounds AS (
-                SELECT MIN(timestamp_ms) AS min_ts
-                FROM provider_tracking_frames
-                WHERE project_id = ? AND dataset_id = ?
-            ),
-            ordered AS (
+        self.with_conn(|conn| {
+            let sql = r#"
+                WITH ts_bounds AS (
+                    SELECT MIN(timestamp_ms) AS min_ts
+                    FROM provider_tracking_frames
+                    WHERE project_id = ? AND dataset_id = ?
+                ),
+                ordered AS (
+                    SELECT
+                        tf.player_id, tf.team_id, tf.frame_id, tf.timestamp_ms, tf.x, tf.y,
+                        LAG(tf.x) OVER w AS prev_x,
+                        LAG(tf.y) OVER w AS prev_y,
+                        LAG(tf.timestamp_ms) OVER w AS prev_ts
+                    FROM provider_tracking_frames tf
+                    WHERE tf.project_id = ? AND tf.dataset_id = ?
+                    WINDOW w AS (PARTITION BY tf.player_id ORDER BY tf.frame_id)
+                ),
+                with_dist AS (
+                    SELECT
+                        o.team_id,
+                        CAST(FLOOR((o.timestamp_ms - b.min_ts) / 60000.0) AS INTEGER) AS minute,
+                        -- Same <= 13 m/s plausibility gate as compute_physical_metrics,
+                        -- so the timeline distance is consistent with the per-player totals.
+                        CASE WHEN o.prev_ts IS NOT NULL
+                                AND (o.timestamp_ms - o.prev_ts) > 0
+                                AND (o.timestamp_ms - o.prev_ts) <= 500
+                                AND SQRT(POW(o.x - o.prev_x, 2) + POW(o.y - o.prev_y, 2))
+                                    / ((o.timestamp_ms - o.prev_ts) / 1000.0) <= 13.0
+                            THEN SQRT(POW(o.x - o.prev_x, 2) + POW(o.y - o.prev_y, 2))
+                            ELSE 0 END AS dist_m
+                    FROM ordered o
+                    CROSS JOIN ts_bounds b
+                )
                 SELECT
-                    tf.player_id, tf.team_id, tf.frame_id, tf.timestamp_ms, tf.x, tf.y,
-                    LAG(tf.x) OVER w AS prev_x,
-                    LAG(tf.y) OVER w AS prev_y,
-                    LAG(tf.timestamp_ms) OVER w AS prev_ts
-                FROM provider_tracking_frames tf
-                WHERE tf.project_id = ? AND tf.dataset_id = ?
-                WINDOW w AS (PARTITION BY tf.player_id ORDER BY tf.frame_id)
-            ),
-            with_dist AS (
-                SELECT
-                    o.team_id,
-                    CAST(FLOOR((o.timestamp_ms - b.min_ts) / 60000.0) AS INTEGER) AS minute,
-                    -- Same <= 13 m/s plausibility gate as compute_physical_metrics,
-                    -- so the timeline distance is consistent with the per-player totals.
-                    CASE WHEN o.prev_ts IS NOT NULL
-                            AND (o.timestamp_ms - o.prev_ts) > 0
-                            AND (o.timestamp_ms - o.prev_ts) <= 500
-                            AND SQRT(POW(o.x - o.prev_x, 2) + POW(o.y - o.prev_y, 2))
-                                / ((o.timestamp_ms - o.prev_ts) / 1000.0) <= 13.0
-                        THEN SQRT(POW(o.x - o.prev_x, 2) + POW(o.y - o.prev_y, 2))
-                        ELSE 0 END AS dist_m
-                FROM ordered o
-                CROSS JOIN ts_bounds b
-            )
-            SELECT
-                COALESCE(team_id, 'Unknown') AS team_id,
-                minute,
-                SUM(dist_m) / 1000.0 AS distance_km
-            FROM with_dist
-            GROUP BY team_id, minute
-            ORDER BY team_id, minute
-        "#;
+                    COALESCE(team_id, 'Unknown') AS team_id,
+                    minute,
+                    SUM(dist_m) / 1000.0 AS distance_km
+                FROM with_dist
+                GROUP BY team_id, minute
+                ORDER BY team_id, minute
+            "#;
 
-        let mut stmt = conn
-            .prepare(sql)
-            .map_err(|e| AppError::Database(e.to_string()))?;
+            let mut stmt = conn
+                .prepare(sql)
+                .map_err(|e| AppError::Database(e.to_string()))?;
 
-        let sides = super::frames::roster_sides(conn, project_id, &dataset_id)?;
+            let sides = super::frames::roster_sides(conn, project_id, &dataset_id)?;
 
-        let params: Vec<&dyn duckdb::ToSql> =
-            vec![&project_id, &dataset_id, &project_id, &dataset_id];
-        let results: Vec<crate::models::TeamDistanceTimeSeries> = stmt
-            .query_map(params.as_slice(), |row| {
-                let team_id: String = row.get(0)?;
-                Ok(crate::models::TeamDistanceTimeSeries {
-                    side: sides.get(&team_id).copied(),
-                    team_id,
-                    minute: row.get(1)?,
-                    distance_km: row.get(2)?,
+            let params: Vec<&dyn duckdb::ToSql> =
+                vec![&project_id, &dataset_id, &project_id, &dataset_id];
+            let results: Vec<crate::models::TeamDistanceTimeSeries> = stmt
+                .query_map(params.as_slice(), |row| {
+                    let team_id: String = row.get(0)?;
+                    Ok(crate::models::TeamDistanceTimeSeries {
+                        side: sides.get(&team_id).copied(),
+                        team_id,
+                        minute: row.get(1)?,
+                        distance_km: row.get(2)?,
+                    })
                 })
-            })
-            .map_err(|e| AppError::Database(e.to_string()))?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| AppError::Database(e.to_string()))?;
+                .map_err(|e| AppError::Database(e.to_string()))?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| AppError::Database(e.to_string()))?;
 
-        Ok(results)
+            Ok(results)
+        })
     }
 }
 

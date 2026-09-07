@@ -127,159 +127,151 @@ impl DuckDb {
         let Some(dataset_id) = self.active_provider_dataset_id(project_id)? else {
             return Ok(empty_qc_report());
         };
-        let guard = self
-            .inner
-            .lock()
-            .map_err(|_| AppError::Database("Failed to lock database".to_string()))?;
+        self.with_conn(|conn| {
+            // --- Frame timeline (one row per frame id) ---
+            let params: Vec<&dyn duckdb::ToSql> = vec![&project_id, &dataset_id];
+            let mut stmt = conn
+                .prepare(
+                    "SELECT frame_id, timestamp_ms, period_id
+                       FROM provider_frame_metadata
+                      WHERE project_id = ? AND dataset_id = ?
+                      ORDER BY frame_id",
+                )
+                .map_err(|e| AppError::Database(e.to_string()))?;
 
-        let conn = &guard
-            .as_ref()
-            .ok_or_else(|| AppError::Database("Database not initialized".to_string()))?
-            .conn;
+            let timeline: Vec<(i64, i64, i32)> = stmt
+                .query_map(params.as_slice(), |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                })
+                .map_err(|e| AppError::Database(e.to_string()))?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| AppError::Database(e.to_string()))?;
 
-        // --- Frame timeline (one row per frame id) ---
-        let params: Vec<&dyn duckdb::ToSql> = vec![&project_id, &dataset_id];
-        let mut stmt = conn
-            .prepare(
-                "SELECT frame_id, timestamp_ms, period_id
-                   FROM provider_frame_metadata
-                  WHERE project_id = ? AND dataset_id = ?
-                  ORDER BY frame_id",
-            )
-            .map_err(|e| AppError::Database(e.to_string()))?;
+            if timeline.is_empty() {
+                return Ok(empty_qc_report());
+            }
 
-        let timeline: Vec<(i64, i64, i32)> = stmt
-            .query_map(params.as_slice(), |row| {
-                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-            })
-            .map_err(|e| AppError::Database(e.to_string()))?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| AppError::Database(e.to_string()))?;
-
-        if timeline.is_empty() {
-            return Ok(empty_qc_report());
-        }
-
-        let stats = provider_timeline_stats(&timeline);
-        let total_frames = timeline.len() as i64;
-        let duration_ms = provider_playing_duration_ms(&timeline);
-        let duration_sec = duration_ms as f64 / 1000.0;
-        let nominal_hz = if stats.median_dt_ms > 0.0 {
-            1000.0 / stats.median_dt_ms
-        } else {
-            0.0
-        };
-
-        // --- Per-player aggregates ---
-        let players_sql = "WITH per_period AS (
-                 SELECT player_id, team_id, period_id,
-                        COUNT(*) AS frames_present,
-                        GREATEST(COUNT(*) - 1, 0) AS observed_intervals,
-                        MAX(timestamp_ms) - MIN(timestamp_ms) AS active_span_ms,
-                        MIN(x) AS min_x, MAX(x) AS max_x,
-                        MIN(y) AS min_y, MAX(y) AS max_y
-                   FROM provider_tracking_frames
-                  WHERE project_id = ? AND dataset_id = ?
-                  GROUP BY player_id, team_id, period_id
-             )
-             SELECT player_id, team_id,
-                    SUM(frames_present), SUM(observed_intervals),
-                    SUM(active_span_ms),
-                    MIN(min_x), MAX(max_x), MIN(min_y), MAX(max_y)
-               FROM per_period
-              GROUP BY player_id, team_id
-              ORDER BY player_id";
-        let mut stmt2 = conn
-            .prepare(players_sql)
-            .map_err(|e| AppError::Database(e.to_string()))?;
-
-        #[allow(clippy::type_complexity)]
-        let raw: Vec<(String, String, i64, i64, i64, f64, f64, f64, f64)> = stmt2
-            .query_map(params.as_slice(), |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                    row.get(5)?,
-                    row.get(6)?,
-                    row.get(7)?,
-                    row.get(8)?,
-                ))
-            })
-            .map_err(|e| AppError::Database(e.to_string()))?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| AppError::Database(e.to_string()))?;
-
-        let mut total_player_rows = 0i64;
-        let mut ds_min_x = f64::INFINITY;
-        let mut ds_max_x = f64::NEG_INFINITY;
-        let mut ds_min_y = f64::INFINITY;
-        let mut ds_max_y = f64::NEG_INFINITY;
-        let mut players = Vec::with_capacity(raw.len());
-
-        for (pid, tid, cnt, intervals, active_span_ms, min_x, max_x, min_y, max_y) in raw {
-            total_player_rows += cnt;
-            ds_min_x = ds_min_x.min(min_x);
-            ds_max_x = ds_max_x.max(max_x);
-            ds_min_y = ds_min_y.min(min_y);
-            ds_max_y = ds_max_y.max(max_y);
-
-            // Effective rate over the player's own active span. cnt samples span
-            // (cnt − 1) intervals, so (cnt − 1)/span is the average sampling rate.
-            let span_sec = active_span_ms as f64 / 1000.0;
-            let effective_hz = if intervals > 0 && span_sec > 0.0 {
-                intervals as f64 / span_sec
-            } else {
-                0.0
-            };
-            let coverage_pct = if total_frames > 0 {
-                cnt as f64 / total_frames as f64 * 100.0
+            let stats = provider_timeline_stats(&timeline);
+            let total_frames = timeline.len() as i64;
+            let duration_ms = provider_playing_duration_ms(&timeline);
+            let duration_sec = duration_ms as f64 / 1000.0;
+            let nominal_hz = if stats.median_dt_ms > 0.0 {
+                1000.0 / stats.median_dt_ms
             } else {
                 0.0
             };
 
-            players.push(PlayerQcRow {
-                player_id: pid,
-                team_id: tid,
-                frames_present: cnt,
-                coverage_pct,
-                effective_hz,
-                min_x,
-                max_x,
-                min_y,
-                max_y,
-            });
-        }
+            // --- Per-player aggregates ---
+            let players_sql = "WITH per_period AS (
+                     SELECT player_id, team_id, period_id,
+                            COUNT(*) AS frames_present,
+                            GREATEST(COUNT(*) - 1, 0) AS observed_intervals,
+                            MAX(timestamp_ms) - MIN(timestamp_ms) AS active_span_ms,
+                            MIN(x) AS min_x, MAX(x) AS max_x,
+                            MIN(y) AS min_y, MAX(y) AS max_y
+                       FROM provider_tracking_frames
+                      WHERE project_id = ? AND dataset_id = ?
+                      GROUP BY player_id, team_id, period_id
+                 )
+                 SELECT player_id, team_id,
+                        SUM(frames_present), SUM(observed_intervals),
+                        SUM(active_span_ms),
+                        MIN(min_x), MAX(max_x), MIN(min_y), MAX(max_y)
+                   FROM per_period
+                  GROUP BY player_id, team_id
+                  ORDER BY player_id";
+            let mut stmt2 = conn
+                .prepare(players_sql)
+                .map_err(|e| AppError::Database(e.to_string()))?;
 
-        let num_players = players.len() as i64;
-        // If somehow there were frames but no player rows, fall back to 0 range.
-        if !players.is_empty() {
-            // ranges already accumulated above
-        } else {
-            ds_min_x = 0.0;
-            ds_max_x = 0.0;
-            ds_min_y = 0.0;
-            ds_max_y = 0.0;
-        }
+            #[allow(clippy::type_complexity)]
+            let raw: Vec<(String, String, i64, i64, i64, f64, f64, f64, f64)> = stmt2
+                .query_map(params.as_slice(), |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                        row.get(6)?,
+                        row.get(7)?,
+                        row.get(8)?,
+                    ))
+                })
+                .map_err(|e| AppError::Database(e.to_string()))?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| AppError::Database(e.to_string()))?;
 
-        Ok(TrackingQcReport {
-            total_frames,
-            total_player_rows,
-            num_players,
-            duration_sec,
-            nominal_hz,
-            median_dt_ms: stats.median_dt_ms,
-            out_of_order_frames: stats.out_of_order,
-            duplicate_timestamps: stats.duplicate_timestamps,
-            gap_count: stats.gap_count,
-            largest_gap_sec: stats.largest_gap_ms / 1000.0,
-            min_x: ds_min_x,
-            max_x: ds_max_x,
-            min_y: ds_min_y,
-            max_y: ds_max_y,
-            players,
+            let mut total_player_rows = 0i64;
+            let mut ds_min_x = f64::INFINITY;
+            let mut ds_max_x = f64::NEG_INFINITY;
+            let mut ds_min_y = f64::INFINITY;
+            let mut ds_max_y = f64::NEG_INFINITY;
+            let mut players = Vec::with_capacity(raw.len());
+
+            for (pid, tid, cnt, intervals, active_span_ms, min_x, max_x, min_y, max_y) in raw {
+                total_player_rows += cnt;
+                ds_min_x = ds_min_x.min(min_x);
+                ds_max_x = ds_max_x.max(max_x);
+                ds_min_y = ds_min_y.min(min_y);
+                ds_max_y = ds_max_y.max(max_y);
+
+                // Effective rate over the player's own active span. cnt samples span
+                // (cnt − 1) intervals, so (cnt − 1)/span is the average sampling rate.
+                let span_sec = active_span_ms as f64 / 1000.0;
+                let effective_hz = if intervals > 0 && span_sec > 0.0 {
+                    intervals as f64 / span_sec
+                } else {
+                    0.0
+                };
+                let coverage_pct = if total_frames > 0 {
+                    cnt as f64 / total_frames as f64 * 100.0
+                } else {
+                    0.0
+                };
+
+                players.push(PlayerQcRow {
+                    player_id: pid,
+                    team_id: tid,
+                    frames_present: cnt,
+                    coverage_pct,
+                    effective_hz,
+                    min_x,
+                    max_x,
+                    min_y,
+                    max_y,
+                });
+            }
+
+            let num_players = players.len() as i64;
+            // If somehow there were frames but no player rows, fall back to 0 range.
+            if !players.is_empty() {
+                // ranges already accumulated above
+            } else {
+                ds_min_x = 0.0;
+                ds_max_x = 0.0;
+                ds_min_y = 0.0;
+                ds_max_y = 0.0;
+            }
+
+            Ok(TrackingQcReport {
+                total_frames,
+                total_player_rows,
+                num_players,
+                duration_sec,
+                nominal_hz,
+                median_dt_ms: stats.median_dt_ms,
+                out_of_order_frames: stats.out_of_order,
+                duplicate_timestamps: stats.duplicate_timestamps,
+                gap_count: stats.gap_count,
+                largest_gap_sec: stats.largest_gap_ms / 1000.0,
+                min_x: ds_min_x,
+                max_x: ds_max_x,
+                min_y: ds_min_y,
+                max_y: ds_max_y,
+                players,
+            })
         })
     }
 }

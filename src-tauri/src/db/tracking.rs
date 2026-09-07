@@ -36,67 +36,60 @@ impl DuckDb {
         video_id: &str,
         frames: &[AiTrackedFrame],
     ) -> AppResult<()> {
-        let mut guard = self
-            .inner
-            .lock()
-            .map_err(|_| AppError::Database("Failed to lock database".to_string()))?;
-        let conn = &mut guard
-            .as_mut()
-            .ok_or_else(|| AppError::Database("Database not initialized".to_string()))?
-            .conn;
+        self.with_conn_mut(|conn| {
+            let mut appender = conn
+                .appender("tracking_frames")
+                .map_err(|e| AppError::Database(e.to_string()))?;
 
-        let mut appender = conn
-            .appender("tracking_frames")
-            .map_err(|e| AppError::Database(e.to_string()))?;
-
-        for frame in frames {
-            for det in frame.detections {
-                // Skip untracked detections — without a stable track_id the
-                // PK (project_id, frame_id, player_id) collapses to
-                // "ai-track-0" for every unattributed detection in a frame,
-                // triggering PRIMARY KEY collisions inside a single insert.
-                // Untracked dets are also useless downstream (no continuity
-                // for trajectory / heatmap / speed work).
-                let Some(track_id) = det.track_id else {
-                    continue;
-                };
-                let player_id = ai_player_id(video_id, track_id as i64);
-                let team_str: Option<String> = det.team.map(|t: u8| t.to_string());
-                appender
-                    .append_row(duckdb::params![
-                        project_id,
-                        frame.frame_id as i64,
-                        frame.ts_ms,
-                        player_id,
-                        team_str,
-                        0.0_f64,     // x (meters) — populated by post-process
-                        0.0_f64,     // y (meters) — populated by post-process
-                        None::<f64>, // speed
-                        det.bbox[0],
-                        det.bbox[1],
-                        det.bbox[2],
-                        det.bbox[3],
-                        det.cls.clone(),
-                        Some(track_id),
-                        det.conf as f64,
-                        det.team.map(|t: u8| t as i16),
-                        // F36 two-state design: rows land as 'ai-raw' first,
-                        // get UPDATE'd to 'ai' after Sprint 4 smoother passes
-                        // SmoothedTrackBatch back. If smoothing crashes, the
-                        // raw rows stay queryable for a Re-smooth retry.
-                        "ai-raw",
-                        video_id,
-                    ])
-                    .map_err(|e| {
-                        log::error!("AI appender error: {e}");
-                        AppError::Database(e.to_string())
-                    })?;
+            for frame in frames {
+                for det in frame.detections {
+                    // Skip untracked detections — without a stable track_id the
+                    // PK (project_id, frame_id, player_id) collapses to
+                    // "ai-track-0" for every unattributed detection in a frame,
+                    // triggering PRIMARY KEY collisions inside a single insert.
+                    // Untracked dets are also useless downstream (no continuity
+                    // for trajectory / heatmap / speed work).
+                    let Some(track_id) = det.track_id else {
+                        continue;
+                    };
+                    let player_id = ai_player_id(video_id, track_id as i64);
+                    let team_str: Option<String> = det.team.map(|t: u8| t.to_string());
+                    appender
+                        .append_row(duckdb::params![
+                            project_id,
+                            frame.frame_id as i64,
+                            frame.ts_ms,
+                            player_id,
+                            team_str,
+                            0.0_f64,     // x (meters) — populated by post-process
+                            0.0_f64,     // y (meters) — populated by post-process
+                            None::<f64>, // speed
+                            det.bbox[0],
+                            det.bbox[1],
+                            det.bbox[2],
+                            det.bbox[3],
+                            det.cls.clone(),
+                            Some(track_id),
+                            det.conf as f64,
+                            det.team.map(|t: u8| t as i16),
+                            // F36 two-state design: rows land as 'ai-raw' first,
+                            // get UPDATE'd to 'ai' after Sprint 4 smoother passes
+                            // SmoothedTrackBatch back. If smoothing crashes, the
+                            // raw rows stay queryable for a Re-smooth retry.
+                            "ai-raw",
+                            video_id,
+                        ])
+                        .map_err(|e| {
+                            log::error!("AI appender error: {e}");
+                            AppError::Database(e.to_string())
+                        })?;
+                }
             }
-        }
-        appender
-            .flush()
-            .map_err(|e| AppError::Database(e.to_string()))?;
-        Ok(())
+            appender
+                .flush()
+                .map_err(|e| AppError::Database(e.to_string()))?;
+            Ok(())
+        })
     }
 
     /// Provider-data diagnostics use explicit units so player rows are never
@@ -133,34 +126,27 @@ impl DuckDb {
         &self,
         project_id: &str,
     ) -> AppResult<Vec<(String, String, i64)>> {
-        let guard = self
-            .inner
-            .lock()
-            .map_err(|_| AppError::Database("Failed to lock database".to_string()))?;
-        let conn = &guard
-            .as_ref()
-            .ok_or_else(|| AppError::Database("Database not initialized".to_string()))?
-            .conn;
-
-        let mut stmt = conn
-            .prepare(
-                "SELECT COALESCE(video_id, '<unscoped>'), source, COUNT(*)
-                   FROM tracking_frames
-                  WHERE project_id = ? AND source IN ('ai', 'ai-raw')
-                  GROUP BY video_id, source
-                  ORDER BY video_id, source",
-            )
-            .map_err(|e| AppError::Database(e.to_string()))?;
-        stmt.query_map([project_id], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, i64>(2)?,
-            ))
+        self.with_conn(|conn| {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT COALESCE(video_id, '<unscoped>'), source, COUNT(*)
+                       FROM tracking_frames
+                      WHERE project_id = ? AND source IN ('ai', 'ai-raw')
+                      GROUP BY video_id, source
+                      ORDER BY video_id, source",
+                )
+                .map_err(|e| AppError::Database(e.to_string()))?;
+            stmt.query_map([project_id], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            })
+            .map_err(|e| AppError::Database(e.to_string()))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| AppError::Database(e.to_string()))
         })
-        .map_err(|e| AppError::Database(e.to_string()))?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| AppError::Database(e.to_string()))
     }
 
     /// Delete every AI-sourced row for one clip within a project. Called
@@ -174,22 +160,16 @@ impl DuckDb {
         project_id: &str,
         video_id: &str,
     ) -> AppResult<usize> {
-        let guard = self
-            .inner
-            .lock()
-            .map_err(|_| AppError::Database("Failed to lock database".to_string()))?;
-        let conn = &guard
-            .as_ref()
-            .ok_or_else(|| AppError::Database("Database not initialized".to_string()))?
-            .conn;
-        let deleted = conn
-            .execute(
-                "DELETE FROM tracking_frames \
-                 WHERE project_id = ? AND video_id = ? AND source IN ('ai-raw', 'ai')",
-                duckdb::params![project_id, video_id],
-            )
-            .map_err(|e| AppError::Database(e.to_string()))?;
-        Ok(deleted)
+        self.with_conn(|conn| {
+            let deleted = conn
+                .execute(
+                    "DELETE FROM tracking_frames \
+                     WHERE project_id = ? AND video_id = ? AND source IN ('ai-raw', 'ai')",
+                    duckdb::params![project_id, video_id],
+                )
+                .map_err(|e| AppError::Database(e.to_string()))?;
+            Ok(deleted)
+        })
     }
 
     /// Cheap existence check: does this clip already have any AI tracking
@@ -197,23 +177,17 @@ impl DuckDb {
     /// clip switch that lands on already-tracked footage doesn't re-run
     /// the sidecar.
     pub fn has_ai_tracking_for_video(&self, project_id: &str, video_id: &str) -> AppResult<bool> {
-        let guard = self
-            .inner
-            .lock()
-            .map_err(|_| AppError::Database("Failed to lock database".to_string()))?;
-        let conn = &guard
-            .as_ref()
-            .ok_or_else(|| AppError::Database("Database not initialized".to_string()))?
-            .conn;
-        let count: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM tracking_frames \
-                 WHERE project_id = ? AND video_id = ? AND source IN ('ai-raw', 'ai') LIMIT 1",
-                duckdb::params![project_id, video_id],
-                |row| row.get(0),
-            )
-            .map_err(|e| AppError::Database(e.to_string()))?;
-        Ok(count > 0)
+        self.with_conn(|conn| {
+            let count: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM tracking_frames \
+                     WHERE project_id = ? AND video_id = ? AND source IN ('ai-raw', 'ai') LIMIT 1",
+                    duckdb::params![project_id, video_id],
+                    |row| row.get(0),
+                )
+                .map_err(|e| AppError::Database(e.to_string()))?;
+            Ok(count > 0)
+        })
     }
 
     /// Look up the most recent AI tracking checkpoint for a (project, video).
@@ -224,33 +198,27 @@ impl DuckDb {
         project_id: &str,
         video_id: &str,
     ) -> AppResult<Option<AiTrackingCheckpoint>> {
-        let guard = self
-            .inner
-            .lock()
-            .map_err(|_| AppError::Database("Failed to lock database".to_string()))?;
-        let conn = &guard
-            .as_ref()
-            .ok_or_else(|| AppError::Database("Database not initialized".to_string()))?
-            .conn;
-        let mut stmt = conn
-            .prepare(
-                "SELECT job_id, last_frame_id, last_timestamp_ms
-                   FROM ai_tracking_checkpoint
-                  WHERE project_id = ? AND video_id = ?",
-            )
-            .map_err(|e| AppError::Database(e.to_string()))?;
-        let mut rows = stmt
-            .query(duckdb::params![project_id, video_id])
-            .map_err(|e| AppError::Database(e.to_string()))?;
-        if let Some(row) = rows.next().map_err(|e| AppError::Database(e.to_string()))? {
-            Ok(Some(AiTrackingCheckpoint {
-                job_id: row.get(0).map_err(|e| AppError::Database(e.to_string()))?,
-                last_frame_id: row.get(1).map_err(|e| AppError::Database(e.to_string()))?,
-                last_timestamp_ms: row.get(2).map_err(|e| AppError::Database(e.to_string()))?,
-            }))
-        } else {
-            Ok(None)
-        }
+        self.with_conn(|conn| {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT job_id, last_frame_id, last_timestamp_ms
+                       FROM ai_tracking_checkpoint
+                      WHERE project_id = ? AND video_id = ?",
+                )
+                .map_err(|e| AppError::Database(e.to_string()))?;
+            let mut rows = stmt
+                .query(duckdb::params![project_id, video_id])
+                .map_err(|e| AppError::Database(e.to_string()))?;
+            if let Some(row) = rows.next().map_err(|e| AppError::Database(e.to_string()))? {
+                Ok(Some(AiTrackingCheckpoint {
+                    job_id: row.get(0).map_err(|e| AppError::Database(e.to_string()))?,
+                    last_frame_id: row.get(1).map_err(|e| AppError::Database(e.to_string()))?,
+                    last_timestamp_ms: row.get(2).map_err(|e| AppError::Database(e.to_string()))?,
+                }))
+            } else {
+                Ok(None)
+            }
+        })
     }
 
     /// Highest AI track id this clip has ever been given, or 0 if none.
@@ -267,23 +235,17 @@ impl DuckDb {
     /// clip, which is why the tracking command captures it when it builds the
     /// job rather than when the first batch lands.
     pub fn highest_ai_track_id(&self, project_id: &str, video_id: &str) -> AppResult<u32> {
-        let guard = self
-            .inner
-            .lock()
-            .map_err(|_| AppError::Database("Failed to lock database".to_string()))?;
-        let conn = &guard
-            .as_ref()
-            .ok_or_else(|| AppError::Database("Database not initialized".to_string()))?
-            .conn;
-        let highest: Option<i64> = conn
-            .query_row(
-                "SELECT MAX(track_id) FROM tracking_frames \
-                 WHERE project_id = ? AND video_id = ? AND source IN ('ai', 'ai-raw')",
-                duckdb::params![project_id, video_id],
-                |row| row.get(0),
-            )
-            .map_err(|e| AppError::Database(e.to_string()))?;
-        Ok(highest.unwrap_or(0).max(0) as u32)
+        self.with_conn(|conn| {
+            let highest: Option<i64> = conn
+                .query_row(
+                    "SELECT MAX(track_id) FROM tracking_frames \
+                     WHERE project_id = ? AND video_id = ? AND source IN ('ai', 'ai-raw')",
+                    duckdb::params![project_id, video_id],
+                    |row| row.get(0),
+                )
+                .map_err(|e| AppError::Database(e.to_string()))?;
+            Ok(highest.unwrap_or(0).max(0) as u32)
+        })
     }
 
     /// Every AI track id present for a clip, ascending.
@@ -295,30 +257,24 @@ impl DuckDb {
     /// run now looks like — and it is worth saying out loud rather than leaving
     /// the user to wonder why an effect vanished.
     pub fn ai_track_ids_for_video(&self, project_id: &str, video_id: &str) -> AppResult<Vec<u32>> {
-        let guard = self
-            .inner
-            .lock()
-            .map_err(|_| AppError::Database("Failed to lock database".to_string()))?;
-        let conn = &guard
-            .as_ref()
-            .ok_or_else(|| AppError::Database("Database not initialized".to_string()))?
-            .conn;
-        let mut stmt = conn
-            .prepare(
-                "SELECT DISTINCT track_id FROM tracking_frames \
-                 WHERE project_id = ? AND video_id = ? AND source IN ('ai', 'ai-raw') \
-                   AND track_id IS NOT NULL ORDER BY track_id",
-            )
-            .map_err(|e| AppError::Database(e.to_string()))?;
-        stmt.query_map(duckdb::params![project_id, video_id], |row| {
-            row.get::<_, i64>(0)
+        self.with_conn(|conn| {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT DISTINCT track_id FROM tracking_frames \
+                     WHERE project_id = ? AND video_id = ? AND source IN ('ai', 'ai-raw') \
+                       AND track_id IS NOT NULL ORDER BY track_id",
+                )
+                .map_err(|e| AppError::Database(e.to_string()))?;
+            stmt.query_map(duckdb::params![project_id, video_id], |row| {
+                row.get::<_, i64>(0)
+            })
+            .map_err(|e| AppError::Database(e.to_string()))?
+            .map(|id| {
+                id.map(|v| v.max(0) as u32)
+                    .map_err(|e| AppError::Database(e.to_string()))
+            })
+            .collect()
         })
-        .map_err(|e| AppError::Database(e.to_string()))?
-        .map(|id| {
-            id.map(|v| v.max(0) as u32)
-                .map_err(|e| AppError::Database(e.to_string()))
-        })
-        .collect()
     }
 
     /// Count existing AI tracking rows for a (project, video, source).
@@ -329,21 +285,15 @@ impl DuckDb {
         video_id: &str,
         source: &str,
     ) -> AppResult<i64> {
-        let guard = self
-            .inner
-            .lock()
-            .map_err(|_| AppError::Database("Failed to lock database".to_string()))?;
-        let conn = &guard
-            .as_ref()
-            .ok_or_else(|| AppError::Database("Database not initialized".to_string()))?
-            .conn;
-        conn.query_row(
-            "SELECT COUNT(*) FROM tracking_frames \
-             WHERE project_id = ? AND video_id = ? AND source = ?",
-            duckdb::params![project_id, video_id, source],
-            |row| row.get::<_, i64>(0),
-        )
-        .map_err(|e| AppError::Database(e.to_string()))
+        self.with_conn(|conn| {
+            conn.query_row(
+                "SELECT COUNT(*) FROM tracking_frames \
+                 WHERE project_id = ? AND video_id = ? AND source = ?",
+                duckdb::params![project_id, video_id, source],
+                |row| row.get::<_, i64>(0),
+            )
+            .map_err(|e| AppError::Database(e.to_string()))
+        })
     }
 
     /// Load persisted AI detection frames for one clip in the same wire shape
@@ -372,91 +322,84 @@ impl DuckDb {
                 "Invalid AI detection timestamp window".to_string(),
             ));
         }
-        let guard = self
-            .inner
-            .lock()
-            .map_err(|_| AppError::Database("Failed to lock database".to_string()))?;
-        let conn = &guard
-            .as_ref()
-            .ok_or_else(|| AppError::Database("Database not initialized".to_string()))?
-            .conn;
+        self.with_conn(|conn| {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT frame_id, timestamp_ms, track_id, cls,
+                            bbox_u, bbox_v, bbox_w, bbox_h, conf, team
+                       FROM tracking_frames
+                      WHERE project_id = ?
+                        AND video_id = ?
+                        AND source IN ('ai', 'ai-raw')
+                        AND timestamp_ms >= ?
+                        AND timestamp_ms <= ?
+                        AND track_id IS NOT NULL
+                        AND cls IS NOT NULL
+                        AND bbox_u IS NOT NULL
+                        AND bbox_v IS NOT NULL
+                        AND bbox_w IS NOT NULL
+                        AND bbox_h IS NOT NULL
+                      ORDER BY frame_id, track_id",
+                )
+                .map_err(|e| AppError::Database(e.to_string()))?;
 
-        let mut stmt = conn
-            .prepare(
-                "SELECT frame_id, timestamp_ms, track_id, cls,
-                        bbox_u, bbox_v, bbox_w, bbox_h, conf, team
-                   FROM tracking_frames
-                  WHERE project_id = ?
-                    AND video_id = ?
-                    AND source IN ('ai', 'ai-raw')
-                    AND timestamp_ms >= ?
-                    AND timestamp_ms <= ?
-                    AND track_id IS NOT NULL
-                    AND cls IS NOT NULL
-                    AND bbox_u IS NOT NULL
-                    AND bbox_v IS NOT NULL
-                    AND bbox_w IS NOT NULL
-                    AND bbox_h IS NOT NULL
-                  ORDER BY frame_id, track_id",
-            )
-            .map_err(|e| AppError::Database(e.to_string()))?;
+            let rows = stmt
+                .query_map(
+                    duckdb::params![project_id, video_id, start_ms, end_ms],
+                    |row| {
+                        Ok((
+                            row.get::<_, i64>(0)?,
+                            row.get::<_, i64>(1)?,
+                            row.get::<_, i64>(2)?,
+                            row.get::<_, String>(3)?,
+                            row.get::<_, f64>(4)?,
+                            row.get::<_, f64>(5)?,
+                            row.get::<_, f64>(6)?,
+                            row.get::<_, f64>(7)?,
+                            row.get::<_, Option<f64>>(8)?,
+                            row.get::<_, Option<i16>>(9)?,
+                        ))
+                    },
+                )
+                .map_err(|e| AppError::Database(e.to_string()))?;
 
-        let rows = stmt
-            .query_map(
-                duckdb::params![project_id, video_id, start_ms, end_ms],
-                |row| {
-                    Ok((
-                        row.get::<_, i64>(0)?,
-                        row.get::<_, i64>(1)?,
-                        row.get::<_, i64>(2)?,
-                        row.get::<_, String>(3)?,
-                        row.get::<_, f64>(4)?,
-                        row.get::<_, f64>(5)?,
-                        row.get::<_, f64>(6)?,
-                        row.get::<_, f64>(7)?,
-                        row.get::<_, Option<f64>>(8)?,
-                        row.get::<_, Option<i16>>(9)?,
-                    ))
-                },
-            )
-            .map_err(|e| AppError::Database(e.to_string()))?;
+            let mut frames = Vec::<TrackedFrame>::new();
+            let mut current_frame_id: Option<i64> = None;
+            let mut current_ts_ms = 0_i64;
+            let mut detections = Vec::<TrackedDetection>::new();
 
-        let mut frames = Vec::<TrackedFrame>::new();
-        let mut current_frame_id: Option<i64> = None;
-        let mut current_ts_ms = 0_i64;
-        let mut detections = Vec::<TrackedDetection>::new();
-
-        for row in rows {
-            let (frame_id, ts_ms, track_id, cls, u, v, w, h, conf, team) =
-                row.map_err(|e| AppError::Database(e.to_string()))?;
-            if current_frame_id.is_some_and(|fid| fid != frame_id) {
-                let previous_frame_id = current_frame_id.expect("checked as Some above");
-                frames.push(TrackedFrame {
-                    frame_idx: previous_frame_id as u64,
-                    ts_ms: current_ts_ms as u64,
-                    detections: std::mem::take(&mut detections),
+            for row in rows {
+                let (frame_id, ts_ms, track_id, cls, u, v, w, h, conf, team) =
+                    row.map_err(|e| AppError::Database(e.to_string()))?;
+                if current_frame_id.is_some_and(|fid| fid != frame_id) {
+                    let previous_frame_id = current_frame_id.expect("checked as Some above");
+                    frames.push(TrackedFrame {
+                        frame_idx: previous_frame_id as u64,
+                        ts_ms: current_ts_ms as u64,
+                        detections: std::mem::take(&mut detections),
+                    });
+                }
+                current_frame_id = Some(frame_id);
+                current_ts_ms = ts_ms;
+                detections.push(TrackedDetection {
+                    track_id: Some(track_id as u32),
+                    cls,
+                    bbox: [u, v, w, h],
+                    conf: conf.unwrap_or(0.0) as f32,
+                    team: team.map(|value| value as u8),
                 });
             }
-            current_frame_id = Some(frame_id);
-            current_ts_ms = ts_ms;
-            detections.push(TrackedDetection {
-                track_id: Some(track_id as u32),
-                cls,
-                bbox: [u, v, w, h],
-                conf: conf.unwrap_or(0.0) as f32,
-                team: team.map(|value| value as u8),
-            });
-        }
 
-        if let Some(frame_id) = current_frame_id {
-            frames.push(TrackedFrame {
-                frame_idx: frame_id as u64,
-                ts_ms: current_ts_ms as u64,
-                detections,
-            });
-        }
+            if let Some(frame_id) = current_frame_id {
+                frames.push(TrackedFrame {
+                    frame_idx: frame_id as u64,
+                    ts_ms: current_ts_ms as u64,
+                    detections,
+                });
+            }
 
-        Ok(frames)
+            Ok(frames)
+        })
     }
 
     /// Apply Savitzky-Golay smoothing results to the persisted AI rows.
@@ -507,95 +450,89 @@ impl DuckDb {
         merges: &[(u32, u32)],
         tracks: &[crate::sidecar::protocol::SmoothedTrack],
     ) -> AppResult<(usize, usize, usize, usize)> {
-        let mut guard = self
-            .inner
-            .lock()
-            .map_err(|_| AppError::Database("Failed to lock database".to_string()))?;
-        let conn = &mut guard
-            .as_mut()
-            .ok_or_else(|| AppError::Database("Database not initialized".to_string()))?
-            .conn;
-        let tx = conn
-            .transaction()
-            .map_err(|e| AppError::Database(e.to_string()))?;
-
-        let (re_keyed, dropped) = apply_track_id_mapping(&tx, project_id, video_id, merges)?;
-        let (mut updated_total, mut inserted_total) = (0usize, 0usize);
-        {
-            // Both `ai-raw` (the normal path) and `ai` (a Re-smooth over an
-            // already-smoothed clip) are rewritten. Restricting this to
-            // `ai-raw` made Re-smooth a silent no-op: the UPDATE matched
-            // nothing, and the INSERT below then hit `ON CONFLICT DO NOTHING`,
-            // so neither counter moved and the log reported success.
-            let mut update = tx
-                .prepare(
-                    "UPDATE tracking_frames
-                        SET bbox_u = ?, bbox_v = ?, bbox_w = ?, bbox_h = ?, source = 'ai'
-                      WHERE project_id = ?
-                        AND frame_id = ?
-                        AND player_id = ?
-                        AND source IN ('ai-raw', 'ai')",
-                )
-                .map_err(|e| AppError::Database(e.to_string()))?;
-            // Bridge rows for the frames the track was missing from. `ON
-            // CONFLICT DO NOTHING` is belt-and-braces now that the UPDATE
-            // covers both AI states — nothing should reach it — but a
-            // primary-key violation mid-transaction is a bad way to discover
-            // otherwise. x/y stay 0.0, the same placeholder the raw insert
-            // uses; field coordinates are a post-process concern.
-            let mut insert = tx
-                .prepare(
-                    "INSERT INTO tracking_frames
-                        (project_id, frame_id, timestamp_ms, player_id, team_id,
-                         x, y, speed, bbox_u, bbox_v, bbox_w, bbox_h,
-                         cls, track_id, conf, team, source, video_id)
-                     VALUES (?, ?, ?, ?, ?, 0.0, 0.0, NULL, ?, ?, ?, ?,
-                             ?, ?, ?, ?, 'ai', ?)
-                     ON CONFLICT DO NOTHING",
-                )
+        self.with_conn_mut(|conn| {
+            let tx = conn
+                .transaction()
                 .map_err(|e| AppError::Database(e.to_string()))?;
 
-            for track in tracks {
-                let player_id = ai_player_id(video_id, track.track_id as i64);
-                for point in &track.points {
-                    let rows = update
-                        .execute(duckdb::params![
-                            point.bbox[0],
-                            point.bbox[1],
-                            point.bbox[2],
-                            point.bbox[3],
-                            project_id,
-                            point.frame_idx as i64,
-                            player_id,
-                        ])
-                        .map_err(|e| AppError::Database(e.to_string()))?;
-                    if rows > 0 {
-                        updated_total += rows;
-                        continue;
+            let (re_keyed, dropped) = apply_track_id_mapping(&tx, project_id, video_id, merges)?;
+            let (mut updated_total, mut inserted_total) = (0usize, 0usize);
+            {
+                // Both `ai-raw` (the normal path) and `ai` (a Re-smooth over an
+                // already-smoothed clip) are rewritten. Restricting this to
+                // `ai-raw` made Re-smooth a silent no-op: the UPDATE matched
+                // nothing, and the INSERT below then hit `ON CONFLICT DO NOTHING`,
+                // so neither counter moved and the log reported success.
+                let mut update = tx
+                    .prepare(
+                        "UPDATE tracking_frames
+                            SET bbox_u = ?, bbox_v = ?, bbox_w = ?, bbox_h = ?, source = 'ai'
+                          WHERE project_id = ?
+                            AND frame_id = ?
+                            AND player_id = ?
+                            AND source IN ('ai-raw', 'ai')",
+                    )
+                    .map_err(|e| AppError::Database(e.to_string()))?;
+                // Bridge rows for the frames the track was missing from. `ON
+                // CONFLICT DO NOTHING` is belt-and-braces now that the UPDATE
+                // covers both AI states — nothing should reach it — but a
+                // primary-key violation mid-transaction is a bad way to discover
+                // otherwise. x/y stay 0.0, the same placeholder the raw insert
+                // uses; field coordinates are a post-process concern.
+                let mut insert = tx
+                    .prepare(
+                        "INSERT INTO tracking_frames
+                            (project_id, frame_id, timestamp_ms, player_id, team_id,
+                             x, y, speed, bbox_u, bbox_v, bbox_w, bbox_h,
+                             cls, track_id, conf, team, source, video_id)
+                         VALUES (?, ?, ?, ?, ?, 0.0, 0.0, NULL, ?, ?, ?, ?,
+                                 ?, ?, ?, ?, 'ai', ?)
+                         ON CONFLICT DO NOTHING",
+                    )
+                    .map_err(|e| AppError::Database(e.to_string()))?;
+
+                for track in tracks {
+                    let player_id = ai_player_id(video_id, track.track_id as i64);
+                    for point in &track.points {
+                        let rows = update
+                            .execute(duckdb::params![
+                                point.bbox[0],
+                                point.bbox[1],
+                                point.bbox[2],
+                                point.bbox[3],
+                                project_id,
+                                point.frame_idx as i64,
+                                player_id,
+                            ])
+                            .map_err(|e| AppError::Database(e.to_string()))?;
+                        if rows > 0 {
+                            updated_total += rows;
+                            continue;
+                        }
+                        inserted_total += insert
+                            .execute(duckdb::params![
+                                project_id,
+                                point.frame_idx as i64,
+                                point.ts_ms as i64,
+                                player_id,
+                                point.team.map(|t: u8| t.to_string()),
+                                point.bbox[0],
+                                point.bbox[1],
+                                point.bbox[2],
+                                point.bbox[3],
+                                point.cls.clone(),
+                                Some(track.track_id),
+                                point.conf as f64,
+                                point.team.map(|t: u8| t as i16),
+                                video_id,
+                            ])
+                            .map_err(|e| AppError::Database(e.to_string()))?;
                     }
-                    inserted_total += insert
-                        .execute(duckdb::params![
-                            project_id,
-                            point.frame_idx as i64,
-                            point.ts_ms as i64,
-                            player_id,
-                            point.team.map(|t: u8| t.to_string()),
-                            point.bbox[0],
-                            point.bbox[1],
-                            point.bbox[2],
-                            point.bbox[3],
-                            point.cls.clone(),
-                            Some(track.track_id),
-                            point.conf as f64,
-                            point.team.map(|t: u8| t as i16),
-                            video_id,
-                        ])
-                        .map_err(|e| AppError::Database(e.to_string()))?;
                 }
             }
-        }
-        tx.commit().map_err(|e| AppError::Database(e.to_string()))?;
-        Ok((re_keyed, dropped, updated_total, inserted_total))
+            tx.commit().map_err(|e| AppError::Database(e.to_string()))?;
+            Ok((re_keyed, dropped, updated_total, inserted_total))
+        })
     }
 }
 
@@ -729,33 +666,26 @@ impl DuckDb {
         last_frame_id: i64,
         last_timestamp_ms: i64,
     ) -> AppResult<()> {
-        let guard = self
-            .inner
-            .lock()
-            .map_err(|_| AppError::Database("Failed to lock database".to_string()))?;
-        let conn = &guard
-            .as_ref()
-            .ok_or_else(|| AppError::Database("Database not initialized".to_string()))?
-            .conn;
-
-        conn.execute(
-            "INSERT INTO ai_tracking_checkpoint
-                (project_id, video_id, job_id, last_frame_id, last_timestamp_ms, updated_at)
-             VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-             ON CONFLICT (project_id, video_id) DO UPDATE SET
-                 job_id = excluded.job_id,
-                 last_frame_id = excluded.last_frame_id,
-                 last_timestamp_ms = excluded.last_timestamp_ms,
-                 updated_at = excluded.updated_at",
-            duckdb::params![
-                project_id,
-                video_id,
-                job_id,
-                last_frame_id,
-                last_timestamp_ms
-            ],
-        )
-        .map_err(|e| AppError::Database(e.to_string()))?;
-        Ok(())
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO ai_tracking_checkpoint
+                    (project_id, video_id, job_id, last_frame_id, last_timestamp_ms, updated_at)
+                 VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                 ON CONFLICT (project_id, video_id) DO UPDATE SET
+                     job_id = excluded.job_id,
+                     last_frame_id = excluded.last_frame_id,
+                     last_timestamp_ms = excluded.last_timestamp_ms,
+                     updated_at = excluded.updated_at",
+                duckdb::params![
+                    project_id,
+                    video_id,
+                    job_id,
+                    last_frame_id,
+                    last_timestamp_ms
+                ],
+            )
+            .map_err(|e| AppError::Database(e.to_string()))?;
+            Ok(())
+        })
     }
 }

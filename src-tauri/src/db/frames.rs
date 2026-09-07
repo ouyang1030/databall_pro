@@ -229,153 +229,146 @@ impl DuckDb {
         let Some(dataset_id) = self.active_provider_dataset_id(project_id)? else {
             return Ok(None);
         };
-        let guard = self
-            .inner
-            .lock()
-            .map_err(|_| AppError::Database("Failed to lock database".to_string()))?;
+        self.with_conn(|conn| {
+            let tactical_scale = active_provider_tactical_scale(conn, project_id, &dataset_id)?;
 
-        let conn = &guard
-            .as_ref()
-            .ok_or_else(|| AppError::Database("Database not initialized".to_string()))?
-            .conn;
-        let tactical_scale = active_provider_tactical_scale(conn, project_id, &dataset_id)?;
+            let timestamp_ms = (timestamp_sec * 1000.0) as i64;
 
-        let timestamp_ms = (timestamp_sec * 1000.0) as i64;
+            // Closest frame by timestamp.
+            let frame_info: Option<(i32, i64)> = conn
+                .prepare(
+                    r#"
+                    SELECT frame_id, timestamp_ms
+                    FROM provider_frame_metadata
+                    WHERE project_id = ? AND dataset_id = ?
+                    ORDER BY ABS(timestamp_ms - ?)
+                    LIMIT 1
+                    "#,
+                )
+                .map_err(|e| AppError::Database(e.to_string()))?
+                .query_row(
+                    [
+                        &project_id as &dyn duckdb::ToSql,
+                        &dataset_id,
+                        &timestamp_ms,
+                    ],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()
+                .map_err(|e| AppError::Database(e.to_string()))?;
 
-        // Closest frame by timestamp.
-        let frame_info: Option<(i32, i64)> = conn
-            .prepare(
-                r#"
-                SELECT frame_id, timestamp_ms
-                FROM provider_frame_metadata
-                WHERE project_id = ? AND dataset_id = ?
-                ORDER BY ABS(timestamp_ms - ?)
-                LIMIT 1
-                "#,
-            )
-            .map_err(|e| AppError::Database(e.to_string()))?
-            .query_row(
-                [
-                    &project_id as &dyn duckdb::ToSql,
-                    &dataset_id,
-                    &timestamp_ms,
-                ],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()
-            .map_err(|e| AppError::Database(e.to_string()))?;
+            let Some((frame_id, actual_ts)) = frame_info else {
+                return Ok(None);
+            };
 
-        let Some((frame_id, actual_ts)) = frame_info else {
-            return Ok(None);
-        };
+            // COALESCE keeps the raw team id when a dataset records no team roster,
+            // which is how CSV import presents its Home/Away columns.
+            let players: Vec<crate::models::PlayerPosition> = conn
+                .prepare(
+                    r#"
+                    SELECT tracking.player_id,
+                           COALESCE(NULLIF(team.side, ''), tracking.team_id) AS team_side,
+                           team.side AS roster_side,
+                           tracking.x, tracking.y
+                    FROM provider_tracking_frames AS tracking
+                    LEFT JOIN provider_teams AS team
+                      ON team.project_id = tracking.project_id
+                     AND team.dataset_id = tracking.dataset_id
+                     AND team.team_id = tracking.team_id
+                    WHERE tracking.project_id = ?
+                      AND tracking.dataset_id = ?
+                      AND tracking.frame_id = ?
+                    "#,
+                )
+                .map_err(|e| AppError::Database(e.to_string()))?
+                .query_map(
+                    [&project_id as &dyn duckdb::ToSql, &dataset_id, &frame_id],
+                    |row| {
+                        let (x, y) =
+                            project_tactical_coordinate(row.get(3)?, row.get(4)?, tactical_scale);
+                        Ok(crate::models::PlayerPosition {
+                            player_id: row.get(0)?,
+                            team_id: row.get(1)?,
+                            side: resolve_team_side(
+                                row.get::<_, Option<String>>(2)?,
+                                &row.get::<_, String>(1)?,
+                            ),
+                            x,
+                            y,
+                        })
+                    },
+                )
+                .map_err(|e| AppError::Database(e.to_string()))?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| AppError::Database(e.to_string()))?;
 
-        // COALESCE keeps the raw team id when a dataset records no team roster,
-        // which is how CSV import presents its Home/Away columns.
-        let players: Vec<crate::models::PlayerPosition> = conn
-            .prepare(
-                r#"
-                SELECT tracking.player_id,
-                       COALESCE(NULLIF(team.side, ''), tracking.team_id) AS team_side,
-                       team.side AS roster_side,
-                       tracking.x, tracking.y
-                FROM provider_tracking_frames AS tracking
-                LEFT JOIN provider_teams AS team
-                  ON team.project_id = tracking.project_id
-                 AND team.dataset_id = tracking.dataset_id
-                 AND team.team_id = tracking.team_id
-                WHERE tracking.project_id = ?
-                  AND tracking.dataset_id = ?
-                  AND tracking.frame_id = ?
-                "#,
-            )
-            .map_err(|e| AppError::Database(e.to_string()))?
-            .query_map(
-                [&project_id as &dyn duckdb::ToSql, &dataset_id, &frame_id],
-                |row| {
-                    let (x, y) =
-                        project_tactical_coordinate(row.get(3)?, row.get(4)?, tactical_scale);
-                    Ok(crate::models::PlayerPosition {
-                        player_id: row.get(0)?,
-                        team_id: row.get(1)?,
-                        side: resolve_team_side(
+            let ball: Option<crate::models::BallPosition> = conn
+                .prepare(
+                    r#"
+                    SELECT x, y, z
+                    FROM provider_ball_positions
+                    WHERE project_id = ? AND dataset_id = ? AND frame_id = ?
+                    "#,
+                )
+                .map_err(|e| AppError::Database(e.to_string()))?
+                .query_row(
+                    [&project_id as &dyn duckdb::ToSql, &dataset_id, &frame_id],
+                    |row| {
+                        let (x, y) =
+                            project_tactical_coordinate(row.get(0)?, row.get(1)?, tactical_scale);
+                        Ok(crate::models::BallPosition {
+                            x,
+                            y,
+                            z: row.get::<_, Option<f64>>(2)?,
+                        })
+                    },
+                )
+                .optional()
+                .map_err(|e| AppError::Database(e.to_string()))?;
+
+            // Provider frame semantics; never the video-AI tables.
+            let mut attributes = std::collections::HashMap::new();
+            let metadata = conn
+                .query_row(
+                    "SELECT period_id, period_time_ms, ball_status, ball_possession
+                     FROM provider_frame_metadata
+                     WHERE project_id = ? AND dataset_id = ? AND frame_id = ?",
+                    [&project_id as &dyn duckdb::ToSql, &dataset_id, &frame_id],
+                    |row| {
+                        Ok((
+                            row.get::<_, i32>(0)?,
+                            row.get::<_, i64>(1)?,
                             row.get::<_, Option<String>>(2)?,
-                            &row.get::<_, String>(1)?,
-                        ),
-                        x,
-                        y,
-                    })
-                },
-            )
-            .map_err(|e| AppError::Database(e.to_string()))?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| AppError::Database(e.to_string()))?;
-
-        let ball: Option<crate::models::BallPosition> = conn
-            .prepare(
-                r#"
-                SELECT x, y, z
-                FROM provider_ball_positions
-                WHERE project_id = ? AND dataset_id = ? AND frame_id = ?
-                "#,
-            )
-            .map_err(|e| AppError::Database(e.to_string()))?
-            .query_row(
-                [&project_id as &dyn duckdb::ToSql, &dataset_id, &frame_id],
-                |row| {
-                    let (x, y) =
-                        project_tactical_coordinate(row.get(0)?, row.get(1)?, tactical_scale);
-                    Ok(crate::models::BallPosition {
-                        x,
-                        y,
-                        z: row.get::<_, Option<f64>>(2)?,
-                    })
-                },
-            )
-            .optional()
-            .map_err(|e| AppError::Database(e.to_string()))?;
-
-        // Provider frame semantics; never the video-AI tables.
-        let mut attributes = std::collections::HashMap::new();
-        let metadata = conn
-            .query_row(
-                "SELECT period_id, period_time_ms, ball_status, ball_possession
-                 FROM provider_frame_metadata
-                 WHERE project_id = ? AND dataset_id = ? AND frame_id = ?",
-                [&project_id as &dyn duckdb::ToSql, &dataset_id, &frame_id],
-                |row| {
-                    Ok((
-                        row.get::<_, i32>(0)?,
-                        row.get::<_, i64>(1)?,
-                        row.get::<_, Option<String>>(2)?,
-                        row.get::<_, Option<String>>(3)?,
-                    ))
-                },
-            )
-            .optional()
-            .map_err(|e| AppError::Database(e.to_string()))?;
-        if let Some((period_id, period_time_ms, ball_status, ball_possession)) = metadata {
-            attributes.insert("period_id".to_string(), period_id.to_string());
-            attributes.insert("period_time_ms".to_string(), period_time_ms.to_string());
-            if let Some(value) = ball_status {
-                attributes.insert("ball_status".to_string(), value);
+                            row.get::<_, Option<String>>(3)?,
+                        ))
+                    },
+                )
+                .optional()
+                .map_err(|e| AppError::Database(e.to_string()))?;
+            if let Some((period_id, period_time_ms, ball_status, ball_possession)) = metadata {
+                attributes.insert("period_id".to_string(), period_id.to_string());
+                attributes.insert("period_time_ms".to_string(), period_time_ms.to_string());
+                if let Some(value) = ball_status {
+                    attributes.insert("ball_status".to_string(), value);
+                }
+                if let Some(value) = ball_possession {
+                    attributes.insert("ball_possession".to_string(), value);
+                }
             }
-            if let Some(value) = ball_possession {
-                attributes.insert("ball_possession".to_string(), value);
-            }
-        }
-        attributes.insert("source".to_string(), "provider".to_string());
-        attributes.insert(
-            "coordinate_space".to_string(),
-            TACTICAL_COORDINATE_SPACE.to_string(),
-        );
+            attributes.insert("source".to_string(), "provider".to_string());
+            attributes.insert(
+                "coordinate_space".to_string(),
+                TACTICAL_COORDINATE_SPACE.to_string(),
+            );
 
-        Ok(Some(crate::models::TrackingFrame {
-            frame_id,
-            timestamp: actual_ts as f64 / 1000.0,
-            players,
-            ball,
-            attributes,
-        }))
+            Ok(Some(crate::models::TrackingFrame {
+                frame_id,
+                timestamp: actual_ts as f64 / 1000.0,
+                players,
+                ball,
+                attributes,
+            }))
+        })
     }
 
     pub fn get_all_imported_tracking_frames(
@@ -385,15 +378,7 @@ impl DuckDb {
         let Some(dataset_id) = self.active_provider_dataset_id(project_id)? else {
             return Ok(Vec::new());
         };
-        let guard = self
-            .inner
-            .lock()
-            .map_err(|_| AppError::Database("Failed to lock database".to_string()))?;
-        let conn = &guard
-            .as_ref()
-            .ok_or_else(|| AppError::Database("Database not initialized".to_string()))?
-            .conn;
-        collect_tracking_frames(conn, project_id, &dataset_id, None)
+        self.with_conn(|conn| collect_tracking_frames(conn, project_id, &dataset_id, None))
     }
 
     /// Time extent and frame count of the active tracking dataset.
@@ -428,27 +413,23 @@ impl DuckDb {
                 extent: None,
             });
         };
-        let guard = self
-            .inner
-            .lock()
-            .map_err(|_| AppError::Database("Failed to lock database".to_string()))?;
-        let conn = &guard
-            .as_ref()
-            .ok_or_else(|| AppError::Database("Database not initialized".to_string()))?
-            .conn;
-        let extent = tracking_extent(conn, project_id, &dataset_id)?;
-        let start_ms = (start_sec * 1000.0).floor() as i64;
-        let end_ms = (end_sec * 1000.0).ceil() as i64;
-        let bounds = window_bounds(conn, project_id, &dataset_id, start_ms, end_ms)?;
-        let frames = match bounds {
-            Some(bounds) => collect_tracking_frames(conn, project_id, &dataset_id, Some(bounds))?,
-            None => Vec::new(),
-        };
-        Ok(crate::models::TrackingWindow {
-            frames,
-            requested_start: start_sec,
-            requested_end: end_sec,
-            extent,
+        self.with_conn(|conn| {
+            let extent = tracking_extent(conn, project_id, &dataset_id)?;
+            let start_ms = (start_sec * 1000.0).floor() as i64;
+            let end_ms = (end_sec * 1000.0).ceil() as i64;
+            let bounds = window_bounds(conn, project_id, &dataset_id, start_ms, end_ms)?;
+            let frames = match bounds {
+                Some(bounds) => {
+                    collect_tracking_frames(conn, project_id, &dataset_id, Some(bounds))?
+                }
+                None => Vec::new(),
+            };
+            Ok(crate::models::TrackingWindow {
+                frames,
+                requested_start: start_sec,
+                requested_end: end_sec,
+                extent,
+            })
         })
     }
 }
