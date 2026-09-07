@@ -329,16 +329,7 @@ pub fn run() {
                         // force_stop returns once FFmpeg has exited
                         // (or the 8 s grace fires), so we block the
                         // close just long enough to finalise the MP4.
-                        if let Some(live) =
-                            app_handle.try_state::<commands::live::LiveStreamManager>()
-                        {
-                            live.force_stop();
-                        }
-                        if let Some(preview) =
-                            app_handle.try_state::<commands::live::LivePreviewManager>()
-                        {
-                            preview.force_stop();
-                        }
+                        commands::live::stop_all_live_pipelines(&app_handle);
                         if let Some(sidecar) = app_handle.try_state::<sidecar::SidecarManager>() {
                             sidecar.force_stop();
                         }
@@ -388,16 +379,8 @@ pub fn run() {
             tauri::RunEvent::ExitRequested { api, .. } => {
                 log::info!("Exit requested, performing clean shutdown...");
 
-                // Stop any running live capture
-                if let Some(live) = app_handle.try_state::<commands::live::LiveStreamManager>() {
-                    live.force_stop();
-                }
-
-                // Stop any running network preview
-                if let Some(preview) = app_handle.try_state::<commands::live::LivePreviewManager>()
-                {
-                    preview.force_stop();
-                }
+                // Stop any running live capture and network preview
+                commands::live::stop_all_live_pipelines(app_handle);
 
                 if let Some(sidecar) = app_handle.try_state::<sidecar::SidecarManager>() {
                     sidecar.force_stop();

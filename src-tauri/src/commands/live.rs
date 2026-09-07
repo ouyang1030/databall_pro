@@ -271,6 +271,11 @@ impl LiveStreamManager {
         if let Ok(mut npf) = self.needs_post_finalize.lock() {
             *npf = false;
         }
+        // The params hold the session's remote URL and whatever headers were
+        // harvested for it, cookies included. The session is over.
+        if let Ok(mut proxy) = self.proxy_params.lock() {
+            *proxy = None;
+        }
 
         // Run the moov-relocation remux when either:
         //   - the session was a device (tee) recording, whose MP4 is
@@ -456,6 +461,178 @@ fn create_hls_temp_dir() -> AppResult<PathBuf> {
     Ok(dir)
 }
 
+/// Stop every live FFmpeg pipeline: the capture session and the network
+/// preview.
+///
+/// One entry point because the two are separate Tauri-managed state, so every
+/// shutdown path has to remember both — and one did not. `open_project`'s
+/// defensive cleanup (added because the frontend's `stopLiveCapture` goes
+/// stale across an HMR or a window reload) stopped the capture only, so a
+/// preview left running by the same stale state kept pulling its network
+/// stream, holding its HLS server thread and its port, into the next project.
+///
+/// Safe to call when nothing is running, and safe before either manager is
+/// registered: both `force_stop`s are idempotent.
+pub fn stop_all_live_pipelines(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    if let Some(live) = app.try_state::<LiveStreamManager>() {
+        live.force_stop();
+    }
+    if let Some(preview) = app.try_state::<LivePreviewManager>() {
+        preview.force_stop();
+    }
+}
+
+/// What a network source turns into on FFmpeg's command line.
+pub(crate) struct ResolvedNetworkSource {
+    /// The URL FFmpeg opens: the original, a yt-dlp re-resolution, or the
+    /// local proxy playlist.
+    pub url: String,
+    /// Parameters the local HLS server needs to serve the proxy endpoints, or
+    /// `None` when FFmpeg fetches the remote itself. Store this on the manager
+    /// whose server is about to run before FFmpeg starts.
+    pub proxy: Option<ProxyParams>,
+    /// The headers FFmpeg is allowed to put on its own requests.
+    ///
+    /// Not the same set the proxy gets. `-headers` / `-referer` / `-user_agent`
+    /// are options on the *input*, and FFmpeg's HLS demuxer applies them to
+    /// every resource it fetches for that input — the playlist, the segments,
+    /// the keys. A proxied playlist can name a segment on any host it likes, so
+    /// an input that reaches hosts we did not choose is given no credentials at
+    /// all; see [`ffmpeg_safe_headers`].
+    pub ffmpeg_headers: HashMap<String, String>,
+}
+
+/// The subset of the harvested session headers FFmpeg may carry off-origin.
+///
+/// An allowlist rather than a denylist: the Web Player harvests
+/// `User-Agent`, `Referer` and `Cookie` today
+/// (`commands/web_player.rs`), but a header added to that harvest later must
+/// default to "credential" and stay inside the proxy rather than silently
+/// joining FFmpeg's command line.
+///
+/// - `User-Agent` passes verbatim. Content delivery commonly varies on it and
+///   it carries no session authority.
+/// - `Referer` passes reduced to its origin. Hotlink-protected CDNs check it,
+///   but the harvested value is the logged-in page's full URL — path and query
+///   included, which is exactly where a token would sit. Origin-only is what a
+///   browser sends cross-origin by default
+///   (`strict-origin-when-cross-origin`), so it is both the safer and the more
+///   compatible answer.
+/// - Everything else, `Cookie` above all, is dropped.
+pub(crate) fn ffmpeg_safe_headers(
+    headers: Option<&HashMap<String, String>>,
+) -> HashMap<String, String> {
+    let mut safe = HashMap::new();
+    let Some(headers) = headers else {
+        return safe;
+    };
+    for (name, value) in headers {
+        match name.to_ascii_lowercase().as_str() {
+            "user-agent" => {
+                safe.insert(name.clone(), value.clone());
+            }
+            "referer" | "referrer" => {
+                if let Some(origin) = referer_origin(value) {
+                    safe.insert(name.clone(), origin);
+                }
+            }
+            _ => {}
+        }
+    }
+    safe
+}
+
+/// `https://host/a/b?token=1` → `https://host/`, dropping path, query and
+/// fragment. An unparseable or origin-less value is dropped entirely rather
+/// than forwarded as-is.
+fn referer_origin(referer: &str) -> Option<String> {
+    let parsed = url::Url::parse(referer).ok()?;
+    let host = parsed.host_str()?;
+    let scheme = parsed.scheme();
+    Some(match parsed.port() {
+        Some(port) => format!("{scheme}://{host}:{port}/"),
+        None => format!("{scheme}://{host}/"),
+    })
+}
+
+/// Decide how a network stream reaches FFmpeg — one implementation for the
+/// capture path and the preview path.
+///
+/// They used to decide separately, and had already drifted: capture
+/// re-resolved YouTube through yt-dlp and routed HLS playlists through the
+/// local proxy, while preview handed the raw URL straight to FFmpeg and
+/// started its HLS server with the proxy hard-wired to `None`. So the same
+/// URL could fail to preview and record perfectly — a YouTube live link does
+/// exactly that — with nothing in either path to suggest why. A preview whose
+/// input differs from the capture's is not a preview.
+pub(crate) fn resolve_network_source(
+    url: &str,
+    headers: Option<&HashMap<String, String>>,
+    port: u16,
+    token: &str,
+) -> AppResult<ResolvedNetworkSource> {
+    // YouTube live streams: the captured manifest is player-session-bound and
+    // the CDN 403s its segments when FFmpeg fetches them directly. Re-resolve
+    // to a fetchable manifest via yt-dlp and feed that to FFmpeg directly —
+    // its segment URLs are absolute, so the relative-URL HLS proxy isn't
+    // needed.
+    if is_youtube_stream(url) {
+        let referer = headers
+            .and_then(|map| map.get("Referer"))
+            .map(String::as_str);
+        let resolved = resolve_youtube_url(url, referer)?;
+        log::info!("YouTube live resolved via yt-dlp; bypassing HLS proxy");
+        // The resolved manifest is on a different host from the page whose
+        // session we harvested, and yt-dlp has already baked the
+        // authorization into the URL's query signature. Sending the page's
+        // cookies to that CDN buys nothing and is the one branch that reaches
+        // a host we did not choose without passing a single origin check.
+        return Ok(ResolvedNetworkSource {
+            url: resolved,
+            proxy: None,
+            ffmpeg_headers: ffmpeg_safe_headers(headers),
+        });
+    }
+
+    // An HLS playlist goes through the local proxy: it rewrites relative
+    // segment URLs to absolute ones and replays the harvested headers per
+    // segment, which is what keeps a token-protected playlist authorising
+    // after the originating browser tab is gone.
+    if is_hls_playlist_url(url) {
+        let proxy_url = format!("http://127.0.0.1:{port}/proxy_playlist.m3u8?token={token}");
+        // Logged without the query: `proxy_url` carries the per-session token
+        // that gates the local server.
+        log::info!(
+            "Routing HLS playlist through local proxy: {}",
+            redact_url_for_log(&proxy_url)
+        );
+        let proxy = ProxyParams::new(
+            url.to_string(),
+            headers.cloned().unwrap_or_default(),
+            port,
+            token.to_string(),
+        )
+        .map_err(AppError::Internal)?;
+        return Ok(ResolvedNetworkSource {
+            url: proxy_url,
+            proxy: Some(proxy),
+            // The proxy above holds the full harvest. FFmpeg reads a playlist
+            // that can name any host, so it holds none of it.
+            ffmpeg_headers: ffmpeg_safe_headers(headers),
+        });
+    }
+
+    // A direct input — RTSP / RTMP / SRT / a plain media URL — is the host the
+    // user named, with no playlist in between to point it somewhere else, so it
+    // keeps the full harvest.
+    Ok(ResolvedNetworkSource {
+        url: url.to_string(),
+        proxy: None,
+        ffmpeg_headers: headers.cloned().unwrap_or_default(),
+    })
+}
+
 /// Find an available TCP port on localhost by binding to port 0
 fn find_available_port() -> AppResult<u16> {
     let listener = TcpListener::bind("127.0.0.1:0")
@@ -571,43 +748,10 @@ fn start_live_capture_inner(
     let hls_url = format!("http://127.0.0.1:{port}/live.m3u8?token={token}");
     *lock(&manager.hls_token, "hls_token")? = Some(token.clone());
 
-    // YouTube live streams: the captured manifest is player-session-bound and
-    // the CDN 403s its segments when FFmpeg fetches them directly. Re-resolve to
-    // a fetchable manifest via yt-dlp and feed that to FFmpeg directly — its
-    // segment URLs are absolute, so the relative-URL HLS proxy isn't needed.
-    let mut youtube_direct = false;
-    let source = match source {
-        CaptureSource::NetworkStream { url, headers } if is_youtube_stream(&url) => {
-            let referer = headers
-                .as_ref()
-                .and_then(|h| h.get("Referer"))
-                .map(String::as_str);
-            let resolved = resolve_youtube_url(&url, referer)?;
-            log::info!("YouTube live resolved via yt-dlp; bypassing HLS proxy");
-            youtube_direct = true;
-            CaptureSource::NetworkStream {
-                url: resolved,
-                headers,
-            }
-        }
-        other => other,
-    };
-
-    // Populate proxy parameters in LiveStreamManager if it's an HLS NetworkStream
-    if let CaptureSource::NetworkStream { url, headers } = &source {
-        if is_hls_playlist_url(url) && !youtube_direct {
-            *lock(&manager.proxy_params, "proxy_params")? = Some(ProxyParams {
-                remote_url: url.clone(),
-                headers: headers.clone().unwrap_or_default(),
-                port,
-                token: token.clone(),
-            });
-        } else {
-            *lock(&manager.proxy_params, "proxy_params")? = None;
-        }
-    } else {
-        *lock(&manager.proxy_params, "proxy_params")? = None;
-    }
+    // A device session must not inherit the previous network session's proxy
+    // parameters — they carry that session's remote URL and its harvested
+    // headers. Cleared up front; the network arm below sets them if needed.
+    *lock(&manager.proxy_params, "proxy_params")? = None;
 
     // Build input args based on source type.
     //
@@ -639,25 +783,16 @@ fn start_live_capture_inner(
         // it; the `?` on the map keeps the command valid for audio-less
         // streams (DVR feeds, IP cameras with mic disabled).
         CaptureSource::NetworkStream { url, headers } => {
-            if is_hls_playlist_url(url) && !youtube_direct {
-                let proxy_url =
-                    format!("http://127.0.0.1:{port}/proxy_playlist.m3u8?token={token}");
-                // Without the query: `proxy_url` carries the per-session
-                // token that gates the local server.
-                log::info!(
-                    "Routing HLS playlist capture through local proxy: {}",
-                    redact_url_for_log(&proxy_url)
-                );
-                (
-                    build_network_input_args(&proxy_url, headers.as_ref()),
-                    Some("0:a:0?".to_string()),
-                )
-            } else {
-                (
-                    build_network_input_args(url, headers.as_ref()),
-                    Some("0:a:0?".to_string()),
-                )
-            }
+            let resolved = resolve_network_source(url, headers.as_ref(), port, &token)?;
+            // Read by the HLS server through the `Arc` below; set before the
+            // server starts serving, and before FFmpeg asks it for anything.
+            *lock(&manager.proxy_params, "proxy_params")? = resolved.proxy;
+            // `resolved.ffmpeg_headers`, never the raw harvest: what FFmpeg is
+            // allowed to carry is the resolver's decision, per input kind.
+            (
+                build_network_input_args(&resolved.url, &resolved.ffmpeg_headers),
+                Some("0:a:0?".to_string()),
+            )
         }
     };
 
@@ -1268,6 +1403,12 @@ pub struct LivePreviewManager {
     server_shutdown: Arc<Mutex<bool>>,
     hls_token: Arc<Mutex<Option<String>>>,
     stderr_tail: StderrRing,
+    /// The preview's HLS server used to be started with this hard-wired to
+    /// `None`, so it could never serve `/proxy_playlist.m3u8` — the preview
+    /// fetched remote playlists directly while the capture of the same URL
+    /// went through the proxy. Same field, same meaning as on
+    /// [`LiveStreamManager`]; `resolve_network_source` fills both.
+    proxy_params: Arc<Mutex<Option<ProxyParams>>>,
 }
 
 impl Default for LivePreviewManager {
@@ -1284,6 +1425,7 @@ impl LivePreviewManager {
             server_shutdown: Arc::new(Mutex::new(false)),
             hls_token: Arc::new(Mutex::new(None)),
             stderr_tail: Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_RING_CAPACITY))),
+            proxy_params: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -1316,6 +1458,11 @@ impl LivePreviewManager {
         if let Ok(mut tail) = self.stderr_tail.lock() {
             tail.clear();
         }
+        // The params hold the session's remote URL and whatever headers were
+        // harvested for it, cookies included. The session is over.
+        if let Ok(mut proxy) = self.proxy_params.lock() {
+            *proxy = None;
+        }
     }
 }
 
@@ -1328,7 +1475,35 @@ impl LivePreviewManager {
 #[specta]
 pub async fn start_network_preview(
     url: String,
-    manager: tauri::State<'_, LivePreviewManager>,
+    app: tauri::AppHandle,
+) -> AppResult<NetworkPreviewSession> {
+    // Off the async runtime: this body resolves a YouTube link through yt-dlp
+    // (a subprocess with a 20 s socket timeout), spawns FFmpeg, and then polls
+    // for the first HLS segment. The dialog fires it on every debounced
+    // keystroke in the URL field, so parking a tokio worker on it is the
+    // hazard `commands::blocking` exists to remove.
+    crate::commands::blocking::run(app, move |app| {
+        use tauri::Manager;
+        let manager = app.state::<LivePreviewManager>();
+        // One rollback for every failure below, the way `start_live_capture`
+        // does it: the scratch dir, the token and the server-shutdown flag are
+        // all registered before the parts that can fail, and each `?` between
+        // here and the end would otherwise leave them set.
+        match start_network_preview_inner(&url, &manager) {
+            Ok(session) => Ok(session),
+            Err(error) => {
+                log::error!("Preview startup failed: {error}");
+                manager.force_stop();
+                Err(error)
+            }
+        }
+    })
+    .await
+}
+
+fn start_network_preview_inner(
+    url: &str,
+    manager: &LivePreviewManager,
 ) -> AppResult<NetworkPreviewSession> {
     // Sanity check the URL has a scheme we know FFmpeg can open. We don't
     // do a full URL parse — FFmpeg surfaces a clear error on bad inputs
@@ -1359,14 +1534,30 @@ pub async fn start_network_preview(
     let hls_dir = create_hls_temp_dir()?;
     let hls_m3u8 = hls_dir.join("live.m3u8");
     let hls_seg_pattern = hls_dir.join("seg%05d.ts");
+    // Registered before anything can fail, so `force_stop` on any error path
+    // below removes it. It used to be registered only after a successful
+    // spawn, which left the scratch dir behind whenever the spawn failed.
+    *lock(&manager.current_hls_dir, "preview hls_dir")? = Some(hls_dir.clone());
 
     let token = uuid::Uuid::new_v4().to_string().replace('-', "");
     let hls_url = format!("http://127.0.0.1:{port}/live.m3u8?token={token}");
-    *lock(&manager.hls_token, "preview token")? = Some(token);
+    *lock(&manager.hls_token, "preview token")? = Some(token.clone());
+
+    // The same decision the capture path makes, from the same function: a
+    // YouTube link is re-resolved through yt-dlp, an HLS playlist goes
+    // through this session's local proxy, anything else is opened directly.
+    // Previewing an input the capture would not have used is the bug this
+    // shares the helper to avoid.
+    //
+    // `None` headers: the only tab that has any is the Web Player tab, which
+    // shows the page itself instead of a preview. When it grows one, they
+    // arrive here and reach the proxy through `proxy_params` below.
+    let resolved = resolve_network_source(trimmed, None, port, &token)?;
+    *lock(&manager.proxy_params, "preview proxy_params")? = resolved.proxy;
 
     // Reuse the network input-arg builder so transport flags / timeouts
     // stay consistent with the real capture path.
-    let input_args = build_network_input_args(trimmed, None);
+    let input_args = build_network_input_args(&resolved.url, &resolved.ffmpeg_headers);
 
     let mut cmd = Command::new(&ffmpeg);
     cmd.arg("-y");
@@ -1407,6 +1598,19 @@ pub async fn start_network_preview(
     cmd.stdout(Stdio::null());
     cmd.stderr(Stdio::piped());
 
+    // Before the spawn, not after: a proxied playlist is FFmpeg's *input*, so
+    // the server has to be listening by the time it opens it. The capture
+    // path has always started the server first for this reason; the preview
+    // could get away with starting it afterwards only while it never proxied
+    // anything.
+    start_hls_server(
+        port,
+        hls_dir.clone(),
+        Arc::clone(&manager.server_shutdown),
+        Arc::clone(&manager.hls_token),
+        Arc::clone(&manager.proxy_params),
+    );
+
     log::info!("Starting FFmpeg network preview: {}", command_for_log(&cmd));
 
     let mut child = cmd.spawn().map_err(|e| {
@@ -1420,32 +1624,19 @@ pub async fn start_network_preview(
         drain_stderr(stderr, Arc::clone(&manager.stderr_tail));
     }
 
-    start_hls_server(
-        port,
-        hls_dir.clone(),
-        Arc::clone(&manager.server_shutdown),
-        Arc::clone(&manager.hls_token),
-        Arc::new(Mutex::new(None)),
-    );
-
-    let hls_dir_for_wait = hls_dir.clone();
+    let hls_dir_for_wait = hls_dir;
     *lock(&manager.process, "preview process")? = Some(child);
-    *lock(&manager.current_hls_dir, "preview hls_dir")? = Some(hls_dir);
 
     // Wait for the first segment to land before returning. If FFmpeg
     // dies during startup (bad URL, unreachable host, codec mismatch),
     // wait_for_m3u8 surfaces the stderr tail so the dialog can show
     // something actionable.
-    if let Err(e) = wait_for_m3u8(
+    wait_for_m3u8(
         &hls_m3u8,
         &hls_dir_for_wait,
         &manager.process,
         &manager.stderr_tail,
-    ) {
-        log::error!("Preview startup failed: {e}");
-        manager.force_stop();
-        return Err(e);
-    }
+    )?;
 
     log::info!("Preview started — HLS on {}", redact_url_for_log(&hls_url));
 
@@ -1456,9 +1647,16 @@ pub async fn start_network_preview(
 /// when nothing is running — returns `Ok(())` either way.
 #[tauri::command]
 #[specta]
-pub async fn stop_network_preview(manager: tauri::State<'_, LivePreviewManager>) -> AppResult<()> {
-    manager.force_stop();
-    Ok(())
+pub async fn stop_network_preview(app: tauri::AppHandle) -> AppResult<()> {
+    // `force_stop` waits out FFmpeg's graceful exit, and the preview dialog
+    // calls this before every restart — the same debounced path as
+    // `start_network_preview`, so it stays off the runtime too.
+    crate::commands::blocking::run(app, |app| {
+        use tauri::Manager;
+        app.state::<LivePreviewManager>().force_stop();
+        Ok(())
+    })
+    .await
 }
 
 // ============================================================================
@@ -1468,6 +1666,91 @@ pub async fn stop_network_preview(manager: tauri::State<'_, LivePreviewManager>)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The one decision the capture path and the preview path now share.
+    ///
+    /// They used to make it separately, and the preview's copy said "open the
+    /// URL directly, no proxy, ever" — so the same link could preview one way
+    /// and record another. These pin what each kind of URL resolves to; the
+    /// YouTube branch shells out to yt-dlp and is left to the integration
+    /// path.
+    #[test]
+    fn an_hls_playlist_resolves_to_this_session_s_proxy() {
+        let mut headers = HashMap::new();
+        headers.insert("Cookie".to_string(), "session=abc".to_string());
+
+        let resolved = resolve_network_source(
+            "https://cdn.example.test/live/index.m3u8?auth=xyz",
+            Some(&headers),
+            45123,
+            "tok3n",
+        )
+        .expect("a playlist URL resolves");
+
+        assert_eq!(
+            resolved.url, "http://127.0.0.1:45123/proxy_playlist.m3u8?token=tok3n",
+            "FFmpeg must open the local proxy, not the remote playlist"
+        );
+        let proxy = resolved.proxy.expect("the server needs the proxy params");
+        assert_eq!(
+            proxy.remote_url,
+            "https://cdn.example.test/live/index.m3u8?auth=xyz"
+        );
+        assert_eq!(
+            proxy.headers.get("Cookie").map(String::as_str),
+            Some("session=abc")
+        );
+        assert_eq!(proxy.port, 45123);
+        assert_eq!(proxy.token, "tok3n");
+    }
+
+    #[test]
+    fn a_non_playlist_url_is_opened_directly() {
+        let resolved = resolve_network_source("rtsp://camera.local/stream", None, 45123, "tok3n")
+            .expect("an RTSP URL resolves");
+
+        assert_eq!(resolved.url, "rtsp://camera.local/stream");
+        assert!(
+            resolved.proxy.is_none(),
+            "nothing to proxy: FFmpeg's RTSP demuxer fetches its own data"
+        );
+    }
+
+    #[test]
+    fn missing_headers_become_an_empty_map_not_a_refusal() {
+        // The network tab has no headers to offer; only the Web Player flow
+        // harvests any. That must not stop the playlist going through the
+        // proxy, which is also what rewrites relative segment URLs.
+        let proxy = resolve_network_source("https://cdn.example.test/a.m3u8", None, 1, "t")
+            .expect("resolves")
+            .proxy
+            .expect("still proxied");
+        assert!(proxy.headers.is_empty());
+    }
+
+    #[test]
+    fn stopping_a_session_drops_its_harvested_headers() {
+        // `ProxyParams.headers` is where the Cookie / Authorization the Web
+        // Player harvested lives. Once the session is over, holding them is
+        // all cost and no use.
+        let params = ProxyParams::new(
+            "https://cdn.example.test/live.m3u8".into(),
+            HashMap::from([("Cookie".to_string(), "session=abc".to_string())]),
+            1,
+            "t".into(),
+        )
+        .expect("client builds");
+
+        let capture = LiveStreamManager::new();
+        *capture.proxy_params.lock().unwrap() = Some(params.clone());
+        capture.force_stop();
+        assert!(capture.proxy_params.lock().unwrap().is_none());
+
+        let preview = LivePreviewManager::new();
+        *preview.proxy_params.lock().unwrap() = Some(params);
+        preview.force_stop();
+        assert!(preview.proxy_params.lock().unwrap().is_none());
+    }
 
     #[test]
     fn test_find_available_port() {
@@ -1532,12 +1815,15 @@ mod tests {
 
         *manager.current_hls_dir.lock().unwrap() = Some(hls_dir.clone());
         *manager.hls_token.lock().unwrap() = Some("token".into());
-        *manager.proxy_params.lock().unwrap() = Some(ProxyParams {
-            remote_url: "https://example.test/live.m3u8".into(),
-            headers: HashMap::new(),
-            port: 1234,
-            token: "token".into(),
-        });
+        *manager.proxy_params.lock().unwrap() = Some(
+            ProxyParams::new(
+                "https://example.test/live.m3u8".into(),
+                HashMap::new(),
+                1234,
+                "token".into(),
+            )
+            .expect("client builds"),
+        );
         manager
             .stderr_tail
             .lock()
@@ -1595,7 +1881,7 @@ mod tests {
 
     #[test]
     fn test_build_network_input_args_rtsp() {
-        let args = build_network_input_args("rtsp://camera.local/stream", None);
+        let args = build_network_input_args("rtsp://camera.local/stream", &HashMap::new());
         assert!(
             args.contains(&"tcp".to_string()),
             "RTSP should use TCP transport"
@@ -1605,7 +1891,7 @@ mod tests {
 
     #[test]
     fn test_build_network_input_args_http() {
-        let args = build_network_input_args("http://example.com/live.m3u8", None);
+        let args = build_network_input_args("http://example.com/live.m3u8", &HashMap::new());
         assert!(
             !args.contains(&"tcp".to_string()),
             "HTTP should not force TCP transport"
@@ -1625,7 +1911,7 @@ mod tests {
             "http://example.com/playlist.m3u8",
             "https://cdn.example.com/playlist.m3u8",
         ] {
-            let args = build_network_input_args(url, None);
+            let args = build_network_input_args(url, &HashMap::new());
             let joined = args.join(" ");
             assert!(
                 joined.contains("+genpts+discardcorrupt"),
@@ -1643,7 +1929,7 @@ mod tests {
         // HTTP / RTMP / HLS go through avio which supports input-side
         // reconnect — without this, brief 5xx blips kill the demuxer and
         // surface as full project-level reconnects.
-        let args = build_network_input_args("http://example.com/live.m3u8", None);
+        let args = build_network_input_args("http://example.com/live.m3u8", &HashMap::new());
         let joined = args.join(" ");
         assert!(joined.contains("-reconnect 1"));
         assert!(joined.contains("-reconnect_streamed 1"));
@@ -1658,7 +1944,7 @@ mod tests {
         // RTSP's demuxer doesn't honour the avio reconnect flags. Adding
         // them would be silently ignored at best, or confuse parsing at
         // worst — keep the RTSP branch clean.
-        let args = build_network_input_args("rtsp://camera.local/stream", None);
+        let args = build_network_input_args("rtsp://camera.local/stream", &HashMap::new());
         assert!(!args.contains(&"-reconnect".to_string()));
     }
 
@@ -1674,7 +1960,7 @@ mod tests {
         headers.insert("Referer".to_string(), "https://example.com/".to_string());
         headers.insert("Cookie".to_string(), "session=abc".to_string());
 
-        let args = build_network_input_args("https://cdn.example.com/live.m3u8", Some(&headers));
+        let args = build_network_input_args("https://cdn.example.com/live.m3u8", &headers);
 
         // -user_agent <ua> must precede -i so it scopes to the input.
         let ua_idx = args
@@ -1702,6 +1988,138 @@ mod tests {
         assert!(!args[hdr_idx + 1].contains("Referer"));
     }
 
+    // ── The credential boundary ─────────────────────────────────────────
+    //
+    // `-headers` / `-referer` / `-user_agent` are options on the *input*, and
+    // FFmpeg's HLS demuxer applies them to every resource it fetches for that
+    // input. A proxied playlist can name a segment on any host, so an input
+    // that reaches hosts we did not choose gets no credentials at all.
+    // Measured end to end in
+    // `openspec/changes/archive/2026-09-04-confine-hls-session-credentials/evidence/`.
+
+    fn harvested_session_headers() -> HashMap<String, String> {
+        HashMap::from([
+            ("User-Agent".to_string(), "Mozilla/5.0".to_string()),
+            (
+                "Referer".to_string(),
+                "https://logged-in.example/match?token=secret".to_string(),
+            ),
+            ("Cookie".to_string(), "SESSION=super-secret".to_string()),
+            ("Authorization".to_string(), "Bearer tok123".to_string()),
+        ])
+    }
+
+    #[test]
+    fn ffmpeg_safe_headers_keeps_only_the_non_credential_subset() {
+        let safe = ffmpeg_safe_headers(Some(&harvested_session_headers()));
+
+        assert_eq!(
+            safe.get("User-Agent").map(String::as_str),
+            Some("Mozilla/5.0"),
+            "content delivery varies on UA and it carries no session authority"
+        );
+        assert_eq!(
+            safe.get("Referer").map(String::as_str),
+            Some("https://logged-in.example/"),
+            "reduced to its origin: the harvested value is the logged-in \
+             page's full URL, which is where a token would sit"
+        );
+        assert!(!safe.contains_key("Cookie"));
+        assert!(!safe.contains_key("Authorization"));
+        assert_eq!(safe.len(), 2, "the allowlist is exactly these two");
+    }
+
+    #[test]
+    fn ffmpeg_safe_headers_drops_an_unknown_header_by_default() {
+        // The point of an allowlist: a header the Web Player learns to harvest
+        // later must not silently join FFmpeg's command line.
+        let headers = HashMap::from([("X-Session-Token".to_string(), "abc".to_string())]);
+        assert!(ffmpeg_safe_headers(Some(&headers)).is_empty());
+    }
+
+    #[test]
+    fn ffmpeg_safe_headers_drops_an_unparseable_referer() {
+        for value in ["not a url", "/relative/path", "data:text/plain,x"] {
+            let headers = HashMap::from([("Referer".to_string(), value.to_string())]);
+            assert!(
+                ffmpeg_safe_headers(Some(&headers)).is_empty(),
+                "{value} has no origin to reduce to, so it is dropped rather \
+                 than forwarded whole"
+            );
+        }
+    }
+
+    #[test]
+    fn ffmpeg_safe_headers_keeps_a_non_default_port_in_the_referer_origin() {
+        let headers = HashMap::from([(
+            "Referer".to_string(),
+            "https://host.example:8443/a/b?t=1".to_string(),
+        )]);
+        assert_eq!(
+            ffmpeg_safe_headers(Some(&headers))
+                .get("Referer")
+                .map(String::as_str),
+            Some("https://host.example:8443/")
+        );
+    }
+
+    #[test]
+    fn a_proxied_input_hands_ffmpeg_no_credentials() {
+        let headers = harvested_session_headers();
+        let resolved = resolve_network_source(
+            "https://cdn.example.test/live/index.m3u8?auth=xyz",
+            Some(&headers),
+            45123,
+            "tok3n",
+        )
+        .expect("a playlist URL resolves");
+
+        // The proxy keeps the whole harvest — it is the one client confined to
+        // the session's origin.
+        let proxy = resolved.proxy.as_ref().expect("proxied");
+        assert_eq!(
+            proxy.headers.get("Cookie").map(String::as_str),
+            Some("SESSION=super-secret")
+        );
+
+        let args = build_network_input_args(&resolved.url, &resolved.ffmpeg_headers);
+        let argv = args.join(" ");
+        assert!(
+            !argv.contains("SESSION=super-secret"),
+            "the session cookie must not reach FFmpeg: {argv}"
+        );
+        assert!(
+            !argv.contains("Bearer tok123"),
+            "nor an Authorization: {argv}"
+        );
+        assert!(
+            !argv.contains("token=secret"),
+            "nor the logged-in page's query string via Referer: {argv}"
+        );
+        assert!(
+            !args.iter().any(|a| a == "-headers"),
+            "nothing is left for the generic blob once credentials are gone"
+        );
+        let ref_idx = args.iter().position(|a| a == "-referer").expect("referer");
+        assert_eq!(args[ref_idx + 1], "https://logged-in.example/");
+    }
+
+    #[test]
+    fn a_direct_input_keeps_the_full_harvest() {
+        // No playlist in between to point it at another host, and the URL is
+        // the one the user typed — see the proposal's scoping.
+        let headers = harvested_session_headers();
+        let resolved =
+            resolve_network_source("rtsp://camera.local/stream", Some(&headers), 45123, "tok3n")
+                .expect("an RTSP URL resolves");
+
+        assert!(resolved.proxy.is_none());
+        assert_eq!(
+            resolved.ffmpeg_headers.get("Cookie").map(String::as_str),
+            Some("SESSION=super-secret")
+        );
+    }
+
     #[test]
     fn test_build_network_input_args_drops_crlf_smuggling() {
         // SECURITY: every avenue an attacker has to slip CRLF into the
@@ -1725,7 +2143,7 @@ mod tests {
         );
         headers.insert("Cookie".to_string(), "sess=abc\r\nX-Another: 1".to_string());
 
-        let args = build_network_input_args("https://cdn.example.com/live.m3u8", Some(&headers));
+        let args = build_network_input_args("https://cdn.example.com/live.m3u8", &headers);
         let joined = args.join(" ");
         // No CRLF should survive into any arg — the only `\r\n`-bearing
         // value left should be the deterministic separator between
@@ -1771,7 +2189,7 @@ mod tests {
             "sess=abc\r\nX-Injected: 1".to_string(),
         );
 
-        let args = build_network_input_args("https://cdn.example.com/live.m3u8", Some(&headers));
+        let args = build_network_input_args("https://cdn.example.com/live.m3u8", &headers);
         let joined = args.join(" ");
         assert!(joined.contains("Mozilla/5.0"), "clean UA must survive");
         assert!(
@@ -1787,7 +2205,7 @@ mod tests {
         // to the no-headers case so behaviour stays predictable.
         let mut headers = HashMap::new();
         headers.insert("User-Agent".to_string(), "Mozilla/5.0".to_string());
-        let args = build_network_input_args("rtsp://camera.local/stream", Some(&headers));
+        let args = build_network_input_args("rtsp://camera.local/stream", &headers);
         assert!(!args.contains(&"-user_agent".to_string()));
         assert!(!args.contains(&"-headers".to_string()));
     }

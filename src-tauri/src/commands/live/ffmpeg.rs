@@ -332,42 +332,40 @@ pub(super) fn build_network_input_args(
         // the right disposition: a benign page would never produce CRLF
         // in a UA / Referer / Cookie, so the only thing this rule blocks
         // is the attack.
-        if let Some(hdrs) = headers {
-            let mut user_agent: Option<&String> = None;
-            let mut referer: Option<&String> = None;
-            let mut extra: Vec<(&String, &String)> = Vec::new();
-            for (k, v) in hdrs {
-                if header_part_has_crlf(k) || header_part_has_crlf(v) {
-                    log::warn!(
-                        "build_network_input_args: dropping header with CRLF in name or value (name='{}')",
-                        sanitize_for_log(k)
-                    );
-                    continue;
-                }
-                match k.to_ascii_lowercase().as_str() {
-                    "user-agent" => user_agent = Some(v),
-                    "referer" | "referrer" => referer = Some(v),
-                    _ => extra.push((k, v)),
-                }
+        let mut user_agent: Option<&String> = None;
+        let mut referer: Option<&String> = None;
+        let mut extra: Vec<(&String, &String)> = Vec::new();
+        for (k, v) in headers {
+            if header_part_has_crlf(k) || header_part_has_crlf(v) {
+                log::warn!(
+                    "build_network_input_args: dropping header with CRLF in name or value (name='{}')",
+                    sanitize_for_log(k)
+                );
+                continue;
             }
-            if let Some(ua) = user_agent {
-                args.extend(["-user_agent".to_string(), ua.clone()]);
+            match k.to_ascii_lowercase().as_str() {
+                "user-agent" => user_agent = Some(v),
+                "referer" | "referrer" => referer = Some(v),
+                _ => extra.push((k, v)),
             }
-            if let Some(r) = referer {
-                args.extend(["-referer".to_string(), r.clone()]);
+        }
+        if let Some(ua) = user_agent {
+            args.extend(["-user_agent".to_string(), ua.clone()]);
+        }
+        if let Some(r) = referer {
+            args.extend(["-referer".to_string(), r.clone()]);
+        }
+        if !extra.is_empty() {
+            // Deterministic order so logs / tests are stable.
+            extra.sort_by(|a, b| a.0.cmp(b.0));
+            let mut blob = String::new();
+            for (k, v) in extra {
+                blob.push_str(k);
+                blob.push_str(": ");
+                blob.push_str(v);
+                blob.push_str("\r\n");
             }
-            if !extra.is_empty() {
-                // Deterministic order so logs / tests are stable.
-                extra.sort_by(|a, b| a.0.cmp(b.0));
-                let mut blob = String::new();
-                for (k, v) in extra {
-                    blob.push_str(k);
-                    blob.push_str(": ");
-                    blob.push_str(v);
-                    blob.push_str("\r\n");
-                }
-                args.extend(["-headers".to_string(), blob]);
-            }
+            args.extend(["-headers".to_string(), blob]);
         }
 
         args.extend(["-i".to_string(), url.to_string()]);

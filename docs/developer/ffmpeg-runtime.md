@@ -38,8 +38,8 @@ the layer above it, but should not reproduce that layer's validation or state.
 | `commands/ffmpeg_runtime.rs`  | Executable resolution, bounded `-version`/`-encoders` inspection, immutable process snapshot        | Job-specific codecs, filters, retries or output files            |
 | `commands/ffmpeg_encoder.rs`  | Ordered encoder candidates and encoder-specific arguments                                           | Process spawning, stderr interpretation or publication lifecycle |
 | `commands/live/source.rs`     | Network URL classification and YouTube manifest resolution                                          | Capture-manager state or FFmpeg output topology                  |
-| `commands/live/ffmpeg.rs`     | Input argument construction, stderr draining and first-segment readiness                            | Session ownership, retries or user-visible state                 |
-| `commands/live/hls_server.rs` | Token-gated local playlist/segment serving and remote HLS proxying                                  | FFmpeg process lifecycle                                         |
+| `commands/live/ffmpeg.rs`     | Input argument construction, stderr draining and first-segment readiness                            | Deciding which headers an input may carry (see below)            |
+| `commands/live/hls_server.rs` | Token-gated local playlist/segment serving, remote HLS proxying, origin confinement                 | FFmpeg process lifecycle                                         |
 | `commands/live.rs`            | Public Tauri DTOs/commands, managed state, startup/stop/watchdog orchestration and MP4 finalization | Runtime discovery or encoder profile definitions                 |
 
 Within `start_live_capture`, the public command boundary validates the output,
@@ -48,6 +48,61 @@ The private startup implementation may prepare inputs and launch candidates,
 but it must return errors to that boundary instead of performing partial state
 resets. Attempt cleanup preserves the stable HLS session identity; startup
 rollback releases the entire session.
+
+## The live-capture credential boundary
+
+The Web Player flow harvests the browser session that can see the stream —
+`User-Agent`, `Referer`, and a `Cookie` assembled from the webview's cookie
+store for both the page and the stream URL. Where those credentials may travel
+is a security property, not a plumbing detail, so it is decided in exactly one
+place: `resolve_network_source` in `commands/live.rs`, which returns both the
+proxy's parameters and the separate, smaller set FFmpeg is allowed to carry.
+
+**Two HTTP clients, one of which holds credentials.**
+
+| Client                            | Fetches                                              | Carries                                            |
+| --------------------------------- | ---------------------------------------------------- | -------------------------------------------------- |
+| The local proxy (`hls_server.rs`) | Same-origin playlists, segments, keys, init segments | The full harvest                                   |
+| The FFmpeg child process          | Off-origin resources the playlist names              | `User-Agent`, plus `Referer` reduced to its origin |
+
+FFmpeg gets the smaller set because `-headers` / `-referer` / `-user_agent` are
+options on the **input**, not on a request: the HLS demuxer applies them to
+every resource it fetches for that input, and a playlist can name any host it
+likes. This is measured, not assumed — see
+`openspec/changes/archive/2026-09-04-confine-hls-session-credentials/evidence/`.
+
+The allowlist is in `ffmpeg_safe_headers`. It is an allowlist rather than a
+denylist so that a header added to the harvest later defaults to "credential"
+and stays inside the proxy. `Referer` is reduced rather than dropped because
+hotlink-protected CDNs check it, while the harvested value is the logged-in
+page's full URL — path and query included, which is where a token would sit.
+Origin-only is what a browser sends cross-origin by default
+(`strict-origin-when-cross-origin`).
+
+**Off-origin resources are not proxied.** The proxy is confined to the session's
+origin so that holding the local server's token does not confer the ability to
+make it fetch arbitrary hosts — internal services, link-local metadata
+endpoints. That confinement is why FFmpeg needs a non-credential subset rather
+than nothing at all: something still has to fetch the off-origin half of a
+CDN-split stream. A 3xx that reaches the proxy from upstream is refused rather
+than relayed, for the same reason: the redirect policy already declined to
+follow it, and forwarding the `Location` would just make the player fetch it
+instead.
+
+**Every playlist URI is resolved before it is routed.** The rewrite covers the
+`URI="…"` attribute of any tag that has one — `EXT-X-KEY`, `EXT-X-MAP`,
+`EXT-X-MEDIA`, `EXT-X-I-FRAME-STREAM-INF`, the low-latency tags — not only the
+media lines. A relative URI left unresolved is resolved by the player against
+the URL the playlist came from, which for a proxied playlist is the local
+server, so an unrewritten key or init URI becomes a request to 127.0.0.1 for
+something it does not have. AES-128 and fMP4/CMAF streams depend on this.
+
+**Proxied URLs keep the remote extension.** FFmpeg refuses to open a media
+segment whose extension is not in `allowed_segment_extensions`
+(`extension_picky` is on by default), which is why the endpoints are
+`proxy_playlist.m3u8` and `proxy_resource.<ext>`. The whitelist does not apply
+to key or init URIs, so an extensionless remote resource gets an extensionless
+proxy URL.
 
 ## Encoder selection
 

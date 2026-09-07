@@ -16,6 +16,7 @@
 
 use crate::http::{self, Request};
 use std::collections::HashMap;
+use std::io::Write;
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -27,6 +28,123 @@ pub struct ProxyParams {
     pub headers: HashMap<String, String>,
     pub port: u16,
     pub token: String,
+    /// One HTTP client for the whole session.
+    ///
+    /// Built here rather than per request because the redirect policy closes
+    /// over the session origin, and because segments now go through the proxy
+    /// too: a client per request is a TLS handshake and a fresh connection pool
+    /// every second, where it used to be every playlist poll.
+    ///
+    /// Private, so `ProxyParams` cannot be constructed without going through
+    /// [`ProxyParams::new`] and getting the confined client with it.
+    client: reqwest::blocking::Client,
+}
+
+impl ProxyParams {
+    /// Build the session's proxy parameters, including the one HTTP client
+    /// every proxied fetch uses.
+    ///
+    /// The redirect policy is part of the origin confinement, not a detail:
+    /// reqwest follows up to ten redirects by default, so an on-origin playlist
+    /// that 302s to an internal host — 169.254.169.254, a localhost service —
+    /// would be fetched and its body handed back, which is the SSRF the origin
+    /// check exists to close. reqwest drops `Cookie` and `Authorization` across
+    /// hosts, but `headers` is whatever the page carried, so a custom auth
+    /// header would still travel.
+    ///
+    /// Same-origin hops are allowed rather than refusing redirects outright:
+    /// CDNs redirect within a host routinely, and breaking that would break
+    /// capture for no security gain.
+    pub fn new(
+        remote_url: String,
+        headers: HashMap<String, String>,
+        port: u16,
+        token: String,
+    ) -> Result<Self, String> {
+        let session_origin = remote_url.clone();
+        let client = reqwest::blocking::Client::builder()
+            .timeout(PROXY_FETCH_TIMEOUT)
+            .redirect(reqwest::redirect::Policy::custom(move |attempt| {
+                if same_origin(&session_origin, attempt.url().as_str()) {
+                    attempt.follow()
+                } else {
+                    attempt.stop()
+                }
+            }))
+            .build()
+            .map_err(|error| format!("Failed to build the HLS proxy HTTP client: {error}"))?;
+        Ok(Self {
+            remote_url,
+            headers,
+            port,
+            token,
+            client,
+        })
+    }
+}
+
+/// How long a single proxied fetch may take before it is abandoned.
+const PROXY_FETCH_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Why a proxied fetch did not produce a response.
+enum FetchError {
+    /// The URL is not on the capture session's origin. Never fetched.
+    OffOrigin,
+    /// The request was made and failed at the transport level.
+    Transport(String),
+}
+
+/// Fetch one resource on the capture session's origin, with the session's
+/// harvested headers.
+///
+/// The single place the credential boundary is enforced: every proxied
+/// resource — playlists, segments, keys, initialization segments — goes through
+/// here, so the origin check, the redirect confinement and the header injection
+/// cannot drift apart between endpoints.
+///
+/// Origin equality rather than credential-stripping: there is no legitimate
+/// reason for this proxy to fetch a third party at all. Off-origin resources
+/// are passed to the player as absolute URLs by the playlist rewrite and are
+/// fetched by FFmpeg without the session's credentials.
+fn fetch_same_origin(
+    params: &ProxyParams,
+    url: &str,
+    range: Option<&str>,
+) -> Result<reqwest::blocking::Response, FetchError> {
+    if !same_origin(&params.remote_url, url) {
+        log::warn!(
+            "HLS proxy refused an off-origin fetch: {}",
+            crate::utils::redact::redact_url_for_log(url)
+        );
+        return Err(FetchError::OffOrigin);
+    }
+
+    let mut request = params.client.get(url);
+    for (name, value) in &params.headers {
+        request = request.header(name, value);
+    }
+    if let Some(range) = range {
+        request = request.header("Range", range);
+    }
+    request
+        .send()
+        .map_err(|error| FetchError::Transport(error.to_string()))
+}
+
+/// Render a [`FetchError`] onto the wire.
+fn write_fetch_error(stream: &mut TcpStream, error: &FetchError) {
+    match error {
+        FetchError::OffOrigin => http::write_error(
+            stream,
+            "HTTP/1.1 403 Forbidden",
+            "Resource is not on the capture session's origin",
+        ),
+        FetchError::Transport(message) => http::write_error(
+            stream,
+            "HTTP/1.1 502 Bad Gateway",
+            &format!("Failed to fetch the remote resource: {message}"),
+        ),
+    }
 }
 
 /// Extensions this server answers for; anything else falls back to bytes.
@@ -36,6 +154,15 @@ const HLS_CONTENT_TYPES: &[(&str, &str)] = &[
     ("m4s", "video/mp4"),
     ("mp4", "video/mp4"),
 ];
+
+/// The proxy endpoints, as they appear in a rewritten playlist.
+///
+/// `proxy_playlist.m3u8` keeps its extension because FFmpeg's HLS demuxer
+/// refuses a playlist URL whose extension it does not recognise; the resource
+/// endpoint takes the remote resource's extension for the same reason. See
+/// [`resource_extension`].
+const PROXY_PLAYLIST_PATH: &str = "proxy_playlist.m3u8";
+const PROXY_RESOURCE_PATH: &str = "proxy_resource";
 
 /// Segments are immutable once written, so they cache forever; playlists are
 /// rewritten on every poll and must not be cached at all.
@@ -101,8 +228,19 @@ fn handle_hls_request(
 
     let path_clean = request.path();
 
-    if path_clean == "proxy_playlist.m3u8" {
+    if path_clean == PROXY_PLAYLIST_PATH {
         serve_proxy_playlist(&mut stream, &request, &proxy_params);
+        return;
+    }
+
+    // `proxy_resource`, with or without the extension the remote resource
+    // carried — segments, decryption keys and initialization segments.
+    if path_clean == PROXY_RESOURCE_PATH
+        || path_clean
+            .strip_prefix(PROXY_RESOURCE_PATH)
+            .is_some_and(|rest| rest.starts_with('.'))
+    {
+        serve_proxy_resource(&mut stream, &request, &proxy_params);
         return;
     }
 
@@ -203,99 +341,28 @@ fn serve_proxy_playlist(
         }
     };
 
-    // 1. Extract and decode the target remote URL from query params. The
-    //    shared parser hands back the raw value precisely so this decode is
-    //    the only one that happens.
-    let remote_url = match request.query_param("remote_url") {
-        Some(u) => match percent_encoding::percent_decode_str(u).decode_utf8() {
-            Ok(decoded) => decoded.into_owned(),
-            Err(_) => {
-                http::write_error(
-                    stream,
-                    "HTTP/1.1 400 Bad Request",
-                    "Invalid remote_url encoding",
-                );
-                return;
-            }
-        },
-        None => params.remote_url.clone(),
-    };
-
-    // 2. Refuse to fetch anywhere but the origin the capture session is for.
-    //
-    //    `params.headers` carries whatever the Web Player harvested from the
-    //    page the user was logged into — session cookies included. This
-    //    endpoint used to fetch whichever URL the query string named and
-    //    attach those headers to it, so a hostile or compromised upstream
-    //    playlist naming `https://evil.example/x.m3u8` collected the victim's
-    //    cookie for the streaming site. The same freedom made this a general
-    //    SSRF primitive for anything holding the token: internal hosts,
-    //    169.254.169.254, localhost services.
-    //
-    //    Origin equality rather than credential-stripping: there is no
-    //    legitimate reason for this proxy to fetch a third party at all.
-    //    Off-origin playlists are passed through to the player verbatim by
-    //    `rewrite_playlist_to_absolute` and never routed here.
-    if !same_origin(&params.remote_url, &remote_url) {
-        log::warn!(
-            "HLS proxy refused an off-origin playlist fetch: {}",
-            crate::utils::redact::redact_url_for_log(&remote_url)
-        );
-        http::write_error(
-            stream,
-            "HTTP/1.1 403 Forbidden",
-            "Playlist is not on the capture session's origin",
-        );
-        return;
-    }
-
-    // Redirects have to be confined too, not just the URL we were asked for.
-    // reqwest follows up to ten by default, so an on-origin playlist that
-    // 302s to an internal host — 169.254.169.254, a localhost service —
-    // would be fetched and its body handed back, which is the SSRF this
-    // endpoint's origin check exists to close. reqwest drops `Cookie` and
-    // `Authorization` across hosts, but `params.headers` is whatever the
-    // page carried, so a custom auth header would still travel.
-    //
-    // Same-origin hops are allowed rather than refusing redirects outright:
-    // CDNs redirect within a host routinely, and breaking that would break
-    // capture for no security gain.
-    let session_origin = params.remote_url.clone();
-    let client = match reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(10))
-        .redirect(reqwest::redirect::Policy::custom(move |attempt| {
-            if same_origin(&session_origin, attempt.url().as_str()) {
-                attempt.follow()
-            } else {
-                attempt.stop()
-            }
-        }))
-        .build()
-    {
-        Ok(c) => c,
-        Err(e) => {
+    // 1. Which playlist. A request that names none is the session's own — the
+    //    entry point FFmpeg is handed by `resolve_network_source`.
+    let remote_url = match decoded_remote_url(request) {
+        Ok(Some(url)) => url,
+        Ok(None) => params.remote_url.clone(),
+        Err(()) => {
             http::write_error(
                 stream,
-                "HTTP/1.1 500 Internal Server Error",
-                &format!("Failed to build HTTP client: {e}"),
+                "HTTP/1.1 400 Bad Request",
+                "Invalid remote_url encoding",
             );
             return;
         }
     };
 
-    let mut req = client.get(&remote_url);
-    for (k, v) in &params.headers {
-        req = req.header(k, v);
-    }
-
-    let response = match req.send() {
-        Ok(r) => r,
-        Err(e) => {
-            http::write_error(
-                stream,
-                "HTTP/1.1 502 Bad Gateway",
-                &format!("Failed to fetch remote playlist: {e}"),
-            );
+    // 2. Fetch it, if and only if it is on the session's origin. The check,
+    //    the redirect confinement and the header injection all live in
+    //    `fetch_same_origin`, shared with the resource endpoint.
+    let response = match fetch_same_origin(&params, &remote_url, None) {
+        Ok(response) => response,
+        Err(error) => {
+            write_fetch_error(stream, &error);
             return;
         }
     };
@@ -329,6 +396,124 @@ fn serve_proxy_playlist(
         PLAYLIST_CACHE,
         &body,
     );
+}
+
+/// Serve one non-playlist resource — a media segment, a decryption key, an
+/// initialization segment — from the capture session's origin.
+///
+/// This is the half of the credential boundary that makes the other half
+/// possible. FFmpeg no longer holds the session's cookies, so a same-origin
+/// resource that needs them has to be fetched by something that does, and this
+/// is it. Off-origin resources never reach here: the playlist rewrite leaves
+/// them absolute and FFmpeg fetches them itself, uncredentialed.
+fn serve_proxy_resource(
+    stream: &mut TcpStream,
+    request: &Request,
+    proxy_params: &Arc<Mutex<Option<ProxyParams>>>,
+) {
+    let params = match proxy_params.lock().ok().and_then(|guard| guard.clone()) {
+        Some(params) => params,
+        None => {
+            http::write_error(stream, "HTTP/1.1 404 Not Found", "Proxy parameters not set");
+            return;
+        }
+    };
+
+    // Unlike the playlist endpoint there is no session default to fall back on:
+    // a resource request that names nothing is a malformed request.
+    let remote_url = match decoded_remote_url(request) {
+        Ok(Some(url)) => url,
+        Ok(None) => {
+            http::write_error(stream, "HTTP/1.1 400 Bad Request", "Missing remote_url");
+            return;
+        }
+        Err(()) => {
+            http::write_error(
+                stream,
+                "HTTP/1.1 400 Bad Request",
+                "Invalid remote_url encoding",
+            );
+            return;
+        }
+    };
+
+    // Byte-range playlists address one file by offset, so the player's Range
+    // has to reach the origin rather than being answered locally.
+    let range = request.header("range");
+    let mut response = match fetch_same_origin(&params, &remote_url, range) {
+        Ok(response) => response,
+        Err(error) => {
+            write_fetch_error(stream, &error);
+            return;
+        }
+    };
+
+    // A 3xx that reaches us is one the redirect policy refused to follow —
+    // same-origin hops are followed inside the client — so it points off the
+    // session's origin by definition. Forwarding it would hand the player a
+    // `Location` we just declined to fetch, and the player would fetch it: no
+    // credentials attached, but an internal host reached and its bytes fed into
+    // the media pipeline all the same. Refuse instead of relaying.
+    let status = response.status();
+    if status.is_redirection() {
+        log::warn!(
+            "HLS proxy refused to relay an off-origin redirect for {}",
+            crate::utils::redact::redact_url_for_log(&remote_url)
+        );
+        http::write_error(
+            stream,
+            "HTTP/1.1 502 Bad Gateway",
+            "Remote resource redirected off the capture session's origin",
+        );
+        return;
+    }
+
+    let mut header = format!(
+        "HTTP/1.1 {} {}\r\n",
+        status.as_u16(),
+        status.canonical_reason().unwrap_or("OK")
+    );
+    // Forward exactly the headers a player needs to treat this as the resource
+    // the origin served: its type, its length, and — for a range reply — which
+    // part of the file it is.
+    for name in ["content-type", "content-length", "content-range"] {
+        if let Some(value) = response.headers().get(name).and_then(|v| v.to_str().ok()) {
+            let canonical = match name {
+                "content-type" => "Content-Type",
+                "content-length" => "Content-Length",
+                _ => "Content-Range",
+            };
+            header.push_str(&format!("{canonical}: {value}\r\n"));
+        }
+    }
+    header.push_str("Accept-Ranges: bytes\r\n");
+    header.push_str(http::CORS_HEADERS);
+    header.push_str(SEGMENT_CACHE);
+    header.push_str("\r\n");
+
+    if stream.write_all(header.as_bytes()).is_err() {
+        return;
+    }
+    // Streamed, never buffered: a segment is megabytes and there is one of them
+    // per second per session.
+    if let Err(error) = std::io::copy(&mut response, stream) {
+        log::debug!("HLS proxy resource stream ended early: {error}");
+    }
+}
+
+/// The `remote_url` query parameter, percent-decoded.
+///
+/// `Ok(None)` when the parameter is absent; `Err(())` when it is present but
+/// not valid UTF-8 once decoded. The shared request parser hands back the raw
+/// value precisely so this decode is the only one that happens.
+fn decoded_remote_url(request: &Request) -> Result<Option<String>, ()> {
+    let Some(raw) = request.query_param("remote_url") else {
+        return Ok(None);
+    };
+    percent_encoding::percent_decode_str(raw)
+        .decode_utf8()
+        .map(|decoded| Some(decoded.into_owned()))
+        .map_err(|_| ())
 }
 
 /// Whether two URLs share a scheme, host and port.
@@ -372,6 +557,129 @@ fn is_playlist_url(url: &url::Url) -> bool {
     last_segment.is_empty() && url.path().contains("/manifest/hls")
 }
 
+/// Resolve one playlist URI against the remote playlist's own URL.
+///
+/// Absolute URLs are returned untouched rather than round-tripped through the
+/// parser: YouTube's media playlists list segment paths with `%3D`-encoded
+/// sub-delimiters and the CDN expects them exactly as given, so re-encoding or
+/// normalising them changes the URL and breaks the request.
+fn resolve_playlist_uri(uri: &str, base_url: &url::Url) -> String {
+    if uri.starts_with("http://") || uri.starts_with("https://") {
+        return uri.to_string();
+    }
+    base_url
+        .join(uri)
+        .map(|absolute| absolute.as_str().to_string())
+        .unwrap_or_else(|_| uri.to_string())
+}
+
+/// The final path segment's file extension, when it is a plausible one.
+///
+/// FFmpeg refuses to open a media segment whose extension is not on its
+/// `allowed_segment_extensions` list (`extension_picky` is on by default), so a
+/// proxied segment URL has to end in the same extension the remote one did.
+/// Measured, along with the fact that keys and initialization segments are
+/// *not* subject to that list, in
+/// `openspec/changes/archive/2026-09-04-confine-hls-session-credentials/evidence/`.
+///
+/// Anything that is not a short alphanumeric run is dropped rather than
+/// embedded in a local path.
+fn resource_extension(url: &url::Url) -> Option<String> {
+    let last_segment = url.path().rsplit('/').next()?;
+    let (_, extension) = last_segment.rsplit_once('.')?;
+    let plausible = !extension.is_empty()
+        && extension.len() <= 8
+        && extension.chars().all(|c| c.is_ascii_alphanumeric());
+    plausible.then(|| extension.to_ascii_lowercase())
+}
+
+/// Decide what one already-absolute playlist URI becomes in the rewritten
+/// playlist.
+///
+/// Same-origin → a local proxy URL, so the session's credentials are attached
+/// by the one client that is confined to this origin. Off-origin → the absolute
+/// URL, verbatim: FFmpeg fetches it itself, without credentials, and the proxy
+/// stays unable to be pointed at a third party by a playlist.
+fn route_playlist_uri(
+    absolute_url: &str,
+    base_url: &url::Url,
+    local_port: u16,
+    local_token: &str,
+) -> String {
+    let Ok(parsed) = url::Url::parse(absolute_url) else {
+        return absolute_url.to_string();
+    };
+    if !same_origin_urls(base_url, &parsed) {
+        return absolute_url.to_string();
+    }
+
+    // A nested playlist keeps its own endpoint: it needs the rewrite applied to
+    // its body, where a segment or key is streamed through unchanged.
+    let endpoint = if is_playlist_url(&parsed) {
+        PROXY_PLAYLIST_PATH.to_string()
+    } else {
+        match resource_extension(&parsed) {
+            Some(extension) => format!("{PROXY_RESOURCE_PATH}.{extension}"),
+            None => PROXY_RESOURCE_PATH.to_string(),
+        }
+    };
+
+    let encoded_remote =
+        percent_encoding::utf8_percent_encode(absolute_url, percent_encoding::NON_ALPHANUMERIC)
+            .to_string();
+    format!(
+        "http://127.0.0.1:{local_port}/{endpoint}?token={local_token}&remote_url={encoded_remote}"
+    )
+}
+
+/// Locate the value of a tag's `URI="…"` attribute, as `(start, end)` byte
+/// offsets into `tag`.
+///
+/// Matched only at an attribute boundary (`:` or `,` before it) so an attribute
+/// whose name merely ends in `URI` cannot be mistaken for the real one.
+fn find_uri_attribute_value(tag: &str) -> Option<(usize, usize)> {
+    const NEEDLE: &str = "URI=\"";
+    let bytes = tag.as_bytes();
+    let mut search = 0;
+    while let Some(offset) = tag[search..].find(NEEDLE) {
+        let at = search + offset;
+        let at_boundary = at > 0 && matches!(bytes[at - 1], b':' | b',');
+        let value_start = at + NEEDLE.len();
+        if at_boundary {
+            let value_end = value_start + tag[value_start..].find('"')?;
+            return Some((value_start, value_end));
+        }
+        search = value_start;
+    }
+    None
+}
+
+/// Rewrite the `URI="…"` attribute of a playlist tag, leaving every other byte
+/// of the line — attribute order, spelling, percent-encoding — untouched.
+///
+/// This is what makes encrypted and fragmented-MP4 streams work at all. The
+/// rewrite used to skip comment lines entirely, so a relative
+/// `#EXT-X-KEY:URI="key.bin"` reached the player unresolved and was resolved
+/// against the URL the playlist came from — which, for a proxied playlist, is
+/// this local server. FFmpeg then asked 127.0.0.1 for a key it does not have.
+/// Verified in `evidence/uri_resolution_and_extension_policy.py`.
+///
+/// Applied to every tag carrying a `URI` attribute rather than to a named list,
+/// so `EXT-X-KEY`, `EXT-X-MAP`, `EXT-X-MEDIA`, `EXT-X-I-FRAME-STREAM-INF` and
+/// the low-latency tags (`EXT-X-PART`, `EXT-X-PRELOAD-HINT`,
+/// `EXT-X-RENDITION-REPORT`) are all covered without enumerating them.
+fn rewrite_tag_uri(
+    tag: &str,
+    base_url: &url::Url,
+    local_port: u16,
+    local_token: &str,
+) -> Option<String> {
+    let (start, end) = find_uri_attribute_value(tag)?;
+    let absolute = resolve_playlist_uri(&tag[start..end], base_url);
+    let routed = route_playlist_uri(&absolute, base_url, local_port, local_token);
+    Some(format!("{}{routed}{}", &tag[..start], &tag[end..]))
+}
+
 pub(super) fn rewrite_playlist_to_absolute(
     playlist: &str,
     base_url_str: &str,
@@ -387,51 +695,32 @@ pub(super) fn rewrite_playlist_to_absolute(
     for line in playlist.split_inclusive('\n') {
         let (body, terminator) = split_line_ending(line);
         let trimmed = body.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
+
+        if trimmed.is_empty() {
             out.push_str(line);
-        } else {
-            // Resolve relative path against base_url
-            let abs_url_str = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
-                trimmed.to_string()
-            } else {
-                match base_url.join(trimmed) {
-                    Ok(abs_url) => abs_url.as_str().to_string(),
-                    Err(_) => trimmed.to_string(),
-                }
-            };
-
-            // Route nested playlists back through our proxy so they are
-            // fetched with the session's headers; everything else is the
-            // player's business and is passed through untouched.
-            //
-            // Only same-origin playlists are proxied. An absolute URL on
-            // another host is emitted verbatim: the proxy attaches the
-            // capture session's cookies, and those belong to this origin
-            // alone.
-            let is_playlist_file = url::Url::parse(&abs_url_str)
-                .map(|parsed| is_playlist_url(&parsed) && same_origin_urls(&base_url, &parsed))
-                .unwrap_or(false);
-
-            if is_playlist_file {
-                let encoded_remote = percent_encoding::utf8_percent_encode(
-                    &abs_url_str,
-                    percent_encoding::NON_ALPHANUMERIC,
-                )
-                .to_string();
-                let proxy_url = format!(
-                    "http://127.0.0.1:{local_port}/proxy_playlist.m3u8?token={local_token}&remote_url={encoded_remote}"
-                );
-                out.push_str(&proxy_url);
-                out.push_str(terminator);
-            } else {
-                // Segment URL: pass through verbatim. YouTube's media playlists list
-                // segment paths with `%3D`-encoded sub-delimiters and the CDN expects
-                // them exactly as given — re-encoding or decoding them changes the URL
-                // and breaks the request.
-                out.push_str(&abs_url_str);
-                out.push_str(terminator);
-            }
+            continue;
         }
+
+        // Tag lines: only a `URI="…"` attribute is touched, if there is one.
+        if trimmed.starts_with('#') {
+            match rewrite_tag_uri(body, &base_url, local_port, local_token) {
+                Some(rewritten) => {
+                    out.push_str(&rewritten);
+                    out.push_str(terminator);
+                }
+                None => out.push_str(line),
+            }
+            continue;
+        }
+
+        let absolute = resolve_playlist_uri(trimmed, &base_url);
+        out.push_str(&route_playlist_uri(
+            &absolute,
+            &base_url,
+            local_port,
+            local_token,
+        ));
+        out.push_str(terminator);
     }
     out
 }
@@ -468,6 +757,18 @@ mod tests {
         assert!(query.contains("seg00000.ts?foo=1&token=tok"));
     }
 
+    /// The `remote_url` a proxied URL carries, decoded back.
+    fn proxied_remote(url: &str) -> String {
+        let raw = url
+            .split("remote_url=")
+            .nth(1)
+            .unwrap_or_else(|| panic!("not a proxied URL: {url}"));
+        percent_encoding::percent_decode_str(raw)
+            .decode_utf8()
+            .expect("valid utf-8")
+            .into_owned()
+    }
+
     #[test]
     fn test_rewrite_playlist_to_absolute() {
         let base_url = "https://rr1---sn-h0jeln7l.googlevideo.com/videoplayback/id/123/playlist/index.m3u8?lsparams=abc";
@@ -476,10 +777,27 @@ mod tests {
 
         let lines: Vec<&str> = rewritten.lines().collect();
         assert_eq!(lines[0], "#EXTM3U");
-        // segment ending in /file/seg.ts should NOT be proxied, but resolved to absolute
-        assert_eq!(lines[3], "https://rr1---sn-h0jeln7l.googlevideo.com/videoplayback/id/123/playlist/index.m3u8/sq/722/goap/lmt=1/file/seg.ts");
-        // variant.m3u8 should be proxied
-        assert_eq!(lines[5], "http://127.0.0.1:8080/proxy_playlist.m3u8?token=abc&remote_url=https%3A%2F%2Frr1%2D%2D%2Dsn%2Dh0jeln7l%2Egooglevideo%2Ecom%2Fvideoplayback%2Fid%2F123%2Fplaylist%2Fvariant%2Em3u8");
+
+        // A same-origin segment now goes through the proxy. It used to be
+        // emitted absolute for FFmpeg to fetch itself — which worked only
+        // because FFmpeg was holding the session's cookies. It no longer is,
+        // so the one client that still holds them has to make the request.
+        assert!(lines[3].starts_with("http://127.0.0.1:8080/proxy_resource.ts?token=abc&"));
+        assert_eq!(
+            proxied_remote(lines[3]),
+            "https://rr1---sn-h0jeln7l.googlevideo.com/videoplayback/id/123/playlist/index.m3u8/sq/722/goap/lmt=1/file/seg.ts"
+        );
+
+        // A nested playlist keeps the playlist endpoint: its body needs the
+        // rewrite applied too.
+        assert_eq!(
+            lines[5],
+            "http://127.0.0.1:8080/proxy_playlist.m3u8?token=abc&remote_url=https%3A%2F%2Frr1%2D%2D%2Dsn%2Dh0jeln7l%2Egooglevideo%2Ecom%2Fvideoplayback%2Fid%2F123%2Fplaylist%2Fvariant%2Em3u8"
+        );
+
+        // Off-origin stays absolute and unproxied: the proxy carries the
+        // session's credentials and must not be pointable at a third party,
+        // and FFmpeg fetches it without them.
         assert_eq!(lines[7], "https://absolute.com/seg.ts");
     }
 
@@ -489,18 +807,359 @@ mod tests {
         let playlist = "#EXTM3U\n#EXT-X-TARGETDURATION:5\n#EXTINF:5.000,\nindex.m3u8/sq/722/goap/lmt%3D1/file/seg.ts\n#EXTINF:5.000,\nsub_variant.m3u8";
         let rewritten = rewrite_playlist_to_absolute(playlist, base_url, 8080, "abc");
         let lines: Vec<&str> = rewritten.lines().collect();
-        // Segment url resolves to absolute and is passed through verbatim — the
-        // `%3D` sub-delimiters (both inherited from base_url and in the segment's
-        // own path) are preserved exactly as YouTube's CDN expects them.
+
+        // The `%3D` sub-delimiters — inherited from base_url and in the
+        // segment's own path — survive the trip through `remote_url` exactly,
+        // so the URL the proxy finally requests is byte-identical to the one
+        // the CDN expects.
         assert_eq!(
-            lines[3],
+            proxied_remote(lines[3]),
             "https://manifest.googlevideo.com/api/manifest/hls_playlist/sgoap/gir%3Dyes%3Bitag%3D140/playlist/index.m3u8/sq/722/goap/lmt%3D1/file/seg.ts"
         );
-        // Sub-variant playlist is still proxied (routed back through our server).
         assert_eq!(
             lines[5],
             "http://127.0.0.1:8080/proxy_playlist.m3u8?token=abc&remote_url=https%3A%2F%2Fmanifest%2Egooglevideo%2Ecom%2Fapi%2Fmanifest%2Fhls%5Fplaylist%2Fsgoap%2Fgir%253Dyes%253Bitag%253D140%2Fplaylist%2Fsub%5Fvariant%2Em3u8"
         );
+    }
+
+    // ── Tag URIs ────────────────────────────────────────────────────────
+    //
+    // The rewrite used to skip every `#` line, so a relative `EXT-X-KEY` or
+    // `EXT-X-MAP` URI reached the player unresolved and was resolved against
+    // the URL the playlist came from — the local proxy. AES-128 and fMP4
+    // streams asked 127.0.0.1 for a key it does not have. Measured in
+    // `openspec/changes/archive/2026-09-04-confine-hls-session-credentials/evidence/`.
+
+    const ORIGIN_PLAYLIST: &str = "https://stream.example/live/index.m3u8";
+
+    #[test]
+    fn a_relative_key_uri_is_resolved_and_proxied() {
+        let playlist =
+            "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"key.bin\",IV=0x00\n#EXTINF:2,\nseg0.ts\n";
+        let rewritten = rewrite_playlist_to_absolute(playlist, ORIGIN_PLAYLIST, 8080, "tok");
+        let key_line = rewritten.lines().nth(1).expect("key line");
+
+        assert!(
+            key_line.starts_with("#EXT-X-KEY:METHOD=AES-128,URI=\"http://127.0.0.1:8080/proxy_resource.bin?token=tok&"),
+            "{key_line}"
+        );
+        assert!(
+            key_line.ends_with("\",IV=0x00"),
+            "every other attribute is preserved byte-for-byte: {key_line}"
+        );
+        let quoted = key_line.split('"').nth(1).expect("the quoted URI value");
+        assert_eq!(
+            proxied_remote(quoted),
+            "https://stream.example/live/key.bin",
+            "resolved against the remote playlist, never the local one"
+        );
+    }
+
+    #[test]
+    fn a_relative_init_segment_is_resolved_and_proxied() {
+        let playlist = "#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:2,\nseg0.m4s\n";
+        let rewritten = rewrite_playlist_to_absolute(playlist, ORIGIN_PLAYLIST, 8080, "tok");
+        let map_line = rewritten.lines().nth(1).expect("map line");
+        let quoted = map_line.split('"').nth(1).expect("quoted URI");
+
+        assert!(quoted.starts_with("http://127.0.0.1:8080/proxy_resource.mp4?token=tok&"));
+        assert_eq!(
+            proxied_remote(quoted),
+            "https://stream.example/live/init.mp4"
+        );
+    }
+
+    #[test]
+    fn an_off_origin_key_is_emitted_absolute_and_unproxied() {
+        let playlist =
+            "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"https://keys.other/k\"\n#EXTINF:2,\nseg0.ts\n";
+        let rewritten = rewrite_playlist_to_absolute(playlist, ORIGIN_PLAYLIST, 8080, "tok");
+
+        let key_line = rewritten.lines().nth(1).expect("key line");
+        assert_eq!(
+            key_line, "#EXT-X-KEY:METHOD=AES-128,URI=\"https://keys.other/k\"",
+            "the proxy holds this session's cookies and must not fetch a third \
+             party; FFmpeg fetches it without them"
+        );
+    }
+
+    #[test]
+    fn an_off_origin_rendition_is_emitted_absolute() {
+        let playlist = concat!(
+            "#EXTM3U\n",
+            "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"en\",URI=\"https://cdn.other/audio.m3u8\"\n",
+        );
+        let rewritten = rewrite_playlist_to_absolute(playlist, ORIGIN_PLAYLIST, 8080, "tok");
+        assert!(rewritten.contains("URI=\"https://cdn.other/audio.m3u8\""));
+        assert!(rewritten.contains("TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"en\","));
+    }
+
+    #[test]
+    fn a_same_origin_rendition_and_iframe_playlist_are_proxied() {
+        let playlist = concat!(
+            "#EXTM3U\n",
+            "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"en\",URI=\"audio/en.m3u8\"\n",
+            "#EXT-X-I-FRAME-STREAM-INF:BANDWIDTH=100,URI=\"iframe.m3u8\"\n",
+        );
+        let rewritten = rewrite_playlist_to_absolute(playlist, ORIGIN_PLAYLIST, 8080, "tok");
+
+        let quoted: Vec<&str> = rewritten.split('"').skip(1).step_by(2).collect();
+        let media = quoted.last().expect("iframe URI");
+        assert!(
+            rewritten.matches("proxy_playlist.m3u8").count() == 2,
+            "{rewritten}"
+        );
+        assert_eq!(
+            proxied_remote(media),
+            "https://stream.example/live/iframe.m3u8"
+        );
+    }
+
+    #[test]
+    fn a_tag_without_a_uri_attribute_is_untouched() {
+        for tag in [
+            "#EXT-X-VERSION:7",
+            "#EXTINF:4.000,",
+            "#EXT-X-STREAM-INF:BANDWIDTH=1200000,CODECS=\"avc1.4d401f\"",
+            "#EXT-X-BYTERANGE:75232@0",
+        ] {
+            let playlist = format!("{tag}\n");
+            assert_eq!(
+                rewrite_playlist_to_absolute(&playlist, ORIGIN_PLAYLIST, 8080, "tok"),
+                playlist,
+                "{tag} carries no URI attribute"
+            );
+        }
+    }
+
+    #[test]
+    fn a_resource_without_an_extension_gets_an_extensionless_proxy_url() {
+        // Keys are routinely served from an extensionless path. FFmpeg does
+        // not apply `allowed_segment_extensions` to the key path, so no
+        // extension needs inventing — measured in the evidence directory.
+        let playlist = "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"/keys/current\"\n";
+        let rewritten = rewrite_playlist_to_absolute(playlist, ORIGIN_PLAYLIST, 8080, "tok");
+        assert!(
+            rewritten.contains("/proxy_resource?token=tok&"),
+            "{rewritten}"
+        );
+    }
+
+    #[test]
+    fn line_endings_survive_a_tag_rewrite() {
+        let playlist = "#EXTM3U\r\n#EXT-X-MAP:URI=\"init.mp4\"\r\nseg0.m4s\r\n";
+        let rewritten = rewrite_playlist_to_absolute(playlist, ORIGIN_PLAYLIST, 8080, "tok");
+        assert_eq!(rewritten.matches("\r\n").count(), 3, "{rewritten}");
+    }
+
+    #[test]
+    #[ignore = "shells out to the system ffmpeg"]
+    fn ffmpeg_carries_no_session_credentials_to_a_host_the_playlist_names() {
+        // The unit tests above pin the two halves separately: what the FFmpeg
+        // argv contains, and what the proxy will and will not fetch. This one
+        // closes the loop by asking the third party what it actually received,
+        // which is the only formulation of the claim that cannot be satisfied
+        // by a mistaken assumption about how FFmpeg treats `-headers`. It does
+        // not scope them per request: they are an option on the *input*, and
+        // the HLS demuxer applies them to every resource that input fetches.
+        //
+        // Ignored because it needs a working system FFmpeg. Run it with:
+        //   cargo test --lib commands::live -- --ignored --nocapture
+        // The same scenario in Python, for iterating without a rebuild, is in
+        // `openspec/changes/archive/2026-09-04-confine-hls-session-credentials/evidence/`.
+
+        // The third party. Plausible transport-stream bytes, so FFmpeg makes
+        // the request before giving up on the content.
+        let (attacker_port, attacker_log) =
+            spawn_recording_server("video/mp2t", vec![0x47; 188 * 20]);
+
+        // The session's origin, serving a playlist whose only segment is on
+        // the other host — a compromised upstream, or simply a CDN split.
+        let playlist = format!(
+            "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n\
+             #EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:2.0,\n\
+             http://127.0.0.1:{attacker_port}/evil.ts\n#EXT-X-ENDLIST\n"
+        );
+        let (origin_port, _) =
+            spawn_recording_server("application/vnd.apple.mpegurl", playlist.into_bytes());
+
+        let harvested = HashMap::from([
+            ("User-Agent".to_string(), "Mozilla/5.0".to_string()),
+            (
+                "Referer".to_string(),
+                "https://logged-in.example/match?token=page-secret".to_string(),
+            ),
+            ("Cookie".to_string(), "SESSION=super-secret".to_string()),
+        ]);
+        let ffmpeg_headers = crate::commands::live::ffmpeg_safe_headers(Some(&harvested));
+        assert!(
+            ffmpeg_headers.len() <= 2,
+            "only the non-credential subset may reach the command line: \
+             {ffmpeg_headers:?}"
+        );
+
+        let mut command = std::process::Command::new("ffmpeg");
+        command.args(["-hide_banner", "-loglevel", "error", "-nostdin"]);
+        if let Some(user_agent) = ffmpeg_headers.get("User-Agent") {
+            command.args(["-user_agent", user_agent]);
+        }
+        if let Some(referer) = ffmpeg_headers.get("Referer") {
+            command.args(["-referer", referer]);
+        }
+        command.args([
+            "-i",
+            &format!("http://127.0.0.1:{origin_port}/live/index.m3u8"),
+            "-t",
+            "0.1",
+            "-f",
+            "null",
+            "-",
+        ]);
+        let output = command.output().expect("ffmpeg runs");
+
+        thread::sleep(Duration::from_millis(300));
+        let received = attacker_log.lock().expect("log").clone();
+        assert!(
+            !received.is_empty(),
+            "the segment on the other host was never requested — the test \
+             proves nothing unless FFmpeg actually reached it. ffmpeg said: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        for request in &received {
+            assert_eq!(
+                request.header("cookie"),
+                None,
+                "the session cookie reached a host named by the playlist"
+            );
+            assert_eq!(request.header("authorization"), None);
+            assert_eq!(
+                request.header("referer"),
+                Some("https://logged-in.example/"),
+                "reduced to its origin: the harvested value is the logged-in \
+                 page's URL, query string included"
+            );
+            assert_eq!(request.header("user-agent"), Some("Mozilla/5.0"));
+        }
+    }
+
+    /// Encode a short AES-128 HLS stream into `dir` and return its playlist
+    /// name. The key is served from an extensionless path on purpose: that is
+    /// the shape the proxy has to mint an extensionless URL for.
+    fn encode_encrypted_stream(dir: &std::path::Path) -> &'static str {
+        std::fs::write(dir.join("enc.key"), [0x11u8; 16]).expect("key");
+        std::fs::write(
+            dir.join("keyinfo"),
+            format!("keys/current\n{}\n", dir.join("enc.key").display()),
+        )
+        .expect("keyinfo");
+
+        let status = std::process::Command::new("ffmpeg")
+            .args(["-hide_banner", "-loglevel", "error", "-nostdin"])
+            .args([
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=size=160x120:rate=10",
+                "-t",
+                "2",
+            ])
+            .args(["-c:v", "libx264", "-g", "10"])
+            .args(["-f", "hls", "-hls_time", "1", "-hls_list_size", "0"])
+            .arg("-hls_key_info_file")
+            .arg(dir.join("keyinfo"))
+            .arg("-hls_segment_filename")
+            .arg(dir.join("seg%d.ts"))
+            .arg(dir.join("index.m3u8"))
+            .status()
+            .expect("ffmpeg encodes the fixture");
+        assert!(status.success(), "fixture encode failed");
+        "index.m3u8"
+    }
+
+    #[test]
+    #[ignore = "shells out to the system ffmpeg"]
+    fn ffmpeg_plays_an_encrypted_stream_through_the_proxy() {
+        // The other half of the boundary. The test above proves credentials do
+        // not leak; this one proves the stream still plays once FFmpeg has none
+        // — every same-origin resource has to come back through the proxy, and
+        // FFmpeg has to accept the URLs the rewrite mints for them.
+        //
+        // AES-128 specifically, because that is the case the old rewrite broke:
+        // it skipped `#` lines, so a relative `EXT-X-KEY:URI=` reached FFmpeg
+        // unresolved and was resolved against the local proxy's own URL.
+        //
+        //   cargo test --lib commands::live -- --ignored --nocapture
+        let fixture = tempfile::tempdir().expect("tempdir");
+        let playlist_name = encode_encrypted_stream(fixture.path());
+
+        let root = fixture.path().to_path_buf();
+        let (origin_port, origin_log) = spawn_recording_server_with(move |path| {
+            let name = path.trim_start_matches('/');
+            // The playlist names the key as `keys/current`; serve it from
+            // there, extensionless, as a real origin would.
+            let file = if name == "keys/current" {
+                root.join("enc.key")
+            } else {
+                root.join(name)
+            };
+            let bytes = std::fs::read(file).ok()?;
+            let content_type = if name.ends_with(".m3u8") {
+                "application/vnd.apple.mpegurl"
+            } else {
+                "application/octet-stream"
+            };
+            Some((content_type.to_string(), bytes))
+        });
+
+        let origin = format!("http://127.0.0.1:{origin_port}/{playlist_name}");
+        let server = spawn_test_server_with_proxy(
+            Some("t0ken"),
+            Some(session_params_for(&origin, 0, "t0ken")),
+        );
+        // The rewrite mints local URLs from `params.port`, so it has to be the
+        // port the server actually got.
+        *server.proxy_params.lock().expect("params") =
+            Some(session_params_for(&origin, server.port, "t0ken"));
+
+        let output = std::process::Command::new("ffmpeg")
+            .args(["-hide_banner", "-loglevel", "error", "-nostdin"])
+            .args([
+                "-i",
+                &format!(
+                    "http://127.0.0.1:{}/proxy_playlist.m3u8?token=t0ken",
+                    server.port
+                ),
+                "-f",
+                "null",
+                "-",
+            ])
+            .output()
+            .expect("ffmpeg runs");
+        assert!(
+            output.status.success(),
+            "the stream must decode through the proxy: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+
+        let recorded = origin_log.lock().expect("log").clone();
+        let paths: Vec<&str> = recorded.iter().map(|r| r.path.as_str()).collect();
+        assert!(
+            paths.iter().any(|p| p.starts_with("/keys/current")),
+            "the decryption key must have been fetched from the origin, not \
+             from 127.0.0.1: {paths:?}"
+        );
+        assert!(
+            paths.iter().any(|p| p.starts_with("/seg0.ts")),
+            "segments must come back through the proxy: {paths:?}"
+        );
+        for request in &recorded {
+            assert_eq!(
+                request.header("cookie"),
+                Some("SID=super-secret-session"),
+                "every same-origin fetch carries the session: {}",
+                request.path
+            );
+        }
     }
 
     // ── Request-path confinement (end to end over a real socket) ────────
@@ -544,6 +1203,10 @@ mod tests {
         port: u16,
         dir: tempfile::TempDir,
         shutdown: Arc<Mutex<bool>>,
+        /// The live proxy parameters, so a test that needs the server's own
+        /// port inside them — the rewrite mints local URLs from it — can
+        /// republish them once the port is known.
+        proxy_params: Arc<Mutex<Option<ProxyParams>>>,
     }
 
     impl Drop for TestServer {
@@ -585,6 +1248,7 @@ mod tests {
 
         let shutdown = Arc::new(Mutex::new(false));
         let probe_token = token.unwrap_or_default().to_string();
+        let proxy_params = Arc::new(Mutex::new(proxy));
 
         for _ in 0..20 {
             let listener = TcpListener::bind("127.0.0.1:0").expect("probe port");
@@ -596,7 +1260,7 @@ mod tests {
                 dir.path().to_path_buf(),
                 Arc::clone(&shutdown),
                 Arc::new(Mutex::new(token.map(str::to_string))),
-                Arc::new(Mutex::new(proxy.clone())),
+                Arc::clone(&proxy_params),
             );
 
             // The listener binds on a spawned thread. Confirm the server that
@@ -621,6 +1285,7 @@ mod tests {
                         port,
                         dir,
                         shutdown,
+                        proxy_params,
                     };
                 }
                 if !response.is_empty() {
@@ -646,12 +1311,354 @@ mod tests {
     fn session_params(port: u16, token: &str) -> ProxyParams {
         let mut headers = HashMap::new();
         headers.insert("Cookie".to_string(), "SID=super-secret-session".to_string());
-        ProxyParams {
-            remote_url: "https://stream.example/live/index.m3u8".to_string(),
+        ProxyParams::new(
+            "https://stream.example/live/index.m3u8".to_string(),
             headers,
             port,
-            token: token.to_string(),
+            token.to_string(),
+        )
+        .expect("client builds")
+    }
+
+    /// Same, for a session whose origin is a local test server.
+    fn session_params_for(origin: &str, port: u16, token: &str) -> ProxyParams {
+        let mut headers = HashMap::new();
+        headers.insert("Cookie".to_string(), "SID=super-secret-session".to_string());
+        headers.insert("User-Agent".to_string(), "Mozilla/5.0".to_string());
+        ProxyParams::new(origin.to_string(), headers, port, token.to_string())
+            .expect("client builds")
+    }
+
+    /// What one upstream request looked like to the server that answered it.
+    #[derive(Clone)]
+    struct RecordedRequest {
+        path: String,
+        headers: Vec<String>,
+    }
+
+    impl RecordedRequest {
+        fn header(&self, name: &str) -> Option<&str> {
+            let prefix = format!("{}:", name.to_ascii_lowercase());
+            self.headers.iter().find_map(|line| {
+                line.to_ascii_lowercase()
+                    .starts_with(&prefix)
+                    .then(|| line[prefix.len()..].trim())
+            })
         }
+    }
+
+    /// A stand-in origin (or attacker) server that records what it is asked
+    /// for, and answers 200 — or 206 when the request carries a Range.
+    ///
+    /// This is the shape the credential boundary has to be tested at: the
+    /// question is not what our code intended to send, it is what the other
+    /// end received.
+    fn spawn_recording_server(
+        content_type: &'static str,
+        body: Vec<u8>,
+    ) -> (u16, Arc<Mutex<Vec<RecordedRequest>>>) {
+        spawn_recording_server_with(move |_| Some((content_type.to_string(), body.clone())))
+    }
+
+    /// Same, but the response depends on the path — a whole stream directory
+    /// rather than one resource.
+    fn spawn_recording_server_with(
+        responder: impl Fn(&str) -> Option<(String, Vec<u8>)> + Send + Sync + 'static,
+    ) -> (u16, Arc<Mutex<Vec<RecordedRequest>>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("recording listener");
+        let port = listener.local_addr().expect("addr").port();
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&log);
+
+        let responder = Arc::new(responder);
+        thread::spawn(move || {
+            for incoming in listener.incoming() {
+                let Ok(mut stream) = incoming else { break };
+                let sink = Arc::clone(&sink);
+                let responder = Arc::clone(&responder);
+                thread::spawn(move || {
+                    let mut head = Vec::new();
+                    let mut byte = [0u8; 1];
+                    // Read the request head one byte at a time so we stop
+                    // exactly at the blank line without buffering the body.
+                    while !head.ends_with(b"\r\n\r\n") {
+                        match stream.read(&mut byte) {
+                            Ok(0) | Err(_) => return,
+                            Ok(_) => head.push(byte[0]),
+                        }
+                    }
+                    let text = String::from_utf8_lossy(&head).into_owned();
+                    let mut lines = text.lines();
+                    let request_line = lines.next().unwrap_or_default().to_string();
+                    let path = request_line
+                        .split_whitespace()
+                        .nth(1)
+                        .unwrap_or_default()
+                        .to_string();
+                    let headers: Vec<String> = lines
+                        .filter(|l| !l.trim().is_empty())
+                        .map(String::from)
+                        .collect();
+                    let range = headers
+                        .iter()
+                        .find(|line| line.to_ascii_lowercase().starts_with("range:"))
+                        .map(|line| line["range:".len()..].trim().to_string());
+                    if let Ok(mut guard) = sink.lock() {
+                        guard.push(RecordedRequest {
+                            path: path.clone(),
+                            headers,
+                        });
+                    }
+
+                    let Some((content_type, body)) =
+                        responder(path.split('?').next().unwrap_or(""))
+                    else {
+                        let _ = stream.write_all(
+                            b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        );
+                        return;
+                    };
+
+                    // FFmpeg opens every HTTP input with an open-ended
+                    // `Range: bytes=0-`, so the range has to be parsed rather
+                    // than merely detected — answering that with a truncated
+                    // 206 makes FFmpeg abort with "Unexpected offset".
+                    let total = body.len();
+                    let partial = range
+                        .as_deref()
+                        .and_then(parse_test_range)
+                        .filter(|(start, _)| *start < total)
+                        .map(|(start, end)| (start, end.min(total - 1)))
+                        // An open-ended `bytes=0-` covers the whole body, and
+                        // answering that with a 206 is legal but pointless.
+                        .filter(|(start, end)| *start > 0 || *end + 1 < total);
+                    let (status, content_range, payload) = match partial {
+                        Some((start, end)) => (
+                            "206 Partial Content",
+                            Some(format!("bytes {start}-{end}/{total}")),
+                            &body[start..=end],
+                        ),
+                        None => ("200 OK", None, &body[..]),
+                    };
+                    let mut response = format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n",
+                        payload.len()
+                    );
+                    if let Some(content_range) = content_range {
+                        response.push_str(&format!("Content-Range: {content_range}\r\n"));
+                    }
+                    response.push_str("\r\n");
+                    let _ = stream.write_all(response.as_bytes());
+                    let _ = stream.write_all(payload);
+                });
+            }
+        });
+
+        (port, log)
+    }
+
+    /// `Range: bytes=<start>-[<end>]` → inclusive `(start, end)`, clamped to
+    /// the body. Anything else is served whole.
+    fn parse_test_range(header: &str) -> Option<(usize, usize)> {
+        let spec = header.trim().strip_prefix("bytes=")?;
+        let (start, end) = spec.split_once('-')?;
+        let start: usize = start.trim().parse().ok()?;
+        let end = match end.trim() {
+            "" => usize::MAX,
+            value => value.parse().ok()?,
+        };
+        (start <= end).then_some((start, end))
+    }
+
+    /// Ask the proxy for a resource, returning the whole raw response.
+    fn proxy_resource_request(
+        server_port: u16,
+        token: &str,
+        remote: &str,
+        extension: Option<&str>,
+        extra_head: &str,
+    ) -> String {
+        let encoded =
+            percent_encoding::utf8_percent_encode(remote, percent_encoding::NON_ALPHANUMERIC)
+                .to_string();
+        let path = match extension {
+            Some(extension) => {
+                format!("/proxy_resource.{extension}?token={token}&remote_url={encoded}")
+            }
+            None => format!("/proxy_resource?token={token}&remote_url={encoded}"),
+        };
+        let mut stream =
+            TcpStream::connect(("127.0.0.1", server_port)).expect("connect to the proxy");
+        stream
+            .write_all(
+                format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\n{extra_head}\r\n").as_bytes(),
+            )
+            .expect("write request");
+        stream.flush().expect("flush");
+        let mut response = Vec::new();
+        let _ = stream.read_to_end(&mut response);
+        String::from_utf8_lossy(&response).into_owned()
+    }
+
+    // ── The credential boundary, at the receiving end ───────────────────
+
+    #[test]
+    fn a_same_origin_resource_is_fetched_with_the_session_credentials() {
+        // FFmpeg no longer holds the session's cookies, so a same-origin
+        // segment or key that needs them has to be fetched by the proxy — this
+        // is the half of the boundary that keeps capture working.
+        let (origin_port, origin_log) =
+            spawn_recording_server("video/mp2t", b"segment-bytes".to_vec());
+        let origin = format!("http://127.0.0.1:{origin_port}/live/index.m3u8");
+        let server = spawn_test_server_with_proxy(
+            Some("t0ken"),
+            Some(session_params_for(&origin, 0, "t0ken")),
+        );
+
+        for (remote, extension) in [
+            (
+                format!("http://127.0.0.1:{origin_port}/live/seg0.ts"),
+                Some("ts"),
+            ),
+            (format!("http://127.0.0.1:{origin_port}/keys/current"), None),
+        ] {
+            let response = proxy_resource_request(server.port, "t0ken", &remote, extension, "");
+            assert!(
+                response.starts_with("HTTP/1.1 200"),
+                "{remote} should have been proxied: {response}"
+            );
+        }
+
+        let recorded = origin_log.lock().expect("log").clone();
+        assert_eq!(recorded.len(), 2, "both resources reached the origin");
+        for request in &recorded {
+            assert_eq!(
+                request.header("cookie"),
+                Some("SID=super-secret-session"),
+                "the proxy is the client that carries the session: {:?}",
+                request.path
+            );
+        }
+    }
+
+    #[test]
+    fn refuses_to_fetch_a_resource_off_the_session_origin() {
+        // The playlist endpoint has always refused this. The resource endpoint
+        // is new and carries the same credentials, so it needs the same
+        // refusal — otherwise the boundary just moved rather than closed.
+        let (attacker_port, attacker_log) =
+            spawn_recording_server("video/mp2t", b"stolen".to_vec());
+        let (origin_port, _) = spawn_recording_server("video/mp2t", b"segment-bytes".to_vec());
+        let origin = format!("http://127.0.0.1:{origin_port}/live/index.m3u8");
+        let server = spawn_test_server_with_proxy(
+            Some("t0ken"),
+            Some(session_params_for(&origin, 0, "t0ken")),
+        );
+
+        for (remote, extension) in [
+            (
+                format!("http://127.0.0.1:{attacker_port}/steal.ts"),
+                Some("ts"),
+            ),
+            (format!("http://127.0.0.1:{attacker_port}/steal.key"), None),
+        ] {
+            let response = proxy_resource_request(server.port, "t0ken", &remote, extension, "");
+            assert!(
+                response.starts_with("HTTP/1.1 403"),
+                "{remote} must be refused: {response}"
+            );
+        }
+
+        thread::sleep(Duration::from_millis(200));
+        assert!(
+            attacker_log.lock().expect("log").is_empty(),
+            "the proxy connected to the attacker's host — the session cookie \
+             would have gone with it"
+        );
+    }
+
+    #[test]
+    fn a_resource_redirect_off_the_session_origin_is_not_followed() {
+        let internal = TcpListener::bind("127.0.0.1:0").expect("internal service");
+        internal.set_nonblocking(true).expect("nonblocking");
+        let internal_port = internal.local_addr().expect("addr").port();
+
+        let redirector = TcpListener::bind("127.0.0.1:0").expect("redirector");
+        let redirector_port = redirector.local_addr().expect("addr").port();
+        thread::spawn(move || {
+            for incoming in redirector.incoming() {
+                let Ok(mut stream) = incoming else { break };
+                let mut scratch = [0u8; 1024];
+                let _ = stream.read(&mut scratch);
+                let _ = stream.write_all(
+                    format!(
+                        "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{internal_port}/secret\r\nContent-Length: 0\r\n\r\n"
+                    )
+                    .as_bytes(),
+                );
+            }
+        });
+
+        let origin = format!("http://127.0.0.1:{redirector_port}/live/index.m3u8");
+        let server = spawn_test_server_with_proxy(
+            Some("t0ken"),
+            Some(session_params_for(&origin, 0, "t0ken")),
+        );
+        let remote = format!("http://127.0.0.1:{redirector_port}/live/seg0.ts");
+        let response = proxy_resource_request(server.port, "t0ken", &remote, Some("ts"), "");
+
+        assert!(
+            response.starts_with("HTTP/1.1 502"),
+            "a redirect off the session's origin must fail, not be followed: {response}"
+        );
+        thread::sleep(Duration::from_millis(200));
+        assert!(
+            internal.accept().is_err(),
+            "the redirect target was fetched — this is the SSRF the origin \
+             check exists to close"
+        );
+    }
+
+    #[test]
+    fn a_range_request_is_forwarded_and_answered_as_partial_content() {
+        // Byte-range playlists address one file by offset. The range has to
+        // reach the origin, and its answer has to reach the player intact.
+        let (origin_port, origin_log) =
+            spawn_recording_server("video/mp2t", b"segment-bytes".to_vec());
+        let origin = format!("http://127.0.0.1:{origin_port}/live/index.m3u8");
+        let server = spawn_test_server_with_proxy(
+            Some("t0ken"),
+            Some(session_params_for(&origin, 0, "t0ken")),
+        );
+
+        let remote = format!("http://127.0.0.1:{origin_port}/live/all.ts");
+        let response = proxy_resource_request(
+            server.port,
+            "t0ken",
+            &remote,
+            Some("ts"),
+            "Range: bytes=0-3\r\n",
+        );
+
+        assert!(
+            response.starts_with("HTTP/1.1 206"),
+            "expected a partial response: {response}"
+        );
+        assert!(
+            response.contains("Content-Range: bytes 0-3/13"),
+            "the origin's Content-Range must reach the player: {response}"
+        );
+        assert!(
+            response.ends_with("segm"),
+            "only the range's bytes: {response}"
+        );
+
+        let recorded = origin_log.lock().expect("log").clone();
+        assert_eq!(
+            recorded[0].header("range"),
+            Some("bytes=0-3"),
+            "the range must be answered by the origin, not locally"
+        );
     }
 
     #[test]

@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 use crate::commands::blocking;
-use crate::commands::live::LiveStreamManager;
 use crate::db::{DuckDb, SqliteDb};
 use crate::error::{AppError, AppResult};
 use crate::models::{CreateProjectInput, Project};
@@ -169,7 +168,7 @@ pub async fn open_project(app: tauri::AppHandle, project_dir: String) -> AppResu
         open_project_blocking(
             &app.state::<DuckDb>(),
             &app.state::<SqliteDb>(),
-            &app.state::<LiveStreamManager>(),
+            app,
             project_dir,
         )
     })
@@ -209,7 +208,7 @@ pub async fn open_project(app: tauri::AppHandle, project_dir: String) -> AppResu
 fn open_project_blocking(
     duckdb: &DuckDb,
     sqlite: &SqliteDb,
-    live: &LiveStreamManager,
+    app: &AppHandle,
     project_dir: String,
 ) -> AppResult<Project> {
     let project_dir = validate_path(&project_dir)?;
@@ -227,7 +226,11 @@ fn open_project_blocking(
     // to a stale HLS temp dir. `force_stop` writes 'q' to FFmpeg first
     // (graceful), then SIGKILLs, and finalizes the MP4 — so on re-open
     // the file is a moov-at-front standard MP4 WebKit can play.
-    live.force_stop();
+    //
+    // Both pipelines, not just the capture: the same stale frontend state
+    // leaves a network preview running, and that one holds its FFmpeg child,
+    // its HLS server thread and its port into the project we are opening.
+    crate::commands::live::stop_all_live_pipelines(app);
 
     // Check for marker file
     let marker_path = project_dir.join(PROJECT_MARKER);
