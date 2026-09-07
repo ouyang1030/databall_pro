@@ -656,15 +656,28 @@ fn route_playlist_uri(
 /// Locate the value of a tag's `URI="…"` attribute, as `(start, end)` byte
 /// offsets into `tag`.
 ///
-/// Matched only at an attribute boundary (`:` or `,` before it) so an attribute
-/// whose name merely ends in `URI` cannot be mistaken for the real one.
+/// Matched only at an attribute boundary (`:` or `,` before it, whitespace
+/// allowed in between) so an attribute whose name merely ends in `URI` cannot
+/// be mistaken for the real one.
+///
+/// The whitespace is why the boundary is found by trimming rather than by
+/// looking at the single preceding byte. HLS forbids a space after the
+/// separator, but a writer that emits `METHOD=AES-128, URI="key.bin"` anyway
+/// would fail the match, the tag would be left alone, and a relative key URI
+/// would reach the player unresolved — resolved, for a proxied playlist,
+/// against this local server, which is exactly the "127.0.0.1 asked for a key
+/// it does not have" failure this function exists to prevent. Silently, and
+/// only on encrypted streams.
 fn find_uri_attribute_value(tag: &str) -> Option<(usize, usize)> {
     const NEEDLE: &str = "URI=\"";
-    let bytes = tag.as_bytes();
     let mut search = 0;
     while let Some(offset) = tag[search..].find(NEEDLE) {
         let at = search + offset;
-        let at_boundary = at > 0 && matches!(bytes[at - 1], b':' | b',');
+        let at_boundary = tag[..at]
+            .trim_end_matches([' ', '\t'])
+            .as_bytes()
+            .last()
+            .is_some_and(|byte| matches!(byte, b':' | b','));
         let value_start = at + NEEDLE.len();
         if at_boundary {
             let value_end = value_start + tag[value_start..].find('"')?;
@@ -933,6 +946,47 @@ mod tests {
         assert_eq!(
             proxied_remote(media),
             "https://stream.example/live/iframe.m3u8"
+        );
+    }
+
+    #[test]
+    fn a_uri_attribute_is_found_across_the_separators_writers_actually_emit() {
+        // HLS forbids the space, but a writer that emits one anyway used to
+        // fall through the rewrite entirely: the tag was left alone, the
+        // relative key URI reached the player unresolved, and — the playlist
+        // being proxied — it resolved against this local server, which has no
+        // key to give. Silent, and only on encrypted streams.
+        for tag in [
+            "#EXT-X-KEY:METHOD=AES-128,URI=\"key.bin\"",
+            "#EXT-X-KEY:METHOD=AES-128, URI=\"key.bin\"",
+            "#EXT-X-KEY:METHOD=AES-128,\tURI=\"key.bin\"",
+            "#EXT-X-KEY: URI=\"key.bin\"",
+        ] {
+            let playlist = format!("#EXTM3U\n{tag}\n");
+            let rewritten = rewrite_playlist_to_absolute(&playlist, ORIGIN_PLAYLIST, 8080, "tok");
+            let quoted = rewritten
+                .lines()
+                .nth(1)
+                .and_then(|line| line.split('"').nth(1))
+                .unwrap_or_default();
+
+            assert_eq!(
+                proxied_remote(quoted),
+                "https://stream.example/live/key.bin",
+                "{tag}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_attribute_whose_name_merely_ends_in_uri_is_not_the_uri_attribute() {
+        // The reason the match needs a separator before it at all. Trimming
+        // whitespace back to that separator must not turn a name ending in
+        // `URI` into one.
+        let playlist = "#EXTM3U\n#EXT-X-SESSION-DATA:DATA-URI=\"info.json\"\n";
+        assert_eq!(
+            rewrite_playlist_to_absolute(playlist, ORIGIN_PLAYLIST, 8080, "tok"),
+            playlist
         );
     }
 
