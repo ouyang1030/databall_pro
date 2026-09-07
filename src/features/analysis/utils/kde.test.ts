@@ -279,20 +279,17 @@ describe('computeKDE — separable convolution', () => {
     expect(few).toBe(26)
   })
 
-  it('keeps points on the pitch boundary at full weight', () => {
+  it('keeps the players who live on the touchline and the goal line', () => {
     // The grid covers the pitch exactly, so a player on the touchline maps to
-    // `gy === gridH` and a keeper on his line maps to `gridW`. Dropping those
-    // emptied the lines of the players who spend their match on them; before
-    // the border clamp every one of these contributed nothing at all.
-    const onPitch = computeKDE(
-      [{ x: 0, y: 0 }],
-      PITCH_W,
-      PITCH_H,
-      GRID_W,
-      GRID_H,
-      BANDWIDTH
-    )
-
+    // `gx === GRID_W` and a keeper on his line to `gy === GRID_H` — one cell
+    // past the last node the grid samples. They used to be dropped outright,
+    // which emptied the lines of exactly the players who spend the match on
+    // them.
+    //
+    // Not at *full* weight, and they should not be: the nearest sampled node
+    // is a cell away, and the reference form puts `exp(-cell²/2σ²)` there for
+    // that reason. It is 0.88 at this test's coarse 1 m cell and 0.986 on the
+    // dialog's 0.5 m one.
     for (const [label, point] of [
       ['right touchline', { x: PITCH_W / 2, y: 0 }],
       ['bottom goal line', { x: 0, y: -PITCH_H / 2 }],
@@ -305,96 +302,83 @@ describe('computeKDE — separable convolution', () => {
         GRID_H,
         BANDWIDTH
       )
+      const reference = splatKDE([point], BANDWIDTH)
+
       expect(result.max, `${label} contributed nothing`).toBeGreaterThan(0)
-      // Nothing was clamped away, so the point keeps its whole unit of mass.
-      expect(result.max, label).toBeGreaterThanOrEqual(onPitch.max * 0.9)
+      for (let i = 0; i < reference.length; i++) {
+        expect(result.grid[i]!, label).toBeCloseTo(reference[i]!, 10)
+      }
     }
   })
 
-  it('attenuates an off-pitch point by how far outside it is', () => {
-    // Between "dropped" and "full weight on the border" there is the answer
-    // the splatting form gave: the point's own kernel value at the distance
-    // the clamp moved it. Clamping at full weight instead put ~90× too much
-    // on the touchline at the edge of the margin, which invents a hotspot
-    // there — and since the shading is relative to `max`, that also flattens
-    // the real distribution. Off-pitch samples are routine: throw-ins,
-    // calibration drift, the tracker picking up the bench.
+  it('measures an off-pitch point from where it actually is', () => {
+    // Between "dropped" and "clamped onto the border" there is the answer the
+    // splatting form gave: every cell of the pitch gets the point's own kernel
+    // value at the real distance to it.
     //
-    // Measured at the heatmap dialog's own bandwidth (σ = 3 m, its default and
-    // the middle of its slider) over the 1σ / 2σ / 3σ band, because that is the
-    // range where the answer is neither ~1 nor ~0 and a wrong falloff shows.
+    // Depositing on the border and scaling by `exp(-d²/2σ²)` gets the border
+    // cell right and then the convolution spreads that value inward, so a
+    // cell `x` metres inside receives `exp(-d²/2σ²)·exp(-x²/2σ²)` where the
+    // kernel says `exp(-(d+x)²/2σ²)` — 6× too much at d = 8 m, x = 2 m,
+    // σ = 3 m. Depositing into a grid padded by the truncation radius removes
+    // the approximation instead of tightening it, so this compares whole
+    // grids against the reference rather than one ratio.
     //
-    // The ratio is exact rather than approximate: the convolution is
-    // unnormalised with `kernel[0] === 1` and skips out-of-grid taps instead of
-    // clamping them, so a single point's peak equals the weight it deposited,
-    // wherever it landed. The tolerance below is relative and tight for that
-    // reason — an absolute one would let the 3σ case pass at zero.
+    // Off-pitch samples are routine: throw-ins, calibration drift, the
+    // tracker picking up the bench.
     const DIALOG_BANDWIDTH = 3
 
-    const onPitch = computeKDE(
-      [{ x: 0, y: 0 }],
-      PITCH_W,
-      PITCH_H,
-      GRID_W,
-      GRID_H,
-      DIALOG_BANDWIDTH
-    )
-
-    const ratios: number[] = []
-    for (const metresOutside of [3, 6, 9]) {
+    const peaks: number[] = []
+    for (const metresOutside of [2, 4, 6]) {
+      const point = { x: PITCH_W / 2 + metresOutside, y: 0 }
       const result = computeKDE(
-        [{ x: PITCH_W / 2 + metresOutside, y: 0 }],
+        [point],
         PITCH_W,
         PITCH_H,
         GRID_W,
         GRID_H,
         DIALOG_BANDWIDTH
       )
+      const reference = splatKDE([point], DIALOG_BANDWIDTH)
 
-      const expected = Math.exp(
-        -(metresOutside * metresOutside) /
-          (2 * DIALOG_BANDWIDTH * DIALOG_BANDWIDTH)
-      )
-      const ratio = result.max / onPitch.max
-      ratios.push(ratio)
-
-      expect(ratio, `${metresOutside} m outside`).toBeGreaterThan(0)
-      expect(
-        Math.abs(ratio - expected) / expected,
-        `${metresOutside} m outside: expected ≈${expected.toFixed(4)} of an on-pitch point, got ${ratio.toFixed(4)}`
-      ).toBeLessThan(0.01)
+      expect(result.max, `${metresOutside} m outside`).toBeGreaterThan(0)
+      for (let i = 0; i < reference.length; i++) {
+        expect(result.grid[i]!, `${metresOutside} m outside`).toBeCloseTo(
+          reference[i]!,
+          10
+        )
+      }
+      peaks.push(result.max)
     }
 
-    // Falloff, not just three independent values: a constant or rising
-    // sequence would satisfy every check above taken one at a time.
-    expect(ratios[0]!).toBeGreaterThan(ratios[1]!)
-    expect(ratios[1]!).toBeGreaterThan(ratios[2]!)
+    // Falloff, not just three values that each match: a constant sequence
+    // would satisfy every check above taken one at a time.
+    expect(peaks[0]!).toBeGreaterThan(peaks[1]!)
+    expect(peaks[1]!).toBeGreaterThan(peaks[2]!)
   })
 
   it('combines the two axes by euclidean distance for a corner point', () => {
-    // A point outside on both axes is 5 m away, not 4 (the larger axis) and
-    // not 7 (their sum). Only the euclidean combination of `outsideX` and
-    // `outsideY` gives the kernel its circular shape past the corner.
+    // A point outside on both axes is `sqrt(dx² + dy²)` from a cell, not the
+    // larger of the two and not their sum. Only the euclidean combination
+    // gives the kernel its circular shape past the corner, and the reference
+    // form — which evaluates the 2D kernel per cell — is what says so.
     const DIALOG_BANDWIDTH = 3
-    const onPitch = computeKDE(
-      [{ x: 0, y: 0 }],
-      PITCH_W,
-      PITCH_H,
-      GRID_W,
-      GRID_H,
-      DIALOG_BANDWIDTH
-    )
-    const corner = computeKDE(
-      [{ x: PITCH_W / 2 + 3, y: -(PITCH_H / 2 + 4) }],
-      PITCH_W,
-      PITCH_H,
-      GRID_W,
-      GRID_H,
-      DIALOG_BANDWIDTH
-    )
+    const corner = { x: PITCH_W / 2 + 3, y: -(PITCH_H / 2 + 4) }
 
-    const expected = Math.exp(-25 / (2 * DIALOG_BANDWIDTH * DIALOG_BANDWIDTH))
-    expect(corner.max / onPitch.max).toBeCloseTo(expected, 4)
+    const result = computeKDE(
+      [corner],
+      PITCH_W,
+      PITCH_H,
+      GRID_W,
+      GRID_H,
+      DIALOG_BANDWIDTH
+    )
+    const reference = splatKDE([corner], DIALOG_BANDWIDTH)
+
+    expect(result.max).toBeGreaterThan(0)
+    for (let i = 0; i < reference.length; i++) {
+      expect(result.grid[i]!).toBeCloseTo(reference[i]!, 10)
+    }
   })
 
   it('drops points beyond the kernel reach instead of stacking them on the border', () => {

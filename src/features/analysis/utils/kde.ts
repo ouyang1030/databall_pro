@@ -127,36 +127,47 @@ export function computeKDE(
   const cellW = pitchW / gridW
   const cellH = pitchH / gridH
 
-  // ── 1. Deposit the points ────────────────────────────────────────────────
+  // The grid the deposit and the convolution work on is the output grid plus
+  // one truncation radius of margin on every side.
+  //
+  // Without the margin an off-pitch point has nowhere to land. Clamping it
+  // onto the border cell and scaling it by `exp(-d²/2σ²)` gets that one cell
+  // right, but the convolution then spreads it *inward from the border*, so a
+  // cell `x` metres inside receives `exp(-d²/2σ²)·exp(-x²/2σ²)` where the
+  // kernel says `exp(-(d+x)²/2σ²)` — an overestimate of `exp(dx/σ²)`, about
+  // 6× at d = 8 m, x = 2 m, σ = 3 m. That inflates near-touchline mass for
+  // exactly the samples already least trustworthy (calibration drift, the
+  // tracker picking up the bench), and since the shading is relative to `max`
+  // it flattens the real distribution everywhere else.
+  //
+  // With the margin the point is deposited where it actually is and the
+  // convolution measures the real distance, which is what the splatting form
+  // this replaced computed per cell. Cropping the pitch back out at the end
+  // drops the mass that fell outside it, as that form also did.
+  //
+  // It costs the margin's area — 246 × 172 instead of 210 × 136 on the
+  // heatmap dialog's geometry at σ = 3 m, so ~1.5× the convolution work,
+  // still an order of magnitude under the splatting form.
+  const padCols =
+    bandwidth > 0 ? Math.ceil((KERNEL_SIGMAS * bandwidth) / cellW) : 0
+  const padRows =
+    bandwidth > 0 ? Math.ceil((KERNEL_SIGMAS * bandwidth) / cellH) : 0
+  const workW = gridW + 2 * padCols
+  const workH = gridH + 2 * padRows
+  // With no kernel there is no margin, and the output grid is the work grid.
+  const work =
+    padCols === 0 && padRows === 0 ? grid : new Float64Array(workW * workH)
+
+  // ── 1. Deposit the points ───────────────────────────────────
   //
   // Bilinear rather than nearest-cell: at the dialog's 0.5 m cell a whole
   // point snapped to the nearest centre would move by up to 0.25 m, and the
   // whole reason to keep sub-cell precision is that the convolution below
   // cannot recover it.
   //
-  // Off-grid points are clamped onto the border rather than dropped. The grid
-  // covers the pitch exactly, and tracking data goes outside it routinely —
-  // throw-ins, a keeper behind his line, projection noise. Measured before
-  // this clamp: a point on the right edge, one on the bottom edge, one a
-  // metre outside the touchline and a keeper two metres behind the goal line
-  // *all* contributed nothing at all, so the touchlines and goal lines were
-  // systematically empty of exactly the players who live there. The splatting
-  // form this replaced clamped its box to the grid and still deposited on the
-  // border cells.
-  //
-  // The clamp carries the point's weight, not a full unit: an off-grid point
-  // deposits `exp(-d²/2σ²)` for the distance `d` the clamp moved it. The
-  // splatting form computed that same factor per cell, from the point's true
-  // position, so a sample 8 m outside reached the touchline cell at ~0.03 —
-  // whereas clamping it at full weight would put 1 there, ~90× too much at
-  // the edge of the margin. Off-pitch samples are not rare (calibration
-  // drift, the tracker picking up the bench), and because the shading is
-  // relative to `max`, a false touchline hotspot also flattens the real
-  // distribution.
-  //
-  // Past the kernel's own reach the point is dropped, which is also what the
-  // splatting form did: beyond 3σ outside, its contribution to any in-grid
-  // cell was already negligible.
+  // Past the kernel's own reach the point is dropped, which is what the
+  // splatting form did too: beyond 3σ outside, its contribution to any cell
+  // of the pitch was already negligible.
   //
   // The comparison carries an epsilon because a point sitting exactly on the
   // truncation radius is otherwise decided by float noise, and the noise goes
@@ -169,7 +180,6 @@ export function computeKDE(
     bandwidth > 0 ? (KERNEL_SIGMAS * bandwidth) / cellW + MARGIN_EPSILON : 0
   const marginRows =
     bandwidth > 0 ? (KERNEL_SIGMAS * bandwidth) / cellH + MARGIN_EPSILON : 0
-  const twoSigmaSq = 2 * bandwidth * bandwidth
 
   for (const pt of points) {
     // Pitch coords: X ∈ [-pitchW/2, pitchW/2], Y ∈ [-pitchH/2, pitchH/2]
@@ -185,36 +195,29 @@ export function computeKDE(
       continue
     }
 
-    // How far outside the grid the point sits, in metres, along each axis.
-    // Zero for anything on or inside the border, so an on-pitch point still
-    // deposits its full unit of mass.
-    const outsideX = (gx - Math.min(Math.max(gx, 0), gridW)) * cellW
-    const outsideY = (gy - Math.min(Math.max(gy, 0), gridH)) * cellH
-    const clampedDist2 = outsideX * outsideX + outsideY * outsideY
-    const weight =
-      clampedDist2 > 0 && twoSigmaSq > 0
-        ? Math.exp(-clampedDist2 / twoSigmaSq)
-        : 1
-
-    const col = Math.floor(gx)
-    const row = Math.floor(gy)
-    const fx = gx - col
-    const fy = gy - row
+    const px = gx + padCols
+    const py = gy + padRows
+    const col = Math.floor(px)
+    const row = Math.floor(py)
+    const fx = px - col
+    const fy = py - row
 
     for (const [rawRow, wr] of [
       [row, 1 - fy],
       [row + 1, fy],
     ] as const) {
       if (wr === 0) continue
-      const r = Math.min(Math.max(rawRow, 0), gridH - 1)
+      // The margin is a whole number of cells and the gate above is one
+      // epsilon wider, so a tap can only fall outside on that boundary.
+      const r = Math.min(Math.max(rawRow, 0), workH - 1)
       for (const [rawCol, wc] of [
         [col, 1 - fx],
         [col + 1, fx],
       ] as const) {
         if (wc === 0) continue
-        const c = Math.min(Math.max(rawCol, 0), gridW - 1)
-        const idx = r * gridW + c
-        grid[idx] = (grid[idx] ?? 0) + weight * wr * wc
+        const c = Math.min(Math.max(rawCol, 0), workW - 1)
+        const idx = r * workW + c
+        work[idx] = (work[idx] ?? 0) + wr * wc
       }
     }
   }
@@ -227,28 +230,37 @@ export function computeKDE(
     return { grid, max, width: gridW, height: gridH }
   }
 
-  // ── 2. Convolve, once per axis ───────────────────────────────────────────
-  const scratch = new Float64Array(gridW * gridH)
+  // ── 2. Convolve, once per axis ──────────────────────────────
+  const scratch = new Float64Array(workW * workH)
 
   convolveAxis(
-    grid,
+    work,
     scratch,
-    gridW,
-    gridH,
+    workW,
+    workH,
     gaussianKernel1D(bandwidth, cellW),
     'x'
   )
   convolveAxis(
     scratch,
-    grid,
-    gridW,
-    gridH,
+    work,
+    workW,
+    workH,
     gaussianKernel1D(bandwidth, cellH),
     'y'
   )
 
+  // ── 3. Crop the pitch back out of the padded grid ─────────────────
   let max = 0
-  for (const value of grid) if (value > max) max = value
+  for (let row = 0; row < gridH; row++) {
+    const from = (row + padRows) * workW + padCols
+    const to = row * gridW
+    for (let col = 0; col < gridW; col++) {
+      const value = work[from + col] ?? 0
+      grid[to + col] = value
+      if (value > max) max = value
+    }
+  }
 
   return { grid, max, width: gridW, height: gridH }
 }
