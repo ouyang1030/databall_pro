@@ -52,11 +52,6 @@ vi.mock('@/lib/tauri-bindings', () => ({
     sendNativeNotification: vi
       .fn()
       .mockResolvedValue({ status: 'ok', data: null }),
-    saveEmergencyData: vi.fn().mockResolvedValue({ status: 'ok', data: null }),
-    loadEmergencyData: vi.fn().mockResolvedValue({ status: 'ok', data: null }),
-    cleanupOldRecoveryFiles: vi
-      .fn()
-      .mockResolvedValue({ status: 'ok', data: 0 }),
   },
 }))
 ```
@@ -126,7 +121,7 @@ test('component with query', () => {
 
 ```typescript
 import { renderHook, act } from '@testing-library/react'
-import { useUIStore } from '@/store/ui-store'
+import { useUIStore } from '@/shared/stores/uiStore'
 
 test('toggles sidebar visibility', () => {
   const { result } = renderHook(() => useUIStore())

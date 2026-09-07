@@ -244,7 +244,7 @@ src/lib/
 
 ### serde_json::Value becomes JsonValue/unknown
 
-Commands using `serde_json::Value` (like `saveEmergencyData`) have `JsonValue` typed parameters:
+A command taking `serde_json::Value` gets `JsonValue`-typed parameters:
 
 ```typescript
 type JsonValue =
@@ -259,7 +259,7 @@ type JsonValue =
 Cast when needed:
 
 ```typescript
-await commands.saveEmergencyData(filename, data as JsonValue)
+await commands.someCommandTakingJson(data as JsonValue)
 ```
 
 ### Bindings generated at runtime
@@ -302,25 +302,32 @@ Epic 4 introduces a Python sidecar foundation for AI tracking. Commands live in
 | `startAiTracking`     | Validate video path, enqueue job, start sidecar |
 | `cancelAiTracking`    | Cancel queued/running sidecar job               |
 | `listAiTrackingQueue` | Inspect active + pending FIFO jobs              |
-| `detectSceneCuts`     | Request scene-cut scan over IPC, await result   |
 
 ### AI tracking pipeline events (Sprint 3)
 
 Once `startAiTracking` returns successfully, the Rust consumer task forwards
 sidecar messages as Tauri events the frontend can `listen()` to:
 
-| Event                  | Payload (camelCase JSON)                        |
-| ---------------------- | ----------------------------------------------- |
-| `tracking-frame`       | `TrackedFrame { frameIdx, tsMs, detections[] }` |
-| `ai-tracking-progress` | `{ jobId, currentFrame, totalFrames }`          |
-| `ai-tracking-complete` | `{ jobId, totalFrames }`                        |
-| `ai-tracking-error`    | `{ jobId, message, recoverable }`               |
+| Event                  | Payload (camelCase JSON)               |
+| ---------------------- | -------------------------------------- |
+| `tracking-frame-batch` | `{ frames: TrackedFrame[] }`           |
+| `ai-tracking-progress` | `{ jobId, currentFrame, totalFrames }` |
+| `ai-tracking-complete` | `{ jobId, totalFrames }`               |
+| `ai-tracking-error`    | `{ jobId, message, recoverable }`      |
 
-`tracking-frame` is the hot path — emitted once per processed frame. The
-existing `useDetectionFrames` hook buffers these in a ref-managed sorted
-array and answers `getFrameAt(timeSec)` via binary search; it accepts an
-optional `sourceVideoSize` so wire pixel bboxes can be normalized to `[0,1]`
-to match the existing `DetectionFrame` contract.
+`tracking-frame-batch` is the hot path, and it carries a whole batch: the
+pipeline produces and persists frames in batches of `CHECKPOINT_BATCH_SIZE`,
+and one event per frame meant ~135,000 serialized IPC messages for a
+90-minute match at 25 fps, each waking every open window to run the same
+scope check and discard the payload. `useDetectionFrames` merges every frame
+of the batch into a ref-managed sorted array — refreshing its buffer once per
+batch, not once per frame — and answers `getFrameAt(timeSec)` via binary
+search; it accepts an optional `sourceVideoSize` so wire pixel bboxes can be
+normalized to `[0,1]` to match the existing `DetectionFrame` contract.
+
+The event name lives in `TRACKING_FRAME_BATCH_EVENT` (`commands/ai_tracking.rs`)
+and nothing but the string connects it to the hook, so a Rust-side test asserts
+`useDetectionFrames.ts` still listens for it.
 
 ### AI tracking smoothing (Sprint 4)
 
@@ -380,15 +387,12 @@ under `src-tauri/resources/models/` and resolved by `commands::model_paths`
 (override with the `DATABALLPRO_AI_DETECTOR_MODEL` / `DATABALLPRO_AI_PITCH_MODEL`
 env vars for QA).
 
-| Command                   | Parameters                            | Returns                          | Description         |
-| ------------------------- | ------------------------------------- | -------------------------------- | ------------------- |
-| `greet`                   | `name: string`                        | `string`                         | Simple greeting     |
-| `loadPreferences`         | none                                  | `Result<AppPreferences, string>` | Load preferences    |
-| `savePreferences`         | `preferences: AppPreferences`         | `Result<null, string>`           | Save preferences    |
-| `sendNativeNotification`  | `title: string, body: string \| null` | `Result<null, string>`           | System notification |
-| `saveEmergencyData`       | `filename: string, data: JsonValue`   | `Result<null, string>`           | Save recovery data  |
-| `loadEmergencyData`       | `filename: string`                    | `Result<JsonValue, string>`      | Load recovery data  |
-| `cleanupOldRecoveryFiles` | none                                  | `Result<number, string>`         | Cleanup old files   |
+| Command                  | Parameters                            | Returns                          | Description         |
+| ------------------------ | ------------------------------------- | -------------------------------- | ------------------- |
+| `greet`                  | `name: string`                        | `string`                         | Simple greeting     |
+| `loadPreferences`        | none                                  | `Result<AppPreferences, string>` | Load preferences    |
+| `savePreferences`        | `preferences: AppPreferences`         | `Result<null, string>`           | Save preferences    |
+| `sendNativeNotification` | `title: string, body: string \| null` | `Result<null, string>`           | System notification |
 
 ## Dependencies
 

@@ -45,30 +45,6 @@ async sendNativeNotification(title: string, body: string | null) : Promise<Resul
 }
 },
 /**
- * Saves emergency data to a JSON file for later recovery.
- * Validates filename and enforces a 10MB size limit.
- */
-async saveEmergencyData(filename: string, data: JsonValue) : Promise<Result<null, RecoveryError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("save_emergency_data", { filename, data }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-/**
- * Removes recovery files older than 7 days.
- * Returns the count of removed files.
- */
-async cleanupOldRecoveryFiles() : Promise<Result<number, RecoveryError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("cleanup_old_recovery_files") };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-/**
  * Dismisses the quick pane window.
  * On macOS, resigns key window status before hiding to avoid activating main window.
  */
@@ -1149,7 +1125,6 @@ count: number;
 ptsMs: number[] }
 export type GapInterval = { start: number; end: number; gap_type: string }
 export type JobStatus = "queued" | "running" | "cancelled"
-export type JsonValue = null | boolean | number | string | JsonValue[] | Partial<{ [key in string]: JsonValue }>
 /**
  * Result returned when a live capture session starts successfully
  */
@@ -1291,30 +1266,6 @@ needsGeneration: boolean;
  */
 sourceIsSmall: boolean }
 export type QueuedJob = { jobId: string; projectId: string; videoId: string; videoPath: string; calibrationId: string; frameSkip: number; windowLabel: string; queuedAt: string; status: JobStatus }
-/**
- * Error types for recovery operations (typed for frontend matching)
- */
-export type RecoveryError = 
-/**
- * File does not exist (expected case, not a failure)
- */
-{ type: "FileNotFound" } | 
-/**
- * Filename validation failed
- */
-{ type: "ValidationError"; message: string } | 
-/**
- * Data exceeds size limit
- */
-{ type: "DataTooLarge"; max_bytes: number } | 
-/**
- * File system read/write error
- */
-{ type: "IoError"; message: string } | 
-/**
- * JSON serialization/deserialization error
- */
-{ type: "ParseError"; message: string }
 export type StartAITrackingRequest = { jobId: string; projectId: string; videoId: string; videoPath: string; calibrationId: string; frameSkip: number }
 export type StoredVfxEffect = { id: string; 
 /**

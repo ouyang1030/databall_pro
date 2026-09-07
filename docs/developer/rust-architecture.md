@@ -37,7 +37,6 @@ src-tauri/src/
 │   ├── preferences.rs
 │   ├── project.rs
 │   ├── quick_pane.rs
-│   ├── recovery.rs
 │   ├── scope.rs         # runtime asset/fs scope grants
 │   ├── tracking.rs
 │   ├── vfx.rs

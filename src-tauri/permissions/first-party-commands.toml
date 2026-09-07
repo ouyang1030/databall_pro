@@ -37,8 +37,6 @@ commands.allow = [
   "load_preferences",
   "save_preferences",
   "send_native_notification",
-  "save_emergency_data",
-  "cleanup_old_recovery_files",
   "dismiss_quick_pane",
   "create_project",
   "open_project",

@@ -86,7 +86,6 @@ vi.mock('@/lib/tauri-bindings', () => ({
     sendNativeNotification: vi
       .fn()
       .mockResolvedValue({ status: 'ok', data: null }),
-    saveEmergencyData: vi.fn().mockResolvedValue({ status: 'ok', data: null }),
     loadImportedTrackingData: vi
       .fn()
       .mockResolvedValue({ status: 'ok', data: [] }),

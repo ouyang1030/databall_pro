@@ -23,7 +23,6 @@ export type {
   UpdateAnnotation,
   AppPreferences,
   AppError,
-  RecoveryError,
   StartAITrackingRequest,
   QueuedJob,
   JobStatus,

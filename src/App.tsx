@@ -3,7 +3,6 @@ import { initializeCommandSystem } from './lib/commands'
 import { buildAppMenu, setupMenuLanguageListener } from './lib/menu'
 import { initializeLanguage } from './i18n/language-init'
 import { logger } from './lib/logger'
-import { cleanupOldFiles } from './lib/recovery'
 import { commands } from './lib/tauri-bindings'
 import { queryClient } from './lib/query-client'
 import { preferencesQueryOptions } from './services/preferences'
@@ -263,11 +262,6 @@ function App() {
     }
 
     initLanguageAndMenu()
-
-    // Clean up old recovery files on startup
-    cleanupOldFiles().catch(error => {
-      logger.warn('Failed to cleanup old recovery files', { error })
-    })
 
     logger.info('App environment', {
       isDev: import.meta.env.DEV,

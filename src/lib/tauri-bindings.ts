@@ -22,7 +22,6 @@ export type {
   AppPreferences,
   CameraDevice,
   CaptureSource,
-  JsonValue,
   LiveCaptureSession,
   NetworkPreviewSession,
   ProviderBundlePreflight,
@@ -31,5 +30,4 @@ export type {
   ProviderImportDiagnostics,
   ProviderImportOverrides,
   ProviderQualityReport,
-  RecoveryError,
 } from './bindings'

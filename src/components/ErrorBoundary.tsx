@@ -1,5 +1,4 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react'
-import { saveCrashState } from '@/lib/recovery'
 import { logger } from '@/lib/logger'
 
 interface Props {
@@ -13,10 +12,13 @@ interface State {
 }
 
 /**
- * Simple error boundary that saves app state before crashes
+ * Simple error boundary that records a crash and shows a user-friendly error
+ * message instead of a blank screen.
  *
- * Automatically saves crash data to recovery files for debugging
- * Shows a user-friendly error message instead of a blank screen
+ * The crash goes to `logger.error`, which forwards to the platform log file in
+ * release builds — the file a user can send in for diagnosis. It used to also
+ * write a JSON file under `recovery/`, but nothing ever read those back, so
+ * the log is now the single record and it carries the same fields.
  */
 export class ErrorBoundary extends Component<Props, State> {
   constructor(props: Props) {
@@ -33,39 +35,16 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   override componentDidCatch(error: Error, errorInfo: ErrorInfo) {
+    // Everything the deleted recovery file used to carry: which window it was,
+    // where the throw came from, and which component subtree unmounted with it.
     logger.error('Application crashed', {
       error: error.message,
-      stack: error.stack,
+      stack: error.stack ?? 'No stack trace available',
+      componentStack: errorInfo.componentStack ?? undefined,
+      url: window.location.href,
     })
 
     this.setState({ errorInfo })
-
-    // Save crash state asynchronously (don't block error UI)
-    this.saveCrashData(error, errorInfo)
-  }
-
-  private async saveCrashData(error: Error, errorInfo: ErrorInfo) {
-    try {
-      // Get basic app state - extend this based on your app's needs
-      const appState = {
-        url: window.location.href,
-        userAgent: navigator.userAgent,
-        timestamp: new Date().toISOString(),
-        // Add more app state here as needed:
-        // currentUser: getCurrentUser(),
-        // activeFeatures: getActiveFeatures(),
-        // etc.
-      }
-
-      await saveCrashState(appState, {
-        error: error.message,
-        stack: error.stack || 'No stack trace available',
-        componentStack: errorInfo.componentStack || undefined,
-      })
-    } catch (saveError) {
-      // Don't throw from error boundary - just log
-      logger.error('Failed to save crash data', { saveError })
-    }
   }
 
   private handleReload = () => {
