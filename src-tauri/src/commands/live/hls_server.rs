@@ -83,7 +83,22 @@ impl ProxyParams {
     }
 }
 
-/// How long a single proxied fetch may take before it is abandoned.
+/// How long a proxied fetch may go without producing anything.
+///
+/// Worth stating precisely, because the obvious reading is wrong and this
+/// client now carries every segment rather than the odd few-kB playlist. On
+/// the *blocking* client this is not a deadline for the whole transfer:
+/// `ClientBuilder::timeout` is applied to the request-and-headers phase, and
+/// then again to each `read` of the body — `impl Read for Response` wraps
+/// every call in `wait::timeout(.., self.timeout)` (reqwest 0.12.28,
+/// `blocking/response.rs`). A multi-megabyte segment on a slow link is
+/// therefore not cut off for being slow, only for going this long without
+/// delivering a byte, which is a dead transfer rather than a congested one.
+///
+/// That distinction matters here: `serve_proxy_resource` has already sent the
+/// origin's `Content-Length` by the time the body starts, so an abandoned
+/// transfer reaches the player as a truncated file, not as an error it can
+/// retry.
 const PROXY_FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Why a proxied fetch did not produce a response.
@@ -496,7 +511,13 @@ fn serve_proxy_resource(
     }
     // Streamed, never buffered: a segment is megabytes and there is one of them
     // per second per session.
-    if let Err(error) = std::io::copy(&mut response, stream) {
+    //
+    // Through `http::copy_while_progressing` rather than `std::io::copy`,
+    // because this writes to a socket `http::serve` has given a send timeout:
+    // `copy` reports the first timed-out write as an error and the body ends
+    // short of the `Content-Length` just promised — the exact failure the
+    // progress budget exists to prevent on the file-serving path.
+    if let Err(error) = http::copy_while_progressing(&mut response, stream) {
         log::debug!("HLS proxy resource stream ended early: {error}");
     }
 }

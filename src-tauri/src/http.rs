@@ -303,19 +303,31 @@ pub fn serve_file(
 /// Copy `remaining` bytes from `file` (already positioned) to `stream`.
 /// Returns early on the first write error, which is the normal case when the
 /// client cancels a request mid-segment.
-fn stream_range(file: &mut File, stream: &mut TcpStream, mut remaining: u64) {
+fn stream_range(file: &mut File, stream: &mut TcpStream, remaining: u64) {
+    let _ = copy_while_progressing(&mut file.take(remaining), stream);
+}
+
+/// Copy everything `source` yields onto `out`, waiting through a peer that has
+/// stopped reading — see [`write_while_progressing`].
+///
+/// `pub(crate)` because the HLS proxy streams a remote response body onto the
+/// same sockets `serve` hands out, carrying the same send timeout: a
+/// `std::io::copy` there ends the body at the first timed-out write, short of
+/// the `Content-Length` already promised. One copy loop, so the two paths
+/// cannot disagree about what a stalled reader means.
+pub(crate) fn copy_while_progressing<R: Read, W: Write>(
+    source: &mut R,
+    out: &mut W,
+) -> std::io::Result<()> {
     let mut buf = [0u8; STREAM_CHUNK_BYTES];
-    while remaining > 0 {
-        let want = remaining.min(buf.len() as u64) as usize;
-        let read = match file.read(&mut buf[..want]) {
-            Ok(0) => break,
+    loop {
+        let read = match source.read(&mut buf) {
+            Ok(0) => return Ok(()),
             Ok(n) => n,
-            Err(_) => break,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
         };
-        if write_while_progressing(stream, &buf[..read], RESPONSE_IDLE_ATTEMPTS).is_err() {
-            break;
-        }
-        remaining -= read as u64;
+        write_while_progressing(out, &buf[..read], RESPONSE_IDLE_ATTEMPTS)?;
     }
 }
 
@@ -500,6 +512,24 @@ mod tests {
         write_while_progressing(&mut writer, b"video bytes", 10).expect("resumes and completes");
 
         assert_eq!(writer.written, b"video bytes");
+    }
+
+    #[test]
+    fn a_streamed_body_survives_a_pause_in_the_middle_of_it() {
+        // What the proxy's segment path needs and `std::io::copy` cannot do:
+        // the source is read in chunks, and a peer that stalls between two of
+        // them must not end the body short of the Content-Length already sent.
+        let body: Vec<u8> = (0..(STREAM_CHUNK_BYTES * 2 + 17))
+            .map(|i| (i % 251) as u8)
+            .collect();
+        let mut writer = StallingWriter {
+            stalls_left: 2,
+            written: Vec::new(),
+        };
+
+        copy_while_progressing(&mut body.as_slice(), &mut writer).expect("resumes and completes");
+
+        assert_eq!(writer.written, body);
     }
 
     #[test]
