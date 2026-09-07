@@ -42,6 +42,12 @@ export interface KDEResult {
 const KERNEL_SIGMAS = 3
 
 /**
+ * Slack, in grid cells, on the off-grid cutoff so a point landing exactly on
+ * the truncation radius is not decided by floating-point representation.
+ */
+const MARGIN_EPSILON = 1e-9
+
+/**
  * Sampled, unnormalised 1-D Gaussian: `w[i] = exp(-(i·spacing)²/2σ²)` for
  * `i ∈ [-radius, radius]`, returned centred at index `radius`.
  *
@@ -138,12 +144,32 @@ export function computeKDE(
   // form this replaced clamped its box to the grid and still deposited on the
   // border cells.
   //
+  // The clamp carries the point's weight, not a full unit: an off-grid point
+  // deposits `exp(-d²/2σ²)` for the distance `d` the clamp moved it. The
+  // splatting form computed that same factor per cell, from the point's true
+  // position, so a sample 8 m outside reached the touchline cell at ~0.03 —
+  // whereas clamping it at full weight would put 1 there, ~90× too much at
+  // the edge of the margin. Off-pitch samples are not rare (calibration
+  // drift, the tracker picking up the bench), and because the shading is
+  // relative to `max`, a false touchline hotspot also flattens the real
+  // distribution.
+  //
   // Past the kernel's own reach the point is dropped, which is also what the
   // splatting form did: beyond 3σ outside, its contribution to any in-grid
-  // cell was already negligible, and clamping it instead would stack full
-  // weight on the border and invent a hotspot there.
-  const marginCols = bandwidth > 0 ? (KERNEL_SIGMAS * bandwidth) / cellW : 0
-  const marginRows = bandwidth > 0 ? (KERNEL_SIGMAS * bandwidth) / cellH : 0
+  // cell was already negligible.
+  //
+  // The comparison carries an epsilon because a point sitting exactly on the
+  // truncation radius is otherwise decided by float noise, and the noise goes
+  // either way with the grid geometry: at 3 m bandwidth a point exactly 9 m
+  // outside maps to `gx = 109.000000000000014` against a margin of 109 on a
+  // 100 m / 100-cell grid (dropped), and to `227.99999999999997` against 228
+  // on the dialog's 105 m / 210-cell grid (kept). The 1-D kernel keeps its own
+  // tap at ±radius, so the deposit gate keeps the point that lands there too.
+  const marginCols =
+    bandwidth > 0 ? (KERNEL_SIGMAS * bandwidth) / cellW + MARGIN_EPSILON : 0
+  const marginRows =
+    bandwidth > 0 ? (KERNEL_SIGMAS * bandwidth) / cellH + MARGIN_EPSILON : 0
+  const twoSigmaSq = 2 * bandwidth * bandwidth
 
   for (const pt of points) {
     // Pitch coords: X ∈ [-pitchW/2, pitchW/2], Y ∈ [-pitchH/2, pitchH/2]
@@ -158,6 +184,17 @@ export function computeKDE(
     ) {
       continue
     }
+
+    // How far outside the grid the point sits, in metres, along each axis.
+    // Zero for anything on or inside the border, so an on-pitch point still
+    // deposits its full unit of mass.
+    const outsideX = (gx - Math.min(Math.max(gx, 0), gridW)) * cellW
+    const outsideY = (gy - Math.min(Math.max(gy, 0), gridH)) * cellH
+    const clampedDist2 = outsideX * outsideX + outsideY * outsideY
+    const weight =
+      clampedDist2 > 0 && twoSigmaSq > 0
+        ? Math.exp(-clampedDist2 / twoSigmaSq)
+        : 1
 
     const col = Math.floor(gx)
     const row = Math.floor(gy)
@@ -177,7 +214,7 @@ export function computeKDE(
         if (wc === 0) continue
         const c = Math.min(Math.max(rawCol, 0), gridW - 1)
         const idx = r * gridW + c
-        grid[idx] = (grid[idx] ?? 0) + wr * wc
+        grid[idx] = (grid[idx] ?? 0) + weight * wr * wc
       }
     }
   }

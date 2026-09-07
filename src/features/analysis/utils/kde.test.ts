@@ -279,11 +279,11 @@ describe('computeKDE — separable convolution', () => {
     expect(few).toBe(26)
   })
 
-  it('keeps points on and just outside the pitch boundary', () => {
+  it('keeps points on the pitch boundary at full weight', () => {
     // The grid covers the pitch exactly, so a player on the touchline maps to
-    // `gy === gridH` and a keeper behind his line maps past `gridW`. Dropping
-    // those emptied the lines of the players who spend their match on them;
-    // before the border clamp every one of these contributed nothing at all.
+    // `gy === gridH` and a keeper on his line maps to `gridW`. Dropping those
+    // emptied the lines of the players who spend their match on them; before
+    // the border clamp every one of these contributed nothing at all.
     const onPitch = computeKDE(
       [{ x: 0, y: 0 }],
       PITCH_W,
@@ -296,8 +296,6 @@ describe('computeKDE — separable convolution', () => {
     for (const [label, point] of [
       ['right touchline', { x: PITCH_W / 2, y: 0 }],
       ['bottom goal line', { x: 0, y: -PITCH_H / 2 }],
-      ['one metre outside', { x: 0, y: -PITCH_H / 2 - 1 }],
-      ['keeper two metres behind the line', { x: PITCH_W / 2 + 2, y: 0 }],
     ] as const) {
       const result = computeKDE(
         [point],
@@ -308,26 +306,121 @@ describe('computeKDE — separable convolution', () => {
         BANDWIDTH
       )
       expect(result.max, `${label} contributed nothing`).toBeGreaterThan(0)
-      // A border point is spread against the grid edge rather than over a
-      // full neighbourhood, so it peaks higher than one in open play — never
-      // lower, which is the failure mode being guarded.
+      // Nothing was clamped away, so the point keeps its whole unit of mass.
       expect(result.max, label).toBeGreaterThanOrEqual(onPitch.max * 0.9)
     }
   })
 
+  it('attenuates an off-pitch point by how far outside it is', () => {
+    // Between "dropped" and "full weight on the border" there is the answer
+    // the splatting form gave: the point's own kernel value at the distance
+    // the clamp moved it. Clamping at full weight instead put ~90× too much
+    // on the touchline at the edge of the margin, which invents a hotspot
+    // there — and since the shading is relative to `max`, that also flattens
+    // the real distribution. Off-pitch samples are routine: throw-ins,
+    // calibration drift, the tracker picking up the bench.
+    //
+    // Measured at the heatmap dialog's own bandwidth (σ = 3 m, its default and
+    // the middle of its slider) over the 1σ / 2σ / 3σ band, because that is the
+    // range where the answer is neither ~1 nor ~0 and a wrong falloff shows.
+    //
+    // The ratio is exact rather than approximate: the convolution is
+    // unnormalised with `kernel[0] === 1` and skips out-of-grid taps instead of
+    // clamping them, so a single point's peak equals the weight it deposited,
+    // wherever it landed. The tolerance below is relative and tight for that
+    // reason — an absolute one would let the 3σ case pass at zero.
+    const DIALOG_BANDWIDTH = 3
+
+    const onPitch = computeKDE(
+      [{ x: 0, y: 0 }],
+      PITCH_W,
+      PITCH_H,
+      GRID_W,
+      GRID_H,
+      DIALOG_BANDWIDTH
+    )
+
+    const ratios: number[] = []
+    for (const metresOutside of [3, 6, 9]) {
+      const result = computeKDE(
+        [{ x: PITCH_W / 2 + metresOutside, y: 0 }],
+        PITCH_W,
+        PITCH_H,
+        GRID_W,
+        GRID_H,
+        DIALOG_BANDWIDTH
+      )
+
+      const expected = Math.exp(
+        -(metresOutside * metresOutside) /
+          (2 * DIALOG_BANDWIDTH * DIALOG_BANDWIDTH)
+      )
+      const ratio = result.max / onPitch.max
+      ratios.push(ratio)
+
+      expect(ratio, `${metresOutside} m outside`).toBeGreaterThan(0)
+      expect(
+        Math.abs(ratio - expected) / expected,
+        `${metresOutside} m outside: expected ≈${expected.toFixed(4)} of an on-pitch point, got ${ratio.toFixed(4)}`
+      ).toBeLessThan(0.01)
+    }
+
+    // Falloff, not just three independent values: a constant or rising
+    // sequence would satisfy every check above taken one at a time.
+    expect(ratios[0]!).toBeGreaterThan(ratios[1]!)
+    expect(ratios[1]!).toBeGreaterThan(ratios[2]!)
+  })
+
+  it('combines the two axes by euclidean distance for a corner point', () => {
+    // A point outside on both axes is 5 m away, not 4 (the larger axis) and
+    // not 7 (their sum). Only the euclidean combination of `outsideX` and
+    // `outsideY` gives the kernel its circular shape past the corner.
+    const DIALOG_BANDWIDTH = 3
+    const onPitch = computeKDE(
+      [{ x: 0, y: 0 }],
+      PITCH_W,
+      PITCH_H,
+      GRID_W,
+      GRID_H,
+      DIALOG_BANDWIDTH
+    )
+    const corner = computeKDE(
+      [{ x: PITCH_W / 2 + 3, y: -(PITCH_H / 2 + 4) }],
+      PITCH_W,
+      PITCH_H,
+      GRID_W,
+      GRID_H,
+      DIALOG_BANDWIDTH
+    )
+
+    const expected = Math.exp(-25 / (2 * DIALOG_BANDWIDTH * DIALOG_BANDWIDTH))
+    expect(corner.max / onPitch.max).toBeCloseTo(expected, 4)
+  })
+
   it('drops points beyond the kernel reach instead of stacking them on the border', () => {
-    // Clamping without a cutoff would put a point 30 m off the pitch at full
-    // weight on the edge cell and invent a hotspot there. The splatting form
-    // it replaced deposited essentially nothing at that distance.
-    const farOutside = computeKDE(
-      [{ x: PITCH_W / 2 + 30, y: 0 }],
+    // Clamping without a cutoff would put a far-off point at full weight on
+    // the edge cell and invent a hotspot there. The cutoff is the kernel's own
+    // truncation radius (3σ = 6 m at this bandwidth), so the test brackets it
+    // rather than picking a distance any implementation would drop.
+    const justInside = computeKDE(
+      [{ x: PITCH_W / 2 + 5.9, y: 0 }],
       PITCH_W,
       PITCH_H,
       GRID_W,
       GRID_H,
       BANDWIDTH
     )
-    expect(farOutside.max).toBe(0)
+    expect(justInside.max).toBeGreaterThan(0)
+
+    const justOutside = computeKDE(
+      [{ x: PITCH_W / 2 + 6.5, y: 0 }],
+      PITCH_W,
+      PITCH_H,
+      GRID_W,
+      GRID_H,
+      BANDWIDTH
+    )
+    expect(justOutside.max).toBe(0)
   })
 
   it('returns the bare histogram for a non-positive bandwidth', () => {
