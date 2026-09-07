@@ -196,9 +196,58 @@ fn sanitize_for_log(s: &str) -> String {
     s.replace('\r', "\\r").replace('\n', "\\n")
 }
 
+/// Escape a path for the *filename* position of an FFmpeg `tee` slot.
+///
+/// The tee spec is a single argument holding a small language —
+/// `[opts]path|[opts]path` — so the capture destination is interpolated into
+/// syntax rather than passed as an argument of its own. FFmpeg reads each
+/// slot with `av_get_token`, which treats `|` as the slot separator, `\` as
+/// an escape and `'` as a quote. All three are legal in a macOS/Linux
+/// filename and arrive here straight from the user's save dialog.
+///
+/// Measured against the system FFmpeg, asking for `<dir>/a|b.mp4`:
+///
+///   - unescaped → *two* outputs: `<dir>/a`, plus a second file `b.mp4`
+///     written relative to the process CWD. That is the injection — the leaf
+///     of the requested path decides where an extra file lands.
+///   - escaped → one output, `<dir>/a|b.mp4`, as asked.
+///
+/// A lone `'` is the same defect wearing a usability hat: the quote it opens
+/// swallows the `|` that follows, so `O'Brien match.mp4` collapses the MP4
+/// and HLS slots into one nonexistent destination and the capture writes
+/// nothing at all. Measured the same way — no files, no error the user sees.
+///
+/// Escaping rather than rejecting, because each of these is a name a user may
+/// legitimately type. `[` and `]` need no handling: tee reads an option block
+/// only at the *start* of a slot, and this path always follows `[f=mp4]`.
+pub(super) fn escape_tee_path(path: &str) -> String {
+    // Native separators first. FFmpeg accepts `/` on Windows, and this is the
+    // normalization the pipeline has always shipped; escaping them as `\\`
+    // would work too, but there is no Windows host in the test loop to
+    // re-prove that on. On Unix a `\` is an ordinary filename byte, so it
+    // falls through to the escape below instead of becoming a separator.
+    #[cfg(windows)]
+    let path = &path.replace('\\', "/");
+
+    let mut escaped = String::with_capacity(path.len());
+    for ch in path.chars() {
+        if matches!(ch, '\\' | '\'' | '|') {
+            escaped.push('\\');
+        }
+        escaped.push(ch);
+    }
+    escaped
+}
+
+/// Build FFmpeg's input arguments for a network source.
+///
+/// `headers` is the set the resolver decided this input may carry — see
+/// `ResolvedNetworkSource::ffmpeg_headers`. It is deliberately not the raw
+/// Web Player harvest: this function has no way to know which hosts the input
+/// will end up reaching, so the decision is made before the call.
 pub(super) fn build_network_input_args(
     url: &str,
-    headers: Option<&std::collections::HashMap<String, String>>,
+    headers: &std::collections::HashMap<String, String>,
 ) -> Vec<String> {
     const TIMEOUT_US: &str = "10000000"; // 10 seconds in microseconds
 

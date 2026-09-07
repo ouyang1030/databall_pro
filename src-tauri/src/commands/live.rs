@@ -49,7 +49,9 @@ use devices::resolve_macos_device_index;
 // with no shared state — see live/ffmpeg.rs.  Re-export the symbols the
 // capture/preview flows below call so the import surface stays compact.
 mod ffmpeg;
-use ffmpeg::{build_device_input_args, build_network_input_args, drain_stderr, wait_for_m3u8};
+use ffmpeg::{
+    build_device_input_args, build_network_input_args, drain_stderr, escape_tee_path, wait_for_m3u8,
+};
 // Used by the inline test module to exercise progress-line + segment-
 // readiness helpers without exposing them from the public surface.
 #[cfg(test)]
@@ -714,7 +716,9 @@ fn start_live_capture_inner(
                     cmd.args(["-c:a", "aac", "-b:a", "128k"]);
                 }
                 cmd.arg("-f").arg("tee");
-                let mp4_path = output_path.replace('\\', "/");
+                // Escaped, not interpolated raw: `|` in the destination would
+                // otherwise open a second tee output — see [`escape_tee_path`].
+                let mp4_path = escape_tee_path(&output_path);
                 cmd.arg(format!("[f=mp4]{mp4_path}|{hls_sub_args}"));
             }
             CaptureSource::NetworkStream { .. } => {
@@ -1851,6 +1855,42 @@ mod tests {
             ShutdownResult::Forced,
             false
         ));
+    }
+
+    #[test]
+    fn tee_path_escaping_keeps_the_destination_in_one_slot() {
+        // The injection the escaping exists for: unescaped, FFmpeg reads
+        // `a|b.mp4` as two slots and writes `b.mp4` relative to its CWD.
+        assert_eq!(escape_tee_path("/tmp/a|b.mp4"), r"/tmp/a\|b.mp4");
+        // An apostrophe opens a quote that would swallow the `|` separator
+        // and, with it, the HLS slot — the capture then writes nothing.
+        assert_eq!(escape_tee_path("/tmp/O'Brien.mp4"), r"/tmp/O\'Brien.mp4");
+        // Ordinary names pass through byte for byte: spaces, brackets and
+        // colons are not tee syntax in the filename position.
+        assert_eq!(
+            escape_tee_path("/tmp/[2026] match 1:2.mp4"),
+            "/tmp/[2026] match 1:2.mp4"
+        );
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn tee_path_escaping_preserves_a_unix_backslash() {
+        // A backslash is an ordinary filename byte here and FFmpeg's escape
+        // character there, so it has to survive as `\\` rather than be
+        // rewritten into a separator.
+        assert_eq!(escape_tee_path("/tmp/a\\b.mp4"), r"/tmp/a\\b.mp4");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn tee_path_escaping_normalizes_windows_separators() {
+        // `\` is the separator, not an escape: normalized to `/`, which
+        // FFmpeg accepts, so nothing is left for the escape pass to quote.
+        assert_eq!(
+            escape_tee_path(r"C:\Users\bio\capture.mp4"),
+            "C:/Users/bio/capture.mp4"
+        );
     }
 
     #[test]
