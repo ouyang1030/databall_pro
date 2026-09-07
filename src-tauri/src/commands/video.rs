@@ -168,6 +168,42 @@ pub async fn trim_video(
     Ok(output_path.to_string_lossy().to_string())
 }
 
+/// How long a clip may actually be, given where its source ends.
+///
+/// `run_trim_attempt` validates the encoded duration against what was asked
+/// for and fails the candidate when they disagree, so a request running past
+/// the end of the video would fail every encoder in the ladder and leave the
+/// user with no clip and an "all encoders failed" message. Clamping keeps the
+/// old hand-rolled behaviour — a shorter clip — while still going through the
+/// ladder.
+///
+/// It happens for real: the frame range is converted with the UI's fps, which
+/// can disagree with the container's, and a source can be re-trimmed after its
+/// annotations were coded.
+fn clip_duration_within_source(
+    start_time: f64,
+    duration: f64,
+    source_duration_s: Option<f64>,
+) -> AppResult<f64> {
+    if duration <= 0.0 {
+        return Err(AppError::Validation(
+            "Annotation end frame must come after its start frame".into(),
+        ));
+    }
+    // Unknown duration: ask for what the annotation says and let the ladder
+    // answer. A probe that could not read the source must not block the clip.
+    let Some(source_duration_s) = source_duration_s else {
+        return Ok(duration);
+    };
+    let remaining = source_duration_s - start_time;
+    if remaining <= 0.0 {
+        return Err(AppError::Validation(format!(
+            "Annotation starts at {start_time:.1}s, past the end of a {source_duration_s:.1}s video"
+        )));
+    }
+    Ok(duration.min(remaining))
+}
+
 fn run_trim_attempt(
     ffmpeg: &Path,
     input_path: &Path,
@@ -309,7 +345,14 @@ pub async fn auto_clip_annotation(
     // Convert frames to seconds
     let start_time = start_frame as f64 / fps;
     let end_time = end_frame as f64 / fps;
-    let duration = end_time - start_time;
+    let duration = clip_duration_within_source(
+        start_time,
+        end_time - start_time,
+        crate::inference::video::probe(&ffmpeg, &video_canonical)
+            .ok()
+            .map(|source| source.duration_s)
+            .filter(|seconds| *seconds > 0.0),
+    )?;
 
     // Generate filename: sanitize category and use frame range
     let safe_category = category
@@ -700,6 +743,44 @@ mod tests {
             assert!(candidates.contains(&PathBuf::from("/usr/local/bin/ffmpeg")));
             assert!(candidates.contains(&PathBuf::from("/usr/bin/ffmpeg")));
         }
+    }
+
+    #[test]
+    fn a_clip_running_past_the_end_is_shortened_rather_than_failed() {
+        // The ladder validates the encoded duration against what it was asked
+        // for, so an over-long request fails every candidate and produces no
+        // clip at all. An annotation coded near the end of a match — or one
+        // whose frames were converted with an fps the container disagrees
+        // with — has to still yield the clip it can.
+        let duration = clip_duration_within_source(3595.0, 20.0, Some(3600.0))
+            .expect("a clip that starts inside the video is allowed");
+        assert!(
+            (duration - 5.0).abs() < 1e-9,
+            "expected the request clamped to the 5s that remain, got {duration}"
+        );
+    }
+
+    #[test]
+    fn a_clip_inside_the_source_is_left_alone() {
+        let duration = clip_duration_within_source(10.0, 8.0, Some(3600.0)).expect("in range");
+        assert!((duration - 8.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn an_unprobeable_source_does_not_block_the_clip() {
+        // `probe` returns 0.0 for a duration it could not parse, and that
+        // reaches here as `None`. Refusing then would make an unreadable
+        // container fatal to clip creation, which it never was.
+        let duration = clip_duration_within_source(10.0, 8.0, None).expect("no probe, no veto");
+        assert!((duration - 8.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_clip_starting_past_the_end_is_refused() {
+        // Nothing to encode: every candidate would fail on an empty output,
+        // and "all FFmpeg clip encoders failed" tells the user nothing.
+        assert!(clip_duration_within_source(3700.0, 10.0, Some(3600.0)).is_err());
+        assert!(clip_duration_within_source(0.0, 0.0, Some(3600.0)).is_err());
     }
 
     #[test]
