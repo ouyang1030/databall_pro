@@ -33,14 +33,33 @@ const MAX_REQUEST_HEAD_BYTES: usize = 8192;
 /// How long a client has to finish sending its request head.
 const REQUEST_READ_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// How long a single write to a client may block.
+/// How long a single write to a client may block before we get control back.
 ///
-/// Without this, a client that opens a connection and then stops reading
-/// parks its handler thread inside `write_all` indefinitely, holding an open
-/// file handle — and `serve` spawns a thread per connection, so a handful of
-/// such clients is a slow resource leak. Generous enough that a real player
-/// stalling on a large segment is not cut off.
+/// Without a timeout at all, a client that opens a connection and then stops
+/// reading parks its handler thread inside `write_all` forever, holding an
+/// open file handle — and `serve` spawns a thread per connection, so a handful
+/// of such clients is a slow resource leak.
+///
+/// This is *not* a deadline for the response: a timed-out write is retried,
+/// see [`RESPONSE_IDLE_ATTEMPTS`].
 const RESPONSE_WRITE_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How many consecutive [`RESPONSE_WRITE_TIMEOUT`] stretches with **zero**
+/// bytes accepted before we abandon a response — one hour of a socket that
+/// takes nothing at all.
+///
+/// A blocked write is not the same as a dead client. The webview's `<video>`
+/// stops reading as soon as its buffer is full and applies TCP backpressure
+/// for as long as playback is paused — and pausing for a long time to
+/// annotate a frame is what this app is *for*. Treating one timed-out write
+/// as fatal broke the body against the `Content-Length` we had already
+/// promised: the socket was dropped mid-file and the element had to
+/// re-request to recover.
+///
+/// So progress, not elapsed time, is the signal. Any byte the peer accepts
+/// resets the budget; a peer that has taken nothing for an hour is not a
+/// paused player, and the thread is worth more than the connection.
+const RESPONSE_IDLE_ATTEMPTS: u32 = 120;
 
 /// CORS contract shared by every response, errors included — the webview needs
 /// the headers on failures too, or it reports a CORS violation instead of the
@@ -293,11 +312,61 @@ fn stream_range(file: &mut File, stream: &mut TcpStream, mut remaining: u64) {
             Ok(n) => n,
             Err(_) => break,
         };
-        if stream.write_all(&buf[..read]).is_err() {
+        if write_while_progressing(stream, &buf[..read], RESPONSE_IDLE_ATTEMPTS).is_err() {
             break;
         }
         remaining -= read as u64;
     }
+}
+
+/// Write every byte of `chunk`, waiting through a peer that has stopped
+/// reading for a while.
+///
+/// `write_all` cannot do this: with `SO_SNDTIMEO` set, a peer whose receive
+/// window is full makes it return `TimedOut` and it reports failure without
+/// saying how much it managed — so the caller can neither retry nor resume,
+/// and the only option left is to drop the connection mid-body. Writing in a
+/// loop keeps the position, so a timeout becomes "nothing moved this time"
+/// rather than "this response is over".
+///
+/// Gives up after `idle_attempts` consecutive timeouts with no byte accepted.
+/// A real write error (the peer hung up) still fails immediately.
+fn write_while_progressing<W: Write>(
+    out: &mut W,
+    chunk: &[u8],
+    idle_attempts: u32,
+) -> std::io::Result<()> {
+    use std::io::ErrorKind;
+
+    let mut written = 0;
+    let mut idle = 0;
+    while written < chunk.len() {
+        match out.write(&chunk[written..]) {
+            Ok(0) => {
+                return Err(std::io::Error::new(
+                    ErrorKind::WriteZero,
+                    "peer accepted no bytes",
+                ))
+            }
+            Ok(n) => {
+                written += n;
+                idle = 0;
+            }
+            Err(error)
+                if matches!(error.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock)
+                    || error.kind() == ErrorKind::Interrupted =>
+            {
+                if error.kind() != ErrorKind::Interrupted {
+                    idle += 1;
+                    if idle >= idle_attempts {
+                        return Err(error);
+                    }
+                }
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
 }
 
 /// Parse `bytes=start-end`, rejecting anything that does not name a range
@@ -392,6 +461,96 @@ pub fn serve(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A writer that stalls for a while and then drains, the way a paused
+    /// `<video>` does when its buffer empties and playback resumes.
+    struct StallingWriter {
+        stalls_left: u32,
+        written: Vec<u8>,
+    }
+
+    impl Write for StallingWriter {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            if self.stalls_left > 0 {
+                self.stalls_left -= 1;
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "receive window full",
+                ));
+            }
+            self.written.extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_paused_reader_gets_the_whole_body_once_it_resumes() {
+        // The response promised a Content-Length. Treating the first timed-out
+        // write as fatal sent fewer bytes than that and dropped the socket,
+        // which is what a long pause used to do to the main video.
+        let mut writer = StallingWriter {
+            stalls_left: 3,
+            written: Vec::new(),
+        };
+
+        write_while_progressing(&mut writer, b"video bytes", 10).expect("resumes and completes");
+
+        assert_eq!(writer.written, b"video bytes");
+    }
+
+    #[test]
+    fn a_reader_that_never_resumes_is_abandoned() {
+        // The other half: the handler thread and its file handle must not be
+        // parked forever by a peer that takes nothing at all.
+        let mut writer = StallingWriter {
+            stalls_left: u32::MAX,
+            written: Vec::new(),
+        };
+
+        let error = write_while_progressing(&mut writer, b"video bytes", 4)
+            .expect_err("gives up after the idle budget");
+        assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+        assert!(writer.written.is_empty());
+    }
+
+    #[test]
+    fn a_partial_write_resets_the_idle_budget() {
+        // Progress is the signal, not elapsed time: a slow-but-moving client
+        // must never be cut off, however long the transfer takes.
+        struct DripWriter {
+            written: Vec<u8>,
+            stall_next: bool,
+        }
+        impl Write for DripWriter {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.stall_next = !self.stall_next;
+                if self.stall_next {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        "receive window full",
+                    ));
+                }
+                self.written.push(buf[0]);
+                Ok(1)
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let mut writer = DripWriter {
+            written: Vec::new(),
+            stall_next: false,
+        };
+        // Budget of 2 would be exhausted by the alternating stalls if a byte
+        // moving did not reset it.
+        write_while_progressing(&mut writer, b"abcdefghij", 2).expect("drip-feeds to completion");
+        assert_eq!(writer.written, b"abcdefghij");
+    }
 
     fn parse(head: &str) -> Request {
         Request::parse(head.as_bytes()).expect("request should parse")
