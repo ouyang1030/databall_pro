@@ -145,9 +145,11 @@ export function computeKDE(
   // this replaced computed per cell. Cropping the pitch back out at the end
   // drops the mass that fell outside it, as that form also did.
   //
-  // It costs the margin's area — 246 × 172 instead of 210 × 136 on the
-  // heatmap dialog's geometry at σ = 3 m, so ~1.5× the convolution work,
-  // still an order of magnitude under the splatting form.
+  // It costs the margin's area, and the margin is 3σ wide, so the cost
+  // follows the bandwidth slider: on the heatmap dialog's 210 × 136 grid the
+  // work grid is 246 × 172 at its 3 m default (~1.5×) and 330 × 256 at the
+  // slider's 10 m maximum (~3×). Still an order of magnitude under the
+  // splatting form this replaced, and behind the slider's debounce.
   const padCols =
     bandwidth > 0 ? Math.ceil((KERNEL_SIGMAS * bandwidth) / cellW) : 0
   const padRows =
@@ -202,21 +204,24 @@ export function computeKDE(
     const fx = px - col
     const fy = py - row
 
+    // A tap outside the work grid is dropped, never clamped back onto its
+    // edge. The outermost cell of the margin is the kernel's own reach, so a
+    // share pushed onto it from beyond arrives at the pitch's edge column
+    // weighing `exp(-4.5)` where the kernel says zero — small, but wrong in
+    // the direction that invents a touchline hotspot, which is what the
+    // margin is here to stop. The upper tap of a point in the last cell-wide
+    // band of the gate is exactly that case.
     for (const [rawRow, wr] of [
       [row, 1 - fy],
       [row + 1, fy],
     ] as const) {
-      if (wr === 0) continue
-      // The margin is a whole number of cells and the gate above is one
-      // epsilon wider, so a tap can only fall outside on that boundary.
-      const r = Math.min(Math.max(rawRow, 0), workH - 1)
+      if (wr === 0 || rawRow < 0 || rawRow >= workH) continue
       for (const [rawCol, wc] of [
         [col, 1 - fx],
         [col + 1, fx],
       ] as const) {
-        if (wc === 0) continue
-        const c = Math.min(Math.max(rawCol, 0), workW - 1)
-        const idx = r * workW + c
+        if (wc === 0 || rawCol < 0 || rawCol >= workW) continue
+        const idx = rawRow * workW + rawCol
         work[idx] = (work[idx] ?? 0) + wr * wc
       }
     }

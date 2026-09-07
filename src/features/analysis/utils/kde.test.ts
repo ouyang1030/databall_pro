@@ -381,6 +381,44 @@ describe('computeKDE — separable convolution', () => {
     }
   })
 
+  it('drops the tap that falls past the margin instead of clamping it back', () => {
+    // The last cell-wide band of the acceptance gate is the case the
+    // reference-comparison tests above cannot see: they all use points on
+    // cell centres, where the upper bilinear tap carries zero weight and is
+    // skipped anyway.
+    //
+    // Here it carries 0.4 of the point and lands one cell past the margin.
+    // Clamping it back onto the margin's outermost cell — which sits exactly
+    // the kernel's reach from the pitch — puts the whole unit there instead
+    // of 0.6, and the pitch's edge column then reads 0.0111 where it should
+    // read 0.0067: a touchline hotspot invented out of a point 5.4 m off the
+    // pitch, which is the error the margin exists to remove.
+    const point = { x: PITCH_W / 2 + 5.4, y: 0 }
+    const result = computeKDE(
+      [point],
+      PITCH_W,
+      PITCH_H,
+      GRID_W,
+      GRID_H,
+      BANDWIDTH
+    )
+
+    // 3σ = 6 cells at this geometry, so only the lower tap is still in reach
+    // of the edge column, and it arrives at the kernel's last sampled value.
+    const edge = 25 * GRID_W + (GRID_W - 1)
+    expect(result.grid[edge]!).toBeCloseTo(
+      0.6 * Math.exp(-36 / (2 * BANDWIDTH * BANDWIDTH)),
+      10
+    )
+
+    // And the same answer the reference gives, within the bilinear deposit's
+    // own error — the clamp misses that band by ~4× the tolerance.
+    const reference = splatKDE([point], BANDWIDTH)
+    for (let i = 0; i < reference.length; i++) {
+      expect(Math.abs(result.grid[i]! - reference[i]!)).toBeLessThan(0.003)
+    }
+  })
+
   it('drops points beyond the kernel reach instead of stacking them on the border', () => {
     // Clamping without a cutoff would put a far-off point at full weight on
     // the edge cell and invent a hotspot there. The cutoff is the kernel's own
