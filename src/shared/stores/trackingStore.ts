@@ -16,7 +16,7 @@ import {
   type TrackingFrame,
 } from '@/shared/types'
 import { useProjectStore } from './projectStore'
-import { useUIStore } from '@/store/ui-store'
+import { useUIStore } from '@/shared/stores/uiStore'
 import { getInterpolatedFrame } from '@/features/sync/utils/interpolation'
 import {
   computeFormation,

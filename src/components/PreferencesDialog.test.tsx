@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import { PreferencesDialog } from './PreferencesDialog'
-import { useUIStore } from '@/store/ui-store'
+import { useUIStore } from '@/shared/stores/uiStore'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 vi.mock('@/hooks/use-theme', () => ({

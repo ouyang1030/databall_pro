@@ -2,7 +2,7 @@ import { useEffect } from 'react'
 import { listen } from '@tauri-apps/api/event'
 import { useCommandContext } from './use-command-context'
 import { useKeyboardShortcuts } from './use-keyboard-shortcuts'
-import { useUIStore } from '@/store/ui-store'
+import { useUIStore } from '@/shared/stores/uiStore'
 import { logger } from '@/lib/logger'
 
 /**

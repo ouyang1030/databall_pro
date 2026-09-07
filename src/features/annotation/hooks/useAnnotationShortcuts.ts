@@ -3,7 +3,7 @@ import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
 import { useProjectStore } from '@/shared/stores/projectStore'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
-import { useUIStore } from '@/store/ui-store'
+import { useUIStore } from '@/shared/stores/uiStore'
 import { logger } from '@/lib/logger'
 import { toast } from 'sonner'
 

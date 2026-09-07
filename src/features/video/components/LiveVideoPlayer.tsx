@@ -12,7 +12,7 @@
  */
 import { useEffect, useRef, useState } from 'react'
 import Hls from 'hls.js'
-import { useLiveStore } from '@/store/live-store'
+import { useLiveStore } from '@/shared/stores/liveStore'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import { listen } from '@tauri-apps/api/event'
 import { commands } from '@/lib/tauri-bindings'

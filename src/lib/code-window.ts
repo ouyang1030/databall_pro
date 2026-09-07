@@ -1,6 +1,6 @@
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow'
 import { useProjectStore } from '@/shared/stores/projectStore'
-import { useUIStore } from '@/store/ui-store'
+import { useUIStore } from '@/shared/stores/uiStore'
 import { logger } from './logger'
 import i18n from '@/i18n/config'
 

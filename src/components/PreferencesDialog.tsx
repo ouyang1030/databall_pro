@@ -13,7 +13,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { useUIStore } from '@/store/ui-store'
+import { useUIStore } from '@/shared/stores/uiStore'
 import { useTheme } from '@/hooks/use-theme'
 import { useUpdatePreferences } from '@/services/preferences'
 import i18n from '@/i18n/config'

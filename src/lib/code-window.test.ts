@@ -18,7 +18,7 @@ vi.mock('@tauri-apps/api/webviewWindow', () => ({
 }))
 
 import { openCodeWindow } from './code-window'
-import { useUIStore } from '@/store/ui-store'
+import { useUIStore } from '@/shared/stores/uiStore'
 import { useProjectStore } from '@/shared/stores/projectStore'
 import i18n from '@/i18n/config'
 

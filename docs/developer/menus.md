@@ -45,7 +45,7 @@ import {
   PredefinedMenuItem,
 } from '@tauri-apps/api/menu'
 import i18n from '@/i18n/config'
-import { useUIStore } from '@/store/ui-store'
+import { useUIStore } from '@/shared/stores/uiStore'
 
 export async function buildAppMenu(): Promise<Menu> {
   const t = i18n.t.bind(i18n)

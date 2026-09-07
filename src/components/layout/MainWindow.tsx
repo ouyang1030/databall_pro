@@ -17,7 +17,7 @@ import { Toaster } from 'sonner'
 import { useTheme } from '@/hooks/use-theme'
 import { useMainWindowEventListeners } from '@/hooks/useMainWindowEventListeners'
 import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
-import { useUIStore } from '@/store/ui-store'
+import { useUIStore } from '@/shared/stores/uiStore'
 import {
   emitPlaybackSync,
   emitProjectChanged,

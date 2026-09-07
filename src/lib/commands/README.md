@@ -37,7 +37,7 @@ function MyComponent() {
 1. **Create commands** (e.g., `my-feature-commands.ts`):
 
 ```typescript
-import { useUIStore } from '@/store/ui-store'
+import { useUIStore } from '@/shared/stores/uiStore'
 import type { AppCommand } from '@/types/commands'
 
 export const myFeatureCommands: AppCommand[] = [

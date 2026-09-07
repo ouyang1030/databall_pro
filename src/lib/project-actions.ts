@@ -15,7 +15,7 @@ import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
 import { emitProjectChanged, emitProjectCleared } from '@/lib/cross-window-sync'
 import { logger } from '@/lib/logger'
 import { commands } from '@/lib/tauri-bindings'
-import { stopLiveCaptureIfActive } from '@/store/live-store'
+import { stopLiveCaptureIfActive } from '@/shared/stores/liveStore'
 import type { Project } from '@/lib/bindings'
 
 /**

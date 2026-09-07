@@ -1,62 +1,80 @@
 # State Management
 
-Three-layer "onion" architecture for state management.
+How this app holds state, and where each piece lives.
 
-## The Three Layers
+## The Layers
 
 ```
-┌─────────────────────────────────────┐
-│           useState                  │  ← Component UI State
-│  ┌─────────────────────────────────┐│
-│  │          Zustand                ││  ← Global UI State
-│  │  ┌─────────────────────────────┐││
-│  │  │      TanStack Query         │││  ← Persistent Data
-│  │  └─────────────────────────────┘││
-│  └─────────────────────────────────┘│
-└─────────────────────────────────────┘
+┌─────────────────────────────────────────────────────────┐
+│  useState                            one component      │
+│  ┌───────────────────────────────────────────────────┐  │
+│  │  Zustand                 everything shared,       │  │
+│  │                          persistent included      │  │
+│  │  ┌─────────────────────────────────────────────┐  │  │
+│  │  │  TanStack Query        preferences only     │  │  │
+│  │  └─────────────────────────────────────────────┘  │  │
+│  └───────────────────────────────────────────────────┘  │
+└─────────────────────────────────────────────────────────┘
 ```
 
-### Layer 1: TanStack Query (Persistent Data)
+### Zustand — global state, persistent data included
 
-Use for data that:
+The working layer. A store owns a domain, calls `commands.*` itself, and
+refreshes when the app's own events say the underlying data moved
+(`src/lib/cross-window-sync.ts`, plus the Rust-emitted events listed in
+[tauri-commands.md](./tauri-commands.md)).
 
-- Comes from Tauri backend (file system, external APIs)
-- Benefits from caching and automatic refetching
-- Has loading, error, and success states
+That covers panel visibility and playback position, and equally the
+project, its annotations, its tracking data and its calibration — anything
+that outlives a component or crosses a window.
 
 ```typescript
-const { data, isLoading, error } = useQuery({
-  queryKey: ['user', userId],
-  queryFn: () => commands.getUser({ userId }),
-  enabled: !!userId,
-})
+// A store loads and persists its own domain.
+const result = await commands.loadAnnotations(projectPath)
+if (result.status === 'ok') set({ annotations: result.data })
 ```
 
-See [error-handling.md](./error-handling.md) for retry configuration and error display patterns.
+### TanStack Query — preferences only
 
-### Layer 2: Zustand (Global UI State)
+One module uses it: `src/services/preferences.ts`. Preferences fit it — small,
+app-global, read at startup, written rarely, no window-to-window invalidation
+to arrange.
 
-Use for transient global state:
+Nothing else does, and adding more is a decision, not a default. The rest of
+this app's persistent data is project-scoped, arrives by event and is shared
+across windows; a `useQuery` over it would sit beside the store that already
+owns that data, and the two caches would go stale against each other. If you
+are adding something genuinely preference-shaped, follow `preferences.ts`;
+otherwise it belongs in a store.
 
-- Panel visibility, layout state
-- Playback state (current frame, playing/paused)
-- Annotation management
-- Code Window button layout and shortcuts
+(The docs used to describe TanStack Query as the home for all persistent data.
+The code never went that way, and the doc was the one being enforced on new
+work — so this now describes what is actually here.)
 
-See [Store Catalog](#store-catalog) below for all stores.
+### useState — one component
 
-### Layer 3: useState (Component State)
-
-Use for state that:
-
-- Only affects UI presentation
-- Is derived from props or global state
-- Is tightly coupled to component lifecycle
+State that only affects presentation, is derived from props or global state, or
+is tightly coupled to a component's lifecycle.
 
 ```typescript
 const [isDropdownOpen, setIsDropdownOpen] = useState(false)
 const [windowWidth, setWindowWidth] = useState(window.innerWidth)
 ```
+
+## Where a Store Lives
+
+| Used by               | Path                                          |
+| --------------------- | --------------------------------------------- |
+| More than one feature | `src/shared/stores/<name>Store.ts`            |
+| Exactly one feature   | `src/features/<feature>/store/<name>Store.ts` |
+
+There is no third place. `src/store/` used to be one — it held `ui-store.ts`
+and `live-store.ts` while seven equally cross-cutting stores sat in
+`src/shared/stores/`, with nothing to tell you which directory to look in.
+Both moved; the directory is gone.
+
+A store that grows a second consumer outside its feature moves up to
+`shared/stores/`. One that loses all but one moves down.
 
 ## Performance Patterns (Critical)
 
@@ -130,7 +148,7 @@ This app uses React Compiler which automatically handles memoization. You do **n
 
 ## Store Catalog
 
-### `useUIStore` (`src/store/ui-store.ts`)
+### `useUIStore` (`src/shared/stores/uiStore.ts`)
 
 Global UI visibility state — dialogs, panels, modes.
 
@@ -252,6 +270,21 @@ Command-based undo/redo stack for annotation operations.
 
 **Key actions:** `pushCommand`, `undo`, `redo`, `clear`
 
+### `useLiveStore` (`src/shared/stores/liveStore.ts`)
+
+Live-capture session state — what the capture dialog started and what the video
+panel plays back.
+
+| State           | Type                    | Purpose                                 |
+| --------------- | ----------------------- | --------------------------------------- |
+| `status`        | `CaptureStatus`         | idle / starting / recording / …         |
+| `hlsUrl`        | `string \| null`        | Local playlist for the DVR view         |
+| `recordingPath` | `string \| null`        | MP4 being written                       |
+| `captureSource` | `CaptureSource \| null` | Device or network source, for reconnect |
+| `syncDelay`     | `number`                | Playback offset behind live             |
+
+**Key actions:** `setStatus`, `setSession`, `setReconnectParams`, `reset`
+
 ## Multi-Window Store Considerations
 
 **Zustand stores are NOT shared across Tauri windows.** Each window runs in its own JavaScript context with its own store instances.
@@ -266,7 +299,8 @@ See `src/lib/cross-window-sync.ts` for the event definitions.
 
 ## Adding a New Store
 
-1. Create store file in `src/shared/stores/`
+1. Create the store file where [Where a Store Lives](#where-a-store-lives) puts
+   it — `src/shared/stores/` when more than one feature uses it
 2. Follow the pattern with `devtools` middleware
 3. Add no-destructure rule to `.ast-grep/rules/zustand/no-destructure.yml`
 

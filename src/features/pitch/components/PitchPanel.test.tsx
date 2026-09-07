@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@/test/test-utils'
 import { listen } from '@tauri-apps/api/event'
 import { commands, type AppPreferences } from '@/lib/tauri-bindings'
 import { useTrackingStore } from '@/shared/stores/trackingStore'
-import { useUIStore } from '@/store/ui-store'
+import { useUIStore } from '@/shared/stores/uiStore'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { PitchPanel } from './PitchPanel'
 

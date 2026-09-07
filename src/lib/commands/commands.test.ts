@@ -10,7 +10,7 @@ const mockUIStore = {
   })),
 }
 
-vi.mock('@/store/ui-store', () => ({
+vi.mock('@/shared/stores/uiStore', () => ({
   useUIStore: mockUIStore,
 }))
 

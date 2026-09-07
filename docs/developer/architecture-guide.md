@@ -213,16 +213,17 @@ src/
 │   ├── logger.ts             # Logging utility
 │   └── menu.ts               # Native menu builder
 ├── shared/
-│   ├── stores/               # Zustand global stores
+│   ├── stores/               # Every cross-feature Zustand store
 │   │   ├── projectStore.ts
 │   │   ├── playbackStore.ts
 │   │   ├── annotationStore.ts
 │   │   ├── codeWindowStore.ts
 │   │   ├── trackingStore.ts
-│   │   └── undoStore.ts
+│   │   ├── calibrationStore.ts
+│   │   ├── undoStore.ts
+│   │   ├── uiStore.ts        # UI state (dialogs, panels)
+│   │   └── liveStore.ts      # Live-capture session state
 │   └── components/           # Shared UI components (StatusBar, etc.)
-├── store/
-│   └── ui-store.ts           # UI state (dialogs, panels)
 └── types/                    # Shared TypeScript types
 
 src-tauri/
@@ -372,6 +373,17 @@ It no longer does. Paths are granted as they become known:
 starts with them. **When adding a flow where the webview reads a new location,
 grant it there** — the symptom of a missing grant is a file the user picked
 that the app then cannot display.
+
+Narrowing the config was not enough on its own. `Scope::new` seeds the scope
+from `tauri.conf.json`, `allowed_patterns()` returns that whole set, and
+`persisted-scope` writes it out on every `PathAllowed` event — one of which
+fires whenever the user picks a file, because `tauri-plugin-dialog` calls
+`tauri::scope::Scopes::allow_file`, and that _is_ the asset-protocol scope. So
+an install that ever ran a build carrying `**` had `**` on disk, restored at
+every launch regardless of the config. `commands::scope::reset_persisted_asset_scope`
+clears that file once, before `persisted-scope` initialises (it is registered
+as a plugin ahead of it in `lib.rs`, since plugins initialise in order). The
+paths it drops are re-granted the next time the project is opened.
 
 ### Rust-First Security
 
