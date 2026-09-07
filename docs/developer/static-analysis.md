@@ -63,6 +63,10 @@ npm run ast:fix     # Auto-fix where possible
 - No Zustand destructuring (causes render cascades)
 - Hooks must be in `hooks/` directory
 - No store subscriptions in `lib/`
+- No `invoke()` outside the generated bindings — use typed `commands.*`
+- No database `State<'_, …>` in an async Tauri command
+- No boolean collapse of `PlayerPosition.side`, which is three-state
+  (see [tracking-data.md](./tracking-data.md#side-is-three-state-and-stays-that-way))
 
 See [writing-ast-grep-rules.md](./writing-ast-grep-rules.md) for creating new rules.
 

@@ -15,6 +15,7 @@ import {
   PITCH_LENGTH_WITH_PADDING,
 } from '../utils/coordinates'
 import type { InterpolatedPlayer } from '@/features/sync/utils/interpolation'
+import type { TeamSide } from '@/shared/types/tracking'
 import { computeConvexHull, computePolygonArea } from '../utils/convexHull'
 import { computeVoronoi, type VoronoiInputPlayer } from '../utils/voronoi'
 import { assignPlayersToLines, isFrameDead } from '../utils/formation'
@@ -46,6 +47,24 @@ import {
 
 /** DPI the copied still image declares and is actually rendered at. */
 const PITCH_IMAGE_DPI = 300
+
+/**
+ * Player ids datasets conventionally give the goalkeeper, per side, for
+ * datasets that carry no explicit GK id. Consulted only after the store's
+ * configured GK id and the `_gk` suffix miss.
+ */
+const GK_ID_FALLBACKS: Record<TeamSide, readonly string[]> = {
+  home: ['home_1', 'Home_1', 'home_01', 'Home_01'],
+  away: ['away_1', 'Away_1', 'away_01', 'Away_01'],
+}
+
+/**
+ * Fill for a player the dataset never attributed to a side. Deliberately not
+ * either team's colour: `side` is three-state, and drawing `null` in the away
+ * blue (what `player.side === 'home'` collapsed to) asserts a team membership
+ * the data does not contain.
+ */
+const UNATTRIBUTED_PLAYER_COLOR = '#9CA3AF'
 
 export interface PitchCanvasRef {
   getStage: () => Konva.Stage | null
@@ -466,26 +485,28 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
             const y = pt.y
             livePos.set(`${player.teamId}-${player.playerId}`, pt)
 
-            // Collect coordinates for the convex hull if it's not a goalkeeper
-            const isHome = player.side === 'home'
-            const isGk = isHome
-              ? player.playerId === store.homeGkId ||
+            // `side` is three-state. `null` — the dataset never attributed
+            // this player to a team — is drawn in the neutral colour and kept
+            // out of every two-team construct below: convex hulls, Voronoi,
+            // and (via `collectTeamFrames`) the formation. The `isHome`
+            // boolean this replaced put all of them in the away team.
+            const side = player.side
+            const gkId =
+              side === 'home'
+                ? store.homeGkId
+                : side === 'away'
+                  ? store.awayGkId
+                  : null
+            const isGk =
+              side !== null &&
+              (player.playerId === gkId ||
                 player.playerId.toLowerCase().endsWith('_gk') ||
-                player.playerId === 'home_1' ||
-                player.playerId === 'Home_1' ||
-                player.playerId === 'home_01' ||
-                player.playerId === 'Home_01'
-              : player.playerId === store.awayGkId ||
-                player.playerId.toLowerCase().endsWith('_gk') ||
-                player.playerId === 'away_1' ||
-                player.playerId === 'Away_1' ||
-                player.playerId === 'away_01' ||
-                player.playerId === 'Away_01'
+                GK_ID_FALLBACKS[side].includes(player.playerId))
 
-            if (!isGk) {
+            if (!isGk && side !== null) {
               const ptProjected = pt
               const ptRaw = { x: player.x, y: player.y }
-              if (isHome) {
+              if (side === 'home') {
                 homePoints.push(ptProjected)
                 homePointsRaw.push(ptRaw)
               } else {
@@ -494,21 +515,29 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
               }
             }
 
-            voronoiPlayers.push({
-              playerId: player.playerId,
-              teamId: player.teamId,
-              isHome,
-              x,
-              y,
-            })
+            // Pitch control partitions the pitch between two teams; a cell
+            // belonging to neither has no meaning in that model, so an
+            // unattributed player is left out of the tessellation entirely.
+            if (side !== null) {
+              voronoiPlayers.push({
+                playerId: player.playerId,
+                teamId: player.teamId,
+                isHome: side === 'home',
+                x,
+                y,
+              })
+            }
 
-            const playerColor = isGk
-              ? isHome
-                ? '#FCA5A5'
-                : '#93C5FD'
-              : isHome
-                ? '#EF4444'
-                : '#3B82F6'
+            const playerColor =
+              side === null
+                ? UNATTRIBUTED_PLAYER_COLOR
+                : isGk
+                  ? side === 'home'
+                    ? '#FCA5A5'
+                    : '#93C5FD'
+                  : side === 'home'
+                    ? '#EF4444'
+                    : '#3B82F6'
             const playerStrokeColor = isGrass ? 'white' : playerColor
             const jerseyLabel = resolvePitchJerseyLabel(
               jerseyLookupRef.current,
@@ -1138,13 +1167,14 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
               // Live outfield players: data coords drive the assignment, pixel
               // coords (already flipped) drive the drawing. Both arrays are pushed
               // in lockstep in the player loop above, so indices line up.
-              const dataPts = team.isHome ? homePointsRaw : awayPointsRaw
-              const pixelPts = team.isHome ? homePoints : awayPoints
+              const dataPts =
+                team.side === 'home' ? homePointsRaw : awayPointsRaw
+              const pixelPts = team.side === 'home' ? homePoints : awayPoints
               if (dataPts.length >= 2) {
                 const lineOf = assignPlayersToLines(
                   team.anchors,
                   dataPts,
-                  team.isHome
+                  team.side
                 )
 
                 // Group the live pixel positions by assigned line.
@@ -1217,7 +1247,7 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
               label.opacity(deadBallOpacity)
               // Vertically centre inside the top padding band (outside the pitch).
               const labelY = Math.max(1, (PADDING_METERS * ppm - fontSize) / 2)
-              const onLeft = team.isHome !== isFlipped
+              const onLeft = (team.side === 'home') !== isFlipped
               if (onLeft) {
                 label.align('left')
                 label.width(width / 2)

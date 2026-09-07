@@ -75,7 +75,7 @@ before drawing, rather than treating the asynchronous playback prefetch as a
 synchronous frame source.
 
 Live AI events use the stricter `{projectId, videoId, jobId}` envelope.
-`tracking-frame`, progress, completion and error consumers reject any event
+`tracking-frame-batch`, progress, completion and error consumers reject any event
 that does not exactly match their active scope. The frontend allocates `jobId`
 and installs all three lifecycle listeners before invoking
 `start_ai_tracking`, so even a very short clip cannot complete before the UI is
@@ -277,6 +277,44 @@ Pitch frame reads join original provider team identifiers to
 `provider_teams.side` and expose stable `Home`/`Away` labels to tactical
 rendering. Physical provider rows and exported team identifiers remain
 unchanged.
+
+#### `side` is three-state, and stays that way
+
+`PlayerPosition.side` is `'home' | 'away' | null`. `null` means the dataset
+never attributed the player to a team — no `provider_teams` row for the team,
+or an empty `side` column — and Rust deliberately does not guess
+(`resolve_team_side` in `src-tauri/src/db/frames.rs` falls back only to a team
+id that _is_ the exact word `home` or `away`).
+
+Every consumer must handle all three states. Collapsing to a boolean —
+`const isHome = player.side === 'home'` — files unattributed players with the
+away team, which is not a cosmetic error:
+
+- `collectTeamFrames` counted them into the away side's modal team size, so the
+  detected away formation was computed from bodies that are not on that team;
+- `detectAttackingTeam`'s ball-proximity vote handed possession to the away
+  team whenever an unattributed player was nearest, and on a dataset where
+  _nothing_ carries a side, every frame voted away and the whole marking
+  overlay rendered against the wrong team;
+- `PitchCanvas` drew them in the away blue and fed them to the away convex hull
+  and the Voronoi tessellation.
+
+The current contract:
+
+| Consumer                                 | Treatment of `side === null`                                                                                                                                                                                            |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `collectTeamFrames` / `computeFormation` | excluded from both formations (`pl.side !== side`)                                                                                                                                                                      |
+| `detectAttackingTeam`                    | excluded from the margin and the K-nearest vote; a frame with no sides at all resolves to `null` and falls through to the previous-frame chain                                                                          |
+| `computeMarking`                         | neither defender nor attacker; never assigned or marked                                                                                                                                                                 |
+| `PitchCanvas`                            | drawn in the neutral `UNATTRIBUTED_PLAYER_COLOR`, excluded from the convex hulls and from the Voronoi tessellation (pitch control partitions the pitch between _two_ teams; a cell belonging to neither has no meaning) |
+
+`TeamSide` (no `null`) is the two-state type — `TeamFormation.side`,
+`MarkingState.confirmedDefendingTeam`, `assignPlayersToLines`'s mirroring
+argument — and comparing _those_ to `'home'` is fine.
+
+The `no-side-boolean-collapse` ast-grep rule
+(`.ast-grep/rules/tracking/no-side-boolean-collapse.yml`) fails the build on the
+binding shapes that reintroduce the collapse.
 
 ### Pitch player jersey labels
 
@@ -604,7 +642,7 @@ Detection runs over a windowed slice of frames (see _Sliding window_ below) and 
 
 #### Live, per-frame lines
 
-The detected shape is **static** (a learned average), but the drawn lines track the players in real time. Each animation frame, `assignPlayersToLines(anchors, players, isHome)` matches the current outfield players to the learned role slots (the same translation-invariant Hungarian match) and returns a **line index per player**. The canvas groups the live player pixel positions by line and draws a dashed polyline through each group. So the lines connect real players and deform as they move, while the line _structure_ stays the one detected for the current phase.
+The detected shape is **static** (a learned average), but the drawn lines track the players in real time. Each animation frame, `assignPlayersToLines(anchors, players, side)` matches the current outfield players to the learned role slots (the same translation-invariant Hungarian match) and returns a **line index per player**. The canvas groups the live player pixel positions by line and draws a dashed polyline through each group. So the lines connect real players and deform as they move, while the line _structure_ stays the one detected for the current phase.
 
 #### Sliding window + throttled recompute
 
@@ -636,7 +674,7 @@ exported from `formation.ts`, reads `ball_status`):
 #### Coordinate / orientation notes
 
 - `homePointsRaw` / `awayPointsRaw` (data coords, GK-excluded) drive the assignment; `homePoints` / `awayPoints` (pixel coords, already flipped) drive the drawing. Both arrays are pushed in lockstep in the player loop, so indices line up.
-- The formation label sits in the margin above each team's own half; the side is `team.isHome !== isFlipped`, so labels swap when the pitch is flipped.
+- The formation label sits in the margin above each team's own half; the side is `(team.side === 'home') !== isFlipped`, so labels swap when the pitch is flipped.
 
 ### 5. Defensive Marking Network
 

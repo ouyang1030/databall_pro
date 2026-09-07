@@ -145,7 +145,7 @@ describe('assignPlayersToLines', () => {
       { x: 35, y: -6 },
       { x: 35, y: 6 }, // advanced pair
     ]
-    const lines = assignPlayersToLines(anchors, players, true)
+    const lines = assignPlayersToLines(anchors, players, 'home')
     expect(lines).toEqual([0, 0, 0, 1, 1])
   })
 
@@ -158,13 +158,13 @@ describe('assignPlayersToLines', () => {
       { x: 0, y: 6 },
       { x: 0, y: -6 }, // advanced pair
     ]
-    const lines = assignPlayersToLines(anchors, players, false)
+    const lines = assignPlayersToLines(anchors, players, 'away')
     expect(lines.filter(l => l === 0)).toHaveLength(3)
     expect(lines.filter(l => l === 1)).toHaveLength(2)
   })
 
   it('returns an empty array when there are no players', () => {
-    expect(assignPlayersToLines(anchors, [], true)).toEqual([])
+    expect(assignPlayersToLines(anchors, [], 'home')).toEqual([])
   })
 })
 
@@ -275,7 +275,7 @@ describe('computeFormation', () => {
     expect(result.home).not.toBeNull()
     expect(result.home!.label).toBe('4-3-3')
     expect(result.home!.anchors).toHaveLength(10)
-    expect(result.home!.isHome).toBe(true)
+    expect(result.home!.side).toBe('home')
     expect(result.home!.confidence).toBeGreaterThan(0)
   })
 
@@ -283,7 +283,7 @@ describe('computeFormation', () => {
     expect(result.away).not.toBeNull()
     expect(result.away!.label).toBe('4-4-2')
     expect(result.away!.anchors).toHaveLength(10)
-    expect(result.away!.isHome).toBe(false)
+    expect(result.away!.side).toBe('away')
   })
 
   it('places de-normalised home defenders near x = -30 in data coordinates', () => {
@@ -313,6 +313,54 @@ describe('computeFormation', () => {
     })
     expect(r.away).toBeNull()
     expect(r.home).not.toBeNull()
+  })
+
+  // ── Three-state `side` ────────────────────────────────────────────────
+  //
+  // `PlayerPosition.side` is `'home' | 'away' | null`, and `null` means the
+  // dataset never attributed the player to a team. Membership used to be
+  // `(pl.side === 'home') !== isHome`, which filed every one of those into
+  // the away team.
+
+  it('keeps unattributed players out of both formations', () => {
+    // Four extra bodies with no side, parked deep in the away half where they
+    // would visibly distort a 4-4-2 if they joined it.
+    const withUnknown = frames.map(f => ({
+      ...f,
+      players: [
+        ...f.players,
+        ...[0, 1, 2, 3].map(i => ({
+          playerId: `U${i}`,
+          teamId: 'Unknown',
+          side: null,
+          x: 40,
+          y: -18 + i * 12,
+        })),
+      ],
+    }))
+    const r = computeFormation(withUnknown, {
+      homeGkId: 'H-GK',
+      awayGkId: 'A-GK',
+    })
+
+    // Both teams come out exactly as they do without the extra bodies.
+    expect(r.home!.label).toBe('4-3-3')
+    expect(r.home!.anchors).toHaveLength(10)
+    expect(r.away!.label).toBe('4-4-2')
+    expect(r.away!.anchors).toHaveLength(10)
+  })
+
+  it('produces no formation at all when nothing carries a side', () => {
+    const noSides = frames.map(f => ({
+      ...f,
+      players: f.players.map(p => ({ ...p, side: null })),
+    }))
+    const r = computeFormation(noSides, {
+      homeGkId: 'H-GK',
+      awayGkId: 'A-GK',
+    })
+    expect(r.home).toBeNull()
+    expect(r.away).toBeNull()
   })
 })
 

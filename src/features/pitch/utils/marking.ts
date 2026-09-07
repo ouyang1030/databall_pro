@@ -24,6 +24,7 @@ import type {
   TrackingFrame,
   PlayerPosition,
   BallPosition,
+  TeamSide,
 } from '@/shared/types/tracking'
 import { solveAssignment } from './formation'
 
@@ -68,15 +69,15 @@ export interface MarkingState {
     }
   >
   /** Fallback defending team when possession data is missing. */
-  lastDefendingTeam: string | null
+  lastDefendingTeam: TeamSide | null
   /**
    * Smoothed defending team actually used for rendering. Only switches after a
    * different detection persists for {@link TEAM_SWITCH_FRAMES} consecutive
    * frames (team-level hysteresis), so a single noisy frame cannot flip roles.
    */
-  confirmedDefendingTeam: string | null
+  confirmedDefendingTeam: TeamSide | null
   /** Candidate defending team that differs from the confirmed one. */
-  pendingDefendingTeam: string | null
+  pendingDefendingTeam: TeamSide | null
   /** Consecutive frames the pending team has been detected. */
   pendingDefendingCount: number
   /** Previous-frame positions for velocity / distance-change computation. */
@@ -212,8 +213,8 @@ function num(v: number | undefined): number {
 export function detectAttackingTeam(
   frame: TrackingFrame,
   ball: BallPosition | null,
-  lastDefendingTeam: string | null
-): string | null {
+  lastDefendingTeam: TeamSide | null
+): TeamSide | null {
   // 1. Explicit possession attribute
   const raw = frame as unknown as Record<string, unknown>
   const possVal = (raw.team_possession ?? raw.possession) as string | undefined
@@ -227,39 +228,53 @@ export function detectAttackingTeam(
   //    A single closest player is too noisy when the ball is contested: the
   //    nearest player can flip teams frame-to-frame, swapping all roles. We
   //    only trust proximity when one team is clearly closer; otherwise we vote.
+  //
+  //    Players the dataset never attributed to a side (`side === null`) are
+  //    dropped from both the margin and the vote. Reading them as "not home"
+  //    handed the ball to the away team whenever an unattributed player was
+  //    nearest — and on a dataset with no roster at all, every frame voted
+  //    away and the whole overlay rendered against the wrong team.
   if (ball && frame.players.length > 0) {
-    const distances = frame.players.map(p => ({
-      home: p.side === 'home',
-      d: euclidean(p.x, p.y, ball.x, ball.y),
-    }))
+    const distances = frame.players
+      .filter(p => p.side !== null)
+      .map(p => ({
+        side: p.side,
+        d: euclidean(p.x, p.y, ball.x, ball.y),
+      }))
 
     let homeMin = Infinity
     let awayMin = Infinity
     for (const e of distances) {
-      if (e.home) homeMin = Math.min(homeMin, e.d)
+      if (e.side === 'home') homeMin = Math.min(homeMin, e.d)
       else awayMin = Math.min(awayMin, e.d)
     }
 
-    // Only one team present near the ball → trivially theirs.
-    if (homeMin === Infinity) return awayMin === Infinity ? null : 'away'
-    if (awayMin === Infinity) return 'home'
+    // Neither side present (nothing in the frame carries one) → fall through
+    // to the previous-frame chain rather than inventing an answer.
+    if (homeMin !== Infinity || awayMin !== Infinity) {
+      // Only one team present near the ball → trivially theirs.
+      if (homeMin === Infinity) return 'away'
+      if (awayMin === Infinity) return 'home'
 
-    const nearestTeam = homeMin <= awayMin ? 'home' : 'away'
-    if (Math.abs(homeMin - awayMin) >= BALL_PROXIMITY_MARGIN) {
-      return nearestTeam
-    }
+      const nearestTeam = homeMin <= awayMin ? 'home' : 'away'
+      if (Math.abs(homeMin - awayMin) >= BALL_PROXIMITY_MARGIN) {
+        return nearestTeam
+      }
 
-    // Ambiguous contest → majority vote over the K nearest players.
-    distances.sort((a, b) => a.d - b.d)
-    const k = Math.min(BALL_PROXIMITY_K, distances.length)
-    let homeVotes = 0
-    let awayVotes = 0
-    for (let i = 0; i < k; i++) {
-      if (distances[i]?.home) homeVotes++
-      else awayVotes++
+      // Ambiguous contest → majority vote over the K nearest players.
+      distances.sort((a, b) => a.d - b.d)
+      const k = Math.min(BALL_PROXIMITY_K, distances.length)
+      let homeVotes = 0
+      let awayVotes = 0
+      for (let i = 0; i < k; i++) {
+        if (distances[i]?.side === 'home') homeVotes++
+        else awayVotes++
+      }
+      if (homeVotes !== awayVotes) {
+        return homeVotes > awayVotes ? 'home' : 'away'
+      }
+      // Still tied → defer to previous-frame fallback below.
     }
-    if (homeVotes !== awayVotes) return homeVotes > awayVotes ? 'home' : 'away'
-    // Still tied → defer to previous-frame fallback below.
   }
 
   // 3. Invert previous defending team
@@ -358,14 +373,21 @@ export function computeMarking(
   const defendingIsHome = defendingTeam === 'home'
 
   // ── 2. Split players into defenders / attackers (GK excluded) ──────────
+  //
+  // A player the dataset never attributed to a side (`side === null`) belongs
+  // to neither list. The boolean form this replaced read `null` as "not home"
+  // and filed every unattributed player with the away team, so they were
+  // marked, counted toward the `attackers.length < 2` gate, and drew
+  // assignment lines for a team they may not be on.
   const defenders: PlayerPosition[] = []
   const attackers: PlayerPosition[] = []
   for (const p of frame.players) {
-    const pIsHome = p.side === 'home'
-    const isGk = pIsHome ? p.playerId === homeGkId : p.playerId === awayGkId
+    if (p.side === null) continue
+    const isGk =
+      p.side === 'home' ? p.playerId === homeGkId : p.playerId === awayGkId
     if (isGk) continue
 
-    if (pIsHome === defendingIsHome) {
+    if (p.side === defendingTeam) {
       defenders.push(p)
     } else {
       attackers.push(p)

@@ -199,6 +199,36 @@ describe('marking', () => {
       const frame = makeFrame([])
       expect(detectAttackingTeam(frame, null, null)).toBeNull()
     })
+
+    // ── Three-state `side` ──────────────────────────────────────────────
+    //
+    // `side === null` means the dataset never attributed the player to a
+    // team. The vote used to read it as "not home", so an unattributed
+    // player nearest the ball handed possession to the away team.
+
+    it('does not vote away for a player with no side', () => {
+      const ball = makeBall(0, 0)
+      const players: PlayerPosition[] = [
+        { teamId: 'Unknown', playerId: 'U1', side: null, x: 0.5, y: 0 },
+        { teamId: 'Home', playerId: 'H1', side: 'home', x: 4, y: 0 },
+      ]
+      const frame = makeFrame(players, ball)
+      // The unattributed player is nearest but belongs to neither side, so
+      // home is the only side present and takes possession.
+      expect(detectAttackingTeam(frame, ball, null)).toBe('home')
+    })
+
+    it('resolves nothing from a frame where no player carries a side', () => {
+      const ball = makeBall(0, 0)
+      const players: PlayerPosition[] = [
+        { teamId: 'Unknown', playerId: 'U1', side: null, x: 1, y: 0 },
+        { teamId: 'Unknown', playerId: 'U2', side: null, x: 2, y: 0 },
+      ]
+      const frame = makeFrame(players, ball)
+      expect(detectAttackingTeam(frame, ball, null)).toBeNull()
+      // With a previous frame to invert, that chain still applies.
+      expect(detectAttackingTeam(frame, ball, 'home')).toBe('away')
+    })
   })
 
   describe('computeMarking', () => {
@@ -236,6 +266,78 @@ describe('marking', () => {
         expect(a.defenderId).not.toBe(awayGkId)
         expect(a.attackerId).not.toBe(homeGkId)
       }
+    })
+
+    // ── Three-state `side` ──────────────────────────────────────────────
+
+    it('leaves players with no side out of defenders and attackers', () => {
+      const { frame, ball, homeGkId, awayGkId } = manMarkingScenario()
+      const baseline = computeMarking(
+        frame,
+        createInitialMarkingState(),
+        ball,
+        homeGkId,
+        awayGkId
+      ).result
+
+      // Same frame plus three unattributed bodies dropped into the defensive
+      // third, where the boolean form would have enlisted them as away
+      // defenders and handed them marking assignments.
+      const withUnknown = makeFrame(
+        [
+          ...frame.players,
+          { teamId: 'Unknown', playerId: 'U1', side: null, x: 26, y: 8 },
+          { teamId: 'Unknown', playerId: 'U2', side: null, x: 31, y: -4 },
+          { teamId: 'Unknown', playerId: 'U3', side: null, x: 22, y: -13 },
+        ],
+        ball,
+        { team_possession: 'home' }
+      )
+      const withUnknownResult = computeMarking(
+        withUnknown,
+        createInitialMarkingState(),
+        ball,
+        homeGkId,
+        awayGkId
+      ).result
+
+      expect(withUnknownResult).not.toBeNull()
+      const ids = withUnknownResult!.assignments.map(a => a.defenderId)
+      expect(ids).not.toContain('U1')
+      expect(ids).not.toContain('U2')
+      expect(ids).not.toContain('U3')
+      const markedAttackers = withUnknownResult!.assignments
+        .map(a => a.attackerId)
+        .filter((id): id is string => id !== null)
+      expect(markedAttackers).not.toContain('U1')
+      expect(markedAttackers).not.toContain('U2')
+      expect(markedAttackers).not.toContain('U3')
+      // The two teams' own assignments are untouched by the extra bodies.
+      expect(withUnknownResult!.assignments).toEqual(baseline!.assignments)
+    })
+
+    it('renders nothing when no player carries a side, keeping hysteresis', () => {
+      const { frame, ball, homeGkId, awayGkId } = manMarkingScenario()
+      const sideless = makeFrame(
+        frame.players.map(p => ({ ...p, side: null })),
+        ball
+        // No `team_possession` either: nothing in the frame says who is who.
+      )
+      const state = createInitialMarkingState()
+      state.confirmedDefendingTeam = 'away'
+      state.lastDefendingTeam = 'away'
+
+      const { result, nextState } = computeMarking(
+        sideless,
+        state,
+        ball,
+        homeGkId,
+        awayGkId
+      )
+      expect(result).toBeNull()
+      // The confirmed team survives the dropout so a later frame does not
+      // have to cold-start the hysteresis.
+      expect(nextState.confirmedDefendingTeam).toBe('away')
     })
 
     it('correctly identifies defending and attacking teams', () => {

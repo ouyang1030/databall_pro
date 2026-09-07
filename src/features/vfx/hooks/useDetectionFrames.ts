@@ -31,9 +31,9 @@ import {
 /**
  * Source of detection frames for the VFX overlay.
  *
- * Subscribes to the `tracking-frame` Tauri event the Rust consumer emits
- * after each AI sidecar FrameBatch, buffers frames by `tsMs`, and answers
- * `getFrameAt(timeSec)` via binary search.
+ * Subscribes to the `tracking-frame-batch` Tauri event the Rust consumer
+ * emits once per tracked batch, merges every frame of the batch into a buffer
+ * keyed by `tsMs`, and answers `getFrameAt(timeSec)` via binary search.
  *
  * Falls back to a synthetic generator when `useMock` is true (set during
  * VFX-tool storybook work or when no sidecar is running) so the overlay

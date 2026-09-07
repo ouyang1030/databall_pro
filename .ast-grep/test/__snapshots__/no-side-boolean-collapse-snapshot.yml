@@ -1,0 +1,38 @@
+id: no-side-boolean-collapse
+snapshots:
+  ? |
+    const distances = frame.players.map(p => ({
+      home: p.side === 'home',
+      d: euclidean(p.x, p.y, ball.x, ball.y),
+    }))
+  : labels:
+    - source: 'home: p.side === ''home'''
+      style: primary
+      start: 46
+      end: 69
+    - source: p.side === 'home'
+      style: secondary
+      start: 52
+      end: 69
+  ? |
+    const isHome = player.side === 'home'
+  : labels:
+    - source: isHome = player.side === 'home'
+      style: primary
+      start: 6
+      end: 37
+    - source: player.side === 'home'
+      style: secondary
+      start: 15
+      end: 37
+  ? |
+    let isAway = p.side === 'away'
+  : labels:
+    - source: isAway = p.side === 'away'
+      style: primary
+      start: 4
+      end: 30
+    - source: p.side === 'away'
+      style: secondary
+      start: 13
+      end: 30

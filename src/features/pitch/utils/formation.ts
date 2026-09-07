@@ -18,7 +18,7 @@
  * de-normalised average data position.
  */
 
-import type { TrackingFrame } from '@/shared/types/tracking'
+import type { TeamSide, TrackingFrame } from '@/shared/types/tracking'
 
 /** A single persistent role slot, averaged over the analysis window. */
 export interface FormationRoleAnchor {
@@ -34,7 +34,12 @@ export interface FormationRoleAnchor {
 
 export interface TeamFormation {
   teamId: string
-  isHome: boolean
+  /**
+   * Which side this formation belongs to. A formation is always built for one
+   * of the two sides, so this is `TeamSide` and not `TeamSide | null` — the
+   * players a dataset never attributed to a side never reach a formation.
+   */
+  side: TeamSide
   /** Formation label such as "4-3-3" or "4-2-3-1". */
   label: string
   /** Player counts per line, from defence to attack, e.g. [4, 3, 3]. */
@@ -514,20 +519,24 @@ export interface LivePlayerPoint {
 export function assignPlayersToLines(
   anchors: FormationRoleAnchor[],
   players: LivePlayerPoint[],
-  isHome: boolean
+  side: TeamSide
 ): number[] {
   const m = players.length
   const k = anchors.length
   if (m === 0 || k === 0) return []
 
-  // Normalise to own→opponent and find the live centroid.
+  // Normalise to own→opponent and find the live centroid. `side` is already
+  // two-state here, so mirroring on it is a genuine binary choice — unlike
+  // `PlayerPosition.side`, which has a third state and must never collapse.
+  const mirrored = side === 'away'
+
   const cnx: number[] = []
   const cny: number[] = []
   let cx = 0
   let cy = 0
   for (const p of players) {
-    const x = isHome ? p.x : -p.x
-    const y = isHome ? p.y : -p.y
+    const x = mirrored ? -p.x : p.x
+    const y = mirrored ? -p.y : p.y
     cnx.push(x)
     cny.push(y)
     cx += x
@@ -594,20 +603,31 @@ interface FramePoints {
  * Builds normalised (own→opponent = +x) outfield point sets for one team, keeping
  * only frames that contain exactly `k` outfield players. The goalkeeper is
  * excluded. Frames are sampled evenly so the solver stays bounded.
+ *
+ * Membership is `pl.side === side`, not `(pl.side === 'home') !== isHome`.
+ * `PlayerPosition.side` is three-state: `null` means the dataset never
+ * attributed the player to a side, and the boolean form silently filed every
+ * one of those into the away formation — inflating its modal team size `k`
+ * with bodies that are not on that team, which is enough to change the
+ * detected shape. Unattributed players now join neither team.
  */
 function collectTeamFrames(
   frames: TrackingFrame[],
-  isHome: boolean,
+  side: TeamSide,
   gkId: string | null,
   maxSamples: number
 ): { frames: FramePoints[]; k: number } {
+  // Two-state from here on: `side` is the team being built, so mirroring is a
+  // genuine binary choice rather than a collapsed tri-state.
+  const mirrored = side === 'away'
+
   // First pass: distribution of outfield counts to pick the modal team size.
   const countHist = new Map<number, number>()
   const rawCounts: number[] = []
   for (const f of frames) {
     let c = 0
     for (const pl of f.players) {
-      if ((pl.side === 'home') !== isHome) continue
+      if (pl.side !== side) continue
       if (pl.playerId === gkId) continue
       c++
     }
@@ -641,12 +661,12 @@ function collectTeamFrames(
     const py = new Float64Array(k)
     let w = 0
     for (const pl of frame.players) {
-      if ((pl.side === 'home') !== isHome) continue
+      if (pl.side !== side) continue
       if (pl.playerId === gkId) continue
       if (w >= k) break
       // Normalise: home attacks +x already; mirror away through the origin.
-      px[w] = isHome ? pl.x : -pl.x
-      py[w] = isHome ? pl.y : -pl.y
+      px[w] = mirrored ? -pl.x : pl.x
+      py[w] = mirrored ? -pl.y : pl.y
       w++
     }
     if (w === k) out.push({ px, py })
@@ -655,13 +675,13 @@ function collectTeamFrames(
 }
 
 function buildTeamFormation(
-  teamId: string,
-  isHome: boolean,
+  side: TeamSide,
   framePoints: FramePoints[],
   k: number,
   maxIterations: number,
   epsilon: number
 ): TeamFormation | null {
+  const mirrored = side === 'away'
   if (framePoints.length < 5 || k < 1) return null
 
   // Centre each frame on its own centroid (translation invariance).
@@ -772,8 +792,8 @@ function buildTeamFormation(
     anchors.push({
       shapeX,
       shapeY,
-      x: isHome ? absX : -absX,
-      y: isHome ? absY : -absY,
+      x: mirrored ? -absX : absX,
+      y: mirrored ? -absY : absY,
       line: assignment[j] ?? 0,
     })
   }
@@ -790,8 +810,8 @@ function buildTeamFormation(
   }
 
   return {
-    teamId,
-    isHome,
+    teamId: side,
+    side,
     label: labelFormation(lines),
     lines,
     confidence,
@@ -812,18 +832,12 @@ export function computeFormation(
   const maxSamples = opts.maxSamples ?? 400
   const epsilon = opts.epsilon ?? 0.05
 
-  const buildSide = (isHome: boolean): TeamFormation | null => {
-    const gkId = isHome ? opts.homeGkId : opts.awayGkId
-    const { frames: fp, k } = collectTeamFrames(
-      frames,
-      isHome,
-      gkId,
-      maxSamples
-    )
+  const buildSide = (side: TeamSide): TeamFormation | null => {
+    const gkId = side === 'home' ? opts.homeGkId : opts.awayGkId
+    const { frames: fp, k } = collectTeamFrames(frames, side, gkId, maxSamples)
     if (k === 0) return null
-    const teamId = isHome ? 'home' : 'away'
-    return buildTeamFormation(teamId, isHome, fp, k, maxIterations, epsilon)
+    return buildTeamFormation(side, fp, k, maxIterations, epsilon)
   }
 
-  return { home: buildSide(true), away: buildSide(false) }
+  return { home: buildSide('home'), away: buildSide('away') }
 }
