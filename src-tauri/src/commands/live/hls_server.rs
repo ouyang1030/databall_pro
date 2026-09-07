@@ -179,6 +179,19 @@ const HLS_CONTENT_TYPES: &[(&str, &str)] = &[
 const PROXY_PLAYLIST_PATH: &str = "proxy_playlist.m3u8";
 const PROXY_RESOURCE_PATH: &str = "proxy_resource";
 
+/// How many consecutive send timeouts a proxied body tolerates before it is
+/// abandoned — a minute, against the hour the file server allows.
+///
+/// The file server's budget is written for a `<video>` element paused on a
+/// frame, which is a thing users do for as long as it takes to annotate it.
+/// This path has no such reader: its consumer is FFmpeg's HLS demuxer, which
+/// pulls segments as fast as it can and has no reason to stop for minutes. And
+/// the cost of waiting is higher here, because a parked handler thread holds
+/// the upstream connection open with it — one carrying the session's harvested
+/// credentials — and `serve` never joins its handler threads, so it outlives
+/// the capture session that opened it.
+const RESOURCE_IDLE_ATTEMPTS: u32 = 2;
+
 /// Segments are immutable once written, so they cache forever; playlists are
 /// rewritten on every poll and must not be cached at all.
 const SEGMENT_CACHE: &str = "Cache-Control: public, max-age=31536000\r\n";
@@ -517,7 +530,8 @@ fn serve_proxy_resource(
     // `copy` reports the first timed-out write as an error and the body ends
     // short of the `Content-Length` just promised — the exact failure the
     // progress budget exists to prevent on the file-serving path.
-    if let Err(error) = http::copy_while_progressing(&mut response, stream) {
+    if let Err(error) = http::copy_while_progressing(&mut response, stream, RESOURCE_IDLE_ATTEMPTS)
+    {
         log::debug!("HLS proxy resource stream ended early: {error}");
     }
 }

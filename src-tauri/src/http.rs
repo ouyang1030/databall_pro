@@ -304,7 +304,7 @@ pub fn serve_file(
 /// Returns early on the first write error, which is the normal case when the
 /// client cancels a request mid-segment.
 fn stream_range(file: &mut File, stream: &mut TcpStream, remaining: u64) {
-    let _ = copy_while_progressing(&mut file.take(remaining), stream);
+    let _ = copy_while_progressing(&mut file.take(remaining), stream, RESPONSE_IDLE_ATTEMPTS);
 }
 
 /// Copy everything `source` yields onto `out`, waiting through a peer that has
@@ -315,9 +315,16 @@ fn stream_range(file: &mut File, stream: &mut TcpStream, remaining: u64) {
 /// `std::io::copy` there ends the body at the first timed-out write, short of
 /// the `Content-Length` already promised. One copy loop, so the two paths
 /// cannot disagree about what a stalled reader means.
+///
+/// `idle_attempts` is the caller's, not this module's, because how long a
+/// stalled peer is worth waiting for is a property of who is reading.
+/// [`RESPONSE_IDLE_ATTEMPTS`] is an hour, which is right for a `<video>`
+/// element paused on a frame and wrong for a caller holding a second,
+/// credential-bearing connection open behind it.
 pub(crate) fn copy_while_progressing<R: Read, W: Write>(
     source: &mut R,
     out: &mut W,
+    idle_attempts: u32,
 ) -> std::io::Result<()> {
     let mut buf = [0u8; STREAM_CHUNK_BYTES];
     loop {
@@ -327,7 +334,7 @@ pub(crate) fn copy_while_progressing<R: Read, W: Write>(
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(error) => return Err(error),
         };
-        write_while_progressing(out, &buf[..read], RESPONSE_IDLE_ATTEMPTS)?;
+        write_while_progressing(out, &buf[..read], idle_attempts)?;
     }
 }
 
@@ -476,14 +483,20 @@ mod tests {
 
     /// A writer that stalls for a while and then drains, the way a paused
     /// `<video>` does when its buffer empties and playback resumes.
+    /// A peer that stops accepting bytes for a while.
+    ///
+    /// `stall_after_bytes` is what makes a *mid-body* stall testable: without
+    /// it every stall is spent on the first write of the first chunk, and a
+    /// multi-chunk copy is never actually interrupted in the middle.
     struct StallingWriter {
         stalls_left: u32,
+        stall_after_bytes: usize,
         written: Vec<u8>,
     }
 
     impl Write for StallingWriter {
         fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-            if self.stalls_left > 0 {
+            if self.stalls_left > 0 && self.written.len() >= self.stall_after_bytes {
                 self.stalls_left -= 1;
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::TimedOut,
@@ -506,6 +519,7 @@ mod tests {
         // which is what a long pause used to do to the main video.
         let mut writer = StallingWriter {
             stalls_left: 3,
+            stall_after_bytes: 0,
             written: Vec::new(),
         };
 
@@ -517,19 +531,24 @@ mod tests {
     #[test]
     fn a_streamed_body_survives_a_pause_in_the_middle_of_it() {
         // What the proxy's segment path needs and `std::io::copy` cannot do:
-        // the source is read in chunks, and a peer that stalls between two of
-        // them must not end the body short of the Content-Length already sent.
+        // the source is read in chunks, and a peer that stalls *between* two
+        // of them must not end the body short of the Content-Length already
+        // sent. The stall is armed past the first chunk boundary so it lands
+        // where the comment says it does.
         let body: Vec<u8> = (0..(STREAM_CHUNK_BYTES * 2 + 17))
             .map(|i| (i % 251) as u8)
             .collect();
         let mut writer = StallingWriter {
             stalls_left: 2,
+            stall_after_bytes: STREAM_CHUNK_BYTES + 1,
             written: Vec::new(),
         };
 
-        copy_while_progressing(&mut body.as_slice(), &mut writer).expect("resumes and completes");
+        copy_while_progressing(&mut body.as_slice(), &mut writer, 10)
+            .expect("resumes and completes");
 
         assert_eq!(writer.written, body);
+        assert_eq!(writer.stalls_left, 0, "the stall never fired");
     }
 
     #[test]
@@ -538,6 +557,7 @@ mod tests {
         // parked forever by a peer that takes nothing at all.
         let mut writer = StallingWriter {
             stalls_left: u32::MAX,
+            stall_after_bytes: 0,
             written: Vec::new(),
         };
 
