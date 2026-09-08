@@ -590,14 +590,14 @@ export function serializeEffectPayload(effect: VfxEffect): string {
 }
 
 /**
- * Parse a stored payload through its migration chain.
+ * Parse a stored payload.
  *
- * Version 0 is the pre-envelope representation (`VfxEffect` at the root).
- * Unknown future versions are rejected rather than guessed.
+ * Only the current envelope version is accepted. No shipped project stores
+ * effects in the pre-envelope shape, so there is no migration chain: a bare
+ * record or an unknown version is rejected rather than guessed.
  */
 export function parseEffectPayload(value: unknown): VfxEffect | null {
   if (!isObject(value)) return null
-  if (!Object.hasOwn(value, 'version')) return parseEffect(value)
   if (value.version !== EFFECT_PAYLOAD_VERSION) return null
   return parseEffect(value.effect)
 }

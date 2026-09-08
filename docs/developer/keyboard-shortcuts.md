@@ -4,37 +4,37 @@ Centralized keyboard shortcut management using native DOM event listeners.
 
 ## Current Shortcuts
 
-| Shortcut             | Mac   | Windows/Linux | Action                |
-| -------------------- | ----- | ------------- | --------------------- |
-| Open Preferences     | Cmd+, | Ctrl+,        | Opens settings dialog |
-| Command Palette      | Cmd+K | Ctrl+K        | Opens command search  |
-| Toggle Left Sidebar  | Cmd+1 | Ctrl+1        | Show/hide left panel  |
-| Toggle Right Sidebar | Cmd+2 | Ctrl+2        | Show/hide right panel |
+| Shortcut               | Mac   | Windows/Linux | Action                                    |
+| ---------------------- | ----- | ------------- | ----------------------------------------- |
+| Open Preferences       | Cmd+, | Ctrl+,        | Opens settings dialog                     |
+| Command Palette        | Cmd+K | Ctrl+K        | Opens command search                      |
+| Toggle Pitch Panel     | Cmd+1 | Ctrl+1        | Collapse/expand the Pitch panel           |
+| Toggle Details Panel   | Cmd+2 | Ctrl+2        | Collapse/expand the Details panel         |
+| Toggle Window Maximize | Cmd+D | Ctrl+D        | Runs the `window-toggle-maximize` command |
+
+There is no left/right sidebar in this app. `WorkspaceLayout` is Video | Pitch
+on top, Timeline in the middle, Details at the bottom; Pitch and Details are the
+two panels marked `collapsible`, and Cmd+1/Cmd+2 drive those.
 
 ## Architecture
 
-All shortcuts are handled in `src/hooks/useMainWindowEventListeners.ts`:
+App-level shortcuts live in `src/hooks/use-keyboard-shortcuts.ts`, which
+`useMainWindowEventListeners` calls from `MainWindow`:
 
 ```typescript
-export function useMainWindowEventListeners() {
-  const commandContext = useCommandContext()
-
+export function useKeyboardShortcuts(commandContext: CommandContext) {
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey) {
-        switch (e.key) {
-          case ',': {
-            e.preventDefault()
-            commandContext.openPreferences()
-            break
-          }
-          case '1': {
-            e.preventDefault()
-            const { leftSidebarVisible, setLeftSidebarVisible } =
-              useUIStore.getState()
-            setLeftSidebarVisible(!leftSidebarVisible)
-            break
-          }
+        if (e.key === ',') {
+          e.preventDefault()
+          commandContext.openPreferences()
+          return
+        }
+        if (e.key === '1') {
+          e.preventDefault()
+          useUIStore.getState().togglePitchPanel()
+          return
         }
       }
     }
@@ -47,16 +47,27 @@ export function useMainWindowEventListeners() {
 
 **Critical**: Use `getState()` to access store data in event handlers to avoid render cascades. See [State Management](./state-management.md#the-getstate-pattern).
 
+The panels themselves are imperative (`ImperativePanelHandle`), so the store
+holds the truth and `WorkspaceLayout` pushes it into react-resizable-panels;
+the panels' `onCollapse`/`onExpand` push back, so dragging one shut keeps the
+shortcut in step.
+
+**Feature shortcuts are separate.** Single-key playback keys (Space/K/J/L,
+arrows) live in `VideoPanel`, annotation keys in
+`features/annotation/hooks/useAnnotationShortcuts.ts`. Those handlers must bail
+on `e.metaKey || e.ctrlKey || e.altKey` — otherwise an app-level combo such as
+Cmd+K fires both the palette and the feature shortcut.
+
 ## Adding New Shortcuts
 
 ### 1. Add to event handler
 
 ```typescript
-// src/hooks/useMainWindowEventListeners.ts
-case '3': {
+// src/hooks/use-keyboard-shortcuts.ts
+if (e.key === '3') {
   e.preventDefault()
   commandContext.myNewAction()
-  break
+  return
 }
 ```
 
@@ -109,8 +120,19 @@ Native DOM event listeners are used instead of libraries like `react-hotkeys-hoo
 
 ## Troubleshooting
 
-| Issue                             | Check                                              |
-| --------------------------------- | -------------------------------------------------- |
-| Shortcuts not firing              | `useMainWindowEventListeners` called in MainWindow |
-| Browser intercepts shortcut       | Add `e.preventDefault()`                           |
-| Different behavior Mac vs Windows | Test `e.metaKey \|\| e.ctrlKey`                    |
+| Issue                             | Check                                                                 |
+| --------------------------------- | --------------------------------------------------------------------- |
+| Shortcuts not firing              | `useMainWindowEventListeners` called in MainWindow                    |
+| Browser intercepts shortcut       | Add `e.preventDefault()`                                              |
+| Different behavior Mac vs Windows | Test `e.metaKey \|\| e.ctrlKey`                                       |
+| Nothing happens on Cmd+,          | macOS may route it to the native menu accelerator instead — see below |
+
+`Cmd+,` has two paths: the DOM listener above, and the native menu item in
+`src/lib/menu.ts` carrying `accelerator: 'CmdOrCtrl+,'`. On macOS the menu
+usually wins and the webview never sees the keystroke. Both paths log, so the
+console says which one ran:
+
+- `Preferences shortcut handled by the DOM listener` (debug) — DOM path
+- `Preferences opened from the native menu (click or ⌘,)` (info) — menu path
+
+Neither line means the keystroke reached the app at all.

@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
+import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import { useProjectStore } from '@/shared/stores/projectStore'
 import { logger } from '@/lib/logger'
@@ -26,6 +27,14 @@ export function useAnnotationEditing() {
       if (cmdKey && e.key.toLowerCase() === 'z' && !e.shiftKey) {
         if (!isInput) {
           e.preventDefault()
+          // Laying out the Code Window and tagging with it are separate
+          // activities, so edit mode decides which history the keystroke
+          // belongs to — no focus tracking needed.
+          const codeWindow = useCodeWindowStore.getState()
+          if (codeWindow.isEditMode) {
+            codeWindow.undo()
+            return
+          }
           const undo = await import('@/shared/stores/undoStore').then(
             m => m.useUndoStore.getState().undo
           )
@@ -38,6 +47,11 @@ export function useAnnotationEditing() {
       if (cmdKey && e.key.toLowerCase() === 'z' && e.shiftKey) {
         if (!isInput) {
           e.preventDefault()
+          const codeWindow = useCodeWindowStore.getState()
+          if (codeWindow.isEditMode) {
+            codeWindow.redo()
+            return
+          }
           const redo = await import('@/shared/stores/undoStore').then(
             m => m.useUndoStore.getState().redo
           )

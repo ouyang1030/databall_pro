@@ -25,11 +25,10 @@ App Name
 ├── Show All
 ├── ────────────────────
 └── Quit App Name            (Cmd+Q)
-
-View
-├── Toggle Left Sidebar      (Cmd+1)
-└── Toggle Right Sidebar     (Cmd+2)
 ```
+
+Panel toggles (Cmd+1 Pitch, Cmd+2 Details) are keyboard- and palette-only —
+there is no View menu. See [Keyboard Shortcuts](./keyboard-shortcuts.md).
 
 ## Architecture
 
@@ -119,7 +118,7 @@ await PredefinedMenuItem.new({ item: 'Paste' })
 const viewSubmenu = await Submenu.new({
   text: t('menu.view'),
   items: [
-    await MenuItem.new({ id: 'toggle-sidebar', text: t('menu.toggleSidebar'), ... }),
+    await MenuItem.new({ id: 'toggle-pitch-panel', text: t('menu.togglePitchPanel'), ... }),
   ],
 })
 ```
@@ -162,9 +161,8 @@ Add the same key to all language files in `/locales/`.
 Menu actions use Zustand's `getState()` pattern for accessing current state:
 
 ```typescript
-function handleToggleLeftSidebar(): void {
-  const store = useUIStore.getState()
-  store.setLeftSidebarVisible(!store.leftSidebarVisible)
+function handleTogglePitchPanel(): void {
+  useUIStore.getState().togglePitchPanel()
 }
 ```
 

@@ -126,13 +126,13 @@ import { useUIStore } from '@/shared/stores/uiStore'
 test('toggles sidebar visibility', () => {
   const { result } = renderHook(() => useUIStore())
 
-  expect(result.current.leftSidebarVisible).toBe(true)
+  expect(result.current.pitchPanelCollapsed).toBe(false)
 
   act(() => {
-    result.current.setLeftSidebarVisible(false)
+    result.current.setPitchPanelCollapsed(true)
   })
 
-  expect(result.current.leftSidebarVisible).toBe(false)
+  expect(result.current.pitchPanelCollapsed).toBe(true)
 })
 ```
 

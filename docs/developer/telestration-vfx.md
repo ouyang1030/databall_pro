@@ -288,9 +288,9 @@ destroy; this avoids re-entering `CloseRequested` through a second `close()`
 call. Native process shutdown runs from the main window's `Destroyed` event, so
 Windows/Linux cannot exit ahead of the frontend flush.
 
-New rows store `{ version: 1, effect }`. The parser owns the deterministic
-version-0 migration for the previous bare-effect JSON, rejects unknown future
-versions, and enforces non-empty IDs, finite ordered time ranges, normalized
+New rows store `{ version: 1, effect }`. The parser accepts that envelope
+version alone — a bare record or an unknown version is rejected rather than
+guessed, since no shipped project predates the envelope — and enforces non-empty IDs, finite ordered time ranges, normalized
 screen coordinates, valid integer track IDs, sorted keyframes and per-kind
 numeric bounds. Hydration also rejects row/payload ID or kind mismatches and
 duplicate IDs. SQLite migration v22 makes identity

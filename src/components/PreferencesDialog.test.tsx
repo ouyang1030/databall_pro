@@ -1,5 +1,6 @@
-import { describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { act, render, screen } from '@testing-library/react'
+import i18n from '@/i18n/config'
 import { PreferencesDialog } from './PreferencesDialog'
 import { useUIStore } from '@/shared/stores/uiStore'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -46,5 +47,36 @@ describe('PreferencesDialog', () => {
     renderComponent()
 
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  // The language <Select> is controlled. If its `value` stops tracking the
+  // active language, Radix sees the pick as a no-op and never fires
+  // onValueChange — so whichever language the app booted in becomes
+  // unreachable from this dialog.
+  it('language select follows changeLanguage', async () => {
+    await act(async () => {
+      await i18n.changeLanguage('en')
+    })
+    useUIStore.setState({ preferencesOpen: true })
+    renderComponent()
+
+    const trigger = screen.getByLabelText(/Language/i, { selector: 'button' })
+    expect(trigger).toHaveTextContent('English')
+
+    await act(async () => {
+      await i18n.changeLanguage('zh')
+    })
+    expect(trigger).toHaveTextContent('简体中文')
+
+    await act(async () => {
+      await i18n.changeLanguage('en')
+    })
+    expect(trigger).toHaveTextContent('English')
+  })
+})
+
+afterEach(async () => {
+  await act(async () => {
+    await i18n.changeLanguage('en')
   })
 })

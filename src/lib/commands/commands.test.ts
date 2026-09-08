@@ -4,9 +4,11 @@ import type { CommandContext, AppCommand } from './types'
 
 const mockUIStore = {
   getState: vi.fn(() => ({
-    leftSidebarVisible: true,
     commandPaletteOpen: false,
-    setLeftSidebarVisible: vi.fn(),
+    pitchPanelCollapsed: false,
+    detailsPanelCollapsed: false,
+    togglePitchPanel: vi.fn(),
+    toggleDetailsPanel: vi.fn(),
   })),
 }
 

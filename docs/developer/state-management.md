@@ -130,10 +130,11 @@ For stateful UI components (like `react-resizable-panels`), use CSS visibility:
 
 ```typescript
 // ❌ BAD: Conditional rendering breaks stateful components
-{sidebarVisible ? <ResizablePanel /> : null}
+{pitchVisible ? <ResizablePanel /> : null}
 
-// ✅ GOOD: CSS visibility preserves component tree
-<ResizablePanel className={sidebarVisible ? '' : 'hidden'} />
+// ✅ GOOD: let the panel collapse itself — WorkspaceLayout drives the
+// ImperativePanelHandle from `uiStore.pitchPanelCollapsed`
+<ResizablePanel ref={pitchRef} collapsible collapsedSize={0} />
 ```
 
 ### React Compiler (Automatic Memoization)

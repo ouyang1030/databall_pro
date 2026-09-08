@@ -50,7 +50,7 @@ export const myFeatureCommands: AppCommand[] = [
       // Direct store access using getState() pattern
       const currentState = useUIStore.getState()
 
-      // Call actions: context.toggleSidebar()
+      // Call actions: context.openPreferences()
       // Show feedback: context.showToast('Done!', 'success')
     },
 
@@ -89,9 +89,9 @@ Commands use direct store access for optimal performance:
 ```typescript
 execute: context => {
   // ✅ Good: Direct store access in commands
-  const { sidebarVisible, toggleSidebar } = useUIStore.getState()
-  if (!sidebarVisible) {
-    toggleSidebar()
+  const { pitchPanelCollapsed, togglePitchPanel } = useUIStore.getState()
+  if (pitchPanelCollapsed) {
+    togglePitchPanel()
   }
 }
 ```
@@ -103,8 +103,8 @@ Context only provides essential actions, no state subscriptions:
 ```typescript
 // Only essential actions - no state values
 export function useCommandContext(): CommandContext {
-  const { toggleSidebar } = useUIStore()
-  return { toggleSidebar /* other actions */ }
+  const togglePitchPanel = useUIStore(state => state.togglePitchPanel)
+  return { togglePitchPanel /* other actions */ }
 }
 ```
 

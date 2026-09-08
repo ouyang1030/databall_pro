@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useCurrentLanguage } from '@/hooks/use-language'
 import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
 import type { CodeButton } from '@/lib/bindings'
 
@@ -29,10 +30,14 @@ const COLOR_SWATCHES = [
 
 export function ButtonPropertiesPanel() {
   const { t } = useTranslation()
+  const language = useCurrentLanguage()
   const selectedButtonIds = useCodeWindowStore(
     state => state.selectedButtonIds || []
   )
   const layout = useCodeWindowStore(state => state.layout)
+  const duplicateShortcuts = useCodeWindowStore(
+    state => state.duplicateShortcuts
+  )
 
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null)
   const dragRef = useRef<{
@@ -114,10 +119,43 @@ export function ButtonPropertiesPanel() {
     ? (selectedButtons[0]?.subcategory ?? '')
     : ''
 
-  const bulkUpdate = (updates: Partial<CodeButton>) => {
-    for (const b of selectedButtons) {
-      useCodeWindowStore.getState().updateButton(b.id, updates)
+  /** One property change across a selection is one undo step. */
+  /** Join label lists the way the active language does — a hardcoded
+   *  separator reads wrong in half of the locales we ship. */
+  const formatLabelList = (labels: string[]): string => {
+    try {
+      return new Intl.ListFormat(language, {
+        style: 'long',
+        type: 'conjunction',
+      }).format(labels)
+    } catch {
+      return labels.join(', ')
     }
+  }
+
+  /** The other buttons already bound to `shortcut`, if any. Reported for the
+   *  selected button so a dead binding is visible where it is created. */
+  const conflictingLabels = (shortcut: string | null): string[] => {
+    if (!shortcut) return []
+    const key = shortcut.toLowerCase()
+    if (!duplicateShortcuts.includes(key)) return []
+    return (layout?.buttons ?? [])
+      .filter(
+        b =>
+          b.id !== selectedButtonIds[0] &&
+          b.buttonType !== 'text' &&
+          b.shortcut?.toLowerCase() === key
+      )
+      .map(b => b.label)
+  }
+
+  const bulkUpdate = (updates: Partial<CodeButton>) => {
+    const store = useCodeWindowStore.getState()
+    store.beginGesture()
+    for (const b of selectedButtons) {
+      store.updateButton(b.id, updates)
+    }
+    store.commitGesture()
   }
 
   const isSingle = selectedButtonIds.length === 1
@@ -309,9 +347,22 @@ export function ButtonPropertiesPanel() {
                 .getState()
                 .updateButton(button.id, { shortcut: e.target.value || null })
             }
-            className="w-full h-7 px-2 text-xs bg-panel-raised border border-divider-strong rounded text-foreground focus:outline-none focus:border-blue-500 font-mono cursor-text"
+            className={`w-full h-7 px-2 text-xs bg-panel-raised border rounded text-foreground focus:outline-none font-mono cursor-text ${
+              conflictingLabels(button.shortcut).length > 0
+                ? 'border-red-500 focus:border-red-500'
+                : 'border-divider-strong focus:border-blue-500'
+            }`}
             placeholder="e.g. q"
           />
+          {conflictingLabels(button.shortcut).length > 0 && (
+            <p className="mt-1 text-[10px] leading-tight text-red-400">
+              {t('codeWindow.shortcutConflict', {
+                buttons: formatLabelList(conflictingLabels(button.shortcut)),
+                defaultValue:
+                  'Also assigned to {{buttons}}. Only one button can fire on this key.',
+              })}
+            </p>
+          )}
         </div>
       )}
 

@@ -1,6 +1,7 @@
 import { render, screen, fireEvent, act } from '@testing-library/react'
 import { VideoPanel } from './VideoPanel'
-import { vi, describe, it, expect, beforeEach } from 'vitest'
+import { useUIStore } from '@/shared/stores/uiStore'
+import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest'
 
 // Mock dependencies
 vi.mock('@tauri-apps/api/core', () => ({
@@ -114,5 +115,61 @@ describe('VideoPanel', () => {
     })
 
     expect(await screen.findByTestId('trim-dialog')).toBeInTheDocument()
+  })
+
+  describe('playback shortcuts', () => {
+    let play: ReturnType<typeof vi.spyOn>
+
+    // `videoSrc` is resolved through getMediaUrl, and the keydown listener is
+    // only attached once it lands — render, then let the microtask flush.
+    async function renderWithSource() {
+      render(<VideoPanel />)
+      await act(async () => {})
+    }
+
+    beforeEach(() => {
+      play = vi
+        .spyOn(HTMLMediaElement.prototype, 'play')
+        .mockResolvedValue(undefined)
+      useUIStore.setState({ commandPaletteOpen: false })
+    })
+
+    afterEach(() => {
+      play.mockRestore()
+      useUIStore.setState({ commandPaletteOpen: false })
+    })
+
+    it('plays on a bare K', async () => {
+      await renderWithSource()
+
+      fireEvent.keyDown(document.body, { code: 'KeyK' })
+
+      expect(play).toHaveBeenCalled()
+    })
+
+    // ⌘K/Ctrl+K opens the command palette. The handler matched on `e.code`
+    // alone, so the same keystroke also started playback behind the palette.
+    it.each([
+      ['metaKey', { metaKey: true }],
+      ['ctrlKey', { ctrlKey: true }],
+      ['altKey', { altKey: true }],
+    ])('ignores K held with %s', async (_name, modifier) => {
+      await renderWithSource()
+
+      fireEvent.keyDown(document.body, { code: 'KeyK', ...modifier })
+
+      expect(play).not.toHaveBeenCalled()
+    })
+
+    it('ignores Space while the command palette owns the keyboard', async () => {
+      await renderWithSource()
+      act(() => {
+        useUIStore.setState({ commandPaletteOpen: true })
+      })
+
+      fireEvent.keyDown(document.body, { code: 'Space' })
+
+      expect(play).not.toHaveBeenCalled()
+    })
   })
 })

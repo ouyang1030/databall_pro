@@ -50,6 +50,7 @@ vi.mock('@/lib/tauri-bindings', () => ({
 }))
 
 import { commands } from '@/lib/tauri-bindings'
+import { serializeEffectPayload } from '../lib/effectSchema'
 import { useVfxStore } from '../store/vfxStore'
 import { useVfxPersistence } from './useVfxPersistence'
 import type { ArrowEffect, VfxEffect } from '../types'
@@ -65,11 +66,13 @@ function arrow(id: string, color = '#facc15'): ArrowEffect {
   }
 }
 
+/** A stored row exactly as the app writes it — a versioned payload envelope,
+ *  which is the only shape `parseEffectPayload` accepts. */
 function payloadRow(effect: VfxEffect) {
   return {
     id: effect.id,
     kind: effect.kind,
-    payloadJson: JSON.stringify(effect),
+    payloadJson: serializeEffectPayload(effect),
   }
 }
 
@@ -523,11 +526,9 @@ describe('useVfxPersistence — schema validation gate', () => {
     vi.mocked(commands.listVfxEffects).mockResolvedValue({
       status: 'ok',
       data: [
-        {
-          id: 'row-says-this-id',
-          kind: 'arrow',
-          payloadJson: JSON.stringify(e),
-        },
+        // A real envelope, so the row reaches the id check — a bare record
+        // would be turned away as unversioned before it ever got there.
+        { ...payloadRow(e), id: 'row-says-this-id' },
       ],
     })
     renderHook(() => useVfxPersistence('/p', '/p/clip.mp4'))

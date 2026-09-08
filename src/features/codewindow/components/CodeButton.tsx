@@ -1,4 +1,5 @@
 import { useRef } from 'react'
+import { useTranslation } from 'react-i18next'
 import type { CodeButton as CodeButtonType } from '@/lib/bindings'
 import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
 import { getContrastColor } from '@/lib/color-contrast'
@@ -10,7 +11,16 @@ interface CodeButtonProps {
 }
 
 export function CodeButton({ button, isRecording, onToggle }: CodeButtonProps) {
+  const { t } = useTranslation()
   const isEditMode = useCodeWindowStore(state => state.isEditMode)
+  const duplicateShortcuts = useCodeWindowStore(
+    state => state.duplicateShortcuts
+  )
+  // Another button claims the same key, so at most one of them ever fires.
+  // Marked in both modes: in use mode this is why the key does nothing.
+  const hasShortcutConflict =
+    !!button.shortcut &&
+    duplicateShortcuts.includes(button.shortcut.toLowerCase())
   const selectedButtonIds = useCodeWindowStore(
     state => state.selectedButtonIds || []
   )
@@ -82,12 +92,25 @@ export function CodeButton({ button, isRecording, onToggle }: CodeButtonProps) {
       originalPositions: positions,
     }
 
+    // One drag is one undo step, however many moves it writes. A press that
+    // only selects commits nothing, because the layout never changes.
+    useCodeWindowStore.getState().beginGesture()
+
     const target = e.currentTarget as HTMLElement
     target.setPointerCapture(e.pointerId)
   }
 
+  /** Undo pressed mid-drag closes the open gesture. Without reopening it,
+   *  every remaining pointer move would record its own history entry and
+   *  flood the stack. */
+  const keepGestureOpen = () => {
+    const store = useCodeWindowStore.getState()
+    if (!store.gestureSnapshot) store.beginGesture()
+  }
+
   const handlePointerMove = (e: React.PointerEvent) => {
     if (resizeRef.current && canvasRef.current) {
+      keepGestureOpen()
       e.stopPropagation()
       const canvas = canvasRef.current
       const rect = canvas.getBoundingClientRect()
@@ -119,6 +142,7 @@ export function CodeButton({ button, isRecording, onToggle }: CodeButtonProps) {
     }
 
     if (!dragRef.current || !canvasRef.current) return
+    keepGestureOpen()
 
     const canvas = canvasRef.current
     const rect = canvas.getBoundingClientRect()
@@ -140,6 +164,7 @@ export function CodeButton({ button, isRecording, onToggle }: CodeButtonProps) {
   }
 
   const handlePointerUp = () => {
+    useCodeWindowStore.getState().commitGesture()
     dragRef.current = null
     resizeRef.current = null
     canvasRef.current = null
@@ -163,6 +188,8 @@ export function CodeButton({ button, isRecording, onToggle }: CodeButtonProps) {
       origHeight: button.height,
       direction,
     }
+
+    useCodeWindowStore.getState().beginGesture()
 
     const target = e.currentTarget as HTMLElement
     target.setPointerCapture(e.pointerId)
@@ -207,11 +234,27 @@ export function CodeButton({ button, isRecording, onToggle }: CodeButtonProps) {
         color: getContrastColor(button.color),
         zIndex: button.zIndex,
       }}
-      title={isRecording ? 'Recording...' : button.label}
+      title={
+        isRecording
+          ? 'Recording...'
+          : hasShortcutConflict
+            ? t('codeWindow.shortcutConflictShort', {
+                key: button.shortcut?.toUpperCase() ?? '',
+                defaultValue:
+                  '{{key}} is assigned to more than one button — only one of them fires',
+              })
+            : button.label
+      }
     >
       <span className="truncate px-1">{button.label}</span>
       {button.shortcut && !isText && (
-        <span className="absolute bottom-0.5 right-1 text-[9px] opacity-60">
+        <span
+          className={`absolute bottom-0.5 right-1 text-[9px] ${
+            hasShortcutConflict
+              ? 'bg-red-600 text-white rounded px-1 font-bold'
+              : 'opacity-60'
+          }`}
+        >
           {button.shortcut.toUpperCase()}
         </span>
       )}

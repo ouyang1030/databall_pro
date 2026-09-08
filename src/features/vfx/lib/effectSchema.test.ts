@@ -888,8 +888,8 @@ describe('versioned effect payload', () => {
     ).toEqual(effect)
   })
 
-  it('migrates the pre-envelope payload and rejects future versions', () => {
-    expect(parseEffectPayload(effect)).toEqual(effect)
+  it('rejects unversioned and future payloads', () => {
+    expect(parseEffectPayload(effect)).toBeNull()
     expect(parseEffectPayload({ version: 99, effect })).toBeNull()
   })
 })

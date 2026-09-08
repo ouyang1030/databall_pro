@@ -76,7 +76,14 @@ export async function buildAppMenu(): Promise<Menu> {
         MenuItem.new({
           id: `lang-${code}`,
           text: name,
-          action: () => i18n.changeLanguage(code),
+          // Mirrors the theme items: the menu only announces the intent, and
+          // the React side applies *and persists* it. Calling
+          // i18n.changeLanguage() from here would switch the session but
+          // never reach preferences.json, so the choice died on restart.
+          action: () =>
+            window.document.dispatchEvent(
+              new CustomEvent('app:set-language', { detail: code })
+            ),
         })
       )
     )
@@ -321,7 +328,9 @@ function handleCheckForUpdates(): void {
 }
 
 function handleOpenPreferences(): void {
-  logger.info('Preferences menu item clicked')
+  // Pairs with the debug line in use-keyboard-shortcuts: between the two, the
+  // log says whether ⌘, reached the native menu, the DOM listener, or neither.
+  logger.info('Preferences opened from the native menu (click or ⌘,)')
   useUIStore.getState().setPreferencesOpen(true)
 }
 

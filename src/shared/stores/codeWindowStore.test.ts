@@ -1,0 +1,360 @@
+import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { useCodeWindowStore } from './codeWindowStore'
+import type { CodeButton, CodeWindowLayout } from '@/lib/bindings'
+
+vi.mock('@/lib/bindings', () => ({
+  commands: {
+    loadCodeWindowLayout: vi.fn(),
+    saveCodeWindowLayout: vi.fn(),
+  },
+}))
+
+function makeButton(
+  id: string,
+  overrides: Partial<CodeButton> = {}
+): CodeButton {
+  return {
+    id,
+    label: id,
+    color: '#ffffff',
+    category: 'cat',
+    subcategory: null,
+    shortcut: null,
+    buttonType: 'tag',
+    x: 10,
+    y: 10,
+    width: 10,
+    height: 5,
+    ...overrides,
+  } as CodeButton
+}
+
+function layoutWith(...buttons: CodeButton[]): CodeWindowLayout {
+  return { version: '1.0', buttons } as CodeWindowLayout
+}
+
+function seed(layout: CodeWindowLayout) {
+  useCodeWindowStore.setState({
+    layout,
+    past: [],
+    future: [],
+    gestureSnapshot: null,
+    selectedButtonId: null,
+    selectedButtonIds: [],
+  })
+}
+
+describe('codeWindowStore history', () => {
+  beforeEach(() => {
+    useCodeWindowStore.getState().reset()
+  })
+
+  it('undoes an added button', () => {
+    seed(layoutWith(makeButton('a')))
+
+    useCodeWindowStore.getState().addButton(makeButton('b'))
+    expect(useCodeWindowStore.getState().layout?.buttons).toHaveLength(2)
+
+    useCodeWindowStore.getState().undo()
+    expect(useCodeWindowStore.getState().layout?.buttons).toHaveLength(1)
+  })
+
+  it('restores a deleted button with every property intact', () => {
+    const original = makeButton('a', {
+      label: 'Shot',
+      color: '#ff0000',
+      shortcut: 's',
+      x: 42,
+      width: 12,
+    })
+    seed(layoutWith(original, makeButton('b')))
+
+    useCodeWindowStore.getState().deleteButton('a')
+    expect(useCodeWindowStore.getState().layout?.buttons).toHaveLength(1)
+
+    useCodeWindowStore.getState().undo()
+    expect(useCodeWindowStore.getState().layout?.buttons).toContainEqual(
+      original
+    )
+  })
+
+  it('redoes an undone edit', () => {
+    seed(layoutWith(makeButton('a')))
+
+    useCodeWindowStore.getState().updateButton('a', { x: 50 })
+    useCodeWindowStore.getState().undo()
+    expect(useCodeWindowStore.getState().layout?.buttons[0]?.x).toBe(10)
+
+    useCodeWindowStore.getState().redo()
+    expect(useCodeWindowStore.getState().layout?.buttons[0]?.x).toBe(50)
+  })
+
+  it('drops the redo branch once a different edit lands', () => {
+    seed(layoutWith(makeButton('a')))
+
+    useCodeWindowStore.getState().updateButton('a', { x: 50 })
+    useCodeWindowStore.getState().undo()
+    expect(useCodeWindowStore.getState().future).toHaveLength(1)
+
+    useCodeWindowStore.getState().updateButton('a', { y: 70 })
+    expect(useCodeWindowStore.getState().future).toHaveLength(0)
+
+    useCodeWindowStore.getState().redo()
+    expect(useCodeWindowStore.getState().layout?.buttons[0]?.y).toBe(70)
+  })
+
+  it('undoes deleting a whole selection in one step', () => {
+    seed(layoutWith(makeButton('a'), makeButton('b'), makeButton('c')))
+    useCodeWindowStore.setState({ selectedButtonIds: ['a', 'b'] })
+
+    useCodeWindowStore.getState().deleteSelectedButtons()
+    expect(useCodeWindowStore.getState().layout?.buttons).toHaveLength(1)
+
+    useCodeWindowStore.getState().undo()
+    expect(useCodeWindowStore.getState().layout?.buttons).toHaveLength(3)
+  })
+
+  it('undoes a duplicate and a paste', () => {
+    seed(layoutWith(makeButton('a')))
+    useCodeWindowStore.setState({ selectedButtonIds: ['a'] })
+
+    useCodeWindowStore.getState().duplicateButton('a')
+    expect(useCodeWindowStore.getState().layout?.buttons).toHaveLength(2)
+    useCodeWindowStore.getState().undo()
+    expect(useCodeWindowStore.getState().layout?.buttons).toHaveLength(1)
+
+    useCodeWindowStore.getState().copySelectedButtons()
+    useCodeWindowStore.getState().pasteButtons()
+    expect(useCodeWindowStore.getState().layout?.buttons).toHaveLength(2)
+    useCodeWindowStore.getState().undo()
+    expect(useCodeWindowStore.getState().layout?.buttons).toHaveLength(1)
+  })
+
+  it('collapses one gesture into a single undo step', () => {
+    seed(layoutWith(makeButton('a')))
+    const store = useCodeWindowStore.getState()
+
+    store.beginGesture()
+    for (let i = 1; i <= 20; i++) {
+      useCodeWindowStore.getState().updateButton('a', { x: 10 + i })
+    }
+    useCodeWindowStore.getState().commitGesture()
+
+    expect(useCodeWindowStore.getState().layout?.buttons[0]?.x).toBe(30)
+    expect(useCodeWindowStore.getState().past).toHaveLength(1)
+
+    useCodeWindowStore.getState().undo()
+    expect(useCodeWindowStore.getState().layout?.buttons[0]?.x).toBe(10)
+  })
+
+  it('records nothing for a gesture that changed nothing', () => {
+    seed(layoutWith(makeButton('a')))
+
+    useCodeWindowStore.getState().beginGesture()
+    useCodeWindowStore.getState().commitGesture()
+
+    expect(useCodeWindowStore.getState().past).toHaveLength(0)
+    expect(useCodeWindowStore.getState().gestureSnapshot).toBeNull()
+  })
+
+  it('undoing inside an open gesture abandons that gesture', () => {
+    seed(layoutWith(makeButton('a')))
+
+    useCodeWindowStore.getState().beginGesture()
+    useCodeWindowStore.getState().updateButton('a', { x: 90 })
+    useCodeWindowStore.getState().undo()
+
+    expect(useCodeWindowStore.getState().layout?.buttons[0]?.x).toBe(10)
+    expect(useCodeWindowStore.getState().gestureSnapshot).toBeNull()
+    expect(useCodeWindowStore.getState().past).toHaveLength(0)
+  })
+
+  it('reopening a gesture after an undo keeps the rest of the drag atomic', () => {
+    seed(layoutWith(makeButton('a')))
+
+    // A drag in progress...
+    useCodeWindowStore.getState().beginGesture()
+    useCodeWindowStore.getState().updateButton('a', { x: 40 })
+    // ...interrupted by undo, which abandons the gesture...
+    useCodeWindowStore.getState().undo()
+    expect(useCodeWindowStore.getState().gestureSnapshot).toBeNull()
+
+    // ...and the pointer keeps moving. The component reopens the gesture, so
+    // the remaining moves must still collapse into one step.
+    useCodeWindowStore.getState().beginGesture()
+    for (let i = 1; i <= 5; i++) {
+      useCodeWindowStore.getState().updateButton('a', { x: 50 + i })
+    }
+    useCodeWindowStore.getState().commitGesture()
+
+    expect(useCodeWindowStore.getState().past).toHaveLength(1)
+    useCodeWindowStore.getState().undo()
+    expect(useCodeWindowStore.getState().layout?.buttons[0]?.x).toBe(10)
+  })
+
+  it('caps the history depth', () => {
+    seed(layoutWith(makeButton('a')))
+
+    for (let i = 0; i < 60; i++) {
+      useCodeWindowStore.getState().updateButton('a', { x: i })
+    }
+
+    expect(useCodeWindowStore.getState().past).toHaveLength(50)
+  })
+
+  it('keeps a template load as one undoable step and discards earlier history', () => {
+    seed(layoutWith(makeButton('a')))
+    useCodeWindowStore.getState().updateButton('a', { x: 20 })
+    useCodeWindowStore.getState().updateButton('a', { x: 30 })
+
+    const template = layoutWith(makeButton('t1'), makeButton('t2'))
+    useCodeWindowStore.getState().setLayout(template)
+    expect(useCodeWindowStore.getState().past).toHaveLength(1)
+
+    useCodeWindowStore.getState().undo()
+    expect(useCodeWindowStore.getState().layout?.buttons[0]?.id).toBe('a')
+    expect(useCodeWindowStore.getState().layout?.buttons[0]?.x).toBe(30)
+
+    useCodeWindowStore.getState().undo()
+    expect(useCodeWindowStore.getState().layout?.buttons[0]?.x).toBe(30)
+  })
+
+  it('clears the history on reset', () => {
+    seed(layoutWith(makeButton('a')))
+    useCodeWindowStore.getState().updateButton('a', { x: 20 })
+    expect(useCodeWindowStore.getState().past).toHaveLength(1)
+
+    useCodeWindowStore.getState().reset()
+    expect(useCodeWindowStore.getState().past).toHaveLength(0)
+    expect(useCodeWindowStore.getState().future).toHaveLength(0)
+
+    useCodeWindowStore.getState().undo()
+    expect(useCodeWindowStore.getState().layout).toBeNull()
+  })
+
+  it('drops selected ids the restored layout no longer holds', () => {
+    seed(layoutWith(makeButton('a'), makeButton('b')))
+    useCodeWindowStore.getState().addButton(makeButton('c'))
+    useCodeWindowStore.setState({
+      selectedButtonId: 'c',
+      selectedButtonIds: ['b', 'c'],
+    })
+
+    useCodeWindowStore.getState().undo()
+
+    expect(useCodeWindowStore.getState().selectedButtonIds).toEqual(['b'])
+    expect(useCodeWindowStore.getState().selectedButtonId).toBeNull()
+  })
+
+  it('remaps shortcuts after an undo', () => {
+    seed(layoutWith(makeButton('a', { shortcut: 'q' })))
+    useCodeWindowStore.getState().mapShortcuts()
+    expect(useCodeWindowStore.getState().shortcuts.q).toBeDefined()
+
+    useCodeWindowStore.getState().deleteButton('a')
+    expect(useCodeWindowStore.getState().shortcuts.q).toBeUndefined()
+
+    useCodeWindowStore.getState().undo()
+    expect(useCodeWindowStore.getState().shortcuts.q).toBeDefined()
+  })
+})
+
+describe('codeWindowStore shortcut conflicts', () => {
+  beforeEach(() => {
+    useCodeWindowStore.getState().reset()
+  })
+
+  it('reports a key claimed by two buttons', () => {
+    seed(
+      layoutWith(
+        makeButton('a', { shortcut: 'q' }),
+        makeButton('b', { shortcut: 'q' })
+      )
+    )
+    useCodeWindowStore.getState().mapShortcuts()
+
+    expect(useCodeWindowStore.getState().duplicateShortcuts).toEqual(['q'])
+    // The binding itself still resolves to the last button, as before.
+    expect(useCodeWindowStore.getState().shortcuts.q?.id).toBe('b')
+  })
+
+  it('matches keys case-insensitively', () => {
+    seed(
+      layoutWith(
+        makeButton('a', { shortcut: 'Q' }),
+        makeButton('b', { shortcut: 'q' })
+      )
+    )
+    useCodeWindowStore.getState().mapShortcuts()
+
+    expect(useCodeWindowStore.getState().duplicateShortcuts).toEqual(['q'])
+  })
+
+  it('leaves distinct keys unreported', () => {
+    seed(
+      layoutWith(
+        makeButton('a', { shortcut: 'q' }),
+        makeButton('b', { shortcut: 'w' })
+      )
+    )
+    useCodeWindowStore.getState().mapShortcuts()
+
+    expect(useCodeWindowStore.getState().duplicateShortcuts).toEqual([])
+  })
+
+  it('ignores text headers, which never fire', () => {
+    seed(
+      layoutWith(
+        makeButton('a', { shortcut: 'q' }),
+        makeButton('b', { shortcut: 'q', buttonType: 'text' })
+      )
+    )
+    useCodeWindowStore.getState().mapShortcuts()
+
+    expect(useCodeWindowStore.getState().duplicateShortcuts).toEqual([])
+    expect(useCodeWindowStore.getState().shortcuts.q?.id).toBe('a')
+  })
+
+  it('clears the report once the clash is resolved', () => {
+    seed(
+      layoutWith(
+        makeButton('a', { shortcut: 'q' }),
+        makeButton('b', { shortcut: 'q' })
+      )
+    )
+    useCodeWindowStore.getState().mapShortcuts()
+    expect(useCodeWindowStore.getState().duplicateShortcuts).toEqual(['q'])
+
+    useCodeWindowStore.getState().updateButton('b', { shortcut: 'w' })
+    expect(useCodeWindowStore.getState().duplicateShortcuts).toEqual([])
+  })
+
+  it('keeps the same array when the set of clashes is unchanged', () => {
+    seed(
+      layoutWith(
+        makeButton('a', { shortcut: 'q' }),
+        makeButton('b', { shortcut: 'q' })
+      )
+    )
+    useCodeWindowStore.getState().mapShortcuts()
+    const first = useCodeWindowStore.getState().duplicateShortcuts
+
+    useCodeWindowStore.getState().mapShortcuts()
+
+    // Identity matters: every CodeButton subscribes to this array.
+    expect(useCodeWindowStore.getState().duplicateShortcuts).toBe(first)
+  })
+
+  it('reports a clash that arrives with a loaded layout', () => {
+    useCodeWindowStore
+      .getState()
+      .setLayout(
+        layoutWith(
+          makeButton('a', { shortcut: 'k' }),
+          makeButton('b', { shortcut: 'k' })
+        )
+      )
+
+    expect(useCodeWindowStore.getState().duplicateShortcuts).toEqual(['k'])
+  })
+})

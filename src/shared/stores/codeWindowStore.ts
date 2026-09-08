@@ -14,6 +14,49 @@ function copiedLabel(label: string): string {
   return label.endsWith(suffix) ? label : `${label}${suffix}`
 }
 
+/** Layout snapshots kept for undo/redo, matching `vfxStore`'s depth. */
+const MAX_HISTORY = 50
+
+/** One point in the layout's history. `null` is a real value here — it is the
+ *  state of a project whose layout has not loaded yet. */
+type LayoutSnapshot = CodeWindowLayout | null
+
+function appendSnapshot(
+  past: readonly LayoutSnapshot[],
+  snapshot: LayoutSnapshot
+): LayoutSnapshot[] {
+  const next = [...past, snapshot]
+  if (next.length > MAX_HISTORY) next.shift()
+  return next
+}
+
+/**
+ * History fields for one discrete edit: remember the layout as it was and drop
+ * the redo branch. Inside a gesture the single history write is deferred to
+ * `commitGesture`, so a drag is one undo step rather than one per pointer move.
+ */
+function historyForMutation(
+  state: Pick<CodeWindowState, 'layout' | 'past' | 'gestureSnapshot'>
+): Partial<Pick<CodeWindowState, 'past' | 'future'>> {
+  if (state.gestureSnapshot) return {}
+  return { past: appendSnapshot(state.past, state.layout), future: [] }
+}
+
+/** Drop selected ids that the restored layout no longer contains. */
+function pruneSelection(
+  layout: LayoutSnapshot,
+  selectedButtonId: string | null,
+  selectedButtonIds: string[]
+): Pick<CodeWindowState, 'selectedButtonId' | 'selectedButtonIds'> {
+  const live = new Set((layout?.buttons ?? []).map(b => b.id))
+  const ids = selectedButtonIds.filter(id => live.has(id))
+  return {
+    selectedButtonId:
+      selectedButtonId && live.has(selectedButtonId) ? selectedButtonId : null,
+    selectedButtonIds: ids,
+  }
+}
+
 interface CodeWindowState {
   layout: CodeWindowLayout | null
   isEditMode: boolean
@@ -27,8 +70,18 @@ interface CodeWindowState {
   isDirty: boolean
   /** Keyboard shortcut → button mapping (built from layout.buttons) */
   shortcuts: Record<string, CodeButton>
+  /** Shortcut keys claimed by more than one button. Only one of them can
+   *  ever fire, so the rest are dead bindings the user has to be told about
+   *  — templates and imported schemes arrive with these already in them. */
+  duplicateShortcuts: string[]
   /** In-memory clipboard for copy/paste of buttons */
   clipboard: CodeButton[]
+  /** Past layouts (most recent at the end). `undo` pops from here. */
+  past: LayoutSnapshot[]
+  /** Layouts undone and still reachable by `redo`. */
+  future: LayoutSnapshot[]
+  /** Pre-edit layout captured for one continuous gesture. */
+  gestureSnapshot: { layout: LayoutSnapshot } | null
 }
 
 interface CodeWindowActions {
@@ -53,6 +106,15 @@ interface CodeWindowActions {
   markDirty: () => void
   mapShortcuts: () => void
 
+  /** Open a gesture: every edit until `commitGesture` collapses into one
+   *  undo step. Nesting is ignored — the outermost gesture wins. */
+  beginGesture: () => void
+  /** Close the open gesture, recording one history entry if it changed
+   *  anything. */
+  commitGesture: () => void
+  undo: () => void
+  redo: () => void
+
   reset: () => void
 }
 
@@ -66,7 +128,11 @@ const initialState: CodeWindowState = {
   isLoading: false,
   isDirty: false,
   shortcuts: {},
+  duplicateShortcuts: [],
   clipboard: [],
+  past: [],
+  future: [],
+  gestureSnapshot: null,
 }
 
 export const useCodeWindowStore = create<CodeWindowState & CodeWindowActions>()(
@@ -81,7 +147,13 @@ export const useCodeWindowStore = create<CodeWindowState & CodeWindowActions>()(
           if (result.status === 'error') {
             throw new Error(result.error.message)
           }
-          set({ layout: result.data, isDirty: false })
+          set({
+            layout: result.data,
+            isDirty: false,
+            past: [],
+            future: [],
+            gestureSnapshot: null,
+          })
           get().mapShortcuts()
           logger.info('Code window layout loaded', {
             buttons: result.data?.buttons.length ?? 0,
@@ -125,6 +197,7 @@ export const useCodeWindowStore = create<CodeWindowState & CodeWindowActions>()(
         const { layout } = get()
         const buttons = layout?.buttons ?? []
         set({
+          ...historyForMutation(get()),
           layout: {
             version: layout?.version ?? '1.0',
             buttons: [...buttons, button],
@@ -139,6 +212,7 @@ export const useCodeWindowStore = create<CodeWindowState & CodeWindowActions>()(
         if (!layout) return
 
         set({
+          ...historyForMutation(get()),
           layout: {
             ...layout,
             buttons: layout.buttons.map(b =>
@@ -156,6 +230,7 @@ export const useCodeWindowStore = create<CodeWindowState & CodeWindowActions>()(
         if (!layout) return
 
         set({
+          ...historyForMutation(get()),
           layout: {
             ...layout,
             buttons: layout.buttons.filter(b => b.id !== id),
@@ -175,6 +250,7 @@ export const useCodeWindowStore = create<CodeWindowState & CodeWindowActions>()(
         if (!layout || selectedButtonIds.length === 0) return
 
         set({
+          ...historyForMutation(get()),
           layout: {
             ...layout,
             buttons: layout.buttons.filter(
@@ -210,6 +286,7 @@ export const useCodeWindowStore = create<CodeWindowState & CodeWindowActions>()(
         }
 
         set({
+          ...historyForMutation(get()),
           layout: {
             ...layout,
             buttons: [...layout.buttons, newButton],
@@ -246,6 +323,7 @@ export const useCodeWindowStore = create<CodeWindowState & CodeWindowActions>()(
 
         const newIds = newButtons.map(b => b.id)
         set({
+          ...historyForMutation(get()),
           layout: {
             ...layout,
             buttons: [...layout.buttons, ...newButtons],
@@ -261,7 +339,16 @@ export const useCodeWindowStore = create<CodeWindowState & CodeWindowActions>()(
       },
 
       setLayout: layout => {
-        set({ layout, isDirty: true })
+        // Loading a template or an imported scheme replaces everything, so the
+        // steps that built the old layout no longer describe anything the user
+        // can reach. Keep exactly one: back out of the load itself.
+        set({
+          layout,
+          isDirty: true,
+          past: [get().layout],
+          future: [],
+          gestureSnapshot: null,
+        })
         get().mapShortcuts()
       },
 
@@ -280,17 +367,119 @@ export const useCodeWindowStore = create<CodeWindowState & CodeWindowActions>()(
       mapShortcuts: () => {
         const { layout } = get()
         const shortcuts: Record<string, CodeButton> = {}
+        const claimed = new Set<string>()
+        const duplicates = new Set<string>()
         if (layout) {
           for (const button of layout.buttons) {
             if (button.shortcut && button.buttonType !== 'text') {
-              shortcuts[button.shortcut.toLowerCase()] = button
+              const key = button.shortcut.toLowerCase()
+              // Later buttons keep winning the binding, as they always have;
+              // the clash is now reported rather than swallowed.
+              if (claimed.has(key)) duplicates.add(key)
+              claimed.add(key)
+              shortcuts[key] = button
             }
           }
         }
-        set({ shortcuts })
+        // Reuse the previous array when the set of clashes is unchanged —
+        // every CodeButton subscribes to this, and a fresh array on each
+        // remap re-renders all of them for nothing.
+        const previous = get().duplicateShortcuts
+        const next = [...duplicates]
+        const duplicateShortcuts =
+          previous.length === next.length &&
+          next.every(key => previous.includes(key))
+            ? previous
+            : next
+        set({ shortcuts, duplicateShortcuts })
+        if (duplicateShortcuts.length > 0) {
+          logger.warn('Code window shortcuts claimed by several buttons', {
+            keys: duplicateShortcuts,
+          })
+        }
         logger.debug('Code window shortcuts mapped', {
           count: Object.keys(shortcuts).length,
         })
+      },
+
+      beginGesture: () => {
+        if (get().gestureSnapshot) return
+        set({ gestureSnapshot: { layout: get().layout } })
+      },
+
+      commitGesture: () => {
+        const { gestureSnapshot, layout, past } = get()
+        if (!gestureSnapshot) return
+        if (gestureSnapshot.layout === layout) {
+          set({ gestureSnapshot: null })
+          return
+        }
+        set({
+          gestureSnapshot: null,
+          past: appendSnapshot(past, gestureSnapshot.layout),
+          future: [],
+        })
+      },
+
+      undo: () => {
+        const {
+          gestureSnapshot,
+          layout,
+          past,
+          future,
+          selectedButtonId,
+          selectedButtonIds,
+        } = get()
+
+        // A gesture still open has not been recorded yet; undoing it means
+        // abandoning the gesture rather than reaching further back.
+        if (gestureSnapshot) {
+          set({
+            layout: gestureSnapshot.layout,
+            gestureSnapshot: null,
+            isDirty: true,
+            ...pruneSelection(
+              gestureSnapshot.layout,
+              selectedButtonId,
+              selectedButtonIds
+            ),
+          })
+          get().mapShortcuts()
+          return
+        }
+
+        if (past.length === 0) return
+        const previous = past[past.length - 1] ?? null
+        set({
+          layout: previous,
+          past: past.slice(0, -1),
+          future: [...future, layout],
+          isDirty: true,
+          ...pruneSelection(previous, selectedButtonId, selectedButtonIds),
+        })
+        get().mapShortcuts()
+      },
+
+      redo: () => {
+        const {
+          gestureSnapshot,
+          layout,
+          past,
+          future,
+          selectedButtonId,
+          selectedButtonIds,
+        } = get()
+        if (gestureSnapshot || future.length === 0) return
+
+        const next = future[future.length - 1] ?? null
+        set({
+          layout: next,
+          past: appendSnapshot(past, layout),
+          future: future.slice(0, -1),
+          isDirty: true,
+          ...pruneSelection(next, selectedButtonId, selectedButtonIds),
+        })
+        get().mapShortcuts()
       },
 
       reset: () => {

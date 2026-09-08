@@ -92,13 +92,12 @@ const result = await executeCommand(commandId, context)
 ```typescript
 // ✅ Good: Direct store access in execute
 execute: () => {
-  const { leftSidebarVisible, setLeftSidebarVisible } = useUIStore.getState()
-  setLeftSidebarVisible(!leftSidebarVisible)
+  useUIStore.getState().togglePitchPanel()
 }
 
 // ❌ Bad: Hook usage (would cause re-renders)
-const { leftSidebarVisible } = useUIStore()
-execute: () => setLeftSidebarVisible(!leftSidebarVisible)
+const pitchPanelCollapsed = useUIStore(state => state.pitchPanelCollapsed)
+execute: () => setPitchPanelCollapsed(!pitchPanelCollapsed)
 ```
 
 ## Integration Points

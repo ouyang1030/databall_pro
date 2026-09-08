@@ -15,8 +15,7 @@ import {
 } from '@/components/ui/select'
 import { useUIStore } from '@/shared/stores/uiStore'
 import { useTheme } from '@/hooks/use-theme'
-import { useUpdatePreferences } from '@/services/preferences'
-import i18n from '@/i18n/config'
+import { useCurrentLanguage, useSetLanguage } from '@/hooks/use-language'
 import type { Theme } from '@/lib/theme-context'
 
 export function PreferencesDialog() {
@@ -24,15 +23,11 @@ export function PreferencesDialog() {
   const preferencesOpen = useUIStore(state => state.preferencesOpen)
   const setPreferencesOpen = useUIStore(state => state.setPreferencesOpen)
   const { theme, setTheme } = useTheme()
-  const updatePreferences = useUpdatePreferences()
+  const language = useCurrentLanguage()
+  const setLanguage = useSetLanguage()
 
   const handleThemeChange = (newTheme: string) => {
     setTheme(newTheme as Theme)
-  }
-
-  const handleLanguageChange = (lang: string) => {
-    i18n.changeLanguage(lang)
-    updatePreferences.mutate({ language: lang })
   }
 
   return (
@@ -89,10 +84,7 @@ export function PreferencesDialog() {
                 })}
               </span>
             </Label>
-            <Select
-              value={i18n.language.slice(0, 2)}
-              onValueChange={handleLanguageChange}
-            >
+            <Select value={language.slice(0, 2)} onValueChange={setLanguage}>
               <SelectTrigger id="pref-lang" className="w-[160px]">
                 <SelectValue />
               </SelectTrigger>

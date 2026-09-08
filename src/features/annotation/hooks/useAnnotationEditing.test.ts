@@ -1,9 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import type { Mock } from 'vitest'
 import { renderHook } from '@testing-library/react'
 import { useAnnotationEditing } from './useAnnotationEditing'
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
 import { useProjectStore } from '@/shared/stores/projectStore'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
+import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
+import { useUndoStore } from '@/shared/stores/undoStore'
 
 // Mock toast
 vi.mock('sonner', () => ({
@@ -97,5 +100,69 @@ describe('useAnnotationEditing', () => {
     // Let's skip deep DOM event propagation testing and trust the logic, or manually trigger the handler if exposed (it's not).
 
     // For now, testing the happy path is sufficient.
+  })
+})
+
+describe('undo routing between the Code Window and annotations', () => {
+  let layoutUndo: Mock<() => void>
+  let layoutRedo: Mock<() => void>
+  let annotationUndo: Mock<() => Promise<void>>
+  let annotationRedo: Mock<() => Promise<void>>
+
+  beforeEach(() => {
+    layoutUndo = vi.fn<() => void>()
+    layoutRedo = vi.fn<() => void>()
+    annotationUndo = vi.fn<() => Promise<void>>(() => Promise.resolve())
+    annotationRedo = vi.fn<() => Promise<void>>(() => Promise.resolve())
+    useCodeWindowStore.setState({
+      isEditMode: false,
+      undo: layoutUndo,
+      redo: layoutRedo,
+    })
+    useUndoStore.setState({ undo: annotationUndo, redo: annotationRedo })
+  })
+
+  function pressUndo(shift = false) {
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, shiftKey: shift })
+    )
+  }
+
+  it('undoes the layout while the Code Window is in edit mode', () => {
+    useCodeWindowStore.setState({ isEditMode: true })
+    renderHook(() => useAnnotationEditing())
+
+    pressUndo()
+
+    expect(layoutUndo).toHaveBeenCalledTimes(1)
+    expect(annotationUndo).not.toHaveBeenCalled()
+  })
+
+  it('redoes the layout while the Code Window is in edit mode', () => {
+    useCodeWindowStore.setState({ isEditMode: true })
+    renderHook(() => useAnnotationEditing())
+
+    pressUndo(true)
+
+    expect(layoutRedo).toHaveBeenCalledTimes(1)
+    expect(annotationRedo).not.toHaveBeenCalled()
+  })
+
+  it('undoes the last annotation in use mode', async () => {
+    renderHook(() => useAnnotationEditing())
+
+    pressUndo()
+
+    await vi.waitFor(() => expect(annotationUndo).toHaveBeenCalledTimes(1))
+    expect(layoutUndo).not.toHaveBeenCalled()
+  })
+
+  it('redoes the last annotation in use mode', async () => {
+    renderHook(() => useAnnotationEditing())
+
+    pressUndo(true)
+
+    await vi.waitFor(() => expect(annotationRedo).toHaveBeenCalledTimes(1))
+    expect(layoutRedo).not.toHaveBeenCalled()
   })
 })

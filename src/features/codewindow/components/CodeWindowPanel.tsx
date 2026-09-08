@@ -186,7 +186,8 @@ export function CodeWindowPanel({
     return () => clearTimeout(timer)
   }, [isDirty, projectDir, layout, embedded])
 
-  // Keyboard shortcuts in Edit Mode: Delete, Copy (Cmd+C), Paste (Cmd+V)
+  // Keyboard shortcuts in Edit Mode: Undo/Redo, Delete, Copy (Cmd+C),
+  // Paste (Cmd+V)
   useEffect(() => {
     if (!isEditMode) return
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -197,6 +198,19 @@ export function CodeWindowPanel({
         return
 
       const isMod = e.metaKey || e.ctrlKey
+
+      // Undo belongs to this window only when it IS the window: the main
+      // window routes the same keystroke through `useAnnotationEditing`,
+      // which arbitrates between the layout and annotation histories. The
+      // standalone Code Window renders no such hook, so without this the
+      // shortcut does nothing exactly where layouts get edited.
+      if (!embedded && isMod && e.key.toLowerCase() === 'z') {
+        e.preventDefault()
+        const store = useCodeWindowStore.getState()
+        if (e.shiftKey) store.redo()
+        else store.undo()
+        return
+      }
 
       if (e.key === 'Backspace' || e.key === 'Delete') {
         const store = useCodeWindowStore.getState()
@@ -224,7 +238,7 @@ export function CodeWindowPanel({
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [isEditMode])
+  }, [isEditMode, embedded])
 
   const handleAddButton = (type: 'tag' | 'text' = 'tag') => {
     const isText = type === 'text'
@@ -360,9 +374,11 @@ export function CodeWindowPanel({
       store.layout?.buttons.filter(b => selectedButtonIds.includes(b.id)) || []
     if (selectedButtons.length < 2) return
     const minX = Math.min(...selectedButtons.map(b => b.x))
+    store.beginGesture()
     for (const b of selectedButtons) {
       store.updateButton(b.id, { x: minX })
     }
+    store.commitGesture()
   }
 
   const handleAlignTop = () => {
@@ -371,9 +387,11 @@ export function CodeWindowPanel({
       store.layout?.buttons.filter(b => selectedButtonIds.includes(b.id)) || []
     if (selectedButtons.length < 2) return
     const minY = Math.min(...selectedButtons.map(b => b.y))
+    store.beginGesture()
     for (const b of selectedButtons) {
       store.updateButton(b.id, { y: minY })
     }
+    store.commitGesture()
   }
 
   const handleAlignSameSize = () => {
@@ -399,11 +417,13 @@ export function CodeWindowPanel({
         selectedButtons.length
     }
 
+    store.beginGesture()
     for (const b of selectedButtons) {
       const width = Math.min(targetWidth, 100 - b.x)
       const height = Math.min(targetHeight, 100 - b.y)
       store.updateButton(b.id, { width, height })
     }
+    store.commitGesture()
   }
 
   const handleAlignGrid = () => {
@@ -412,6 +432,7 @@ export function CodeWindowPanel({
       store.layout?.buttons.filter(b => selectedButtonIds.includes(b.id)) || []
     if (selectedButtons.length < 2) return
 
+    store.beginGesture()
     const xs = selectedButtons.map(b => b.x)
     const ys = selectedButtons.map(b => b.y)
     const minX = Math.min(...xs)
@@ -467,6 +488,7 @@ export function CodeWindowPanel({
         })
       }
     }
+    store.commitGesture()
   }
 
   // Marquee canvas handlers

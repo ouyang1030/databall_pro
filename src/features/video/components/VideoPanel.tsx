@@ -27,6 +27,7 @@ import i18n from '@/i18n/config'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import { useProjectStore } from '@/shared/stores/projectStore'
 import { useLiveStore } from '@/shared/stores/liveStore'
+import { useUIStore } from '@/shared/stores/uiStore'
 import { commands } from '@/lib/tauri-bindings'
 import { logger } from '@/lib/logger'
 import { onTogglePlayback, onStepFrame } from '@/lib/cross-window-sync'
@@ -338,6 +339,21 @@ export function VideoPanel() {
       if (
         ['INPUT', 'TEXTAREA'].includes((e.target as HTMLElement).tagName) ||
         (e.target as HTMLElement).closest('[role="dialog"]')
+      ) {
+        return
+      }
+
+      // Modifier combos belong to app-level shortcuts. Matching on `e.code`
+      // alone meant ⌘K opened the command palette *and* started playback,
+      // and ⌘J / ⌘L seeked ten frames on the way past.
+      if (e.metaKey || e.ctrlKey || e.altKey) return
+
+      // A modal owns the keyboard while it is open. The target check above
+      // misses it whenever focus is still on the page behind the overlay,
+      // which is exactly the frame in which the palette is opening.
+      if (
+        useUIStore.getState().commandPaletteOpen ||
+        document.querySelector('[role="dialog"][data-state="open"]')
       ) {
         return
       }
