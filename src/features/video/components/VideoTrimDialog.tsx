@@ -19,7 +19,6 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Scissors, Play, Pause, SkipBack, SkipForward } from 'lucide-react'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import { useProjectStore } from '@/shared/stores/projectStore'
-import { convertFileSrc } from '@tauri-apps/api/core'
 import { commands } from '@/lib/bindings'
 import { toast } from 'sonner'
 import { logger } from '@/lib/logger'
@@ -102,6 +101,48 @@ export function VideoTrimDialog({ open, onOpenChange }: VideoTrimDialogProps) {
   const [previewTime, setPreviewTime] = useState(0)
   const [isTrimming, setIsTrimming] = useState(false)
   const [overwriteOriginal, setOverwriteOriginal] = useState(false)
+  const [videoSrc, setVideoSrc] = useState<string | null>(null)
+  const pendingSeekRef = useRef<number | null>(null)
+
+  const videoPath = currentProject?.videoPath
+
+  // Resolve the source through the local media server, the same way
+  // VideoPanel does. `convertFileSrc` hands the webview a whole match video
+  // over the asset protocol, which has no Range support to stream gigabytes
+  // with; the element then never decodes a frame and the preview stays black.
+  useEffect(() => {
+    if (!open || !videoPath) {
+      setVideoSrc(null)
+      pendingSeekRef.current = null
+      return
+    }
+
+    let active = true
+    const resolveUrl = async () => {
+      try {
+        const result = await commands.getMediaUrl(videoPath)
+        if (!active) return
+        if (result.status === 'ok') {
+          setVideoSrc(result.data)
+        } else {
+          logger.error('Failed to convert trim source path to HTTP URL', {
+            error: result.error,
+            path: videoPath,
+          })
+          setVideoSrc(null)
+        }
+      } catch (err) {
+        logger.error('Failed to resolve trim source URL', { error: err })
+        if (active) setVideoSrc(null)
+      }
+    }
+
+    resolveUrl()
+
+    return () => {
+      active = false
+    }
+  }, [open, videoPath])
 
   // Initialize in/out points when dialog opens
   useEffect(() => {
@@ -115,12 +156,47 @@ export function VideoTrimDialog({ open, onOpenChange }: VideoTrimDialogProps) {
     }
   }, [open, duration, mainCurrentFrame, mainFps])
 
-  // Sync video preview time
+  // Sync video preview time. Assigning `currentTime` before the element has
+  // metadata is silently dropped, so hold the target and replay it below.
   useEffect(() => {
-    if (videoRef.current && !isPlaying) {
-      videoRef.current.currentTime = previewTime
+    if (isPlaying) return
+    const video = videoRef.current
+
+    if (video && video.readyState >= HTMLMediaElement.HAVE_METADATA) {
+      video.currentTime = previewTime
+      return
     }
+
+    // Also covers the element not being mounted yet: the dialog opens on the
+    // main playhead, and the URL it needs resolves a tick later.
+    pendingSeekRef.current = previewTime
   }, [previewTime, isPlaying])
+
+  // Replay the seek the element could not honour before it knew its duration.
+  useEffect(() => {
+    const video = videoRef.current
+    if (!video) return
+
+    const handleLoadedMetadata = () => {
+      // The dialog seeds its range from the main player's duration. When that
+      // has not arrived, `outPoint` stays 0 and the loop below would drag the
+      // preview back to the start on every frame — so take the duration from
+      // the element that just reported it.
+      if (outPoint <= 0 && Number.isFinite(video.duration)) {
+        setOutPoint(video.duration)
+        setOutTimecode(formatTimecode(video.duration))
+      }
+
+      const pending = pendingSeekRef.current
+      if (pending === null) return
+      pendingSeekRef.current = null
+      video.currentTime = pending
+    }
+
+    video.addEventListener('loadedmetadata', handleLoadedMetadata)
+    return () =>
+      video.removeEventListener('loadedmetadata', handleLoadedMetadata)
+  }, [videoSrc, outPoint])
 
   // Update preview time during playback
   useEffect(() => {
@@ -243,9 +319,6 @@ export function VideoTrimDialog({ open, onOpenChange }: VideoTrimDialogProps) {
     }
   }
 
-  const videoSrc = currentProject?.videoPath
-    ? convertFileSrc(currentProject.videoPath)
-    : null
   const trimDuration = outPoint - inPoint
 
   return (
@@ -266,6 +339,7 @@ export function VideoTrimDialog({ open, onOpenChange }: VideoTrimDialogProps) {
                 ref={videoRef}
                 src={videoSrc}
                 className="w-full h-full object-contain"
+                preload="auto"
                 muted
                 playsInline
               />
