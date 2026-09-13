@@ -1,6 +1,14 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { MousePointer2, Redo2, Share, Trash2, Undo2, X } from 'lucide-react'
+import {
+  Gauge,
+  MousePointer2,
+  Redo2,
+  Share,
+  Trash2,
+  Undo2,
+  X,
+} from 'lucide-react'
 
 import { cn } from '@/lib/utils'
 import {
@@ -22,6 +30,10 @@ interface EditorHeaderProps {
   isExportingBurnIn: boolean
   burnInProgress: number
   onExportBurnIn: () => void
+  /** A smooth-playback proxy is encoding in the background for this clip. */
+  proxyGenerating?: boolean
+  /** Proxy encode progress in [0,100]. */
+  proxyProgress?: number
 }
 
 /** Slim top header for the editor view. Mirrors the ClipsList header height. */
@@ -31,6 +43,8 @@ export function EditorHeader({
   isExportingBurnIn,
   burnInProgress,
   onExportBurnIn,
+  proxyGenerating = false,
+  proxyProgress = 0,
 }: EditorHeaderProps) {
   const { t } = useTranslation()
   const canUndo = useVfxStore(s => s.past.length > 0)
@@ -59,6 +73,7 @@ export function EditorHeader({
         </div>
 
         <div className="flex items-center gap-1">
+          {proxyGenerating && <ProxyEncodeIndicator progress={proxyProgress} />}
           <HeaderToolButton
             icon={isExportingBurnIn ? X : Share}
             title={
@@ -132,6 +147,28 @@ export function EditorHeader({
         </AlertDialogContent>
       </AlertDialog>
     </header>
+  )
+}
+
+/**
+ * Quiet, non-blocking note that a smooth-playback proxy is being built. It is
+ * deliberately not a toast or a modal: the original plays fine meanwhile, and
+ * the only thing the analyst may notice is the picture getting lighter to
+ * scrub partway through the session.
+ */
+function ProxyEncodeIndicator({ progress }: { progress: number }) {
+  const { t } = useTranslation()
+  const pct = Math.round(Math.min(Math.max(progress, 0), 100))
+  const label = t('telestration.proxy.optimizing', { progress: pct })
+  return (
+    <span
+      title={`${label} — ${t('telestration.proxy.optimizingHint')}`}
+      aria-label={label}
+      className="inline-flex h-6 items-center gap-1 rounded border border-border px-1.5 text-[10px] font-medium tabular-nums text-foreground-subtle"
+    >
+      <Gauge className="h-3 w-3 animate-pulse" />
+      {pct}%
+    </span>
   )
 }
 

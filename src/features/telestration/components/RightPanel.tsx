@@ -13,10 +13,12 @@ import {
   CircleDashed,
   Flashlight,
   Eraser,
+  Hourglass,
   Loader2,
   Maximize2,
   Minimize2,
   Pencil,
+  Play,
   Sparkles,
   Target,
   Timer,
@@ -24,10 +26,15 @@ import {
   X,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
+import { toast } from 'sonner'
 
 import { listen } from '@tauri-apps/api/event'
 import { commands } from '@/lib/bindings'
-import type { CalibrationKeyframe } from '@/lib/bindings'
+import type {
+  CalibrationKeyframe,
+  ReviewKind,
+  ReviewReport,
+} from '@/lib/bindings'
 import {
   Popover,
   PopoverContent,
@@ -46,7 +53,13 @@ import {
 } from '@/features/vfx/lib/arrowStyle'
 import { DEFAULT_SPOTLIGHT_TRAIL_DURATION_MS } from '@/features/vfx/lib/spotlightTrail'
 import { useVfxVideo } from '@/features/vfx/context/VfxVideoContext'
-import { maybeAutoStartAiTracking } from '@/features/telestration/hooks/useAutoTrackingPipeline'
+import {
+  AUTO_TRACK_CONFIDENCE,
+  evaluateTrackingGate,
+  maybeAutoStartAiTracking,
+  startTrackingManually,
+  type TrackingGate,
+} from '@/features/telestration/hooks/useAutoTrackingPipeline'
 import { cn } from '@/lib/utils'
 import { useVfxStore } from '@/features/vfx/store/vfxStore'
 import { useVfxToolStore } from '@/features/vfx/store/vfxToolStore'
@@ -83,7 +96,14 @@ import {
  *
  * Replaces the flat icon row of the old VfxToolbar in the clip-edit header.
  */
-export function RightPanel({ disabled = false }: { disabled?: boolean }) {
+export function RightPanel({
+  disabled = false,
+  videoPath = null,
+}: {
+  disabled?: boolean
+  /** Exact path of the selected clip, including clips opened from custom dirs. */
+  videoPath?: string | null
+}) {
   // Widen the panel when the calibration section is expanded so the inline
   // pitch picker + schematic have room to be clickable.
   const expanded = useCalibrationStore(s => s.expanded)
@@ -105,16 +125,9 @@ export function RightPanel({ disabled = false }: { disabled?: boolean }) {
           defaultOpen
           renderStatus={() => <CalibrationStatusPill />}
         >
-          <CalibrationBody />
+          <CalibrationBody videoPath={videoPath} />
         </Disclosure>
-        <Disclosure
-          title="aiTracking"
-          icon={Sparkles}
-          defaultOpen
-          renderStatus={() => <AiTrackingStatusPill />}
-        >
-          <AiTrackingBody />
-        </Disclosure>
+        <AiTrackingSection videoPath={videoPath} />
       </div>
     </aside>
   )
@@ -1565,7 +1578,65 @@ function Disclosure({
 
 // ─── AI Tracking section ──────────────────────────────────────────────────
 
-function AiTrackingStatusPill() {
+/**
+ * The current clip's field-detection → player-detection gate, re-evaluated
+ * whenever something that can move it changes: clip switch, calibration
+ * confidence / status, and a tracking job starting or ending. `null` while
+ * unknown (no clip, first evaluation in flight, or an IPC failure — the panel
+ * then falls back to its plain idle copy rather than offering a start).
+ */
+function useTrackingGate(): TrackingGate | null {
+  const projectId = useProjectStore(s => s.currentProject?.id ?? null)
+  const videoId = useCalibrationStore(s => s.videoId)
+  const confidence = useCalibrationStore(s => s.confidence)
+  const status = useCalibrationStore(s => s.status)
+  const isRunning = useTrackingStore(s => s.aiTracking.isRunning)
+  const [result, setResult] = useState<{
+    key: string
+    gate: TrackingGate | null
+  } | null>(null)
+  const key = projectId && videoId ? `${projectId}/${videoId}` : null
+
+  useEffect(() => {
+    if (!projectId || !videoId) return
+    const evaluatedKey = `${projectId}/${videoId}`
+    let cancelled = false
+    // `confidence`, `status` and `isRunning` are not read here; they are the
+    // triggers. The gate itself recomputes confidence from the database.
+    void evaluateTrackingGate({ projectId, videoId })
+      .then(gate => {
+        if (!cancelled) setResult({ key: evaluatedKey, gate })
+      })
+      .catch((error: unknown) => {
+        logger.warn('[telestration] tracking gate evaluation failed', {
+          error,
+        })
+        if (!cancelled) setResult({ key: evaluatedKey, gate: null })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [projectId, videoId, confidence, status, isRunning])
+
+  return result && result.key === key ? result.gate : null
+}
+
+function AiTrackingSection({ videoPath }: { videoPath: string | null }) {
+  const gate = useTrackingGate()
+  return (
+    <Disclosure
+      title="aiTracking"
+      icon={Sparkles}
+      defaultOpen
+      renderStatus={() => <AiTrackingStatusPill gate={gate} />}
+    >
+      <AiTrackingBody gate={gate} videoPath={videoPath} />
+    </Disclosure>
+  )
+}
+
+function AiTrackingStatusPill({ gate }: { gate: TrackingGate | null }) {
+  const { t } = useTranslation()
   const stateRunning = useTrackingStore(s => s.aiTracking.isRunning)
   const stateProjectId = useTrackingStore(s => s.aiTracking.projectId)
   const stateVideoId = useTrackingStore(s => s.aiTracking.videoId)
@@ -1631,6 +1702,16 @@ function AiTrackingStatusPill() {
       </span>
     )
   }
+  if (gate?.state === 'below-threshold') {
+    // Withheld by the field-detection gate — visible even when the section
+    // is collapsed, so the analyst knows there is a decision waiting.
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-300">
+        <Hourglass className="h-2.5 w-2.5" />
+        {t('telestration.panel.ai.waiting')}
+      </span>
+    )
+  }
   // Idle — never ran this session. Show a muted "—" so the user knows the
   // pill component itself is wired (just no job yet), not missing.
   return (
@@ -1640,8 +1721,15 @@ function AiTrackingStatusPill() {
   )
 }
 
-function AiTrackingBody() {
+function AiTrackingBody({
+  gate,
+  videoPath,
+}: {
+  gate: TrackingGate | null
+  videoPath: string | null
+}) {
   const { t } = useTranslation()
+  const [starting, setStarting] = useState(false)
   const stateRunning = useTrackingStore(s => s.aiTracking.isRunning)
   const stateProjectId = useTrackingStore(s => s.aiTracking.projectId)
   const stateVideoId = useTrackingStore(s => s.aiTracking.videoId)
@@ -1670,10 +1758,87 @@ function AiTrackingBody() {
     )
   }
 
+  // The analyst overrides the confidence threshold — the only gate a click is
+  // allowed to bypass. `startTrackingManually` re-evaluates first, so a stale
+  // render can never start a clip that has since become ineligible.
+  const handleStartAnyway = async () => {
+    const project = useProjectStore.getState().currentProject
+    if (!project || !videoId || !videoPath) return
+    setStarting(true)
+    try {
+      await startTrackingManually({
+        projectId: project.id,
+        videoId,
+        videoPath,
+      })
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      logger.warn('[telestration] manual tracking start failed', {
+        error: message,
+      })
+      toast.error(t('telestration.panel.ai.failed'), { description: message })
+    } finally {
+      setStarting(false)
+    }
+  }
+
   if (!isRunning && totalFrames === 0) {
+    if (gate?.state === 'below-threshold') {
+      const threshold = Math.round(AUTO_TRACK_CONFIDENCE * 100)
+      return (
+        <div className="space-y-2">
+          <div className="space-y-0.5 text-xs">
+            <p className="text-amber-300/90">
+              {t('telestration.panel.ai.waitingOnField')}
+            </p>
+            <p className="font-mono text-[10px] tabular-nums text-foreground-subtle">
+              {t('telestration.panel.ai.fieldConfidence', {
+                // Floor, not round: 89.7% must not read as the 90% it misses.
+                confidence: Math.floor(gate.confidence * 100),
+                threshold,
+              })}
+            </p>
+          </div>
+          {/* Secondary style on purpose: the primary action stays improving
+              the field detection (Auto map, above); this is the way round. */}
+          <button
+            type="button"
+            onClick={() => void handleStartAnyway()}
+            disabled={starting}
+            className="inline-flex w-full items-center justify-center gap-1 rounded-md bg-panel-raised px-2 py-1.5 text-[11px] font-medium text-foreground transition hover:bg-panel-hover disabled:cursor-not-allowed disabled:text-foreground-subtle"
+          >
+            {starting ? (
+              <Loader2 className="h-3 w-3 animate-spin" />
+            ) : (
+              <Play className="h-3 w-3" />
+            )}
+            {t('telestration.panel.ai.startAnyway')}
+          </button>
+          <p className="text-[10px] leading-tight text-foreground-subtle">
+            {t('telestration.panel.ai.startAnywayHint')}
+          </p>
+        </div>
+      )
+    }
+    if (gate?.state === 'needs-field-track') {
+      return (
+        <p className="text-xs leading-relaxed text-amber-300/90">
+          {t('aiTracking.needsFieldTrack')}
+        </p>
+      )
+    }
+    if (gate?.state === 'already-tracked') {
+      return (
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          {t('telestration.panel.ai.done')}
+        </p>
+      )
+    }
     return (
       <p className="text-xs leading-relaxed text-foreground-subtle">
-        {t('telestration.panel.ai.idle')}
+        {t('telestration.panel.ai.idle', {
+          threshold: Math.round(AUTO_TRACK_CONFIDENCE * 100),
+        })}
       </p>
     )
   }
@@ -1785,7 +1950,14 @@ function CalibrationStatusPill() {
   )
 }
 
-function CalibrationBody() {
+/** Why a review span was listed → its hint string. */
+const REVIEW_KIND_KEYS: Record<ReviewKind, string> = {
+  gap: 'telestration.panel.calibration.reviewGap',
+  frozen: 'telestration.panel.calibration.reviewFrozen',
+  weak: 'telestration.panel.calibration.reviewWeak',
+}
+
+function CalibrationBody({ videoPath }: { videoPath: string | null }) {
   const { t } = useTranslation()
   const status = useCalibrationStore(s => s.status)
   const confidence = useCalibrationStore(s => s.confidence)
@@ -1854,32 +2026,60 @@ function CalibrationBody() {
     videoElRef.current = video
   }, [video])
 
-  // Calibration keyframes (moving-camera time anchors). Auto map adds one at the
-  // current playhead; the list lets the user see/remove them. Refreshes on clip
-  // change and whenever the calibration status flips (i.e. after a save).
+  // Calibration keyframes (moving-camera time anchors): the sparse rows, i.e.
+  // manual saves — plus, in older projects, results of the retired single-frame
+  // Auto map (today's Auto map writes a dense per-frame track, which is not
+  // listed). Refreshes on clip change and on every write to stored calibration
+  // (`calibrationEpoch`) — not on status, which stays `manual` across repeated
+  // manual saves.
+  //
+  // Interleaved with them: the Auto map stretches worth a look (no calibration,
+  // a held pose, or confidence well below the clip's own level), minus what
+  // corrections already cover — so fixing one makes it shrink or vanish.
+  const calibrationEpoch = useCalibrationStore(s => s.calibrationEpoch)
   const [keyframes, setKeyframes] = useState<CalibrationKeyframe[]>([])
+  const [review, setReview] = useState<ReviewReport>({ spans: [], total: 0 })
   const refreshKeyframes = useCallback(async () => {
     const project = useProjectStore.getState().currentProject
     const vid = useCalibrationStore.getState().videoId
     if (!project || !vid) {
       setKeyframes([])
+      setReview({ spans: [], total: 0 })
       return
     }
-    const res = await commands.listCalibrationKeyframes(project.id, vid)
-    if (res.status === 'ok') setKeyframes(res.data)
+    const [kfRes, reviewRes] = await Promise.all([
+      commands.listCalibrationKeyframes(project.id, vid),
+      commands.listCalibrationReviewSpans(project.id, vid),
+    ])
+    if (kfRes.status === 'ok') setKeyframes(kfRes.data)
+    if (reviewRes.status === 'ok') {
+      setReview(reviewRes.data)
+    } else {
+      logger.warn('[calibration] review spans failed', {
+        error: reviewRes.error,
+      })
+    }
   }, [])
   useEffect(() => {
     // Legitimate data-fetch effect: the keyframe list comes from the backend
-    // on clip change / after a save (status flip) — it isn't derivable during
-    // render, and setKeyframes runs after the async load resolves.
+    // on clip change / after a write — it isn't derivable during render, and
+    // setKeyframes runs after the async load resolves.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void refreshKeyframes()
-  }, [videoId, status, refreshKeyframes])
+  }, [videoId, calibrationEpoch, refreshKeyframes])
   const handleDeleteKeyframe = async (timeMs: number) => {
     const project = useProjectStore.getState().currentProject
     if (!project || !videoId) return
-    await commands.deleteCalibrationKeyframe(project.id, videoId, timeMs)
-    void refreshKeyframes()
+    const res = await commands.deleteCalibrationKeyframe(
+      project.id,
+      videoId,
+      timeMs
+    )
+    if (res.status === 'error') {
+      logger.warn('[calibration] keyframe delete failed', { error: res.error })
+    }
+    // The overlay interpolates across keyframes too, so it refetches as well.
+    useCalibrationStore.getState().bumpCalibrationEpoch()
   }
   const fmtKeyframeTime = (ms: number) => {
     const totalSec = ms / 1000
@@ -1904,7 +2104,7 @@ function CalibrationBody() {
   } | null>(null)
   const trackJobIdRef = useRef<string | null>(null)
   const trackUnlistenRef = useRef<(() => void)[]>([])
-  const bumpTrackEpoch = useCalibrationStore(s => s.bumpTrackEpoch)
+  const bumpCalibrationEpoch = useCalibrationStore(s => s.bumpCalibrationEpoch)
   const cleanupTrackListeners = useCallback(() => {
     trackUnlistenRef.current.forEach(fn => fn())
     trackUnlistenRef.current = []
@@ -1930,8 +2130,7 @@ function CalibrationBody() {
 
   const handleFieldTracking = async () => {
     const project = useProjectStore.getState().currentProject
-    if (!project || !videoId) return
-    const videoPath = `${project.projectDir}/clips/${videoId}`
+    if (!project || !videoId || !videoPath) return
     const store = useCalibrationStore.getState()
     cleanupTrackListeners()
     setTrackProgress({ current: 0, total: 0, written: 0 })
@@ -1960,8 +2159,7 @@ function CalibrationBody() {
         cleanupTrackListeners()
         trackJobIdRef.current = null
         setTrackProgress(null)
-        bumpTrackEpoch()
-        void refreshKeyframes()
+        bumpCalibrationEpoch()
         const { written, meanConfidence, lowConfCount } = e.payload
         void (async () => {
           const tMs = Math.max(0, Math.round((video?.currentTime ?? 0) * 1000))
@@ -1978,13 +2176,12 @@ function CalibrationBody() {
           const res = await commands.calibrationAtTime(project.id, videoId, tMs)
           if (res.status === 'ok' && res.data) {
             store.setResolved(res.data, 'auto', 'per-frame', overall)
-            if (overall >= 0.9) {
+            if (overall >= AUTO_TRACK_CONFIDENCE) {
               // Good enough → auto-start AI tracking (the dense ROI now tracks
               // the moving camera). Decoupled from clip entry by design.
               // `force`: Auto map just recomputed the per-frame calibration, so
               // refresh any stale tracks with the new homography instead of
               // keeping the old ones (this is also how a user re-tracks a clip).
-              const videoPath = `${project.projectDir}/clips/${videoId}`
               await maybeAutoStartAiTracking({
                 projectId: project.id,
                 videoId,
@@ -2243,99 +2440,156 @@ function CalibrationBody() {
         </p>
       </div>
 
-      {keyframes.length > 0 && (
+      {(keyframes.length > 0 || review.spans.length > 0) && (
         <div className="mt-2 space-y-1">
           <div className="text-[10px] font-medium uppercase tracking-wide text-foreground-subtle">
             {t('telestration.panel.calibration.keyframes') ??
               'Camera keyframes'}{' '}
             ({keyframes.length})
+            {review.total > 0 && (
+              <span className="text-amber-400/90">
+                {' · '}
+                {t('telestration.panel.calibration.reviewCount', {
+                  count: review.total,
+                })}
+              </span>
+            )}
           </div>
-          {keyframes.map(kf => {
-            // LiveTag-style status: low-confidence auto frames get flagged for
-            // review (amber), good auto frames are "automatic" (green), manual
-            // keyframes (no confidence) are neutral.
-            const conf = kf.confidence
-            const isAuto = conf != null
-            const lowConf = isAuto && conf < 0.55
-            const label = lowConf
-              ? t('telestration.panel.calibration.kfReview')
-              : isAuto
-                ? t('telestration.panel.calibration.kfAutomatic')
-                : t('telestration.panel.calibration.kfManual')
-            return (
-              <div
-                key={kf.id}
-                role="button"
-                tabIndex={0}
-                onClick={() => seekToKeyframe(kf.timeMs)}
-                onKeyDown={e => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault()
-                    seekToKeyframe(kf.timeMs)
-                  }
-                }}
-                title={
-                  t('telestration.panel.calibration.seekKeyframe') ??
-                  'Jump to this frame'
-                }
-                className={cn(
-                  'cursor-pointer rounded border-l-2 px-2 py-1 text-[11px] transition hover:bg-panel-hover',
-                  lowConf
-                    ? 'border-amber-500/70 bg-amber-500/5'
-                    : isAuto
-                      ? 'border-emerald-500/60 bg-panel'
-                      : 'border-divider-strong bg-panel'
-                )}
-              >
-                <div className="flex items-center justify-between">
-                  <span className="tabular-nums text-foreground">
-                    {fmtKeyframeTime(kf.timeMs)}
-                  </span>
-                  <div className="flex items-center gap-1.5">
-                    {isAuto && (
-                      <span
-                        className={cn(
-                          'font-mono text-[9px] tabular-nums',
-                          lowConf ? 'text-amber-300' : 'text-emerald-300'
-                        )}
-                      >
-                        {Math.round(conf * 100)}%
-                      </span>
-                    )}
-                    <button
-                      type="button"
-                      onClick={e => {
-                        e.stopPropagation()
-                        void handleDeleteKeyframe(kf.timeMs)
-                      }}
-                      className="text-foreground-subtle transition hover:text-red-400"
-                      title={
-                        t('telestration.panel.calibration.deleteKeyframe') ??
-                        'Delete keyframe'
+          {[
+            ...keyframes.map(kf => ({ at: kf.timeMs, kf, span: null })),
+            ...review.spans.map(span => ({ at: span.startMs, kf: null, span })),
+          ]
+            .sort((a, b) => a.at - b.at)
+            .map(({ kf, span }) => {
+              if (span) {
+                // Not a keyframe: seek only, nothing to delete.
+                return (
+                  <div
+                    key={`review-${span.startMs}`}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => seekToKeyframe(span.seekMs)}
+                    onKeyDown={e => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault()
+                        seekToKeyframe(span.seekMs)
                       }
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
+                    }}
+                    title={t('telestration.panel.calibration.seekKeyframe')}
+                    className="cursor-pointer rounded border-l-2 border-dashed border-amber-500/70 bg-amber-500/5 px-2 py-1 text-[11px] transition hover:bg-panel-hover"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="tabular-nums text-foreground">
+                        {fmtKeyframeTime(span.startMs)}–
+                        {fmtKeyframeTime(span.endMs)}
+                      </span>
+                      {span.kind !== 'gap' && (
+                        <span className="font-mono text-[9px] tabular-nums text-amber-300">
+                          {Math.round(span.worstScore * 100)}%
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[9px] leading-tight text-amber-400/90">
+                      {t('telestration.panel.calibration.kfReview')}
+                      {' · '}
+                      {t(REVIEW_KIND_KEYS[span.kind])}
+                    </div>
                   </div>
-                </div>
+                )
+              }
+              if (!kf) return null
+              // LiveTag-style status. Manual keyframes carry no confidence
+              // (neutral). A confidence means an automatic result — today only
+              // legacy single-frame Auto map rows: flagged for review when low
+              // (amber), "automatic" otherwise (green).
+              const conf = kf.confidence
+              const isAuto = conf != null
+              const lowConf = isAuto && conf < 0.55
+              const label = lowConf
+                ? t('telestration.panel.calibration.kfReview')
+                : isAuto
+                  ? t('telestration.panel.calibration.kfAutomatic')
+                  : t('telestration.panel.calibration.kfManual')
+              return (
                 <div
+                  key={kf.id}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => seekToKeyframe(kf.timeMs)}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault()
+                      seekToKeyframe(kf.timeMs)
+                    }
+                  }}
+                  title={
+                    t('telestration.panel.calibration.seekKeyframe') ??
+                    'Jump to this frame'
+                  }
                   className={cn(
-                    'text-[9px] leading-tight',
+                    'cursor-pointer rounded border-l-2 px-2 py-1 text-[11px] transition hover:bg-panel-hover',
                     lowConf
-                      ? 'text-amber-400/90'
+                      ? 'border-amber-500/70 bg-amber-500/5'
                       : isAuto
-                        ? 'text-emerald-400/80'
-                        : 'text-foreground-subtle'
+                        ? 'border-emerald-500/60 bg-panel'
+                        : 'border-divider-strong bg-panel'
                   )}
                 >
-                  {label}
+                  <div className="flex items-center justify-between">
+                    <span className="tabular-nums text-foreground">
+                      {fmtKeyframeTime(kf.timeMs)}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {isAuto && (
+                        <span
+                          className={cn(
+                            'font-mono text-[9px] tabular-nums',
+                            lowConf ? 'text-amber-300' : 'text-emerald-300'
+                          )}
+                        >
+                          {Math.round(conf * 100)}%
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={e => {
+                          e.stopPropagation()
+                          void handleDeleteKeyframe(kf.timeMs)
+                        }}
+                        className="text-foreground-subtle transition hover:text-red-400"
+                        title={
+                          t('telestration.panel.calibration.deleteKeyframe') ??
+                          'Delete keyframe'
+                        }
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </div>
+                  </div>
+                  <div
+                    className={cn(
+                      'text-[9px] leading-tight',
+                      lowConf
+                        ? 'text-amber-400/90'
+                        : isAuto
+                          ? 'text-emerald-400/80'
+                          : 'text-foreground-subtle'
+                    )}
+                  >
+                    {label}
+                  </div>
                 </div>
-              </div>
-            )
-          })}
+              )
+            })}
+          {review.total > review.spans.length && (
+            <p className="text-[10px] leading-tight text-amber-400/90">
+              {t('telestration.panel.calibration.reviewMore', {
+                count: review.total - review.spans.length,
+              })}
+            </p>
+          )}
           <p className="text-[10px] leading-tight text-foreground-subtle">
-            {t('telestration.panel.calibration.keyframesHint') ??
-              'Auto map adds a keyframe at the current time; the overlay interpolates between them.'}
+            {t('telestration.panel.calibration.keyframesHint')}
           </p>
         </div>
       )}

@@ -1,4 +1,10 @@
-import { useCallback, useRef, useState, useSyncExternalStore } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   Pause,
@@ -14,6 +20,12 @@ import {
 import { cn } from '@/lib/utils'
 import type { FrameIndex } from '@/lib/bindings'
 import { adjacentFrameTime } from '@/features/vfx/lib/frameNav'
+import {
+  cancelThumbnailPrefetch,
+  nearestCachedThumbnail,
+  prefetchThumbnails,
+  thumbnailStripTimesMs,
+} from '@/features/vfx/lib/frameThumbnail'
 
 interface VideoPlaybackBarProps {
   video: HTMLVideoElement | null
@@ -46,6 +58,8 @@ export function VideoPlaybackBar({
   const muted = useVideoMuted(video)
   const playbackRate = useVideoPlaybackRate(video)
   const [scrubbing, setScrubbing] = useState(false)
+  // Time under the pointer, for the scrub preview. Null = pointer is away.
+  const [previewSec, setPreviewSec] = useState<number | null>(null)
   // While scrubbing the thumb follows the dragged value directly, not the
   // video's (laggy under a fast drag) currentTime — otherwise the controlled
   // input rubber-bands against the decoder.
@@ -105,6 +119,13 @@ export function VideoPlaybackBar({
       }
     })
   }
+  const onScrubPointerMove = (e: React.PointerEvent<HTMLInputElement>) => {
+    if (!Number.isFinite(duration) || duration <= 0) return
+    const rect = e.currentTarget.getBoundingClientRect()
+    if (rect.width <= 0) return
+    const ratio = clamp((e.clientX - rect.left) / rect.width, 0, 1)
+    setPreviewSec(ratio * duration)
+  }
   const endScrub = () => {
     if (!scrubbing) return
     setScrubbing(false)
@@ -132,6 +153,29 @@ export function VideoPlaybackBar({
   const scrubPercent =
     !isDisabled && duration > 0
       ? clamp((currentTime / duration) * 100, 0, 100)
+      : 0
+
+  // Decode a coarse strip of stills once per source so a drag has something
+  // to show at every position immediately. `currentSrc` is the resolved
+  // playback URL, so on a 4K clip this reads the 1080p proxy rather than
+  // competing with the player for the original.
+  const previewSrc = video?.currentSrc || null
+  useEffect(() => {
+    if (!previewSrc || !Number.isFinite(duration) || duration <= 0) return
+    prefetchThumbnails(previewSrc, thumbnailStripTimesMs(duration * 1000))
+    return cancelThumbnailPrefetch
+  }, [previewSrc, duration])
+
+  // Nearest strip frame, never an exact decode: seeking per pointer move would
+  // always land after the thumb has moved on.
+  const hoverSec = scrubbing ? scrubValue : previewSec
+  const previewUrl =
+    previewSrc != null && hoverSec != null
+      ? nearestCachedThumbnail(previewSrc, hoverSec * 1000)
+      : null
+  const previewPercent =
+    hoverSec != null && duration > 0
+      ? clamp((hoverSec / duration) * 100, 0, 100)
       : 0
 
   return (
@@ -168,22 +212,41 @@ export function VideoPlaybackBar({
           disabled={isDisabled}
         />
 
-        <input
-          type="range"
-          min={0}
-          max={Number.isFinite(duration) && duration > 0 ? duration : 1}
-          step={0.01}
-          value={scrubbing ? scrubValue : Math.min(currentTime, duration || 0)}
-          onChange={onScrubInput}
-          onPointerUp={endScrub}
-          onBlur={endScrub}
-          disabled={isDisabled}
-          aria-label={t('video.scrubber')}
-          style={{
-            background: `linear-gradient(to right, rgb(244 244 245) 0%, rgb(244 244 245) ${scrubPercent}%, rgb(113 113 122) ${scrubPercent}%, rgb(113 113 122) 100%)`,
-          }}
-          className="mx-1 h-1 min-w-24 flex-1 cursor-pointer appearance-none rounded-full disabled:cursor-not-allowed disabled:opacity-50 [&::-moz-range-thumb]:h-2 [&::-moz-range-thumb]:w-2 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:bg-media-overlay-foreground [&::-moz-range-track]:bg-transparent [&::-webkit-slider-runnable-track]:h-1 [&::-webkit-slider-runnable-track]:rounded-full [&::-webkit-slider-runnable-track]:bg-transparent [&::-webkit-slider-thumb]:mt-[-2px] [&::-webkit-slider-thumb]:h-2 [&::-webkit-slider-thumb]:w-2 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-media-overlay-foreground"
-        />
+        <div className="relative mx-1 flex min-w-24 flex-1 items-center">
+          {previewUrl && hoverSec != null && (
+            <div
+              // Anchored to the track itself, so the card follows the thumb
+              // exactly at any panel width without magic offsets.
+              className="pointer-events-none absolute bottom-full z-20 mb-2 -translate-x-1/2 rounded border border-white/20 bg-black/90 p-0.5 shadow-lg"
+              style={{ left: `${previewPercent}%` }}
+            >
+              <img src={previewUrl} alt="" className="w-40 rounded-sm" />
+              <span className="mt-0.5 block text-center font-mono text-[10px] tabular-nums">
+                {formatShortTime(hoverSec)}
+              </span>
+            </div>
+          )}
+          <input
+            type="range"
+            min={0}
+            max={Number.isFinite(duration) && duration > 0 ? duration : 1}
+            step={0.01}
+            value={
+              scrubbing ? scrubValue : Math.min(currentTime, duration || 0)
+            }
+            onChange={onScrubInput}
+            onPointerUp={endScrub}
+            onBlur={endScrub}
+            onPointerMove={onScrubPointerMove}
+            onPointerLeave={() => setPreviewSec(null)}
+            disabled={isDisabled}
+            aria-label={t('video.scrubber')}
+            style={{
+              background: `linear-gradient(to right, rgb(244 244 245) 0%, rgb(244 244 245) ${scrubPercent}%, rgb(113 113 122) ${scrubPercent}%, rgb(113 113 122) 100%)`,
+            }}
+            className="h-1 w-full cursor-pointer appearance-none rounded-full disabled:cursor-not-allowed disabled:opacity-50 [&::-moz-range-thumb]:h-2 [&::-moz-range-thumb]:w-2 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:bg-media-overlay-foreground [&::-moz-range-track]:bg-transparent [&::-webkit-slider-runnable-track]:h-1 [&::-webkit-slider-runnable-track]:rounded-full [&::-webkit-slider-runnable-track]:bg-transparent [&::-webkit-slider-thumb]:mt-[-2px] [&::-webkit-slider-thumb]:h-2 [&::-webkit-slider-thumb]:w-2 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-media-overlay-foreground"
+          />
+        </div>
 
         <BarButton
           icon={muted ? VolumeX : Volume2}

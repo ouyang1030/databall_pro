@@ -11,6 +11,8 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Instant;
 
 use crate::sidecar::protocol::{
     SidecarMessage, SmoothedTrack, SmoothedTrackPoint, TrackedDetection as WireDetection,
@@ -20,14 +22,18 @@ use crate::sidecar::protocol::{
 use super::backend::load_model_cached;
 use super::detector::{Calibration, FootballDetector};
 use super::smoother::{apply_track_merges, gather_tracks, interpolate_tracks, smooth_tracks};
+use super::stage_probe::{Stage, StageProbe};
 use super::tracking::{tracklet, FootballTracker, TrackedDetection};
 use super::video::{FrameStream, DEFAULT_TARGET_MAX_DIM};
 use super::InferenceError;
 
 /// ~1 progress event per second of 30 fps source.
 const PROGRESS_EVERY_N_FRAMES: u64 = 30;
-/// Frames per FrameBatch+Checkpoint pair (~10 s at 30 fps).
-const CHECKPOINT_BATCH_SIZE: usize = 300;
+/// Publish a small first batch so the overlay becomes useful within a few
+/// seconds even though one detector forward currently costs ~200 ms.
+const FIRST_CHECKPOINT_BATCH_SIZE: usize = 16;
+/// Keep later IPC/DB traffic bounded while updating the overlay regularly.
+const STEADY_CHECKPOINT_BATCH_SIZE: usize = 60;
 /// The "are we detecting anything reasonable?" gate over the first N frames.
 const SANITY_CHECK_FRAMES: usize = 5;
 const SANITY_MIN_MEAN_COUNT: f64 = 5.0;
@@ -103,6 +109,9 @@ fn run_inner(
     cancelled: &AtomicBool,
     emit: &dyn Fn(SidecarMessage),
 ) -> Result<(), JobFailure> {
+    let profile = std::env::var_os(super::stage_probe::PROBE_ENV).is_some();
+    let job_started = profile.then(Instant::now);
+    let load_started = profile.then(Instant::now);
     // Model load is fatal — a missing / corrupted ONNX isn't retryable.
     let model = load_model_cached(detector_model).map_err(|e| match e {
         InferenceError::ModelNotFound(p) => JobFailure::fatal(format!(
@@ -112,6 +121,7 @@ fn run_inner(
         )),
         other => JobFailure::fatal(format!("failed to load AI tracking model: {other}")),
     })?;
+    let model_load_elapsed = load_started.map(|started| started.elapsed());
     emit(SidecarMessage::BackendBenchmark {
         provider: model.info.provider.into(),
         fps: model.info.fps,
@@ -121,6 +131,7 @@ fn run_inner(
     // override keeps detection boxes in source-pixel space.
     let (decode_path, source_override) =
         super::video::resolve_decode_source(ffmpeg, &request.video_path);
+    let stream_open_started = profile.then(Instant::now);
     let stream = FrameStream::open(
         ffmpeg,
         &decode_path,
@@ -129,10 +140,16 @@ fn run_inner(
         source_override,
     )
     .map_err(|e| JobFailure::fatal(format!("could not open video: {e}")))?;
+    let stream_open_elapsed = stream_open_started.map(|started| started.elapsed());
 
     let source_fps = stream.probe().fps;
     let total_frames_estimate = stream.total_frames_estimate();
-    let detector = FootballDetector::new(model, request.calibration.clone());
+    // Opt-in stage timing on the real path (`DBP_TRACK_PROBE`). Disabled it
+    // costs a bool test per stage; enabled it is the only measurement of what a
+    // tracked frame actually spends its time on for the model we ship today.
+    let probe = Arc::new(StageProbe::with_enabled(profile));
+    let detector =
+        FootballDetector::new(model, request.calibration.clone()).with_probe(Arc::clone(&probe));
     // The tracker measures durations in the frames it actually sees, so it gets
     // the *processed* rate — source fps over the stride. Passing the source rate
     // made the lost-track buffer and the fallback frame period wrong by exactly
@@ -145,7 +162,11 @@ fn run_inner(
         processed_fps,
         request.track_id_base,
     );
-    let mut batcher = CheckpointBatcher::new(request.job_id.clone(), CHECKPOINT_BATCH_SIZE);
+    let mut batcher = CheckpointBatcher::new_adaptive(
+        request.job_id.clone(),
+        FIRST_CHECKPOINT_BATCH_SIZE,
+        STEADY_CHECKPOINT_BATCH_SIZE,
+    );
 
     // Full-sequence history for the (acausal) post-pass smoother.
     let mut all_frames: Vec<(u64, i64, Vec<TrackedDetection>)> = Vec::new();
@@ -153,18 +174,27 @@ fn run_inner(
     let mut sanity_confs: Vec<f32> = Vec::new();
     let mut was_cancelled = false;
 
-    for frame in stream {
+    let frame_loop_started = profile.then(Instant::now);
+    let mut stream = stream;
+    loop {
         if cancelled.load(Ordering::SeqCst) {
             log::info!("native tracking job {} cancelled", request.job_id);
             was_cancelled = true;
             break;
         }
+        // Decode is timed around `next()` because that is where the frame is
+        // actually read off ffmpeg's pipe; the loop's own wall clock starts
+        // with it so the report's residual is honest.
+        let frame_start = profile.then(Instant::now);
+        let Some(frame) = probe.time(Stage::Decode, || stream.next()) else {
+            break;
+        };
         let frame = frame.map_err(|e| JobFailure::fatal(format!("video decode failed: {e}")))?;
 
         let detections = detector
             .detect(&frame.image, frame.scale, frame.ts_ms)
             .map_err(|e| JobFailure::fatal(format!("detector failed: {e}")))?;
-        let tracked = tracker.update(&detections, frame.ts_ms);
+        let tracked = probe.time(Stage::Track, || tracker.update(&detections, frame.ts_ms));
 
         if sanity_counts.len() < SANITY_CHECK_FRAMES {
             // Gauge health on *confident* detections only — the emit floor now
@@ -196,10 +226,12 @@ fn run_inner(
             }
         }
 
-        all_frames.push((frame.index, frame.ts_ms, tracked.clone()));
-        for msg in batcher.add(frame.index, frame.ts_ms, &tracked) {
-            emit(msg);
-        }
+        probe.time(Stage::Persist, || {
+            all_frames.push((frame.index, frame.ts_ms, tracked.clone()));
+            for msg in batcher.add(frame.index, frame.ts_ms, &tracked) {
+                emit(msg);
+            }
+        });
         if frame.index % PROGRESS_EVERY_N_FRAMES == 0 {
             emit(SidecarMessage::Progress {
                 job_id: request.job_id.clone(),
@@ -207,12 +239,47 @@ fn run_inner(
                 total_frames: total_frames_estimate,
             });
         }
+        if let Some(started) = frame_start {
+            probe.frame(started.elapsed());
+        }
+    }
+
+    let frame_loop_elapsed = frame_loop_started.map(|started| started.elapsed());
+    if probe.enabled() {
+        let report = probe.snapshot();
+        for line in report.lines() {
+            log::info!("[track-probe {}] {line}", request.job_id);
+        }
     }
 
     for msg in batcher.flush() {
         emit(msg);
     }
     if was_cancelled {
+        if probe.enabled() {
+            log::info!(
+                "[track-probe {}] cancelled: model_load={:.2} ms, stream_open={:.2} ms, \
+                 frame_loop={:.2} ms, total={:.2} ms",
+                request.job_id,
+                model_load_elapsed
+                    .expect("profiled job has model timing")
+                    .as_secs_f64()
+                    * 1000.0,
+                stream_open_elapsed
+                    .expect("profiled job has stream timing")
+                    .as_secs_f64()
+                    * 1000.0,
+                frame_loop_elapsed
+                    .expect("profiled job has loop timing")
+                    .as_secs_f64()
+                    * 1000.0,
+                job_started
+                    .expect("profiled job has a start time")
+                    .elapsed()
+                    .as_secs_f64()
+                    * 1000.0,
+            );
+        }
         emit(SidecarMessage::JobCancelled {
             job_id: request.job_id.clone(),
         });
@@ -222,6 +289,7 @@ fn run_inner(
     // Post-job smoother. A failure here is recoverable-by-design: the ai-raw
     // rows are already persisted, so the user can hit Re-smooth without
     // re-running the whole job.
+    let offline_started = profile.then(Instant::now);
     if !all_frames.is_empty() {
         let tracks = gather_tracks(&all_frames);
         if !tracks.is_empty() {
@@ -245,9 +313,41 @@ fn run_inner(
             // is reproducible; `merges` is a `HashMap` and iterates arbitrarily.
             let mut merges: Vec<(u32, u32)> = merges.into_iter().collect();
             merges.sort_unstable();
-            let smoothed = smooth_tracks(interpolate_tracks(tracks));
+            // Same rate the tracker was built with: the bridging window is a
+            // duration, so it needs the rate frames actually arrive at.
+            let smoothed = smooth_tracks(interpolate_tracks(tracks, processed_fps));
             emit(smoothed_batch_message(&request.job_id, merges, smoothed));
         }
+    }
+    let offline_elapsed = offline_started.map(|started| started.elapsed());
+
+    if probe.enabled() {
+        log::info!(
+            "[track-probe {}] job: model_load={:.2} ms, stream_open={:.2} ms, \
+             frame_loop={:.2} ms, offline_merge_smooth={:.2} ms, total_to_complete={:.2} ms",
+            request.job_id,
+            model_load_elapsed
+                .expect("profiled job has model timing")
+                .as_secs_f64()
+                * 1000.0,
+            stream_open_elapsed
+                .expect("profiled job has stream timing")
+                .as_secs_f64()
+                * 1000.0,
+            frame_loop_elapsed
+                .expect("profiled job has loop timing")
+                .as_secs_f64()
+                * 1000.0,
+            offline_elapsed
+                .expect("profiled job has offline timing")
+                .as_secs_f64()
+                * 1000.0,
+            job_started
+                .expect("profiled job has a start time")
+                .elapsed()
+                .as_secs_f64()
+                * 1000.0,
+        );
     }
 
     let total = batcher.last_frame_idx().map_or(0, |idx| idx + 1);
@@ -269,18 +369,34 @@ fn run_inner(
 /// marker atomically.
 pub struct CheckpointBatcher {
     job_id: String,
-    batch_size: usize,
+    first_batch_size: usize,
+    steady_batch_size: usize,
+    batches_emitted: usize,
     buffer: Vec<TrackedFrame>,
     last_frame_idx: Option<u64>,
 }
 
 impl CheckpointBatcher {
     pub fn new(job_id: String, batch_size: usize) -> Self {
+        Self::new_adaptive(job_id, batch_size, batch_size)
+    }
+
+    pub fn new_adaptive(job_id: String, first_batch_size: usize, steady_batch_size: usize) -> Self {
         Self {
             job_id,
-            batch_size: batch_size.max(1),
+            first_batch_size: first_batch_size.max(1),
+            steady_batch_size: steady_batch_size.max(1),
+            batches_emitted: 0,
             buffer: Vec::new(),
             last_frame_idx: None,
+        }
+    }
+
+    fn target_batch_size(&self) -> usize {
+        if self.batches_emitted == 0 {
+            self.first_batch_size
+        } else {
+            self.steady_batch_size
         }
     }
 
@@ -308,7 +424,7 @@ impl CheckpointBatcher {
                 .collect(),
         });
         self.last_frame_idx = Some(frame_idx);
-        if self.buffer.len() >= self.batch_size {
+        if self.buffer.len() >= self.target_batch_size() {
             self.flush()
         } else {
             Vec::new()
@@ -320,6 +436,7 @@ impl CheckpointBatcher {
             return Vec::new();
         }
         let frames = std::mem::take(&mut self.buffer);
+        self.batches_emitted += 1;
         vec![
             SidecarMessage::FrameBatch {
                 job_id: self.job_id.clone(),
@@ -415,6 +532,24 @@ mod tests {
                 assert_eq!(frames[0].detections.len(), 1);
                 assert_eq!(frames[0].detections[0].track_id, Some(3));
             }
+            other => panic!("unexpected: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn adaptive_batcher_emits_a_small_first_batch_then_uses_steady_batches() {
+        let mut b = CheckpointBatcher::new_adaptive("job".into(), 2, 4);
+        assert!(b.add(0, 0, &[tracked(Some(1))]).is_empty());
+        assert_eq!(b.add(1, 40, &[tracked(Some(1))]).len(), 2);
+
+        for frame in 2..5 {
+            assert!(b
+                .add(frame, frame as i64 * 40, &[tracked(Some(1))])
+                .is_empty());
+        }
+        let messages = b.add(5, 200, &[tracked(Some(1))]);
+        match &messages[0] {
+            SidecarMessage::FrameBatch { frames, .. } => assert_eq!(frames.len(), 4),
             other => panic!("unexpected: {other:?}"),
         }
     }

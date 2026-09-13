@@ -19,5 +19,16 @@ description: 'Playback controls, frame-accurate stepping, and playback speed.'
 - Video time and frame number display
 - Back button and forward button
 - Playback speed adjustment (0.25x – 2x)
-- Progress bar scrubbing
+- Progress bar scrubbing, with a frame preview above the bar as you hover or
+  drag it
 - Click on the timeline to jump to a specific position
+
+## Smooth 4K Playback
+
+Large clips get a lighter copy made for playback the first time you open them.
+It is built in the background — the header shows a small percentage while it
+works — and the original keeps playing meanwhile, so nothing is blocked. When
+the copy is ready it takes over the next time you pause, keeping your position.
+
+This only affects what you play. Drawings, calibration and exports all continue
+to use the original clip at full resolution.

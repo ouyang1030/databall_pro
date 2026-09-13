@@ -110,6 +110,7 @@ commands.allow = [
   "calibration_overall_confidence",
   "has_field_track_for_video",
   "list_calibration_keyframes",
+  "list_calibration_review_spans",
   "delete_calibration_keyframe",
   "verify_calibration_with_frame",
   "auto_calibrate_field",

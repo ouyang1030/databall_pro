@@ -327,6 +327,31 @@ moves that do not resize the video. Timeline thumbnail keys include source,
 millisecond frame identity, width and JPEG encoding parameters, and concurrent
 identical captures share one pending decode.
 
+### Still previews: two different questions
+
+`lib/frameThumbnail.ts` answers two questions with one hidden `<video>` and one
+cache, because they need opposite strategies.
+
+A **drawing-dot hover** asks for one exact frame and is willing to wait for it:
+`captureThumbnail` decodes that millisecond and memoises it.
+
+A **scrub** cannot wait. The pointer sweeps continuously, so decoding the frame
+under it would always arrive after the thumb had moved on. Instead a coarse
+strip (`thumbnailStripTimesMs`, 24 samples placed half a step inside the clip so
+neither end lands on a fade) is decoded once in the background by
+`prefetchThumbnails`, and the drag renders whichever strip frame is nearest
+(`nearestCachedThumbnail`). That is instant everywhere and close enough, because
+what a scrub preview has to answer is "roughly where am I", not "which frame".
+
+The background pump runs one capture at a time and hops a macrotask between
+them, so a hover enqueued mid-strip reaches the shared worker element next
+rather than queueing behind twenty seeks. `cancelThumbnailPrefetch` drops
+outstanding work on a clip switch. A `key → {group, ms}` side index keeps cache
+eviction and the nearest-frame lookup consistent without parsing cache keys.
+
+The strip is decoded from `video.currentSrc`, so on a 4K clip it reads the
+proxy rather than competing with the player for the original.
+
 ## Where to look
 
 | Concern                     | File(s)                                                                   |

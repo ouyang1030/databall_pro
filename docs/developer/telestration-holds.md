@@ -57,6 +57,8 @@ inside a hold.
 ```
 HoldSegment { id, sourceMs, holdDurationMs }      // types.ts
 VfxEffectBase.holdId?: string                      // hold membership
+VfxEffectBase.enter?: EnterSpec                    // entrance schedule
+EnterSpec { kind: 'none'|'auto'|'fade', durationMs, delayMs }
 ```
 
 - `sourceMs` is snapped to a frame PTS at creation (`snapMsToFramePts`,
@@ -69,6 +71,67 @@ VfxEffectBase.holdId?: string                      // hold membership
 - Effect visibility: `holdId` only → visible during its hold (and while
   paused on the hold's frame, for editing); `holdId` + time window →
   "hold + afterwards"; neither → legacy whole-clip/window behaviour.
+
+## Entrance animations (the third clock consumer)
+
+Every drawer already owns a _generation_ animation — strokes clip their path
+parameter, Zone and Formation Area expand from their visual centre, Vision Cone
+fans from its apex, tracked rings rise over 900 ms. What `EnterSpec` adds is a
+**schedule**: without `delayMs` every drawing on a frozen frame starts the
+instant it becomes visible, so a stepwise explanation cannot be authored.
+
+All of the policy is pure, in `lib/enterAnimation.ts`: which channel a kind
+animates on (`geometry` vs. `fade` — text and magnifier have no geometry
+reveal, so their `auto` degrades to an opacity ramp), each kind's built-in
+duration, the default a committed drawing receives, hold clamping, and the
+linear progress the draw loop feeds back.
+
+**One subtraction, two origins.** Entrance elapsed time is
+`presentationNowMs - sourceToPres(holdSourceMs ?? startMs ?? 0)`, where
+`presentationNowMs` is `presCtx.animationMs` in export, the hold clock's
+presentation position during a playing hold, and `sourceToPres(currentMs)`
+during ordinary playback. Inside a hold the export and preview expressions
+reduce to the same number, so parity is structural rather than a convention two
+code paths must keep agreeing on — and the hold clock's `playbackRate` scaling
+is honoured, which raw wall time would not be. While the editor is _paused for
+authoring_ presentation time is frozen, so the entrance falls back to the live
+visibility clock (`revealStartRef`); the toolbar's replay button drops that
+entry and ticks the overlay once.
+
+**Nothing is rewritten for drawers.** `enterRenderState` hands back a synthetic
+`reveal` and `revealElapsedMs` scaled onto each family's built-in constant, so a
+configured duration reaches both the 450 ms shape reveals and the 900 ms ring
+entrances without any drawer knowing this module exists.
+
+**An absent `enter` means "as before".** D14's contract holds: an effect that
+declares no entrance keeps its live preview reveal and exports fully formed. No
+payload version bump, no migration. Drawings committed onto a hold are the ones
+that receive a default (`auto` at the kind's native duration, delayed by
+`attachedCount × 300 ms`) at the single attach point in `addEffect`, so the
+sequence is the default behaviour of the freeze workflow without any UI step.
+
+## Playback source handover
+
+`useProxySource` resolves a clip's playback source, but it deliberately does
+_not_ change `playbackPath` when a proxy finishes encoding mid-session. Driving
+that through the `src` prop cannot preserve the position: React mutates the
+element during commit, and by the time any effect runs `currentTime` has been
+reset — there is no hook between "React decided to change src" and "the element
+reloaded". So the finished proxy is published as `swapTarget` and
+`TelestrationPanel` performs the handover imperatively, capturing the resume
+state first.
+
+The swap waits for a quiet moment — paused, not seeking, metadata loaded, no
+freeze hold running, no burn-in export in flight — and listens for `pause` /
+`seeked` / `loadedmetadata` rather than polling, since those are exactly the
+moments the gate can open. Reloading a _playing_ element would leave a visible
+gap, which is a poor trade for a smoothness win the analyst has been working
+without for the last few minutes anyway.
+
+Decision logic is pure in `telestration/lib/playbackSourceSwap.ts`
+(`captureResumeState`, `canSwapNow`, `resumeSeekTarget`); only the mutation
+stays inline in the panel, for the same React-Compiler reason the draw loop
+does.
 
 ## Store (vfxStore)
 

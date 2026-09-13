@@ -2,7 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { logger } from '@/lib/logger'
 import i18n from '@/i18n/config'
-import { commands, type FieldCalibration } from '@/lib/bindings'
+import {
+  commands,
+  type AppError,
+  type FieldCalibration,
+  type Result,
+} from '@/lib/bindings'
 import { useCalibrationStore } from '@/shared/stores/calibrationStore'
 import { useTrackingStore } from '@/shared/stores/trackingStore'
 
@@ -14,89 +19,188 @@ import { useTrackingStore } from '@/shared/stores/trackingStore'
  *  than throughput here. Drop to 1 if continuity is still not enough. */
 const AI_TRACKING_FRAME_SKIP = 2
 
+/** Overall field-detection confidence (0..1) at/above which player detection
+ *  starts on its own. By this point the dense Auto map (+ any manual
+ *  corrections) is good enough that the per-frame ROI tracks the moving camera,
+ *  so the player tracks come out clean. Below it the analyst can still start
+ *  player detection by hand (`startTrackingManually`). */
+export const AUTO_TRACK_CONFIDENCE = 0.9
+
+/**
+ * Where a clip stands on the field-detection → player-detection handoff. Every
+ * entry point decides from this one evaluation: the automatic triggers start
+ * on `ready`; the manual button and a follow effect — explicit user requests —
+ * start on `ready | below-threshold`; nothing starts on `needs-field-track`.
+ */
+export type TrackingGate =
+  | { state: 'running'; sameClip: boolean }
+  | { state: 'already-tracked' }
+  | { state: 'no-calibration' }
+  | { state: 'needs-field-track'; confidence: number | null }
+  | { state: 'below-threshold'; confidence: number; calibrationId: string }
+  | { state: 'ready'; confidence: number; calibrationId: string }
+
+function unwrap<T>(result: Result<T, AppError>): T {
+  if (result.status === 'error') throw new Error(result.error.message)
+  return result.data
+}
+
+/**
+ * Evaluate the gate for one clip. Throws on any IPC failure, so a database
+ * error is never mistaken for "no tracks" or "no calibration".
+ *
+ * The dense-track check runs before the threshold check, so
+ * `below-threshold` is only ever reported when a manual start would actually
+ * be allowed.
+ */
+export async function evaluateTrackingGate(opts: {
+  projectId: string
+  videoId: string
+  /** Fresh overall confidence, to skip a redundant recompute. */
+  confidence?: number | null
+  /** Evaluate as if the clip had no tracks (Auto map just redone). */
+  ignoreExistingTracks?: boolean
+}): Promise<TrackingGate> {
+  const { projectId, videoId } = opts
+  const active = useTrackingStore.getState().aiTracking
+  if (active.isRunning) {
+    return {
+      state: 'running',
+      sameClip: active.projectId === projectId && active.videoId === videoId,
+    }
+  }
+  if (!opts.ignoreExistingTracks) {
+    if (unwrap(await commands.hasAiTrackingForVideo(projectId, videoId))) {
+      return { state: 'already-tracked' }
+    }
+  }
+
+  // AI tracking consumes a stored calibration payload by id. The initial
+  // calibration lives at source time 0 even when a dense per-frame field track
+  // later augments it.
+  const calibration = unwrap(
+    await commands.loadCalibration(projectId, videoId, 0)
+  )
+  if (!calibration) return { state: 'no-calibration' }
+
+  // Always recompute unless the caller just did: a re-opened clip's store
+  // holds the cached stamp's 0, not the real number.
+  const confidence =
+    opts.confidence ??
+    unwrap(await commands.calibrationOverallConfidence(projectId, videoId))
+
+  // Require the dense per-frame field track for a moving-camera clip. Tracking
+  // projects every detection to field meters for association; on a moving
+  // camera that projection is only accurate when the dense "Auto map" pass has
+  // populated per-frame calibration rows. Tracking on sparse interpolated
+  // keyframes reintroduces the moving-camera jitter this pipeline exists to
+  // avoid, and no override can fix that — running Auto map can. A static
+  // single-keyframe clip needs no dense track and proceeds unchanged.
+  if (!unwrap(await commands.hasFieldTrackForVideo(projectId, videoId))) {
+    const keyframes = unwrap(
+      await commands.listCalibrationKeyframes(projectId, videoId)
+    )
+    if (keyframes.length >= 2) {
+      return { state: 'needs-field-track', confidence }
+    }
+  }
+
+  // A calibration always has rows, so a null confidence is not expected here;
+  // treat it as unverified rather than as confident.
+  if (confidence == null || confidence < AUTO_TRACK_CONFIDENCE) {
+    return {
+      state: 'below-threshold',
+      confidence: confidence ?? 0,
+      calibrationId: calibration.id,
+    }
+  }
+  return { state: 'ready', confidence, calibrationId: calibration.id }
+}
+
+function startGatedTracking(
+  opts: { projectId: string; videoId: string; videoPath: string },
+  calibrationId: string
+): Promise<string | null> {
+  return useTrackingStore.getState().startAITracking({
+    projectId: opts.projectId,
+    videoId: opts.videoId,
+    videoPath: opts.videoPath,
+    calibrationId,
+    frameSkip: AI_TRACKING_FRAME_SKIP,
+  })
+}
+
 export type FollowTrackingReadiness =
   | { status: 'ready' }
   | { status: 'running' }
   | { status: 'started' }
   | { status: 'busy' }
   | { status: 'calibration-required' }
+  | { status: 'needs-field-track' }
   | { status: 'failed' }
 
 /**
  * Ensure the selected clip has player tracks when an analyst explicitly asks
  * an effect to follow a player. Unlike calibration-driven auto-start, this is
- * a direct user action, so an existing calibration is sufficient and the
- * operation is not gated by the auto confidence threshold.
+ * a direct user action, so it is not gated by the auto confidence threshold —
+ * but, like the manual start, it still refuses a moving-camera clip that has
+ * no dense field track. A clip that already has tracks is always ready.
  */
 export async function ensureTrackingForFollow(opts: {
   projectId: string
   videoId: string
   videoPath: string
 }): Promise<FollowTrackingReadiness> {
-  const active = useTrackingStore.getState().aiTracking
-  if (active.isRunning) {
-    return {
-      status:
-        active.projectId === opts.projectId && active.videoId === opts.videoId
-          ? 'running'
-          : 'busy',
+  let gate: TrackingGate
+  try {
+    gate = await evaluateTrackingGate(opts)
+  } catch (error) {
+    logger.error('[telestration] failed to evaluate follow tracking gate', {
+      error,
+    })
+    return { status: 'failed' }
+  }
+
+  switch (gate.state) {
+    case 'running':
+      return { status: gate.sameClip ? 'running' : 'busy' }
+    case 'already-tracked':
+      return { status: 'ready' }
+    case 'no-calibration':
+      return { status: 'calibration-required' }
+    case 'needs-field-track':
+      return { status: 'needs-field-track' }
+    case 'below-threshold':
+    case 'ready': {
+      const jobId = await startGatedTracking(opts, gate.calibrationId)
+      return jobId ? { status: 'started' } : { status: 'failed' }
     }
   }
-
-  const persisted = await commands.hasAiTrackingForVideo(
-    opts.projectId,
-    opts.videoId
-  )
-  if (persisted.status === 'error') {
-    logger.error('[telestration] failed to inspect persisted AI tracking', {
-      error: persisted.error,
-    })
-    return { status: 'failed' }
-  }
-  if (persisted.data) {
-    return { status: 'ready' }
-  }
-
-  // AI tracking consumes a stored calibration payload by id. The initial
-  // calibration lives at source time 0 even when a dense per-frame field track
-  // later augments it.
-  const calibration = await commands.loadCalibration(
-    opts.projectId,
-    opts.videoId,
-    0
-  )
-  if (calibration.status === 'error') {
-    logger.error('[telestration] failed to load tracking calibration', {
-      error: calibration.error,
-    })
-    return { status: 'failed' }
-  }
-  if (!calibration.data) {
-    return { status: 'calibration-required' }
-  }
-
-  const jobId = await useTrackingStore.getState().startAITracking({
-    projectId: opts.projectId,
-    videoId: opts.videoId,
-    videoPath: opts.videoPath,
-    calibrationId: calibration.data.id,
-    frameSkip: AI_TRACKING_FRAME_SKIP,
-  })
-  return jobId ? { status: 'started' } : { status: 'failed' }
 }
 
-/** Overall calibration confidence (0..1) at/above which AI tracking
- *  auto-starts. By this point the dense Auto map (+ any manual corrections) is
- *  good enough that the per-frame ROI tracks the moving camera, so the player
- *  tracks come out clean. */
-const AUTO_TRACK_CONFIDENCE = 0.9
+/**
+ * Start player detection because the analyst asked for it, bypassing only the
+ * confidence threshold. Starts on `ready | below-threshold`; every other state
+ * is returned untouched so the caller can re-render from it.
+ */
+export async function startTrackingManually(opts: {
+  projectId: string
+  videoId: string
+  videoPath: string
+}): Promise<TrackingGate> {
+  const gate = await evaluateTrackingGate(opts)
+  if (gate.state === 'ready' || gate.state === 'below-threshold') {
+    await startGatedTracking(opts, gate.calibrationId)
+  }
+  return gate
+}
 
 /**
  * Start AI tracking for a clip IFF its calibration is good enough and it isn't
- * already tracked. This is the single trigger now that clip-entry no longer
- * auto-tracks: it's called after the Auto map pass completes and after each
- * manual correction. The recomputed overall confidence is mirrored into the
- * store pill whether or not it clears the bar.
+ * already tracked. This is the single automatic trigger now that clip-entry no
+ * longer auto-tracks: it's called after the Auto map pass completes and after
+ * each manual correction. The recomputed overall confidence is mirrored into
+ * the store pill whether or not it clears the bar.
  *
  * `force` bypasses the "already tracked" short-circuit: a fresh Auto map means
  * the calibration was just (re)computed, so any existing tracks are stale and
@@ -114,77 +218,42 @@ export async function maybeAutoStartAiTracking(opts: {
   /** Re-track even if the clip already has persisted tracks (Auto map redone). */
   force?: boolean
 }): Promise<void> {
-  const { projectId, videoId, videoPath, force } = opts
-  // Don't double-fire: a job is already running, or the clip is already tracked.
-  // (Repeated callers: every inline edit / Auto-map completion while confident.)
-  if (useTrackingStore.getState().aiTracking.isRunning) return
-  if (!force) {
-    const tracked = await commands.hasAiTrackingForVideo(projectId, videoId)
-    if (tracked.status === 'error') {
-      throw new Error(tracked.error.message)
-    }
-    if (tracked.data) return
+  // Don't double-fire: a job is already running, or the clip is already
+  // tracked. (Repeated callers: every inline edit / Auto-map completion while
+  // confident.)
+  const gate = await evaluateTrackingGate({
+    projectId: opts.projectId,
+    videoId: opts.videoId,
+    confidence: opts.confidence,
+    ignoreExistingTracks: opts.force,
+  })
+
+  if (
+    opts.confidence == null &&
+    'confidence' in gate &&
+    gate.confidence != null
+  ) {
+    useCalibrationStore.getState().setConfidence(gate.confidence)
   }
 
-  let confidence = opts.confidence ?? null
-  if (confidence == null) {
-    const res = await commands.calibrationOverallConfidence(projectId, videoId)
-    if (res.status === 'error') {
-      throw new Error(res.error.message)
-    }
-    confidence = res.data
-    if (confidence != null) {
-      useCalibrationStore.getState().setConfidence(confidence)
-    }
-  }
-  if (confidence == null || confidence < AUTO_TRACK_CONFIDENCE) return
-
-  // Require the dense per-frame field track for a moving-camera clip. Tracking
-  // projects every detection to field meters for association; on a moving
-  // camera that projection is only accurate when the dense "Auto map" pass has
-  // populated per-frame calibration rows. Auto-starting on sparse interpolated
-  // keyframes reintroduces the moving-camera jitter this pipeline exists to
-  // avoid — so skip and surface "run Auto map first". A static single-keyframe
-  // clip needs no dense track and proceeds unchanged.
-  const hasDense = await commands.hasFieldTrackForVideo(projectId, videoId)
-  if (hasDense.status === 'error') {
-    throw new Error(hasDense.error.message)
-  }
-  if (!hasDense.data) {
-    const keyframes = await commands.listCalibrationKeyframes(
-      projectId,
-      videoId
-    )
-    if (keyframes.status === 'error') {
-      throw new Error(keyframes.error.message)
-    }
-    const movingCamera = keyframes.data.length >= 2
-    if (movingCamera) {
+  if (gate.state === 'needs-field-track') {
+    // Below the bar the panel already explains the wait; only a clip that is
+    // otherwise confident enough gets the explicit "run Auto map" notice.
+    if (gate.confidence != null && gate.confidence >= AUTO_TRACK_CONFIDENCE) {
       logger.warn(
         '[telestration] skipping AI tracking: moving-camera clip has no dense field track',
-        { videoId }
+        { videoId: opts.videoId }
       )
       useTrackingStore.getState().setAITrackingNotice(
         i18n.t('aiTracking.needsFieldTrack', {
           defaultValue: 'Run Auto map first to track this moving-camera clip.',
         })
       )
-      return
     }
+    return
   }
-
-  const cal = await commands.loadCalibration(projectId, videoId, 0)
-  if (cal.status === 'error') {
-    throw new Error(cal.error.message)
-  }
-  if (!cal.data) return
-  await useTrackingStore.getState().startAITracking({
-    projectId,
-    videoId,
-    videoPath,
-    calibrationId: cal.data.id,
-    frameSkip: AI_TRACKING_FRAME_SKIP,
-  })
+  if (gate.state !== 'ready') return
+  await startGatedTracking(opts, gate.calibrationId)
 }
 
 export interface UseAutoTrackingPipeline {

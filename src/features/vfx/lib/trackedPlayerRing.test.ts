@@ -67,6 +67,27 @@ describe('tracked player ring timing', () => {
     expect(progress(5000)).toBe(1)
   })
 
+  it('lets an explicit schedule override source time for a followed ring', () => {
+    expect(
+      trackedPlayerRingEntranceProgress({
+        currentMs: 6000,
+        startMs: 5000,
+        tracked: true,
+        revealElapsedMs: 0,
+        revealElapsedFromPresentation: true,
+      })
+    ).toBe(0)
+    expect(
+      trackedPlayerRingEntranceProgress({
+        currentMs: 5000,
+        startMs: 5000,
+        tracked: true,
+        revealElapsedMs: 900,
+        revealElapsedFromPresentation: true,
+      })
+    ).toBe(1)
+  })
+
   it('derives clockwise radar phases from elapsed source time', () => {
     expect(trackedPlayerRingMotionMs(2800, 1000, true)).toBe(1800)
     expect(trackedPlayerRingMotionMs(2800, 1000, false)).toBe(0)

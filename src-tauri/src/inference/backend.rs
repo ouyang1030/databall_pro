@@ -215,6 +215,18 @@ pub fn load_model(model_path: &Path) -> InferenceResult<Arc<LoadedModel>> {
 fn try_load_with_provider(model_path: &Path, provider: Provider) -> InferenceResult<LoadedModel> {
     let builder = Session::builder()?.with_optimization_level(GraphOptimizationLevel::Level3)?;
 
+    // DirectML requires sequential graph execution and disabled memory-pattern
+    // optimization. Make both explicit so a Windows build cannot depend on ORT
+    // defaults changing underneath it.
+    #[cfg(target_os = "windows")]
+    let builder = if provider == Provider::DirectMl {
+        builder
+            .with_parallel_execution(false)?
+            .with_memory_pattern(false)?
+    } else {
+        builder
+    };
+
     let mut builder = match provider {
         #[cfg(target_os = "macos")]
         Provider::CoreMl => {
@@ -254,12 +266,13 @@ fn try_load_with_provider(model_path: &Path, provider: Provider) -> InferenceRes
             builder.with_execution_providers([CoreML::default()
                 .with_model_format(ModelFormat::MLProgram)
                 .with_compute_units(compute_units)
-                .build()])?
+                .build()
+                .error_on_failure()])?
         }
         #[cfg(target_os = "windows")]
         Provider::DirectMl => {
             use ort::ep::directml::DirectML;
-            builder.with_execution_providers([DirectML::default().build()])?
+            builder.with_execution_providers([DirectML::default().build().error_on_failure()])?
         }
         Provider::Cpu => builder,
     };

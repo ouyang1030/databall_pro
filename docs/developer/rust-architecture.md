@@ -189,6 +189,134 @@ fn non_linux() { /* ... */ }
 
 Platform utilities live in `utils/platform.rs`.
 
+## Per-Frame Inference Pipelines
+
+### Parallel preparation, sequential state
+
+Per-frame video work usually splits into a half that depends only on the frame
+(masks, model inference) and a stateful half that must see frames in order
+(temporal repair, smoothing). Auto map (`inference/field_calib/track.rs`)
+runs the first half on a worker pool and the second on the job thread via
+`run_frame_ordered`:
+
+```text
+job thread:  decode ──(index, frame)──► bounded channel
+workers ×N:  prepare(frame) ──(index, result)──►
+job thread:  reorder by index ──► stateful step ──► emit
+```
+
+- The consumer sees results strictly in input order, so its output is
+  identical to a sequential loop whatever the completion order.
+- At most `2 × workers` frames are alive at once; drop the decoded image in
+  `prepare` and keep only what the stateful step needs.
+- Cancellation stops feeding and drains what is in flight; an error at frame
+  `k` is returned after frames `0..k` are consumed.
+- Worker count is `available_parallelism() − 1`, clamped to `1..=8`. Models
+  behind a session mutex serialize inference on their own; other workers keep
+  doing CPU work meanwhile.
+
+### Measure the pipeline that ships, not the one that was profiled
+
+Per-frame cost claims go stale silently, because the model can be replaced
+without the profile being retaken. The AI-tracking forward-pass figure quoted
+for months (458 ms/frame) was measured on `RFDETRBase @ 1288²`; the app has
+shipped `RFDETRMedium @ 1024²` since. Auto map is the cautionary case in the
+other direction — it was assumed to be model-bound and turned out to be 81%
+classical morphology, 10% model.
+
+So `inference/stage_probe.rs` is instrumentation on the real path rather than a
+benchmark harness: the tracking pipeline and the detector report into one
+`StageProbe`, and the job logs ms/frame and share per stage at the end.
+
+```bash
+DBP_TRACK_PROBE=1 DBP_TEST_CLIP=/path/clip.mp4 DBP_FRAME_SKIP=2 \
+  cargo test --release --test native_tracking -- --ignored --nocapture
+```
+
+- Disabled, `StageProbe::time` does not read the clock at all — a bool test per
+  stage per frame.
+- Shares are taken against the frame's **wall time**, and the residual is
+  printed as `unaccounted`. A large residual means the stage list is wrong,
+  which is exactly what a profile is for; rescaling shares to sum to 100 would
+  hide it.
+- `StageReport` is plain numbers, so the arithmetic and the formatting are unit
+  tested without running a job.
+- The same opt-in report also names model/session load, stream open, the frame
+  loop, offline merge/smoothing, raw and smoothed database writes, first-batch
+  latency and total time to the UI completion event. The frame-loop stage table
+  does not include those asynchronous consumer and post-pass costs.
+- Tracking emits the first 16 processed frames immediately, then uses 60-frame
+  steady-state batches. This shortens time to the first visible boxes while
+  keeping database and cross-window event traffic bounded. Every batch is still
+  followed by its checkpoint, and job end/cancellation flushes the partial tail.
+
+### Rate-dependent limits are durations, not frame counts
+
+Anything justified by physics — how far a straight line diverges from real
+motion, how long a player can be occluded and still be the same player — is a
+claim about elapsed time. Held as a frame count it silently retunes itself
+whenever the pipeline's frame stride changes, and in the direction that
+surprises: sampling _more_ densely repairs _less_.
+
+This codebase has made the mistake twice and fixed it twice, and both fixes are
+pinned by a test whose name is the lesson:
+
+- `byte_track::LOST_TRACK_BUFFER_S` →
+  `the_lost_buffer_is_a_duration_not_a_frame_count`
+- `smoother::MAX_INTERPOLATION_GAP_S` →
+  `the_bridging_window_is_a_duration_not_a_frame_count`
+
+Both convert with the **processed** rate (source fps ÷ stride), which is what
+`pipeline.rs` passes to the tracker and the smoother. `max_consecutive_abstain`
+is derived from the bridging window rather than tuned, so an abstention can
+never leave a gap the smoother then refuses to bridge — asserted at every rate
+the pipeline can produce.
+
+### Speed-ups must not move a byte
+
+Calibration quality rests on the classical mask pipeline
+(`inference/field_calib/mask.rs`, `chamfer.rs`). When optimizing it, keep the
+previous implementation in a `#[cfg(test)] mod reference` and assert
+byte-for-byte equality (`dt` compared bitwise) across sizes, kernels and
+content — plus the opt-in real-clip tests:
+
+```bash
+cd src-tauri
+DBP_PROBE_CLIP=/path/clip.mp4 DBP_FFMPEG=/opt/homebrew/bin/ffmpeg \
+  cargo test --release --lib real_clip -- --ignored --nocapture --test-threads=1
+```
+
+An intended change to mask output means changing the reference too, on
+purpose.
+
+### Calibration accuracy is measured against manual keyframes
+
+Changes that are _meant_ to move calibration output (thresholds, fallbacks,
+smoothing) are judged on ground truth: the projects' own manual keyframes,
+outlier-cleaned, via the opt-in `calibration_benchmark`
+(`inference/field_calib/bench.rs` — its module docs say how to annotate and
+run it). It reports per-keyframe grid error in px at 1080p, raw and smoothed,
+by project and by calibration method. Footage and annotations stay in the
+projects; only the harness is committed.
+
+A behaviour change large enough to argue about ships behind a
+`CalibrationPolicy` flag with a benchmark variant beside it, so the A/B is one
+run rather than two builds — and the flag's default is set by that measurement,
+not by the intent that motivated it. Two of them are live: the centre-circle
+initialiser (`circle_initialiser`, on — coverage on broadcast midfield views)
+and the line mask without players (`suppress_players`, off — measured a wash
+alone and worse under the initialiser).
+
+### A refusal belongs in the fit, not in each caller
+
+Every acceptance in the ladder ends at the same place: `chamfer::refine`'s
+inlier ratio, compared against `ACCEPT_INLIER_RATIO`. A fit that must never be
+emitted is therefore refused by scoring it `0.0` there — the ladder, the rescue
+rungs and the frame tracker's jump verification all inherit it, and none of them
+needs a guard of its own. What the refine cannot see (a raw keypoint pose that
+skipped refinement altogether) is held to the same floor explicitly, with
+`chamfer::shows_pitch`.
+
 ## Plugin Registration (lib.rs)
 
 Plugins are registered in `lib.rs` during app setup:

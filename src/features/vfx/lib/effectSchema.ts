@@ -21,6 +21,7 @@ import type {
   ArrowEffect,
   ArrowKeyframe,
   ArrowStyle,
+  EnterAnimationKind,
   HoldSegment,
   FormationAreaEffect,
   FreeFormEffect,
@@ -38,6 +39,7 @@ import type {
   VfxEffect,
   ZoneEffect,
 } from '../types'
+import { MAX_ENTER_DELAY_MS, MAX_ENTER_DURATION_MS } from './enterAnimation'
 import { isTrackedPlayerRingStyle } from './trackedPlayerRing'
 
 // ─── primitive guards ─────────────────────────────────────────────────────
@@ -130,6 +132,24 @@ function isTrackId(value: unknown): value is number {
   return isFiniteNumber(value) && Number.isInteger(value) && value >= 0
 }
 
+const ENTER_KINDS = new Set<EnterAnimationKind>(['none', 'auto', 'fade'])
+
+/** Validate the optional entrance bag; absent is valid (= no animation). */
+function isValidEnter(value: unknown): boolean {
+  if (value === undefined) return true
+  if (!isObject(value)) return false
+  if (!ENTER_KINDS.has(value.kind as EnterAnimationKind)) return false
+  if (!isPositiveAtMost(value.durationMs, MAX_ENTER_DURATION_MS)) return false
+  if (
+    !isFiniteNumber(value.delayMs) ||
+    value.delayMs < 0 ||
+    value.delayMs > MAX_ENTER_DELAY_MS
+  ) {
+    return false
+  }
+  return true
+}
+
 /** Shared `VfxEffectBase` envelope check.  Effect kind discriminator is
  *  not enforced here — each per-kind parser checks `kind` first. */
 function hasValidBaseShape(o: Record<string, unknown>): boolean {
@@ -159,6 +179,7 @@ function hasValidBaseShape(o: Record<string, unknown>): boolean {
   )
     return false
   if (o.holdId !== undefined && o.trackId !== undefined) return false
+  if (!isValidEnter(o.enter)) return false
   return true
 }
 

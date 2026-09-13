@@ -104,12 +104,15 @@ export interface CalibrationState {
    */
   expanded: boolean
   /**
-   * Bumped whenever the dense per-frame calibration track changes (a field-
-   * tracking pass finishes). TelestrationPanel watches this to invalidate its
-   * throttled `calibrationAtTime` cache so the overlay picks up the new track
-   * immediately even while the video is paused.
+   * Bumped whenever the clip's stored calibration changes — a field-tracking
+   * pass finishes, or a keyframe is saved (inline editor, manual dialog) or
+   * deleted. Everything that caches stored calibration refetches on it: the
+   * overlay's track series + throttled `calibrationAtTime` cache
+   * (TelestrationPanel) and the keyframe list (RightPanel). A save does not
+   * necessarily change `status` (every save after the first is still
+   * `manual`), so watching status alone misses them.
    */
-  trackEpoch: number
+  calibrationEpoch: number
   /**
    * True when the user started manual marking from scratch (picked a point in
    * the schematic while only auto-seeded points were present): the auto working
@@ -166,8 +169,8 @@ export interface CalibrationActions {
   /** Remove one placed correspondence. */
   removeWorkingPoint: (id: string) => void
   toggleExpanded: () => void
-  /** Signal that the per-frame track changed (overlay cache should refetch). */
-  bumpTrackEpoch: () => void
+  /** Signal that stored calibration changed (every cache should refetch). */
+  bumpCalibrationEpoch: () => void
 }
 
 const initialState: CalibrationState = {
@@ -183,7 +186,7 @@ const initialState: CalibrationState = {
   armedRefId: null,
   workingPoints: {},
   expanded: false,
-  trackEpoch: 0,
+  calibrationEpoch: 0,
   manualFromScratch: false,
 }
 
@@ -264,5 +267,6 @@ export const useCalibrationStore = create<
       return { workingPoints: next }
     }),
   toggleExpanded: () => set(state => ({ expanded: !state.expanded })),
-  bumpTrackEpoch: () => set(state => ({ trackEpoch: state.trackEpoch + 1 })),
+  bumpCalibrationEpoch: () =>
+    set(state => ({ calibrationEpoch: state.calibrationEpoch + 1 })),
 }))

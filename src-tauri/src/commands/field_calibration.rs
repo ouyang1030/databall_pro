@@ -27,6 +27,7 @@ use uuid::Uuid;
 // nothing with the DB / sidecar flows.  Re-export the public type so
 // `bindings.rs` and external callers still see it via this module.
 mod geometry;
+mod review;
 use geometry::geometry_check;
 pub use geometry::GeometryReport;
 
@@ -78,6 +79,18 @@ type CalibrationRow = (
 const CALIBRATION_COLUMNS: &str = "id, project_id, video_id, segment_idx,
      points_pixel_json, homography_json, inverse_homography_json,
      field_corners_json, correspondences_json, created_at";
+
+/// Sparse keyframes: every row that is not part of the dense Auto map track —
+/// user keyframes, plus legacy results of the retired single-frame Auto map.
+/// What the keyframe list shows and what a track-less clip interpolates across.
+const SPARSE_KEYFRAME_SQL: &str = "(source IS NULL OR source != 'auto_track')";
+
+/// User-verified keyframes: sparse rows without a confidence. A manual save
+/// never carries one (`persist_calibration` clears it on every write); the only
+/// sparse rows that do are legacy single-frame Auto map results, which are
+/// automatic and must not override the dense track or count as hand-checked.
+const MANUAL_KEYFRAME_SQL: &str =
+    "(source IS NULL OR source != 'auto_track') AND confidence IS NULL";
 
 /// Pull a `CalibrationRow` out of a rusqlite row in `CALIBRATION_COLUMNS` order.
 fn read_calibration_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CalibrationRow> {
@@ -307,11 +320,13 @@ fn snap_to_manual_keyframe(
     sqlite.with_conn(|conn| {
         let nearest: Option<i64> = conn
             .query_row(
-                "SELECT time_ms FROM video_calibrations
-                 WHERE project_id = ?1 AND video_id = ?2
-                   AND (source IS NULL OR source != 'auto_track')
-                   AND ABS(time_ms - ?3) <= ?4
-                 ORDER BY ABS(time_ms - ?3) ASC LIMIT 1",
+                &format!(
+                    "SELECT time_ms FROM video_calibrations
+                     WHERE project_id = ?1 AND video_id = ?2
+                       AND {SPARSE_KEYFRAME_SQL}
+                       AND ABS(time_ms - ?3) <= ?4
+                     ORDER BY ABS(time_ms - ?3) ASC LIMIT 1"
+                ),
                 params![project_id, video_id, time_ms, KEYFRAME_SNAP_MS],
                 |r| r.get::<_, i64>(0),
             )
@@ -324,6 +339,14 @@ fn snap_to_manual_keyframe(
 /// Upsert one calibration keyframe keyed by `(project, video, time_ms)`. Shared
 /// by both save paths (4-corner and N-point). `segment_idx` is parked at 0 — the
 /// keyframe identity is now the time, not the segment.
+///
+/// A save is always a *manual* keyframe, whatever row it lands on: on conflict
+/// it clears `source` and `confidence`. Otherwise a correction saved on the
+/// exact ms of a dense `auto_track` frame (every third frame, and frame-accurate
+/// seeking lands on them) would stay an `auto_track` row — hidden from the
+/// keyframe list, not credited as hand-checked, and overwritten by the next
+/// Auto map — and re-editing a legacy auto keyframe would keep its old
+/// confidence and still read as automatic.
 #[allow(clippy::too_many_arguments)]
 fn persist_calibration(
     sqlite: &SqliteDb,
@@ -351,6 +374,8 @@ fn persist_calibration(
                  inverse_homography_json = excluded.inverse_homography_json,
                  field_corners_json = excluded.field_corners_json,
                  correspondences_json = excluded.correspondences_json,
+                 confidence = NULL,
+                 source = NULL,
                  created_at = excluded.created_at",
             params![
                 id,
@@ -499,7 +524,7 @@ fn nearest_track_calibration(
                 &format!(
                     "SELECT {CALIBRATION_COLUMNS} FROM video_calibrations
                      WHERE project_id = ?1 AND video_id = ?2
-                       AND (source IS NULL OR source != 'auto_track')
+                       AND {MANUAL_KEYFRAME_SQL}
                        AND ABS(time_ms - ?3) <= ?4
                      ORDER BY ABS(time_ms - ?3) ASC LIMIT 1"
                 ),
@@ -836,12 +861,11 @@ pub async fn list_calibration_keyframes(
             // Only sparse user/auto keyframes belong in the timeline list — the
             // dense per-frame `auto_track` rows would flood it with hundreds of
             // entries, so they're excluded here (the overlay reads them directly).
-            let mut stmt = conn.prepare(
+            let mut stmt = conn.prepare(&format!(
                 "SELECT id, time_ms, confidence FROM video_calibrations
-                 WHERE project_id = ?1 AND video_id = ?2
-                   AND (source IS NULL OR source != 'auto_track')
-                 ORDER BY time_ms ASC",
-            )?;
+                 WHERE project_id = ?1 AND video_id = ?2 AND {SPARSE_KEYFRAME_SQL}
+                 ORDER BY time_ms ASC"
+            ))?;
             let rows = stmt
                 .query_map(params![project_id, video_id], |r| {
                     Ok(CalibrationKeyframe {
@@ -853,6 +877,51 @@ pub async fn list_calibration_keyframes(
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|e| AppError::Database(e.to_string()))?;
             Ok(rows)
+        })
+    })
+    .await
+}
+
+/// The stretches of a clip's Auto map track that need the analyst's attention
+/// (no calibration, a held pose, or confidence well below the clip's own level),
+/// minus what hand corrections already cover. See [`review`].
+#[tauri::command]
+#[specta]
+pub async fn list_calibration_review_spans(
+    app: AppHandle,
+    project_id: String,
+    video_id: String,
+) -> AppResult<review::ReviewReport> {
+    blocking::with(app, move |sqlite: &SqliteDb| {
+        sqlite.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT time_ms, COALESCE(confidence, 0.0) FROM video_calibrations
+                 WHERE project_id = ?1 AND video_id = ?2 AND source = 'auto_track'
+                 ORDER BY time_ms ASC",
+            )?;
+            let samples = stmt
+                .query_map(params![project_id, video_id], |r| {
+                    Ok(review::TrackSample {
+                        time_ms: r.get(0)?,
+                        confidence: r.get(1)?,
+                    })
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .map_err(|e| AppError::Database(e.to_string()))?;
+            let mut mstmt = conn.prepare(&format!(
+                "SELECT time_ms FROM video_calibrations
+                 WHERE project_id = ?1 AND video_id = ?2 AND {MANUAL_KEYFRAME_SQL}
+                 ORDER BY time_ms ASC"
+            ))?;
+            let manual_times: Vec<i64> = mstmt
+                .query_map(params![project_id, video_id], |r| r.get::<_, i64>(0))?
+                .collect::<rusqlite::Result<Vec<i64>>>()
+                .map_err(|e| AppError::Database(e.to_string()))?;
+            Ok(review::review_spans(
+                &samples,
+                &manual_times,
+                &review::ReviewParams::default(),
+            ))
         })
     })
     .await
@@ -1076,21 +1145,33 @@ fn auto_track_corners_at(
     }
 }
 
-/// Load the manual (non-`auto_track`) keyframes' corner-pixel quads, sorted by
-/// time. `points_pixel_json` is always the four pitch corners in pixels (both
-/// save paths reproject the FIFA corners through the inverse-H), so this shares
-/// the basis the dense track uses.
-fn load_manual_corner_keyframes(
+/// Which sparse keyframes a caller wants: the user-verified ones (to layer on a
+/// dense track) or all of them (to interpolate a track-less clip).
+#[derive(Clone, Copy)]
+enum KeyframeSet {
+    Manual,
+    Sparse,
+}
+
+/// Load keyframes' corner-pixel quads, sorted by time. `points_pixel_json` is
+/// always the four pitch corners in pixels (both save paths reproject the FIFA
+/// corners through the inverse-H), so this shares the basis the dense track
+/// uses.
+fn load_corner_keyframes(
     conn: &rusqlite::Connection,
     project_id: &str,
     video_id: &str,
+    set: KeyframeSet,
 ) -> AppResult<Vec<(i64, [[f64; 2]; 4])>> {
-    let mut stmt = conn.prepare(
+    let filter = match set {
+        KeyframeSet::Manual => MANUAL_KEYFRAME_SQL,
+        KeyframeSet::Sparse => SPARSE_KEYFRAME_SQL,
+    };
+    let mut stmt = conn.prepare(&format!(
         "SELECT time_ms, points_pixel_json FROM video_calibrations
-         WHERE project_id = ?1 AND video_id = ?2
-           AND (source IS NULL OR source != 'auto_track')
-         ORDER BY time_ms ASC",
-    )?;
+         WHERE project_id = ?1 AND video_id = ?2 AND {filter}
+         ORDER BY time_ms ASC"
+    ))?;
     let rows = stmt.query_map(params![project_id, video_id], |r| {
         Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
     })?;
@@ -1161,7 +1242,7 @@ pub async fn calibration_at_time(
             let Some(base) = auto_track_corners_at(conn, &project_id, &video_id, time_ms)? else {
                 return Ok(None); // no dense track → handled by the sparse path below
             };
-            let manual = load_manual_corner_keyframes(conn, &project_id, &video_id)?;
+            let manual = load_corner_keyframes(conn, &project_id, &video_id, KeyframeSet::Manual)?;
             let mut deltas: Vec<(i64, [[f64; 2]; 4])> = Vec::with_capacity(manual.len());
             for (mt, mc) in &manual {
                 if let Some(track_at_kf) = auto_track_corners_at(conn, &project_id, &video_id, *mt)?
@@ -1194,12 +1275,11 @@ pub async fn calibration_at_time(
         // inverse-H is field → pixel, so projecting the FIFA corners through it gives
         // each keyframe's 4 corner pixels — the consistent basis we interpolate across.
         let keyframes: Vec<(i64, [[f64; 2]; 4])> = sqlite.with_conn(|conn| {
-            let mut stmt = conn.prepare(
+            let mut stmt = conn.prepare(&format!(
                 "SELECT time_ms, inverse_homography_json FROM video_calibrations
-                 WHERE project_id = ?1 AND video_id = ?2
-                   AND (source IS NULL OR source != 'auto_track')
-                 ORDER BY time_ms ASC",
-            )?;
+                 WHERE project_id = ?1 AND video_id = ?2 AND {SPARSE_KEYFRAME_SQL}
+                 ORDER BY time_ms ASC"
+            ))?;
             let rows = stmt.query_map(params![project_id, video_id], |r| {
                 Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
             })?;
@@ -1289,11 +1369,11 @@ pub async fn calibration_track_series(
                     Ok((t, c))
                 })
                 .collect::<AppResult<Vec<_>>>()?;
-            // Manual keyframe corner deltas vs the track at their time (same blend as
-            // `calibration_at_time`), so hand corrections carry into the series.
-            let manual = load_manual_corner_keyframes(conn, &project_id, &video_id)?;
+            // No dense track → the sparse keyframes themselves are the series.
             if base.is_empty() {
-                return Ok(manual
+                let sparse =
+                    load_corner_keyframes(conn, &project_id, &video_id, KeyframeSet::Sparse)?;
+                return Ok(sparse
                     .into_iter()
                     .map(|(time_ms, points_pixel)| CalibrationTrackSample {
                         time_ms,
@@ -1301,6 +1381,9 @@ pub async fn calibration_track_series(
                     })
                     .collect());
             }
+            // Manual keyframe corner deltas vs the track at their time (same blend as
+            // `calibration_at_time`), so hand corrections carry into the series.
+            let manual = load_corner_keyframes(conn, &project_id, &video_id, KeyframeSet::Manual)?;
             let mut deltas: Vec<(i64, [[f64; 2]; 4])> = Vec::with_capacity(manual.len());
             for (mt, mc) in &manual {
                 if let Some(track_at_kf) = auto_track_corners_at(conn, &project_id, &video_id, *mt)?
@@ -1329,8 +1412,10 @@ pub async fn calibration_track_series(
 /// coverage (`manual_influence_at`, window `MANUAL_BLEND_MS`): full credit on/
 /// between hand-corrections, ramping off over the window — so correcting many
 /// frames raises the number by as much as the overlay actually improved (the
-/// old ±120 ms credit lagged far behind the 2 s visual blend). Manual-only clips
-/// (no track) score 1.0. Returns `None` when the clip has no calibration.
+/// old ±120 ms credit lagged far behind the 2 s visual blend). Legacy
+/// single-frame Auto map keyframes count as automatic measurements, not as
+/// hand-checked ones. Manual-only clips (no automatic rows) score 1.0. Returns
+/// `None` when the clip has no calibration.
 #[tauri::command]
 #[specta]
 pub async fn calibration_overall_confidence(
@@ -1375,22 +1460,23 @@ fn compute_overall_confidence(
     video_id: &str,
 ) -> AppResult<Option<f32>> {
     sqlite.with_conn(|conn| {
-        // User-verified (manual / non-track) keyframe times, ascending.
-        let mut mstmt = conn.prepare(
+        // User-verified keyframe times, ascending.
+        let mut mstmt = conn.prepare(&format!(
             "SELECT time_ms FROM video_calibrations
-             WHERE project_id = ?1 AND video_id = ?2
-               AND (source IS NULL OR source != 'auto_track')
-             ORDER BY time_ms ASC",
-        )?;
+             WHERE project_id = ?1 AND video_id = ?2 AND {MANUAL_KEYFRAME_SQL}
+             ORDER BY time_ms ASC"
+        ))?;
         let manual_times: Vec<i64> = mstmt
             .query_map(params![project_id, video_id], |r| r.get::<_, i64>(0))?
             .collect::<rusqlite::Result<Vec<i64>>>()
             .map_err(|e| AppError::Database(e.to_string()))?;
 
-        // Dense per-frame track confidences.
+        // Automatic measurements: the dense per-frame track, plus any legacy
+        // single-frame Auto map keyframes (sparse rows that carry a confidence).
         let mut tstmt = conn.prepare(
             "SELECT time_ms, COALESCE(confidence, 0.0) FROM video_calibrations
-             WHERE project_id = ?1 AND video_id = ?2 AND source = 'auto_track'",
+             WHERE project_id = ?1 AND video_id = ?2
+               AND (source = 'auto_track' OR confidence IS NOT NULL)",
         )?;
         let frames: Vec<(i64, f64)> = tstmt
             .query_map(params![project_id, video_id], |r| {
@@ -1409,7 +1495,7 @@ fn compute_overall_confidence(
             sum += conf.max(influence);
             count += 1;
         }
-        // A manual-only calibration (no dense track) is fully user-verified.
+        // Only hand-checked keyframes (no automatic rows at all) → fully verified.
         if frames.is_empty() {
             return Ok(if manual_times.is_empty() {
                 None
@@ -1837,6 +1923,190 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!((fixed - 0.825).abs() < 1e-5, "manual-fixed mean = {fixed}");
+    }
+
+    /// A hand save through the real persist path, with `quad` as its corners.
+    fn manual_save(db: &SqliteDb, project_id: &str, vid: &str, time_ms: i64, quad: [[f64; 2]; 4]) {
+        let h = solve_homography(quad, FIFA_FIELD_CORNERS).unwrap();
+        let inv = invert_3x3(h).unwrap();
+        persist_calibration(
+            db,
+            &Uuid::new_v4().to_string(),
+            project_id,
+            vid,
+            time_ms,
+            &serde_json::to_string(&quad).unwrap(),
+            &serde_json::to_string(&h).unwrap(),
+            &serde_json::to_string(&inv).unwrap(),
+            &serde_json::to_string(&FIFA_FIELD_CORNERS).unwrap(),
+            None,
+            &now_iso(),
+        )
+        .unwrap();
+    }
+
+    /// A row as the retired single-frame Auto map left it: sparse (source
+    /// NULL) but with a confidence.
+    fn legacy_auto_keyframe(
+        db: &SqliteDb,
+        project_id: &str,
+        vid: &str,
+        time_ms: i64,
+        confidence: f64,
+    ) {
+        let h = solve_homography(good_quad(), FIFA_FIELD_CORNERS).unwrap();
+        let inv = invert_3x3(h).unwrap();
+        db.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO video_calibrations
+                    (id, project_id, video_id, segment_idx, time_ms, points_pixel_json,
+                     homography_json, inverse_homography_json, field_corners_json,
+                     confidence, created_at)
+                 VALUES (?1, ?2, ?3, 0, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                params![
+                    Uuid::new_v4().to_string(),
+                    project_id,
+                    vid,
+                    time_ms,
+                    serde_json::to_string(&good_quad()).unwrap(),
+                    serde_json::to_string(&h).unwrap(),
+                    serde_json::to_string(&inv).unwrap(),
+                    serde_json::to_string(&FIFA_FIELD_CORNERS).unwrap(),
+                    confidence,
+                    now_iso(),
+                ],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    fn source_and_confidence(
+        db: &SqliteDb,
+        project_id: &str,
+        vid: &str,
+        time_ms: i64,
+    ) -> (Option<String>, Option<f64>) {
+        db.with_conn(|conn| {
+            Ok(conn.query_row(
+                "SELECT source, confidence FROM video_calibrations
+                 WHERE project_id = ?1 AND video_id = ?2 AND time_ms = ?3",
+                params![project_id, vid, time_ms],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?)
+        })
+        .unwrap()
+    }
+
+    fn shifted_quad() -> [[f64; 2]; 4] {
+        good_quad().map(|p| [p[0] + 40.0, p[1]])
+    }
+
+    #[test]
+    fn manual_save_on_a_track_frame_becomes_a_manual_keyframe() {
+        let (db, project_id, _dir) = setup_db_with_project();
+        let vid = "video-collide";
+        let track = |t: i64| FieldTrackFrame {
+            time_ms: t,
+            points_pixel: good_quad(),
+            correspondences: None,
+            confidence: 0.9,
+        };
+        insert_calibration_track_frames(&db, &project_id, vid, &[track(1000), track(2000)])
+            .unwrap();
+
+        // The user corrects the frame the playhead sits on — the exact ms of a
+        // dense track row.
+        manual_save(&db, &project_id, vid, 2000, shifted_quad());
+        assert_eq!(
+            source_and_confidence(&db, &project_id, vid, 2000),
+            (None, None)
+        );
+
+        // It is a keyframe: listed, and it overrides the track there.
+        let listed: i64 = db
+            .with_conn(|conn| {
+                Ok(conn.query_row(
+                    &format!(
+                        "SELECT COUNT(*) FROM video_calibrations
+                         WHERE project_id = ?1 AND video_id = ?2 AND {SPARSE_KEYFRAME_SQL}"
+                    ),
+                    params![project_id, vid],
+                    |r| r.get(0),
+                )?)
+            })
+            .unwrap();
+        assert_eq!(listed, 1);
+        let at = nearest_track_calibration(&db, &project_id, vid, 2000, 120)
+            .unwrap()
+            .unwrap();
+        assert_eq!(at.points_pixel, shifted_quad());
+
+        // Re-running Auto map does not overwrite the correction.
+        insert_calibration_track_frames(&db, &project_id, vid, &[track(2000)]).unwrap();
+        let at = nearest_track_calibration(&db, &project_id, vid, 2000, 120)
+            .unwrap()
+            .unwrap();
+        assert_eq!(at.points_pixel, shifted_quad());
+    }
+
+    #[test]
+    fn re_editing_a_legacy_auto_keyframe_makes_it_manual() {
+        let (db, project_id, _dir) = setup_db_with_project();
+        let vid = "video-legacy-edit";
+        legacy_auto_keyframe(&db, &project_id, vid, 3000, 0.47);
+        manual_save(&db, &project_id, vid, 3000, shifted_quad());
+        assert_eq!(
+            source_and_confidence(&db, &project_id, vid, 3000),
+            (None, None)
+        );
+    }
+
+    #[test]
+    fn legacy_auto_keyframes_are_automatic_not_hand_checked() {
+        let (db, project_id, _dir) = setup_db_with_project();
+
+        // Legacy-only clip: scored by its own confidences, not as verified 1.0.
+        let vid = "video-legacy";
+        legacy_auto_keyframe(&db, &project_id, vid, 0, 0.47);
+        legacy_auto_keyframe(&db, &project_id, vid, 60_000, 0.59);
+        let overall = compute_overall_confidence(&db, &project_id, vid)
+            .unwrap()
+            .unwrap();
+        assert!((overall - 0.53).abs() < 1e-5, "legacy-only = {overall}");
+        // …and it still interpolates across them (no dense track).
+        let db_conn_series = db
+            .with_conn(|conn| load_corner_keyframes(conn, &project_id, vid, KeyframeSet::Sparse))
+            .unwrap();
+        assert_eq!(db_conn_series.len(), 2);
+
+        // With a dense track, a legacy keyframe does not override it.
+        let vid = "video-legacy-track";
+        insert_calibration_track_frames(
+            &db,
+            &project_id,
+            vid,
+            &[FieldTrackFrame {
+                time_ms: 1000,
+                points_pixel: shifted_quad(),
+                correspondences: None,
+                confidence: 0.9,
+            }],
+        )
+        .unwrap();
+        legacy_auto_keyframe(&db, &project_id, vid, 1010, 0.47);
+        let at = nearest_track_calibration(&db, &project_id, vid, 1010, 120)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            at.points_pixel,
+            shifted_quad(),
+            "the track, not the legacy row"
+        );
+        let manual = db
+            .with_conn(|conn| load_corner_keyframes(conn, &project_id, vid, KeyframeSet::Manual))
+            .unwrap();
+        assert!(manual.is_empty(), "legacy rows are not manual corrections");
     }
 
     #[test]

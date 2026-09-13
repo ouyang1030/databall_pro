@@ -26,6 +26,7 @@
 use std::sync::Arc;
 
 use super::backend::LoadedModel;
+use super::field_calib::chamfer;
 use super::frame::BgrFrame;
 use super::geometry::{apply_homography, order_quad, ransac_homography, Quad};
 use super::{InferenceError, InferenceResult};
@@ -35,7 +36,12 @@ pub const INPUT_H: usize = 540;
 const MODEL_INPUT_NAME: &str = "input";
 
 /// Heatmap peak below this ⇒ the keypoint is not visible in the frame.
-const KP_PEAK_THRESHOLD: f32 = 0.45;
+pub(crate) const KP_PEAK_THRESHOLD: f32 = 0.45;
+/// Lowest peak still worth using as a *seed* for the line fit when everything
+/// else failed. On centre-circle broadcast views the points that break the
+/// halfway-line degeneracy (circle extremes, circle bounding-box corners) come
+/// out at roughly the right place but at 0.2–0.4.
+pub(crate) const KP_SEED_THRESHOLD: f32 = 0.25;
 /// A homography needs ≥4 correspondences (and ≥4 RANSAC inliers).
 pub(crate) const MIN_KEYPOINTS: usize = 4;
 /// RANSAC reprojection inlier threshold in source pixels.
@@ -218,6 +224,17 @@ impl PitchKeypointModel {
     /// diagnostics (e.g. the A/B parity harness `tools/ab_native_parity.py`)
     /// can compare intermediate keypoints, not just the final fit.
     pub fn detect_keypoints(&self, frame: &BgrFrame) -> InferenceResult<Vec<DetectedKeypoint>> {
+        self.detect_keypoints_down_to(frame, KP_PEAK_THRESHOLD)
+    }
+
+    /// [`Self::detect_keypoints`] with a caller-chosen peak threshold, so one
+    /// forward pass can serve both the normal tier and the low seed tier
+    /// (split them by [`DetectedKeypoint::conf`]).
+    pub fn detect_keypoints_down_to(
+        &self,
+        frame: &BgrFrame,
+        threshold: f32,
+    ) -> InferenceResult<Vec<DetectedKeypoint>> {
         let tensor = frame.to_imagenet_nchw(INPUT_W, INPUT_H);
         let outputs = self
             .model
@@ -256,6 +273,7 @@ impl PitchKeypointModel {
             hm_w,
             frame.width as f64,
             frame.height as f64,
+            threshold,
         ))
     }
 }
@@ -274,7 +292,8 @@ fn remap_35_to_41(heatmaps: &[f32], hm_h: usize, hm_w: usize) -> Vec<f32> {
 }
 
 /// Peak-pick every heatmap channel; keep channels whose peak clears
-/// [`KP_PEAK_THRESHOLD`], with soft-argmax sub-cell refinement.
+/// `threshold` (normally [`KP_PEAK_THRESHOLD`]), with soft-argmax sub-cell
+/// refinement.
 ///
 /// The heatmap is stride-4 at 540p (≈8 source px per cell at 1080p), so an
 /// integer argmax alone injects several pixels of quantization noise per
@@ -288,6 +307,7 @@ fn extract_keypoints(
     hm_w: usize,
     src_w: f64,
     src_h: f64,
+    threshold: f32,
 ) -> Vec<DetectedKeypoint> {
     let atlas = pitch_keypoints();
     let plane = hm_h * hm_w;
@@ -299,7 +319,7 @@ fn extract_keypoints(
             .enumerate()
             .max_by(|a, b| a.1.total_cmp(b.1))
             .expect("heatmap plane is non-empty");
-        if *peak_val < KP_PEAK_THRESHOLD {
+        if *peak_val < threshold {
             continue;
         }
         let (py, px) = (peak_idx / hm_w, peak_idx % hm_w);
@@ -416,6 +436,11 @@ fn fit_from_keypoints(
         *out = apply_homography(&fit.homography, *corner)?;
     }
     let quad = order_quad(&quad);
+    // A homography through clustered keypoints can put the pitch thousands of
+    // px away; the same refusal as the ladder's raw path.
+    if !chamfer::shows_pitch(&quad, src_w as usize, src_h as usize) {
+        return None;
+    }
 
     let (confidence, correspondences) = score_keypoint_fit(keypoints, &fit, src_w, src_h)?;
 
@@ -601,7 +626,15 @@ mod tests {
         // Channel 1: peak below threshold — must be skipped.
         heatmaps[plane + 100] = 0.3;
 
-        let kps = extract_keypoints(&heatmaps, NUM_KEYPOINTS, hm_h, hm_w, 1920.0, 1080.0);
+        let kps = extract_keypoints(
+            &heatmaps,
+            NUM_KEYPOINTS,
+            hm_h,
+            hm_w,
+            1920.0,
+            1080.0,
+            KP_PEAK_THRESHOLD,
+        );
         assert_eq!(kps.len(), 1);
         assert_eq!(kps[0].field, [0.0, 0.0]); // corner-tl
                                               // Cell → source-pixel mapping with sub-cell accuracy: better than

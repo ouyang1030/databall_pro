@@ -417,7 +417,7 @@ impl DuckDb {
     /// interpolator exists to produce, and dropped them silently.
     ///
     /// That is not a cosmetic loss. The abstention bound in
-    /// `byte_track::MAX_CONSECUTIVE_ABSTAIN` is justified entirely by the gap
+    /// `byte_track::max_consecutive_abstain` is justified entirely by the gap
     /// staying "invisible downstream" because the interpolator repairs it, and
     /// the telestration overlay binds an effect to a track by looking that
     /// track up per frame (`trackAnchor::feetOfTrack`) — a missing row hides

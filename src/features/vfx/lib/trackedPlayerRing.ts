@@ -27,10 +27,11 @@ export interface TrackedPlayerRingEntranceTiming {
 }
 
 /**
- * Shared 900 ms entrance clock. Tracked rings always use persisted source
- * time. Static rings use source time during ordinary playback, the live
- * visibility clock while paused, and presentation elapsed time during export
- * so a freeze-hold entrance can advance while its source frame stays frozen.
+ * Shared 900 ms entrance clock. An explicit entrance schedule arrives as a
+ * presentation-derived `revealElapsedMs` and takes precedence for both static
+ * and tracked rings. Otherwise tracked rings use persisted source time. Static
+ * rings use source time during ordinary playback and the live visibility clock
+ * while paused, so a freeze-hold entrance can advance on a frozen source frame.
  */
 export function trackedPlayerRingEntranceProgress({
   currentMs,
@@ -41,10 +42,10 @@ export function trackedPlayerRingEntranceProgress({
   revealElapsedFromPresentation = false,
 }: TrackedPlayerRingEntranceTiming): number {
   if (
-    !tracked &&
     revealElapsedMs !== undefined &&
     Number.isFinite(revealElapsedMs) &&
-    (revealElapsedFromPresentation || paused || startMs === undefined)
+    (revealElapsedFromPresentation ||
+      (!tracked && (paused || startMs === undefined)))
   ) {
     return Math.min(
       Math.max(revealElapsedMs / TRACKED_PLAYER_RING_ENTRANCE_MS, 0),

@@ -38,7 +38,7 @@
 //! track (or for a detection) sit within `AMBIGUITY_MARGIN`, those pairs are
 //! struck out so the track simply goes unmatched for the frame — declining to
 //! guess, and leaving a gap the post-pass interpolator bridges. Bounded by
-//! `MAX_CONSECUTIVE_ABSTAIN` so a permanently ambiguous pair still resolves.
+//! `max_consecutive_abstain` so a permanently ambiguous pair still resolves.
 //!
 //! Arbitration: an ambiguous group is where the *geometry* has run out, not
 //! where information has. Before abstaining, the group is offered to the
@@ -62,6 +62,7 @@ use super::max_speed_for;
 use super::tracklet::Tracklet;
 use crate::inference::appearance::Appearance;
 use crate::inference::detector::{DetectionClass, EDGE_MARGIN_BOX_HEIGHTS};
+use crate::inference::smoother::max_interpolation_gap_frames;
 
 /// Detection confidence above which a det joins the first (high) association
 /// stage; equal to the sidecar's ByteTrack `track_activation_threshold`.
@@ -114,13 +115,18 @@ const LOST_TRACK_DECAY_TAU: f64 = 0.3;
 /// this run does not reproduce — trust the number the log prints).
 const AMBIGUITY_MARGIN: f64 = 0.15;
 /// How many consecutive frames one track may abstain before it must take its
-/// best available candidate anyway. Bounded by what the post-pass interpolator
-/// repairs: `smoother::interpolate_tracks` bridges gaps of at most
-/// `MAX_INTERPOLATION_GAP` (6) *processed* frames, so 5 abstentions leave a gap
-/// of exactly 6 — the largest that stays invisible downstream. Without the
-/// bound, two players running shoulder to shoulder would strand each other's
-/// tracks indefinitely.
-const MAX_CONSECUTIVE_ABSTAIN: u32 = 5;
+/// best available candidate anyway.
+///
+/// It is not a tuned number: it is derived from what the post-pass interpolator
+/// repairs, so an abstention can never leave a gap the smoother then refuses to
+/// bridge. `smoother::interpolate_tracks` bridges
+/// [`MAX_INTERPOLATION_GAP_S`](crate::inference::smoother::MAX_INTERPOLATION_GAP_S)
+/// of real time, so this follows the same rate the lost buffer does and stays
+/// one frame inside the window. Without the bound, two players running shoulder
+/// to shoulder would strand each other's tracks indefinitely.
+fn max_consecutive_abstain(processed_fps: f64) -> u32 {
+    (max_interpolation_gap_frames(processed_fps).saturating_sub(1)).max(1) as u32
+}
 /// Cadence of the `DBP_TRACK_DEBUG` abstention line while a long clip runs. A
 /// final line is always emitted when the tracker is dropped, so a clip shorter
 /// than this interval still reports.
@@ -323,7 +329,7 @@ struct Track {
     /// `end_frame`).
     last_frame: u64,
     /// Consecutive frames this track has declined an ambiguous match. Reset by
-    /// [`ByteTracker::associate`]; capped by [`MAX_CONSECUTIVE_ABSTAIN`].
+    /// [`ByteTracker::associate`]; capped by [`max_consecutive_abstain`].
     consecutive_abstains: u32,
     /// ── Attribution only; nothing here feeds association. ──
     /// Frame this track was founded on, and where.
@@ -359,6 +365,9 @@ pub struct ByteTracker {
     /// New tracks need score ≥ this (`activation_threshold + 0.1`).
     det_threshold: f32,
     max_time_lost: u64,
+    /// Abstention ceiling for this job's processed rate — see
+    /// [`max_consecutive_abstain`].
+    max_consecutive_abstain: u32,
     minimum_consecutive_frames: u32,
     frame_id: u64,
     next_external_id: u32,
@@ -458,6 +467,7 @@ impl ByteTracker {
             activation_threshold,
             det_threshold: activation_threshold + 0.1,
             max_time_lost: (LOST_TRACK_BUFFER_S * rate).round().max(1.0) as u64,
+            max_consecutive_abstain: max_consecutive_abstain(rate),
             minimum_consecutive_frames: minimum_consecutive_frames.max(1),
             frame_id: 0,
             next_external_id: 0,
@@ -545,7 +555,7 @@ impl ByteTracker {
         // solver commit to the arbitrary optimum of a symmetric cost — but ask
         // jersey colour first, since a group the *geometry* cannot separate is
         // not necessarily a group without information in it. A track that has
-        // already abstained for `MAX_CONSECUTIVE_ABSTAIN` frames is exempt from
+        // already abstained up to `max_consecutive_abstain` frames is exempt from
         // the unresolved case and takes its best candidate regardless.
         let mut abstained = vec![false; pool.len()];
         // Detections caught up in an abstention, so they cannot go on to found a
@@ -555,7 +565,7 @@ impl ByteTracker {
         // model must not learn from a match it was forced into.
         let forced: Vec<bool> = pool
             .iter()
-            .map(|&t| self.tracks[t].consecutive_abstains >= MAX_CONSECUTIVE_ABSTAIN)
+            .map(|&t| self.tracks[t].consecutive_abstains >= self.max_consecutive_abstain)
             .collect();
         let groups = ambiguous_groups(&cost, pool.len(), high.len(), AMBIGUITY_MARGIN);
         for group in &groups {
@@ -566,7 +576,7 @@ impl ByteTracker {
             // can name a winner that is no longer matchable, which leaves the
             // row with nothing while recording neither a resolution nor an
             // abstention — and a row that never records an abstention never
-            // reaches `MAX_CONSECUTIVE_ABSTAIN`, so its escape hatch is gone.
+            // reaches `max_consecutive_abstain`, so its escape hatch is gone.
             let live: Vec<(usize, usize)> = group
                 .iter()
                 .copied()
@@ -1831,7 +1841,7 @@ mod tests {
             );
         }
         let mut matched_at = None;
-        for k in 0..(MAX_CONSECUTIVE_ABSTAIN + 3) {
+        for k in 0..(max_consecutive_abstain(30.0) + 3) {
             let ids = tracker.update(&[player_at(20.2, 34.0, 0.9)], DT, STATIC);
             if ids[0].is_some() && matched_at.is_none() {
                 matched_at = Some(k);
@@ -1867,15 +1877,34 @@ mod tests {
     }
 
     #[test]
-    fn abstain_bound_stays_within_interpolatable_gap() {
+    fn abstain_bound_stays_within_interpolatable_gap_at_every_rate() {
         // The abstain cap is only safe because the post-pass interpolator
-        // bridges the gap it leaves; if either constant moves, this must fail.
-        use crate::inference::smoother::MAX_INTERPOLATION_GAP;
-        assert!(
-            (MAX_CONSECUTIVE_ABSTAIN as u64) < MAX_INTERPOLATION_GAP,
-            "{MAX_CONSECUTIVE_ABSTAIN} abstentions leave a gap the smoother \
-             (max {MAX_INTERPOLATION_GAP}) cannot bridge"
-        );
+        // bridges the gap it leaves. Both are now derived from one duration, so
+        // the relationship has to hold at every rate the pipeline can produce —
+        // which is exactly what a fixed frame count could not guarantee.
+        for processed_fps in [7.5, 10.0, 15.0, 30.0, 60.0] {
+            let abstain = max_consecutive_abstain(processed_fps) as u64;
+            let bridge = max_interpolation_gap_frames(processed_fps);
+            assert!(
+                abstain < bridge,
+                "at {processed_fps} fps, {abstain} abstentions leave a gap the \
+                 smoother (max {bridge}) cannot bridge"
+            );
+        }
+    }
+
+    /// The shipping configuration keeps the value it was tuned at, so this is a
+    /// removal of stride-dependence rather than a retune.
+    #[test]
+    fn the_shipping_rate_keeps_five_abstentions() {
+        // 30 fps footage at `frame_skip = 2`.
+        assert_eq!(max_consecutive_abstain(15.0), 5);
+    }
+
+    #[test]
+    fn the_abstain_bound_tracks_the_rate_like_the_lost_buffer_does() {
+        assert!(max_consecutive_abstain(30.0) > max_consecutive_abstain(15.0));
+        assert!(max_consecutive_abstain(0.0) >= 1, "must never reach zero");
     }
 
     // ── Jersey-colour arbitration ────────────────────────────────────────────

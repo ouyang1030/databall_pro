@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 
 import { colorWithAlpha, makeArrowFromPreview, useVfxStore } from './vfxStore'
 import { isDynamicEffect } from '../lib/effectClassify'
+import { ENTER_STAGGER_MS } from '../lib/enterAnimation'
 import type {
   Arc3dEffect,
   ArrowEffect,
@@ -863,11 +864,46 @@ describe('vfxStore — freeze-frame holds', () => {
     expect(s.effects[0]?.holdId).toBe(s.effects[1]?.holdId)
   })
 
-  it('addEffect without holdAtMs creates no hold and no holdId', () => {
+  it('addEffect without holdAtMs creates no hold, no holdId and no entrance', () => {
     useVfxStore.getState().addEffect(arrow('a1'))
     const s = useVfxStore.getState()
     expect(s.holds).toHaveLength(0)
     expect(s.effects[0]?.holdId).toBeUndefined()
+    // Outside a freeze nothing is declared, so the effect keeps exactly the
+    // preview and export behaviour it had before entrance animations existed.
+    expect(s.effects[0]?.enter).toBeUndefined()
+  })
+
+  it('staggers drawings committed onto one freeze so they enter in order', () => {
+    const store = useVfxStore.getState()
+    store.addEffect(arrow('a1'), { holdAtMs: 62_400 })
+    store.addEffect(arrow('a2'), { holdAtMs: 62_400 })
+    store.addEffect(arrow('a3'), { holdAtMs: 62_400 })
+    const delays = useVfxStore
+      .getState()
+      .effects.map(effect => effect.enter?.delayMs)
+    expect(delays).toEqual([0, ENTER_STAGGER_MS, 2 * ENTER_STAGGER_MS])
+    expect(useVfxStore.getState().effects[0]?.enter?.kind).toBe('auto')
+  })
+
+  it('counts stagger slots per hold, not across the clip', () => {
+    const store = useVfxStore.getState()
+    store.addEffect(arrow('a1'), { holdAtMs: 1_000 })
+    store.addEffect(arrow('a2'), { holdAtMs: 1_000 })
+    store.addEffect(arrow('b1'), { holdAtMs: 9_000 })
+    const byId = new Map(
+      useVfxStore.getState().effects.map(effect => [effect.id, effect])
+    )
+    expect(byId.get('b1')?.enter?.delayMs).toBe(0)
+    expect(byId.get('a2')?.enter?.delayMs).toBe(ENTER_STAGGER_MS)
+  })
+
+  it('respects an entrance the caller already set', () => {
+    const enter = { kind: 'fade' as const, durationMs: 250, delayMs: 1_200 }
+    useVfxStore
+      .getState()
+      .addEffect({ ...arrow('a1'), enter }, { holdAtMs: 1_000 })
+    expect(useVfxStore.getState().effects[0]?.enter).toEqual(enter)
   })
 
   it('effect + spawned hold revert together with ONE undo', () => {

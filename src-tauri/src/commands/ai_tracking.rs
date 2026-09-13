@@ -14,6 +14,7 @@ use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use specta::{specta, Type};
 use std::ffi::OsStr;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State, Window};
 use uuid::Uuid;
 
@@ -271,6 +272,12 @@ async fn consume_job_events(
     project_id: String,
     video_id: String,
 ) {
+    let profile = std::env::var_os("DBP_TRACK_PROBE").is_some();
+    let consumer_started = profile.then(Instant::now);
+    let mut first_batch_seen = false;
+    let mut persist_elapsed = Duration::ZERO;
+    let mut smooth_persist_elapsed = Duration::ZERO;
+    let mut persisted_batches = 0usize;
     // Lazy-clear flag: we wipe prior `ai-*` rows for this project only
     // when the sidecar actually produces a first FrameBatch. A sidecar
     // that crashes during warm-up (or gets force_stop'd on window-close)
@@ -295,6 +302,18 @@ async fn consume_job_events(
                 job_id: mid,
                 frames,
             } if mid == job_id => {
+                if profile && !first_batch_seen {
+                    log::info!(
+                        "[track-probe {job_id}] first_batch_received={:.2} ms ({} frames)",
+                        consumer_started
+                            .expect("profiled consumer has a start time")
+                            .elapsed()
+                            .as_secs_f64()
+                            * 1000.0,
+                        frames.len(),
+                    );
+                    first_batch_seen = true;
+                }
                 if needs_clear {
                     if let Some(duckdb) = app.try_state::<DuckDb>() {
                         match duckdb.clear_ai_tracking_rows_for_video(&project_id, &video_id) {
@@ -307,7 +326,13 @@ async fn consume_job_events(
                     }
                     needs_clear = false;
                 }
-                if let Err(err) = persist_frame_batch(&app, &project_id, &video_id, &frames) {
+                let persist_started = profile.then(Instant::now);
+                let persist_result = persist_frame_batch(&app, &project_id, &video_id, &frames);
+                if let Some(started) = persist_started {
+                    persist_elapsed += started.elapsed();
+                }
+                persisted_batches += 1;
+                if let Err(err) = persist_result {
                     log::error!("AI tracking: failed to persist frame batch: {err}");
                     emit_ai_tracking_error(
                         &app,
@@ -319,8 +344,8 @@ async fn consume_job_events(
                     );
                 }
                 // One event per batch, not per frame. Frames arrive in
-                // batches of `CHECKPOINT_BATCH_SIZE` and are persisted as a
-                // batch; re-emitting them one at a time meant ~135,000
+                // an early small batch and larger steady batches; re-emitting
+                // them one at a time meant ~135,000
                 // serialized IPC messages for a 90-minute match at 25 fps,
                 // each one waking every open window to run the same
                 // seven-condition scope check before discarding it.
@@ -335,7 +360,13 @@ async fn consume_job_events(
                 tracks,
             } if mid == job_id => {
                 if let Some(duckdb) = app.try_state::<DuckDb>() {
-                    match duckdb.apply_smoothed_tracks(&project_id, &video_id, &merges, &tracks) {
+                    let smooth_persist_started = profile.then(Instant::now);
+                    let result =
+                        duckdb.apply_smoothed_tracks(&project_id, &video_id, &merges, &tracks);
+                    if let Some(started) = smooth_persist_started {
+                        smooth_persist_elapsed += started.elapsed();
+                    }
+                    match result {
                         Ok((re_keyed, dropped, updated, bridged)) => {
                             log::info!(
                                 "AI tracking: smoothed {updated} rows for job {job_id} \
@@ -394,6 +425,21 @@ async fn consume_job_events(
                 job_id: mid,
                 total_frames,
             } if mid == job_id => {
+                if profile {
+                    log::info!(
+                        "[track-probe {job_id}] consumer: first_batch_seen={}, batches={}, \
+                         raw_db={:.2} ms, smooth_db={:.2} ms, total_to_ui_complete={:.2} ms",
+                        first_batch_seen,
+                        persisted_batches,
+                        persist_elapsed.as_secs_f64() * 1000.0,
+                        smooth_persist_elapsed.as_secs_f64() * 1000.0,
+                        consumer_started
+                            .expect("profiled consumer has a start time")
+                            .elapsed()
+                            .as_secs_f64()
+                            * 1000.0,
+                    );
+                }
                 if let Some(manager) = app.try_state::<SidecarManager>() {
                     let _ = manager.queue.complete_active(&job_id);
                 }

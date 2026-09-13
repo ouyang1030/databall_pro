@@ -15,6 +15,7 @@ import {
 import { commands, type FieldCalibration } from '@/lib/bindings'
 import { logger } from '@/lib/logger'
 import { cn } from '@/lib/utils'
+import { useCalibrationStore } from '@/shared/stores/calibrationStore'
 
 import { FIELD_REFERENCES } from '../utils/fieldReferences'
 import { PitchSchematic } from './PitchSchematic'
@@ -218,6 +219,8 @@ export function NPointCalibrationDialog({
       }
       const saved = result.data
       lastSavedRef.current = saved
+      // A keyframe was written: the keyframe list and overlay caches refetch.
+      useCalibrationStore.getState().bumpCalibrationEpoch()
       onSaved?.(saved)
       // Lightweight verify: project the placed pixels through the saved H
       // and surface a quick pass/fail count. Reuses the existing verify

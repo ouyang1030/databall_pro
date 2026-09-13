@@ -85,6 +85,12 @@ import {
   hasContinuousPausedDraftAnimation,
   hasContinuousPausedEffectAnimation,
 } from '@/features/vfx/lib/pausedAnimation'
+import {
+  clampEnterToHold,
+  enterChannelFor,
+  enterRenderState,
+  enterWindowMs,
+} from '@/features/vfx/lib/enterAnimation'
 import { punchOutOccluders } from '@/features/vfx/drawers/occlusion'
 import { toolFor } from '@/features/vfx/tools'
 import { drawSelectionOutline } from '@/features/vfx/drawers/drawSelectionOutline'
@@ -119,6 +125,7 @@ import {
 import { runBurnInExport } from '@/features/telestration/export/burnInExportController'
 import { BurnInSourceFrameController } from '@/features/telestration/export/burnInSourceFrame'
 import type {
+  EnterSpec,
   HoldSegment,
   MovePlayerEffect,
   Vec2Norm,
@@ -173,6 +180,11 @@ import {
 } from '../hooks/useAutoTrackingPipeline'
 import { useClipDiscovery } from '../hooks/useClipDiscovery'
 import { useProxySource } from '../hooks/useProxySource'
+import {
+  canSwapNow,
+  captureResumeState,
+  resumeSeekTarget,
+} from '../lib/playbackSourceSwap'
 import { useFrameIndex } from '../hooks/useFrameIndex'
 import { useTimelineResize } from '../hooks/useTimelineResize'
 import { useVideoElementInfo } from '../hooks/useVideoElementInfo'
@@ -296,17 +308,23 @@ export function TelestrationPanel() {
   // original. `sourceDims` is the clip's true resolution — the space the
   // calibration homography lives in — kept in a ref so the referentially
   // stable `drawFrame` can read it without re-subscribing.
-  const { playbackPath, sourceDims: proxySourceDims } = useProxySource(
-    effectiveDir,
-    selectedClip?.path ?? null
-  )
+  const {
+    playbackPath,
+    sourceDims: proxySourceDims,
+    generating: proxyGenerating,
+    progress: proxyProgress,
+    swapTarget: proxySwapTarget,
+  } = useProxySource(persistenceProjectDir, selectedClip?.path ?? null)
   const sourceDimsRef = useRef<{ width: number; height: number } | null>(null)
   sourceDimsRef.current = proxySourceDims
 
   // Per-frame PTS index for frame-accurate stepping. Built from the original
   // clip (stable identity; frame timing matches the CFR proxy), background-
   // cached; the playback bar falls back to fps until it lands.
-  const frameIndex = useFrameIndex(effectiveDir, selectedClip?.path ?? null)
+  const frameIndex = useFrameIndex(
+    persistenceProjectDir,
+    selectedClip?.path ?? null
+  )
   // Ref mirror so stable callbacks (hold creation, zone commit) read the
   // latest index without re-subscribing — same pattern as sourceDimsRef.
   const frameIndexRef = useRef(frameIndex)
@@ -705,18 +723,19 @@ export function TelestrationPanel() {
       })
   }, [])
 
-  // A finished per-frame field-tracking pass bumps `trackEpoch`. Invalidate the
-  // throttled calibration cache + force one redraw so the new dense track shows
-  // immediately, even while the video is paused (lastMs gate would skip it).
-  const trackEpoch = useCalibrationStore(s => s.trackEpoch)
+  // Stored calibration changed (`calibrationEpoch`: a finished field-tracking
+  // pass, or a keyframe saved/deleted). Invalidate the throttled calibration
+  // cache + force one redraw so the change shows immediately, even while the
+  // video is paused (lastMs gate would skip it).
+  const calibrationEpoch = useCalibrationStore(s => s.calibrationEpoch)
   useEffect(() => {
-    if (trackEpoch === 0) return
+    if (calibrationEpoch === 0) return
     calibSyncRef.current.lastMs = -1
     const video = overlayHandleRef.current?.video
     const ms = Math.max(0, Math.round((video?.currentTime ?? 0) * 1000))
     syncInterpolatedCalibration(ms)
     overlayHandleRef.current?.tickOnce()
-  }, [trackEpoch, syncInterpolatedCalibration])
+  }, [calibrationEpoch, syncInterpolatedCalibration])
 
   // Clip switch: drop the previous clip's interpolated overlay cache + throttle
   // gate so its field lines don't ghost onto the new video before the new
@@ -735,8 +754,9 @@ export function TelestrationPanel() {
   // no 150ms throttle — that's what made the lines lag-then-snap during a pan).
   // Manual-only clips return their sparse keyframes through the same series,
   // so preview and export share local interpolation. Refetched on clip switch
-  // and whenever a per-frame pass finishes (`trackEpoch`) so a fresh, smoothed
-  // track loads.
+  // and whenever stored calibration changes (`calibrationEpoch`: a finished
+  // per-frame pass, a saved or deleted keyframe) so the series never lags the
+  // database.
   useEffect(() => {
     let cancelled = false
     trackSeriesRef.current = null
@@ -760,7 +780,7 @@ export function TelestrationPanel() {
     return () => {
       cancelled = true
     }
-  }, [selectedVideoId, trackEpoch, projectId])
+  }, [selectedVideoId, calibrationEpoch, projectId])
 
   // RightPanel's "Manual map" button flips this; we mirror it onto the
   // auto-tracking pipeline's dialog flag so the NPointCalibrationDialog
@@ -972,6 +992,9 @@ export function TelestrationPanel() {
       // Invalidate the interpolated-overlay cache so the non-editing overlay
       // picks up the new keyframe immediately.
       calibSyncRef.current.lastMs = -1
+      // …and tell every other cache of stored calibration (track series,
+      // RightPanel's keyframe list) that a keyframe was written.
+      useCalibrationStore.getState().bumpCalibrationEpoch()
       // Recompute the clip's overall confidence (hand-corrected frames count as
       // 100%) so the status pill shows the live number instead of a bare ✓ —
       // every handle drag commits, so the pill updates in real time.
@@ -1115,6 +1138,12 @@ export function TelestrationPanel() {
     timeout: ReturnType<typeof setTimeout> | null
   } | null>(null)
   const holdGenerationRef = useRef(0)
+  /** Proxy sources this element has already been handed, so a swap runs once. */
+  const swappedSourceRef = useRef<string | null>(null)
+  const isExportingBurnInRef = useRef(isExportingBurnIn)
+  isExportingBurnInRef.current = isExportingBurnIn
+  const proxySwapAttemptRef = useRef<(() => void) | null>(null)
+
   // Last draw-loop source ms; -1 = "reset" (after a seek / clip switch) so a
   // jump is never mistaken for playback crossing a hold.
   const lastDrawMsRef = useRef(-1)
@@ -1263,8 +1292,80 @@ export function TelestrationPanel() {
     lastDrawMsRef.current = -1
     includeStartHoldRef.current = false
     resumingFromHoldRef.current = false
+    swappedSourceRef.current = null
     return cancelHoldPlayback
   }, [selectedClip?.path, cancelHoldPlayback])
+
+  // A proxy that finished encoding mid-session takes over the element at the
+  // next quiet moment, keeping the analyst's position (see
+  // `lib/playbackSourceSwap.ts` for why this is imperative rather than a `src`
+  // prop change). Held off during a burn-in export and while a freeze hold is
+  // playing — the element is paused then, so `canSwapNow` alone would let a
+  // reload interrupt the hold.
+  useEffect(() => {
+    if (!videoEl || !proxySwapTarget) return
+    if (swappedSourceRef.current === proxySwapTarget) return
+    let disposed = false
+    let pendingReady: (() => void) | null = null
+
+    const detachReady = () => {
+      if (!pendingReady) return
+      videoEl.removeEventListener('loadedmetadata', pendingReady)
+      pendingReady = null
+    }
+
+    const attempt = () => {
+      if (disposed || isExportingBurnInRef.current) return
+      if (holdPlaybackRef.current !== null) return
+      if (!canSwapNow(videoEl)) return
+      if (swappedSourceRef.current === proxySwapTarget) return
+      swappedSourceRef.current = proxySwapTarget
+
+      const resume = captureResumeState(videoEl)
+      const targetSrc = convertFileSrc(proxySwapTarget)
+      const onReady = () => {
+        pendingReady = null
+        // The same media element survives clip changes. Ignore metadata from
+        // this handover if its effect was disposed or another source has
+        // already taken ownership of the element.
+        if (disposed || videoEl.src !== targetSrc) return
+        videoEl.currentTime = resumeSeekTarget(resume, videoEl.duration)
+        videoEl.playbackRate = resume.rate
+        if (resume.playing) void videoEl.play().catch(() => undefined)
+      }
+      pendingReady = onReady
+      videoEl.addEventListener('loadedmetadata', onReady, { once: true })
+      videoEl.src = targetSrc
+      videoEl.load()
+      logger.info('[proxy] swapped playback source', { atSec: resume.timeSec })
+      detach()
+    }
+
+    proxySwapAttemptRef.current = attempt
+    // No polling: these are exactly the moments `canSwapNow` can flip to true.
+    const events = ['pause', 'seeked', 'loadedmetadata'] as const
+    const detach = () => {
+      for (const type of events) videoEl.removeEventListener(type, attempt)
+    }
+    for (const type of events) videoEl.addEventListener(type, attempt)
+    attempt()
+
+    return () => {
+      disposed = true
+      detach()
+      detachReady()
+      if (proxySwapAttemptRef.current === attempt) {
+        proxySwapAttemptRef.current = null
+      }
+    }
+  }, [videoEl, proxySwapTarget])
+
+  // Finishing an export is another quiet moment. Retry a swap that became
+  // ready while export owned the media pipeline without tearing down a
+  // handover that was already waiting for metadata.
+  useEffect(() => {
+    if (!isExportingBurnIn) proxySwapAttemptRef.current?.()
+  }, [isExportingBurnIn])
 
   /** The paused frame's source ms (snapped to its frame PTS) when the video
    *  is paused — the hold anchor for draw-while-paused commits. Undefined
@@ -1458,6 +1559,20 @@ export function TelestrationPanel() {
         : drawVideo?.paused
           ? performance.now()
           : currentMs
+      // Presentation-time "now" for entrance schedules (D3a). Export, a
+      // playing hold and ordinary playback all resolve to a real presentation
+      // timestamp, so one subtraction against the effect's appearance time
+      // gives identical progress in preview and in the exported file — and the
+      // hold clock's `playbackRate` scaling is respected, which raw wall time
+      // would ignore. `null` while paused for authoring: presentation time is
+      // frozen there, so the entrance falls back to the live visibility clock.
+      const presentationNowMs = presCtx
+        ? presCtx.animationMs
+        : activeHoldClock
+          ? liveAnimationMs
+          : drawVideo && !drawVideo.paused
+            ? sourceToPres(currentMs, holds)
+            : null
       const dctx: DrawContext = {
         dims,
         currentMs,
@@ -1513,6 +1628,10 @@ export function TelestrationPanel() {
       const revealNow = performance.now()
       const revealVisible = new Set<string>()
       const revealByEffect = new Map<string, number>()
+      // Longest entrance schedule drawn this frame, so the paused rAF loop
+      // keeps ticking through a delayed sequence instead of stopping after the
+      // built-in reveal window.
+      let maxEnterWindowMs = 0
 
       // User-drawn VFX effects (E2-β/γ). Drawn in two passes so tracked
       // players/ball can occlude on-grass marks (arrows/lines/zones) yet float
@@ -1547,19 +1666,16 @@ export function TelestrationPanel() {
         // Grow the effect in from tail to tip the moment it appears. Export
         // (presCtx) always draws fully; the reveal clock (re)starts on the
         // hidden→visible edge relative to last frame's `revealVisible` set.
-        if (presCtx) {
-          dctx.reveal = 1
-          const holdSourceMs =
-            effect.holdId == null
-              ? undefined
-              : holds.find(hold => hold.id === effect.holdId)?.sourceMs
-          const entranceSourceMs = holdSourceMs ?? effect.startMs ?? 0
-          dctx.revealElapsedMs = Math.max(
-            0,
-            presCtx.animationMs - sourceToPres(entranceSourceMs, holds)
-          )
-          dctx.revealElapsedFromPresentation = true
-        } else {
+        const hold =
+          effect.holdId == null
+            ? undefined
+            : holds.find(candidate => candidate.id === effect.holdId)
+        const entranceSourceMs = hold?.sourceMs ?? effect.startMs ?? 0
+        // The live visibility clock drives the built-in reveal, and is also
+        // the fallback for an explicit entrance while paused for authoring —
+        // presentation time is frozen there, so it cannot advance a sequence.
+        let liveElapsedMs = 0
+        if (!presCtx) {
           revealVisible.add(effect.id)
           let startedAt = revealStartRef.current.get(effect.id)
           if (
@@ -1569,13 +1685,48 @@ export function TelestrationPanel() {
             startedAt = revealNow
             revealStartRef.current.set(effect.id, revealNow)
           }
-          dctx.revealElapsedMs = revealNow - startedAt
+          liveElapsedMs = revealNow - startedAt
+        }
+        let enterAlpha = 1
+        if (effect.enter) {
+          // An explicit entrance is authored data: it plays on the same
+          // presentation clock in preview and in export, geometry included.
+          const spec = clampEnterToHold(effect.enter, hold?.holdDurationMs)
+          maxEnterWindowMs = Math.max(maxEnterWindowMs, enterWindowMs(spec))
+          const elapsedMs =
+            presentationNowMs !== null
+              ? Math.max(
+                  0,
+                  presentationNowMs - sourceToPres(entranceSourceMs, holds)
+                )
+              : liveElapsedMs
+          const state = enterRenderState(
+            spec,
+            enterChannelFor(effect.kind),
+            elapsedMs
+          )
+          dctx.reveal = state.reveal
+          dctx.revealElapsedMs = state.revealElapsedMs
+          dctx.revealElapsedFromPresentation = true
+          enterAlpha = state.alpha
+        } else if (presCtx) {
+          // No entrance declared: keep D14's contract — export renders the
+          // geometry fully formed and only the built-in ring entrances, which
+          // read `revealElapsedMs`, advance across a hold.
+          dctx.reveal = 1
+          dctx.revealElapsedMs = Math.max(
+            0,
+            presCtx.animationMs - sourceToPres(entranceSourceMs, holds)
+          )
+          dctx.revealElapsedFromPresentation = true
+        } else {
+          dctx.revealElapsedMs = liveElapsedMs
           dctx.revealElapsedFromPresentation = false
-          dctx.reveal = revealProgress(dctx.revealElapsedMs)
+          dctx.reveal = revealProgress(liveElapsedMs)
         }
         revealByEffect.set(effect.id, dctx.reveal)
         ctx.save()
-        ctx.globalAlpha *= trackOpacity
+        ctx.globalAlpha *= trackOpacity * enterAlpha
         toolFor(drawEffect).draw(ctx, drawEffect, dctx)
         ctx.restore()
         if (drawEffect.kind === 'text') {
@@ -1961,7 +2112,7 @@ export function TelestrationPanel() {
         anyRevealInProgress(
           revealStartRef.current,
           performance.now(),
-          MAX_REVEAL_DURATION_MS
+          Math.max(MAX_REVEAL_DURATION_MS, maxEnterWindowMs)
         )
       )
     },
@@ -3386,6 +3537,24 @@ export function TelestrationPanel() {
       ? (holds.find(h => h.id === selectedEffect.holdId) ?? null)
       : null
 
+  const handleSetSelectedEnter = (enter: EnterSpec) => {
+    if (!selectedEffectId) return
+    useVfxStore.getState().updateEffect(selectedEffectId, { enter })
+    // Re-run the entrance from the top so the change is visible immediately —
+    // while paused for authoring the presentation clock is frozen, so nothing
+    // else would restart it.
+    handleReplaySelectedEnter()
+  }
+
+  // Drop the effect's visibility clock: the next drawn frame restarts it, and
+  // the paused rAF loop is woken explicitly because it is off while paused.
+  const handleReplaySelectedEnter = () => {
+    if (!selectedEffectId) return
+    revealStartRef.current.delete(selectedEffectId)
+    prevRevealVisibleRef.current.delete(selectedEffectId)
+    overlayHandleRef.current?.tickOnce()
+  }
+
   const handleConfirmSelected = () => {
     setTrackPickHint(false)
     setFollowPreparation(null)
@@ -3603,9 +3772,11 @@ export function TelestrationPanel() {
           t(
             readiness.status === 'calibration-required'
               ? 'telestration.vfx.trackNeedsCalibration'
-              : readiness.status === 'busy'
-                ? 'telestration.vfx.trackBusyOtherClip'
-                : 'telestration.vfx.trackFailed'
+              : readiness.status === 'needs-field-track'
+                ? 'aiTracking.needsFieldTrack'
+                : readiness.status === 'busy'
+                  ? 'telestration.vfx.trackBusyOtherClip'
+                  : 'telestration.vfx.trackFailed'
           )
         )
         setFollowPreparation(null)
@@ -3655,6 +3826,8 @@ export function TelestrationPanel() {
                   onBurnInQualityChange={setBurnInQuality}
                   isExportingBurnIn={isExportingBurnIn}
                   burnInProgress={burnInProgress}
+                  proxyGenerating={proxyGenerating}
+                  proxyProgress={proxyProgress}
                   onExportBurnIn={() => {
                     if (isExportingBurnIn) exportAbortRef.current?.abort()
                     else void handleExportBurnIn()
@@ -3713,6 +3886,10 @@ export function TelestrationPanel() {
                                             )
                                       : undefined
                                   }
+                                  enter={selectedEffect.enter}
+                                  onSetEnter={handleSetSelectedEnter}
+                                  holdDurationMs={selectedHold?.holdDurationMs}
+                                  onReplayEnter={handleReplaySelectedEnter}
                                   onBeginGesture={() =>
                                     useVfxStore.getState().beginGesture()
                                   }
@@ -3789,7 +3966,10 @@ export function TelestrationPanel() {
                     </div>
                     <VideoPlaybackBar video={videoEl} frameIndex={frameIndex} />
                   </div>
-                  <RightPanel disabled={isExportingBurnIn} />
+                  <RightPanel
+                    disabled={isExportingBurnIn}
+                    videoPath={selectedClip.path}
+                  />
                 </div>
 
                 <div

@@ -5,9 +5,9 @@
 | Field         | Value                                                              |
 | ------------- | ------------------------------------------------------------------ |
 | File          | `best_stg2.onnx`                                                   |
-| Size          | 124 940 120 bytes (≈ 119 MiB)                                      |
-| SHA-256       | `b01aa652ce6aaefb995d5482444ac7430abe051e785970eaad689600317299a1` |
-| Bundled since | 2026-07-19 (RFDETRMedium, `football-data-1100`)                    |
+| Size          | 124 940 515 bytes (≈ 119 MiB)                                      |
+| SHA-256       | `c516e98aed03887497af73d962395cd432940bbc854f32d22f56948485c7ab3e` |
+| Bundled since | 2026-09-12 (RFDETRMedium, `football-data-1520`, baseline)          |
 | Consumer      | Rust `inference::detector::FootballDetector` (native `ort`)        |
 
 If you swap this file, **update the SHA above** and re-run
@@ -39,11 +39,14 @@ to confirm the I/O contract still holds.
 ## Training dataset
 
 [Roboflow `new`](https://universe.roboflow.com/jiangyans-workspace-bzaln/new-oqnb5)
-dataset tag `football-data-1100`; training output `football-medium-v4-1100`.
+dataset tag `football-data-1520`; training output
+`football-medium-v5-1520-baseline`.
 
-The exported ONNX records a best training-validation mAP@50:95 of 0.6925.
-Training stopped at epoch 44 with mAP@50:95 0.6876, AP50 0.9347, and AP75
-0.7768.
+`checkpoint_best_total.pth` selected the EMA weights: best validation
+mAP@50:95 was 0.7561, versus 0.7283 for the best regular checkpoint. Training
+stopped after epoch 29. The epoch-29 regular model recorded mAP@50:95 0.7272,
+AP50 0.9461, AP75 0.8153, and mAR@500 0.7781. Its player-class AP@50:95 was
+0.8551 with 0.8820 AR and 0.9814 recall at the reported F1 operating point.
 
 | Field                              | Value                                                              |
 | ---------------------------------- | ------------------------------------------------------------------ |
@@ -83,27 +86,30 @@ Post-processing in Rust `FootballDetector::detect`:
 
 ## Re-export caveats
 
-rfdetr's `torch.onnx.export` path uses `_upsample_bicubic2d_aa` for the
-position-encoding upsample (PE was trained at 560 → has to interpolate to
-match 1288). That op has no ONNX symbolic at any opset version, so the
-export script must monkey-patch `torch.nn.functional.interpolate` with
-`antialias=False` before calling `model.export(...)`. The quality
-difference from disabling AA on a 37×37 → 92×92 upsample is negligible.
+Some rfdetr/PyTorch combinations use `_upsample_bicubic2d_aa` while resizing
+the positional encoding to the export resolution. If export fails because
+that operator has no ONNX symbolic, monkey-patch
+`torch.nn.functional.interpolate` with `antialias=False` before calling
+`model.export(...)`. Do not apply the patch when the pinned exporter succeeds
+without it.
 
 ## Evaluation
 
-Production-compatible ONNX evaluation (straight 1024×1024 resize, ImageNet
-normalization, per-query class argmax, and the 0.1 emit floor) produced:
+The new `football-data-1520` ONNX passed the native ORT load and forward smoke
+test on 2026-09-12. A production-compatible COCO evaluation has not yet been
+run for this artifact. The following results belong to the replaced
+`football-data-1100` ONNX and are retained only as its comparison baseline:
 
 | Split      | Images | mAP@50:95 |   AP50 |   AP75 |
 | ---------- | -----: | --------: | -----: | -----: |
 | Validation |    113 |    0.6533 | 0.9150 | 0.7345 |
 | Test       |     57 |    0.6578 | 0.9091 | 0.7396 |
 
-The evaluation omits the pitch ROI and homography scale-prior because the COCO
-dataset has no field-calibration payload. On this reference test split, the
-previous `football-data-880` model scored 0.6523 mAP@50:95 and 0.7038 AP75;
-the replacement therefore improves those metrics by 0.0055 and 0.0358.
+That historical evaluation omitted the pitch ROI and homography scale-prior
+because the COCO dataset has no field-calibration payload. On this reference
+test split, the previous `football-data-880` model scored 0.6523 mAP@50:95 and
+0.7038 AP75; the `football-data-1100` model improved those metrics by 0.0055
+and 0.0358.
 
 ## Expected behaviour
 
@@ -128,7 +134,7 @@ CUDA / TensorRT not currently wired; the sidecar target is desktop laptops, not 
 This file is the output of a **separate** training pipeline (not in
 this repo). To reproduce:
 
-1. Pull the `football-data-1100` COCO dataset from Roboflow.
+1. Pull the `football-data-1520` COCO dataset from Roboflow.
 2. Fine-tune RF-DETR with the upstream `rf_detr/train.py` script.
 3. Export the raw `dets` and `labels` tensors to ONNX; post-processing remains
    in the Rust consumer.

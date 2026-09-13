@@ -31,6 +31,7 @@ use super::appearance::{self, Appearance};
 use super::backend::LoadedModel;
 use super::frame::BgrFrame;
 use super::geometry::{apply_homography, expand_quad, lerp_quad, point_in_polygon, Quad};
+use super::stage_probe::{Stage, StageProbe};
 use super::{InferenceError, InferenceResult};
 
 /// Square model input side (pixels). MUST equal the exported ONNX's **fixed**
@@ -332,6 +333,10 @@ pub struct FootballDetector {
     /// only place to count them is where they are produced.
     duplicates_suppressed: AtomicU64,
     boxes_kept: AtomicU64,
+    /// Stage timings for the four stages that live inside one `detect` call.
+    /// The pipeline owns the probe and reports the whole frame in one table;
+    /// a detector built without one gets a disabled probe and pays a bool test.
+    probe: Arc<StageProbe>,
 }
 
 impl FootballDetector {
@@ -349,7 +354,14 @@ impl FootballDetector {
             field_diagonal,
             duplicates_suppressed: AtomicU64::new(0),
             boxes_kept: AtomicU64::new(0),
+            probe: Arc::new(StageProbe::disabled()),
         }
+    }
+
+    /// Report this detector's internal stages into a shared probe.
+    pub fn with_probe(mut self, probe: Arc<StageProbe>) -> Self {
+        self.probe = probe;
+        self
     }
 
     /// Run the full pipeline on one processed-resolution frame.
@@ -378,12 +390,16 @@ impl FootballDetector {
             field_diagonal: self.field_diagonal,
         };
 
-        let tensor = frame.to_imagenet_nchw(self.input_size, self.input_size);
-        let outputs = self.model.run(
-            MODEL_INPUT_NAME,
-            [1, 3, self.input_size, self.input_size],
-            tensor,
-        )?;
+        let tensor = self.probe.time(Stage::Preprocess, || {
+            frame.to_imagenet_nchw(self.input_size, self.input_size)
+        });
+        let outputs = self.probe.time(Stage::Forward, || {
+            self.model.run(
+                MODEL_INPUT_NAME,
+                [1, 3, self.input_size, self.input_size],
+                tensor,
+            )
+        })?;
 
         // Identify (dets, logits) by trailing dimension: dets is [1, Q, 4],
         // logits [1, Q, C] with C ≠ 4 (6 for this export). Matching by shape
@@ -410,18 +426,24 @@ impl FootballDetector {
             )));
         }
 
-        let mut detections = postprocess(&dets.data, &logits.data, num_queries, num_classes, &ctx);
-        // After the ROI and scale filters, before the descriptors: a suppressed
-        // box must not cost a jersey sample, and suppression must see only the
-        // boxes that would otherwise have reached the tracker.
-        let suppressed = suppress_duplicates(&mut detections);
-        self.duplicates_suppressed
-            .fetch_add(suppressed as u64, Ordering::Relaxed);
-        self.boxes_kept
-            .fetch_add(detections.len() as u64, Ordering::Relaxed);
-        for det in &mut detections {
-            det.appearance = sample_appearance(det, frame, scale);
-        }
+        let mut detections = self.probe.time(Stage::Postprocess, || {
+            let mut detections =
+                postprocess(&dets.data, &logits.data, num_queries, num_classes, &ctx);
+            // After the ROI and scale filters, before the descriptors: a
+            // suppressed box must not cost a jersey sample, and suppression must
+            // see only the boxes that would otherwise have reached the tracker.
+            let suppressed = suppress_duplicates(&mut detections);
+            self.duplicates_suppressed
+                .fetch_add(suppressed as u64, Ordering::Relaxed);
+            self.boxes_kept
+                .fetch_add(detections.len() as u64, Ordering::Relaxed);
+            detections
+        });
+        self.probe.time(Stage::Appearance, || {
+            for det in &mut detections {
+                det.appearance = sample_appearance(det, frame, scale);
+            }
+        });
         Ok(detections)
     }
 }

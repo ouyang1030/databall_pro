@@ -39,6 +39,7 @@ pub mod geometry;
 pub mod pipeline;
 pub mod pitch_keypoints;
 pub mod smoother;
+pub mod stage_probe;
 pub mod tracking;
 pub mod video;
 

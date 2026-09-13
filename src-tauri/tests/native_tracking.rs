@@ -79,7 +79,14 @@ fn full_pipeline_runs_on_a_real_clip() {
             field_corners: FIFA_FIELD_CORNERS,
             keyframes: vec![],
         },
-        frame_skip: 3,
+        // Honour `DBP_FRAME_SKIP` so a stage profile can be taken at either
+        // stride without editing the harness; 3 stays the default this smoke
+        // test has always used.
+        frame_skip: std::env::var("DBP_FRAME_SKIP")
+            .ok()
+            .and_then(|v| v.parse::<u32>().ok())
+            .filter(|&v| v > 0)
+            .unwrap_or(3),
     };
 
     let messages = Mutex::new(Vec::<SidecarMessage>::new());

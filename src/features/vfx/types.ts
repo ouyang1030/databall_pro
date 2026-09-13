@@ -120,6 +120,39 @@ interface VfxEffectBase {
    * to the end of the clip.
    */
   endMs?: number
+  /**
+   * Entrance animation. Omitted = the behaviour this effect had before
+   * entrance animations existed: its built-in generation reveal in
+   * interactive preview, fully-formed geometry in burn-in export. Set = an
+   * explicit, persisted schedule honoured identically in preview and export.
+   * See `lib/enterAnimation.ts`.
+   */
+  enter?: EnterSpec
+}
+
+/**
+ * How an effect enters.
+ *
+ * - `auto` replays the effect kind's own generation animation (stroke path
+ *   clipping, centre-out polygon expansion, apex fan-out, ring rise) with
+ *   {@link EnterSpec.durationMs} replacing its built-in duration. Kinds with
+ *   no geometry reveal (text, magnifier) render it as `fade`.
+ * - `fade` ramps opacity with the geometry fully formed — the universal one.
+ * - `none` is instant pop-in.
+ */
+export type EnterAnimationKind = 'none' | 'auto' | 'fade'
+
+/**
+ * Persisted entrance schedule. `delayMs` is what makes a *sequence* possible:
+ * without it every drawing on one frozen frame starts together, so a
+ * step-by-step explanation cannot be authored.
+ */
+export interface EnterSpec {
+  kind: EnterAnimationKind
+  /** Animation length in presentation ms. */
+  durationMs: number
+  /** Wait before the animation starts, from the effect's appearance time. */
+  delayMs: number
 }
 
 /**

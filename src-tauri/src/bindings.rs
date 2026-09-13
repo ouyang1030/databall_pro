@@ -102,6 +102,7 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         field_calibration::calibration_overall_confidence,
         field_calibration::has_field_track_for_video,
         field_calibration::list_calibration_keyframes,
+        field_calibration::list_calibration_review_spans,
         field_calibration::delete_calibration_keyframe,
         field_calibration::verify_calibration_with_frame,
         field_calibration::auto_calibrate_field,

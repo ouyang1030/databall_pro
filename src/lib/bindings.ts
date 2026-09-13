@@ -814,8 +814,10 @@ async calibrationTrackSeries(projectId: string, videoId: string) : Promise<Resul
  * coverage (`manual_influence_at`, window `MANUAL_BLEND_MS`): full credit on/
  * between hand-corrections, ramping off over the window — so correcting many
  * frames raises the number by as much as the overlay actually improved (the
- * old ±120 ms credit lagged far behind the 2 s visual blend). Manual-only clips
- * (no track) score 1.0. Returns `None` when the clip has no calibration.
+ * old ±120 ms credit lagged far behind the 2 s visual blend). Legacy
+ * single-frame Auto map keyframes count as automatic measurements, not as
+ * hand-checked ones. Manual-only clips (no automatic rows) score 1.0. Returns
+ * `None` when the clip has no calibration.
  */
 async calibrationOverallConfidence(projectId: string, videoId: string) : Promise<Result<number | null, AppError>> {
     try {
@@ -846,6 +848,19 @@ async hasFieldTrackForVideo(projectId: string, videoId: string) : Promise<Result
 async listCalibrationKeyframes(projectId: string, videoId: string) : Promise<Result<CalibrationKeyframe[], AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("list_calibration_keyframes", { projectId, videoId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The stretches of a clip's Auto map track that need the analyst's attention
+ * (no calibration, a held pose, or confidence well below the clip's own level),
+ * minus what hand corrections already cover. See [`review`].
+ */
+async listCalibrationReviewSpans(projectId: string, videoId: string) : Promise<Result<ReviewReport, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("list_calibration_review_spans", { projectId, videoId }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1266,6 +1281,36 @@ needsGeneration: boolean;
  */
 sourceIsSmall: boolean }
 export type QueuedJob = { jobId: string; projectId: string; videoId: string; videoPath: string; calibrationId: string; frameSkip: number; windowLabel: string; queuedAt: string; status: JobStatus }
+/**
+ * What makes a span worth a look, worst first.
+ */
+export type ReviewKind =
+/**
+ * Auto map produced no calibration here.
+ */
+"gap" |
+/**
+ * The pose was held from an earlier frame (no line evidence).
+ */
+"frozen" |
+/**
+ * Calibrated, but clearly below the clip's usual confidence.
+ */
+"weak"
+/**
+ * The most severe spans (at most [`ReviewParams::max_spans`]), in time order,
+ * plus how many were found in total.
+ */
+export type ReviewReport = { spans: ReviewSpan[]; total: number }
+export type ReviewSpan = { startMs: number; endMs: number;
+/**
+ * Where to seek: the worst frame (the middle of the worst run on ties).
+ */
+seekMs: number; kind: ReviewKind;
+/**
+ * Lowest `max(confidence, manual influence)` in the span, 0..1.
+ */
+worstScore: number }
 export type StartAITrackingRequest = { jobId: string; projectId: string; videoId: string; videoPath: string; calibrationId: string; frameSkip: number }
 export type StoredVfxEffect = { id: string; 
 /**

@@ -17,10 +17,38 @@ use super::tracking::TrackedDetection;
 
 pub const SAVGOL_WINDOW: usize = 11;
 pub const SAVGOL_POLYORDER: usize = 3;
-/// Interpolation bridges gaps up to this many frames; longer gaps are left to
-/// the smoother's edge handling (beyond ~6 frames a straight line diverges
-/// from physical motion).
-pub const MAX_INTERPOLATION_GAP: u64 = 6;
+/// How long a track may go unseen and still be bridged by straight-line
+/// interpolation, **as a duration**.
+///
+/// The justification is physical — beyond a few tenths of a second a straight
+/// line diverges from how a player actually moves — and a physical claim about
+/// divergence is a claim about elapsed time, not about how often we happened to
+/// sample. Held as a frame count it silently tightened whenever the pipeline's
+/// frame stride shrank: six frames is 400 ms at `frame_skip = 2` on 30 fps
+/// footage but only 200 ms at `frame_skip = 1`, so sampling *more* densely
+/// would have repaired *less* occlusion.
+///
+/// This codebase found the same confusion once before, in the tracker's lost
+/// buffer, and pinned the fix with a test whose name is the lesson:
+/// `the_lost_buffer_is_a_duration_not_a_frame_count`. The smoother was left
+/// behind; this is it catching up.
+///
+/// 0.4 s is exactly the previous behaviour at the shipping stride, so nothing
+/// moves for the default configuration and only the stride-dependence goes away.
+pub const MAX_INTERPOLATION_GAP_S: f64 = 0.4;
+
+/// The bridging window in frames at the rate frames actually reach the
+/// smoother — source fps divided by the pipeline's stride, the same
+/// `processed_fps` the tracker is built with. Never zero: a degenerate rate
+/// degrades to "bridge nothing" rather than to a divide-by-zero.
+pub fn max_interpolation_gap_frames(processed_fps: f64) -> u64 {
+    let rate = if processed_fps.is_finite() && processed_fps > 0.0 {
+        processed_fps
+    } else {
+        1.0
+    };
+    ((MAX_INTERPOLATION_GAP_S * rate).round() as u64).max(1)
+}
 
 /// One frame in a single track's history.
 #[derive(Debug, Clone, PartialEq)]
@@ -92,8 +120,13 @@ pub fn apply_track_merges(
 }
 
 /// Insert linearly-interpolated points at every integer frame between two
-/// consecutive detections of the same track (gap ≤ [`MAX_INTERPOLATION_GAP`]).
-pub fn interpolate_tracks(tracks: HashMap<u32, Vec<TrackPoint>>) -> HashMap<u32, Vec<TrackPoint>> {
+/// consecutive detections of the same track, for gaps within
+/// [`MAX_INTERPOLATION_GAP_S`] at `processed_fps`.
+pub fn interpolate_tracks(
+    tracks: HashMap<u32, Vec<TrackPoint>>,
+    processed_fps: f64,
+) -> HashMap<u32, Vec<TrackPoint>> {
+    let max_gap = max_interpolation_gap_frames(processed_fps);
     let mut out = HashMap::with_capacity(tracks.len());
     for (track_id, mut points) in tracks {
         if points.len() < 2 {
@@ -106,7 +139,7 @@ pub fn interpolate_tracks(tracks: HashMap<u32, Vec<TrackPoint>>) -> HashMap<u32,
         for pair in points.windows(2) {
             let (prev, curr) = (&pair[0], &pair[1]);
             let gap = curr.frame_idx - prev.frame_idx;
-            if gap > 1 && gap <= MAX_INTERPOLATION_GAP {
+            if gap > 1 && gap <= max_gap {
                 let ts_step = (curr.ts_ms - prev.ts_ms) as f64 / gap as f64;
                 for k in 1..gap {
                     let t = k as f64 / gap as f64;
@@ -346,6 +379,10 @@ mod tests {
         }
     }
 
+    /// The rate frames reach the smoother at the shipping configuration:
+    /// 30 fps footage at `frame_skip = 2`. Six frames of bridging, as before.
+    const SHIPPING_FPS: f64 = 15.0;
+
     #[test]
     fn interpolation_fills_small_gaps_only() {
         let mut tracks = HashMap::new();
@@ -353,7 +390,7 @@ mod tests {
             7u32,
             vec![point(0, 100.0), point(3, 130.0), point(20, 400.0)],
         );
-        let dense = interpolate_tracks(tracks);
+        let dense = interpolate_tracks(tracks, SHIPPING_FPS);
         let series = &dense[&7];
         // Gap 0→3 filled (frames 1, 2); gap 3→20 (17 frames) left alone.
         let frames: Vec<u64> = series.iter().map(|p| p.frame_idx).collect();
@@ -387,20 +424,71 @@ mod tests {
         };
         let mapping = HashMap::from([(9u32, 1u32)]);
         let frames = |tracks| -> Vec<u64> {
-            let dense = interpolate_tracks(apply_track_merges(tracks, &mapping));
+            let dense = interpolate_tracks(apply_track_merges(tracks, &mapping), SHIPPING_FPS);
             assert_eq!(dense.len(), 1, "the merged id did not absorb the fragment");
             dense[&1].iter().map(|p| p.frame_idx).collect()
         };
 
-        // Join of exactly MAX_INTERPOLATION_GAP: 2 → 8, bridged.
-        let at_limit = frames(fragments(2 + MAX_INTERPOLATION_GAP));
+        // Join of exactly the bridging window: 2 → 8, bridged.
+        let limit = max_interpolation_gap_frames(SHIPPING_FPS);
+        let at_limit = frames(fragments(2 + limit));
         assert_eq!(at_limit, vec![0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
 
         // One frame further and the join is left empty — while the gaps
         // *inside* each fragment are still filled, so this is the join being
         // refused rather than interpolation failing wholesale.
-        let past_limit = frames(fragments(2 + MAX_INTERPOLATION_GAP + 1));
+        let past_limit = frames(fragments(2 + limit + 1));
         assert_eq!(past_limit, vec![0, 1, 2, 9, 10, 11]);
+    }
+
+    /// The lesson `the_lost_buffer_is_a_duration_not_a_frame_count` taught the
+    /// tracker, applied to the smoother: what is fixed is the span of real time
+    /// a track may go unseen, not the number of samples taken during it.
+    #[test]
+    fn the_bridging_window_is_a_duration_not_a_frame_count() {
+        for (processed_fps, expected_frames) in [(10.0, 4), (15.0, 6), (30.0, 12)] {
+            let frames = max_interpolation_gap_frames(processed_fps);
+            assert_eq!(
+                frames, expected_frames,
+                "{processed_fps} fps should bridge {expected_frames} frames"
+            );
+            assert!(
+                (frames as f64 / processed_fps - MAX_INTERPOLATION_GAP_S).abs() < 0.02,
+                "{processed_fps} fps bridges {frames} frames, which is not \
+                 {MAX_INTERPOLATION_GAP_S} s"
+            );
+        }
+    }
+
+    /// The shipping configuration must come out frame-for-frame where it was,
+    /// so this change is a removal of stride-dependence and not a retune.
+    #[test]
+    fn the_shipping_configuration_bridges_exactly_what_it_did_before() {
+        assert_eq!(max_interpolation_gap_frames(SHIPPING_FPS), 6);
+    }
+
+    /// An occlusion of a given length is repaired, or not, the same way at
+    /// either stride — the property the frame-count form did not have.
+    #[test]
+    fn the_same_occlusion_is_bridged_at_either_stride() {
+        // 400 ms of absence: 6 frames at 15 fps, 12 at 30 fps.
+        let bridged = |processed_fps: f64, gap_frames: u64| {
+            let mut tracks = HashMap::new();
+            tracks.insert(1u32, vec![point(0, 100.0), point(gap_frames, 200.0)]);
+            interpolate_tracks(tracks, processed_fps)[&1].len() > 2
+        };
+        assert!(bridged(15.0, 6));
+        assert!(bridged(30.0, 12));
+        // 533 ms of absence: refused at both, rather than at only one of them.
+        assert!(!bridged(15.0, 8));
+        assert!(!bridged(30.0, 16));
+    }
+
+    #[test]
+    fn a_degenerate_rate_bridges_nothing_rather_than_dividing_by_zero() {
+        for rate in [0.0, -5.0, f64::NAN, f64::INFINITY] {
+            assert_eq!(max_interpolation_gap_frames(rate), 1);
+        }
     }
 
     #[test]

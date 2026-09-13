@@ -8,12 +8,18 @@ import { useTrackingStore } from '@/shared/stores/trackingStore'
 const commandMocks = vi.hoisted(() => ({
   hasAiTrackingForVideo: vi.fn(),
   loadCalibration: vi.fn(),
+  calibrationOverallConfidence: vi.fn(),
+  hasFieldTrackForVideo: vi.fn(),
+  listCalibrationKeyframes: vi.fn(),
 }))
 
 vi.mock('@/lib/bindings', () => ({ commands: commandMocks }))
 
 import {
   ensureTrackingForFollow,
+  evaluateTrackingGate,
+  maybeAutoStartAiTracking,
+  startTrackingManually,
   useAutoTrackingPipeline,
 } from './useAutoTrackingPipeline'
 
@@ -21,6 +27,28 @@ const request = {
   projectId: 'project-1',
   videoId: 'clip.mp4',
   videoPath: '/project/clips/clip.mp4',
+}
+
+const ok = <T>(data: T) => ({ status: 'ok' as const, data })
+
+/** An untracked clip with a stored calibration, at the given confidence. A
+ *  moving camera has two keyframes; `dense` says whether Auto map has run. */
+function clip({
+  confidence,
+  moving = false,
+  dense = false,
+}: {
+  confidence: number
+  moving?: boolean
+  dense?: boolean
+}) {
+  commandMocks.hasAiTrackingForVideo.mockResolvedValue(ok(false))
+  commandMocks.loadCalibration.mockResolvedValue(ok({ id: 'calibration-1' }))
+  commandMocks.calibrationOverallConfidence.mockResolvedValue(ok(confidence))
+  commandMocks.hasFieldTrackForVideo.mockResolvedValue(ok(dense))
+  commandMocks.listCalibrationKeyframes.mockResolvedValue(
+    ok(moving ? [{}, {}] : [{}])
+  )
 }
 
 beforeEach(() => {
@@ -88,14 +116,7 @@ describe('ensureTrackingForFollow', () => {
   })
 
   it('starts a tracking job from the stored initial calibration', async () => {
-    commandMocks.hasAiTrackingForVideo.mockResolvedValue({
-      status: 'ok',
-      data: false,
-    })
-    commandMocks.loadCalibration.mockResolvedValue({
-      status: 'ok',
-      data: { id: 'calibration-1' },
-    })
+    clip({ confidence: 0.95 })
     const start = vi
       .spyOn(useTrackingStore.getState(), 'startAITracking')
       .mockResolvedValue('job-1')
@@ -108,6 +129,38 @@ describe('ensureTrackingForFollow', () => {
       calibrationId: 'calibration-1',
       frameSkip: 2,
     })
+  })
+
+  it('starts below the confidence threshold, as an explicit request', async () => {
+    clip({ confidence: 0.84 })
+    const start = vi
+      .spyOn(useTrackingStore.getState(), 'startAITracking')
+      .mockResolvedValue('job-1')
+
+    await expect(ensureTrackingForFollow(request)).resolves.toEqual({
+      status: 'started',
+    })
+    expect(start).toHaveBeenCalledOnce()
+  })
+
+  it('refuses a moving-camera clip that has no dense field track', async () => {
+    clip({ confidence: 0.95, moving: true, dense: false })
+    const start = vi.spyOn(useTrackingStore.getState(), 'startAITracking')
+
+    await expect(ensureTrackingForFollow(request)).resolves.toEqual({
+      status: 'needs-field-track',
+    })
+    expect(start).not.toHaveBeenCalled()
+  })
+
+  it('binds an already-tracked moving clip even without a dense track', async () => {
+    clip({ confidence: 0.5, moving: true, dense: false })
+    commandMocks.hasAiTrackingForVideo.mockResolvedValue(ok(true))
+
+    await expect(ensureTrackingForFollow(request)).resolves.toEqual({
+      status: 'ready',
+    })
+    expect(commandMocks.hasFieldTrackForVideo).not.toHaveBeenCalled()
   })
 
   it('reports that calibration is required before starting', async () => {
@@ -150,6 +203,200 @@ describe('ensureTrackingForFollow', () => {
     await expect(ensureTrackingForFollow(request)).resolves.toEqual({
       status: 'failed',
     })
+  })
+})
+
+describe('evaluateTrackingGate', () => {
+  it('is ready at the threshold', async () => {
+    clip({ confidence: 0.9 })
+
+    await expect(evaluateTrackingGate(request)).resolves.toEqual({
+      state: 'ready',
+      confidence: 0.9,
+      calibrationId: 'calibration-1',
+    })
+  })
+
+  it('withholds below the threshold', async () => {
+    clip({ confidence: 0.899 })
+
+    await expect(evaluateTrackingGate(request)).resolves.toEqual({
+      state: 'below-threshold',
+      confidence: 0.899,
+      calibrationId: 'calibration-1',
+    })
+  })
+
+  it('reports the dense-track requirement before the threshold', async () => {
+    clip({ confidence: 0.6, moving: true, dense: false })
+
+    await expect(evaluateTrackingGate(request)).resolves.toEqual({
+      state: 'needs-field-track',
+      confidence: 0.6,
+    })
+  })
+
+  it('lets a moving clip through once Auto map has run', async () => {
+    clip({ confidence: 0.84, moving: true, dense: true })
+
+    await expect(evaluateTrackingGate(request)).resolves.toMatchObject({
+      state: 'below-threshold',
+    })
+  })
+
+  it('reports a missing calibration', async () => {
+    clip({ confidence: 0 })
+    commandMocks.loadCalibration.mockResolvedValue(ok(null))
+
+    await expect(evaluateTrackingGate(request)).resolves.toEqual({
+      state: 'no-calibration',
+    })
+  })
+
+  it('recomputes confidence rather than trusting a cached zero', async () => {
+    // A re-opened clip carries the cached stamp's confidence of 0.
+    useCalibrationStore.getState().setConfidence(0)
+    clip({ confidence: 0.76 })
+
+    await expect(evaluateTrackingGate(request)).resolves.toMatchObject({
+      state: 'below-threshold',
+      confidence: 0.76,
+    })
+    expect(commandMocks.calibrationOverallConfidence).toHaveBeenCalledOnce()
+  })
+
+  it('throws on an IPC failure instead of guessing a state', async () => {
+    clip({ confidence: 0.95 })
+    commandMocks.hasFieldTrackForVideo.mockResolvedValue({
+      status: 'error',
+      error: { type: 'Database', message: 'query failed' },
+    })
+
+    await expect(evaluateTrackingGate(request)).rejects.toThrow('query failed')
+  })
+})
+
+describe('startTrackingManually', () => {
+  it('starts below the threshold with the current calibration', async () => {
+    clip({ confidence: 0.84 })
+    const start = vi
+      .spyOn(useTrackingStore.getState(), 'startAITracking')
+      .mockResolvedValue('job-1')
+
+    await expect(startTrackingManually(request)).resolves.toMatchObject({
+      state: 'below-threshold',
+    })
+    expect(start).toHaveBeenCalledWith({
+      ...request,
+      calibrationId: 'calibration-1',
+      frameSkip: 2,
+    })
+  })
+
+  it.each([
+    ['needs-field-track', () => clip({ confidence: 0.84, moving: true })],
+    [
+      'no-calibration',
+      () => {
+        clip({ confidence: 0 })
+        commandMocks.loadCalibration.mockResolvedValue(ok(null))
+      },
+    ],
+    [
+      'already-tracked',
+      () => {
+        clip({ confidence: 0.84 })
+        commandMocks.hasAiTrackingForVideo.mockResolvedValue(ok(true))
+      },
+    ],
+  ])('does not start on %s', async (state, arrange) => {
+    arrange()
+    const start = vi.spyOn(useTrackingStore.getState(), 'startAITracking')
+
+    await expect(startTrackingManually(request)).resolves.toMatchObject({
+      state,
+    })
+    expect(start).not.toHaveBeenCalled()
+  })
+
+  it('does not start while a job is running', async () => {
+    useTrackingStore.setState(state => ({
+      aiTracking: {
+        ...state.aiTracking,
+        isRunning: true,
+        projectId: request.projectId,
+        videoId: 'other-clip.mp4',
+      },
+    }))
+    const start = vi.spyOn(useTrackingStore.getState(), 'startAITracking')
+
+    await expect(startTrackingManually(request)).resolves.toEqual({
+      state: 'running',
+      sameClip: false,
+    })
+    expect(start).not.toHaveBeenCalled()
+  })
+})
+
+describe('maybeAutoStartAiTracking', () => {
+  it('starts at or above the threshold', async () => {
+    clip({ confidence: 0.93 })
+    const start = vi
+      .spyOn(useTrackingStore.getState(), 'startAITracking')
+      .mockResolvedValue('job-1')
+
+    await maybeAutoStartAiTracking(request)
+
+    expect(start).toHaveBeenCalledOnce()
+    expect(useCalibrationStore.getState().confidence).toBeCloseTo(0.93)
+  })
+
+  it('does not start below the threshold', async () => {
+    clip({ confidence: 0.84 })
+    const start = vi.spyOn(useTrackingStore.getState(), 'startAITracking')
+
+    await maybeAutoStartAiTracking(request)
+
+    expect(start).not.toHaveBeenCalled()
+    expect(useTrackingStore.getState().aiTracking.error).toBeNull()
+  })
+
+  it('does not re-run tracks started below the threshold on a later correction', async () => {
+    clip({ confidence: 0.91 })
+    commandMocks.hasAiTrackingForVideo.mockResolvedValue(ok(true))
+    const start = vi.spyOn(useTrackingStore.getState(), 'startAITracking')
+
+    await maybeAutoStartAiTracking(request)
+
+    expect(start).not.toHaveBeenCalled()
+  })
+
+  it('re-tracks an already-tracked clip when Auto map forces it', async () => {
+    clip({ confidence: 0.92 })
+    commandMocks.hasAiTrackingForVideo.mockResolvedValue(ok(true))
+    const start = vi
+      .spyOn(useTrackingStore.getState(), 'startAITracking')
+      .mockResolvedValue('job-1')
+
+    await maybeAutoStartAiTracking({
+      ...request,
+      confidence: 0.92,
+      force: true,
+    })
+
+    expect(start).toHaveBeenCalledOnce()
+    expect(commandMocks.calibrationOverallConfidence).not.toHaveBeenCalled()
+  })
+
+  it('asks for Auto map only when a moving clip is otherwise confident', async () => {
+    clip({ confidence: 0.95, moving: true })
+    await maybeAutoStartAiTracking(request)
+    expect(useTrackingStore.getState().aiTracking.error).toMatch(/Auto map/)
+
+    useTrackingStore.getState().setAITrackingNotice(null)
+    clip({ confidence: 0.7, moving: true })
+    await maybeAutoStartAiTracking(request)
+    expect(useTrackingStore.getState().aiTracking.error).toBeNull()
   })
 })
 

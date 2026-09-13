@@ -104,9 +104,21 @@ pub fn bgr_to_gray(bgr: &[u8], width: usize, height: usize) -> GrayImage {
 // ─── Disk morphology ─────────────────────────────────────────────────────────
 //
 // A disk kernel decomposes into one horizontal span per row offset; erosion is
-// then `min over dy of (row y+dy eroded horizontally by span(dy))`, each row
-// pass in O(n) via a monotonic deque. `kernel_size` matches
-// `cv2.getStructuringElement(MORPH_ELLIPSE, (k, k))` sizing (radius k/2).
+// then `min over dy of (row y+dy eroded horizontally by span(dy))`.
+// `kernel_size` matches `cv2.getStructuringElement(MORPH_ELLIPSE, (k, k))`
+// sizing (radius k/2).
+//
+// The horizontal pass is a per-row power-of-two pyramid shared by every span
+// width: level `p` holds the extremum of each run of `p` pixels, and a window
+// of width `w` is the extremum of two overlapping level-`p` runs (`p` = the
+// largest power of two ≤ `w`). min/max is idempotent, so the overlap is exact.
+// Rows are padded with the operation's neutral value, which is what "a window
+// clamped to the row" means. Rows flow through a ring of `2r + 1` horizontal
+// results, so the vertical combine never touches a full-image buffer.
+//
+// Every output byte must equal the original deque implementation, kept as
+// `reference` in the tests: calibration quality rests on these masks, and a
+// speed-up is only acceptable if it changes nothing.
 
 fn disk_spans(kernel_size: usize) -> Vec<(i64, usize)> {
     let r = (kernel_size / 2) as i64;
@@ -118,80 +130,95 @@ fn disk_spans(kernel_size: usize) -> Vec<(i64, usize)> {
     spans
 }
 
-/// Sliding-window min (or max) of width `w` centered per pixel, edge-clamped
-/// to the row's own extremum behavior (out-of-range treated as neutral).
-fn sliding_extremum_row(row: &[u8], w: usize, maximum: bool, out: &mut [u8]) {
-    let n = row.len();
-    let half = (w / 2) as i64;
-    let mut deque: std::collections::VecDeque<usize> = std::collections::VecDeque::new();
-    let better = |a: u8, b: u8| if maximum { a >= b } else { a <= b };
-    let mut right = 0usize;
-    for (i, o) in out.iter_mut().enumerate() {
-        let window_end = ((i as i64 + half).min(n as i64 - 1)) as usize;
-        while right <= window_end {
-            while let Some(&back) = deque.back() {
-                if better(row[right], row[back]) {
-                    deque.pop_back();
-                } else {
-                    break;
-                }
-            }
-            deque.push_back(right);
-            right += 1;
-        }
-        let window_start = (i as i64 - half).max(0) as usize;
-        while let Some(&front) = deque.front() {
-            if front < window_start {
-                deque.pop_front();
-            } else {
-                break;
-            }
-        }
-        *o = row[*deque.front().expect("window is never empty")];
+/// Branch-free extremum, resolved at compile time so the slice loops
+/// vectorize.
+#[inline(always)]
+fn extremum<const MAX: bool>(a: u8, b: u8) -> u8 {
+    if MAX {
+        a.max(b)
+    } else {
+        a.min(b)
     }
 }
 
-fn morph_disk(src: &GrayImage, kernel_size: usize, maximum: bool) -> GrayImage {
+/// `dst[i] = extremum(a[i], b[i])` over equal-length slices.
+#[inline(always)]
+fn extremum_into<const MAX: bool>(dst: &mut [u8], a: &[u8], b: &[u8]) {
+    for (d, (x, y)) in dst.iter_mut().zip(a.iter().zip(b)) {
+        *d = extremum::<MAX>(*x, *y);
+    }
+}
+
+fn morph_disk<const MAX: bool>(src: &GrayImage, kernel_size: usize) -> GrayImage {
     let (w, h) = (src.width, src.height);
     let spans = disk_spans(kernel_size);
-    // Horizontal pass per distinct span width (cache — several rows share one).
-    let mut by_width: std::collections::HashMap<usize, Vec<u8>> = std::collections::HashMap::new();
-    for &(_, span_w) in &spans {
-        by_width.entry(span_w).or_insert_with(|| {
-            let mut buf = vec![0u8; w * h];
-            for y in 0..h {
-                let row = &src.data[y * w..(y + 1) * w];
-                sliding_extremum_row(row, span_w, maximum, &mut buf[y * w..(y + 1) * w]);
-            }
-            buf
-        });
+    let pad = kernel_size / 2;
+    let padded_w = w + 2 * pad;
+    let neutral = if MAX { u8::MIN } else { u8::MAX };
+
+    let mut widths: Vec<usize> = spans.iter().map(|&(_, span_w)| span_w).collect();
+    widths.sort_unstable();
+    widths.dedup();
+    let slot_of: Vec<usize> = spans
+        .iter()
+        .map(|&(_, span_w)| widths.binary_search(&span_w).unwrap_or(0))
+        .collect();
+    let widest = widths.last().copied().unwrap_or(1);
+
+    // levels[l][x] = extremum of padded[x .. x + 2^l]; the padding of level 0
+    // is written once and stays neutral.
+    let mut levels: Vec<Vec<u8>> = Vec::new();
+    while levels.is_empty() || (1usize << levels.len()) <= widest {
+        levels.push(vec![neutral; padded_w]);
     }
-    // Vertical combine across row offsets.
+
+    // Horizontal results for the last `2 * pad + 1` rows, one slot per width.
+    let ring_rows = 2 * pad + 1;
+    let row_stride = widths.len() * w;
+    let mut ring = vec![neutral; ring_rows * row_stride];
+
     let mut out = GrayImage::zeros(w, h);
-    for y in 0..h {
-        let dst = &mut out.data[y * w..(y + 1) * w];
-        let mut first = true;
-        for &(dy, span_w) in &spans {
-            let yy = y as i64 + dy;
+    for y in 0..h + pad {
+        if y < h {
+            levels[0][pad..pad + w].copy_from_slice(&src.data[y * w..(y + 1) * w]);
+            for l in 1..levels.len() {
+                let (built, rest) = levels.split_at_mut(l);
+                let prev = &built[l - 1];
+                let run = 1usize << l;
+                let valid = padded_w + 1 - run;
+                let half = run / 2;
+                extremum_into::<MAX>(&mut rest[0][..valid], &prev[..valid], &prev[half..]);
+            }
+            let slots = &mut ring[(y % ring_rows) * row_stride..][..row_stride];
+            // (`max(1)`: a zero-width image has no slots, and no chunks.)
+            for (slot, &span_w) in slots.chunks_exact_mut(w.max(1)).zip(&widths) {
+                let level = (usize::BITS - 1 - span_w.leading_zeros()) as usize;
+                let run = 1usize << level;
+                let start = pad - span_w / 2;
+                let lv = &levels[level];
+                extremum_into::<MAX>(
+                    slot,
+                    &lv[start..start + w],
+                    &lv[start + span_w - run..][..w],
+                );
+            }
+        }
+        // Row `y - pad` now has every contributing row (y - 2·pad ..= y) in
+        // the ring; rows outside the image contribute nothing.
+        let Some(oy) = y.checked_sub(pad) else {
+            continue;
+        };
+        let dst = &mut out.data[oy * w..(oy + 1) * w];
+        dst.fill(neutral);
+        for (&(dy, _), &slot) in spans.iter().zip(&slot_of) {
+            let yy = oy as i64 + dy;
             if yy < 0 || yy >= h as i64 {
                 continue;
             }
-            let src_row = &by_width[&span_w][(yy as usize) * w..(yy as usize + 1) * w];
-            if first {
-                dst.copy_from_slice(src_row);
-                first = false;
-            } else if maximum {
-                for (d, s) in dst.iter_mut().zip(src_row) {
-                    if *s > *d {
-                        *d = *s;
-                    }
-                }
-            } else {
-                for (d, s) in dst.iter_mut().zip(src_row) {
-                    if *s < *d {
-                        *d = *s;
-                    }
-                }
+            let yy = yy as usize;
+            let row = &ring[(yy % ring_rows) * row_stride + slot * w..][..w];
+            for (d, s) in dst.iter_mut().zip(row) {
+                *d = extremum::<MAX>(*d, *s);
             }
         }
     }
@@ -199,11 +226,11 @@ fn morph_disk(src: &GrayImage, kernel_size: usize, maximum: bool) -> GrayImage {
 }
 
 pub fn dilate_disk(src: &GrayImage, kernel_size: usize) -> GrayImage {
-    morph_disk(src, kernel_size, true)
+    morph_disk::<true>(src, kernel_size)
 }
 
 pub fn erode_disk(src: &GrayImage, kernel_size: usize) -> GrayImage {
-    morph_disk(src, kernel_size, false)
+    morph_disk::<false>(src, kernel_size)
 }
 
 /// Morphological close (dilate → erode).
@@ -446,8 +473,213 @@ pub fn distance_transform(features: &GrayImage, clip: f32) -> Vec<f32> {
         .collect()
 }
 
+/// The original disk morphology, kept verbatim as the byte-equality oracle for
+/// the fast implementation above. Self-contained on purpose (its own
+/// `disk_spans`): if the production structuring element ever changed, the
+/// equality tests must notice rather than silently follow it.
+#[cfg(test)]
+pub(super) mod reference {
+    use super::GrayImage;
+
+    fn disk_spans(kernel_size: usize) -> Vec<(i64, usize)> {
+        let r = (kernel_size / 2) as i64;
+        let mut spans = Vec::new();
+        for dy in -r..=r {
+            let half = ((r * r - dy * dy) as f64).sqrt().floor() as usize;
+            spans.push((dy, 2 * half + 1));
+        }
+        spans
+    }
+
+    /// Sliding-window min (or max) of width `w` centered per pixel, edge-clamped
+    /// to the row's own extremum behavior (out-of-range treated as neutral).
+    fn sliding_extremum_row(row: &[u8], w: usize, maximum: bool, out: &mut [u8]) {
+        let n = row.len();
+        let half = (w / 2) as i64;
+        let mut deque: std::collections::VecDeque<usize> = std::collections::VecDeque::new();
+        let better = |a: u8, b: u8| if maximum { a >= b } else { a <= b };
+        let mut right = 0usize;
+        for (i, o) in out.iter_mut().enumerate() {
+            let window_end = ((i as i64 + half).min(n as i64 - 1)) as usize;
+            while right <= window_end {
+                while let Some(&back) = deque.back() {
+                    if better(row[right], row[back]) {
+                        deque.pop_back();
+                    } else {
+                        break;
+                    }
+                }
+                deque.push_back(right);
+                right += 1;
+            }
+            let window_start = (i as i64 - half).max(0) as usize;
+            while let Some(&front) = deque.front() {
+                if front < window_start {
+                    deque.pop_front();
+                } else {
+                    break;
+                }
+            }
+            *o = row[*deque.front().expect("window is never empty")];
+        }
+    }
+
+    fn morph_disk(src: &GrayImage, kernel_size: usize, maximum: bool) -> GrayImage {
+        let (w, h) = (src.width, src.height);
+        let spans = disk_spans(kernel_size);
+        // Horizontal pass per distinct span width (cache — several rows share one).
+        let mut by_width: std::collections::HashMap<usize, Vec<u8>> =
+            std::collections::HashMap::new();
+        for &(_, span_w) in &spans {
+            by_width.entry(span_w).or_insert_with(|| {
+                let mut buf = vec![0u8; w * h];
+                for y in 0..h {
+                    let row = &src.data[y * w..(y + 1) * w];
+                    sliding_extremum_row(row, span_w, maximum, &mut buf[y * w..(y + 1) * w]);
+                }
+                buf
+            });
+        }
+        // Vertical combine across row offsets.
+        let mut out = GrayImage::zeros(w, h);
+        for y in 0..h {
+            let dst = &mut out.data[y * w..(y + 1) * w];
+            let mut first = true;
+            for &(dy, span_w) in &spans {
+                let yy = y as i64 + dy;
+                if yy < 0 || yy >= h as i64 {
+                    continue;
+                }
+                let src_row = &by_width[&span_w][(yy as usize) * w..(yy as usize + 1) * w];
+                if first {
+                    dst.copy_from_slice(src_row);
+                    first = false;
+                } else if maximum {
+                    for (d, s) in dst.iter_mut().zip(src_row) {
+                        if *s > *d {
+                            *d = *s;
+                        }
+                    }
+                } else {
+                    for (d, s) in dst.iter_mut().zip(src_row) {
+                        if *s < *d {
+                            *d = *s;
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    pub fn dilate_disk(src: &GrayImage, kernel_size: usize) -> GrayImage {
+        morph_disk(src, kernel_size, true)
+    }
+
+    pub fn erode_disk(src: &GrayImage, kernel_size: usize) -> GrayImage {
+        morph_disk(src, kernel_size, false)
+    }
+
+    pub fn close_disk(src: &GrayImage, kernel_size: usize) -> GrayImage {
+        erode_disk(&dilate_disk(src, kernel_size), kernel_size)
+    }
+
+    pub fn open_disk(src: &GrayImage, kernel_size: usize) -> GrayImage {
+        dilate_disk(&erode_disk(src, kernel_size), kernel_size)
+    }
+
+    pub fn tophat_disk(src: &GrayImage, kernel_size: usize) -> GrayImage {
+        let opened = open_disk(src, kernel_size);
+        let mut out = GrayImage::zeros(src.width, src.height);
+        for i in 0..out.data.len() {
+            out.data[i] = src.data[i].saturating_sub(opened.data[i]);
+        }
+        out
+    }
+}
+
+/// Deterministic test images (xorshift64*; no RNG dependency), shared by the
+/// byte-equality tests here and in `chamfer`.
+#[cfg(test)]
+pub(super) mod test_images {
+    use super::GrayImage;
+
+    pub struct XorShift(u64);
+
+    impl XorShift {
+        pub fn new(seed: u64) -> Self {
+            Self(seed.max(1))
+        }
+
+        pub fn next_u64(&mut self) -> u64 {
+            self.0 ^= self.0 >> 12;
+            self.0 ^= self.0 << 25;
+            self.0 ^= self.0 >> 27;
+            self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
+        }
+
+        pub fn below(&mut self, n: usize) -> usize {
+            (self.next_u64() % n.max(1) as u64) as usize
+        }
+    }
+
+    /// Uniform noise over the full byte range.
+    pub fn noise(rng: &mut XorShift, width: usize, height: usize) -> GrayImage {
+        let data = (0..width * height).map(|_| rng.next_u64() as u8).collect();
+        GrayImage {
+            width,
+            height,
+            data,
+        }
+    }
+
+    /// 0/255 mask with roughly `percent`% foreground.
+    pub fn binary(rng: &mut XorShift, width: usize, height: usize, percent: usize) -> GrayImage {
+        let data = (0..width * height)
+            .map(|_| if rng.below(100) < percent { 255 } else { 0 })
+            .collect();
+        GrayImage {
+            width,
+            height,
+            data,
+        }
+    }
+
+    /// Flat regions, thin lines and speckle — the structure the calibration
+    /// masks actually see, where plateaus and edges exercise ties in min/max.
+    pub fn structured(rng: &mut XorShift, width: usize, height: usize) -> GrayImage {
+        let mut img = GrayImage::zeros(width, height);
+        let levels = [0u8, 40, 90, 160, 255];
+        for _ in 0..6 {
+            let (x0, y0) = (rng.below(width), rng.below(height));
+            let (bw, bh) = (1 + rng.below(width), 1 + rng.below(height));
+            let v = levels[rng.below(levels.len())];
+            for y in y0..(y0 + bh).min(height) {
+                for x in x0..(x0 + bw).min(width) {
+                    img.data[y * width + x] = v;
+                }
+            }
+        }
+        for _ in 0..4 {
+            let (x, y) = (rng.below(width), rng.below(height));
+            for xx in 0..width {
+                img.data[y * width + xx] = 230;
+            }
+            for yy in 0..height {
+                img.data[yy * width + x] = 210;
+            }
+        }
+        for _ in 0..(width * height) / 50 {
+            let i = rng.below(width * height);
+            img.data[i] = rng.next_u64() as u8;
+        }
+        img
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::test_images::{binary, noise, structured, XorShift};
     use super::*;
 
     fn image_from(rows: &[&[u8]]) -> GrayImage {
@@ -556,6 +788,101 @@ mod tests {
         assert!((dt[4 * 9 + 6] - 2.0).abs() < 1e-5);
         let diag = dt[9 + 1]; // (1,1): √(3²+3²)
         assert!((diag - (18.0f32).sqrt()).abs() < 1e-4, "{diag}");
+    }
+
+    // ── Byte equality with the reference morphology ─────────────────────
+
+    type Op = fn(&GrayImage, usize) -> GrayImage;
+
+    /// Every public disk operation, paired with its reference.
+    fn op_pairs() -> [(&'static str, Op, Op); 5] {
+        [
+            ("dilate", dilate_disk, reference::dilate_disk),
+            ("erode", erode_disk, reference::erode_disk),
+            ("close", close_disk, reference::close_disk),
+            ("open", open_disk, reference::open_disk),
+            ("tophat", tophat_disk, reference::tophat_disk),
+        ]
+    }
+
+    fn assert_matches_reference(label: &str, img: &GrayImage, kernel: usize) {
+        for (name, fast, slow) in op_pairs() {
+            let (a, b) = (fast(img, kernel), slow(img, kernel));
+            assert_eq!(
+                (a.width, a.height),
+                (b.width, b.height),
+                "{name} k={kernel} {label}: shape"
+            );
+            if let Some(i) = a.data.iter().zip(&b.data).position(|(x, y)| x != y) {
+                panic!(
+                    "{name} k={kernel} {label} ({}×{}): first difference at ({}, {}): fast {} vs reference {}",
+                    img.width,
+                    img.height,
+                    i % img.width,
+                    i / img.width,
+                    a.data[i],
+                    b.data[i],
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn morphology_matches_reference_across_sizes_kernels_and_content() {
+        let mut rng = XorShift::new(0x5eed_f00d);
+        // Degenerate, smaller-than-kernel, odd/even, and non-square sizes.
+        let sizes = [
+            (1, 1),
+            (1, 9),
+            (9, 1),
+            (2, 3),
+            (5, 4),
+            (8, 8),
+            (16, 9),
+            (17, 33),
+            (40, 23),
+            (64, 48),
+            (101, 57),
+        ];
+        for &(w, h) in &sizes {
+            for kernel in 0..=21 {
+                let label = format!("{w}×{h}");
+                assert_matches_reference(&format!("noise {label}"), &noise(&mut rng, w, h), kernel);
+                for percent in [3, 50, 97] {
+                    assert_matches_reference(
+                        &format!("binary {percent}% {label}"),
+                        &binary(&mut rng, w, h, percent),
+                        kernel,
+                    );
+                }
+                assert_matches_reference(
+                    &format!("structured {label}"),
+                    &structured(&mut rng, w, h),
+                    kernel,
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn morphology_matches_reference_at_production_scale() {
+        // The kernels `FieldMasks` uses, on a frame-sized image.
+        let mut rng = XorShift::new(1080);
+        let img = structured(&mut rng, 640, 360);
+        for kernel in [9, 15, 17] {
+            assert_matches_reference("structured 640×360", &img, kernel);
+        }
+    }
+
+    #[test]
+    fn empty_image_is_handled() {
+        let img = GrayImage::zeros(0, 0);
+        for (name, fast, _) in op_pairs() {
+            let out = fast(&img, 15);
+            assert!(out.data.is_empty(), "{name}");
+        }
+        let wide = GrayImage::zeros(0, 7);
+        assert!(dilate_disk(&wide, 5).data.is_empty());
     }
 
     #[test]

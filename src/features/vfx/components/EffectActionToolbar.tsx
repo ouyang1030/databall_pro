@@ -1,6 +1,13 @@
 import { forwardRef } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Check, Crosshair, Loader2, Timer, Trash2 } from 'lucide-react'
+import {
+  Check,
+  Crosshair,
+  Loader2,
+  Sparkles,
+  Timer,
+  Trash2,
+} from 'lucide-react'
 
 import { cn } from '@/lib/utils'
 import { Input } from '@/components/ui/input'
@@ -10,7 +17,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover'
-import type { VfxEffect } from '../types'
+import type { EnterAnimationKind, EnterSpec, VfxEffect } from '../types'
 import type { VideoOverlayDimensions } from './VideoOverlay'
 import { effectToolbarPosition } from '../lib/effectToolbarGeometry'
 import {
@@ -19,6 +26,12 @@ import {
   isTrackableEffect,
 } from '../lib/effectClassify'
 import { isTimerRunning } from '../lib/timerTime'
+import {
+  defaultEnterFor,
+  enterExceedsHold,
+  MAX_ENTER_DELAY_MS,
+  MAX_ENTER_DURATION_MS,
+} from '../lib/enterAnimation'
 
 interface EffectActionToolbarProps {
   effect: VfxEffect
@@ -35,6 +48,13 @@ interface EffectActionToolbarProps {
    *  (its freeze hold's length) can be edited from the bar. */
   durationMs?: number
   onSetDuration?: (ms: number) => void
+  /** Entrance schedule of the selected effect; absent = none declared yet. */
+  enter?: EnterSpec
+  onSetEnter?: (enter: EnterSpec) => void
+  /** Length of the freeze this effect sits on, for the over-run warning. */
+  holdDurationMs?: number
+  /** Restart the effect's entrance so the analyst can watch it while paused. */
+  onReplayEnter?: () => void
   onBeginGesture?: () => void
   onCommitGesture?: () => void
   onCancelGesture?: () => void
@@ -65,6 +85,10 @@ export const EffectActionToolbar = forwardRef<
     onDelete,
     durationMs,
     onSetDuration,
+    enter,
+    onSetEnter,
+    holdDurationMs,
+    onReplayEnter,
     onBeginGesture,
     onCommitGesture,
     onCancelGesture,
@@ -87,6 +111,7 @@ export const EffectActionToolbar = forwardRef<
   const tracking =
     effect.kind === 'timer' ? isTimerRunning(effect) : isDynamicEffect(effect)
   const showDuration = durationMs != null && onSetDuration != null
+  const showEntrance = onSetEnter != null
 
   return (
     <div
@@ -140,6 +165,15 @@ export const EffectActionToolbar = forwardRef<
           onCancelGesture={onCancelGesture}
           title={t('telestration.vfx.duration')}
           label={t('telestration.vfx.holdDuration')}
+        />
+      )}
+      {showEntrance && (
+        <EntranceControl
+          effectKind={effect.kind}
+          enter={enter}
+          onSetEnter={onSetEnter}
+          holdDurationMs={holdDurationMs}
+          onReplayEnter={onReplayEnter}
         />
       )}
       <ToolbarButton
@@ -212,6 +246,158 @@ function DurationControl({
         </div>
       </PopoverContent>
     </Popover>
+  )
+}
+
+/**
+ * Sparkle button + popover for the effect's entrance animation.
+ *
+ * Delay is the control that matters: it is what turns several drawings on one
+ * frozen frame into a sequence instead of a simultaneous pop. Drawings
+ * committed onto a freeze already arrive pre-staggered, so this is where an
+ * analyst re-times or disables that.
+ *
+ * An effect with no declared entrance shows `auto` at its built-in duration —
+ * the closest description of what preview already does. Nothing is written
+ * until a control is actually used, so simply opening the popover never
+ * changes how an existing effect exports.
+ */
+function EntranceControl({
+  effectKind,
+  enter,
+  onSetEnter,
+  holdDurationMs,
+  onReplayEnter,
+}: {
+  effectKind: VfxEffect['kind']
+  enter?: EnterSpec
+  onSetEnter: (enter: EnterSpec) => void
+  holdDurationMs?: number
+  onReplayEnter?: () => void
+}) {
+  const { t } = useTranslation()
+  const current = enter ?? defaultEnterFor(effectKind, 0)
+  const exceedsHold =
+    holdDurationMs != null && enterExceedsHold(current, holdDurationMs)
+  const kinds: readonly EnterAnimationKind[] = ['auto', 'fade', 'none']
+  const title = t('telestration.vfx.enter')
+
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          title={title}
+          aria-label={title}
+          className={cn(
+            'inline-flex h-7 w-7 items-center justify-center rounded transition-colors hover:bg-white/10',
+            enter && enter.kind !== 'none'
+              ? 'text-sky-300'
+              : 'text-media-overlay-foreground'
+          )}
+        >
+          <Sparkles className="h-4 w-4" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="center"
+        className="w-56 border-border bg-panel text-foreground"
+      >
+        <div className="space-y-2.5">
+          <div className="space-y-1.5">
+            <Label className="text-[11px] text-foreground-subtle">
+              {t('telestration.vfx.enterKind')}
+            </Label>
+            <div className="flex gap-1">
+              {kinds.map(kind => (
+                <button
+                  key={kind}
+                  type="button"
+                  onClick={() => onSetEnter({ ...current, kind })}
+                  className={cn(
+                    'h-7 flex-1 rounded border text-[11px] transition-colors',
+                    current.kind === kind
+                      ? 'border-sky-400 bg-sky-500/15 text-foreground'
+                      : 'border-divider-strong bg-panel-raised text-foreground-subtle hover:bg-white/5'
+                  )}
+                >
+                  {t(
+                    `telestration.vfx.enterKind${kind === 'auto' ? 'Auto' : kind === 'fade' ? 'Fade' : 'None'}`
+                  )}
+                </button>
+              ))}
+            </div>
+          </div>
+          <EntranceSeconds
+            label={t('telestration.vfx.enterDuration')}
+            value={current.durationMs}
+            min={0.1}
+            max={MAX_ENTER_DURATION_MS / 1000}
+            disabled={current.kind === 'none'}
+            onChange={durationMs => onSetEnter({ ...current, durationMs })}
+          />
+          <EntranceSeconds
+            label={t('telestration.vfx.enterDelay')}
+            value={current.delayMs}
+            min={0}
+            max={MAX_ENTER_DELAY_MS / 1000}
+            disabled={current.kind === 'none'}
+            onChange={delayMs => onSetEnter({ ...current, delayMs })}
+          />
+          {exceedsHold && (
+            <p className="text-[11px] leading-snug text-amber-400">
+              {t('telestration.vfx.enterExceedsHold')}
+            </p>
+          )}
+          {onReplayEnter && (
+            <button
+              type="button"
+              onClick={onReplayEnter}
+              className="h-7 w-full rounded border border-divider-strong bg-panel-raised text-[11px] text-foreground-subtle transition-colors hover:bg-white/5"
+            >
+              {t('telestration.vfx.enterReplay')}
+            </button>
+          )}
+        </div>
+      </PopoverContent>
+    </Popover>
+  )
+}
+
+function EntranceSeconds({
+  label,
+  value,
+  min,
+  max,
+  disabled,
+  onChange,
+}: {
+  label: string
+  value: number
+  min: number
+  max: number
+  disabled: boolean
+  onChange: (ms: number) => void
+}) {
+  return (
+    <div className="space-y-1.5">
+      <Label className="text-[11px] text-foreground-subtle">{label}</Label>
+      <Input
+        type="number"
+        min={min}
+        max={max}
+        step={0.1}
+        disabled={disabled}
+        value={Math.round(value) / 1000}
+        onChange={e => {
+          const seconds = Number.parseFloat(e.target.value)
+          if (!Number.isFinite(seconds)) return
+          const clamped = Math.min(Math.max(seconds, min), max)
+          onChange(Math.round(clamped * 1000))
+        }}
+        className="h-8 border-divider-strong bg-panel-raised text-sm"
+      />
+    </div>
   )
 }
 

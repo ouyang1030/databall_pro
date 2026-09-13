@@ -45,3 +45,35 @@ Each drawing on a freeze offers three visibility scopes in its properties:
 Clicking a freeze block on the timeline jumps back to that exact frame for
 further editing. Deleting a freeze removes its drawings too (one Undo
 restores everything). Clips without freezes export exactly as before.
+
+## Building a Sequence on a Freeze
+
+Drawings on a freeze enter **one after another**, not all at once — the
+broadcast move that lets you talk through a moment step by step: the first
+arrow draws itself in, then the zone opens, then the label appears.
+
+You get this for free. Each drawing you add to a freeze takes the next slot,
+0.3 s behind the one before it. Draw three arrows in the order you want to
+explain them and play the freeze.
+
+To re-time one, select it and open the **sparkle** button on its floating
+toolbar:
+
+- **Style** — _Generate_ draws the effect in the way that suits its shape (an
+  arrow grows from tail to tip, a zone opens from its centre, a player ring
+  rises off the grass); _Fade_ simply fades it in; _None_ makes it appear
+  instantly.
+- **Entrance duration** — how long the animation takes.
+- **Delay** — how long it waits after the freeze starts. This is the control
+  that sets the order: give your drawings 0 s, 0.7 s, 1.4 s and they arrive in
+  that order.
+- **Replay entrance** — plays the animation again so you can check the timing
+  while still paused.
+
+If a delay plus its duration runs past the end of the freeze, the field warns
+you and the entrance is sped up to finish in time rather than being cut off —
+though the clearer fix is usually a longer freeze.
+
+The exported file shows exactly the sequence you previewed. Drawings made
+outside a freeze, and any drawing from a project saved before this feature
+existed, keep their previous behaviour unless you give them an entrance.

@@ -827,6 +827,58 @@ describe('parseEffect — holdId', () => {
   })
 })
 
+describe('parseEffect — entrance animation', () => {
+  const effect = {
+    id: 'a',
+    kind: 'arrow',
+    start: [0, 0],
+    end: [1, 1],
+    color: '#fff',
+    width: 2,
+  }
+
+  it('treats an absent entrance as valid — that is the pre-change shape', () => {
+    const e = parseEffect(effect)
+    expect(e).not.toBeNull()
+    expect((e as { enter?: unknown }).enter).toBeUndefined()
+  })
+
+  it('preserves a well-formed entrance bag', () => {
+    const enter = { kind: 'auto', durationMs: 600, delayMs: 300 }
+    const e = parseEffect({ ...effect, enter })
+    expect(e).not.toBeNull()
+    expect((e as { enter?: unknown }).enter).toEqual(enter)
+  })
+
+  it('accepts every declared kind', () => {
+    for (const kind of ['none', 'auto', 'fade']) {
+      expect(
+        parseEffect({
+          ...effect,
+          enter: { kind, durationMs: 450, delayMs: 0 },
+        })
+      ).not.toBeNull()
+    }
+  })
+
+  it('rejects an unknown kind, a bad duration or a bad delay', () => {
+    const bad = [
+      { kind: 'sweep', durationMs: 450, delayMs: 0 },
+      { kind: 'auto', durationMs: 0, delayMs: 0 },
+      { kind: 'auto', durationMs: -1, delayMs: 0 },
+      { kind: 'auto', durationMs: 99_999, delayMs: 0 },
+      { kind: 'auto', durationMs: 450, delayMs: -1 },
+      { kind: 'auto', durationMs: 450, delayMs: 999_999 },
+      { kind: 'auto', durationMs: 450 },
+      { kind: 'auto', durationMs: Number.NaN, delayMs: 0 },
+      'auto',
+    ]
+    for (const enter of bad) {
+      expect(parseEffect({ ...effect, enter })).toBeNull()
+    }
+  })
+})
+
 describe('holds payload round-trip', () => {
   it('serialize → parse preserves segments', () => {
     const holds = [

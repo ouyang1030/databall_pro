@@ -4,6 +4,7 @@ import { devtools } from 'zustand/middleware'
 import { colorWithAlpha } from '../lib/hexColor'
 import { DEFAULT_ARROW_WIDTH } from '../lib/arrowStyle'
 import { isDynamicEffect } from '../lib/effectClassify'
+import { defaultEnterFor, nextStaggerDelayMs } from '../lib/enterAnimation'
 import { translateEffect } from '../lib/moveEffect'
 import { holdAtSourceMs, normalizeHolds } from '../lib/presentationTime'
 import { DEFAULT_SPOTLIGHT_TRAIL_DURATION_MS } from '../lib/spotlightTrail'
@@ -650,8 +651,23 @@ export const useVfxStore = create<VfxState & VfxActions>()(
             sourceMs: holdAtMs,
             holdDurationMs: s.defaults.defaultHoldMs,
           }
+          // Drawings land on a freeze in the order they were drawn, so each one
+          // takes the next stagger slot: three arrows on one frozen frame enter
+          // one after another without the analyst touching a control. That
+          // sequence is the entire point of the freeze workflow — everything
+          // popping at once cannot carry a step-by-step explanation.
+          const attached: VfxEffect = {
+            ...effect,
+            holdId: target.id,
+            enter:
+              effect.enter ??
+              defaultEnterFor(
+                effect.kind,
+                nextStaggerDelayMs(s.effects, target.id)
+              ),
+          }
           return {
-            effects: [...s.effects, { ...effect, holdId: target.id }],
+            effects: [...s.effects, attached],
             holds: existing ? s.holds : normalizeHolds([...s.holds, target]),
             ...afterDraw,
             ...pushHistory(s),
