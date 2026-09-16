@@ -4,6 +4,9 @@ import { commands } from '@/lib/bindings'
 import type { CodeButton, CodeWindowLayout } from '@/lib/bindings'
 import i18n from '@/i18n/config'
 import { logger } from '@/lib/logger'
+import { useProjectStore } from './projectStore'
+
+let loadRequest = 0
 
 /**
  * Labels a duplicated button. Re-copying an already-copied button re-uses the
@@ -141,9 +144,22 @@ export const useCodeWindowStore = create<CodeWindowState & CodeWindowActions>()(
       ...initialState,
 
       loadLayout: async projectPath => {
+        const request = ++loadRequest
+        const { currentProject, projectEpoch } = useProjectStore.getState()
+        const layoutBefore = get().layout
+        const isCurrent = () => {
+          const current = useProjectStore.getState()
+          return (
+            request === loadRequest &&
+            current.projectEpoch === projectEpoch &&
+            current.currentProject?.id === currentProject?.id &&
+            current.currentProject?.projectDir === currentProject?.projectDir
+          )
+        }
         set({ isLoading: true })
         try {
           const result = await commands.loadCodeWindowLayout(projectPath)
+          if (!isCurrent() || get().layout !== layoutBefore) return
           if (result.status === 'error') {
             throw new Error(result.error.message)
           }
@@ -159,7 +175,7 @@ export const useCodeWindowStore = create<CodeWindowState & CodeWindowActions>()(
             buttons: result.data?.buttons.length ?? 0,
           })
         } finally {
-          set({ isLoading: false })
+          if (isCurrent()) set({ isLoading: false })
         }
       },
 
@@ -483,6 +499,7 @@ export const useCodeWindowStore = create<CodeWindowState & CodeWindowActions>()(
       },
 
       reset: () => {
+        loadRequest++
         set(initialState)
       },
     }),

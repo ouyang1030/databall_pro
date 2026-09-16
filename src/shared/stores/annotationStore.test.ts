@@ -1,6 +1,8 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { useAnnotationStore } from './annotationStore'
 import { commands } from '@/lib/bindings'
+import { useProjectStore } from './projectStore'
+import type { Project } from '@/lib/bindings'
 import type {
   Annotation,
   UpdateAnnotation,
@@ -122,5 +124,114 @@ describe('annotationStore', () => {
     expect(useAnnotationStore.getState().error).toBe('Fail')
     // Should verify state didn't change (optimistic update logic might change this exp later)
     expect(useAnnotationStore.getState().annotations[0]!.label).toBe('Old')
+  })
+  it('returns failure rather than a retained selection when creation fails', async () => {
+    useAnnotationStore.setState({
+      annotations: [{ id: 'old' } as Annotation],
+      selectedAnnotationId: 'old',
+    })
+    vi.mocked(commands.createAnnotation).mockResolvedValueOnce({
+      status: 'error',
+      error: { type: 'Validation', message: 'Cannot create' },
+    })
+    const created = await useAnnotationStore
+      .getState()
+      .addAnnotation('/path', {} as CreateAnnotation)
+    expect(created).toBeNull()
+    expect(useAnnotationStore.getState().selectedAnnotationId).toBe('old')
+    expect(useUndoStore.getState().past).toEqual([])
+  })
+
+  it('keeps failed annotation Undo in past for retry', async () => {
+    vi.mocked(commands.createAnnotation).mockResolvedValueOnce({
+      status: 'ok',
+      data: { id: 'new' } as Annotation,
+    })
+    await useAnnotationStore
+      .getState()
+      .addAnnotation('/path', {} as CreateAnnotation)
+    const past = useUndoStore.getState().past
+    vi.mocked(commands.deleteAnnotation).mockResolvedValueOnce({
+      status: 'error',
+      error: { type: 'Validation', message: 'Cannot delete' },
+    })
+    await useUndoStore.getState().undo()
+    expect(useUndoStore.getState().past).toEqual(past)
+    expect(useUndoStore.getState().future).toEqual([])
+    expect(useAnnotationStore.getState().annotations[0]?.id).toBe('new')
+  })
+  it('ignores a late read after switching to a project with the same ID', async () => {
+    useProjectStore
+      .getState()
+      .setCurrentProject({ id: 'p', projectDir: '/first' } as Project)
+    let finish!: () => void
+    vi.mocked(commands.getProjectAnnotations).mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          finish = () =>
+            resolve({ status: 'ok', data: [{ id: 'old' } as Annotation] })
+        })
+    )
+    const loading = useAnnotationStore.getState().loadAnnotations('/first', 'p')
+    useProjectStore
+      .getState()
+      .setCurrentProject({ id: 'p', projectDir: '/second' } as Project)
+    useAnnotationStore.setState({ annotations: [{ id: 'new' } as Annotation] })
+    finish()
+    await loading
+    expect(useAnnotationStore.getState().annotations[0]?.id).toBe('new')
+  })
+
+  it('retries an annotation read when a mutation completed during its query', async () => {
+    let finish!: () => void
+    const added = { id: 'added', label: 'Added' } as Annotation
+    vi.mocked(commands.getProjectAnnotations)
+      .mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            finish = () => resolve({ status: 'ok', data: [] })
+          })
+      )
+      .mockResolvedValueOnce({ status: 'ok', data: [added] })
+    vi.mocked(commands.createAnnotation).mockResolvedValue({
+      status: 'ok',
+      data: added,
+    })
+    const loading = useAnnotationStore
+      .getState()
+      .loadAnnotations('/project', 'p')
+    await useAnnotationStore
+      .getState()
+      .addAnnotation('/project', { endFrame: 100 } as CreateAnnotation)
+    finish()
+    await loading
+    expect(useAnnotationStore.getState().annotations).toEqual([added])
+    expect(commands.getProjectAnnotations).toHaveBeenCalledTimes(2)
+  })
+
+  it('discards a late recording create result after changing projects', async () => {
+    useProjectStore
+      .getState()
+      .setCurrentProject({ id: 'p', projectDir: '/first' } as Project)
+    let finish!: () => void
+    vi.mocked(commands.createAnnotation).mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          finish = () =>
+            resolve({ status: 'ok', data: { id: 'old' } as Annotation })
+        })
+    )
+    const creating = useAnnotationStore
+      .getState()
+      .addAnnotation('/first', {} as CreateAnnotation)
+    useProjectStore
+      .getState()
+      .setCurrentProject({ id: 'p', projectDir: '/second' } as Project)
+    useAnnotationStore.setState({ annotations: [] })
+    useUndoStore.getState().clear()
+    finish()
+    await creating
+    expect(useAnnotationStore.getState().annotations).toEqual([])
+    expect(useUndoStore.getState().past).toHaveLength(0)
   })
 })

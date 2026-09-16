@@ -134,6 +134,13 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
 }
 ```
 
+Also add a first-party UI command to
+`src-tauri/permissions/first-party-commands.toml` under `commands.allow`.
+The registered-command/permission test enforces that list. Registration alone
+produces typed bindings but the command will still be rejected by Tauri at
+runtime without its ACL grant. Keep remote Web Player commands in their separate
+permission set.
+
 ### 4. Regenerate TypeScript bindings
 
 ```bash

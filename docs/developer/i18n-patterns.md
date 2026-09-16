@@ -15,9 +15,14 @@ This app uses [react-i18next](https://react.i18next.com/) for internationalizati
 
 ```
 /locales/
-├── en.json              # English (default)
-├── ar.json              # Arabic (RTL example)
-└── [lang].json          # Additional languages
+├── en.json              # English (default and key source)
+├── zh.json              # Simplified Chinese
+├── de.json              # German
+├── fr.json              # French
+├── es.json              # Spanish
+├── ja.json              # Japanese
+├── ko.json              # Korean
+└── ar.json              # Arabic (RTL)
 
 /src/i18n/
 ├── config.ts            # i18next configuration
@@ -60,7 +65,28 @@ function MyComponent() {
 
 ### Step 3: Add to Other Languages
 
-Add the same keys to all other language files (e.g., `/locales/ar.json`).
+Add translated values for the same keys to all eight registered language files.
+Keep interpolation variables such as `{{from}}`, `{{to}}`, and `{{tag}}`
+unchanged. `availableLanguages` in `src/i18n/config.ts` is the runtime language
+catalog; English fallback can hide missing translations during manual testing.
+
+`npm run i18n:sync` reconciles keys and copies English into missing entries;
+translate those entries before considering a language complete. It also removes
+unused non-English-only keys, so review its diff when using it.
+
+Code Window tooltips use `codeWindow.*`, including recording and resize hints.
+Timeline replacement actions, unsaved previews, errors, connection feedback,
+and Enter/Esc instructions use `timeline.retag.*`. Keep action labels and
+keyboard instructions consistent across these states.
+`annotationStore.retagAnnotation` logs backend/IPC details and translates
+structured error types: Validation becomes a tag-conflict prompt, NotFound a
+missing-label prompt, and other failures the save-failure message. Do not display
+raw backend English as the replacement status or match localized message text.
+
+The help center currently has English, Simplified Chinese (`zh-cn`), and German
+pages. Update the matching annotation guides and keyboard reference in
+`docs-site/src/content/docs/` whenever an interaction changes, using the labels
+from the corresponding application locale.
 
 ## Key Naming Conventions
 

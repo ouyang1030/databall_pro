@@ -6,7 +6,7 @@ use crate::utils::path::validate_path;
 use rusqlite::params;
 use specta::specta;
 use std::path::PathBuf;
-use tauri::AppHandle;
+use tauri::{AppHandle, Emitter};
 use uuid::Uuid;
 
 pub(crate) fn parse_annotation_tags(
@@ -233,6 +233,104 @@ pub async fn update_annotation(
     .await
 }
 
+/// Read, compare and replace in one transaction. Other annotation fields remain untouched.
+fn retag_at(
+    conn: &rusqlite::Connection,
+    input: crate::models::RetagAnnotation,
+) -> AppResult<crate::models::RetagAnnotationResult> {
+    let transaction = conn.unchecked_transaction()?;
+    let mut annotation = transaction
+        .query_row(
+            "SELECT id, project_id, category, subcategory, label, start_frame, end_frame,
+                coder_id, scheme_version, notes, tags, clip_path, created_at, updated_at
+         FROM annotations WHERE id = ?1 AND project_id = ?2",
+            params![input.id, input.project_id],
+            |row| {
+                Ok(Annotation {
+                    id: row.get(0)?,
+                    project_id: row.get(1)?,
+                    category: row.get(2)?,
+                    subcategory: row.get(3)?,
+                    label: row.get(4)?,
+                    start_frame: row.get(5)?,
+                    end_frame: row.get(6)?,
+                    coder_id: row.get(7)?,
+                    scheme_version: row.get(8)?,
+                    notes: row.get(9)?,
+                    tags: parse_annotation_tags(row.get(10)?, 10)?,
+                    clip_path: row.get(11)?,
+                    created_at: row.get(12)?,
+                    updated_at: row.get(13)?,
+                })
+            },
+        )
+        .map_err(|error| match error {
+            rusqlite::Error::QueryReturnedNoRows => {
+                AppError::NotFound("Annotation not found".into())
+            }
+            error => AppError::from(error),
+        })?;
+    let previous_tag = crate::models::AnnotationTag::from(&annotation);
+    if previous_tag != input.expected_tag {
+        return Err(AppError::Validation(
+            "Annotation tag changed; select the label again".into(),
+        ));
+    }
+    let changed = previous_tag != input.tag;
+    if changed {
+        annotation.updated_at = chrono::Local::now().to_rfc3339();
+        transaction.execute(
+            "UPDATE annotations SET category = ?1, subcategory = ?2, label = ?3, updated_at = ?4
+             WHERE id = ?5 AND project_id = ?6",
+            params![
+                input.tag.category,
+                input.tag.subcategory,
+                input.tag.label,
+                annotation.updated_at,
+                input.id,
+                input.project_id
+            ],
+        )?;
+        annotation.category = input.tag.category;
+        annotation.subcategory = input.tag.subcategory;
+        annotation.label = input.tag.label;
+    }
+    transaction.commit()?;
+    Ok(crate::models::RetagAnnotationResult {
+        annotation,
+        previous_tag,
+        changed,
+    })
+}
+
+#[tauri::command]
+#[specta]
+pub async fn retag_annotation(
+    app: AppHandle,
+    project_path: String,
+    input: crate::models::RetagAnnotation,
+) -> AppResult<crate::models::RetagAnnotationResult> {
+    let events = app.clone();
+    blocking::with(app, move |sqlite: &SqliteDb| {
+        let db_path = project_db_path(&project_path)?;
+        let result = sqlite.with_conn_at(&db_path, |conn| retag_at(conn, input))?;
+        if result.changed {
+            // The commit already succeeded. An event delivery failure must not report a
+            // failed mutation and encourage a duplicate retry.
+            if let Err(error) = events.emit(
+                "cross:annotation-changed",
+                serde_json::json!({
+                    "projectDir": project_path, "projectId": result.annotation.project_id,
+                }),
+            ) {
+                log::warn!("Failed to broadcast annotation replacement: {error}");
+            }
+        }
+        Ok(result)
+    })
+    .await
+}
+
 #[tauri::command]
 #[specta]
 pub async fn delete_annotation(
@@ -282,5 +380,131 @@ mod tests {
             error,
             rusqlite::Error::FromSqlConversionFailure(10, _, _)
         ));
+    }
+}
+
+#[cfg(test)]
+mod retag_tests {
+    use super::retag_at;
+    use crate::models::{AnnotationTag, RetagAnnotation};
+    use rusqlite::Connection;
+
+    fn database() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE annotations (
+            id TEXT, project_id TEXT, category TEXT, subcategory TEXT, label TEXT,
+            start_frame INTEGER, end_frame INTEGER, coder_id TEXT, scheme_version TEXT,
+            notes TEXT, tags TEXT, clip_path TEXT, created_at TEXT, updated_at TEXT
+        ); INSERT INTO annotations VALUES ('a','p','Attack','Set play','Corner',100,200,
+            'coder','v7','keep notes','[\"aux\"]','clip.mp4','created','updated');",
+        )
+        .unwrap();
+        conn
+    }
+
+    fn original() -> AnnotationTag {
+        AnnotationTag {
+            category: "Attack".into(),
+            subcategory: Some("Set play".into()),
+            label: "Corner".into(),
+        }
+    }
+    fn input(tag: AnnotationTag) -> RetagAnnotation {
+        RetagAnnotation {
+            id: "a".into(),
+            project_id: "p".into(),
+            expected_tag: original(),
+            tag,
+        }
+    }
+
+    #[test]
+    fn replacement_clears_subcategory_and_preserves_non_tag_fields() {
+        let conn = database();
+        let result = retag_at(
+            &conn,
+            input(AnnotationTag {
+                category: "Defense".into(),
+                subcategory: None,
+                label: "Press".into(),
+            }),
+        )
+        .unwrap();
+        assert!(result.changed);
+        assert_eq!(result.previous_tag, original());
+        let a = result.annotation;
+        assert_eq!(a.id, "a");
+        assert_eq!(a.project_id, "p");
+        assert_eq!(a.category, "Defense");
+        assert_eq!(a.subcategory, None);
+        assert_eq!(a.label, "Press");
+        assert_eq!((a.start_frame, a.end_frame), (100, Some(200)));
+        assert_eq!(a.coder_id, "coder");
+        assert_eq!(a.scheme_version, "v7");
+        assert_eq!(a.notes.as_deref(), Some("keep notes"));
+        assert_eq!(a.tags, vec!["aux"]);
+        assert_eq!(a.clip_path.as_deref(), Some("clip.mp4"));
+        assert_eq!(a.created_at, "created");
+        assert_ne!(a.updated_at, "updated");
+        let subcategory: Option<String> = conn
+            .query_row("SELECT subcategory FROM annotations", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(subcategory, None);
+    }
+
+    #[test]
+    fn no_op_does_not_write_timestamp() {
+        let result = retag_at(&database(), input(original())).unwrap();
+        assert!(!result.changed);
+        assert_eq!(result.annotation.updated_at, "updated");
+    }
+
+    #[test]
+    fn stale_expected_tag_rolls_back_without_overwriting() {
+        let conn = database();
+        let mut request = input(AnnotationTag {
+            category: "Defense".into(),
+            subcategory: None,
+            label: "Press".into(),
+        });
+        request.expected_tag.label = "Stale".into();
+        assert!(retag_at(&conn, request).is_err());
+        let result = retag_at(&conn, input(original())).unwrap();
+        assert!(!result.changed);
+        assert_eq!(result.annotation.updated_at, "updated");
+    }
+
+    #[test]
+    fn full_snapshots_support_undo_redo_without_layout() {
+        let conn = database();
+        let tag = AnnotationTag {
+            category: "Transition".into(),
+            subcategory: Some("Recovery".into()),
+            label: String::new(),
+        };
+        let result = retag_at(&conn, input(tag.clone())).unwrap();
+        let undone = retag_at(
+            &conn,
+            RetagAnnotation {
+                id: "a".into(),
+                project_id: "p".into(),
+                expected_tag: tag.clone(),
+                tag: result.previous_tag,
+            },
+        )
+        .unwrap();
+        assert_eq!(AnnotationTag::from(&undone.annotation), original());
+        let redone = retag_at(&conn, input(tag.clone())).unwrap();
+        assert_eq!(AnnotationTag::from(&redone.annotation), tag);
+    }
+
+    #[test]
+    fn wrong_project_cannot_modify_annotation() {
+        let conn = database();
+        let mut request = input(original());
+        request.project_id = "other".into();
+        assert!(retag_at(&conn, request).is_err());
+        assert!(!retag_at(&conn, input(original())).unwrap().changed);
     }
 }

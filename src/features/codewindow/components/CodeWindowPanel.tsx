@@ -1,3 +1,10 @@
+import {
+  useCodeWindowMirror,
+  requestCodeWindow,
+} from '../hooks/useCodeWindowMirror'
+import { triggerCodeButton } from '../utils/triggerCodeButton'
+import { useAnnotationRetagStore } from '@/shared/stores/annotationRetagStore'
+import { useCodeWindowBridgeStore } from '@/shared/stores/codeWindowBridgeStore'
 import { useEffect, useState, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
@@ -15,7 +22,6 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import { Button } from '@/components/ui/button'
 import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
 import { useProjectStore } from '@/shared/stores/projectStore'
-import { useAnnotationStore } from '@/shared/stores/annotationStore'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import { useUIStore } from '@/shared/stores/uiStore'
 import { CodeButton } from './CodeButton'
@@ -23,7 +29,6 @@ import { ButtonPropertiesPanel } from './ButtonPropertiesPanel'
 import { logger } from '@/lib/logger'
 import {
   onPlaybackSync,
-  emitAnnotationChanged,
   emitLayoutChanged,
   emitTogglePlayback,
   emitStepFrame,
@@ -46,7 +51,10 @@ interface CodeWindowPanelProps {
 export function CodeWindowPanel({
   embedded = false,
 }: CodeWindowPanelProps = {}) {
+  useCodeWindowMirror(embedded)
   const { t } = useTranslation()
+  const retagSession = useAnnotationRetagStore(state => state.session)
+  const bridgeReady = useCodeWindowBridgeStore(state => state.ready)
   const currentProject = useProjectStore(state => state.currentProject)
   const layout = useCodeWindowStore(state => state.layout)
   const isEditMode = useCodeWindowStore(state => state.isEditMode)
@@ -83,10 +91,9 @@ export function CodeWindowPanel({
   const handleToggleEmbed = async () => {
     try {
       if (embedded) {
-        useUIStore.getState().setCodeWindowEmbedded(false)
         await openCodeWindow()
       } else {
-        emitEmbedCodeWindow(true)
+        await emitEmbedCodeWindow(true)
         await getCurrentWindow().close()
       }
     } catch (err) {
@@ -138,10 +145,42 @@ export function CodeWindowPanel({
     const handleKeyDown = (e: KeyboardEvent) => {
       if (
         e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLTextAreaElement
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement ||
+        (e.target instanceof HTMLElement && e.target.isContentEditable) ||
+        useUIStore.getState().commandPaletteOpen ||
+        document.querySelector(
+          '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]'
+        )
       )
         return
 
+      if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return
+      if (
+        useAnnotationRetagStore.getState().session &&
+        (e.key === 'Enter' || e.key === 'Escape')
+      ) {
+        if (e.key === 'Enter' && e.shiftKey) return
+        e.preventDefault()
+        if (!e.repeat)
+          requestCodeWindow({
+            kind: e.key === 'Enter' ? 'commit' : 'cancel',
+          })
+        return
+      }
+      const code = useCodeWindowStore.getState()
+      const tagButton = code.shortcuts[e.key.toLowerCase()]
+      if (!code.isEditMode && tagButton && tagButton.buttonType !== 'text') {
+        e.preventDefault()
+        if (!e.repeat)
+          requestCodeWindow({ kind: 'tag', buttonId: tagButton.id })
+        return
+      }
+      if (
+        useAnnotationRetagStore.getState().session &&
+        ['Delete', 'Backspace', '[', ']'].includes(e.key)
+      )
+        return
       switch (e.code) {
         case 'Space':
           e.preventDefault()
@@ -193,7 +232,13 @@ export function CodeWindowPanel({
     const handleKeyDown = (e: KeyboardEvent) => {
       if (
         e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLTextAreaElement
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement ||
+        (e.target instanceof HTMLElement && e.target.isContentEditable) ||
+        useUIStore.getState().commandPaletteOpen ||
+        document.querySelector(
+          '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]'
+        )
       )
         return
 
@@ -275,96 +320,8 @@ export function CodeWindowPanel({
   }
 
   const handleToggleButton = (buttonId: string) => {
-    const { pendingButtonId, pendingAnnotationId, setPending, clearPending } =
-      useCodeWindowStore.getState()
-    const { layout } = useCodeWindowStore.getState()
-    const button = layout?.buttons.find(b => b.id === buttonId)
-    if (!button || button.buttonType === 'text') return
-
-    const project = useProjectStore.getState().currentProject
-    if (!project) return
-
-    const currentFrame = usePlaybackStore.getState().currentFrame
-
-    const notifyMain = () => {
-      emitAnnotationChanged({
-        projectDir: project.projectDir,
-        projectId: project.id,
-      })
-    }
-
-    if (pendingButtonId === buttonId && pendingAnnotationId) {
-      useAnnotationStore.getState().updateAnnotation(project.projectDir, {
-        id: pendingAnnotationId,
-        projectId: project.id,
-        startFrame: null,
-        endFrame: currentFrame,
-        label: null,
-        notes: null,
-      })
-      clearPending()
-      notifyMain()
-      logger.info('Code window annotation ended', {
-        buttonId,
-        frame: currentFrame,
-      })
-    } else {
-      if (pendingButtonId && pendingAnnotationId) {
-        useAnnotationStore.getState().updateAnnotation(
-          project.projectDir,
-          {
-            id: pendingAnnotationId,
-            projectId: project.id,
-            startFrame: null,
-            endFrame: currentFrame,
-            label: null,
-            notes: null,
-          },
-          true
-        )
-      }
-
-      const annotationId = crypto.randomUUID()
-      useAnnotationStore.getState().addAnnotation(
-        project.projectDir,
-        {
-          id: annotationId,
-          projectId: project.id,
-          startFrame: currentFrame,
-          endFrame: null,
-          category: button.category,
-          subcategory: button.subcategory,
-          label: (() => {
-            if (!button.subcategory) return button.label
-            const normLabel = button.label
-              .toLowerCase()
-              .replace(/[^a-z0-9]/g, '')
-            const normSub = button.subcategory
-              .toLowerCase()
-              .replace(/[^a-z0-9]/g, '')
-            if (
-              normLabel === normSub ||
-              (normLabel === 'delayrecovery' && normSub === 'delayandrecovery')
-            ) {
-              return ''
-            }
-            return button.label
-          })(),
-          coderId: 'user',
-          schemeVersion: 'codewindow-1.0',
-          notes: null,
-          tags: null,
-        },
-        false,
-        true
-      )
-      setPending(buttonId, annotationId)
-      notifyMain()
-      logger.info('Code window annotation started', {
-        buttonId,
-        frame: currentFrame,
-      })
-    }
+    if (embedded) void triggerCodeButton(buttonId)
+    else requestCodeWindow({ kind: 'tag', buttonId })
   }
 
   // Alignment options
@@ -612,12 +569,33 @@ export function CodeWindowPanel({
 
   return (
     <div className="flex flex-col h-full w-full bg-workspace">
+      {!embedded && !bridgeReady && (
+        <div
+          role="status"
+          className="flex items-center gap-2 px-2 py-1 text-xs text-muted-foreground"
+        >
+          {t('timeline.retag.connecting')}
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => requestCodeWindow({ kind: 'snapshot' })}
+          >
+            {t('timeline.retag.retry')}
+          </Button>
+        </div>
+      )}
       {/* Toolbar */}
       <div className="flex items-center gap-1 px-2 py-1 bg-panel border-b border-border shrink-0">
         <Button
           variant="ghost"
           size="sm"
-          onClick={() => useCodeWindowStore.getState().setEditMode(!isEditMode)}
+          disabled={retagSession?.phase === 'saving'}
+          onClick={() => {
+            if (embedded) {
+              useAnnotationRetagStore.getState().cancel()
+              useCodeWindowStore.getState().setEditMode(!isEditMode)
+            } else requestCodeWindow({ kind: 'edit', isEditMode: !isEditMode })
+          }}
           className={`h-7 text-xs gap-1 ${isEditMode ? 'text-amber-400' : 'text-muted-foreground'}`}
           title={
             isEditMode

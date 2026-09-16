@@ -46,7 +46,7 @@ function FilterSelect({
   disabled,
 }: FilterSelectProps) {
   return (
-    <div className="space-y-1">
+    <div className="min-w-0 space-y-1">
       <Label className="text-xs text-foreground-subtle">{label}</Label>
       <Select value={value} onValueChange={onValueChange} disabled={disabled}>
         <SelectTrigger className="h-8 text-xs">

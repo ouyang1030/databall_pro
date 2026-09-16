@@ -153,13 +153,23 @@ This app uses React Compiler which automatically handles memoization. You do **n
 
 Global UI visibility state — dialogs, panels, modes.
 
-| State                | Type             | Purpose                       |
-| -------------------- | ---------------- | ----------------------------- |
-| `commandPaletteOpen` | `boolean`        | Command palette visibility    |
-| `preferencesOpen`    | `boolean`        | Preferences dialog visibility |
-| `aboutOpen`          | `boolean`        | About dialog visibility       |
-| `codeWindowOpen`     | `boolean`        | Code Window open state        |
-| `lastQuickPaneEntry` | `string \| null` | Last quick pane input         |
+| State                | Type             | Purpose                                  |
+| -------------------- | ---------------- | ---------------------------------------- |
+| `commandPaletteOpen` | `boolean`        | Command palette visibility               |
+| `preferencesOpen`    | `boolean`        | Preferences dialog visibility            |
+| `aboutOpen`          | `boolean`        | About dialog visibility                  |
+| `codeWindowOpen`     | `boolean`        | Code Window open state                   |
+| `codeWindowEmbedded` | `boolean`        | Code Window embedded in Pitch; persisted |
+| `lastQuickPaneEntry` | `string \| null` | Last quick pane input                    |
+
+Persisted (`partialize`): `codeWindowEmbedded` only. Rehydration accepts only a
+boolean placement flag and keeps temporary UI state at its startup defaults.
+Only the main window writes this storage; auxiliary windows can read it but
+their temporary UI changes cannot overwrite the main window's saved choice.
+The flag is app-wide, stored under `ui-store`, and synchronously hydrated before
+the workspace renders. `PitchPanel` reads it to restore the embedded layout when
+a project opens. Successful detaching saves `false`; opening failures restore
+the previous placement. See [Code Window](./code-window.md#window-placement-and-closing).
 
 ### `useProjectStore` (`src/shared/stores/projectStore.ts`)
 

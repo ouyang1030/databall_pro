@@ -1,6 +1,6 @@
 ---
 title: 'The Timeline'
-description: 'Annotation tracks, zooming, and drag-to-edit interactions on the timeline.'
+description: 'Annotation tracks, frame-range editing, and previewing and saving a tag replacement.'
 ---
 
 <!-- TODO(screenshot): Timeline with several annotation tracks and a selected clip -->
@@ -24,3 +24,27 @@ description: 'Annotation tracks, zooming, and drag-to-edit interactions on the t
 - Click on the timeline to jump to a specific frame
 - Drag annotation clips to adjust their time range
 - Click an annotation clip to select it and view it in the Details Panel
+
+## Change a label's tag
+
+1. Select a completed timeline label in Code Window **Use** mode.
+2. Click the swap icon immediately left of the zoom controls. Hover or focus it
+   to see **Change tag**. If needed, the Code Window opens in the workspace.
+3. Click a Code Window tag or press its shortcut. You can choose repeatedly;
+   the label previews the last choice with an unsaved indicator.
+4. Click the same swap icon again or press **Enter** to save. Press **Esc** to cancel instead.
+
+The label keeps its ID, frame range, notes and clip. Its track changes after
+saving, with the selection retained. The saved change is one Undo step. Choosing
+the original tag, or saving without a choice, closes the mode without a change.
+While choosing, finish or cancel before selecting another label; dragging,
+resizing, deletion and annotation Undo are suspended. Entering layout Edit mode
+or closing Code Window cancels an unsaved choice. Recording resumes afterwards.
+The standalone Code Window supports the same clicks and shortcuts; if it shows
+**Connecting to the main window**, wait for connection or click **Retry**.
+
+If saving fails, the unsaved choice remains available. Follow the displayed
+message to retry, choose a tag again, or cancel and reselect the label. Text
+fields, dialogs and the
+command palette keep their keyboard controls; use plain Enter outside these
+controls to save the replacement.

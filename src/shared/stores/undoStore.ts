@@ -1,6 +1,9 @@
 import { create } from 'zustand'
 import { devtools } from 'zustand/middleware'
+import { useAnnotationRetagStore } from './annotationRetagStore'
 import { logger } from '@/lib/logger'
+
+let historyEpoch = 0
 
 export interface Command {
   id: string
@@ -14,6 +17,7 @@ interface UndoState {
   future: Command[]
   canUndo: boolean
   canRedo: boolean
+  isExecuting: boolean
 }
 
 interface UndoActions {
@@ -30,6 +34,7 @@ export const useUndoStore = create<UndoState & UndoActions>()(
       future: [],
       canUndo: false,
       canRedo: false,
+      isExecuting: false,
 
       pushCommand: command => {
         set(state => {
@@ -50,58 +55,75 @@ export const useUndoStore = create<UndoState & UndoActions>()(
       },
 
       undo: async () => {
-        const { past, future } = get()
+        if (get().isExecuting || useAnnotationRetagStore.getState().session)
+          return
+        const { past } = get()
+        const epoch = historyEpoch
         if (past.length === 0) return
 
         const command = past[past.length - 1]
         if (!command) return
 
-        const newPast = past.slice(0, -1)
-
+        set({ isExecuting: true })
         try {
           logger.info('Undoing command', {
             id: command.id,
             desc: command.description,
           })
           await command.undo()
-          set({
-            past: newPast,
-            future: [command, ...future],
-            canUndo: newPast.length > 0,
-            canRedo: true,
+          if (historyEpoch !== epoch) return
+          set(state => {
+            const newPast = state.past.filter(item => item !== command)
+            return {
+              past: newPast,
+              future: [command, ...state.future],
+              canUndo: newPast.length > 0,
+              canRedo: true,
+            }
           })
         } catch (error) {
           logger.error('Failed to undo command', { error, command })
+        } finally {
+          set({ isExecuting: false })
         }
       },
 
       redo: async () => {
-        const { past, future } = get()
+        if (get().isExecuting || useAnnotationRetagStore.getState().session)
+          return
+        const { future } = get()
+        const epoch = historyEpoch
         if (future.length === 0) return
 
         const command = future[0]
         if (!command) return
 
-        const newFuture = future.slice(1)
-
+        set({ isExecuting: true })
         try {
           logger.info('Redoing command', {
             id: command.id,
             desc: command.description,
           })
           await command.execute()
-          set({
-            past: [...past, command],
-            future: newFuture,
-            canUndo: true,
-            canRedo: newFuture.length > 0,
+          if (historyEpoch !== epoch) return
+          set(state => {
+            const newFuture = state.future.filter(item => item !== command)
+            return {
+              past: [...state.past, command].slice(-50),
+              future: newFuture,
+              canUndo: true,
+              canRedo: newFuture.length > 0,
+            }
           })
         } catch (error) {
           logger.error('Failed to redo command', { error, command })
+        } finally {
+          set({ isExecuting: false })
         }
       },
 
       clear: () => {
+        historyEpoch++
         set({ past: [], future: [], canUndo: false, canRedo: false })
       },
     }),

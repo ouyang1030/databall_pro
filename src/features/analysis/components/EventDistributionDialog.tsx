@@ -3,11 +3,11 @@ import { useTranslation } from 'react-i18next'
 import { Target, AlertCircle, Loader2 } from 'lucide-react'
 import {
   Dialog,
-  DialogContent,
   DialogDescription,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { AdaptiveDialogContent } from '@/shared/components/AdaptiveDialog'
 import { Label } from '@/components/ui/label'
 import {
   Select,
@@ -265,22 +265,26 @@ export function EventDistributionDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[850px] max-h-[90vh] overflow-y-auto flex flex-col bg-workspace border-border text-foreground">
-        <DialogHeader>
-          <div className="flex items-center justify-between">
-            <DialogTitle className="flex items-center gap-2">
-              <Target className="h-5 w-5 text-muted-foreground" />
-              {t('analysis.eventDistribution.title', 'Event Distribution')}
-            </DialogTitle>
-          </div>
-          <DialogDescription className="text-muted-foreground text-xs mt-1">
-            {t(
-              'analysis.eventDistribution.description',
-              'Visualize the spatial distribution and frequency counts of primary tracking events across teams.'
-            )}
-          </DialogDescription>
-        </DialogHeader>
-
+      <AdaptiveDialogContent
+        preferredWidth={850}
+        className="bg-workspace border-border text-foreground"
+        header={
+          <DialogHeader>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <DialogTitle className="flex items-center gap-2">
+                <Target className="h-5 w-5 text-muted-foreground" />
+                {t('analysis.eventDistribution.title', 'Event Distribution')}
+              </DialogTitle>
+            </div>
+            <DialogDescription className="text-muted-foreground text-xs mt-1">
+              {t(
+                'analysis.eventDistribution.description',
+                'Visualize the spatial distribution and frequency counts of primary tracking events across teams.'
+              )}
+            </DialogDescription>
+          </DialogHeader>
+        }
+      >
         {isLoading ? (
           <div className="flex flex-col items-center justify-center py-20 text-muted-foreground gap-2">
             <Loader2 className="h-6 w-6 animate-spin" />
@@ -304,8 +308,8 @@ export function EventDistributionDialog({
         ) : (
           <div className="flex-1 flex flex-col gap-6 mt-2">
             {/* Top Toolbar / Filters */}
-            <div className="grid grid-cols-4 gap-3 bg-panel/40 p-3 rounded-lg border border-border">
-              <div className="space-y-1">
+            <div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] gap-3 bg-panel/40 p-3 rounded-lg border border-border">
+              <div className="min-w-0 space-y-1">
                 <Label className="text-xs text-foreground-subtle">
                   {t('analysis.eventDistribution.team', 'Team')}
                 </Label>
@@ -332,12 +336,12 @@ export function EventDistributionDialog({
             </div>
 
             {/* Event Counts / Frequency Row */}
-            <div className="grid grid-cols-4 gap-4 px-1">
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,8rem),1fr))] gap-4 px-1">
               {(['pass', 'shot', 'dribble', 'tackle'] as EventType[]).map(
                 type => (
                   <div
                     key={type}
-                    className="bg-panel/20 border border-border p-2.5 rounded-lg flex items-center justify-between"
+                    className="bg-panel/20 border border-border p-2.5 rounded-lg flex flex-wrap items-center justify-between gap-3"
                   >
                     <div className="flex items-center gap-2">
                       <span
@@ -564,7 +568,7 @@ export function EventDistributionDialog({
             </div>
 
             {/* Interactive Legends below Pitch */}
-            <div className="flex items-center justify-center gap-8 py-2">
+            <div className="flex flex-wrap items-center justify-center gap-x-8 gap-y-3 py-2">
               {(['pass', 'shot', 'dribble', 'tackle'] as EventType[]).map(
                 type => {
                   const active = visibleEvents[type]
@@ -598,7 +602,7 @@ export function EventDistributionDialog({
             </div>
           </div>
         )}
-      </DialogContent>
+      </AdaptiveDialogContent>
     </Dialog>
   )
 }

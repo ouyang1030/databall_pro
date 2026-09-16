@@ -16,7 +16,7 @@ describe('Kappa Calculation', () => {
     expect(result.agreement).toBe(1)
   })
 
-  it('calculates negative kappa for complete disagreement', () => {
+  it('calculates zero kappa when the raters use different constant labels', () => {
     // A always labels frames with "LabelA"
     // B always labels frames with "LabelB"
     // CSV: Frame,Timestamp,Category,Subcategory,Label,Notes
@@ -30,8 +30,8 @@ describe('Kappa Calculation', () => {
     const result = calculateKappa(csvA, csvB)
     // Agreement = 0 (no matches - A vs B for both frames)
     expect(result.agreement).toBe(0)
-    // Kappa will be negative or NaN when Pe >= 1; check it's a number
-    expect(typeof result.kappa).toBe('number')
+    expect(result.expected).toBe(0)
+    expect(result.kappa).toBe(0)
   })
 
   it('handles partial overlapping frames (Sparse Data)', () => {
@@ -128,5 +128,159 @@ describe('parseCsvLine', () => {
       'A',
       '',
     ])
+  })
+})
+
+describe('Confusion matrix', () => {
+  const csv = (rows: [number, string][]) =>
+    [
+      CSV_HEADER,
+      ...rows.map(([frame, label]) =>
+        [frame, frame / 25, 'Cat', 'Sub', JSON.stringify(label), ''].join(',')
+      ),
+    ].join('\n')
+
+  it('counts an asymmetric matrix with A on rows and B on columns', () => {
+    // Three A/A, two A/B, one B/A and four B/B observations.
+    const a = ['A', 'A', 'A', 'A', 'A', 'B', 'B', 'B', 'B', 'B']
+    const b = ['A', 'A', 'A', 'B', 'B', 'A', 'B', 'B', 'B', 'B']
+    const result = calculateKappa(
+      csv(a.map((label, frame) => [frame, label])),
+      csv(b.map((label, frame) => [frame, label]))
+    )
+
+    expect(result.matrix.A?.A).toBe(3)
+    expect(result.matrix.A?.B).toBe(2)
+    expect(result.matrix.B?.A).toBe(1)
+    expect(result.matrix.B?.B).toBe(4)
+    expect(result.totalFrames).toBe(10)
+    expect(result.conflicts).toBe(3)
+    expect(result.agreement).toBeCloseTo(0.7)
+    expect(result.expected).toBeCloseTo(0.5)
+    expect(result.kappa).toBeCloseTo(0.4)
+  })
+
+  it('uses one background category for empty, whitespace and missing frames', () => {
+    const result = calculateKappa(
+      csv([
+        [1, 'A'],
+        [2, ' A '],
+        [3, 'B'],
+        [4, 'B'],
+        [5, '   '],
+      ]),
+      csv([
+        [1, 'B'],
+        [2, 'A'],
+        [3, 'B'],
+        [4, ''],
+        [6, 'A'],
+      ])
+    )
+
+    expect(result.labels).toEqual(['A', 'B', 'No Annotation'])
+    expect(result.matrix).toEqual({
+      A: { A: 1, B: 1, 'No Annotation': 0 },
+      B: { A: 0, B: 1, 'No Annotation': 1 },
+      'No Annotation': { A: 1, B: 0, 'No Annotation': 1 },
+    })
+    expect(result.totalFrames).toBe(6)
+    expect(result.agreement).toBeCloseTo(0.5)
+    expect(result.kappa).toBeCloseTo(0.25)
+  })
+
+  it.each(['__proto__', 'constructor', 'toString', 'hasOwnProperty'])(
+    'counts the literal annotation label %s on both axes',
+    label => {
+      const result = calculateKappa(
+        csv([
+          [1, label],
+          [2, 'Pass'],
+          [3, label],
+          [4, 'Pass'],
+        ]),
+        csv([
+          [1, 'Pass'],
+          [2, label],
+          [3, label],
+          [4, 'Pass'],
+        ])
+      )
+
+      expect(result.matrix[label]?.[label]).toBe(1)
+      expect(result.matrix[label]?.Pass).toBe(1)
+      expect(result.matrix.Pass?.[label]).toBe(1)
+      expect(result.matrix.Pass?.Pass).toBe(1)
+      expect(result.totalFrames).toBe(4)
+      expect(result.conflicts).toBe(2)
+      expect(result.kappa).toBe(0)
+      expect(
+        Object.values(result.matrix)
+          .flatMap(Object.values)
+          .reduce((a, b) => a + b, 0)
+      ).toBe(4)
+    }
+  )
+
+  it('transposes counts when the raters are swapped', () => {
+    const a = csv([
+      [1, 'Pass'],
+      [2, 'Shot'],
+      [3, 'Pass'],
+    ])
+    const b = csv([
+      [1, 'Shot'],
+      [2, 'Shot'],
+      [4, 'Tackle'],
+    ])
+    const forward = calculateKappa(a, b)
+    const reverse = calculateKappa(b, a)
+
+    expect(reverse.labels).toEqual(forward.labels)
+    for (const row of forward.labels) {
+      for (const column of forward.labels) {
+        expect(forward.matrix[row]?.[column]).toBe(
+          reverse.matrix[column]?.[row]
+        )
+      }
+    }
+    expect(reverse.kappa).toBeCloseTo(forward.kappa)
+  })
+
+  it.each(['A', 'B'])(
+    'counts missing annotations when rater %s has no rows',
+    emptyRater => {
+      const annotated = csv([
+        [1, 'Pass'],
+        [2, 'Shot'],
+      ])
+      const result = calculateKappa(
+        emptyRater === 'A' ? CSV_HEADER : annotated,
+        emptyRater === 'B' ? CSV_HEADER : annotated
+      )
+
+      expect(result.totalFrames).toBe(2)
+      expect(result.conflicts).toBe(2)
+      expect(result.agreement).toBe(0)
+      expect(result.expected).toBe(0)
+      expect(result.kappa).toBe(0)
+      for (const label of ['Pass', 'Shot']) {
+        expect(
+          emptyRater === 'A'
+            ? result.matrix['No Annotation']?.[label]
+            : result.matrix[label]?.['No Annotation']
+        ).toBe(1)
+      }
+    }
+  )
+
+  it('returns no observations when both raters have no rows', () => {
+    const result = calculateKappa(CSV_HEADER, CSV_HEADER)
+
+    expect(result.totalFrames).toBe(0)
+    expect(result.conflicts).toBe(0)
+    expect(result.labels).toEqual([])
+    expect(result.matrix).toEqual({})
+    expect(result.kappa).toBe(0)
   })
 })

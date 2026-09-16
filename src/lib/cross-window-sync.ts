@@ -6,6 +6,7 @@
  */
 import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { logger } from './logger'
+import type { RetagSession } from '@/shared/stores/annotationRetagStore'
 
 const PLAYBACK_SYNC_EVENT = 'cross:playback-sync'
 const TOGGLE_PLAYBACK_EVENT = 'cross:toggle-playback'
@@ -118,9 +119,9 @@ export function onLayoutChanged(
 }
 
 /** Code Window: request main window to embed/un-embed it into the pitch panel */
-export function emitEmbedCodeWindow(embed: boolean): void {
+export function emitEmbedCodeWindow(embed: boolean): Promise<void> {
   logEmit(EMBED_CODE_WINDOW_EVENT, { embed })
-  emit(EMBED_CODE_WINDOW_EVENT, { embed })
+  return emit(EMBED_CODE_WINDOW_EVENT, { embed })
 }
 
 /** Main window: listen for embed requests from Code Window */
@@ -202,4 +203,63 @@ export function onLanguageChanged(
       callback(event.payload.language)
     }
   })
+}
+
+export interface CodeWindowSnapshot {
+  authorityId: string
+  clientId: string | null
+  authorityStartedAt: number
+  revision: number
+  sequence: number
+  connected: boolean
+  projectId: string | null
+  projectDir: string | null
+  session: RetagSession | null
+  error: string | null
+  isEditMode: boolean
+  pendingButtonId: string | null
+  pendingAnnotationId: string | null
+}
+
+export type CodeWindowRequest = {
+  id: string
+  clientId: string
+  sourceWindow: 'code-window'
+  authorityId: string | null
+  revision: number
+  sessionId: string | null
+  projectId: string | null
+} & CodeWindowAction
+
+export type CodeWindowAction =
+  | { kind: 'tag'; buttonId: string }
+  | { kind: 'edit'; isEditMode: boolean }
+  | { kind: 'commit' | 'cancel' | 'snapshot' | 'ready' | 'closed' }
+
+export function emitCodeWindowSnapshot(
+  payload: CodeWindowSnapshot
+): Promise<void> {
+  return emit('cross:code-window-state', payload)
+}
+
+export function onCodeWindowSnapshot(
+  callback: (payload: CodeWindowSnapshot) => void
+): Promise<UnlistenFn> {
+  return listen<CodeWindowSnapshot>('cross:code-window-state', event =>
+    callback(event.payload)
+  )
+}
+
+export function emitCodeWindowRequest(
+  payload: CodeWindowRequest
+): Promise<void> {
+  return emit('cross:code-window-request', payload)
+}
+
+export function onCodeWindowRequest(
+  callback: (payload: CodeWindowRequest) => void
+): Promise<UnlistenFn> {
+  return listen<CodeWindowRequest>('cross:code-window-request', event =>
+    callback(event.payload)
+  )
 }

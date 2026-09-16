@@ -1,3 +1,5 @@
+import { useAnnotationRetagStore } from '@/shared/stores/annotationRetagStore'
+import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
 /**
  * VideoPanel Component
  *
@@ -337,7 +339,10 @@ export function VideoPanel() {
     const handleKeyDown = (e: KeyboardEvent) => {
       // Ignore if typing in an input
       if (
-        ['INPUT', 'TEXTAREA'].includes((e.target as HTMLElement).tagName) ||
+        ['INPUT', 'TEXTAREA', 'SELECT'].includes(
+          (e.target as HTMLElement).tagName
+        ) ||
+        (e.target instanceof HTMLElement && e.target.isContentEditable) ||
         (e.target as HTMLElement).closest('[role="dialog"]')
       ) {
         return
@@ -353,11 +358,21 @@ export function VideoPanel() {
       // which is exactly the frame in which the palette is opening.
       if (
         useUIStore.getState().commandPaletteOpen ||
-        document.querySelector('[role="dialog"][data-state="open"]')
+        document.querySelector(
+          '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]'
+        )
       ) {
         return
       }
 
+      const boundTag =
+        useCodeWindowStore.getState().shortcuts[e.key.toLowerCase()]
+      if (
+        useAnnotationRetagStore.getState().session &&
+        boundTag &&
+        boundTag.buttonType !== 'text'
+      )
+        return
       switch (e.code) {
         case 'Space':
         case 'KeyK':

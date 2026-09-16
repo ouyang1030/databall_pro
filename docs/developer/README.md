@@ -4,44 +4,44 @@ Technical documentation for building and extending Databallpro — a Tauri-based
 
 ## Architecture & Patterns
 
-| Document                                      | Description                                             |
-| --------------------------------------------- | ------------------------------------------------------- |
-| [Architecture Guide](./architecture-guide.md) | High-level overview, mental models, system architecture |
-| [Rust Architecture](./rust-architecture.md)   | Rust module organization and patterns                   |
-| [State Management](./state-management.md)     | Three-layer state onion, Zustand stores catalog         |
-| [Error Handling](./error-handling.md)         | Error propagation, user feedback, retry patterns        |
+| Document                                      | Description                                                        |
+| --------------------------------------------- | ------------------------------------------------------------------ |
+| [Architecture Guide](./architecture-guide.md) | High-level overview, mental models, system architecture            |
+| [Rust Architecture](./rust-architecture.md)   | Rust module organization and patterns                              |
+| [State Management](./state-management.md)     | Shared/persistent Zustand state, preferences Query, stores catalog |
+| [Error Handling](./error-handling.md)         | Error propagation, user feedback, retry patterns                   |
 
 ## Core Systems
 
-| Document                                      | Description                                     |
-| --------------------------------------------- | ----------------------------------------------- |
-| [Command System](./command-system.md)         | Unified action dispatch, command registration   |
-| [Keyboard Shortcuts](./keyboard-shortcuts.md) | Global shortcut handling, platform modifiers    |
-| [Menus](./menus.md)                           | Native menu building with i18n                  |
-| [Cross-Window Sync](./cross-window-sync.md)   | Multi-window event system (Main ↔ Code Window)  |
-| [Tauri Commands](./tauri-commands.md)         | Type-safe Rust-TypeScript bridge (tauri-specta) |
-| [Tauri Plugins](./tauri-plugins.md)           | Plugin usage and configuration                  |
+| Document                                      | Description                                              |
+| --------------------------------------------- | -------------------------------------------------------- |
+| [Command System](./command-system.md)         | Unified action dispatch, command registration            |
+| [Keyboard Shortcuts](./keyboard-shortcuts.md) | Global shortcuts, layout/annotation ownership, Enter/Esc |
+| [Menus](./menus.md)                           | Native menu building with i18n                           |
+| [Cross-Window Sync](./cross-window-sync.md)   | Multi-window event system (Main ↔ Code Window)           |
+| [Tauri Commands](./tauri-commands.md)         | Type-safe Rust-TypeScript bridge (tauri-specta)          |
+| [Tauri Plugins](./tauri-plugins.md)           | Plugin usage and configuration                           |
 
 ## Feature Systems
 
-| Document                                      | Description                                              |
-| --------------------------------------------- | -------------------------------------------------------- |
-| [Code Window](./code-window.md)               | Button-based annotation window, unified data model       |
-| [Export System](./export-system.md)           | Fused data export, annotations-only export, CSV/JSON     |
-| [Telestration VFX](./telestration-vfx.md)     | Effect system: tool descriptors, drawers, follow, schema |
-| [Telestration Holds](./telestration-holds.md) | Freeze-frame inserts: two-clock model, hold-aware export |
-| [FFmpeg Runtime](./ffmpeg-runtime.md)         | Runtime ownership, capabilities, encoder fallback        |
-| [Tracking Data](./tracking-data.md)           | Provider import, Pitch projection/labels, sync, DuckDB   |
-| [Quick Panes](./quick-panes.md)               | Multi-window quick entry pattern                         |
+| Document                                      | Description                                                         |
+| --------------------------------------------- | ------------------------------------------------------------------- |
+| [Code Window](./code-window.md)               | Annotation buttons, timeline tag replacement, placement and closing |
+| [Export System](./export-system.md)           | Fused data export, annotations-only export, CSV/JSON                |
+| [Telestration VFX](./telestration-vfx.md)     | Effect system: tool descriptors, drawers, follow, schema            |
+| [Telestration Holds](./telestration-holds.md) | Freeze-frame inserts: two-clock model, hold-aware export            |
+| [FFmpeg Runtime](./ffmpeg-runtime.md)         | Runtime ownership, capabilities, encoder fallback                   |
+| [Tracking Data](./tracking-data.md)           | Provider import, Pitch projection/labels, sync, DuckDB              |
+| [Quick Panes](./quick-panes.md)               | Multi-window quick entry pattern                                    |
 
 ## UI & UX
 
-| Document                                   | Description                                 |
-| ------------------------------------------ | ------------------------------------------- |
-| [UI Patterns](./ui-patterns.md)            | CSS architecture, shadcn/ui components      |
-| [Internationalization](./i18n-patterns.md) | Translation system, RTL support             |
-| [Notifications](./notifications.md)        | Toast and native notifications              |
-| [Cross-Platform](./cross-platform.md)      | Platform detection, OS-specific adaptations |
+| Document                                   | Description                                           |
+| ------------------------------------------ | ----------------------------------------------------- |
+| [UI Patterns](./ui-patterns.md)            | CSS architecture, shadcn/ui components                |
+| [Internationalization](./i18n-patterns.md) | Eight application languages, help-center locales, RTL |
+| [Notifications](./notifications.md)        | Toast and native notifications                        |
+| [Cross-Platform](./cross-platform.md)      | Platform detection, OS-specific adaptations           |
 
 ## Data & Storage
 

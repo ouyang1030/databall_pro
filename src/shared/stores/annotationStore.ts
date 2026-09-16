@@ -5,8 +5,31 @@ import type {
   Annotation,
   CreateAnnotation,
   UpdateAnnotation,
+  RetagAnnotation,
+  RetagAnnotationResult,
 } from '@/lib/bindings'
 import { logger } from '@/lib/logger'
+import { useProjectStore } from './projectStore'
+import {
+  annotationTag,
+  tagName,
+} from '@/features/annotation/utils/annotationTag'
+import i18n from '@/i18n/config'
+
+let mutationRevision = 0
+let loadRequest = 0
+
+function currentProjectGuard() {
+  const { currentProject, projectEpoch } = useProjectStore.getState()
+  return () => {
+    const current = useProjectStore.getState()
+    return (
+      current.projectEpoch === projectEpoch &&
+      current.currentProject?.projectDir === currentProject?.projectDir &&
+      current.currentProject?.id === currentProject?.id
+    )
+  }
+}
 
 interface AnnotationState {
   annotations: Annotation[]
@@ -22,17 +45,22 @@ interface AnnotationActions {
     input: CreateAnnotation,
     skipUndo?: boolean,
     skipContinuity?: boolean
-  ) => Promise<void>
+  ) => Promise<Annotation | null>
   updateAnnotation: (
     projectPath: string,
     input: UpdateAnnotation,
     skipUndo?: boolean
-  ) => Promise<void>
+  ) => Promise<Annotation | null>
   deleteAnnotation: (
     projectPath: string,
     annotationId: string,
     skipUndo?: boolean
-  ) => Promise<void>
+  ) => Promise<boolean>
+  retagAnnotation: (
+    projectPath: string,
+    input: RetagAnnotation,
+    skipUndo?: boolean
+  ) => Promise<RetagAnnotationResult & { commandId: string | null }>
   selectAnnotation: (id: string | null) => void
   clearAnnotations: () => void
   generateClipForAnnotation: (
@@ -55,16 +83,29 @@ export const useAnnotationStore = create<AnnotationState & AnnotationActions>()(
       error: null,
 
       clearAnnotations: () => {
-        set({ annotations: [], selectedAnnotationId: null, error: null })
+        mutationRevision++
+        loadRequest++
+        set({
+          annotations: [],
+          selectedAnnotationId: null,
+          error: null,
+          isLoading: false,
+        })
       },
 
       loadAnnotations: async (projectPath, projectId) => {
+        const request = ++loadRequest
+        const revision = mutationRevision
+        const isCurrent = currentProjectGuard()
         set({ isLoading: true, error: null })
         try {
           const result = await commands.getProjectAnnotations(
             projectPath,
             projectId
           )
+          if (!isCurrent() || request !== loadRequest) return
+          if (revision !== mutationRevision)
+            return await get().loadAnnotations(projectPath, projectId)
           if (result.status === 'ok') {
             set({ annotations: result.data })
             logger.info('Annotations loaded', { count: result.data.length })
@@ -73,10 +114,11 @@ export const useAnnotationStore = create<AnnotationState & AnnotationActions>()(
             logger.error('Failed to load annotations', { error: result.error })
           }
         } catch (e) {
+          if (!isCurrent() || request !== loadRequest) return
           set({ error: 'Unexpected error loading annotations' })
           logger.error('Unexpected error loading annotations', { error: e })
         } finally {
-          set({ isLoading: false })
+          if (isCurrent() && request === loadRequest) set({ isLoading: false })
         }
       },
 
@@ -86,6 +128,7 @@ export const useAnnotationStore = create<AnnotationState & AnnotationActions>()(
         skipUndo = false,
         skipContinuity = false
       ) => {
+        const isCurrent = currentProjectGuard()
         set({ error: null })
         try {
           // Calculate endFrame if not provided (Continuity Logic)
@@ -109,6 +152,7 @@ export const useAnnotationStore = create<AnnotationState & AnnotationActions>()(
             projectPath,
             finalInput
           )
+          if (!isCurrent()) return null
           if (result.status === 'ok') {
             const newAnnotation = result.data
 
@@ -141,6 +185,8 @@ export const useAnnotationStore = create<AnnotationState & AnnotationActions>()(
               }
             }
 
+            if (!isCurrent()) return null
+            mutationRevision++
             set(state => ({
               annotations: [...state.annotations, newAnnotation],
               selectedAnnotationId: newAnnotation.id,
@@ -154,39 +200,48 @@ export const useAnnotationStore = create<AnnotationState & AnnotationActions>()(
               const { pushCommand } = await import('./undoStore').then(m =>
                 m.useUndoStore.getState()
               )
+              if (!isCurrent()) return null
               pushCommand({
                 id: `create-${newAnnotation.id}`,
                 description: `Add ${newAnnotation.label}`,
                 execute: async () => {
-                  await get().addAnnotation(
+                  const created = await get().addAnnotation(
                     projectPath,
                     { ...input, id: newAnnotation.id },
-                    true
+                    true,
+                    skipContinuity
                   )
+                  if (!created) throw new Error('Annotation recreation failed')
                 },
                 undo: async () => {
-                  await get().deleteAnnotation(
+                  const deleted = await get().deleteAnnotation(
                     projectPath,
                     newAnnotation.id,
                     true
                   )
+                  if (!deleted) throw new Error('Annotation deletion failed')
                   // Note: We aren't reverting the previous annotation's endFrame here.
                   // That would require a complex transaction-like undo.
                   // For now accepting this limitation.
                 },
               })
             }
+            return newAnnotation
           } else {
             set({ error: result.error.message })
             logger.error('Failed to create annotation', { error: result.error })
           }
         } catch (e) {
+          if (!isCurrent()) return null
           set({ error: 'Unexpected error creating annotation' })
           logger.error('Unexpected error creating annotation', { error: e })
         }
+        return null
       },
 
       updateAnnotation: async (projectPath, input, skipUndo = false) => {
+        const isCurrent = currentProjectGuard()
+        set({ error: null })
         try {
           // Fetch previous state for undo
           const prevAnnotation = get().annotations.find(a => a.id === input.id)
@@ -194,12 +249,14 @@ export const useAnnotationStore = create<AnnotationState & AnnotationActions>()(
             logger.warn('Update failed: Annotation not found in store', {
               id: input.id,
             })
-            return
+            return null
           }
 
           const result = await commands.updateAnnotation(projectPath, input)
+          if (!isCurrent()) return null
           if (result.status === 'ok') {
             const updated = result.data
+            mutationRevision++
             set(state => ({
               annotations: state.annotations.map(a =>
                 a.id === updated.id ? updated : a
@@ -211,11 +268,17 @@ export const useAnnotationStore = create<AnnotationState & AnnotationActions>()(
               const { pushCommand } = await import('./undoStore').then(m =>
                 m.useUndoStore.getState()
               )
+              if (!isCurrent()) return null
               pushCommand({
                 id: `update-${updated.id}-${Date.now()}`,
                 description: `Update ${updated.label}`,
                 execute: async () => {
-                  await get().updateAnnotation(projectPath, input, true)
+                  const updated = await get().updateAnnotation(
+                    projectPath,
+                    input,
+                    true
+                  )
+                  if (!updated) throw new Error('Annotation update failed')
                 },
                 undo: async () => {
                   // Revert to previous state
@@ -232,21 +295,31 @@ export const useAnnotationStore = create<AnnotationState & AnnotationActions>()(
                     label: prevAnnotation.label,
                     notes: prevAnnotation.notes,
                   }
-                  await get().updateAnnotation(projectPath, restoreInput, true)
+                  const restored = await get().updateAnnotation(
+                    projectPath,
+                    restoreInput,
+                    true
+                  )
+                  if (!restored)
+                    throw new Error('Annotation restoration failed')
                 },
               })
             }
+            return updated
           } else {
             set({ error: result.error.message })
             logger.error('Failed to update annotation', { error: result.error })
           }
         } catch (e) {
+          if (!isCurrent()) return null
           set({ error: 'Unexpected error updating annotation' })
           logger.error('Unexpected error updating annotation', { error: e })
         }
+        return null
       },
 
       deleteAnnotation: async (projectPath, annotationId, skipUndo = false) => {
+        const isCurrent = currentProjectGuard()
         set({ isLoading: true, error: null })
         try {
           // Get annotation before deleting for Undo
@@ -257,14 +330,16 @@ export const useAnnotationStore = create<AnnotationState & AnnotationActions>()(
             logger.warn('Delete failed: Annotation local state missing', {
               id: annotationId,
             })
-            return
+            return false
           }
 
           const result = await commands.deleteAnnotation(
             projectPath,
             annotationId
           )
+          if (!isCurrent()) return false
           if (result.status === 'ok') {
+            mutationRevision++
             set(state => ({
               annotations: state.annotations.filter(a => a.id !== annotationId),
               selectedAnnotationId:
@@ -278,15 +353,21 @@ export const useAnnotationStore = create<AnnotationState & AnnotationActions>()(
               const { pushCommand } = await import('./undoStore').then(m =>
                 m.useUndoStore.getState()
               )
+              if (!isCurrent()) return false
               pushCommand({
                 id: `delete-${annotationId}`,
                 description: `Delete ${noteToDelete.label}`,
                 execute: async () => {
-                  await get().deleteAnnotation(projectPath, annotationId, true)
+                  const deleted = await get().deleteAnnotation(
+                    projectPath,
+                    annotationId,
+                    true
+                  )
+                  if (!deleted) throw new Error('Annotation deletion failed')
                 },
                 undo: async () => {
                   // Re-create
-                  await get().addAnnotation(
+                  const restored = await get().addAnnotation(
                     projectPath,
                     {
                       id: noteToDelete.id,
@@ -303,18 +384,91 @@ export const useAnnotationStore = create<AnnotationState & AnnotationActions>()(
                     },
                     true
                   )
+                  if (!restored) throw new Error('Annotation recreation failed')
                 },
               })
             }
+            return true
           } else {
             set({ error: result.error.message })
           }
         } catch (e) {
+          if (!isCurrent()) return false
           set({ error: 'Unexpected error deleting annotation' })
           logger.error('Unexpected error deleting annotation', { error: e })
         } finally {
-          set({ isLoading: false })
+          if (isCurrent()) set({ isLoading: false })
         }
+        return false
+      },
+
+      retagAnnotation: async (projectPath, input, skipUndo = false) => {
+        const projectEpoch = useProjectStore.getState().projectEpoch
+        const inProject = () => {
+          const project = useProjectStore.getState().currentProject
+          return (
+            useProjectStore.getState().projectEpoch === projectEpoch &&
+            project?.id === input.projectId &&
+            project.projectDir === projectPath
+          )
+        }
+        if (!inProject())
+          throw new Error(i18n.t('timeline.retag.projectChanged'))
+        const result = await commands
+          .retagAnnotation(projectPath, input)
+          .catch(error => {
+            logger.error('Tag replacement command unavailable', { error })
+            throw new Error(i18n.t('timeline.retag.failed'))
+          })
+        if (result.status === 'error') {
+          logger.error('Tag replacement failed', { error: result.error })
+          const key =
+            result.error.type === 'Validation'
+              ? 'timeline.retag.conflict'
+              : result.error.type === 'NotFound'
+                ? 'timeline.retag.missing'
+                : 'timeline.retag.failed'
+          throw new Error(i18n.t(key))
+        }
+        if (!inProject())
+          throw new Error(i18n.t('timeline.retag.projectChanged'))
+        const { annotation, previousTag, changed } = result.data
+        if (changed) mutationRevision++
+        set(state => ({
+          annotations: state.annotations.map(a =>
+            a.id === annotation.id ? annotation : a
+          ),
+          error: null,
+        }))
+        let commandId: string | null = null
+        if (changed && !skipUndo) {
+          const { useUndoStore } = await import('./undoStore')
+          if (!inProject())
+            throw new Error(i18n.t('timeline.retag.projectChanged'))
+          const nextTag = annotationTag(annotation)
+          commandId = `retag-${annotation.id}-${crypto.randomUUID()}`
+          useUndoStore.getState().pushCommand({
+            id: commandId,
+            description: i18n.t('timeline.retag.undoDescription', {
+              tag: tagName(nextTag),
+            }),
+            undo: async () => {
+              await get().retagAnnotation(
+                projectPath,
+                { ...input, expectedTag: nextTag, tag: previousTag },
+                true
+              )
+            },
+            execute: async () => {
+              await get().retagAnnotation(
+                projectPath,
+                { ...input, expectedTag: previousTag, tag: nextTag },
+                true
+              )
+            },
+          })
+        }
+        return { ...result.data, commandId }
       },
 
       selectAnnotation: id => {
@@ -359,6 +513,7 @@ export const useAnnotationStore = create<AnnotationState & AnnotationActions>()(
             )
 
             // Update local state
+            mutationRevision++
             set(state => ({
               annotations: state.annotations.map(a =>
                 a.id === annotationId ? { ...a, clipPath } : a

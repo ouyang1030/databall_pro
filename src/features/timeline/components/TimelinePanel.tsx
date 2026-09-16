@@ -1,3 +1,5 @@
+import { TimelineRetagControl } from './TimelineRetagControl'
+import { useAnnotationRetagStore } from '@/shared/stores/annotationRetagStore'
 /**
  * TimelinePanel Component
  *
@@ -92,6 +94,21 @@ export function TimelinePanel() {
   const sidebarRef = useRef<HTMLDivElement>(null)
   const rulerRef = useRef<HTMLDivElement>(null)
   const tracksRef = useRef<HTMLDivElement>(null)
+
+  const lastRetag = useAnnotationRetagStore(state => state.lastSaved)
+  useEffect(() => {
+    if (!lastRetag || !tracksRef.current) return
+    const container = tracksRef.current
+    const clip = [
+      ...container.querySelectorAll<HTMLElement>('[data-annotation-id]'),
+    ].find(element => element.dataset.annotationId === lastRetag.annotationId)
+    if (!clip) return
+    const bounds = container.getBoundingClientRect()
+    const target = clip.getBoundingClientRect()
+    if (target.top < bounds.top) container.scrollTop -= bounds.top - target.top
+    else if (target.bottom > bounds.bottom)
+      container.scrollTop += target.bottom - bounds.bottom
+  }, [lastRetag])
 
   const handleZoomIn = () => setZoomLevel(prev => Math.min(prev * 1.5, 200))
   const handleZoomOut = () => setZoomLevel(prev => Math.max(prev / 1.5, 5))
@@ -274,6 +291,7 @@ export function TimelinePanel() {
 
   // Double-click on clip to open edit/preview dialog
   const handleClipDoubleClick = (annotation: Annotation) => {
+    if (useAnnotationRetagStore.getState().session) return
     setSelectedClipAnnotation(annotation)
     setClipPreviewOpen(true)
   }
@@ -290,8 +308,10 @@ export function TimelinePanel() {
             </span>
           )}
         </span>
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1 min-w-0">
+          <TimelineRetagControl />
           <Button
+            aria-label={t('timeline.retag.zoomOut')}
             variant="ghost"
             size="icon"
             className="h-6 w-6"
@@ -306,6 +326,7 @@ export function TimelinePanel() {
             variant="ghost"
             size="icon"
             className="h-6 w-6"
+            aria-label={t('timeline.retag.zoomIn')}
             onClick={handleZoomIn}
           >
             <ZoomIn className="h-3 w-3" />

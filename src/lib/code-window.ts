@@ -4,6 +4,9 @@ import { useUIStore } from '@/shared/stores/uiStore'
 import { logger } from './logger'
 import i18n from '@/i18n/config'
 
+let windowGeneration = 0
+let opening: Promise<void> | null = null
+
 /**
  * Open the Code Window as an independent Tauri window.
  * If already open, focuses the existing window.
@@ -11,12 +14,33 @@ import i18n from '@/i18n/config'
  * single standalone window instead of a duplicate.
  * Passes the current project directory so the child window can load project state.
  */
-export async function openCodeWindow(): Promise<void> {
+export function openCodeWindow(): Promise<void> {
+  if (opening) return opening
+  opening = openWithRollback().finally(() => {
+    opening = null
+  })
+  return opening
+}
+
+async function openWithRollback(): Promise<void> {
+  const { codeWindowEmbedded, codeWindowOpen } = useUIStore.getState()
+  try {
+    await createOrFocusCodeWindow()
+  } catch (error) {
+    useUIStore.getState().setCodeWindowEmbedded(codeWindowEmbedded)
+    useUIStore.getState().setCodeWindowOpen(codeWindowOpen)
+    throw error
+  }
+}
+
+async function createOrFocusCodeWindow(): Promise<void> {
   const wasEmbedded = useUIStore.getState().codeWindowEmbedded
   logger.info('[code-window] openCodeWindow called', {
     wasEmbedded,
     userAgent: navigator.userAgent,
   })
+
+  useUIStore.getState().setCodeWindowOpen(true)
 
   // If the code window is currently embedded, detach it rather than spawning a duplicate.
   if (wasEmbedded) {
@@ -48,6 +72,7 @@ export async function openCodeWindow(): Promise<void> {
   const baseTitle = i18n.t('codeWindow.title', { defaultValue: 'Code Window' })
   const title = project ? `${baseTitle} — ${project.name}` : baseTitle
 
+  const generation = ++windowGeneration
   const codeWindow = new WebviewWindow('code-window', {
     url,
     title,
@@ -60,12 +85,21 @@ export async function openCodeWindow(): Promise<void> {
     center: true,
     shadow: true,
   })
+  useUIStore.getState().setCodeWindowOpen(true)
 
   codeWindow.once('tauri://created', () => {
     logger.info('[code-window] window created event received')
   })
 
+  codeWindow.once('tauri://destroyed', () => {
+    if (generation === windowGeneration)
+      useUIStore.getState().setCodeWindowOpen(false)
+  })
+
   codeWindow.once('tauri://error', e => {
+    if (generation !== windowGeneration) return
+    if (wasEmbedded) useUIStore.getState().setCodeWindowEmbedded(true)
+    useUIStore.getState().setCodeWindowOpen(false)
     logger.error('[code-window] failed to create Code Window', {
       error: e.payload,
     })

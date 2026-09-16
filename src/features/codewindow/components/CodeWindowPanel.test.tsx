@@ -1,11 +1,23 @@
-import { render, screen, fireEvent, cleanup } from '@testing-library/react'
+import {
+  render,
+  renderHook,
+  screen,
+  fireEvent,
+  cleanup,
+  act,
+  waitFor,
+} from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 const {
   mockEmitTogglePlayback,
   mockEmitStepFrame,
+  mockEmitEmbed,
+  mockClose,
+  mockOpenCodeWindow,
   codeWindowState,
   projectState,
+  annotationState,
 } = vi.hoisted(() => {
   const codeWindowState: Record<string, any> = {
     layout: { version: '1.0', buttons: [] },
@@ -24,6 +36,8 @@ const {
     clearPending: vi.fn(),
     selectedButtonId: null,
     selectedButtonIds: [],
+    duplicateShortcuts: [],
+    shortcuts: {},
     deleteSelectedButtons: vi.fn(),
   }
   const projectState = {
@@ -37,17 +51,42 @@ const {
   return {
     mockEmitTogglePlayback: vi.fn(),
     mockEmitStepFrame: vi.fn(),
+    mockEmitEmbed: vi.fn().mockResolvedValue(undefined),
+    mockClose: vi.fn().mockResolvedValue(undefined),
+    mockOpenCodeWindow: vi.fn().mockResolvedValue(undefined),
     codeWindowState,
     projectState,
+    annotationState: {
+      selectedAnnotationId: 'ann-1',
+      addAnnotation: vi.fn(),
+      updateAnnotation: vi.fn(),
+      deleteAnnotation: vi.fn().mockResolvedValue(undefined),
+    },
   }
 })
 
 vi.mock('@/lib/cross-window-sync', () => ({
+  onCodeWindowSnapshot: vi.fn().mockResolvedValue(vi.fn()),
+  emitCodeWindowRequest: vi.fn().mockResolvedValue(undefined),
   onPlaybackSync: vi.fn().mockResolvedValue(vi.fn()),
   emitAnnotationChanged: vi.fn(),
   emitLayoutChanged: vi.fn(),
   emitTogglePlayback: (...args: any[]) => mockEmitTogglePlayback(...args),
   emitStepFrame: (...args: any[]) => mockEmitStepFrame(...args),
+  emitEmbedCodeWindow: (...args: any[]) => mockEmitEmbed(...args),
+}))
+
+vi.mock('@/lib/code-window', () => ({
+  openCodeWindow: (...args: any[]) => mockOpenCodeWindow(...args),
+}))
+
+vi.mock('@tauri-apps/api/window', () => ({
+  getCurrentWindow: () => ({
+    setTitle: vi.fn().mockResolvedValue(undefined),
+    setAlwaysOnTop: vi.fn().mockResolvedValue(undefined),
+    close: (...args: any[]) => mockClose(...args),
+    onCloseRequested: vi.fn().mockResolvedValue(vi.fn()),
+  }),
 }))
 
 vi.mock('@/lib/logger', () => ({
@@ -60,9 +99,6 @@ vi.mock('react-i18next', () => ({
   }),
 }))
 
-vi.mock('./CodeButton', () => ({
-  CodeButton: () => <div data-testid="code-button" />,
-}))
 vi.mock('./ButtonPropertiesPanel', () => ({
   ButtonPropertiesPanel: () => <div data-testid="properties-panel" />,
 }))
@@ -73,16 +109,16 @@ vi.mock('@/shared/stores/codeWindowStore', () => {
   return { useCodeWindowStore: fn }
 })
 
-vi.mock('@/shared/stores/projectStore', () => ({
-  useProjectStore: (selector: any) => selector(projectState),
-}))
+vi.mock('@/shared/stores/projectStore', () => {
+  const fn: any = (selector: any) => selector(projectState)
+  fn.getState = () => projectState
+  fn.subscribe = () => vi.fn()
+  return { useProjectStore: fn }
+})
 
 vi.mock('@/shared/stores/annotationStore', () => ({
   useAnnotationStore: {
-    getState: () => ({
-      addAnnotation: vi.fn(),
-      updateAnnotation: vi.fn(),
-    }),
+    getState: () => annotationState,
   },
 }))
 
@@ -106,10 +142,15 @@ vi.mock('../tacticalPhasesLayout', () => ({
 }))
 
 import { CodeWindowPanel } from './CodeWindowPanel'
+import { useAnnotationEditing } from '@/features/annotation/hooks/useAnnotationEditing'
+import { useUIStore } from '@/shared/stores/uiStore'
 
 describe('CodeWindowPanel keyboard controls', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    codeWindowState.isEditMode = false
+    codeWindowState.layout = { version: '1.0', buttons: [] }
+    codeWindowState.selectedButtonIds = []
     projectState.currentProject = {
       id: 'p1',
       name: 'Test',
@@ -120,6 +161,42 @@ describe('CodeWindowPanel keyboard controls', () => {
 
   afterEach(() => {
     cleanup()
+  })
+
+  it('sends the embed choice before closing the standalone window', async () => {
+    let finish!: () => void
+    mockEmitEmbed.mockImplementationOnce(
+      () =>
+        new Promise<void>(resolve => {
+          finish = resolve
+        })
+    )
+    render(<CodeWindowPanel />)
+    fireEvent.click(screen.getByTitle('Embed into Pitch Panel'))
+    expect(mockEmitEmbed).toHaveBeenCalledWith(true)
+    expect(mockClose).not.toHaveBeenCalled()
+    await act(async () => finish())
+    await waitFor(() => expect(mockClose).toHaveBeenCalledTimes(1))
+  })
+
+  it('keeps the standalone window available if the embed notification fails', async () => {
+    mockEmitEmbed.mockRejectedValueOnce(new Error('Transport unavailable'))
+    render(<CodeWindowPanel />)
+    await act(async () =>
+      fireEvent.click(screen.getByTitle('Embed into Pitch Panel'))
+    )
+    expect(mockClose).not.toHaveBeenCalled()
+  })
+
+  it('retains the embedding choice when detaching fails', async () => {
+    useUIStore.getState().setCodeWindowEmbedded(true)
+    mockOpenCodeWindow.mockRejectedValueOnce(new Error('Cannot open window'))
+    render(<CodeWindowPanel embedded />)
+    await act(async () =>
+      fireEvent.click(screen.getByTitle('Detach to Separate Window'))
+    )
+    expect(mockOpenCodeWindow).toHaveBeenCalledTimes(1)
+    expect(useUIStore.getState().codeWindowEmbedded).toBe(true)
   })
 
   it('emits togglePlayback on Space key', () => {
@@ -179,6 +256,85 @@ describe('CodeWindowPanel keyboard controls', () => {
       screen.getByText('Open a project to use Code Window')
     ).toBeInTheDocument()
   })
+})
+
+describe('Code Window and timeline shortcut separation', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    codeWindowState.isEditMode = true
+    codeWindowState.selectedButtonIds = []
+    codeWindowState.layout = {
+      version: '1.0',
+      buttons: [
+        {
+          id: 'header',
+          label: 'Header',
+          buttonType: 'text',
+          color: '#fff',
+          x: 0,
+          y: 0,
+          width: 10,
+          height: 10,
+        },
+        {
+          id: 'tag',
+          label: 'Tag',
+          buttonType: 'tag',
+          color: '#fff',
+          x: 10,
+          y: 10,
+          width: 10,
+          height: 10,
+        },
+      ],
+    }
+    codeWindowState.selectButton = vi.fn((id: string) => {
+      codeWindowState.selectedButtonIds = [id]
+    })
+    codeWindowState.deleteSelectedButtons = vi.fn(() => {
+      codeWindowState.layout.buttons = codeWindowState.layout.buttons.filter(
+        (button: { id: string }) =>
+          !codeWindowState.selectedButtonIds.includes(button.id)
+      )
+      codeWindowState.selectedButtonIds = []
+    })
+    projectState.currentProject = { id: 'p1', projectDir: '/proj' }
+    annotationState.selectedAnnotationId = 'ann-1'
+  })
+
+  afterEach(() => cleanup())
+
+  describe.each(['annotation first', 'layout first'])(
+    '%s listener registration',
+    order => {
+      it.each([
+        ['Header', 'Delete'],
+        ['Header', 'Backspace'],
+        ['Tag', 'Delete'],
+        ['Tag', 'Backspace'],
+      ])('deletes only the selected %s on %s', (label, key) => {
+        if (order === 'annotation first') {
+          renderHook(() => useAnnotationEditing())
+          render(<CodeWindowPanel embedded />)
+        } else {
+          render(<CodeWindowPanel embedded />)
+          renderHook(() => useAnnotationEditing())
+        }
+
+        fireEvent.click(screen.getByRole('button', { name: label }))
+        fireEvent.keyDown(window, { key })
+
+        expect(codeWindowState.deleteSelectedButtons).toHaveBeenCalledTimes(1)
+        expect(
+          codeWindowState.layout.buttons.map(
+            (button: { label: string }) => button.label
+          )
+        ).toEqual([label === 'Header' ? 'Tag' : 'Header'])
+        expect(annotationState.deleteAnnotation).not.toHaveBeenCalled()
+        expect(annotationState.selectedAnnotationId).toBe('ann-1')
+      })
+    }
+  )
 })
 
 describe('CodeWindowPanel edit mode alignments', () => {

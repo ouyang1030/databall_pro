@@ -16,6 +16,7 @@ vi.mock('sonner', () => ({
 describe('useAnnotationEditing', () => {
   beforeEach(() => {
     vi.resetAllMocks()
+    useCodeWindowStore.setState({ isEditMode: false })
     useAnnotationStore.setState({ selectedAnnotationId: '123' })
     useProjectStore.setState({
       currentProject: { id: 'p1', projectDir: '/dir' } as any,
@@ -23,7 +24,10 @@ describe('useAnnotationEditing', () => {
     usePlaybackStore.setState({ currentFrame: 100 })
 
     // Mock the update action
-    useAnnotationStore.setState({ updateAnnotation: vi.fn() })
+    useAnnotationStore.setState({
+      updateAnnotation: vi.fn(),
+      deleteAnnotation: vi.fn().mockResolvedValue(undefined),
+    })
   })
 
   it('updates start frame on [ press', () => {
@@ -71,6 +75,43 @@ describe('useAnnotationEditing', () => {
 
     expect(updateSpy).not.toHaveBeenCalled()
   })
+
+  it.each(['Delete', 'Backspace'])(
+    'deletes the selected annotation on %s in use mode',
+    async key => {
+      renderHook(() => useAnnotationEditing())
+
+      window.dispatchEvent(new KeyboardEvent('keydown', { key }))
+
+      await vi.waitFor(() =>
+        expect(
+          useAnnotationStore.getState().deleteAnnotation
+        ).toHaveBeenCalledWith('/dir', '123')
+      )
+    }
+  )
+
+  it.each(['Delete', 'Backspace', '[', ']'])(
+    'leaves the selected annotation unchanged on %s in edit mode with no layout selection',
+    key => {
+      useCodeWindowStore.setState({
+        isEditMode: true,
+        selectedButtonId: null,
+        selectedButtonIds: [],
+      })
+      renderHook(() => useAnnotationEditing())
+
+      window.dispatchEvent(new KeyboardEvent('keydown', { key }))
+
+      expect(
+        useAnnotationStore.getState().deleteAnnotation
+      ).not.toHaveBeenCalled()
+      expect(
+        useAnnotationStore.getState().updateAnnotation
+      ).not.toHaveBeenCalled()
+      expect(useAnnotationStore.getState().selectedAnnotationId).toBe('123')
+    }
+  )
 
   it('does nothing if inside input', () => {
     renderHook(() => useAnnotationEditing())

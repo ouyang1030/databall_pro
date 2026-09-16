@@ -174,6 +174,14 @@ async updateAnnotation(projectPath: string, input: UpdateAnnotation) : Promise<R
     else return { status: "error", error: e  as any };
 }
 },
+async retagAnnotation(projectPath: string, input: RetagAnnotation) : Promise<Result<RetagAnnotationResult, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("retag_annotation", { projectPath, input }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async deleteAnnotation(projectPath: string, annotationId: string) : Promise<Result<null, AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("delete_annotation", { projectPath, annotationId }) };
@@ -983,6 +991,10 @@ async reportDetectedStream(url: string, headers: Partial<{ [key in string]: stri
  */
 export type Annotation = { id: string; projectId: string; category: string; subcategory: string | null; label: string; startFrame: number; endFrame: number | null; coderId: string; schemeVersion: string; notes: string | null; tags: string[]; clipPath: string | null; createdAt: string; updatedAt: string }
 /**
+ * The complete persisted identity of a tag (null clears the subcategory).
+ */
+export type AnnotationTag = { category: string; subcategory: string | null; label: string }
+/**
  * Application-wide error type for Tauri commands
  */
 export type AppError = { type: "Database"; message: string } | { type: "FileNotFound"; message: string } | { type: "InvalidFormat"; message: string } | { type: "ParseError"; message: string } | { type: "Io"; message: string } | { type: "Validation"; message: string } | { type: "Cancelled"; message: string } | { type: "NotFound"; message: string } | { type: "Internal"; message: string } | { type: "Sidecar"; message: string } | { type: "SidecarProtocol"; message: string } | { type: "SidecarBackpressure"; message: string }
@@ -1281,18 +1293,20 @@ needsGeneration: boolean;
  */
 sourceIsSmall: boolean }
 export type QueuedJob = { jobId: string; projectId: string; videoId: string; videoPath: string; calibrationId: string; frameSkip: number; windowLabel: string; queuedAt: string; status: JobStatus }
+export type RetagAnnotation = { id: string; projectId: string; expectedTag: AnnotationTag; tag: AnnotationTag }
+export type RetagAnnotationResult = { annotation: Annotation; previousTag: AnnotationTag; changed: boolean }
 /**
  * What makes a span worth a look, worst first.
  */
-export type ReviewKind =
+export type ReviewKind = 
 /**
  * Auto map produced no calibration here.
  */
-"gap" |
+"gap" | 
 /**
  * The pose was held from an earlier frame (no line evidence).
  */
-"frozen" |
+"frozen" | 
 /**
  * Calibrated, but clearly below the clip's usual confidence.
  */
@@ -1302,11 +1316,11 @@ export type ReviewKind =
  * plus how many were found in total.
  */
 export type ReviewReport = { spans: ReviewSpan[]; total: number }
-export type ReviewSpan = { startMs: number; endMs: number;
+export type ReviewSpan = { startMs: number; endMs: number; 
 /**
  * Where to seek: the worst frame (the middle of the worst run on ties).
  */
-seekMs: number; kind: ReviewKind;
+seekMs: number; kind: ReviewKind; 
 /**
  * Lowest `max(confidence, manual influence)` in the span, 0..1.
  */

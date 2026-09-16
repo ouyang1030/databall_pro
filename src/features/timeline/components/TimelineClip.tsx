@@ -1,3 +1,7 @@
+import { useAnnotationRetagStore } from '@/shared/stores/annotationRetagStore'
+import { tagName, tagColor } from '@/features/annotation/utils/annotationTag'
+import { toast } from 'sonner'
+import i18n from '@/i18n/config'
 import { useState } from 'react'
 import type { Annotation } from '@/lib/bindings'
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
@@ -48,6 +52,11 @@ export function TimelineClip({
   const updateAnnotation = useAnnotationStore(state => state.updateAnnotation)
   const currentProject = useProjectStore(state => state.currentProject)
 
+  const session = useAnnotationRetagStore(state => state.session)
+  const lastSaved = useAnnotationRetagStore(state => state.lastSaved)
+  const draftTag =
+    session?.annotationId === annotation.id ? session.draftTag : null
+  const shownTag = draftTag ?? annotation
   const isSelected = selectedId === annotation.id
   const actualFps = fps || 25 // Fallback to 25 fps
   const hasRange = annotation.endFrame !== null
@@ -55,69 +64,8 @@ export function TimelineClip({
   const [drag, setDrag] = useState<DragState | null>(null)
   const [hoverMode, setHoverMode] = useState<DragMode | null>(null)
 
-  // Look up the real button color from codeWindowStore by matching label, subcategory, or category.
-  // Falls back to a stable hash-based color if no matching button is found.
   const buttons = useCodeWindowStore(state => state.layout?.buttons)
-  const color = (() => {
-    // 1. Try category + label match if label is present (exact match)
-    if (annotation.label) {
-      const match = buttons?.find(
-        b =>
-          b.category.toLowerCase() === annotation.category.toLowerCase() &&
-          b.label.toLowerCase() === annotation.label.toLowerCase()
-      )
-      if (match) return match.color
-
-      // Fallback: match label across categories if category didn't match
-      const labelOnlyMatch = buttons?.find(
-        b => b.label.toLowerCase() === annotation.label.toLowerCase()
-      )
-      if (labelOnlyMatch) return labelOnlyMatch.color
-    }
-
-    // 2. Try matching category + subcategory
-    if (annotation.subcategory) {
-      const match = buttons?.find(
-        b =>
-          b.category.toLowerCase() === annotation.category.toLowerCase() &&
-          b.subcategory?.toLowerCase() === annotation.subcategory?.toLowerCase()
-      )
-      if (match) return match.color
-
-      // Try matching category + label of button against subcategory of annotation
-      const catSubLabelMatch = buttons?.find(
-        b =>
-          b.category.toLowerCase() === annotation.category.toLowerCase() &&
-          b.label.toLowerCase() === annotation.subcategory?.toLowerCase()
-      )
-      if (catSubLabelMatch) return catSubLabelMatch.color
-
-      // Fallback: Try matching label of button against subcategory of annotation
-      const subLabelMatch = buttons?.find(
-        b => b.label.toLowerCase() === annotation.subcategory?.toLowerCase()
-      )
-      if (subLabelMatch) return subLabelMatch.color
-    }
-
-    // 3. Try matching category
-    const categoryMatch = buttons?.find(
-      b => b.category.toLowerCase() === annotation.category.toLowerCase()
-    )
-    if (categoryMatch) return categoryMatch.color
-
-    // 4. Stable hash-based fallback using category/subcategory/label for a better spread
-    const hashInput =
-      annotation.label ||
-      annotation.subcategory ||
-      annotation.category ||
-      'default'
-    let hash = 0
-    for (let i = 0; i < hashInput.length; i++) {
-      hash = hashInput.charCodeAt(i) + ((hash << 5) - hash)
-    }
-    const c = (hash & 0x00ffffff).toString(16).toUpperCase()
-    return '#' + '00000'.substring(0, 6 - c.length) + c
-  })()
+  const color = tagColor(shownTag, buttons)
 
   // Display frames track the drag preview while dragging, otherwise the
   // committed annotation. This lets the clip visually follow the pointer
@@ -142,6 +90,14 @@ export function TimelineClip({
     if (e.button !== 0) return // left button only
     e.stopPropagation()
 
+    if (useAnnotationRetagStore.getState().session) {
+      if (
+        useAnnotationRetagStore.getState().session?.annotationId !==
+        annotation.id
+      )
+        toast.info(i18n.t('timeline.retag.finishFirst'))
+      return
+    }
     selectAnnotation(annotation.id)
 
     const target = e.currentTarget
@@ -218,7 +174,12 @@ export function TimelineClip({
       drag.previewStart !== drag.origStartFrame ||
       drag.previewEnd !== drag.origEndFrame
 
-    if (drag.moved && changed && currentProject) {
+    if (
+      drag.moved &&
+      changed &&
+      currentProject &&
+      !useAnnotationRetagStore.getState().session
+    ) {
       // Persist via the existing store action — picks up undo/redo
       // and broadcasts the update to other windows.
       updateAnnotation(currentProject.projectDir, {
@@ -242,20 +203,22 @@ export function TimelineClip({
 
   const handleDoubleClick = (e: React.MouseEvent) => {
     e.stopPropagation()
-    onDoubleClick?.(annotation)
+    if (!useAnnotationRetagStore.getState().session) onDoubleClick?.(annotation)
   }
 
   // Cursor reflects current intent: which edge or the body will be acted
   // on. While dragging, lock to the gesture's mode regardless of where
   // the pointer wanders.
   const activeMode = drag?.mode ?? hoverMode ?? 'move'
-  const cursor = drag
-    ? activeMode === 'move'
-      ? 'grabbing'
-      : 'ew-resize'
-    : activeMode === 'move'
-      ? 'grab'
-      : 'ew-resize'
+  const cursor = session
+    ? 'pointer'
+    : drag
+      ? activeMode === 'move'
+        ? 'grabbing'
+        : 'ew-resize'
+      : activeMode === 'move'
+        ? 'grab'
+        : 'ew-resize'
   const tooltipContext =
     groupingMode === 'category'
       ? annotation.subcategory?.trim()
@@ -267,13 +230,25 @@ export function TimelineClip({
 
   return (
     <div
+      // Remount the clip DOM after each save so the short pulse also repeats
+      // when consecutive replacements remain in the same timeline row.
+      key={
+        lastSaved?.annotationId === annotation.id
+          ? lastSaved.token
+          : annotation.id
+      }
+      data-annotation-id={annotation.id}
+      data-retag-draft={!!draftTag || undefined}
       className={cn(
         'group absolute h-5 top-1 rounded text-[9px] px-1 overflow-hidden whitespace-nowrap leading-5 select-none transition-all',
         'hover:brightness-110 hover:shadow-sm',
         isSelected
           ? 'ring-2 ring-white z-10 shadow-md brightness-110'
           : 'opacity-80',
-        drag && 'z-20 shadow-lg brightness-110'
+        drag && 'z-20 shadow-lg brightness-110',
+        draftTag && 'outline outline-2 outline-cyan-300',
+        lastSaved?.annotationId === annotation.id &&
+          'motion-safe:animate-[pulse_700ms_ease-in-out_2]'
       )}
       style={{
         left: `${left}px`,
@@ -295,13 +270,13 @@ export function TimelineClip({
     >
       <div className="flex items-center gap-1 overflow-hidden h-full">
         {annotation.clipPath && <Video className="h-3 w-3 shrink-0" />}
-        {width > 20 && <span className="truncate">{annotation.label}</span>}
+        {width > 20 && <span className="truncate">{tagName(shownTag)}</span>}
       </div>
 
       {/* Resize-handle affordances. Only visible on hover/selection and
           only meaningful for range annotations — point events have no
           endFrame to resize. */}
-      {hasRange && (
+      {hasRange && !session && (
         <>
           <div
             className={cn(

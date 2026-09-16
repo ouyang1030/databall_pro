@@ -1,3 +1,4 @@
+import { useCodeWindowAuthority } from '@/features/codewindow/hooks/useCodeWindowAuthority'
 import { CommandPalette } from '@/components/command-palette/CommandPalette'
 import { AboutDialog } from '@/components/AboutDialog'
 import { PerfHud } from '@/shared/components/PerfHud'
@@ -35,6 +36,7 @@ import { logger } from '@/lib/logger'
  * StatusBar fixed at bottom showing application state
  */
 export function MainWindow() {
+  useCodeWindowAuthority()
   const { theme } = useTheme()
   const currentProject = useProjectStore(state => state.currentProject)
   const dataQualityOpen = useUIStore(state => state.dataQualityOpen)
@@ -59,6 +61,8 @@ export function MainWindow() {
     let unlisten: (() => void) | null = null
     let cancelled = false
     onAnnotationChanged(({ projectDir, projectId }) => {
+      const active = useProjectStore.getState().currentProject
+      if (active?.id !== projectId || active.projectDir !== projectDir) return
       void useAnnotationStore
         .getState()
         .loadAnnotations(projectDir, projectId)
@@ -82,6 +86,8 @@ export function MainWindow() {
     let unlisten: (() => void) | null = null
     let cancelled = false
     onLayoutChanged(({ projectDir }) => {
+      if (useProjectStore.getState().currentProject?.projectDir !== projectDir)
+        return
       void useCodeWindowStore
         .getState()
         .loadLayout(projectDir)

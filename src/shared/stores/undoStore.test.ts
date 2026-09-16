@@ -78,4 +78,78 @@ describe('undoStore', () => {
 
     expect(state.future).toHaveLength(0)
   })
+  it('rejects repeated Undo while its mutation is still running', async () => {
+    let finish!: () => void
+    const command = createCommand('slow')
+    command.undo = vi.fn(
+      () =>
+        new Promise<void>(resolve => {
+          finish = resolve
+        })
+    )
+    useUndoStore.getState().pushCommand(command)
+    const first = useUndoStore.getState().undo()
+    await useUndoStore.getState().undo()
+    expect(command.undo).toHaveBeenCalledTimes(1)
+    finish()
+    await first
+    expect(useUndoStore.getState().future).toEqual([command])
+  })
+
+  it('does not restore history cleared during an in-flight Undo', async () => {
+    let finish!: () => void
+    const command = createCommand('old-project')
+    command.undo = () =>
+      new Promise<void>(resolve => {
+        finish = resolve
+      })
+    useUndoStore.getState().pushCommand(command)
+    const undoing = useUndoStore.getState().undo()
+    useUndoStore.getState().clear()
+    finish()
+    await undoing
+    expect(useUndoStore.getState().past).toEqual([])
+    expect(useUndoStore.getState().future).toEqual([])
+    expect(useUndoStore.getState().isExecuting).toBe(false)
+  })
+  it('moves the undone command to future while retaining a concurrently added command', async () => {
+    let finish!: () => void
+    const command = createCommand('slow')
+    command.undo = vi.fn(
+      () =>
+        new Promise<void>(resolve => {
+          finish = resolve
+        })
+    )
+    useUndoStore.getState().pushCommand(command)
+    const undoing = useUndoStore.getState().undo()
+    const added = createCommand('added')
+    useUndoStore.getState().pushCommand(added)
+    finish()
+    await undoing
+    expect(useUndoStore.getState().past).toEqual([added])
+    expect(useUndoStore.getState().future).toEqual([command])
+    await useUndoStore.getState().undo()
+    expect(added.undo).toHaveBeenCalledTimes(1)
+    expect(command.undo).toHaveBeenCalledTimes(1)
+  })
+
+  it('records a completed Redo alongside a concurrent new command', async () => {
+    let finish!: () => void
+    const command = createCommand('slow')
+    useUndoStore.getState().pushCommand(command)
+    await useUndoStore.getState().undo()
+    command.execute = () =>
+      new Promise<void>(resolve => {
+        finish = resolve
+      })
+    const redoing = useUndoStore.getState().redo()
+    const added = createCommand('added')
+    useUndoStore.getState().pushCommand(added)
+    finish()
+    await redoing
+    expect(useUndoStore.getState().past).toEqual([added, command])
+    expect(useUndoStore.getState().future).toEqual([])
+    expect(useUndoStore.getState().canRedo).toBe(false)
+  })
 })

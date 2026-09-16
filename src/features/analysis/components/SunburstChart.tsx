@@ -230,14 +230,18 @@ export function SunburstChart({
   const isZoomed = zoomPath.length > 1
 
   return (
-    <div className="relative" style={{ width, height }}>
+    <div
+      className="relative max-w-full"
+      style={{ width, aspectRatio: `${width}/${height}` }}
+    >
       <TooltipProvider delayDuration={150}>
         <svg
           width={width}
           height={height}
+          viewBox={`0 0 ${width} ${height}`}
           role="img"
           aria-label={t('analysis.descriptiveStats.sunburst', 'Sunburst Chart')}
-          className="select-none outline-none"
+          className="h-auto w-full select-none outline-none"
         >
           {/* Inner circle (Click to go up) */}
           <circle

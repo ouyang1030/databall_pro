@@ -9,6 +9,7 @@ export interface RecentProject {
 
 interface ProjectState {
   currentProject: Project | null
+  projectEpoch: number
   recentProjects: RecentProject[] // Recent project entries with timestamps
   newProjectDialogOpen: boolean
   newLiveProjectDialogOpen: boolean
@@ -33,13 +34,26 @@ export const useProjectStore = create<ProjectState>()(
     persist(
       set => ({
         currentProject: null,
+        projectEpoch: 0,
         recentProjects: [],
         newProjectDialogOpen: false,
         newLiveProjectDialogOpen: false,
         pitchFlippedByProject: {},
 
         setCurrentProject: project =>
-          set({ currentProject: project }, undefined, 'setCurrentProject'),
+          set(
+            state => ({
+              currentProject: project,
+              projectEpoch:
+                state.projectEpoch +
+                (state.currentProject?.projectDir !== project?.projectDir ||
+                state.currentProject?.id !== project?.id
+                  ? 1
+                  : 0),
+            }),
+            undefined,
+            'setCurrentProject'
+          ),
 
         setProjectPitchFlipped: (projectDir, flipped) =>
           set(
@@ -75,7 +89,14 @@ export const useProjectStore = create<ProjectState>()(
           ),
 
         clearProject: () =>
-          set({ currentProject: null }, undefined, 'clearProject'),
+          set(
+            state => ({
+              currentProject: null,
+              projectEpoch: state.projectEpoch + 1,
+            }),
+            undefined,
+            'clearProject'
+          ),
 
         setNewProjectDialogOpen: open =>
           set(

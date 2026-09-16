@@ -30,6 +30,7 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         annotation::create_annotation,
         annotation::get_project_annotations,
         annotation::update_annotation,
+        annotation::retag_annotation,
         annotation::delete_annotation,
         // Tracking
         tracking::load_tracking_extent,

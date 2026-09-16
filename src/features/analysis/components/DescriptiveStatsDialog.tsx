@@ -3,11 +3,11 @@ import { useTranslation } from 'react-i18next'
 import { PieChart, GitMerge, AlertCircle } from 'lucide-react'
 import {
   Dialog,
-  DialogContent,
   DialogDescription,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { AdaptiveDialogContent } from '@/shared/components/AdaptiveDialog'
 import { Label } from '@/components/ui/label'
 import {
   Select,
@@ -127,70 +127,73 @@ export function DescriptiveStatsDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[900px] max-h-[85vh] overflow-y-auto flex flex-col">
-        <DialogHeader>
-          <div className="flex items-center justify-between">
-            <DialogTitle className="flex items-center gap-2">
-              <PieChart className="h-5 w-5" />
-              {t('analysis.descriptiveStats.title', {
-                defaultValue: 'Descriptive Statistics',
+      <AdaptiveDialogContent
+        preferredWidth={900}
+        header={
+          <DialogHeader>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <DialogTitle className="flex items-center gap-2">
+                <PieChart className="h-5 w-5" />
+                {t('analysis.descriptiveStats.title', {
+                  defaultValue: 'Descriptive Statistics',
+                })}
+              </DialogTitle>
+              {/* Time Scope Filter */}
+              {currentProject && (
+                <div className="flex flex-wrap items-center gap-3">
+                  <Label className="text-xs text-foreground-subtle whitespace-nowrap">
+                    {t('analysis.descriptiveStats.timeScope', {
+                      defaultValue: 'Time Filter',
+                    })}
+                  </Label>
+                  <Select
+                    value={timeScope}
+                    onValueChange={v => setTimeScope(v as TimeScope)}
+                  >
+                    <SelectTrigger className="h-8 w-[140px] text-xs bg-panel border-divider-strong">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent className="bg-panel border-divider-strong">
+                      <SelectItem value="all">
+                        {t(
+                          'analysis.descriptiveStats.timeFilters.fullMatch',
+                          'Full Match'
+                        )}
+                      </SelectItem>
+                      <SelectItem value="fh">
+                        {t(
+                          'analysis.descriptiveStats.timeFilters.firstHalf',
+                          "First Half (0-45')"
+                        )}
+                      </SelectItem>
+                      <SelectItem value="sh">
+                        {t(
+                          'analysis.descriptiveStats.timeFilters.secondHalf',
+                          "Second Half (45-90')"
+                        )}
+                      </SelectItem>
+                      <SelectItem value="0-15">{"0' - 15'"}</SelectItem>
+                      <SelectItem value="15-30">{"15' - 30'"}</SelectItem>
+                      <SelectItem value="30-45">{"30' - 45'"}</SelectItem>
+                      <SelectItem value="45-60">{"45' - 60'"}</SelectItem>
+                      <SelectItem value="60-75">{"60' - 75'"}</SelectItem>
+                      <SelectItem value="75-90">{"75' - 90+'"}</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
+            </div>
+            <DialogDescription>
+              {t('analysis.descriptiveStats.description', {
+                defaultValue:
+                  'Visualize hierarchical distributions and chronological transitions of all match labels.',
               })}
-            </DialogTitle>
-            {/* Time Scope Filter */}
-            {currentProject && (
-              <div className="flex items-center gap-3 mr-6">
-                <Label className="text-xs text-foreground-subtle whitespace-nowrap">
-                  {t('analysis.descriptiveStats.timeScope', {
-                    defaultValue: 'Time Filter',
-                  })}
-                </Label>
-                <Select
-                  value={timeScope}
-                  onValueChange={v => setTimeScope(v as TimeScope)}
-                >
-                  <SelectTrigger className="h-8 w-[140px] text-xs bg-panel border-divider-strong">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent className="bg-panel border-divider-strong">
-                    <SelectItem value="all">
-                      {t(
-                        'analysis.descriptiveStats.timeFilters.fullMatch',
-                        'Full Match'
-                      )}
-                    </SelectItem>
-                    <SelectItem value="fh">
-                      {t(
-                        'analysis.descriptiveStats.timeFilters.firstHalf',
-                        "First Half (0-45')"
-                      )}
-                    </SelectItem>
-                    <SelectItem value="sh">
-                      {t(
-                        'analysis.descriptiveStats.timeFilters.secondHalf',
-                        "Second Half (45-90')"
-                      )}
-                    </SelectItem>
-                    <SelectItem value="0-15">{"0' - 15'"}</SelectItem>
-                    <SelectItem value="15-30">{"15' - 30'"}</SelectItem>
-                    <SelectItem value="30-45">{"30' - 45'"}</SelectItem>
-                    <SelectItem value="45-60">{"45' - 60'"}</SelectItem>
-                    <SelectItem value="60-75">{"60' - 75'"}</SelectItem>
-                    <SelectItem value="75-90">{"75' - 90+'"}</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            )}
-          </div>
-          <DialogDescription>
-            {t('analysis.descriptiveStats.description', {
-              defaultValue:
-                'Visualize hierarchical distributions and chronological transitions of all match labels.',
-            })}
-          </DialogDescription>
-        </DialogHeader>
-
+            </DialogDescription>
+          </DialogHeader>
+        }
+      >
         <Tabs defaultValue="sunburst" className="flex-1 flex flex-col min-h-0">
-          <TabsList className="bg-panel/50 border border-border w-[400px] grid grid-cols-2">
+          <TabsList className="bg-panel/50 border border-border w-full max-w-[400px] grid grid-cols-2">
             <TabsTrigger
               value="sunburst"
               className="text-xs data-[state=active]:bg-panel-raised"
@@ -216,7 +219,7 @@ export function DescriptiveStatsDialog({
             value="sunburst"
             className="flex-1 flex flex-col items-center justify-center p-4 min-h-0"
           >
-            <div className="w-full flex items-center justify-between mb-2 border-b border-border pb-2">
+            <div className="w-full flex flex-wrap items-center justify-between gap-3 mb-2 border-b border-border pb-2">
               <span className="text-xs text-foreground-subtle">
                 {t('analysis.descriptiveStats.sampleSize', {
                   count: filteredAnnotations.length,
@@ -246,7 +249,7 @@ export function DescriptiveStatsDialog({
                 </SelectContent>
               </Select>
             </div>
-            <div className="flex-1 w-full max-w-[500px] aspect-square min-h-[400px] flex items-center justify-center pt-6">
+            <div className="w-full max-w-[450px] aspect-square flex items-center justify-center pt-6">
               {filteredAnnotations.length === 0 ? (
                 <div className="flex items-center gap-2 text-muted-foreground">
                   <AlertCircle className="h-5 w-5" />
@@ -270,7 +273,7 @@ export function DescriptiveStatsDialog({
 
           {/* SANKEY TAB */}
           <TabsContent value="sankey" className="flex-1 flex flex-col min-h-0">
-            <div className="w-full flex items-center gap-4 mb-2 border-b border-border pb-2">
+            <div className="w-full flex flex-wrap items-center gap-4 mb-2 border-b border-border pb-2">
               {/* Level Select */}
               <div className="flex items-center gap-2">
                 <Label className="text-xs text-muted-foreground">
@@ -303,7 +306,7 @@ export function DescriptiveStatsDialog({
               </div>
 
               {/* Max Gap Threshold */}
-              <div className="flex items-center gap-2 flex-1 ml-4">
+              <div className="flex min-w-[min(100%,250px)] flex-1 flex-wrap items-center gap-2">
                 <Label className="text-xs text-muted-foreground whitespace-nowrap">
                   {t(
                     'analysis.descriptiveStats.sankey.threshold',
@@ -357,18 +360,20 @@ export function DescriptiveStatsDialog({
                 )}
               </div>
             ) : (
-              <div className="flex-1 min-h-[400px] mt-4 w-full">
-                <TransitionSankey
-                  data={sankeyData}
-                  width="100%"
-                  height={500}
-                  colorMap={colorMap}
-                />
+              <div className="mt-4 w-full min-w-0 overflow-x-auto">
+                <div className="min-w-[600px]">
+                  <TransitionSankey
+                    data={sankeyData}
+                    width="100%"
+                    height={500}
+                    colorMap={colorMap}
+                  />
+                </div>
               </div>
             )}
           </TabsContent>
         </Tabs>
-      </DialogContent>
+      </AdaptiveDialogContent>
     </Dialog>
   )
 }

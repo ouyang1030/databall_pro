@@ -1,6 +1,8 @@
 # Code Window
 
-The Code Window is an independent Tauri window providing a visual button-based annotation interface. `CodeButton[]` serves as the **unified data model** for all annotation categories, labels, and keyboard shortcuts.
+The Code Window provides a visual button-based annotation interface in a
+standalone Tauri window or embedded in the Pitch panel. `CodeButton[]` serves as
+the **unified data model** for all annotation categories, labels, and keyboard shortcuts.
 
 ## Unified Data Model
 
@@ -36,6 +38,30 @@ The label remains visible inside the clip and is not repeated in the tooltip.
 
 ## Architecture
 
+### Window placement and closing
+
+`uiStore` persists only `codeWindowEmbedded` in localStorage, with writes owned
+by the main window. A new session restores the embedded Pitch layout when a
+project opens. Detaching saves `false`; failed detaching restores the previous
+embedded state. Temporary dialogs and `codeWindowOpen` are not restored.
+
+Embedding awaits `cross:embed-code-window` emission before requesting close.
+The standalone mirror awaits its `closed` notification inside Tauri's
+`onCloseRequested` handler. Tauri v2 destroys the window after that handler
+returns, so `code-window.json` capabilities require both
+`core:window:allow-close` and `core:window:allow-destroy`.
+
+Keep `onCloseRequested` notification-only: calling `close()` inside it would
+request another close event. The SDK calls `destroy()` after the async handler
+finishes; notification errors are caught so an unavailable main window does not
+block native closing. The destroy permission is scoped to `code-window`.
+
+`src/lib/code-window-close.test.ts` exercises the real installed Tauri SDK's
+close listener against that capability. Mirror and panel tests cover close
+notifications and embedding emission before close; `uiStore.test.ts` covers
+placement rehydration and main-only writes. Native capability changes require
+relaunching the Tauri app for manual verification.
+
 ### Store: `useCodeWindowStore`
 
 **Location:** `src/shared/stores/codeWindowStore.ts`
@@ -67,7 +93,7 @@ Consumers:
 
 ### 1. Code Window Button Click
 
-**Location:** `src/features/codewindow/components/CodeWindowPanel.tsx` → `handleToggleButton`
+**Locations:** `CodeWindowPanel.tsx`, `utils/triggerCodeButton.ts`, and `hooks/useCodeWindowAuthority.ts` → `handleToggleButton`
 
 Flow:
 
@@ -84,13 +110,19 @@ Flow:
 
 1. Keydown → lookup `codeWindowStore.shortcuts[key]`
 2. If found → same toggle logic as button click
-3. Toast notification confirms action
+3. Toast notification confirms action. Independent-window shortcuts use the same main-window request route as clicks.
 
 ## Code Window Keyboard Controls
 
 The Code Window handles `Space`, `ArrowLeft`, `ArrowRight` keyboard events to control the main window's video playback via cross-window events.
 
 See [Cross-Window Sync](./cross-window-sync.md) for event details.
+
+Layout Edit mode owns Delete/Backspace and layout Undo/Redo, including when a
+timeline label is still selected. Annotation delete, frame-edit and tag
+shortcuts check the current mode and pause until Use mode resumes. Inputs,
+editable text, open dialogs and the command palette retain keyboard ownership.
+See [Keyboard Shortcuts](./keyboard-shortcuts.md#timeline-replacement-scope).
 
 ## Import from Coding Scheme
 
@@ -122,3 +154,45 @@ The application supports loading default schemes when a project does not have a 
 - **Event Template** (`src/features/codewindow/defaultLayout.ts`): Exports the `DEFAULT_CODE_WINDOW_LAYOUT` constant, representing a flat layout focusing on general match events (e.g. Pass, Shot, Dribble, Tackle) with bound shortcuts.
 
 These templates are managed by the template dropdown in `CodeWindowPanel.tsx` and can be selected to overwrite the current button configuration.
+
+## Timeline tag replacement
+
+`annotationRetagStore` owns a transient project/annotation session shared by the
+Timeline and Code Window. The toolbar icon immediately before ZoomOut starts the
+session; clicks or tag shortcuts choose the last draft. The same icon or plain Enter commits, including in the standalone window.
+Esc cancels. Details and track grouping consume committed annotations throughout
+preview. The first release accepts one annotation with a non-null end frame in
+Use mode. Recording pending and playback frame state stay untouched by draft
+selection. The target cannot be dragged, resized, or exchanged for another
+selection until the session ends.
+
+Recording mutations return the created/updated annotation or `null` on failure;
+deletion returns a success boolean. Callers use these results to advance pending,
+and Undo commands throw on failure so the history stays available for retry.
+
+`annotationTag.ts` maps legacy Tag buttons, normalizes subcategory-equivalent
+labels (including Delay/Recovery), excludes text headers, and matches all three
+tag fields for timeline colors. Empty labels display their subcategory/category.
+
+`retag_annotation` compares the complete expected tag in a SQLite transaction,
+then updates only category/subcategory/label/updatedAt. Null subcategory clears
+SQL NULL. A changed transaction emits `cross:annotation-changed`; drafts emit only
+UI snapshots. The annotation store creates one Undo step using the database's
+before/after tag values. Neither Undo nor Redo resolves a button from a layout.
+CAS failures leave history untouched. Project epochs fence late IPC responses,
+including closing and reopening the same project. Ordered annotation reads retry
+when a mutation finishes during the read instead of replacing newer cache data.
+
+Replacement failures retain the draft and do not add an Undo step. The store
+maps structured command errors and rejected IPC calls to localized feedback,
+with the technical cause in the logger. A conflict or missing label prompts
+cancel/reselection; retryable failures allow another save attempt.
+
+The independent window never calls annotation persistence for tag triggers.
+`codeWindowAuthority` routes every request in the main window, choosing a draft
+or serializing recording toggles. Mode revisions fence enter/save/cancel/project
+boundaries; snapshot sequences order candidate and pending highlights. Request
+IDs deduplicate delivery. Snapshot/ready acknowledgement is required before tag
+requests, and unavailable connections retain a retry entry rather than falling
+back to local creation. Authority start timestamps reject a previous main
+window's snapshots after reconnect.

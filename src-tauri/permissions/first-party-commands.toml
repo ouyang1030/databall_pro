@@ -50,6 +50,7 @@ commands.allow = [
   "create_annotation",
   "get_project_annotations",
   "update_annotation",
+  "retag_annotation",
   "delete_annotation",
   "load_tracking_extent",
   "has_unreadable_pre_pipeline_tracking",

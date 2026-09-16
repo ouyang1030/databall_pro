@@ -2,11 +2,11 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   Dialog,
-  DialogContent,
   DialogDescription,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { AdaptiveDialogContent } from '@/shared/components/AdaptiveDialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -74,8 +74,8 @@ function RaterFileInput({
   onClear,
 }: RaterFileInputProps) {
   return (
-    <div className="space-y-2">
-      <Label>{label}</Label>
+    <div className="min-w-0 space-y-2">
+      <Label id={`${id}-label`}>{label}</Label>
       <div className="relative group border-2 border-dashed border-divider-strong rounded-lg p-4 text-center hover:bg-panel-hover/50 transition">
         <Input
           // Remount on clear so re-selecting the *same* file still fires onChange.
@@ -85,6 +85,7 @@ function RaterFileInput({
           onChange={e => onSelect(e.target.files?.[0] || null)}
           className="hidden"
           id={id}
+          aria-labelledby={`${id}-label`}
         />
         {file && (
           <button
@@ -104,7 +105,7 @@ function RaterFileInput({
           <FileSpreadsheet
             className={`h-8 w-8 ${file ? iconClass : 'text-foreground-subtle'}`}
           />
-          <span className="text-sm text-muted-foreground">
+          <span className="max-w-full text-sm text-muted-foreground [overflow-wrap:anywhere]">
             {file ? file.name : placeholder}
           </span>
         </Label>
@@ -249,21 +250,30 @@ export function ReliabilityDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[600px] max-h-[85vh] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>{t('analysis.reliability.title')}</DialogTitle>
-          <DialogDescription>
-            {t('analysis.reliability.description')}
-          </DialogDescription>
-        </DialogHeader>
-
-        <div className="grid gap-6 py-4">
+      <AdaptiveDialogContent
+        preferredWidth={600}
+        header={
+          <DialogHeader>
+            <DialogTitle>{t('analysis.reliability.title')}</DialogTitle>
+            <DialogDescription>
+              {t('analysis.reliability.description')}
+            </DialogDescription>
+          </DialogHeader>
+        }
+      >
+        <div className="grid min-w-0 gap-6 py-4">
           {/* Target Column Selection */}
           <div className="space-y-2">
             <Label>{t('analysis.reliability.targetColumn')}</Label>
             <Select
               value={targetColumn}
-              onValueChange={v => setTargetColumn(v as keyof AnnotationRow)}
+              onValueChange={v => {
+                setTargetColumn(v as keyof AnnotationRow)
+                clearResults()
+                setFleiss(null)
+                setError(null)
+                setFleissError(null)
+              }}
             >
               <SelectTrigger>
                 <SelectValue
@@ -341,9 +351,9 @@ export function ReliabilityDialog({
 
           {/* Results */}
           {result && (
-            <div className="space-y-4 bg-panel/50 p-4 rounded-lg border border-border">
+            <div className="min-w-0 space-y-4 bg-panel/50 p-4 rounded-lg border border-border">
               <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-xl font-semibold">
+                <div className="min-w-0 flex flex-wrap items-center gap-2 text-xl font-semibold">
                   <CheckCircle2 className="h-5 w-5 text-emerald-500" />
                   {t('analysis.reliability.kappa', {
                     value: result.kappa.toFixed(3),
@@ -478,12 +488,12 @@ export function ReliabilityDialog({
                   </div>
                   {iou.perLabel.length > 0 && (
                     <div className="overflow-x-auto">
-                      <table className="w-full text-xs text-left border-collapse">
+                      <table className="w-full text-xs text-start border-collapse">
                         <tbody>
                           {iou.perLabel.slice(0, 8).map(l => (
                             <tr key={l.label}>
                               <td
-                                className="py-0.5 pr-2 text-muted-foreground truncate max-w-[160px]"
+                                className="py-0.5 pe-2 text-muted-foreground whitespace-normal [overflow-wrap:anywhere]"
                                 title={l.label}
                               >
                                 {l.label}
@@ -508,17 +518,25 @@ export function ReliabilityDialog({
                 <Label className="mb-2 block">
                   {t('analysis.reliability.confusionMatrix')}
                 </Label>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs text-center border-collapse">
-                    <thead>
+                <div
+                  className="max-h-[min(50dvh,32rem)] overflow-auto overscroll-contain"
+                  data-slot="reliability-matrix"
+                >
+                  <table
+                    className="w-full text-xs text-center border-separate border-spacing-0"
+                    style={{ minWidth: (result.labels.length + 1) * 80 }}
+                    aria-label={t('analysis.reliability.confusionMatrix')}
+                  >
+                    <thead className="sticky top-0 z-20">
                       <tr>
-                        <th className="p-1 border border-divider-strong bg-panel-raised text-muted-foreground">
+                        <th className="sticky start-0 z-20 min-w-20 p-2 border border-divider-strong bg-panel-raised text-muted-foreground">
                           A \ B
                         </th>
                         {result.labels.map(l => (
                           <th
                             key={l}
-                            className="p-1 border border-divider-strong bg-panel-raised text-foreground truncate max-w-[60px]"
+                            scope="col"
+                            className="min-w-20 max-w-40 p-2 border-b border-e border-t border-divider-strong bg-panel-raised text-foreground whitespace-normal [overflow-wrap:anywhere]"
                             title={l}
                           >
                             {l}
@@ -529,19 +547,20 @@ export function ReliabilityDialog({
                     <tbody>
                       {result.labels.map(rowLabel => (
                         <tr key={rowLabel}>
-                          <td
-                            className="p-1 border border-divider-strong bg-panel-raised text-foreground font-medium truncate max-w-[60px]"
+                          <th
+                            scope="row"
+                            className="sticky start-0 z-10 min-w-20 max-w-40 p-2 border-b border-e border-s border-divider-strong bg-panel-raised text-foreground font-medium whitespace-normal [overflow-wrap:anywhere]"
                             title={rowLabel}
                           >
                             {rowLabel}
-                          </td>
+                          </th>
                           {result.labels.map(colLabel => {
                             const val = result.matrix[rowLabel]?.[colLabel] ?? 0
                             const isMatch = rowLabel === colLabel
                             return (
                               <td
                                 key={colLabel}
-                                className={`p-1 border border-divider-strong ${isMatch && val > 0 ? 'bg-emerald-900/20 text-emerald-400' : 'text-foreground-subtle'}`}
+                                className={`p-1 border-b border-e border-divider-strong ${isMatch && val > 0 ? 'bg-emerald-900/20 text-emerald-400' : 'text-foreground-subtle'}`}
                               >
                                 {val > 0 ? val : '-'}
                               </td>
@@ -555,14 +574,13 @@ export function ReliabilityDialog({
               </div>
             </div>
           )}
-
           {/* ── Fleiss' kappa: 3+ raters ── */}
           <div className="border-t border-border pt-4 space-y-2">
             <button
               type="button"
               onClick={() => setFleissExpanded(v => !v)}
               aria-expanded={fleissExpanded}
-              className="flex items-center gap-1.5 text-left text-sm font-medium text-foreground"
+              className="flex items-center gap-1.5 text-start text-sm font-medium text-foreground"
             >
               <Users className="h-4 w-4" />
               {t('analysis.reliability.fleissTitle', {
@@ -578,7 +596,7 @@ export function ReliabilityDialog({
             {fleissExpanded && (
               <>
                 <div className="flex items-center gap-3">
-                  <div className="relative flex-1">
+                  <div className="relative min-w-0 flex-1">
                     <Input
                       type="file"
                       accept=".csv"
@@ -600,12 +618,12 @@ export function ReliabilityDialog({
                     />
                     <label
                       htmlFor="fleiss-file-input"
-                      className="flex min-h-[42px] cursor-pointer items-center gap-2 rounded-lg border border-divider-strong px-3 py-2 pr-9 transition hover:bg-panel-hover/50"
+                      className="flex min-h-[42px] cursor-pointer items-center gap-2 rounded-lg border border-divider-strong px-3 py-2 pe-9 transition hover:bg-panel-hover/50"
                     >
                       {fleissFiles.length > 0 ? (
                         <>
                           {/* Stacked document tiles — overlapping when multiple. */}
-                          <span className="flex items-center">
+                          <span className="flex shrink-0 items-center">
                             {fleissFiles.slice(0, 4).map((f, i) => (
                               <span
                                 key={f.name}
@@ -624,7 +642,7 @@ export function ReliabilityDialog({
                               </span>
                             )}
                           </span>
-                          <span className="truncate text-sm text-foreground">
+                          <span className="min-w-0 text-sm text-foreground [overflow-wrap:anywhere]">
                             {fleissFiles.length === 1
                               ? fleissFiles[0]?.name
                               : t('analysis.reliability.filesSelected', {
@@ -740,7 +758,7 @@ export function ReliabilityDialog({
             )}
           </div>
         </div>
-      </DialogContent>
+      </AdaptiveDialogContent>
     </Dialog>
   )
 }

@@ -1,3 +1,6 @@
+import { useAnnotationRetagStore } from '@/shared/stores/annotationRetagStore'
+import { useCodeWindowBridgeStore } from '@/shared/stores/codeWindowBridgeStore'
+import { codeButtonTag } from '../utils/annotationTag'
 import { useEffect, useRef } from 'react'
 import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
@@ -10,6 +13,8 @@ import { toast } from 'sonner'
 interface PendingAnnotation {
   id: string
   key: string
+  projectDir: string
+  projectEpoch: number
 }
 
 export function useAnnotationShortcuts() {
@@ -39,14 +44,23 @@ export function useAnnotationShortcuts() {
       // focus is on a dialog button/item rather than a text input).
       if (
         useUIStore.getState().commandPaletteOpen ||
-        document.querySelector('[role="dialog"][data-state="open"]')
+        document.querySelector(
+          '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]'
+        )
       ) {
         return
       }
 
-      if (e.repeat) return
+      if (e.repeat || e.isComposing) return
+      // Session controls take precedence over a tag bound to Enter or Escape.
+      if (
+        useAnnotationRetagStore.getState().session &&
+        (e.key === 'Enter' || e.key === 'Escape')
+      )
+        return
 
       const codeWindowStore = useCodeWindowStore.getState()
+      if (codeWindowStore.isEditMode) return
       const shortcuts = codeWindowStore.shortcuts
       const layout = codeWindowStore.layout
 
@@ -57,9 +71,28 @@ export function useAnnotationShortcuts() {
       const key = e.key.toLowerCase()
       const button = shortcuts[key]
 
-      if (button && button.buttonType !== 'text') {
+      const tag = button && codeButtonTag(button)
+      if (button && tag) {
         e.preventDefault()
-        const pending = pendingRef.current
+        const retag = useAnnotationRetagStore.getState()
+        if (retag.session) {
+          retag.chooseTag(button.id)
+          return
+        }
+        const projectEpoch = useProjectStore.getState().projectEpoch
+        const inProject = () => {
+          const current = useProjectStore.getState()
+          return (
+            current.projectEpoch === projectEpoch &&
+            current.currentProject?.id === currentProject.id &&
+            current.currentProject?.projectDir === currentProject.projectDir
+          )
+        }
+        const pending =
+          pendingRef.current?.projectDir === currentProject.projectDir &&
+          pendingRef.current.projectEpoch === projectEpoch
+            ? pendingRef.current
+            : null
 
         const currentFrame = usePlaybackStore.getState().currentFrame
         const annotationStore = useAnnotationStore.getState()
@@ -78,7 +111,7 @@ export function useAnnotationShortcuts() {
         ) => {
           const annotationToClose = annotations.find(a => a.id === pendingId)
           if (!annotationToClose) return undefined
-          await updateAnnotation(
+          const closed = await updateAnnotation(
             currentProject.projectDir,
             {
               id: pendingId,
@@ -90,22 +123,26 @@ export function useAnnotationShortcuts() {
             },
             true
           )
+          if (!inProject()) return undefined
+          if (!closed) throw new Error('Pending annotation could not be closed')
+          if (pendingRef.current?.id === pendingId) pendingRef.current = null
           logger.info(
             `Annotation ${verb}: ${annotationToClose.label} at frame ${currentFrame}`
           )
           return annotationToClose
         }
 
+        useCodeWindowBridgeStore.getState().startWrite()
         try {
           // Case 1: Same key pressed again → close current annotation only.
           if (pending && pending.key === key) {
             const closed = await closePending(pending.id, 'closed')
+            if (!inProject()) return
             if (closed) {
               toast.success(`Annotation Closed`, {
                 description: `${closed.label} ended at frame ${currentFrame}`,
               })
             }
-            pendingRef.current = null
             return
           }
 
@@ -113,34 +150,17 @@ export function useAnnotationShortcuts() {
           if (pending) {
             await closePending(pending.id, 'auto-closed')
           }
+          if (!inProject()) return
 
           // Create new annotation using CodeButton fields
-          await addAnnotation(
+          const created = await addAnnotation(
             currentProject.projectDir,
             {
               id: null,
               projectId: currentProject.id,
               startFrame: currentFrame,
               endFrame: null,
-              category: button.category,
-              subcategory: button.subcategory,
-              label: (() => {
-                if (!button.subcategory) return button.label
-                const normLabel = button.label
-                  .toLowerCase()
-                  .replace(/[^a-z0-9]/g, '')
-                const normSub = button.subcategory
-                  .toLowerCase()
-                  .replace(/[^a-z0-9]/g, '')
-                if (
-                  normLabel === normSub ||
-                  (normLabel === 'delayrecovery' &&
-                    normSub === 'delayandrecovery')
-                ) {
-                  return ''
-                }
-                return button.label
-              })(),
+              ...tag,
               coderId: 'user',
               schemeVersion: layout.version,
               notes: null,
@@ -150,9 +170,15 @@ export function useAnnotationShortcuts() {
             true
           ) // skipUndo=false, skipContinuity=true
 
-          const selectedId = useAnnotationStore.getState().selectedAnnotationId
-          if (selectedId) {
-            pendingRef.current = { id: selectedId, key }
+          if (!inProject()) return
+          if (!created) throw new Error('Annotation was not created')
+          if (created.id) {
+            pendingRef.current = {
+              id: created.id,
+              key,
+              projectDir: currentProject.projectDir,
+              projectEpoch,
+            }
           }
 
           logger.info(
@@ -164,6 +190,8 @@ export function useAnnotationShortcuts() {
         } catch (err) {
           logger.error('Shortcut action failed', { error: err })
           toast.error('Failed to add annotation')
+        } finally {
+          useCodeWindowBridgeStore.getState().endWrite()
         }
       }
     }

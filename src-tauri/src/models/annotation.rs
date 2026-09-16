@@ -51,3 +51,39 @@ pub struct UpdateAnnotation {
     pub label: Option<String>,
     pub notes: Option<String>,
 }
+
+/// The complete persisted identity of a tag (null clears the subcategory).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AnnotationTag {
+    pub category: String,
+    pub subcategory: Option<String>,
+    pub label: String,
+}
+
+impl From<&Annotation> for AnnotationTag {
+    fn from(annotation: &Annotation) -> Self {
+        Self {
+            category: annotation.category.clone(),
+            subcategory: annotation.subcategory.clone(),
+            label: annotation.label.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RetagAnnotation {
+    pub id: String,
+    pub project_id: String,
+    pub expected_tag: AnnotationTag,
+    pub tag: AnnotationTag,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RetagAnnotationResult {
+    pub annotation: Annotation,
+    pub previous_tag: AnnotationTag,
+    pub changed: bool,
+}

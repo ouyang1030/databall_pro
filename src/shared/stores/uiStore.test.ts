@@ -1,14 +1,29 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { useUIStore } from './uiStore'
+import { getCurrentWindow } from '@tauri-apps/api/window'
+
+vi.mock('@tauri-apps/api/window', () => ({
+  getCurrentWindow: vi.fn(),
+}))
 
 describe('UIStore', () => {
   beforeEach(() => {
+    vi.mocked(getCurrentWindow).mockReturnValue({ label: 'main' } as ReturnType<
+      typeof getCurrentWindow
+    >)
     // Reset store state before each test
     useUIStore.setState({
       commandPaletteOpen: false,
       preferencesOpen: false,
       lastQuickPaneEntry: null,
+      codeWindowOpen: false,
+      codeWindowEmbedded: false,
     })
+    localStorage.removeItem('ui-store')
+  })
+
+  afterEach(() => {
+    localStorage.removeItem('ui-store')
   })
 
   it('has correct initial state', () => {
@@ -70,6 +85,66 @@ describe('UIStore', () => {
       expect(useUIStore.getState().codeWindowEmbedded).toBe(true)
       setCodeWindowEmbedded(false)
       expect(useUIStore.getState().codeWindowEmbedded).toBe(false)
+    })
+
+    it('persists only embedding choice when temporary UI state changes', () => {
+      useUIStore.getState().setCodeWindowEmbedded(true)
+      useUIStore.getState().setCodeWindowOpen(true)
+      useUIStore.getState().setCommandPaletteOpen(true)
+      useUIStore.getState().setPreferencesOpen(true)
+      expect(JSON.parse(localStorage.getItem('ui-store')!).state).toEqual({
+        codeWindowEmbedded: true,
+      })
+    })
+
+    it('restores embedding on the next session without restoring windows or dialogs', async () => {
+      useUIStore.getState().setCodeWindowEmbedded(true)
+      const saved = localStorage.getItem('ui-store')!
+      useUIStore.setState({
+        codeWindowEmbedded: false,
+        codeWindowOpen: false,
+        commandPaletteOpen: false,
+      })
+      localStorage.setItem('ui-store', saved)
+      await useUIStore.persist.rehydrate()
+      expect(useUIStore.getState().codeWindowEmbedded).toBe(true)
+      expect(useUIStore.getState().codeWindowOpen).toBe(false)
+      expect(useUIStore.getState().commandPaletteOpen).toBe(false)
+    })
+
+    it('remembers detaching and ignores unrelated or malformed persisted values', async () => {
+      useUIStore.getState().setCodeWindowEmbedded(false)
+      const saved = localStorage.getItem('ui-store')!
+      useUIStore.setState({ codeWindowEmbedded: true })
+      localStorage.setItem('ui-store', saved)
+      await useUIStore.persist.rehydrate()
+      expect(useUIStore.getState().codeWindowEmbedded).toBe(false)
+      localStorage.setItem(
+        'ui-store',
+        JSON.stringify({
+          version: 0,
+          state: {
+            codeWindowEmbedded: 'true',
+            codeWindowOpen: true,
+            commandPaletteOpen: true,
+          },
+        })
+      )
+      await useUIStore.persist.rehydrate()
+      expect(useUIStore.getState().codeWindowEmbedded).toBe(false)
+      expect(useUIStore.getState().codeWindowOpen).toBe(false)
+      expect(useUIStore.getState().commandPaletteOpen).toBe(false)
+    })
+
+    it('does not let auxiliary-window UI changes overwrite the main window choice', () => {
+      useUIStore.getState().setCodeWindowEmbedded(true)
+      const saved = localStorage.getItem('ui-store')
+      vi.mocked(getCurrentWindow).mockReturnValue({
+        label: 'code-window',
+      } as ReturnType<typeof getCurrentWindow>)
+      useUIStore.getState().setCodeWindowEmbedded(false)
+      useUIStore.getState().setCommandPaletteOpen(true)
+      expect(localStorage.getItem('ui-store')).toBe(saved)
     })
   })
 

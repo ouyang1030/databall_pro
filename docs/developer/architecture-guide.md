@@ -24,9 +24,9 @@ State management follows a three-layer hierarchy:
 ┌─────────────────────────────────────┐
 │           useState                  │  ← Component UI State
 │  ┌─────────────────────────────────┐│
-│  │          Zustand                ││  ← Global UI State
+│  │          Zustand                ││  ← Shared state, persistent included
 │  │  ┌─────────────────────────────┐││
-│  │  │      TanStack Query         │││  ← Persistent Data
+│  │  │      TanStack Query         │││  ← Preferences only
 │  │  └─────────────────────────────┘││
 │  └─────────────────────────────────┘│
 └─────────────────────────────────────┘
@@ -37,12 +37,16 @@ State management follows a three-layer hierarchy:
 ```
 Is this data needed across multiple components?
 ├─ No → useState
-└─ Yes → Does this data persist between app sessions?
-    ├─ No → Zustand
-    └─ Yes → TanStack Query
+└─ Yes → Zustand, including persistent and cross-window domains
+
+App preferences follow the existing src/services/preferences.ts Query module.
 ```
 
 See [state-management.md](./state-management.md) for implementation details.
+
+For example, `uiStore` persists Code Window placement while keeping native-window
+availability and dialogs transient. The main window owns placement writes;
+standalone windows send requests through the event bridge.
 
 ### Event-Driven Bridge
 
@@ -156,7 +160,7 @@ CodeWindowPanel (standalone window)
 ## File Organization
 
 ```
-locales/                      # Translation JSON files (en, zh, de, fr, es)
+locales/                      # Translation JSON files (en, zh, de, fr, es, ja, ko, ar)
 src/
 ├── app/
 │   ├── providers/            # React context providers

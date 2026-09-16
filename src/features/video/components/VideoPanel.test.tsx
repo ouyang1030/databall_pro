@@ -1,3 +1,6 @@
+import { useAnnotationRetagStore } from '@/shared/stores/annotationRetagStore'
+import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
+import type { CodeButton } from '@/lib/bindings'
 import { render, screen, fireEvent, act } from '@testing-library/react'
 import { VideoPanel } from './VideoPanel'
 import { useUIStore } from '@/shared/stores/uiStore'
@@ -32,7 +35,10 @@ const mockPlaybackStore = {
 }
 
 vi.mock('@/shared/stores/playbackStore', () => ({
-  usePlaybackStore: (selector: any) => selector(mockPlaybackStore),
+  usePlaybackStore: Object.assign(
+    (selector: any) => selector(mockPlaybackStore),
+    { getState: () => mockPlaybackStore }
+  ),
 }))
 
 // Mock context menu
@@ -132,6 +138,8 @@ describe('VideoPanel', () => {
         .spyOn(HTMLMediaElement.prototype, 'play')
         .mockResolvedValue(undefined)
       useUIStore.setState({ commandPaletteOpen: false })
+      useAnnotationRetagStore.setState({ session: null })
+      useCodeWindowStore.setState({ shortcuts: {} })
     })
 
     afterEach(() => {
@@ -146,6 +154,45 @@ describe('VideoPanel', () => {
 
       expect(play).toHaveBeenCalled()
     })
+
+    it.each(['k', 'j', 'l'])(
+      'reserves bound %s for draft selection and restores playback after cancel',
+      async key => {
+        await renderWithSource()
+        act(() => {
+          useCodeWindowStore.setState({
+            shortcuts: {
+              [key]: { id: 'tag', buttonType: 'tag' } as CodeButton,
+            },
+          })
+          useAnnotationRetagStore.setState({
+            session: {
+              id: 'r',
+              projectId: 'p',
+              projectDir: '/project',
+              annotationId: 'a',
+              originalTag: { category: 'A', subcategory: null, label: 'A' },
+              draftButtonId: null,
+              draftTag: null,
+              phase: 'choosing',
+            },
+          })
+        })
+        fireEvent.keyDown(document.body, {
+          key,
+          code: `Key${key.toUpperCase()}`,
+        })
+        expect(play).not.toHaveBeenCalled()
+        expect(mockPlaybackStore.seekToFrame).not.toHaveBeenCalled()
+        act(() => useAnnotationRetagStore.getState().cancel())
+        fireEvent.keyDown(document.body, {
+          key,
+          code: `Key${key.toUpperCase()}`,
+        })
+        if (key === 'k') expect(play).toHaveBeenCalled()
+        else expect(mockPlaybackStore.seekToFrame).toHaveBeenCalled()
+      }
+    )
 
     // ⌘K/Ctrl+K opens the command palette. The handler matched on `e.code`
     // alone, so the same keystroke also started playback behind the palette.

@@ -10,17 +10,24 @@ Tauri windows run in separate JavaScript contexts — they cannot share React st
 
 ## Event Catalog
 
-| Event Name                 | Direction          | Payload                                  | Purpose                         |
-| -------------------------- | ------------------ | ---------------------------------------- | ------------------------------- |
-| `cross:playback-sync`      | Main → Code Window | `{ currentFrame, isPlaying }`            | Broadcast playback state        |
-| `cross:toggle-playback`    | Code Window → Main | (none)                                   | Request play/pause toggle       |
-| `cross:step-frame`         | Code Window → Main | `{ direction: 'forward' \| 'backward' }` | Request frame step              |
-| `cross:annotation-changed` | Code Window → Main | `{ projectDir, projectId }`              | Notify annotation created/ended |
-| `cross:layout-changed`     | Code Window → Main | `{ projectDir }`                         | Notify button layout changed    |
+| Event Name                      | Direction                  | Payload                                  | Purpose                                       |
+| ------------------------------- | -------------------------- | ---------------------------------------- | --------------------------------------------- |
+| `cross:playback-sync`           | Main → Code Window         | `{ currentFrame, isPlaying }`            | Broadcast playback state                      |
+| `cross:toggle-playback`         | Code Window → Main         | (none)                                   | Request play/pause toggle                     |
+| `cross:step-frame`              | Code Window → Main         | `{ direction: 'forward' \| 'backward' }` | Request frame step                            |
+| `cross:annotation-changed`      | Main/Rust → listeners      | `{ projectDir, projectId }`              | Refresh committed annotations                 |
+| `cross:layout-changed`          | Code Window → Main         | `{ projectDir }`                         | Notify button layout changed                  |
+| `cross:embed-code-window`       | Code Window → Main         | `{ embed: boolean }`                     | Apply and persist placement                   |
+| `cross:code-window-request`     | Code Window → Main         | `CodeWindowRequest`                      | Route tag/edit/save/cancel/connection actions |
+| `cross:code-window-state`       | Main → Code Window         | `CodeWindowSnapshot`                     | Mirror session, mode and pending              |
+| `cross:project-changed`         | Main → auxiliary windows   | `{ projectDir }`                         | Load the active project                       |
+| `cross:project-cleared`         | Main → auxiliary windows   | (none)                                   | Clear project state                           |
+| `cross:request-current-project` | Auxiliary windows → Main   | (none)                                   | Request active project fallback               |
+| `cross:language-changed`        | Any window → other windows | `{ language }`                           | Keep translated UI in sync                    |
 
 ## API
 
-### Emitters (fire and forget)
+### Playback and change notifications (fire and forget)
 
 ```typescript
 emitPlaybackSync({ currentFrame: 42, isPlaying: true })
@@ -29,6 +36,11 @@ emitStepFrame('forward')
 emitAnnotationChanged({ projectDir: '/path', projectId: 'abc' })
 emitLayoutChanged({ projectDir: '/path' })
 ```
+
+Placement and authoritative request/snapshot emitters return `Promise<void>`.
+Await embedding emission before closing the standalone window, and await the
+`closed` request in the close handler. An emission promise confirms transport,
+while the snapshot/ready exchange confirms the main authority is available.
 
 ### Listeners (return unlisten function)
 
@@ -92,16 +104,31 @@ CodeWindowPanel: keydown handler (Space/Arrow)
         → togglePlayPause() or stepForward()/stepBackward()
 ```
 
-### Annotation Flow (Code Window → Main)
+### Annotation Flow (Code Window request → Main mutation)
 
 ```
 CodeWindowPanel: button click
-  → annotationStore.addAnnotation()
-  → emitAnnotationChanged({ projectDir, projectId })
-    → Tauri global event
-      → MainWindow: onAnnotationChanged listener
-        → annotationStore.loadAnnotations()
+  → cross:code-window-request
+    → Main: codeWindowAuthority.handle()
+      → triggerCodeButton()
+        → active retag session: select draft and publish snapshot
+        → ordinary recording: await annotationStore mutation
+          → emitAnnotationChanged({ projectDir, projectId })
+            → MainWindow: filter active project and reload annotations
 ```
+
+Embedded Code Window clicks call `triggerCodeButton()` directly in the main
+window. A committed tag replacement goes through `retag_annotation`, whose Rust
+transaction emits the change notification only after a changed commit.
+
+### Placement and Close (Code Window → Main)
+
+Embedding emits `cross:embed-code-window`, and MainWindow updates the persisted
+`uiStore.codeWindowEmbedded` flag. The child then requests close, emits its
+client-fenced `closed` action, and lets Tauri destroy the native window. Closing
+only changes availability and any unsaved replacement session; it does not reset
+the saved placement. Detaching uses `openCodeWindow()` in the main window, with
+rollback when creation or focusing fails.
 
 ## Adding a New Event
 
@@ -112,3 +139,30 @@ CodeWindowPanel: button click
 5. Wire up emitter in the sending window's component
 6. Wire up listener in the receiving window's component with cancelled flag pattern
 7. Add tests in `src/lib/cross-window-sync.test.ts`
+
+## Authoritative Code Window routing
+
+`cross:code-window-request` carries an ID, observed authority/revision/session,
+project ID, client instance ID, and a typed tag/edit/commit/cancel/snapshot/ready/closed action.
+`cross:code-window-state` carries authority start time, mode revision, snapshot
+sequence, connected client instance ID, project ID/directory, session draft/error, edit mode, and pending IDs.
+`useCodeWindowAuthority` mounts in MainWindow, including when the workspace is
+closed; `useCodeWindowMirror` mounts only in the standalone Code Window.
+
+The standalone window waits for snapshot/ready acknowledgement and sends all
+Tag clicks and shortcuts through the main window. Mismatched revisions or
+session identities are rejected and refreshed, never interpreted as recording.
+Normal toggles serialize their mutations and capture the main playback frame
+when the request arrives. Candidate selection does not access recording pending.
+The mirror ignores older sequences and authorities, including on reconnect.
+Closing reports an action fenced by client instance ID so an old native window
+cannot cancel a newly connected window. Native destruction clears availability.
+The close handler awaits notification emission before Tauri's automatic destroy;
+the Code Window capability explicitly grants `core:window:allow-destroy`.
+Queued recording checks the project epoch before and after each awaited write;
+layout refreshes reject old projects, superseded requests, and intervening local edits.
+
+Retag/Undo/Redo emit `cross:annotation-changed` from Rust only after a changed
+transaction commits. MainWindow filters project ID **and directory** before
+loading annotations; project epochs also fence late loads and mutation results.
+No-op, failed, and draft replacements emit no committed-data event.

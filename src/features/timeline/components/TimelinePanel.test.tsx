@@ -65,9 +65,7 @@ describe('TimelinePanel', () => {
     expect(screen.getByText('20px/s')).toBeDefined()
 
     // Zoom In
-    const buttons = screen.getAllByRole('button')
-    const zoomInBtn = buttons[1] // 2nd button (ZoomIn) - fragile selector but okay for now
-    if (zoomInBtn) fireEvent.click(zoomInBtn)
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
 
     // 20 * 1.5 = 30
     expect(screen.getByText('30px/s')).toBeDefined()

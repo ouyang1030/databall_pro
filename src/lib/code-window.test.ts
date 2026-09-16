@@ -25,7 +25,7 @@ import i18n from '@/i18n/config'
 describe('openCodeWindow', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    useUIStore.setState({ codeWindowEmbedded: false })
+    useUIStore.setState({ codeWindowEmbedded: false, codeWindowOpen: false })
     useProjectStore.setState({ currentProject: null })
   })
 
@@ -88,5 +88,60 @@ describe('openCodeWindow', () => {
     expect((opts as { title: string }).title).toBe('代码窗口 — Match A')
 
     await i18n.changeLanguage('en')
+  })
+  it('restores embedded availability when looking up a native window fails', async () => {
+    useUIStore.setState({ codeWindowEmbedded: true })
+    getByLabel.mockRejectedValueOnce(new Error('Window API unavailable'))
+    await expect(openCodeWindow()).rejects.toThrow('Window API unavailable')
+    expect(useUIStore.getState().codeWindowEmbedded).toBe(true)
+    expect(useUIStore.getState().codeWindowOpen).toBe(false)
+    expect(webviewCtor).not.toHaveBeenCalled()
+  })
+
+  it('restores embedded availability after an asynchronous native creation error', async () => {
+    useUIStore.setState({ codeWindowEmbedded: true })
+    getByLabel.mockResolvedValueOnce(null)
+    await openCodeWindow()
+    const errorHandler = onceFn.mock.calls.find(
+      ([event]) => event === 'tauri://error'
+    )![1]
+    errorHandler({ payload: 'Cannot create window' })
+    expect(useUIStore.getState().codeWindowEmbedded).toBe(true)
+    expect(useUIStore.getState().codeWindowOpen).toBe(false)
+  })
+  it('ignores delayed native destruction and errors from a previous window instance', async () => {
+    getByLabel.mockResolvedValue(null)
+    await openCodeWindow()
+    const oldDestroyed = onceFn.mock.calls.find(
+      ([event]) => event === 'tauri://destroyed'
+    )![1]
+    const oldError = onceFn.mock.calls.find(
+      ([event]) => event === 'tauri://error'
+    )![1]
+    await openCodeWindow()
+    oldDestroyed()
+    oldError({ payload: 'Late old-window error' })
+    expect(useUIStore.getState().codeWindowOpen).toBe(true)
+    const newDestroyed = onceFn.mock.calls
+      .filter(([event]) => event === 'tauri://destroyed')
+      .at(-1)![1]
+    newDestroyed()
+    expect(useUIStore.getState().codeWindowOpen).toBe(false)
+  })
+
+  it('shares an in-flight opening instead of constructing duplicate native windows', async () => {
+    let finish!: () => void
+    getByLabel.mockImplementationOnce(async () => {
+      await new Promise<void>(resolve => {
+        finish = resolve
+      })
+      return null
+    })
+    const first = openCodeWindow()
+    const second = openCodeWindow()
+    expect(second).toBe(first)
+    finish()
+    await Promise.all([first, second])
+    expect(webviewCtor).toHaveBeenCalledTimes(1)
   })
 })

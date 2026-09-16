@@ -277,6 +277,48 @@ src/components/
 - **ui/** - shadcn/ui primitives (don't modify directly)
 - **Feature folders** - Group related components together
 
+### Content-Adaptive Tool Dialogs
+
+Settings and analysis tools compose the Radix-backed `Dialog` with
+`AdaptiveDialogContent` from `src/shared/components/AdaptiveDialog.tsx`:
+
+```tsx
+<Dialog open={open} onOpenChange={onOpenChange}>
+  <AdaptiveDialogContent
+    preferredWidth={600}
+    header={<DialogHeader>{/* title and description */}</DialogHeader>}
+    footer={<Button onClick={handleSave}>{t('save')}</Button>}
+  >
+    {/* responsive form and results */}
+  </AdaptiveDialogContent>
+</Dialog>
+```
+
+`preferredWidth` is a comfortable minimum, clamped to the current WebView width.
+Intrinsic content can expand the dialog further, up to the viewport minus a
+16px margin on each side. Height follows content until it reaches the viewport
+minus the same margin. The body then scrolls; the header, close button and
+optional action footer stay visible. Use `footer` for actions already located at
+the bottom of the dialog; keep inline actions in their existing form positions.
+
+Use `min-w-0` on grid/flex children, wrap long labels, and put wide tables in
+their own `overflow-auto` region with readable minimum cell widths. Bound long
+table regions with a viewport-relative maximum height. Use auto-fit filter grids
+and scale displayed SVG/canvas dimensions without changing their data or export
+resolution. A chart requiring a readable minimum width, such as a Sankey with
+node labels, can scroll locally.
+
+Reliability keeps its original vertical order: target column, rater files,
+calculation button, Cohen results, then the optional Fleiss section. Its
+preferred width stays at 600px; intrinsic content can expand it within the
+viewport bounds. It does not switch to columns or move the calculation button
+into a footer when results appear.
+
+The confusion matrix uses Rater A for rows and Rater B for columns. Keep its
+column headings and row labels sticky inside the table's own scroll region,
+using `scope="col"`/`scope="row"` and logical positioning for RTL. Changing the
+target column clears existing Cohen and Fleiss results before recalculation.
+
 ## shadcn/ui Usage
 
 ### Adding Components

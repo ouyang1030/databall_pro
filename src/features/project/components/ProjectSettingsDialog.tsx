@@ -2,12 +2,12 @@ import { useState, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   Dialog,
-  DialogContent,
   DialogDescription,
   DialogHeader,
   DialogTitle,
   DialogFooter,
 } from '@/components/ui/dialog'
+import { AdaptiveDialogContent } from '@/shared/components/AdaptiveDialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -74,62 +74,79 @@ export function ProjectSettingsDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[500px]">
-        <DialogHeader>
-          <DialogTitle>{t('projectSettings.title')}</DialogTitle>
-          <DialogDescription>
-            {t('projectSettings.description')}
-          </DialogDescription>
-        </DialogHeader>
-
+      <AdaptiveDialogContent
+        preferredWidth={500}
+        header={
+          <DialogHeader>
+            <DialogTitle>{t('projectSettings.title')}</DialogTitle>
+            <DialogDescription>
+              {t('projectSettings.description')}
+            </DialogDescription>
+          </DialogHeader>
+        }
+        footer={
+          <DialogFooter>
+            <Button variant="outline" onClick={() => onOpenChange(false)}>
+              {t('common.cancel')}
+            </Button>
+            <Button onClick={handleSave} disabled={isSaving}>
+              {isSaving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              {t('projectSettings.saveChanges')}
+            </Button>
+          </DialogFooter>
+        }
+      >
         <div className="grid gap-4 py-4">
-          <div className="grid grid-cols-4 items-center gap-4">
-            <Label htmlFor="project-name" className="text-right">
+          <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_minmax(0,3fr)] items-center gap-2 sm:gap-4">
+            <Label htmlFor="project-name" className="text-start sm:text-end">
               {t('projectSettings.name')}
             </Label>
             <Input
               id="project-name"
               value={currentProject?.name || ''}
               disabled
-              className="col-span-3"
+              className="min-w-0"
             />
           </div>
 
-          <div className="grid grid-cols-4 items-center gap-4">
-            <Label htmlFor="author" className="text-right">
+          <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_minmax(0,3fr)] items-center gap-2 sm:gap-4">
+            <Label htmlFor="author" className="text-start sm:text-end">
               {t('projectSettings.author')}
             </Label>
             <Input
               id="author"
               value={author}
               onChange={e => setAuthor(e.target.value)}
-              className="col-span-3"
+              className="min-w-0"
               placeholder={t('projectSettings.authorPlaceholder')}
             />
           </div>
 
-          <div className="grid grid-cols-4 items-center gap-4">
-            <Label htmlFor="keywords" className="text-right">
+          <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_minmax(0,3fr)] items-center gap-2 sm:gap-4">
+            <Label htmlFor="keywords" className="text-start sm:text-end">
               {t('projectSettings.keywords')}
             </Label>
             <Input
               id="keywords"
               value={keywords}
               onChange={e => setKeywords(e.target.value)}
-              className="col-span-3"
+              className="min-w-0"
               placeholder={t('projectSettings.keywordsPlaceholder')}
             />
           </div>
 
-          <div className="grid grid-cols-4 items-start gap-4">
-            <Label htmlFor="description" className="text-right pt-2">
+          <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_minmax(0,3fr)] items-start gap-2 sm:gap-4">
+            <Label
+              htmlFor="description"
+              className="text-start sm:text-end pt-2"
+            >
               {t('projectSettings.descriptionLabel')}
             </Label>
             <Textarea
               id="description"
               value={description}
               onChange={e => setDescription(e.target.value)}
-              className="col-span-3"
+              className="min-w-0"
               placeholder={t('projectSettings.descriptionPlaceholder')}
               rows={4}
             />
@@ -148,17 +165,7 @@ export function ProjectSettingsDialog({
               : 'N/A'}
           </div>
         </div>
-
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
-            {t('common.cancel')}
-          </Button>
-          <Button onClick={handleSave} disabled={isSaving}>
-            {isSaving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-            {t('projectSettings.saveChanges')}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
+      </AdaptiveDialogContent>
     </Dialog>
   )
 }

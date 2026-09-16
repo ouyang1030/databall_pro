@@ -112,7 +112,7 @@ export function calculateKappa(
   const filteredA = rowsA.filter(filterFn)
   const filteredB = rowsB.filter(filterFn)
 
-  if (filteredA.length === 0 || filteredB.length === 0) {
+  if (filteredA.length === 0 && filteredB.length === 0) {
     return {
       kappa: 0,
       agreement: 0,
@@ -128,27 +128,29 @@ export function calculateKappa(
   const mapA = new Map<number, string>()
   const mapB = new Map<number, string>()
 
-  // Explicitly cast or access safely
-  filteredA.forEach(r => mapA.set(r.Frame, String(r[targetColumn] || '')))
-  filteredB.forEach(r => mapB.set(r.Frame, String(r[targetColumn] || '')))
+  // Match the other reliability metrics' whitespace handling and use one
+  // background category for both empty values and absent frames.
+  const labelOf = (row: AnnotationRow): string =>
+    String(row[targetColumn] ?? '').trim() || 'No Annotation'
+  filteredA.forEach(r => mapA.set(r.Frame, labelOf(r)))
+  filteredB.forEach(r => mapB.set(r.Frame, labelOf(r)))
 
   // Collect all unique labels from the target column
-  const allLabels = new Set<string>(['No Annotation'])
-
-  filteredA.forEach(r => allLabels.add(String(r[targetColumn] || '')))
-  filteredB.forEach(r => allLabels.add(String(r[targetColumn] || '')))
+  const allLabels = new Set<string>([
+    'No Annotation',
+    ...mapA.values(),
+    ...mapB.values(),
+  ])
 
   const labels = Array.from(allLabels).sort()
 
-  // Matrix initialization
-  const matrix: Record<string, Record<string, number>> = {}
-  labels.forEach(r => {
-    matrix[r] = {}
-    const matrixRow = matrix[r]
-    if (matrixRow) {
-      labels.forEach(c => (matrixRow[c] = 0))
-    }
-  })
+  // fromEntries creates own properties even for a literal "__proto__" label.
+  const matrix: Record<string, Record<string, number>> = Object.fromEntries(
+    labels.map(row => [
+      row,
+      Object.fromEntries(labels.map(column => [column, 0])),
+    ])
+  )
 
   // 3. Iterate over the union of frames (or range min..max?)
   // If we only care about frames where *at least one* rater marked something:

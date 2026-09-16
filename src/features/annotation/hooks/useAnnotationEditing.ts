@@ -1,3 +1,5 @@
+import { useAnnotationRetagStore } from '@/shared/stores/annotationRetagStore'
+import { useUIStore } from '@/shared/stores/uiStore'
 import { useEffect } from 'react'
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
 import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
@@ -13,7 +15,44 @@ export function useAnnotationEditing() {
       const isInput =
         e.target instanceof HTMLInputElement ||
         e.target instanceof HTMLTextAreaElement ||
-        e.target instanceof HTMLSelectElement
+        e.target instanceof HTMLSelectElement ||
+        (e.target instanceof HTMLElement && e.target.isContentEditable)
+
+      if (
+        isInput ||
+        useUIStore.getState().commandPaletteOpen ||
+        document.querySelector(
+          '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]'
+        )
+      )
+        return
+      const retag = useAnnotationRetagStore.getState()
+      if (retag.session) {
+        if (e.isComposing) return
+        if (
+          e.key === 'Enter' &&
+          !e.metaKey &&
+          !e.ctrlKey &&
+          !e.altKey &&
+          !e.shiftKey
+        ) {
+          e.preventDefault()
+          if (!e.repeat) await retag.commit()
+        } else if (
+          e.key === 'Escape' &&
+          !e.metaKey &&
+          !e.ctrlKey &&
+          !e.altKey
+        ) {
+          e.preventDefault()
+          retag.cancel()
+        } else if (
+          ['Delete', 'Backspace', '[', ']'].includes(e.key) ||
+          ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z')
+        )
+          e.preventDefault()
+        return
+      }
 
       // Undo/Redo (Cmd+Z / Ctrl+Z) - Global, even if in input? Usually yes for app state
       // But standard inputs have their own undo.
@@ -61,6 +100,10 @@ export function useAnnotationEditing() {
       }
 
       if (isInput) return
+
+      // Layout edit mode owns selection shortcuts, even without a selected
+      // code button. A retained timeline selection must stay untouched.
+      if (useCodeWindowStore.getState().isEditMode) return
 
       // --- Selection Scope actions below ---
 

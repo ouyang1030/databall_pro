@@ -18,8 +18,26 @@ description: 'Alle Tastenkürzel im Hauptfenster und im Code Window.'
 
 ## Code Window
 
-| Tastenkürzel | Aktion                                                 |
-| ------------ | ------------------------------------------------------ |
-| `Space`      | Wiedergabe/Pause des Videos im Hauptfenster umschalten |
-| `←`          | Ein Bild im Hauptfenster zurückspringen                |
-| `→`          | Ein Bild im Hauptfenster vorwärtsspringen              |
+| Tastenkürzel                   | Aktion                                                                           |
+| ------------------------------ | -------------------------------------------------------------------------------- |
+| `Space`                        | Wiedergabe/Pause des Videos im Hauptfenster umschalten                           |
+| `←`                            | Ein Bild im Hauptfenster zurückspringen                                          |
+| `→`                            | Ein Bild im Hauptfenster vorwärtsspringen                                        |
+| Tag-Tastenkürzel               | Annotation im Use-Modus starten/beenden; während einer Änderung einen Tag wählen |
+| `Enter`                        | Tag-Änderung speichern (Hauptfenster oder eigenständiges Fenster)                |
+| `Esc`                          | Tag-Änderung abbrechen (Hauptfenster oder eigenständiges Fenster)                |
+| `Delete` / `Backspace`         | Ausgewählte Layout-Schaltflächen oder Überschriften im Edit-Modus löschen        |
+| `Cmd+Z` / `Ctrl+Z`             | Layout-Änderung im Edit-Modus rückgängig machen                                  |
+| `Cmd+Shift+Z` / `Ctrl+Shift+Z` | Layout-Änderung im Edit-Modus wiederholen                                        |
+| `Cmd+C` / `Ctrl+C`             | Ausgewählte Layout-Elemente im Edit-Modus kopieren                               |
+| `Cmd+V` / `Ctrl+V`             | Kopierte Layout-Elemente im Edit-Modus einfügen                                  |
+
+Im Modus **Bearbeiten (Edit)** sind Annotationskürzel, das Löschen in der
+Zeitleiste und Bildbereichskürzel gesperrt, auch wenn dort ein Label ausgewählt
+bleibt. Im Modus **Verwenden (Use)** stehen sie wieder zur Verfügung.
+
+Während einer Tag-Änderung speichert **Enter** ohne Zusatztasten; **Esc** bricht
+ab. An Tags gebundene Tasten wählen zuerst den jeweiligen Kandidaten. Bis zum
+Speichern oder Abbrechen sind Annotations-Rückgängig/Wiederholen,
+Delete/Backspace und Bildbereichsänderungen gesperrt. Textfelder, offene Dialoge
+und die Befehlspalette behalten ihre eigene Tastatursteuerung.

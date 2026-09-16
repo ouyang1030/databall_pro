@@ -1,3 +1,4 @@
+import { useAnnotationRetagStore } from '@/shared/stores/annotationRetagStore'
 import { useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { CodeButton as CodeButtonType } from '@/lib/bindings'
@@ -12,6 +13,9 @@ interface CodeButtonProps {
 
 export function CodeButton({ button, isRecording, onToggle }: CodeButtonProps) {
   const { t } = useTranslation()
+  const isDraft = useAnnotationRetagStore(
+    state => state.session?.draftButtonId === button.id
+  )
   const isEditMode = useCodeWindowStore(state => state.isEditMode)
   const duplicateShortcuts = useCodeWindowStore(
     state => state.duplicateShortcuts
@@ -212,7 +216,21 @@ export function CodeButton({ button, isRecording, onToggle }: CodeButtonProps) {
 
   return (
     <button
+      aria-pressed={isDraft || isRecording}
+      data-retag-draft={isDraft || undefined}
       onClick={handleClick}
+      onKeyDown={e => {
+        if (
+          e.key === 'Enter' &&
+          (e.repeat ||
+            e.nativeEvent.isComposing ||
+            e.ctrlKey ||
+            e.metaKey ||
+            e.altKey ||
+            e.shiftKey)
+        )
+          e.preventDefault()
+      }}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
@@ -224,7 +242,7 @@ export function CodeButton({ button, isRecording, onToggle }: CodeButtonProps) {
           : isText
             ? 'cursor-default opacity-95'
             : `cursor-pointer hover:brightness-110 active:scale-[0.97] ${isSelected ? 'ring-2 ring-white' : ''}`
-      } ${isRecording ? 'animate-pulse ring-2 ring-red-500' : ''}`}
+      } ${isDraft ? 'outline outline-2 outline-cyan-300 outline-offset-2' : ''} ${isRecording && !isDraft ? 'animate-pulse ring-2 ring-red-500' : ''}`}
       style={{
         left: `${button.x}%`,
         top: `${button.y}%`,
@@ -236,7 +254,7 @@ export function CodeButton({ button, isRecording, onToggle }: CodeButtonProps) {
       }}
       title={
         isRecording
-          ? 'Recording...'
+          ? t('codeWindow.recording')
           : hasShortcutConflict
             ? t('codeWindow.shortcutConflictShort', {
                 key: button.shortcut?.toUpperCase() ?? '',
@@ -268,7 +286,7 @@ export function CodeButton({ button, isRecording, onToggle }: CodeButtonProps) {
             onPointerUp={handlePointerUp}
             className="resize-handle absolute top-0 right-0 w-1.5 h-full cursor-ew-resize hover:bg-amber-400/50 transition-colors z-20"
             onClick={e => e.stopPropagation()}
-            title="Resize width"
+            title={t('codeWindow.resizeWidth')}
           />
           {/* Bottom resize handle */}
           <div
@@ -277,7 +295,7 @@ export function CodeButton({ button, isRecording, onToggle }: CodeButtonProps) {
             onPointerUp={handlePointerUp}
             className="resize-handle absolute bottom-0 left-0 h-1.5 w-full cursor-ns-resize hover:bg-amber-400/50 transition-colors z-20"
             onClick={e => e.stopPropagation()}
-            title="Resize height"
+            title={t('codeWindow.resizeHeight')}
           />
           {/* Bottom-right corner resize handle */}
           <div
@@ -286,7 +304,7 @@ export function CodeButton({ button, isRecording, onToggle }: CodeButtonProps) {
             onPointerUp={handlePointerUp}
             className="resize-handle absolute bottom-0 right-0 w-3 h-3 cursor-nwse-resize hover:bg-amber-400/80 transition-colors z-30 flex items-end justify-end p-[1px]"
             onClick={e => e.stopPropagation()}
-            title="Resize size"
+            title={t('codeWindow.resizeSize')}
           >
             <svg
               className="w-1.5 h-1.5 text-foreground/70"

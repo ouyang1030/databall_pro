@@ -1,6 +1,9 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { useCodeWindowStore } from './codeWindowStore'
 import type { CodeButton, CodeWindowLayout } from '@/lib/bindings'
+import { commands } from '@/lib/bindings'
+import { useProjectStore } from './projectStore'
+import type { Project } from '@/lib/bindings'
 
 vi.mock('@/lib/bindings', () => ({
   commands: {
@@ -43,6 +46,86 @@ function seed(layout: CodeWindowLayout) {
     selectedButtonIds: [],
   })
 }
+
+describe('codeWindowStore async layout ownership', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    useCodeWindowStore.getState().reset()
+    useProjectStore.setState({
+      currentProject: { id: 'p', projectDir: '/old' } as Project,
+      projectEpoch: 0,
+    })
+  })
+
+  it('keeps the new project layout when an old project load finishes late', async () => {
+    let finish!: () => void
+    const oldLayout = layoutWith(makeButton('old', { shortcut: 'o' }))
+    const newLayout = layoutWith(makeButton('new', { shortcut: 'n' }))
+    vi.mocked(commands.loadCodeWindowLayout).mockImplementationOnce(
+      async () => {
+        await new Promise<void>(resolve => {
+          finish = resolve
+        })
+        return { status: 'ok', data: oldLayout }
+      }
+    )
+    const loading = useCodeWindowStore.getState().loadLayout('/old')
+    useProjectStore
+      .getState()
+      .setCurrentProject({ id: 'p', projectDir: '/new' } as Project)
+    vi.mocked(commands.loadCodeWindowLayout).mockResolvedValueOnce({
+      status: 'ok',
+      data: newLayout,
+    })
+    await useCodeWindowStore.getState().loadLayout('/new')
+    finish()
+    await loading
+    expect(useCodeWindowStore.getState().layout).toEqual(newLayout)
+    expect(useCodeWindowStore.getState().shortcuts.n?.id).toBe('new')
+    expect(useCodeWindowStore.getState().shortcuts.o).toBeUndefined()
+    expect(useCodeWindowStore.getState().isLoading).toBe(false)
+  })
+
+  it('does not overwrite local edits made during a pending refresh', async () => {
+    const layout = layoutWith(makeButton('a'))
+    seed(layout)
+    let finish!: () => void
+    vi.mocked(commands.loadCodeWindowLayout).mockImplementationOnce(
+      async () => {
+        await new Promise<void>(resolve => {
+          finish = resolve
+        })
+        return { status: 'ok', data: layout }
+      }
+    )
+    const loading = useCodeWindowStore.getState().loadLayout('/old')
+    useCodeWindowStore.getState().updateButton('a', { label: 'Edited' })
+    finish()
+    await loading
+    expect(useCodeWindowStore.getState().layout?.buttons[0]?.label).toBe(
+      'Edited'
+    )
+    expect(useCodeWindowStore.getState().isDirty).toBe(true)
+  })
+
+  it('reset invalidates even a load for a subsequently reopened identical project', async () => {
+    let finish!: () => void
+    vi.mocked(commands.loadCodeWindowLayout).mockImplementationOnce(
+      async () => {
+        await new Promise<void>(resolve => {
+          finish = resolve
+        })
+        return { status: 'ok', data: layoutWith(makeButton('old')) }
+      }
+    )
+    const loading = useCodeWindowStore.getState().loadLayout('/old')
+    useCodeWindowStore.getState().reset()
+    finish()
+    await loading
+    expect(useCodeWindowStore.getState().layout).toBeNull()
+    expect(useCodeWindowStore.getState().isLoading).toBe(false)
+  })
+})
 
 describe('codeWindowStore history', () => {
   beforeEach(() => {

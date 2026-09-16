@@ -12,11 +12,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   Dialog,
-  DialogContent,
   DialogDescription,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { AdaptiveDialogContent } from '@/shared/components/AdaptiveDialog'
 import { Label } from '@/components/ui/label'
 import { Slider } from '@/components/ui/slider'
 import {
@@ -525,36 +525,39 @@ export function PlayerHeatmapDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[960px] max-h-[90vh] overflow-y-auto">
-        <DialogHeader>
-          <div className="flex items-center justify-between">
-            <DialogTitle className="flex items-center gap-2">
-              <Flame className="h-5 w-5" />
-              {t('analysis.heatmap.title')}
-            </DialogTitle>
-            {hasData && (
-              <div className="flex flex-col gap-2 mr-16">
-                <Label className="text-xs text-foreground-subtle whitespace-nowrap">
-                  {t('analysis.heatmap.bandwidth', {
-                    value: bandwidth.toFixed(1),
-                  })}
-                </Label>
-                <Slider
-                  value={[bandwidth]}
-                  onValueChange={v => setBandwidth(v[0] ?? 3)}
-                  min={1}
-                  max={10}
-                  step={0.5}
-                  className="w-28"
-                />
-              </div>
-            )}
-          </div>
-          <DialogDescription>
-            {t('analysis.heatmap.description')}
-          </DialogDescription>
-        </DialogHeader>
-
+      <AdaptiveDialogContent
+        preferredWidth={960}
+        header={
+          <DialogHeader>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <DialogTitle className="flex items-center gap-2">
+                <Flame className="h-5 w-5" />
+                {t('analysis.heatmap.title')}
+              </DialogTitle>
+              {hasData && (
+                <div className="flex min-w-0 flex-col gap-2">
+                  <Label className="text-xs text-foreground-subtle whitespace-nowrap">
+                    {t('analysis.heatmap.bandwidth', {
+                      value: bandwidth.toFixed(1),
+                    })}
+                  </Label>
+                  <Slider
+                    value={[bandwidth]}
+                    onValueChange={v => setBandwidth(v[0] ?? 3)}
+                    min={1}
+                    max={10}
+                    step={0.5}
+                    className="w-28"
+                  />
+                </div>
+              )}
+            </div>
+            <DialogDescription>
+              {t('analysis.heatmap.description')}
+            </DialogDescription>
+          </DialogHeader>
+        }
+      >
         {!hasData ? (
           <div className="flex items-center gap-2 text-muted-foreground py-8 justify-center">
             <AlertCircle className="h-5 w-5" />
@@ -563,9 +566,9 @@ export function PlayerHeatmapDialog({
         ) : (
           <div className="grid gap-4 py-2">
             {/* Filters Row */}
-            <div className="grid grid-cols-4 gap-3">
+            <div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] gap-3">
               {/* Player Selector */}
-              <div className="space-y-1">
+              <div className="min-w-0 space-y-1">
                 <Label className="text-xs text-foreground-subtle">
                   {t('analysis.heatmap.player')}
                 </Label>
@@ -623,7 +626,12 @@ export function PlayerHeatmapDialog({
                 <div className="flex justify-center bg-panel-active rounded-lg border border-divider-strong p-2">
                   <canvas
                     ref={canvasRef}
-                    style={{ width: CANVAS_W, height: CANVAS_H }}
+                    style={{
+                      width: CANVAS_W,
+                      maxWidth: '100%',
+                      height: 'auto',
+                      aspectRatio: `${CANVAS_W}/${CANVAS_H}`,
+                    }}
                   />
                 </div>
               </ContextMenuTrigger>
@@ -667,7 +675,7 @@ export function PlayerHeatmapDialog({
             )}
           </div>
         )}
-      </DialogContent>
+      </AdaptiveDialogContent>
     </Dialog>
   )
 }

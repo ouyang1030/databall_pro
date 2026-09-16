@@ -2,11 +2,11 @@ import { useState, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   Dialog,
-  DialogContent,
   DialogDescription,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { AdaptiveDialogContent } from '@/shared/components/AdaptiveDialog'
 import { commands } from '@/lib/bindings'
 import type { TrackingQcReport } from '@/lib/bindings'
 import { useProjectStore } from '@/shared/stores/projectStore'
@@ -102,20 +102,23 @@ export function DataQualityDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[820px] max-h-[85vh] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <ClipboardCheck className="h-5 w-5" />
-            {tt('title', 'Import Data Quality')}
-          </DialogTitle>
-          <DialogDescription>
-            {tt(
-              'description',
-              'Sanity-check tracking data before trusting derived metrics.'
-            )}
-          </DialogDescription>
-        </DialogHeader>
-
+      <AdaptiveDialogContent
+        preferredWidth={820}
+        header={
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <ClipboardCheck className="h-5 w-5" />
+              {tt('title', 'Import Data Quality')}
+            </DialogTitle>
+            <DialogDescription>
+              {tt(
+                'description',
+                'Sanity-check tracking data before trusting derived metrics.'
+              )}
+            </DialogDescription>
+          </DialogHeader>
+        }
+      >
         {!hasData ? (
           <div className="flex items-center gap-2 text-muted-foreground py-8 justify-center">
             <AlertCircle className="h-5 w-5" />
@@ -356,9 +359,9 @@ export function DataQualityDialog({
                 </div>
 
                 {/* Per-player table */}
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs text-center border-collapse">
-                    <thead>
+                <div className="max-h-[min(50dvh,32rem)] overflow-auto overscroll-contain">
+                  <table className="w-full min-w-[600px] text-xs text-center border-collapse">
+                    <thead className="sticky top-0">
                       <tr>
                         <th className="p-1.5 border border-divider-strong bg-panel-raised text-muted-foreground text-left">
                           {tt('player', 'Player')}
@@ -422,7 +425,7 @@ export function DataQualityDialog({
             )}
           </div>
         )}
-      </DialogContent>
+      </AdaptiveDialogContent>
     </Dialog>
   )
 }

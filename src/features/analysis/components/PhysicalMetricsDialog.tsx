@@ -2,11 +2,11 @@ import { Fragment, useState, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   Dialog,
-  DialogContent,
   DialogDescription,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { AdaptiveDialogContent } from '@/shared/components/AdaptiveDialog'
 import { Label } from '@/components/ui/label'
 import {
   Select,
@@ -368,17 +368,20 @@ export function PhysicalMetricsDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[900px] max-h-[85vh] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <Activity className="h-5 w-5" />
-            {t('analysis.metrics.title')}
-          </DialogTitle>
-          <DialogDescription>
-            {t('analysis.metrics.description')}
-          </DialogDescription>
-        </DialogHeader>
-
+      <AdaptiveDialogContent
+        preferredWidth={900}
+        header={
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Activity className="h-5 w-5" />
+              {t('analysis.metrics.title')}
+            </DialogTitle>
+            <DialogDescription>
+              {t('analysis.metrics.description')}
+            </DialogDescription>
+          </DialogHeader>
+        }
+      >
         {!hasData ? (
           <div className="flex items-center gap-2 text-muted-foreground py-8 justify-center">
             <AlertCircle className="h-5 w-5" />
@@ -387,9 +390,9 @@ export function PhysicalMetricsDialog({
         ) : (
           <div className="grid gap-4 py-2">
             {/* Filters Row */}
-            <div className="grid grid-cols-4 gap-3">
+            <div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] gap-3">
               {/* Team Filter */}
-              <div className="space-y-1">
+              <div className="min-w-0 space-y-1">
                 <Label className="text-xs text-foreground-subtle">
                   {t('analysis.metrics.team')}
                 </Label>
@@ -610,9 +613,9 @@ export function PhysicalMetricsDialog({
 
             {/* Summary Table */}
             {!isLoading && !error && filteredMetrics.length > 0 && (
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs text-center border-collapse">
-                  <thead>
+              <div className="max-h-[min(50dvh,32rem)] overflow-auto overscroll-contain">
+                <table className="w-full min-w-[760px] text-xs text-center border-collapse">
+                  <thead className="sticky top-0">
                     <tr>
                       {renderSortableHeader(
                         'player',
@@ -714,7 +717,7 @@ export function PhysicalMetricsDialog({
               )}
           </div>
         )}
-      </DialogContent>
+      </AdaptiveDialogContent>
     </Dialog>
   )
 }

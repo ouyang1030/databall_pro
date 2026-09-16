@@ -6,6 +6,7 @@ import { useAnnotationStore } from '@/shared/stores/annotationStore'
 import { useProjectStore } from '@/shared/stores/projectStore'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import { useUIStore } from '@/shared/stores/uiStore'
+import type { Annotation } from '@/lib/bindings'
 
 // Mock toast
 vi.mock('sonner', () => ({
@@ -40,6 +41,7 @@ describe('useAnnotationShortcuts', () => {
     const btnW = makeButton('Form 2', 'w', 'Phase B', 'Sub B')
 
     useCodeWindowStore.setState({
+      isEditMode: false,
       layout: { version: '1.0', buttons: [btnQ, btnW] },
       shortcuts: {
         q: btnQ as any,
@@ -62,6 +64,62 @@ describe('useAnnotationShortcuts', () => {
     })
 
     useUIStore.setState({ commandPaletteOpen: false })
+  })
+
+  it('starts a fresh recording on the first key after switching same-ID projects', async () => {
+    let count = 0
+    vi.mocked(useAnnotationStore.getState().addAnnotation).mockImplementation(
+      async (_path, input) => {
+        const id = `recording-${++count}`
+        const created = { ...input, id } as Annotation
+        useAnnotationStore.setState({
+          selectedAnnotationId: id,
+          annotations: [created],
+        })
+        return created
+      }
+    )
+    renderHook(() => useAnnotationShortcuts())
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'q' }))
+    })
+    useProjectStore
+      .getState()
+      .setCurrentProject({ id: 'p1', projectDir: '/other' } as any)
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'q' }))
+    })
+    expect(useAnnotationStore.getState().addAnnotation).toHaveBeenCalledTimes(2)
+    expect(
+      useAnnotationStore.getState().updateAnnotation
+    ).not.toHaveBeenCalled()
+  })
+  it('starts fresh after closing succeeds but creating the next recording fails', async () => {
+    const original = { id: 'old', label: 'Old', endFrame: null } as Annotation
+    const next = { id: 'next', label: 'Next', endFrame: null } as Annotation
+    const add = vi.mocked(useAnnotationStore.getState().addAnnotation)
+    add
+      .mockResolvedValueOnce(original)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(next)
+    vi.mocked(
+      useAnnotationStore.getState().updateAnnotation
+    ).mockResolvedValueOnce({ ...original, endFrame: 300 })
+    renderHook(() => useAnnotationShortcuts())
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'q' }))
+    })
+    useAnnotationStore.setState({ annotations: [original] })
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w' }))
+    })
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'q' }))
+    })
+    expect(add).toHaveBeenCalledTimes(3)
+    expect(
+      useAnnotationStore.getState().updateAnnotation
+    ).toHaveBeenCalledTimes(1)
   })
 
   it('ignores shortcut keys pressed with a modifier (e.g. ⌘K)', () => {
@@ -121,6 +179,27 @@ describe('useAnnotationShortcuts', () => {
     )
   })
 
+  it('suppresses tagging after entering edit mode and resumes in use mode', async () => {
+    renderHook(() => useAnnotationShortcuts())
+    const addSpy = useAnnotationStore.getState().addAnnotation
+    const updateSpy = useAnnotationStore.getState().updateAnnotation
+
+    await act(async () => {
+      useCodeWindowStore.getState().setEditMode(true)
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'q' }))
+    })
+
+    expect(addSpy).not.toHaveBeenCalled()
+    expect(updateSpy).not.toHaveBeenCalled()
+
+    await act(async () => {
+      useCodeWindowStore.getState().setEditMode(false)
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'q' }))
+    })
+
+    expect(addSpy).toHaveBeenCalledTimes(1)
+  })
+
   it('ignores unregistered keys', () => {
     renderHook(() => useAnnotationShortcuts())
     const addSpy = useAnnotationStore.getState().addAnnotation
@@ -161,8 +240,8 @@ describe('useAnnotationShortcuts', () => {
 
       useAnnotationStore.setState({
         annotations: [mockAnnotation],
-        addAnnotation: vi.fn().mockResolvedValue(undefined),
-        updateAnnotation: vi.fn().mockResolvedValue(undefined),
+        addAnnotation: vi.fn().mockResolvedValue(mockAnnotation),
+        updateAnnotation: vi.fn().mockResolvedValue(mockAnnotation),
       })
 
       renderHook(() => useAnnotationShortcuts())
@@ -195,8 +274,8 @@ describe('useAnnotationShortcuts', () => {
 
       useAnnotationStore.setState({
         annotations: [mockAnnotation],
-        addAnnotation: vi.fn().mockResolvedValue(undefined),
-        updateAnnotation: vi.fn().mockResolvedValue(undefined),
+        addAnnotation: vi.fn().mockResolvedValue(mockAnnotation),
+        updateAnnotation: vi.fn().mockResolvedValue(mockAnnotation),
       })
 
       renderHook(() => useAnnotationShortcuts())
@@ -211,6 +290,13 @@ describe('useAnnotationShortcuts', () => {
 
       const addSpy = useAnnotationStore.getState().addAnnotation
       expect(addSpy).toHaveBeenCalledTimes(2)
+      expect(
+        useAnnotationStore.getState().updateAnnotation
+      ).toHaveBeenCalledWith(
+        '/dir',
+        expect.objectContaining({ id: 'ann-1', endFrame: 300 }),
+        true
+      )
     })
   })
 })

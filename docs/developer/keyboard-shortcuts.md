@@ -58,6 +58,16 @@ arrows) live in `VideoPanel`, annotation keys in
 on `e.metaKey || e.ctrlKey || e.altKey` — otherwise an app-level combo such as
 Cmd+K fires both the palette and the feature shortcut.
 
+Code Window edit mode owns layout shortcuts. While `isEditMode` is true,
+`useAnnotationEditing` skips annotation Delete/Backspace and `[`/`]` frame
+edits, and `useAnnotationShortcuts` skips tagging keys. This applies even when
+no layout item is selected, so a retained timeline selection cannot be changed
+while editing headers or tags. Undo/Redo still routes to the layout history;
+Delete/Backspace in `CodeWindowPanel` removes only selected layout items.
+Annotation shortcuts resume in use mode. Read the current mode with
+`useCodeWindowStore.getState()` in each event handler so switching modes takes
+effect immediately and does not depend on listener registration order.
+
 ## Adding New Shortcuts
 
 ### 1. Add to event handler
@@ -136,3 +146,26 @@ console says which one ran:
 - `Preferences opened from the native menu (click or ⌘,)` (info) — menu path
 
 Neither line means the keystroke reached the app at all.
+
+## Timeline replacement scope
+
+| Mode                    | Tag key                      | Enter / Esc           | Delete / Backspace                | Undo / Redo                       |
+| ----------------------- | ---------------------------- | --------------------- | --------------------------------- | --------------------------------- |
+| Use, ordinary recording | Start/end annotation         | No replacement action | Annotation editing in main window | Annotation history in main window |
+| Use, tag replacement    | Choose latest draft          | Commit / cancel draft | Suspended                         | Annotation history suspended      |
+| Edit                    | Annotation tagging suspended | No replacement action | Selected layout items only        | Layout history                    |
+
+During a replacement session, tag keys select the draft before either annotation
+recording path reads pending. Annotation Undo/Redo, Delete/Backspace, and start/end
+frame shortcuts are suspended; plain Enter saves and Esc cancels. Inputs/contenteditable, the command
+palette and open dialogs own their keyboard first. VideoPanel checks bound tag
+keys before K/J/L playback actions, independent of listener order. Unbound video
+controls remain available. The standalone Code Window routes tag keys, Enter and Esc
+to the main authority with its observed revision/session, and suppresses key
+repeat without letting a bound playback key fall through.
+
+Save accepts plain Enter only; modifiers, key repeat and IME composition cannot
+commit a replacement. The handler prevents Enter's native button click before
+committing so a focused tag button cannot also start recording or change the
+candidate. Keep this behavior synchronized with `timeline.retag.preview` in
+all eight locales and the help center's keyboard reference.
