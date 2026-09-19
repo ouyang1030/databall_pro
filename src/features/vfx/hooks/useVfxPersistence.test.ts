@@ -51,7 +51,7 @@ vi.mock('@/lib/tauri-bindings', () => ({
 
 import { commands } from '@/lib/tauri-bindings'
 import { serializeEffectPayload } from '../lib/effectSchema'
-import { useVfxStore } from '../store/vfxStore'
+import { useVfxStore } from '@/shared/stores/vfxStore'
 import { useVfxPersistence } from './useVfxPersistence'
 import type { ArrowEffect, VfxEffect } from '../types'
 
@@ -81,14 +81,14 @@ function savedEffect(payloadJson: string): VfxEffect {
 }
 
 /**
- * Pump the microtask queue twice — once for the listVfxEffects mock
- * resolution, once for the subsequent setEffects → subscribe chain.
+ * Pump the microtask queue until the load and any queued write have run: the
+ * load first waits for the clip's write queue, then for listVfxEffects, then
+ * for loadVfxHolds, and every write is chained behind the clip's queue.
  * Wrapping in `act` keeps React's render queue happy.
  */
 async function flush() {
   await act(async () => {
-    await Promise.resolve()
-    await Promise.resolve()
+    for (let i = 0; i < 12; i += 1) await Promise.resolve()
   })
 }
 
@@ -430,11 +430,9 @@ describe('useVfxPersistence — load + autosave + delete flow', () => {
     expect(commands.clearVfxEffects).not.toHaveBeenCalled()
   })
 
-  it('remove (last item) collapses to clearVfxEffects (bulk semantics)', async () => {
-    // Documents the diff behaviour: a transition from `[x] → []` is
-    // treated as a clearAll rather than N delete ops.  Functionally
-    // the row vanishes either way; this lock-in test ensures we
-    // notice if the policy changes.
+  it('removing the last effect deletes that row, not the whole clip', async () => {
+    // A whole-clip DELETE also erased rows the store never loaded; the user
+    // can only have meant the effect they removed.
     const a = arrow('a')
     vi.mocked(commands.listVfxEffects).mockResolvedValue({
       status: 'ok',
@@ -446,11 +444,15 @@ describe('useVfxPersistence — load + autosave + delete flow', () => {
     act(() => {
       useVfxStore.getState().removeEffect('a')
     })
-    expect(commands.clearVfxEffects).toHaveBeenCalledTimes(1)
-    expect(commands.deleteVfxEffect).not.toHaveBeenCalled()
+    expect(commands.deleteVfxEffect).toHaveBeenCalledWith(
+      '/p',
+      '/p/clip.mp4',
+      'a'
+    )
+    expect(commands.clearVfxEffects).not.toHaveBeenCalled()
   })
 
-  it('clearAll → clearVfxEffects in one bulk op (not N deletes)', async () => {
+  it('clearAll deletes each loaded effect by id', async () => {
     const rows = [payloadRow(arrow('a')), payloadRow(arrow('b'))]
     vi.mocked(commands.listVfxEffects).mockResolvedValue({
       status: 'ok',
@@ -463,11 +465,34 @@ describe('useVfxPersistence — load + autosave + delete flow', () => {
     act(() => {
       useVfxStore.getState().clearAll()
     })
-    expect(commands.clearVfxEffects).toHaveBeenCalledWith('/p', '/p/clip.mp4')
-    expect(commands.deleteVfxEffect).not.toHaveBeenCalled()
+    await flush()
+    expect(
+      vi.mocked(commands.deleteVfxEffect).mock.calls.map(call => call[2])
+    ).toEqual(['a', 'b'])
+    expect(commands.clearVfxEffects).not.toHaveBeenCalled()
   })
 
-  it('serializes clear after an unresolved save so stale data cannot reappear', async () => {
+  it('leaves unreadable rows alone when every visible effect is removed', async () => {
+    vi.mocked(commands.listVfxEffects).mockResolvedValue({
+      status: 'ok',
+      data: [
+        payloadRow(arrow('a')),
+        { id: 'future', kind: 'hologram', payloadJson: '{"version":7}' },
+      ],
+    })
+    renderHook(() => useVfxPersistence('/p', '/p/clip.mp4'))
+    await flush()
+
+    act(() => useVfxStore.getState().removeEffect('a'))
+    await flush()
+    const deleted = vi
+      .mocked(commands.deleteVfxEffect)
+      .mock.calls.map(c => c[2])
+    expect(deleted).toEqual(['a'])
+    expect(commands.clearVfxEffects).not.toHaveBeenCalled()
+  })
+
+  it('serializes a delete after an unresolved save so stale data cannot reappear', async () => {
     renderHook(() => useVfxPersistence('/p', '/p/clip.mp4'))
     await flush()
 
@@ -482,14 +507,75 @@ describe('useVfxPersistence — load + autosave + delete flow', () => {
     act(() => useVfxStore.getState().clearAll())
 
     expect(commands.saveVfxEffect).toHaveBeenCalledOnce()
-    expect(commands.clearVfxEffects).not.toHaveBeenCalled()
+    expect(commands.deleteVfxEffect).not.toHaveBeenCalled()
 
     finishSave({ status: 'ok', data: null })
-    await act(async () => {
-      await Promise.resolve()
-      await Promise.resolve()
+    await flush()
+    expect(commands.deleteVfxEffect).toHaveBeenCalledOnce()
+  })
+
+  it('a clip whose effects failed to load is not written to', async () => {
+    // The store is empty because the load failed, not because the clip is:
+    // writing from it would overwrite what is stored.
+    vi.mocked(commands.listVfxEffects).mockResolvedValue({
+      status: 'error',
+      error: { type: 'Database', message: 'Database not initialized' },
     })
-    expect(commands.clearVfxEffects).toHaveBeenCalledOnce()
+    renderHook(() => useVfxPersistence('/p', '/p/clip.mp4'))
+    await flush()
+
+    act(() => useVfxStore.getState().addEffect(arrow('a')))
+    await flush()
+    expect(commands.saveVfxEffect).not.toHaveBeenCalled()
+  })
+
+  it('holds that failed to load are neither stripped nor overwritten', async () => {
+    const held = { ...arrow('a'), holdId: 'h1' }
+    vi.mocked(commands.listVfxEffects).mockResolvedValue({
+      status: 'ok',
+      data: [payloadRow(held)],
+    })
+    vi.mocked(commands.loadVfxHolds).mockResolvedValue({
+      status: 'error',
+      error: { type: 'Database', message: 'locked' },
+    })
+    renderHook(() => useVfxPersistence('/p', '/p/clip.mp4'))
+    await flush()
+
+    expect(useVfxStore.getState().effects[0]?.holdId).toBe('h1')
+    vi.useFakeTimers()
+    act(() =>
+      useVfxStore
+        .getState()
+        .setHolds([{ id: 'h2', sourceMs: 500, holdDurationMs: 3000 }])
+    )
+    await act(async () => {
+      vi.advanceTimersByTime(1000)
+    })
+    expect(commands.saveVfxHolds).not.toHaveBeenCalled()
+  })
+
+  it("reads a clip again only after that clip's queued writes land", async () => {
+    let finishSave!: (value: { status: 'ok'; data: null }) => void
+    vi.mocked(commands.saveVfxEffect).mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          finishSave = resolve
+        })
+    )
+    const first = renderHook(() => useVfxPersistence('/p', '/p/clip.mp4'))
+    await flush()
+    act(() => useVfxStore.getState().addEffect(arrow('a')))
+    first.unmount()
+
+    vi.mocked(commands.listVfxEffects).mockClear()
+    renderHook(() => useVfxPersistence('/p', '/p/clip.mp4'))
+    await flush()
+    expect(commands.listVfxEffects).not.toHaveBeenCalled()
+
+    finishSave({ status: 'ok', data: null })
+    await flush()
+    expect(commands.listVfxEffects).toHaveBeenCalledOnce()
   })
 })
 

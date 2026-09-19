@@ -8,7 +8,7 @@ import type { VideoOverlayDimensions } from '../components/VideoOverlay'
  * circle, and the three central spots. Each line lives in field-meter
  * coordinates and is projected back to source-pixel space via the
  * calibration's `inverseHomography`, then mapped from source pixels to
- * the canvas backing store dimensions.
+ * the canvas's CSS-pixel dimensions (the context carries the DPR scale).
  *
  * Field model is FIFA standard (105 × 68 m) but the actual length / width
  * are read off `calibration.fieldCorners` so non-FIFA pitches (futsal,
@@ -134,14 +134,15 @@ export function drawCalibrationOverlay(
   // stroke + a faint (not heavy) dark halo keeps it legible over bright stripes
   // without the "sticker" feel.
   const LINE_COLOR = 'rgba(253, 224, 71, 0.62)'
-  const baseWidth = Math.max(1, dims.dpr * 1.1)
+  // CSS pixels — the context is already scaled by devicePixelRatio.
+  const baseWidth = 1.1
 
   const dot = (fx: number, fy: number) => {
     const [x, y] = project(fx, fy)
     if (!Number.isFinite(x) || !Number.isFinite(y)) return
-    const r = Math.max(1.5, 2 * dims.dpr)
+    const r = 2
     ctx.beginPath()
-    ctx.arc(x, y, r + Math.max(0.75, dims.dpr * 0.75), 0, Math.PI * 2)
+    ctx.arc(x, y, r + 0.75, 0, Math.PI * 2)
     ctx.fillStyle = 'rgba(0, 0, 0, 0.3)'
     ctx.fill()
     ctx.beginPath()
@@ -157,7 +158,7 @@ export function drawCalibrationOverlay(
   // Pass 1 — faint dark halo underneath for contrast (kept light so the lines
   // sit IN the grass rather than on top of it).
   ctx.strokeStyle = 'rgba(0, 0, 0, 0.28)'
-  ctx.lineWidth = baseWidth + Math.max(1, dims.dpr)
+  ctx.lineWidth = baseWidth + 1
   strokePitch()
 
   // Pass 2 — bright pitch lines on top.

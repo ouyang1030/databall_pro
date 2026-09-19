@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it } from 'vitest'
 
-import { useVfxStore } from '@/features/vfx/store/vfxStore'
+import { useVfxStore } from '@/shared/stores/vfxStore'
 import { RightPanel } from './RightPanel'
 
 beforeEach(() => {

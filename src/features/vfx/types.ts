@@ -1,13 +1,14 @@
 /**
  * Detection data contract for the VFX pipeline.
  *
- * The sidecar (Python + RF-DETR + ByteTrack) emits one DetectionFrame per
- * processed video frame; the Overlay layer consumes them via `useDetectionFrames`
- * and draws bbox + ID overlays. Pixel coordinates are normalized so the same
- * payload renders correctly regardless of the on-screen video size — multiply
- * by `dims.width / dims.height` at draw time.
+ * The in-process Rust tracker (RF-DETR detection + ByteTrack, run through
+ * `ort`) produces one DetectionFrame per processed video frame, persisted and
+ * streamed as `tracking-frame-batch` events; the Overlay layer consumes them
+ * via `useDetectionFrames` and draws bbox + ID overlays. Pixel coordinates are
+ * normalized so the same payload renders correctly regardless of the
+ * on-screen video size — multiply by `dims.width / dims.height` at draw time.
  *
- * Sidecar JSONL uses snake_case; serde + tauri-specta convert to camelCase here.
+ * The wire format is camelCase (serde `rename_all`).
  */
 
 /** Object classes produced by RF-DETR (aligned with roboflow/sports labels). */
@@ -19,7 +20,7 @@ export type DetectionClass = 'player' | 'goalkeeper' | 'referee' | 'ball'
  */
 export type BBoxNorm = readonly [x: number, y: number, w: number, h: number]
 
-/** Team index after auto-clustering (SigLIP + KMeans). 0 = team A, 1 = team B. */
+/** Team index assigned by the AI tracker. 0 = team A, 1 = team B. */
 export type TeamIndex = 0 | 1
 
 export interface Detection {

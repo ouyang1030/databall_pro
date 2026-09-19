@@ -23,14 +23,14 @@ All mapping math lives in `src/features/vfx/lib/presentationTime.ts`
 `isEffectVisibleInPresentation`) — pure functions shared by both consumers,
 so preview and export cannot drift.
 
-The Basic **Timer** follows the same rule. It persists sorted counting
+The **Timer** (a tactics tool) follows the same rule. It persists sorted counting
 intervals as source timestamps (`TimerEffect.segments`) and derives its label
 with `timerElapsedAt`. A running timer therefore receives the same frozen
 `sourceMs` for every presentation frame inside a hold: the displayed value
 does not advance until source playback resumes. Preview, scrubbing and burn-in
 export all use this same calculation.
 
-The Analysis **Move Player** effect is also deliberately static. Creation crops
+The **Move Player** effect (a tactics tool) is also deliberately static. Creation crops
 the detected player's current bbox on the decoded video's native pixel grid,
 grows an edge-connected matte through grass and painted-line colours, then feathers and de-spills the
 silhouette. The detection bbox protects neutral kit and the central torso from
@@ -51,6 +51,12 @@ playback, wall time while paused/held, and presentation time during burn-in
 export. This keeps arrow shine moving while a frame is frozen and makes the
 exported animation deterministic even though the source timestamp is constant
 inside a hold.
+
+One deliberate exception: the motion of a ring that **follows a player**
+(`radar-orbit` on a bound Halo, Linked Rings node or Man Marking pair) runs on
+source time (`trackedPlayerRingMotionMs(currentMs, …)`), so pausing freezes
+it at the current phase, as `vfx-player-follow` specifies. It is a follow, not
+a loop; do not move it to `animationMs`.
 
 ## Data model
 
@@ -107,8 +113,10 @@ entrances without any drawer knowing this module exists.
 declares no entrance keeps its live preview reveal and exports fully formed. No
 payload version bump, no migration. Drawings committed onto a hold are the ones
 that receive a default (`auto` at the kind's native duration, delayed by
-`attachedCount × 300 ms`) at the single attach point in `addEffect`, so the
-sequence is the default behaviour of the freeze workflow without any UI step.
+`attachedCount × 300 ms`) at the single attach point, `attachToHold` in
+`vfxStore` — used by every commit path (arrows and shapes, Zone, Linked Rings,
+Formation Area, Vision Cone, a Man Marking snapshot) — so the sequence is the
+default behaviour of the freeze workflow without any UI step.
 
 ## Playback source handover
 
@@ -139,6 +147,12 @@ does.
   hold at that exact frame or spawns one (`defaults.defaultHoldMs`) — effect
   and hold land in **one** history snapshot so a single ⌘Z reverts the
   gesture. `removeHold` cascades to attached effects, also one snapshot.
+- "That exact frame" is equality on `sourceMs` (`holdForFrame`): callers pass
+  the displayed frame's PTS or that frame's existing hold time
+  (`holdSourceMsForDisplayedFrame`). No millisecond tolerance decides which
+  hold a drawing joins — 24 ms is more than a frame at 50/60 fps.
+- Hold durations are bounded to 0.5 s – 10 min (`MIN_HOLD_DURATION_MS`,
+  `MAX_HOLD_DURATION_MS`) in the store, the editor and on load.
 - History snapshots include `holds`; `setHolds` (hydration) resets history.
 
 ## Persistence
@@ -148,7 +162,12 @@ by `HOLDS_PAYLOAD_VERSION` in `effectSchema.ts`. Commands:
 `load_vfx_holds` / `save_vfx_holds` (null payload deletes the row).
 `useVfxPersistence` loads it with the effects (any effect whose hold is
 missing degrades to whole-clip) and mirrors store changes back, debounced,
-with a flush on unmount or clip switch. The flush writes every latest pending
+with a flush on unmount or clip switch. If the holds cannot be read, they are
+neither shown nor written for that session, and effects keep their `holdId`;
+if the effects cannot be read, the clip is read-only until it loads. Every
+write for a clip goes through one queue shared by all hook instances, and a
+load waits for it, so a quick A → B → A switch cannot read or overwrite stale
+values. The flush writes every latest pending
 effect update before the subscription is detached, so a quick edit followed by
 navigation cannot lose the final value. Telestration resolves persistence
 against the open project root; choosing a separate clips folder changes media

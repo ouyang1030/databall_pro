@@ -223,9 +223,10 @@ fn open_project_blocking(
     // The symptom: reopening a live project shows "video error 4" in
     // the VideoPanel because the MP4 is still mid-write (fragmented
     // with empty moov) while the orphan FFmpeg keeps appending segments
-    // to a stale HLS temp dir. `force_stop` writes 'q' to FFmpeg first
-    // (graceful), then SIGKILLs, and finalizes the MP4 — so on re-open
-    // the file is a moov-at-front standard MP4 WebKit can play.
+    // to a stale HLS temp dir. `force_stop` asks FFmpeg to exit (SIGTERM;
+    // 'q' on stdin on Windows), SIGKILLs only after a 12 s grace, and remuxes
+    // the MP4 when the session needs it (a device recording, or a forced
+    // kill) — so on re-open the file is a moov-at-front MP4 WebKit can play.
     //
     // Both pipelines, not just the capture: the same stale frontend state
     // leaves a network preview running, and that one holds its FFmpeg child,

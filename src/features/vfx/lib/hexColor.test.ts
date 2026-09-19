@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 
-import { colorWithAlpha, darkenHex, parseHex } from './hexColor'
+import {
+  colorWithAlpha,
+  darkenHex,
+  parseHex,
+  parseRgb,
+  withAlpha,
+} from './hexColor'
 
 describe('parseHex', () => {
   it('parses 6-digit hex', () => {
@@ -61,5 +67,18 @@ describe('darkenHex', () => {
 
   it('returns a safe fallback for non-hex input', () => {
     expect(darkenHex('red')).toBe('rgba(0, 0, 0, 0.55)')
+  })
+})
+
+describe('every colour form the effect schema accepts', () => {
+  it('parses alpha hex and space-separated rgb()', () => {
+    expect(parseRgb('#f00a')).toEqual([255, 0, 0])
+    expect(parseRgb('#00ff0080')).toEqual([0, 255, 0])
+    expect(parseRgb('rgb(10 20 30 / .5)')).toEqual([10, 20, 30])
+  })
+
+  it('fades and darkens them instead of passing them through', () => {
+    expect(withAlpha('#00ff0080', 0.2)).toBe('rgba(0, 255, 0, 0.2)')
+    expect(darkenHex('rgb(200 100 0)', 0.5)).toBe('rgb(100, 50, 0)')
   })
 })

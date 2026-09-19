@@ -220,9 +220,13 @@ async function capture(
 ): Promise<string | null> {
   const video = ensureWorker()
   if (workerSrc !== src) {
-    workerSrc = src
+    // Recorded only once the metadata has loaded: set before, one failed or
+    // timed-out load marked the source loaded, and every later capture of it
+    // skipped straight to a zero-size video and returned nothing.
+    workerSrc = null
     video.src = src
     await waitFor(video, 'loadedmetadata')
+    workerSrc = src
   }
   if (!video.videoWidth || !video.videoHeight) return null
 

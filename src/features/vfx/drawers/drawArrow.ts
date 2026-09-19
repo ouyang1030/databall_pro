@@ -238,13 +238,7 @@ export function arrowPathPointPx(
  * animated midpoint so the bend keeps its shape while the arrow moves.
  */
 export const drawArrow: EffectDrawer<ArrowEffect> = (ctx, effect, dctx) => {
-  const { start, end } = interpolateArrowAt(effect, dctx.currentMs)
-  let mid = effect.mid
-  if (mid && (start !== effect.start || end !== effect.end)) {
-    const dx = (start[0] + end[0]) / 2 - (effect.start[0] + effect.end[0]) / 2
-    const dy = (start[1] + end[1]) / 2 - (effect.start[1] + effect.end[1]) / 2
-    mid = [mid[0] + dx, mid[1] + dy]
-  }
+  const { start, end, mid } = arrowPoseAt(effect, dctx.currentMs)
   const reveal = dctx.reveal ?? 1
   strokeArrow(
     ctx,
@@ -606,4 +600,23 @@ function drawArrowHead(
   ctx.lineTo(lx, ly)
   ctx.stroke()
   ctx.restore()
+}
+
+/**
+ * Where an arrow is at `currentMs`: its keyframes interpolated, with the curve
+ * control point carried along with the moving midpoint so the bend keeps its
+ * shape. Shared by the drawer and the hit-test.
+ */
+export function arrowPoseAt(
+  effect: ArrowEffect,
+  currentMs: number
+): Pick<ArrowEffect, 'start' | 'end' | 'mid'> {
+  const { start, end } = interpolateArrowAt(effect, currentMs)
+  let mid = effect.mid
+  if (mid && (start !== effect.start || end !== effect.end)) {
+    const dx = (start[0] + end[0]) / 2 - (effect.start[0] + effect.end[0]) / 2
+    const dy = (start[1] + end[1]) / 2 - (effect.start[1] + effect.end[1]) / 2
+    mid = [mid[0] + dx, mid[1] + dy]
+  }
+  return { start, end, mid }
 }

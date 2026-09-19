@@ -61,8 +61,8 @@ import {
   type TrackingGate,
 } from '@/features/telestration/hooks/useAutoTrackingPipeline'
 import { cn } from '@/lib/utils'
-import { useVfxStore } from '@/features/vfx/store/vfxStore'
-import { useVfxToolStore } from '@/features/vfx/store/vfxToolStore'
+import { useVfxStore } from '@/shared/stores/vfxStore'
+import { useVfxToolStore } from '@/shared/stores/vfxToolStore'
 import { TOOLS } from '@/features/vfx/tools'
 import type {
   TrackedPlayerRingStyle,

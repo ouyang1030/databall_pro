@@ -56,23 +56,32 @@ export const KEYFRAME_SNAP_MS = 50
 
 /**
  * Produce a new sorted keyframe list with the sample at `tMs` either
- * inserted or, if a sample already exists within `KEYFRAME_SNAP_MS`,
- * replacing it.
+ * inserted or, if samples already exist within `KEYFRAME_SNAP_MS`,
+ * replacing the nearest of them.
+ *
+ * The result never holds two samples at one time. Replacing the *first*
+ * sample in range could move it onto another sample's time — [0, 60],
+ * edit at 30, then at 60, gave [60, 60] — and the schema rejects a list that
+ * is not strictly increasing, so the arrow was dropped on the next load.
  */
 export function upsertArrowKeyframe(
   keyframes: readonly ArrowKeyframe[] | undefined,
   sample: ArrowKeyframe
 ): ArrowKeyframe[] {
   const list = keyframes ? [...keyframes] : []
-  const matchIdx = list.findIndex(
-    kf => Math.abs(kf.tMs - sample.tMs) < KEYFRAME_SNAP_MS
-  )
-  if (matchIdx >= 0) {
-    list[matchIdx] = sample
-    list.sort((a, b) => a.tMs - b.tMs)
-    return list
-  }
-  list.push(sample)
+  let matchIdx = -1
+  let matchDistance = KEYFRAME_SNAP_MS
+  list.forEach((kf, index) => {
+    const distance = Math.abs(kf.tMs - sample.tMs)
+    if (distance < matchDistance) {
+      matchIdx = index
+      matchDistance = distance
+    }
+  })
+  if (matchIdx >= 0) list[matchIdx] = sample
+  else list.push(sample)
   list.sort((a, b) => a.tMs - b.tMs)
-  return list
+  return list.filter(
+    (kf, index) => index === 0 || kf.tMs !== list[index - 1]?.tMs
+  )
 }

@@ -197,27 +197,28 @@ const RESOURCE_IDLE_ATTEMPTS: u32 = 2;
 const SEGMENT_CACHE: &str = "Cache-Control: public, max-age=31536000\r\n";
 const PLAYLIST_CACHE: &str = "Cache-Control: no-cache, no-store\r\n";
 
-/// Start the HLS file server on `port`.
+/// Start the HLS file server on an already-bound `listener`.
 ///
 /// Serves `.m3u8` playlists (rewritten so every segment URI carries the
 /// token), `.ts` / `.m4s` segments with Range support, and the remote-playlist
 /// proxy for network sources. Stops when `shutdown` is raised.
+///
+/// Takes the listener rather than a port number. It used to take the port,
+/// which meant binding once to find a free one, dropping it, and binding again
+/// here — and when another process took the port in between, this logged an
+/// error and returned while the caller went on to hand out a URL pointing at
+/// somebody else's server. The media server has always been handed its
+/// listener; now both are.
 pub(super) fn start_hls_server(
-    port: u16,
+    listener: TcpListener,
     hls_dir: PathBuf,
-    shutdown: Arc<Mutex<bool>>,
+    shutdown: http::ShutdownSignal,
     token: Arc<Mutex<Option<String>>>,
     proxy_params: Arc<Mutex<Option<ProxyParams>>>,
 ) {
-    let listener = match TcpListener::bind(format!("127.0.0.1:{port}")) {
-        Ok(listener) => listener,
-        Err(error) => {
-            log::error!("HLS server failed to bind on port {port}: {error}");
-            return;
-        }
-    };
     log::info!(
-        "HLS file server on 127.0.0.1:{port}, serving {}",
+        "HLS file server on {:?}, serving {}",
+        listener.local_addr(),
         hls_dir.display()
     );
     http::serve(
@@ -1260,7 +1261,7 @@ mod tests {
     // traversal passed. See `utils::path::resolve_within`.
 
     /// Send one raw request line and return the whole response, or `None` when
-    /// nothing is listening yet (the readiness probe polls through this).
+    /// the connection or the write fails.
     fn try_request(port: u16, raw_path: &str) -> Option<String> {
         let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
         stream
@@ -1273,7 +1274,8 @@ mod tests {
         Some(String::from_utf8_lossy(&response).into_owned())
     }
 
-    /// Same, for assertions — by then the server is known to be up.
+    /// Same, for assertions. The listener is bound before the server thread
+    /// starts, so a connect succeeds as soon as `spawn_test_server` returns.
     fn request(port: u16, raw_path: &str) -> String {
         try_request(port, raw_path).expect("test server should be listening")
     }
@@ -1291,7 +1293,7 @@ mod tests {
     struct TestServer {
         port: u16,
         dir: tempfile::TempDir,
-        shutdown: Arc<Mutex<bool>>,
+        shutdown: http::ShutdownSignal,
         /// The live proxy parameters, so a test that needs the server's own
         /// port inside them — the rewrite mints local URLs from it — can
         /// republish them once the port is known.
@@ -1300,23 +1302,16 @@ mod tests {
 
     impl Drop for TestServer {
         fn drop(&mut self) {
-            if let Ok(mut flag) = self.shutdown.lock() {
-                *flag = true;
-            }
+            self.shutdown
+                .store(true, std::sync::atomic::Ordering::SeqCst);
         }
     }
 
     /// Start a server on a free port and hand back a handle that shuts it down
     /// on drop.
     ///
-    /// `start_hls_server` takes a port number rather than a bound listener, so
-    /// the port has to be probed and released before it can be handed over —
-    /// and under `cargo test`'s parallelism another test can take it in that
-    /// gap, leaving our server unbound and our requests answered by whoever
-    /// won. Rather than assert against a stranger's responses, each attempt
-    /// writes a marker unique to this server and only accepts the port once a
-    /// probe reads that marker back. (The same probe-then-release race exists
-    /// in `find_available_port`; here it only costs a retry.)
+    /// The listener is bound here and handed over, so the port is ours from
+    /// the start: no other test can take it between a probe and the bind.
     fn spawn_test_server(token: Option<&str>) -> TestServer {
         spawn_test_server_with_proxy(token, None)
     }
@@ -1326,66 +1321,26 @@ mod tests {
     fn spawn_test_server_with_proxy(token: Option<&str>, proxy: Option<ProxyParams>) -> TestServer {
         let dir = tempfile::tempdir().expect("tempdir");
         std::fs::write(dir.path().join("seg00001.ts"), b"segment-bytes").expect("write segment");
-        // The tempdir name is unique per server, so a probe that reads this
-        // back proves we are talking to our own listener and not to another
-        // test's server that won the port.
-        let marker = format!(
-            "probe-{}",
-            dir.path().file_name().unwrap_or_default().to_string_lossy()
-        );
-        std::fs::write(dir.path().join("probe.ts"), marker.as_bytes()).expect("write probe");
 
-        let shutdown = Arc::new(Mutex::new(false));
-        let probe_token = token.unwrap_or_default().to_string();
+        let shutdown: http::ShutdownSignal = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let proxy_params = Arc::new(Mutex::new(proxy));
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind a free port");
+        let port = listener.local_addr().expect("addr").port();
 
-        for _ in 0..20 {
-            let listener = TcpListener::bind("127.0.0.1:0").expect("probe port");
-            let port = listener.local_addr().expect("addr").port();
-            drop(listener);
+        start_hls_server(
+            listener,
+            dir.path().to_path_buf(),
+            Arc::clone(&shutdown),
+            Arc::new(Mutex::new(token.map(str::to_string))),
+            Arc::clone(&proxy_params),
+        );
 
-            start_hls_server(
-                port,
-                dir.path().to_path_buf(),
-                Arc::clone(&shutdown),
-                Arc::new(Mutex::new(token.map(str::to_string))),
-                Arc::clone(&proxy_params),
-            );
-
-            // The listener binds on a spawned thread. Confirm the server that
-            // answers on this port is ours by reading back our own marker —
-            // for the no-token case a 401 is the only proof available, since
-            // that server refuses to serve anything.
-            for _ in 0..100 {
-                let Some(response) = try_request(port, &format!("/probe.ts?token={probe_token}"))
-                else {
-                    // Nothing listening yet — the bind happens on a spawned
-                    // thread. Keep polling this port.
-                    thread::sleep(Duration::from_millis(10));
-                    continue;
-                };
-                let ours = if token.is_some() {
-                    response.contains(&marker)
-                } else {
-                    response.starts_with("HTTP/1.1 401")
-                };
-                if ours {
-                    return TestServer {
-                        port,
-                        dir,
-                        shutdown,
-                        proxy_params,
-                    };
-                }
-                if !response.is_empty() {
-                    // Someone else won this port; take a new one.
-                    break;
-                }
-                thread::sleep(Duration::from_millis(10));
-            }
+        TestServer {
+            port,
+            dir,
+            shutdown,
+            proxy_params,
         }
-
-        panic!("could not obtain a port for the test HLS server");
     }
 
     // ── Credential forwarding and SSRF ──────────────────────────────────

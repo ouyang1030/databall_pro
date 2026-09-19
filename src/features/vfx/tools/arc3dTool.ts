@@ -1,5 +1,5 @@
 import { LobArrowIcon } from '../components/LobArrowIcon'
-import { drawArc3d } from '../drawers/drawArc3d'
+import { drawArc3d, sampleArc3dPx } from '../drawers/drawArc3d'
 import { pointToSegmentDistance, toPixel } from '../lib/hitTest'
 import { computeArc3dApex } from '../lib/arc3dGeometry'
 import type { Arc3dEffect } from '../types'
@@ -12,6 +12,10 @@ import {
   OUTLINE_LINE_WIDTH,
   OUTLINE_PAD_PX,
 } from './selectionStyle'
+
+/** Half the widest the lob's ribbon is drawn, as hit-test reach on top of the
+ *  click tolerance. */
+const LOB_RIBBON_HALF_WIDTH_PX = 6
 
 /** Draw a round drag handle (filled + dark-outlined) at a screen point. */
 function drawEndpointHandle(
@@ -49,14 +53,36 @@ export const arc3dTool: VfxToolDescriptor<Arc3dEffect> = {
   draw: drawArc3d,
 
   hitTest(effect, point, dims, opts) {
-    // Hit-test the flat baseline segment — cheap and matches where users aim.
-    return (
-      pointToSegmentDistance(
-        toPixel(point, dims),
-        toPixel(effect.start, dims),
-        toPixel(effect.end, dims)
-      ) < opts.hitToleranceCSS
-    )
+    // Calibrated, the lob is drawn as an arc lifted off its ground line; the
+    // arc and the ground shadow are both clickable. Uncalibrated, it is drawn
+    // as a flat arrow along the baseline, and that is what is tested.
+    const p = toPixel(point, dims)
+    const samples = sampleArc3dPx(effect, {
+      dims,
+      calibration: opts.calibration ?? null,
+      source: opts.source ?? null,
+      video: opts.video ?? null,
+    })
+    if (!samples) {
+      return (
+        pointToSegmentDistance(
+          p,
+          toPixel(effect.start, dims),
+          toPixel(effect.end, dims)
+        ) < opts.hitToleranceCSS
+      )
+    }
+    // The ribbon tapers up to a wide landing; a few pixels on top of the
+    // tolerance covers its width without reaching past it.
+    const reach = opts.hitToleranceCSS + LOB_RIBBON_HALF_WIDTH_PX
+    const near = (line: readonly [number, number][]) =>
+      line.some(
+        (point, i) =>
+          i > 0 &&
+          pointToSegmentDistance(p, line[i - 1] as [number, number], point) <
+            reach
+      )
+    return near(samples.apex) || near(samples.ground)
   },
 
   drawSelection(ctx, effect, dctx) {

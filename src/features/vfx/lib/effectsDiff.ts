@@ -3,9 +3,6 @@ import type { VfxEffect } from '../types'
 /**
  * One side-effect to dispatch against the persistence layer.
  *
- *  - `clear`  — every row for the active clip should be removed (used
- *               when the user hits "Clear All" while the effects array
- *               drains from > 0 → 0 in a single transition).
  *  - `add`    — a brand-new effect that's never been persisted; the
  *               hook flushes immediately so a fast app close doesn't
  *               lose it.
@@ -14,7 +11,6 @@ import type { VfxEffect } from '../types'
  *  - `delete` — an effect that disappeared from the next list.
  */
 export type EffectDiffOp =
-  | { type: 'clear' }
   | { type: 'add'; effect: VfxEffect }
   | { type: 'update'; effect: VfxEffect }
   | { type: 'delete'; id: string }
@@ -41,10 +37,11 @@ export function diffEffects(
   // common case.
   if (prev === next) return []
 
-  // Whole-clip clear collapses to a single op so the hook can issue
-  // one bulk delete instead of N individual ones.
-  if (next.length === 0 && prev.length > 0) return [{ type: 'clear' }]
-
+  // An emptied list is N deletes, not a whole-clip clear. A clip can hold rows
+  // the store never saw — a payload the schema could not read, or one from a
+  // version this build does not know — and a bulk `DELETE … WHERE clip_path`
+  // erased those along with the ones the user removed. Only effects the user
+  // can see can be deleted.
   const prevMap = new Map(prev.map(e => [e.id, e]))
   const nextMap = new Map(next.map(e => [e.id, e]))
   const ops: EffectDiffOp[] = []

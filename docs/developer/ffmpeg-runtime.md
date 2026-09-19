@@ -52,11 +52,20 @@ rollback releases the entire session.
 ## The live-capture credential boundary
 
 The Web Player flow harvests the browser session that can see the stream —
-`User-Agent`, `Referer`, and a `Cookie` assembled from the webview's cookie
-store for both the page and the stream URL. Where those credentials may travel
-is a security property, not a plumbing detail, so it is decided in exactly one
-place: `resolve_network_source` in `commands/live.rs`, which returns both the
-proxy's parameters and the separate, smaller set FFmpeg is allowed to carry.
+`User-Agent`, `Referer`, and a `Cookie`. The stream URL is whatever a script on
+the page reported, so the `Cookie` is only what the browser itself would send
+to that URL: `cookies_for_url(stream_url)` from the webview's native store,
+HttpOnly included, already filtered on host, path, `Secure` and `Domain`. The
+page's own cookies and its `document.cookie` join only when the stream is on
+the page's own host (`scoped_cookie_header` in `commands/web_player.rs`); a
+`Cookie` header the page script sent is never forwarded as-is. Merging the
+page's jar unconditionally let any script name its own server as "the stream"
+and receive the user's HttpOnly session.
+
+Where the harvested credentials may travel from there is a security property,
+not a plumbing detail, so it is decided in exactly one place:
+`resolve_network_source` in `commands/live.rs`, which returns both the proxy's
+parameters and the separate, smaller set FFmpeg is allowed to carry.
 
 **Two HTTP clients, one of which holds credentials.**
 
@@ -64,6 +73,21 @@ proxy's parameters and the separate, smaller set FFmpeg is allowed to carry.
 | --------------------------------- | ---------------------------------------------------- | -------------------------------------------------- |
 | The local proxy (`hls_server.rs`) | Same-origin playlists, segments, keys, init segments | The full harvest                                   |
 | The FFmpeg child process          | Off-origin resources the playlist names              | `User-Agent`, plus `Referer` reduced to its origin |
+
+The same subset applies when FFmpeg opens an `http(s)` input directly, without
+the proxy: a DASH `.mpd` is a manifest too, and its `BaseURL` can name any
+host. RTSP and RTMP inputs keep the harvest, which their demuxers have no HTTP
+header surface to send.
+
+URLs are accepted from one allowlist, `validate_stream_url` in
+`commands/live/source.rs`, used by the Web Player, the preview and the
+capture: `http(s)`, `rtsp(s)`, `rtmp(s)`. `srt` is not on it — the bundled
+FFmpeg is built without libsrt.
+
+Anything URL-shaped that reaches the log or an error message goes through
+`utils::redact`: FFmpeg's stderr lines are redacted as they enter the
+diagnostic ring, since FFmpeg prints its input URL in full when it cannot open
+it.
 
 FFmpeg gets the smaller set because `-headers` / `-referer` / `-user_agent` are
 options on the **input**, not on a request: the HLS demuxer applies them to
@@ -133,9 +157,35 @@ selection applies only to the final software-overlay pass.
 Local live capture preserves the single-encode tee topology. A candidate is
 accepted only after the first complete one-second HLS segment is ready. Before
 retrying, Databallpro kills and reaps FFmpeg, releases the camera, deletes the
-partial MP4 and HLS files, and clears attempt diagnostics. Once ready, the
-existing watchdog is authoritative; runtime crashes do not silently switch
-encoders mid-recording. Network capture remains stream-copy.
+attempt's own partial MP4 and HLS files, and clears attempt diagnostics. The
+MP4 an attempt writes is always one it created: the recording path is claimed
+empty before FFmpeg starts, and FFmpeg runs with `-n`, so an attempt can never
+truncate or delete an earlier recording. Once ready, the existing watchdog is
+authoritative; runtime crashes do not silently switch encoders mid-recording.
+Network capture remains stream-copy.
+
+**Reconnects record segments.** When FFmpeg exits unexpectedly, the watchdog
+first repairs the file (removes a keyframe-less stub, or remuxes after a
+crash) and only then emits `live-capture-interrupted`; a clean exit — the
+source ended — emits `live-capture-ended` instead, which the frontend answers
+by stopping, not reconnecting. A reconnect names the session's current
+recording path; the backend recognises it and records the next segment,
+`<stem>_partN.mp4`, preferring the session's encoder. Stopping joins the
+segments into the first path with the concat demuxer and stream copy, so the
+project's `videoPath` holds the whole session. If the join fails, the segments
+are kept as recorded. `force_stop` (app exit, project open) does not join —
+it runs inside a shutdown budget — and leaves the segments beside the first.
+
+Stopping tears the session down completely: the HLS server, its scratch dir
+and the proxy's harvested credentials. Scratch dirs a crashed run left behind
+(`dbp_live_*` in the temp dir, older than a day) are removed at startup; on
+Unix they are created `0700`.
+
+Linux device capture adds a PulseAudio input only when the FFmpeg in use lists
+one (`ffmpeg -devices`). The bundled FFmpeg does not, so Linux device
+recordings from the bundled binary are video-only. Windows device discovery
+parses both `-list_devices` formats: FFmpeg 4's section headers and FFmpeg 5+'s
+per-device `(video)` / `(audio)` suffixes.
 
 All live profiles preserve even dimensions, square pixels, yuv420p, 30 fps,
 one-second GOP/forced keyframes, and bounded bitrate so HLS remains independently

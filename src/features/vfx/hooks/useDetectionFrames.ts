@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
-import { commands } from '@/lib/bindings'
+import { commands } from '@/lib/tauri-bindings'
 import {
   matchesAiTrackingEventScope,
   type AiTrackingEventScope,
@@ -31,14 +31,45 @@ import {
 /**
  * Source of detection frames for the VFX overlay.
  *
- * Subscribes to the `tracking-frame-batch` Tauri event the Rust consumer
- * emits once per tracked batch, merges every frame of the batch into a buffer
- * keyed by `tsMs`, and answers `getFrameAt(timeSec)` via binary search.
+ * Hydrates windows of persisted AI detection rows around the playhead, merges
+ * the live `tracking-frame-batch` events the Rust consumer emits while a job
+ * runs, and answers `getFrameAt(timeSec)` with the latest frame at or before
+ * that time — provided it is recent enough to still describe it (see
+ * `frameStaleAfterMs`). When the job completes the resident windows are
+ * dropped and re-read: the job's last step smooths boxes and merges tracklet
+ * ids in the database, and the live frames held here predate that.
  *
- * Falls back to a synthetic generator when `useMock` is true (set during
- * VFX-tool storybook work or when no sidecar is running) so the overlay
- * draw loop can be validated standalone.
+ * Falls back to a synthetic generator when `useMock` is true (VFX-tool
+ * storybook work, or a detached overlay) so the overlay draw loop can be
+ * validated standalone.
  */
+
+/**
+ * How old the latest frame at or before a time may be and still stand for it.
+ *
+ * Without a limit, a playhead past the end of what was tracked — or inside a
+ * gap — got the last boxes before it, seconds old, and a Follow click bound
+ * whichever player had stood there back then. The follow grace already
+ * bridges that long; beyond it, only a sparsely sampled track (every Nth frame)
+ * justifies more, so twice the local sampling interval is allowed too.
+ */
+function frameStaleAfterMs(
+  frames: readonly TrackingFramePayload[],
+  index: number
+): number {
+  const here = frames[index]?.tsMs
+  const next = frames[index + 1]?.tsMs
+  const previous = frames[index - 1]?.tsMs
+  const interval =
+    here === undefined
+      ? 0
+      : next !== undefined
+        ? next - here
+        : previous !== undefined
+          ? here - previous
+          : 0
+  return Math.max(TRACK_FOLLOW_GRACE_MS, 2 * interval)
+}
 
 const MOCK_FPS = 30
 
@@ -174,7 +205,8 @@ export interface UseDetectionFramesOptions {
 export interface UseDetectionFramesResult {
   /** Ensure the resident DB window for an offline/export frame is hydrated. */
   prepareFrameAt: (timeSec: number) => Promise<void>
-  /** Detection frame nearest to the given video time, or null if none. */
+  /** Latest detection frame at or before the given video time, or null when
+   *  there is none recent enough to describe it. */
   getFrameAt: (timeSec: number) => DetectionFrame | null
   /** Smooth player anchor with short track-loss grace for bound effects. */
   getTrackAnchorAt: (
@@ -198,7 +230,7 @@ export function useDetectionFrames(
   // frame buffered before the <video> element reported its dimensions still
   // renders correctly once the size is known — hydration used to normalize
   // against a null size and leave every overlay offscreen.
-  const buffer = useRef<TrackingFramePayload[]>([])
+  const buffer = useRef<readonly TrackingFramePayload[]>([])
   const windowCache = useRef(new DetectionWindowCache<TrackingFramePayload>())
   const ensureWindowRef = useRef<(timeSec: number) => Promise<void>>(() =>
     Promise.resolve()
@@ -226,6 +258,7 @@ export function useDetectionFrames(
     let cancelled = false
     let loadEpoch = 0
     let liveJobId: string | null = null
+    let lastActiveMs = 0
     const pending = new Map<number, { epoch: number; promise: Promise<void> }>()
 
     const refreshBuffer = (notify: boolean) => {
@@ -272,7 +305,8 @@ export function useDetectionFrames(
     }
 
     const ensureWindow = async (timeSec: number): Promise<void> => {
-      const ranges = cache.activate(Math.max(0, timeSec * 1000))
+      lastActiveMs = Math.max(0, timeSec * 1000)
+      const ranges = cache.activate(lastActiveMs)
       // A far seek can synchronously evict the previous resident range.
       refreshBuffer(false)
       await Promise.all(ranges.map(loadWindow))
@@ -343,9 +377,39 @@ export function useDetectionFrames(
       }
     })()
 
+    // A finished job rewrites what it wrote: the final smoothing pass moves
+    // boxes and merges tracklet ids in the database. Live frames merged into
+    // the resident windows marked them as loaded, so they would otherwise
+    // keep the pre-merge ids for the rest of the session — and a Follow bound
+    // to one of those ids breaks on the next open.
+    let unlistenComplete: UnlistenFn | null = null
+    void listen<AiTrackingEventScope>('ai-tracking-complete', event => {
+      if (
+        cancelled ||
+        event.payload.projectId !== options.projectId ||
+        event.payload.videoId !== options.videoId
+      ) {
+        return
+      }
+      loadEpoch += 1
+      liveJobId = null
+      pending.clear()
+      cache.clear()
+      refreshBuffer(true)
+      void ensureWindow(lastActiveMs / 1000)
+    })
+      .then(fn => {
+        if (cancelled) fn()
+        else unlistenComplete = fn
+      })
+      .catch(error =>
+        logger.error('Failed to subscribe to AI tracking completion', { error })
+      )
+
     return () => {
       cancelled = true
       if (unlisten) unlisten()
+      unlistenComplete?.()
       buffer.current = []
       cache.clear()
       ensureWindowRef.current = () => Promise.resolve()
@@ -353,147 +417,144 @@ export function useDetectionFrames(
     }
   }, [options.useMock, _clipPath, options.projectId, options.videoId])
 
-  const prepareFrameAt = useCallback(
-    async (timeSec: number): Promise<void> => {
-      if (options.useMock) return
-      await ensureWindowRef.current(timeSec)
-    },
-    [options.useMock]
-  )
+  // No hand-written useCallback here: React Compiler memoizes these, and the
+  // `void hydrationRevision` reads below make a loaded window publish new
+  // callbacks — the signal paused redraws depend on.
+  const prepareFrameAt = async (timeSec: number): Promise<void> => {
+    if (options.useMock) return
+    await ensureWindowRef.current(timeSec)
+  }
 
-  const getFrameAt = useCallback(
-    (timeSec: number): DetectionFrame | null => {
-      // Loading a window increments this value to publish the ref-backed
-      // buffer and intentionally replace the callback for paused redraws.
-      void hydrationRevision
-      if (options.useMock) return generateMockFrame(timeSec)
-      ensureWindowRef.current(timeSec)
-      const targetMs = timeSec * 1000
-      const frames = buffer.current
-      if (frames.length === 0) return null
+  const getFrameAt = (timeSec: number): DetectionFrame | null => {
+    // Loading a window increments this value to publish the ref-backed
+    // buffer and intentionally replace the callback for paused redraws.
+    void hydrationRevision
+    if (options.useMock) return generateMockFrame(timeSec)
+    ensureWindowRef.current(timeSec)
+    const targetMs = timeSec * 1000
+    const frames = buffer.current
+    if (frames.length === 0) return null
 
-      // Binary search for the largest frame with tsMs <= targetMs.
-      let lo = 0
-      let hi = frames.length - 1
-      let best = -1
-      while (lo <= hi) {
-        const mid = (lo + hi) >>> 1
-        const candidate = frames[mid] as TrackingFramePayload
-        if (candidate.tsMs <= targetMs) {
-          best = mid
-          lo = mid + 1
-        } else {
-          hi = mid - 1
-        }
+    // Binary search for the largest frame with tsMs <= targetMs.
+    let lo = 0
+    let hi = frames.length - 1
+    let best = -1
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1
+      const candidate = frames[mid] as TrackingFramePayload
+      if (candidate.tsMs <= targetMs) {
+        best = mid
+        lo = mid + 1
+      } else {
+        hi = mid - 1
       }
-      if (best === -1) return null
-      const raw = frames[best]
-      // Normalize against the CURRENT video size, not whatever it was when the
-      // frame arrived — see the buffer comment above.
-      return raw ? normalize(raw, sizeRef.current) : null
-    },
-    [options.useMock, hydrationRevision]
-  )
+    }
+    if (best === -1) return null
+    const raw = frames[best]
+    if (!raw || targetMs - raw.tsMs > frameStaleAfterMs(frames, best)) {
+      return null
+    }
+    // Normalize against the CURRENT video size, not whatever it was when the
+    // frame arrived — see the buffer comment above.
+    return normalize(raw, sizeRef.current)
+  }
 
-  const getTrackAnchorAt = useCallback(
-    (timeSec: number, trackId: number): TrackFollowAnchor | null => {
-      void hydrationRevision
-      if (options.useMock) {
-        return resolveTrackFollowAnchor(
-          [generateMockFrame(timeSec)],
-          timeSec * 1000,
-          trackId
-        )
+  const getTrackAnchorAt = (
+    timeSec: number,
+    trackId: number
+  ): TrackFollowAnchor | null => {
+    void hydrationRevision
+    if (options.useMock) {
+      return resolveTrackFollowAnchor(
+        [generateMockFrame(timeSec)],
+        timeSec * 1000,
+        trackId
+      )
+    }
+    ensureWindowRef.current(timeSec)
+    const targetMs = timeSec * 1000
+    const frames = buffer.current
+    if (frames.length === 0) return null
+
+    // Find the raw frame immediately before the playhead, then normalize only
+    // the small ±grace window needed for interpolation. This stays cheap even
+    // for hour-long clips and always uses the latest source dimensions.
+    let lo = 0
+    let hi = frames.length - 1
+    let before = -1
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1
+      const candidate = frames[mid] as TrackingFramePayload
+      if (candidate.tsMs <= targetMs) {
+        before = mid
+        lo = mid + 1
+      } else {
+        hi = mid - 1
       }
-      ensureWindowRef.current(timeSec)
-      const targetMs = timeSec * 1000
-      const frames = buffer.current
-      if (frames.length === 0) return null
+    }
 
-      // Find the raw frame immediately before the playhead, then normalize only
-      // the small ±grace window needed for interpolation. This stays cheap even
-      // for hour-long clips and always uses the latest source dimensions.
-      let lo = 0
-      let hi = frames.length - 1
-      let before = -1
-      while (lo <= hi) {
-        const mid = (lo + hi) >>> 1
-        const candidate = frames[mid] as TrackingFramePayload
-        if (candidate.tsMs <= targetMs) {
-          before = mid
-          lo = mid + 1
-        } else {
-          hi = mid - 1
-        }
-      }
+    const window: DetectionFrame[] = []
+    for (let i = before; i >= 0; i--) {
+      const raw = frames[i]
+      if (!raw || targetMs - raw.tsMs > TRACK_FOLLOW_GRACE_MS) break
+      window.unshift(normalize(raw, sizeRef.current))
+    }
+    for (let i = before + 1; i < frames.length; i++) {
+      const raw = frames[i]
+      if (!raw || raw.tsMs - targetMs > TRACK_FOLLOW_GRACE_MS) break
+      window.push(normalize(raw, sizeRef.current))
+    }
+    return resolveTrackFollowAnchor(window, targetMs, trackId)
+  }
 
-      const window: DetectionFrame[] = []
-      for (let i = before; i >= 0; i--) {
-        const raw = frames[i]
-        if (!raw || targetMs - raw.tsMs > TRACK_FOLLOW_GRACE_MS) break
-        window.unshift(normalize(raw, sizeRef.current))
-      }
-      for (let i = before + 1; i < frames.length; i++) {
-        const raw = frames[i]
-        if (!raw || raw.tsMs - targetMs > TRACK_FOLLOW_GRACE_MS) break
-        window.push(normalize(raw, sizeRef.current))
-      }
-      return resolveTrackFollowAnchor(window, targetMs, trackId)
-    },
-    [options.useMock, hydrationRevision]
-  )
+  const getTrackTrailAt = (
+    timeSec: number,
+    trackId: number,
+    durationMs = DEFAULT_SPOTLIGHT_TRAIL_DURATION_MS
+  ): TrackTrailSample[] => {
+    const targetMs = Math.max(0, timeSec * 1000)
+    if (!Number.isFinite(durationMs) || durationMs <= 0) return []
 
-  const getTrackTrailAt = useCallback(
-    (
-      timeSec: number,
-      trackId: number,
-      durationMs = DEFAULT_SPOTLIGHT_TRAIL_DURATION_MS
-    ): TrackTrailSample[] => {
-      const targetMs = Math.max(0, timeSec * 1000)
-      if (!Number.isFinite(durationMs) || durationMs <= 0) return []
-
-      if (options.useMock) {
-        const frames: DetectionFrame[] = []
-        const cutoffMs = Math.max(0, targetMs - durationMs)
-        for (let timeMs = cutoffMs; timeMs <= targetMs; timeMs += 100) {
-          frames.push(generateMockFrame(timeMs / 1000))
-        }
-        if (frames.at(-1)?.tsMs !== targetMs) {
-          frames.push(generateMockFrame(targetMs / 1000))
-        }
-        return sampleTrackTrail(frames, targetMs, trackId, durationMs)
-      }
-
-      ensureWindowRef.current(timeSec)
-      const frames = buffer.current
-      if (frames.length === 0) return []
+    if (options.useMock) {
+      const frames: DetectionFrame[] = []
       const cutoffMs = Math.max(0, targetMs - durationMs)
+      for (let timeMs = cutoffMs; timeMs <= targetMs; timeMs += 100) {
+        frames.push(generateMockFrame(timeMs / 1000))
+      }
+      if (frames.at(-1)?.tsMs !== targetMs) {
+        frames.push(generateMockFrame(targetMs / 1000))
+      }
+      return sampleTrackTrail(frames, targetMs, trackId, durationMs)
+    }
 
-      let lo = 0
-      let hi = frames.length
-      while (lo < hi) {
-        const mid = (lo + hi) >>> 1
-        const candidate = frames[mid]
-        if (candidate && candidate.tsMs < cutoffMs) lo = mid + 1
-        else hi = mid
-      }
+    ensureWindowRef.current(timeSec)
+    const frames = buffer.current
+    if (frames.length === 0) return []
+    const cutoffMs = Math.max(0, targetMs - durationMs)
 
-      const window: DetectionFrame[] = []
-      for (let index = lo; index < frames.length; index += 1) {
-        const raw = frames[index]
-        if (!raw || raw.tsMs > targetMs) break
-        window.push(normalize(raw, sizeRef.current))
-      }
-      const samples = sampleTrackTrail(window, targetMs, trackId, durationMs)
-      const anchor = getTrackAnchorAt(timeSec, trackId)
-      const last = samples.at(-1)
-      if (anchor && (!last || last.tsMs < targetMs)) {
-        samples.push({ tsMs: targetMs, feet: anchor.feet })
-      }
-      return samples
-    },
-    [getTrackAnchorAt, options.useMock]
-  )
+    let lo = 0
+    let hi = frames.length
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1
+      const candidate = frames[mid]
+      if (candidate && candidate.tsMs < cutoffMs) lo = mid + 1
+      else hi = mid
+    }
+
+    const window: DetectionFrame[] = []
+    for (let index = lo; index < frames.length; index += 1) {
+      const raw = frames[index]
+      if (!raw || raw.tsMs > targetMs) break
+      window.push(normalize(raw, sizeRef.current))
+    }
+    const samples = sampleTrackTrail(window, targetMs, trackId, durationMs)
+    const anchor = getTrackAnchorAt(timeSec, trackId)
+    const last = samples.at(-1)
+    if (anchor && (!last || last.tsMs < targetMs)) {
+      samples.push({ tsMs: targetMs, feet: anchor.feet })
+    }
+    return samples
+  }
 
   return { prepareFrameAt, getFrameAt, getTrackAnchorAt, getTrackTrailAt }
 }

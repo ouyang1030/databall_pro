@@ -3,7 +3,7 @@ import { strokeArrow } from './drawArrow'
 import { fillTaperedRibbon } from './ribbon'
 import { drawDistanceLabel, formatDistanceLabel } from './drawDistanceLabel'
 import { drawShineTrail, shinePhase } from './drawShine'
-import { sourceDims, type EffectDrawer } from './types'
+import { sourceDims, type EffectDrawer, type GeometryContext } from './types'
 import {
   fieldMToCanvas,
   localGroundScale,
@@ -45,38 +45,12 @@ export const drawArc3d: EffectDrawer<Arc3dEffect> = (ctx, effect, dctx) => {
       dims,
       reveal
     )
-  if (!calibration || !src || src.width <= 0 || src.height <= 0) {
+  const samples = sampleArc3dPx(effect, { dims, calibration, source: src })
+  if (!samples) {
     fallback()
     return
   }
-  const homography = calibration.homography as Homography
-  const inverseHomography = calibration.inverseHomography as Homography
-  const startM = normToFieldM(effect.start, homography, src)
-  const endM = normToFieldM(effect.end, homography, src)
-  if (!startM || !endM) {
-    fallback()
-    return
-  }
-
-  const apex: [number, number][] = []
-  const ground: [number, number][] = []
-  for (let i = 0; i <= SAMPLES; i++) {
-    const t = i / SAMPLES
-    const gx = startM[0] + (endM[0] - startM[0]) * t
-    const gy = startM[1] + (endM[1] - startM[1]) * t
-    const base = fieldMToCanvas([gx, gy], inverseHomography, src, dims)
-    if (!base) continue
-    ground.push(base)
-    // Parabola: peak arcHeightM at t = 0.5, zero at the ends. Lift straight up
-    // in screen space, scaled by local px/metre → shrinks with distance.
-    const h = 4 * effect.arcHeightM * t * (1 - t)
-    const scale = localGroundScale([gx, gy], inverseHomography, src, dims)
-    apex.push([base[0], base[1] - h * scale])
-  }
-  if (apex.length < 2) {
-    fallback()
-    return
-  }
+  const { apex, ground, startM, endM, nearScale } = samples
 
   // Progressive draw-in: keep only the first `reveal` fraction of the arc so
   // the ribbon grows along its trajectory, the arrowhead leading the tip.
@@ -104,7 +78,6 @@ export const drawArc3d: EffectDrawer<Arc3dEffect> = (ctx, effect, dctx) => {
   const last = apex[apex.length - 1] ?? first
   // Width scales with the near-end pitch ratio so it feels attached to the
   // shaft metres, in a bold-but-legible band.
-  const nearScale = localGroundScale(startM, inverseHomography, src, dims)
   const shaftW = Math.min(
     Math.max(effect.shaftWidthM * nearScale * 0.6, 4),
     Math.max(dims.height * 0.03, 10)
@@ -198,4 +171,54 @@ export const drawArc3d: EffectDrawer<Arc3dEffect> = (ctx, effect, dctx) => {
     )
   }
   ctx.restore()
+}
+
+/**
+ * The lob's arc and its ground shadow in canvas pixels, or null when there is
+ * no calibration to project through (the drawer then paints a flat arrow).
+ *
+ * Shared by the drawer and the hit-test: the arc rises `4·h·t(1−t)` metres
+ * above its ground line, which on a close camera is tens of pixels, so a
+ * hit-test on the ground line alone missed the ribbon users actually see.
+ */
+export function sampleArc3dPx(
+  effect: Arc3dEffect,
+  ctx: Pick<GeometryContext, 'dims' | 'calibration' | 'source'> &
+    Partial<Pick<GeometryContext, 'video'>>
+): {
+  apex: [number, number][]
+  ground: [number, number][]
+  /** Ground endpoints in pitch metres. */
+  startM: [number, number]
+  endM: [number, number]
+  /** Pixels per metre at the launch point. */
+  nearScale: number
+} | null {
+  const { calibration, dims } = ctx
+  const src = sourceDims({ source: ctx.source, video: ctx.video ?? null })
+  if (!calibration || !src || src.width <= 0 || src.height <= 0) return null
+  const homography = calibration.homography as Homography
+  const inverseHomography = calibration.inverseHomography as Homography
+  const startM = normToFieldM(effect.start, homography, src)
+  const endM = normToFieldM(effect.end, homography, src)
+  if (!startM || !endM) return null
+
+  const apex: [number, number][] = []
+  const ground: [number, number][] = []
+  for (let i = 0; i <= SAMPLES; i++) {
+    const t = i / SAMPLES
+    const gx = startM[0] + (endM[0] - startM[0]) * t
+    const gy = startM[1] + (endM[1] - startM[1]) * t
+    const base = fieldMToCanvas([gx, gy], inverseHomography, src, dims)
+    if (!base) continue
+    ground.push(base)
+    // Parabola: peak arcHeightM at t = 0.5, zero at the ends. Lift straight up
+    // in screen space, scaled by local px/metre → shrinks with distance.
+    const h = 4 * effect.arcHeightM * t * (1 - t)
+    const scale = localGroundScale([gx, gy], inverseHomography, src, dims)
+    apex.push([base[0], base[1] - h * scale])
+  }
+  if (apex.length < 2) return null
+  const nearScale = localGroundScale(startM, inverseHomography, src, dims)
+  return { apex, ground, startM, endM, nearScale }
 }

@@ -1,12 +1,15 @@
 import { useEffect, useRef } from 'react'
 import { getCurrentWindow } from '@tauri-apps/api/window'
+import { toast } from 'sonner'
 
+import i18n from '@/i18n/config'
 import { commands } from '@/lib/tauri-bindings'
 import { logger } from '@/lib/logger'
-import { useVfxStore } from '../store/vfxStore'
+import { useVfxStore } from '@/shared/stores/vfxStore'
 import type { HoldSegment, VfxEffect } from '../types'
 import { diffEffects } from '../lib/effectsDiff'
 import {
+  parseEffect,
   parseEffectPayload,
   parseHoldsPayload,
   serializeEffectPayload,
@@ -14,12 +17,25 @@ import {
 } from '../lib/effectSchema'
 import { installCloseFlushGuard } from '../lib/closeFlushGuard'
 import {
-  trackPendingVfxWrite,
+  clipWriteKey,
+  enqueueClipWrite,
+  waitForClipWrites,
   waitForPendingVfxWrites,
 } from '../lib/pendingVfxWrites'
 
 /** Coalesce rapid updates (e.g. dragging Properties popover sliders). */
 const UPDATE_DEBOUNCE_MS = 300
+
+/** A holds blob that says, readably, "no holds". */
+function isEmptyHoldsPayload(raw: unknown): boolean {
+  return (
+    typeof raw === 'object' &&
+    raw !== null &&
+    'holds' in raw &&
+    Array.isArray((raw as { holds: unknown }).holds) &&
+    (raw as { holds: unknown[] }).holds.length === 0
+  )
+}
 
 /**
  * Bridges the in-memory `vfxStore` with SQLite-backed persistence for the
@@ -32,19 +48,28 @@ const UPDATE_DEBOUNCE_MS = 300
  *      SQLite:
  *      - **add**     → immediate `saveVfxEffect`
  *      - **update**  → debounced `saveVfxEffect` (UPSERT)
- *      - **delete**  → immediate `deleteVfxEffect`
- *      - **clearAll**→ single `clearVfxEffects` (one round-trip)
+ *      - **delete**  → immediate `deleteVfxEffect`, one per removed effect —
+ *        emptying the list included, so rows the store never loaded (an
+ *        unreadable payload) are never swept away with it
+ *      Writes for one clip go through one queue shared by every instance of
+ *      this hook, and a load waits for that queue (`pendingVfxWrites`).
  *   3. The hook tracks an `initialLoadComplete` flag so the very first
- *      `setEffects(loaded)` call doesn't trigger a save loop.
- *   4. Network/DB failures log and toast-ish to logger only — the UI
- *      continues to work on the in-memory copy, so a transient SQLite
- *      lock can't lose the analyst's work mid-session.
+ *      `setEffects(loaded)` call doesn't trigger a save loop — and so a clip
+ *      whose effects failed to load stays read-only. Its store is empty, not
+ *      its database; writing from an empty store is how a failed load used
+ *      to erase a clip.
+ *   4. Holds are only written after they loaded. A failed holds load keeps
+ *      the effects' `holdId`s and leaves the stored holds alone.
+ *   5. Write failures log and the UI keeps working on the in-memory copy, so
+ *      a transient SQLite lock can't lose the analyst's work mid-session.
  */
 export function useVfxPersistence(
   projectPath: string | null,
   clipPath: string | null
 ) {
   const initialLoadCompleteRef = useRef(false)
+  /** False until this clip's holds loaded; holds are never written blind. */
+  const holdsWritableRef = useRef(false)
   const flushPendingRef = useRef<() => Promise<void>>(async () => undefined)
 
   useEffect(() => {
@@ -74,23 +99,32 @@ export function useVfxPersistence(
   useEffect(() => {
     if (!projectPath || !clipPath) {
       initialLoadCompleteRef.current = false
+      holdsWritableRef.current = false
       useVfxStore.getState().setEffects([])
       return
     }
     initialLoadCompleteRef.current = false
+    holdsWritableRef.current = false
     let cancelled = false
 
     const load = async () => {
+      let loaded = false
       try {
+        // Edits to this clip may still be queued from the instance that was
+        // showing it a moment ago; read what they leave behind, not before.
+        await waitForClipWrites(clipWriteKey(projectPath, clipPath))
+        if (cancelled) return
         const result = await commands.listVfxEffects(projectPath, clipPath)
         if (cancelled) return
         if (result.status !== 'ok') {
           logger.warn('[vfx] listVfxEffects failed', { error: result.error })
           useVfxStore.getState().setEffects([])
+          toast.error(i18n.t('telestration.vfx.persistence.loadFailed'))
           return
         }
         const parsed: VfxEffect[] = []
         const seenIds = new Set<string>()
+        let unreadable = 0
         for (const row of result.data) {
           let raw: unknown
           try {
@@ -100,6 +134,7 @@ export function useVfxPersistence(
               id: row.id,
               error: err,
             })
+            unreadable += 1
             continue
           }
           // Schema-validate before trusting the payload — a malformed row
@@ -117,6 +152,7 @@ export function useVfxPersistence(
                   ? (raw as { kind: string }).kind
                   : '?',
             })
+            unreadable += 1
             continue
           }
           if (effect.id !== row.id) {
@@ -143,41 +179,76 @@ export function useVfxPersistence(
           seenIds.add(effect.id)
           parsed.push(effect)
         }
+        if (unreadable > 0) {
+          // Left in the database as they are: a later build may read them.
+          toast.warning(
+            i18n.t('telestration.vfx.persistence.unreadable', {
+              count: unreadable,
+            })
+          )
+        }
 
-        // Freeze-frame holds live in a sibling per-clip blob. A missing row,
-        // parse failure, or unknown payload version all degrade to "no
-        // holds" — never fail the clip load over the holds payload.
+        // Freeze-frame holds live in a sibling per-clip blob. No row means
+        // no holds. A failed read, or a blob this build cannot parse, means
+        // we do not know the holds — so they are neither shown nor written.
         let holds: HoldSegment[] = []
+        let holdsKnown = false
         try {
           const holdsResult = await commands.loadVfxHolds(projectPath, clipPath)
-          if (holdsResult.status === 'ok' && holdsResult.data) {
-            holds = parseHoldsPayload(JSON.parse(holdsResult.data))
-          } else if (holdsResult.status !== 'ok') {
+          if (holdsResult.status !== 'ok') {
             logger.warn('[vfx] loadVfxHolds failed', {
               error: holdsResult.error,
             })
+          } else if (!holdsResult.data) {
+            holdsKnown = true
+          } else {
+            const raw: unknown = JSON.parse(holdsResult.data)
+            holds = parseHoldsPayload(raw)
+            // `parseHoldsPayload` answers [] both for "no holds" and for a
+            // blob it cannot read; only the former is safe to overwrite.
+            holdsKnown =
+              holds.length > 0 || isEmptyHoldsPayload(raw) || raw === null
+            if (!holdsKnown) {
+              logger.warn('[vfx] holds payload unreadable — left as stored')
+            }
           }
         } catch (err) {
-          logger.warn('[vfx] holds payload invalid — ignoring', { error: err })
+          logger.warn('[vfx] holds payload invalid — left as stored', {
+            error: err,
+          })
         }
         if (cancelled) return
+        if (!holdsKnown) {
+          toast.warning(i18n.t('telestration.vfx.persistence.holdsLoadFailed'))
+        }
 
         // An effect whose hold vanished (schema drift, hand-edited DB) would
         // be invisible forever — degrade it to a normal whole-clip effect.
+        // Only when the holds are known: with the holds unread, every
+        // `holdId` would look orphaned, and the next save would strip them.
         const holdIds = new Set(holds.map(h => h.id))
-        const normalized = parsed.map(effect =>
-          effect.holdId !== undefined && !holdIds.has(effect.holdId)
-            ? { ...effect, holdId: undefined }
-            : effect
-        )
+        const normalized = holdsKnown
+          ? parsed.map(effect =>
+              effect.holdId !== undefined && !holdIds.has(effect.holdId)
+                ? { ...effect, holdId: undefined }
+                : effect
+            )
+          : parsed
 
         useVfxStore.getState().setEffects(normalized)
         useVfxStore.getState().setHolds(holds)
+        holdsWritableRef.current = holdsKnown
+        loaded = true
       } catch (err) {
         logger.warn('[vfx] load threw', { error: err })
-        if (!cancelled) useVfxStore.getState().setEffects([])
+        if (!cancelled) {
+          useVfxStore.getState().setEffects([])
+          toast.error(i18n.t('telestration.vfx.persistence.loadFailed'))
+        }
       } finally {
-        if (!cancelled) initialLoadCompleteRef.current = true
+        // A clip that did not load stays read-only: its store is empty, not
+        // its database.
+        if (!cancelled) initialLoadCompleteRef.current = loaded
       }
     }
 
@@ -193,26 +264,20 @@ export function useVfxPersistence(
     const updateTimers = new Map<string, ReturnType<typeof setTimeout>>()
     const pendingUpdates = new Map<string, VfxEffect>()
 
-    let writeTail = Promise.resolve()
-    let queueBusy = false
-    const enqueueWrite = (operation: () => Promise<void>) => {
-      let write: Promise<void>
-      if (queueBusy) {
-        write = writeTail.then(operation, operation)
-      } else {
-        queueBusy = true
-        write = operation()
-      }
-      writeTail = write
-        .catch(() => undefined)
-        .finally(() => {
-          if (writeTail === settledTail) queueBusy = false
-        })
-      const settledTail = writeTail
-      return trackPendingVfxWrite(write)
-    }
+    const clipKey = clipWriteKey(projectPath, clipPath)
+    const enqueueWrite = (operation: () => Promise<void>) =>
+      enqueueClipWrite(clipKey, operation)
 
     const flushUpdate = (effect: VfxEffect) => {
+      // Never persist what the loader would refuse to read back: that row
+      // would vanish on the next open.
+      if (!parseEffect(effect)) {
+        logger.error('[vfx] refusing to save an effect that fails its schema', {
+          id: effect.id,
+          kind: effect.kind,
+        })
+        return Promise.resolve()
+      }
       return enqueueWrite(() =>
         commands
           .saveVfxEffect(projectPath, clipPath, {
@@ -247,6 +312,10 @@ export function useVfxPersistence(
     // edits can arrive per keystroke, deleted when the last hold goes.
     let holdsTimer: ReturnType<typeof setTimeout> | null = null
     const flushHolds = (holds: readonly HoldSegment[]) => {
+      if (!holdsWritableRef.current) {
+        logger.warn('[vfx] holds not loaded for this clip — not saving them')
+        return Promise.resolve()
+      }
       return enqueueWrite(() =>
         commands
           .saveVfxHolds(
@@ -275,7 +344,7 @@ export function useVfxPersistence(
         writes.push(flushHolds(useVfxStore.getState().holds))
       }
       await Promise.allSettled(writes)
-      await writeTail
+      await waitForClipWrites(clipKey)
     }
     flushPendingRef.current = flushPending
 
@@ -296,21 +365,6 @@ export function useVfxPersistence(
 
       for (const op of ops) {
         switch (op.type) {
-          case 'clear':
-            updateTimers.forEach(clearTimeout)
-            updateTimers.clear()
-            pendingUpdates.clear()
-            void enqueueWrite(() =>
-              commands
-                .clearVfxEffects(projectPath, clipPath)
-                .then(result => {
-                  if (result.status !== 'ok') {
-                    logger.warn('[vfx] clear failed', { error: result.error })
-                  }
-                })
-                .catch(err => logger.warn('[vfx] clear threw', { error: err }))
-            )
-            break
           case 'add':
             // Immediate save so a fast app close can't lose new work.
             cancelTimer(op.effect.id)
@@ -362,7 +416,7 @@ export function useVfxPersistence(
       // against the OLD clip before this subscription is discarded.
       void flushPending()
       if (flushPendingRef.current === flushPending) {
-        flushPendingRef.current = () => writeTail
+        flushPendingRef.current = () => waitForClipWrites(clipKey)
       }
     }
   }, [projectPath, clipPath])

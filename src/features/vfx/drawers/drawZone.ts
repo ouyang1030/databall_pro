@@ -9,7 +9,7 @@ import {
   drawSegmentDistanceLabels,
 } from './drawSegmentDistanceLabels'
 import { drawShineTrail, shinePhase } from './drawShine'
-import { sourceDims, type DrawContext, type EffectDrawer } from './types'
+import { sourceDims, type EffectDrawer, type GeometryContext } from './types'
 import { feetOfTrack } from '../lib/trackAnchor'
 import {
   fieldPolygonAreaM2,
@@ -52,7 +52,7 @@ export interface ResolvedZoneVertices {
  * vertex with the exact-time feet of its player. */
 export function resolveZoneVertices(
   effect: ZoneEffect,
-  dctx: DrawContext
+  dctx: GeometryContext
 ): ResolvedZoneVertices {
   const src = sourceDims(dctx)
   let points: readonly Vec2Norm[] = effect.points

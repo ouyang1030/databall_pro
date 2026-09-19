@@ -6,13 +6,14 @@
  * the moment they appear — during playback as the playhead crosses their time
  * window, and when a blue-dot seek lands the playhead on their frame.
  *
- * The animation is a short wall-clock flourish (not tied to video time), so it
- * plays identically whether the video is playing or paused on the frame. The
- * panel owns a per-effect start-time clock and converts elapsed time into the
- * `reveal` fraction carried on {@link DrawContext}; drawers truncate their
- * geometry to that fraction. `reveal >= 1` (the default) means fully drawn, so
- * every non-reveal call site (drag previews, export, auto-overlays) renders
- * unchanged.
+ * Without an explicit `enter`, the animation is a short wall-clock flourish
+ * (not tied to video time), so it plays identically whether the video is
+ * playing or paused on the frame, and export draws the effect fully formed.
+ * With an explicit `enter`, the presentation clock drives it — in export too —
+ * so a freeze hold's entrances are part of the rendered video. The panel owns
+ * the per-effect clocks and converts elapsed time into the `reveal` fraction
+ * carried on {@link DrawContext}; drawers truncate their geometry to that
+ * fraction. `reveal >= 1` means fully drawn.
  */
 
 import type { Vec2Norm } from '../types'

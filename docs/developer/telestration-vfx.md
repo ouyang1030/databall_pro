@@ -11,9 +11,12 @@ vfx/
   tools/      one descriptor per effect kind + the TOOLS registry
   drawers/    canvas paint functions (EffectDrawer + layer drawers)
   lib/        pure helpers (schema, tracking, arrow style, cutout, time…)
-  store/      vfxStore (effects) + vfxToolStore (active tool / overlays)
   components/ VideoOverlay, VfxTimeline, property popovers
 ```
+
+The stores live in `src/shared/stores/` because the telestration feature uses
+them too: `vfxStore` (effects, holds, the selected tool, drafts, history) and
+`vfxToolStore` (the detection-box and field-line display toggles).
 
 The **preset library / toolbar** (`RightPanel.tsx`) and the on-demand tracking
 hook (`useAutoTrackingPipeline.ts`) live under the sibling **telestration**
@@ -90,8 +93,10 @@ signature stays stable as new needs appear. Key fields:
   their hidden→visible edge (`drawers/reveal.ts`, currently 450 ms). Vision Cone
   fans apex→far edge; Terrain Line grows A→B before its veil expands along the
   final geometry's stable normal. These are authoring/review cues, not persisted
-  timeline animation: export supplies `reveal = 1` and paints the complete
-  static effect immediately.
+  timeline animation: for an effect that declares no `enter`, export supplies
+  `reveal = 1` and paints the complete static effect immediately. An explicit
+  `enter` drives `reveal` from the presentation clock in export as well (see
+  [Telestration Holds](./telestration-holds.md#entrance-animations-the-third-clock-consumer)).
 
 ## Categories and the preset library
 
@@ -288,11 +293,15 @@ destroy; this avoids re-entering `CloseRequested` through a second `close()`
 call. Native process shutdown runs from the main window's `Destroyed` event, so
 Windows/Linux cannot exit ahead of the frontend flush.
 
-New rows store `{ version: 1, effect }`. The parser accepts that envelope
-version alone — a bare record or an unknown version is rejected rather than
-guessed, since no shipped project predates the envelope — and enforces non-empty IDs, finite ordered time ranges, normalized
-screen coordinates, valid integer track IDs, sorted keyframes and per-kind
-numeric bounds. Hydration also rejects row/payload ID or kind mismatches and
+New rows store `{ version: 1, effect }`. The parser also reads the bare
+records v0.2.0 — a published release — wrote before the envelope existed,
+through the same per-kind validation; an unknown envelope version is rejected
+rather than guessed. It enforces non-empty IDs, finite ordered time ranges,
+positions within one frame-width of the frame (an effect dragged past the edge
+by a build that did not clamp drags still loads), valid integer track IDs,
+sorted keyframes and per-kind numeric bounds. A row the parser cannot read is
+left in the database untouched: deleting effects deletes them by ID, never the
+whole clip, so an unreadable row is never swept away with a visible one. Hydration also rejects row/payload ID or kind mismatches and
 duplicate IDs. SQLite migration v22 makes identity
 `PRIMARY KEY (clip_path, id)`; save and delete commands always use both fields,
 so the same generated ID in two clips cannot overwrite or delete its sibling.

@@ -11,8 +11,9 @@
 use crate::commands::ffmpeg_encoder::{live_encoder_candidates, EncoderCandidate};
 use crate::commands::video::get_ffmpeg_path;
 use crate::error::{AppError, AppResult};
+use crate::http::ShutdownSignal;
 use crate::utils::path::validate_parent_path;
-use crate::utils::redact::{command_for_log, redact_url_for_log};
+use crate::utils::redact::{command_for_log, redact_url_for_log, redact_urls_in_text};
 use serde::{Deserialize, Serialize};
 use specta::{specta, Type};
 use std::collections::{HashMap, VecDeque};
@@ -21,7 +22,7 @@ use std::io::Write;
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -60,6 +61,7 @@ use ffmpeg::{find_first_ready_segment, is_ffmpeg_progress_line};
 // Network URL classification and YouTube resolution are intentionally free of
 // capture-manager state; the lifecycle consumes only their resolved result.
 mod source;
+pub(crate) use source::validate_stream_url;
 use source::{is_hls_playlist_url, is_youtube_stream, resolve_youtube_url};
 
 /// Maximum number of recent stderr lines retained for crash diagnostics.
@@ -154,11 +156,12 @@ pub struct LiveStreamManager {
     status: Arc<Mutex<CaptureStatus>>,
     current_recording_path: Arc<Mutex<Option<String>>>,
     /// Directory that holds HLS segments and the live.m3u8 playlist.
-    /// The HLS server continues to serve this directory even after recording stops,
-    /// so the frontend can seek through the completed DVR buffer.
     current_hls_dir: Arc<Mutex<Option<PathBuf>>>,
-    /// Signals the HLS HTTP server thread to shut down (app exit or new session start)
-    server_shutdown: Arc<Mutex<bool>>,
+    /// Stop signal of the running HLS server, if any. Each server gets its own
+    /// signal and it is only ever raised, never lowered — a shared flag that
+    /// was raised and then reset for the next session could be reset before
+    /// the old accept loop (which polls every 50 ms) ever saw it.
+    server_shutdown: Arc<Mutex<Option<ShutdownSignal>>>,
     /// Random token required on every HLS request; prevents other local
     /// processes from scraping the camera feed.
     hls_token: Arc<Mutex<Option<String>>>,
@@ -173,6 +176,16 @@ pub struct LiveStreamManager {
     /// and writes moov-at-front in-place, so this flag is `false` there.
     needs_post_finalize: Arc<Mutex<bool>>,
     proxy_params: Arc<Mutex<Option<ProxyParams>>>,
+    /// The recording files of the current capture session, in order. See
+    /// [`SegmentChain`].
+    segment_chain: Arc<Mutex<Option<SegmentChain>>>,
+    /// The encoder the session started on, so a reconnect tries it first and
+    /// the segments it writes can be joined without re-encoding.
+    session_encoder: Arc<Mutex<Option<String>>>,
+    /// Held while a recording file is being rewritten — the watchdog's crash
+    /// remux, the stop path's finalize and join — so the two never work on
+    /// the same file at once.
+    recording_io: Arc<Mutex<()>>,
 }
 
 impl LiveStreamManager {
@@ -182,11 +195,14 @@ impl LiveStreamManager {
             status: Arc::new(Mutex::new(CaptureStatus::Idle)),
             current_recording_path: Arc::new(Mutex::new(None)),
             current_hls_dir: Arc::new(Mutex::new(None)),
-            server_shutdown: Arc::new(Mutex::new(false)),
+            server_shutdown: Arc::new(Mutex::new(None)),
             hls_token: Arc::new(Mutex::new(None)),
             stderr_tail: Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_RING_CAPACITY))),
             needs_post_finalize: Arc::new(Mutex::new(false)),
             proxy_params: Arc::new(Mutex::new(None)),
+            segment_chain: Arc::new(Mutex::new(None)),
+            session_encoder: Arc::new(Mutex::new(None)),
+            recording_io: Arc::new(Mutex::new(())),
         }
     }
 
@@ -216,9 +232,7 @@ impl LiveStreamManager {
     /// disk I/O.
     pub fn force_stop(&self) {
         DBP_FFMPEG_PID.store(0, Ordering::SeqCst);
-        if let Ok(mut shutdown) = self.server_shutdown.lock() {
-            *shutdown = true;
-        }
+        stop_hls_server(&self.server_shutdown);
 
         // Snapshot the recording path BEFORE we tear the process down, so we
         // can finalize the MP4 below even after `current_recording_path` is
@@ -275,6 +289,24 @@ impl LiveStreamManager {
         // harvested for it, cookies included. The session is over.
         if let Ok(mut proxy) = self.proxy_params.lock() {
             *proxy = None;
+        }
+        if let Ok(mut encoder) = self.session_encoder.lock() {
+            *encoder = None;
+        }
+        // No join here: this runs on app exit and on project open, inside a
+        // shutdown budget, and joining is proportional to the recording's
+        // size. A reconnected session's later segments stay beside the first
+        // one on disk, named `<stem>_partN.mp4`.
+        if let Ok(mut chain) = self.segment_chain.lock() {
+            if let Some(chain) = chain.take() {
+                if chain.parts.len() > 1 {
+                    log::warn!(
+                        "force_stop: capture had {} segments; left unjoined beside {}",
+                        chain.parts.len(),
+                        chain.primary()
+                    );
+                }
+            }
         }
 
         // Run the moov-relocation remux when either:
@@ -380,7 +412,13 @@ fn shutdown_ffmpeg_with_grace(child: &mut Child, timeout: Duration) -> ShutdownR
 }
 
 /// Push a line into the stderr ring buffer, evicting the oldest line when full.
+///
+/// URLs are redacted on the way in. FFmpeg names its input in full whenever it
+/// fails to open it — RTSP credentials, a signed CDN query, the local proxy's
+/// session token — and everything in this ring is later logged and returned
+/// to the frontend as the error message.
 pub(super) fn push_stderr_line(tail: &StderrRing, line: String) {
+    let line = redact_urls_in_text(&line);
     if let Ok(mut guard) = tail.lock() {
         if guard.len() >= STDERR_RING_CAPACITY {
             guard.pop_front();
@@ -455,10 +493,223 @@ fn create_hls_temp_dir() -> AppResult<PathBuf> {
     let base = std::env::temp_dir();
     // Use first 8 chars of a UUID for a short but unique name
     let uid = uuid::Uuid::new_v4().to_string().replace('-', "");
-    let dir = base.join(format!("dbp_live_{}", &uid[..8]));
+    let dir = base.join(format!("{HLS_TEMP_DIR_PREFIX}{}", &uid[..8]));
     std::fs::create_dir_all(&dir)
         .map_err(|e| AppError::Internal(format!("Failed to create HLS temp dir: {e}")))?;
+    // `/tmp` is shared on Linux, and the segments are the camera feed the
+    // server's token exists to protect. macOS and Windows temp dirs are
+    // already per-user.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))
+            .map_err(|e| AppError::Internal(format!("Failed to restrict HLS temp dir: {e}")))?;
+    }
     Ok(dir)
+}
+
+/// Every HLS scratch dir starts with this, so leftovers can be found.
+const HLS_TEMP_DIR_PREFIX: &str = "dbp_live_";
+
+/// Scratch dirs older than this are assumed to belong to no running session.
+const STALE_HLS_DIR_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Remove HLS scratch dirs a crashed or killed run left in the temp dir.
+///
+/// Every normal stop removes its own dir, but nothing removed the dir of a run
+/// that never got to stop — and a capture keeps every one-second segment, so
+/// one lost evening is gigabytes. Called once at startup, before any session
+/// exists; the age limit keeps it away from another instance's live dir.
+pub fn remove_stale_hls_dirs() {
+    let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if !name.to_string_lossy().starts_with(HLS_TEMP_DIR_PREFIX) {
+            continue;
+        }
+        let stale = entry
+            .metadata()
+            .and_then(|meta| meta.modified())
+            .ok()
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|age| age >= STALE_HLS_DIR_AGE);
+        if stale && entry.path().is_dir() {
+            match std::fs::remove_dir_all(entry.path()) {
+                Ok(()) => log::info!("Removed stale HLS scratch dir {:?}", entry.path()),
+                Err(error) => log::warn!("Could not remove {:?}: {error}", entry.path()),
+            }
+        }
+    }
+}
+
+/// Raise and forget the running HLS server's stop signal, if there is one.
+fn stop_hls_server(slot: &Mutex<Option<ShutdownSignal>>) {
+    if let Ok(mut signal) = slot.lock() {
+        if let Some(signal) = signal.take() {
+            signal.store(true, Ordering::SeqCst);
+        }
+    }
+}
+
+/// The recording files one capture session has written, in order.
+///
+/// A session starts with one file — the path the project points at. When the
+/// source drops and the frontend reconnects, the new FFmpeg must not reopen
+/// that file: it used to, with `-y`, which truncated everything recorded so
+/// far, and a reconnect that then failed deleted it outright. Instead each
+/// reconnect writes the next `<stem>_partN.mp4`, and a normal stop joins the
+/// parts back into the first path (see [`join_segments`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SegmentChain {
+    /// `parts[0]` is the project's video path; never empty.
+    parts: Vec<String>,
+}
+
+impl SegmentChain {
+    fn primary(&self) -> &str {
+        &self.parts[0]
+    }
+}
+
+/// Whether `len` (a file's size, if it exists) holds a usable recording.
+fn is_useful_recording(len: Option<u64>) -> bool {
+    len.is_some_and(|len| len >= MIN_USEFUL_MP4_BYTES)
+}
+
+/// `/dir/live_x.mp4`, 2 → `/dir/live_x_part2.mp4`, skipping names in use.
+fn next_part_path(primary: &str, from: usize, taken: impl Fn(&str) -> bool) -> String {
+    let path = Path::new(primary);
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("live");
+    let mut n = from;
+    loop {
+        let candidate = path
+            .with_file_name(format!("{stem}_part{n}.mp4"))
+            .to_string_lossy()
+            .into_owned();
+        if !taken(&candidate) {
+            return candidate;
+        }
+        n += 1;
+    }
+}
+
+/// Where this start should record, given the session's chain so far.
+///
+/// `size_of` reports a file's length, or `None` when it does not exist. The
+/// returned path never holds a usable recording, so FFmpeg may create it and
+/// a failed attempt may delete it. Returns whether this start continues an
+/// existing session (a reconnect) alongside the path.
+fn claim_recording_path(
+    chain: &mut Option<SegmentChain>,
+    requested: &str,
+    size_of: impl Fn(&str) -> Option<u64>,
+) -> AppResult<(String, bool)> {
+    if let Some(existing) = chain.as_mut() {
+        if existing.parts.iter().any(|part| part == requested) {
+            // Parts that never got past startup were deleted by the attempt
+            // that created them; forget them before numbering the next one.
+            while existing.parts.len() > 1
+                && !is_useful_recording(existing.parts.last().and_then(|p| size_of(p)))
+            {
+                existing.parts.pop();
+            }
+            let last = existing.parts.last().expect("chain is never empty");
+            if !is_useful_recording(size_of(last)) {
+                // Nothing usable was ever written here: reuse the slot.
+                return Ok((last.clone(), true));
+            }
+            let next = next_part_path(existing.primary(), existing.parts.len() + 1, |p| {
+                size_of(p).is_some()
+            });
+            existing.parts.push(next.clone());
+            return Ok((next, true));
+        }
+    }
+
+    if is_useful_recording(size_of(requested)) {
+        return Err(AppError::Validation(format!(
+            "A recording already exists at {requested}; choose a new file name"
+        )));
+    }
+    *chain = Some(SegmentChain {
+        parts: vec![requested.to_string()],
+    });
+    Ok((requested.to_string(), false))
+}
+
+/// Leave a session's recording at `primary`, joining its segments losslessly.
+///
+/// `parts` are the segments that hold a usable recording, in order. One part
+/// that already is `primary` needs nothing; one part elsewhere (the first
+/// attempt never produced a keyframe) is moved there. Several are joined with
+/// FFmpeg's concat demuxer and stream copy: the parts come from the same
+/// source and — because a reconnect prefers the session's encoder — the same
+/// encoder settings, which is what stream-copy concatenation needs. The join
+/// is written to a sibling temp file and renamed over `primary`, so a failure
+/// leaves every part exactly as it was.
+fn join_segments(primary: &str, parts: &[String]) -> AppResult<()> {
+    match parts {
+        [] => return Ok(()),
+        [only] if only == primary => return Ok(()),
+        [only] => {
+            return std::fs::rename(only, primary).map_err(|e| {
+                AppError::Io(format!("Failed to move the recording into place: {e}"))
+            });
+        }
+        _ => {}
+    }
+    let ffmpeg = get_ffmpeg_path()?;
+    let primary_path = PathBuf::from(primary);
+    let stem = primary_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("live");
+    let list = primary_path.with_file_name(format!("{stem}.segments.txt"));
+    let joined = primary_path.with_file_name(format!("{stem}.joining.mp4"));
+
+    let body: String = parts
+        .iter()
+        .map(|part| format!("file '{}'\n", part.replace('\'', "'\\''")))
+        .collect();
+    std::fs::write(&list, body)
+        .map_err(|e| AppError::Io(format!("Failed to write segment list: {e}")))?;
+
+    let mut cmd = Command::new(&ffmpeg);
+    cmd.args(["-nostdin", "-y", "-hide_banner", "-loglevel", "error"])
+        .args(["-f", "concat", "-safe", "0", "-i"])
+        .arg(&list)
+        .args(["-map", "0", "-c", "copy", "-movflags", "+faststart"])
+        .arg(&joined)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    crate::utils::process::hide_console(&mut cmd);
+
+    let output = cmd.output();
+    let _ = std::fs::remove_file(&list);
+    let output = output
+        .map_err(|e| AppError::Internal(format!("Failed to spawn ffmpeg to join segments: {e}")))?;
+    if !output.status.success() {
+        let _ = std::fs::remove_file(&joined);
+        return Err(AppError::Internal(format!(
+            "ffmpeg segment join exited with {}: {}",
+            output.status,
+            redact_urls_in_text(String::from_utf8_lossy(&output.stderr).trim()),
+        )));
+    }
+    std::fs::rename(&joined, &primary_path).map_err(|e| {
+        let _ = std::fs::remove_file(&joined);
+        AppError::Io(format!(
+            "Failed to replace the recording with the joined one: {e}"
+        ))
+    })?;
+    for part in parts.iter().filter(|part| *part != primary) {
+        let _ = std::fs::remove_file(part);
+    }
+    log::info!("Joined {} capture segments into {primary}", parts.len());
+    Ok(())
 }
 
 /// Stop every live FFmpeg pipeline: the capture session and the network
@@ -623,27 +874,45 @@ pub(crate) fn resolve_network_source(
         });
     }
 
-    // A direct input — RTSP / RTMP / SRT / a plain media URL — is the host the
-    // user named, with no playlist in between to point it somewhere else, so it
-    // keeps the full harvest.
+    // Anything else is opened by FFmpeg directly. An HTTP(S) input that is not
+    // an HLS playlist can still be a manifest — the Web Player reports DASH
+    // `.mpd` URLs, and a DASH manifest names its segments by `BaseURL`, on any
+    // host — so it gets the same credential-free subset as a playlist. It used
+    // to keep the full harvest on the reasoning that a direct URL is one the
+    // user typed; but only the Web Player supplies headers at all, and its
+    // URLs are the page's choice.
+    //
+    // RTSP / RTMP keep the harvest as `confine-hls-session-credentials`
+    // scoped it: FFmpeg's demuxers for them have no HTTP header surface, so
+    // nothing is sent either way.
+    let is_http = url::Url::parse(url)
+        .map(|parsed| matches!(parsed.scheme(), "http" | "https"))
+        .unwrap_or(true);
     Ok(ResolvedNetworkSource {
         url: url.to_string(),
         proxy: None,
-        ffmpeg_headers: headers.cloned().unwrap_or_default(),
+        ffmpeg_headers: if is_http {
+            ffmpeg_safe_headers(headers)
+        } else {
+            headers.cloned().unwrap_or_default()
+        },
     })
 }
 
-/// Find an available TCP port on localhost by binding to port 0
-fn find_available_port() -> AppResult<u16> {
+/// Bind a loopback listener on a free port and keep it.
+///
+/// This used to bind, read the port, drop the listener and let the HLS server
+/// bind the port again — so another process could take it in between, the
+/// server failed to start, and the session still handed out a URL pointing
+/// at that other process. The listener now goes to the server as-is.
+fn bind_loopback_listener() -> AppResult<(TcpListener, u16)> {
     let listener = TcpListener::bind("127.0.0.1:0")
-        .map_err(|e| AppError::Internal(format!("Failed to find available port: {e}")))?;
+        .map_err(|e| AppError::Internal(format!("Failed to bind a local port: {e}")))?;
     let port = listener
         .local_addr()
         .map_err(|e| AppError::Internal(format!("Failed to get local address: {e}")))?
         .port();
-    // Drop listener to release the port for our relay server
-    drop(listener);
-    Ok(port)
+    Ok((listener, port))
 }
 
 // ============================================================================
@@ -694,26 +963,67 @@ fn begin_capture_startup(manager: &LiveStreamManager) -> AppResult<()> {
 /// This public IPC boundary owns validation and the manager state transition.
 /// `start_live_capture_inner` owns source preparation and process startup. Any
 /// error crossing this boundary triggers the same complete rollback.
+///
+/// Runs on the blocking pool: it resolves YouTube through yt-dlp,
+/// re-enumerates devices and waits up to 15 s per encoder candidate for the
+/// first segment — tens of seconds that must not hold a tokio worker.
+///
+/// A start for a path the current session already recorded to is a reconnect:
+/// it records to the session's next segment instead of reopening that file
+/// (see [`SegmentChain`]). A start for any other path that already holds a
+/// recording is refused.
 #[tauri::command]
 #[specta]
 pub async fn start_live_capture(
     source: CaptureSource,
     output_path: String,
-    manager: tauri::State<'_, LiveStreamManager>,
     app: tauri::AppHandle,
 ) -> AppResult<LiveCaptureSession> {
-    let output_path = validate_capture_output(&output_path)?;
-    check_disk_space(&output_path)?;
-    begin_capture_startup(&manager)?;
-
-    match start_live_capture_inner(source, output_path, &manager, app) {
-        Ok(session) => Ok(session),
-        Err(error) => {
-            log::error!("Live capture startup failed: {error}");
-            rollback_startup(&manager);
-            Err(error)
+    crate::commands::blocking::run(app, move |app| {
+        use tauri::Manager;
+        let manager = app.state::<LiveStreamManager>();
+        let requested = validate_capture_output(&output_path)?;
+        if let CaptureSource::NetworkStream { url, .. } = &source {
+            validate_stream_url(url)?;
         }
-    }
+        check_disk_space(&requested)?;
+        begin_capture_startup(&manager)?;
+
+        let claimed = {
+            let mut chain = lock(&manager.segment_chain, "segment_chain")?;
+            claim_recording_path(&mut chain, &requested, |path| {
+                std::fs::metadata(path).ok().map(|meta| meta.len())
+            })
+        };
+        let (output_path, reconnecting) = match claimed {
+            Ok(claimed) => claimed,
+            Err(error) => {
+                *lock(&manager.status, "status")? = CaptureStatus::Idle;
+                return Err(error);
+            }
+        };
+        if reconnecting {
+            log::info!("Live capture reconnect: recording the next segment to {output_path}");
+        }
+
+        match start_live_capture_inner(source, output_path, reconnecting, &manager, app.clone()) {
+            Ok(session) => Ok(session),
+            Err(error) => {
+                log::error!("Live capture startup failed: {error}");
+                rollback_startup(&manager);
+                // A failed reconnect keeps the chain: the segments already
+                // recorded still need joining when the session stops. A
+                // failed first start leaves nothing to keep.
+                if !reconnecting {
+                    if let Ok(mut chain) = manager.segment_chain.lock() {
+                        *chain = None;
+                    }
+                }
+                Err(error)
+            }
+        }
+    })
+    .await
 }
 
 /// Prepare the source, HLS relay and FFmpeg candidates after the command
@@ -721,21 +1031,29 @@ pub async fn start_live_capture(
 fn start_live_capture_inner(
     source: CaptureSource,
     output_path: String,
+    reconnecting: bool,
     manager: &LiveStreamManager,
     app: tauri::AppHandle,
 ) -> AppResult<LiveCaptureSession> {
-    // Shut down any previous HLS server and clean up its temp dir before starting a new session.
-    *lock(&manager.server_shutdown, "shutdown")? = true;
-    thread::sleep(Duration::from_millis(150)); // let old server thread notice
-    *lock(&manager.server_shutdown, "shutdown")? = false;
+    // Shut down any previous HLS server and clean up its temp dir before
+    // starting a new session. The old server has its own stop signal, so
+    // raising it here cannot be undone by anything this session does.
+    stop_hls_server(&manager.server_shutdown);
 
     if let Some(dir) = lock(&manager.current_hls_dir, "hls_dir")?.take() {
         let _ = std::fs::remove_dir_all(&dir);
     }
     lock(&manager.stderr_tail, "stderr_tail")?.clear();
 
+    // The claimed path holds no usable recording; clear any stub a crashed
+    // attempt left so `-n` below does not refuse to create it.
+    if Path::new(&output_path).exists() {
+        std::fs::remove_file(&output_path)
+            .map_err(|e| AppError::Io(format!("Failed to clear an empty recording stub: {e}")))?;
+    }
+
     let ffmpeg = get_ffmpeg_path()?;
-    let port = find_available_port()?;
+    let (listener, port) = bind_loopback_listener()?;
 
     // Create temp directory for HLS segments
     let hls_dir = create_hls_temp_dir()?;
@@ -817,12 +1135,21 @@ fn start_live_capture_inner(
         CaptureSource::NetworkStream { .. } => false,
     };
 
-    let encoder_plan: Vec<Option<EncoderCandidate>> = match &source {
+    let mut encoder_plan: Vec<Option<EncoderCandidate>> = match &source {
         CaptureSource::LocalDevice { .. } => {
             live_encoder_candidates()?.into_iter().map(Some).collect()
         }
         CaptureSource::NetworkStream { .. } => vec![None],
     };
+    // A reconnect's segment is joined to the earlier ones by stream copy,
+    // which needs matching encoder settings: try the session's encoder first.
+    if reconnecting {
+        if let Some(previous) = lock(&manager.session_encoder, "session_encoder")?.clone() {
+            encoder_plan.sort_by_key(|candidate| {
+                candidate.as_ref().map(EncoderCandidate::name) != Some(previous.as_str())
+            });
+        }
+    }
 
     // Construct each attempt from scratch. Local devices get one candidate
     // at a time so a compiled-but-unusable hardware wrapper can fail during
@@ -830,7 +1157,10 @@ fn start_live_capture_inner(
     // streams remain stream-copy and therefore have a single attempt.
     let build_command = |candidate: Option<&EncoderCandidate>| -> Command {
         let mut cmd = Command::new(&ffmpeg);
-        cmd.arg("-y");
+        // `-n`, never `-y`: the recording path was claimed as empty, and if
+        // that ever stops being true FFmpeg must refuse rather than truncate
+        // a recording. The HLS outputs go to a fresh scratch dir.
+        cmd.arg("-n");
         cmd.args(&input_args);
 
         let apply_stream_maps = |cmd: &mut Command| {
@@ -891,6 +1221,7 @@ fn start_live_capture_inner(
         cmd.stdin(Stdio::piped());
         cmd.stdout(Stdio::null());
         cmd.stderr(Stdio::piped());
+        crate::utils::process::hide_console(&mut cmd);
         cmd
     };
 
@@ -902,10 +1233,12 @@ fn start_live_capture_inner(
 
     // The server must be available before a proxied network HLS input starts.
     // It also remains stable across local-device encoder retries.
+    let shutdown: ShutdownSignal = Arc::new(AtomicBool::new(false));
+    *lock(&manager.server_shutdown, "shutdown")? = Some(Arc::clone(&shutdown));
     start_hls_server(
-        port,
+        listener,
         hls_dir.clone(),
-        Arc::clone(&manager.server_shutdown),
+        shutdown,
         Arc::clone(&manager.hls_token),
         Arc::clone(&manager.proxy_params),
     );
@@ -957,18 +1290,24 @@ fn start_live_capture_inner(
     };
 
     *lock(&manager.status, "status")? = CaptureStatus::Running;
+    if !reconnecting {
+        *lock(&manager.session_encoder, "session_encoder")? =
+            (selected_encoder != "stream-copy").then(|| selected_encoder.to_string());
+    }
 
     spawn_watchdog(
         Arc::clone(&manager.process),
         Arc::clone(&manager.status),
         Arc::clone(&manager.current_recording_path),
         Arc::clone(&manager.stderr_tail),
+        Arc::clone(&manager.recording_io),
         app,
     );
 
     log::info!(
-        "Live capture started with {} — recording to: {output_path}, HLS on {hls_url}",
-        selected_encoder
+        "Live capture started with {} — recording to: {output_path}, HLS on {}",
+        selected_encoder,
+        redact_url_for_log(&hls_url)
     );
 
     Ok(LiveCaptureSession {
@@ -979,6 +1318,10 @@ fn start_live_capture_inner(
 
 /// Fully release one failed startup attempt while preserving the session's
 /// HLS server, token, and stable URL for the next encoder candidate.
+///
+/// Deleting `output_path` is safe because it was claimed empty
+/// ([`claim_recording_path`]): whatever is there now is this attempt's own
+/// partial output, never an earlier recording.
 fn cleanup_failed_live_attempt(manager: &LiveStreamManager, hls_dir: &Path, output_path: &str) {
     DBP_FFMPEG_PID.store(0, Ordering::SeqCst);
 
@@ -1048,9 +1391,7 @@ fn rollback_startup(manager: &LiveStreamManager) {
     if let Ok(mut tail) = manager.stderr_tail.lock() {
         tail.clear();
     }
-    if let Ok(mut sh) = manager.server_shutdown.lock() {
-        *sh = true;
-    }
+    stop_hls_server(&manager.server_shutdown);
     if let Ok(mut s) = manager.status.lock() {
         *s = CaptureStatus::Idle;
     }
@@ -1077,7 +1418,8 @@ fn rollback_startup(manager: &LiveStreamManager) {
 /// Signals FFmpeg to exit gracefully — SIGTERM on Unix, `q` on stdin on
 /// Windows — so the MP4 muxer writes its trailing moov atom and the
 /// `+faststart` second pass relocates moov to the front. Falls back to
-/// SIGKILL after the 10 s timeout.
+/// SIGKILL after the 10 s timeout. Then joins the session's segments, if a
+/// reconnect produced more than one, back into the project's video path.
 ///
 /// **Idempotent**: returns `Ok("")` if no capture is running, so callers
 /// can invoke this unconditionally on project close / open without
@@ -1087,72 +1429,106 @@ fn rollback_startup(manager: &LiveStreamManager) {
 /// writing segments forever — the symptom that surfaced as
 /// "VideoPanel: video error 4" on the next project open.
 ///
+/// Tears the whole session down, HLS server and scratch dir included. They
+/// used to be kept "for DVR after recording ends", but every caller resets the
+/// frontend's live state right after stopping, so nothing ever played them —
+/// while the server kept serving, the scratch dir kept every segment, and the
+/// proxy kept the harvested cookies in memory until the next capture.
+///
 /// Returns the path to the completed recording file, or `""` when there
-/// was nothing to stop.
+/// was nothing to stop. Runs on the blocking pool: the graceful stop waits up
+/// to 10 s, and the remux and join are proportional to the recording's size.
 #[tauri::command]
 #[specta]
-pub async fn stop_live_capture(manager: tauri::State<'_, LiveStreamManager>) -> AppResult<String> {
-    let recording_path = match lock(&manager.current_recording_path, "recording_path")?.clone() {
-        Some(p) => p,
-        None => {
-            log::debug!("stop_live_capture called with no active session — treating as no-op");
-            return Ok(String::new());
-        }
-    };
+pub async fn stop_live_capture(app: tauri::AppHandle) -> AppResult<String> {
+    crate::commands::blocking::run(app, |app| {
+        use tauri::Manager;
+        stop_capture_session(&app.state::<LiveStreamManager>())
+    })
+    .await
+}
+
+fn stop_capture_session(manager: &LiveStreamManager) -> AppResult<String> {
+    let recording_path = lock(&manager.current_recording_path, "recording_path")?.clone();
+    let has_chain = lock(&manager.segment_chain, "segment_chain")?.is_some();
+    if recording_path.is_none() && !has_chain {
+        log::debug!("stop_live_capture called with no active session — treating as no-op");
+        return Ok(String::new());
+    }
 
     *lock(&manager.status, "status")? = CaptureStatus::Stopping;
+    let _io = lock(&manager.recording_io, "recording_io")?;
 
     // Snapshot whether the session needs a post-finalize remux to put
     // moov at the front of the MP4. See `LiveStreamManager::needs_post_finalize`.
     let needs_post = *lock(&manager.needs_post_finalize, "needs_post_finalize")?;
 
-    // Note: we do NOT shut down the HLS server here.
-    // It continues serving the completed segment files so the frontend can
-    // seek through the full DVR buffer after recording ends.
+    let child = lock(&manager.process, "process")?.take();
+    if let Some(mut child) = child {
+        // Stop the atexit hook from double-killing a child that is already
+        // being wound down via this graceful path.
+        DBP_FFMPEG_PID.store(0, Ordering::SeqCst);
+        log::info!("Sending graceful shutdown signal to FFmpeg...");
+        let shutdown_result = shutdown_ffmpeg_with_grace(&mut child, CAPTURE_STOP_TIMEOUT);
 
-    let Some(mut child) = lock(&manager.process, "process")?.take() else {
+        // Run the moov-relocation remux when either:
+        //   - the session was a device (tee) recording, whose MP4 is
+        //     moov-at-end after a graceful close (FFmpeg's MP4 muxer
+        //     without `+faststart` writes moov at the end and doesn't do
+        //     a seek-back pass), OR
+        //   - we SIGKILLed FFmpeg mid-shutdown on the network path, so
+        //     its own `+faststart` pass didn't get to finish.
+        if should_finalize_after_shutdown(shutdown_result, needs_post) {
+            if let Some(path) = &recording_path {
+                if let Err(e) = finalize_mp4_faststart(path) {
+                    log::warn!("stop_live_capture: MP4 remux failed: {e}");
+                }
+            }
+        }
+    } else {
         log::debug!(
-            "stop_live_capture: recording_path was set but no process — assuming \
-             FFmpeg already exited and the on-disk file is whatever it left behind"
+            "stop_live_capture: no process — FFmpeg already exited and the on-disk \
+             file is whatever it (and the watchdog) left behind"
         );
-        // Reset state so subsequent calls are no-ops.
-        *lock(&manager.current_recording_path, "recording_path")? = None;
-        *lock(&manager.needs_post_finalize, "needs_post_finalize")? = false;
-        *lock(&manager.status, "status")? = CaptureStatus::Idle;
-        return Ok(recording_path);
-    };
+    }
 
-    // Stop the atexit hook from double-killing a child that is already
-    // being wound down via this graceful path.
-    DBP_FFMPEG_PID.store(0, Ordering::SeqCst);
-
-    // Graceful shutdown via SIGTERM (Unix) / 'q' on stdin (Windows). The
-    // 10 s timeout (vs force_stop's 12 s) is the budget for FFmpeg to
-    // flush mdat, write moov, and — for the network path — do its own
-    // `+faststart` seek-back pass.
-    log::info!("Sending graceful shutdown signal to FFmpeg...");
-    let shutdown_result = shutdown_ffmpeg_with_grace(&mut child, CAPTURE_STOP_TIMEOUT);
-
-    // Clear process state (HLS server and dir intentionally kept for DVR)
+    // The session is over: its server, its scratch dir, its token and the
+    // credentials its proxy was holding.
+    stop_hls_server(&manager.server_shutdown);
+    if let Some(dir) = lock(&manager.current_hls_dir, "hls_dir")?.take() {
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    *lock(&manager.hls_token, "hls_token")? = None;
+    *lock(&manager.proxy_params, "proxy_params")? = None;
+    lock(&manager.stderr_tail, "stderr_tail")?.clear();
     *lock(&manager.current_recording_path, "recording_path")? = None;
     *lock(&manager.needs_post_finalize, "needs_post_finalize")? = false;
-    *lock(&manager.status, "status")? = CaptureStatus::Idle;
+    *lock(&manager.session_encoder, "session_encoder")? = None;
+    let chain = lock(&manager.segment_chain, "segment_chain")?.take();
 
-    // Run the moov-relocation remux when either:
-    //   - the session was a device (tee) recording, whose MP4 is
-    //     moov-at-end after a graceful close (FFmpeg's MP4 muxer
-    //     without `+faststart` writes moov at the end and doesn't do
-    //     a seek-back pass), OR
-    //   - we SIGKILLed FFmpeg mid-shutdown on the network path, so
-    //     its own `+faststart` pass didn't get to finish.
-    if should_finalize_after_shutdown(shutdown_result, needs_post) {
-        if let Err(e) = finalize_mp4_faststart(&recording_path) {
-            log::warn!("stop_live_capture: MP4 remux failed: {e}");
+    let primary = chain
+        .as_ref()
+        .map(|chain| chain.primary().to_string())
+        .or(recording_path)
+        .unwrap_or_default();
+    if let Some(chain) = chain {
+        let usable: Vec<String> = chain
+            .parts
+            .into_iter()
+            .filter(|part| is_useful_recording(std::fs::metadata(part).ok().map(|m| m.len())))
+            .collect();
+        if let Err(error) = join_segments(&primary, &usable) {
+            log::warn!(
+                "stop_live_capture: could not join {} segments into {primary}; \
+                 they are kept as recorded: {error}",
+                usable.len()
+            );
         }
     }
 
-    log::info!("Live capture stopped. Recording saved to: {recording_path}");
-    Ok(recording_path)
+    *lock(&manager.status, "status")? = CaptureStatus::Idle;
+    log::info!("Live capture stopped. Recording saved to: {primary}");
+    Ok(primary)
 }
 
 /// Remux an MP4 in place with `+faststart` so the moov atom ends up at the
@@ -1192,13 +1568,7 @@ fn finalize_mp4_faststart(path: &str) -> AppResult<()> {
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
 
-    // Windows: hide the console window that would otherwise flash on spawn.
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
+    crate::utils::process::hide_console(&mut cmd);
 
     let output = cmd.output().map_err(|e| {
         AppError::Internal(format!("Failed to spawn ffmpeg for MP4 finalization: {e}"))
@@ -1229,26 +1599,40 @@ fn finalize_mp4_faststart(path: &str) -> AppResult<()> {
 // Watchdog
 // ============================================================================
 
+/// Event the frontend reconnects on: FFmpeg died while recording.
+const CAPTURE_INTERRUPTED_EVENT: &str = "live-capture-interrupted";
+
+/// Event for a source that ended on its own (FFmpeg exited 0). Not a failure,
+/// and not something to reconnect to: the broadcaster stopped.
+const CAPTURE_ENDED_EVENT: &str = "live-capture-ended";
+
 /// Spawns a background thread that monitors the FFmpeg process.
 ///
-/// If FFmpeg exits unexpectedly (non-zero exit status), the watchdog:
-///   1. Emits a `live-capture-interrupted` Tauri event to the frontend
-///      with a stderr summary so the user / auto-reconnect sees why.
-///   2. Updates manager status to `Error`.
-///   3. Tries `finalize_mp4_faststart` on the recording — FFmpeg's own
-///      `+faststart` pass almost certainly didn't run on a crash, so the
-///      MP4 may be moov-at-end (recoverable) or truncated (not).
-///   4. Deletes the file outright if it's below `MIN_USEFUL_MP4_BYTES`
-///      (a moov-less stub from a crash before the first keyframe).
+/// When FFmpeg exits on its own (not through a stop), the watchdog:
+///   1. Holds new starts off by setting `Stopping`, so a reconnect cannot
+///      begin while the recording is still being repaired.
+///   2. Deletes the file outright if it's below `MIN_USEFUL_MP4_BYTES`
+///      (a moov-less stub from a crash before the first keyframe), or, after a
+///      crash, runs `finalize_mp4_faststart` — FFmpeg's own `+faststart` pass
+///      almost certainly didn't run, so the MP4 may be moov-at-end
+///      (recoverable) or truncated (not).
+///   3. Only then tells the frontend: `live-capture-interrupted` with a stderr
+///      summary after a crash, `live-capture-ended` after a clean exit.
 ///
-/// On a clean exit (`exit_status.success()` — e.g. source EOF reached
-/// naturally) FFmpeg already ran its own faststart pass; the watchdog
-/// leaves the file alone.
+/// The order matters. The event used to go out first and the remux second,
+/// while the frontend reconnected after one second — against a remux that
+/// takes far longer on a long recording, and on the same file.
+///
+/// A clean exit (`exit_status.success()` — the source reached its end) used to
+/// raise `live-capture-interrupted` as well, so a broadcast that simply ended
+/// was "reconnected" to. FFmpeg already ran its own faststart pass there; the
+/// watchdog leaves the file alone.
 fn spawn_watchdog(
     process: Arc<Mutex<Option<Child>>>,
     status: Arc<Mutex<CaptureStatus>>,
     current_recording_path: Arc<Mutex<Option<String>>>,
     stderr_tail: StderrRing,
+    recording_io: Arc<Mutex<()>>,
     app: tauri::AppHandle,
 ) {
     thread::spawn(move || {
@@ -1269,13 +1653,47 @@ fn spawn_watchdog(
                 Ok(Some(exit_status)) => {
                     // Child is gone — no need for the atexit hook to chase it.
                     DBP_FFMPEG_PID.store(0, Ordering::SeqCst);
+                    *proc_guard = None;
+                    drop(proc_guard);
+
                     let is_stopping = status
                         .lock()
                         .ok()
                         .map(|s| matches!(*s, CaptureStatus::Stopping))
                         .unwrap_or(false);
+                    if is_stopping {
+                        // A stop is under way; the file is its to finish.
+                        break;
+                    }
+                    if let Ok(mut s) = status.lock() {
+                        *s = CaptureStatus::Stopping;
+                    }
 
-                    if !is_stopping {
+                    {
+                        let _io = recording_io.lock();
+                        // Snapshot the recording path AND clear it in one
+                        // critical section so that any concurrent stop sees no
+                        // active process to wind down.
+                        let recording = current_recording_path
+                            .lock()
+                            .ok()
+                            .and_then(|mut path| path.take());
+                        let Some(path) = recording else {
+                            // A stop got here first and has already finished
+                            // the session; there is nothing to report.
+                            break;
+                        };
+                        repair_after_unexpected_exit(&path, exit_status.success());
+                    }
+
+                    use tauri::Emitter;
+                    if exit_status.success() {
+                        log::info!("Live source ended; FFmpeg exited cleanly");
+                        if let Ok(mut s) = status.lock() {
+                            *s = CaptureStatus::Idle;
+                        }
+                        let _ = app.emit(CAPTURE_ENDED_EVENT, ());
+                    } else {
                         let tail = summarize_stderr(&stderr_tail);
                         let msg = if tail.is_empty() {
                             format!("FFmpeg exited unexpectedly (status: {exit_status})")
@@ -1283,73 +1701,13 @@ fn spawn_watchdog(
                             format!("FFmpeg exited unexpectedly (status: {exit_status}): {tail}")
                         };
                         log::error!("{msg}");
-
-                        use tauri::Emitter;
-                        let _ = app.emit("live-capture-interrupted", &msg);
-
                         if let Ok(mut s) = status.lock() {
-                            *s = CaptureStatus::Error { message: msg };
+                            *s = CaptureStatus::Error {
+                                message: msg.clone(),
+                            };
                         }
+                        let _ = app.emit(CAPTURE_INTERRUPTED_EVENT, &msg);
                     }
-
-                    *proc_guard = None;
-                    // Drop the proc guard before doing the (potentially slow)
-                    // remux so we don't hold the process lock while ffmpeg
-                    // runs. The recording_path snapshot is taken on a fresh
-                    // lock below.
-                    drop(proc_guard);
-
-                    // Snapshot the recording path AND clear it in one
-                    // critical section so that any concurrent
-                    // `stop_live_capture` call sees the state as
-                    // "no active session" and bails early instead of
-                    // racing us on the same file.
-                    let recording_to_finalize = if let Ok(mut path) = current_recording_path.lock()
-                    {
-                        path.take()
-                    } else {
-                        None
-                    };
-
-                    if let Some(path) = recording_to_finalize {
-                        let p = Path::new(&path);
-                        if p.exists() {
-                            // A file that's still smaller than a single
-                            // fmp4 fragment header means FFmpeg died
-                            // before any keyframe landed — finalize would
-                            // run on essentially-empty bytes and leave a
-                            // dud MP4 the project points to. Removing it
-                            // forces reconnect to recreate the file from
-                            // a clean state and avoids the "project mp4
-                            // is 0 bytes" surprise the user reported.
-                            let file_len = std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
-                            if file_len < MIN_USEFUL_MP4_BYTES {
-                                log::warn!(
-                                    "Watchdog: recording {path:?} is below the useful fmp4 \
-                                     fragment threshold ({file_len} bytes) — removing the \
-                                     empty stub so reconnect can restart cleanly"
-                                );
-                                let _ = std::fs::remove_file(p);
-                            } else if !exit_status.success() {
-                                // FFmpeg crashed (non-zero exit code) — its own
-                                // `+faststart` pass almost certainly did not
-                                // run, so the file may have moov-at-end or
-                                // truncated mid-write. Try to recover via a
-                                // remux pass; if it fails, the file stays as
-                                // whatever FFmpeg left behind.
-                                if let Err(e) = finalize_mp4_faststart(&path) {
-                                    log::warn!(
-                                        "Watchdog: MP4 remux after crash failed for {path:?}: \
-                                         {e} (file remains as-is)"
-                                    );
-                                }
-                            }
-                            // else: FFmpeg exited with success (e.g. source
-                            // EOF) — its `+faststart` pass already produced a
-                            // moov-at-front MP4. No remux needed.
-                        }
-                    }
-
                     break;
                 }
                 Ok(None) => { /* still running */ }
@@ -1362,6 +1720,33 @@ fn spawn_watchdog(
 
         log::debug!("Watchdog thread exiting");
     });
+}
+
+/// Leave a recording FFmpeg exited from on its own in the best state it can
+/// be: a stub with no media is removed, a crash gets a recovery remux, and a
+/// clean exit — whose own faststart pass already ran — is left alone.
+fn repair_after_unexpected_exit(path: &str, clean_exit: bool) {
+    let p = Path::new(path);
+    if !p.exists() {
+        return;
+    }
+    let file_len = std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+    if file_len < MIN_USEFUL_MP4_BYTES {
+        // FFmpeg died before any keyframe landed. The stub is removed so the
+        // project never points at a 0-byte "recording"; a reconnect reuses
+        // the slot (see `claim_recording_path`).
+        log::warn!(
+            "Watchdog: recording {path:?} is below the useful MP4 threshold \
+             ({file_len} bytes) — removing the empty stub"
+        );
+        let _ = std::fs::remove_file(p);
+    } else if !clean_exit {
+        if let Err(e) = finalize_mp4_faststart(path) {
+            log::warn!(
+                "Watchdog: MP4 remux after crash failed for {path:?}: {e} (file remains as-is)"
+            );
+        }
+    }
 }
 
 // ============================================================================
@@ -1400,7 +1785,9 @@ pub struct NetworkPreviewSession {
 pub struct LivePreviewManager {
     process: Arc<Mutex<Option<Child>>>,
     current_hls_dir: Arc<Mutex<Option<PathBuf>>>,
-    server_shutdown: Arc<Mutex<bool>>,
+    /// Stop signal of the running preview server; see
+    /// [`LiveStreamManager`]'s field of the same name.
+    server_shutdown: Arc<Mutex<Option<ShutdownSignal>>>,
     hls_token: Arc<Mutex<Option<String>>>,
     stderr_tail: StderrRing,
     /// The preview's HLS server used to be started with this hard-wired to
@@ -1422,7 +1809,7 @@ impl LivePreviewManager {
         Self {
             process: Arc::new(Mutex::new(None)),
             current_hls_dir: Arc::new(Mutex::new(None)),
-            server_shutdown: Arc::new(Mutex::new(false)),
+            server_shutdown: Arc::new(Mutex::new(None)),
             hls_token: Arc::new(Mutex::new(None)),
             stderr_tail: Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_RING_CAPACITY))),
             proxy_params: Arc::new(Mutex::new(None)),
@@ -1439,9 +1826,7 @@ impl LivePreviewManager {
     /// the grace is purely about clean process teardown.
     pub fn force_stop(&self) {
         DBP_PREVIEW_PID.store(0, Ordering::SeqCst);
-        if let Ok(mut shutdown) = self.server_shutdown.lock() {
-            *shutdown = true;
-        }
+        stop_hls_server(&self.server_shutdown);
         if let Ok(mut process) = self.process.lock() {
             if let Some(mut child) = process.take() {
                 shutdown_ffmpeg_with_grace(&mut child, PREVIEW_STOP_TIMEOUT);
@@ -1512,25 +1897,19 @@ fn start_network_preview_inner(
     if trimmed.is_empty() {
         return Err(AppError::Validation("Preview URL must not be empty".into()));
     }
-    let lower = trimmed.to_ascii_lowercase();
-    if !lower.starts_with("rtsp://")
-        && !lower.starts_with("rtmp://")
-        && !lower.starts_with("http://")
-        && !lower.starts_with("https://")
-        && !lower.starts_with("srt://")
-    {
-        return Err(AppError::Validation(format!(
-            "Unsupported URL scheme: {trimmed}. Expected rtsp/rtmp/http/https/srt."
-        )));
-    }
+    // The same allowlist as the capture and the Web Player. The error names
+    // the scheme only: the URL itself may carry credentials.
+    validate_stream_url(trimmed)?;
 
-    // Tear down any previous preview before starting fresh.
+    // Tear down any previous preview before starting fresh. Its server stops
+    // on its own signal; nothing here can lower it again. (A shared flag used
+    // to be raised and immediately reset, often before the old server's
+    // 50 ms poll saw it — so every debounced keystroke leaked a server.)
     manager.force_stop();
-    *lock(&manager.server_shutdown, "preview shutdown")? = false;
     lock(&manager.stderr_tail, "preview stderr_tail")?.clear();
 
     let ffmpeg = get_ffmpeg_path()?;
-    let port = find_available_port()?;
+    let (listener, port) = bind_loopback_listener()?;
     let hls_dir = create_hls_temp_dir()?;
     let hls_m3u8 = hls_dir.join("live.m3u8");
     let hls_seg_pattern = hls_dir.join("seg%05d.ts");
@@ -1597,16 +1976,19 @@ fn start_network_preview_inner(
     cmd.stdin(Stdio::piped());
     cmd.stdout(Stdio::null());
     cmd.stderr(Stdio::piped());
+    crate::utils::process::hide_console(&mut cmd);
 
     // Before the spawn, not after: a proxied playlist is FFmpeg's *input*, so
     // the server has to be listening by the time it opens it. The capture
     // path has always started the server first for this reason; the preview
     // could get away with starting it afterwards only while it never proxied
     // anything.
+    let shutdown: ShutdownSignal = Arc::new(AtomicBool::new(false));
+    *lock(&manager.server_shutdown, "preview shutdown")? = Some(Arc::clone(&shutdown));
     start_hls_server(
-        port,
+        listener,
         hls_dir.clone(),
-        Arc::clone(&manager.server_shutdown),
+        shutdown,
         Arc::clone(&manager.hls_token),
         Arc::clone(&manager.proxy_params),
     );
@@ -1753,12 +2135,16 @@ mod tests {
     }
 
     #[test]
-    fn test_find_available_port() {
-        let port = find_available_port().expect("Should find a port");
-        assert!(port > 0, "Port should be positive");
-        // Ensure we can bind to it (it was released)
-        let listener = TcpListener::bind(format!("127.0.0.1:{port}"));
-        assert!(listener.is_ok(), "Should be able to bind to the found port");
+    fn the_bound_listener_keeps_its_port() {
+        // The port is handed to the server still bound: nothing else can take
+        // it in between, which is what the old probe-and-release allowed.
+        let (listener, port) = bind_loopback_listener().expect("bind");
+        assert!(port > 0);
+        assert!(
+            TcpListener::bind(format!("127.0.0.1:{port}")).is_err(),
+            "the port must still be ours"
+        );
+        drop(listener);
     }
 
     #[test]
@@ -1802,6 +2188,211 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(base);
+    }
+
+    /// Sizes for [`claim_recording_path`]: a map from path to length.
+    fn sizes(files: &[(&str, u64)]) -> impl Fn(&str) -> Option<u64> {
+        let files: HashMap<String, u64> = files.iter().map(|(p, l)| (p.to_string(), *l)).collect();
+        move |path| files.get(path).copied()
+    }
+
+    const BIG: u64 = MIN_USEFUL_MP4_BYTES * 10;
+
+    #[test]
+    fn a_first_start_records_to_the_requested_path() {
+        let mut chain = None;
+        let claimed = claim_recording_path(&mut chain, "/p/live.mp4", sizes(&[])).unwrap();
+        assert_eq!(claimed, ("/p/live.mp4".to_string(), false));
+        assert_eq!(chain.unwrap().parts, vec!["/p/live.mp4"]);
+    }
+
+    #[test]
+    fn a_start_never_overwrites_an_existing_recording() {
+        let mut chain = None;
+        let error = claim_recording_path(&mut chain, "/p/live.mp4", sizes(&[("/p/live.mp4", BIG)]))
+            .unwrap_err();
+        assert!(matches!(error, AppError::Validation(_)));
+        assert!(chain.is_none());
+    }
+
+    #[test]
+    fn a_reconnect_records_the_next_segment_instead_of_reopening_the_first() {
+        // The regression: the frontend reconnects with the original path, and
+        // FFmpeg reopened it with `-y` — truncating the whole recording.
+        let mut chain = None;
+        claim_recording_path(&mut chain, "/p/live.mp4", sizes(&[])).unwrap();
+        let on_disk = sizes(&[("/p/live.mp4", BIG)]);
+        let (path, reconnecting) =
+            claim_recording_path(&mut chain, "/p/live.mp4", &on_disk).unwrap();
+        assert!(reconnecting);
+        assert_eq!(path, "/p/live_part2.mp4");
+
+        // The frontend then holds the part's path; a second drop continues.
+        let on_disk = sizes(&[("/p/live.mp4", BIG), ("/p/live_part2.mp4", BIG)]);
+        let (path, _) = claim_recording_path(&mut chain, "/p/live_part2.mp4", &on_disk).unwrap();
+        assert_eq!(path, "/p/live_part3.mp4");
+        assert_eq!(
+            chain.unwrap().parts,
+            vec!["/p/live.mp4", "/p/live_part2.mp4", "/p/live_part3.mp4"]
+        );
+    }
+
+    #[test]
+    fn a_failed_reconnect_does_not_leave_a_gap_in_the_numbering() {
+        let mut chain = Some(SegmentChain {
+            parts: vec!["/p/live.mp4".into(), "/p/live_part2.mp4".into()],
+        });
+        // part2 never got past startup; its attempt deleted it.
+        let (path, _) =
+            claim_recording_path(&mut chain, "/p/live.mp4", sizes(&[("/p/live.mp4", BIG)]))
+                .unwrap();
+        assert_eq!(path, "/p/live_part2.mp4");
+        assert_eq!(chain.unwrap().parts.len(), 2);
+    }
+
+    #[test]
+    fn a_first_segment_that_never_got_a_keyframe_is_reused() {
+        let mut chain = Some(SegmentChain {
+            parts: vec!["/p/live.mp4".into()],
+        });
+        let (path, reconnecting) =
+            claim_recording_path(&mut chain, "/p/live.mp4", sizes(&[("/p/live.mp4", 10)])).unwrap();
+        assert_eq!((path.as_str(), reconnecting), ("/p/live.mp4", true));
+    }
+
+    #[test]
+    fn part_names_skip_files_already_on_disk() {
+        let taken = ["/p/live_part2.mp4"];
+        assert_eq!(
+            next_part_path("/p/live.mp4", 2, |p| taken.contains(&p)),
+            "/p/live_part3.mp4"
+        );
+    }
+
+    /// Write a short H.264 MP4 with the real FFmpeg, or `None` without one.
+    fn tiny_mp4(path: &Path, seconds: &str) -> Option<()> {
+        let ffmpeg = get_ffmpeg_path().ok()?;
+        let status = Command::new(ffmpeg)
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+            ])
+            .arg(format!("testsrc=size=320x240:rate=25:duration={seconds}"))
+            .args([
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                "-movflags",
+                "+faststart",
+            ])
+            .arg(path)
+            .stdin(Stdio::null())
+            .status()
+            .ok()?;
+        status.success().then_some(())
+    }
+
+    #[test]
+    fn stopping_joins_a_reconnected_session_back_into_the_project_video() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let primary = dir.path().join("live.mp4");
+        let part2 = dir.path().join("live_part2.mp4");
+        if tiny_mp4(&primary, "2").is_none() || tiny_mp4(&part2, "2").is_none() {
+            eprintln!("skipped: no FFmpeg with libx264 available");
+            return;
+        }
+        let primary_len = std::fs::metadata(&primary).unwrap().len();
+        assert!(
+            primary_len >= MIN_USEFUL_MP4_BYTES,
+            "the fixture must count as a usable recording"
+        );
+
+        let manager = LiveStreamManager::new();
+        *manager.segment_chain.lock().unwrap() = Some(SegmentChain {
+            parts: vec![
+                primary.to_string_lossy().into_owned(),
+                part2.to_string_lossy().into_owned(),
+            ],
+        });
+
+        let saved = stop_capture_session(&manager).expect("stop");
+        assert_eq!(saved, primary.to_string_lossy());
+        assert!(!part2.exists(), "the joined part is removed");
+        assert!(
+            std::fs::metadata(&primary).unwrap().len() > primary_len,
+            "the project video now holds both segments"
+        );
+        assert!(manager.segment_chain.lock().unwrap().is_none());
+        assert!(matches!(
+            *manager.status.lock().unwrap(),
+            CaptureStatus::Idle
+        ));
+    }
+
+    #[test]
+    fn stopping_with_nothing_running_is_a_no_op() {
+        let manager = LiveStreamManager::new();
+        assert_eq!(stop_capture_session(&manager).unwrap(), "");
+    }
+
+    #[test]
+    fn stopping_drops_the_session_credentials_and_server() {
+        let manager = LiveStreamManager::new();
+        let signal: ShutdownSignal = Arc::new(AtomicBool::new(false));
+        *manager.server_shutdown.lock().unwrap() = Some(Arc::clone(&signal));
+        *manager.current_recording_path.lock().unwrap() = Some("/nonexistent/live.mp4".into());
+        *manager.hls_token.lock().unwrap() = Some("token".into());
+        *manager.proxy_params.lock().unwrap() = Some(
+            ProxyParams::new(
+                "https://example.test/live.m3u8".into(),
+                HashMap::from([("Cookie".to_string(), "session=abc".to_string())]),
+                1,
+                "token".into(),
+            )
+            .expect("client builds"),
+        );
+
+        stop_capture_session(&manager).expect("stop");
+
+        assert!(
+            signal.load(Ordering::SeqCst),
+            "the HLS server is told to stop"
+        );
+        assert!(manager.hls_token.lock().unwrap().is_none());
+        assert!(manager.proxy_params.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn a_crash_stub_is_removed_and_a_clean_exit_is_left_alone() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let stub = dir.path().join("stub.mp4");
+        std::fs::write(&stub, b"tiny").unwrap();
+        repair_after_unexpected_exit(&stub.to_string_lossy(), false);
+        assert!(!stub.exists());
+
+        let whole = dir.path().join("whole.mp4");
+        std::fs::write(&whole, vec![0u8; BIG as usize]).unwrap();
+        repair_after_unexpected_exit(&whole.to_string_lossy(), true);
+        assert_eq!(std::fs::metadata(&whole).unwrap().len(), BIG);
+    }
+
+    #[test]
+    fn a_new_server_signal_is_never_lowered_by_the_next_session() {
+        let slot = Mutex::new(None);
+        let first: ShutdownSignal = Arc::new(AtomicBool::new(false));
+        *slot.lock().unwrap() = Some(Arc::clone(&first));
+        stop_hls_server(&slot);
+        *slot.lock().unwrap() = Some(Arc::new(AtomicBool::new(false)));
+        assert!(
+            first.load(Ordering::SeqCst),
+            "the old server stays told to stop"
+        );
     }
 
     #[test]
@@ -1870,13 +2461,78 @@ mod tests {
     }
 
     #[test]
-    #[cfg(target_os = "linux")]
-    fn test_build_device_input_args_linux_adds_pulse_input() {
-        // Linux uses a second input for audio (pulse) because v4l2 is
-        // video-only — the audio map must reference input index 1.
-        let (args, audio_map) = build_device_input_args("/dev/video0");
+    fn linux_device_capture_adds_pulse_only_when_ffmpeg_has_it() {
+        // v4l2 is video-only, so audio is a second input — map index 1.
+        let (args, audio_map) = ffmpeg::linux_device_input_args("/dev/video0", true);
         assert!(args.contains(&"pulse".to_string()));
         assert_eq!(audio_map.as_deref(), Some("1:a:0?"));
+
+        // The bundled FFmpeg has no pulse input; asking for one failed every
+        // Linux device capture at startup.
+        let (args, audio_map) = ffmpeg::linux_device_input_args("/dev/video0", false);
+        assert!(!args.contains(&"pulse".to_string()));
+        assert_eq!(audio_map, None);
+        assert_eq!(args.last().map(String::as_str), Some("/dev/video0"));
+    }
+
+    #[test]
+    fn detects_an_input_device_in_ffmpeg_devices_output() {
+        let listing = "Devices:\n D. = Demuxing supported\n .E = Muxing supported\n ---\n \
+                       D  lavfi           Libavfilter virtual input device\n \
+                        E sdl,sdl2        SDL2 output device\n \
+                       D  v4l2            Video4Linux2 device grab\n";
+        assert!(ffmpeg::lists_input_device(listing, "v4l2"));
+        assert!(!ffmpeg::lists_input_device(listing, "pulse"));
+        assert!(
+            !ffmpeg::lists_input_device(listing, "sdl,sdl2"),
+            "output-only"
+        );
+
+        let with_pulse = format!("{listing} DE pulse           Pulse audio output\n");
+        assert!(ffmpeg::lists_input_device(&with_pulse, "pulse"));
+    }
+
+    #[test]
+    fn parses_ffmpeg_5_dshow_listing_with_type_suffixes() {
+        // FFmpeg 5+ (the bundled 9.0 included): no section headers, a type
+        // suffix on every device, and moniker lines to skip.
+        let stderr = r#"[dshow @ 000001] "Integrated Camera" (video)
+[dshow @ 000001]   Alternative name "@device_pnp_\\?\usb#vid_04f2"
+[dshow @ 000001] "OBS Virtual Camera" (none)
+[dshow @ 000001] "USB Capture HDMI" (audio, video)
+[dshow @ 000001] "Microphone Array (Realtek(R) Audio)" (audio)
+[dshow @ 000001]   Alternative name "@device_cm_{33D9A762}\wave_{1234}"
+dummy: Immediate exit requested"#;
+        let devices = ffmpeg::parse_dshow_devices(stderr);
+        assert_eq!(
+            devices,
+            vec![
+                ("Integrated Camera".to_string(), ffmpeg::DshowKind::Video),
+                ("USB Capture HDMI".to_string(), ffmpeg::DshowKind::Both),
+                (
+                    "Microphone Array (Realtek(R) Audio)".to_string(),
+                    ffmpeg::DshowKind::Audio
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn parses_the_older_sectioned_dshow_listing() {
+        let stderr = r#"[dshow @ 02] DirectShow video devices (some may be both video and audio devices)
+[dshow @ 02]  "Integrated Camera"
+[dshow @ 02]     Alternative name "@device_pnp_x"
+[dshow @ 02] DirectShow audio devices
+[dshow @ 02]  "Microphone (USB)"
+[dshow @ 02]     Alternative name "@device_cm_y""#;
+        let devices = ffmpeg::parse_dshow_devices(stderr);
+        assert_eq!(
+            devices,
+            vec![
+                ("Integrated Camera".to_string(), ffmpeg::DshowKind::Video),
+                ("Microphone (USB)".to_string(), ffmpeg::DshowKind::Audio),
+            ]
+        );
     }
 
     #[test]
@@ -1887,6 +2543,52 @@ mod tests {
             "RTSP should use TCP transport"
         );
         assert!(args.contains(&"rtsp://camera.local/stream".to_string()));
+        assert!(
+            args.contains(&"-timeout".to_string()) && !args.contains(&"-stimeout".to_string()),
+            "FFmpeg 5 removed -stimeout; passing it fails the whole command line"
+        );
+    }
+
+    #[test]
+    fn rtsp_is_recognised_by_scheme_not_by_lowercase_prefix() {
+        for url in ["RTSP://camera.local/stream", "rtsps://camera.local/stream"] {
+            let args = build_network_input_args(url, &HashMap::new());
+            assert!(
+                args.contains(&"tcp".to_string()),
+                "{url} takes the RTSP branch"
+            );
+            assert!(
+                !args.contains(&"-reconnect".to_string()),
+                "{url} gets no HTTP flags"
+            );
+        }
+    }
+
+    /// The unit tests above check which flags we emit; this asks FFmpeg itself
+    /// whether it accepts them, which is how `-stimeout` got through: every
+    /// assertion passed while every real RTSP capture failed to start. Skipped
+    /// when no FFmpeg is installed.
+    #[test]
+    fn ffmpeg_accepts_the_network_input_options_we_build() {
+        let Ok(ffmpeg) = get_ffmpeg_path() else {
+            eprintln!("skipped: no FFmpeg available");
+            return;
+        };
+        for url in ["rtsp://127.0.0.1:1/x", "http://127.0.0.1:1/x.m3u8"] {
+            let args = build_network_input_args(url, &HashMap::new());
+            let output = Command::new(&ffmpeg)
+                .arg("-hide_banner")
+                .args(&args)
+                .args(["-t", "0", "-f", "null", "-"])
+                .stdin(Stdio::null())
+                .output()
+                .expect("run ffmpeg");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                !stderr.contains("Unrecognized option") && !stderr.contains("Option not found"),
+                "FFmpeg rejected the options built for {url}: {stderr}"
+            );
+        }
     }
 
     #[test]
@@ -2105,9 +2807,9 @@ mod tests {
     }
 
     #[test]
-    fn a_direct_input_keeps_the_full_harvest() {
-        // No playlist in between to point it at another host, and the URL is
-        // the one the user typed — see the proposal's scoping.
+    fn a_direct_rtsp_input_keeps_the_full_harvest() {
+        // Scoped by confine-hls-session-credentials: no playlist in between,
+        // and FFmpeg's RTSP demuxer sends no HTTP headers anyway.
         let headers = harvested_session_headers();
         let resolved =
             resolve_network_source("rtsp://camera.local/stream", Some(&headers), 45123, "tok3n")
@@ -2118,6 +2820,27 @@ mod tests {
             resolved.ffmpeg_headers.get("Cookie").map(String::as_str),
             Some("SESSION=super-secret")
         );
+    }
+
+    #[test]
+    fn a_direct_dash_manifest_hands_ffmpeg_no_credentials() {
+        // A `.mpd` is opened directly, but it is a manifest: its `BaseURL`
+        // can send FFmpeg — and whatever headers it holds — to any host.
+        let headers = harvested_session_headers();
+        let resolved = resolve_network_source(
+            "https://site.example/live/stream.mpd",
+            Some(&headers),
+            45123,
+            "tok3n",
+        )
+        .expect("a DASH URL resolves");
+
+        assert!(resolved.proxy.is_none());
+        assert_eq!(resolved.url, "https://site.example/live/stream.mpd");
+        assert!(resolved
+            .ffmpeg_headers
+            .keys()
+            .all(|k| !k.eq_ignore_ascii_case("cookie")));
     }
 
     #[test]

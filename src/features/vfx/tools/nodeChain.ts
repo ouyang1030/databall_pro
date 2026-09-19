@@ -26,8 +26,8 @@ const NODE_GRAB_RADIUS_PX = 14
 /**
  * True when `point` lands on a node centre or on a segment between two nodes.
  *
- * Bound nodes ride the live feet, but their stored centre is a good enough
- * click target — matching the other track-bound effects.
+ * Bound nodes arrive already resolved to their players' current feet
+ * (`resolveDrawnGeometry`), so the centres tested are the ones drawn.
  */
 export function nodeChainHitTest(
   nodes: readonly { center: Vec2Norm }[],

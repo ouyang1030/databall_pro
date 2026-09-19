@@ -346,3 +346,146 @@ describe('hitTestEffects', () => {
     ).toBe('timer')
   })
 })
+
+describe('hitTestEffects — tests what is on screen', () => {
+  const zone = {
+    id: 'zone',
+    kind: 'zone',
+    points: [
+      [0.1, 0.1],
+      [0.9, 0.1],
+      [0.9, 0.9],
+      [0.1, 0.9],
+    ],
+    color: '#fff',
+    stroke: '#fff',
+    strokeWidth: 2,
+  } as unknown as VfxEffect
+  const text = {
+    id: 'text',
+    kind: 'text',
+    pos: [0.5, 0.5],
+    text: 'Press',
+    color: '#fff',
+    fontSize: 24,
+  } as unknown as VfxEffect
+
+  it('picks the effect painted on top, not the one last in the list', () => {
+    // Text is a floating annotation: painted after every ground effect, so
+    // it sits over a Zone created after it — and must win the click.
+    const bboxes = new Map<string, TextBbox>([
+      ['text', { x: 480, y: 240, w: 40, h: 20 }],
+    ])
+    const hit = hitTestEffects([text, zone], [0.5, 0.5], dims, bboxes)
+    expect(hit?.id).toBe('text')
+  })
+
+  it('finds a followed Halo at its player, not where it was placed', () => {
+    const halo = {
+      id: 'halo',
+      kind: 'spotlight',
+      center: [0.2, 0.8],
+      variant: 'ring',
+      color: '#ef4444',
+      radiusM: 1.5,
+      ringStyle: 'rise-shadow',
+      trackId: 4,
+    } as unknown as VfxEffect
+    const runtime = {
+      trackAnchorAt: (id: number) =>
+        id === 4 ? { feet: [0.7, 0.4] as [number, number], opacity: 1 } : null,
+    }
+    expect(
+      hitTestEffects([halo], [0.7, 0.4], dims, emptyTextBboxes, 12, runtime)?.id
+    ).toBe('halo')
+    expect(
+      hitTestEffects([halo], [0.2, 0.8], dims, emptyTextBboxes, 12, runtime)
+    ).toBeNull()
+  })
+
+  it('does not select a followed effect whose player is not in view', () => {
+    const halo = {
+      id: 'halo',
+      kind: 'spotlight',
+      center: [0.2, 0.8],
+      variant: 'ring',
+      color: '#ef4444',
+      radiusM: 1.5,
+      ringStyle: 'rise-shadow',
+      trackId: 4,
+    } as unknown as VfxEffect
+    expect(
+      hitTestEffects([halo], [0.2, 0.8], dims, emptyTextBboxes, 12, {
+        trackAnchorAt: () => null,
+      })
+    ).toBeNull()
+  })
+
+  it('tests a zone with bound vertices where its players are', () => {
+    const bound = {
+      ...zone,
+      points: [
+        [0.1, 0.1],
+        [0.3, 0.1],
+        [0.2, 0.3],
+      ],
+      pointTrackIds: [1, 2, 3],
+    } as unknown as VfxEffect
+    const feet: Record<number, [number, number]> = {
+      1: [0.6, 0.6],
+      2: [0.9, 0.6],
+      3: [0.75, 0.9],
+    }
+    const runtime = {
+      trackAnchorAt: (id: number) => ({ feet: feet[id]!, opacity: 1 }),
+    }
+    expect(
+      hitTestEffects([bound], [0.75, 0.7], dims, emptyTextBboxes, 12, runtime)
+        ?.id
+    ).toBe('zone')
+    expect(
+      hitTestEffects([bound], [0.2, 0.15], dims, emptyTextBboxes, 12, runtime)
+    ).toBeNull()
+  })
+})
+
+describe('hitTestEffects — arrows along their drawn path', () => {
+  const arrow = {
+    id: 'a',
+    kind: 'arrow',
+    start: [0.1, 0.5],
+    end: [0.9, 0.5],
+    color: '#fff',
+    width: 3,
+  } as VfxEffect
+
+  it('selects the middle of a strongly bent curve', () => {
+    // Control point 0.3 above the chord: the curve's middle is 0.15 above
+    // it, far from both the chord and the control point.
+    const curved = { ...arrow, mid: [0.5, 0.2] } as VfxEffect
+    expect(
+      hitTestEffects([curved], [0.5, 0.35], dims, emptyTextBboxes, 12)?.id
+    ).toBe('a')
+    expect(
+      hitTestEffects([curved], [0.5, 0.5], dims, emptyTextBboxes, 12)
+    ).toBeNull()
+  })
+
+  it('selects a keyframed arrow where it is at the playhead', () => {
+    const animated = {
+      ...arrow,
+      keyframes: [
+        { tMs: 0, start: [0.1, 0.2], end: [0.3, 0.2] },
+        { tMs: 1000, start: [0.6, 0.8], end: [0.9, 0.8] },
+      ],
+    } as VfxEffect
+    const late = { currentMs: 1000 }
+    expect(
+      hitTestEffects([animated], [0.75, 0.8], dims, emptyTextBboxes, 12, late)
+        ?.id
+    ).toBe('a')
+    expect(
+      hitTestEffects([animated], [0.2, 0.2], dims, emptyTextBboxes, 12, late)
+    ).toBeNull()
+  })
+})

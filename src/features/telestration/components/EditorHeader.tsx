@@ -21,7 +21,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
-import { useVfxStore } from '@/features/vfx/store/vfxStore'
+import { useVfxStore } from '@/shared/stores/vfxStore'
 import type { BurnInQualityPreset } from '@/features/vfx/lib/burnInExport'
 
 interface EditorHeaderProps {

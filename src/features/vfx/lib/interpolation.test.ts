@@ -145,3 +145,24 @@ describe('upsertArrowKeyframe', () => {
     expect(original).toEqual(snapshot)
   })
 })
+
+describe('upsertArrowKeyframe never produces two samples at one time', () => {
+  const at = (tMs: number) => ({
+    tMs,
+    start: [0.1, 0.1] as [number, number],
+    end: [0.5, 0.5] as [number, number],
+  })
+
+  it('replaces the nearest sample in range, not the first', () => {
+    // [0, 60] → edit at 30 replaces 0 → [30, 60] → edit at 60 used to
+    // replace 30 (first in range) and leave [60, 60].
+    let list = upsertArrowKeyframe([at(0), at(60)], at(30))
+    list = upsertArrowKeyframe(list, at(60))
+    expect(list.map(kf => kf.tMs)).toEqual([30, 60])
+  })
+
+  it('drops an exact duplicate left by older data', () => {
+    const list = upsertArrowKeyframe([at(60), at(60)], at(200))
+    expect(list.map(kf => kf.tMs)).toEqual([60, 200])
+  })
+})

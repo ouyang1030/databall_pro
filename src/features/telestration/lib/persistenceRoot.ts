@@ -10,5 +10,3 @@ export function resolvePersistenceRoot(
 ): string | null {
   return projectDir ?? activeDir
 }
-
-export const resolveVfxPersistenceRoot = resolvePersistenceRoot

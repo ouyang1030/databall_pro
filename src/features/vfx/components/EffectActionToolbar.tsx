@@ -1,4 +1,4 @@
-import { forwardRef } from 'react'
+import { forwardRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   Check,
@@ -26,6 +26,10 @@ import {
   isTrackableEffect,
 } from '../lib/effectClassify'
 import { isTimerRunning } from '../lib/timerTime'
+import {
+  MAX_HOLD_DURATION_MS,
+  MIN_HOLD_DURATION_MS,
+} from '../lib/presentationTime'
 import {
   defaultEnterFor,
   enterExceedsHold,
@@ -174,6 +178,9 @@ export const EffectActionToolbar = forwardRef<
           onSetEnter={onSetEnter}
           holdDurationMs={holdDurationMs}
           onReplayEnter={onReplayEnter}
+          onBeginGesture={onBeginGesture}
+          onCommitGesture={onCommitGesture}
+          onCancelGesture={onCancelGesture}
         />
       )}
       <ToolbarButton
@@ -224,24 +231,15 @@ function DurationControl({
       >
         <div className="space-y-1.5">
           <Label className="text-[11px] text-foreground-subtle">{label}</Label>
-          <Input
-            type="number"
-            min={0.5}
+          <SecondsInput
+            valueMs={durationMs}
+            minMs={MIN_HOLD_DURATION_MS}
+            maxMs={MAX_HOLD_DURATION_MS}
             step={0.5}
-            value={durationMs / 1000}
-            onFocus={onBeginGesture}
-            onBlur={onCommitGesture}
-            onKeyDown={event => {
-              if (event.key === 'Escape') {
-                onCancelGesture?.()
-                event.currentTarget.blur()
-              }
-            }}
-            onChange={e => {
-              const v = Number.parseFloat(e.target.value)
-              if (Number.isFinite(v) && v > 0) onSetDuration(v * 1000)
-            }}
-            className="h-8 border-divider-strong bg-panel-raised text-sm"
+            onChangeMs={onSetDuration}
+            onBeginGesture={onBeginGesture}
+            onCommitGesture={onCommitGesture}
+            onCancelGesture={onCancelGesture}
           />
         </div>
       </PopoverContent>
@@ -268,12 +266,18 @@ function EntranceControl({
   onSetEnter,
   holdDurationMs,
   onReplayEnter,
+  onBeginGesture,
+  onCommitGesture,
+  onCancelGesture,
 }: {
   effectKind: VfxEffect['kind']
   enter?: EnterSpec
   onSetEnter: (enter: EnterSpec) => void
   holdDurationMs?: number
   onReplayEnter?: () => void
+  onBeginGesture?: () => void
+  onCommitGesture?: () => void
+  onCancelGesture?: () => void
 }) {
   const { t } = useTranslation()
   const current = enter ?? defaultEnterFor(effectKind, 0)
@@ -335,6 +339,9 @@ function EntranceControl({
             max={MAX_ENTER_DURATION_MS / 1000}
             disabled={current.kind === 'none'}
             onChange={durationMs => onSetEnter({ ...current, durationMs })}
+            onBeginGesture={onBeginGesture}
+            onCommitGesture={onCommitGesture}
+            onCancelGesture={onCancelGesture}
           />
           <EntranceSeconds
             label={t('telestration.vfx.enterDelay')}
@@ -343,6 +350,9 @@ function EntranceControl({
             max={MAX_ENTER_DELAY_MS / 1000}
             disabled={current.kind === 'none'}
             onChange={delayMs => onSetEnter({ ...current, delayMs })}
+            onBeginGesture={onBeginGesture}
+            onCommitGesture={onCommitGesture}
+            onCancelGesture={onCancelGesture}
           />
           {exceedsHold && (
             <p className="text-[11px] leading-snug text-amber-400">
@@ -371,6 +381,9 @@ function EntranceSeconds({
   max,
   disabled,
   onChange,
+  onBeginGesture,
+  onCommitGesture,
+  onCancelGesture,
 }: {
   label: string
   value: number
@@ -378,26 +391,91 @@ function EntranceSeconds({
   max: number
   disabled: boolean
   onChange: (ms: number) => void
+  onBeginGesture?: () => void
+  onCommitGesture?: () => void
+  onCancelGesture?: () => void
 }) {
   return (
     <div className="space-y-1.5">
       <Label className="text-[11px] text-foreground-subtle">{label}</Label>
-      <Input
-        type="number"
-        min={min}
-        max={max}
+      <SecondsInput
+        valueMs={value}
+        minMs={min * 1000}
+        maxMs={max * 1000}
         step={0.1}
         disabled={disabled}
-        value={Math.round(value) / 1000}
-        onChange={e => {
-          const seconds = Number.parseFloat(e.target.value)
-          if (!Number.isFinite(seconds)) return
-          const clamped = Math.min(Math.max(seconds, min), max)
-          onChange(Math.round(clamped * 1000))
-        }}
-        className="h-8 border-divider-strong bg-panel-raised text-sm"
+        onChangeMs={onChange}
+        onBeginGesture={onBeginGesture}
+        onCommitGesture={onCommitGesture}
+        onCancelGesture={onCancelGesture}
       />
     </div>
+  )
+}
+
+/**
+ * A seconds field over a millisecond value, bounded to [minMs, maxMs].
+ *
+ * The field keeps the text being typed while it has focus. Bound straight to
+ * the stored number, a keystroke that did not parse to an accepted value —
+ * the `0` of `0.5` — was reverted on the next render, so `0.5` could not be
+ * typed at all. Each accepted value is applied as typed, clamped; focus and
+ * blur bracket the edit as one undo step, and Escape cancels it.
+ */
+function SecondsInput({
+  valueMs,
+  minMs,
+  maxMs,
+  step,
+  disabled = false,
+  onChangeMs,
+  onBeginGesture,
+  onCommitGesture,
+  onCancelGesture,
+}: {
+  valueMs: number
+  minMs: number
+  maxMs: number
+  step: number
+  disabled?: boolean
+  onChangeMs: (ms: number) => void
+  onBeginGesture?: () => void
+  onCommitGesture?: () => void
+  onCancelGesture?: () => void
+}) {
+  const [draft, setDraft] = useState<string | null>(null)
+  return (
+    <Input
+      type="number"
+      min={minMs / 1000}
+      max={maxMs / 1000}
+      step={step}
+      disabled={disabled}
+      value={draft ?? String(Math.round(valueMs) / 1000)}
+      onFocus={event => {
+        setDraft(event.currentTarget.value)
+        onBeginGesture?.()
+      }}
+      onBlur={() => {
+        setDraft(null)
+        onCommitGesture?.()
+      }}
+      onKeyDown={event => {
+        if (event.key === 'Escape') {
+          onCancelGesture?.()
+          event.currentTarget.blur()
+        } else if (event.key === 'Enter') {
+          event.currentTarget.blur()
+        }
+      }}
+      onChange={event => {
+        setDraft(event.target.value)
+        const seconds = Number.parseFloat(event.target.value)
+        if (!Number.isFinite(seconds) || seconds <= 0) return
+        onChangeMs(Math.round(Math.min(Math.max(seconds * 1000, minMs), maxMs)))
+      }}
+      className="h-8 border-divider-strong bg-panel-raised text-sm"
+    />
   )
 }
 

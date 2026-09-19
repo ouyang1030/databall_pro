@@ -15,13 +15,19 @@ use serde::{Deserialize, Serialize};
 use specta::specta;
 use tauri::AppHandle;
 
-fn ensure_project_db(project_path: &str) -> AppResult<()> {
-    let canonical = validate_path(project_path)?;
-    let db_path = canonical.join("project.sqlite");
+/// The project's database path, for `SqliteDb::with_conn_at`.
+///
+/// The commands here used `with_conn`, which writes to whichever project the
+/// singleton connection holds. The Telestration window flushes an old clip's
+/// pending edits when its project changes, and by then the connection can
+/// already be the new project's — the old project's effects landed in the new
+/// project's `vfx_effects`. `with_conn_at` refuses instead.
+fn project_db_path(project_path: &str) -> AppResult<std::path::PathBuf> {
+    let db_path = validate_path(project_path)?.join("project.sqlite");
     if !db_path.exists() {
         return Err(AppError::FileNotFound("Project database not found".into()));
     }
-    Ok(())
+    Ok(db_path)
 }
 
 #[derive(Serialize, Deserialize, specta::Type, Debug, Clone)]
@@ -43,9 +49,9 @@ pub async fn list_vfx_effects(
     clip_path: String,
 ) -> AppResult<Vec<StoredVfxEffect>> {
     blocking::with(app, move |sqlite: &SqliteDb| {
-        ensure_project_db(&project_path)?;
+        let db_path = project_db_path(&project_path)?;
 
-        sqlite.with_conn(|conn| {
+        sqlite.with_conn_at(&db_path, |conn| {
             let mut stmt = conn
                 .prepare(
                     "SELECT id, kind, payload_json
@@ -84,9 +90,9 @@ pub async fn save_vfx_effect(
     effect: StoredVfxEffect,
 ) -> AppResult<()> {
     blocking::with(app, move |sqlite: &SqliteDb| {
-        ensure_project_db(&project_path)?;
+        let db_path = project_db_path(&project_path)?;
 
-        sqlite.with_conn(|conn| {
+        sqlite.with_conn_at(&db_path, |conn| {
             conn.execute(
                 "INSERT INTO vfx_effects (clip_path, id, kind, payload_json)
                  VALUES (?1, ?2, ?3, ?4)
@@ -111,9 +117,9 @@ pub async fn delete_vfx_effect(
     effect_id: String,
 ) -> AppResult<()> {
     blocking::with(app, move |sqlite: &SqliteDb| {
-        ensure_project_db(&project_path)?;
+        let db_path = project_db_path(&project_path)?;
 
-        sqlite.with_conn(|conn| {
+        sqlite.with_conn_at(&db_path, |conn| {
             conn.execute(
                 "DELETE FROM vfx_effects WHERE clip_path = ?1 AND id = ?2",
                 params![clip_path, effect_id],
@@ -133,9 +139,9 @@ pub async fn clear_vfx_effects(
     clip_path: String,
 ) -> AppResult<()> {
     blocking::with(app, move |sqlite: &SqliteDb| {
-        ensure_project_db(&project_path)?;
+        let db_path = project_db_path(&project_path)?;
 
-        sqlite.with_conn(|conn| {
+        sqlite.with_conn_at(&db_path, |conn| {
             conn.execute(
                 "DELETE FROM vfx_effects WHERE clip_path = ?1",
                 params![clip_path],
@@ -157,9 +163,9 @@ pub async fn load_vfx_holds(
     clip_path: String,
 ) -> AppResult<Option<String>> {
     blocking::with(app, move |sqlite: &SqliteDb| {
-        ensure_project_db(&project_path)?;
+        let db_path = project_db_path(&project_path)?;
 
-        sqlite.with_conn(|conn| {
+        sqlite.with_conn_at(&db_path, |conn| {
             conn.query_row(
                 "SELECT payload_json FROM vfx_holds WHERE clip_path = ?1",
                 params![clip_path],
@@ -186,9 +192,9 @@ pub async fn save_vfx_holds(
     payload_json: Option<String>,
 ) -> AppResult<()> {
     blocking::with(app, move |sqlite: &SqliteDb| {
-        ensure_project_db(&project_path)?;
+        let db_path = project_db_path(&project_path)?;
 
-        sqlite.with_conn(|conn| {
+        sqlite.with_conn_at(&db_path, |conn| {
             match &payload_json {
                 Some(payload) => conn
                     .execute(
@@ -228,6 +234,25 @@ mod tests {
         db.connect(&db_path).unwrap();
         db.init_schema().unwrap();
         (db, dir)
+    }
+
+    #[test]
+    fn effects_are_only_written_to_the_project_they_belong_to() {
+        // The Telestration window can flush an old project's pending edits
+        // after the singleton connection has moved to a new project.
+        // Connected by its canonical path, as `open_project` does.
+        let current = tempdir().unwrap();
+        std::fs::write(current.path().join("project.sqlite"), b"").unwrap();
+        let current_db = project_db_path(&current.path().to_string_lossy()).unwrap();
+        let db = SqliteDb::new();
+        db.connect(&current_db).unwrap();
+        let old_project = tempdir().unwrap();
+        std::fs::write(old_project.path().join("project.sqlite"), b"").unwrap();
+
+        let old_db = project_db_path(&old_project.path().to_string_lossy()).unwrap();
+        assert!(db.with_conn_at(&old_db, |_| Ok(())).is_err());
+
+        assert!(db.with_conn_at(&current_db, |_| Ok(())).is_ok());
     }
 
     #[test]

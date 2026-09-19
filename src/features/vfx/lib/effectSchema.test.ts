@@ -940,9 +940,44 @@ describe('versioned effect payload', () => {
     ).toEqual(effect)
   })
 
-  it('rejects unversioned and future payloads', () => {
-    expect(parseEffectPayload(effect)).toBeNull()
+  it('reads the bare records v0.2.0 wrote, through the same schema', () => {
+    // v0.2.0 (a published release) saved `JSON.stringify(effect)` with no
+    // envelope. Rejecting it made every upgrading user's drawings vanish.
+    const v020Arrow = {
+      id: 'legacy',
+      kind: 'arrow',
+      start: [0.1, 0.2],
+      end: [0.7, 0.4],
+      color: '#facc15',
+      width: 4,
+      style: 'straight',
+    }
+    const v020Text = {
+      id: 'note',
+      kind: 'text',
+      pos: [0.5, 0.5],
+      text: 'Press here',
+      color: '#fff',
+      fontSize: 24,
+    }
+    expect(parseEffectPayload(v020Arrow)).toEqual(v020Arrow)
+    expect(parseEffectPayload(v020Text)).toEqual(v020Text)
+  })
+
+  it('still rejects removed kinds, future versions and shapeless objects', () => {
+    expect(
+      parseEffectPayload({ id: 'x', kind: 'line', a: [0, 0], b: [1, 1] })
+    ).toBeNull()
     expect(parseEffectPayload({ version: 99, effect })).toBeNull()
+    expect(parseEffectPayload({ effect })).toBeNull()
+  })
+
+  it('loads a position dragged slightly off-frame, not one far outside it', () => {
+    // Drags were not clamped before; an arrow pushed against the edge was
+    // saved with an end past it and then rejected on every load.
+    const offFrame = { ...effect, end: [1.08, 0.5] as [number, number] }
+    expect(parseEffect(offFrame)).toEqual(offFrame)
+    expect(parseEffect({ ...effect, end: [5, 0.5] })).toBeNull()
   })
 })
 
@@ -959,7 +994,10 @@ describe('parseEffect — cross-field invariants', () => {
   it('rejects invalid time ranges, coordinates and tracking ids', () => {
     expect(parseEffect({ ...arrow, startMs: -1 })).toBeNull()
     expect(parseEffect({ ...arrow, startMs: 200, endMs: 100 })).toBeNull()
-    expect(parseEffect({ ...arrow, start: [-0.01, 0] })).toBeNull()
+    // Positions get a band of slack for effects dragged off-frame by older
+    // builds; far outside it is corruption.
+    expect(parseEffect({ ...arrow, start: [-1.01, 0] })).toBeNull()
+    expect(parseEffect({ ...arrow, start: [0, Number.NaN] })).toBeNull()
     expect(parseEffect({ ...arrow, trackId: 1.5 })).toBeNull()
     expect(parseEffect({ ...arrow, trackId: 1, holdId: 'h1' })).toBeNull()
   })
@@ -1096,5 +1134,17 @@ describe('parseEffect — shine', () => {
     const shine = { shape: 'square', color: '#fff' }
     expect(parseEffect({ ...base, shine })).toBeNull()
     expect(shine.shape).toBe('square')
+  })
+})
+
+describe('hold duration bounds on load', () => {
+  it('keeps a hold saved with a runaway duration, clamped', () => {
+    const holds = parseHoldsPayload({
+      version: 1,
+      holds: [{ id: 'h', sourceMs: 1000, holdDurationMs: 1e12 }],
+    })
+    expect(holds).toEqual([
+      { id: 'h', sourceMs: 1000, holdDurationMs: 600_000 },
+    ])
   })
 })

@@ -26,7 +26,7 @@
 # feature that silently stops working), and it does not change the boundary
 # that matters.
 #
-# KEEPING IT IN SYNC. `commands_permission_matches_the_registered_commands` in
+# KEEPING IT IN SYNC. `first_party_permission_matches_the_registered_commands` in
 # `src/bindings.rs` fails if this list and `collect_commands!` disagree, so a
 # new command cannot be added without deciding whether it belongs here.
 

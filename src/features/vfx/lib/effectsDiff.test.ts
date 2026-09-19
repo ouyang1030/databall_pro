@@ -24,9 +24,12 @@ describe('diffEffects', () => {
     expect(diffEffects([], [])).toEqual([])
   })
 
-  it('produces a single `clear` op when going from N → 0', () => {
+  it('empties a list with one delete per effect, never a whole-clip clear', () => {
+    // A bulk clear also erased rows the store never loaded — unreadable or
+    // newer payloads the user could not see.
     expect(diffEffects([arrow('a'), arrow('b')], [])).toEqual([
-      { type: 'clear' },
+      { type: 'delete', id: 'a' },
+      { type: 'delete', id: 'b' },
     ])
   })
 
@@ -70,11 +73,11 @@ describe('diffEffects', () => {
     expect(ops).toHaveLength(3)
   })
 
-  it('does NOT emit `clear` when going from 0 → 0 (no clearing of empty)', () => {
+  it('emits nothing when going from 0 → 0', () => {
     expect(diffEffects([], [])).toEqual([])
   })
 
-  it('emits adds (not clear) for the first save after initial empty', () => {
+  it('emits adds for the first save after initial empty', () => {
     expect(diffEffects([], [arrow('a')])).toEqual([
       { type: 'add', effect: arrow('a') },
     ])

@@ -12,7 +12,12 @@
  */
 import { useEffect, useRef, useState } from 'react'
 import Hls from 'hls.js'
-import { useLiveStore } from '@/shared/stores/liveStore'
+import { toast } from 'sonner'
+import i18n from '@/i18n/config'
+import {
+  stopLiveCaptureIfActive,
+  useLiveStore,
+} from '@/shared/stores/liveStore'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import { listen } from '@tauri-apps/api/event'
 import { commands } from '@/lib/tauri-bindings'
@@ -31,16 +36,15 @@ let reconnectInFlight = false
 /**
  * Attempt to restart the HLS live capture after an unexpected interruption.
  *
- * Reuses the **original** recording path from the live store so the
- * project's `videoPath` reference stays valid — previously we minted a
- * fresh `live_${newTimestamp}.mp4` on each attempt, which left the
- * project pointing at the now-stale original file (typically 0 bytes
- * if FFmpeg died before its first keyframe fragment landed). The
- * trade-off is that any frames captured *between* the crash and the
- * successful reconnect are lost — fragmented MP4 has no in-place
- * append, so reopening the file truncates it. Stability of the project
- * file path is worth more than partial preservation of an already
- * crashed session.
+ * Passes the session's current recording path back to the backend, which
+ * recognises it as the same session and records the next segment
+ * (`<stem>_partN.mp4`) instead of reopening the file. Stopping the session
+ * joins the segments back into the first path, so the project's `videoPath`
+ * stays valid and holds everything recorded before and after the drop. Only
+ * the frames between the crash and the reconnect are missing.
+ *
+ * (Reopening the original path — what this used to rely on — truncated the
+ * whole recording, and a reconnect that then failed deleted it.)
  *
  * The HLS playlist still gets a new temp dir (separate from the MP4),
  * so the timeline resets to 0 on each reconnect. Fixing that would
@@ -93,9 +97,9 @@ async function attemptReconnect(interruptReason: string): Promise<void> {
         )
         if (result.status === 'ok') {
           const s = result.data
-          // s.recording_path matches targetPath (the backend uses the
-          // canonical form of the input path), so this preserves the
-          // project's videoPath linkage.
+          // s.recording_path is the new segment. The next reconnect passes
+          // it back, and the backend continues the same session from it;
+          // the project keeps pointing at the first segment's path.
           useLiveStore.getState().setSession(s.hls_url, s.recording_path)
           logger.info('Live capture reconnected successfully', {
             recordingPath: s.recording_path,
@@ -282,6 +286,37 @@ export function LiveVideoPlayer({ videoRef, ...props }: LiveVideoPlayerProps) {
       })
       .catch(e =>
         logger.error('Failed to subscribe to live-capture-interrupted', {
+          error: e,
+        })
+      )
+
+    return () => {
+      cancelled = true
+      unlistenFn?.()
+    }
+  }, [])
+
+  // ── Source ended ───────────────────────────────────────────────────────
+  // The broadcaster stopped and FFmpeg exited cleanly. Not a failure, so no
+  // reconnect: finish the session (which joins any reconnect segments into
+  // the project's video) and let VideoPanel switch to playing the file.
+  useEffect(() => {
+    let unlistenFn: (() => void) | null = null
+    let cancelled = false
+
+    listen('live-capture-ended', () => {
+      if (cancelled) return
+      logger.info('Live source ended; finishing the capture session')
+      void stopLiveCaptureIfActive().then(() => {
+        toast.success(i18n.t('newLiveProject.streamEnded'))
+      })
+    })
+      .then(fn => {
+        if (cancelled) fn()
+        else unlistenFn = fn
+      })
+      .catch(e =>
+        logger.error('Failed to subscribe to live-capture-ended', {
           error: e,
         })
       )

@@ -1,15 +1,15 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import { colorWithAlpha, makeArrowFromPreview, useVfxStore } from './vfxStore'
-import { isDynamicEffect } from '../lib/effectClassify'
-import { ENTER_STAGGER_MS } from '../lib/enterAnimation'
+import { isDynamicEffect } from '@/features/vfx/lib/effectClassify'
+import { ENTER_STAGGER_MS } from '@/features/vfx/lib/enterAnimation'
 import type {
   Arc3dEffect,
   ArrowEffect,
   FormationAreaEffect,
   TimerEffect,
   ZoneEffect,
-} from '../types'
+} from '@/features/vfx/types'
 
 // Re-init the store between tests — Zustand keeps a single global instance.
 function resetStore() {
@@ -241,7 +241,9 @@ describe('vfxStore — undo / redo', () => {
   })
 
   it('undoes and redoes a whole-effect move as one gesture transaction', () => {
-    useVfxStore.getState().addEffect(arrow('move'))
+    // Inside the frame, so the drag is not clamped at an edge.
+    const movable: ArrowEffect = { ...arrow('move'), end: [0.6, 0.6] }
+    useVfxStore.getState().addEffect(movable)
     const historyBefore = useVfxStore.getState().past.length
     useVfxStore.getState().beginGesture()
     useVfxStore.getState().moveEffectBy('move', 0.1, 0.05)
@@ -253,7 +255,7 @@ describe('vfxStore — undo / redo', () => {
     expect(moved[0]).toBeCloseTo(0.15)
     expect(moved[1]).toBeCloseTo(0.1)
     useVfxStore.getState().undo()
-    expect(useVfxStore.getState().effects[0]).toEqual(arrow('move'))
+    expect(useVfxStore.getState().effects[0]).toEqual(movable)
     useVfxStore.getState().redo()
     moved = (useVfxStore.getState().effects[0] as ArrowEffect).start
     expect(moved[0]).toBeCloseTo(0.15)
@@ -1009,5 +1011,97 @@ describe('colorWithAlpha', () => {
     // Was rejected by the old store-local impl; the consolidated
     // hexColor.ts version handles both shapes.
     expect(colorWithAlpha('#fff', 0.5)).toBe('rgba(255, 255, 255, 0.5)')
+  })
+})
+
+describe('vfxStore — which hold a drawing joins', () => {
+  it('gives the next frame at 60 fps its own hold', () => {
+    // Frame N at PTS 1000, frame N+1 at 1016.67 — inside the old 24 ms
+    // tolerance, so the second drawing joined the first frame's hold and
+    // vanished the moment it was committed.
+    const { addEffect } = useVfxStore.getState()
+    addEffect(arrow('first'), { holdAtMs: 1000 })
+    addEffect(arrow('second'), { holdAtMs: 1016.67 })
+    const { effects, holds } = useVfxStore.getState()
+    expect(holds.map(h => h.sourceMs)).toEqual([1000, 1016.67])
+    expect(effects[0]?.holdId).not.toBe(effects[1]?.holdId)
+  })
+
+  it('joins the hold of the same frame', () => {
+    const { addEffect } = useVfxStore.getState()
+    addEffect(arrow('a'), { holdAtMs: 1000 })
+    addEffect(arrow('b'), { holdAtMs: 1000 })
+    const { effects, holds } = useVfxStore.getState()
+    expect(holds).toHaveLength(1)
+    expect(effects[1]?.holdId).toBe(holds[0]?.id)
+  })
+})
+
+describe('vfxStore — every commit on a freeze takes a stagger slot', () => {
+  const delays = () =>
+    useVfxStore.getState().effects.map(e => e.enter?.delayMs ?? null)
+
+  it('a zone committed after an arrow enters after it', () => {
+    const store = useVfxStore.getState()
+    store.addEffect(arrow('a'), { holdAtMs: 2000 })
+    store.startZone()
+    store.addZonePoint([0.1, 0.1])
+    store.addZonePoint([0.4, 0.1])
+    store.addZonePoint([0.25, 0.4])
+    useVfxStore.getState().commitZone(undefined, 2000)
+    expect(delays()).toEqual([0, ENTER_STAGGER_MS])
+  })
+
+  it('chains and vision cones get the next slots too', () => {
+    const store = useVfxStore.getState()
+    store.addEffect(arrow('a'), { holdAtMs: 2000 })
+    store.startLinkedRings()
+    store.addLinkedRingNode({ center: [0.2, 0.2] })
+    store.addLinkedRingNode({ center: [0.6, 0.6] })
+    useVfxStore.getState().commitLinkedRings(2000)
+    const again = useVfxStore.getState()
+    again.startLinkedRings()
+    again.addLinkedRingNode({ center: [0.5, 0.5] })
+    again.addLinkedRingNode({ center: [0.3, 0.7] })
+    again.addLinkedRingNode({ center: [0.7, 0.7] })
+    useVfxStore.getState().commitVisionCone(2000)
+    expect(delays()).toEqual([0, ENTER_STAGGER_MS, 2 * ENTER_STAGGER_MS])
+    expect(
+      new Set(useVfxStore.getState().effects.map(e => e.holdId)).size
+    ).toBe(1)
+  })
+
+  it('a commit that is not on a freeze gets no entrance schedule', () => {
+    const store = useVfxStore.getState()
+    store.startZone()
+    store.addZonePoint([0.1, 0.1])
+    store.addZonePoint([0.4, 0.1])
+    store.addZonePoint([0.25, 0.4])
+    useVfxStore.getState().commitZone(undefined, undefined)
+    expect(useVfxStore.getState().effects[0]?.enter).toBeUndefined()
+    expect(useVfxStore.getState().holds).toEqual([])
+  })
+})
+
+describe('vfxStore — hold duration bounds', () => {
+  it('clamps an edited duration into the supported range', () => {
+    useVfxStore.getState().addEffect(arrow('a'), { holdAtMs: 1_000 })
+    const id = useVfxStore.getState().holds[0]?.id ?? ''
+    useVfxStore.getState().updateHoldDuration(id, 100_000_000)
+    expect(useVfxStore.getState().holds[0]?.holdDurationMs).toBe(600_000)
+    useVfxStore.getState().updateHoldDuration(id, 10)
+    expect(useVfxStore.getState().holds[0]?.holdDurationMs).toBe(500)
+  })
+})
+
+describe('vfxStore — switching clips', () => {
+  it('drops an unfinished shape so it cannot be completed on another clip', () => {
+    const store = useVfxStore.getState()
+    store.startZone()
+    store.addZonePoint([0.1, 0.1])
+    store.addZonePoint([0.4, 0.1])
+    useVfxStore.getState().setEffects([])
+    expect(useVfxStore.getState().zoneDraft).toBeNull()
+    expect(useVfxStore.getState().linkedRingsDraft).toBeNull()
   })
 })

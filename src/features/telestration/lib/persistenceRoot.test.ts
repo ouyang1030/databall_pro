@@ -1,9 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import {
-  resolvePersistenceRoot,
-  resolveVfxPersistenceRoot,
-} from './persistenceRoot'
+import { resolvePersistenceRoot } from './persistenceRoot'
 
 describe('resolvePersistenceRoot', () => {
   it('keeps persistence in the open project when browsing a custom clips folder', () => {
@@ -26,11 +23,5 @@ describe('resolvePersistenceRoot', () => {
 
   it('returns null when neither root is available', () => {
     expect(resolvePersistenceRoot(null, null)).toBeNull()
-  })
-
-  it('maintains backwards compatibility alias resolveVfxPersistenceRoot', () => {
-    expect(resolveVfxPersistenceRoot('/project', '/project/clips')).toBe(
-      '/project'
-    )
   })
 })

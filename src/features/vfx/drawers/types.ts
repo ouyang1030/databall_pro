@@ -8,10 +8,10 @@
  *      drawers follow the `EffectDrawer` signature so they're
  *      interchangeable through a `kind → drawer` lookup table.
  *
- *   2. **Layer drawers** — render auto-tracking overlays driven by AI
- *      data (halo, spotlight, ball trail, debug detection box).  These
- *      take per-frame tracking input, not a VfxEffect, so they keep
- *      their own bespoke signatures.
+ *   2. **Layer drawers** — render overlays driven directly by AI data (the
+ *      debug detection box).  These take per-frame tracking input, not a
+ *      VfxEffect, so they keep their own bespoke signatures. Halo and
+ *      Spotlight used to be layers; they are effects now.
  *
  * `DrawContext` bundles the per-frame inputs every effect drawer might
  * need so we don't end up with a parameter list that grows by 1 every
@@ -74,8 +74,9 @@ export interface DrawContext {
    * the gaps between sampled tracking frames and keeps following through a
    * brief track loss. `detections` alone only carries the last *sampled* frame,
    * so multi-anchor effects (linked rings / formation area) that resolve one
-   * position per node must prefer this. Absent in export / preview contexts,
-   * where callers fall back to `detections`.
+   * position per node must prefer this. The panel supplies it for preview and
+   * export alike; drawers still fall back to `detections` when it is absent
+   * (tests, standalone rendering).
    */
   trackAnchorAt?: (trackId: number) => TrackFollowAnchor | null
   /**
@@ -87,11 +88,13 @@ export interface DrawContext {
     trackId: number,
     durationMs: number
   ) => readonly SpotlightTrailSegment[]
-  /** Progressive draw-in fraction [0,1] for line-shaped effects (arrow, lob
-   *  arc, carpet arrow): the effect is drawn only up to this
-   *  fraction of its path so it *grows* from tail to tip when it first appears.
-   *  Absent / `>= 1` = fully drawn — the default for previews, export, and
-   *  effects whose grow-in has finished. See `drawers/reveal.ts`. */
+  /** Progressive draw-in fraction [0,1]. Line-shaped effects draw only up to
+   *  this fraction of their path, so they *grow* from tail to tip when they
+   *  first appear; Zone, Formation Area, Vision Cone, Terrain Line, Timer and
+   *  Move Player map it to their own reveal. Absent / `>= 1` = fully drawn —
+   *  the default for drag previews, for export of an effect without an
+   *  explicit `enter`, and once the grow-in has finished. An explicit `enter`
+   *  drives it in export too. See `drawers/reveal.ts`. */
   reveal?: number
   /**
    * Raw time since the effect became visible. Interactive preview supplies a
@@ -100,16 +103,29 @@ export interface DrawContext {
    * versus the standard 450 ms shape reveal).
    */
   revealElapsedMs?: number
-  /** Export uses presentation elapsed time so a static entrance can advance
+  /** True when `revealElapsedMs` is presentation time — in export, and in
+   * preview for an effect with an explicit `enter` — so an entrance advances
    * inside a freeze hold even though `currentMs` remains frozen. */
   revealElapsedFromPresentation?: boolean
 }
+
+/**
+ * The part of a `DrawContext` that decides *where* an effect is on this frame
+ * — player anchors, calibration, source resolution — as opposed to how it is
+ * painted. Hit-testing and the authoring toolbar need exactly this, and build
+ * it without a canvas.
+ */
+export type GeometryContext = Pick<
+  DrawContext,
+  'dims' | 'calibration' | 'source' | 'video' | 'detections' | 'trackAnchorAt'
+> &
+  Partial<Pick<DrawContext, 'currentMs'>>
 
 /** The source resolution the homography lives in: the explicit `source`
  *  (original clip dims) when known, else the `<video>` element's intrinsic
  *  size (correct when no proxy is in play). `null` before `loadedmetadata`. */
 export function sourceDims(
-  dctx: DrawContext
+  dctx: Pick<DrawContext, 'source' | 'video'>
 ): { width: number; height: number } | null {
   if (dctx.source && dctx.source.width > 0 && dctx.source.height > 0) {
     return dctx.source

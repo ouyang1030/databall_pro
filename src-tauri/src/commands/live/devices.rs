@@ -149,9 +149,15 @@ pub(super) fn resolve_macos_device_index(name: &str) -> AppResult<String> {
 ///
 /// Uses `ffmpeg -list_devices` to enumerate devices on the current platform.
 /// Returns a list of discovered video devices.
+///
+/// Runs on the blocking pool: it shells out to FFmpeg and waits for it.
 #[tauri::command]
 #[specta]
-pub async fn discover_local_cameras() -> AppResult<Vec<CameraDevice>> {
+pub async fn discover_local_cameras(app: tauri::AppHandle) -> AppResult<Vec<CameraDevice>> {
+    crate::commands::blocking::run(app, |_| enumerate_cameras()).await
+}
+
+fn enumerate_cameras() -> AppResult<Vec<CameraDevice>> {
     let mut devices = Vec::new();
 
     #[cfg(target_os = "macos")]
@@ -172,64 +178,88 @@ pub async fn discover_local_cameras() -> AppResult<Vec<CameraDevice>> {
     #[cfg(target_os = "windows")]
     {
         let ffmpeg = get_ffmpeg_path()?;
-        let output = Command::new(&ffmpeg)
-            .args(["-f", "dshow", "-list_devices", "true", "-i", "dummy"])
+        let mut command = Command::new(&ffmpeg);
+        command.args([
+            "-hide_banner",
+            "-f",
+            "dshow",
+            "-list_devices",
+            "true",
+            "-i",
+            "dummy",
+        ]);
+        crate::utils::process::hide_console(&mut command);
+        let output = command
             .output()
             .map_err(|e| AppError::Internal(format!("Failed to list devices: {e}")))?;
 
         let stderr = String::from_utf8_lossy(&output.stderr);
         log::debug!("Device discovery output:\n{stderr}");
 
-        let mut in_video_section = false;
-        for line in stderr.lines() {
-            if line.contains("DirectShow video devices") {
-                in_video_section = true;
-                continue;
-            }
-            if line.contains("DirectShow audio devices") {
-                in_video_section = false;
-                continue;
-            }
-            if in_video_section {
-                // dshow format: [dshow @ ...] "Device Name" (video)
-                if let Some(quote_start) = line.find('"') {
-                    if let Some(quote_end) = line[quote_start + 1..].find('"') {
-                        let name = line[quote_start + 1..quote_start + 1 + quote_end].to_string();
-                        if !name.is_empty() {
-                            devices.push(CameraDevice {
-                                id: name.clone(),
-                                name,
-                                is_video: true,
-                            });
-                        }
-                    }
-                }
+        for (name, kind) in super::ffmpeg::parse_dshow_devices(&stderr) {
+            if kind.has_video() {
+                devices.push(CameraDevice {
+                    id: name.clone(),
+                    name,
+                    is_video: true,
+                });
             }
         }
     }
 
     #[cfg(target_os = "linux")]
     {
-        // List /dev/video* devices
-        if let Ok(entries) = std::fs::read_dir("/dev") {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                    if name.starts_with("video") {
-                        let device_path = path.to_string_lossy().to_string();
-                        devices.push(CameraDevice {
-                            id: device_path.clone(),
-                            name: format!("Video Device ({device_path})"),
-                            is_video: true,
-                        });
-                    }
-                }
-            }
-        }
+        devices.extend(enumerate_v4l2_devices());
     }
 
     log::info!("Discovered {} camera device(s)", devices.len());
     Ok(devices)
+}
+
+/// `/dev/video*` capture nodes, in numeric order, named from sysfs.
+///
+/// A UVC camera exposes two nodes — the stream and a metadata-only node that
+/// FFmpeg cannot capture from — and `read_dir` order is arbitrary, so the
+/// list used to show both, unnamed and shuffled. sysfs `index` is 0 for a
+/// device's primary node; others are skipped when sysfs says so.
+#[cfg(target_os = "linux")]
+fn enumerate_v4l2_devices() -> Vec<CameraDevice> {
+    let Ok(entries) = std::fs::read_dir("/dev") else {
+        return Vec::new();
+    };
+    let mut nodes: Vec<(u32, String)> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let number = name.strip_prefix("video")?.parse().ok()?;
+            Some((number, name))
+        })
+        .collect();
+    nodes.sort();
+
+    nodes
+        .into_iter()
+        .filter_map(|(_, node)| {
+            let sysfs = std::path::Path::new("/sys/class/video4linux").join(&node);
+            let index = std::fs::read_to_string(sysfs.join("index")).ok();
+            if index.as_deref().is_some_and(|index| index.trim() != "0") {
+                return None;
+            }
+            let device_path = format!("/dev/{node}");
+            let label = std::fs::read_to_string(sysfs.join("name"))
+                .ok()
+                .map(|name| name.trim().to_string())
+                .filter(|name| !name.is_empty());
+            Some(CameraDevice {
+                id: device_path.clone(),
+                name: match label {
+                    Some(label) => format!("{label} ({device_path})"),
+                    None => format!("Video Device ({device_path})"),
+                },
+                is_video: true,
+            })
+        })
+        .collect()
 }
 
 #[cfg(all(test, target_os = "macos"))]

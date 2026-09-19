@@ -1,4 +1,4 @@
-import { useVfxStore } from '@/features/vfx/store/vfxStore'
+import { useVfxStore } from '@/shared/stores/vfxStore'
 import { chainFollowNodes } from '@/features/vfx/lib/chainFollow'
 import { zoneFollowVertices } from '@/features/vfx/lib/zoneFollow'
 import { isChainEffect } from '@/features/vfx/lib/effectClassify'

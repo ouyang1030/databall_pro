@@ -118,7 +118,8 @@ This will:
 
 Then GitHub Actions will:
 
-1. Build FFmpeg 9.0 from pinned source on macOS arm64, Windows x64 and Linux x64.
+1. Restore cached FFmpeg 9.0 packages and corresponding sources on macOS arm64,
+   Windows x64 and Linux x64, or build from pinned source on a cache miss.
 2. Verify each binary's architecture, dynamic linkage, platform target and
    required FFmpeg capabilities, then run native/media tests against it.
 3. Download and reverify the matching artifact before installing it in the
@@ -138,6 +139,43 @@ git commit -m "chore: release v1.0.0"
 git tag v1.0.0
 git push origin main --tags
 ```
+
+### Actions usage and FFmpeg cache
+
+Daily CI runs frontend checks and Rust checks on Linux. The full Linux Tauri
+smoke build runs on every push to `main` and, for other branches, through
+**Actions → CI → Run workflow** with `full_build` enabled. It is the only
+routine step that exercises `tauri build` (linking, bundle config, resource
+paths), so a breakage there would otherwise surface first in the release job.
+Release tags and manual releases still build all three desktop platforms,
+including macOS; application installers are never reused from the FFmpeg cache.
+
+**Build FFmpeg 9 release artifacts** runs on `main` whenever one of the cache
+key's inputs changes (the release policy, signing key, notices, build and
+verification scripts or the workflow itself), so the shared cache is warm
+before a tag is pushed. `tauri.conf.json` is not a trigger, because every
+release commit bumps its version. Run the workflow manually on `main` when the
+cache has been evicted or after changing `bundle.macOS.minimumSystemVersion`,
+which is part of the key. GitHub allows tag runs to restore the default branch
+cache, but one tag cannot restore another tag's cache, so a rebuild from a tag
+run helps no later tag. See
+[GitHub cache access restrictions](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching#restrictions-for-accessing-a-cache).
+
+The cache contains only the unsigned FFmpeg package, licenses, corresponding
+source archives and the package's SHA-256 digest, not the compilation tree.
+Keys include platform, architecture, macOS minimum version, release policy,
+signing public key, notices, build scripts, verification and checksum scripts
+and the FFmpeg workflow. Application version bumps do not invalidate it. There
+are no fallback restore keys. Every restored executable is first checked
+against the digest recorded when it was built (`scripts/ffmpeg-checksum.mjs`,
+printed in the job summary), then reverified, and the current native/media
+tests still run before artifacts are uploaded. Signing remains in the
+application release job, so cached binaries are never mutated by code signing.
+A failed checksum, verification or test blocks release; delete the affected
+cache entry (Actions → Caches, or `gh cache delete <key>`) and rerun the
+workflow on `main` to rebuild it.
+
+This reduces future Actions usage; it does not restore an exhausted allowance.
 
 ## Version Strategy
 

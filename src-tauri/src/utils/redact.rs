@@ -138,15 +138,121 @@ pub fn redact_url_for_log(arg: &str) -> String {
         return arg.to_string();
     }
     let redacted = redact_url_userinfo(arg);
+    if let Some(host_end) = signed_path_host_end(&redacted) {
+        return format!("{}/<redacted>", &redacted[..host_end]);
+    }
     match redacted.split_once('?') {
         Some((base, _)) => format!("{base}?<redacted>"),
         None => redacted,
     }
 }
 
+/// Hosts that put their signature in the URL *path* rather than the query.
+/// A YouTube manifest resolved by yt-dlp looks like
+/// `https://…googlevideo.com/videoplayback/…/sig/<signature>/ip/<user IP>/…`,
+/// so dropping the query leaves both behind.
+const SIGNED_PATH_HOST_SUFFIXES: &[&str] = &[".googlevideo.com"];
+
+/// For a URL on a [`SIGNED_PATH_HOST_SUFFIXES`] host, the byte index where its
+/// authority ends — everything after it is secret.
+fn signed_path_host_end(url: &str) -> Option<usize> {
+    let authority_start = url.find("://")? + 3;
+    let authority_len = url[authority_start..]
+        .find(['/', '?', '#'])
+        .unwrap_or(url.len() - authority_start);
+    let authority_end = authority_start + authority_len;
+    let host = url[authority_start..authority_end]
+        .rsplit('@')
+        .next()
+        .unwrap_or_default();
+    let host = host
+        .split(':')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    SIGNED_PATH_HOST_SUFFIXES
+        .iter()
+        .any(|suffix| host.ends_with(suffix))
+        .then_some(authority_end)
+}
+
+/// Apply [`redact_url_for_log`] to every URL inside free text, leaving the
+/// rest of the text as it was.
+///
+/// For text that is not ours to shape: FFmpeg's stderr, which names its input
+/// in full on every open error (`Error opening input file
+/// rtsp://admin:pw@cam/…`, `…/proxy_playlist.m3u8?token=…`). Those lines are
+/// both logged and handed back to the frontend in error messages.
+pub fn redact_urls_in_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(colon) = rest.find("://") {
+        let start = scheme_back(rest, colon);
+        let token_end = rest[colon..]
+            .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | ','))
+            .map_or(rest.len(), |offset| colon + offset);
+        // Sentence punctuation right after a URL (`…m3u8?token=x: I/O error`)
+        // belongs to the sentence, not the URL.
+        let end = colon
+            + rest[colon..token_end]
+                .trim_end_matches([':', '.', ';', ')', ']'])
+                .len();
+        out.push_str(&rest[..start]);
+        if start == colon {
+            // A bare `://` with no scheme in front is not a URL.
+            out.push_str(&rest[start..end]);
+        } else {
+            out.push_str(&redact_url_for_log(&rest[start..end]));
+        }
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn redacts_every_url_inside_free_text() {
+        let line = "[in#0 @ 0x1] Error opening input file rtsp://admin:pw@cam/live and \
+                    http://127.0.0.1:5000/proxy_playlist.m3u8?token=abc123: I/O error";
+        let redacted = redact_urls_in_text(line);
+        assert!(!redacted.contains("admin:pw"));
+        assert!(!redacted.contains("abc123"));
+        assert!(redacted.contains("rtsp://***@cam/live"));
+        assert!(redacted.contains("http://127.0.0.1:5000/proxy_playlist.m3u8?<redacted>"));
+        assert!(redacted.starts_with("[in#0 @ 0x1] Error opening input file "));
+        assert!(redacted.ends_with(": I/O error"));
+    }
+
+    #[test]
+    fn text_without_urls_is_unchanged() {
+        let line = "Unrecognized option 'stimeout'. a://-less text";
+        assert_eq!(
+            redact_urls_in_text("plain text, no links"),
+            "plain text, no links"
+        );
+        assert_eq!(
+            redact_urls_in_text(line),
+            "Unrecognized option 'stimeout'. a://-less text"
+        );
+    }
+
+    #[test]
+    fn a_signed_path_host_loses_its_whole_path() {
+        let url = "https://rr3---sn-abc.googlevideo.com/videoplayback/sig/SECRET/ip/1.2.3.4/x.m3u8";
+        assert_eq!(
+            redact_url_for_log(url),
+            "https://rr3---sn-abc.googlevideo.com/<redacted>"
+        );
+        // Other hosts keep their path; only the query goes.
+        assert_eq!(
+            redact_url_for_log("https://cdn.example/live/index.m3u8?sig=1"),
+            "https://cdn.example/live/index.m3u8?<redacted>"
+        );
+    }
 
     #[test]
     fn redacts_rtsp_userinfo() {
@@ -237,7 +343,11 @@ mod tests {
         ]);
         let logged = command_for_log(&cmd);
         assert!(!logged.contains("SECRET"), "{logged}");
-        assert!(logged.contains("https://rr1.googlevideo.com/videoplayback?<redacted>"));
+        // googlevideo also signs in the path, so the whole path goes.
+        assert!(
+            logged.contains("https://rr1.googlevideo.com/<redacted>"),
+            "{logged}"
+        );
     }
 
     #[test]

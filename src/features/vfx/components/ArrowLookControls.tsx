@@ -104,6 +104,16 @@ export function ArrowLookControls({
               type="button"
               onClick={() => onDashed(value)}
               aria-pressed={dashed === value}
+              aria-label={t(
+                value
+                  ? 'telestration.vfx.arrowStrokeDashed'
+                  : 'telestration.vfx.arrowStrokeSolid'
+              )}
+              title={t(
+                value
+                  ? 'telestration.vfx.arrowStrokeDashed'
+                  : 'telestration.vfx.arrowStrokeSolid'
+              )}
               className={cn(
                 'flex h-8 items-center justify-center rounded border transition-colors',
                 dashed === value ? activeCls : idleCls

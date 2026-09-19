@@ -7,6 +7,7 @@ import {
   pitchKeyAlpha,
   playerCaptureRect,
   sharpenPlayerForeground,
+  primePlayerCutouts,
 } from './playerCutout'
 
 describe('pitchKeyAlpha', () => {
@@ -183,5 +184,57 @@ describe('createMovePlayerDraft', () => {
       { status: 'no-player' }
     )
     expect(capture).not.toHaveBeenCalled()
+  })
+})
+
+describe('primePlayerCutouts', () => {
+  /** An <img> whose decode the test fails by hand, as a truncated PNG does. */
+  function stubFailingImages() {
+    const created: (HTMLImageElement & { fail: () => void })[] = []
+    function StubImage() {
+      const img = document.createElement('img') as HTMLImageElement & {
+        fail: () => void
+      }
+      let complete = false
+      Object.defineProperty(img, 'complete', { get: () => complete })
+      Object.defineProperty(img, 'naturalWidth', { get: () => 0 })
+      img.fail = () => {
+        complete = true
+        img.dispatchEvent(new Event('error'))
+      }
+      created.push(img)
+      return img
+    }
+    vi.stubGlobal('Image', StubImage)
+    return created
+  }
+
+  it('does not hang on a cutout whose decode already failed', async () => {
+    // The first prime (on clip open) rejected and left the failed image in
+    // the cache; the export's prime then waited for events that never come.
+    const created = stubFailingImages()
+    const effect = { cutoutDataUrl: 'data:image/png;base64,broken-a' }
+
+    const first = primePlayerCutouts([effect])
+    created[0]?.fail()
+    await expect(first).rejects.toThrow('cutout decode failed')
+
+    const second = primePlayerCutouts([effect])
+    expect(created).toHaveLength(2)
+    created[1]?.fail()
+    await expect(second).rejects.toThrow('cutout decode failed')
+    vi.unstubAllGlobals()
+  })
+
+  it('stops waiting as soon as the export is cancelled', async () => {
+    stubFailingImages()
+    const controller = new AbortController()
+    const pending = primePlayerCutouts(
+      [{ cutoutDataUrl: 'data:image/png;base64,slow-b' }],
+      controller.signal
+    )
+    controller.abort(new Error('cancelled'))
+    await expect(pending).rejects.toThrow('cancelled')
+    vi.unstubAllGlobals()
   })
 })

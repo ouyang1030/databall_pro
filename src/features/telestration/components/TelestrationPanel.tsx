@@ -26,13 +26,14 @@ import { ClipsList } from './ClipsList'
 import { useDetectionFrames } from '@/features/vfx/hooks/useDetectionFrames'
 import { useVfxPersistence } from '@/features/vfx/hooks/useVfxPersistence'
 import { useStaleTrackBindings } from '@/features/vfx/hooks/useStaleTrackBindings'
-import { useVfxToolStore } from '@/features/vfx/store/vfxToolStore'
+import { useVfxToolStore } from '@/shared/stores/vfxToolStore'
 import {
   colorWithAlpha,
   makeArrowFromPreview,
   useVfxStore,
-} from '@/features/vfx/store/vfxStore'
+} from '@/shared/stores/vfxStore'
 import { interpolateArrowAt } from '@/features/vfx/lib/interpolation'
+import { GROUND_EFFECT_KINDS } from '@/features/vfx/lib/effectLayer'
 import { arrowMidHandle } from '@/features/vfx/tools/arrowTool'
 import { widthToShaftM } from '@/features/vfx/lib/arrowStyle'
 import {
@@ -153,7 +154,7 @@ import {
   snapPointToVisiblePlayerFeet,
 } from '@/features/vfx/lib/trackAnchor'
 import { toggleTimerAt } from '@/features/vfx/lib/timerTime'
-import { resolveVfxPersistenceRoot } from '../lib/persistenceRoot'
+import { resolvePersistenceRoot } from '../lib/persistenceRoot'
 import { findCrossedHold } from '@/features/vfx/lib/holdPlayback'
 import {
   holdClockDelayMs,
@@ -215,22 +216,6 @@ interface BurnInProgressEvent {
   phase: 'ffmpeg'
   progress: number
 }
-
-/**
- * Effect kinds that lie ON the pitch and should be occluded by players / the
- * ball (drawn before the occlusion punch). The rest — text, magnifier,
- * man-mark halos, and the lob arc (which flies above the players) — are
- * floating annotations drawn on top, after the punch.
- */
-const GROUND_EFFECT_KINDS: ReadonlySet<VfxEffect['kind']> = new Set([
-  'arrow',
-  'freeForm',
-  'zone',
-  'spotlight',
-  'linkedRings',
-  'formationArea',
-  'visionCone',
-])
 
 /**
  * Standalone Telestration window panel.
@@ -295,7 +280,7 @@ export function TelestrationPanel() {
   }, [])
 
   const effectiveDir = activeDir ?? projectDir
-  const persistenceProjectDir = resolveVfxPersistenceRoot(projectDir, activeDir)
+  const persistenceProjectDir = resolvePersistenceRoot(projectDir, activeDir)
 
   // Clear the selected clip and bookmarks whenever the folder changes so that
   // a clip from folder A is never left playing when the user switches to B.
@@ -316,6 +301,9 @@ export function TelestrationPanel() {
     swapTarget: proxySwapTarget,
   } = useProxySource(persistenceProjectDir, selectedClip?.path ?? null)
   const sourceDimsRef = useRef<{ width: number; height: number } | null>(null)
+  /** The calibration the last live frame was drawn with, so a click is tested
+   *  against the geometry that is on screen (see `currentHitTestContext`). */
+  const lastDrawnCalibrationRef = useRef<FieldCalibration | null>(null)
   sourceDimsRef.current = proxySourceDims
 
   // Per-frame PTS index for frame-accurate stepping. Built from the original
@@ -1396,12 +1384,20 @@ export function TelestrationPanel() {
     )
   }
 
+  // Everything that decides where an effect is drawn on the current frame —
+  // the hit-test resolves effects through it, so a click lands on what is on
+  // screen: followed players, projected grass-locked shapes.
   const currentHitTestContext = () => {
-    const timeSec = overlayHandleRef.current?.video?.currentTime ?? 0
+    const video = overlayHandleRef.current?.video ?? null
+    const timeSec = video?.currentTime ?? 0
     return {
       detections: drawStateRef.current.getFrameAt(timeSec)?.detections ?? [],
       trackAnchorAt: (trackId: number) =>
         drawStateRef.current.getTrackAnchorAt(timeSec, trackId),
+      calibration: lastDrawnCalibrationRef.current,
+      source: sourceDimsRef.current,
+      video,
+      currentMs: timeSec * 1000,
     }
   }
 
@@ -1497,6 +1493,7 @@ export function TelestrationPanel() {
           }
         }
       }
+      if (!presCtx) lastDrawnCalibrationRef.current = frameCalib
 
       // Calibration overlay sits BENEATH the player visualizations so
       // halos/boxes paint on top of the pitch lines — same visual stack
@@ -3436,7 +3433,8 @@ export function TelestrationPanel() {
       await primePlayerCutouts(
         exportEffects.filter(
           (effect): effect is MovePlayerEffect => effect.kind === 'movePlayer'
-        )
+        ),
+        abortController.signal
       )
       if (exportHasMagnifier) {
         sourceFrames = new BurnInSourceFrameController({
@@ -3599,13 +3597,21 @@ export function TelestrationPanel() {
           return
         }
         video.pause()
+        // The static snapshot joins a freeze hold, so it needs the displayed
+        // frame's PTS (or that frame's existing hold), like every other
+        // draw-while-paused commit — raw `currentTime` can sit inside the frame
+        // and export would then freeze a different one.
         useVfxStore
           .getState()
           .setManMarkTracking(
             selectedEffect.id,
             false,
             { defenderCenter, attackerCenter },
-            sourceMs
+            holdSourceMsForDisplayedFrame(
+              useVfxStore.getState().holds,
+              frameIndexRef.current,
+              sourceMs
+            )
           )
       } else {
         useVfxStore.getState().setManMarkTracking(

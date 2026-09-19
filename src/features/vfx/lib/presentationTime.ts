@@ -107,9 +107,32 @@ export function sourceToPres(
   return t + inserted
 }
 
-/** Tolerance for matching a paused `video.currentTime` to a hold's frame.
- *  Both sides are snapped to frame PTS, but currentTime round-trips through
- *  float seconds; half a 30 fps frame absorbs that. */
+/**
+ * Bounds on a freeze hold's duration.
+ *
+ * Nothing bounded it: any positive number reached the store and the saved
+ * blob. A tiny one is a flicker, not a freeze; a huge one overflowed the
+ * preview's resume timer (browsers fire a `setTimeout` beyond 2^31 − 1 ms at
+ * once, ending the hold instantly) and was refused by the burn-in export.
+ * The minimum matches the duration field's step; ten minutes is far past any
+ * explanation a freeze is for, and far inside both limits.
+ */
+export const MIN_HOLD_DURATION_MS = 500
+export const MAX_HOLD_DURATION_MS = 10 * 60 * 1000
+
+/** A positive `ms` brought inside the hold-duration bounds; null for zero,
+ *  negatives and non-numbers, which are refused rather than rounded up. */
+export function clampHoldDurationMs(ms: number): number | null {
+  if (!Number.isFinite(ms) || ms <= 0) return null
+  return Math.min(MAX_HOLD_DURATION_MS, Math.max(MIN_HOLD_DURATION_MS, ms))
+}
+
+/** Tolerance for matching a paused `video.currentTime` to a hold's frame
+ *  before the exact PTS index has loaded — the only case that still compares
+ *  milliseconds (`holdAtDisplayedFrame`). About half a 24 fps frame. It is
+ *  more than a whole frame at 50/60 fps, so nothing that decides which hold a
+ *  new drawing joins may use it: the store matches exactly
+ *  (`vfxStore.holdForFrame`). */
 export const HOLD_FRAME_TOLERANCE_MS = 24
 
 /** The hold whose frozen frame is at `sourceMs` (within tolerance), if any. */

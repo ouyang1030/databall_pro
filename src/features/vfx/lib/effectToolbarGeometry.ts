@@ -2,7 +2,7 @@ import type { VideoOverlayDimensions } from '../components/VideoOverlay'
 import { resolveManMarkPlayer } from '../drawers/drawManMark'
 import { resolveRingNodes } from '../drawers/drawLinkedRings'
 import { resolveZoneVertices } from '../drawers/drawZone'
-import type { DrawContext } from '../drawers/types'
+import type { GeometryContext } from '../drawers/types'
 import type { VfxEffect } from '../types'
 import { effectBoundsPx } from './moveEffect'
 
@@ -20,7 +20,7 @@ const BAR_HEIGHT_PX = 32
  */
 export function resolveEffectForToolbar(
   effect: VfxEffect,
-  dctx: DrawContext
+  dctx: GeometryContext
 ): VfxEffect | null {
   if (effect.kind === 'zone') {
     const resolved = resolveZoneVertices(effect, dctx)

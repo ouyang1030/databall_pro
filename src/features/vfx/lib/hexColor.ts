@@ -2,19 +2,21 @@
  * Hex colour helpers shared by drawers and the store.
  *
  * Lives in `lib/` (not `drawers/`) so non-drawer code can use the same
- * parsing without an awkward import direction.  Handles both
- * `#rgb` and `#rrggbb`; non-hex inputs (e.g. already-rgba strings,
+ * parsing without an awkward import direction.  Handles every form the
+ * effect schema accepts — `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, and
+ * `rgb()` / `rgba()` with comma or space separators; other inputs (e.g. already-rgba strings,
  * named colours) flow through unchanged so callers can pipe arbitrary
  * CSS colour strings without sniffing.
  */
 
-/** Parse a CSS hex literal into 8-bit RGB components, or null if not hex. */
+/** Parse a CSS hex literal into 8-bit RGB components, or null if not hex.
+ *  A 4- or 8-digit literal's alpha is ignored: callers apply their own. */
 export function parseHex(color: string): [number, number, number] | null {
-  const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(color.trim())
+  const m = /^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(color.trim())
   if (!m) return null
   const raw = m[1] ?? ''
   const hex =
-    raw.length === 3
+    raw.length <= 4
       ? raw
           .split('')
           .map(c => c + c)
@@ -45,7 +47,9 @@ export function colorWithAlpha(color: string, alpha: number): string {
 export function parseRgb(color: string): [number, number, number] | null {
   const hex = parseHex(color)
   if (hex) return hex
-  const m = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i.exec(color.trim())
+  const m = /^rgba?\(\s*(\d+)\s*[,\s]\s*(\d+)\s*[,\s]\s*(\d+)/i.exec(
+    color.trim()
+  )
   if (!m) return null
   return [Number(m[1]), Number(m[2]), Number(m[3])]
 }
@@ -69,7 +73,7 @@ export function withAlpha(color: string, alpha: number): string {
  * a dark translucent grey so callers always get a stroke that reads.
  */
 export function darkenHex(color: string, factor = 0.55): string {
-  const rgb = parseHex(color)
+  const rgb = parseRgb(color)
   if (!rgb) return 'rgba(0, 0, 0, 0.55)'
   const dim = (n: number) => Math.max(0, Math.min(255, Math.floor(n * factor)))
   return `rgb(${dim(rgb[0])}, ${dim(rgb[1])}, ${dim(rgb[2])})`

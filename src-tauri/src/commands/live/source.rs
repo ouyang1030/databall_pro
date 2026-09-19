@@ -9,6 +9,44 @@ use std::process::Command;
 use crate::commands::video::get_ytdlp_path;
 use crate::error::{AppError, AppResult};
 
+/// Validate that `url` is parseable and uses a streaming-protocol scheme we
+/// actually want to hand to FFmpeg — the one allowlist for every way a network
+/// URL reaches it: the capture, the preview and the Web Player.
+///
+/// This is the critical trust boundary for the Web Player flow: the helper
+/// browser loads an arbitrary external page, and *any* script on that page
+/// can invoke `report_detected_stream` via the Tauri IPC bridge. Without
+/// this allowlist a hostile page (or a compromised legitimate one) could
+/// hand us `file:///etc/passwd`, `concat:`, `gopher://10.0.0.1:25/...`, or
+/// any other URI that FFmpeg's avio layer happens to understand — turning
+/// a screen-capture utility into an SSRF / local-file-read primitive. The
+/// capture command checks it again because it is an IPC entry point of its
+/// own.
+///
+/// The allowlist is exactly the schemes `build_network_input_args` knows how
+/// to set up and the bundled FFmpeg can open: `http`/`https` through the avio
+/// HTTP demuxer (HLS, DASH, MJPEG); `rtsp(s)` through the RTSP branch;
+/// `rtmp(s)` through the avio reconnect machinery. `srt` used to be listed,
+/// but the bundled FFmpeg is built without libsrt and answers every `srt://`
+/// URL with "Protocol not found". Adding a scheme here means teaching
+/// `build_network_input_args` — and the FFmpeg build — first.
+pub(crate) fn validate_stream_url(url: &str) -> AppResult<()> {
+    let parsed: url::Url = url
+        .trim()
+        .parse()
+        .map_err(|e| AppError::Validation(format!("invalid stream URL: {e}")))?;
+    if !matches!(
+        parsed.scheme(),
+        "http" | "https" | "rtsp" | "rtsps" | "rtmp" | "rtmps"
+    ) {
+        return Err(AppError::Validation(format!(
+            "rejected stream scheme '{}': only http/https/rtsp/rtmp are allowed",
+            parsed.scheme()
+        )));
+    }
+    Ok(())
+}
+
 pub(super) fn is_hls_playlist_url(url_str: &str) -> bool {
     if let Ok(parsed) = url::Url::parse(url_str) {
         if parsed.scheme() == "http" || parsed.scheme() == "https" {

@@ -40,9 +40,12 @@ export function drawCalibrationHandles(
   if (!sourceSize.width || !sourceSize.height) return
   const sx = dims.width / sourceSize.width
   const sy = dims.height / sourceSize.height
-  const r = Math.max(3.5, 4.5 * dims.dpr)
+  // CSS pixels: the context is already scaled by devicePixelRatio
+  // (VideoOverlay's setTransform), so multiplying by it again drew handles,
+  // lines and labels twice as large on a Retina display.
+  const r = 4.5
 
-  const fontPx = Math.max(10, 11 * dims.dpr)
+  const fontPx = 11
   ctx.save()
   ctx.font = `${fontPx}px ui-sans-serif, system-ui, sans-serif`
   ctx.textBaseline = 'middle'
@@ -68,7 +71,7 @@ export function drawCalibrationHandles(
     // Soft drop shadow so handles lift off the busy background.
     ctx.save()
     ctx.shadowColor = 'rgba(0, 0, 0, 0.5)'
-    ctx.shadowBlur = active ? 4 * dims.dpr : 2 * dims.dpr
+    ctx.shadowBlur = active ? 4 : 2
 
     // Dark fill + bright ring (lighter + thinner than before for a cleaner,
     // smaller target that doesn't dominate the pitch).
@@ -77,7 +80,7 @@ export function drawCalibrationHandles(
     ctx.fillStyle = 'rgba(15, 15, 15, 0.7)'
     ctx.fill()
     ctx.shadowBlur = 0
-    ctx.lineWidth = Math.max(1, dims.dpr * (active ? 1.6 : 1.1))
+    ctx.lineWidth = active ? 1.6 : 1.1
     ctx.strokeStyle = ringColor
     // Untouched auto points read dimmer so corrected ones stand out.
     ctx.globalAlpha = !active && !h.manual ? 0.55 : 1
@@ -86,16 +89,16 @@ export function drawCalibrationHandles(
 
     // Center pip for precise targeting.
     ctx.beginPath()
-    ctx.arc(cx, cy, Math.max(0.75, dims.dpr * 0.8), 0, Math.PI * 2)
+    ctx.arc(cx, cy, 0.8, 0, Math.PI * 2)
     ctx.fillStyle = ringColor
     ctx.fill()
 
     // Label only for the armed / hovered handle (declutter): a dark pill so it
     // reads over grass and lines.
     if (h.label && active) {
-      const tx = cx + radius + 4 * dims.dpr
+      const tx = cx + radius + 4
       const ty = cy - radius
-      const padX = 3 * dims.dpr
+      const padX = 3
       const w = ctx.measureText(h.label).width
       ctx.fillStyle = 'rgba(10, 10, 10, 0.82)'
       ctx.beginPath()
@@ -103,7 +106,7 @@ export function drawCalibrationHandles(
       const pillY = ty - fontPx / 2 - padX
       const pillW = w + padX * 2
       const pillH = fontPx + padX * 2
-      const rr = Math.min(pillH / 2, 4 * dims.dpr)
+      const rr = Math.min(pillH / 2, 4)
       ctx.roundRect(pillX, pillY, pillW, pillH, rr)
       ctx.fill()
       ctx.fillStyle = ringColor

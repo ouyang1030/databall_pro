@@ -1,6 +1,10 @@
 import { ArrowUpRight } from 'lucide-react'
 
-import { drawArrow, resolveArrowLook } from '../drawers/drawArrow'
+import {
+  arrowPathPointPx,
+  drawArrow,
+  resolveArrowLook,
+} from '../drawers/drawArrow'
 import { interpolateArrowAt } from '../lib/interpolation'
 import { pointToSegmentDistance, toPixel } from '../lib/hitTest'
 import type { ArrowEffect, Vec2Norm } from '../types'
@@ -32,6 +36,9 @@ export function arrowMidHandle(
   ]
 }
 
+/** Straight segments the rendered centreline is split into for hit-testing. */
+const ARROW_HIT_SAMPLES = 24
+
 export const arrowTool: VfxToolDescriptor<ArrowEffect> = {
   kind: 'arrow',
   toolMode: 'arrow',
@@ -42,29 +49,27 @@ export const arrowTool: VfxToolDescriptor<ArrowEffect> = {
   draw: drawArrow,
 
   hitTest(effect, point, dims, opts) {
-    // Animated arrows hit-test against the interpolated geometry so the
-    // click target tracks what the user sees at currentMs.  But hitTest
-    // doesn't know currentMs — use the static start/end as a reasonable
-    // approximation for now (the Select-tool flow already handles
-    // endpoint-drag using a fresh interpolation read).  Distance is
-    // computed in CSS pixels so `hitToleranceCSS` is honoured in both
-    // axes equally; see comment on `hitTestEffects`.  A curved arrow is
-    // additionally hit near its control point so the bowed shaft stays
-    // clickable away from the chord.
-    if (
-      pointToSegmentDistance(
-        toPixel(point, dims),
-        toPixel(effect.start, dims),
-        toPixel(effect.end, dims)
-      ) < opts.hitToleranceCSS
-    ) {
-      return true
+    // Tested along the centreline the drawer renders — the bowed curve, the
+    // wave — sampled finely enough that no stretch of it is out of reach.
+    // A keyframed arrow arrives already at its pose for this frame
+    // (`resolveDrawnGeometry`). Distance is in CSS pixels so
+    // `hitToleranceCSS` is honoured equally in both axes. The chord and the
+    // control point alone missed the middle of a strongly bent curve.
+    const p = toPixel(point, dims)
+    const reach = opts.hitToleranceCSS + effect.width / 2
+    let previous = arrowPathPointPx(effect, dims, 0)
+    if (!previous) {
+      // A sub-pixel arrow has no path; treat it as a point.
+      const [sx, sy] = toPixel(effect.start, dims)
+      return Math.hypot(p[0] - sx, p[1] - sy) < reach
     }
-    const { mid } = resolveArrowLook(effect)
-    if (!mid) return false
-    const [px, py] = toPixel(point, dims)
-    const [mx, my] = toPixel(mid, dims)
-    return Math.hypot(px - mx, py - my) < opts.hitToleranceCSS * 1.5
+    for (let i = 1; i <= ARROW_HIT_SAMPLES; i++) {
+      const next = arrowPathPointPx(effect, dims, i / ARROW_HIT_SAMPLES)
+      if (!next) continue
+      if (pointToSegmentDistance(p, previous, next) < reach) return true
+      previous = next
+    }
+    return false
   },
 
   drawSelection(ctx, effect, dctx) {

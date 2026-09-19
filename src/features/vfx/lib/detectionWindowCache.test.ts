@@ -52,3 +52,22 @@ describe('DetectionWindowCache', () => {
     expect(cache.mergeLive(frame(99, 180_000))).toBe(false)
   })
 })
+
+describe('DetectionWindowCache.frames is rebuilt only when frames change', () => {
+  it('returns the same array until a window is put, evicted or cleared', () => {
+    const cache = new DetectionWindowCache<{ frameIdx: number; tsMs: number }>()
+    cache.activate(0)
+    cache.put(0, [{ frameIdx: 1, tsMs: 40 }])
+    const first = cache.frames()
+    expect(cache.frames()).toBe(first)
+    cache.put(0, [
+      { frameIdx: 1, tsMs: 40 },
+      { frameIdx: 2, tsMs: 80 },
+    ])
+    const second = cache.frames()
+    expect(second).not.toBe(first)
+    expect(second.map(f => f.frameIdx)).toEqual([1, 2])
+    cache.clear()
+    expect(cache.frames()).toEqual([])
+  })
+})

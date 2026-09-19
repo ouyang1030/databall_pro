@@ -3,6 +3,23 @@ name: 'Build FFmpeg 9 release artifacts'
 on:
   workflow_call:
   workflow_dispatch:
+  # Tag runs can restore the default branch's cache but never another tag's,
+  # so main has to hold a fresh entry before a tag is pushed. Rebuild it
+  # whenever an input to the cache key below lands on main. tauri.conf.json is
+  # deliberately absent: every release commit bumps its version, and pushing
+  # that commit with its tag would build twice. Its one key input,
+  # minimumSystemVersion, rarely changes; rerun manually on main when it does.
+  push:
+    branches: [main]
+    paths:
+      - config/ffmpeg-release-policy.json
+      - config/ffmpeg-devel.asc
+      - config/FFMPEG_THIRD_PARTY_NOTICES.md
+      - scripts/build-ffmpeg-release.sh
+      - scripts/ffmpeg-static-pkg-config.sh
+      - scripts/verify-ffmpeg.mjs
+      - scripts/ffmpeg-checksum.mjs
+      - .github/workflows/build-ffmpeg.yml
 
 permissions:
   contents: read
@@ -12,7 +29,12 @@ env:
   RUST_BACKTRACE: 1
 
 jobs:
+  # A gate for releases. On a push to main ci.yml already runs these tests on
+  # the same commit, and that run only has to warm the cache. Match the ref,
+  # not just the event: a called workflow inherits its caller's event, so a
+  # release started by a tag push also sees `push` here.
   frontend-tests:
+    if: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main') }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -49,6 +71,22 @@ jobs:
           node-version-file: '.nvmrc'
           cache: 'npm'
 
+      # Application version changes must not invalidate the sidecar cache.
+      - name: Read FFmpeg platform build settings
+        id: settings
+        shell: bash
+        run: |
+          node -e "const fs=require('node:fs'); const c=require('./src-tauri/tauri.conf.json'); fs.appendFileSync(process.env.GITHUB_OUTPUT, 'macos-minimum=' + c.bundle.macOS.minimumSystemVersion + '\n')"
+
+      # Cache the unsigned package AND exact corresponding sources. No prefix
+      # restore: changes to any build/audit input require a fresh build.
+      - name: Restore verified FFmpeg package and sources
+        id: ffmpeg-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/ffmpeg-artifact
+          key: ffmpeg-v1-${{ matrix.platform }}-${{ matrix.host }}-${{ steps.settings.outputs.macos-minimum }}-${{ hashFiles('config/ffmpeg-release-policy.json', 'config/ffmpeg-devel.asc', 'config/FFMPEG_THIRD_PARTY_NOTICES.md', 'scripts/build-ffmpeg-release.sh', 'scripts/ffmpeg-static-pkg-config.sh', 'scripts/verify-ffmpeg.mjs', 'scripts/ffmpeg-checksum.mjs', '.github/workflows/build-ffmpeg.yml') }}
+
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
 
@@ -58,7 +96,7 @@ jobs:
           workspaces: './src-tauri -> target'
 
       - name: Install macOS build dependencies
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && steps.ffmpeg-cache.outputs.cache-hit != 'true'
         run: brew install gnupg nasm pkg-config
 
       - name: Install Linux build and Tauri dependencies
@@ -87,7 +125,7 @@ jobs:
         run: npm ci
 
       - name: Build FFmpeg on macOS or Linux
-        if: runner.os != 'Windows'
+        if: runner.os != 'Windows' && steps.ffmpeg-cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
           scripts/build-ffmpeg-release.sh \
@@ -96,13 +134,46 @@ jobs:
             '${{ runner.temp }}/ffmpeg-artifact'
 
       - name: Build FFmpeg on Windows
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && steps.ffmpeg-cache.outputs.cache-hit != 'true'
         shell: msys2 {0}
         run: |
           scripts/build-ffmpeg-release.sh \
             '${{ matrix.host }}' \
             '${{ runner.temp }}/ffmpeg-build' \
             '${{ runner.temp }}/ffmpeg-artifact'
+
+      # The key says which inputs produced the entry, not what it holds. Record
+      # the package digest when it is built and hold every restore to it, so a
+      # truncated or swapped entry fails here instead of being reverified for
+      # capabilities only and then signed.
+      - name: Record FFmpeg package checksum
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          node scripts/ffmpeg-checksum.mjs --mode record \
+            --artifact '${{ runner.temp }}/ffmpeg-artifact' \
+            --binary '${{ matrix.binary }}'
+
+      - name: Verify restored FFmpeg package checksum
+        if: steps.ffmpeg-cache.outputs.cache-hit == 'true'
+        shell: bash
+        run: |
+          node scripts/ffmpeg-checksum.mjs --mode check \
+            --artifact '${{ runner.temp }}/ffmpeg-artifact' \
+            --binary '${{ matrix.binary }}'
+
+      - name: Reverify FFmpeg package on macOS or Linux
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          chmod +x '${{ runner.temp }}/ffmpeg-artifact/package/${{ matrix.binary }}'
+          npm run verify:ffmpeg -- --path '${{ runner.temp }}/ffmpeg-artifact/package/${{ matrix.binary }}'
+
+      - name: Reverify FFmpeg package on Windows
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: |
+          npm run verify:ffmpeg -- --path '${{ runner.temp }}/ffmpeg-artifact/package/${{ matrix.binary }}'
 
       # The verified artifact is already packaged under ffmpeg-artifact, so the
       # build tree is dead weight while cargo links a debug Tauri binary on the

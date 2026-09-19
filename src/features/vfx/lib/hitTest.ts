@@ -1,13 +1,13 @@
 import type { Vec2Norm, VfxEffect } from '../types'
 import type { VideoOverlayDimensions } from '../components/VideoOverlay'
 import type { TextBbox } from '../drawers/drawText'
-import type { DrawContext } from '../drawers/types'
+import type { GeometryContext } from '../drawers/types'
 import { toolFor } from '../tools'
+import { resolveDrawnGeometry } from './drawnGeometry'
+import { effectsInPaintOrder } from './effectLayer'
 
-export type RuntimeHitTestContext = Pick<
-  DrawContext,
-  'detections' | 'trackAnchorAt'
->
+/** What decides where effects are on this frame; `dims` comes separately. */
+export type RuntimeHitTestContext = Partial<Omit<GeometryContext, 'dims'>>
 
 /**
  * Convert a normalized point to absolute CSS pixels.  Hit-test logic
@@ -63,8 +63,9 @@ export function pointInPolygon(
 
 /**
  * Find the top-most effect under `point` (normalized [0,1]), or null if no
- * hit. Top-most = last in array, since effects render in array order with
- * later ones on top.
+ * hit. Top-most means last in paint order (`effectsInPaintOrder`), and each
+ * effect is tested where it is drawn on this frame (`resolveDrawnGeometry`),
+ * not where it is stored. The returned effect is the stored one.
  *
  * `textBboxes` carries the pixel-space text/timer rectangles populated during
  * the latest draw frame (both need `measureText` to size correctly, so we can't
@@ -88,9 +89,21 @@ export function hitTestEffects(
   // to apples.
   const [px, py] = toPixel(point, dims)
   const opts = { hitToleranceCSS, ...runtime }
+  const geometry: GeometryContext = {
+    dims,
+    detections: runtime?.detections ?? [],
+    trackAnchorAt: runtime?.trackAnchorAt,
+    calibration: runtime?.calibration ?? null,
+    source: runtime?.source ?? null,
+    video: runtime?.video ?? null,
+    currentMs: runtime?.currentMs,
+  }
+  const ordered = effectsInPaintOrder(effects)
 
-  for (let i = effects.length - 1; i >= 0; i--) {
-    const effect = effects[i]
+  for (let i = ordered.length - 1; i >= 0; i--) {
+    const stored = ordered[i]
+    if (!stored) continue
+    const effect = resolveDrawnGeometry(stored, geometry)
     if (!effect) continue
     // Text and timer geometry are measured during the draw pass rather than
     // stored on the effect, so both use the latest pixel-space bbox.
@@ -105,12 +118,12 @@ export function hitTestEffects(
         py >= bbox.y &&
         py <= bbox.y + bbox.h
       ) {
-        return effect
+        return stored
       }
       continue
     }
     if (toolFor(effect).hitTest(effect, point, dims, opts)) {
-      return effect
+      return stored
     }
   }
   return null

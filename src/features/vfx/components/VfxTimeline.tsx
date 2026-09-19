@@ -1,10 +1,4 @@
-import {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Sparkles, ZoomIn, ZoomOut } from 'lucide-react'
 
@@ -16,8 +10,8 @@ import {
 } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 import type { FrameIndex } from '@/lib/bindings'
-import { useVfxStore } from '../store/vfxStore'
-import { useVfxToolStore } from '../store/vfxToolStore'
+import { useVfxStore } from '@/shared/stores/vfxStore'
+import { useVfxToolStore } from '@/shared/stores/vfxToolStore'
 import { cachedThumbnail, captureThumbnail } from '../lib/frameThumbnail'
 import { adjacentFrameTime } from '../lib/frameNav'
 import type { FieldPosition } from '../lib/fieldPosition'
@@ -109,8 +103,13 @@ function isZoomWheel(event: WheelEvent): boolean {
 
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false
+  // Widgets that use the arrow keys themselves — including this panel's own
+  // tabs — keep them; stepping the video from there also paused it.
   return Boolean(
-    target.closest('input, textarea, select, [contenteditable="true"]')
+    target.closest(
+      'input, textarea, select, [contenteditable="true"], [role="tab"], ' +
+        '[role="menuitem"], [role="slider"], [role="radio"], [role="option"]'
+    )
   )
 }
 
@@ -165,10 +164,7 @@ export function VfxTimeline({
   const currentTimeSec = useVideoTimeSec(video)
   const holds = useVfxStore(state => state.holds)
   const [zoomPxPerSec, setZoomPxPerSec] = useState(20)
-  const dotGroups = useMemo(
-    () => buildDrawingDotGroups(effects, holds),
-    [effects, holds]
-  )
+  const dotGroups = buildDrawingDotGroups(effects, holds)
   const currentMs = currentTimeSec * 1000
   const previousDot = [...dotGroups]
     .reverse()
@@ -210,33 +206,57 @@ export function VfxTimeline({
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [video, frameIndex])
 
+  // The playhead follows the video every frame while it plays, and is placed
+  // once on each pause, seek or load. It used to run at 60 Hz regardless,
+  // redrawing an unchanged position for as long as the video sat paused —
+  // which is most of the time in an annotation tool.
   useEffect(() => {
     if (!video) return
     let rafId = 0
-    const tick = () => {
+    const place = () => {
       const node = playheadRef.current
       const duration = Number.isFinite(video.duration) ? video.duration : 0
       if (node && duration > 0) {
         const time = Math.max(0, Math.min(duration, video.currentTime))
         node.style.left = `${time * zoomPxPerSec}px`
       }
-      rafId = requestAnimationFrame(tick)
     }
-    rafId = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(rafId)
+    const tick = () => {
+      place()
+      rafId = video.paused ? 0 : requestAnimationFrame(tick)
+    }
+    const start = () => {
+      if (rafId === 0) rafId = requestAnimationFrame(tick)
+    }
+    const placeOnce = () => {
+      place()
+      if (!video.paused) start()
+    }
+    const events = ['play', 'playing'] as const
+    const settles = [
+      'pause',
+      'seeked',
+      'loadedmetadata',
+      'durationchange',
+    ] as const
+    for (const name of events) video.addEventListener(name, start)
+    for (const name of settles) video.addEventListener(name, placeOnce)
+    placeOnce()
+    return () => {
+      cancelAnimationFrame(rafId)
+      for (const name of events) video.removeEventListener(name, start)
+      for (const name of settles) video.removeEventListener(name, placeOnce)
+    }
   }, [video, zoomPxPerSec])
 
-  const tickMarks = useMemo(() => {
-    if (!durationMs || durationMs <= 0)
-      return [] as { ms: number; label: string }[]
+  const tickMarks: { ms: number; label: string }[] = []
+  if (durationMs && durationMs > 0) {
     const durSec = durationMs / 1000
     const intervalSec = pickTickIntervalSec(zoomPxPerSec)
-    const marks: { ms: number; label: string }[] = []
     for (let s = 0; s <= durSec; s += intervalSec) {
-      marks.push({ ms: s * 1000, label: formatTimecode(s) })
+      tickMarks.push({ ms: s * 1000, label: formatTimecode(s) })
     }
-    return marks
-  }, [durationMs, zoomPxPerSec])
+  }
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-workspace text-foreground">
@@ -257,7 +277,7 @@ export function VfxTimeline({
               label={t('telestration.timeline.tabs.aiTracking')}
             />
           </TabsList>
-          <div className="ml-auto flex items-center gap-0 font-mono text-xs tabular-nums text-foreground-subtle">
+          <div className="ms-auto flex items-center gap-0 font-mono text-xs tabular-nums text-foreground-subtle">
             <button
               type="button"
               onClick={() => jumpToDot(previousDot)}
@@ -274,7 +294,7 @@ export function VfxTimeline({
               disabled={!nextDot}
               title={t('telestration.timeline.nextDrawing')}
               aria-label={t('telestration.timeline.nextDrawing')}
-              className="mr-1 inline-flex h-7 w-7 items-center justify-center rounded text-foreground hover:bg-panel-hover hover:text-foreground active:bg-panel-active disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
+              className="me-1 inline-flex h-7 w-7 items-center justify-center rounded text-foreground hover:bg-panel-hover hover:text-foreground active:bg-panel-active disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
             >
               <DrawingMarkerJumpIcon direction="next" />
             </button>
@@ -290,7 +310,7 @@ export function VfxTimeline({
               <ZoomOut className="h-3.5 w-3.5" />
             </button>
             <span className="w-11 text-center text-[10px] text-foreground-subtle">
-              {zoomPxPerSec}px/s
+              {t('telestration.timeline.zoomLevel', { value: zoomPxPerSec })}
             </span>
             <button
               type="button"
@@ -354,7 +374,7 @@ function TimelineTab({ value, label, count, icon: Icon }: TimelineTabProps) {
       {Icon && <Icon className="h-3 w-3" />}
       <span>{label}</span>
       {typeof count === 'number' && (
-        <span className="ml-1 rounded bg-panel-raised px-1 text-[10px] tabular-nums text-foreground">
+        <span className="ms-1 rounded bg-panel-raised px-1 text-[10px] tabular-nums text-foreground">
           {count}
         </span>
       )}
@@ -512,6 +532,9 @@ function ObjectsTabBody({
     <div
       ref={scrollerRef}
       data-timeline-scroller
+      // Time runs left to right in every language; the ruler, playhead and
+      // pointer maths are physical, so the time surface is never mirrored.
+      dir="ltr"
       className={cn(
         'h-full min-h-full overflow-x-auto overflow-y-hidden',
         isPanning ? 'cursor-grabbing' : 'cursor-grab'
@@ -581,11 +604,33 @@ function ObjectsTabBody({
 
 /** Class → short label + colour for the readout. Team players get a team dot
  *  instead, so the class swatch here is only for non-team classes. */
-const CLASS_META: Record<Detection['cls'], { label: string; dot: string }> = {
-  player: { label: 'Player', dot: 'bg-foreground-subtle' },
-  goalkeeper: { label: 'GK', dot: 'bg-amber-400' },
-  referee: { label: 'Ref', dot: 'bg-yellow-500' },
-  ball: { label: 'Ball', dot: 'bg-white' },
+const CLASS_META: Record<
+  Detection['cls'],
+  {
+    labelKey:
+      | 'telestration.timeline.aiTracking.cls.player'
+      | 'telestration.timeline.aiTracking.cls.goalkeeper'
+      | 'telestration.timeline.aiTracking.cls.referee'
+      | 'telestration.timeline.aiTracking.cls.ball'
+    dot: string
+  }
+> = {
+  player: {
+    labelKey: 'telestration.timeline.aiTracking.cls.player',
+    dot: 'bg-foreground-subtle',
+  },
+  goalkeeper: {
+    labelKey: 'telestration.timeline.aiTracking.cls.goalkeeper',
+    dot: 'bg-amber-400',
+  },
+  referee: {
+    labelKey: 'telestration.timeline.aiTracking.cls.referee',
+    dot: 'bg-yellow-500',
+  },
+  ball: {
+    labelKey: 'telestration.timeline.aiTracking.cls.ball',
+    dot: 'bg-white',
+  },
 }
 
 /** Track the video playhead, coarsely — `timeupdate` (~4 Hz) plus seek events
@@ -692,11 +737,11 @@ function AiTrackingTabBody({
               <span
                 className={cn('h-2 w-2 rounded-full', CLASS_META[cls].dot)}
               />
-              {CLASS_META[cls].label} {counts[cls]}
+              {t(CLASS_META[cls].labelKey)} {counts[cls]}
             </span>
           ) : null
         )}
-        <span className="ml-auto tabular-nums">
+        <span className="ms-auto tabular-nums">
           {t('telestration.timeline.aiTracking.avgConf')}{' '}
           {(avgConf * 100).toFixed(0)}%
         </span>
@@ -708,16 +753,16 @@ function AiTrackingTabBody({
         <table className="w-full text-[11px] tabular-nums">
           <thead className="sticky top-0 bg-panel/95 text-[10px] uppercase tracking-wide text-foreground-subtle">
             <tr>
-              <th className="px-2 py-1 text-left font-medium">
+              <th className="px-2 py-1 text-start font-medium">
                 {t('telestration.timeline.aiTracking.col.id')}
               </th>
-              <th className="px-2 py-1 text-left font-medium">
+              <th className="px-2 py-1 text-start font-medium">
                 {t('telestration.timeline.aiTracking.col.type')}
               </th>
-              <th className="px-2 py-1 text-right font-medium">
+              <th className="px-2 py-1 text-end font-medium">
                 {t('telestration.timeline.aiTracking.col.conf')}
               </th>
-              <th className="px-2 py-1 text-right font-medium">
+              <th className="px-2 py-1 text-end font-medium">
                 {t('telestration.timeline.aiTracking.col.pitch')}
               </th>
             </tr>
@@ -748,6 +793,7 @@ function PlayerRow({
   det: Detection
   field: FieldPosition | null
 }) {
+  const { t } = useTranslation()
   const conf = Math.round(det.conf * 100)
   return (
     <tr className="border-t border-border/70 text-foreground">
@@ -757,12 +803,12 @@ function PlayerRow({
           <span
             className={cn('h-2 w-2 rounded-full', CLASS_META[det.cls].dot)}
           />
-          {CLASS_META[det.cls].label}
+          {t(CLASS_META[det.cls].labelKey)}
         </span>
       </td>
       <td
         className={cn(
-          'px-2 py-1 text-right',
+          'px-2 py-1 text-end',
           conf >= 70
             ? 'text-emerald-400'
             : conf >= 40
@@ -772,7 +818,7 @@ function PlayerRow({
       >
         {conf}%
       </td>
-      <td className="px-2 py-1 text-right text-muted-foreground">
+      <td className="px-2 py-1 text-end text-muted-foreground">
         {field ? `${field[0].toFixed(1)}, ${field[1].toFixed(1)}` : '—'}
       </td>
     </tr>

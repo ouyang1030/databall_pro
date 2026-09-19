@@ -21,6 +21,7 @@
 //! same code base works everywhere — at the cost of seeing only JS-initiated
 //! requests, which is what every modern HLS/DASH player uses anyway.
 
+use crate::commands::live::validate_stream_url;
 use crate::error::{AppError, AppResult};
 use serde::{Deserialize, Serialize};
 use specta::specta;
@@ -41,10 +42,10 @@ pub(crate) const STREAM_DETECTED_EVENT: &str = "web-player-stream-detected";
 pub struct StreamDetectedPayload {
     /// Absolute manifest URL (`.m3u8` or `.mpd`).
     pub url: String,
-    /// Request context the helper window can supply: `User-Agent`, `Referer`,
-    /// and any non-HttpOnly `Cookie` value. Anything HttpOnly is invisible to
-    /// JS, so cookie-walled streams still need a follow-up plumbing pass
-    /// through Tauri's cookie store — out of scope for this PR.
+    /// Request context for the stream: `User-Agent` and `Referer` from the
+    /// page, and a `Cookie` built by [`scoped_cookie_header`] — the cookies
+    /// the browser itself would send to the stream URL, HttpOnly ones
+    /// included, read from the native cookie store.
     pub headers: HashMap<String, String>,
 }
 
@@ -264,38 +265,6 @@ pub async fn close_web_player(app: AppHandle) -> AppResult<()> {
     Ok(())
 }
 
-/// Validate that `url` is parseable and uses a streaming-protocol scheme we
-/// actually want to hand to FFmpeg.
-///
-/// This is the critical trust boundary for the Web Player flow: the helper
-/// browser loads an arbitrary external page, and *any* script on that page
-/// can invoke [`report_detected_stream`] via the Tauri IPC bridge. Without
-/// this allowlist a hostile page (or a compromised legitimate one) could
-/// hand us `file:///etc/passwd`, `concat:`, `gopher://10.0.0.1:25/...`, or
-/// any other URI that FFmpeg's avio layer happens to understand — turning
-/// a screen-capture utility into an SSRF / local-file-read primitive.
-///
-/// The allowlist is exactly the schemes [`build_network_input_args`] knows
-/// how to set up: `http`/`https` go through the avio HTTP demuxer (HLS,
-/// DASH, MJPEG); `rtsp(s)` go through the RTSP branch; `rtmp(s)` and `srt`
-/// share the avio reconnect machinery. Adding more schemes here means
-/// teaching `build_network_input_args` first.
-fn validate_stream_url(url: &str) -> AppResult<()> {
-    let parsed: url::Url = url
-        .parse()
-        .map_err(|e| AppError::Validation(format!("invalid stream URL: {e}")))?;
-    if !matches!(
-        parsed.scheme(),
-        "http" | "https" | "rtsp" | "rtsps" | "rtmp" | "rtmps" | "srt"
-    ) {
-        return Err(AppError::Validation(format!(
-            "rejected stream scheme '{}': only http/https/rtsp/rtmp/srt are allowed",
-            parsed.scheme()
-        )));
-    }
-    Ok(())
-}
-
 /// Invoked from the helper browser's injected script. Re-broadcasts the
 /// manifest URL + captured headers to the main window and auto-closes the
 /// helper so the user lands back on the dialog without an extra click.
@@ -312,66 +281,42 @@ pub async fn report_detected_stream(
 ) -> AppResult<()> {
     validate_stream_url(&url)?;
 
+    // Whatever the page script put in `Cookie` is replaced, never forwarded:
+    // it is `document.cookie` of a page we do not control, addressed to a
+    // stream URL that same script chose.
+    let js_cookie = take_cookie_header(&mut headers);
     if let Some(helper) = app.get_webview_window(WEB_PLAYER_LABEL) {
-        let mut cookie_map = HashMap::new();
+        let stream_url = url::Url::parse(&url)
+            .map_err(|e| AppError::Validation(format!("invalid stream URL: {e}")))?;
+        let page_url = helper.url().ok();
+        let same_host = page_url
+            .as_ref()
+            .is_some_and(|page| same_host(page, &stream_url));
 
-        // 1. Retrieve cookies for the current webpage URL (where the user navigated/logged in)
-        if let Ok(current_url) = helper.url() {
-            log::debug!(
-                "Retrieving cookies for helper page URL: {}",
-                crate::utils::redact::redact_url_for_log(current_url.as_str())
-            );
-            if let Ok(cookies) = helper.cookies_for_url(current_url.clone()) {
-                for c in cookies {
-                    let name = c.name().to_string();
-                    let value = c.value().to_string();
-                    cookie_map.insert(name, value);
-                }
-            }
-        }
-
-        // 2. Retrieve cookies for the stream URL itself (if different)
-        if let Ok(parsed_stream_url) = url::Url::parse(&url) {
-            // A stream URL's query is where signed CDN authorisation lives.
-            log::debug!(
-                "Retrieving cookies for stream URL: {}",
-                crate::utils::redact::redact_url_for_log(&url)
-            );
-            if let Ok(cookies) = helper.cookies_for_url(parsed_stream_url) {
-                for c in cookies {
-                    let name = c.name().to_string();
-                    let value = c.value().to_string();
-                    cookie_map.insert(name, value);
-                }
-            }
-        }
-
-        // Merge existing non-HttpOnly cookies from headers (passed from JavaScript/document.cookie)
-        if let Some(js_cookie) = headers.get("Cookie") {
-            for pair in js_cookie.split(';') {
-                let parts: Vec<&str> = pair.splitn(2, '=').collect();
-                if parts.len() == 2 {
-                    let name = parts[0].trim().to_string();
-                    let value = parts[1].trim().to_string();
-                    if !name.is_empty() && !value.is_empty() {
-                        cookie_map.entry(name).or_insert(value);
-                    }
-                }
-            }
-        }
-
-        // Form the combined cookie string
-        if !cookie_map.is_empty() {
-            let cookie_str = cookie_map
-                .iter()
-                .map(|(k, v)| format!("{k}={v}"))
-                .collect::<Vec<_>>()
-                .join("; ");
+        let jar = |target: &url::Url| -> Vec<(String, String)> {
+            helper
+                .cookies_for_url(target.clone())
+                .map(|cookies| {
+                    cookies
+                        .iter()
+                        .map(|c| (c.name().to_string(), c.value().to_string()))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let stream_jar = jar(&stream_url);
+        let page_jar = match (&page_url, same_host) {
+            (Some(page), true) => jar(page),
+            _ => Vec::new(),
+        };
+        if let Some(cookie) =
+            scoped_cookie_header(same_host, &stream_jar, &page_jar, js_cookie.as_deref())
+        {
             log::info!(
-                "Injected native cookies, total length: {}",
-                cookie_str.len()
+                "Attached {} cookie(s) for the stream host (page on the same host: {same_host})",
+                cookie.split("; ").count()
             );
-            headers.insert("Cookie".to_string(), cookie_str);
+            headers.insert("Cookie".to_string(), cookie);
         }
     }
 
@@ -391,9 +336,146 @@ pub async fn report_detected_stream(
     Ok(())
 }
 
+/// Remove every `Cookie` header, whatever its case, returning the first value.
+fn take_cookie_header(headers: &mut HashMap<String, String>) -> Option<String> {
+    let keys: Vec<String> = headers
+        .keys()
+        .filter(|key| key.eq_ignore_ascii_case("cookie"))
+        .cloned()
+        .collect();
+    keys.into_iter()
+        .filter_map(|key| headers.remove(&key))
+        .next()
+}
+
+fn same_host(a: &url::Url, b: &url::Url) -> bool {
+    match (a.host_str(), b.host_str()) {
+        (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+        _ => false,
+    }
+}
+
+/// The `Cookie` header to send with the stream, or `None` for no cookies.
+///
+/// The stream URL is chosen by the page — by any script on it — so the only
+/// cookies that may go with it are those the browser would send to that URL
+/// anyway: `stream_jar`, already filtered by the cookie store on host, path,
+/// `Secure` and `Domain`. A site that shares its session with its CDN says so
+/// with `Domain=`, and those cookies are in `stream_jar`.
+///
+/// The page's own cookies — its jar, HttpOnly included, and `document.cookie`
+/// as the script reported it — join only when the stream is on the page's own
+/// host. This used to merge them unconditionally, so a script could name its
+/// own server as "the stream" and receive the user's HttpOnly session for the
+/// site they were logged into: HttpOnly bypassed, through us.
+///
+/// Stream cookies win a name clash; the order is otherwise stable.
+fn scoped_cookie_header(
+    same_host: bool,
+    stream_jar: &[(String, String)],
+    page_jar: &[(String, String)],
+    js_cookie: Option<&str>,
+) -> Option<String> {
+    let mut pairs: Vec<(String, String)> = Vec::new();
+    let mut add = |name: &str, value: &str| {
+        let name = name.trim();
+        let value = value.trim();
+        if name.is_empty() || value.is_empty() || pairs.iter().any(|(n, _)| n == name) {
+            return;
+        }
+        pairs.push((name.to_string(), value.to_string()));
+    };
+    for (name, value) in stream_jar {
+        add(name, value);
+    }
+    if same_host {
+        for (name, value) in page_jar {
+            add(name, value);
+        }
+        for pair in js_cookie.unwrap_or_default().split(';') {
+            if let Some((name, value)) = pair.split_once('=') {
+                add(name, value);
+            }
+        }
+    }
+    (!pairs.is_empty()).then(|| {
+        pairs
+            .iter()
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect::<Vec<_>>()
+            .join("; ")
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn jar(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+        pairs
+            .iter()
+            .map(|(n, v)| (n.to_string(), v.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn a_stream_on_another_host_gets_only_its_own_cookies() {
+        let header = scoped_cookie_header(
+            false,
+            &jar(&[("cdn_token", "c1")]),
+            &jar(&[("session", "HTTPONLY-SECRET")]),
+            Some("prefs=dark; session=HTTPONLY-SECRET"),
+        );
+        assert_eq!(header.as_deref(), Some("cdn_token=c1"));
+    }
+
+    #[test]
+    fn a_stream_on_another_host_with_no_cookies_of_its_own_gets_none() {
+        let header = scoped_cookie_header(
+            false,
+            &[],
+            &jar(&[("session", "HTTPONLY-SECRET")]),
+            Some("session=HTTPONLY-SECRET"),
+        );
+        assert_eq!(header, None, "the page's session must not leave its host");
+    }
+
+    #[test]
+    fn a_stream_on_the_page_host_gets_the_page_session_too() {
+        let header = scoped_cookie_header(
+            true,
+            &jar(&[("path_scoped", "s")]),
+            &jar(&[("session", "abc"), ("path_scoped", "page-copy")]),
+            Some("prefs=dark; session=abc"),
+        );
+        assert_eq!(
+            header.as_deref(),
+            Some("path_scoped=s; session=abc; prefs=dark")
+        );
+    }
+
+    #[test]
+    fn a_page_supplied_cookie_header_is_always_taken_out() {
+        let mut headers = HashMap::from([
+            ("cookie".to_string(), "session=from-script".to_string()),
+            ("User-Agent".to_string(), "UA".to_string()),
+        ]);
+        assert_eq!(
+            take_cookie_header(&mut headers).as_deref(),
+            Some("session=from-script")
+        );
+        assert!(headers.keys().all(|k| !k.eq_ignore_ascii_case("cookie")));
+        assert_eq!(headers.get("User-Agent").map(String::as_str), Some("UA"));
+    }
+
+    #[test]
+    fn hosts_compare_case_insensitively_and_ignore_the_path() {
+        let a = url::Url::parse("https://Site.Example/watch?v=1").unwrap();
+        let b = url::Url::parse("https://site.example/live/index.m3u8").unwrap();
+        let c = url::Url::parse("https://cdn.site.example/live/index.m3u8").unwrap();
+        assert!(same_host(&a, &b));
+        assert!(!same_host(&a, &c));
+    }
 
     #[test]
     fn init_script_hooks_fetch_and_xhr() {
@@ -452,7 +534,6 @@ mod tests {
             "rtsps://camera.local/stream",
             "rtmp://stream.example.com/live",
             "rtmps://stream.example.com/live",
-            "srt://relay.example.com:9000",
         ] {
             assert!(validate_stream_url(ok).is_ok(), "expected {ok} to validate");
         }

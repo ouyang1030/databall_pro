@@ -42,6 +42,12 @@ export interface HitTestOptions {
    * tracking rather than stored directly on the effect. */
   readonly detections?: DrawContext['detections']
   readonly trackAnchorAt?: DrawContext['trackAnchorAt']
+  /** Current calibration and source resolution, for effects whose size on
+   *  screen depends on perspective (a calibrated ground ring). */
+  readonly calibration?: DrawContext['calibration']
+  readonly source?: DrawContext['source']
+  readonly video?: DrawContext['video']
+  readonly currentMs?: DrawContext['currentMs']
 }
 
 export interface VfxToolDescriptor<E extends VfxEffect> {

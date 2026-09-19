@@ -5,19 +5,22 @@ type FrameEventHandler = (event: { payload: Record<string, unknown> }) => void
 
 const mocks = vi.hoisted(() => ({
   frameHandler: null as FrameEventHandler | null,
+  completeHandler: null as FrameEventHandler | null,
   loadFrames: vi.fn(),
 }))
 
 vi.mock('@tauri-apps/api/event', () => ({
   listen: vi.fn(async (name: string, handler: FrameEventHandler) => {
     if (name === 'tracking-frame-batch') mocks.frameHandler = handler
+    if (name === 'ai-tracking-complete') mocks.completeHandler = handler
     return () => {
       if (mocks.frameHandler === handler) mocks.frameHandler = null
+      if (mocks.completeHandler === handler) mocks.completeHandler = null
     }
   }),
 }))
 
-vi.mock('@/lib/bindings', () => ({
+vi.mock('@/lib/tauri-bindings', () => ({
   commands: {
     loadAiDetectionFrameWindow: mocks.loadFrames,
   },
@@ -232,5 +235,77 @@ describe('useDetectionFrames live event scope', () => {
       ).toBe(10 + index)
     }
     unmount()
+  })
+})
+
+describe('useDetectionFrames staleness and job completion', () => {
+  const frameAt = (tsMs: number, trackId: number) => ({
+    frameIdx: tsMs / 40,
+    tsMs,
+    detections: [
+      { trackId, cls: 'player', bbox: [100, 100, 20, 40], conf: 0.9 },
+    ],
+  })
+
+  it('does not stand old boxes in for a time the tracking never reached', async () => {
+    // Tracked every 40 ms up to 20 s; a Follow click at 25 s used to be
+    // matched against the boxes of 20 s and bind whoever stood there then.
+    mocks.loadFrames.mockResolvedValue({
+      status: 'ok',
+      data: [frameAt(19_960, 3), frameAt(20_000, 3)],
+    })
+    const { result } = renderHook(() =>
+      useDetectionFrames('/project/clips/clip-a.mp4', {
+        projectId: scope.projectId,
+        videoId: scope.videoId,
+        sourceVideoSize: { width: 1000, height: 500 },
+      })
+    )
+    await flushWindowLoads()
+
+    expect(result.current.getFrameAt(20.02)?.tsMs).toBe(20_000)
+    expect(result.current.getFrameAt(25)).toBeNull()
+  })
+
+  it("re-reads the resident windows when this clip's job completes", async () => {
+    const { result } = renderHook(() =>
+      useDetectionFrames('/project/clips/clip-a.mp4', {
+        projectId: scope.projectId,
+        videoId: scope.videoId,
+        sourceVideoSize: { width: 1000, height: 500 },
+      })
+    )
+    await flushWindowLoads()
+    const before = mocks.loadFrames.mock.calls.length
+
+    // The smoothing pass merged tracklet 7 into 3.
+    mocks.loadFrames.mockResolvedValue({
+      status: 'ok',
+      data: [frameAt(1_000, 3)],
+    })
+    act(() => {
+      mocks.completeHandler?.({ payload: { ...scope } })
+    })
+    await waitFor(() =>
+      expect(mocks.loadFrames.mock.calls.length).toBeGreaterThan(before)
+    )
+    await flushWindowLoads()
+    expect(result.current.getFrameAt(1)?.detections[0]?.trackId).toBe(3)
+  })
+
+  it("ignores completion of another clip's job", async () => {
+    renderHook(() =>
+      useDetectionFrames('/project/clips/clip-a.mp4', {
+        projectId: scope.projectId,
+        videoId: scope.videoId,
+      })
+    )
+    await flushWindowLoads()
+    const before = mocks.loadFrames.mock.calls.length
+    act(() => {
+      mocks.completeHandler?.({ payload: { ...scope, videoId: 'other.mp4' } })
+    })
+    await flushWindowLoads()
+    expect(mocks.loadFrames.mock.calls.length).toBe(before)
   })
 })

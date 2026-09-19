@@ -2,8 +2,23 @@ import type { Detection } from '../types'
 import type { VideoOverlayDimensions } from '../components/VideoOverlay'
 import { CLASS_STROKE } from './colors'
 
-/** Debug bbox + track-id label, class-coloured. */
+/** Debug bbox + track-id label, class-coloured. Leaves the context's state
+ *  as it found it: it runs outside the per-effect save/restore, so its font,
+ *  baseline and colours would otherwise carry into the rest of the frame. */
 export function drawDetection(
+  ctx: CanvasRenderingContext2D,
+  det: Detection,
+  dims: VideoOverlayDimensions
+) {
+  ctx.save()
+  try {
+    paintDetection(ctx, det, dims)
+  } finally {
+    ctx.restore()
+  }
+}
+
+function paintDetection(
   ctx: CanvasRenderingContext2D,
   det: Detection,
   dims: VideoOverlayDimensions

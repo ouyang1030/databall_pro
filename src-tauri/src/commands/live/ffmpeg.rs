@@ -19,7 +19,7 @@
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::Child;
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 use super::{
     push_stderr_line, summarize_stderr, StderrRing, M3U8_READY_TIMEOUT, MIN_SEGMENT_BYTES,
 };
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 use crate::commands::video::get_ffmpeg_path;
 use crate::error::{AppError, AppResult};
 
@@ -105,31 +105,151 @@ pub(super) fn build_device_input_args(device_id: &str) -> (Vec<String>, Option<S
 
     #[cfg(target_os = "linux")]
     {
-        // v4l2 is video-only; audio needs a second input. PulseAudio is
-        // the default sound server on every mainstream desktop distro
-        // (Ubuntu, Fedora, Debian, openSUSE) and runs in user session, so
-        // `-i default` resolves to whatever the user's selected input
-        // source is in their system settings. If pulse isn't running,
-        // FFmpeg will error out at start — surfacing a clear failure
-        // beats silently producing audioless recordings.
-        (
-            vec![
-                "-f".to_string(),
-                "v4l2".to_string(),
-                "-framerate".to_string(),
-                "30".to_string(),
-                "-i".to_string(),
-                device_id.to_string(),
-                "-f".to_string(),
-                "pulse".to_string(),
-                "-thread_queue_size".to_string(),
-                "1024".to_string(),
-                "-i".to_string(),
-                "default".to_string(),
-            ],
-            Some("1:a:0?".to_string()),
-        )
+        linux_device_input_args(device_id, pulse_input_available())
     }
+}
+
+/// Linux: v4l2 video, plus PulseAudio's default source as a second input when
+/// the FFmpeg we run has a pulse input at all.
+///
+/// v4l2 is video-only, so audio needs its own input, and PulseAudio (or
+/// PipeWire's pulse server) is the default on every mainstream desktop distro
+/// — `-i default` follows the source the user picked in their settings. But
+/// the bundled FFmpeg is built with `--disable-autodetect` and without
+/// libpulse, so it has no `pulse` input: appending `-f pulse` unconditionally
+/// made every Linux device capture fail at startup with "Unknown input
+/// format". Without one, the recording is video-only and says so in the log.
+#[cfg(any(target_os = "linux", test))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(super) fn linux_device_input_args(
+    device_id: &str,
+    pulse_available: bool,
+) -> (Vec<String>, Option<String>) {
+    let mut args = vec![
+        "-f".to_string(),
+        "v4l2".to_string(),
+        "-framerate".to_string(),
+        "30".to_string(),
+        "-i".to_string(),
+        device_id.to_string(),
+    ];
+    if !pulse_available {
+        log::warn!("This FFmpeg has no PulseAudio input — recording video only");
+        return (args, None);
+    }
+    args.extend([
+        "-f".to_string(),
+        "pulse".to_string(),
+        "-thread_queue_size".to_string(),
+        "1024".to_string(),
+        "-i".to_string(),
+        "default".to_string(),
+    ]);
+    (args, Some("1:a:0?".to_string()))
+}
+
+/// Whether the FFmpeg we run lists `pulse` among its input devices. Asked
+/// once per process: the binary does not change while the app runs.
+#[cfg(target_os = "linux")]
+fn pulse_input_available() -> bool {
+    static AVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *AVAILABLE.get_or_init(|| {
+        let Ok(ffmpeg) = get_ffmpeg_path() else {
+            return false;
+        };
+        Command::new(&ffmpeg)
+            .args(["-hide_banner", "-devices"])
+            .output()
+            .map(|output| lists_input_device(&String::from_utf8_lossy(&output.stdout), "pulse"))
+            .unwrap_or(false)
+    })
+}
+
+/// Whether `ffmpeg -devices` output lists `name` as an input (demuxing) device.
+/// Lines look like ` D  pulse           Pulse audio input`; the first column's
+/// `D` is the input flag.
+#[cfg(any(target_os = "linux", test))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(super) fn lists_input_device(devices_output: &str, name: &str) -> bool {
+    devices_output.lines().any(|line| {
+        let mut fields = line.split_whitespace();
+        matches!(
+            (fields.next(), fields.next()),
+            (Some(flags), Some(device)) if flags.contains('D') && device == name
+        )
+    })
+}
+
+/// What a DirectShow device offers, as `-list_devices` reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub(super) enum DshowKind {
+    Video,
+    Audio,
+    Both,
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+impl DshowKind {
+    pub(super) fn has_video(self) -> bool {
+        matches!(self, Self::Video | Self::Both)
+    }
+
+    pub(super) fn has_audio(self) -> bool {
+        matches!(self, Self::Audio | Self::Both)
+    }
+}
+
+/// Parse `ffmpeg -f dshow -list_devices true -i dummy` output.
+///
+/// Two formats exist. FFmpeg 4 printed section headers — `DirectShow video
+/// devices`, `DirectShow audio devices` — with bare quoted names beneath.
+/// FFmpeg 5 dropped the headers and suffixes each name with its type:
+/// `"Integrated Camera" (video)`, `"Microphone" (audio)`, `(none)` for a
+/// device it cannot use. Parsing only the headers found no devices at all on
+/// the FFmpeg we ship, so both are understood: a suffix decides, and a bare
+/// name takes its section's type. `Alternative name` lines (the device's
+/// moniker) are not devices.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub(super) fn parse_dshow_devices(stderr: &str) -> Vec<(String, DshowKind)> {
+    let mut section: Option<DshowKind> = None;
+    let mut devices = Vec::new();
+    for line in stderr.lines() {
+        if line.contains("DirectShow video devices") {
+            section = Some(DshowKind::Video);
+            continue;
+        }
+        if line.contains("DirectShow audio devices") {
+            section = Some(DshowKind::Audio);
+            continue;
+        }
+        if line.contains("Alternative name") {
+            continue;
+        }
+        let Some(open) = line.find('"') else {
+            continue;
+        };
+        let Some(len) = line[open + 1..].find('"') else {
+            continue;
+        };
+        let name = &line[open + 1..open + 1 + len];
+        if name.is_empty() {
+            continue;
+        }
+        let suffix = line[open + 2 + len..].trim();
+        let kind = match suffix {
+            "(video)" => Some(DshowKind::Video),
+            "(audio)" => Some(DshowKind::Audio),
+            "(audio, video)" | "(video, audio)" => Some(DshowKind::Both),
+            "(none)" => None,
+            "" => section,
+            _ => None,
+        };
+        if let Some(kind) = kind {
+            devices.push((name.to_string(), kind));
+        }
+    }
+    devices
 }
 
 /// Find the first available DirectShow audio device on Windows, used to
@@ -139,47 +259,26 @@ pub(super) fn build_device_input_args(device_id: &str) -> (Vec<String>, Option<S
 #[cfg(target_os = "windows")]
 fn find_default_dshow_audio_device() -> Option<String> {
     let ffmpeg = get_ffmpeg_path().ok()?;
-    let output = Command::new(&ffmpeg)
-        .args(["-f", "dshow", "-list_devices", "true", "-i", "dummy"])
-        .output()
-        .ok()?;
-    let stderr = String::from_utf8_lossy(&output.stderr);
-
-    let mut in_audio_section = false;
-    for line in stderr.lines() {
-        if line.contains("DirectShow video devices") {
-            in_audio_section = false;
-            continue;
-        }
-        if line.contains("DirectShow audio devices") {
-            in_audio_section = true;
-            continue;
-        }
-        if in_audio_section {
-            // dshow list format: [dshow @ ...] "Device Name" (audio)
-            if let Some(quote_start) = line.find('"') {
-                if let Some(quote_end) = line[quote_start + 1..].find('"') {
-                    let name = line[quote_start + 1..quote_start + 1 + quote_end].to_string();
-                    if !name.is_empty() {
-                        log::info!("Auto-selected dshow audio device: {name}");
-                        return Some(name);
-                    }
-                }
-            }
-        }
-    }
-    None
+    let mut command = Command::new(&ffmpeg);
+    command.args([
+        "-hide_banner",
+        "-f",
+        "dshow",
+        "-list_devices",
+        "true",
+        "-i",
+        "dummy",
+    ]);
+    crate::utils::process::hide_console(&mut command);
+    let output = command.output().ok()?;
+    let name = parse_dshow_devices(&String::from_utf8_lossy(&output.stderr))
+        .into_iter()
+        .find(|(_, kind)| kind.has_audio())
+        .map(|(name, _)| name)?;
+    log::info!("Auto-selected dshow audio device: {name}");
+    Some(name)
 }
 
-/// Build FFmpeg input arguments for a network stream.
-///
-/// Network sources jitter: RTSP servers reorder packets, RTMP origins
-/// drop frames, public HLS playlists go through CDNs that occasionally
-/// 5xx. Without resilience flags, any of those will crash FFmpeg's
-/// demuxer and surface as a `live-capture-interrupted` event — which
-/// triggers a full reconnect, resets the HLS playlist, and orphans the
-/// in-flight recording. The flags below absorb those transient errors
-/// in-process so the recording keeps growing rather than restarting.
 /// Returns true if `s` contains a CR or LF byte. Used to reject HTTP header
 /// keys/values that would otherwise let an attacker append additional
 /// request lines via FFmpeg's `-headers` blob — see the SECURITY note in
@@ -241,6 +340,14 @@ pub(super) fn escape_tee_path(path: &str) -> String {
 
 /// Build FFmpeg's input arguments for a network source.
 ///
+/// Network sources jitter: RTSP servers reorder packets, RTMP origins
+/// drop frames, public HLS playlists go through CDNs that occasionally
+/// 5xx. Without resilience flags, any of those will crash FFmpeg's
+/// demuxer and surface as a `live-capture-interrupted` event — which
+/// triggers a reconnect onto a new recording segment and resets the HLS
+/// playlist. The flags below absorb those transient errors in-process so
+/// the recording keeps growing rather than restarting.
+///
 /// `headers` is the set the resolver decided this input may carry — see
 /// `ResolvedNetworkSource::ffmpeg_headers`. It is deliberately not the raw
 /// Web Player harvest: this function has no way to know which hosts the input
@@ -272,21 +379,30 @@ pub(super) fn build_network_input_args(
         "1024".to_string(),
     ];
 
-    if url.starts_with("rtsp://") {
+    // By parsed scheme, not by prefix: `RTSP://` and `rtsps://` are RTSP too,
+    // and a prefix check sent both down the HTTP branch.
+    let is_rtsp = url::Url::parse(url)
+        .map(|parsed| matches!(parsed.scheme(), "rtsp" | "rtsps"))
+        .unwrap_or(false);
+
+    if is_rtsp {
         // RTSP has no input-side reconnect in FFmpeg (the demuxer doesn't
-        // expose one), so we lean on TCP retransmission + stimeout and let
-        // discardcorrupt mop up jitter from kernel reordering.
+        // expose one), so we lean on TCP retransmission + a socket timeout
+        // and let discardcorrupt mop up jitter from kernel reordering.
         args.extend([
             "-rtsp_transport".to_string(),
             "tcp".to_string(),
-            // Socket-level timeout — most RTSP implementations honour this.
-            "-stimeout".to_string(),
+            // Socket I/O timeout in microseconds. This is `-timeout`, not
+            // `-stimeout`: FFmpeg 5 removed `stimeout`, and every supported
+            // FFmpeg rejected the whole command line on it — no RTSP source
+            // could be opened at all.
+            "-timeout".to_string(),
             TIMEOUT_US.to_string(),
             "-i".to_string(),
             url.to_string(),
         ]);
     } else {
-        // HTTP / HLS / RTMP / SRT — these all share the avio reconnect
+        // HTTP / HLS / RTMP — these all share the avio reconnect
         // machinery, which retries failed reads at the byte level
         // without tearing down the muxer.
         //

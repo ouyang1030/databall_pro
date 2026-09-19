@@ -437,12 +437,35 @@ export function getPlayerCutoutImage(
   return imageReady(image) ? image : null
 }
 
+/** An image whose decode has already failed: `load` / `error` will not fire
+ *  again for it. */
+function imageFailed(source: CanvasImageSource): boolean {
+  return (
+    typeof HTMLImageElement !== 'undefined' &&
+    source instanceof HTMLImageElement &&
+    source.complete &&
+    source.naturalWidth <= 0
+  )
+}
+
+/** Upper bound on one cutout decode — a guard, not an expectation: an
+ *  embedded PNG decodes in milliseconds. */
+const CUTOUT_DECODE_TIMEOUT_MS = 10_000
+
 async function primeOne(dataUrl: string): Promise<void> {
-  const cached = cutoutCache.get(dataUrl)
+  let cached = cutoutCache.get(dataUrl)
   if (cached && imageReady(cached)) return
   const inFlight = pendingLoads.get(dataUrl)
   if (inFlight) return inFlight
   if (typeof Image === 'undefined') return
+
+  // A cached image whose decode already failed never fires `load` or `error`
+  // again. Waiting on it hung the burn-in export at its preparation step,
+  // past the reach of Cancel. Decode it afresh instead.
+  if (cached && imageFailed(cached)) {
+    cutoutCache.delete(dataUrl)
+    cached = undefined
+  }
 
   const image =
     typeof HTMLImageElement !== 'undefined' &&
@@ -459,22 +482,55 @@ async function primeOne(dataUrl: string): Promise<void> {
       resolve()
       return
     }
-    image.addEventListener('load', () => resolve(), { once: true })
+    if (imageFailed(image)) {
+      reject(new Error('cutout decode failed'))
+      return
+    }
+    const timer = setTimeout(
+      () => reject(new Error('cutout decode timed out')),
+      CUTOUT_DECODE_TIMEOUT_MS
+    )
+    image.addEventListener(
+      'load',
+      () => {
+        clearTimeout(timer)
+        resolve()
+      },
+      { once: true }
+    )
     image.addEventListener(
       'error',
-      () => reject(new Error('cutout decode failed')),
-      {
-        once: true,
-      }
+      () => {
+        clearTimeout(timer)
+        reject(new Error('cutout decode failed'))
+      },
+      { once: true }
     )
   }).finally(() => pendingLoads.delete(dataUrl))
   pendingLoads.set(dataUrl, promise)
   return promise
 }
 
-/** Decode every persisted cutout before a paused redraw or burn-in export. */
+/**
+ * Decode every persisted cutout before a paused redraw or burn-in export.
+ * Rejects if one cannot be decoded, and as soon as `signal` aborts.
+ */
 export async function primePlayerCutouts(
-  effects: readonly Pick<MovePlayerEffect, 'cutoutDataUrl'>[]
+  effects: readonly Pick<MovePlayerEffect, 'cutoutDataUrl'>[],
+  signal?: AbortSignal
 ): Promise<void> {
-  await Promise.all(effects.map(effect => primeOne(effect.cutoutDataUrl)))
+  const all = Promise.all(effects.map(effect => primeOne(effect.cutoutDataUrl)))
+  if (!signal) {
+    await all
+    return
+  }
+  signal.throwIfAborted()
+  await Promise.race([
+    all,
+    new Promise<never>((_, reject) =>
+      signal.addEventListener('abort', () => reject(signal.reason), {
+        once: true,
+      })
+    ),
+  ])
 }

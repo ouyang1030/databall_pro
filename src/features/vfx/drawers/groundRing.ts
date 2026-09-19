@@ -22,7 +22,7 @@ export const RING_FORESHORTEN = 0.35
 export function groundRingRadiusPx(
   center: Vec2Norm,
   radiusM: number,
-  dctx: DrawContext
+  dctx: Pick<DrawContext, 'dims' | 'calibration' | 'source' | 'video'>
 ): number {
   const { dims, calibration } = dctx
   const src = sourceDims(dctx)
@@ -39,12 +39,17 @@ export function groundRingRadiusPx(
         src,
         dims
       )
+      // Bounded like the fallback: near a degenerate homography, or close to
+      // the horizon, the local scale can be huge or vanishing, and the ring
+      // would cover the frame or shrink below a pixel.
       const rx = radiusM * scale
-      if (rx > 0) return rx
+      if (Number.isFinite(rx) && rx > 0) {
+        return Math.min(Math.max(rx, MIN_RING_RADIUS_PX), maxRingRadiusPx(dims))
+      }
     }
   }
   const minSide = Math.min(dims.width, dims.height)
-  return Math.min(Math.max(minSide * 0.03 * radiusM, 14), minSide * 0.25)
+  return Math.min(Math.max(minSide * 0.03 * radiusM, 14), maxRingRadiusPx(dims))
 }
 
 /** Paint a translucent-filled, crisp-stroked ground ellipse at pixel centre
@@ -65,4 +70,12 @@ export function strokeGroundRing(
   ctx.strokeStyle = withAlpha(color, 1)
   ctx.stroke()
   ctx.restore()
+}
+
+/** Smallest calibrated ring drawn, in CSS pixels — still visibly a ring. */
+const MIN_RING_RADIUS_PX = 4
+
+/** Largest ring drawn: a quarter of the frame's shorter side. */
+function maxRingRadiusPx(dims: { width: number; height: number }): number {
+  return Math.min(dims.width, dims.height) * 0.25
 }

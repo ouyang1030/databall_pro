@@ -48,9 +48,10 @@ pub static DBP_PREVIEW_PID: AtomicI32 = AtomicI32::new(0);
 /// stdin: flush the current packet, write the trailing `moov` atom,
 /// run the `+faststart` second pass, then exit. SIGKILL bypasses all
 /// of that and leaves a moov-less MP4 — which is exactly the symptom
-/// we kept hitting on Cmd+Q (the tao patch skips
-/// `RunEvent::ExitRequested`, so this atexit is the *only* hook that
-/// fires for that path).
+/// we kept hitting on Cmd+Q. The tao patch skips `RunEvent::ExitRequested`
+/// on that path, so on macOS the vendored `applicationWillTerminate` hook
+/// (see `DBP_FFMPEG_PID`) is what normally SIGTERMs the child, and this
+/// atexit is the fallback for the termination paths that reach it.
 ///
 /// We do NOT wait for FFmpeg to actually exit — atexit must stay fast.
 /// After SIGTERM is delivered and the parent process exits, FFmpeg is

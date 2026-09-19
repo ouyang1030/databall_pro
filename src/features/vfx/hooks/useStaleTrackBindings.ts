@@ -1,9 +1,11 @@
 import { useEffect, useRef } from 'react'
 
+import i18n from '@/i18n/config'
 import { commands } from '@/lib/tauri-bindings'
 import { logger } from '@/lib/logger'
 import { useTrackingStore } from '@/shared/stores/trackingStore'
-import { useVfxStore } from '../store/vfxStore'
+import { boundTrackIds } from '../lib/boundTrackIds'
+import { useVfxStore } from '@/shared/stores/vfxStore'
 
 /**
  * Report effects whose bound player no longer exists in this clip's AI
@@ -40,19 +42,24 @@ export function useStaleTrackBindings(
   // otherwise fire an IPC round-trip per pointer move. Sorted and de-duplicated
   // so the key is stable under reordering and under a second effect binding a
   // player that is already followed.
-  const boundKey = [
-    ...new Set(
-      effects
-        .map(effect => effect.trackId)
-        .filter((id): id is number => id !== undefined)
-    ),
-  ]
+  const boundKey = [...new Set(effects.flatMap(boundTrackIds))]
     .sort((a, b) => a - b)
     .join(',')
 
   useEffect(() => {
-    if (!projectId || !videoId || boundKey === '') return
-    const bound = boundKey.split(',').map(Number)
+    // Retract this hook's notice when it no longer applies — no bindings
+    // left (the stale effects were deleted), or a different clip.
+    const retract = () => {
+      const store = useTrackingStore.getState()
+      if (postedRef.current && store.aiTracking.error === postedRef.current) {
+        store.setAITrackingNotice(null)
+      }
+      postedRef.current = null
+    }
+    if (!projectId || !videoId || boundKey === '') {
+      retract()
+      return
+    }
 
     let cancelled = false
     void commands
@@ -64,34 +71,31 @@ export function useStaleTrackBindings(
         if (result.data.length === 0) return
 
         const live = new Set(result.data)
-        const stale = bound.filter(id => !live.has(id))
-        if (stale.length === 0) {
+        // Counted per effect: two effects on one lost player are two things
+        // to re-bind, and one chain with two lost nodes is one.
+        const staleEffects = useVfxStore
+          .getState()
+          .effects.filter(effect =>
+            boundTrackIds(effect).some(id => !live.has(id))
+          )
+        if (staleEffects.length === 0) {
           // Every binding resolves again — the user re-bound them. Retract the
           // notice, but only if it is still the one this hook posted: the slot
           // is shared with the tracking pipeline and the right panel, and
           // clearing someone else's message would hide a real failure.
-          const store = useTrackingStore.getState()
-          if (
-            postedRef.current &&
-            store.aiTracking.error === postedRef.current
-          ) {
-            store.setAITrackingNotice(null)
-          }
-          postedRef.current = null
+          retract()
           return
         }
         logger.warn(
           '[vfx] effects bound to track ids this clip no longer has',
           {
             videoId,
-            stale,
+            effects: staleEffects.map(effect => effect.id),
           }
         )
-        const message =
-          `${stale.length} effect${stale.length === 1 ? '' : 's'} lost ` +
-          `${stale.length === 1 ? 'its' : 'their'} player: this clip was ` +
-          `re-tracked, which gives every player a new id. Re-bind ` +
-          `${stale.length === 1 ? 'it' : 'them'} to keep the follow.`
+        const message = i18n.t('telestration.vfx.staleBindings', {
+          count: staleEffects.length,
+        })
         postedRef.current = message
         useTrackingStore.getState().setAITrackingNotice(message)
       })

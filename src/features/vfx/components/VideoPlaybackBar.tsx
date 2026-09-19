@@ -1,10 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   Pause,
@@ -67,6 +61,14 @@ export function VideoPlaybackBar({
   const scrubBeforeStateRef = useRef<{ wasPlaying: boolean } | null>(null)
   const scrubTargetRef = useRef(0)
   const seekRafRef = useRef(0)
+  // A coalesced seek still queued when the bar unmounts would otherwise fire
+  // against a video that may already belong to another clip.
+  useEffect(
+    () => () => {
+      if (seekRafRef.current) cancelAnimationFrame(seekRafRef.current)
+    },
+    []
+  )
 
   const onPlayPause = () => {
     if (!video) return
@@ -212,7 +214,14 @@ export function VideoPlaybackBar({
           disabled={isDisabled}
         />
 
-        <div className="relative mx-1 flex min-w-24 flex-1 items-center">
+        {/* Time runs left to right in every language: the scrubber, its
+            hover preview (placed by `left`) and the pointer maths
+            (`clientX - rect.left`) are all physical, so the track is kept
+            out of RTL mirroring rather than half-mirrored. */}
+        <div
+          dir="ltr"
+          className="relative mx-1 flex min-w-24 flex-1 items-center"
+        >
           {previewUrl && hoverSec != null && (
             <div
               // Anchored to the track itself, so the card follows the thumb
@@ -236,6 +245,10 @@ export function VideoPlaybackBar({
             }
             onChange={onScrubInput}
             onPointerUp={endScrub}
+            // Arrow / Page / Home / End keys step the range one input at a
+            // time. Without this, a keyboard scrub stayed "in progress" until
+            // the field lost focus, showing only the nearest keyframe.
+            onKeyUp={endScrub}
             onBlur={endScrub}
             onPointerMove={onScrubPointerMove}
             onPointerLeave={() => setPreviewSec(null)}
@@ -256,7 +269,7 @@ export function VideoPlaybackBar({
         />
 
         <span
-          className="min-w-[70px] text-right font-mono text-[11px] font-semibold tabular-nums text-media-overlay-foreground"
+          className="min-w-[70px] text-end font-mono text-[11px] font-semibold tabular-nums text-media-overlay-foreground"
           aria-label={t('video.currentTime')}
         >
           {formatShortTime(currentTime)} / {formatShortTime(duration || 0)}
@@ -327,27 +340,23 @@ function useVideoSnapshot<T>(
 ): T {
   const snapshotRef = useRef<T>(fallback)
 
-  const subscribe = useCallback(
-    (notify: () => void) => {
-      if (!video) return () => undefined
-      const update = () => {
-        snapshotRef.current = read(video)
-        notify()
-      }
+  // Stable across renders through React Compiler, which also memoizes the
+  // callers' `events` / `read` literals — no hand-written useCallback.
+  const subscribe = (notify: () => void) => {
+    if (!video) return () => undefined
+    const update = () => {
       snapshotRef.current = read(video)
-      for (const ev of events) video.addEventListener(ev, update)
-      return () => {
-        for (const ev of events) video.removeEventListener(ev, update)
-      }
-    },
-    [events, read, video]
-  )
+      notify()
+    }
+    snapshotRef.current = read(video)
+    for (const ev of events) video.addEventListener(ev, update)
+    return () => {
+      for (const ev of events) video.removeEventListener(ev, update)
+    }
+  }
 
-  const getSnapshot = useCallback(
-    () => (video ? snapshotRef.current : fallback),
-    [fallback, video]
-  )
-  const getServerSnapshot = useCallback(() => fallback, [fallback])
+  const getSnapshot = () => (video ? snapshotRef.current : fallback)
+  const getServerSnapshot = () => fallback
   return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot)
 }
 

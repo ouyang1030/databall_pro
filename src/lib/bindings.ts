@@ -494,6 +494,8 @@ async exportAnnotationsOnly(projectDir: string, outputPath: string, totalFrames:
  * 
  * Uses `ffmpeg -list_devices` to enumerate devices on the current platform.
  * Returns a list of discovered video devices.
+ * 
+ * Runs on the blocking pool: it shells out to FFmpeg and waits for it.
  */
 async discoverLocalCameras() : Promise<Result<CameraDevice[], AppError>> {
     try {
@@ -508,6 +510,15 @@ async discoverLocalCameras() : Promise<Result<CameraDevice[], AppError>> {
  * This public IPC boundary owns validation and the manager state transition.
  * `start_live_capture_inner` owns source preparation and process startup. Any
  * error crossing this boundary triggers the same complete rollback.
+ * 
+ * Runs on the blocking pool: it resolves YouTube through yt-dlp,
+ * re-enumerates devices and waits up to 15 s per encoder candidate for the
+ * first segment — tens of seconds that must not hold a tokio worker.
+ * 
+ * A start for a path the current session already recorded to is a reconnect:
+ * it records to the session's next segment instead of reopening that file
+ * (see [`SegmentChain`]). A start for any other path that already holds a
+ * recording is refused.
  */
 async startLiveCapture(source: CaptureSource, outputPath: string) : Promise<Result<LiveCaptureSession, AppError>> {
     try {
@@ -523,7 +534,8 @@ async startLiveCapture(source: CaptureSource, outputPath: string) : Promise<Resu
  * Signals FFmpeg to exit gracefully — SIGTERM on Unix, `q` on stdin on
  * Windows — so the MP4 muxer writes its trailing moov atom and the
  * `+faststart` second pass relocates moov to the front. Falls back to
- * SIGKILL after the 10 s timeout.
+ * SIGKILL after the 10 s timeout. Then joins the session's segments, if a
+ * reconnect produced more than one, back into the project's video path.
  * 
  * **Idempotent**: returns `Ok("")` if no capture is running, so callers
  * can invoke this unconditionally on project close / open without
@@ -533,8 +545,15 @@ async startLiveCapture(source: CaptureSource, outputPath: string) : Promise<Resu
  * writing segments forever — the symptom that surfaced as
  * "VideoPanel: video error 4" on the next project open.
  * 
+ * Tears the whole session down, HLS server and scratch dir included. They
+ * used to be kept "for DVR after recording ends", but every caller resets the
+ * frontend's live state right after stopping, so nothing ever played them —
+ * while the server kept serving, the scratch dir kept every segment, and the
+ * proxy kept the harvested cookies in memory until the next capture.
+ * 
  * Returns the path to the completed recording file, or `""` when there
- * was nothing to stop.
+ * was nothing to stop. Runs on the blocking pool: the graceful stop waits up
+ * to 10 s, and the remux and join are proportional to the recording's size.
  */
 async stopLiveCapture() : Promise<Result<string, AppError>> {
     try {

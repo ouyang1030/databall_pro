@@ -41,6 +41,7 @@ import type {
 } from '../types'
 import { MAX_ENTER_DELAY_MS, MAX_ENTER_DURATION_MS } from './enterAnimation'
 import { isTrackedPlayerRingStyle } from './trackedPlayerRing'
+import { clampHoldDurationMs } from './presentationTime'
 
 // ─── primitive guards ─────────────────────────────────────────────────────
 
@@ -107,6 +108,30 @@ function isUnitVec2(value: unknown): value is Vec2Norm {
   )
 }
 
+/**
+ * How far outside the frame a stored *position* may lie and still load.
+ *
+ * Positions are normalized to the frame, but a point can legitimately sit a
+ * little off it: dragging a whole effect used to translate it without
+ * clamping (`translateEffect` clamps now), so an arrow pulled against the
+ * frame edge was saved with one end past it. The strict unit check then
+ * rejected the row on the next load — the effect vanished, and deleting the
+ * last visible effect afterwards cleared the row for good. Off-frame points
+ * just draw off-frame; anything beyond this band is corruption, not a drag.
+ * Sizes and anchors (`cutoutSize`, `cutoutAnchor`) stay strictly unit.
+ */
+const POSITION_SLACK = 1
+
+function isPositionVec2(value: unknown): value is Vec2Norm {
+  return (
+    isFiniteVec2(value) &&
+    value[0] >= -POSITION_SLACK &&
+    value[0] <= 1 + POSITION_SLACK &&
+    value[1] >= -POSITION_SLACK &&
+    value[1] <= 1 + POSITION_SLACK
+  )
+}
+
 const ARROW_STYLES: ReadonlySet<ArrowStyle> = new Set([
   'straight',
   'dashed',
@@ -122,8 +147,8 @@ function isKeyframe(value: unknown): value is ArrowKeyframe {
   return (
     isObject(value) &&
     isFiniteNumber(value.tMs) &&
-    isUnitVec2(value.start) &&
-    isUnitVec2(value.end) &&
+    isPositionVec2(value.start) &&
+    isPositionVec2(value.end) &&
     value.tMs >= 0
   )
 }
@@ -205,8 +230,8 @@ function isValidShine(value: unknown): boolean {
 
 function parseArrow(o: Record<string, unknown>): ArrowEffect | null {
   if (
-    !isUnitVec2(o.start) ||
-    !isUnitVec2(o.end) ||
+    !isPositionVec2(o.start) ||
+    !isPositionVec2(o.end) ||
     !isColor(o.color) ||
     !isPositiveAtMost(o.width, 128)
   ) {
@@ -224,7 +249,7 @@ function parseArrow(o: Record<string, unknown>): ArrowEffect | null {
   if (o.showDistance !== undefined && typeof o.showDistance !== 'boolean') {
     return null
   }
-  if (o.mid !== undefined && !isUnitVec2(o.mid)) return null
+  if (o.mid !== undefined && !isPositionVec2(o.mid)) return null
   if (!isValidShine(o.shine)) return null
   if (o.keyframes !== undefined) {
     if (!Array.isArray(o.keyframes)) return null
@@ -249,7 +274,7 @@ function parseFreeForm(o: Record<string, unknown>): FreeFormEffect | null {
     o.trackId !== undefined ||
     !Array.isArray(o.points) ||
     o.points.length < 2 ||
-    !o.points.every(isUnitVec2) ||
+    !o.points.every(isPositionVec2) ||
     !isColor(o.color) ||
     !isPositiveAtMost(o.width, 128)
   ) {
@@ -260,7 +285,7 @@ function parseFreeForm(o: Record<string, unknown>): FreeFormEffect | null {
 
 function parseText(o: Record<string, unknown>): TextEffect | null {
   if (
-    !isUnitVec2(o.pos) ||
+    !isPositionVec2(o.pos) ||
     !isString(o.text) ||
     !isColor(o.color) ||
     !isPositiveAtMost(o.fontSize, 512)
@@ -283,7 +308,7 @@ function isTimerSegment(value: unknown): value is TimerSegment {
 function parseTimer(o: Record<string, unknown>): TimerEffect | null {
   if (
     o.trackId !== undefined ||
-    !isUnitVec2(o.pos) ||
+    !isPositionVec2(o.pos) ||
     !isColor(o.color) ||
     !isPositiveAtMost(o.fontSize, 512) ||
     !Array.isArray(o.segments) ||
@@ -315,8 +340,8 @@ const MAX_CUTOUT_DATA_URL_LENGTH = 5_000_000
 function parseMovePlayer(o: Record<string, unknown>): MovePlayerEffect | null {
   if (
     o.trackId !== undefined ||
-    !isUnitVec2(o.source) ||
-    !isUnitVec2(o.target) ||
+    !isPositionVec2(o.source) ||
+    !isPositionVec2(o.target) ||
     !isString(o.cutoutDataUrl) ||
     !o.cutoutDataUrl.startsWith(PNG_DATA_URL_PREFIX) ||
     o.cutoutDataUrl.length <= PNG_DATA_URL_PREFIX.length ||
@@ -339,7 +364,7 @@ function parseZone(o: Record<string, unknown>): ZoneEffect | null {
     o.fill !== undefined ||
     !Array.isArray(o.points) ||
     o.points.length < 3 ||
-    !o.points.every(isUnitVec2) ||
+    !o.points.every(isPositionVec2) ||
     !isColor(o.color) ||
     !isColor(o.stroke) ||
     !isPositiveAtMost(o.strokeWidth, 128)
@@ -392,16 +417,16 @@ function parseManMark(o: Record<string, unknown>): ManMarkEffect | null {
     return null
   }
   if (o.tracking !== undefined && typeof o.tracking !== 'boolean') return null
-  if (o.defenderCenter !== undefined && !isUnitVec2(o.defenderCenter)) {
+  if (o.defenderCenter !== undefined && !isPositionVec2(o.defenderCenter)) {
     return null
   }
-  if (o.attackerCenter !== undefined && !isUnitVec2(o.attackerCenter)) {
+  if (o.attackerCenter !== undefined && !isPositionVec2(o.attackerCenter)) {
     return null
   }
   if (!isTrackedPlayerRingStyle(o.ringStyle)) return null
   if (
     o.tracking === false &&
-    (!isUnitVec2(o.defenderCenter) || !isUnitVec2(o.attackerCenter))
+    (!isPositionVec2(o.defenderCenter) || !isPositionVec2(o.attackerCenter))
   ) {
     return null
   }
@@ -410,7 +435,7 @@ function parseManMark(o: Record<string, unknown>): ManMarkEffect | null {
 
 function parseMagnifier(o: Record<string, unknown>): MagnifierEffect | null {
   if (
-    !isUnitVec2(o.center) ||
+    !isPositionVec2(o.center) ||
     !isPositiveAtMost(o.radius, 1) ||
     !isFiniteNumber(o.zoom) ||
     o.zoom <= 1 ||
@@ -434,7 +459,7 @@ function parseLinkedRings(
     return null
   }
   for (const n of o.nodes) {
-    if (!isObject(n) || !isUnitVec2(n.center)) return null
+    if (!isObject(n) || !isPositionVec2(n.center)) return null
     if (n.trackId !== undefined && !isTrackId(n.trackId)) return null
   }
   if (o.showDistance !== undefined && typeof o.showDistance !== 'boolean') {
@@ -457,7 +482,7 @@ function parseFormationArea(
     return null
   }
   for (const n of o.nodes) {
-    if (!isObject(n) || !isUnitVec2(n.center)) return null
+    if (!isObject(n) || !isPositionVec2(n.center)) return null
     if (n.trackId !== undefined && !isTrackId(n.trackId)) return null
   }
   if (o.showDistance !== undefined && typeof o.showDistance !== 'boolean') {
@@ -471,8 +496,8 @@ function parseTerrainLine(
   o: Record<string, unknown>
 ): TerrainLineEffect | null {
   if (
-    !isUnitVec2(o.a) ||
-    !isUnitVec2(o.b) ||
+    !isPositionVec2(o.a) ||
+    !isPositionVec2(o.b) ||
     !isColor(o.color) ||
     !isPositiveAtMost(o.width, 128)
   ) {
@@ -485,9 +510,9 @@ function parseTerrainLine(
 
 function parseVisionCone(o: Record<string, unknown>): VisionConeEffect | null {
   if (
-    !isUnitVec2(o.apex) ||
-    !isUnitVec2(o.left) ||
-    !isUnitVec2(o.right) ||
+    !isPositionVec2(o.apex) ||
+    !isPositionVec2(o.left) ||
+    !isPositionVec2(o.right) ||
     !isColor(o.color)
   ) {
     return null
@@ -497,7 +522,7 @@ function parseVisionCone(o: Record<string, unknown>): VisionConeEffect | null {
 
 function parseSpotlight(o: Record<string, unknown>): SpotlightEffect | null {
   if (
-    !isUnitVec2(o.center) ||
+    !isPositionVec2(o.center) ||
     (o.variant !== 'ring' && o.variant !== 'beam') ||
     !isColor(o.color) ||
     !isPositiveAtMost(o.radiusM, 200)
@@ -520,8 +545,8 @@ function parseSpotlight(o: Record<string, unknown>): SpotlightEffect | null {
 
 function parseArrow3d(o: Record<string, unknown>): Arrow3dEffect | null {
   if (
-    !isUnitVec2(o.start) ||
-    !isUnitVec2(o.end) ||
+    !isPositionVec2(o.start) ||
+    !isPositionVec2(o.end) ||
     !isColor(o.color) ||
     !isPositiveAtMost(o.shaftWidthM, 50)
   ) {
@@ -532,8 +557,8 @@ function parseArrow3d(o: Record<string, unknown>): Arrow3dEffect | null {
 
 function parseArc3d(o: Record<string, unknown>): Arc3dEffect | null {
   if (
-    !isUnitVec2(o.start) ||
-    !isUnitVec2(o.end) ||
+    !isPositionVec2(o.start) ||
+    !isPositionVec2(o.end) ||
     !isColor(o.color) ||
     !isPositiveAtMost(o.arcHeightM, 100) ||
     !isPositiveAtMost(o.shaftWidthM, 50)
@@ -611,14 +636,22 @@ export function serializeEffectPayload(effect: VfxEffect): string {
 }
 
 /**
- * Parse a stored payload.
+ * Parse a stored payload: the current envelope, or a pre-envelope record.
  *
- * Only the current envelope version is accepted. No shipped project stores
- * effects in the pre-envelope shape, so there is no migration chain: a bare
- * record or an unknown version is rejected rather than guessed.
+ * v0.2.0 — a published release — stored each effect as the bare record
+ * (`JSON.stringify(effect)`); v0.2.1 introduced the `{ version, effect }`
+ * envelope. The parser used to accept only the envelope, on the belief that
+ * no shipped project predated it, so every effect a v0.2.0 user drew
+ * disappeared on upgrade. A record with no `version` and a string `kind` is
+ * read as v0 through the same `parseEffect` gate; kinds that have since been
+ * removed still fail it. The next save writes it back in the envelope. An
+ * unknown envelope version is still rejected rather than guessed.
  */
 export function parseEffectPayload(value: unknown): VfxEffect | null {
   if (!isObject(value)) return null
+  if (value.version === undefined && typeof value.kind === 'string') {
+    return parseEffect(value)
+  }
   if (value.version !== EFFECT_PAYLOAD_VERSION) return null
   return parseEffect(value.effect)
 }
@@ -640,10 +673,14 @@ function parseHoldSegment(value: unknown): HoldSegment | null {
   if (!isFiniteNumber(value.sourceMs) || value.sourceMs < 0) return null
   if (!isFiniteNumber(value.holdDurationMs) || value.holdDurationMs <= 0)
     return null
+  // Brought inside the bounds rather than rejected: a hold saved before they
+  // existed keeps its drawings, just not its runaway length.
+  const holdDurationMs = clampHoldDurationMs(value.holdDurationMs)
+  if (holdDurationMs === null) return null
   return {
     id: value.id,
     sourceMs: value.sourceMs,
-    holdDurationMs: value.holdDurationMs,
+    holdDurationMs,
   }
 }
 

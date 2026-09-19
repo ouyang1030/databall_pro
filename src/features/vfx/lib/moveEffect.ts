@@ -2,17 +2,88 @@ import type { VfxEffect, Vec2Norm } from '../types'
 import type { VideoOverlayDimensions } from '../components/VideoOverlay'
 
 /**
- * Translate every normalized point of an effect by (dx, dy) — the primitive
- * behind dragging a selected effect around by its dashed box. Field-locked
- * coordinates (zone pitch metres) are dropped so the moved shape rides
- * screen space, matching how anchoring to a player detaches the grass-lock.
- * `manMark` binds two track ids (no free geometry) and is returned unchanged.
+ * Every stored position of an effect that a translation moves — the points
+ * `translateEffect` shifts, keyframes and control points included.
  */
-export function translateEffect(
+function translatedPoints(effect: VfxEffect): readonly Vec2Norm[] {
+  switch (effect.kind) {
+    case 'arrow':
+      return [
+        effect.start,
+        effect.end,
+        ...(effect.mid ? [effect.mid] : []),
+        ...(effect.keyframes ?? []).flatMap(kf => [kf.start, kf.end]),
+      ]
+    case 'arrow3d':
+    case 'arc3d':
+      return [effect.start, effect.end]
+    case 'text':
+    case 'timer':
+      return [effect.pos]
+    case 'movePlayer':
+      return [effect.source, effect.target]
+    case 'magnifier':
+    case 'spotlight':
+      return [effect.center]
+    case 'terrainLine':
+      return [effect.a, effect.b]
+    case 'zone':
+    case 'freeForm':
+      return effect.points
+    case 'visionCone':
+      return [effect.apex, effect.left, effect.right]
+    case 'linkedRings':
+    case 'formationArea':
+      return effect.nodes.map(n => n.center)
+    case 'manMark':
+      return []
+  }
+}
+
+/**
+ * Limit a drag so no point of the effect leaves the frame.
+ *
+ * `translateEffect` used to apply the pointer delta as-is. Grabbing a zone by
+ * its middle and pushing it against the frame edge put its far vertices past
+ * the edge, the schema rejected the saved row on the next load, and the
+ * effect vanished. Each axis is clamped to the room the extreme points have
+ * left; a point already outside the frame (saved before this clamp) may move
+ * back in but not further out.
+ */
+export function clampTranslation(
   effect: VfxEffect,
   dx: number,
   dy: number
+): [number, number] {
+  const points = translatedPoints(effect)
+  if (points.length === 0) return [dx, dy]
+  const clampAxis = (delta: number, axis: 0 | 1) => {
+    const values = points.map(p => p[axis])
+    const lowest = Math.min(...values)
+    const highest = Math.max(...values)
+    const minDelta = Math.min(-lowest, 0)
+    const maxDelta = Math.max(1 - highest, 0)
+    return Math.min(Math.max(delta, minDelta), maxDelta)
+  }
+  return [clampAxis(dx, 0), clampAxis(dy, 1)]
+}
+
+/**
+ * Translate every normalized point of an effect by (dx, dy) — the primitive
+ * behind dragging a selected effect around by its dashed box. The delta is
+ * clamped so the effect stays inside the frame (see `clampTranslation`).
+ * Field-locked coordinates (zone pitch metres) are dropped so the moved shape
+ * rides screen space, matching how anchoring to a player detaches the
+ * grass-lock. `manMark` binds two track ids (no free geometry) and is
+ * returned unchanged.
+ */
+export function translateEffect(
+  effect: VfxEffect,
+  requestedDx: number,
+  requestedDy: number
 ): VfxEffect {
+  const [dx, dy] = clampTranslation(effect, requestedDx, requestedDy)
+  if (dx === 0 && dy === 0) return effect
   const shift = (p: Vec2Norm): Vec2Norm => [p[0] + dx, p[1] + dy]
   switch (effect.kind) {
     case 'arrow':

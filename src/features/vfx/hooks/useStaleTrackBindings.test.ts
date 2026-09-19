@@ -2,7 +2,7 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useTrackingStore } from '@/shared/stores/trackingStore'
-import { useVfxStore } from '../store/vfxStore'
+import { useVfxStore } from '@/shared/stores/vfxStore'
 import type { VfxEffect } from '../types'
 
 const commandMocks = vi.hoisted(() => ({
@@ -51,7 +51,7 @@ describe('useStaleTrackBindings', () => {
 
     renderHook(() => useStaleTrackBindings('proj', 'clip.mp4'))
 
-    await waitFor(() => expect(notice()).toContain('2 effects'))
+    await waitFor(() => expect(notice()).toContain('lost their player: 2'))
     expect(notice()).toContain('re-tracked')
   })
 
@@ -140,7 +140,7 @@ describe('useStaleTrackBindings', () => {
     const { rerender } = renderHook(() =>
       useStaleTrackBindings('proj', 'clip.mp4')
     )
-    await waitFor(() => expect(notice()).toContain('1 effect'))
+    await waitFor(() => expect(notice()).toContain('lost their player: 1'))
 
     // The user re-binds to a player the clip actually has.
     commandMocks.loadAiTrackIdsForVideo.mockResolvedValue({
@@ -171,5 +171,43 @@ describe('useStaleTrackBindings', () => {
       expect(commandMocks.loadAiTrackIdsForVideo).toHaveBeenCalled()
     )
     expect(notice()).toBe('tracking failed to start')
+  })
+
+  it('counts effects, not ids, and sees bindings beyond the base trackId', async () => {
+    // Two halos on one lost player are two effects to re-bind; a chain node
+    // bound to a lost player counts too.
+    useVfxStore.getState().setEffects([
+      spotlight('a', 7),
+      spotlight('b', 7),
+      {
+        id: 'chain',
+        kind: 'linkedRings',
+        nodes: [{ center: [0.1, 0.1], trackId: 3 }, { center: [0.2, 0.2] }],
+        color: '#fff',
+        radiusM: 1,
+        ringStyle: 'rise-shadow',
+      } as unknown as VfxEffect,
+    ])
+    commandMocks.loadAiTrackIdsForVideo.mockResolvedValue({
+      status: 'ok',
+      data: [44],
+    })
+
+    renderHook(() => useStaleTrackBindings('proj', 'clip.mp4'))
+
+    await waitFor(() => expect(notice()).toContain('lost their player: 3'))
+  })
+
+  it('retracts its notice once no effect is bound any more', async () => {
+    useVfxStore.getState().setEffects([spotlight('a', 7)])
+    commandMocks.loadAiTrackIdsForVideo.mockResolvedValue({
+      status: 'ok',
+      data: [44],
+    })
+    renderHook(() => useStaleTrackBindings('proj', 'clip.mp4'))
+    await waitFor(() => expect(notice()).not.toBeNull())
+
+    act(() => useVfxStore.getState().setEffects([]))
+    await waitFor(() => expect(notice()).toBeNull())
   })
 })

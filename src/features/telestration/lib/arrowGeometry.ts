@@ -1,4 +1,4 @@
-import { useVfxStore } from '@/features/vfx/store/vfxStore'
+import { useVfxStore } from '@/shared/stores/vfxStore'
 import {
   interpolateArrowAt,
   upsertArrowKeyframe,

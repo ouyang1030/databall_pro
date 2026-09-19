@@ -86,12 +86,12 @@ describe('VfxTimeline frame-zero gutter', () => {
     expect(next).toBeEnabled()
     expect(previous).toHaveClass('h-7', 'w-7')
     expect(next).toHaveClass('h-7', 'w-7')
-    expect(screen.getByText('20px/s')).toBeInTheDocument()
+    expect(screen.getByText('20 px/s')).toBeInTheDocument()
 
     fireEvent.click(next)
     expect(video.pause).toHaveBeenCalled()
     expect(video.currentTime).toBeCloseTo(3.002)
-    expect(screen.getByText('20px/s')).toBeInTheDocument()
+    expect(screen.getByText('20 px/s')).toBeInTheDocument()
   })
 
   it('disables marker navigation at the corresponding boundaries', () => {

@@ -1,14 +1,20 @@
 import { create } from 'zustand'
 import { devtools } from 'zustand/middleware'
 
-import { colorWithAlpha } from '../lib/hexColor'
-import { DEFAULT_ARROW_WIDTH } from '../lib/arrowStyle'
-import { isDynamicEffect } from '../lib/effectClassify'
-import { defaultEnterFor, nextStaggerDelayMs } from '../lib/enterAnimation'
-import { translateEffect } from '../lib/moveEffect'
-import { holdAtSourceMs, normalizeHolds } from '../lib/presentationTime'
-import { DEFAULT_SPOTLIGHT_TRAIL_DURATION_MS } from '../lib/spotlightTrail'
-import { DEFAULT_TRACKED_PLAYER_RING_STYLE } from '../lib/trackedPlayerRing'
+import { colorWithAlpha } from '@/features/vfx/lib/hexColor'
+import { DEFAULT_ARROW_WIDTH } from '@/features/vfx/lib/arrowStyle'
+import { isDynamicEffect } from '@/features/vfx/lib/effectClassify'
+import {
+  defaultEnterFor,
+  nextStaggerDelayMs,
+} from '@/features/vfx/lib/enterAnimation'
+import { translateEffect } from '@/features/vfx/lib/moveEffect'
+import {
+  clampHoldDurationMs,
+  normalizeHolds,
+} from '@/features/vfx/lib/presentationTime'
+import { DEFAULT_SPOTLIGHT_TRAIL_DURATION_MS } from '@/features/vfx/lib/spotlightTrail'
+import { DEFAULT_TRACKED_PLAYER_RING_STYLE } from '@/features/vfx/lib/trackedPlayerRing'
 import type {
   ArrowEffect,
   ArrowHead,
@@ -25,7 +31,7 @@ import type {
   VisionConeEffect,
   ZoneEffect,
   ZoneFillStyle,
-} from '../types'
+} from '@/features/vfx/types'
 
 /**
  * In-flight arrow being dragged. Stored separately from `effects` so we can
@@ -520,6 +526,68 @@ function historyForMutation(
 }
 
 /**
+ * The hold a drawing committed on the frame at `holdAtMs` joins — that frame's
+ * existing hold, or a new one.
+ *
+ * Exact, not within a tolerance. Callers pass the displayed frame's PTS, or
+ * the `sourceMs` of the hold that frame already has
+ * (`holdSourceMsForDisplayedFrame`), so equality is frame identity. The store
+ * used to look the hold up again with a 24 ms tolerance — more than a frame
+ * at 50 or 60 fps — so a drawing on the frame after a hold joined that hold,
+ * and vanished the moment it was committed.
+ */
+function holdForFrame(
+  state: Pick<VfxState, 'holds' | 'defaults'>,
+  holdAtMs: number
+): { target: HoldSegment; created: boolean } {
+  const existing = state.holds.find(h => h.sourceMs === holdAtMs)
+  if (existing) return { target: existing, created: false }
+  return {
+    target: {
+      id: crypto.randomUUID(),
+      sourceMs: holdAtMs,
+      holdDurationMs: state.defaults.defaultHoldMs,
+    },
+    created: true,
+  }
+}
+
+/**
+ * Put `effect` on `hold`. Drawings land on a freeze in the order they were
+ * drawn, so each one takes the next stagger slot: three arrows on one frozen
+ * frame enter one after another without the analyst touching a control. That
+ * sequence is the entire point of the freeze workflow — everything popping at
+ * once cannot carry a step-by-step explanation.
+ *
+ * The one attach point for every commit path. Only `addEffect` used to assign
+ * the stagger; a Zone, a chain or a vision cone committed on a freeze had no
+ * `enter` and appeared whole at the hold's first frame.
+ */
+function attachToHold<E extends VfxEffect>(
+  state: Pick<VfxState, 'effects'>,
+  effect: E,
+  hold: HoldSegment
+): E {
+  return {
+    ...effect,
+    holdId: hold.id,
+    enter:
+      effect.enter ??
+      defaultEnterFor(effect.kind, nextStaggerDelayMs(state.effects, hold.id)),
+  }
+}
+
+/** `holds` with `target` added when it is new — the same array otherwise, so
+ *  the holds persistence sees no change. */
+function holdsAfterAttach<H extends readonly HoldSegment[]>(
+  holds: H,
+  target: HoldSegment | null,
+  created: boolean
+): H | HoldSegment[] {
+  return target && created ? normalizeHolds([...holds, target]) : holds
+}
+
+/**
  * Where a freshly-committed node chain (linked rings / formation area / vision
  * cone) lands in time. A chain with any player-bound node is dynamic, so — like
  * a track-bound effect in `addEffect` — it skips the freeze hold and starts on
@@ -531,23 +599,14 @@ function chainPlacement(
   holdAtMs: number | undefined
 ): {
   target: HoldSegment | null
-  existing: HoldSegment | null
+  created: boolean
   startMs?: number
 } {
   if (nodes.some(n => n.trackId !== undefined)) {
-    return { target: null, existing: null, startMs: holdAtMs }
+    return { target: null, created: false, startMs: holdAtMs }
   }
-  const existing =
-    holdAtMs !== undefined ? holdAtSourceMs(state.holds, holdAtMs) : null
-  const target: HoldSegment | null =
-    holdAtMs === undefined
-      ? null
-      : (existing ?? {
-          id: crypto.randomUUID(),
-          sourceMs: holdAtMs,
-          holdDurationMs: state.defaults.defaultHoldMs,
-        })
-  return { target, existing }
+  if (holdAtMs === undefined) return { target: null, created: false }
+  return holdForFrame(state, holdAtMs)
 }
 
 /**
@@ -609,6 +668,11 @@ export const useVfxStore = create<VfxState & VfxActions>()(
           past: [],
           future: [],
           gestureSnapshot: null,
+          // An unfinished shape belongs to the clip it was started on: a Zone
+          // begun on clip A and finished on clip B took A's vertices with it.
+          preview: null,
+          zoneDraft: null,
+          linkedRingsDraft: null,
         }),
       setHolds: holds =>
         set({
@@ -645,37 +709,18 @@ export const useVfxStore = create<VfxState & VfxActions>()(
               ...pushHistory(s),
             }
           }
-          const existing = holdAtSourceMs(s.holds, holdAtMs)
-          const target: HoldSegment = existing ?? {
-            id: crypto.randomUUID(),
-            sourceMs: holdAtMs,
-            holdDurationMs: s.defaults.defaultHoldMs,
-          }
-          // Drawings land on a freeze in the order they were drawn, so each one
-          // takes the next stagger slot: three arrows on one frozen frame enter
-          // one after another without the analyst touching a control. That
-          // sequence is the entire point of the freeze workflow — everything
-          // popping at once cannot carry a step-by-step explanation.
-          const attached: VfxEffect = {
-            ...effect,
-            holdId: target.id,
-            enter:
-              effect.enter ??
-              defaultEnterFor(
-                effect.kind,
-                nextStaggerDelayMs(s.effects, target.id)
-              ),
-          }
+          const { target, created } = holdForFrame(s, holdAtMs)
           return {
-            effects: [...s.effects, attached],
-            holds: existing ? s.holds : normalizeHolds([...s.holds, target]),
+            effects: [...s.effects, attachToHold(s, effect, target)],
+            holds: holdsAfterAttach(s.holds, target, created),
             ...afterDraw,
             ...pushHistory(s),
           }
         }),
-      updateHoldDuration: (id, holdDurationMs) =>
+      updateHoldDuration: (id, requestedMs) =>
         set(s => {
-          if (!Number.isFinite(holdDurationMs) || holdDurationMs <= 0) return s
+          const holdDurationMs = clampHoldDurationMs(requestedMs)
+          if (holdDurationMs === null) return s
           const current = s.holds.find(h => h.id === id)
           if (!current || current.holdDurationMs === holdDurationMs) return s
           return {
@@ -794,29 +839,27 @@ export const useVfxStore = create<VfxState & VfxActions>()(
           }
 
           if (!snapshot.defenderCenter || !snapshot.attackerCenter) return s
-          const existing = holdAtSourceMs(s.holds, atMs)
-          const target: HoldSegment = existing ?? {
-            id: crypto.randomUUID(),
-            sourceMs: atMs,
-            holdDurationMs: s.defaults.defaultHoldMs,
-          }
+          const { target, created } = holdForFrame(s, atMs)
+          const others = s.effects.filter(effect => effect.id !== id)
+          const snapshotEffect = attachToHold(
+            { effects: others },
+            {
+              ...current,
+              tracking: false,
+              defenderCenter: snapshot.defenderCenter,
+              attackerCenter: snapshot.attackerCenter,
+              startMs: undefined,
+              endMs: undefined,
+            } satisfies ManMarkEffect,
+            target
+          )
           const effects = s.effects.map(effect =>
-            effect.id === id
-              ? ({
-                  ...current,
-                  tracking: false,
-                  defenderCenter: snapshot.defenderCenter,
-                  attackerCenter: snapshot.attackerCenter,
-                  holdId: target.id,
-                  startMs: undefined,
-                  endMs: undefined,
-                } satisfies ManMarkEffect)
-              : effect
+            effect.id === id ? snapshotEffect : effect
           )
           const pruned = pruneOrphanHolds(effects, s.holds)
           return {
             effects,
-            holds: existing ? pruned : normalizeHolds([...pruned, target]),
+            holds: holdsAfterAttach(pruned, target, created),
             ...historyForMutation(s),
           }
         }),
@@ -912,22 +955,13 @@ export const useVfxStore = create<VfxState & VfxActions>()(
           const fieldOk =
             pointsField != null &&
             pointsField.length === s.zoneDraft.points.length
-          const existing =
-            holdAtMs !== undefined ? holdAtSourceMs(s.holds, holdAtMs) : null
-          const target: HoldSegment | null =
-            holdAtMs === undefined
-              ? null
-              : (existing ?? {
-                  id: crypto.randomUUID(),
-                  sourceMs: holdAtMs,
-                  holdDurationMs: s.defaults.defaultHoldMs,
-                })
-          const zone: ZoneEffect = {
+          const placement =
+            holdAtMs !== undefined ? holdForFrame(s, holdAtMs) : null
+          const drawn: ZoneEffect = {
             id: crypto.randomUUID(),
             kind: 'zone',
             points: [...s.zoneDraft.points],
             ...(fieldOk ? { pointsField: [...pointsField] } : {}),
-            ...(target ? { holdId: target.id } : {}),
             color: s.defaults.zone.color,
             fillStyle: s.defaults.zone.fillStyle,
             stroke: colorWithAlpha(s.defaults.zone.strokeColor, 0.95),
@@ -936,12 +970,14 @@ export const useVfxStore = create<VfxState & VfxActions>()(
             ...(s.defaults.zone.showDistance ? { showDistance: true } : {}),
             ...(s.defaults.zone.showArea ? { showArea: true } : {}),
           }
+          const zone = placement
+            ? attachToHold(s, drawn, placement.target)
+            : drawn
           return {
             effects: [...s.effects, zone],
-            holds:
-              target && !existing
-                ? normalizeHolds([...s.holds, target])
-                : s.holds,
+            holds: placement
+              ? holdsAfterAttach(s.holds, placement.target, placement.created)
+              : s.holds,
             zoneDraft: null,
             ...afterChainCommit(zone.id),
             ...pushHistory(s),
@@ -971,16 +1007,15 @@ export const useVfxStore = create<VfxState & VfxActions>()(
             return s
           }
           const nodes = s.linkedRingsDraft.nodes.map(n => ({ ...n }))
-          const { target, existing, startMs } = chainPlacement(
+          const { target, created, startMs } = chainPlacement(
             s,
             nodes,
             holdAtMs
           )
-          const effect: LinkedRingsEffect = {
+          const drawn: LinkedRingsEffect = {
             id: crypto.randomUUID(),
             kind: 'linkedRings',
             nodes,
-            ...(target ? { holdId: target.id } : {}),
             ...(startMs !== undefined ? { startMs } : {}),
             color: s.defaults.linkedRings.color,
             radiusM: s.defaults.linkedRings.radiusM,
@@ -989,12 +1024,10 @@ export const useVfxStore = create<VfxState & VfxActions>()(
               ? { showDistance: true }
               : {}),
           }
+          const effect = target ? attachToHold(s, drawn, target) : drawn
           return {
             effects: [...s.effects, effect],
-            holds:
-              target && !existing
-                ? normalizeHolds([...s.holds, target])
-                : s.holds,
+            holds: holdsAfterAttach(s.holds, target, created),
             linkedRingsDraft: null,
             ...afterChainCommit(effect.id),
             ...pushHistory(s),
@@ -1006,16 +1039,15 @@ export const useVfxStore = create<VfxState & VfxActions>()(
             return s
           }
           const nodes = s.linkedRingsDraft.nodes.map(n => ({ ...n }))
-          const { target, existing, startMs } = chainPlacement(
+          const { target, created, startMs } = chainPlacement(
             s,
             nodes,
             holdAtMs
           )
-          const effect: FormationAreaEffect = {
+          const drawn: FormationAreaEffect = {
             id: crypto.randomUUID(),
             kind: 'formationArea',
             nodes,
-            ...(target ? { holdId: target.id } : {}),
             ...(startMs !== undefined ? { startMs } : {}),
             color: s.defaults.formationArea.color,
             radiusM: s.defaults.linkedRings.radiusM,
@@ -1024,12 +1056,10 @@ export const useVfxStore = create<VfxState & VfxActions>()(
               ? { showDistance: true }
               : {}),
           }
+          const effect = target ? attachToHold(s, drawn, target) : drawn
           return {
             effects: [...s.effects, effect],
-            holds:
-              target && !existing
-                ? normalizeHolds([...s.holds, target])
-                : s.holds,
+            holds: holdsAfterAttach(s.holds, target, created),
             linkedRingsDraft: null,
             ...afterChainCommit(effect.id),
             ...pushHistory(s),
@@ -1041,31 +1071,24 @@ export const useVfxStore = create<VfxState & VfxActions>()(
           if (!nodes || nodes.length < 3) return s
           const [apex, left, right] = nodes
           if (!apex || !left || !right) return s
-          const existing =
-            holdAtMs !== undefined ? holdAtSourceMs(s.holds, holdAtMs) : null
-          const target: HoldSegment | null =
-            holdAtMs === undefined
-              ? null
-              : (existing ?? {
-                  id: crypto.randomUUID(),
-                  sourceMs: holdAtMs,
-                  holdDurationMs: s.defaults.defaultHoldMs,
-                })
-          const effect: VisionConeEffect = {
+          const placement =
+            holdAtMs !== undefined ? holdForFrame(s, holdAtMs) : null
+          const drawn: VisionConeEffect = {
             id: crypto.randomUUID(),
             kind: 'visionCone',
             apex: apex.center,
             left: left.center,
             right: right.center,
-            ...(target ? { holdId: target.id } : {}),
             color: s.defaults.visionCone.color,
           }
+          const effect = placement
+            ? attachToHold(s, drawn, placement.target)
+            : drawn
           return {
             effects: [...s.effects, effect],
-            holds:
-              target && !existing
-                ? normalizeHolds([...s.holds, target])
-                : s.holds,
+            holds: placement
+              ? holdsAfterAttach(s.holds, placement.target, placement.created)
+              : s.holds,
             linkedRingsDraft: null,
             ...afterChainCommit(effect.id),
             ...pushHistory(s),
@@ -1078,8 +1101,7 @@ export const useVfxStore = create<VfxState & VfxActions>()(
         set(s => ({
           defaults: {
             ...s.defaults,
-            defaultHoldMs:
-              Number.isFinite(ms) && ms > 0 ? ms : s.defaults.defaultHoldMs,
+            defaultHoldMs: clampHoldDurationMs(ms) ?? s.defaults.defaultHoldMs,
           },
         })),
       setSpotlightVariant: variant =>

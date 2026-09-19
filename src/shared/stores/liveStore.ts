@@ -5,8 +5,12 @@ import { commands } from '@/lib/tauri-bindings'
 import { logger } from '@/lib/logger'
 
 /**
- * Status of the live capture session.
- * Maps to Rust's CaptureStatus enum.
+ * Status of the live capture session, as the frontend tracks it.
+ *
+ * Frontend-only: Rust keeps its own `CaptureStatus`, which no command
+ * returns, and has no `reconnecting` state. The two are kept in step by the
+ * commands' results and the `live-capture-interrupted` / `live-capture-ended`
+ * events, not by querying.
  */
 export type CaptureStatus =
   | 'idle'

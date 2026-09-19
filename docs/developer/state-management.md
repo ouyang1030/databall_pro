@@ -290,11 +290,27 @@ panel plays back.
 | --------------- | ----------------------- | --------------------------------------- |
 | `status`        | `CaptureStatus`         | idle / starting / recording / …         |
 | `hlsUrl`        | `string \| null`        | Local playlist for the DVR view         |
-| `recordingPath` | `string \| null`        | MP4 being written                       |
+| `recordingPath` | `string \| null`        | Segment being written                   |
 | `captureSource` | `CaptureSource \| null` | Device or network source, for reconnect |
 | `syncDelay`     | `number`                | Playback offset behind live             |
 
 **Key actions:** `setStatus`, `setSession`, `setReconnectParams`, `reset`
+
+`status` is the frontend's own view; Rust's `CaptureStatus` is not queried. A
+reconnect passes `recordingPath` back to `start_live_capture`, which records
+the session's next segment (see [FFmpeg runtime](./ffmpeg-runtime.md)).
+
+### `useVfxStore` (`src/shared/stores/vfxStore.ts`)
+
+Telestration effects for the open clip — effects, freeze holds, the selected
+drawing tool, in-progress drafts, defaults and undo history. Shared by the
+`vfx` and `telestration` features; persisted per clip by
+`useVfxPersistence`. See [Telestration VFX](./telestration-vfx.md) and
+[Telestration Holds](./telestration-holds.md).
+
+### `useVfxToolStore` (`src/shared/stores/vfxToolStore.ts`)
+
+Display toggles for the telestration overlay: detection boxes and field lines.
 
 ## Multi-Window Store Considerations
 

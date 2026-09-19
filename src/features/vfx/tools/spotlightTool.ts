@@ -1,6 +1,7 @@
 import { Focus } from 'lucide-react'
 
 import { drawSpotlightEffect } from '../drawers/drawSpotlightEffect'
+import { groundRingRadiusPx } from '../drawers/groundRing'
 import { toPixel } from '../lib/hitTest'
 import type { SpotlightEffect } from '../types'
 import type { VfxToolDescriptor } from './types'
@@ -9,13 +10,6 @@ import {
   OUTLINE_DASH,
   OUTLINE_LINE_WIDTH,
 } from './selectionStyle'
-
-/** Screen-space fallback radius (fraction of the shorter side) used for hit
- *  testing / selection when the clip is uncalibrated — mirrors the drawer's
- *  fallback so the clickable area matches the drawn ring. */
-function ringRadiusPx(effect: SpotlightEffect, minSide: number): number {
-  return Math.min(Math.max(minSide * 0.03 * effect.radiusM, 14), minSide * 0.25)
-}
 
 export const spotlightTool: VfxToolDescriptor<SpotlightEffect> = {
   kind: 'spotlight',
@@ -29,12 +23,20 @@ export const spotlightTool: VfxToolDescriptor<SpotlightEffect> = {
   draw: drawSpotlightEffect,
 
   hitTest(effect, point, dims, opts) {
-    // Circle hit around the ring centre — like the magnifier. For a bound
-    // spotlight the drawn ring rides the player's feet, but its stored `center`
-    // is the follow anchor, matching how the other track-bound effects behave.
+    // Circle hit around the ring centre — like the magnifier. A bound
+    // spotlight arrives already moved to its player's feet
+    // (`resolveDrawnGeometry`), so `center` is where the ring is drawn.
     const [cx, cy] = toPixel(effect.center, dims)
     const [px, py] = toPixel(point, dims)
-    const r = ringRadiusPx(effect, Math.min(dims.width, dims.height))
+    // The drawn ring's radius, perspective-projected when calibrated — the
+    // uncalibrated fallback alone made a distant 1 m ring clickable far
+    // outside itself and a near one not clickable at its rim.
+    const r = groundRingRadiusPx(effect.center, effect.radiusM, {
+      dims,
+      calibration: opts.calibration ?? null,
+      source: opts.source ?? null,
+      video: opts.video ?? null,
+    })
     return Math.hypot(px - cx, py - cy) <= r + opts.hitToleranceCSS
   },
 
@@ -42,7 +44,7 @@ export const spotlightTool: VfxToolDescriptor<SpotlightEffect> = {
     const { dims } = dctx
     const cx = effect.center[0] * dims.width
     const cy = effect.center[1] * dims.height
-    const r = ringRadiusPx(effect, Math.min(dims.width, dims.height))
+    const r = groundRingRadiusPx(effect.center, effect.radiusM, dctx)
     ctx.save()
     ctx.strokeStyle = OUTLINE_COLOR
     ctx.lineWidth = OUTLINE_LINE_WIDTH

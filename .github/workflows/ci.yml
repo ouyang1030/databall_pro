@@ -5,6 +5,12 @@ on:
     branches: [main, develop]
   pull_request:
     branches: [main, develop]
+  workflow_dispatch:
+    inputs:
+      full_build:
+        description: 'Run the full Linux Tauri build smoke test (always on for pushes to main)'
+        type: boolean
+        default: false
 
 env:
   CARGO_TERM_COLOR: always
@@ -98,12 +104,15 @@ jobs:
         run: cargo test
 
   # ──────────────────────────────────────────────
-  # Stage 3: Full build smoke-test (optional, on main only)
+  # Stage 3: Full build smoke-test (every push to main, or manual opt-in)
   # ──────────────────────────────────────────────
+  # `tauri build` is the only step that exercises linking, bundle config and
+  # resource paths. Without it on main those break silently until the release
+  # job, where the fix has to be amended into the release commit.
   build-check:
     name: Build Smoke Test
     needs: [frontend, backend]
-    if: github.ref == 'refs/heads/main'
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.full_build)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7

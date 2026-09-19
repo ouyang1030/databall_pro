@@ -20,8 +20,9 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// Bytes streamed per write while sending a file body.
 pub const STREAM_CHUNK_BYTES: usize = 64 * 1024;
@@ -30,8 +31,26 @@ pub const STREAM_CHUNK_BYTES: usize = 64 * 1024;
 /// larger is a client error or an attempt to make us allocate.
 const MAX_REQUEST_HEAD_BYTES: usize = 8192;
 
-/// How long a client has to finish sending its request head.
+/// How long a client has to finish sending its request head — in total, not
+/// per `read()`. A per-read timeout alone let a client trickle one byte every
+/// few seconds and hold a handler thread for hours.
 const REQUEST_READ_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Connections a server handles at once. Each one is a thread; past this the
+/// newest is dropped unanswered. Real clients here are one `<video>` element,
+/// hls.js and FFmpeg, which together hold a handful — the cap only bounds what
+/// a port scanner or a misbehaving page can make us spawn.
+const MAX_CONCURRENT_CONNECTIONS: usize = 64;
+
+/// Consecutive non-`WouldBlock` accept errors after which a *stoppable* server
+/// gives up (100 × 50 ms ≈ 5 s). The process-lifetime media server never does:
+/// an `EMFILE` burst or an aborted handshake is transient, and giving up would
+/// leave every project video unplayable until the app restarts.
+const MAX_CONSECUTIVE_ACCEPT_ERRORS: u32 = 100;
+
+/// Raised to stop a stoppable server. One per server, never lowered: a new
+/// server gets a new signal, so an old accept loop can never miss its stop.
+pub type ShutdownSignal = Arc<AtomicBool>;
 
 /// How long a single write to a client may block before we get control back.
 ///
@@ -106,23 +125,14 @@ impl Request {
     /// both servers used to assume it. Returns `None` when the peer hangs up,
     /// sends nothing, or sends more than [`MAX_REQUEST_HEAD_BYTES`].
     pub fn read(stream: &mut TcpStream) -> Option<Request> {
-        let _ = stream.set_read_timeout(Some(REQUEST_READ_TIMEOUT));
         let _ = stream.set_write_timeout(Some(RESPONSE_WRITE_TIMEOUT));
-
-        let mut head = Vec::new();
-        let mut buf = [0u8; 1024];
-        loop {
-            if let Some(end) = find_head_end(&head) {
-                return Request::parse(&head[..end]);
-            }
-            if head.len() > MAX_REQUEST_HEAD_BYTES {
-                return None;
-            }
-            match stream.read(&mut buf) {
-                Ok(0) | Err(_) => return None,
-                Ok(n) => head.extend_from_slice(&buf[..n]),
-            }
-        }
+        // A second handle on the same socket, so the deadline can shorten the
+        // read timeout while `stream` is borrowed for reading.
+        let control = stream.try_clone().ok()?;
+        read_head(stream, REQUEST_READ_TIMEOUT, |timeout| {
+            let _ = control.set_read_timeout(Some(timeout));
+        })
+        .and_then(|head| Request::parse(&head))
     }
 
     fn parse(head: &[u8]) -> Option<Request> {
@@ -191,9 +201,52 @@ impl Request {
     /// Serving unauthenticated during that window is strictly worse than
     /// refusing.
     pub fn token_matches(&self, expected: Option<&str>) -> bool {
-        match expected {
-            Some(expected) if !expected.is_empty() => self.query_param("token") == Some(expected),
+        match (expected, self.query_param("token")) {
+            (Some(expected), Some(given)) if !expected.is_empty() => {
+                constant_time_eq(expected.as_bytes(), given.as_bytes())
+            }
             _ => false,
+        }
+    }
+}
+
+/// Compare without an early exit, so the time taken says nothing about how
+/// much of a guessed token was right. The length is not secret (every token
+/// here is a 32-character hex UUID).
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// Read one request head from `source` within `budget`, measured from the
+/// first read. `set_timeout` is told how long the next read may block, so no
+/// single read can outlast what is left of the budget.
+///
+/// Split from [`Request::read`] so the deadline logic can be tested against an
+/// in-memory reader.
+fn read_head<R: Read>(
+    mut source: R,
+    budget: Duration,
+    mut set_timeout: impl FnMut(Duration),
+) -> Option<Vec<u8>> {
+    let deadline = Instant::now() + budget;
+    let mut head = Vec::new();
+    let mut buf = [0u8; 1024];
+    loop {
+        if let Some(end) = find_head_end(&head) {
+            head.truncate(end);
+            return Some(head);
+        }
+        if head.len() > MAX_REQUEST_HEAD_BYTES {
+            return None;
+        }
+        let remaining = deadline.checked_duration_since(Instant::now())?;
+        if remaining.is_zero() {
+            return None;
+        }
+        set_timeout(remaining);
+        match source.read(&mut buf) {
+            Ok(0) | Err(_) => return None,
+            Ok(n) => head.extend_from_slice(&buf[..n]),
         }
     }
 }
@@ -430,33 +483,50 @@ pub fn content_type_for(
 /// its own thread.
 ///
 /// `shutdown: None` serves for the life of the process (the media server);
-/// `Some(flag)` polls the flag between accepts (the HLS server, which stops
+/// `Some(signal)` polls the signal between accepts (the HLS server, which stops
 /// when its capture does). Requests that fail to parse are dropped without a
 /// response — there is no request to answer.
+///
+/// Accept errors are not fatal. The loop used to `break` on the first one, and
+/// for the media server that meant no video played again until the app was
+/// restarted. They are now logged and retried; only a stoppable server gives
+/// up, and only after [`MAX_CONSECUTIVE_ACCEPT_ERRORS`] in a row.
 pub fn serve(
     name: &'static str,
     listener: TcpListener,
-    shutdown: Option<Arc<Mutex<bool>>>,
+    shutdown: Option<ShutdownSignal>,
     handler: impl Fn(Request, TcpStream) + Send + Sync + 'static,
 ) {
     let handler = Arc::new(handler);
+    let active = Arc::new(AtomicUsize::new(0));
     std::thread::spawn(move || {
         if shutdown.is_some() {
             listener.set_nonblocking(true).ok();
         }
         log::info!("{name} listening on {:?}", listener.local_addr());
 
+        let mut consecutive_errors = 0u32;
         loop {
-            if let Some(flag) = shutdown.as_ref() {
-                if *flag.lock().unwrap_or_else(|error| error.into_inner()) {
-                    log::info!("{name} shutting down");
-                    break;
-                }
+            if shutdown
+                .as_ref()
+                .is_some_and(|signal| signal.load(Ordering::SeqCst))
+            {
+                log::info!("{name} shutting down");
+                break;
             }
             match listener.accept() {
                 Ok((mut stream, _)) => {
+                    consecutive_errors = 0;
+                    let Some(slot) = ConnectionSlot::claim(&active) else {
+                        log::warn!(
+                            "{name}: {MAX_CONCURRENT_CONNECTIONS} connections already open; \
+                             dropping a new one"
+                        );
+                        continue;
+                    };
                     let handler = Arc::clone(&handler);
                     std::thread::spawn(move || {
+                        let _slot = slot;
                         // A non-blocking listener hands over non-blocking
                         // sockets; the handler reads and writes blocking.
                         let _ = stream.set_nonblocking(false);
@@ -469,12 +539,38 @@ pub fn serve(
                     std::thread::sleep(Duration::from_millis(50));
                 }
                 Err(error) => {
-                    log::warn!("{name} accept error: {error}");
-                    break;
+                    consecutive_errors = consecutive_errors.saturating_add(1);
+                    log::warn!("{name} accept error ({consecutive_errors} in a row): {error}");
+                    if shutdown.is_some() && consecutive_errors >= MAX_CONSECUTIVE_ACCEPT_ERRORS {
+                        log::error!("{name}: giving up after repeated accept errors");
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
                 }
             }
         }
     });
+}
+
+/// One of a server's [`MAX_CONCURRENT_CONNECTIONS`], released on drop so a
+/// handler that panics still gives its slot back.
+struct ConnectionSlot(Arc<AtomicUsize>);
+
+impl ConnectionSlot {
+    fn claim(active: &Arc<AtomicUsize>) -> Option<Self> {
+        active
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |open| {
+                (open < MAX_CONCURRENT_CONNECTIONS).then_some(open + 1)
+            })
+            .ok()
+            .map(|_| ConnectionSlot(Arc::clone(active)))
+    }
+}
+
+impl Drop for ConnectionSlot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 #[cfg(test)]
@@ -673,6 +769,81 @@ mod tests {
         assert_eq!(parse_range_header("bytes=0-1000", 1000), None);
         assert_eq!(parse_range_header("bytes=abc-100", 1000), None);
         assert_eq!(parse_range_header("notrange", 1000), None);
+        // Suffix and multi-part ranges are not supported; `None` makes the
+        // caller answer 200 with the whole file, which RFC 9110 allows.
+        assert_eq!(parse_range_header("bytes=-500", 1000), None);
+        assert_eq!(parse_range_header("bytes=0-10,20-30", 1000), None);
+    }
+
+    /// A reader that hands out one byte per call, sleeping first — a client
+    /// trickling its request head to hold a handler thread.
+    struct Trickle {
+        body: &'static [u8],
+        at: usize,
+        delay: Duration,
+    }
+
+    impl Read for Trickle {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            std::thread::sleep(self.delay);
+            if self.at >= self.body.len() || buf.is_empty() {
+                return Ok(0);
+            }
+            buf[0] = self.body[self.at];
+            self.at += 1;
+            Ok(1)
+        }
+    }
+
+    #[test]
+    fn a_head_that_arrives_in_time_is_read_whole() {
+        let head = read_head(
+            &b"GET /a HTTP/1.1\r\nHost: x\r\n\r\nleftover"[..],
+            Duration::from_secs(5),
+            |_| {},
+        )
+        .expect("complete head");
+        assert_eq!(head, b"GET /a HTTP/1.1\r\nHost: x\r\n\r\n");
+    }
+
+    #[test]
+    fn a_trickled_head_is_abandoned_at_the_deadline_not_per_read() {
+        // Every single read finishes well inside the budget; together they
+        // would take ~1.6 s. The budget is for the whole head.
+        let trickle = Trickle {
+            body: b"GET /a HTTP/1.1\r\nHost: x\r\n\r\n",
+            at: 0,
+            delay: Duration::from_millis(50),
+        };
+        let started = Instant::now();
+        let mut timeouts = Vec::new();
+        let head = read_head(trickle, Duration::from_millis(300), |t| timeouts.push(t));
+        assert!(head.is_none(), "a head that outlasts the budget is dropped");
+        assert!(started.elapsed() < Duration::from_millis(800));
+        assert!(
+            timeouts.windows(2).all(|pair| pair[1] <= pair[0]),
+            "each read may only block for what is left of the budget"
+        );
+    }
+
+    #[test]
+    fn connection_slots_are_capped_and_given_back() {
+        let active = Arc::new(AtomicUsize::new(0));
+        let held: Vec<_> = (0..MAX_CONCURRENT_CONNECTIONS)
+            .map(|_| ConnectionSlot::claim(&active).expect("under the cap"))
+            .collect();
+        assert!(ConnectionSlot::claim(&active).is_none(), "the cap holds");
+        drop(held);
+        assert_eq!(active.load(Ordering::SeqCst), 0);
+        assert!(ConnectionSlot::claim(&active).is_some());
+    }
+
+    #[test]
+    fn constant_time_comparison_agrees_with_equality() {
+        assert!(constant_time_eq(b"abc", b"abc"));
+        assert!(!constant_time_eq(b"abc", b"abd"));
+        assert!(!constant_time_eq(b"abc", b"abcd"));
+        assert!(!constant_time_eq(b"", b"a"));
     }
 
     #[test]

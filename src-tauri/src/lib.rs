@@ -242,6 +242,10 @@ pub fn run() {
             // Reclaim PNG sequences stranded by a crash mid pitch-animation
             // export; the normal path cleans up after itself.
             commands::pitch_export::cleanup_stale_pitch_animation_frames(app.handle());
+            // Same for live-capture HLS scratch dirs: a run that crashed or
+            // was killed never removed its segments, which pile up by the
+            // gigabyte. Off the setup thread; it is only housekeeping.
+            std::thread::spawn(commands::live::remove_stale_hls_dirs);
             log::debug!(
                 "App handle initialized for package: {}",
                 app.package_info().name
@@ -315,7 +319,8 @@ pub fn run() {
             //
             // Instead we just synchronously stop any active FFmpeg
             // children so the recording is properly finalised
-            // (graceful 'q' + 8 s wait + faststart pass inside FFmpeg),
+            // (SIGTERM — 'q' on stdin on Windows — then up to 12 s for
+            // FFmpeg's own faststart pass, see `force_stop`),
             // then let macOS's default close-window behaviour proceed
             // (window hides, app stays in dock). To fully quit the app
             // the user does Cmd+Q, which goes through tao's
@@ -339,7 +344,7 @@ pub fn run() {
                         // faststart) so the file on disk is playable
                         // when the user re-opens the project later.
                         // force_stop returns once FFmpeg has exited
-                        // (or the 8 s grace fires), so we block the
+                        // (or the 12 s grace fires), so we block the
                         // close just long enough to finalise the MP4.
                         commands::live::stop_all_live_pipelines(&app_handle);
                         if let Some(sidecar) = app_handle.try_state::<sidecar::SidecarManager>() {

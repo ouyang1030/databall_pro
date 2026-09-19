@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 
-import { effectBoundsPx, isMovableEffect, translateEffect } from './moveEffect'
+import {
+  clampTranslation,
+  effectBoundsPx,
+  isMovableEffect,
+  translateEffect,
+} from './moveEffect'
+import { parseEffect } from './effectSchema'
 import type {
   ArrowEffect,
   FreeFormEffect,
@@ -41,13 +47,13 @@ describe('translateEffect', () => {
   it('shifts arrow start/end/mid and keyframes', () => {
     const e = arrow({
       mid: [0.4, 0.3],
-      keyframes: [{ tMs: 0, start: [0, 0], end: [1, 1] }],
+      keyframes: [{ tMs: 0, start: [0.1, 0.1], end: [0.8, 0.8] }],
     })
     const m = translateEffect(e, 0.1, -0.05) as ArrowEffect
     closeTo(m.start, [0.3, 0.15])
     closeTo(m.end, [0.7, 0.35])
     closeTo(m.mid, [0.5, 0.25])
-    closeTo(m.keyframes?.[0]?.start, [0.1, -0.05])
+    closeTo(m.keyframes?.[0]?.start, [0.2, 0.05])
   })
 
   it('drops grass-lock (pointsField) when moving a zone', () => {
@@ -233,5 +239,48 @@ describe('effectBoundsPx', () => {
         dims
       )
     ).toEqual({ minX: 20, minY: 75, maxX: 60, maxY: 80 })
+  })
+})
+
+describe('dragging stays inside the frame', () => {
+  it('stops a drag at the edge instead of pushing points past it', () => {
+    // start.x = 0.2, end.x = 0.6: 0.4 of room to the right, 0.2 to the left.
+    expect(clampTranslation(arrow(), 0.9, 0)).toEqual([0.4, 0])
+    expect(clampTranslation(arrow(), -0.9, 0)).toEqual([-0.2, 0])
+    expect(clampTranslation(arrow(), 0, 0.9)).toEqual([0, 0.6])
+  })
+
+  it('counts keyframes and the curve control point as part of the effect', () => {
+    const curved = arrow({ mid: [0.9, 0.3] })
+    expect(clampTranslation(curved, 0.5, 0)[0]).toBeCloseTo(0.1)
+  })
+
+  it('lets an effect saved off-frame come back in but not go further out', () => {
+    const offFrame = arrow({ end: [1.1, 0.4] })
+    expect(clampTranslation(offFrame, 0.2, 0)).toEqual([0, 0])
+    expect(clampTranslation(offFrame, -0.1, 0)).toEqual([-0.1, 0])
+  })
+
+  it('never produces an effect its own schema would reject', () => {
+    const zone: VfxEffect = {
+      id: 'z',
+      kind: 'zone',
+      points: [
+        [0.2, 0.2],
+        [0.5, 0.2],
+        [0.35, 0.5],
+      ],
+      color: '#22c55e',
+      stroke: '#22c55e',
+      strokeWidth: 2,
+    } as VfxEffect
+    expect(parseEffect(zone)).not.toBeNull()
+    const moved = translateEffect(zone, -0.9, 0.9)
+    expect(parseEffect(moved)).not.toBeNull()
+  })
+
+  it('returns the same object when the clamp leaves nothing to move', () => {
+    const atEdge = arrow({ start: [0.4, 0.2], end: [1, 0.4] })
+    expect(translateEffect(atEdge, 0.3, 0)).toBe(atEdge)
   })
 })
