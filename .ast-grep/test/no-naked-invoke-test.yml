@@ -1,0 +1,15 @@
+id: no-naked-invoke
+valid:
+  # The typed command API is the only sanctioned path.
+  - |
+    const result = await commands.loadPreferences()
+  # An unrelated local function named differently still works.
+  - |
+    const prefs = await invokeLater('load_preferences')
+invalid:
+  # String-based invoke: no compile-time checks, drifts when Rust renames.
+  - |
+    const prefs = await invoke('load_preferences')
+  # Arguments do not change the verdict.
+  - |
+    await invoke('open_project', { projectDir })

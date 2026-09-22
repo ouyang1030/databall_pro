@@ -33,13 +33,14 @@ const isCodeWindow =
 const isTelestration =
   new URLSearchParams(window.location.search).get('window') === 'telestration'
 
+// The two window flags are what this line is actually for. The full `href`
+// used to be logged with it, and the Code Window's carries
+// `?projectDir=<absolute path>` — i.e. the user's home directory — into the
+// on-disk log. `logger` redacts that now; not logging it is still better.
 logger.info('[App] module loaded', {
   isCodeWindow,
   isTelestration,
-  href: window.location.href,
-  search: window.location.search,
   pathname: window.location.pathname,
-  hash: window.location.hash,
   userAgent: navigator.userAgent,
 })
 

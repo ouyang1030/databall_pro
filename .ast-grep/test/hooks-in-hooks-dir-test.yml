@@ -1,0 +1,27 @@
+id: hooks-in-hooks-dir
+valid:
+  # Pure helpers are exactly what lib/ is for.
+  - |
+    export function formatDuration(ms: number): string {
+      return String(ms)
+    }
+  # A non-hook arrow export is fine.
+  - |
+    export const clamp01 = (v: number) => Math.min(1, Math.max(0, v))
+  # `used` is not a hook: the rule keys on `use` + an uppercase letter.
+  - |
+    export function usedBytes(n: number) {
+      return n
+    }
+invalid:
+  # A React hook exported from lib/ belongs in hooks/.
+  - |
+    export function useSomething() {
+      return 1
+    }
+  # Arrow form is the same violation.
+  - |
+    export const useThing = () => 1
+  # Async arrow form too.
+  - |
+    export const useLoader = async () => 1

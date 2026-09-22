@@ -1,6 +1,6 @@
 # Rust Architecture
 
-> _Last reviewed: 2026-05-27. Refresh this header whenever you re-audit
+> _Last reviewed: 2026-09-21. Refresh this header whenever you re-audit
 > the module tree below against `src-tauri/src/`._
 
 Module organization and patterns for the Tauri backend.
@@ -36,7 +36,6 @@ src-tauri/src/
 │   ├── notifications.rs
 │   ├── preferences.rs
 │   ├── project.rs
-│   ├── quick_pane.rs
 │   ├── scope.rs         # runtime asset/fs scope grants
 │   ├── tracking.rs
 │   ├── vfx.rs
@@ -73,9 +72,25 @@ extend `http.rs`, not copy either handler.**
 Large command files (`live.rs`, `field_calibration.rs`) have been split
 into sibling submodules under directories of the same name — see Rust
 2021's `foo.rs` + `foo/bar.rs` co-existence rule. The `db/` directory
-uses the `pub(super)` inner-field pattern so multiple `impl DuckDb`
-blocks across files can share state without routing through
-`with_conn`.
+routes sibling `impl DuckDb` blocks through `with_conn` / `with_conn_mut`.
+The connection fields are visible only to the parent `db` module so its
+project-session publisher can replace the SQLite and DuckDB pair atomically.
+
+### Project database sessions
+
+Project open and creation prepare candidate SQLite and DuckDB connections,
+run every schema migration, and read project metadata before publishing either
+connection. `db::commit_project_session` then holds both connection locks and
+replaces the pair together. A failed candidate or a stale concurrent open
+therefore leaves the active session usable.
+
+Long-running provider imports and AI tracking jobs acquire a
+`DuckDbWriteLease` for the exact `project-tracking.duckdb` path they started
+against. A project switch is rejected while such a lease exists, and queued AI
+jobs carry the expected database path so they cannot resume against a later
+project connection. Connection failures preserve the current connection and
+all DuckDB recovery files; application code must never delete a WAL to recover
+from an open error.
 
 ## Adding New Commands
 

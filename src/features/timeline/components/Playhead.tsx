@@ -1,4 +1,5 @@
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
+import { presentationTimeOfFrame } from '@/features/vfx/lib/frameNav'
 
 interface PlayheadProps {
   zoomLevel: number
@@ -6,10 +7,10 @@ interface PlayheadProps {
 
 export function Playhead({ zoomLevel }: PlayheadProps) {
   const currentFrame = usePlaybackStore(state => state.currentFrame)
-  const fps = usePlaybackStore(state => state.fps) || 30 // Default to 30 if 0
+  const frameIndex = usePlaybackStore(state => state.frameIndex)
 
   // Position = (currentFrame / fps) * zoomLevel
-  const left = (currentFrame / fps) * zoomLevel
+  const left = presentationTimeOfFrame(frameIndex, currentFrame) * zoomLevel
 
   // Possible optimization: useRef for direct DOM manipulation if performance issue
   // with frequent React renders. But standard React render usually fine for < 60fps UI updates.

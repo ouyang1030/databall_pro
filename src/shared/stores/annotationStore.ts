@@ -15,6 +15,8 @@ import {
   tagName,
 } from '@/features/annotation/utils/annotationTag'
 import i18n from '@/i18n/config'
+import { usePlaybackStore } from './playbackStore'
+import { presentationTimeOfFrame } from '@/features/vfx/lib/frameNav'
 
 let mutationRevision = 0
 let loadRequest = 0
@@ -69,8 +71,7 @@ interface AnnotationActions {
     annotationId: string,
     category: string,
     startFrame: number,
-    endFrame: number,
-    fps: number
+    endFrame: number
   ) => Promise<string | null>
 }
 
@@ -281,27 +282,22 @@ export const useAnnotationStore = create<AnnotationState & AnnotationActions>()(
                   if (!updated) throw new Error('Annotation update failed')
                 },
                 undo: async () => {
-                  // Revert to previous state
-                  // We need to map Annotation back to UpdateAnnotation
-                  // Or at least restore the fields we changed.
-                  // Ideally we'd restore ALL fields.
-                  // UpdateAnnotation struct has optional fields.
-                  // To fully restore, we should probably set ALL fields in UpdateAnnotation.
-                  const restoreInput: UpdateAnnotation = {
-                    id: prevAnnotation.id,
-                    projectId: prevAnnotation.projectId,
-                    startFrame: prevAnnotation.startFrame,
-                    endFrame: prevAnnotation.endFrame, // Note: backend handles Option.
-                    label: prevAnnotation.label,
-                    notes: prevAnnotation.notes,
-                  }
-                  const restored = await get().updateAnnotation(
+                  const result = await commands.restoreAnnotation(
                     projectPath,
-                    restoreInput,
-                    true
+                    prevAnnotation
                   )
-                  if (!restored)
-                    throw new Error('Annotation restoration failed')
+                  if (result.status === 'error') {
+                    throw new Error(result.error.message)
+                  }
+                  if (!isCurrent()) return
+                  mutationRevision++
+                  set(state => ({
+                    annotations: state.annotations.map(annotation =>
+                      annotation.id === result.data.id
+                        ? result.data
+                        : annotation
+                    ),
+                  }))
                 },
               })
             }
@@ -366,25 +362,19 @@ export const useAnnotationStore = create<AnnotationState & AnnotationActions>()(
                   if (!deleted) throw new Error('Annotation deletion failed')
                 },
                 undo: async () => {
-                  // Re-create
-                  const restored = await get().addAnnotation(
+                  const result = await commands.restoreAnnotation(
                     projectPath,
-                    {
-                      id: noteToDelete.id,
-                      projectId: noteToDelete.projectId,
-                      category: noteToDelete.category,
-                      subcategory: noteToDelete.subcategory,
-                      label: noteToDelete.label,
-                      startFrame: noteToDelete.startFrame,
-                      endFrame: noteToDelete.endFrame,
-                      coderId: noteToDelete.coderId,
-                      schemeVersion: noteToDelete.schemeVersion,
-                      notes: noteToDelete.notes,
-                      tags: noteToDelete.tags,
-                    },
-                    true
+                    noteToDelete
                   )
-                  if (!restored) throw new Error('Annotation recreation failed')
+                  if (result.status === 'error') {
+                    throw new Error(result.error.message)
+                  }
+                  if (!isCurrent()) return
+                  mutationRevision++
+                  set(state => ({
+                    annotations: [...state.annotations, result.data],
+                    selectedAnnotationId: result.data.id,
+                  }))
                 },
               })
             }
@@ -481,14 +471,18 @@ export const useAnnotationStore = create<AnnotationState & AnnotationActions>()(
         annotationId,
         category,
         startFrame,
-        endFrame,
-        fps
+        endFrame
       ) => {
         try {
+          const frameIndex = usePlaybackStore.getState().frameIndex
+          const startTime = presentationTimeOfFrame(frameIndex, startFrame)
+          const endTime = presentationTimeOfFrame(frameIndex, endFrame)
           logger.info('Generating clip for annotation', {
             annotationId,
             startFrame,
             endFrame,
+            startTime,
+            endTime,
           })
 
           // Call backend to generate clip
@@ -497,9 +491,8 @@ export const useAnnotationStore = create<AnnotationState & AnnotationActions>()(
             videoPath,
             annotationId,
             category,
-            startFrame,
-            endFrame,
-            fps
+            startTime,
+            endTime
           )
 
           if (result.status === 'ok') {

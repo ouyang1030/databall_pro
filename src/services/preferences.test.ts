@@ -6,9 +6,7 @@ import { savePreferencesPatch } from './preferences'
 const current: AppPreferences = {
   theme: 'dark',
   pitch_appearance: 'schematic',
-  quick_pane_shortcut: 'CommandOrControl+Shift+.',
   language: 'de',
-  check_for_updates: false,
   last_project_path: '/matches/final',
 }
 

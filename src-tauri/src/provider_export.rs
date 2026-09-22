@@ -1,8 +1,8 @@
 use crate::db::DuckDb;
 use crate::error::{AppError, AppResult};
 use crate::models::{
-    ProviderExportFile, ProviderExportKind, DATABALLPRO_PROFILE, DATABALLPY_PROFILE,
-    PROVIDER_EXPORT_SCHEMA_VERSION,
+    provider_event_ordinal, ProviderExportFile, ProviderExportKind, DATABALLPRO_PROFILE,
+    DATABALLPY_PROFILE, PROVIDER_EXPORT_SCHEMA_VERSION,
 };
 use chrono::{TimeZone, Utc};
 use serde::Serialize;
@@ -323,7 +323,7 @@ pub(crate) fn active_player_column_layout(
 
 #[derive(Debug)]
 struct FrameEventLink {
-    ordinal: i64,
+    ordinal: Option<i64>,
     canonical_event_id: String,
     event_type: String,
     sync_confidence: Option<f64>,
@@ -446,10 +446,11 @@ fn write_provider_tracking(
 
         let mut event_statement = conn
             .prepare(
-                "SELECT event.frame_id, raw.ordinal, event.canonical_event_id,
-                        event.event_type, event.sync_confidence
+                "SELECT event.frame_id, raw.ordinal, event.source_event_id,
+                        event.canonical_event_id, event.event_type,
+                        event.sync_confidence
                  FROM provider_events AS event
-                 JOIN provider_raw_events AS raw
+                 LEFT JOIN provider_raw_events AS raw
                    ON raw.project_id = event.project_id
                   AND raw.dataset_id = event.dataset_id
                   AND raw.source_event_id = event.source_event_id
@@ -463,10 +464,13 @@ fn write_provider_tracking(
                 Ok(FrameEventRow {
                     frame_id: row.get(0)?,
                     link: FrameEventLink {
-                        ordinal: row.get(1)?,
-                        canonical_event_id: row.get(2)?,
-                        event_type: row.get(3)?,
-                        sync_confidence: row.get(4)?,
+                        ordinal: provider_event_ordinal(
+                            row.get::<_, Option<i64>>(1)?,
+                            &row.get::<_, String>(2)?,
+                        ),
+                        canonical_event_id: row.get(3)?,
+                        event_type: row.get(4)?,
+                        sync_confidence: row.get(5)?,
                     },
                 })
             })
@@ -632,7 +636,7 @@ fn write_provider_tracking(
                 optional_value(acceleration.1),
                 optional_value(acceleration.2),
                 optional_value((!databallpy_events.is_empty()).then_some(databallpy_events)),
-                optional_value(databallpy_link.map(|event| event.ordinal)),
+                optional_value(databallpy_link.and_then(|event| event.ordinal)),
                 optional_value(databallpy_link.and_then(|event| event.sync_confidence)),
                 optional_value((!databallpro_events.is_empty()).then_some(databallpro_events)),
                 optional_value((!canonical_ids.is_empty()).then_some(canonical_ids)),

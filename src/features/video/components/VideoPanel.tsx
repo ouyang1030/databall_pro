@@ -36,6 +36,14 @@ import { onTogglePlayback, onStepFrame } from '@/lib/cross-window-sync'
 import { VideoTrimDialog } from './VideoTrimDialog'
 import { LiveVideoPlayer } from './LiveVideoPlayer'
 import { useRenderCounter } from '@/hooks/useRenderCounter'
+import { useFrameIndex } from '@/hooks/useFrameIndex'
+import {
+  adjacentFrameTime,
+  effectiveFps,
+  frameCount,
+  frameOfTime,
+  timeOfFrame,
+} from '@/features/vfx/lib/frameNav'
 
 // Format duration in HH:MM:SS or MM:SS
 const formatDurationDisplay = (seconds: number): string => {
@@ -65,16 +73,16 @@ export function VideoPanel() {
   const setPlaybackSpeed = usePlaybackStore(state => state.setPlaybackSpeed)
   const setCurrentFrame = usePlaybackStore(state => state.setCurrentFrame)
   const setVideoInfo = usePlaybackStore(state => state.setVideoInfo)
+  const setFrameIndex = usePlaybackStore(state => state.setFrameIndex)
 
   const seekTrigger = usePlaybackStore(state => state.seekTrigger)
-  const stepForward = usePlaybackStore(state => state.stepForward)
-  const stepBackward = usePlaybackStore(state => state.stepBackward)
   const seekToFrame = usePlaybackStore(state => state.seekToFrame)
 
   const fps = usePlaybackStore(state => state.fps)
   const currentFrame = usePlaybackStore(state => state.currentFrame)
   const totalFrames = usePlaybackStore(state => state.totalFrames)
   const duration = usePlaybackStore(state => state.duration)
+  const videoRevision = usePlaybackStore(state => state.videoRevision)
 
   const progressRef = useRef<HTMLDivElement>(null)
 
@@ -84,6 +92,16 @@ export function VideoPanel() {
 
   // Memoized video path
   const videoPath = currentProject?.videoPath
+  const frameIndex = useFrameIndex(
+    currentProject?.projectDir ?? null,
+    !isLive && videoPath ? videoPath : null,
+    videoRevision
+  )
+
+  useEffect(() => {
+    setFrameIndex(frameIndex)
+    return () => setFrameIndex(null)
+  }, [frameIndex, setFrameIndex, videoPath])
 
   const [videoSrc, setVideoSrc] = useState<string | null>(null)
   const [isLoading, setIsLoading] = useState(!!videoPath)
@@ -110,7 +128,10 @@ export function VideoPanel() {
               url: result.data,
               path: videoPath,
             })
-            setVideoSrc(result.data)
+            const separator = result.data.includes('?') ? '&' : '?'
+            setVideoSrc(
+              `${result.data}${separator}revision=${videoRevision.toString()}`
+            )
           } else {
             logger.error('Failed to convert video path to HTTP URL', {
               error: result.error,
@@ -133,20 +154,20 @@ export function VideoPanel() {
     return () => {
       active = false
     }
-  }, [videoPath])
+  }, [videoPath, videoRevision])
 
   // Sync playback speed
   useEffect(() => {
     if (videoRef.current) {
       videoRef.current.playbackRate = playbackSpeed
     }
-  }, [playbackSpeed])
+  }, [playbackSpeed, isLive, videoSrc])
 
   // Handle seek trigger
   useEffect(() => {
     if (!seekTrigger || !videoRef.current) return
     const video = videoRef.current
-    const targetTime = seekTrigger.frame / fps
+    const targetTime = timeOfFrame(frameIndex, seekTrigger.frame)
 
     if (Math.abs(video.currentTime - targetTime) <= 0.001) {
       return
@@ -160,14 +181,11 @@ export function VideoPanel() {
       pendingSeekTimeRef.current = null
       video.currentTime = targetTime
     }
-  }, [seekTrigger, fps])
+  }, [seekTrigger, frameIndex])
 
-  // The handlers below keep `useCallback` because they're attached as
-  // <video> event listeners inside the events effect (and `togglePlayPause`
-  // is wired to global shortcut effects further down). React Compiler
-  // memoises function values, but eslint's exhaustive-deps rule isn't
-  // compiler-aware — without these wrappers, each render rebuilds the
-  // listeners and `--max-warnings 0` fails CI.
+  // These callbacks also feed global shortcut effects further down. Keeping a
+  // stable identity avoids tearing down those listeners on every playhead
+  // render while React's exhaustive-deps rule remains compiler-unaware.
   const togglePlayPause = useCallback(() => {
     const video = videoRef.current
     if (!video) return
@@ -182,6 +200,23 @@ export function VideoPanel() {
       video.pause()
     }
   }, [])
+
+  const stepByFrame = useCallback(
+    (direction: -1 | 1) => {
+      const video = videoRef.current
+      if (!video) return
+      const targetTime = adjacentFrameTime(
+        frameIndex,
+        video.currentTime,
+        direction,
+        video.duration
+      )
+      video.pause()
+      video.currentTime = targetTime
+      setCurrentFrame(frameOfTime(frameIndex, targetTime))
+    },
+    [frameIndex, setCurrentFrame]
+  )
 
   // Event handlers
   const handlePlay = useCallback(() => {
@@ -201,16 +236,14 @@ export function VideoPanel() {
     // would just add coarse, redundant updates. Keep it for the paused case
     // (e.g. after a seek via the skip buttons) where there's no rAF loop.
     if (!video || !video.paused || video.seeking) return
-    const currentFps = usePlaybackStore.getState().fps || 25
-    setCurrentFrame(Math.floor(video.currentTime * currentFps))
-  }, [setCurrentFrame])
+    setCurrentFrame(frameOfTime(frameIndex, video.currentTime))
+  }, [frameIndex, setCurrentFrame])
 
   const handleSeeked = useCallback(() => {
     const video = videoRef.current
     if (!video) return
 
-    const currentFps = usePlaybackStore.getState().fps || 25
-    setCurrentFrame(Math.floor(video.currentTime * currentFps))
+    setCurrentFrame(frameOfTime(frameIndex, video.currentTime))
 
     // Check if there is a pending seek queued up
     if (pendingSeekTimeRef.current !== null) {
@@ -236,28 +269,32 @@ export function VideoPanel() {
           }
         })
     }
-  }, [setCurrentFrame])
+  }, [frameIndex, setCurrentFrame])
 
   const handleVideoError = useCallback(() => {
     const video = videoRef.current
     const mediaError = video?.error
     const message = mediaError
-      ? `Video error ${mediaError.code}: ${mediaError.message || 'Unknown error'}`
-      : 'Failed to load video'
+      ? t('video.panel.mediaError', {
+          code: mediaError.code,
+          message: mediaError.message || t('video.panel.unknownError'),
+        })
+      : t('video.panel.failedToLoad')
     logger.error('Video element error', {
       code: mediaError?.code,
       message: mediaError?.message,
       src: videoSrc,
     })
     setVideoError(message)
-  }, [videoSrc])
+  }, [t, videoSrc])
 
   const handleProgressClick = (e: React.MouseEvent<HTMLDivElement>) => {
     const bar = progressRef.current
     if (!bar || totalFrames <= 0) return
     const rect = bar.getBoundingClientRect()
     const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
-    seekToFrame(Math.round(ratio * totalFrames))
+    const lastFrame = Math.max(0, totalFrames - 1)
+    seekToFrame(Math.round(ratio * lastFrame))
   }
 
   const handleLoadedMetadata = useCallback(() => {
@@ -269,68 +306,64 @@ export function VideoPanel() {
       width: video.videoWidth,
       height: video.videoHeight,
     })
+    const resolvedFps = effectiveFps(frameIndex)
     setVideoInfo({
       duration: video.duration,
-      fps: 25,
+      fps: resolvedFps,
       filename: currentProject?.videoPath?.split(/[\\/]/).pop() || 'video',
+      totalFrames:
+        frameCount(frameIndex) ?? Math.ceil(video.duration * resolvedFps),
     })
-  }, [currentProject?.videoPath, setVideoInfo])
+  }, [currentProject?.videoPath, frameIndex, setVideoInfo])
 
-  // Handle video events
+  // The frame index can land after loadedmetadata. Upgrade the store without
+  // waiting for another media event, and keep existing annotations in their
+  // frame-number domain while navigation switches to exact PTS timestamps.
   useEffect(() => {
     const video = videoRef.current
-    if (!video) return
+    if (!frameIndex || !video || !Number.isFinite(video.duration)) return
+    setVideoInfo({
+      duration: video.duration,
+      fps: effectiveFps(frameIndex),
+      filename: currentProject?.videoPath?.split(/[\\/]/).pop() || 'video',
+      totalFrames: frameCount(frameIndex) ?? undefined,
+    })
+  }, [currentProject?.videoPath, frameIndex, setVideoInfo, videoSrc])
 
-    video.addEventListener('play', handlePlay)
-    video.addEventListener('pause', handlePause)
-    video.addEventListener('timeupdate', handleTimeUpdate)
-    video.addEventListener('seeked', handleSeeked)
-    video.addEventListener('loadedmetadata', handleLoadedMetadata)
-    video.addEventListener('error', handleVideoError)
-
-    return () => {
-      video.removeEventListener('play', handlePlay)
-      video.removeEventListener('pause', handlePause)
-      video.removeEventListener('timeupdate', handleTimeUpdate)
-      video.removeEventListener('seeked', handleSeeked)
-      video.removeEventListener('loadedmetadata', handleLoadedMetadata)
-      video.removeEventListener('error', handleVideoError)
-    }
-  }, [
-    videoPath,
-    handlePlay,
-    handlePause,
-    handleTimeUpdate,
-    handleSeeked,
-    handleLoadedMetadata,
-    handleVideoError,
-  ])
-
-  // Smooth playhead: while playing, drive `currentFrame` from
-  // requestAnimationFrame (~display refresh) instead of the coarse ~4 Hz
-  // `timeupdate` event, so the timeline cursor, progress bar and frame
-  // counter glide instead of stepping. We only write to the store when the
-  // integer frame actually changes, capping store churn — and the re-renders
-  // it triggers — at the source fps regardless of the monitor's refresh rate.
+  // Follow the actual presented frame where the platform exposes rVFC. The
+  // fallback keeps older WebViews working, and both paths cancel on element
+  // replacement or unmount.
   useEffect(() => {
     if (!isPlaying) return
-    let rafId = 0
+    const video = videoRef.current
+    if (!video) return
     let lastFrame = -1
-    const tick = () => {
-      const video = videoRef.current
-      if (video) {
-        const currentFps = usePlaybackStore.getState().fps || 25
-        const frame = Math.floor(video.currentTime * currentFps)
-        if (frame !== lastFrame) {
-          lastFrame = frame
-          setCurrentFrame(frame)
-        }
+    const updateFrame = (mediaTime: number) => {
+      const frame = frameOfTime(frameIndex, mediaTime)
+      if (frame !== lastFrame) {
+        lastFrame = frame
+        setCurrentFrame(frame)
       }
+    }
+
+    if (typeof video.requestVideoFrameCallback === 'function') {
+      let callbackId = 0
+      const onFrame: VideoFrameRequestCallback = (_now, metadata) => {
+        updateFrame(metadata.mediaTime)
+        callbackId = video.requestVideoFrameCallback(onFrame)
+      }
+      callbackId = video.requestVideoFrameCallback(onFrame)
+      return () => video.cancelVideoFrameCallback(callbackId)
+    }
+
+    let rafId = 0
+    const tick = () => {
+      updateFrame(video.currentTime)
       rafId = requestAnimationFrame(tick)
     }
     rafId = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(rafId)
-  }, [isPlaying, setCurrentFrame])
+  }, [frameIndex, isLive, isPlaying, setCurrentFrame, videoSrc])
 
   // Handle Keyboard Shortcuts
   useEffect(() => {
@@ -381,11 +414,11 @@ export function VideoPanel() {
           break
         case 'ArrowRight':
           e.preventDefault()
-          stepForward()
+          stepByFrame(1)
           break
         case 'ArrowLeft':
           e.preventDefault()
-          stepBackward()
+          stepByFrame(-1)
           break
         case 'KeyL':
           e.preventDefault()
@@ -400,7 +433,7 @@ export function VideoPanel() {
 
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [videoSrc, togglePlayPause, stepForward, stepBackward, seekToFrame])
+  }, [videoSrc, togglePlayPause, stepByFrame, seekToFrame])
 
   // Listen for playback controls from Code Window
   useEffect(() => {
@@ -416,8 +449,7 @@ export function VideoPanel() {
       })
       .catch(() => undefined)
     onStepFrame(direction => {
-      if (direction === 'forward') stepForward()
-      else stepBackward()
+      stepByFrame(direction === 'forward' ? 1 : -1)
     })
       .then(fn => {
         if (cancelled) fn()
@@ -429,7 +461,7 @@ export function VideoPanel() {
       unlistenToggle?.()
       unlistenStep?.()
     }
-  }, [togglePlayPause, stepForward, stepBackward])
+  }, [togglePlayPause, stepByFrame])
 
   // Handle Context Menu
   const handleContextMenu = async (e: React.MouseEvent) => {
@@ -561,6 +593,12 @@ export function VideoPanel() {
           <LiveVideoPlayer
             videoRef={videoRef}
             data-testid="video-player-live"
+            onPlay={handlePlay}
+            onPause={handlePause}
+            onTimeUpdate={handleTimeUpdate}
+            onSeeked={handleSeeked}
+            onLoadedMetadata={handleLoadedMetadata}
+            onError={handleVideoError}
           />
         ) : (
           <video
@@ -570,6 +608,12 @@ export function VideoPanel() {
             className="max-h-full max-w-full object-contain"
             playsInline
             preload="metadata"
+            onPlay={handlePlay}
+            onPause={handlePause}
+            onTimeUpdate={handleTimeUpdate}
+            onSeeked={handleSeeked}
+            onLoadedMetadata={handleLoadedMetadata}
+            onError={handleVideoError}
           />
         )}
 
@@ -704,7 +748,7 @@ export function VideoPanel() {
               <div
                 className="absolute inset-y-0 left-0 bg-white rounded-full"
                 style={{
-                  width: `${totalFrames > 0 ? (currentFrame / totalFrames) * 100 : 0}%`,
+                  width: `${totalFrames > 1 ? (currentFrame / (totalFrames - 1)) * 100 : 0}%`,
                 }}
               />
             </div>

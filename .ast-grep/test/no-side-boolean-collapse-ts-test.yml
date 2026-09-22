@@ -1,0 +1,31 @@
+id: no-side-boolean-collapse-ts
+valid:
+  # Filter on the side itself instead of collapsing it.
+  - |
+    for (const pl of frame.players) {
+      if (pl.side !== side) continue
+      count++
+    }
+  # Exclude the third state first, then branch on the remaining two.
+  - |
+    for (const p of frame.players) {
+      if (p.side === null) continue
+      if (p.side === defendingTeam) defenders.push(p)
+      else attackers.push(p)
+    }
+  # An already two-state `TeamSide` may be compared inline.
+  - |
+    const dataPts = team.side === 'home' ? homePointsRaw : awayPointsRaw
+  # Unrelated `side` fields keep working.
+  - |
+    const collapsed = panel.side === 'left'
+invalid:
+  # The original bug: a tri-state bound to a boolean name.
+  - |
+    const isHome = player.side === 'home'
+  # Same collapse through an object property.
+  - |
+    const entry = { home: p.side === 'home', d: 1 }
+  # `let` and `away` are the same violation.
+  - |
+    let isAway = p.side === 'away'

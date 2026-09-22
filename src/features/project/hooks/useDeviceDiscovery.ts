@@ -1,3 +1,4 @@
+import i18n from '@/i18n/config'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { commands } from '@/lib/tauri-bindings'
@@ -54,15 +55,13 @@ export function useDeviceDiscovery({
       if (result.status === 'ok') {
         setDevices(result.data)
         if (result.data.length === 0) {
-          setError(
-            'No video capture devices found. Please connect a camera or capture card.'
-          )
+          setError(i18n.t('live.error.noDevices'))
         }
       } else {
         setError(result.error.message)
       }
     } catch (e) {
-      setError(`Device discovery failed: ${e}`)
+      setError(i18n.t('live.error.discoveryFailed', { message: String(e) }))
     } finally {
       setIsDiscovering(false)
     }

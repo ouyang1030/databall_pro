@@ -1,5 +1,6 @@
 import { useRef } from 'react'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
+import { frameOfTime } from '@/features/vfx/lib/frameNav'
 
 interface TimelineRulerProps {
   zoomLevel: number // pixels per second
@@ -9,7 +10,7 @@ interface TimelineRulerProps {
 export function TimelineRuler({ zoomLevel, duration }: TimelineRulerProps) {
   const rulerRef = useRef<HTMLDivElement>(null)
   const seekToFrame = usePlaybackStore(state => state.seekToFrame)
-  const fps = usePlaybackStore(state => state.fps)
+  const frameIndex = usePlaybackStore(state => state.frameIndex)
 
   const handleMouseDown = (e: React.MouseEvent) => {
     if (!rulerRef.current) return
@@ -21,7 +22,7 @@ export function TimelineRuler({ zoomLevel, duration }: TimelineRulerProps) {
     // Let's assume Ruler is WIDTH = duration * zoomLevel.
     const clickX = e.nativeEvent.offsetX
     const time = clickX / zoomLevel
-    const frame = Math.floor(time * (fps || 30))
+    const frame = frameOfTime(frameIndex, time)
 
     seekToFrame(frame)
   }

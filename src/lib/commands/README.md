@@ -38,7 +38,7 @@ function MyComponent() {
 
 ```typescript
 import { useUIStore } from '@/shared/stores/uiStore'
-import type { AppCommand } from '@/types/commands'
+import type { AppCommand } from './types'
 
 export const myFeatureCommands: AppCommand[] = [
   {

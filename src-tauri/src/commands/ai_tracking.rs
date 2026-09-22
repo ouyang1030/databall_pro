@@ -1,7 +1,7 @@
 //! AI tracking commands (native in-process engine).
 
 use crate::commands::blocking;
-use crate::db::{AiTrackedFrame, DuckDb, SqliteDb};
+use crate::db::{AiTrackedFrame, DuckDb, DuckDbWriteLease, SqliteDb};
 use crate::error::{AppError, AppResult};
 use crate::sidecar::protocol::{
     CalibrationKeyframePayload, CalibrationPayload, SidecarMessage, TrackedFrame,
@@ -23,6 +23,7 @@ use uuid::Uuid;
 pub struct StartAITrackingRequest {
     pub job_id: String,
     pub project_id: String,
+    pub project_path: String,
     pub video_id: String,
     pub video_path: String,
     pub calibration_id: String,
@@ -84,25 +85,45 @@ pub async fn start_ai_tracking(
     request: StartAITrackingRequest,
 ) -> AppResult<String> {
     let video_path = validate_path(&request.video_path)?;
+    let project_path = validate_path(&request.project_path)?;
+    let sqlite_path = project_path.join("project.sqlite");
+    let database_path = project_path.join("project-tracking.duckdb");
     // A single indexed row read, so this is well inside what may stay on the
     // runtime — but it goes through the handoff anyway, so the rule that
     // no `#[tauri::command] async fn` takes a database `State` has no
     // exceptions to remember. The cost is a thread hop on a path that is
     // about to decode video.
     let calibration_id = request.calibration_id.clone();
+    let calibration_project_id = request.project_id.clone();
     let calibration_payload =
         blocking::with(window.app_handle().clone(), move |sqlite: &SqliteDb| {
-            load_calibration_payload(sqlite, &calibration_id)
+            load_calibration_payload(
+                sqlite,
+                &sqlite_path,
+                &calibration_id,
+                &calibration_project_id,
+            )
         })
         .await?;
     let job_id = Uuid::parse_str(&request.job_id)
         .map_err(|error| AppError::Validation(format!("Invalid AI tracking job id: {error}")))?
         .to_string();
+    let connected_path = window
+        .app_handle()
+        .state::<DuckDb>()
+        .connected_path()?
+        .ok_or_else(|| AppError::Database("Database not initialized".into()))?;
+    if connected_path != database_path {
+        return Err(AppError::Validation(
+            "AI tracking request belongs to a project that is no longer open".into(),
+        ));
+    }
     let job = QueuedJob {
         job_id: job_id.clone(),
         project_id: request.project_id.clone(),
         video_id: request.video_id.clone(),
         video_path: video_path.to_string_lossy().to_string(),
+        database_path: database_path.to_string_lossy().to_string(),
         calibration_id: request.calibration_id.clone(),
         frame_skip: effective_frame_skip(request.frame_skip),
         window_label: window.label().to_string(),
@@ -148,7 +169,21 @@ async fn start_next_ai_tracking_job(app: AppHandle) -> AppResult<Option<String>>
         err
     };
 
-    let calibration_payload = match load_calibration_payload(&sqlite, &active.calibration_id) {
+    let database_lease = match app
+        .state::<DuckDb>()
+        .begin_write_session_at(&active.database_path)
+    {
+        Ok(lease) => lease,
+        Err(error) => return Err(fail_start(error)),
+    };
+
+    let sqlite_path = std::path::Path::new(&active.database_path).with_file_name("project.sqlite");
+    let calibration_payload = match load_calibration_payload(
+        &sqlite,
+        &sqlite_path,
+        &active.calibration_id,
+        &active.project_id,
+    ) {
         Ok(payload) => payload,
         Err(err) => return Err(fail_start(err)),
     };
@@ -257,6 +292,7 @@ async fn start_next_ai_tracking_job(app: AppHandle) -> AppResult<Option<String>>
         active.job_id.clone(),
         project_id,
         video_id,
+        database_lease,
     ));
 
     Ok(Some(active_job_id))
@@ -271,6 +307,7 @@ async fn consume_job_events(
     job_id: String,
     project_id: String,
     video_id: String,
+    _database_lease: DuckDbWriteLease,
 ) {
     let profile = std::env::var_os("DBP_TRACK_PROBE").is_some();
     let consumer_started = profile.then(Instant::now);
@@ -649,9 +686,11 @@ pub async fn load_ai_detection_frame_window(
 /// strongly typed end-to-end.
 fn load_calibration_payload(
     sqlite: &SqliteDb,
+    sqlite_path: &std::path::Path,
     calibration_id: &str,
+    expected_project_id: &str,
 ) -> AppResult<CalibrationPayload> {
-    sqlite.with_conn(|conn| {
+    sqlite.with_conn_at(sqlite_path, |conn| {
         let row = conn
             .query_row(
                 "SELECT id, points_pixel_json, homography_json,
@@ -676,6 +715,11 @@ fn load_calibration_payload(
             .ok_or_else(|| {
                 AppError::NotFound(format!("Calibration not found: {calibration_id}"))
             })?;
+        if row.5 != expected_project_id {
+            return Err(AppError::Validation(
+                "Calibration belongs to a different project".into(),
+            ));
+        }
 
         let points_pixel: [[f64; 2]; 4] = serde_json::from_str(&row.1)?;
         let homography: [f64; 9] = serde_json::from_str(&row.2)?;

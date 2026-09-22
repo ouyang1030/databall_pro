@@ -31,13 +31,16 @@ does not advance until source playback resumes. Preview, scrubbing and burn-in
 export all use this same calculation.
 
 The **Move Player** effect (a tactics tool) is also deliberately static. Creation crops
-the detected player's current bbox on the decoded video's native pixel grid,
+the detected player's current bbox off the **playing `<video>` element**, which
+on a 4K clip is the ~1080p proxy rather than the source grid (see
+[4K proxy playback](./telestration-vfx.md)),
 grows an edge-connected matte through grass and painted-line colours, then feathers and de-spills the
 silhouette. The detection bbox protects neutral kit and the central torso from
 the background flood, preventing white shirts from being mistaken for pitch
 lines. A foreground-only unsharp pass restores local detail without changing
 the matte; the drawer disables a second smoothing pass so distant players keep
-their real source-pixel definition. The PNG data URL is embedded with normalized
+whatever definition the playback source gives them — full resolution on clips
+that play the original, proxy resolution on clips that play a proxy. The PNG data URL is embedded with normalized
 crop size/feet anchor. The drawer constructs a forced-shine Basic straight
 arrow at 80% nominal width, with a compact marker and slow-fast-slow sweep, that
 stops at the cutout's visible boundary and never samples a later video frame. Persisted

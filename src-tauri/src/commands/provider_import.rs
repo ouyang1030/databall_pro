@@ -11,7 +11,7 @@ use crate::parsers::provider::{
 };
 use crate::provider_export::{materialize_provider_csvs, publish_provider_exports};
 use crate::utils::path::validate_path;
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use tauri::{Emitter, Manager, State, Window};
@@ -19,41 +19,44 @@ use uuid::Uuid;
 
 #[derive(Default)]
 pub struct ProviderImportCancellation {
-    active: Mutex<HashSet<String>>,
-    cancelled: Mutex<HashSet<String>>,
+    imports: Mutex<HashMap<String, ProviderImportState>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ProviderImportState {
+    Active,
+    Cancelled,
 }
 
 impl ProviderImportCancellation {
     fn start(&self, dataset_id: &str) -> AppResult<()> {
-        self.active
+        self.imports
             .lock()
             .map_err(|_| AppError::Internal("Provider import state lock poisoned".to_string()))?
-            .insert(dataset_id.to_string());
+            .insert(dataset_id.to_string(), ProviderImportState::Active);
         Ok(())
     }
 
     fn cancel(&self, dataset_id: &str) -> AppResult<bool> {
-        let active = self
-            .active
+        let mut imports = self
+            .imports
             .lock()
-            .map_err(|_| AppError::Internal("Provider import state lock poisoned".to_string()))?
-            .contains(dataset_id);
-        if active {
-            self.cancelled
-                .lock()
-                .map_err(|_| AppError::Internal("Provider import state lock poisoned".to_string()))?
-                .insert(dataset_id.to_string());
+            .map_err(|_| AppError::Internal("Provider import state lock poisoned".to_string()))?;
+        match imports.get_mut(dataset_id) {
+            Some(state) => {
+                *state = ProviderImportState::Cancelled;
+                Ok(true)
+            }
+            None => Ok(false),
         }
-        Ok(active)
     }
 
     fn check(&self, dataset_id: &str) -> AppResult<()> {
-        let cancelled = self
-            .cancelled
+        let imports = self
+            .imports
             .lock()
-            .map_err(|_| AppError::Internal("Provider import state lock poisoned".to_string()))?
-            .contains(dataset_id);
-        if cancelled {
+            .map_err(|_| AppError::Internal("Provider import state lock poisoned".to_string()))?;
+        if imports.get(dataset_id) == Some(&ProviderImportState::Cancelled) {
             Err(AppError::Cancelled(format!(
                 "Provider import {dataset_id} was cancelled"
             )))
@@ -63,30 +66,27 @@ impl ProviderImportCancellation {
     }
 
     fn prepare_activation(&self, dataset_id: &str) -> AppResult<()> {
-        let mut active = self
-            .active
+        let mut imports = self
+            .imports
             .lock()
             .map_err(|_| AppError::Internal("Provider import state lock poisoned".to_string()))?;
-        let cancelled = self
-            .cancelled
-            .lock()
-            .map_err(|_| AppError::Internal("Provider import state lock poisoned".to_string()))?
-            .contains(dataset_id);
-        if cancelled {
-            return Err(AppError::Cancelled(format!(
+        match imports.get(dataset_id) {
+            Some(ProviderImportState::Cancelled) => Err(AppError::Cancelled(format!(
                 "Provider import {dataset_id} was cancelled"
-            )));
+            ))),
+            Some(ProviderImportState::Active) => {
+                imports.remove(dataset_id);
+                Ok(())
+            }
+            None => Err(AppError::Internal(format!(
+                "Provider import {dataset_id} is not active"
+            ))),
         }
-        active.remove(dataset_id);
-        Ok(())
     }
 
     fn finish(&self, dataset_id: &str) {
-        if let Ok(mut active) = self.active.lock() {
-            active.remove(dataset_id);
-        }
-        if let Ok(mut cancelled) = self.cancelled.lock() {
-            cancelled.remove(dataset_id);
+        if let Ok(mut imports) = self.imports.lock() {
+            imports.remove(dataset_id);
         }
     }
 }
@@ -125,7 +125,14 @@ fn emit_progress(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn preflight_provider_bundle(paths: Vec<String>) -> AppResult<ProviderBundlePreflight> {
+pub async fn preflight_provider_bundle(
+    app: tauri::AppHandle,
+    paths: Vec<String>,
+) -> AppResult<ProviderBundlePreflight> {
+    crate::commands::blocking::run(app, move |_| preflight_provider_bundle_blocking(paths)).await
+}
+
+fn preflight_provider_bundle_blocking(paths: Vec<String>) -> AppResult<ProviderBundlePreflight> {
     let paths = validated_paths(paths)?;
     let bundle = detect_provider_bundle(&paths)?;
     let mut preflight = bundle.preflight.clone();
@@ -194,6 +201,8 @@ fn import_provider_bundle_blocking(
 ) -> AppResult<ProviderImportResult> {
     let paths = validated_paths(paths)?;
     let project_dir = validate_path(&project.project_dir)?;
+    let _database_lease =
+        project_db.begin_write_session_at(project_dir.join("project-tracking.duckdb"))?;
     let mut bundle = detect_provider_bundle(&paths)?;
     // Applied before `parse_provider_metadata`, which is what reads these into
     // `provider_teams` and the derived player names.
@@ -474,6 +483,7 @@ fn import_provider_bundle_blocking(
 #[cfg(test)]
 mod tests {
     use super::ProviderImportCancellation;
+    use std::sync::{Arc, Barrier};
 
     #[test]
     fn cancellation_is_scoped_to_an_active_import_and_cleared_on_finish() {
@@ -495,5 +505,40 @@ mod tests {
         cancellation.start("dataset-c").unwrap();
         cancellation.prepare_activation("dataset-c").unwrap();
         assert!(!cancellation.cancel("dataset-c").unwrap());
+    }
+
+    #[test]
+    fn cancellation_and_activation_have_one_atomic_winner() {
+        for iteration in 0..100 {
+            let cancellation = Arc::new(ProviderImportCancellation::default());
+            let dataset_id = format!("dataset-{iteration}");
+            cancellation.start(&dataset_id).unwrap();
+            let barrier = Arc::new(Barrier::new(3));
+
+            let cancel_state = Arc::clone(&cancellation);
+            let cancel_barrier = Arc::clone(&barrier);
+            let cancel_id = dataset_id.clone();
+            let cancel = std::thread::spawn(move || {
+                cancel_barrier.wait();
+                cancel_state.cancel(&cancel_id).unwrap()
+            });
+
+            let activate_state = Arc::clone(&cancellation);
+            let activate_barrier = Arc::clone(&barrier);
+            let activate_id = dataset_id.clone();
+            let activate = std::thread::spawn(move || {
+                activate_barrier.wait();
+                activate_state.prepare_activation(&activate_id).is_ok()
+            });
+
+            barrier.wait();
+            let cancel_won = cancel.join().unwrap();
+            let activation_won = activate.join().unwrap();
+            assert_ne!(
+                cancel_won, activation_won,
+                "exactly one transition must win for {dataset_id}"
+            );
+            cancellation.finish(&dataset_id);
+        }
     }
 }

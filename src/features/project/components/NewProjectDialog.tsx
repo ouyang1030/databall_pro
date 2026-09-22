@@ -192,7 +192,7 @@ export function NewProjectDialog() {
             }}
             disabled={isCreating}
           >
-            <span className="text-sm font-bold">Live</span>
+            <span className="text-sm font-bold">{t('newProject.live')}</span>
           </Button>
 
           <div className="flex items-center gap-2">

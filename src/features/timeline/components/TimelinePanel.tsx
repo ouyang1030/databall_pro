@@ -36,6 +36,10 @@ import { commands } from '@/lib/tauri-bindings'
 import { logger } from '@/lib/logger'
 import { toast } from 'sonner'
 import { useRenderCounter } from '@/hooks/useRenderCounter'
+import {
+  frameOfTime,
+  presentationTimeOfFrame,
+} from '@/features/vfx/lib/frameNav'
 
 /**
  * Decide whether a wheel event should zoom (vs. let the native
@@ -117,7 +121,7 @@ export function TimelinePanel() {
   // Story 6-1: Auto-Save & Session Recovery
   // =========================================================================
   const currentFrame = usePlaybackStore(state => state.currentFrame)
-  const fps = usePlaybackStore(state => state.fps)
+  const frameIndex = usePlaybackStore(state => state.frameIndex)
   const seekToFrame = usePlaybackStore(state => state.seekToFrame)
   const seekTrigger = usePlaybackStore(state => state.seekTrigger)
 
@@ -139,7 +143,10 @@ export function TimelinePanel() {
       // Restore Time (only if video loaded)
       // We delay slightly to ensure video is ready if it's a fresh load
       if (isVideoLoaded && currentProject.lastVideoTime > 0) {
-        const targetFrame = Math.round(currentProject.lastVideoTime * fps)
+        const targetFrame = frameOfTime(
+          frameIndex,
+          currentProject.lastVideoTime
+        )
         seekToFrame(targetFrame)
         toast.info(t('timeline.restoredPosition'))
       }
@@ -149,14 +156,14 @@ export function TimelinePanel() {
         restoredRef.current = currentProject.id
       }
     }
-  }, [currentProject, isVideoLoaded, fps, seekToFrame, t])
+  }, [currentProject, isVideoLoaded, frameIndex, seekToFrame, t])
 
   // 2. Auto-Save Session (Debounced)
   useEffect(() => {
     if (!currentProject || !isVideoLoaded) return
 
     const saveState = setTimeout(() => {
-      const currentTime = currentFrame / fps
+      const currentTime = presentationTimeOfFrame(frameIndex, currentFrame)
       commands
         .updateProjectState(currentProject.projectDir, currentTime, zoomLevel)
         .then(result => {
@@ -168,14 +175,15 @@ export function TimelinePanel() {
     }, 2000) // Debounce 2s
 
     return () => clearTimeout(saveState)
-  }, [currentProject, currentFrame, fps, zoomLevel, isVideoLoaded])
+  }, [currentProject, currentFrame, frameIndex, zoomLevel, isVideoLoaded])
   // =========================================================================
 
   // Auto-scroll timeline to keep playhead visible on seek
   useEffect(() => {
     if (!seekTrigger || !tracksRef.current) return
     const container = tracksRef.current
-    const playheadX = (seekTrigger.frame / fps) * zoomLevel
+    const playheadX =
+      presentationTimeOfFrame(frameIndex, seekTrigger.frame) * zoomLevel
     const { scrollLeft, clientWidth } = container
     const margin = clientWidth * 0.15
 
@@ -189,7 +197,7 @@ export function TimelinePanel() {
     if (rulerRef.current) {
       rulerRef.current.scrollLeft = container.scrollLeft
     }
-  }, [seekTrigger, fps, zoomLevel])
+  }, [seekTrigger, frameIndex, zoomLevel])
 
   // Use a default duration if video not loaded (e.g., 60 seconds)
   const effectiveDuration = isVideoLoaded ? duration : 60
@@ -419,7 +427,10 @@ export function TimelinePanel() {
                   className="relative"
                 >
                   {/* Gap Layer (Background) */}
-                  <GapLayer zoomLevel={zoomLevel} />
+                  <GapLayer
+                    zoomLevel={zoomLevel}
+                    duration={effectiveDuration}
+                  />
 
                   {/* Tracks */}
                   <TimelineTracks

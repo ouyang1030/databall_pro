@@ -153,14 +153,13 @@ This app uses React Compiler which automatically handles memoization. You do **n
 
 Global UI visibility state — dialogs, panels, modes.
 
-| State                | Type             | Purpose                                  |
-| -------------------- | ---------------- | ---------------------------------------- |
-| `commandPaletteOpen` | `boolean`        | Command palette visibility               |
-| `preferencesOpen`    | `boolean`        | Preferences dialog visibility            |
-| `aboutOpen`          | `boolean`        | About dialog visibility                  |
-| `codeWindowOpen`     | `boolean`        | Code Window open state                   |
-| `codeWindowEmbedded` | `boolean`        | Code Window embedded in Pitch; persisted |
-| `lastQuickPaneEntry` | `string \| null` | Last quick pane input                    |
+| State                | Type      | Purpose                                  |
+| -------------------- | --------- | ---------------------------------------- |
+| `commandPaletteOpen` | `boolean` | Command palette visibility               |
+| `preferencesOpen`    | `boolean` | Preferences dialog visibility            |
+| `aboutOpen`          | `boolean` | About dialog visibility                  |
+| `codeWindowOpen`     | `boolean` | Code Window open state                   |
+| `codeWindowEmbedded` | `boolean` | Code Window embedded in Pitch; persisted |
 
 Persisted (`partialize`): `codeWindowEmbedded` only. Rehydration accepts only a
 boolean placement flag and keeps temporary UI state at its startup defaults.

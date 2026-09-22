@@ -251,7 +251,9 @@ export interface VfxDefaults {
     showDistance: boolean
   }
   /** Duration of an implicitly created freeze-frame hold, in presentation
-   *  ms. Applied when drawing while paused spawns a new hold. */
+   *  ms. Applied when drawing while paused spawns a new hold. 3 s is the
+   *  confirmed default; `telestration-scenario-ux`'s design doc assumed 5 s
+   *  and that assumption was resolved in favour of the shipped behaviour. */
   defaultHoldMs: number
 }
 

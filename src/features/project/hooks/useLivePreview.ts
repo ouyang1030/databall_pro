@@ -1,3 +1,4 @@
+import i18n from '@/i18n/config'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Hls from 'hls.js'
 
@@ -143,9 +144,7 @@ export function useLivePreview({
         // Guard: navigator.mediaDevices requires a secure context.
         // Tauri's custom tauri:// scheme can land here without it.
         if (!navigator.mediaDevices) {
-          setError(
-            'Camera preview is unavailable — the browser context does not support media devices. Please rebuild the app with HTTP scheme enabled.'
-          )
+          setError(i18n.t('live.error.noMediaDevices'))
           logger.warn(
             'navigator.mediaDevices is undefined — not a secure context'
           )
@@ -200,16 +199,14 @@ export function useLivePreview({
           err.name === 'NotAllowedError' ||
           err.name === 'PermissionDeniedError'
         ) {
-          setError(
-            'Camera permission denied. Open System Settings → Privacy & Security → Camera and enable this app, then toggle Preview again.'
-          )
+          setError(i18n.t('live.error.permissionDenied'))
         } else if (err.name === 'NotFoundError') {
-          setError(
-            'Camera not found by the WebView. Try unplugging and reconnecting it, or pick a different device.'
-          )
+          setError(i18n.t('live.error.cameraNotFound'))
         } else {
           setError(
-            `Preview failed: ${err.message ?? err.name ?? 'unknown error'}`
+            i18n.t('live.error.previewFailed', {
+              message: err.message ?? err.name ?? i18n.t('live.error.unknown'),
+            })
           )
         }
         logger.warn('Preview failed', { error: e })
@@ -281,7 +278,9 @@ export function useLivePreview({
             details: data.details,
           })
           setError(
-            `Preview playback failed: ${data.details ?? 'unknown error'}`
+            i18n.t('live.error.playbackFailed', {
+              message: data.details ?? i18n.t('live.error.unknown'),
+            })
           )
         })
 
@@ -296,7 +295,7 @@ export function useLivePreview({
       } catch (e: unknown) {
         if (cancelled) return
         const msg = e instanceof Error ? e.message : String(e)
-        setError(`Preview failed: ${msg}`)
+        setError(i18n.t('live.error.previewFailed', { message: msg }))
         logger.warn('Network preview failed', { error: e })
       } finally {
         if (!cancelled) setIsLoading(false)

@@ -40,7 +40,6 @@
     "notification:default",
     "process:default",
     "os:default",
-    "global-shortcut:default",
     "updater:default"
   ],
   "platforms": ["macOS", "windows", "linux"]

@@ -5,6 +5,7 @@
  * effects (live-capture teardown, store population, cross-window emit) so
  * "works from welcome screen, broken from menu" divergence can't happen.
  */
+import i18n from '@/i18n/config'
 import { open as openDialog } from '@tauri-apps/plugin-dialog'
 import { exists } from '@tauri-apps/plugin-fs'
 import { toast } from 'sonner'
@@ -107,9 +108,7 @@ export async function loadProjectFromDir(
       await useCodeWindowStore.getState().loadLayout(projectDir)
     } catch (error) {
       logger.warn('Project opened without its code window layout', { error })
-      toast.warning(
-        'Project opened, but its code window layout could not be loaded'
-      )
+      toast.warning(i18n.t('toast.project.layoutLoadFailed'))
     }
 
     const { loadAnnotations, clearAnnotations } = useAnnotationStore.getState()
@@ -124,7 +123,9 @@ export async function loadProjectFromDir(
     return {
       status: 'error',
       message:
-        error instanceof Error ? error.message : 'Failed to open project',
+        error instanceof Error
+          ? error.message
+          : i18n.t('toast.project.openFailed'),
     }
   }
 }
@@ -146,16 +147,20 @@ export async function openProjectFromDir(projectDir: string): Promise<void> {
 
   switch (result.status) {
     case 'opened':
-      toast.success(`Opened "${result.project.name}"`)
+      toast.success(
+        i18n.t('toast.project.opened', { name: result.project.name })
+      )
       return
     case 'missing-video':
       toast.error(
-        `Video file missing for "${result.projectName}". Open the project from the Welcome screen to relink it.`
+        i18n.t('toast.project.videoMissing', { name: result.projectName })
       )
       return
     case 'gone':
       useProjectStore.getState().removeRecentProject(result.projectDir)
-      toast.error(`Project folder not found: ${result.projectDir}`)
+      toast.error(
+        i18n.t('toast.project.folderGone', { dir: result.projectDir })
+      )
       return
     case 'error':
       logger.error('openProjectFromDir failed', { error: result.message })
@@ -172,7 +177,7 @@ export async function pickAndOpenProject(): Promise<void> {
   const result = await openDialog({
     directory: true,
     multiple: false,
-    title: 'Select Project Folder',
+    title: i18n.t('dialog.pick.projectFolder'),
   })
   if (!result) return
   await openProjectFromDir(result)

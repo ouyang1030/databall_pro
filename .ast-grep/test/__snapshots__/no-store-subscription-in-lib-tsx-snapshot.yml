@@ -1,0 +1,16 @@
+id: no-store-subscription-in-lib-tsx
+snapshots:
+  ? |
+    const store = useUIStore()
+  : labels:
+    - source: useUIStore()
+      style: primary
+      start: 14
+      end: 26
+  ? |
+    const value = useUIStore(state => state.value)
+  : labels:
+    - source: useUIStore(state => state.value)
+      style: primary
+      start: 14
+      end: 46

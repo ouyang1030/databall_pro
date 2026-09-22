@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { useAnnotationStore } from './annotationStore'
 import { commands } from '@/lib/bindings'
 import { useProjectStore } from './projectStore'
+import { usePlaybackStore } from './playbackStore'
 import type { Project } from '@/lib/bindings'
 import type {
   Annotation,
@@ -16,6 +17,9 @@ vi.mock('@/lib/bindings', () => ({
     createAnnotation: vi.fn(),
     updateAnnotation: vi.fn(),
     deleteAnnotation: vi.fn(),
+    restoreAnnotation: vi.fn(),
+    autoClipAnnotation: vi.fn(),
+    updateAnnotationClipPath: vi.fn(),
   },
 }))
 
@@ -33,6 +37,7 @@ describe('annotationStore', () => {
       error: null,
     })
     useUndoStore.getState().clear()
+    usePlaybackStore.getState().reset()
   })
 
   it('initializes with default state', () => {
@@ -89,6 +94,53 @@ describe('annotationStore', () => {
     expect(pushSpy).toHaveBeenCalled()
   })
 
+  it('undoes an update by restoring the exact nullable snapshot', async () => {
+    const initial = {
+      id: '1',
+      projectId: 'p',
+      category: 'Attack',
+      subcategory: null,
+      label: 'Open',
+      startFrame: 10,
+      endFrame: null,
+      coderId: 'coder',
+      schemeVersion: 'v1',
+      notes: null,
+      tags: ['kept'],
+      clipPath: '/clips/original.mp4',
+      createdAt: 'created',
+      updatedAt: 'before',
+    } as Annotation
+    const updated = {
+      ...initial,
+      endFrame: 30,
+      notes: 'closed',
+      updatedAt: 'after',
+    }
+    useAnnotationStore.setState({ annotations: [initial] })
+    vi.mocked(commands.updateAnnotation).mockResolvedValue({
+      status: 'ok',
+      data: updated,
+    })
+    vi.mocked(commands.restoreAnnotation).mockResolvedValue({
+      status: 'ok',
+      data: initial,
+    })
+
+    await useAnnotationStore.getState().updateAnnotation('/path', {
+      id: '1',
+      projectId: 'p',
+      startFrame: null,
+      endFrame: 30,
+      label: null,
+      notes: 'closed',
+    })
+    await useUndoStore.getState().undo()
+
+    expect(commands.restoreAnnotation).toHaveBeenCalledWith('/path', initial)
+    expect(useAnnotationStore.getState().annotations).toEqual([initial])
+  })
+
   it('deletes an annotation (pushes undo)', async () => {
     const initial = { id: '1', label: 'Delete Me' }
     useAnnotationStore.setState({
@@ -108,6 +160,34 @@ describe('annotationStore', () => {
     expect(pushSpy).toHaveBeenCalled()
   })
 
+  it('undoes a delete with the full clip-bearing snapshot', async () => {
+    const initial = {
+      id: '1',
+      projectId: 'p',
+      label: 'Delete Me',
+      endFrame: null,
+      notes: null,
+      clipPath: '/clips/keep.mp4',
+      createdAt: 'created',
+      updatedAt: 'updated',
+    } as Annotation
+    useAnnotationStore.setState({ annotations: [initial] })
+    vi.mocked(commands.deleteAnnotation).mockResolvedValue({
+      status: 'ok',
+      data: null,
+    })
+    vi.mocked(commands.restoreAnnotation).mockResolvedValue({
+      status: 'ok',
+      data: initial,
+    })
+
+    await useAnnotationStore.getState().deleteAnnotation('/path', '1')
+    await useUndoStore.getState().undo()
+
+    expect(commands.restoreAnnotation).toHaveBeenCalledWith('/path', initial)
+    expect(useAnnotationStore.getState().annotations).toEqual([initial])
+  })
+
   it('handles update errors', async () => {
     useAnnotationStore.setState({
       annotations: [{ id: '1', label: 'Old' } as any],
@@ -124,6 +204,50 @@ describe('annotationStore', () => {
     expect(useAnnotationStore.getState().error).toBe('Fail')
     // Should verify state didn't change (optimistic update logic might change this exp later)
     expect(useAnnotationStore.getState().annotations[0]!.label).toBe('Old')
+  })
+
+  it('cuts VFR annotations at exact presentation timestamps', async () => {
+    const annotation = {
+      id: 'vfr',
+      clipPath: null,
+    } as Annotation
+    useAnnotationStore.setState({ annotations: [annotation] })
+    usePlaybackStore.getState().setFrameIndex({
+      fps: 25,
+      count: 4,
+      ptsMs: [0, 40, 100, 180],
+    })
+    vi.mocked(commands.autoClipAnnotation).mockResolvedValue({
+      status: 'ok',
+      data: '/project/clips/vfr.mp4',
+    })
+    vi.mocked(commands.updateAnnotationClipPath).mockResolvedValue({
+      status: 'ok',
+      data: null,
+    })
+
+    await useAnnotationStore
+      .getState()
+      .generateClipForAnnotation(
+        '/project',
+        '/project/video.mp4',
+        'vfr',
+        'Attack',
+        1,
+        3
+      )
+
+    expect(commands.autoClipAnnotation).toHaveBeenCalledWith(
+      '/project',
+      '/project/video.mp4',
+      'vfr',
+      'Attack',
+      0.04,
+      0.18
+    )
+    expect(useAnnotationStore.getState().annotations[0]?.clipPath).toBe(
+      '/project/clips/vfr.mp4'
+    )
   })
   it('returns failure rather than a retained selection when creation fails', async () => {
     useAnnotationStore.setState({

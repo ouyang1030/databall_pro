@@ -1,5 +1,5 @@
 # Application ACL — the command set granted to windows that load our own
-# bundled UI (main, code-window, quick-pane, telestration).
+# bundled UI (main, code-window, telestration).
 #
 # WHY THIS FILE EXISTS AT ALL. Tauri v2 only ACL-checks application commands
 # when the app defines an ACL manifest — `webview/mod.rs`:
@@ -37,7 +37,6 @@ commands.allow = [
   "load_preferences",
   "save_preferences",
   "send_native_notification",
-  "dismiss_quick_pane",
   "create_project",
   "open_project",
   "check_video_exists",
@@ -50,6 +49,7 @@ commands.allow = [
   "create_annotation",
   "get_project_annotations",
   "update_annotation",
+  "restore_annotation",
   "retag_annotation",
   "delete_annotation",
   "load_tracking_extent",

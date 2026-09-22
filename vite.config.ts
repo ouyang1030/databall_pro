@@ -1,7 +1,7 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
-import path, { resolve } from 'path'
+import path from 'path'
 import packageJson from './package.json'
 
 const host = process.env.TAURI_DEV_HOST
@@ -26,12 +26,6 @@ export default defineConfig(async () => ({
   },
   build: {
     chunkSizeWarningLimit: 2500, // Prevent warnings for large bundles (fine for Tauri local apps)
-    rollupOptions: {
-      input: {
-        main: resolve(__dirname, 'index.html'),
-        'quick-pane': resolve(__dirname, 'quick-pane.html'),
-      },
-    },
   },
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //

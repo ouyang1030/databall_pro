@@ -1,0 +1,25 @@
+id: no-store-subscription-in-lib-tsx
+message: |
+  lib/ modules should use getState() for store access, not subscriptions.
+
+  BAD: const value = useUIStore(state => state.value)
+  GOOD: const value = useUIStore.getState().value
+
+  Store subscriptions create React coupling. lib/ should remain pure.
+severity: error
+language: Tsx
+rule:
+  pattern: useUIStore($$$SELECTOR)
+note: |
+  lib/ can import stores ONLY for getState() - one-way data access
+  without React coupling.
+
+  See: docs/developer/architecture-guide.md
+
+  PAIRED RULE. ast-grep binds one rule to one `language`, and `TypeScript`
+  only ever parses `.ts` while `Tsx` only ever parses `.tsx` — a `files:`
+  entry listing the other extension is silently dead. So every TS-side rule
+  exists twice, once per language. Change one, change its twin:
+  .ast-grep/rules/architecture/no-store-in-lib.yml
+files:
+  - 'src/lib/**/*.tsx'

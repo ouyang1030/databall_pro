@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Trans, useTranslation } from 'react-i18next'
 import { AlertTriangle, FolderOpen } from 'lucide-react'
 import { open as openDialog } from '@tauri-apps/plugin-dialog'
 import { toast } from 'sonner'
@@ -29,6 +30,7 @@ export function RelinkVideoDialog({
   missingVideoPath,
   projectName,
 }: RelinkVideoDialogProps) {
+  const { t } = useTranslation()
   const [isRelinking, setIsRelinking] = useState(false)
   const setCurrentProject = useProjectStore(state => state.setCurrentProject)
   const addRecentProject = useProjectStore(state => state.addRecentProject)
@@ -39,10 +41,10 @@ export function RelinkVideoDialog({
   const handleRelink = async () => {
     const result = await openDialog({
       multiple: false,
-      title: 'Select Video File',
+      title: t('dialog.pick.videoFile'),
       filters: [
         {
-          name: 'Video Files',
+          name: t('dialog.pick.videoFilesFilter'),
           extensions: ['mp4', 'mov', 'avi', 'mkv', 'webm'],
         },
       ],
@@ -61,11 +63,11 @@ export function RelinkVideoDialog({
       }
       setCurrentProject(ipcResult.data)
       addRecentProject(projectDir)
-      toast.success(`Video relinked for "${projectName}"`)
+      toast.success(t('toast.project.videoRelinked', { name: projectName }))
       onOpenChange(false)
     } catch (error) {
       const message =
-        error instanceof Error ? error.message : 'Failed to relink video'
+        error instanceof Error ? error.message : t('toast.project.relinkFailed')
       toast.error(message)
     } finally {
       setIsRelinking(false)
@@ -84,17 +86,20 @@ export function RelinkVideoDialog({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <AlertTriangle className="h-5 w-5 text-yellow-500" />
-            Video File Not Found
+            {t('relink.title')}
           </DialogTitle>
           <DialogDescription className="space-y-2">
             <p>
-              The video file for project <strong>{projectName}</strong> could
-              not be found at its original location:
+              <Trans
+                i18nKey="relink.body"
+                values={{ name: projectName }}
+                components={{ strong: <strong /> }}
+              />
             </p>
             <p className="rounded bg-panel-raised px-2 py-1 font-mono text-xs text-muted-foreground break-all">
               {missingVideoPath}
             </p>
-            <p>Please locate the video file to continue.</p>
+            <p>{t('relink.hint')}</p>
           </DialogDescription>
         </DialogHeader>
 
@@ -104,11 +109,11 @@ export function RelinkVideoDialog({
             onClick={handleCancel}
             disabled={isRelinking}
           >
-            Cancel
+            {t('common.cancel')}
           </Button>
           <Button onClick={handleRelink} disabled={isRelinking}>
             <FolderOpen className="mr-2 h-4 w-4" />
-            {isRelinking ? 'Relinking...' : 'Locate Video'}
+            {isRelinking ? t('relink.relinking') : t('relink.locate')}
           </Button>
         </DialogFooter>
       </DialogContent>

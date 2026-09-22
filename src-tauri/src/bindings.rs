@@ -4,7 +4,7 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
     use crate::commands::{
         ai_tracking, annotation, burn_in, code_window, export, field_calibration, frame_index,
         gaps, live, notifications, pitch_export, preferences, project, provider_import, proxy,
-        quick_pane, tracking, vfx, video, web_player,
+        tracking, vfx, video, web_player,
     };
 
     Builder::<tauri::Wry>::new().commands(collect_commands![
@@ -13,8 +13,6 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         preferences::save_preferences,
         // Notifications
         notifications::send_native_notification,
-        // Quick pane
-        quick_pane::dismiss_quick_pane,
         // Project management
         project::create_project,
         project::open_project,
@@ -30,6 +28,7 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         annotation::create_annotation,
         annotation::get_project_annotations,
         annotation::update_annotation,
+        annotation::restore_annotation,
         annotation::retag_annotation,
         annotation::delete_annotation,
         // Tracking

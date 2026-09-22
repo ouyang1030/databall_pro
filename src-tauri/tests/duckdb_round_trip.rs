@@ -222,7 +222,7 @@ fn provider_reads_and_reimport_stay_isolated_from_per_video_ai() {
     assert_eq!(loaded.len(), 2);
     assert!(loaded
         .iter()
-        .all(|f| f.attributes.get("source").map(String::as_str) == Some("provider")));
+        .all(|f| f.attributes.get("source").map(String::as_str) == Some("csv")));
     assert!(loaded
         .iter()
         .flat_map(|f| &f.players)

@@ -1,0 +1,46 @@
+id: no-side-boolean-collapse-ts
+message: |
+  Never bind `PlayerPosition.side` to a boolean. It has three states.
+
+  BAD:  const isHome = player.side === 'home'
+  BAD:  { home: p.side === 'home', d }
+  GOOD: if (p.side !== side) continue
+  GOOD: if (p.side === null) continue   // then branch on 'home' / 'away'
+
+  `side` is `'home' | 'away' | null`, and `null` means the dataset never
+  attributed the player to a team. Collapsing it to a boolean files every
+  unattributed player with the away team: away formations absorbed them,
+  the possession vote handed them the ball, and they were drawn in the away
+  colour. Handle all three states explicitly.
+severity: error
+language: TypeScript
+rule:
+  any:
+    - kind: variable_declarator
+      has:
+        field: value
+        pattern: $OBJ.side === $LIT
+    - kind: pair
+      has:
+        field: value
+        pattern: $OBJ.side === $LIT
+constraints:
+  LIT:
+    regex: '^[''"](home|away)[''"]$'
+note: |
+  Only the boolean-binding shapes are flagged — a `const x = ... === 'home'`
+  or an object property. Comparing an already two-state value inline (a
+  `TeamSide` from `TeamFormation.side`, or a `p.side` in a branch that has
+  already excluded `null`) is legitimate and does not match.
+
+  See: src/shared/types/tracking.ts (`PlayerPosition.side`) and
+  src-tauri/src/db/frames.rs (`resolve_team_side`), which is where `null`
+  is produced and deliberately not guessed.
+
+  PAIRED RULE. ast-grep binds one rule to one `language`, and `TypeScript`
+  only ever parses `.ts` while `Tsx` only ever parses `.tsx` — a `files:`
+  entry listing the other extension is silently dead. So every TS-side rule
+  exists twice, once per language. Change one, change its twin:
+  .ast-grep/rules/tracking/no-side-boolean-collapse.yml
+files:
+  - 'src/**/*.ts'

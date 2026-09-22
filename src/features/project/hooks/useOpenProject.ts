@@ -1,3 +1,4 @@
+import i18n from '@/i18n/config'
 import { useState } from 'react'
 import { open as openDialog } from '@tauri-apps/plugin-dialog'
 import { toast } from 'sonner'
@@ -47,7 +48,9 @@ export function useOpenProject(): UseOpenProjectReturn {
       const result = await loadProjectFromDir(projectDir)
       switch (result.status) {
         case 'opened':
-          toast.success(`Opened "${result.project.name}"`)
+          toast.success(
+            i18n.t('toast.project.opened', { name: result.project.name })
+          )
           return result.project
         case 'missing-video':
           setMissingVideo({
@@ -58,7 +61,9 @@ export function useOpenProject(): UseOpenProjectReturn {
           return null
         case 'gone':
           removeRecentProject(result.projectDir)
-          toast.error(`Project folder not found: ${result.projectDir}`)
+          toast.error(
+            i18n.t('toast.project.folderGone', { dir: result.projectDir })
+          )
           return null
         case 'error':
           if (STALE_ENTRY_PATTERN.test(result.message)) {
@@ -76,7 +81,7 @@ export function useOpenProject(): UseOpenProjectReturn {
     const result = await openDialog({
       directory: true,
       multiple: false,
-      title: 'Select Project Folder',
+      title: i18n.t('dialog.pick.projectFolder'),
     })
 
     if (!result) {

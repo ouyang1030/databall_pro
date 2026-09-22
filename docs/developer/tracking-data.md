@@ -406,6 +406,13 @@ the user must select the complete match bundle in one operation.
 `preflight_provider_bundle` detects the bundle, parses display metadata and
 returns teams, cadence, file summaries, automatic identity-match count, and
 unresolved identity candidates. No dataset rows are written during preflight.
+CSV preflight reads the header plus at most 100 clock samples; it does not
+materialize the match. The canonical CSV adapter selects one clock by a fixed
+priority shared with the importer: `datetime`, `timestamp_ms`,
+`period_time_ms`, `timestamp`, `time`, then `gametime_td`. The `_ms` columns
+are milliseconds, `timestamp`/`time` are seconds, and pandas timedeltas use
+their clock representation. The confirmed import streams rows in bounded
+batches and rejects non-finite clocks or coordinates before activation.
 
 Pitch is also a native provider-bundle drop target in both states:
 
@@ -600,7 +607,13 @@ fallback and disabled dead-ball handling. Regression-tested in
 
 ## Gap Detection
 
-`detectDataGaps(projectId)` identifies intervals where tracking data is missing. Gaps are displayed as yellow markers on the timeline via the `GapLayer` component.
+`detectDataGaps(projectId)` identifies intervals where tracking data is missing.
+Native adapters keep their frame sequence dense with empty `is_gap_fill`
+frames, so detection compares the surrounding real observations rather than
+treating a gap-fill row as a measurement. Period transitions are excluded.
+`GapLayer` converts the resulting data-clock interval back to video time using
+`video = (data - syncOffset) / driftRate`; minor gaps are yellow and macro gaps
+are red.
 
 ## Tactical Overlays
 
@@ -748,11 +761,17 @@ Pitch, and resolves team/player labels from `provider_teams` and
 period-clock timestamp keeps unsynchronized but spatially valid events
 available when QC has gated synchronization.
 
-CSV import produces no canonical events: the adapter stores tracking rows only,
-so Event Distribution and the Event Data export are empty for a CSV project. The
-heuristic per-frame attribution that once guessed events from CSV columns has
-been removed — it guessed team ownership from the ball's x sign, which inverts in
-the second half.
+CSV has no separate raw event feed. When a row contains `databallpy_event` or
+`databallpro_event`, the adapter creates one raw row per distinct source event
+and links every supported type to a canonical event on that row's renumbered
+frame. Unknown event types remain in Event Data and diagnostics instead of
+being discarded. Missing `event_id` and `sync_certainty` values receive a
+stable import ordinal and direct-sync confidence; their raw payload retains the
+original row attributes. The event team comes from explicit
+`team_possession`/legacy `ball_possession` and records that derivation in
+provenance. CSVs without inline event columns continue to expose no Event
+Distribution or Event Data rows; the importer never invents events from ball
+position.
 
 ## Frontend Store: `useTrackingStore`
 

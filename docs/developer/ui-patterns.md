@@ -18,11 +18,10 @@ Tailwind v4 uses CSS-based configuration instead of `tailwind.config.js`.
 ```
 src/
 ├── App.css              # Main window styles + Tailwind imports
-├── quick-pane.css       # Quick pane window styles
 └── theme-variables.css  # Shared theme variables (colors, radii)
 ```
 
-**Multi-window theming**: `theme-variables.css` is imported by both `App.css` and `quick-pane.css` so all windows share the same theme tokens. When adding new color variables, add them to `theme-variables.css`.
+**Multi-window theming**: `theme-variables.css` holds the tokens every window shares, and `App.css` imports it. Auxiliary windows (Code Window, Telestration) render from the same bundle, so they inherit it. When adding new color variables, add them to `theme-variables.css`.
 
 ### Structure
 
@@ -126,7 +125,7 @@ surface in production TSX must not use `zinc-*`, `gray-*`, `slate-*` or
 4. Each WebView calls Tauri v2 `getCurrentWindow().setTheme(...)` so native
    title bars and controls match. System passes `null` to follow the OS.
 5. A `theme-changed` Tauri event carries the preference to Code Window,
-   Telestration and Quick Pane; System remains live in every window.
+   and Telestration; System remains live in every window.
 
 ### Theme Options
 

@@ -92,8 +92,12 @@ class Logger {
   }
 
   private forwardToPluginLog(entry: LogEntry): void {
+    // Everything on this path lands in a file that outlives the session and
+    // that users attach to bug reports, so it gets the same treatment the Rust
+    // side gives its own writes (`src-tauri/src/utils/redact.rs`). The console
+    // path above keeps the untouched values for local debugging.
     const text = entry.context
-      ? `${entry.message} ${safeStringify(entry.context)}`
+      ? `${entry.message} ${safeStringify(redactForFile(entry.context))}`
       : entry.message
     const fn =
       entry.level === 'trace'
@@ -143,6 +147,46 @@ function safeStringify(value: unknown): string {
   } catch {
     return String(value)
   }
+}
+
+/** `/Users/alice/...`, `/home/alice/...`, `C:\Users\alice\...` → `~/...`. */
+const HOME_PREFIX =
+  /(^|[\s"'(=])((?:\/Users\/|\/home\/)[^/\s"')]+|[A-Za-z]:\\Users\\[^\\\s"')]+)/g
+
+/** A URL's query string, which is where tokens and signatures live. */
+const URL_QUERY = /(\bhttps?:\/\/[^\s"')]+?)\?[^\s"')]*/gi
+
+/**
+ * Scrub a value before it is written to the on-disk log.
+ *
+ * Mirrors the intent of `src-tauri/src/utils/redact.rs` on the frontend side:
+ * the two ends write to the SAME file, and only the Rust half was being
+ * filtered. The frontend was logging whole preference objects (which carry
+ * `last_project_path`) and the Code Window's `location.href` (which carries
+ * `?projectDir=<absolute path>`), so a user's real name reached the log
+ * through their home directory.
+ *
+ * Deliberately conservative: it redacts what is demonstrably sensitive
+ * (identifying path prefixes, URL query strings) rather than trying to guess
+ * at field names. Prefer not logging a whole object in the first place.
+ */
+export function redactForFile(value: unknown): unknown {
+  if (typeof value === 'string') return redactString(value)
+  if (Array.isArray(value)) return value.map(redactForFile)
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {}
+    for (const [key, v] of Object.entries(value as Record<string, unknown>)) {
+      out[key] = redactForFile(v)
+    }
+    return out
+  }
+  return value
+}
+
+function redactString(value: string): string {
+  return value
+    .replace(URL_QUERY, '$1?<redacted>')
+    .replace(HOME_PREFIX, (_m, lead: string) => `${lead}~`)
 }
 
 // Export a singleton logger instance

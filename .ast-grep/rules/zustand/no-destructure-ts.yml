@@ -1,0 +1,32 @@
+id: no-destructure-zustand-ts
+message: |
+  Never destructure from Zustand stores. Use selector syntax instead.
+
+  BAD: const { leftSidebarVisible } = useUIStore()
+  GOOD: const leftSidebarVisible = useUIStore(state => state.leftSidebarVisible)
+
+  For multiple values, use multiple selectors or useShallow.
+severity: error
+language: TypeScript
+rule:
+  pattern: const { $$$PROPS } = $STORE($$$ARGS)
+constraints:
+  STORE:
+    regex: '^use[A-Z][A-Za-z]*Store$'
+note: |
+  Destructuring causes render cascades - every store update triggers re-renders
+  even if destructured values haven't changed.
+
+  Matches any hook named `useXxxStore` (uppercase first letter after `use`,
+  ending in `Store`) so adding a new Zustand store doesn't silently bypass
+  this lint.
+
+  See: docs/developer/architecture-guide.md (Performance Patterns)
+
+  PAIRED RULE. ast-grep binds one rule to one `language`, and `TypeScript`
+  only ever parses `.ts` while `Tsx` only ever parses `.tsx` — a `files:`
+  entry listing the other extension is silently dead. So every TS-side rule
+  exists twice, once per language. Change one, change its twin:
+  .ast-grep/rules/zustand/no-destructure.yml
+files:
+  - 'src/**/*.ts'

@@ -13,7 +13,8 @@ describe('playbackStore', () => {
       expect(state.isPlaying).toBe(false)
       expect(state.playbackSpeed).toBe(1.0)
       expect(state.duration).toBe(0)
-      expect(state.fps).toBe(25)
+      expect(state.fps).toBe(30)
+      expect(state.frameIndex).toBeNull()
       expect(state.isVideoLoaded).toBe(false)
     })
   })
@@ -69,6 +70,15 @@ describe('playbackStore', () => {
     })
   })
 
+  it('stores and clears the active presentation timestamp index', () => {
+    const index = { fps: 25, count: 3, ptsMs: [0, 40, 100] }
+    usePlaybackStore.getState().setFrameIndex(index)
+    expect(usePlaybackStore.getState().frameIndex).toEqual(index)
+
+    usePlaybackStore.getState().reset()
+    expect(usePlaybackStore.getState().frameIndex).toBeNull()
+  })
+
   describe('navigation actions', () => {
     beforeEach(() => {
       // Setup video info for navigation tests
@@ -94,7 +104,7 @@ describe('playbackStore', () => {
       it('clamps to bounds', () => {
         // Upper bound
         usePlaybackStore.getState().seekToFrame(10000)
-        expect(usePlaybackStore.getState().currentFrame).toBe(2500)
+        expect(usePlaybackStore.getState().currentFrame).toBe(2499)
 
         // Lower bound
         usePlaybackStore.getState().seekToFrame(-10)
@@ -112,10 +122,10 @@ describe('playbackStore', () => {
       })
 
       it('respects end of video', () => {
-        usePlaybackStore.getState().seekToFrame(2500)
+        usePlaybackStore.getState().seekToFrame(2499)
         usePlaybackStore.getState().stepForward()
 
-        expect(usePlaybackStore.getState().currentFrame).toBe(2500)
+        expect(usePlaybackStore.getState().currentFrame).toBe(2499)
       })
     })
 
@@ -157,5 +167,11 @@ describe('playbackStore', () => {
       expect(state.isPlaying).toBe(false)
       expect(state.isVideoLoaded).toBe(false)
     })
+  })
+
+  it('increments the video revision when an in-place replacement is published', () => {
+    expect(usePlaybackStore.getState().videoRevision).toBe(0)
+    usePlaybackStore.getState().refreshVideoSource()
+    expect(usePlaybackStore.getState().videoRevision).toBe(1)
   })
 })

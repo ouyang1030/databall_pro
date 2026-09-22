@@ -1,7 +1,6 @@
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
 import { ask } from '@tauri-apps/plugin-dialog'
 import { useProjectStore } from '@/shared/stores/projectStore'
-import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { Label } from '@/components/ui/label'
@@ -22,7 +21,6 @@ export function DetailsPanel() {
     state => state.generateClipForAnnotation
   )
   const currentProject = useProjectStore(state => state.currentProject)
-  const fps = usePlaybackStore(state => state.fps)
 
   const annotation = annotations.find(a => a.id === selectedId)
 
@@ -84,8 +82,7 @@ export function DetailsPanel() {
         annotation.id,
         annotation.category,
         annotation.startFrame,
-        endFrame,
-        fps
+        endFrame
       )
       toast.success(t('details.clipSuccess'))
     } catch (error) {

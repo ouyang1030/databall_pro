@@ -139,6 +139,7 @@ contains a warning.
 | `Frame`                                   | `frame.frame_id`                                | Tracking frame ID                                                  |
 | `Timestamp_Absolute`                      | `absolute_timestamp_ms`, else `frame.timestamp` | Provider wall clock, or the relative time when the source has none |
 | `Timestamp`                               | `frame.timestamp`                               | Relative timestamp (epoch-subtracted)                              |
+| `source`                                  | active provider dataset                         | Tracking origin: `opta`, `tracab`, or external `csv`               |
 | `Ball_X`, `Ball_Y`, `Ball_Z`              | `frame.ball`                                    | Ball coordinates                                                   |
 | `{Side}_{Jersey}_X`, `{Side}_{Jersey}_Y`  | native `frame.players[]`                        | Native coordinates by shirt number                                 |
 | `{Team}_{Player}_X`, `{Team}_{Player}_Y`  | legacy `frame.players[]`                        | Pre-pipeline player coordinates                                    |

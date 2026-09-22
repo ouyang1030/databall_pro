@@ -131,7 +131,7 @@ export function ClipsList({
   return (
     <aside
       className="flex h-full w-full flex-col bg-workspace/95 text-foreground"
-      aria-label="Clips list"
+      aria-label={t('telestration.list.ariaLabel')}
     >
       {/* Single-row header: tool icons on the left, clip count on the right.
           Row height matches a clip row (py-1.5 + h-3.5 icons ≈ ~28 px) so the
@@ -256,6 +256,7 @@ function ClipRow({
   onClick,
   onBookmarkClick,
 }: ClipRowProps) {
+  const { t } = useTranslation()
   return (
     <div
       role="button"
@@ -311,7 +312,7 @@ function ClipRow({
       {/* Bookmark icon — independent of row selection */}
       <button
         type="button"
-        aria-label="Bookmark"
+        aria-label={t('telestration.list.bookmark')}
         onClick={onBookmarkClick}
         className={cn(
           'ml-auto inline-flex shrink-0 items-center justify-center rounded p-0.5 transition-colors',

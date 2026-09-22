@@ -18,16 +18,25 @@ vi.mock('@/lib/logger', () => ({
   },
 }))
 
+vi.mock('@/hooks/useFrameIndex', () => ({
+  useFrameIndex: () => null,
+}))
+
 // Mock stores
 const mockPlaybackStore = {
   isPlaying: false,
   playbackSpeed: 1,
-  fps: 25,
+  fps: 30,
   currentFrame: 100,
+  totalFrames: 3000,
+  duration: 100,
+  videoRevision: 0,
+  refreshVideoSource: vi.fn(),
   setPlaying: vi.fn(),
   setPlaybackSpeed: vi.fn(),
   setCurrentFrame: vi.fn(),
   setVideoInfo: vi.fn(),
+  setFrameIndex: vi.fn(),
   seekTrigger: null,
   stepForward: vi.fn(),
   stepBackward: vi.fn(),
@@ -73,14 +82,19 @@ describe('VideoPanel', () => {
     vi.mocked(mockPlaybackStore.setPlaying).mockClear()
   })
 
-  it('renders video element when project is open', () => {
+  async function renderAndFlush() {
     render(<VideoPanel />)
+    await act(async () => {})
+  }
+
+  it('renders video element when project is open', async () => {
+    await renderAndFlush()
     expect(screen.getByTestId('video-player-file')).toBeInTheDocument()
     expect(screen.getByText('1x')).toBeInTheDocument()
   })
 
   it('triggers native context menu with correct options', async () => {
-    render(<VideoPanel />)
+    await renderAndFlush()
 
     const container = screen.getByTestId('video-player-file').parentElement
     if (!container) throw new Error('Container not found')
@@ -103,7 +117,7 @@ describe('VideoPanel', () => {
   })
 
   it('opens trim dialog when trim action is triggered', async () => {
-    render(<VideoPanel />)
+    await renderAndFlush()
     const container = screen.getByTestId('video-player-file').parentElement
     if (!container) throw new Error('Container not found')
 
@@ -123,14 +137,55 @@ describe('VideoPanel', () => {
     expect(await screen.findByTestId('trim-dialog')).toBeInTheDocument()
   })
 
+  it('uses the 30 fps fallback until the frame index is available', async () => {
+    await renderAndFlush()
+    const video = screen.getByTestId('video-player-file')
+    Object.defineProperty(video, 'duration', {
+      configurable: true,
+      value: 10,
+    })
+
+    fireEvent.loadedMetadata(video)
+
+    expect(mockPlaybackStore.setVideoInfo).toHaveBeenCalledWith(
+      expect.objectContaining({ fps: 30, totalFrames: 300 })
+    )
+  })
+
+  it('cancels the active video-frame callback when the player unmounts', () => {
+    const requestVideoFrameCallback = vi.fn().mockReturnValue(7)
+    const cancelVideoFrameCallback = vi.fn()
+    Object.defineProperties(HTMLVideoElement.prototype, {
+      requestVideoFrameCallback: {
+        configurable: true,
+        value: requestVideoFrameCallback,
+      },
+      cancelVideoFrameCallback: {
+        configurable: true,
+        value: cancelVideoFrameCallback,
+      },
+    })
+    mockPlaybackStore.isPlaying = true
+
+    const { unmount } = render(<VideoPanel />)
+    unmount()
+
+    expect(requestVideoFrameCallback).toHaveBeenCalledOnce()
+    expect(cancelVideoFrameCallback).toHaveBeenCalledWith(7)
+    mockPlaybackStore.isPlaying = false
+    delete (HTMLVideoElement.prototype as Partial<HTMLVideoElement>)
+      .requestVideoFrameCallback
+    delete (HTMLVideoElement.prototype as Partial<HTMLVideoElement>)
+      .cancelVideoFrameCallback
+  })
+
   describe('playback shortcuts', () => {
     let play: ReturnType<typeof vi.spyOn>
 
     // `videoSrc` is resolved through getMediaUrl, and the keydown listener is
     // only attached once it lands — render, then let the microtask flush.
     async function renderWithSource() {
-      render(<VideoPanel />)
-      await act(async () => {})
+      await renderAndFlush()
     }
 
     beforeEach(() => {

@@ -104,6 +104,7 @@ export function RightPanel({
   /** Exact path of the selected clip, including clips opened from custom dirs. */
   videoPath?: string | null
 }) {
+  const { t } = useTranslation()
   // Widen the panel when the calibration section is expanded so the inline
   // pitch picker + schematic have room to be clickable.
   const expanded = useCalibrationStore(s => s.expanded)
@@ -114,7 +115,7 @@ export function RightPanel({
         disabled && 'pointer-events-none opacity-60',
         expanded ? 'w-[26rem]' : 'w-60'
       )}
-      aria-label="VFX panel"
+      aria-label={t('telestration.panel.ariaLabel')}
       aria-disabled={disabled}
     >
       <div className="flex flex-1 flex-col overflow-y-auto">
@@ -2105,7 +2106,16 @@ function CalibrationBody({ videoPath }: { videoPath: string | null }) {
   const trackJobIdRef = useRef<string | null>(null)
   const trackUnlistenRef = useRef<(() => void)[]>([])
   const bumpCalibrationEpoch = useCalibrationStore(s => s.bumpCalibrationEpoch)
+  /** Bumped by every cleanup so a registration still in flight across an
+   *  `await listen(...)` can tell that it has been abandoned. Without it the
+   *  listeners registered between the awaits were invisible to
+   *  `cleanupTrackListeners` (the array was only assigned after the last one
+   *  resolved), so switching clips or unmounting mid-setup leaked them and
+   *  every later progress event ran against a dead panel. */
+  const trackListenerGenRef = useRef(0)
+
   const cleanupTrackListeners = useCallback(() => {
+    trackListenerGenRef.current += 1
     trackUnlistenRef.current.forEach(fn => fn())
     trackUnlistenRef.current = []
   }, [])
@@ -2133,6 +2143,17 @@ function CalibrationBody({ videoPath }: { videoPath: string | null }) {
     if (!project || !videoId || !videoPath) return
     const store = useCalibrationStore.getState()
     cleanupTrackListeners()
+    const generation = trackListenerGenRef.current
+    /** Keep a resolved listener only while this setup is still the current one;
+     *  otherwise detach it immediately. */
+    const keep = (un: () => void): boolean => {
+      if (trackListenerGenRef.current !== generation) {
+        un()
+        return false
+      }
+      trackUnlistenRef.current.push(un)
+      return true
+    }
     setTrackProgress({ current: 0, total: 0, written: 0 })
     store.setStatus('auto-running')
     try {
@@ -2149,6 +2170,7 @@ function CalibrationBody({ videoPath }: { videoPath: string | null }) {
           written: e.payload.written,
         })
       })
+      if (!keep(unProg)) return
       const unDone = await listen<{
         jobId: string
         written: number
@@ -2212,6 +2234,7 @@ function CalibrationBody({ videoPath }: { videoPath: string | null }) {
           useTrackingStore.getState().setAITrackingNotice(message)
         })
       })
+      if (!keep(unDone)) return
       const unErr = await listen<{ jobId: string; message: string }>(
         'field-tracking-error',
         e => {
@@ -2222,7 +2245,7 @@ function CalibrationBody({ videoPath }: { videoPath: string | null }) {
           store.setError(e.payload.message)
         }
       )
-      trackUnlistenRef.current = [unProg, unDone, unErr]
+      if (!keep(unErr)) return
       const res = await commands.startFieldTracking(
         project.id,
         videoId,

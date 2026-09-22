@@ -41,8 +41,8 @@ fn test_gaps_persistence() {
 
         let results: Vec<(f64, f64, String)> = rows.map(|r| r.unwrap()).collect();
         assert_eq!(results.len(), 2);
-        assert_eq!(results[0], (10.0, 12.0, "Minor".to_string()));
-        assert_eq!(results[1], (20.0, 25.0, "Macro".to_string()));
+        assert_eq!(results[0], (10.0, 12.0, "MINOR".to_string()));
+        assert_eq!(results[1], (20.0, 25.0, "MACRO".to_string()));
         Ok(())
     })
     .expect("Query failed");

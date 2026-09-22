@@ -7,6 +7,7 @@ import {
   effectiveFps,
   frameCount,
   frameOfTime,
+  presentationTimeOfFrame,
   snapMsToFramePts,
   timeOfFrame,
 } from './frameNav'
@@ -32,6 +33,10 @@ describe('frameNav with a PTS index', () => {
     for (let n = 0; n < cfr25.ptsMs.length; n++) {
       expect(frameOfTime(cfr25, timeOfFrame(cfr25, n))).toBe(n)
     }
+  })
+
+  it('returns the exact presentation timestamp without a seek epsilon', () => {
+    expect(presentationTimeOfFrame(cfr25, 3)).toBe(0.12)
   })
 
   it('a forward then backward step returns to the same frame', () => {
@@ -64,6 +69,10 @@ describe('frameNav fps fallback (no PTS list)', () => {
 
   it('timeOfFrame targets the middle of the fps slot', () => {
     expect(timeOfFrame(fpsOnly, 3)).toBeCloseTo(3.5 / 50, 6)
+  })
+
+  it('uses the fps slot boundary as the presentation timestamp', () => {
+    expect(presentationTimeOfFrame(fpsOnly, 3)).toBeCloseTo(3 / 50, 6)
   })
 
   it('adjacentFrameTime uses the fps fallback for a single-frame step', () => {

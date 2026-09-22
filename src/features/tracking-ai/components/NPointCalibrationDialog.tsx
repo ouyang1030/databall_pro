@@ -26,6 +26,12 @@ interface NPointCalibrationDialogProps {
   projectId: string
   videoId: string
   videoEl: HTMLVideoElement | null
+  /** The clip's TRUE source resolution — the space the calibration homography
+   *  lives in. The element may be playing a ~1080p proxy of a 4K clip, so its
+   *  `videoWidth/Height` is NOT the source size; deriving the scale from the
+   *  element wrote proxy-space points into the calibration table. Falls back to
+   *  the element's own size when the caller has not resolved it yet. */
+  sourceDims?: { width: number; height: number } | null
   segmentIdx?: number
   onSaved?: (calibration: FieldCalibration) => void
 }
@@ -81,11 +87,13 @@ export function NPointCalibrationDialog({
   projectId,
   videoId,
   videoEl,
+  sourceDims,
   onSaved,
 }: NPointCalibrationDialogProps) {
   const { t } = useTranslation()
 
-  // refId → pixelXy in SOURCE pixels (videoEl.videoWidth/Height).
+  // refId → pixelXy in SOURCE pixels (`sourceDims`, NOT the element's size —
+  // see the prop's doc comment).
   const [placed, setPlaced] = useState<Map<string, [number, number]>>(new Map())
   const [armedRefId, setArmedRefId] = useState<string | null>(null)
   const [frameImage, setFrameImage] = useState<HTMLCanvasElement | null>(null)
@@ -95,10 +103,14 @@ export function NPointCalibrationDialog({
   const lastSavedRef = useRef<FieldCalibration | null>(null)
 
   // Scale source-pixel → video-canvas px so we can render markers atop the
-  // frame. videoEl.videoWidth may be 0 at first open if the user mounted
-  // the dialog before metadata loaded.
-  const scaleX = videoEl?.videoWidth ? VIDEO_W / videoEl.videoWidth : 1
-  const scaleY = videoEl?.videoHeight ? VIDEO_H / videoEl.videoHeight : 1
+  // frame. `sourceDims` is the clip's real resolution; the element's own size
+  // is only a fallback for callers that have not probed it (and is wrong by the
+  // proxy ratio on 4K clips). Either may be 0/null at first open if the dialog
+  // mounted before metadata loaded.
+  const sourceWidth = sourceDims?.width || videoEl?.videoWidth || 0
+  const sourceHeight = sourceDims?.height || videoEl?.videoHeight || 0
+  const scaleX = sourceWidth ? VIDEO_W / sourceWidth : 1
+  const scaleY = sourceHeight ? VIDEO_H / sourceHeight : 1
 
   // Capture / re-capture the current video frame as the canvas backdrop.
   useEffect(() => {
@@ -158,7 +170,7 @@ export function NPointCalibrationDialog({
   const handleVideoClick = (
     e: Konva.KonvaEventObject<MouseEvent | TouchEvent>
   ) => {
-    if (!armedRefId || !videoEl?.videoWidth || !videoEl?.videoHeight) return
+    if (!armedRefId || !sourceWidth || !sourceHeight) return
     const stage = e.target.getStage()
     const pointer = stage?.getPointerPosition()
     if (!pointer) return

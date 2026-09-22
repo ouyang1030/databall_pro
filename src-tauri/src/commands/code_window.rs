@@ -3,12 +3,25 @@ use crate::models::code_window::CodeWindowLayout;
 use crate::utils::path::validate_path;
 use specta::specta;
 use std::fs;
+use std::sync::Mutex;
 
 const LAYOUT_FILE: &str = "code-window.json";
+static LAYOUT_WRITE_LOCK: Mutex<()> = Mutex::new(());
 
 #[tauri::command]
 #[specta]
 pub async fn save_code_window_layout(
+    app: tauri::AppHandle,
+    project_path: String,
+    layout: CodeWindowLayout,
+) -> AppResult<()> {
+    crate::commands::blocking::run(app, move |_| {
+        save_code_window_layout_blocking(project_path, layout)
+    })
+    .await
+}
+
+fn save_code_window_layout_blocking(
     project_path: String,
     layout: CodeWindowLayout,
 ) -> AppResult<()> {
@@ -17,9 +30,26 @@ pub async fn save_code_window_layout(
     let json = serde_json::to_string_pretty(&layout)
         .map_err(|e| AppError::Internal(format!("Failed to serialize layout: {e}")))?;
 
+    // Webviews have separate JS stores, so the frontend's per-project queue
+    // cannot serialize writes issued by two windows. Keep publication ordered
+    // inside the process as well; the critical section only performs local I/O
+    // and this function already runs on the blocking pool.
+    let _write_guard = LAYOUT_WRITE_LOCK
+        .lock()
+        .map_err(|_| AppError::Internal("Code window layout writer lock is poisoned".into()))?;
+
     let dest = project_dir.join(LAYOUT_FILE);
-    fs::write(&dest, json)
-        .map_err(|e| AppError::Io(format!("Failed to save code window layout: {e}")))?;
+    let temp = project_dir.join(format!(".{LAYOUT_FILE}.{}.tmp", uuid::Uuid::new_v4()));
+    if let Err(error) = fs::write(&temp, json) {
+        let _ = fs::remove_file(&temp);
+        return Err(AppError::Io(format!(
+            "Failed to stage code window layout: {error}"
+        )));
+    }
+    if let Err(error) = crate::commands::ffmpeg_encoder::publish_output(&temp, &dest) {
+        let _ = fs::remove_file(&temp);
+        return Err(error);
+    }
 
     log::info!("Code window layout saved to {}", dest.display());
     Ok(())
@@ -75,5 +105,37 @@ mod tests {
         assert_eq!(parsed.buttons.len(), 1);
         assert_eq!(parsed.buttons[0].label, "Test");
         assert_eq!(parsed.buttons[0].x, 10.0);
+    }
+
+    #[test]
+    fn saving_replaces_the_layout_without_leaving_staging_files() {
+        let directory = tempfile::tempdir().unwrap();
+        let first = CodeWindowLayout {
+            version: "1.0".into(),
+            buttons: Vec::new(),
+        };
+        let second = CodeWindowLayout {
+            version: "2.0".into(),
+            buttons: Vec::new(),
+        };
+
+        save_code_window_layout_blocking(directory.path().to_string_lossy().into_owned(), first)
+            .unwrap();
+        save_code_window_layout_blocking(
+            directory.path().to_string_lossy().into_owned(),
+            second.clone(),
+        )
+        .unwrap();
+
+        let saved: CodeWindowLayout =
+            serde_json::from_str(&fs::read_to_string(directory.path().join(LAYOUT_FILE)).unwrap())
+                .unwrap();
+        assert_eq!(saved.version, second.version);
+        let staging_files = fs::read_dir(directory.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().ends_with(".tmp"))
+            .count();
+        assert_eq!(staging_files, 0);
     }
 }

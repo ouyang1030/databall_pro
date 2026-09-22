@@ -315,8 +315,8 @@ useEffect(() => {
 ### Tracking Data Flow
 
 ```
-CSV File → parse_csv_tracking() → Normalize (subtract epoch) → DuckDB
-                                                                  ↓
+CSV File → stream_csv_tracking() → Bounded batches → DuckDB
+                                                       ↓
 Export ← Add epoch back ← DuckDB query ← Interpolation ← Video time conversion
 ```
 

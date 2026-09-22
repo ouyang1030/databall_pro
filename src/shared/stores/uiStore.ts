@@ -16,7 +16,6 @@ interface UIState {
   commandPaletteOpen: boolean
   preferencesOpen: boolean
   aboutOpen: boolean
-  lastQuickPaneEntry: string | null
   codeWindowOpen: boolean
   codeWindowEmbedded: boolean
   pendingUpdateCheck: boolean
@@ -33,7 +32,6 @@ interface UIState {
   setPreferencesOpen: (open: boolean) => void
   toggleAbout: () => void
   setAboutOpen: (open: boolean) => void
-  setLastQuickPaneEntry: (text: string) => void
   setCodeWindowOpen: (open: boolean) => void
   setCodeWindowEmbedded: (embedded: boolean) => void
   setPendingUpdateCheck: (pending: boolean) => void
@@ -52,7 +50,6 @@ export const useUIStore = create<UIState>()(
         commandPaletteOpen: false,
         preferencesOpen: false,
         aboutOpen: false,
-        lastQuickPaneEntry: null,
         codeWindowOpen: false,
         codeWindowEmbedded: false,
         pendingUpdateCheck: false,
@@ -89,9 +86,6 @@ export const useUIStore = create<UIState>()(
 
         setAboutOpen: open =>
           set({ aboutOpen: open }, undefined, 'setAboutOpen'),
-
-        setLastQuickPaneEntry: text =>
-          set({ lastQuickPaneEntry: text }, undefined, 'setLastQuickPaneEntry'),
 
         setCodeWindowOpen: open =>
           set({ codeWindowOpen: open }, undefined, 'setCodeWindowOpen'),

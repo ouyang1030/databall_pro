@@ -11,11 +11,15 @@ import { cn } from '@/lib/utils'
 import { getContrastColor } from '@/lib/color-contrast'
 import { Video } from 'lucide-react'
 import type { TimelineGroupingMode } from '../utils/groupAnnotations'
+import {
+  frameOfTime,
+  presentationTimeOfFrame,
+} from '@/features/vfx/lib/frameNav'
+import { usePlaybackStore } from '@/shared/stores/playbackStore'
 
 interface TimelineClipProps {
   annotation: Annotation
   zoomLevel: number
-  fps: number
   groupingMode?: TimelineGroupingMode
   onDoubleClick?: (annotation: Annotation) => void
 }
@@ -43,7 +47,6 @@ const DRAG_THRESHOLD_PX = 3
 export function TimelineClip({
   annotation,
   zoomLevel,
-  fps,
   groupingMode = 'category',
   onDoubleClick,
 }: TimelineClipProps) {
@@ -58,7 +61,7 @@ export function TimelineClip({
     session?.annotationId === annotation.id ? session.draftTag : null
   const shownTag = draftTag ?? annotation
   const isSelected = selectedId === annotation.id
-  const actualFps = fps || 25 // Fallback to 25 fps
+  const frameIndex = usePlaybackStore(state => state.frameIndex)
   const hasRange = annotation.endFrame !== null
 
   const [drag, setDrag] = useState<DragState | null>(null)
@@ -73,10 +76,12 @@ export function TimelineClip({
   const displayStart = drag ? drag.previewStart : annotation.startFrame
   const displayEnd = drag ? drag.previewEnd : annotation.endFrame
 
-  const left = (displayStart / actualFps) * zoomLevel
+  const left = presentationTimeOfFrame(frameIndex, displayStart) * zoomLevel
   const width =
     displayEnd != null
-      ? ((displayEnd - displayStart) / actualFps) * zoomLevel
+      ? (presentationTimeOfFrame(frameIndex, displayEnd) -
+          presentationTimeOfFrame(frameIndex, displayStart)) *
+        zoomLevel
       : 10 // Default width for point events
 
   const zoneFromOffset = (offsetX: number, elementWidth: number): DragMode => {
@@ -130,31 +135,46 @@ export function TimelineClip({
     }
 
     const pixelDelta = e.clientX - drag.startX
-    const frameDelta = Math.round((pixelDelta / zoomLevel) * actualFps)
+    const timeDelta = pixelDelta / zoomLevel
+    const shiftedFrame = (frame: number) =>
+      frameOfTime(
+        frameIndex,
+        presentationTimeOfFrame(frameIndex, frame) + timeDelta
+      )
 
     let nextStart = drag.origStartFrame
     let nextEnd = drag.origEndFrame
 
     if (drag.mode === 'move') {
-      nextStart = drag.origStartFrame + frameDelta
-      if (drag.origEndFrame !== null) {
-        nextEnd = drag.origEndFrame + frameDelta
-      }
-      // Clamp the whole window so startFrame doesn't go negative; shift
-      // both ends together to preserve duration.
-      if (nextStart < 0) {
-        const correction = -nextStart
+      const originalStartTime = presentationTimeOfFrame(
+        frameIndex,
+        drag.origStartFrame
+      )
+      const targetStartTime = originalStartTime + timeDelta
+      if (targetStartTime < 0) {
+        // frameOfTime clamps negative input to zero, so detect the boundary
+        // in source-time space and retain the original source-time duration.
         nextStart = 0
-        if (nextEnd !== null) nextEnd += correction
+        if (drag.origEndFrame !== null) {
+          const duration =
+            presentationTimeOfFrame(frameIndex, drag.origEndFrame) -
+            originalStartTime
+          nextEnd = frameOfTime(frameIndex, duration)
+        }
+      } else {
+        nextStart = frameOfTime(frameIndex, targetStartTime)
+        if (drag.origEndFrame !== null) {
+          nextEnd = shiftedFrame(drag.origEndFrame)
+        }
       }
     } else if (drag.mode === 'resize-left') {
-      nextStart = Math.max(0, drag.origStartFrame + frameDelta)
+      nextStart = Math.max(0, shiftedFrame(drag.origStartFrame))
       if (drag.origEndFrame !== null && nextStart >= drag.origEndFrame) {
         nextStart = drag.origEndFrame - 1
       }
     } else if (drag.mode === 'resize-right') {
       if (drag.origEndFrame !== null) {
-        nextEnd = drag.origEndFrame + frameDelta
+        nextEnd = shiftedFrame(drag.origEndFrame)
         if (nextEnd <= drag.origStartFrame) {
           nextEnd = drag.origStartFrame + 1
         }

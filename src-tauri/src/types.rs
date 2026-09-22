@@ -3,9 +3,6 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-/// Default shortcut for the quick pane
-pub const DEFAULT_QUICK_PANE_SHORTCUT: &str = "CommandOrControl+Shift+.";
-
 /// Application preferences that persist to disk.
 /// Only contains settings that should be saved between sessions.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -14,24 +11,11 @@ pub struct AppPreferences {
     /// Pitch Canvas appearance, independent from the application theme.
     #[serde(default = "default_pitch_appearance")]
     pub pitch_appearance: String,
-    /// Global shortcut for quick pane (e.g., "CommandOrControl+Shift+.")
-    /// If None, uses the default shortcut
-    pub quick_pane_shortcut: Option<String>,
     /// User's preferred language (e.g., "en", "es", "de")
     /// If None, uses system locale detection
     pub language: Option<String>,
-    /// Whether to check for updates on app launch
-    /// Defaults to true
-    /// Whether to check for updates on app launch
-    /// Defaults to true
-    #[serde(default = "default_check_for_updates")]
-    pub check_for_updates: bool,
     /// Path to the last opened project (for auto-restore)
     pub last_project_path: Option<String>,
-}
-
-fn default_check_for_updates() -> bool {
-    true
 }
 
 fn default_pitch_appearance() -> String {
@@ -43,9 +27,7 @@ impl Default for AppPreferences {
         Self {
             theme: "dark".to_string(),
             pitch_appearance: default_pitch_appearance(),
-            quick_pane_shortcut: None, // None means use default
-            language: None,            // None means use system locale
-            check_for_updates: true,   // Check for updates by default
+            language: None, // None means use system locale
             last_project_path: None,
         }
     }
@@ -77,6 +59,15 @@ mod tests {
 
     #[test]
     fn legacy_preferences_default_to_schematic_pitch() {
+        // `check_for_updates` and `quick_pane_shortcut` are REMOVED fields.
+        // The first was written, stored and
+        // exported to TS but never read by anything, while its doc comment
+        // claimed it gated a launch-time update check that does not exist.
+        // Update checking is the About dialog's manual button, nothing else.
+        // The second belonged to the quick pane, which was removed whole
+        // (`openspec/changes/remove-quick-pane/`). Keeping both in this
+        // fixture pins the other half of each removal: an existing
+        // `preferences.json` that still carries them must still load.
         let json = r#"{
             "theme": "dark",
             "quick_pane_shortcut": null,

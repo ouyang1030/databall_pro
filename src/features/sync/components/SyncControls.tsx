@@ -13,6 +13,7 @@ import {
   Crosshair,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { useTranslation } from 'react-i18next'
 
 const SyncInspector = () => {
   const syncOffset = useTrackingStore(state => state.syncOffset)
@@ -43,13 +44,14 @@ const SyncInspector = () => {
   }, [syncOffset, driftRate, baseTimestamp])
 
   return (
-    <span className="font-mono text-emerald-400 w-16 text-right">
+    <span className="w-16 text-end font-mono text-emerald-400">
       {relativeTime.toFixed(2)}s
     </span>
   )
 }
 
 export function SyncControls({ className }: { className?: string }) {
+  const { t } = useTranslation()
   const syncOffset = useTrackingStore(state => state.syncOffset)
   const setSyncOffset = useTrackingStore(state => state.setSyncOffset)
   const driftRate = useTrackingStore(state => state.driftRate)
@@ -99,20 +101,20 @@ export function SyncControls({ className }: { className?: string }) {
       )}
     >
       {/* Indicator */}
-      <div className="flex items-center gap-2 border-r border-border pr-4 mr-2">
+      <div className="me-2 flex items-center gap-2 border-e border-border pe-4">
         <Link className="h-4 w-4 text-emerald-500" />
-        <span className="font-semibold text-foreground">Sync</span>
+        <span className="font-semibold text-foreground">{t('sync.title')}</span>
 
         {/* Inspector: Show T_data */}
-        <div className="hidden xl:flex items-center gap-1 ml-2 text-xs text-foreground-subtle">
-          <span>T(data):</span>
+        <div className="ms-2 hidden items-center gap-1 text-xs text-foreground-subtle xl:flex">
+          <span>{t('sync.dataTime')}</span>
           <SyncInspector />
         </div>
       </div>
 
       {/* Nudge Controls */}
       <div className="flex items-center gap-1">
-        <Label className="mr-2 text-muted-foreground">Offsets:</Label>
+        <Label className="me-2 text-muted-foreground">{t('sync.offset')}</Label>
 
         <Button
           variant="outline"
@@ -161,8 +163,8 @@ export function SyncControls({ className }: { className?: string }) {
 
       {/* Drift Controls (Compact) */}
       {/* Drift Controls */}
-      <div className="flex items-center gap-1 border-l border-border pl-3 ml-2">
-        <Label className="text-muted-foreground mr-1">Drift:</Label>
+      <div className="ms-2 flex items-center gap-1 border-s border-border ps-3">
+        <Label className="me-1 text-muted-foreground">{t('sync.drift')}</Label>
         <Button
           variant="outline"
           size="icon"
@@ -191,7 +193,7 @@ export function SyncControls({ className }: { className?: string }) {
       </div>
 
       {/* Reset Action */}
-      <div className="ml-auto flex gap-2">
+      <div className="ms-auto flex gap-2">
         {/* Sync Now */}
         <Button
           size="sm"
@@ -201,7 +203,7 @@ export function SyncControls({ className }: { className?: string }) {
             const video = document.querySelector('video')
             if (video) alignToCurrentVideoTime(video.currentTime)
           }}
-          title="Sync Now (Align Data Start to Current Video Time)"
+          title={t('sync.alignTitle')}
         >
           <Crosshair className="h-4 w-4" />
         </Button>
@@ -212,7 +214,7 @@ export function SyncControls({ className }: { className?: string }) {
           variant="ghost"
           className="h-7 w-7 px-0 text-muted-foreground hover:text-foreground"
           onClick={() => saveSyncParams()}
-          title="Save Sync to Project"
+          title={t('sync.saveTitle')}
         >
           <Save className="h-4 w-4" />
         </Button>
@@ -229,7 +231,7 @@ export function SyncControls({ className }: { className?: string }) {
             setTimeout(() => saveSyncParams(), 100) // Auto-save on reset
           }}
         >
-          Reset
+          {t('sync.reset')}
         </Button>
       </div>
     </div>

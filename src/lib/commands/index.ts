@@ -16,7 +16,12 @@ import { registerCommands } from './registry'
 export function initializeCommandSystem(): void {
   registerCommands(settingsCommands)
   registerCommands(windowCommands)
-  registerCommands(notificationCommands)
+  // Debug-only: the command palette renders every registered command grouped
+  // by `group` with no filter, so registering this in a release build puts a
+  // "test notification" entry in front of end users.
+  if (import.meta.env.DEV) {
+    registerCommands(notificationCommands)
+  }
   registerCommands(projectCommands)
   registerCommands(analysisCommands)
   registerCommands(layoutCommands)

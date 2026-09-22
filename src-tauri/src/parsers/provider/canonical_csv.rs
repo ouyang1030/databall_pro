@@ -79,6 +79,46 @@ pub(super) fn canonical_csv_period_id(attributes: &HashMap<String, String>) -> i
         .unwrap_or(1)
 }
 
+fn canonical_csv_attribute(attributes: &HashMap<String, String>, key: &str) -> Option<String> {
+    attributes
+        .get(key)
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty() && !value.eq_ignore_ascii_case("nan"))
+        .map(str::to_string)
+}
+
+fn canonical_csv_event_types(attributes: &HashMap<String, String>) -> Vec<String> {
+    let mut types = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for key in ["databallpy_event", "databallpro_event"] {
+        let Some(value) = canonical_csv_attribute(attributes, key) else {
+            continue;
+        };
+        for raw_type in value.split([';', ',']) {
+            let raw_type = raw_type.trim().to_lowercase();
+            if !raw_type.is_empty() && seen.insert(raw_type.clone()) {
+                types.push(raw_type);
+            }
+        }
+    }
+    types
+}
+
+fn canonical_csv_event_type(raw_type: &str) -> Option<CanonicalEventType> {
+    match raw_type {
+        "pass" => Some(CanonicalEventType::Pass),
+        "shot" => Some(CanonicalEventType::Shot),
+        "own_goal" | "own goal" | "owngoal" => Some(CanonicalEventType::OwnGoal),
+        "dribble" => Some(CanonicalEventType::Dribble),
+        "tackle" => Some(CanonicalEventType::Tackle),
+        "carry" => Some(CanonicalEventType::Carry),
+        "reception" => Some(CanonicalEventType::Reception),
+        "recovery" => Some(CanonicalEventType::Recovery),
+        "clearance" => Some(CanonicalEventType::Clearance),
+        _ => None,
+    }
+}
+
 /// Teams and players for a canonical CSV.
 ///
 /// The format names neither, so the two team ids are synthesised and the
@@ -103,45 +143,36 @@ pub(super) fn parse_metadata(bundle: &DetectedProviderBundle) -> AppResult<Parse
     });
 
     if let Some(csv_path) = &bundle.csv {
-        if let Ok(frames) = crate::parsers::csv::parse_csv_tracking(csv_path) {
-            let mut seen_players = std::collections::HashSet::new();
-            for frame in &frames {
-                for p in &frame.players {
-                    if seen_players.insert(p.player_id.clone()) {
-                        let side = if p.team_id.eq_ignore_ascii_case("home") {
-                            "home"
-                        } else {
-                            "away"
-                        };
-                        let team_name = if side == "home" {
-                            home_name.as_deref()
-                        } else {
-                            away_name.as_deref()
-                        };
-                        let jersey = p
-                            .player_id
-                            .split('_')
-                            .next_back()
-                            .and_then(|s| s.parse::<i32>().ok());
-                        let name = team_name.map(|tn| {
-                            if let Some(j) = jersey {
-                                format!("{tn}_{j}")
-                            } else {
-                                format!("{tn}_{}", p.player_id)
-                            }
-                        });
-
-                        players.push(ProviderPlayerMetadata {
-                            player_id: p.player_id.clone(),
-                            team_id: p.team_id.clone(),
-                            side: side.to_string(),
-                            name,
-                            jersey,
-                            is_goalkeeper: false,
-                        });
-                    }
+        for (player_id, team_id) in crate::parsers::csv::csv_player_columns(csv_path)? {
+            let side = if team_id.eq_ignore_ascii_case("home") {
+                "home"
+            } else {
+                "away"
+            };
+            let team_name = if side == "home" {
+                home_name.as_deref()
+            } else {
+                away_name.as_deref()
+            };
+            let jersey = player_id
+                .split('_')
+                .next_back()
+                .and_then(|value| value.parse::<i32>().ok());
+            let name = team_name.map(|team_name| {
+                if let Some(jersey) = jersey {
+                    format!("{team_name}_{jersey}")
+                } else {
+                    format!("{team_name}_{player_id}")
                 }
-            }
+            });
+            players.push(ProviderPlayerMetadata {
+                player_id,
+                team_id,
+                side: side.to_string(),
+                name,
+                jersey,
+                is_goalkeeper: false,
+            });
         }
     }
 
@@ -162,106 +193,109 @@ pub(super) fn parse_metadata(bundle: &DetectedProviderBundle) -> AppResult<Parse
 /// way the tracking stream numbers, times and attributes that row.
 pub(super) fn parse_events(bundle: &DetectedProviderBundle) -> AppResult<ParsedProviderEvents> {
     let mut canonical = Vec::new();
+    let mut raw = Vec::new();
+    let mut unmapped = BTreeSet::new();
     if let Some(csv_path) = &bundle.csv {
-        if let Ok(frames) = crate::parsers::csv::parse_csv_tracking(csv_path) {
-            let mut event_ordinal = 1;
-            // Same parse, same order, same origin as the tracking stream:
-            // event frame ids and clocks are derived exactly as
-            // `stream_provider_tracking` derives them for these rows.
-            let epoch = frames
-                .first()
-                .map(|frame| frame.timestamp)
-                .unwrap_or_default();
-            for (row_index, frame) in frames.iter().enumerate() {
-                let databallpy_val = frame
-                    .attributes
-                    .get("databallpy_event")
-                    .or_else(|| frame.attributes.get("databallpro_event"));
-                if let Some(event_str) = databallpy_val {
-                    let trimmed = event_str.trim();
-                    if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("nan") {
-                        for raw_type in trimmed.split([';', ',']) {
-                            let raw_type = raw_type.trim().to_lowercase();
-                            if raw_type.is_empty() {
-                                continue;
-                            }
-                            let canonical_type = match raw_type.as_str() {
-                                "pass" => CanonicalEventType::Pass,
-                                "shot" => CanonicalEventType::Shot,
-                                "own_goal" | "own goal" | "owngoal" => CanonicalEventType::OwnGoal,
-                                "dribble" => CanonicalEventType::Dribble,
-                                "tackle" => CanonicalEventType::Tackle,
-                                "carry" => CanonicalEventType::Carry,
-                                "reception" => CanonicalEventType::Reception,
-                                "recovery" => CanonicalEventType::Recovery,
-                                "clearance" => CanonicalEventType::Clearance,
-                                _ => continue,
-                            };
+        let mut event_ordinal = 1_i64;
+        let mut row_index = 0_usize;
+        let mut epoch = None;
+        let mut seen_source_ids = std::collections::HashSet::new();
+        // Same parse, same order, same origin as the tracking stream:
+        // event frame ids and clocks are derived exactly as
+        // `stream_provider_tracking` derives them for these rows.
+        crate::parsers::csv::stream_csv_tracking(csv_path, |frame| {
+            let epoch = *epoch.get_or_insert(frame.timestamp);
+            let period_id = canonical_csv_period_id(&frame.attributes);
+            let period_time_ms = canonical_csv_period_time_ms(frame.timestamp, epoch);
+            let event_id_attr = canonical_csv_attribute(&frame.attributes, "event_id");
+            let team_id = frame
+                .attributes
+                .get("team_possession")
+                .or_else(|| frame.attributes.get("ball_possession"))
+                .and_then(|value| canonical_csv_team_id(value));
+            let sync_confidence = canonical_csv_attribute(&frame.attributes, "sync_certainty")
+                .and_then(|value| value.parse::<f64>().ok())
+                .filter(|value| value.is_finite());
 
-                            let period_id = canonical_csv_period_id(&frame.attributes);
-                            let period_time_ms =
-                                canonical_csv_period_time_ms(frame.timestamp, epoch);
-                            let event_id_attr = frame.attributes.get("event_id").cloned();
-                            let team_id = frame
-                                .attributes
-                                .get("team_possession")
-                                .or_else(|| frame.attributes.get("ball_possession"))
-                                .and_then(|value| canonical_csv_team_id(value));
-                            let sync_confidence = frame
-                                .attributes
-                                .get("sync_certainty")
-                                .and_then(|value| value.trim().parse::<f64>().ok());
-
-                            canonical.push(CanonicalProviderEvent {
-                                canonical_event_id: uuid::Uuid::new_v4().to_string(),
-                                source_event_id: event_id_attr
-                                    .unwrap_or_else(|| format!("csv-{event_ordinal}")),
-                                event_type: canonical_type,
-                                subtype: None,
-                                period_id,
-                                period_time_ms,
-                                team_id: team_id.clone(),
-                                player_id: None,
-                                opponent_id: None,
-                                receiver_id: None,
-                                start_x: frame.ball.as_ref().map(|b| b.x),
-                                start_y: frame.ball.as_ref().map(|b| b.y),
-                                end_x: None,
-                                end_y: None,
-                                outcome: Some(true),
-                                facets_json: "{}".to_string(),
-                                // The CSV's own frame counter is not the
-                                // stored frame id, so it is kept here as
-                                // provenance rather than lost on renumber.
-                                // The team is derived, not provided —
-                                // see `canonical_csv_team_id`.
-                                provenance_json: json!({
-                                    "type": "provided",
-                                    "frame": "renumbered",
-                                    "team": if team_id.is_some() {
-                                        "derived_from_possession"
-                                    } else {
-                                        "unknown"
-                                    },
-                                    "source_frame_id": frame.frame_id,
-                                })
-                                .to_string(),
-                                frame_id: Some(canonical_csv_frame_id(row_index)),
-                                sync_offset_ms: Some(0),
-                                sync_method: Some("csv_direct".to_string()),
-                                sync_confidence: sync_confidence.or(Some(1.0)),
-                            });
-                            event_ordinal += 1;
-                        }
-                    }
+            for raw_type in canonical_csv_event_types(&frame.attributes) {
+                let ordinal = event_id_attr
+                    .as_deref()
+                    .and_then(|value| value.parse::<i64>().ok())
+                    .unwrap_or(event_ordinal);
+                let base_source_id = event_id_attr
+                    .clone()
+                    .unwrap_or_else(|| format!("csv-{event_ordinal}"));
+                let mut source_event_id = base_source_id.clone();
+                let mut suffix = 1;
+                while seen_source_ids.contains(&source_event_id) {
+                    source_event_id = format!("{base_source_id}-{suffix}");
+                    suffix += 1;
                 }
+                seen_source_ids.insert(source_event_id.clone());
+
+                raw.push(RawProviderEvent {
+                    source_event_id: source_event_id.clone(),
+                    ordinal,
+                    period_id,
+                    period_time_ms,
+                    original_type: raw_type.clone(),
+                    team_id: team_id.clone(),
+                    player_id: None,
+                    raw_payload: json!({
+                        "attributes": &frame.attributes,
+                        "source_frame_id": frame.frame_id,
+                        "raw_type": raw_type,
+                    })
+                    .to_string(),
+                });
+
+                if let Some(canonical_type) = canonical_csv_event_type(&raw_type) {
+                    canonical.push(CanonicalProviderEvent {
+                        canonical_event_id: uuid::Uuid::new_v4().to_string(),
+                        source_event_id,
+                        event_type: canonical_type,
+                        subtype: None,
+                        period_id,
+                        period_time_ms,
+                        team_id: team_id.clone(),
+                        player_id: None,
+                        opponent_id: None,
+                        receiver_id: None,
+                        start_x: frame.ball.as_ref().map(|ball| ball.x),
+                        start_y: frame.ball.as_ref().map(|ball| ball.y),
+                        end_x: None,
+                        end_y: None,
+                        outcome: Some(true),
+                        facets_json: "{}".to_string(),
+                        provenance_json: json!({
+                            "type": "provided",
+                            "frame": "renumbered",
+                            "team": if team_id.is_some() {
+                                "derived_from_possession"
+                            } else {
+                                "unknown"
+                            },
+                            "source_frame_id": frame.frame_id,
+                        })
+                        .to_string(),
+                        frame_id: Some(canonical_csv_frame_id(row_index)),
+                        sync_offset_ms: Some(0),
+                        sync_method: Some("csv_direct".to_string()),
+                        sync_confidence: sync_confidence.or(Some(1.0)),
+                    });
+                } else {
+                    unmapped.insert(raw_type);
+                }
+                event_ordinal += 1;
             }
-        }
+            row_index += 1;
+            Ok(())
+        })?;
     }
     Ok(ParsedProviderEvents {
-        raw: Vec::new(),
+        raw,
         canonical,
-        unmapped_types: Vec::new(),
+        unmapped_types: unmapped.into_iter().collect(),
     })
 }
 
@@ -274,54 +308,64 @@ pub(super) fn stream_tracking<F>(
 where
     F: FnMut(&[ProviderFrameSample]) -> AppResult<()>,
 {
-    let frames = crate::parsers::csv::parse_csv_tracking(
-        bundle
-            .csv
-            .as_deref()
-            .ok_or_else(|| AppError::InvalidFormat("CSV file is missing".to_string()))?,
-    )?;
-    let epoch = frames
-        .first()
-        .map(|frame| frame.timestamp)
-        .unwrap_or_default();
+    let csv_path = bundle
+        .csv
+        .as_deref()
+        .ok_or_else(|| AppError::InvalidFormat("CSV file is missing".to_string()))?;
+    let mut epoch = None;
     let mut stats = TrackingStreamStats::default();
-    for chunk in frames.chunks(FRAME_BATCH_SIZE) {
-        let samples = chunk
-            .iter()
-            .enumerate()
-            .map(|(offset, frame)| ProviderFrameSample {
-                frame_id: canonical_csv_frame_id(stats.frame_count as usize + offset),
-                provider_frame_id: frame.frame_id.to_string(),
-                timestamp_ms: canonical_csv_period_time_ms(frame.timestamp, epoch),
-                absolute_timestamp_ms: (frame.timestamp > 1_000_000_000.0)
-                    .then_some((frame.timestamp * 1000.0).round() as i64),
-                period_id: canonical_csv_period_id(&frame.attributes),
-                period_time_ms: canonical_csv_period_time_ms(frame.timestamp, epoch),
-                ball_status: frame.attributes.get("ball_status").cloned(),
-                ball_possession: frame.attributes.get("ball_possession").cloned(),
-                is_gap_fill: false,
-                players: frame
-                    .players
-                    .iter()
-                    .map(|player| ProviderPlayerSample {
-                        player_id: player.player_id.clone(),
-                        team_id: player.team_id.clone(),
-                        jersey: None,
-                        is_goalkeeper: false,
-                        x: player.x,
-                        y: player.y,
-                    })
-                    .collect(),
-                ball: frame.ball.clone(),
-            })
-            .collect::<Vec<_>>();
-        stats.player_rows += samples
+    let mut batch = Vec::with_capacity(FRAME_BATCH_SIZE);
+    crate::parsers::csv::stream_csv_tracking(csv_path, |frame| {
+        let epoch = *epoch.get_or_insert(frame.timestamp);
+        batch.push(ProviderFrameSample {
+            frame_id: canonical_csv_frame_id(stats.frame_count as usize + batch.len()),
+            provider_frame_id: frame.frame_id.to_string(),
+            timestamp_ms: canonical_csv_period_time_ms(frame.timestamp, epoch),
+            absolute_timestamp_ms: (frame.timestamp > 1_000_000_000.0)
+                .then_some((frame.timestamp * 1_000.0).round() as i64),
+            period_id: canonical_csv_period_id(&frame.attributes),
+            period_time_ms: canonical_csv_period_time_ms(frame.timestamp, epoch),
+            ball_status: frame.attributes.get("ball_status").cloned(),
+            ball_possession: frame
+                .attributes
+                .get("team_possession")
+                .or_else(|| frame.attributes.get("ball_possession"))
+                .cloned(),
+            is_gap_fill: false,
+            players: frame
+                .players
+                .iter()
+                .map(|player| ProviderPlayerSample {
+                    player_id: player.player_id.clone(),
+                    team_id: player.team_id.clone(),
+                    jersey: None,
+                    is_goalkeeper: false,
+                    x: player.x,
+                    y: player.y,
+                })
+                .collect(),
+            ball: frame.ball,
+        });
+        if batch.len() == FRAME_BATCH_SIZE {
+            stats.player_rows += batch
+                .iter()
+                .map(|frame| frame.players.len() as i64)
+                .sum::<i64>();
+            stats.ball_frames += batch.iter().filter(|frame| frame.ball.is_some()).count() as i64;
+            stats.frame_count += batch.len() as i64;
+            append_batch(&batch)?;
+            batch.clear();
+        }
+        Ok(())
+    })?;
+    if !batch.is_empty() {
+        stats.player_rows += batch
             .iter()
             .map(|frame| frame.players.len() as i64)
             .sum::<i64>();
-        stats.ball_frames += samples.iter().filter(|frame| frame.ball.is_some()).count() as i64;
-        stats.frame_count += samples.len() as i64;
-        append_batch(&samples)?;
+        stats.ball_frames += batch.iter().filter(|frame| frame.ball.is_some()).count() as i64;
+        stats.frame_count += batch.len() as i64;
+        append_batch(&batch)?;
     }
     Ok(stats)
 }
@@ -397,5 +441,97 @@ mod tests {
 
         attributes.insert("period_id".to_string(), "second half".to_string());
         assert_eq!(canonical_csv_period_id(&attributes), 1);
+    }
+
+    #[test]
+    fn team_possession_is_preserved_in_the_provider_frame() {
+        let dir = tempfile::tempdir().unwrap();
+        let bundle = csv_bundle(
+            dir.path(),
+            "frame,timestamp,team_possession,home_1_x,home_1_y\n\
+             0,0.00,home,0,0\n",
+        );
+        let mut possession = Vec::new();
+        stream_provider_tracking(&bundle, |batch| {
+            possession.extend(batch.iter().map(|frame| frame.ball_possession.clone()));
+            Ok(())
+        })
+        .expect("stream tracking");
+
+        assert_eq!(possession, vec![Some("home".to_string())]);
+    }
+
+    #[test]
+    fn canonical_csv_events_populate_both_raw_and_canonical_records() {
+        let dir = tempfile::tempdir().unwrap();
+        let bundle = csv_bundle(
+            dir.path(),
+            "frame,timestamp,databallpy_event,event_id,sync_certainty,team_possession,home_1_x,home_1_y\n\
+             0,0.00,pass,42,0.95,home,0,0\n\
+             1,0.04,shot,43,1.0,away,1,1\n",
+        );
+        let parsed = parse_events(&bundle).expect("parse events");
+        assert_eq!(parsed.raw.len(), 2);
+        assert_eq!(parsed.canonical.len(), 2);
+
+        assert_eq!(parsed.raw[0].ordinal, 42);
+        assert_eq!(parsed.raw[0].original_type, "pass");
+        assert_eq!(parsed.raw[0].source_event_id, "42");
+        assert_eq!(parsed.canonical[0].source_event_id, "42");
+        assert_eq!(parsed.canonical[0].event_type, CanonicalEventType::Pass);
+        assert_eq!(parsed.canonical[0].sync_confidence, Some(0.95));
+
+        assert_eq!(parsed.raw[1].ordinal, 43);
+        assert_eq!(parsed.raw[1].original_type, "shot");
+        assert_eq!(parsed.raw[1].source_event_id, "43");
+        assert_eq!(parsed.canonical[1].source_event_id, "43");
+        assert_eq!(parsed.canonical[1].event_type, CanonicalEventType::Shot);
+        assert_eq!(parsed.canonical[1].sync_confidence, Some(1.0));
+    }
+
+    #[test]
+    fn canonical_csv_events_fill_missing_id_and_sync_certainty() {
+        let dir = tempfile::tempdir().unwrap();
+        let bundle = csv_bundle(
+            dir.path(),
+            "frame,timestamp,databallpy_event,event_id,sync_certainty,home_1_x,home_1_y\n\
+             0,0.00,pass,,,0,0\n",
+        );
+        let parsed = parse_events(&bundle).expect("parse events");
+
+        assert_eq!(parsed.raw.len(), 1);
+        assert_eq!(parsed.raw[0].source_event_id, "csv-1");
+        assert_eq!(parsed.raw[0].ordinal, 1);
+        assert_eq!(parsed.canonical[0].source_event_id, "csv-1");
+        assert_eq!(parsed.canonical[0].sync_confidence, Some(1.0));
+    }
+
+    #[test]
+    fn canonical_csv_keeps_unmapped_raw_events_and_merges_both_event_columns() {
+        let dir = tempfile::tempdir().unwrap();
+        let bundle = csv_bundle(
+            dir.path(),
+            "frame,timestamp,databallpy_event,databallpro_event,event_id,home_1_x,home_1_y\n\
+             0,0.00,\"pass;vendor_event\",\"pass;carry\",42,0,0\n",
+        );
+        let parsed = parse_events(&bundle).expect("parse events");
+
+        assert_eq!(
+            parsed
+                .raw
+                .iter()
+                .map(|event| event.original_type.as_str())
+                .collect::<Vec<_>>(),
+            vec!["pass", "vendor_event", "carry"]
+        );
+        assert_eq!(
+            parsed
+                .canonical
+                .iter()
+                .map(|event| &event.event_type)
+                .collect::<Vec<_>>(),
+            vec![&CanonicalEventType::Pass, &CanonicalEventType::Carry]
+        );
+        assert_eq!(parsed.unmapped_types, vec!["vendor_event"]);
     }
 }

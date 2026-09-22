@@ -125,6 +125,54 @@ describe('codeWindowStore async layout ownership', () => {
     expect(useCodeWindowStore.getState().layout).toBeNull()
     expect(useCodeWindowStore.getState().isLoading).toBe(false)
   })
+
+  it('serializes saves and keeps edits dirty until their own version is durable', async () => {
+    const firstLayout = layoutWith(makeButton('a'))
+    seed(firstLayout)
+    useCodeWindowStore.setState({ isDirty: true })
+
+    let finishFirst!: () => void
+    let finishSecond!: () => void
+    vi.mocked(commands.saveCodeWindowLayout)
+      .mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            finishFirst = () => resolve({ status: 'ok', data: null })
+          })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            finishSecond = () => resolve({ status: 'ok', data: null })
+          })
+      )
+
+    const firstSave = useCodeWindowStore.getState().saveLayout('/old')
+    useCodeWindowStore.getState().updateButton('a', { label: 'newer' })
+    const secondLayout = useCodeWindowStore.getState().layout
+    const secondSave = useCodeWindowStore.getState().saveLayout('/old')
+
+    await vi.waitFor(() => {
+      expect(commands.saveCodeWindowLayout).toHaveBeenCalledTimes(1)
+    })
+    finishFirst()
+    await firstSave
+    expect(useCodeWindowStore.getState().isDirty).toBe(true)
+
+    await vi.waitFor(() => {
+      expect(commands.saveCodeWindowLayout).toHaveBeenCalledTimes(2)
+    })
+    expect(vi.mocked(commands.saveCodeWindowLayout).mock.calls[0]?.[1]).toBe(
+      firstLayout
+    )
+    expect(vi.mocked(commands.saveCodeWindowLayout).mock.calls[1]?.[1]).toBe(
+      secondLayout
+    )
+
+    finishSecond()
+    await secondSave
+    expect(useCodeWindowStore.getState().isDirty).toBe(false)
+  })
 })
 
 describe('codeWindowStore history', () => {

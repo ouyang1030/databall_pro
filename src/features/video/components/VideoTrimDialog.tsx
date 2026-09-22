@@ -7,6 +7,7 @@ import { useState, useEffect, useRef } from 'react'
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogHeader,
   DialogTitle,
   DialogFooter,
@@ -17,9 +18,11 @@ import { Label } from '@/components/ui/label'
 import { Slider } from '@/components/ui/slider'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Scissors, Play, Pause, SkipBack, SkipForward } from 'lucide-react'
+import { basename, dirname, extname, join } from '@tauri-apps/api/path'
+import { useTranslation } from 'react-i18next'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import { useProjectStore } from '@/shared/stores/projectStore'
-import { commands } from '@/lib/bindings'
+import { commands } from '@/lib/tauri-bindings'
 import { toast } from 'sonner'
 import { logger } from '@/lib/logger'
 
@@ -35,12 +38,14 @@ function TimecodeField({
   onChange,
   onBlur,
   onSetCurrent,
+  setLabel,
 }: {
   label: string
   value: string
   onChange: (v: string) => void
   onBlur: () => void
   onSetCurrent: () => void
+  setLabel: string
 }) {
   return (
     <div className="space-y-2">
@@ -54,7 +59,7 @@ function TimecodeField({
           placeholder="00:00:00.000"
         />
         <Button variant="outline" size="sm" onClick={onSetCurrent}>
-          Set
+          {setLabel}
         </Button>
       </div>
     </div>
@@ -87,14 +92,13 @@ function parseTimecode(timecode: string): number | null {
 }
 
 export function VideoTrimDialog({ open, onOpenChange }: VideoTrimDialogProps) {
+  const { t } = useTranslation()
   const videoRef = useRef<HTMLVideoElement>(null)
   const currentProject = useProjectStore(state => state.currentProject)
-  const mainFps = usePlaybackStore(state => state.fps)
-  const mainCurrentFrame = usePlaybackStore(state => state.currentFrame)
-  const duration = usePlaybackStore(state => state.duration)
 
   const [inPoint, setInPoint] = useState(0)
-  const [outPoint, setOutPoint] = useState(duration || 0)
+  const [outPoint, setOutPoint] = useState(0)
+  const [sourceDuration, setSourceDuration] = useState(0)
   const [inTimecode, setInTimecode] = useState('00:00:00.000')
   const [outTimecode, setOutTimecode] = useState('00:00:00.000')
   const [isPlaying, setIsPlaying] = useState(false)
@@ -103,6 +107,7 @@ export function VideoTrimDialog({ open, onOpenChange }: VideoTrimDialogProps) {
   const [overwriteOriginal, setOverwriteOriginal] = useState(false)
   const [videoSrc, setVideoSrc] = useState<string | null>(null)
   const pendingSeekRef = useRef<number | null>(null)
+  const initializedVideoRef = useRef<string | null>(null)
 
   const videoPath = currentProject?.videoPath
 
@@ -144,17 +149,33 @@ export function VideoTrimDialog({ open, onOpenChange }: VideoTrimDialogProps) {
     }
   }, [open, videoPath])
 
-  // Initialize in/out points when dialog opens
+  // Sample the main playhead once per open. Subscribing to currentFrame here
+  // used to reset the user's in/out edits on every frame while the main video
+  // continued playing behind the dialog.
   useEffect(() => {
-    if (open && duration) {
-      const initialIn = mainCurrentFrame / (mainFps || 25)
-      setInPoint(initialIn)
-      setOutPoint(duration)
-      setInTimecode(formatTimecode(initialIn))
-      setOutTimecode(formatTimecode(duration))
-      setPreviewTime(initialIn)
+    if (!open) {
+      initializedVideoRef.current = null
+      return
     }
-  }, [open, duration, mainCurrentFrame, mainFps])
+    if (!videoPath || initializedVideoRef.current === videoPath) return
+
+    initializedVideoRef.current = videoPath
+    const playback = usePlaybackStore.getState()
+    const sampledIn =
+      playback.fps > 0 ? playback.currentFrame / playback.fps : 0
+    const initialOut = playback.duration
+    const initialIn =
+      initialOut > 0
+        ? Math.min(sampledIn, Math.max(0, initialOut - 0.1))
+        : Math.max(0, sampledIn)
+    setInPoint(initialIn)
+    setOutPoint(initialOut)
+    setSourceDuration(initialOut)
+    setInTimecode(formatTimecode(initialIn))
+    setOutTimecode(formatTimecode(initialOut))
+    setPreviewTime(initialIn)
+    setIsPlaying(false)
+  }, [open, videoPath])
 
   // Sync video preview time. Assigning `currentTime` before the element has
   // metadata is silently dropped, so hold the target and replay it below.
@@ -170,50 +191,35 @@ export function VideoTrimDialog({ open, onOpenChange }: VideoTrimDialogProps) {
     // Also covers the element not being mounted yet: the dialog opens on the
     // main playhead, and the URL it needs resolves a tick later.
     pendingSeekRef.current = previewTime
-  }, [previewTime, isPlaying])
+  }, [previewTime, isPlaying, open, videoSrc])
 
-  // Replay the seek the element could not honour before it knew its duration.
-  useEffect(() => {
+  const handleLoadedMetadata = () => {
     const video = videoRef.current
     if (!video) return
 
-    const handleLoadedMetadata = () => {
-      // The dialog seeds its range from the main player's duration. When that
-      // has not arrived, `outPoint` stays 0 and the loop below would drag the
-      // preview back to the start on every frame — so take the duration from
-      // the element that just reported it.
-      if (outPoint <= 0 && Number.isFinite(video.duration)) {
+    if (Number.isFinite(video.duration)) {
+      setSourceDuration(video.duration)
+      if (outPoint <= 0) {
         setOutPoint(video.duration)
         setOutTimecode(formatTimecode(video.duration))
       }
-
-      const pending = pendingSeekRef.current
-      if (pending === null) return
-      pendingSeekRef.current = null
-      video.currentTime = pending
     }
 
-    video.addEventListener('loadedmetadata', handleLoadedMetadata)
-    return () =>
-      video.removeEventListener('loadedmetadata', handleLoadedMetadata)
-  }, [videoSrc, outPoint])
+    const pending = pendingSeekRef.current
+    if (pending === null) return
+    pendingSeekRef.current = null
+    video.currentTime = pending
+  }
 
-  // Update preview time during playback
-  useEffect(() => {
+  const handleTimeUpdate = () => {
     const video = videoRef.current
     if (!video) return
 
-    const handleTimeUpdate = () => {
-      setPreviewTime(video.currentTime)
-      // Loop within trim range
-      if (video.currentTime >= outPoint) {
-        video.currentTime = inPoint
-      }
+    setPreviewTime(video.currentTime)
+    if (video.currentTime >= outPoint) {
+      video.currentTime = inPoint
     }
-
-    video.addEventListener('timeupdate', handleTimeUpdate)
-    return () => video.removeEventListener('timeupdate', handleTimeUpdate)
-  }, [inPoint, outPoint])
+  }
 
   const handleInPointChange = (value: number) => {
     const newIn = Math.min(value, outPoint - 0.1)
@@ -240,7 +246,7 @@ export function VideoTrimDialog({ open, onOpenChange }: VideoTrimDialogProps) {
 
   const handleOutTimecodeBlur = () => {
     const seconds = parseTimecode(outTimecode)
-    if (seconds !== null && seconds > inPoint && seconds <= (duration || 0)) {
+    if (seconds !== null && seconds > inPoint && seconds <= sourceDuration) {
       setOutPoint(seconds)
     } else {
       setOutTimecode(formatTimecode(outPoint))
@@ -261,11 +267,14 @@ export function VideoTrimDialog({ open, onOpenChange }: VideoTrimDialogProps) {
 
     if (video.paused) {
       video.currentTime = inPoint
-      video.play()
-      setIsPlaying(true)
+      video.play().catch(error => {
+        if (error?.name !== 'AbortError') {
+          logger.error('Failed to play trim preview', { error })
+          toast.error(t('video.trim.previewPlayFailed'))
+        }
+      })
     } else {
       video.pause()
-      setIsPlaying(false)
     }
   }
 
@@ -274,19 +283,21 @@ export function VideoTrimDialog({ open, onOpenChange }: VideoTrimDialogProps) {
 
     setIsTrimming(true)
     try {
-      // Generate output filename in the same directory as source video
       const inputPath = currentProject.videoPath
-      const lastSlash = inputPath.lastIndexOf('/')
-      const dir = lastSlash >= 0 ? inputPath.substring(0, lastSlash) : '.'
-      const fileName =
-        lastSlash >= 0 ? inputPath.substring(lastSlash + 1) : inputPath
-      const ext = fileName.split('.').pop() || 'mp4'
-      const baseName = fileName.replace(/\.[^/.]+$/, '')
-
-      // If overwrite, use temp file first, then replace
-      const outputPath = overwriteOriginal
-        ? `${dir}/${baseName}_temp_${Date.now()}.${ext}`
-        : `${dir}/${baseName}_trimmed_${Date.now()}.${ext}`
+      const dir = await dirname(inputPath)
+      const extension = await extname(inputPath)
+      const fileName = await basename(inputPath)
+      const dottedExtension = extension ? `.${extension}` : ''
+      const baseName =
+        dottedExtension && fileName.endsWith(dottedExtension)
+          ? fileName.slice(0, -dottedExtension.length)
+          : fileName
+      const outputExtension = dottedExtension || '.mp4'
+      const suffix = overwriteOriginal ? 'temp' : 'trimmed'
+      const outputPath = await join(
+        dir,
+        `${baseName}_${suffix}_${Date.now()}${outputExtension}`
+      )
 
       const result = await commands.trimVideo(
         inputPath,
@@ -297,12 +308,27 @@ export function VideoTrimDialog({ open, onOpenChange }: VideoTrimDialogProps) {
 
       if (result.status === 'ok') {
         if (overwriteOriginal) {
-          // Replace original with trimmed
-          await commands.replaceFile(outputPath, inputPath)
-          toast.success('Original video replaced with trimmed version')
+          const replaceResult = await commands.replaceFile(
+            outputPath,
+            inputPath
+          )
+          if (replaceResult.status === 'error') {
+            logger.error('Failed to replace original video after trim', {
+              error: replaceResult.error,
+              temporaryPath: outputPath,
+            })
+            toast.error(t('video.trim.replaceFailed'), {
+              description: t('video.trim.temporarySaved', {
+                path: outputPath,
+              }),
+            })
+            return
+          }
+          usePlaybackStore.getState().refreshVideoSource()
+          toast.success(t('video.trim.replaced'))
         } else {
-          toast.success('Video trimmed successfully', {
-            description: `Saved to: ${result.data}`,
+          toast.success(t('video.trim.saved'), {
+            description: t('video.trim.savedTo', { path: result.data }),
           })
         }
         onOpenChange(false)
@@ -311,8 +337,9 @@ export function VideoTrimDialog({ open, onOpenChange }: VideoTrimDialogProps) {
       }
     } catch (err) {
       logger.error('Failed to trim video', { error: err })
-      toast.error('Failed to trim video', {
-        description: err instanceof Error ? err.message : 'Unknown error',
+      toast.error(t('video.trim.failed'), {
+        description:
+          err instanceof Error ? err.message : t('video.panel.unknownError'),
       })
     } finally {
       setIsTrimming(false)
@@ -327,8 +354,9 @@ export function VideoTrimDialog({ open, onOpenChange }: VideoTrimDialogProps) {
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Scissors className="h-5 w-5" />
-            Trim Video
+            {t('video.trim.title')}
           </DialogTitle>
+          <DialogDescription>{t('video.trim.description')}</DialogDescription>
         </DialogHeader>
 
         <div className="space-y-4">
@@ -342,6 +370,10 @@ export function VideoTrimDialog({ open, onOpenChange }: VideoTrimDialogProps) {
                 preload="auto"
                 muted
                 playsInline
+                onLoadedMetadata={handleLoadedMetadata}
+                onTimeUpdate={handleTimeUpdate}
+                onPlay={() => setIsPlaying(true)}
+                onPause={() => setIsPlaying(false)}
               />
             )}
             <div className="absolute bottom-2 left-1/2 -translate-x-1/2 flex items-center gap-2 bg-black/60 rounded px-2 py-1">
@@ -370,7 +402,7 @@ export function VideoTrimDialog({ open, onOpenChange }: VideoTrimDialogProps) {
                 variant="ghost"
                 className="h-6 w-6 text-white"
                 onClick={() =>
-                  setPreviewTime(Math.min(duration || 0, previewTime + 1))
+                  setPreviewTime(Math.min(sourceDuration, previewTime + 1))
                 }
               >
                 <SkipForward className="h-3 w-3" />
@@ -388,20 +420,22 @@ export function VideoTrimDialog({ open, onOpenChange }: VideoTrimDialogProps) {
               <div
                 className="absolute top-0 h-full bg-blue-500/30 rounded"
                 style={{
-                  left: `${(inPoint / (duration || 1)) * 100}%`,
-                  width: `${((outPoint - inPoint) / (duration || 1)) * 100}%`,
+                  left: `${(inPoint / (sourceDuration || 1)) * 100}%`,
+                  width: `${((outPoint - inPoint) / (sourceDuration || 1)) * 100}%`,
                 }}
               />
               {/* Current position indicator */}
               <div
                 className="absolute top-0 w-0.5 h-full bg-red-500"
-                style={{ left: `${(previewTime / (duration || 1)) * 100}%` }}
+                style={{
+                  left: `${(previewTime / (sourceDuration || 1)) * 100}%`,
+                }}
               />
               {/* Slider for scrubbing */}
               <Slider
                 value={[previewTime]}
                 min={0}
-                max={duration || 1}
+                max={sourceDuration || 1}
                 step={0.001}
                 onValueChange={vals => setPreviewTime(vals[0] ?? 0)}
                 className="absolute inset-0 opacity-0 cursor-pointer"
@@ -413,7 +447,7 @@ export function VideoTrimDialog({ open, onOpenChange }: VideoTrimDialogProps) {
               <Slider
                 value={[inPoint]}
                 min={0}
-                max={duration || 1}
+                max={sourceDuration || 1}
                 step={0.001}
                 onValueChange={vals => handleInPointChange(vals[0] ?? 0)}
                 className="w-1/3"
@@ -421,7 +455,7 @@ export function VideoTrimDialog({ open, onOpenChange }: VideoTrimDialogProps) {
               <Slider
                 value={[outPoint]}
                 min={0}
-                max={duration || 1}
+                max={sourceDuration || 1}
                 step={0.001}
                 onValueChange={vals => handleOutPointChange(vals[0] ?? 0)}
                 className="w-1/3"
@@ -432,24 +466,26 @@ export function VideoTrimDialog({ open, onOpenChange }: VideoTrimDialogProps) {
           {/* In/Out Point Controls */}
           <div className="grid grid-cols-2 gap-4">
             <TimecodeField
-              label="In Point"
+              label={t('video.trim.inPoint')}
               value={inTimecode}
               onChange={setInTimecode}
               onBlur={handleInTimecodeBlur}
               onSetCurrent={setInPointToCurrent}
+              setLabel={t('video.trim.set')}
             />
             <TimecodeField
-              label="Out Point"
+              label={t('video.trim.outPoint')}
               value={outTimecode}
               onChange={setOutTimecode}
               onBlur={handleOutTimecodeBlur}
               onSetCurrent={setOutPointToCurrent}
+              setLabel={t('video.trim.set')}
             />
           </div>
 
           {/* Duration info */}
           <div className="text-center text-sm text-muted-foreground">
-            Trim duration:{' '}
+            {t('video.trim.duration')}{' '}
             <span className="font-mono text-foreground">
               {formatTimecode(trimDuration)}
             </span>
@@ -468,20 +504,20 @@ export function VideoTrimDialog({ open, onOpenChange }: VideoTrimDialogProps) {
               htmlFor="overwrite"
               className="text-sm text-muted-foreground cursor-pointer"
             >
-              Overwrite original video
+              {t('video.trim.overwrite')}
             </Label>
           </div>
         </div>
 
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>
-            Cancel
+            {t('common.cancel')}
           </Button>
           <Button
             onClick={handleTrim}
             disabled={isTrimming || trimDuration <= 0}
           >
-            {isTrimming ? 'Trimming...' : 'Trim & Save'}
+            {isTrimming ? t('video.trim.trimming') : t('video.trim.save')}
           </Button>
         </DialogFooter>
       </DialogContent>

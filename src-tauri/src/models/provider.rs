@@ -27,6 +27,42 @@ impl ProviderBundleKind {
             Self::OptaMatchTgv25 => "opta_match_tgv_25",
         }
     }
+
+    pub fn parse_kind(s: &str) -> Option<Self> {
+        match s {
+            "canonical_csv" => Some(Self::CanonicalCsv),
+            "opta_f24_tracab_25" => Some(Self::OptaF24Tracab25),
+            "opta_match_tgv_10" => Some(Self::OptaMatchTgv10),
+            "opta_match_tgv_25" => Some(Self::OptaMatchTgv25),
+            _ => None,
+        }
+    }
+
+    /// Source of the tracking rows represented by this bundle. The hybrid
+    /// F24/TRACAB bundle has Opta events but TRACAB tracking, so this must not
+    /// be reused as an event-source label.
+    pub fn tracking_source_name(self) -> &'static str {
+        match self {
+            Self::CanonicalCsv => "csv",
+            Self::OptaF24Tracab25 => "tracab",
+            Self::OptaMatchTgv10 | Self::OptaMatchTgv25 => "opta",
+        }
+    }
+}
+
+/// Recover the numeric event ordinal used by DataBallPy-compatible exports.
+/// New imports always persist a raw row; the source-id fallback keeps projects
+/// imported by older builds readable after the export query became tolerant of
+/// missing raw rows.
+pub fn provider_event_ordinal(raw_ordinal: Option<i64>, source_event_id: &str) -> Option<i64> {
+    raw_ordinal.or_else(|| {
+        let source_event_id = source_event_id.trim();
+        source_event_id.parse::<i64>().ok().or_else(|| {
+            source_event_id
+                .strip_prefix("csv-")
+                .and_then(|value| value.parse::<i64>().ok())
+        })
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -402,4 +438,37 @@ pub struct ProviderImportProgress {
     pub completed: u64,
     pub total: Option<u64>,
     pub message: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{provider_event_ordinal, ProviderBundleKind};
+
+    #[test]
+    fn tracking_source_names_distinguish_native_and_external_inputs() {
+        assert_eq!(
+            ProviderBundleKind::CanonicalCsv.tracking_source_name(),
+            "csv"
+        );
+        assert_eq!(
+            ProviderBundleKind::OptaF24Tracab25.tracking_source_name(),
+            "tracab"
+        );
+        assert_eq!(
+            ProviderBundleKind::OptaMatchTgv10.tracking_source_name(),
+            "opta"
+        );
+        assert_eq!(
+            ProviderBundleKind::OptaMatchTgv25.tracking_source_name(),
+            "opta"
+        );
+    }
+
+    #[test]
+    fn event_ordinal_prefers_raw_and_recovers_legacy_csv_ids() {
+        assert_eq!(provider_event_ordinal(Some(9), "csv-1"), Some(9));
+        assert_eq!(provider_event_ordinal(None, "42"), Some(42));
+        assert_eq!(provider_event_ordinal(None, "csv-7"), Some(7));
+        assert_eq!(provider_event_ordinal(None, "provider-event"), None);
+    }
 }

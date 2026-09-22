@@ -26,7 +26,34 @@ pub(crate) const ABSOLUTE_TIMESTAMP_ATTRIBUTE: &str = "absolute_timestamp_ms";
 /// size the previous in-webview heuristic used.
 const GOALKEEPER_SAMPLE_FRAMES: i64 = 500;
 
-/// CSV import datasets carry no provider pitch metadata, so their rows are
+fn provider_dataset_format(
+    conn: &Connection,
+    project_id: &str,
+    dataset_id: &str,
+) -> AppResult<Option<String>> {
+    conn.query_row(
+        "SELECT MAX(format)
+           FROM provider_datasets
+          WHERE project_id = ? AND dataset_id = ?",
+        duckdb::params![project_id, dataset_id],
+        |row| row.get(0),
+    )
+    .map_err(|error| AppError::Database(error.to_string()))
+}
+
+fn provider_dataset_source(
+    conn: &Connection,
+    project_id: &str,
+    dataset_id: &str,
+) -> AppResult<String> {
+    Ok(provider_dataset_format(conn, project_id, dataset_id)?
+        .as_deref()
+        .and_then(ProviderBundleKind::parse_kind)
+        .map(|kind| kind.tracking_source_name().to_string())
+        .unwrap_or_else(|| "provider".to_string()))
+}
+
+/// CSV tracking coordinates are measured in their own pitch system and are
 /// already in whatever space the CSV author used. Demanding pitch dimensions
 /// from them would fail every Pitch and analysis read for the CSV adapter, so
 /// they pass through unscaled; native adapters still must record dimensions.
@@ -35,17 +62,7 @@ fn dataset_uses_tactical_projection(
     project_id: &str,
     dataset_id: &str,
 ) -> AppResult<bool> {
-    // MAX keeps this a single-row query even when no dataset row exists, so an
-    // unregistered dataset keeps the native tactical-projection requirements.
-    let format: Option<String> = conn
-        .query_row(
-            "SELECT MAX(format)
-               FROM provider_datasets
-              WHERE project_id = ? AND dataset_id = ?",
-            duckdb::params![project_id, dataset_id],
-            |row| row.get(0),
-        )
-        .map_err(|error| AppError::Database(error.to_string()))?;
+    let format = provider_dataset_format(conn, project_id, dataset_id)?;
     Ok(format.as_deref() != Some(ProviderBundleKind::CanonicalCsv.as_str()))
 }
 
@@ -352,10 +369,14 @@ impl DuckDb {
                     attributes.insert("ball_status".to_string(), value);
                 }
                 if let Some(value) = ball_possession {
+                    attributes.insert("team_possession".to_string(), value.clone());
                     attributes.insert("ball_possession".to_string(), value);
                 }
             }
-            attributes.insert("source".to_string(), "provider".to_string());
+            attributes.insert(
+                "source".to_string(),
+                provider_dataset_source(conn, project_id, &dataset_id)?,
+            );
             attributes.insert(
                 "coordinate_space".to_string(),
                 TACTICAL_COORDINATE_SPACE.to_string(),
@@ -776,6 +797,7 @@ fn collect_tracking_frames(
     bounds: Option<WindowBounds>,
 ) -> AppResult<Vec<crate::models::TrackingFrame>> {
     let tactical_scale = active_provider_tactical_scale(conn, project_id, dataset_id)?;
+    let source_name = provider_dataset_source(conn, project_id, dataset_id)?;
 
     // 1. Player rows. COALESCE keeps the raw team id for datasets without a
     // team roster, which is how CSV import presents its Home/Away columns.
@@ -944,6 +966,7 @@ fn collect_tracking_frames(
             attributes.insert("ball_status".to_string(), value);
         }
         if let Some(value) = ball_possession {
+            attributes.insert("team_possession".to_string(), value.clone());
             attributes.insert("ball_possession".to_string(), value);
         }
         // The provider adapters know the real wall-clock time of a frame, so
@@ -959,7 +982,7 @@ fn collect_tracking_frames(
         .into_iter()
         .map(|(frame_id, (timestamp_ms, players))| {
             let mut attributes = attr_map.remove(&frame_id).unwrap_or_default();
-            attributes.insert("source".to_string(), "provider".to_string());
+            attributes.insert("source".to_string(), source_name.clone());
             attributes.insert(
                 "coordinate_space".to_string(),
                 TACTICAL_COORDINATE_SPACE.to_string(),

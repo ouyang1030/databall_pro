@@ -16,9 +16,9 @@ use std::sync::Mutex;
 
 /// Tracks the currently open database alongside its path, so `connect`
 /// can short-circuit when asked to reopen the same file.
-struct ConnState {
-    path: PathBuf,
-    conn: Connection,
+pub(super) struct ConnState {
+    pub(super) path: PathBuf,
+    pub(super) conn: Connection,
 }
 
 /// SQLite database wrapper for annotations and project data.
@@ -27,7 +27,7 @@ struct ConnState {
 /// commands. Use `with_conn` / `with_conn_mut` to access the underlying
 /// connection.
 pub struct SqliteDb {
-    inner: Mutex<Option<ConnState>>,
+    pub(super) inner: Mutex<Option<ConnState>>,
 }
 
 impl Default for SqliteDb {
@@ -80,10 +80,6 @@ impl SqliteDb {
             }
         }
 
-        // Different path (or no connection yet): drop any existing connection
-        // so its WAL/lock handles release before we open the new one.
-        let _ = guard.take();
-
         let conn = Connection::open(path)?;
 
         // Enable WAL mode for crash recovery (NFR11, NFR12) and allow
@@ -98,11 +94,21 @@ impl SqliteDb {
         // SQLITE_BUSY to the caller.
         conn.busy_timeout(std::time::Duration::from_millis(5000))?;
 
+        // Publish only after the replacement is fully configured. Any failure
+        // above leaves the old project connection intact.
         *guard = Some(ConnState {
             path: path.to_path_buf(),
             conn,
         });
         Ok(())
+    }
+
+    pub fn connected_path(&self) -> AppResult<Option<PathBuf>> {
+        let guard = self
+            .inner
+            .lock()
+            .map_err(|_| AppError::Database("Failed to lock database".to_string()))?;
+        Ok(guard.as_ref().map(|state| state.path.clone()))
     }
 
     /// Read access to the connection. Locks for the duration of the closure.
@@ -1188,5 +1194,39 @@ mod tests {
             "switching paths must isolate data; got {} rows in fresh DB",
             count
         );
+    }
+
+    #[test]
+    fn failed_connect_preserves_the_current_project() {
+        let directory = tempdir().unwrap();
+        let current_path = directory.path().join("current.sqlite");
+        let invalid_path = directory.path().join("not-a-database");
+        std::fs::create_dir(&invalid_path).unwrap();
+        let db = setup_sqlite(&current_path);
+        db.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO projects (id, name, video_path) VALUES ('kept', 'Kept', '/v.mp4')",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+        assert!(db.connect(&invalid_path).is_err());
+        assert_eq!(
+            db.connected_path().unwrap().as_deref(),
+            Some(current_path.as_path())
+        );
+        let count: i64 = db
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT COUNT(*) FROM projects WHERE id = 'kept'",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(AppError::from)
+            })
+            .unwrap();
+        assert_eq!(count, 1);
     }
 }

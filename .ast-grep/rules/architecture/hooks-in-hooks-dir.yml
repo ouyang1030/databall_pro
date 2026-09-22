@@ -8,9 +8,6 @@ message: |
   The lib/ directory is for pure business logic and utilities.
 severity: error
 language: TypeScript
-files:
-  - 'src/lib/**/*.ts'
-  - 'src/lib/**/*.tsx'
 rule:
   any:
     # Named function export: export function useFoo() {}
@@ -29,3 +26,11 @@ note: |
   - services/: TanStack Query hooks for data fetching
 
   Exception: Theme context provider can live in lib/.
+
+  PAIRED RULE. ast-grep binds one rule to one `language`, and `TypeScript`
+  only ever parses `.ts` while `Tsx` only ever parses `.tsx` — a `files:`
+  entry listing the other extension is silently dead. So every TS-side rule
+  exists twice, once per language. Change one, change its twin:
+  .ast-grep/rules/architecture/hooks-in-hooks-dir-tsx.yml
+files:
+  - 'src/lib/**/*.ts'

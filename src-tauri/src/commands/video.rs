@@ -91,6 +91,19 @@ pub fn get_ytdlp_path() -> AppResult<PathBuf> {
 #[tauri::command]
 #[specta]
 pub async fn trim_video(
+    app: tauri::AppHandle,
+    input_path: String,
+    start_time: f64,
+    end_time: f64,
+    output_path: String,
+) -> AppResult<String> {
+    crate::commands::blocking::run(app, move |_| {
+        trim_video_inner(input_path, start_time, end_time, output_path)
+    })
+    .await
+}
+
+fn trim_video_inner(
     input_path: String,
     start_time: f64,
     end_time: f64,
@@ -270,62 +283,122 @@ fn run_trim_attempt(
     Ok(())
 }
 
+fn staging_output_path(destination: &Path, purpose: &str) -> PathBuf {
+    let stem = destination
+        .file_stem()
+        .map(|value| value.to_string_lossy().to_string())
+        .unwrap_or_else(|| "video".to_string());
+    let extension = destination
+        .extension()
+        .map(|value| format!(".{}", value.to_string_lossy()))
+        .unwrap_or_default();
+    destination.with_file_name(format!(
+        ".{stem}.{purpose}.{}{extension}",
+        uuid::Uuid::new_v4()
+    ))
+}
+
+fn copy_to_staged(source: &Path, staged: &Path) -> AppResult<()> {
+    match std::fs::copy(source, staged) {
+        Ok(_) => Ok(()),
+        Err(error) => {
+            let _ = std::fs::remove_file(staged);
+            Err(AppError::Io(format!(
+                "could not stage {} for publication: {error}",
+                source.display()
+            )))
+        }
+    }
+}
+
 /// Replace a file with another file
 ///
-/// Removes the original destination file and moves the source file to replace it.
-/// Used for overwriting original video with trimmed version.
+/// Publishes a staged copy atomically, then removes the temporary source.
+/// Used for overwriting the original video with a trimmed version.
 #[tauri::command]
 #[specta]
-pub async fn replace_file(source_path: String, dest_path: String) -> AppResult<()> {
+pub async fn replace_file(
+    app: tauri::AppHandle,
+    source_path: String,
+    dest_path: String,
+) -> AppResult<()> {
+    crate::commands::blocking::run(app, move |_| replace_file_inner(source_path, dest_path)).await
+}
+
+fn replace_file_inner(source_path: String, dest_path: String) -> AppResult<()> {
     // Validate and canonicalize source path
     let source_canonical = validate_path(&source_path)?;
-    let source_path = source_canonical.to_string_lossy().to_string();
-
-    // Validate the destination — its parent must exist; the leaf may not
-    // (we're about to delete and rename onto it). Critically, this command
-    // deletes `dest_path` before the rename, so an unvalidated path is the
-    // worst attack surface in the file: it lets the caller wipe arbitrary
-    // files (~/.ssh/authorized_keys, login items, etc.).
-    let dest_path = validate_parent_path(&dest_path)?
-        .to_string_lossy()
-        .to_string();
-
-    // Remove the destination file first (if it exists)
-    if Path::new(&dest_path).exists() {
-        std::fs::remove_file(&dest_path).map_err(|e| {
-            log::error!("Failed to remove destination file: {}", e);
-            AppError::Internal(format!("Failed to remove destination file: {}", e))
-        })?;
+    let dest_path = validate_parent_path(&dest_path)?;
+    if source_canonical == dest_path {
+        return Err(AppError::Validation(
+            "Source and destination must be different files".into(),
+        ));
     }
 
-    // Move source to destination
-    std::fs::rename(&source_path, &dest_path).map_err(|e| {
-        log::error!("Failed to move file: {}", e);
-        AppError::Internal(format!("Failed to move file: {}", e))
-    })?;
+    // Stage beside the destination so publication is an atomic same-volume
+    // replace even when the source lives on another filesystem. The old
+    // destination remains intact until the staged copy is complete.
+    let staged = staging_output_path(&dest_path, "replace");
+    copy_to_staged(&source_canonical, &staged)?;
+    if let Err(error) = publish_output(&staged, &dest_path) {
+        let _ = std::fs::remove_file(&staged);
+        return Err(error);
+    }
+    if let Err(error) = std::fs::remove_file(&source_canonical) {
+        log::warn!(
+            "Replacement published but temporary source {} could not be removed: {error}",
+            source_canonical.display()
+        );
+    }
 
-    log::info!("File replaced: {} -> {}", source_path, dest_path);
+    log::info!(
+        "File replaced: {} -> {}",
+        source_canonical.display(),
+        dest_path.display()
+    );
     Ok(())
 }
 
 /// Auto-clip a video segment for an annotation
 ///
-/// Creates a video clip from start_frame to end_frame and saves to project clips folder.
+/// Creates a video clip from source timestamps and saves to project clips folder.
 /// Returns the path to the created clip.
 #[tauri::command]
 #[specta]
 pub async fn auto_clip_annotation(
+    app: tauri::AppHandle,
     project_path: String,
     video_path: String,
     annotation_id: String,
     category: String,
-    start_frame: i32,
-    end_frame: i32,
-    fps: f64,
+    start_time: f64,
+    end_time: f64,
 ) -> AppResult<String> {
-    // Validate fps
-    if fps <= 0.0 {
-        return Err(AppError::Validation("FPS must be greater than zero".into()));
+    crate::commands::blocking::run(app, move |_| {
+        auto_clip_annotation_inner(
+            project_path,
+            video_path,
+            annotation_id,
+            category,
+            start_time,
+            end_time,
+        )
+    })
+    .await
+}
+
+fn auto_clip_annotation_inner(
+    project_path: String,
+    video_path: String,
+    annotation_id: String,
+    category: String,
+    start_time: f64,
+    end_time: f64,
+) -> AppResult<String> {
+    if !start_time.is_finite() || !end_time.is_finite() || end_time <= start_time {
+        return Err(AppError::Validation(
+            "Clip source times must be finite and increasing".into(),
+        ));
     }
 
     // Validate and canonicalize paths
@@ -342,9 +415,6 @@ pub async fn auto_clip_annotation(
             .map_err(|e| AppError::Internal(format!("Failed to create clips directory: {}", e)))?;
     }
 
-    // Convert frames to seconds
-    let start_time = start_frame as f64 / fps;
-    let end_time = end_frame as f64 / fps;
     let duration = clip_duration_within_source(
         start_time,
         end_time - start_time,
@@ -368,8 +438,8 @@ pub async fn auto_clip_annotation(
     let filename = format!(
         "{}_{}_{}_{}.mp4",
         safe_category,
-        start_frame,
-        end_frame,
+        (start_time * 1000.0).round() as i64,
+        (end_time * 1000.0).round() as i64,
         annotation_id.chars().take(8).collect::<String>()
     );
     let output_path = clips_dir.join(&filename);
@@ -424,10 +494,10 @@ pub async fn auto_clip_annotation(
     log::info!("Auto-clip encoder: {selected_encoder}");
 
     log::info!(
-        "Auto-clip created: {} (frames {} to {})",
+        "Auto-clip created: {} (source seconds {:.3} to {:.3})",
         output_path_str,
-        start_frame,
-        end_frame
+        start_time,
+        end_time
     );
 
     Ok(output_path_str)
@@ -466,23 +536,39 @@ pub async fn update_annotation_clip_path(
 /// Copy a clip to a user-selected destination
 #[tauri::command]
 #[specta]
-pub async fn copy_clip(source_path: String, dest_path: String) -> AppResult<()> {
+pub async fn copy_clip(
+    app: tauri::AppHandle,
+    source_path: String,
+    dest_path: String,
+) -> AppResult<()> {
+    crate::commands::blocking::run(app, move |_| copy_clip_inner(source_path, dest_path)).await
+}
+
+fn copy_clip_inner(source_path: String, dest_path: String) -> AppResult<()> {
     let source_canonical = validate_path(&source_path)?;
-    let source_path = source_canonical.to_string_lossy().to_string();
 
     // Verify the destination's parent exists and reject `..` segments —
     // otherwise an unvalidated `dest_path` lets an attacker overwrite
     // arbitrary files anywhere the OS user can write.
-    let dest_path = validate_parent_path(&dest_path)?
-        .to_string_lossy()
-        .to_string();
+    let dest_path = validate_parent_path(&dest_path)?;
+    if source_canonical == dest_path {
+        return Err(AppError::Validation(
+            "Source and destination must be different files".into(),
+        ));
+    }
 
-    std::fs::copy(&source_path, &dest_path).map_err(|e| {
-        log::error!("Failed to copy clip: {}", e);
-        AppError::Internal(format!("Failed to copy clip: {}", e))
-    })?;
+    let staged = staging_output_path(&dest_path, "copy");
+    copy_to_staged(&source_canonical, &staged)?;
+    if let Err(error) = publish_output(&staged, &dest_path) {
+        let _ = std::fs::remove_file(&staged);
+        return Err(error);
+    }
 
-    log::info!("Clip copied: {} -> {}", source_path, dest_path);
+    log::info!(
+        "Clip copied: {} -> {}",
+        source_canonical.display(),
+        dest_path.display()
+    );
     Ok(())
 }
 
@@ -492,7 +578,18 @@ pub async fn copy_clip(source_path: String, dest_path: String) -> AppResult<()> 
 /// Creates a temporary list file for ffmpeg input.
 #[tauri::command]
 #[specta]
-pub async fn merge_video_segments(input_paths: Vec<String>, output_path: String) -> AppResult<()> {
+pub async fn merge_video_segments(
+    app: tauri::AppHandle,
+    input_paths: Vec<String>,
+    output_path: String,
+) -> AppResult<()> {
+    crate::commands::blocking::run(app, move |_| {
+        merge_video_segments_inner(input_paths, output_path)
+    })
+    .await
+}
+
+fn merge_video_segments_inner(input_paths: Vec<String>, output_path: String) -> AppResult<()> {
     // Resolve ffmpeg path (handles macOS GUI app PATH issue)
     let ffmpeg = get_ffmpeg_path()?;
 
@@ -503,9 +600,7 @@ pub async fn merge_video_segments(input_paths: Vec<String>, output_path: String)
     // Validate output destination first. Important here because we also
     // write `concat_list_*.txt` next to it — without parent validation,
     // a crafted output_path could plant arbitrary text files anywhere.
-    let output_path = validate_parent_path(&output_path)?
-        .to_string_lossy()
-        .to_string();
+    let output_path = validate_parent_path(&output_path)?;
 
     // Validate and verify all input files exist
     let mut validated_paths = Vec::new();
@@ -527,9 +622,7 @@ pub async fn merge_video_segments(input_paths: Vec<String>, output_path: String)
     }
 
     // Use a temp file for the list in the same dir as output to avoid path issues
-    let output_dir = Path::new(&output_path)
-        .parent()
-        .unwrap_or_else(|| Path::new("."));
+    let output_dir = output_path.parent().unwrap_or_else(|| Path::new("."));
 
     // Simple random suffix for temp key
     let suffix: u128 = std::time::SystemTime::now()
@@ -544,30 +637,26 @@ pub async fn merge_video_segments(input_paths: Vec<String>, output_path: String)
         AppError::Internal(format!("Failed to create merge list: {}", e))
     })?;
 
-    // Run ffmpeg concat
-    // -f concat -safe 0 -i list.txt -c copy output.mp4
-    let output = Command::new(&ffmpeg)
-        .args([
-            "-y",
-            "-f",
-            "concat",
-            "-safe",
-            "0",
-            "-i",
-            list_path.to_str().ok_or_else(|| {
+    // Run FFmpeg into a same-directory staging file. `-y` can truncate its
+    // target before an error is known, so it must never point at the user's
+    // existing destination.
+    let staged_output = staging_output_path(&output_path, "merge");
+    let output =
+        Command::new(&ffmpeg)
+            .args(["-y", "-f", "concat", "-safe", "0", "-i"])
+            .arg(list_path.to_str().ok_or_else(|| {
                 AppError::Internal("Temp file path contains invalid UTF-8".into())
-            })?,
-            "-c",
-            "copy",
-            &output_path,
-        ])
-        .output()
-        .map_err(|e| {
-            // Clean up list file even if execution failed
-            let _ = std::fs::remove_file(&list_path);
-            log::error!("Failed to execute ffmpeg for merge: {}", e);
-            AppError::Internal(format!("Failed to execute ffmpeg: {}", e))
-        })?;
+            })?)
+            .args(["-c", "copy"])
+            .arg(&staged_output)
+            .output()
+            .map_err(|e| {
+                // Clean up list file even if execution failed
+                let _ = std::fs::remove_file(&list_path);
+                let _ = std::fs::remove_file(&staged_output);
+                log::error!("Failed to execute ffmpeg for merge: {}", e);
+                AppError::Internal(format!("Failed to execute ffmpeg: {}", e))
+            })?;
 
     // Clean up list file
     if let Err(e) = std::fs::remove_file(&list_path) {
@@ -575,6 +664,7 @@ pub async fn merge_video_segments(input_paths: Vec<String>, output_path: String)
     }
 
     if !output.status.success() {
+        let _ = std::fs::remove_file(&staged_output);
         let stderr = String::from_utf8_lossy(&output.stderr);
         log::error!("ffmpeg merge failed: {}", stderr);
         return Err(AppError::Internal(format!(
@@ -583,7 +673,23 @@ pub async fn merge_video_segments(input_paths: Vec<String>, output_path: String)
         )));
     }
 
-    log::info!("Merged {} clips into {}", input_paths.len(), output_path);
+    if let Err(error) = crate::inference::video::probe(&ffmpeg, &staged_output) {
+        let _ = std::fs::remove_file(&staged_output);
+        return Err(AppError::Internal(format!(
+            "merge output validation failed: {error}"
+        )));
+    }
+
+    if let Err(error) = publish_output(&staged_output, &output_path) {
+        let _ = std::fs::remove_file(&staged_output);
+        return Err(error);
+    }
+
+    log::info!(
+        "Merged {} clips into {}",
+        input_paths.len(),
+        output_path.display()
+    );
     Ok(())
 }
 
@@ -628,15 +734,26 @@ fn encode_hex(s: &str) -> String {
 }
 
 fn decode_hex(s: &str) -> Option<String> {
-    if s.len() % 2 != 0 {
+    let encoded = s.as_bytes();
+    if encoded.len() % 2 != 0 || !encoded.iter().all(u8::is_ascii_hexdigit) {
         return None;
     }
-    let mut bytes = Vec::new();
-    for i in (0..s.len()).step_by(2) {
-        let res = u8::from_str_radix(&s[i..i + 2], 16).ok()?;
-        bytes.push(res);
+    let mut bytes = Vec::with_capacity(encoded.len() / 2);
+    for pair in encoded.chunks_exact(2) {
+        let high = hex_nibble(pair[0])?;
+        let low = hex_nibble(pair[1])?;
+        bytes.push((high << 4) | low);
     }
     String::from_utf8(bytes).ok()
+}
+
+fn hex_nibble(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
 }
 
 fn handle_media_request(request: Request, mut stream: TcpStream, server_token: &str) {
@@ -874,6 +991,65 @@ mod tests {
         // invalid hex cases
         assert!(decode_hex("not-hex").is_none());
         assert!(decode_hex("1").is_none()); // odd length
+        assert!(decode_hex("0中").is_none()); // never slice inside UTF-8
+        assert!(decode_hex("c3a9").is_some_and(|value| value == "é"));
+    }
+
+    #[test]
+    fn failed_copy_preserves_an_existing_destination() {
+        let dir = tempfile::tempdir().unwrap();
+        let source_directory = dir.path().join("source-directory");
+        let destination = dir.path().join("destination.mp4");
+        std::fs::create_dir(&source_directory).unwrap();
+        std::fs::write(&destination, b"original bytes").unwrap();
+
+        let result = copy_clip_inner(
+            source_directory.to_string_lossy().to_string(),
+            destination.to_string_lossy().to_string(),
+        );
+
+        assert!(result.is_err());
+        assert_eq!(std::fs::read(destination).unwrap(), b"original bytes");
+    }
+
+    #[test]
+    fn replacement_publishes_before_removing_the_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("trimmed.mp4");
+        let destination = dir.path().join("original.mp4");
+        std::fs::write(&source, b"trimmed bytes").unwrap();
+        std::fs::write(&destination, b"original bytes").unwrap();
+
+        replace_file_inner(
+            source.to_string_lossy().to_string(),
+            destination.to_string_lossy().to_string(),
+        )
+        .unwrap();
+
+        assert_eq!(std::fs::read(&destination).unwrap(), b"trimmed bytes");
+        assert!(!source.exists());
+    }
+
+    #[test]
+    fn replacement_rejects_the_same_source_and_destination() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("video.mp4");
+        std::fs::write(&path, b"keep me").unwrap();
+
+        let result = replace_file_inner(
+            path.to_string_lossy().to_string(),
+            path.to_string_lossy().to_string(),
+        );
+
+        assert!(result.is_err());
+        assert_eq!(std::fs::read(path).unwrap(), b"keep me");
+    }
+
+    #[test]
+    fn staging_path_keeps_the_media_extension() {
+        let destination = Path::new("/tmp/export.mp4");
+        let staged = staging_output_path(destination, "merge");
+        assert_eq!(staged.extension().and_then(|ext| ext.to_str()), Some("mp4"));
     }
 
     // ── The media server, end to end over a real socket ────────────────

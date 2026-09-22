@@ -124,8 +124,7 @@ export function ClipPreviewDialog({
           annotation.id,
           annotation.category,
           editStartFrame,
-          editEndFrame,
-          fps
+          editEndFrame
         )
         toast.success('Frames updated & clip regenerated')
       } else {

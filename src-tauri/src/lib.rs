@@ -45,7 +45,6 @@ mod utils;
 use tauri::Manager;
 
 // Re-export only what's needed externally
-pub use types::DEFAULT_QUICK_PANE_SHORTCUT;
 
 /// Recreate the main window from config (used when the window was closed but the app is still running)
 fn recreate_main_window(handle: &tauri::AppHandle) {
@@ -119,7 +118,7 @@ pub fn run() {
     // Window state plugin - saves/restores window position and size
     // NOTE: Explicitly exclude DECORATIONS so the config value is always respected.
     // macOS needs decorations:true for native traffic lights + rounded corners.
-    // Note: Only applies to windows listed in capabilities (main window only, not quick-pane)
+    // Note: Only applies to windows listed in capabilities (main window only)
     #[cfg(desktop)]
     {
         use tauri_plugin_window_state::StateFlags;
@@ -251,35 +250,6 @@ pub fn run() {
                 app.package_info().name
             );
 
-            // Set up global shortcut plugin (without any shortcuts - we register them separately)
-            #[cfg(desktop)]
-            {
-                use tauri_plugin_global_shortcut::Builder;
-
-                app.handle().plugin(Builder::new().build())?;
-            }
-
-            // Load saved preferences and register the quick pane shortcut
-            #[cfg(desktop)]
-            {
-                let saved_shortcut = commands::preferences::load_quick_pane_shortcut(app.handle());
-                let shortcut_to_register = saved_shortcut
-                    .as_deref()
-                    .unwrap_or(DEFAULT_QUICK_PANE_SHORTCUT);
-
-                log::info!("Registering quick pane shortcut: {shortcut_to_register}");
-                commands::quick_pane::register_quick_pane_shortcut(
-                    app.handle(),
-                    shortcut_to_register,
-                )?;
-            }
-
-            // Create the quick pane window (hidden) - must be done on main thread
-            if let Err(e) = commands::quick_pane::init_quick_pane(app.handle()) {
-                log::error!("Failed to create quick pane: {e}");
-                // Non-fatal: app can still run without quick pane
-            }
-
             // NOTE: Application menu is built from JavaScript for i18n support
             // See src/lib/menu.ts for the menu implementation
 
@@ -300,13 +270,15 @@ pub fn run() {
             // close destroys the webview, and `Destroyed` is therefore the
             // durable shutdown boundary.
             //
-            // Windows / Linux: we call `app_handle.exit(0)` here because
-            // otherwise hidden quick-pane windows keep the process alive
-            // after the main window closes — the next launch gets
-            // intercepted by tauri-plugin-single-instance, which
-            // recreates the main window inside the zombie process and
-            // produces a white, unresponsive UI until the user kills
-            // the leftover from Task Manager / `pkill`.
+            // Windows / Linux: we call `app_handle.exit(0)` here so closing
+            // the main window really ends the process. Any window still alive
+            // keeps it running, and the next launch is then intercepted by
+            // tauri-plugin-single-instance, which recreates the main window
+            // inside the zombie process and produces a white, unresponsive UI
+            // until the user kills the leftover from Task Manager / `pkill`.
+            // The hidden quick-pane window used to be what lingered; it has
+            // since been removed, and this exit is the guarantee that nothing
+            // else takes its place.
             //
             // macOS: we deliberately do NOT call `app_handle.exit(0)`
             // from this callback. Doing so re-enters AppKit termination

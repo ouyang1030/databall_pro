@@ -19,10 +19,10 @@ Resolution order is:
 At application startup, Rust executes bounded `-version` and `-encoders`
 queries. Each query has a five-second timeout and a two-megabyte capture limit.
 The resulting immutable runtime snapshot is cached for the process lifetime.
-The typed `get_ffmpeg_runtime_info` command exposes source, version, host
-architecture, and relevant H.264 encoders for diagnostics. Filters, muxers,
-protocols, devices, and input-specific support are left to the real FFmpeg job,
-which returns more accurate diagnostics than a duplicated preflight gate.
+The startup log records source, version, host architecture, and relevant H.264
+encoders for diagnostics. Filters, muxers, protocols, devices, and
+input-specific support are left to the real FFmpeg job, which returns more
+accurate diagnostics than a duplicated preflight gate.
 
 An encoder listed by `-encoders` is only eligible, not proven usable. Hardware,
 driver, pixel-format, or session-limit failures are discovered by the actual

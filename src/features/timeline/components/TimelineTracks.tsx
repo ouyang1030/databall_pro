@@ -1,4 +1,3 @@
-import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import { TimelineTrack } from './TimelineTrack'
 import type {
   TimelineGroupingMode,
@@ -20,8 +19,6 @@ export function TimelineTracks({
   groupingMode,
   onClipDoubleClick,
 }: TimelineTracksProps) {
-  const fps = usePlaybackStore(state => state.fps)
-
   if (groups.length === 0) {
     return (
       <div className="h-24 flex items-center justify-center text-foreground-subtle text-xs italic">
@@ -38,7 +35,6 @@ export function TimelineTracks({
             label={group.label}
             annotations={group.items}
             zoomLevel={zoomLevel}
-            fps={fps}
             groupingMode={groupingMode}
             onClipDoubleClick={onClipDoubleClick}
           />

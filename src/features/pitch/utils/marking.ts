@@ -217,7 +217,9 @@ export function detectAttackingTeam(
 ): TeamSide | null {
   // 1. Explicit possession attribute
   const raw = frame as unknown as Record<string, unknown>
-  const possVal = (raw.team_possession ?? raw.possession) as string | undefined
+  const possVal = (raw.team_possession ??
+    raw.ball_possession ??
+    raw.possession) as string | undefined
   if (possVal) {
     const lower = possVal.toLowerCase().trim()
     if (lower === 'home' || lower === '0') return 'home'

@@ -108,11 +108,40 @@ rule:
   pattern: const $VAR = $STORE(state => $$$SELECTOR)
 ```
 
+## One rule, one language — TS rules come in pairs
+
+A rule binds to exactly one `language`, and the two TypeScript languages do not
+overlap: **`TypeScript` only ever parses `.ts`, `Tsx` only ever parses `.tsx`**.
+Listing the other extension under `files:` does nothing — the glob is filtered
+against a file set the language never contributed to, so that half is silently
+dead. A rule written this way passes `ast:lint` while enforcing nothing over
+half the codebase; `no-destructure-zustand` was `Tsx`-only for as long as it
+existed, and a Zustand destructure sat in a `.ts` file under a green gate.
+
+So every rule that should cover both extensions exists **twice**, once per
+language, with ids differing by a suffix:
+
+| Concern                       | `.tsx` rule                        | `.ts` rule                     |
+| ----------------------------- | ---------------------------------- | ------------------------------ |
+| Zustand destructuring         | `no-destructure-zustand`           | `no-destructure-zustand-ts`    |
+| Naked `invoke()`              | `no-naked-invoke`                  | `no-naked-invoke-ts`           |
+| `side` tri-state              | `no-side-boolean-collapse`         | `no-side-boolean-collapse-ts`  |
+| Hooks in `lib/`               | `hooks-in-hooks-dir-tsx`           | `hooks-in-hooks-dir`           |
+| Store subscriptions in `lib/` | `no-store-subscription-in-lib-tsx` | `no-store-subscription-in-lib` |
+
+Each file's `note:` names its twin. **Change one, change the other**, and give
+both a test — the pairing is a convention, not something the tool enforces.
+
+Verify a new rule really covers what you think by putting the violation in a
+throwaway `.ts` _and_ `.tsx` file and running `npx ast-grep scan`; both must be
+reported. A rule with no test is how this class of bug survives.
+
 ## Debugging
 
 **Rules not matching:**
 
 1. Check `language` matches file type (`Tsx` for `.tsx`, `TypeScript` for `.ts`)
+   — and that the rule has a twin for the other extension (see above)
 2. Test pattern directly with `npx ast-grep run`
 3. Verify `files` globs if using path restrictions
 

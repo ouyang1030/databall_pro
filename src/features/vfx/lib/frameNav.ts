@@ -70,6 +70,26 @@ export function timeOfFrame(index: FrameIndex | null, n: number): number {
   return Math.max(0, (n + 0.5) / fps)
 }
 
+/**
+ * Source presentation timestamp for frame `n`.
+ *
+ * Unlike `timeOfFrame`, this does not add a seek epsilon or target the middle
+ * of an fps slot. Use it for timeline geometry, persisted playback position,
+ * and FFmpeg cut boundaries where the exact media timestamp is the value being
+ * represented rather than a browser seek target.
+ */
+export function presentationTimeOfFrame(
+  index: FrameIndex | null,
+  n: number
+): number {
+  if (hasPts(index)) {
+    const pts = index.ptsMs
+    const clamped = Math.min(Math.max(0, n), pts.length - 1)
+    return (pts[clamped] as number) / 1000
+  }
+  return Math.max(0, n / effectiveFps(index))
+}
+
 /** Total frame count when known (PTS list length), else `null`. */
 export function frameCount(index: FrameIndex | null): number | null {
   return hasPts(index) ? index.ptsMs.length : null

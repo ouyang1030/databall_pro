@@ -459,6 +459,28 @@ pub fn build_segment_plan(duration_sec: f64, holds: &[BurnInHold]) -> Vec<PlanSe
     plan
 }
 
+/// Input-seek timestamp for extracting the frame that is *displayed* at
+/// `at_sec`.
+///
+/// `-ss` on an input seeks to the first frame whose PTS is **>=** the
+/// timestamp, while a hold's `sourceMs` is the frame's own PTS rounded to a
+/// whole millisecond (`frame_index`'s `(secs * 1000).round()`). At 29.97 /
+/// 23.976 / 59.94 fps about half of all frames round UP — a frame at 66.733 ms
+/// is stored as 67 ms — so seeking to the stored value lands on the NEXT frame.
+/// The exported freeze then showed the frame after the one the preview froze
+/// on, with the overlay still drawn for the earlier frame.
+///
+/// Backing off half a frame puts the seek inside the target frame's own
+/// interval from either rounding direction (the ≤0.5 ms rounding error is far
+/// smaller than half a frame at any sane rate), so `>=` picks the frame we
+/// meant. Never seeks before zero.
+fn freeze_seek_sec(at_sec: f64, fps: f64) -> f64 {
+    if !fps.is_finite() || fps <= 0.0 {
+        return at_sec.max(0.0);
+    }
+    (at_sec - 0.5 / fps).max(0.0)
+}
+
 /// Presentation duration implied by a plan (source + frozen time).
 pub fn plan_duration_sec(plan: &[PlanSegment]) -> f64 {
     plan.iter()
@@ -974,7 +996,7 @@ fn build_presentation_base(
                         "-y".into(),
                         "-nostats".into(),
                         "-ss".into(),
-                        format!("{at_sec:.3}"),
+                        format!("{:.4}", freeze_seek_sec(*at_sec, fps)),
                         "-i".into(),
                         input.into(),
                         "-frames:v".into(),
@@ -1998,5 +2020,39 @@ mod tests {
             &cancelled,
         )
         .unwrap();
+    }
+    #[test]
+    fn freeze_seek_lands_on_the_frame_the_preview_froze_on() {
+        // 29.97 fps: frame 2 sits at 66.733 ms and `frame_index` stores it as
+        // 67 ms (rounded UP). Seeking to 0.067 would pick frame 3, because
+        // input `-ss` takes the first frame with PTS >= the timestamp.
+        let fps: f64 = 30000.0 / 1001.0;
+        let frame2 = 2.0 / fps; // 0.066733…
+        let stored = (frame2 * 1000.0).round() / 1000.0; // 0.067
+        assert!(
+            stored > frame2,
+            "this rate must round up for the test to bite"
+        );
+
+        let seek = freeze_seek_sec(stored, fps);
+        assert!(
+            seek > 1.0 / fps && seek < frame2,
+            "seek {seek} must fall inside frame 2's interval ({}, {frame2})",
+            1.0 / fps
+        );
+
+        // A rate that rounds DOWN must still resolve to the same frame.
+        let frame7 = 7.0 / fps;
+        let stored_down = (frame7 * 1000.0).round() / 1000.0;
+        let seek_down = freeze_seek_sec(stored_down, fps);
+        assert!(seek_down > 6.0 / fps && seek_down < frame7);
+    }
+
+    #[test]
+    fn freeze_seek_never_goes_negative_or_divides_by_zero() {
+        assert_eq!(freeze_seek_sec(0.0, 25.0), 0.0);
+        assert_eq!(freeze_seek_sec(0.01, 25.0), 0.0);
+        assert_eq!(freeze_seek_sec(1.5, 0.0), 1.5);
+        assert_eq!(freeze_seek_sec(1.5, f64::NAN), 1.5);
     }
 }

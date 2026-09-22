@@ -7,6 +7,7 @@ import { logger } from '@/lib/logger'
 import { useProjectStore } from './projectStore'
 
 let loadRequest = 0
+const saveChains = new Map<string, Promise<void>>()
 
 /**
  * Labels a duplicated button. Re-copying an already-copied button re-uses the
@@ -182,13 +183,42 @@ export const useCodeWindowStore = create<CodeWindowState & CodeWindowActions>()(
       saveLayout: async projectPath => {
         const { layout, isDirty } = get()
         if (!layout || !isDirty) return
+        const { currentProject, projectEpoch } = useProjectStore.getState()
 
-        const result = await commands.saveCodeWindowLayout(projectPath, layout)
-        if (result.status === 'error') {
-          throw new Error(result.error.message)
+        // Preserve invocation order for this project. A second debounce can
+        // fire while the first IPC is still writing; without a chain, the
+        // older call may finish last and replace the newer layout on disk.
+        const previous = saveChains.get(projectPath) ?? Promise.resolve()
+        const pending = previous
+          .catch(() => undefined)
+          .then(async () => {
+            const result = await commands.saveCodeWindowLayout(
+              projectPath,
+              layout
+            )
+            if (result.status === 'error') {
+              throw new Error(result.error.message)
+            }
+            const current = useProjectStore.getState()
+            if (
+              get().layout !== layout ||
+              current.projectEpoch !== projectEpoch ||
+              current.currentProject?.id !== currentProject?.id ||
+              current.currentProject?.projectDir !== currentProject?.projectDir
+            ) {
+              return
+            }
+            set({ isDirty: false })
+            logger.debug('Code window layout saved')
+          })
+        saveChains.set(projectPath, pending)
+        try {
+          await pending
+        } finally {
+          if (saveChains.get(projectPath) === pending) {
+            saveChains.delete(projectPath)
+          }
         }
-        set({ isDirty: false })
-        logger.debug('Code window layout saved')
       },
 
       setEditMode: edit => {

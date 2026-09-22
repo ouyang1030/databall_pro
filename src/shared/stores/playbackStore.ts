@@ -6,6 +6,7 @@
  */
 import { create } from 'zustand'
 import { devtools } from 'zustand/middleware'
+import type { FrameIndex } from '@/lib/bindings'
 
 interface PlaybackState {
   // Video state
@@ -18,6 +19,7 @@ interface PlaybackState {
   fps: number
   totalFrames: number
   filename: string | null
+  frameIndex: FrameIndex | null
 
   // Loading state
   isVideoLoaded: boolean
@@ -25,6 +27,7 @@ interface PlaybackState {
 
   // Navigation
   seekTrigger: { frame: number; timestamp: number } | null
+  videoRevision: number
 }
 
 interface PlaybackActions {
@@ -35,13 +38,16 @@ interface PlaybackActions {
     duration: number
     fps: number
     filename: string
+    totalFrames?: number
   }) => void
   setLoading: (loading: boolean) => void
+  setFrameIndex: (index: FrameIndex | null) => void
   /** Update total duration while a live DVR recording is in progress */
   updateLiveDuration: (duration: number) => void
   seekToFrame: (frame: number) => void
   stepForward: () => void
   stepBackward: () => void
+  refreshVideoSource: () => void
   reset: () => void
 }
 
@@ -50,12 +56,14 @@ const initialState: PlaybackState = {
   isPlaying: false,
   playbackSpeed: 1.0,
   duration: 0,
-  fps: 25,
+  fps: 30,
   totalFrames: 0,
   filename: null,
+  frameIndex: null,
   isVideoLoaded: false,
   isLoading: false,
   seekTrigger: null,
+  videoRevision: 0,
 }
 
 export const usePlaybackStore = create<PlaybackState & PlaybackActions>()(
@@ -72,13 +80,13 @@ export const usePlaybackStore = create<PlaybackState & PlaybackActions>()(
       setPlaybackSpeed: speed =>
         set({ playbackSpeed: speed }, undefined, 'setPlaybackSpeed'),
 
-      setVideoInfo: ({ duration, fps, filename }) =>
+      setVideoInfo: ({ duration, fps, filename, totalFrames }) =>
         set(
           {
             duration,
             fps,
             filename,
-            totalFrames: Math.floor(duration * fps),
+            totalFrames: totalFrames ?? Math.ceil(duration * fps),
             isVideoLoaded: true,
             isLoading: false,
           },
@@ -89,11 +97,14 @@ export const usePlaybackStore = create<PlaybackState & PlaybackActions>()(
       setLoading: loading =>
         set({ isLoading: loading }, undefined, 'setLoading'),
 
+      setFrameIndex: frameIndex =>
+        set({ frameIndex }, undefined, 'setFrameIndex'),
+
       updateLiveDuration: duration =>
         set(
           state => ({
             duration,
-            totalFrames: Math.floor(duration * state.fps),
+            totalFrames: Math.ceil(duration * state.fps),
           }),
           undefined,
           'updateLiveDuration'
@@ -103,7 +114,8 @@ export const usePlaybackStore = create<PlaybackState & PlaybackActions>()(
       seekToFrame: frame =>
         set(
           state => {
-            const targetFrame = Math.max(0, Math.min(frame, state.totalFrames))
+            const lastFrame = Math.max(0, state.totalFrames - 1)
+            const targetFrame = Math.max(0, Math.min(frame, lastFrame))
             return {
               seekTrigger: {
                 frame: targetFrame,
@@ -120,10 +132,8 @@ export const usePlaybackStore = create<PlaybackState & PlaybackActions>()(
       stepForward: () =>
         set(
           state => {
-            const targetFrame = Math.min(
-              state.currentFrame + 1,
-              state.totalFrames
-            )
+            const lastFrame = Math.max(0, state.totalFrames - 1)
+            const targetFrame = Math.min(state.currentFrame + 1, lastFrame)
             return {
               seekTrigger: {
                 frame: targetFrame,
@@ -150,6 +160,13 @@ export const usePlaybackStore = create<PlaybackState & PlaybackActions>()(
           },
           undefined,
           'stepBackward'
+        ),
+
+      refreshVideoSource: () =>
+        set(
+          state => ({ videoRevision: state.videoRevision + 1 }),
+          undefined,
+          'refreshVideoSource'
         ),
 
       reset: () => set(initialState, undefined, 'reset'),

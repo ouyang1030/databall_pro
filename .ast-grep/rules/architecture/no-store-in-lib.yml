@@ -8,9 +8,6 @@ message: |
   Store subscriptions create React coupling. lib/ should remain pure.
 severity: error
 language: TypeScript
-files:
-  - 'src/lib/**/*.ts'
-  - 'src/lib/**/*.tsx'
 rule:
   pattern: useUIStore($$$SELECTOR)
 note: |
@@ -18,3 +15,11 @@ note: |
   without React coupling.
 
   See: docs/developer/architecture-guide.md
+
+  PAIRED RULE. ast-grep binds one rule to one `language`, and `TypeScript`
+  only ever parses `.ts` while `Tsx` only ever parses `.tsx` — a `files:`
+  entry listing the other extension is silently dead. So every TS-side rule
+  exists twice, once per language. Change one, change its twin:
+  .ast-grep/rules/architecture/no-store-in-lib-tsx.yml
+files:
+  - 'src/lib/**/*.ts'

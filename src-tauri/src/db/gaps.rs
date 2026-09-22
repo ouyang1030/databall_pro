@@ -31,11 +31,15 @@ impl DuckDb {
                     .map_err(|e| AppError::Database(e.to_string()))?;
 
                 for gap in gaps {
+                    let gap_type = match gap.gap_type {
+                        crate::models::GapType::Minor => "MINOR",
+                        crate::models::GapType::Macro => "MACRO",
+                    };
                     stmt.execute(duckdb::params![
                         project_id,
                         gap.start,
                         gap.end,
-                        format!("{:?}", gap.gap_type) // Assumes enum Display/Debug
+                        gap_type
                     ])
                     .map_err(|e| AppError::Database(e.to_string()))?;
                 }

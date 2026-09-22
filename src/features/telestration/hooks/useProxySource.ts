@@ -15,6 +15,11 @@ export interface ProxySource {
    *  lives in. Threaded into the overlay draw context so carpet/distance
    *  effects stay correct while a lower-res proxy plays. `null` until probed. */
   sourceDims: { width: number; height: number } | null
+  /** The clip's true duration in ms, probed from the ORIGINAL. The `<video>`
+   *  element reports the proxy's duration, which is a re-encode and can differ
+   *  by a few frames — enough for `overlay=shortest=1` to clip the export's
+   *  tail. `null` until probed. */
+  sourceDurationMs: number | null
   /** A proxy is being encoded in the background. */
   generating: boolean
   /** Encode progress in [0,100] while `generating`. */
@@ -34,6 +39,7 @@ interface Resolved {
   /** Proxy built during this session: a swap candidate. */
   builtProxy: string | null
   sourceDims: { width: number; height: number } | null
+  sourceDurationMs: number | null
   generating: boolean
   progress: number
 }
@@ -43,6 +49,7 @@ const EMPTY: Resolved = {
   openedWithProxy: null,
   builtProxy: null,
   sourceDims: null,
+  sourceDurationMs: null,
   generating: false,
   progress: 0,
 }
@@ -80,12 +87,19 @@ export function useProxySource(
         })
         return
       }
-      const { sourceWidth, sourceHeight, proxyPath, needsGeneration } = res.data
+      const {
+        sourceWidth,
+        sourceHeight,
+        sourceDurationMs,
+        proxyPath,
+        needsGeneration,
+      } = res.data
       setResolved({
         forClip: clipPath,
         openedWithProxy: proxyPath ?? null,
         builtProxy: null,
         sourceDims: { width: sourceWidth, height: sourceHeight },
+        sourceDurationMs: sourceDurationMs > 0 ? sourceDurationMs : null,
         generating: needsGeneration,
         progress: 0,
       })
@@ -141,6 +155,7 @@ export function useProxySource(
   return {
     playbackPath: isCurrent ? (resolved.openedWithProxy ?? clipPath) : clipPath,
     sourceDims: isCurrent ? resolved.sourceDims : null,
+    sourceDurationMs: isCurrent ? resolved.sourceDurationMs : null,
     generating: isCurrent ? resolved.generating : false,
     progress: isCurrent ? resolved.progress : 0,
     swapTarget: isCurrent ? resolved.builtProxy : null,

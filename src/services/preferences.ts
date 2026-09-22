@@ -26,14 +26,17 @@ export const preferencesQueryOptions = {
       return {
         theme: 'dark',
         pitch_appearance: 'schematic',
-        quick_pane_shortcut: null,
         language: null,
         last_project_path: null,
       }
     }
 
+    // Only the shape, not the values: `last_project_path` is an absolute path
+    // under the user's home directory and this line reaches the on-disk log.
     logger.info('Preferences loaded successfully', {
-      preferences: result.data,
+      theme: result.data.theme,
+      language: result.data.language,
+      hasLastProject: result.data.last_project_path != null,
     })
     return result.data
   },

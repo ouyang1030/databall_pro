@@ -1,0 +1,16 @@
+id: no-naked-invoke-ts
+snapshots:
+  ? |
+    await invoke('open_project', { projectDir })
+  : labels:
+    - source: invoke('open_project', { projectDir })
+      style: primary
+      start: 6
+      end: 44
+  ? |
+    const prefs = await invoke('load_preferences')
+  : labels:
+    - source: invoke('load_preferences')
+      style: primary
+      start: 20
+      end: 46

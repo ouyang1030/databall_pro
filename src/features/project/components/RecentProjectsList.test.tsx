@@ -61,14 +61,20 @@ describe('RecentProjectsList', () => {
 
     render(<RecentProjectsList />)
 
-    expect(screen.getByText('30 minutes ago')).toBeInTheDocument()
+    // Asserted against `Intl.RelativeTimeFormat` rather than a literal: the
+    // component now delegates wording and plural rules to the platform, so
+    // hard-coding English here would pin the very thing that was wrong.
+    const expected = new Intl.RelativeTimeFormat('en', {
+      numeric: 'auto',
+    }).format(-30, 'minute')
+    expect(screen.getByText(expected)).toBeInTheDocument()
   })
 
-  it('displays "Yesterday" for projects opened yesterday', () => {
+  it('displays the locale\'s own "yesterday" for projects opened yesterday', () => {
     useProjectStore.setState({
       recentProjects: [
         {
-          path: '/Users/test/projects/yesterday',
+          path: '/Users/test/projects/last-session',
           lastOpened: Date.now() - 1000 * 60 * 60 * 25,
         }, // 25 hours ago
       ],
@@ -76,7 +82,13 @@ describe('RecentProjectsList', () => {
 
     render(<RecentProjectsList />)
 
-    expect(screen.getByText('Yesterday')).toBeInTheDocument()
+    // `numeric: 'auto'` is what turns -1 day into a word rather than
+    // "1 day ago" — that behaviour is the point of this test.
+    const expected = new Intl.RelativeTimeFormat('en', {
+      numeric: 'auto',
+    }).format(-1, 'day')
+    expect(expected).toBe('yesterday')
+    expect(screen.getByText(expected)).toBeInTheDocument()
   })
 
   it('extracts project name from path', () => {

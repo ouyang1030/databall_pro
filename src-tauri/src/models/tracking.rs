@@ -196,6 +196,7 @@ pub struct TrackingQcReport {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum GapType {
     Minor, // 150ms - 500ms
     Macro, // > 500ms

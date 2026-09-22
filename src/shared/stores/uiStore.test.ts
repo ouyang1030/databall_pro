@@ -15,7 +15,6 @@ describe('UIStore', () => {
     useUIStore.setState({
       commandPaletteOpen: false,
       preferencesOpen: false,
-      lastQuickPaneEntry: null,
       codeWindowOpen: false,
       codeWindowEmbedded: false,
     })
@@ -30,7 +29,6 @@ describe('UIStore', () => {
     const state = useUIStore.getState()
     expect(state.commandPaletteOpen).toBe(false)
     expect(state.preferencesOpen).toBe(false)
-    expect(state.lastQuickPaneEntry).toBe(null)
   })
 
   it('toggles preferences dialog', () => {
@@ -61,13 +59,6 @@ describe('UIStore', () => {
 
     setCommandPaletteOpen(false)
     expect(useUIStore.getState().commandPaletteOpen).toBe(false)
-  })
-
-  it('stores last quick pane entry', () => {
-    const { setLastQuickPaneEntry } = useUIStore.getState()
-
-    setLastQuickPaneEntry('test entry')
-    expect(useUIStore.getState().lastQuickPaneEntry).toBe('test entry')
   })
 
   describe('codeWindowEmbedded', () => {

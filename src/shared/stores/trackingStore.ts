@@ -95,7 +95,10 @@ interface ProviderImportProgressPayload {
   message: string
 }
 
-type StartAITrackingInput = Omit<StartAITrackingRequest, 'jobId'>
+type StartAITrackingInput = Omit<
+  StartAITrackingRequest,
+  'jobId' | 'projectPath'
+>
 
 // Sidecar-wide listener (lives outside `subscribeToAiTrackingEvents` since
 // BackendBenchmark fires once per sidecar warm-up, not per job). Registered
@@ -823,6 +826,14 @@ export const useTrackingStore = create<TrackingState>()(
         })),
 
       startAITracking: async (request: StartAITrackingInput) => {
+        const projectAtStart = useProjectStore.getState().currentProject
+        const projectEpoch = useProjectStore.getState().projectEpoch
+        if (!projectAtStart || projectAtStart.id !== request.projectId) {
+          logger.error('Refusing AI tracking for a project that is not open', {
+            projectId: request.projectId,
+          })
+          return null
+        }
         const active = get().aiTracking
         if (active.isRunning) {
           return active.projectId === request.projectId &&
@@ -858,9 +869,19 @@ export const useTrackingStore = create<TrackingState>()(
           // job id lets them filter exactly even if a tiny clip completes
           // before the command promise resolves.
           await subscribeToAiTrackingEvents(eventScope, set)
+          const currentProject = useProjectStore.getState()
+          if (
+            currentProject.projectEpoch !== projectEpoch ||
+            currentProject.currentProject?.id !== projectAtStart.id ||
+            currentProject.currentProject.projectDir !==
+              projectAtStart.projectDir
+          ) {
+            throw new Error('Project changed before AI tracking started')
+          }
           const result = await commands.startAiTracking({
             ...request,
             jobId,
+            projectPath: projectAtStart.projectDir,
           })
           if (result.status === 'error') {
             throw new Error(result.error.message)

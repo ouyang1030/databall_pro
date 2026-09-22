@@ -215,7 +215,7 @@ the handle for several). `Window` and `AppHandle` are both `Send`, so progress
 - Pure computation on arguments already in memory (validation, geometry checks).
 - Commands that **must** run on the main thread — window creation, menu and panel
   manipulation, anything touching the webview. These stay non-async deliberately;
-  `quick_pane.rs` is the example.
+  `code_window.rs`'s window management is the example.
 
 If you are unsure which side a new command falls on, the question to answer is
 "can this take a second on a 90-minute match?" If yes, it hands off.

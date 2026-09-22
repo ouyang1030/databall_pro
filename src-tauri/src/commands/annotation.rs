@@ -154,44 +154,40 @@ pub async fn update_annotation(
     blocking::with(app, move |sqlite: &SqliteDb| {
         let db_path = project_db_path(&project_path)?;
 
-        // Fetch existing record, apply partial updates, save back
-        let existing: Annotation = sqlite.with_conn_at(&db_path, |conn| {
-            let mut stmt = conn.prepare(
-                "SELECT category, subcategory, label, start_frame, end_frame, coder_id, scheme_version, notes, tags, clip_path, created_at
-                 FROM annotations WHERE id = ?1 AND project_id = ?2"
-            ).map_err(|e| AppError::Database(e.to_string()))?;
-
-            stmt.query_row(params![input.id, input.project_id], |row| {
-                Ok(Annotation {
-                    id: input.id.clone(),
-                    project_id: input.project_id.clone(),
-                    category: row.get(0)?,
-                    subcategory: row.get(1)?,
-                    label: row.get(2)?,
-                    start_frame: row.get(3)?,
-                    end_frame: row.get(4)?,
-                    coder_id: row.get(5)?,
-                    scheme_version: row.get(6)?,
-                    notes: row.get(7)?,
-                    tags: parse_annotation_tags(row.get(8)?, 8)?,
-                    clip_path: row.get(9)?,
-                    created_at: row.get(10)?,
-                    updated_at: String::new(),
-                })
-            })
-            .map_err(|e| AppError::Database(format!("Annotation not found: {e}")))
-        })?;
-
-        // Apply partial updates — None means "keep existing"
-        let new_start_frame = input.start_frame.unwrap_or(existing.start_frame);
-        let new_end_frame = input.end_frame.or(existing.end_frame);
-        let new_label = input.label.unwrap_or(existing.label.clone());
-        let new_notes = input.notes.or(existing.notes.clone());
-
-        let updated_at = chrono::Local::now().to_rfc3339();
-
         sqlite.with_conn_at(&db_path, |conn| {
-            conn.execute(
+            let transaction = conn.unchecked_transaction()?;
+            let mut existing: Annotation = transaction
+                .query_row(
+                    "SELECT category, subcategory, label, start_frame, end_frame, coder_id, scheme_version, notes, tags, clip_path, created_at
+                     FROM annotations WHERE id = ?1 AND project_id = ?2",
+                    params![input.id, input.project_id],
+                    |row| {
+                        Ok(Annotation {
+                            id: input.id.clone(),
+                            project_id: input.project_id.clone(),
+                            category: row.get(0)?,
+                            subcategory: row.get(1)?,
+                            label: row.get(2)?,
+                            start_frame: row.get(3)?,
+                            end_frame: row.get(4)?,
+                            coder_id: row.get(5)?,
+                            scheme_version: row.get(6)?,
+                            notes: row.get(7)?,
+                            tags: parse_annotation_tags(row.get(8)?, 8)?,
+                            clip_path: row.get(9)?,
+                            created_at: row.get(10)?,
+                            updated_at: String::new(),
+                        })
+                    },
+                )
+                .map_err(|e| AppError::Database(format!("Annotation not found: {e}")))?;
+            existing.start_frame = input.start_frame.unwrap_or(existing.start_frame);
+            existing.end_frame = input.end_frame.or(existing.end_frame);
+            existing.label = input.label.unwrap_or(existing.label);
+            existing.notes = input.notes.or(existing.notes);
+            existing.updated_at = chrono::Local::now().to_rfc3339();
+
+            let affected = transaction.execute(
                 "UPDATE annotations SET
                     start_frame = ?1,
                     end_frame = ?2,
@@ -200,37 +196,82 @@ pub async fn update_annotation(
                     updated_at = ?5
                  WHERE id = ?6 AND project_id = ?7",
                 params![
-                    new_start_frame,
-                    new_end_frame,
-                    new_label,
-                    new_notes,
-                    updated_at,
-                    input.id,
-                    input.project_id
+                    existing.start_frame,
+                    existing.end_frame,
+                    existing.label,
+                    existing.notes,
+                    existing.updated_at,
+                    existing.id,
+                    existing.project_id
                 ],
             )
             .map_err(|e| AppError::Database(format!("Failed to update annotation: {e}")))?;
-            Ok(())
-        })?;
-
-        Ok(Annotation {
-            id: existing.id,
-            project_id: existing.project_id,
-            category: existing.category,
-            subcategory: existing.subcategory,
-            label: new_label,
-            start_frame: new_start_frame,
-            end_frame: new_end_frame,
-            coder_id: existing.coder_id,
-            scheme_version: existing.scheme_version,
-            notes: new_notes,
-            tags: existing.tags,
-            clip_path: existing.clip_path,
-            created_at: existing.created_at,
-            updated_at,
+            if affected != 1 {
+                return Err(AppError::NotFound("Annotation disappeared during update".into()));
+            }
+            transaction.commit()?;
+            Ok(existing)
         })
     })
     .await
+}
+
+#[tauri::command]
+#[specta]
+pub async fn restore_annotation(
+    app: AppHandle,
+    project_path: String,
+    annotation: Annotation,
+) -> AppResult<Annotation> {
+    blocking::with(app, move |sqlite: &SqliteDb| {
+        let db_path = project_db_path(&project_path)?;
+        sqlite.with_conn_at(&db_path, |conn| {
+            restore_annotation_at(conn, &annotation)?;
+            Ok(annotation)
+        })
+    })
+    .await
+}
+
+fn restore_annotation_at(conn: &rusqlite::Connection, annotation: &Annotation) -> AppResult<()> {
+    conn.execute(
+        "INSERT INTO annotations (
+                    id, project_id, category, subcategory, label,
+                    start_frame, end_frame, coder_id, scheme_version,
+                    notes, tags, clip_path, created_at, updated_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+                 ON CONFLICT(id) DO UPDATE SET
+                    project_id = excluded.project_id,
+                    category = excluded.category,
+                    subcategory = excluded.subcategory,
+                    label = excluded.label,
+                    start_frame = excluded.start_frame,
+                    end_frame = excluded.end_frame,
+                    coder_id = excluded.coder_id,
+                    scheme_version = excluded.scheme_version,
+                    notes = excluded.notes,
+                    tags = excluded.tags,
+                    clip_path = excluded.clip_path,
+                    created_at = excluded.created_at,
+                    updated_at = excluded.updated_at",
+        params![
+            annotation.id,
+            annotation.project_id,
+            annotation.category,
+            annotation.subcategory,
+            annotation.label,
+            annotation.start_frame,
+            annotation.end_frame,
+            annotation.coder_id,
+            annotation.scheme_version,
+            annotation.notes,
+            serde_json::to_string(&annotation.tags)?,
+            annotation.clip_path,
+            annotation.created_at,
+            annotation.updated_at,
+        ],
+    )?;
+    Ok(())
 }
 
 /// Read, compare and replace in one transaction. Other annotation fields remain untouched.
@@ -385,15 +426,15 @@ mod tests {
 
 #[cfg(test)]
 mod retag_tests {
-    use super::retag_at;
-    use crate::models::{AnnotationTag, RetagAnnotation};
+    use super::{restore_annotation_at, retag_at};
+    use crate::models::{Annotation, AnnotationTag, RetagAnnotation};
     use rusqlite::Connection;
 
     fn database() -> Connection {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(
             "CREATE TABLE annotations (
-            id TEXT, project_id TEXT, category TEXT, subcategory TEXT, label TEXT,
+            id TEXT PRIMARY KEY, project_id TEXT, category TEXT, subcategory TEXT, label TEXT,
             start_frame INTEGER, end_frame INTEGER, coder_id TEXT, scheme_version TEXT,
             notes TEXT, tags TEXT, clip_path TEXT, created_at TEXT, updated_at TEXT
         ); INSERT INTO annotations VALUES ('a','p','Attack','Set play','Corner',100,200,
@@ -473,6 +514,74 @@ mod retag_tests {
         let result = retag_at(&conn, input(original())).unwrap();
         assert!(!result.changed);
         assert_eq!(result.annotation.updated_at, "updated");
+    }
+
+    #[test]
+    fn exact_restore_recovers_nulls_clip_and_timestamps_without_continuity_edits() {
+        let conn = database();
+        conn.execute(
+            "INSERT INTO annotations VALUES ('next','p','Attack',NULL,'Next',300,NULL,
+                'coder','v7',NULL,'[]',NULL,'next-created','next-updated')",
+            [],
+        )
+        .unwrap();
+        let snapshot = Annotation {
+            id: "a".into(),
+            project_id: "p".into(),
+            category: "Attack".into(),
+            subcategory: Some("Set play".into()),
+            label: "Corner".into(),
+            start_frame: 100,
+            end_frame: None,
+            coder_id: "coder".into(),
+            scheme_version: "v7".into(),
+            notes: None,
+            tags: vec!["aux".into()],
+            clip_path: Some("clip.mp4".into()),
+            created_at: "original-created".into(),
+            updated_at: "original-updated".into(),
+        };
+
+        conn.execute("DELETE FROM annotations WHERE id = 'a'", [])
+            .unwrap();
+        restore_annotation_at(&conn, &snapshot).unwrap();
+
+        let restored = conn
+            .query_row(
+                "SELECT end_frame, notes, tags, clip_path, created_at, updated_at
+                 FROM annotations WHERE id = 'a'",
+                [],
+                |row| {
+                    Ok((
+                        row.get::<_, Option<i64>>(0)?,
+                        row.get::<_, Option<String>>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, Option<String>>(3)?,
+                        row.get::<_, String>(4)?,
+                        row.get::<_, String>(5)?,
+                    ))
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            restored,
+            (
+                None,
+                None,
+                "[\"aux\"]".into(),
+                Some("clip.mp4".into()),
+                "original-created".into(),
+                "original-updated".into(),
+            )
+        );
+        let next_end: Option<i64> = conn
+            .query_row(
+                "SELECT end_frame FROM annotations WHERE id = 'next'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(next_end, None);
     }
 
     #[test]

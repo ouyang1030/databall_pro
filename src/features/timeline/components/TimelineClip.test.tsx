@@ -4,6 +4,7 @@ import { TimelineClip } from './TimelineClip'
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
 import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
 import { useProjectStore } from '@/shared/stores/projectStore'
+import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import type { Annotation } from '@/lib/bindings'
 
 // JSDOM doesn't implement pointer-capture; the methods need to exist for
@@ -55,12 +56,11 @@ describe('TimelineClip drag interactions', () => {
         name: 'Test',
       } as any,
     })
+    usePlaybackStore.getState().reset()
   })
 
   function renderClip(annotation: Annotation = baseAnnotation) {
-    return render(
-      <TimelineClip annotation={annotation} zoomLevel={20} fps={30} />
-    )
+    return render(<TimelineClip annotation={annotation} zoomLevel={20} />)
   }
 
   function getClip(label: string): HTMLElement {
@@ -137,6 +137,20 @@ describe('TimelineClip drag interactions', () => {
         notes: null,
       })
     )
+  })
+
+  it('positions a clip from variable-rate presentation timestamps', () => {
+    usePlaybackStore.getState().setFrameIndex({
+      fps: 25,
+      count: 4,
+      ptsMs: [0, 40, 100, 180],
+    })
+    renderClip({ ...baseAnnotation, startFrame: 1, endFrame: 3 })
+
+    expect(screen.getByTitle('(1–3)')).toHaveStyle({
+      left: '0.8px',
+      width: '2.8px',
+    })
   })
 
   it('resizes only the end frame when the right edge is dragged', () => {
@@ -286,7 +300,6 @@ describe('TimelineClip drag interactions', () => {
       <TimelineClip
         annotation={annotation}
         zoomLevel={20}
-        fps={30}
         groupingMode="category"
       />
     )
@@ -308,7 +321,6 @@ describe('TimelineClip drag interactions', () => {
       <TimelineClip
         annotation={annotation}
         zoomLevel={20}
-        fps={30}
         groupingMode="subcategory"
       />
     )

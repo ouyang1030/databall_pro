@@ -296,15 +296,23 @@ export function TelestrationPanel() {
   const {
     playbackPath,
     sourceDims: proxySourceDims,
+    sourceDurationMs: proxySourceDurationMs,
     generating: proxyGenerating,
     progress: proxyProgress,
     swapTarget: proxySwapTarget,
   } = useProxySource(persistenceProjectDir, selectedClip?.path ?? null)
   const sourceDimsRef = useRef<{ width: number; height: number } | null>(null)
+  /** The selected clip's real path. `commitCalibration` is a `useCallback` that
+   *  must not re-create on clip change, so it reads the path from here instead
+   *  of closing over it — and a ref, not a rebuilt string: clips can come from
+   *  any folder the user browses to (`useClipDiscovery`'s custom directory), so
+   *  `<projectDir>/clips/<name>` is simply wrong for those. */
+  const selectedClipPathRef = useRef<string | null>(null)
   /** The calibration the last live frame was drawn with, so a click is tested
    *  against the geometry that is on screen (see `currentHitTestContext`). */
   const lastDrawnCalibrationRef = useRef<FieldCalibration | null>(null)
   sourceDimsRef.current = proxySourceDims
+  selectedClipPathRef.current = selectedClip?.path ?? null
 
   // Per-frame PTS index for frame-accurate stepping. Built from the original
   // clip (stable identity; frame timing matches the CFR proxy), background-
@@ -529,9 +537,18 @@ export function TelestrationPanel() {
   // overlay) and live paused state (gates the inline calibration editor).
   const { videoSize, videoPaused } = useVideoElementInfo(videoEl)
 
+  // The clip's TRUE source resolution — the space the calibration homography
+  // and every detection bbox live in (`commands::proxy::ProxyStatus.source*`,
+  // `inference::video::resolve_decode_source`). `videoSize` is the <video>
+  // ELEMENT's size, which is the proxy's ~1080p whenever a 4K clip plays its
+  // proxy; using it as the source size scaled detections, the pitch overlay and
+  // the points written back into the calibration table by source/proxy.
+  // `videoSize` stays the right answer for element-level questions only.
+  const sourceVideoSize = proxySourceDims ?? videoSize
+
   const { prepareFrameAt, getFrameAt, getTrackAnchorAt, getTrackTrailAt } =
     useDetectionFrames(selectedClip?.path, {
-      sourceVideoSize: videoSize,
+      sourceVideoSize,
       projectId,
       videoId: selectedVideoId,
     })
@@ -564,7 +581,7 @@ export function TelestrationPanel() {
     followConfirmActive,
     showBoxes,
     showFieldLines,
-    sourceVideoSize: videoSize,
+    sourceVideoSize,
     getFrameAt,
     getTrackAnchorAt,
     getTrackTrailAt,
@@ -581,7 +598,7 @@ export function TelestrationPanel() {
       followConfirmActive,
       showBoxes,
       showFieldLines,
-      sourceVideoSize: videoSize,
+      sourceVideoSize,
       getFrameAt,
       getTrackAnchorAt,
       getTrackTrailAt,
@@ -598,7 +615,7 @@ export function TelestrationPanel() {
     followConfirmActive,
     showBoxes,
     showFieldLines,
-    videoSize,
+    sourceVideoSize,
     getFrameAt,
     getTrackAnchorAt,
     getTrackTrailAt,
@@ -788,7 +805,7 @@ export function TelestrationPanel() {
   // Editable only while paused with the field overlay on — "auto map 为主,
   // 手动拖点为辅". When `calibActive`, the canvas routes pointer events to the
   // calibration drag/place handlers instead of the (none-selected) VFX tools.
-  const calibEditing = showFieldLines && videoPaused && !!videoSize
+  const calibEditing = showFieldLines && videoPaused && !!sourceVideoSize
   const calibActive = calibEditing && selectedTool === 'none'
   // Active drag handle id, mirrored in a ref so the stable drawFrame / pointer
   // handlers read it without re-rendering.
@@ -867,9 +884,11 @@ export function TelestrationPanel() {
         // the live solve. Keep them only if filtering would leave < 4 points
         // (we still need a solvable set). On-screen points alone re-define the
         // pose well enough to drag.
-        const vidEl = overlayHandleRef.current?.video ?? null
-        const fw = vidEl?.videoWidth ?? 0
-        const fh = vidEl?.videoHeight ?? 0
+        // Source pixels, so the bounds are the SOURCE frame's — the element is
+        // showing a 1080p proxy on a 4K clip, and measuring against that
+        // discarded every saved point in the right/bottom half of the frame.
+        const fw = sourceDimsRef.current?.width ?? 0
+        const fh = sourceDimsRef.current?.height ?? 0
         const margin = 0.04
         const onScreen = (px: number, py: number) =>
           fw <= 0 ||
@@ -896,9 +915,8 @@ export function TelestrationPanel() {
         // the interior atlas landmarks through the inverse-H and keep the
         // ones that land *on screen* — those are the handles the user can
         // actually grab and nudge to lay down a corrected keyframe here.
-        const vid2 = overlayHandleRef.current?.video ?? null
-        const w = vid2?.videoWidth ?? 0
-        const h = vid2?.videoHeight ?? 0
+        const w = sourceDimsRef.current?.width ?? 0
+        const h = sourceDimsRef.current?.height ?? 0
         const inv = cal.inverseHomography as Mat3
         const margin = 0.04 // allow a little outside the frame for edge points
         for (const ref of FIELD_REFERENCES) {
@@ -1005,10 +1023,12 @@ export function TelestrationPanel() {
       // A manual correction may have pushed the overall confidence over the
       // bar → re-evaluate and auto-start AI tracking if so (decoupled from
       // clip entry; only fires once and never if already tracked).
+      const clipPath = selectedClipPathRef.current
+      if (!clipPath) return
       void maybeAutoStartAiTracking({
         projectId: project.id,
         videoId: vid,
-        videoPath: `${project.projectDir}/clips/${vid}`,
+        videoPath: clipPath,
       }).catch(error =>
         logger.warn('[calibration] AI tracking start failed', { error })
       )
@@ -1555,7 +1575,14 @@ export function TelestrationPanel() {
           sampleHoldClock(activeHoldClock, performance.now()).elapsedMs
         : drawVideo?.paused
           ? performance.now()
-          : currentMs
+          : // Presentation time, same as the hold branch above and as
+            // `presentationNowMs` below — NOT raw source time. Source time made
+            // this clock jump BACKWARDS the moment a hold finished, by the
+            // total inserted duration up to that point, so every looping effect
+            // (Shine, Man Marking's sweep, radar-orbit) visibly re-phased on
+            // leaving a freeze, and the preview's phase never matched the
+            // export's monotonic `presSec * 1000`.
+            sourceToPres(currentMs, holds)
       // Presentation-time "now" for entrance schedules (D3a). Export, a
       // playing hold and ordinary playback all resolve to a real presentation
       // timestamp, so one subtraction against the effect's appearance time
@@ -2145,8 +2172,8 @@ export function TelestrationPanel() {
     currentTarget: HTMLCanvasElement
   }): [number, number] => {
     const [nx, ny] = toNormalized(e)
-    const w = videoSize?.width ?? 1
-    const h = videoSize?.height ?? 1
+    const w = sourceVideoSize?.width ?? 1
+    const h = sourceVideoSize?.height ?? 1
     return [nx * w, ny * h]
   }
 
@@ -2156,12 +2183,12 @@ export function TelestrationPanel() {
   const hitTestCalibHandle = (
     e: React.PointerEvent<HTMLCanvasElement>
   ): string | null => {
-    if (!videoSize) return null
+    if (!sourceVideoSize) return null
     const rect = e.currentTarget.getBoundingClientRect()
     const px = e.clientX - rect.left
     const py = e.clientY - rect.top
-    const scaleX = rect.width / videoSize.width
-    const scaleY = rect.height / videoSize.height
+    const scaleX = rect.width / sourceVideoSize.width
+    const scaleY = rect.height / sourceVideoSize.height
     let best: string | null = null
     let bestDist = CALIB_HANDLE_HIT_CSS
     for (const [id, p] of Object.entries(
@@ -3397,7 +3424,6 @@ export function TelestrationPanel() {
     // back to its source time (frozen inside holds), while the Rust side
     // rebuilds the video track from the same hold list. No holds → both
     // collapse to the legacy 1:1 pipeline.
-    const clipHolds = normalizeHolds(exportModel.holds)
     const exportEffects = exportModel.effects
     const exportShowBoxes = drawStateRef.current.showBoxes
     const exportShowFieldLines = drawStateRef.current.showFieldLines
@@ -3405,7 +3431,22 @@ export function TelestrationPanel() {
       width: video.videoWidth,
       height: video.videoHeight,
     }
-    const sourceDurationSec = video.duration
+    // The ORIGINAL clip's duration, probed server-side. `video.duration` is the
+    // proxy's — a re-encode whose container duration can differ by a few frames
+    // — while the Rust side builds the plan against the original, so a short
+    // proxy made `overlay=shortest=1` cut the tail off the exported file.
+    const sourceDurationSec =
+      proxySourceDurationMs != null
+        ? proxySourceDurationMs / 1000
+        : video.duration
+    // Bound the hold set by the clip length ONCE, here: a stale row left behind
+    // by a re-trim must not stretch the export or shift the mapping, and every
+    // consumer downstream (the timeline, presToSource, the Rust segment plan,
+    // the entrance schedules) has to see the same set.
+    const clipHolds = normalizeHolds(
+      exportModel.holds,
+      sourceDurationSec * 1000
+    )
     const presentationSec =
       presentationDurationMs(sourceDurationSec * 1000, clipHolds) / 1000
     let exportCalibrationSeries: readonly CalibrationTrackSample[] =
@@ -4041,6 +4082,7 @@ export function TelestrationPanel() {
             projectId={projectId}
             videoId={selectedVideoId}
             videoEl={videoEl}
+            sourceDims={sourceVideoSize}
             onSaved={onManualCalibrationSaved}
           />
         ) : null}

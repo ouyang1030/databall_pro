@@ -11,6 +11,7 @@
  * - Duration polling to keep playbackStore in sync with growing HLS playlist
  */
 import { useEffect, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import Hls from 'hls.js'
 import { toast } from 'sonner'
 import i18n from '@/i18n/config'
@@ -114,11 +115,11 @@ async function attemptReconnect(interruptReason: string): Promise<void> {
       }
     }
 
-    useLiveStore
-      .getState()
-      .setError(
-        `Stream lost. Reconnection failed after ${MAX_RECONNECT_ATTEMPTS} attempts.`
-      )
+    useLiveStore.getState().setError(
+      i18n.t('video.live.reconnectFailed', {
+        attempts: MAX_RECONNECT_ATTEMPTS,
+      })
+    )
   } finally {
     reconnectInFlight = false
   }
@@ -129,6 +130,7 @@ interface LiveVideoPlayerProps extends React.VideoHTMLAttributes<HTMLVideoElemen
 }
 
 export function LiveVideoPlayer({ videoRef, ...props }: LiveVideoPlayerProps) {
+  const { t } = useTranslation()
   const hlsRef = useRef<Hls | null>(null)
   const [isAtLiveEdge, setIsAtLiveEdge] = useState(true)
 
@@ -227,7 +229,11 @@ export function LiveVideoPlayer({ videoRef, ...props }: LiveVideoPlayerProps) {
         case Hls.ErrorTypes.MEDIA_ERROR:
           if (mediaRecoveryAttempts >= MAX_MEDIA_RECOVERY) {
             logger.error('hls.js media recovery exhausted — surfacing error')
-            useLiveStore.getState().setError(`Playback error: ${data.details}`)
+            useLiveStore
+              .getState()
+              .setError(
+                i18n.t('video.live.playbackError', { message: data.details })
+              )
             break
           }
           mediaRecoveryAttempts += 1
@@ -237,7 +243,11 @@ export function LiveVideoPlayer({ videoRef, ...props }: LiveVideoPlayerProps) {
           hls.recoverMediaError()
           break
         default:
-          useLiveStore.getState().setError(`HLS fatal error: ${data.details}`)
+          useLiveStore
+            .getState()
+            .setError(
+              i18n.t('video.live.playbackError', { message: data.details })
+            )
       }
     })
 
@@ -390,9 +400,9 @@ export function LiveVideoPlayer({ videoRef, ...props }: LiveVideoPlayerProps) {
       {showConnecting && (
         <div style={overlayStyle}>
           <div style={{ fontSize: 32 }}>⏳</div>
-          <span style={{ fontSize: 14 }}>Connecting to stream...</span>
+          <span style={{ fontSize: 14 }}>{t('video.live.connecting')}</span>
           <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.5)' }}>
-            Waiting for FFmpeg to produce first HLS segment
+            {t('video.live.waitingForSegment')}
           </span>
         </div>
       )}
@@ -401,11 +411,12 @@ export function LiveVideoPlayer({ videoRef, ...props }: LiveVideoPlayerProps) {
       {showReconnecting && (
         <div style={overlayStyle}>
           <div style={{ fontSize: 32 }}>🔄</div>
-          <span style={{ fontSize: 14 }}>Reconnecting...</span>
+          <span style={{ fontSize: 14 }}>{t('video.live.reconnecting')}</span>
           <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.5)' }}>
-            Stream interrupted — attempt{' '}
-            {Math.min(reconnectAttempts, MAX_RECONNECT_ATTEMPTS)} of{' '}
-            {MAX_RECONNECT_ATTEMPTS}
+            {t('video.live.reconnectAttempt', {
+              current: Math.min(reconnectAttempts, MAX_RECONNECT_ATTEMPTS),
+              total: MAX_RECONNECT_ATTEMPTS,
+            })}
           </span>
         </div>
       )}
@@ -421,7 +432,7 @@ export function LiveVideoPlayer({ videoRef, ...props }: LiveVideoPlayerProps) {
             textAlign: 'center',
           }}
         >
-          {errorMessage || 'Connection lost'}
+          {errorMessage || t('video.live.connectionLost')}
         </div>
       )}
 
@@ -454,7 +465,7 @@ export function LiveVideoPlayer({ videoRef, ...props }: LiveVideoPlayerProps) {
               boxShadow: '0 0 6px #ef4444',
             }}
           />
-          <span>LIVE</span>
+          <span>{t('video.live.live')}</span>
         </div>
       )}
 
@@ -480,9 +491,9 @@ export function LiveVideoPlayer({ videoRef, ...props }: LiveVideoPlayerProps) {
             cursor: 'pointer',
             userSelect: 'none',
           }}
-          title="Jump to live edge"
+          title={t('video.live.jumpToLive')}
         >
-          ▶ LIVE
+          ▶ {t('video.live.live')}
         </button>
       )}
     </div>

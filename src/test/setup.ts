@@ -126,5 +126,13 @@ vi.mock('@/lib/tauri-bindings', () => ({
       .mockImplementation((path: string) =>
         Promise.resolve({ status: 'ok', data: path })
       ),
+    buildFrameIndex: vi.fn().mockResolvedValue({
+      status: 'ok',
+      data: { fps: 25, count: 0, ptsMs: [] },
+    }),
+    trimVideo: vi
+      .fn()
+      .mockResolvedValue({ status: 'ok', data: '/tmp/trimmed.mp4' }),
+    replaceFile: vi.fn().mockResolvedValue({ status: 'ok', data: null }),
   },
 }))

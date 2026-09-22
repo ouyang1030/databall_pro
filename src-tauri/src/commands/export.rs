@@ -1,6 +1,6 @@
 use crate::db::{DuckDb, SqliteDb};
 use crate::error::{AppError, AppResult};
-use crate::models::{Annotation, ProviderExportFile, ProviderExportKind};
+use crate::models::{provider_event_ordinal, Annotation, ProviderExportFile, ProviderExportKind};
 use crate::provider_export::{export_active_provider_data, is_databallpy_type};
 use crate::utils::path::{validate_parent_path, validate_path};
 use rusqlite::Connection;
@@ -41,7 +41,7 @@ pub struct ExportSyncParams {
 
 #[derive(Debug)]
 struct SyncedProviderEvent {
-    ordinal: i64,
+    ordinal: Option<i64>,
     canonical_event_id: String,
     event_type: String,
     sync_confidence: Option<f64>,
@@ -87,10 +87,11 @@ fn active_provider_events_by_frame(
     project_db.with_conn(|connection| {
         let mut statement = connection
             .prepare(
-                "SELECT event.frame_id, raw.ordinal, event.canonical_event_id,
-                        event.event_type, event.sync_confidence
+                "SELECT event.frame_id, raw.ordinal, event.source_event_id,
+                        event.canonical_event_id, event.event_type,
+                        event.sync_confidence
                    FROM provider_events AS event
-                   JOIN provider_raw_events AS raw
+                   LEFT JOIN provider_raw_events AS raw
                      ON raw.project_id = event.project_id
                     AND raw.dataset_id = event.dataset_id
                     AND raw.source_event_id = event.source_event_id
@@ -104,10 +105,13 @@ fn active_provider_events_by_frame(
                 Ok((
                     row.get::<_, i32>(0)?,
                     SyncedProviderEvent {
-                        ordinal: row.get(1)?,
-                        canonical_event_id: row.get(2)?,
-                        event_type: row.get(3)?,
-                        sync_confidence: row.get(4)?,
+                        ordinal: provider_event_ordinal(
+                            row.get::<_, Option<i64>>(1)?,
+                            &row.get::<_, String>(2)?,
+                        ),
+                        canonical_event_id: row.get(3)?,
+                        event_type: row.get(4)?,
+                        sync_confidence: row.get(5)?,
                     },
                 ))
             })
@@ -145,7 +149,7 @@ fn provider_event_cells(events: &[SyncedProviderEvent]) -> ProviderEventCells {
         .find(|event| is_databallpy_type(&event.event_type));
     ProviderEventCells {
         databallpy_event: (!databallpy_event.is_empty()).then_some(databallpy_event),
-        event_id: databallpy_link.map(|event| event.ordinal),
+        event_id: databallpy_link.and_then(|event| event.ordinal),
         sync_certainty: databallpy_link.and_then(|event| event.sync_confidence),
         databallpro_event: (!databallpro_event.is_empty()).then_some(databallpro_event),
         databallpro_event_ids: (!databallpro_event_ids.is_empty()).then_some(databallpro_event_ids),
@@ -1686,7 +1690,175 @@ mod tests {
         let px_idx = headers.iter().position(|h| h == "home_p1_X").unwrap();
         let val = &record[px_idx];
         assert_eq!(val, "10");
+
+        let source_idx = headers.iter().position(|h| h == "source").unwrap();
+        assert_eq!(&record[source_idx], "csv");
     }
+
+    #[test]
+    fn canonical_csv_fused_export_contains_databallpy_events_and_source_csv() {
+        let dir = tempdir().unwrap();
+        let sqlite_path = dir.path().join("project.sqlite");
+        let csv_path = dir.path().join("fused.csv");
+        let project_id = "csv-fused";
+        let sqlite = setup_sqlite(&sqlite_path);
+        let duck = DuckDb::new();
+        duck.connect(":memory:").unwrap();
+        duck.init_schema().unwrap();
+
+        sqlite
+            .with_conn(|connection| {
+                connection.execute(
+                    "INSERT INTO projects (id, name, video_path) VALUES (?, ?, ?)",
+                    [project_id, "CSV Fused", "/tmp/vid.mp4"],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+
+        let frame = TrackingFrame {
+            frame_id: 0,
+            timestamp: 0.0,
+            players: vec![PlayerPosition {
+                player_id: "1".into(),
+                team_id: "Home".into(),
+                side: Some(crate::models::TeamSide::Home),
+                x: 10.0,
+                y: 20.0,
+            }],
+            ball: Some(BallPosition {
+                x: 0.0,
+                y: 0.0,
+                z: None,
+            }),
+            attributes: HashMap::new(),
+        };
+        stage_csv_import(&duck, project_id, &[frame]);
+
+        duck.insert_provider_events(
+            project_id,
+            "csv-dataset",
+            &[RawProviderEvent {
+                source_event_id: "101".to_string(),
+                ordinal: 101,
+                period_id: 1,
+                period_time_ms: 0,
+                original_type: "pass".to_string(),
+                team_id: Some("Home".to_string()),
+                player_id: None,
+                raw_payload: "{}".to_string(),
+            }],
+            &[CanonicalProviderEvent {
+                canonical_event_id: "canon-101".to_string(),
+                source_event_id: "101".to_string(),
+                event_type: CanonicalEventType::Pass,
+                subtype: None,
+                period_id: 1,
+                period_time_ms: 0,
+                team_id: Some("Home".to_string()),
+                player_id: None,
+                opponent_id: None,
+                receiver_id: None,
+                start_x: Some(0.0),
+                start_y: Some(0.0),
+                end_x: None,
+                end_y: None,
+                outcome: Some(true),
+                facets_json: "{}".to_string(),
+                provenance_json: "{}".to_string(),
+                frame_id: Some(0),
+                sync_offset_ms: Some(0),
+                sync_method: Some("csv_direct".to_string()),
+                sync_confidence: Some(0.98),
+            }],
+        )
+        .unwrap();
+
+        let sync = ExportSyncParams {
+            sync_offset_ms: 0.0,
+            drift_rate: 1.0,
+            video_fps: 25.0,
+        };
+        sqlite
+            .with_conn(|connection| execute_export(&duck, connection, &csv_path, project_id, &sync))
+            .unwrap();
+
+        let mut reader = csv::Reader::from_path(&csv_path).unwrap();
+        let headers = reader.headers().unwrap().clone();
+        let records = reader.records().collect::<Result<Vec<_>, _>>().unwrap();
+        let record = &records[0];
+        let val = |name: &str| {
+            let index = headers.iter().position(|h| h == name).unwrap();
+            record.get(index).unwrap().to_string()
+        };
+
+        assert_eq!(val("source"), "csv");
+        assert_eq!(val("databallpy_event"), "pass");
+        assert_eq!(val("event_id"), "101");
+        assert_eq!(val("sync_certainty"), "0.98");
+    }
+
+    #[test]
+    fn legacy_canonical_csv_event_without_raw_row_recovers_its_event_id() {
+        let duck = DuckDb::new();
+        duck.connect(":memory:").unwrap();
+        duck.init_schema().unwrap();
+        stage_csv_import(
+            &duck,
+            "legacy-csv",
+            &[TrackingFrame {
+                frame_id: 0,
+                timestamp: 0.0,
+                players: vec![PlayerPosition {
+                    player_id: "1".into(),
+                    team_id: "Home".into(),
+                    side: Some(crate::models::TeamSide::Home),
+                    x: 0.0,
+                    y: 0.0,
+                }],
+                ball: None,
+                attributes: HashMap::new(),
+            }],
+        );
+        duck.insert_provider_events(
+            "legacy-csv",
+            "csv-dataset",
+            &[],
+            &[CanonicalProviderEvent {
+                canonical_event_id: "legacy-canonical".to_string(),
+                source_event_id: "csv-7".to_string(),
+                event_type: CanonicalEventType::Pass,
+                subtype: None,
+                period_id: 1,
+                period_time_ms: 0,
+                team_id: Some("Home".to_string()),
+                player_id: None,
+                opponent_id: None,
+                receiver_id: None,
+                start_x: None,
+                start_y: None,
+                end_x: None,
+                end_y: None,
+                outcome: Some(true),
+                facets_json: "{}".to_string(),
+                provenance_json: "{}".to_string(),
+                frame_id: Some(0),
+                sync_offset_ms: Some(0),
+                sync_method: Some("csv_direct".to_string()),
+                sync_confidence: Some(1.0),
+            }],
+        )
+        .unwrap();
+
+        let events = active_provider_events_by_frame(&duck, "legacy-csv")
+            .unwrap()
+            .unwrap();
+        let cells = provider_event_cells(events.get(&0).unwrap());
+        assert_eq!(cells.databallpy_event.as_deref(), Some("pass"));
+        assert_eq!(cells.event_id, Some(7));
+        assert_eq!(cells.sync_certainty, Some(1.0));
+    }
+
     #[test]
     fn test_export_fused_data_json() {
         // 1. Setup

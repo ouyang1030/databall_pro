@@ -41,6 +41,12 @@ pub struct ProxyStatus {
     /// so carpet/distance effects stay correct while a lower-res proxy plays.
     pub source_width: u32,
     pub source_height: u32,
+    /// The clip's true duration in milliseconds. A proxy is a re-encode, so its
+    /// container duration can differ from the original by a few frames; the
+    /// burn-in plan is built against the ORIGINAL, and taking the duration off
+    /// the playing (proxy) element made `overlay=shortest=1` clip the tail off
+    /// the exported file. `0.0` when the probe reported no duration.
+    pub source_duration_ms: f64,
     /// Absolute path to a ready, up-to-date proxy, or `null` if none exists yet.
     pub proxy_path: Option<String>,
     /// True when no fresh proxy exists — the frontend should kick off
@@ -105,6 +111,7 @@ pub async fn get_proxy_status(project_dir: String, video_path: String) -> AppRes
     Ok(ProxyStatus {
         source_width: probe.width as u32,
         source_height: probe.height as u32,
+        source_duration_ms: probe.duration_s * 1000.0,
         proxy_path: fresh.then(|| proxy.to_string_lossy().to_string()),
         // Only worth generating when the source is actually large.
         needs_generation: !fresh && !source_is_small,

@@ -1,3 +1,4 @@
+import i18n from '@/i18n/config'
 import { useState } from 'react'
 import { open as openDialog } from '@tauri-apps/plugin-dialog'
 import { toast } from 'sonner'
@@ -21,8 +22,6 @@ interface UseCreateProjectReturn {
 
 export function useCreateProject(): UseCreateProjectReturn {
   const [isCreating, setIsCreating] = useState(false)
-  const { setCurrentProject, addRecentProject, setNewProjectDialogOpen } =
-    useProjectStore()
 
   const selectVideoFile = async (): Promise<string | null> => {
     const result = await openDialog({
@@ -73,6 +72,12 @@ export function useCreateProject(): UseCreateProjectReturn {
         return null
       }
       const project = result.data
+      // Read actions off the store rather than subscribing to it: this hook is
+      // held by NewProjectDialog and NewLiveProjectDialog, both of which
+      // MainWindow keeps mounted, so a subscription would re-render two closed
+      // dialogs on every unrelated projectStore write.
+      const { setCurrentProject, addRecentProject, setNewProjectDialogOpen } =
+        useProjectStore.getState()
       setCurrentProject(project)
       addRecentProject(input.projectDir)
       setNewProjectDialogOpen(false)
@@ -97,9 +102,7 @@ export function useCreateProject(): UseCreateProjectReturn {
           logger.warn('Failed to import the selected code window layout', {
             error,
           })
-          toast.warning(
-            'Project created, but the selected layout could not be imported'
-          )
+          toast.warning(i18n.t('toast.project.layoutImportFailed'))
         }
       }
 
@@ -108,9 +111,7 @@ export function useCreateProject(): UseCreateProjectReturn {
         await useCodeWindowStore.getState().loadLayout(project.projectDir)
       } catch (error) {
         logger.warn('Failed to load the project code window layout', { error })
-        toast.warning(
-          'Project created, but its code window layout could not be loaded'
-        )
+        toast.warning(i18n.t('toast.project.createdLayoutLoadFailed'))
       }
 
       const { loadAnnotations, clearAnnotations } =
@@ -121,11 +122,13 @@ export function useCreateProject(): UseCreateProjectReturn {
       // Notify auxiliary windows (Code Window) so they can load this project
       emitProjectChanged({ projectDir: project.projectDir })
 
-      toast.success(`Project "${project.name}" created`)
+      toast.success(i18n.t('toast.project.created', { name: project.name }))
       return project
     } catch (error) {
       const message =
-        error instanceof Error ? error.message : 'Failed to create project'
+        error instanceof Error
+          ? error.message
+          : i18n.t('toast.project.createFailed')
       toast.error(message)
       return null
     } finally {

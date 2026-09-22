@@ -1,0 +1,35 @@
+id: no-side-boolean-collapse-ts
+snapshots:
+  ? |
+    const entry = { home: p.side === 'home', d: 1 }
+  : labels:
+    - source: 'home: p.side === ''home'''
+      style: primary
+      start: 16
+      end: 39
+    - source: p.side === 'home'
+      style: secondary
+      start: 22
+      end: 39
+  ? |
+    const isHome = player.side === 'home'
+  : labels:
+    - source: isHome = player.side === 'home'
+      style: primary
+      start: 6
+      end: 37
+    - source: player.side === 'home'
+      style: secondary
+      start: 15
+      end: 37
+  ? |
+    let isAway = p.side === 'away'
+  : labels:
+    - source: isAway = p.side === 'away'
+      style: primary
+      start: 4
+      end: 30
+    - source: p.side === 'away'
+      style: secondary
+      start: 13
+      end: 30

@@ -123,6 +123,11 @@ describe('marking', () => {
       expect(detectAttackingTeam(frame, null, null)).toBe('away')
     })
 
+    it('accepts the persisted ball_possession compatibility field', () => {
+      const frame = makeFrame([], null, { ball_possession: 'away' })
+      expect(detectAttackingTeam(frame, null, null)).toBe('away')
+    })
+
     it('handles numeric possession values', () => {
       const frame0 = makeFrame([], null, { team_possession: '0' })
       expect(detectAttackingTeam(frame0, null, null)).toBe('home')

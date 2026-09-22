@@ -25,6 +25,14 @@ Tauri windows run in separate JavaScript contexts — they cannot share React st
 | `cross:request-current-project` | Auxiliary windows → Main   | (none)                                   | Request active project fallback               |
 | `cross:language-changed`        | Any window → other windows | `{ language }`                           | Keep translated UI in sync                    |
 
+One cross-window event predates this module and still uses bare `emit`/`listen`
+rather than going through `cross-window-sync.ts`. It is listed here so the
+catalog is complete; new events do **not** follow its example.
+
+| Event Name      | Direction                | Payload     | Purpose                      | Why it is outside the module                                                |
+| --------------- | ------------------------ | ----------- | ---------------------------- | --------------------------------------------------------------------------- |
+| `theme-changed` | Main → auxiliary windows | `{ theme }` | Propagate the resolved theme | Predates the module; emitted from `ThemeProvider` before any project exists |
+
 ## API
 
 ### Playback and change notifications (fire and forget)

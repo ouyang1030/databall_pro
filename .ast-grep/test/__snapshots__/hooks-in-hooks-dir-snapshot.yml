@@ -1,0 +1,28 @@
+id: hooks-in-hooks-dir
+snapshots:
+  ? |
+    export const useLoader = async () => 1
+  : labels:
+    - source: export const useLoader = async () => 1
+      style: primary
+      start: 0
+      end: 38
+  ? |
+    export const useThing = () => 1
+  : labels:
+    - source: export const useThing = () => 1
+      style: primary
+      start: 0
+      end: 31
+  ? |
+    export function useSomething() {
+      return 1
+    }
+  : labels:
+    - source: |-
+        export function useSomething() {
+          return 1
+        }
+      style: primary
+      start: 0
+      end: 45

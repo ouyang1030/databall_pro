@@ -6,7 +6,6 @@ interface TimelineTrackProps {
   label: string
   annotations: Annotation[]
   zoomLevel: number
-  fps: number
   groupingMode: TimelineGroupingMode
   onClipDoubleClick?: (annotation: Annotation) => void
 }
@@ -14,7 +13,6 @@ interface TimelineTrackProps {
 export function TimelineTrack({
   annotations,
   zoomLevel,
-  fps,
   groupingMode,
   onClipDoubleClick,
 }: TimelineTrackProps) {
@@ -38,7 +36,6 @@ export function TimelineTrack({
           key={a.id}
           annotation={a}
           zoomLevel={zoomLevel}
-          fps={fps}
           groupingMode={groupingMode}
           onDoubleClick={onClipDoubleClick}
         />

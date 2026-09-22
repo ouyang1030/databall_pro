@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 use crate::commands::blocking;
-use crate::db::{DuckDb, SqliteDb};
+use crate::db::{commit_project_session, DuckDb, SqliteDb};
 use crate::error::{AppError, AppResult};
 use crate::models::{CreateProjectInput, Project};
 use crate::utils::path::{validate_parent_path, validate_path};
@@ -17,40 +17,120 @@ const PROJECT_MARKER: &str = ".research-project";
 
 use tauri::{AppHandle, Manager};
 
+const PROJECT_COLUMNS: &str = "SELECT id, name, video_path, scheme_path, sync_offset_ms,
+            COALESCE(drift_rate, 1.0), created_at, updated_at,
+            COALESCE(last_video_time, 0.0), COALESCE(last_zoom, 20.0),
+            author, description, keywords, COALESCE(tracking_epoch, 0.0)
+     FROM projects";
+
+/// The project id recorded in a directory's marker file, when it holds one.
+///
+/// `create_project` writes the new project's UUID into `.research-project`, so
+/// the marker is the authoritative answer to "which row in `projects` does this
+/// directory mean". That question used to have no answer: creating a project on
+/// top of an existing one inserted a SECOND row, and every read took whichever
+/// row SQLite happened to return first while every write hit both. The guard in
+/// `create_project_blocking` stops new databases from getting into that state;
+/// this resolves the ones already in it.
+///
+/// Returns `None` for a marker that is empty or not a UUID — directories from
+/// before the marker carried an id. Callers fall back to the oldest row.
+fn marker_project_id(project_dir: &Path) -> Option<String> {
+    let raw = fs::read_to_string(project_dir.join(PROJECT_MARKER)).ok()?;
+    let id = raw.trim();
+    Uuid::parse_str(id).ok()?;
+    Some(id.to_string())
+}
+
+/// Which `projects` row a command against this directory must read or write.
+///
+/// The marker's id when that row exists, else the oldest row — deterministic
+/// either way, which a bare `LIMIT 1` was not.
+fn target_project_id(
+    conn: &rusqlite::Connection,
+    project_dir: &Path,
+) -> rusqlite::Result<Option<String>> {
+    use rusqlite::OptionalExtension;
+
+    if let Some(id) = marker_project_id(project_dir) {
+        let exists: Option<String> = conn
+            .query_row("SELECT id FROM projects WHERE id = ?1", [&id], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        if exists.is_some() {
+            return Ok(exists);
+        }
+    }
+    conn.query_row(
+        "SELECT id FROM projects ORDER BY created_at, rowid LIMIT 1",
+        [],
+        |row| row.get(0),
+    )
+    .optional()
+}
+
+/// [`target_project_id`] for the write paths, where "no project row" is an
+/// error rather than something to fall back from.
+fn require_target_project_id(conn: &rusqlite::Connection, project_dir: &Path) -> AppResult<String> {
+    target_project_id(conn, project_dir)
+        .map_err(|e| AppError::Database(e.to_string()))?
+        .ok_or_else(|| AppError::Validation("Project has no metadata row".into()))
+}
+
+fn project_from_row(row: &rusqlite::Row, project_dir: &str) -> rusqlite::Result<Project> {
+    Ok(Project {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        video_path: row.get(2)?,
+        project_dir: project_dir.to_string(),
+        scheme_path: row.get(3)?,
+        sync_offset_ms: row.get(4)?,
+        drift_rate: row.get(5)?,
+        created_at: row.get(6)?,
+        updated_at: row.get(7)?,
+        last_video_time: row.get(8)?,
+        last_zoom: row.get(9)?,
+        author: row.get::<_, Option<String>>(10)?,
+        description: row.get::<_, Option<String>>(11)?,
+        keywords: row.get::<_, Option<String>>(12)?,
+        tracking_epoch: row.get(13)?,
+    })
+}
+
 /// Read the full Project record from the SQLite singleton, populating
 /// `project_dir` from the caller-provided path. Centralised because every
 /// project command (create/open/update_*) returns the same shape.
-fn load_project(sqlite: &SqliteDb, project_dir: &Path) -> AppResult<Project> {
+fn load_project_from_conn(conn: &rusqlite::Connection, project_dir: &Path) -> AppResult<Project> {
     let project_dir_str = project_dir.to_string_lossy().to_string();
+    let dir = project_dir.to_path_buf();
+    use rusqlite::OptionalExtension;
+
+    if let Some(id) =
+        target_project_id(conn, &dir).map_err(|e| AppError::Database(e.to_string()))?
+    {
+        let found = conn
+            .query_row(&format!("{PROJECT_COLUMNS} WHERE id = ?1"), [&id], |row| {
+                project_from_row(row, &project_dir_str)
+            })
+            .optional()
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        if let Some(project) = found {
+            return Ok(project);
+        }
+    }
+
+    conn.query_row(
+        &format!("{PROJECT_COLUMNS} ORDER BY created_at, rowid LIMIT 1"),
+        [],
+        |row| project_from_row(row, &project_dir_str),
+    )
+    .map_err(|e| AppError::Database(e.to_string()))
+}
+
+fn load_project(sqlite: &SqliteDb, project_dir: &Path) -> AppResult<Project> {
     sqlite.with_conn_at(project_dir.join("project.sqlite"), |conn| {
-        conn.query_row(
-            "SELECT id, name, video_path, scheme_path, sync_offset_ms,
-                    COALESCE(drift_rate, 1.0), created_at, updated_at,
-                    COALESCE(last_video_time, 0.0), COALESCE(last_zoom, 20.0),
-                    author, description, keywords, COALESCE(tracking_epoch, 0.0)
-             FROM projects LIMIT 1",
-            [],
-            |row| {
-                Ok(Project {
-                    id: row.get(0)?,
-                    name: row.get(1)?,
-                    video_path: row.get(2)?,
-                    project_dir: project_dir_str.clone(),
-                    scheme_path: row.get(3)?,
-                    sync_offset_ms: row.get(4)?,
-                    drift_rate: row.get(5)?,
-                    created_at: row.get(6)?,
-                    updated_at: row.get(7)?,
-                    last_video_time: row.get(8)?,
-                    last_zoom: row.get(9)?,
-                    author: row.get::<_, Option<String>>(10)?,
-                    description: row.get::<_, Option<String>>(11)?,
-                    keywords: row.get::<_, Option<String>>(12)?,
-                    tracking_epoch: row.get(13)?,
-                })
-            },
-        )
-        .map_err(|e| AppError::Database(e.to_string()))
+        load_project_from_conn(conn, project_dir)
     })
 }
 
@@ -97,6 +177,19 @@ fn create_project_blocking(
     // Validate video_path: must exist on disk and be canonicalisable.
     let video_path = validate_path(&input.video_path)?;
 
+    // Refuse to build a project on top of an existing one. Without this the
+    // command happily overwrote the marker and INSERTed a second row into the
+    // existing `projects` table, leaving two projects in one database: reads
+    // returned whichever row came first and the `update_project_*` commands
+    // wrote to both. Nothing surfaced — this call returns a Project assembled
+    // from `input`, so the UI looked fine until the next open.
+    if project_dir.join(PROJECT_MARKER).exists() {
+        return Err(AppError::Validation(format!(
+            "{} is already a project. Choose another location or open it instead.",
+            project_dir.display()
+        )));
+    }
+
     // Create project directory if it doesn't exist (parent is verified above).
     fs::create_dir_all(&project_dir)?;
 
@@ -112,15 +205,20 @@ fn create_project_blocking(
     // Code window layout is now managed entirely via code-window.json on the frontend.
     let scheme_dest: Option<String> = None;
 
-    // Connect the singleton to this project's SQLite file and run migrations.
+    // Build both databases off to the side. The currently open project stays
+    // connected until both candidates have migrated and the metadata row is
+    // durable.
+    let previous_sqlite = sqlite.connected_path()?;
+    let previous_duckdb = duckdb.connected_path()?;
     let sqlite_path = project_dir.join("project.sqlite");
-    sqlite.connect(&sqlite_path)?;
-    sqlite.init_schema()?;
+    let prepared_sqlite = SqliteDb::new();
+    prepared_sqlite.connect(&sqlite_path)?;
+    prepared_sqlite.init_schema()?;
 
     // Insert project metadata. Store the canonicalised video_path so future
     // opens compare cleanly across windows/sessions.
     let video_path_str = video_path.to_string_lossy().to_string();
-    sqlite.with_conn_at(&sqlite_path, |conn| {
+    prepared_sqlite.with_conn_at(&sqlite_path, |conn| {
         conn.execute(
             "INSERT INTO projects (id, name, video_path, scheme_path, sync_offset_ms, created_at, updated_at)
              VALUES (?1, ?2, ?3, ?4, 0, ?5, ?5)",
@@ -131,9 +229,18 @@ fn create_project_blocking(
 
     // Initialize DuckDB database (empty tables for tracking data)
     let duckdb_path = project_dir.join("project-tracking.duckdb");
-    // Use the managed state to connect and init
-    duckdb.connect(&duckdb_path)?;
-    duckdb.init_schema()?;
+    let prepared_duckdb = DuckDb::new();
+    prepared_duckdb.connect(&duckdb_path)?;
+    prepared_duckdb.init_schema()?;
+
+    commit_project_session(
+        sqlite,
+        duckdb,
+        previous_sqlite,
+        previous_duckdb,
+        Some(prepared_sqlite),
+        Some(prepared_duckdb),
+    )?;
 
     log::info!("Created project '{}' at {:?}", input.name, project_dir);
 
@@ -242,6 +349,12 @@ fn open_project_blocking(
         ));
     }
 
+    // Capture the old generation before preparing the candidates. The commit
+    // verifies it again, so concurrent open requests cannot overwrite each
+    // other with a stale pair.
+    let previous_sqlite = sqlite.connected_path()?;
+    let previous_duckdb = duckdb.connected_path()?;
+
     // Open SQLite database (singleton — `connect` is a no-op if a child
     // window already opened the same project).
     let sqlite_path = project_dir.join("project.sqlite");
@@ -250,22 +363,43 @@ fn open_project_blocking(
         return Err(AppError::FileNotFound("Project database not found".into()));
     }
 
-    log::info!("Opening SQLite connection...");
-    sqlite.connect(&sqlite_path)?;
-    log::info!("SQLite connection opened. Initializing schema...");
-    sqlite.init_schema()?;
-    log::info!("SQLite schema initialized.");
+    log::info!("Preparing SQLite connection...");
+    let prepared_sqlite = if previous_sqlite.as_deref() == Some(sqlite_path.as_path()) {
+        sqlite.init_schema()?;
+        None
+    } else {
+        let candidate = SqliteDb::new();
+        candidate.connect(&sqlite_path)?;
+        candidate.init_schema()?;
+        Some(candidate)
+    };
 
-    // Connect managed DuckDB
     let duckdb_path = project_dir.join("project-tracking.duckdb");
-    log::info!("Connecting to DuckDB at {:?}...", duckdb_path);
-    duckdb.connect(&duckdb_path)?;
-    duckdb.init_schema()?;
-    log::info!("DuckDB connected and initialized.");
+    log::info!("Preparing DuckDB connection at {:?}...", duckdb_path);
+    let prepared_duckdb = if previous_duckdb.as_deref() == Some(duckdb_path.as_path()) {
+        duckdb.init_schema()?;
+        None
+    } else {
+        let candidate = DuckDb::new();
+        candidate.connect(&duckdb_path)?;
+        candidate.init_schema()?;
+        Some(candidate)
+    };
 
-    // Load project metadata
-    log::info!("Loading project metadata from SQLite...");
-    let project = load_project(sqlite, &project_dir)?;
+    log::info!("Loading project metadata from candidate SQLite...");
+    let project = match prepared_sqlite.as_ref() {
+        Some(candidate) => load_project(candidate, &project_dir)?,
+        None => load_project(sqlite, &project_dir)?,
+    };
+
+    commit_project_session(
+        sqlite,
+        duckdb,
+        previous_sqlite,
+        previous_duckdb,
+        prepared_sqlite,
+        prepared_duckdb,
+    )?;
     log::info!("Metadata loaded for project: {}", project.name);
 
     Ok(project)
@@ -312,11 +446,16 @@ pub async fn update_project_video_path(
         let sqlite_path = project_dir.join("project.sqlite");
         let now = chrono_now();
 
-        // Update video path
-        sqlite.with_conn_at(&sqlite_path, |conn| {
+        // Update video path. Scoped to the directory's own row: an
+        // unqualified UPDATE rewrote every row, which in a database holding two
+        // projects relinked both of them at once.
+        let dir = project_dir.clone();
+        let video_path_param = new_video_path.clone();
+        sqlite.with_conn_at(&sqlite_path, move |conn| {
+            let id = require_target_project_id(conn, &dir)?;
             conn.execute(
-                "UPDATE projects SET video_path = ?1, updated_at = ?2",
-                rusqlite::params![new_video_path, now],
+                "UPDATE projects SET video_path = ?1, updated_at = ?2 WHERE id = ?3",
+                rusqlite::params![video_path_param, now, id],
             )?;
             Ok(())
         })?;
@@ -358,11 +497,14 @@ pub async fn update_project_sync_offset(
         let now = chrono_now();
         let drift = drift_rate.unwrap_or(1.0);
 
-        // Update sync offset and drift rate
-        sqlite.with_conn_at(&sqlite_path, |conn| {
+        // Update sync offset and drift rate (this directory's row only).
+        let dir = project_dir.clone();
+        sqlite.with_conn_at(&sqlite_path, move |conn| {
+            let id = require_target_project_id(conn, &dir)?;
             conn.execute(
-                "UPDATE projects SET sync_offset_ms = ?1, drift_rate = ?2, updated_at = ?3",
-                rusqlite::params![offset_ms, drift, now],
+                "UPDATE projects SET sync_offset_ms = ?1, drift_rate = ?2, updated_at = ?3
+                 WHERE id = ?4",
+                rusqlite::params![offset_ms, drift, now, id],
             )?;
             Ok(())
         })?;
@@ -398,10 +540,13 @@ pub async fn update_project_state(
         let sqlite_path = project_dir.join("project.sqlite");
 
         let now = chrono_now();
-        sqlite.with_conn_at(&sqlite_path, |conn| {
+        let dir = project_dir.clone();
+        sqlite.with_conn_at(&sqlite_path, move |conn| {
+            let id = require_target_project_id(conn, &dir)?;
             conn.execute(
-                "UPDATE projects SET last_video_time = ?1, last_zoom = ?2, updated_at = ?3",
-                rusqlite::params![video_time, zoom, now],
+                "UPDATE projects SET last_video_time = ?1, last_zoom = ?2, updated_at = ?3
+                 WHERE id = ?4",
+                rusqlite::params![video_time, zoom, now, id],
             )?;
             Ok(())
         })?;
@@ -426,10 +571,13 @@ pub async fn update_project_metadata(
         let sqlite_path = project_dir.join("project.sqlite");
 
         let now = chrono_now();
-        sqlite.with_conn_at(&sqlite_path, |conn| {
+        let dir = project_dir.clone();
+        sqlite.with_conn_at(&sqlite_path, move |conn| {
+            let id = require_target_project_id(conn, &dir)?;
             conn.execute(
-                "UPDATE projects SET author = ?1, description = ?2, keywords = ?3, updated_at = ?4",
-                rusqlite::params![author, description, keywords, now],
+                "UPDATE projects SET author = ?1, description = ?2, keywords = ?3, updated_at = ?4
+                 WHERE id = ?5",
+                rusqlite::params![author, description, keywords, now, id],
             )?;
             Ok(())
         })?;
@@ -498,5 +646,149 @@ mod tests {
         // Defaults provided by migrations:
         assert!((project.drift_rate - 1.0).abs() < 0.001);
         assert!((project.last_zoom - 20.0).abs() < 0.001);
+    }
+
+    /// Insert a `projects` row and return its id.
+    fn insert_project(db: &SqliteDb, id: &str, name: &str, created_at: &str) {
+        db.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO projects (id, name, video_path, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?4)",
+                rusqlite::params![id, name, "/tmp/video.mp4", created_at],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    fn project_count(db: &SqliteDb) -> i64 {
+        db.with_conn(|conn| {
+            Ok(conn
+                .query_row("SELECT COUNT(*) FROM projects", [], |row| row.get(0))
+                .unwrap())
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn creating_a_project_on_top_of_one_is_refused() {
+        // The regression that made this guard necessary: the command used to
+        // overwrite the marker and INSERT a second row, leaving two projects
+        // in one database with no way to reach one of them.
+        let parent = tempdir().unwrap();
+        let project_dir = parent.path().join("Final");
+        std::fs::create_dir_all(&project_dir).unwrap();
+        std::fs::write(project_dir.join(PROJECT_MARKER), Uuid::new_v4().to_string()).unwrap();
+
+        let sqlite_path = project_dir.join("project.sqlite");
+        let sqlite = setup_sqlite(&sqlite_path);
+        insert_project(&sqlite, "existing", "Final", "2023-01-01");
+
+        let video = parent.path().join("match.mp4");
+        std::fs::write(&video, b"not really a video").unwrap();
+
+        let duckdb = DuckDb::new();
+        let error = create_project_blocking(
+            &duckdb,
+            &sqlite,
+            CreateProjectInput {
+                name: "Final".into(),
+                project_dir: project_dir.to_string_lossy().to_string(),
+                video_path: video.to_string_lossy().to_string(),
+                scheme_path: None,
+            },
+        )
+        .unwrap_err();
+
+        assert!(
+            matches!(error, AppError::Validation(_)),
+            "expected a validation error, got {error:?}"
+        );
+        // The pre-existing database is untouched: still exactly one project.
+        assert_eq!(project_count(&sqlite), 1);
+    }
+
+    #[test]
+    fn load_project_picks_the_row_the_marker_names() {
+        // A database that already holds two rows (written before the guard
+        // above existed) must still resolve to ONE project, and it must be the
+        // one whose id the directory's marker carries — not whichever row
+        // SQLite happens to return first.
+        let dir = tempdir().unwrap();
+        let sqlite_path = dir.path().join("project.sqlite");
+        let db = setup_sqlite(&sqlite_path);
+
+        insert_project(&db, "older", "Older", "2023-01-01");
+        let wanted = Uuid::new_v4().to_string();
+        insert_project(&db, &wanted, "Newer", "2024-01-01");
+        std::fs::write(dir.path().join(PROJECT_MARKER), &wanted).unwrap();
+
+        let project = load_project(&db, dir.path()).unwrap();
+        assert_eq!(project.id, wanted);
+        assert_eq!(project.name, "Newer");
+    }
+
+    #[test]
+    fn load_project_falls_back_to_the_oldest_row_without_a_usable_marker() {
+        // Directories from before the marker carried a UUID: the fallback has
+        // to be deterministic, which a bare `LIMIT 1` was not.
+        let dir = tempdir().unwrap();
+        let sqlite_path = dir.path().join("project.sqlite");
+        let db = setup_sqlite(&sqlite_path);
+
+        insert_project(&db, "older", "Older", "2023-01-01");
+        insert_project(&db, "newer", "Newer", "2024-01-01");
+        std::fs::write(dir.path().join(PROJECT_MARKER), "").unwrap();
+
+        assert_eq!(load_project(&db, dir.path()).unwrap().id, "older");
+
+        // A marker naming a row that is not in this database behaves the same.
+        std::fs::write(dir.path().join(PROJECT_MARKER), Uuid::new_v4().to_string()).unwrap();
+        assert_eq!(load_project(&db, dir.path()).unwrap().id, "older");
+    }
+
+    #[test]
+    fn updates_touch_only_the_marked_row() {
+        // The unqualified `UPDATE projects SET ...` rewrote every row, so
+        // relinking a video in one project relinked the other one too.
+        let dir = tempdir().unwrap();
+        let sqlite_path = dir.path().join("project.sqlite");
+        let db = setup_sqlite(&sqlite_path);
+
+        insert_project(&db, "other", "Other", "2023-01-01");
+        let wanted = Uuid::new_v4().to_string();
+        insert_project(&db, &wanted, "Mine", "2024-01-01");
+        std::fs::write(dir.path().join(PROJECT_MARKER), &wanted).unwrap();
+
+        let project_dir = dir.path().to_path_buf();
+        db.with_conn_at(&sqlite_path, move |conn| {
+            let id = require_target_project_id(conn, &project_dir)?;
+            conn.execute(
+                "UPDATE projects SET video_path = ?1, updated_at = ?2 WHERE id = ?3",
+                rusqlite::params!["/tmp/relinked.mp4", "2024-06-01", id],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+        let untouched: String = db
+            .with_conn(|conn| {
+                Ok(conn
+                    .query_row(
+                        "SELECT video_path FROM projects WHERE id = ?1",
+                        ["other"],
+                        |row| row.get(0),
+                    )
+                    .unwrap())
+            })
+            .unwrap();
+        assert_eq!(
+            untouched, "/tmp/video.mp4",
+            "the other project's video path must not move"
+        );
+        assert_eq!(
+            load_project(&db, dir.path()).unwrap().video_path,
+            "/tmp/relinked.mp4"
+        );
     }
 }

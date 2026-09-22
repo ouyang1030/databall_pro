@@ -23,9 +23,7 @@ vi.mock('@/features/codewindow/components/CodeWindowPanel', () => ({
 const persisted: AppPreferences = {
   theme: 'dark',
   pitch_appearance: 'schematic',
-  quick_pane_shortcut: null,
   language: null,
-  check_for_updates: true,
   last_project_path: null,
 }
 

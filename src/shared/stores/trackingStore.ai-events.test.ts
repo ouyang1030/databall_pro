@@ -36,6 +36,7 @@ vi.mock('@/shared/types', () => ({
 }))
 
 import { useTrackingStore } from './trackingStore'
+import { useProjectStore } from './projectStore'
 
 const request = {
   projectId: 'project-a',
@@ -56,6 +57,13 @@ beforeEach(() => {
   mocks.handlers.clear()
   mocks.order.length = 0
   mocks.failListenName = null
+  useProjectStore.setState({
+    currentProject: {
+      id: request.projectId,
+      projectDir: '/project',
+    } as any,
+    projectEpoch: 0,
+  })
   useTrackingStore.setState(state => ({
     aiTracking: {
       ...state.aiTracking,

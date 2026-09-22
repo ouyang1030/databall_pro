@@ -198,8 +198,7 @@ export function VideoExportDialog({
             ann.id,
             ann.category,
             ann.startFrame,
-            ann.endFrame ?? ann.startFrame,
-            fps
+            ann.endFrame ?? ann.startFrame
           )
 
           if (path) {

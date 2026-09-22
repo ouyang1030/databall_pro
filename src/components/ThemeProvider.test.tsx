@@ -17,9 +17,7 @@ vi.mock('@tauri-apps/api/window', () => ({
 const persisted: AppPreferences = {
   theme: 'dark',
   pitch_appearance: 'schematic',
-  quick_pane_shortcut: 'CommandOrControl+Shift+.',
   language: 'fr',
-  check_for_updates: true,
   last_project_path: '/matches/final',
 }
 

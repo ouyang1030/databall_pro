@@ -45,18 +45,6 @@ async sendNativeNotification(title: string, body: string | null) : Promise<Resul
 }
 },
 /**
- * Dismisses the quick pane window.
- * On macOS, resigns key window status before hiding to avoid activating main window.
- */
-async dismissQuickPane() : Promise<Result<null, string>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("dismiss_quick_pane") };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-/**
  * Create a new research project
  * 
  * Creates folder structure, initializes databases, and stores project metadata.
@@ -169,6 +157,14 @@ async getProjectAnnotations(projectPath: string, projectId: string) : Promise<Re
 async updateAnnotation(projectPath: string, input: UpdateAnnotation) : Promise<Result<Annotation, AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("update_annotation", { projectPath, input }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async restoreAnnotation(projectPath: string, annotation: Annotation) : Promise<Result<Annotation, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("restore_annotation", { projectPath, annotation }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -350,8 +346,8 @@ async trimVideo(inputPath: string, startTime: number, endTime: number, outputPat
 /**
  * Replace a file with another file
  * 
- * Removes the original destination file and moves the source file to replace it.
- * Used for overwriting original video with trimmed version.
+ * Publishes a staged copy atomically, then removes the temporary source.
+ * Used for overwriting the original video with a trimmed version.
  */
 async replaceFile(sourcePath: string, destPath: string) : Promise<Result<null, AppError>> {
     try {
@@ -364,12 +360,12 @@ async replaceFile(sourcePath: string, destPath: string) : Promise<Result<null, A
 /**
  * Auto-clip a video segment for an annotation
  * 
- * Creates a video clip from start_frame to end_frame and saves to project clips folder.
+ * Creates a video clip from source timestamps and saves to project clips folder.
  * Returns the path to the created clip.
  */
-async autoClipAnnotation(projectPath: string, videoPath: string, annotationId: string, category: string, startFrame: number, endFrame: number, fps: number) : Promise<Result<string, AppError>> {
+async autoClipAnnotation(projectPath: string, videoPath: string, annotationId: string, category: string, startTime: number, endTime: number) : Promise<Result<string, AppError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("auto_clip_annotation", { projectPath, videoPath, annotationId, category, startFrame, endFrame, fps }) };
+    return { status: "ok", data: await TAURI_INVOKE("auto_clip_annotation", { projectPath, videoPath, annotationId, category, startTime, endTime }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1027,22 +1023,10 @@ export type AppPreferences = { theme: string;
  */
 pitch_appearance?: string; 
 /**
- * Global shortcut for quick pane (e.g., "CommandOrControl+Shift+.")
- * If None, uses the default shortcut
- */
-quick_pane_shortcut: string | null; 
-/**
  * User's preferred language (e.g., "en", "es", "de")
  * If None, uses system locale detection
  */
 language: string | null; 
-/**
- * Whether to check for updates on app launch
- * Defaults to true
- * Whether to check for updates on app launch
- * Defaults to true
- */
-check_for_updates?: boolean; 
 /**
  * Path to the last opened project (for auto-restore)
  */
@@ -1298,6 +1282,14 @@ export type ProxyStatus = {
  */
 sourceWidth: number; sourceHeight: number; 
 /**
+ * The clip's true duration in milliseconds. A proxy is a re-encode, so its
+ * container duration can differ from the original by a few frames; the
+ * burn-in plan is built against the ORIGINAL, and taking the duration off
+ * the playing (proxy) element made `overlay=shortest=1` clip the tail off
+ * the exported file. `0.0` when the probe reported no duration.
+ */
+sourceDurationMs: number;
+/**
  * Absolute path to a ready, up-to-date proxy, or `null` if none exists yet.
  */
 proxyPath: string | null; 
@@ -1311,7 +1303,7 @@ needsGeneration: boolean;
  * help (long edge ≤ cap) — the frontend just plays the original.
  */
 sourceIsSmall: boolean }
-export type QueuedJob = { jobId: string; projectId: string; videoId: string; videoPath: string; calibrationId: string; frameSkip: number; windowLabel: string; queuedAt: string; status: JobStatus }
+export type QueuedJob = { jobId: string; projectId: string; videoId: string; videoPath: string; databasePath: string; calibrationId: string; frameSkip: number; windowLabel: string; queuedAt: string; status: JobStatus }
 export type RetagAnnotation = { id: string; projectId: string; expectedTag: AnnotationTag; tag: AnnotationTag }
 export type RetagAnnotationResult = { annotation: Annotation; previousTag: AnnotationTag; changed: boolean }
 /**
@@ -1344,7 +1336,7 @@ seekMs: number; kind: ReviewKind;
  * Lowest `max(confidence, manual influence)` in the span, 0..1.
  */
 worstScore: number }
-export type StartAITrackingRequest = { jobId: string; projectId: string; videoId: string; videoPath: string; calibrationId: string; frameSkip: number }
+export type StartAITrackingRequest = { jobId: string; projectId: string; projectPath: string; videoId: string; videoPath: string; calibrationId: string; frameSkip: number }
 export type StoredVfxEffect = { id: string; 
 /**
  * Discriminator copied from the payload for cheap filtering / debug

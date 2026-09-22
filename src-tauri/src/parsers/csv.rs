@@ -12,11 +12,26 @@ use std::fs::File;
 use std::path::Path;
 
 /// Metadata for a column in the CSV
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct ColumnInfo {
     team_id: String,   // "Home", "Away", or "Ball"
     player_id: String, // "1", "2"..., or "ball"
     component: String, // "x", "y", "z"
+    name: String,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum TimestampKind {
+    Seconds,
+    Milliseconds,
+    DateTime,
+    Timedelta,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct TimestampColumn {
+    index: usize,
+    kind: TimestampKind,
 }
 
 /// Frame intervals a filename may declare, in seconds. A CSV without a usable
@@ -44,10 +59,62 @@ fn declared_frame_interval_sec(path: &Path) -> AppResult<Option<f64>> {
 fn missing_cadence_error(path: &Path) -> AppError {
     AppError::Validation(format!(
         "CSV {} has no parsable timestamp column, so its frame cadence is unknown. \
-         Add a `datetime`, `timestamp` or `time` column, or name the file with \
-         `10fps`/`25fps` to declare the cadence.",
+         Add a supported time column (`datetime`, `timestamp`, `time`, \
+         `timestamp_ms`, `period_time_ms`, or `gametime_td`), or name the file \
+         with `10fps`/`25fps` to declare the cadence.",
         path.display()
     ))
+}
+
+fn column_info(name: &str) -> Option<ColumnInfo> {
+    let lower = name.trim().to_lowercase();
+    let parts = lower.split('_').collect::<Vec<_>>();
+    let component = parts.last()?.to_string();
+    if parts.first() == Some(&"ball") && matches!(component.as_str(), "x" | "y" | "z") {
+        return Some(ColumnInfo {
+            team_id: "Ball".to_string(),
+            player_id: "ball".to_string(),
+            component,
+            name: name.to_string(),
+        });
+    }
+    if parts.len() < 3 || !matches!(component.as_str(), "x" | "y") {
+        return None;
+    }
+    let team_id = match parts[0] {
+        "home" => "Home",
+        "away" => "Away",
+        _ => return None,
+    };
+    Some(ColumnInfo {
+        team_id: team_id.to_string(),
+        player_id: format!("{team_id}_{}", parts[1]),
+        component,
+        name: name.to_string(),
+    })
+}
+
+/// Player identities declared by a wide CSV header. Preflight needs only the
+/// header; reading every tracking row here made its memory and latency scale
+/// with the full match before the user had even confirmed the import.
+pub fn csv_player_columns(path: &Path) -> AppResult<Vec<(String, String)>> {
+    let file = File::open(path)?;
+    let mut reader = csv::ReaderBuilder::new()
+        .has_headers(true)
+        .flexible(true)
+        .from_reader(file);
+    let headers = reader
+        .headers()
+        .map_err(|error| AppError::InvalidFormat(error.to_string()))?;
+    let mut players = headers
+        .iter()
+        .filter_map(column_info)
+        .filter(|column| column.team_id != "Ball")
+        .map(|column| (column.player_id, column.team_id))
+        .collect::<Vec<_>>();
+    players.sort();
+    players.dedup();
+    Ok(players)
 }
 
 /// Lightweight metadata extracted from a CSV header and a handful of data rows
@@ -60,67 +127,97 @@ pub struct CsvPreflight {
     pub inferred_frame_rate: Option<f64>,
 }
 
-/// Parse a timestamp string or number to milliseconds.
-/// Supports:
-/// - `gametime_td` / pandas timedelta: e.g. `0 days 00:00:00.040000`, `00:00:00.040`, `01:20:00.040`
-/// - Milliseconds or seconds numbers: `40`, `40.0`, `1700000000000`
-/// - ISO datetime strings: `2023-11-11 19:00:09.040000+01:00`
-fn parse_timestamp_to_ms(value: &str) -> Option<i64> {
+fn timestamp_column(headers: &csv::StringRecord) -> Option<TimestampColumn> {
+    [
+        ("datetime", TimestampKind::DateTime),
+        ("timestamp_ms", TimestampKind::Milliseconds),
+        ("period_time_ms", TimestampKind::Milliseconds),
+        ("timestamp", TimestampKind::Seconds),
+        ("time", TimestampKind::Seconds),
+        ("gametime_td", TimestampKind::Timedelta),
+    ]
+    .into_iter()
+    .find_map(|(name, kind)| {
+        headers
+            .iter()
+            .position(|header| header.trim().eq_ignore_ascii_case(name))
+            .map(|index| TimestampColumn { index, kind })
+    })
+}
+
+fn checked_round_to_i64(value: f64) -> Option<i64> {
+    if !value.is_finite() || value < i64::MIN as f64 || value > i64::MAX as f64 {
+        return None;
+    }
+    Some(value.round() as i64)
+}
+
+fn parse_datetime_to_ms(value: &str) -> Option<i64> {
+    use chrono::DateTime;
+    DateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S%.f%:z")
+        .or_else(|_| DateTime::parse_from_rfc3339(value))
+        .ok()
+        .map(|value| value.timestamp_millis())
+}
+
+fn parse_timedelta_to_ms(value: &str) -> Option<i64> {
+    let (days, clock) = if let Some((days, clock)) = value.split_once(" days ") {
+        (days.trim().parse::<i64>().ok()?, clock)
+    } else if let Some((days, clock)) = value.split_once(" day ") {
+        (days.trim().parse::<i64>().ok()?, clock)
+    } else {
+        (0, value)
+    };
+    if days < 0 {
+        return None;
+    }
+    let mut parts = clock.split(':');
+    let hours = parts.next()?.trim().parse::<i64>().ok()?;
+    let minutes = parts.next()?.trim().parse::<i64>().ok()?;
+    let seconds = parts.next()?.trim().parse::<f64>().ok()?;
+    if parts.next().is_some()
+        || hours < 0
+        || !(0..60).contains(&minutes)
+        || !seconds.is_finite()
+        || !(0.0..60.0).contains(&seconds)
+    {
+        return None;
+    }
+    let second_ms = checked_round_to_i64(seconds * 1_000.0)?;
+    days.checked_mul(86_400_000)?
+        .checked_add(hours.checked_mul(3_600_000)?)?
+        .checked_add(minutes.checked_mul(60_000)?)?
+        .checked_add(second_ms)
+}
+
+/// Parse a timestamp according to the selected column's declared unit.
+/// Column names, rather than value magnitude, define whether a number is in
+/// seconds or milliseconds so preflight and import cannot disagree.
+fn parse_timestamp_to_ms(value: &str, kind: TimestampKind) -> Option<i64> {
     let trimmed = value.trim();
     if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("nan") {
         return None;
     }
-
-    // 1. Try parsing plain numeric value (ms or sec)
-    if let Ok(num) = trimmed.parse::<f64>() {
-        if num > 1_000_000_000_000.0 {
-            // Unix timestamp in ms
-            return Some(num.round() as i64);
-        } else if num > 1_000_000_000.0 {
-            // Unix timestamp in seconds
-            return Some((num * 1000.0).round() as i64);
-        } else if (0.0..1_000_000.0).contains(&num) {
-            // Relative seconds or ms offset
-            // If it has decimals or is < 1000, treat as seconds
-            if num < 1000.0 || trimmed.contains('.') {
-                return Some((num * 1000.0).round() as i64);
-            } else {
-                return Some(num.round() as i64);
-            }
-        }
+    match kind {
+        TimestampKind::Milliseconds => trimmed.parse::<f64>().ok().and_then(checked_round_to_i64),
+        TimestampKind::Seconds => trimmed
+            .parse::<f64>()
+            .ok()
+            .and_then(|seconds| checked_round_to_i64(seconds * 1_000.0))
+            .or_else(|| parse_datetime_to_ms(trimmed)),
+        TimestampKind::DateTime => parse_datetime_to_ms(trimmed).or_else(|| {
+            trimmed
+                .parse::<f64>()
+                .ok()
+                .and_then(|seconds| checked_round_to_i64(seconds * 1_000.0))
+        }),
+        TimestampKind::Timedelta => parse_timedelta_to_ms(trimmed).or_else(|| {
+            trimmed
+                .parse::<f64>()
+                .ok()
+                .and_then(|seconds| checked_round_to_i64(seconds * 1_000.0))
+        }),
     }
-
-    // 2. Try clock/timedelta format: e.g. "0 days 00:00:00.040000" or "00:00:00.040"
-    let clock_part = if let Some(idx) = trimmed.find("day") {
-        let after = &trimmed[idx + 3..];
-        let after = after.strip_prefix('s').unwrap_or(after);
-        after.trim()
-    } else {
-        trimmed
-    };
-
-    let mut parts = clock_part.splitn(3, ':');
-    if let (Some(h_str), Some(m_str), Some(s_str)) = (parts.next(), parts.next(), parts.next()) {
-        if let (Ok(hours), Ok(minutes), Ok(seconds_f)) = (
-            h_str.trim().parse::<i64>(),
-            m_str.trim().parse::<i64>(),
-            s_str.trim().parse::<f64>(),
-        ) {
-            return Some(
-                hours * 3_600_000 + minutes * 60_000 + (seconds_f * 1_000.0).round() as i64,
-            );
-        }
-    }
-
-    // 3. Try ISO datetime parse
-    use chrono::DateTime;
-    if let Ok(dt) = DateTime::parse_from_str(trimmed, "%Y-%m-%d %H:%M:%S%.f%:z")
-        .or_else(|_| DateTime::parse_from_rfc3339(trimmed))
-    {
-        return Some(dt.timestamp_millis());
-    }
-
-    None
 }
 
 /// Read only the CSV header and up to 100 data rows to detect:
@@ -153,50 +250,36 @@ pub fn probe_csv_preflight(path: &Path) -> CsvPreflight {
         None
     };
 
-    // Candidate timestamp column names in priority order
-    let candidate_cols = [
-        "datetime",
-        "timestamp_ms",
-        "period_time_ms",
-        "timestamp",
-        "time",
-        "gametime_td",
-    ];
-
     let mut inferred_frame_rate = None;
-
-    for col_name in candidate_cols {
-        if let Some(idx) = headers
-            .iter()
-            .position(|h| h.trim().eq_ignore_ascii_case(col_name))
-        {
-            let Ok(file) = File::open(path) else { continue };
-            let mut rdr = csv::ReaderBuilder::new()
-                .has_headers(true)
-                .flexible(true)
-                .from_reader(file);
-            let mut timestamps_ms = Vec::new();
-            for result in rdr.records().take(100) {
-                let Ok(record) = result else { break };
-                if let Some(value) = record.get(idx) {
-                    if let Some(ms) = parse_timestamp_to_ms(value) {
-                        timestamps_ms.push(ms);
-                    }
-                }
-            }
-            if timestamps_ms.len() >= 2 {
-                let min_delta = timestamps_ms
-                    .windows(2)
-                    .map(|pair| (pair[1] - pair[0]).abs())
-                    .filter(|delta| *delta > 0)
-                    .min();
-                if let Some(delta) = min_delta {
-                    if delta > 0 {
-                        inferred_frame_rate = Some(1_000.0 / delta as f64);
-                        break;
-                    }
-                }
-            }
+    if let Some(timestamp) = timestamp_column(&headers) {
+        let Ok(file) = File::open(path) else {
+            return CsvPreflight {
+                source_hint,
+                inferred_frame_rate,
+            };
+        };
+        let mut rdr = csv::ReaderBuilder::new()
+            .has_headers(true)
+            .flexible(true)
+            .from_reader(file);
+        let timestamps_ms = rdr
+            .records()
+            .take(100)
+            .filter_map(Result::ok)
+            .filter_map(|record| {
+                record
+                    .get(timestamp.index)
+                    .and_then(|value| parse_timestamp_to_ms(value, timestamp.kind))
+            })
+            .collect::<Vec<_>>();
+        if timestamps_ms.len() >= 2 {
+            inferred_frame_rate = timestamps_ms
+                .windows(2)
+                .filter_map(|pair| pair[1].checked_sub(pair[0]))
+                .filter_map(i64::checked_abs)
+                .filter(|delta| *delta > 0)
+                .min()
+                .map(|delta| 1_000.0 / delta as f64);
         }
     }
 
@@ -215,8 +298,10 @@ pub fn probe_csv_preflight(path: &Path) -> CsvPreflight {
     }
 }
 
-pub fn parse_csv_tracking(path: impl AsRef<Path>) -> AppResult<Vec<TrackingFrame>> {
-    let path = path.as_ref();
+fn visit_csv_tracking<F>(path: &Path, mut visit: F) -> AppResult<()>
+where
+    F: FnMut(TrackingFrame) -> AppResult<()>,
+{
     let declared_interval_sec = declared_frame_interval_sec(path)?;
     let file =
         File::open(path).map_err(|e| AppError::Internal(format!("Failed to open file: {}", e)))?;
@@ -233,7 +318,7 @@ pub fn parse_csv_tracking(path: impl AsRef<Path>) -> AppResult<Vec<TrackingFrame
 
     let mut col_map: HashMap<usize, ColumnInfo> = HashMap::new();
     let mut idx_frame = None;
-    let mut idx_time = None; // datetime or time column
+    let timestamp = timestamp_column(&headers);
 
     let mut attr_cols: Vec<(usize, String)> = Vec::new();
 
@@ -246,73 +331,16 @@ pub fn parse_csv_tracking(path: impl AsRef<Path>) -> AppResult<Vec<TrackingFrame
             continue;
         }
 
-        // Timestamp (datetime or time)
-        if lower == "datetime" || lower == "timestamp" || lower == "time" {
-            idx_time = Some(i);
-            // We also keep datetime as an attribute if it's the source of truth,
-            // but usually we don't duplicate.
-            // User request: "don't lose columns".
-            // So we SHOULD allow it in attributes too?
-            // Let's keep it out of attributes if it's strictly the timestamp column,
-            // unless users explicitly want it.
-            // For now, simpler to exclude "timestamp" from attributes to avoid redundancy.
-            // But user mentioned 'datetime' in the list.
-            // If we parse 'datetime' into 'timestamp' (float), we lose the string.
-            // So let's ADD it to attr_cols too if we want to preserve exact string.
+        // Preserve the selected timestamp's original representation as an
+        // attribute while also parsing it into the normalized frame clock.
+        if timestamp.is_some_and(|timestamp| timestamp.index == i) {
             attr_cols.push((i, col_name.to_string()));
             continue;
         }
 
-        // Parse column name: home_1_x, ball_x, etc.
-        let parts: Vec<&str> = lower.split('_').collect();
-
-        // Ball: ball_x, ball_y, ball_z
-        if parts[0] == "ball" && parts.len() >= 2 {
-            let component = parts.last().unwrap().to_string(); // x, y, z
-            if component == "x" || component == "y" || component == "z" {
-                col_map.insert(
-                    i,
-                    ColumnInfo {
-                        team_id: "Ball".to_string(),
-                        player_id: "ball".to_string(),
-                        component,
-                    },
-                );
-                continue;
-            }
-        }
-
-        // Players: home_1_x, away_10_y
-        // Expected structure: {team}_{id}_{component}
-        if parts.len() >= 3 {
-            let component = parts.last().unwrap().to_string();
-
-            // Only care about position columns for TrackingFrame.players
-            if component == "x" || component == "y" {
-                let team_str = parts[0];
-                let team_id = if team_str == "home" {
-                    "Home".to_string()
-                } else if team_str == "away" {
-                    "Away".to_string()
-                } else {
-                    // Unknown prefix -> Attribute
-                    attr_cols.push((i, col_name.to_string()));
-                    continue;
-                };
-
-                let raw_id = parts[1];
-                let player_id = format!("{}_{}", team_id, raw_id);
-
-                col_map.insert(
-                    i,
-                    ColumnInfo {
-                        team_id,
-                        player_id,
-                        component,
-                    },
-                );
-                continue;
-            }
+        if let Some(info) = column_info(col_name) {
+            col_map.insert(i, info);
+            continue;
         }
 
         // If not matched above, it is an attribute
@@ -323,12 +351,18 @@ pub fn parse_csv_tracking(path: impl AsRef<Path>) -> AppResult<Vec<TrackingFrame
     // idx_time is optional, default to 0.0 or calculated
 
     // 2. Parse Rows
-    let mut frames = Vec::new();
+    let mut total_rows = 0_usize;
+    let mut emitted_rows = 0_usize;
+    let mut duplicates = 0_usize;
+    let mut saw_frame_zero = false;
+    let mut previous_frame_id = None;
+    let mut previous_timestamp = None;
 
     // Check reasonable sampling rate if needed, or just store all.
     // User mentioned 25Hz or 10Hz. We just read what's there.
 
     for (row_index, result) in rdr.records().enumerate() {
+        total_rows += 1;
         let record = result.map_err(|e| AppError::Internal(e.to_string()))?;
 
         // Parse Frame ID. A malformed frame number used to become 0 silently.
@@ -343,35 +377,21 @@ pub fn parse_csv_tracking(path: impl AsRef<Path>) -> AppResult<Vec<TrackingFrame
                 row_index + 2
             ))
         })?;
+        saw_frame_zero |= frame_id == 0;
 
         // Parse Timestamp. Both the "column present but unparsable" and the
         // "no column at all" paths used to fall back to a hard-coded 25 Hz,
         // which rescaled the whole timeline of a 10 Hz export by 2.5x.
-        let timestamp: f64 = if let Some(idx) = idx_time {
-            let raw = record.get(idx).unwrap_or_default().trim();
-            let parsed = if let Ok(seconds) = raw.parse::<f64>() {
-                Some(seconds)
-            } else {
-                // Sample: 2023-11-11 19:00:09.040000+01:00
-                use chrono::DateTime;
-                DateTime::parse_from_str(raw, "%Y-%m-%d %H:%M:%S%.f%:z")
-                    .or_else(|_| DateTime::parse_from_rfc3339(raw))
-                    .ok()
-                    .map(|dt| dt.timestamp_millis() as f64 / 1000.0)
-            };
-            match parsed {
-                Some(seconds) => seconds,
-                None => {
-                    let interval =
-                        declared_interval_sec.ok_or_else(|| missing_cadence_error(path))?;
-                    log::warn!(
-                        "CSV row {} timestamp {raw:?} is unparsable; using the \
-                         filename-declared {interval}s cadence",
+        let timestamp: f64 = if let Some(timestamp) = timestamp {
+            let raw = record.get(timestamp.index).unwrap_or_default().trim();
+            parse_timestamp_to_ms(raw, timestamp.kind)
+                .map(|milliseconds| milliseconds as f64 / 1_000.0)
+                .ok_or_else(|| {
+                    AppError::ParseError(format!(
+                        "CSV row {} has an unusable timestamp {raw:?}",
                         row_index + 2
-                    );
-                    frame_id as f64 * interval
-                }
-            }
+                    ))
+                })?
         } else {
             let interval = declared_interval_sec.ok_or_else(|| missing_cadence_error(path))?;
             frame_id as f64 * interval
@@ -393,30 +413,38 @@ pub fn parse_csv_tracking(path: impl AsRef<Path>) -> AppResult<Vec<TrackingFrame
 
         for (i, info) in &col_map {
             if let Some(val_str) = record.get(*i) {
-                if val_str.is_empty() || val_str == "NaN" {
+                let val_str = val_str.trim();
+                if val_str.is_empty() || val_str.eq_ignore_ascii_case("nan") {
                     continue;
                 }
-
-                // Trim whitespace to ensure parsing works
-                let val_str = val_str.trim();
-
-                if let Ok(val) = val_str.parse::<f64>() {
-                    match info.team_id.as_str() {
-                        "Ball" => match info.component.as_str() {
-                            "x" => ball_coords.0 = Some(val),
-                            "y" => ball_coords.1 = Some(val),
-                            "z" => ball_coords.2 = Some(val),
+                let val = val_str.parse::<f64>().map_err(|_| {
+                    AppError::ParseError(format!(
+                        "CSV row {} column {} has an unusable coordinate {val_str:?}",
+                        row_index + 2,
+                        info.name
+                    ))
+                })?;
+                if !val.is_finite() {
+                    return Err(AppError::ParseError(format!(
+                        "CSV row {} column {} must contain a finite coordinate",
+                        row_index + 2,
+                        info.name
+                    )));
+                }
+                match info.team_id.as_str() {
+                    "Ball" => match info.component.as_str() {
+                        "x" => ball_coords.0 = Some(val),
+                        "y" => ball_coords.1 = Some(val),
+                        "z" => ball_coords.2 = Some(val),
+                        _ => {}
+                    },
+                    _ => {
+                        let key = (info.team_id.clone(), info.player_id.clone());
+                        let entry = players_map.entry(key).or_insert((None, None));
+                        match info.component.as_str() {
+                            "x" => entry.0 = Some(val),
+                            "y" => entry.1 = Some(val),
                             _ => {}
-                        },
-                        _ => {
-                            // Player
-                            let key = (info.team_id.clone(), info.player_id.clone());
-                            let entry = players_map.entry(key).or_insert((None, None));
-                            match info.component.as_str() {
-                                "x" => entry.0 = Some(val),
-                                "y" => entry.1 = Some(val),
-                                _ => {}
-                            }
                         }
                     }
                 }
@@ -456,30 +484,62 @@ pub fn parse_csv_tracking(path: impl AsRef<Path>) -> AppResult<Vec<TrackingFrame
             None
         };
 
-        frames.push(TrackingFrame {
+        if let Some(previous) = previous_frame_id {
+            if frame_id < previous {
+                return Err(AppError::Validation(format!(
+                    "CSV frame numbers move backwards from {previous} to {frame_id} at row {}",
+                    row_index + 2
+                )));
+            }
+            if frame_id == previous {
+                duplicates += 1;
+                continue;
+            }
+        }
+        if previous_timestamp.is_some_and(|previous| timestamp < previous) {
+            return Err(AppError::Validation(format!(
+                "CSV time moves backwards at frame {frame_id} (row {})",
+                row_index + 2
+            )));
+        }
+
+        visit(TrackingFrame {
             frame_id,
             timestamp,
             players,
             ball,
             attributes,
-        });
+        })?;
+        previous_frame_id = Some(frame_id);
+        previous_timestamp = Some(timestamp);
+        emitted_rows += 1;
     }
-
-    // Deduplicate frames (safeguard against duplicate rows in CSV)
-    let total_rows = frames.len();
-    frames.sort_by_key(|f| f.frame_id);
-    frames.dedup_by_key(|f| f.frame_id);
-    let unique_rows = frames.len();
-    let duplicates = total_rows - unique_rows;
 
     log::info!(
         "CSV Parser: Read {} rows. Removed {} duplicates. Final count: {}. (Checked for Frame 0: {})",
         total_rows,
         duplicates,
-        unique_rows,
-        frames.iter().filter(|f| f.frame_id == 0).count()
+        emitted_rows,
+        usize::from(saw_frame_zero)
     );
 
+    Ok(())
+}
+
+pub fn stream_csv_tracking<F>(path: impl AsRef<Path>, visit: F) -> AppResult<()>
+where
+    F: FnMut(TrackingFrame) -> AppResult<()>,
+{
+    visit_csv_tracking(path.as_ref(), visit)
+}
+
+#[cfg(test)]
+fn parse_csv_tracking(path: impl AsRef<Path>) -> AppResult<Vec<TrackingFrame>> {
+    let mut frames = Vec::new();
+    stream_csv_tracking(path, |frame| {
+        frames.push(frame);
+        Ok(())
+    })?;
     Ok(frames)
 }
 
@@ -682,5 +742,90 @@ mod tests {
         assert_eq!(probe.source_hint.as_deref(), Some("databallpy"));
         assert!(probe.inferred_frame_rate.is_some());
         assert!((probe.inferred_frame_rate.unwrap() - 25.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn gametime_timedelta_has_the_same_meaning_in_preflight_and_import() {
+        let directory = tempfile::tempdir().expect("failed to create temp dir");
+        let path = write_named_csv(
+            directory.path(),
+            "tracking.csv",
+            "frame,gametime_td,home_1_x,home_1_y\n\
+             1,0 days 00:00:00.000000,0.0,0.0\n\
+             2,0 days 00:00:00.040000,0.1,0.1\n\
+             3,0 days 00:00:00.080000,0.2,0.2\n",
+        );
+
+        let probe = probe_csv_preflight(&path);
+        assert_eq!(probe.inferred_frame_rate, Some(25.0));
+        let frames = parse_csv_tracking(&path).expect("timedelta CSV should import");
+        assert_eq!(frames.len(), 3);
+        assert_eq!(frames[0].timestamp, 0.0);
+        assert_eq!(frames[1].timestamp, 0.04);
+        assert_eq!(frames[2].timestamp, 0.08);
+    }
+
+    #[test]
+    fn timestamp_column_names_define_numeric_units() {
+        let directory = tempfile::tempdir().expect("failed to create temp dir");
+        let milliseconds = write_named_csv(
+            directory.path(),
+            "milliseconds.csv",
+            "frame,timestamp_ms,home_1_x,home_1_y\n1,1000,0,0\n2,1040,1,1\n",
+        );
+        let seconds = write_named_csv(
+            directory.path(),
+            "seconds.csv",
+            "frame,time,home_1_x,home_1_y\n1,1000,0,0\n2,1001,1,1\n",
+        );
+
+        assert_eq!(
+            probe_csv_preflight(&milliseconds).inferred_frame_rate,
+            Some(25.0)
+        );
+        assert_eq!(probe_csv_preflight(&seconds).inferred_frame_rate, Some(1.0));
+        assert_eq!(parse_csv_tracking(&milliseconds).unwrap()[0].timestamp, 1.0);
+        assert_eq!(parse_csv_tracking(&seconds).unwrap()[0].timestamp, 1000.0);
+    }
+
+    #[test]
+    fn non_finite_timestamp_is_rejected_even_when_filename_declares_cadence() {
+        let directory = tempfile::tempdir().expect("failed to create temp dir");
+        let path = write_named_csv(
+            directory.path(),
+            "tracking_25fps.csv",
+            "frame,time,home_1_x,home_1_y\n1,NaN,0,0\n2,0.04,1,1\n",
+        );
+
+        let error = parse_csv_tracking(&path).expect_err("NaN time must fail");
+        assert!(error.to_string().contains("unusable timestamp"));
+    }
+
+    #[test]
+    fn non_finite_coordinate_is_rejected() {
+        let directory = tempfile::tempdir().expect("failed to create temp dir");
+        let path = write_named_csv(
+            directory.path(),
+            "tracking.csv",
+            "frame,time,home_1_x,home_1_y\n1,0,inf,0\n",
+        );
+
+        let error = parse_csv_tracking(&path).expect_err("infinite coordinate must fail");
+        assert!(error.to_string().contains("finite coordinate"));
+        assert!(error.to_string().contains("home_1_x"));
+    }
+
+    #[test]
+    fn overflowing_timedelta_is_rejected_without_panicking() {
+        let directory = tempfile::tempdir().expect("failed to create temp dir");
+        let path = write_named_csv(
+            directory.path(),
+            "tracking.csv",
+            "frame,gametime_td,home_1_x,home_1_y\n\
+             1,9223372036854775807:00:00,0,0\n",
+        );
+
+        let error = parse_csv_tracking(&path).expect_err("overflowing clock must fail");
+        assert!(error.to_string().contains("unusable timestamp"));
     }
 }

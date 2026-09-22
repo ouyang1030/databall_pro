@@ -280,14 +280,14 @@ export function NewLiveProjectDialog() {
       }
     } else if (activeTab === 'network') {
       if (!networkUrl.trim()) {
-        setError('Please enter a stream URL')
+        setError(t('newLiveProject.error.needStreamUrl'))
         setIsStartingCapture(false)
         return
       }
       source = { type: 'NetworkStream', url: networkUrl.trim(), headers: null }
     } else {
       if (!selectedDeviceId) {
-        setError('Please select a capture device')
+        setError(t('newLiveProject.error.needDevice'))
         setIsStartingCapture(false)
         return
       }
@@ -341,7 +341,7 @@ export function NewLiveProjectDialog() {
       }
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
-      setError(`Failed to start capture: ${msg}`)
+      setError(t('newLiveProject.error.startFailed', { message: msg }))
 
       // Roll back backend state if capture was already running when the error hit.
       if (captureStarted) {
@@ -390,7 +390,7 @@ export function NewLiveProjectDialog() {
               id="live-name"
               value={name}
               onChange={e => setName(e.target.value)}
-              placeholder="e.g. World Cup Final 2026"
+              placeholder={t('newLiveProject.placeholder.name')}
               disabled={isWorking}
             />
           </div>
@@ -449,7 +449,7 @@ export function NewLiveProjectDialog() {
                       id="live-page-url"
                       value={pageUrl}
                       onChange={e => setPageUrl(e.target.value)}
-                      placeholder="https://www.oefb.tv/de/live"
+                      placeholder={t('newLiveProject.placeholder.pageUrl')}
                       disabled={isWorking || isOpeningBrowser}
                       autoFocus
                     />
@@ -509,7 +509,7 @@ export function NewLiveProjectDialog() {
               <Input
                 value={networkUrl}
                 onChange={e => setNetworkUrl(e.target.value)}
-                placeholder="rtsp://camera.stadium.local/match"
+                placeholder={t('newLiveProject.placeholder.streamUrl')}
                 disabled={isWorking}
                 autoFocus
               />

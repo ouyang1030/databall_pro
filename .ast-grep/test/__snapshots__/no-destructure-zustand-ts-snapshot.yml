@@ -1,0 +1,23 @@
+id: no-destructure-zustand-ts
+snapshots:
+  ? |
+    const { a, b } = useProjectStore(s => s)
+  : labels:
+    - source: const { a, b } = useProjectStore(s => s)
+      style: primary
+      start: 0
+      end: 40
+  ? |
+    const { leftSidebarVisible } = useUIStore()
+  : labels:
+    - source: const { leftSidebarVisible } = useUIStore()
+      style: primary
+      start: 0
+      end: 43
+  ? |
+    const { setCurrentProject, addRecentProject } = useProjectStore()
+  : labels:
+    - source: const { setCurrentProject, addRecentProject } = useProjectStore()
+      style: primary
+      start: 0
+      end: 65

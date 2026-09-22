@@ -12,20 +12,32 @@ This app builds menus from **JavaScript** using Tauri's JS Menu API (`@tauri-app
 
 ## Current Menu Structure
 
+Seven submenus, built in `buildAppMenu()` (`src/lib/menu.ts`):
+
 ```
-App Name
-├── About App Name
-├── ────────────────────
-├── Check for Updates...
-├── ────────────────────
-├── Preferences...           (Cmd+,)
-├── ────────────────────
-├── Hide App Name            (Cmd+H)
-├── Hide Others              (Cmd+Alt+H)
+App Name                     File              Code
+├── About App Name           ├── New Project   └── Code Window
+├── ──────────────           ├── Open Project
+├── Check for Updates...     ├── Close Project  Telestration
+├── ──────────────           └── Close Window   └── Open Telestration
+├── Settings ▸
+│   ├── Settings...  (Cmd+,) Edit              Window
+│   ├── Theme ▸              ├── Undo          ├── Minimize
+│   │   ├── Light            ├── Redo          ├── Zoom
+│   │   ├── Dark             ├── ──────        ├── Enter Fullscreen
+│   │   └── System           ├── Cut           └── Close      (Cmd+W)
+│   └── Language ▸           ├── Copy
+│       └── (per locale)     ├── Paste         Help
+├── ──────────────           └── Select All    ├── Official Website
+├── Hide App Name  (Cmd+H)                     ├── Documentation
+├── Hide Others (Cmd+Alt+H)                    └── Report an Issue
 ├── Show All
-├── ────────────────────
-└── Quit App Name            (Cmd+Q)
+├── ──────────────
+└── Quit App Name  (Cmd+Q)
 ```
+
+Note that **Preferences lives under App ▸ Settings**, alongside the Theme and
+Language submenus — not directly under the App menu.
 
 Panel toggles (Cmd+1 Pitch, Cmd+2 Details) are keyboard- and palette-only —
 there is no View menu. See [Keyboard Shortcuts](./keyboard-shortcuts.md).
@@ -80,12 +92,17 @@ function handleOpenPreferences(): void {
 Menus are automatically rebuilt when the language changes:
 
 ```typescript
-export function setupMenuLanguageListener(): void {
-  i18n.on('languageChanged', async () => {
-    await buildAppMenu()
-  })
+/** Returns an unsubscribe function — call it when the listener should stop. */
+export function setupMenuLanguageListener(): () => void {
+  const rebuild = () => void buildAppMenu()
+  i18n.on('languageChanged', rebuild)
+  return () => i18n.off('languageChanged', rebuild)
 }
 ```
+
+The return value is a teardown function. Dropping it leaks the listener; see
+the cleanup pattern in
+[Cross-Window Sync](./cross-window-sync.md#listener-cleanup-pattern).
 
 ## Menu Item Types
 

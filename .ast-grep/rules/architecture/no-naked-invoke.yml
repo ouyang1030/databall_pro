@@ -18,8 +18,13 @@ note: |
   Both are excluded via the `files` filter below.
 
   See: docs/developer/tauri-commands.md
+
+  PAIRED RULE. ast-grep binds one rule to one `language`, and `TypeScript`
+  only ever parses `.ts` while `Tsx` only ever parses `.tsx` — a `files:`
+  entry listing the other extension is silently dead. So every TS-side rule
+  exists twice, once per language. Change one, change its twin:
+  .ast-grep/rules/architecture/no-naked-invoke-ts.yml
 files:
-  - 'src/**/*.ts'
   - 'src/**/*.tsx'
 ignores:
   - 'src/lib/bindings.ts'

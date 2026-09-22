@@ -1,0 +1,24 @@
+id: no-destructure-zustand-ts
+valid:
+  # The shape the rule steers towards: one selector per value.
+  - |
+    const leftSidebarVisible = useUIStore(state => state.leftSidebarVisible)
+  # Reading actions off the store inside a callback is the documented pattern.
+  - |
+    const handleAction = () => {
+      const { data, setData } = useStore.getState()
+      setData(data)
+    }
+  # Destructuring a plain function's result is not a store subscription.
+  - |
+    const { width, height } = useVideoSize()
+invalid:
+  # The red line: a naked store call, destructured.
+  - |
+    const { leftSidebarVisible } = useUIStore()
+  # Several values at once is the same violation.
+  - |
+    const { setCurrentProject, addRecentProject } = useProjectStore()
+  # A selector argument does not excuse the destructure.
+  - |
+    const { a, b } = useProjectStore(s => s)

@@ -22,3 +22,11 @@ note: |
   this lint.
 
   See: docs/developer/architecture-guide.md (Performance Patterns)
+
+  PAIRED RULE. ast-grep binds one rule to one `language`, and `TypeScript`
+  only ever parses `.ts` while `Tsx` only ever parses `.tsx` — a `files:`
+  entry listing the other extension is silently dead. So every TS-side rule
+  exists twice, once per language. Change one, change its twin:
+  .ast-grep/rules/zustand/no-destructure-ts.yml
+files:
+  - 'src/**/*.tsx'

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import {
   Dialog,
   DialogContent,
@@ -28,6 +29,7 @@ type UpdateState =
   | { status: 'error'; message: string }
 
 export function AboutDialog() {
+  const { t } = useTranslation()
   const aboutOpen = useUIStore(state => state.aboutOpen)
   const setAboutOpen = useUIStore(state => state.setAboutOpen)
   const pendingUpdateCheck = useUIStore(state => state.pendingUpdateCheck)
@@ -157,7 +159,7 @@ export function AboutDialog() {
             onClick={handleCheckUpdates}
           >
             <RefreshCw className="h-3 w-3" />
-            Check for Updates
+            {t('about.checkForUpdates')}
           </Button>
         )
       case 'checking':
@@ -169,21 +171,21 @@ export function AboutDialog() {
             disabled
           >
             <RefreshCw className="h-3 w-3 animate-spin" />
-            Checking...
+            {t('about.checking')}
           </Button>
         )
       case 'up-to-date':
         return (
           <div className="flex items-center gap-2 text-xs text-emerald-500">
             <CheckCircle2 className="h-3 w-3" />
-            Already up to date
+            {t('about.upToDate')}
           </div>
         )
       case 'available':
         return (
           <div className="flex flex-col items-center gap-2 w-full">
             <div className="text-xs text-amber-400 font-medium">
-              Update available: v{updateState.version}
+              {t('about.updateAvailable', { version: updateState.version })}
             </div>
             {updateState.body && (
               <div className="w-full max-h-28 overflow-y-auto rounded border border-border bg-panel/60 p-2 text-left text-[11px] leading-relaxed text-foreground whitespace-pre-wrap">
@@ -196,7 +198,7 @@ export function AboutDialog() {
               onClick={handleDownloadInstall}
             >
               <Download className="h-3 w-3" />
-              Download &amp; Install
+              {t('about.downloadInstall')}
             </Button>
           </div>
         )
@@ -204,7 +206,7 @@ export function AboutDialog() {
         return (
           <div className="flex flex-col items-center gap-2 w-full max-w-[180px]">
             <div className="text-xs text-muted-foreground">
-              Downloading... {updateState.percent}%
+              {t('about.downloading', { percent: updateState.percent })}
             </div>
             <div className="w-full h-1.5 bg-panel-active rounded-full overflow-hidden">
               <div
@@ -218,14 +220,14 @@ export function AboutDialog() {
         return (
           <div className="flex flex-col items-center gap-2">
             <div className="text-xs text-emerald-400">
-              Update downloaded! Restart to apply.
+              {t('about.downloaded')}
             </div>
             <Button
               size="sm"
               className="gap-2 text-xs"
               onClick={handleRelaunch}
             >
-              Restart Now
+              {t('about.restartNow')}
             </Button>
           </div>
         )
@@ -234,7 +236,7 @@ export function AboutDialog() {
           <div className="flex flex-col items-center gap-2 w-full">
             <div className="flex items-center gap-2 text-xs text-red-400">
               <AlertCircle className="h-3 w-3 shrink-0" />
-              <span>Update failed</span>
+              <span>{t('about.updateFailed')}</span>
             </div>
             <div
               className="w-full max-w-[260px] max-h-20 overflow-y-auto rounded border border-red-900/40 bg-red-950/30 p-2 text-left text-[11px] leading-relaxed text-red-300 whitespace-pre-wrap break-words"
@@ -249,7 +251,7 @@ export function AboutDialog() {
               onClick={handleCheckUpdates}
             >
               <RefreshCw className="h-3 w-3" />
-              Retry
+              {t('about.retry')}
             </Button>
           </div>
         )
@@ -270,17 +272,15 @@ export function AboutDialog() {
 
         <div className="flex flex-col gap-4 text-center pb-6">
           <p className="text-sm text-muted-foreground leading-relaxed">
-            Integrating Video Analysis and Tracking Data
-            <br />
-            for Sport Science
+            {t('about.tagline')}
           </p>
 
           <div className="mx-auto h-px w-full max-w-[200px] bg-border my-2" />
 
           <div className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-xs text-foreground-subtle text-left px-8">
-            <span className="font-semibold">Version:</span>
+            <span className="font-semibold">{t('about.version')}</span>
             <span>{version}</span>
-            <span className="font-semibold">OS:</span>
+            <span className="font-semibold">{t('about.os')}</span>
             <span>
               {navigator.userAgent.includes('Mac')
                 ? 'Darwin'
