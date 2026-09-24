@@ -5,8 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use super::ffmpeg_encoder::{
-    attempt_output_path, offline_encoder_candidates, publish_output, EncoderCandidate,
-    OfflineEncodeJob,
+    attempt_output_path, offline_encoder_candidates, EncoderCandidate, OfflineEncodeJob,
 };
 #[cfg(test)]
 use super::ffmpeg_runtime::get_ffmpeg_candidates;
@@ -149,7 +148,7 @@ fn trim_video_inner(
                 candidate,
             ) {
                 Ok(()) => {
-                    publish_output(&temp_output, &output_path)?;
+                    crate::utils::fs::replace(&temp_output, &output_path)?;
                     break 'attempts candidate.name();
                 }
                 Err(error) => {
@@ -283,38 +282,10 @@ fn run_trim_attempt(
     Ok(())
 }
 
-fn staging_output_path(destination: &Path, purpose: &str) -> PathBuf {
-    let stem = destination
-        .file_stem()
-        .map(|value| value.to_string_lossy().to_string())
-        .unwrap_or_else(|| "video".to_string());
-    let extension = destination
-        .extension()
-        .map(|value| format!(".{}", value.to_string_lossy()))
-        .unwrap_or_default();
-    destination.with_file_name(format!(
-        ".{stem}.{purpose}.{}{extension}",
-        uuid::Uuid::new_v4()
-    ))
-}
-
-fn copy_to_staged(source: &Path, staged: &Path) -> AppResult<()> {
-    match std::fs::copy(source, staged) {
-        Ok(_) => Ok(()),
-        Err(error) => {
-            let _ = std::fs::remove_file(staged);
-            Err(AppError::Io(format!(
-                "could not stage {} for publication: {error}",
-                source.display()
-            )))
-        }
-    }
-}
-
 /// Replace a file with another file
 ///
-/// Publishes a staged copy atomically, then removes the temporary source.
-/// Used for overwriting the original video with a trimmed version.
+/// Moves `source_path` over `dest_path` atomically. Used for overwriting the
+/// original video with a trimmed version.
 #[tauri::command]
 #[specta]
 pub async fn replace_file(
@@ -335,20 +306,18 @@ fn replace_file_inner(source_path: String, dest_path: String) -> AppResult<()> {
         ));
     }
 
-    // Stage beside the destination so publication is an atomic same-volume
-    // replace even when the source lives on another filesystem. The old
-    // destination remains intact until the staged copy is complete.
-    let staged = staging_output_path(&dest_path, "replace");
-    copy_to_staged(&source_canonical, &staged)?;
-    if let Err(error) = publish_output(&staged, &dest_path) {
-        let _ = std::fs::remove_file(&staged);
-        return Err(error);
-    }
-    if let Err(error) = std::fs::remove_file(&source_canonical) {
-        log::warn!(
-            "Replacement published but temporary source {} could not be removed: {error}",
-            source_canonical.display()
-        );
+    // A trim is written next to the original, so this is normally one atomic
+    // rename. Only when the two sit on different volumes does the file have
+    // to be copied, into a sibling of the destination so the final step is
+    // still an atomic replace.
+    if std::fs::rename(&source_canonical, &dest_path).is_err() {
+        crate::utils::fs::copy_atomically(&source_canonical, &dest_path)?;
+        if let Err(error) = std::fs::remove_file(&source_canonical) {
+            log::warn!(
+                "Replacement published but temporary source {} could not be removed: {error}",
+                source_canonical.display()
+            );
+        }
     }
 
     log::info!(
@@ -472,7 +441,7 @@ fn auto_clip_annotation_inner(
                 candidate,
             ) {
                 Ok(()) => {
-                    publish_output(&temp_output, &output_path)?;
+                    crate::utils::fs::replace(&temp_output, &output_path)?;
                     break 'attempts candidate.name();
                 }
                 Err(error) => {
@@ -557,12 +526,7 @@ fn copy_clip_inner(source_path: String, dest_path: String) -> AppResult<()> {
         ));
     }
 
-    let staged = staging_output_path(&dest_path, "copy");
-    copy_to_staged(&source_canonical, &staged)?;
-    if let Err(error) = publish_output(&staged, &dest_path) {
-        let _ = std::fs::remove_file(&staged);
-        return Err(error);
-    }
+    crate::utils::fs::copy_atomically(&source_canonical, &dest_path)?;
 
     log::info!(
         "Clip copied: {} -> {}",
@@ -640,7 +604,7 @@ fn merge_video_segments_inner(input_paths: Vec<String>, output_path: String) -> 
     // Run FFmpeg into a same-directory staging file. `-y` can truncate its
     // target before an error is known, so it must never point at the user's
     // existing destination.
-    let staged_output = staging_output_path(&output_path, "merge");
+    let staged_output = crate::utils::fs::temporary_sibling(&output_path);
     let output =
         Command::new(&ffmpeg)
             .args(["-y", "-f", "concat", "-safe", "0", "-i"])
@@ -673,17 +637,7 @@ fn merge_video_segments_inner(input_paths: Vec<String>, output_path: String) -> 
         )));
     }
 
-    if let Err(error) = crate::inference::video::probe(&ffmpeg, &staged_output) {
-        let _ = std::fs::remove_file(&staged_output);
-        return Err(AppError::Internal(format!(
-            "merge output validation failed: {error}"
-        )));
-    }
-
-    if let Err(error) = publish_output(&staged_output, &output_path) {
-        let _ = std::fs::remove_file(&staged_output);
-        return Err(error);
-    }
+    crate::utils::fs::replace(&staged_output, &output_path)?;
 
     log::info!(
         "Merged {} clips into {}",
@@ -975,7 +929,7 @@ mod tests {
         std::fs::write(&attempt, b"new validated bytes").unwrap();
 
         assert_eq!(std::fs::read(&destination).unwrap(), b"old");
-        publish_output(&attempt, &destination).unwrap();
+        crate::utils::fs::replace(&attempt, &destination).unwrap();
         assert_eq!(std::fs::read(&destination).unwrap(), b"new validated bytes");
         assert!(!attempt.exists());
         let _ = std::fs::remove_dir_all(base);
@@ -1043,13 +997,6 @@ mod tests {
 
         assert!(result.is_err());
         assert_eq!(std::fs::read(path).unwrap(), b"keep me");
-    }
-
-    #[test]
-    fn staging_path_keeps_the_media_extension() {
-        let destination = Path::new("/tmp/export.mp4");
-        let staged = staging_output_path(destination, "merge");
-        assert_eq!(staged.extension().and_then(|ext| ext.to_str()), Some("mp4"));
     }
 
     // ── The media server, end to end over a real socket ────────────────

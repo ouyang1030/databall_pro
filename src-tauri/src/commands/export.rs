@@ -1,7 +1,8 @@
 use crate::db::{DuckDb, SqliteDb};
 use crate::error::{AppError, AppResult};
 use crate::models::{provider_event_ordinal, Annotation, ProviderExportFile, ProviderExportKind};
-use crate::provider_export::{export_active_provider_data, is_databallpy_type, write_atomically};
+use crate::provider_export::{export_active_provider_data, is_databallpy_type};
+use crate::utils::fs::write_atomically;
 use crate::utils::path::{validate_parent_path, validate_path};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -2464,51 +2465,6 @@ mod tests {
             vec![Vec::<usize>::new()],
             "a non-positive fps must not divide by zero"
         );
-    }
-
-    // ── Atomic writes ──
-
-    fn hidden_leftovers(dir: &Path) -> Vec<String> {
-        std::fs::read_dir(dir)
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-            .filter(|name| name.starts_with('.'))
-            .collect()
-    }
-
-    #[test]
-    fn a_failed_write_keeps_the_previous_export_and_leaves_no_temporary() {
-        let dir = tempdir().unwrap();
-        let output = dir.path().join("fused.csv");
-        std::fs::write(&output, "previous,export\n").unwrap();
-
-        let result: AppResult<()> = write_atomically(&output, |writer| {
-            writer.write_all(b"half a row")?;
-            Err(AppError::Io("disk full".into()))
-        });
-
-        assert!(result.is_err());
-        assert_eq!(
-            std::fs::read_to_string(&output).unwrap(),
-            "previous,export\n"
-        );
-        assert!(hidden_leftovers(dir.path()).is_empty());
-    }
-
-    #[test]
-    fn a_successful_write_replaces_the_previous_export() {
-        let dir = tempdir().unwrap();
-        let output = dir.path().join("fused.csv");
-        std::fs::write(&output, "previous").unwrap();
-
-        write_atomically(&output, |writer| {
-            writer.write_all(b"fresh")?;
-            Ok(())
-        })
-        .unwrap();
-
-        assert_eq!(std::fs::read_to_string(&output).unwrap(), "fresh");
-        assert!(hidden_leftovers(dir.path()).is_empty());
     }
 
     // ── Annotations-only export ──

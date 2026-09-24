@@ -133,14 +133,9 @@ pub fn record_live_pids() {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let temp = path.with_extension("pids.tmp");
-    let written = std::fs::File::create(&temp)
-        .and_then(|mut file| file.write_all(pids.join("\n").as_bytes()));
-    if written.is_ok() {
-        let _ = std::fs::rename(&temp, path);
-    } else {
-        let _ = std::fs::remove_file(&temp);
-    }
+    let _ = crate::utils::fs::write_atomically(path, |writer| {
+        Ok(writer.write_all(pids.join("\n").as_bytes())?)
+    });
 }
 
 /// Forget the record — the children are gone and their PIDs are now free for

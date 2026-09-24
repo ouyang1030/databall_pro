@@ -3,10 +3,9 @@ use crate::models::code_window::CodeWindowLayout;
 use crate::utils::path::validate_path;
 use specta::specta;
 use std::fs;
-use std::sync::Mutex;
+use std::io::Write;
 
 const LAYOUT_FILE: &str = "code-window.json";
-static LAYOUT_WRITE_LOCK: Mutex<()> = Mutex::new(());
 
 /// Tag buttons create annotations from their label, category and subcategory,
 /// so those must not contain the export separator. Text headers create
@@ -50,26 +49,10 @@ fn save_code_window_layout_blocking(
     let json = serde_json::to_string_pretty(&layout)
         .map_err(|e| AppError::Internal(format!("Failed to serialize layout: {e}")))?;
 
-    // Webviews have separate JS stores, so the frontend's per-project queue
-    // cannot serialize writes issued by two windows. Keep publication ordered
-    // inside the process as well; the critical section only performs local I/O
-    // and this function already runs on the blocking pool.
-    let _write_guard = LAYOUT_WRITE_LOCK
-        .lock()
-        .map_err(|_| AppError::Internal("Code window layout writer lock is poisoned".into()))?;
-
+    // Two windows may save at once; each writes its own temporary and the
+    // rename is atomic, so the file is always one complete layout.
     let dest = project_dir.join(LAYOUT_FILE);
-    let temp = project_dir.join(format!(".{LAYOUT_FILE}.{}.tmp", uuid::Uuid::new_v4()));
-    if let Err(error) = fs::write(&temp, json) {
-        let _ = fs::remove_file(&temp);
-        return Err(AppError::Io(format!(
-            "Failed to stage code window layout: {error}"
-        )));
-    }
-    if let Err(error) = crate::commands::ffmpeg_encoder::publish_output(&temp, &dest) {
-        let _ = fs::remove_file(&temp);
-        return Err(error);
-    }
+    crate::utils::fs::write_atomically(&dest, |writer| Ok(writer.write_all(json.as_bytes())?))?;
 
     log::info!("Code window layout saved to {}", dest.display());
     Ok(())
@@ -205,7 +188,7 @@ mod tests {
         let staging_files = fs::read_dir(directory.path())
             .unwrap()
             .filter_map(Result::ok)
-            .filter(|entry| entry.file_name().to_string_lossy().ends_with(".tmp"))
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with('.'))
             .count();
         assert_eq!(staging_files, 0);
     }

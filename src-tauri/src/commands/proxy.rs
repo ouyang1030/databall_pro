@@ -22,8 +22,7 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 
 use crate::commands::ffmpeg_encoder::{
-    attempt_output_path, offline_encoder_candidates, publish_output, EncoderCandidate,
-    OfflineEncodeJob,
+    attempt_output_path, offline_encoder_candidates, EncoderCandidate, OfflineEncodeJob,
 };
 use crate::commands::video::get_ffmpeg_path;
 use crate::error::{AppError, AppResult};
@@ -172,7 +171,7 @@ pub async fn generate_proxy(
         .await
         {
             Ok(()) => {
-                publish_output(&tmp, &proxy)?;
+                crate::utils::fs::replace(&tmp, &proxy)?;
                 let _ = window.emit(
                     "proxy-progress",
                     ProxyProgressPayload {
@@ -208,7 +207,7 @@ pub async fn generate_proxy(
 /// Delete the partial files an interrupted proxy encode leaves in `proxies/`.
 ///
 /// `attempt_output_path` names each attempt `.<stem>.<encoder>.<uuid>.mp4`
-/// with a **fresh UUID every time**, and only `publish_output` renames one to
+/// with a **fresh UUID every time**, and only `utils::fs::replace` renames one to
 /// its final name. So an encode that is cancelled, crashes or is killed leaves
 /// a file that nothing will ever publish, nothing will ever resume, and
 /// `proxy_is_fresh` does not recognise — a 4K clip interrupted a few times

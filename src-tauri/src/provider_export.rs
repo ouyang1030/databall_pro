@@ -4,6 +4,7 @@ use crate::models::{
     provider_event_ordinal, ProviderExportFile, ProviderExportKind, DATABALLPRO_PROFILE,
     DATABALLPY_PROFILE, PROVIDER_EXPORT_SCHEMA_VERSION,
 };
+use crate::utils::fs as fs_atomic;
 use chrono::{TimeZone, Utc};
 use serde::Serialize;
 use serde_json::{json, Map, Value};
@@ -11,7 +12,6 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
-use uuid::Uuid;
 
 #[cfg(test)]
 thread_local! {
@@ -914,94 +914,10 @@ fn write_manifest(path: &Path, dataset_id: &str, files: &[ProviderExportFile]) -
         generated_at: Utc::now().to_rfc3339(),
         files,
     };
-    write_atomically(path, |writer| {
+    fs_atomic::write_atomically(path, |writer| {
         serde_json::to_writer_pretty(writer, &manifest)?;
         Ok(())
     })
-}
-
-/// Hidden, uniquely named sibling of `path` to write into before replacing it.
-pub(crate) fn temporary_sibling(path: &Path) -> PathBuf {
-    let name = path
-        .file_name()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .into_owned();
-    path.with_file_name(format!(".{name}.{}.tmp", Uuid::new_v4()))
-}
-
-/// Move a fully written `temporary` over `destination`.
-///
-/// The temporary is always gone afterwards, whether the move succeeded or not.
-/// When the move fails the previous `destination` is restored; if even that
-/// fails the error names the hidden backup that still holds it.
-pub(crate) fn replace_with_temporary(temporary: &Path, destination: &Path) -> AppResult<()> {
-    let backup = destination.with_file_name(format!(
-        ".{}.{}.backup",
-        destination
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy(),
-        Uuid::new_v4()
-    ));
-    let had_destination = destination.exists();
-    if had_destination {
-        if let Err(error) = fs::rename(destination, &backup) {
-            let _ = fs::remove_file(temporary);
-            return Err(AppError::Io(format!(
-                "Could not replace {}: {error}",
-                destination.display()
-            )));
-        }
-    }
-    if let Err(error) = fs::rename(temporary, destination) {
-        let _ = fs::remove_file(temporary);
-        if had_destination {
-            if let Err(restore_error) = fs::rename(&backup, destination) {
-                return Err(AppError::Io(format!(
-                    "Could not write {}: {error}; the previous file is kept at {} ({restore_error})",
-                    destination.display(),
-                    backup.display()
-                )));
-            }
-        }
-        return Err(AppError::Io(format!(
-            "Could not write {}: {error}",
-            destination.display()
-        )));
-    }
-    if had_destination {
-        let _ = fs::remove_file(backup);
-    }
-    Ok(())
-}
-
-/// Write `destination` atomically: `write` fills a buffered temporary sibling,
-/// which replaces `destination` only once `write` succeeded and was flushed.
-/// On any failure the temporary is removed and `destination` is untouched.
-pub(crate) fn write_atomically<T>(
-    destination: &Path,
-    write: impl FnOnce(&mut BufWriter<File>) -> AppResult<T>,
-) -> AppResult<T> {
-    let temporary = temporary_sibling(destination);
-    let written = File::create(&temporary)
-        .map_err(AppError::from)
-        .and_then(|file| {
-            let mut writer = BufWriter::new(file);
-            let value = write(&mut writer)?;
-            writer.flush()?;
-            Ok(value)
-        });
-    match written {
-        Ok(value) => {
-            replace_with_temporary(&temporary, destination)?;
-            Ok(value)
-        }
-        Err(error) => {
-            let _ = fs::remove_file(&temporary);
-            Err(error)
-        }
-    }
 }
 
 pub struct MaterializedProviderExports {
@@ -1022,8 +938,8 @@ pub fn materialize_provider_csvs(
     fs::create_dir_all(&exports_dir)?;
     let tracking_path = exports_dir.join(TRACKING_EXPORT_FILENAME);
     let events_path = exports_dir.join(EVENT_EXPORT_FILENAME);
-    let tracking_part = temporary_sibling(&tracking_path);
-    let events_part = temporary_sibling(&events_path);
+    let tracking_part = fs_atomic::temporary_sibling(&tracking_path);
+    let events_part = fs_atomic::temporary_sibling(&events_path);
 
     // Write both parts before replacing either, so a failure part-way leaves
     // the previous tracking and event files together rather than a new
@@ -1055,11 +971,11 @@ pub fn materialize_provider_csvs(
             return Err(error);
         }
     };
-    if let Err(error) = replace_with_temporary(&tracking_part, &tracking_path) {
+    if let Err(error) = fs_atomic::replace(&tracking_part, &tracking_path) {
         let _ = fs::remove_file(&events_part);
         return Err(error);
     }
-    replace_with_temporary(&events_part, &events_path)?;
+    fs_atomic::replace(&events_part, &events_path)?;
 
     let files = vec![
         describe_export(
@@ -1120,7 +1036,7 @@ pub fn publish_provider_exports(
     ];
     let mut staged = Vec::with_capacity(destinations.len());
     for (source, destination) in &destinations {
-        let temporary = temporary_sibling(destination);
+        let temporary = fs_atomic::temporary_sibling(destination);
         if let Err(error) = stage_link_or_copy(source, &temporary) {
             for (staged_path, _) in &staged {
                 let _ = fs::remove_file(staged_path);
@@ -1131,7 +1047,7 @@ pub fn publish_provider_exports(
     }
     let mut backups = Vec::with_capacity(staged.len());
     for (_, destination) in &staged {
-        let backup = temporary_sibling(destination).with_extension("backup");
+        let backup = fs_atomic::temporary_sibling(destination).with_extension("backup");
         if destination.exists() {
             if let Err(error) = fs::rename(destination, &backup) {
                 for ((_, prior_destination), prior_backup) in staged.iter().zip(backups.iter()) {
@@ -1193,7 +1109,7 @@ pub fn export_active_provider_data(
         .active_provider_dataset_id(project_id)?
         .ok_or_else(|| AppError::NotFound("No active native provider dataset".to_string()))?;
     let format = SerializationFormat::from_path(output_path)?;
-    let temporary = temporary_sibling(output_path);
+    let temporary = fs_atomic::temporary_sibling(output_path);
     let row_count =
         match write_projection(database, project_id, &dataset_id, kind, &temporary, format) {
             Ok(row_count) => row_count,
@@ -1202,7 +1118,7 @@ pub fn export_active_provider_data(
                 return Err(error);
             }
         };
-    replace_with_temporary(&temporary, output_path)?;
+    fs_atomic::replace(&temporary, output_path)?;
     describe_export(kind, output_path, format, row_count)
 }
 

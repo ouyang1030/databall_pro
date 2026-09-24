@@ -17,7 +17,7 @@
 //!   (stream copy is impossible across the silence inserts).
 
 use crate::commands::ffmpeg_encoder::{
-    offline_encoder_candidates, publish_output, EncoderCandidate, OfflineEncodeJob,
+    offline_encoder_candidates, EncoderCandidate, OfflineEncodeJob,
 };
 use crate::commands::video::get_ffmpeg_path;
 use crate::error::{AppError, AppResult};
@@ -1577,7 +1577,9 @@ pub async fn finish_burn_in_export(
         }
     }
 
-    if let Err(error) = publish_output(&session.partial_output_path, &session.output_path) {
+    if let Err(error) =
+        crate::utils::fs::replace(&session.partial_output_path, &session.output_path)
+    {
         session.cleanup_files();
         return Err(error);
     }
@@ -1855,7 +1857,7 @@ mod tests {
         std::fs::write(&output, b"old").unwrap();
         std::fs::write(&partial, b"new").unwrap();
 
-        publish_output(&partial, &output).unwrap();
+        crate::utils::fs::replace(&partial, &output).unwrap();
 
         assert_eq!(std::fs::read(output).unwrap(), b"new");
         assert!(!partial.exists());

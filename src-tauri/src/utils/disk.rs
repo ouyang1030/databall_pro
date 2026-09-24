@@ -43,11 +43,6 @@ fn available_bytes_impl(path: &Path) -> u64 {
     use windows::core::PCWSTR;
     use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 
-    // Both copies of this used to return `u64::MAX` here with a comment
-    // saying the system API was not wired up yet — so on Windows neither
-    // guard ever fired. The `windows` crate and this exact feature
-    // (`Win32_Storage_FileSystem`) were already dependencies, used a few
-    // modules over for `MoveFileExW`.
     let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
     let mut free_to_caller: u64 = 0;
     // SAFETY: `wide` is a NUL-terminated UTF-16 path that outlives the call,

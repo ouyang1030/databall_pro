@@ -111,47 +111,6 @@ pub fn attempt_output_path(final_path: &Path, candidate: &EncoderCandidate) -> P
     final_path.with_file_name(format!(".{stem}.{}.{}.mp4", candidate.name(), suffix))
 }
 
-pub fn publish_output(temp_path: &Path, final_path: &Path) -> AppResult<()> {
-    #[cfg(not(target_os = "windows"))]
-    {
-        std::fs::rename(temp_path, final_path).map_err(|error| {
-            crate::error::AppError::Io(format!(
-                "could not publish encoded output {}: {error}",
-                final_path.display()
-            ))
-        })
-    }
-
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::ffi::OsStrExt;
-        use windows::core::PCWSTR;
-        use windows::Win32::Storage::FileSystem::{
-            MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
-        };
-
-        let source: Vec<u16> = temp_path.as_os_str().encode_wide().chain(Some(0)).collect();
-        let destination: Vec<u16> = final_path
-            .as_os_str()
-            .encode_wide()
-            .chain(Some(0))
-            .collect();
-        unsafe {
-            MoveFileExW(
-                PCWSTR(source.as_ptr()),
-                PCWSTR(destination.as_ptr()),
-                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-            )
-        }
-        .map_err(|error| {
-            crate::error::AppError::Io(format!(
-                "could not atomically publish encoded output {}: {error}",
-                final_path.display()
-            ))
-        })
-    }
-}
-
 fn ordered_kinds(platform: PlatformFamily) -> &'static [EncoderKind] {
     match platform {
         PlatformFamily::MacOs => &[EncoderKind::VideoToolbox, EncoderKind::X264],

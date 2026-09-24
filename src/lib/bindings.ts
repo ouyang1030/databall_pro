@@ -346,8 +346,8 @@ async trimVideo(inputPath: string, startTime: number, endTime: number, outputPat
 /**
  * Replace a file with another file
  * 
- * Publishes a staged copy atomically, then removes the temporary source.
- * Used for overwriting the original video with a trimmed version.
+ * Moves `source_path` over `dest_path` atomically. Used for overwriting the
+ * original video with a trimmed version.
  */
 async replaceFile(sourcePath: string, destPath: string) : Promise<Result<null, AppError>> {
     try {

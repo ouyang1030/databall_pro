@@ -5,8 +5,7 @@
 //! the same FFmpeg discovery path used by the rest of the video subsystem.
 
 use crate::commands::ffmpeg_encoder::{
-    attempt_output_path, offline_encoder_candidates, publish_output, EncoderCandidate,
-    OfflineEncodeJob,
+    attempt_output_path, offline_encoder_candidates, EncoderCandidate, OfflineEncodeJob,
 };
 use crate::commands::video::get_ffmpeg_path;
 use crate::error::{AppError, AppResult};
@@ -140,10 +139,7 @@ fn encode_pitch_animation_with_candidates(
                 if output.status.success()
                     && std::fs::metadata(&attempt).is_ok_and(|metadata| metadata.len() > 0) =>
             {
-                if let Err(error) = publish_output(&attempt, output_path) {
-                    let _ = std::fs::remove_file(&attempt);
-                    return Err(error);
-                }
+                crate::utils::fs::replace(&attempt, output_path)?;
                 return Ok(candidate.name().to_string());
             }
             Ok(output) => {
