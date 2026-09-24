@@ -64,6 +64,19 @@ fn is_fresh(index: &Path, source: &Path) -> bool {
 }
 
 /// Build (or load from cache) the frame index for `video_path`.
+/// The cached index for `source` (both paths canonical), when one exists and
+/// is not older than the video. Never decodes: callers that must not spawn
+/// FFmpeg — data exports — use this and fall back to the fps ladder, exactly as
+/// the player does before its index arrives.
+pub fn cached_frame_index(project: &Path, source: &Path) -> Option<FrameIndex> {
+    let cache = index_path_for(project, source);
+    if !is_fresh(&cache, source) {
+        return None;
+    }
+    let bytes = std::fs::read(&cache).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
 #[tauri::command]
 #[specta]
 pub async fn build_frame_index(project_dir: String, video_path: String) -> AppResult<FrameIndex> {
@@ -71,12 +84,8 @@ pub async fn build_frame_index(project_dir: String, video_path: String) -> AppRe
     let project = validate_path(&project_dir)?;
     let cache = index_path_for(&project, &source);
 
-    if is_fresh(&cache, &source) {
-        if let Ok(bytes) = std::fs::read(&cache) {
-            if let Ok(index) = serde_json::from_slice::<FrameIndex>(&bytes) {
-                return Ok(index);
-            }
-        }
+    if let Some(index) = cached_frame_index(&project, &source) {
+        return Ok(index);
     }
 
     let ffmpeg = get_ffmpeg_path()?;
@@ -173,6 +182,41 @@ mod tests {
             .file_name()
             .and_then(|name| name.to_str())
             .is_some_and(|name| name.starts_with("A-") && name.ends_with(".index.json")));
+    }
+
+    #[test]
+    fn cached_index_is_read_only_when_fresh() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path();
+        let source = project.join("match.mp4");
+        std::fs::write(&source, b"video").unwrap();
+        assert!(
+            cached_frame_index(project, &source).is_none(),
+            "no cache yet"
+        );
+
+        let cache = index_path_for(project, &source);
+        std::fs::create_dir_all(cache.parent().unwrap()).unwrap();
+        let index = FrameIndex {
+            fps: 25.0,
+            count: 2,
+            pts_ms: vec![0, 40],
+        };
+        std::fs::write(&cache, serde_json::to_vec(&index).unwrap()).unwrap();
+        assert_eq!(
+            cached_frame_index(project, &source).unwrap().pts_ms,
+            vec![0, 40]
+        );
+
+        // A video newer than its index makes the cache stale.
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+        std::fs::File::options()
+            .write(true)
+            .open(&source)
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+        assert!(cached_frame_index(project, &source).is_none());
     }
 
     #[test]

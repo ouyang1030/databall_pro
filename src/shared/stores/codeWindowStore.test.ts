@@ -489,3 +489,39 @@ describe('codeWindowStore shortcut conflicts', () => {
     expect(useCodeWindowStore.getState().duplicateShortcuts).toEqual(['k'])
   })
 })
+
+describe('codeWindowStore tag separator', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    useCodeWindowStore.getState().reset()
+    useProjectStore.setState({
+      currentProject: { id: 'p', projectDir: '/p' } as Project,
+      projectEpoch: 0,
+    })
+  })
+
+  it('refuses to save a tag button containing the export separator', async () => {
+    seed(layoutWith(makeButton('a', { label: 'Press; high' })))
+    useCodeWindowStore.setState({ isDirty: true })
+
+    await expect(
+      useCodeWindowStore.getState().saveLayout('/p')
+    ).rejects.toThrow('Button "Press; high" contains ";"')
+    expect(commands.saveCodeWindowLayout).not.toHaveBeenCalled()
+    expect(useCodeWindowStore.getState().isDirty).toBe(true)
+  })
+
+  it('saves text headers that contain the separator', async () => {
+    vi.mocked(commands.saveCodeWindowLayout).mockResolvedValue({
+      status: 'ok',
+      data: null,
+    })
+    seed(
+      layoutWith(makeButton('h', { label: 'Phase; notes', buttonType: 'text' }))
+    )
+    useCodeWindowStore.setState({ isDirty: true })
+
+    await useCodeWindowStore.getState().saveLayout('/p')
+    expect(commands.saveCodeWindowLayout).toHaveBeenCalledTimes(1)
+  })
+})

@@ -9,6 +9,7 @@ import type {
   RetagAnnotationResult,
 } from '@/lib/bindings'
 import { logger } from '@/lib/logger'
+import { containsTagSeparator } from '@/lib/tag-separator'
 import { useProjectStore } from './projectStore'
 import {
   annotationTag,
@@ -404,6 +405,16 @@ export const useAnnotationStore = create<AnnotationState & AnnotationActions>()(
         }
         if (!inProject())
           throw new Error(i18n.t('timeline.retag.projectChanged'))
+        // The backend rejects this too, but as a Validation error, which
+        // below means "tag changed underneath" — check first to say why.
+        const { category, subcategory, label } = input.tag
+        const withSeparator = [category, subcategory, label].find(
+          containsTagSeparator
+        )
+        if (withSeparator)
+          throw new Error(
+            i18n.t('timeline.retag.separator', { value: withSeparator })
+          )
         const result = await commands
           .retagAnnotation(projectPath, input)
           .catch(error => {

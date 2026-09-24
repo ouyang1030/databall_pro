@@ -387,9 +387,9 @@ reception, recovery, and clearance.
 
 For native provider datasets, the manual Data Export dialog exposes Event Data
 in both CSV and JSON alongside Fused Data and Annotations Only. The dialog
-gates Event Data on an active provider dataset, so pre-pipeline projects expose
-only Fused Data and Annotations Only; CSV import is offered Event Data but has
-no canonical events to write. Standalone provider
+gates Event Data on the dataset actually carrying canonical events
+(`providerAnalysis.events`), so a CSV import — an active provider dataset with
+no events — is offered only Fused Data and Annotations Only. Standalone provider
 tracking remains automatically materialized as `tracking_data.csv` instead of
 appearing as a fourth manual format. Both provider serializers consume the same
 projection: CSV nulls are empty cells, while JSON nulls and numbers retain
@@ -799,3 +799,21 @@ Key initialization flow on project open:
 2. `initFromProject(project)` — Set sync offset and drift rate from project metadata
 3. `loadTrackingData()` — Load the dataset extent, roster, goalkeepers and the
    first tracking window from DuckDB, and detect gaps
+
+### Analysis result ownership
+
+Physical-metric dialog requests discard results after their effect is cleaned
+up, including errors and loading-state updates. A failed team timeline is shown
+as an error rather than retaining an earlier curve. Metrics and heatmaps preserve
+nullable provider sides: unknown players remain neutral and do not contribute
+to home/away curves or receive a guessed direction arrow.
+
+Reliability CSV parsing preserves quoted LF/CRLF fields. Cohen, bootstrap and
+Fleiss compare canonical sets of the export's semicolon-separated simultaneous
+labels (trimmed, unique and sorted), with empty background distinct from a
+literal label named “No Annotation”. The CSV format reserves semicolons as
+label separators, so annotation and Code Window tag text may not contain one
+(see `export-system.md`). Files are aligned on `Frame`; a set mixing Fused Data
+(tracking frames) with Annotations Only (video frames) is refused rather than
+compared. Changing rater inputs invalidates both displayed results and
+in-flight calculations.

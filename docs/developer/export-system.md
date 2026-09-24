@@ -1,18 +1,21 @@
 # Export System
 
 Data export for fused tracking+annotation data, native provider events,
-annotation-only exports, and Pitch Panel media.
+annotation-only exports, annotation video clips, and Pitch Panel media.
 
 ## Overview
 
 **Rust implementation:** `src-tauri/src/commands/export.rs`
-**Frontend dialog:** `src/features/export/components/DataExportDialog.tsx`
+**Frontend dialogs:** `src/features/export/components/DataExportDialog.tsx`,
+`src/features/export/components/VideoExportDialog.tsx`
 
-The manual export choices depend on the active data source:
+The manual export choices depend on the active data source. Event Data is
+offered only when the dataset carries canonical events
+(`providerAnalysis.events`), not merely when a provider dataset is active:
 
 | Active data source               | Visible export formats                   |
 | -------------------------------- | ---------------------------------------- |
-| Legacy processed CSV             | Fused Data; Annotations Only             |
+| CSV import                       | Fused Data; Annotations Only             |
 | F24/F7 + TRACAB                  | Fused Data; Event Data; Annotations Only |
 | Match XML + TGV (10 Hz or 25 Hz) | Fused Data; Event Data; Annotations Only |
 
@@ -27,6 +30,41 @@ tracking is already represented by Fused Data and automatically materialized
 as project-root `tracking_data.csv`.
 
 All support **CSV** and **JSON** output formats.
+
+### Writing the file
+
+Every data export is written atomically: rows go to a hidden, uniquely named
+sibling of the chosen file (`provider_export::write_atomically`), which
+replaces the destination only after serialization succeeded and was flushed.
+A failure part-way — disk full, a removed drive — leaves any previous export at
+that path intact and removes the temporary. JSON is streamed row by row in all
+three exports rather than built as one in-memory document.
+
+Fused Data reads tracking in frame-id windows of 5,000 frames
+(`imported_tracking_frame_windows` + `get_imported_tracking_frames_between`,
+the same assembler as the whole-match read). A first pass collects the header
+columns and every row's timestamp — the annotation mapping needs the whole
+timeline — and the second writes rows window by window, carrying the ball-motion
+finite differences across boundaries (`BallMotionTracker`). On a full match
+(168,829 frames, 3.2M player samples) peak memory went from 1.2–1.4 GB to
+~150 MB with byte-identical output; the extra pass adds roughly one second.
+
+The output path is checked with `validate_parent_path` before anything is
+written. The SQLite singleton is held only while the project row and
+annotations are read (`with_conn_at`, so the path must name the open project);
+the DuckDB read and the file write run after it is released, so annotation
+edits are not queued behind a long export.
+
+## Video Export
+
+`VideoExportDialog` cuts one clip per filtered annotation through the
+annotation store's `generateClipForAnnotation` (`auto_clip_annotation`) and
+concatenates them with `merge_video_segments`. Only range annotations
+(`endFrame > startFrame`) can be cut; point events are listed as left out,
+matching the Details panel, rather than sent to the backend to be rejected.
+When some clips fail the dialog warns with the failed/total count instead of
+reporting a full success. Stop ends the batch after the clip in flight; the
+dialog cannot be dismissed while clips are generated or merged.
 
 ## Pitch Panel Media
 
@@ -137,61 +175,94 @@ contains a warning.
 
 ### Column Structure
 
+Columns appear in this order:
+
 | Column                                    | Source                                          | Description                                                        |
 | ----------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------ |
 | `Frame`                                   | `frame.frame_id`                                | Tracking frame ID                                                  |
 | `Timestamp_Absolute`                      | `absolute_timestamp_ms`, else `frame.timestamp` | Provider wall clock, or the relative time when the source has none |
 | `Timestamp`                               | `frame.timestamp`                               | Relative timestamp (epoch-subtracted)                              |
-| `source`                                  | active provider dataset                         | Tracking origin: `opta`, `tracab`, or external `csv`               |
-| `Ball_X`, `Ball_Y`, `Ball_Z`              | `frame.ball`                                    | Ball coordinates                                                   |
-| `{Side}_{Jersey}_X`, `{Side}_{Jersey}_Y`  | native `frame.players[]`                        | Native coordinates by shirt number                                 |
-| `{Team}_{Player}_X`, `{Team}_{Player}_Y`  | legacy `frame.players[]`                        | Pre-pipeline player coordinates                                    |
-| `{Attribute}`                             | `frame.attributes`                              | Custom tracking attributes                                         |
-| `ball_vx`, `ball_vy`, `ball_velocity`     | native ball finite differences                  | Velocity components and magnitude                                  |
-| `ball_ax`, `ball_ay`, `ball_acceleration` | native ball finite differences                  | Acceleration components and magnitude                              |
+| `Ball_X`, `Ball_Y`, `Ball_Z`              | `frame.ball`                                    | Ball coordinates; an unknown height is empty/`null`, never `0`     |
+| `ball_vx`, `ball_vy`, `ball_velocity`     | ball finite differences                         | Velocity components and magnitude                                  |
+| `ball_ax`, `ball_ay`, `ball_acceleration` | ball finite differences                         | Acceleration components and magnitude                              |
+| `{side}_{jersey}_X`, `{side}_{jersey}_Y`  | `frame.players[]`                               | Coordinates, named by `provider_export::player_column_layout`      |
+| `{Attribute}`                             | `frame.attributes`                              | Tracking attributes, e.g. `source`, `period_id` (sorted)           |
+| `databallpy_event`                        | synchronized provider events                    | Compatible event types on this frame                               |
+| `event_id`                                | synchronized provider events                    | First DataBallPy-compatible event ordinal                          |
+| `sync_certainty`                          | synchronized provider events                    | Confidence for that compatible event                               |
+| `databallpro_event`                       | synchronized provider events                    | Extended event types on this frame                                 |
+| `databallpro_event_ids`                   | synchronized provider events                    | Canonical event IDs on this frame                                  |
 | `Annotation_Category`                     | matched annotations                             | Annotation category                                                |
 | `Annotation_Subcategory`                  | matched annotations                             | Annotation subcategory                                             |
 | `Annotation_Label`                        | matched annotations                             | Annotation label                                                   |
 | `Annotation_Notes`                        | matched annotations                             | Annotation notes                                                   |
-| `databallpy_event`                        | synchronized native events                      | Compatible event types on this frame                               |
-| `event_id`                                | synchronized native events                      | First DataBallPy-compatible event ordinal                          |
-| `sync_certainty`                          | synchronized native events                      | Confidence for that compatible event                               |
-| `databallpro_event`                       | synchronized native events                      | Extended event types on this frame                                 |
-| `databallpro_event_ids`                   | synchronized native events                      | Canonical event IDs on this frame                                  |
 
-The synchronized-event and ball-motion columns are present only for an active
-native provider dataset. `event_id` and `sync_certainty` refer to the first
-DataBallPy-compatible event named in `databallpy_event`; extended-only events
-remain represented by `databallpro_event` and `databallpro_event_ids`. Legacy
-CSV Fused Data retains its established schema.
+The ball-motion and synchronized-event columns are present whenever the active
+provider dataset has an event projection — native bundles and CSV imports
+alike (`provider_events_by_frame.is_some()`). `event_id` and `sync_certainty`
+refer to the first DataBallPy-compatible event named in `databallpy_event`;
+extended-only events remain represented by `databallpro_event` and
+`databallpro_event_ids`. Player columns share their names with
+`tracking_data.csv`, so the two files join on column name.
 
 ### Timestamp Columns
 
 - **`Timestamp_Absolute`**: The source's own wall-clock time, taken from `provider_frame_metadata.absolute_timestamp_ms`. Sources that record no wall clock (a CSV with relative seconds) repeat the relative timestamp here.
 - **`Timestamp`**: The stored relative timestamp (original minus epoch). Smaller numbers, avoids floating-point precision issues.
 
+`Frame` and `Timestamp` here are on the **tracking** clock. The same column
+names in Annotations Only are on the **video** clock (see below); the two files
+do not align on those columns. The Reliability tools align raters on `Frame`,
+so they classify each file by its header (`Timestamp_Absolute` present → Fused
+Data, `exportClockOf` in `kappa.ts`) and refuse a set that mixes the two,
+naming the odd file. The columns keep their names so existing exports and
+scripts continue to work.
+
 ### Annotation Matching Logic
 
-For each tracking frame, the export determines which annotations are active:
+Each annotation is converted to the data clock once, and matched against the
+tracking rows (`annotations_by_frame_index`):
 
 ```
-1. Convert tracking timestamp to video time:
-   T_video = (T_data - syncOffset) / driftRate
+T_data = video_time(video_frame) × driftRate + syncOffset
 
-2. Convert video time to video frame:
-   video_frame = round(T_video × fps)
-
-3. Check each annotation:
-   point annotation: video_frame == annotation.start_frame
-   range annotation: start_frame <= video_frame < end_frame
-   → annotation is active for this tracking frame
+range annotation (end > start): every row whose own time is in
+                                [T_data(start), T_data(end))
+point annotation:               the single row whose span [t_k, t_k+1)
+                                contains T_data(start)
 ```
 
-Multiple annotations can be active simultaneously — their values are pipe-joined (e.g., `"Attack|Defense"`).
+Rounding each tracking row onto a video frame instead cannot reach every video
+frame number when the video runs faster than the tracking (30 fps video over
+25 Hz tracking skips one frame in six), and point annotations on unreachable
+frames were silently lost. Inverting the containment places every in-extent
+annotation on exactly one row at any cadence ratio.
+
+`video_time` is the export's `VideoClock`, which interprets a frame number the
+way the player recorded it. Annotation frames are positions in the player's
+PTS frame index whenever it has one (`frameOfTime` in `frameNav.ts`), so the
+export reads the same cache (`frame_index::cached_frame_index`, freshness
+checked, never built by an export). A non-uniform index — a variable-frame-rate
+phone recording measured up to 229 ms off `n / fps` — is followed exactly; a
+missing index, or one within 1 ms of `n / fps` for every frame, keeps the
+linear `n / fps` so constant-frame-rate exports do not change by PTS rounding.
+Frames past the index extrapolate from the last PTS at the index rate.
+
+Annotations outside the tracking extent have no row. The command returns
+`FusedExportSummary { rowCount, droppedAnnotations }` and the dialog warns
+with the dropped count.
+
+Simultaneous annotations are joined with `"; "` (e.g., `"Attack; Defense"`),
+ordered by start frame, end frame and id so the order is stable across exports.
+The Reliability tools split on `;`, so tag text may not contain it: category,
+subcategory and label are rejected with `Validation` by `create_annotation`,
+`update_annotation`, `retag_annotation` and `save_code_window_layout` (tag
+buttons only — text headers create no annotations), and the Code Window button
+editor refuses the keystroke with an inline message. Notes are free-form.
+Shared helpers: `validate_tag_text` (Rust), `containsTagSeparator`
+(`src/lib/tag-separator.ts`).
 
 ### Export Parameters
-
-The export command receives these parameters:
 
 | Parameter        | Source                 | Description                          |
 | ---------------- | ---------------------- | ------------------------------------ |
@@ -202,7 +273,19 @@ The export command receives these parameters:
 
 ## Annotations-Only Export
 
-Exports annotations without tracking data. Simpler structure with just annotation fields.
+One row per **video** frame, `0 .. totalFrames - 1`, including frames with no
+annotation. `totalFrames` is `playbackStore.totalFrames` — exact from the PTS
+frame index when one exists.
+
+| Column                | Description                                          |
+| --------------------- | ---------------------------------------------------- |
+| `Frame`               | Video frame number                                   |
+| `Timestamp`           | The frame's video time (`VideoClock`), four decimals |
+| `Annotation_*` (four) | `"; "`-joined, as in Fused Data                      |
+
+A range annotation is active on `[start, end)`, a point annotation on its start
+frame. An annotation whose end precedes its start is treated as a point at the
+start (as Fused Data does), and a negative start clamps to frame 0.
 
 ## File Format
 
@@ -212,11 +295,14 @@ Standard comma-separated values with header row. Null values are empty strings.
 
 ### JSON
 
-Array of objects, one per tracking frame (fused) or annotation (annotations-only). Null values are JSON `null`.
+Array of objects, one per tracking frame (fused) or video frame
+(annotations-only). Null values are JSON `null`.
 
 ## Implementation Notes
 
-- The `execute_export` function is separated from the Tauri command handler for testability
-- Player column names use the format `{TeamId}_{PlayerId}_X/Y` unless the player ID already starts with the team ID
+- `load_project_annotations` + `write_fused_export` / `write_annotations_only`
+  are separated from the command handlers so tests can drive them with a
+  plain connection and no SQLite singleton
 - Unique players and attributes are collected via `BTreeSet` for deterministic column ordering
-- Annotations are pre-fetched from SQLite and filtered in Rust for efficiency
+- Frame-to-time conversion in both exports goes through `VideoClock` (see
+  Annotation Matching Logic)

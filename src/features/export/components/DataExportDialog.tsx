@@ -44,9 +44,21 @@ export function DataExportDialog({
   const [format, setFormat] = useState<ExportMode>('fused')
   const [fileType, setFileType] = useState<FileType>('csv')
 
+  // The dialog stays mounted between openings, so a path chosen for an
+  // earlier export — possibly in another project — would otherwise still be
+  // armed. The parent opens it by setting `open`, which Radix does not report
+  // through `onOpenChange`; compare against the previous render instead.
+  const [wasOpen, setWasOpen] = useState(open)
+  if (open !== wasOpen) {
+    setWasOpen(open)
+    if (open) setOutputPath('')
+  }
+
   const currentProject = useProjectStore(state => state.currentProject)
   const fps = usePlaybackStore(state => state.fps)
-  const duration = usePlaybackStore(state => state.duration)
+  // The frame count the player itself uses: exact from the PTS frame index
+  // when there is one, `ceil(duration * fps)` otherwise.
+  const totalFrames = usePlaybackStore(state => state.totalFrames)
   const providerAnalysis = useTrackingStore(state => state.providerAnalysis)
   // Gate on events, not on the dataset: CSV import activates a provider
   // dataset but produces no canonical events, so keying off the dataset
@@ -67,7 +79,10 @@ export function DataExportDialog({
       const suffix = suffixByFormat[activeFormat]
       const suggestedName = `${currentProject.name.replace(/\s+/g, '_')}${suffix}`
 
-      const filterName = fileType === 'json' ? 'JSON File' : 'CSV File'
+      const filterName =
+        fileType === 'json'
+          ? t('export.filterJson', 'JSON file')
+          : t('export.filterCsv', 'CSV file')
       const path = await save({
         filters: [
           {
@@ -92,13 +107,18 @@ export function DataExportDialog({
 
     setIsExporting(true)
     try {
+      let droppedAnnotations = 0
       const result = await (async () => {
         if (activeFormat === 'fused') {
-          return commands.exportFusedData(
+          const fused = await commands.exportFusedData(
             currentProject.projectDir,
             outputPath,
             fps
           )
+          if (fused.status === 'ok') {
+            droppedAnnotations = fused.data.droppedAnnotations
+          }
+          return fused
         }
         if (activeFormat === 'provider_events') {
           return commands.exportProviderData(
@@ -107,8 +127,7 @@ export function DataExportDialog({
             'events'
           )
         }
-        const totalFrames = Math.ceil((duration || 0) * fps)
-        if (totalFrames <= 0) {
+        if (totalFrames <= 0 || fps <= 0) {
           throw new Error(
             t(
               'export.invalidVideoTiming',
@@ -130,6 +149,15 @@ export function DataExportDialog({
       toast.success(t('export.success', 'Data exported successfully'), {
         description: `${t('export.savedTo', 'Saved to')} ${outputPath}`,
       })
+      if (droppedAnnotations > 0) {
+        toast.warning(
+          t('export.droppedAnnotations', {
+            count: droppedAnnotations,
+            defaultValue:
+              '{{count}} annotations fall outside the tracking data and are not in the file',
+          })
+        )
+      }
       onOpenChange(false)
     } catch (error) {
       console.error('Export failed:', error)
@@ -224,7 +252,7 @@ export function DataExportDialog({
                 size="icon"
                 onClick={handleSelectPath}
                 disabled={isExporting}
-                aria-label="Select output path"
+                aria-label={t('export.selectPathAria', 'Select output path')}
               >
                 <Folder className="h-4 w-4" />
               </Button>
@@ -241,7 +269,7 @@ export function DataExportDialog({
             {t('common.cancel', 'Cancel')}
           </Button>
           <Button onClick={handleExport} disabled={!outputPath || isExporting}>
-            {isExporting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+            {isExporting && <Loader2 className="me-2 h-4 w-4 animate-spin" />}
             {isExporting
               ? t('export.exporting', 'Exporting...')
               : t('export.exportButton', `Export ${fileType.toUpperCase()}`)}

@@ -533,13 +533,18 @@ fn write_provider_tracking(
             ) = frame.map_err(|error| AppError::Database(error.to_string()))?;
 
             let mut player_values = vec![None; layout.headers.len()];
+            // `<=` rather than `==`, like the event cursor below: a player row
+            // whose frame has no metadata row must be skipped, not left at the
+            // head of the cursor where it would block every later frame.
             while next_player
                 .as_ref()
-                .is_some_and(|player| player.frame_id == frame_id)
+                .is_some_and(|player| player.frame_id <= frame_id)
             {
                 let player = next_player.take().expect("checked player row");
-                if let Some(index) = layout.index_of(&player.team_id, &player.player_id) {
-                    player_values[index] = Some((player.x, player.y));
+                if player.frame_id == frame_id {
+                    if let Some(index) = layout.index_of(&player.team_id, &player.player_id) {
+                        player_values[index] = Some((player.x, player.y));
+                    }
                 }
                 next_player = player_rows
                     .next()
@@ -909,15 +914,14 @@ fn write_manifest(path: &Path, dataset_id: &str, files: &[ProviderExportFile]) -
         generated_at: Utc::now().to_rfc3339(),
         files,
     };
-    let temporary = temporary_sibling(path);
-    let mut writer = BufWriter::new(File::create(&temporary)?);
-    serde_json::to_writer_pretty(&mut writer, &manifest)?;
-    writer.flush()?;
-    replace_with_temporary(&temporary, path)?;
-    Ok(())
+    write_atomically(path, |writer| {
+        serde_json::to_writer_pretty(writer, &manifest)?;
+        Ok(())
+    })
 }
 
-fn temporary_sibling(path: &Path) -> PathBuf {
+/// Hidden, uniquely named sibling of `path` to write into before replacing it.
+pub(crate) fn temporary_sibling(path: &Path) -> PathBuf {
     let name = path
         .file_name()
         .unwrap_or_default()
@@ -926,7 +930,12 @@ fn temporary_sibling(path: &Path) -> PathBuf {
     path.with_file_name(format!(".{name}.{}.tmp", Uuid::new_v4()))
 }
 
-fn replace_with_temporary(temporary: &Path, destination: &Path) -> AppResult<()> {
+/// Move a fully written `temporary` over `destination`.
+///
+/// The temporary is always gone afterwards, whether the move succeeded or not.
+/// When the move fails the previous `destination` is restored; if even that
+/// fails the error names the hidden backup that still holds it.
+pub(crate) fn replace_with_temporary(temporary: &Path, destination: &Path) -> AppResult<()> {
     let backup = destination.with_file_name(format!(
         ".{}.{}.backup",
         destination
@@ -937,18 +946,62 @@ fn replace_with_temporary(temporary: &Path, destination: &Path) -> AppResult<()>
     ));
     let had_destination = destination.exists();
     if had_destination {
-        fs::rename(destination, &backup)?;
+        if let Err(error) = fs::rename(destination, &backup) {
+            let _ = fs::remove_file(temporary);
+            return Err(AppError::Io(format!(
+                "Could not replace {}: {error}",
+                destination.display()
+            )));
+        }
     }
     if let Err(error) = fs::rename(temporary, destination) {
+        let _ = fs::remove_file(temporary);
         if had_destination {
-            let _ = fs::rename(&backup, destination);
+            if let Err(restore_error) = fs::rename(&backup, destination) {
+                return Err(AppError::Io(format!(
+                    "Could not write {}: {error}; the previous file is kept at {} ({restore_error})",
+                    destination.display(),
+                    backup.display()
+                )));
+            }
         }
-        return Err(AppError::Io(error.to_string()));
+        return Err(AppError::Io(format!(
+            "Could not write {}: {error}",
+            destination.display()
+        )));
     }
     if had_destination {
         let _ = fs::remove_file(backup);
     }
     Ok(())
+}
+
+/// Write `destination` atomically: `write` fills a buffered temporary sibling,
+/// which replaces `destination` only once `write` succeeded and was flushed.
+/// On any failure the temporary is removed and `destination` is untouched.
+pub(crate) fn write_atomically<T>(
+    destination: &Path,
+    write: impl FnOnce(&mut BufWriter<File>) -> AppResult<T>,
+) -> AppResult<T> {
+    let temporary = temporary_sibling(destination);
+    let written = File::create(&temporary)
+        .map_err(AppError::from)
+        .and_then(|file| {
+            let mut writer = BufWriter::new(file);
+            let value = write(&mut writer)?;
+            writer.flush()?;
+            Ok(value)
+        });
+    match written {
+        Ok(value) => {
+            replace_with_temporary(&temporary, destination)?;
+            Ok(value)
+        }
+        Err(error) => {
+            let _ = fs::remove_file(&temporary);
+            Err(error)
+        }
+    }
 }
 
 pub struct MaterializedProviderExports {
@@ -972,23 +1025,40 @@ pub fn materialize_provider_csvs(
     let tracking_part = temporary_sibling(&tracking_path);
     let events_part = temporary_sibling(&events_path);
 
-    let tracking_count = write_projection(
+    // Write both parts before replacing either, so a failure part-way leaves
+    // the previous tracking and event files together rather than a new
+    // tracking file beside a stale event file.
+    let written = write_projection(
         database,
         project_id,
         dataset_id,
         ProviderExportKind::Tracking,
         &tracking_part,
         SerializationFormat::Csv,
-    )?;
-    replace_with_temporary(&tracking_part, &tracking_path)?;
-    let event_count = write_projection(
-        database,
-        project_id,
-        dataset_id,
-        ProviderExportKind::Events,
-        &events_part,
-        SerializationFormat::Csv,
-    )?;
+    )
+    .and_then(|tracking_count| {
+        write_projection(
+            database,
+            project_id,
+            dataset_id,
+            ProviderExportKind::Events,
+            &events_part,
+            SerializationFormat::Csv,
+        )
+        .map(|event_count| (tracking_count, event_count))
+    });
+    let (tracking_count, event_count) = match written {
+        Ok(counts) => counts,
+        Err(error) => {
+            let _ = fs::remove_file(&tracking_part);
+            let _ = fs::remove_file(&events_part);
+            return Err(error);
+        }
+    };
+    if let Err(error) = replace_with_temporary(&tracking_part, &tracking_path) {
+        let _ = fs::remove_file(&events_part);
+        return Err(error);
+    }
     replace_with_temporary(&events_part, &events_path)?;
 
     let files = vec![

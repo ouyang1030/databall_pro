@@ -453,9 +453,9 @@ async detectDataGaps(projectId: string) : Promise<Result<GapInterval[], AppError
 }
 },
 /**
- * Export fused data (tracking + annotations) to a CSV file.
+ * Export fused data (tracking + annotations) to a CSV or JSON file.
  */
-async exportFusedData(projectDir: string, outputPath: string, videoFps: number) : Promise<Result<null, AppError>> {
+async exportFusedData(projectDir: string, outputPath: string, videoFps: number) : Promise<Result<FusedExportSummary, AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("export_fused_data", { projectDir, outputPath, videoFps }) };
 } catch (e) {
@@ -478,7 +478,7 @@ async exportProviderData(projectDir: string, outputPath: string, kind: ProviderE
 }
 },
 /**
- * Export only annotations as a CSV time-series (no tracking data)
+ * Export only annotations as a frame-by-frame time series (no tracking data).
  */
 async exportAnnotationsOnly(projectDir: string, outputPath: string, totalFrames: number, videoFps: number) : Promise<Result<null, AppError>> {
     try {
@@ -693,9 +693,6 @@ async generateProxy(projectDir: string, videoPath: string) : Promise<Result<stri
     else return { status: "error", error: e  as any };
 }
 },
-/**
- * Build (or load from cache) the frame index for `video_path`.
- */
 async buildFrameIndex(projectDir: string, videoPath: string) : Promise<Result<FrameIndex, AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("build_frame_index", { projectDir, videoPath }) };
@@ -1132,6 +1129,18 @@ count: number;
  * Presentation timestamp of each frame in milliseconds, ascending.
  */
 ptsMs: number[] }
+/**
+ * What a fused export wrote, so the dialog can say what the file left out.
+ */
+export type FusedExportSummary = { 
+/**
+ * Tracking rows written.
+ */
+rowCount: number; 
+/**
+ * Annotations outside the tracking extent, which no row could carry.
+ */
+droppedAnnotations: number }
 export type GapInterval = { start: number; end: number; gap_type: string }
 export type JobStatus = "queued" | "running" | "cancelled"
 /**

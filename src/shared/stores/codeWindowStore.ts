@@ -4,6 +4,7 @@ import { commands } from '@/lib/bindings'
 import type { CodeButton, CodeWindowLayout } from '@/lib/bindings'
 import i18n from '@/i18n/config'
 import { logger } from '@/lib/logger'
+import { containsTagSeparator } from '@/lib/tag-separator'
 import { useProjectStore } from './projectStore'
 
 let loadRequest = 0
@@ -183,6 +184,18 @@ export const useCodeWindowStore = create<CodeWindowState & CodeWindowActions>()(
       saveLayout: async projectPath => {
         const { layout, isDirty } = get()
         if (!layout || !isDirty) return
+        // The backend refuses the same layout; say which button, localized,
+        // instead of surfacing its English validation message.
+        const invalid = layout.buttons.find(
+          b =>
+            b.buttonType !== 'text' &&
+            [b.label, b.category, b.subcategory].some(containsTagSeparator)
+        )
+        if (invalid) {
+          throw new Error(
+            i18n.t('codeWindow.tagSeparatorSave', { label: invalid.label })
+          )
+        }
         const { currentProject, projectEpoch } = useProjectStore.getState()
 
         // Preserve invocation order for this project. A second debounce can

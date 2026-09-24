@@ -8,6 +8,25 @@ use std::sync::Mutex;
 const LAYOUT_FILE: &str = "code-window.json";
 static LAYOUT_WRITE_LOCK: Mutex<()> = Mutex::new(());
 
+/// Tag buttons create annotations from their label, category and subcategory,
+/// so those must not contain the export separator. Text headers create
+/// nothing and are free-form.
+fn validate_layout_tags(layout: &CodeWindowLayout) -> AppResult<()> {
+    use crate::commands::annotation::validate_tag_text;
+    for button in layout
+        .buttons
+        .iter()
+        .filter(|button| button.button_type.as_deref() != Some("text"))
+    {
+        validate_tag_text("Label", &button.label)?;
+        validate_tag_text("Category", &button.category)?;
+        if let Some(subcategory) = button.subcategory.as_deref() {
+            validate_tag_text("Subcategory", subcategory)?;
+        }
+    }
+    Ok(())
+}
+
 #[tauri::command]
 #[specta]
 pub async fn save_code_window_layout(
@@ -26,6 +45,7 @@ fn save_code_window_layout_blocking(
     layout: CodeWindowLayout,
 ) -> AppResult<()> {
     let project_dir = validate_path(&project_path)?;
+    validate_layout_tags(&layout)?;
 
     let json = serde_json::to_string_pretty(&layout)
         .map_err(|e| AppError::Internal(format!("Failed to serialize layout: {e}")))?;
@@ -78,6 +98,57 @@ pub async fn load_code_window_layout(project_path: String) -> AppResult<Option<C
 mod tests {
     use super::*;
     use crate::models::code_window::CodeButton;
+
+    fn button(label: &str, button_type: Option<&str>) -> CodeButton {
+        CodeButton {
+            id: label.to_string(),
+            label: label.to_string(),
+            color: "#4CAF50".to_string(),
+            x: 0.0,
+            y: 0.0,
+            width: 10.0,
+            height: 5.0,
+            category: "Phase".to_string(),
+            subcategory: None,
+            parent_id: None,
+            shortcut: None,
+            z_index: 0,
+            button_type: button_type.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn a_tag_button_with_the_export_separator_is_not_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = CodeWindowLayout {
+            version: "1.0".to_string(),
+            buttons: vec![button("Press; high", None)],
+        };
+        let error =
+            save_code_window_layout_blocking(dir.path().to_string_lossy().into_owned(), layout)
+                .unwrap_err();
+        assert!(matches!(error, AppError::Validation(_)));
+        assert!(!dir.path().join(LAYOUT_FILE).exists());
+    }
+
+    #[test]
+    fn text_headers_may_contain_the_separator() {
+        let layout = CodeWindowLayout {
+            version: "1.0".to_string(),
+            buttons: vec![
+                button("Phase; notes", Some("text")),
+                button("Press", Some("tag")),
+            ],
+        };
+        assert!(validate_layout_tags(&layout).is_ok());
+        let mut subcategory = button("Press", None);
+        subcategory.subcategory = Some("High; low".to_string());
+        assert!(validate_layout_tags(&CodeWindowLayout {
+            version: "1.0".to_string(),
+            buttons: vec![subcategory],
+        })
+        .is_err());
+    }
 
     #[test]
     fn test_layout_serialization_roundtrip() {

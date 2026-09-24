@@ -1,15 +1,10 @@
 /**
  * Export Feature Module
  *
- * Handles exporting annotations and fused data.
- * Supports multiple output formats.
+ * Data export (fused tracking + annotations, provider events, annotations
+ * only) and video export (annotation clips merged into one file).
  */
 
 // Components
-// export { ExportDialog } from './components/ExportDialog'
-
-// Hooks
-// export { useExport } from './hooks/useExport'
-
-// Types
-export type * from './types'
+export { DataExportDialog } from './components/DataExportDialog'
+export { VideoExportDialog } from './components/VideoExportDialog'

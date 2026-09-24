@@ -25,6 +25,30 @@ pub(crate) fn parse_annotation_tags(
     }
 }
 
+/// Separates simultaneous annotations in exported cells (`"; "`); the
+/// Reliability tools split on it. A tag containing it would be read back as
+/// two tags, so tag text may not contain it.
+pub(crate) const TAG_SEPARATOR: char = ';';
+
+/// Reject tag text (category, subcategory, label) containing the export
+/// separator. Notes are not tags and are not checked.
+pub(crate) fn validate_tag_text(field: &str, value: &str) -> AppResult<()> {
+    if value.contains(TAG_SEPARATOR) {
+        return Err(AppError::Validation(format!(
+            "{field} \"{value}\" must not contain '{TAG_SEPARATOR}': exports use it to separate simultaneous annotations"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_annotation_tag(tag: &crate::models::AnnotationTag) -> AppResult<()> {
+    validate_tag_text("Category", &tag.category)?;
+    if let Some(subcategory) = tag.subcategory.as_deref() {
+        validate_tag_text("Subcategory", subcategory)?;
+    }
+    validate_tag_text("Label", &tag.label)
+}
+
 /// Validate the project path and resolve the database expected to be active.
 fn project_db_path(project_path: &str) -> AppResult<PathBuf> {
     let canonical = validate_path(project_path)?;
@@ -40,6 +64,11 @@ pub async fn create_annotation(
 ) -> AppResult<Annotation> {
     blocking::with(app, move |sqlite: &SqliteDb| {
         let db_path = project_db_path(&project_path)?;
+        validate_annotation_tag(&crate::models::AnnotationTag {
+            category: input.category.clone(),
+            subcategory: input.subcategory.clone(),
+            label: input.label.clone(),
+        })?;
 
         let id = input
             .id
@@ -153,6 +182,9 @@ pub async fn update_annotation(
 ) -> AppResult<Annotation> {
     blocking::with(app, move |sqlite: &SqliteDb| {
         let db_path = project_db_path(&project_path)?;
+        if let Some(label) = input.label.as_deref() {
+            validate_tag_text("Label", label)?;
+        }
 
         sqlite.with_conn_at(&db_path, |conn| {
             let transaction = conn.unchecked_transaction()?;
@@ -279,6 +311,7 @@ fn retag_at(
     conn: &rusqlite::Connection,
     input: crate::models::RetagAnnotation,
 ) -> AppResult<crate::models::RetagAnnotationResult> {
+    validate_annotation_tag(&input.tag)?;
     let transaction = conn.unchecked_transaction()?;
     let mut annotation = transaction
         .query_row(
@@ -404,7 +437,25 @@ pub async fn delete_annotation(
 
 #[cfg(test)]
 mod tests {
-    use super::parse_annotation_tags;
+    use super::{parse_annotation_tags, validate_annotation_tag, validate_tag_text};
+    use crate::error::AppError;
+    use crate::models::AnnotationTag;
+
+    #[test]
+    fn tag_text_may_not_contain_the_export_separator() {
+        assert!(matches!(
+            validate_tag_text("Label", "Pass; long"),
+            Err(AppError::Validation(message)) if message.contains("Pass; long")
+        ));
+        assert!(validate_tag_text("Label", "Pass, long").is_ok());
+        let tag = |subcategory: Option<&str>| AnnotationTag {
+            category: "Attack".into(),
+            subcategory: subcategory.map(str::to_string),
+            label: "Pass".into(),
+        };
+        assert!(validate_annotation_tag(&tag(None)).is_ok());
+        assert!(validate_annotation_tag(&tag(Some("Set; play"))).is_err());
+    }
 
     #[test]
     fn null_tags_remain_an_empty_business_value() {
@@ -492,6 +543,27 @@ mod retag_tests {
             .query_row("SELECT subcategory FROM annotations", [], |row| row.get(0))
             .unwrap();
         assert_eq!(subcategory, None);
+    }
+
+    #[test]
+    fn a_separator_in_the_new_tag_is_rejected_without_writing() {
+        let conn = database();
+        let error = retag_at(
+            &conn,
+            input(AnnotationTag {
+                category: "Attack".into(),
+                subcategory: None,
+                label: "Pass; long".into(),
+            }),
+        )
+        .unwrap_err();
+        assert!(matches!(error, crate::error::AppError::Validation(_)));
+        let (label, updated): (String, String) = conn
+            .query_row("SELECT label, updated_at FROM annotations", [], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .unwrap();
+        assert_eq!((label.as_str(), updated.as_str()), ("Corner", "updated"));
     }
 
     #[test]

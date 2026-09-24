@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   Dialog,
@@ -22,7 +22,7 @@ import { Loader2, Video, AlertCircle } from 'lucide-react'
 import { useProjectStore } from '@/shared/stores/projectStore'
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
-import { commands } from '@/lib/bindings'
+import { commands } from '@/lib/tauri-bindings'
 import { toast } from 'sonner'
 import { save } from '@tauri-apps/plugin-dialog'
 import { logger } from '@/lib/logger'
@@ -61,7 +61,7 @@ function CountedSelect({
             <span className="flex items-center justify-between w-full">
               <span>{allLabel}</span>
               {allCount !== undefined && (
-                <span className="text-xs text-foreground-subtle ml-2">
+                <span className="text-xs text-foreground-subtle ms-2">
                   {allCount}
                 </span>
               )}
@@ -75,7 +75,7 @@ function CountedSelect({
             >
               <span className="flex items-center justify-between w-full min-w-[120px]">
                 <span>{o}</span>
-                <span className="text-xs text-foreground-subtle ml-2">
+                <span className="text-xs text-foreground-subtle ms-2">
                   {counts.get(o) ?? 0}
                 </span>
               </span>
@@ -109,6 +109,21 @@ export function VideoExportDialog({
   const [isGenerating, setIsGenerating] = useState(false)
   const [isMerging, setIsMerging] = useState(false)
   const [progress, setProgress] = useState(0)
+  const cancelRequested = useRef(false)
+
+  // Start every opening from a clean filter and progress. The parent opens
+  // the dialog by setting `open` directly, so Radix never reports the opening
+  // through `onOpenChange`; compare against the previous render instead.
+  const [wasOpen, setWasOpen] = useState(open)
+  if (open !== wasOpen) {
+    setWasOpen(open)
+    if (open) {
+      setSelectedCategory('all')
+      setSelectedSubcategory('all')
+      setProgress(0)
+    }
+  }
+  const isBusy = isGenerating || isMerging
 
   // Get unique categories and subcategories
   const categories = Array.from(
@@ -163,32 +178,40 @@ export function VideoExportDialog({
     })
     .sort((a, b) => a.startFrame - b.startFrame)
 
-  // Reset filters when dialog opens
-  const handleOpenChange = (newOpen: boolean) => {
-    if (newOpen) {
-      setSelectedCategory('all')
-      setSelectedSubcategory('all')
-      setProgress(0)
-    }
-    onOpenChange(newOpen)
+  // A point event has no time range to cut, so it cannot become a clip — the
+  // same rule the Details panel applies. List them separately instead of
+  // letting the backend reject each one and the merge silently omit it.
+  const clippableAnnotations = filteredAnnotations.filter(
+    a => (a.endFrame ?? a.startFrame) > a.startFrame
+  )
+  const pointEventCount =
+    filteredAnnotations.length - clippableAnnotations.length
+
+  const handleCategoryChange = (category: string) => {
+    setSelectedCategory(category)
+    // A subcategory belongs to one category; keeping it would filter the new
+    // category down to nothing.
+    setSelectedSubcategory('all')
   }
 
   const handleGenerateAndExport = async () => {
-    if (!currentProject || filteredAnnotations.length === 0) return
+    if (!currentProject || clippableAnnotations.length === 0) return
 
+    cancelRequested.current = false
     setIsGenerating(true)
     setProgress(0)
 
     try {
-      // 1. Generate clips for all filtered annotations
+      // 1. Generate clips for all clippable annotations
       const clipPaths: string[] = []
+      let failed = 0
       let completed = 0
 
-      for (const ann of filteredAnnotations) {
-        // Skip if clip already exists? User might want to regenerate to ensure it's up to date.
-        // For simplicity and correctness, we regenerate or ensure it exists.
-        // Actually, store has logic. Let's force generation or just ensure path.
-        // Since we want to batch this, let's call the store action.
+      for (const ann of clippableAnnotations) {
+        if (cancelRequested.current) {
+          toast.info(t('export.video.cancelled', 'Video export cancelled'))
+          return
+        }
 
         try {
           // Use store action to generate clip and update local state
@@ -203,16 +226,21 @@ export function VideoExportDialog({
 
           if (path) {
             clipPaths.push(path)
-            // Store handles DB update and State update
           } else {
-            // Error already logged by store
+            failed++
           }
         } catch (e) {
+          failed++
           logger.error(`Failed to generate clip for ${ann.id}`, { error: e })
         }
 
         completed++
-        setProgress((completed / filteredAnnotations.length) * 100)
+        setProgress((completed / clippableAnnotations.length) * 100)
+      }
+
+      if (cancelRequested.current) {
+        toast.info(t('export.video.cancelled', 'Video export cancelled'))
+        return
       }
 
       if (clipPaths.length === 0) {
@@ -222,13 +250,29 @@ export function VideoExportDialog({
         return
       }
 
+      if (failed > 0) {
+        toast.warning(
+          t('export.video.partialClips', {
+            failed,
+            total: clippableAnnotations.length,
+            defaultValue:
+              '{{failed}} of {{total}} clips could not be generated and are left out',
+          })
+        )
+      }
+
       // 2. Select export location
       setIsGenerating(false)
       setIsMerging(true)
 
       const savePath = await save({
         defaultPath: `${currentProject.name}_export.mp4`,
-        filters: [{ name: 'Video', extensions: ['mp4'] }],
+        filters: [
+          {
+            name: t('export.video.filterVideo', 'Video'),
+            extensions: ['mp4'],
+          },
+        ],
       })
 
       if (!savePath) {
@@ -263,7 +307,7 @@ export function VideoExportDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={handleOpenChange}>
+    <Dialog open={open} onOpenChange={isBusy ? undefined : onOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
@@ -284,7 +328,7 @@ export function VideoExportDialog({
             <div className="grid grid-cols-2 gap-4">
               <CountedSelect
                 value={selectedCategory}
-                onValueChange={setSelectedCategory}
+                onValueChange={handleCategoryChange}
                 allLabel={t('export.video.allCategories', 'All Categories')}
                 allCount={annotations.length}
                 options={categories}
@@ -312,14 +356,14 @@ export function VideoExportDialog({
                 {t('export.video.selectedClips', 'Selected Clips')}
               </span>
               <span className="text-xs text-foreground-subtle">
-                {filteredAnnotations.length}{' '}
+                {clippableAnnotations.length}{' '}
                 {t('export.video.segments', 'segments')}
               </span>
             </div>
 
-            {filteredAnnotations.length > 0 ? (
-              <div className="max-h-[200px] overflow-y-auto space-y-1 pr-1">
-                {filteredAnnotations.map(ann => (
+            {clippableAnnotations.length > 0 ? (
+              <div className="max-h-[200px] overflow-y-auto space-y-1 pe-1">
+                {clippableAnnotations.map(ann => (
                   <div
                     key={ann.id}
                     className="text-xs text-muted-foreground flex justify-between p-1 bg-panel-raised/50 rounded"
@@ -329,11 +373,13 @@ export function VideoExportDialog({
                       {ann.subcategory ? `/ ${ann.subcategory}` : ''}
                     </span>
                     <span className="font-mono">
-                      {(
-                        ((ann.endFrame ?? ann.startFrame) - ann.startFrame) /
-                        fps
-                      ).toFixed(1)}
-                      s
+                      {t('export.video.seconds', {
+                        value: (
+                          ((ann.endFrame ?? ann.startFrame) - ann.startFrame) /
+                          fps
+                        ).toFixed(1),
+                        defaultValue: '{{value}} s',
+                      })}
                     </span>
                   </div>
                 ))}
@@ -343,6 +389,16 @@ export function VideoExportDialog({
                 <AlertCircle className="w-8 h-8 mx-auto mb-2 opacity-20" />
                 {t('export.video.noAnnotations', 'No annotations match filter')}
               </div>
+            )}
+
+            {pointEventCount > 0 && (
+              <p className="mt-2 text-xs text-foreground-subtle">
+                {t('export.video.pointEventsSkipped', {
+                  count: pointEventCount,
+                  defaultValue:
+                    '{{count}} point events have no time range and are left out',
+                })}
+              </p>
             )}
           </div>
 
@@ -362,22 +418,31 @@ export function VideoExportDialog({
         </div>
 
         <DialogFooter>
-          <Button
-            variant="outline"
-            onClick={() => onOpenChange(false)}
-            disabled={isGenerating || isMerging}
-          >
-            {t('common.cancel', 'Cancel')}
-          </Button>
+          {isGenerating ? (
+            // Stops after the clip in flight; the merge is a single FFmpeg
+            // run and is not interruptible from here.
+            <Button
+              variant="outline"
+              onClick={() => {
+                cancelRequested.current = true
+              }}
+            >
+              {t('export.video.stop', 'Stop')}
+            </Button>
+          ) : (
+            <Button
+              variant="outline"
+              onClick={() => onOpenChange(false)}
+              disabled={isMerging}
+            >
+              {t('common.cancel', 'Cancel')}
+            </Button>
+          )}
           <Button
             onClick={handleGenerateAndExport}
-            disabled={
-              filteredAnnotations.length === 0 || isGenerating || isMerging
-            }
+            disabled={clippableAnnotations.length === 0 || isBusy}
           >
-            {isGenerating || isMerging ? (
-              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-            ) : null}
+            {isBusy ? <Loader2 className="me-2 h-4 w-4 animate-spin" /> : null}
             {isGenerating
               ? t('export.video.processing', 'Processing...')
               : t('export.video.mergeAndExport', 'Merge & Export')}

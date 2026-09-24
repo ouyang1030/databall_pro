@@ -3,6 +3,8 @@ import { DataExportDialog } from './DataExportDialog'
 import { vi, describe, it, expect, beforeEach } from 'vitest'
 import { mockProject } from '@/test/mocks'
 import { save } from '@tauri-apps/plugin-dialog'
+import { toast } from 'sonner'
+import { usePlaybackStore } from '@/shared/stores/playbackStore'
 
 const trackingStoreState = vi.hoisted(() => ({
   providerAnalysis: null as null | {
@@ -34,12 +36,19 @@ import { commands } from '@/lib/tauri-bindings'
 // Mock Tauri Commands
 vi.mock('@/lib/tauri-bindings', () => ({
   commands: {
-    exportFusedData: vi.fn().mockResolvedValue({ status: 'ok', data: null }),
+    exportFusedData: vi.fn().mockResolvedValue({
+      status: 'ok',
+      data: { rowCount: 10, droppedAnnotations: 0 },
+    }),
     exportAnnotationsOnly: vi
       .fn()
       .mockResolvedValue({ status: 'ok', data: null }),
     exportProviderData: vi.fn().mockResolvedValue({ status: 'ok', data: null }),
   },
+}))
+
+vi.mock('sonner', () => ({
+  toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() },
 }))
 
 // Mock Save Dialog
@@ -51,7 +60,24 @@ describe('DataExportDialog', () => {
   beforeEach(() => {
     trackingStoreState.providerAnalysis = null
     vi.clearAllMocks()
+    usePlaybackStore.setState({ fps: 25, totalFrames: 250, duration: 10 })
   })
+
+  async function chooseOutputPath() {
+    fireEvent.click(screen.getByLabelText('Select output path'))
+    await waitFor(() => {
+      expect(
+        screen.getByPlaceholderText('Select output location...')
+      ).not.toHaveValue('')
+    })
+  }
+
+  async function chooseFormat(label: string) {
+    const formatSelect = screen.getAllByRole('combobox')[0]
+    if (!formatSelect) throw new Error('Format select not found')
+    fireEvent.click(formatSelect)
+    fireEvent.click(await screen.findByRole('option', { name: label }))
+  }
 
   it('shows only fused and annotation formats without provider events', async () => {
     render(<DataExportDialog open={true} onOpenChange={vi.fn()} />)
@@ -176,7 +202,7 @@ describe('DataExportDialog', () => {
         expect.objectContaining({
           filters: expect.arrayContaining([
             expect.objectContaining({
-              name: 'JSON File',
+              name: 'JSON file',
               extensions: ['json'],
             }),
           ]),
@@ -201,5 +227,92 @@ describe('DataExportDialog', () => {
     await waitFor(() => {
       expect(onOpenChange).toHaveBeenCalledWith(false)
     })
+  })
+
+  it('exports annotations over the player frame count', async () => {
+    render(<DataExportDialog open={true} onOpenChange={vi.fn()} />)
+    await chooseFormat('Annotations Only (Video Frames)')
+    await chooseOutputPath()
+    fireEvent.click(screen.getByRole('button', { name: /^Export$/ }))
+
+    await waitFor(() => {
+      expect(commands.exportAnnotationsOnly).toHaveBeenCalledWith(
+        '/tmp/project',
+        '/tmp/output.csv',
+        250,
+        25
+      )
+    })
+  })
+
+  it('exports provider events with the events kind', async () => {
+    trackingStoreState.providerAnalysis = {
+      teams: [],
+      players: [],
+      events: [{ eventId: 'event-0', eventType: 'pass' }],
+    }
+    render(<DataExportDialog open={true} onOpenChange={vi.fn()} />)
+    await chooseFormat('Event Data')
+    await chooseOutputPath()
+    fireEvent.click(screen.getByRole('button', { name: /^Export$/ }))
+
+    await waitFor(() => {
+      expect(commands.exportProviderData).toHaveBeenCalledWith(
+        '/tmp/project',
+        '/tmp/output.csv',
+        'events'
+      )
+    })
+  })
+
+  it('warns when annotations fall outside the tracking data', async () => {
+    vi.mocked(commands.exportFusedData).mockResolvedValueOnce({
+      status: 'ok',
+      data: { rowCount: 10, droppedAnnotations: 3 },
+    })
+    render(<DataExportDialog open={true} onOpenChange={vi.fn()} />)
+    await chooseOutputPath()
+    fireEvent.click(screen.getByRole('button', { name: /^Export$/ }))
+
+    await waitFor(() => {
+      expect(toast.warning).toHaveBeenCalledWith(
+        expect.stringContaining('3 annotations')
+      )
+    })
+  })
+
+  it('reports a backend error and stays open', async () => {
+    vi.mocked(commands.exportFusedData).mockResolvedValueOnce({
+      status: 'error',
+      error: { type: 'Io', message: 'disk full' },
+    })
+    const onOpenChange = vi.fn()
+    render(<DataExportDialog open={true} onOpenChange={onOpenChange} />)
+    await chooseOutputPath()
+    fireEvent.click(screen.getByRole('button', { name: /^Export$/ }))
+
+    await waitFor(() => {
+      expect(toast.error).toHaveBeenCalledWith(
+        'Export failed',
+        expect.objectContaining({
+          description: expect.stringContaining('disk full'),
+        })
+      )
+    })
+    expect(onOpenChange).not.toHaveBeenCalledWith(false)
+  })
+
+  it('forgets the chosen path when reopened', async () => {
+    const { rerender } = render(
+      <DataExportDialog open={true} onOpenChange={vi.fn()} />
+    )
+    await chooseOutputPath()
+
+    rerender(<DataExportDialog open={false} onOpenChange={vi.fn()} />)
+    rerender(<DataExportDialog open={true} onOpenChange={vi.fn()} />)
+
+    expect(
+      screen.getByPlaceholderText('Select output location...')
+    ).toHaveValue('')
   })
 })

@@ -27,6 +27,7 @@ import { useUIStore } from '@/shared/stores/uiStore'
 import { CodeButton } from './CodeButton'
 import { ButtonPropertiesPanel } from './ButtonPropertiesPanel'
 import { logger } from '@/lib/logger'
+import { toast } from 'sonner'
 import {
   onPlaybackSync,
   emitLayoutChanged,
@@ -220,10 +221,14 @@ export function CodeWindowPanel({
         if (!embedded) emitLayoutChanged({ projectDir })
       } catch (err) {
         logger.error('Failed to auto-save layout', { error: err })
+        // Unsaved edits are lost on close; the user must know.
+        toast.error(t('codeWindow.saveFailed'), {
+          description: err instanceof Error ? err.message : String(err),
+        })
       }
     }, 1000)
     return () => clearTimeout(timer)
-  }, [isDirty, projectDir, layout, embedded])
+  }, [isDirty, projectDir, layout, embedded, t])
 
   // Keyboard shortcuts in Edit Mode: Undo/Redo, Delete, Copy (Cmd+C),
   // Paste (Cmd+V)

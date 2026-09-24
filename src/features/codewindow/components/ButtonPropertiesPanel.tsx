@@ -3,6 +3,9 @@ import { useTranslation } from 'react-i18next'
 import { useCurrentLanguage } from '@/hooks/use-language'
 import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
 import type { CodeButton } from '@/lib/bindings'
+import { containsTagSeparator } from '@/lib/tag-separator'
+
+type TagField = 'label' | 'category' | 'subcategory'
 
 const COLOR_SWATCHES = [
   '#0FA06F',
@@ -40,6 +43,7 @@ export function ButtonPropertiesPanel() {
   )
 
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null)
+  const [rejectedField, setRejectedField] = useState<TagField | null>(null)
   const dragRef = useRef<{
     startX: number
     startY: number
@@ -118,6 +122,31 @@ export function ButtonPropertiesPanel() {
   )
     ? (selectedButtons[0]?.subcategory ?? '')
     : ''
+
+  // Tag buttons turn label/category/subcategory into annotation tags, which
+  // may not contain the export separator; text headers are free-form.
+  const createsAnnotations = selectedButtons.some(b => b.buttonType !== 'text')
+
+  /** Refuse an edit that would put the export separator into a tag. */
+  const acceptTagText = (field: TagField, value: string) => {
+    if (createsAnnotations && containsTagSeparator(value)) {
+      setRejectedField(field)
+      return false
+    }
+    if (rejectedField === field) setRejectedField(null)
+    return true
+  }
+
+  const separatorHint = (field: TagField, value: string | null | undefined) =>
+    rejectedField === field ||
+    (createsAnnotations && containsTagSeparator(value)) ? (
+      <p role="alert" className="text-[10px] text-destructive mt-0.5">
+        {t('codeWindow.tagSeparator', {
+          defaultValue:
+            '";" is not allowed: exports use it to separate simultaneous annotations',
+        })}
+      </p>
+    ) : null
 
   /** One property change across a selection is one undo step. */
   /** Join label lists the way the active language does — a hardcoded
@@ -203,13 +232,15 @@ export function ButtonPropertiesPanel() {
           <input
             type="text"
             value={button.label}
-            onChange={e =>
+            onChange={e => {
+              if (!acceptTagText('label', e.target.value)) return
               useCodeWindowStore
                 .getState()
                 .updateButton(button.id, { label: e.target.value })
-            }
+            }}
             className="w-full h-7 px-2 text-xs bg-panel-raised border border-divider-strong rounded text-foreground focus:outline-none focus:border-blue-500 cursor-text"
           />
+          {separatorHint('label', button.label)}
         </div>
       )}
 
@@ -301,15 +332,22 @@ export function ButtonPropertiesPanel() {
           type="text"
           value={isSingle ? (button?.category ?? '') : allSameCategory}
           placeholder={isSingle ? '' : '(mixed)'}
-          onChange={e =>
-            isSingle && button
-              ? useCodeWindowStore
-                  .getState()
-                  .updateButton(button.id, { category: e.target.value })
-              : bulkUpdate({ category: e.target.value })
-          }
+          onChange={e => {
+            if (!acceptTagText('category', e.target.value)) return
+            if (isSingle && button) {
+              useCodeWindowStore
+                .getState()
+                .updateButton(button.id, { category: e.target.value })
+            } else {
+              bulkUpdate({ category: e.target.value })
+            }
+          }}
           className="w-full h-7 px-2 text-xs bg-panel-raised border border-divider-strong rounded text-foreground focus:outline-none focus:border-blue-500 cursor-text"
         />
+        {separatorHint(
+          'category',
+          isSingle ? button?.category : allSameCategory
+        )}
       </div>
 
       {/* Subcategory (Single or Bulk) */}
@@ -321,15 +359,22 @@ export function ButtonPropertiesPanel() {
           type="text"
           value={isSingle ? (button?.subcategory ?? '') : allSameSubcategory}
           placeholder={isSingle ? '' : '(mixed)'}
-          onChange={e =>
-            isSingle && button
-              ? useCodeWindowStore.getState().updateButton(button.id, {
-                  subcategory: e.target.value || null,
-                })
-              : bulkUpdate({ subcategory: e.target.value || null })
-          }
+          onChange={e => {
+            if (!acceptTagText('subcategory', e.target.value)) return
+            if (isSingle && button) {
+              useCodeWindowStore.getState().updateButton(button.id, {
+                subcategory: e.target.value || null,
+              })
+            } else {
+              bulkUpdate({ subcategory: e.target.value || null })
+            }
+          }}
           className="w-full h-7 px-2 text-xs bg-panel-raised border border-divider-strong rounded text-foreground focus:outline-none focus:border-blue-500 cursor-text"
         />
+        {separatorHint(
+          'subcategory',
+          isSingle ? button?.subcategory : allSameSubcategory
+        )}
       </div>
 
       {/* Shortcut (Single select only) */}

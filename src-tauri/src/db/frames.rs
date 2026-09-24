@@ -399,7 +399,70 @@ impl DuckDb {
         let Some(dataset_id) = self.active_provider_dataset_id(project_id)? else {
             return Ok(Vec::new());
         };
-        self.with_conn(|conn| collect_tracking_frames(conn, project_id, &dataset_id, None))
+        self.with_conn(|conn| {
+            collect_tracking_frames(conn, project_id, &dataset_id, FrameSpan::All)
+        })
+    }
+
+    /// Frame-id spans `[first, last]` of at most `frames_per_window` frames
+    /// each, covering every frame of the active dataset in ascending order.
+    ///
+    /// Spans are cut from the actual ids, not from the id range, so a large id
+    /// jump between halves costs nothing. A frame counts when it has a player
+    /// row or a metadata row — the same frames the whole-match read assembles.
+    pub fn imported_tracking_frame_windows(
+        &self,
+        project_id: &str,
+        frames_per_window: usize,
+    ) -> AppResult<Vec<(i64, i64)>> {
+        let Some(dataset_id) = self.active_provider_dataset_id(project_id)? else {
+            return Ok(Vec::new());
+        };
+        let frame_ids = self.with_conn(|conn| {
+            let mut statement = conn
+                .prepare(
+                    "SELECT frame_id FROM provider_frame_metadata
+                      WHERE project_id = ? AND dataset_id = ?
+                     UNION
+                     SELECT frame_id FROM provider_tracking_frames
+                      WHERE project_id = ? AND dataset_id = ?
+                     ORDER BY 1",
+                )
+                .map_err(|error| AppError::Database(error.to_string()))?;
+            let rows = statement
+                .query_map(
+                    duckdb::params![project_id, dataset_id, project_id, dataset_id],
+                    |row| row.get::<_, i64>(0),
+                )
+                .map_err(|error| AppError::Database(error.to_string()))?;
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(|error| AppError::Database(error.to_string()))
+        })?;
+        Ok(frame_ids
+            .chunks(frames_per_window.max(1))
+            .filter_map(|chunk| Some((*chunk.first()?, *chunk.last()?)))
+            .collect())
+    }
+
+    /// Frames with `frame_id` in `[first, last]` of the active dataset,
+    /// assembled exactly as `get_all_imported_tracking_frames` assembles them.
+    pub fn get_imported_tracking_frames_between(
+        &self,
+        project_id: &str,
+        first: i64,
+        last: i64,
+    ) -> AppResult<Vec<crate::models::TrackingFrame>> {
+        let Some(dataset_id) = self.active_provider_dataset_id(project_id)? else {
+            return Ok(Vec::new());
+        };
+        self.with_conn(|conn| {
+            collect_tracking_frames(
+                conn,
+                project_id,
+                &dataset_id,
+                FrameSpan::Ids { first, last },
+            )
+        })
     }
 
     /// Time extent and frame count of the active tracking dataset.
@@ -440,9 +503,12 @@ impl DuckDb {
             let end_ms = (end_sec * 1000.0).ceil() as i64;
             let bounds = window_bounds(conn, project_id, &dataset_id, start_ms, end_ms)?;
             let frames = match bounds {
-                Some(bounds) => {
-                    collect_tracking_frames(conn, project_id, &dataset_id, Some(bounds))?
-                }
+                Some(bounds) => collect_tracking_frames(
+                    conn,
+                    project_id,
+                    &dataset_id,
+                    FrameSpan::Window(bounds),
+                )?,
                 None => Vec::new(),
             };
             Ok(crate::models::TrackingWindow {
@@ -788,17 +854,57 @@ fn window_bounds(
     }))
 }
 
-/// Shared frame assembler. The whole-match read and the windowed read differ
-/// only by `bounds`, so both produce byte-identical frames for a timestamp.
+/// Which frames `collect_tracking_frames` assembles.
+#[derive(Debug, Clone, Copy)]
+enum FrameSpan {
+    /// The whole dataset.
+    All,
+    /// A resolved time window (player rows and metadata by timestamp, ball by
+    /// frame id), for the playback-window reads.
+    Window(WindowBounds),
+    /// Frames with ids in `[first, last]`, for streaming exports: disjoint
+    /// spans partition the dataset with no overlap.
+    Ids { first: i64, last: i64 },
+}
+
+impl FrameSpan {
+    /// Extra `WHERE` clause and parameters on a table's timestamp or, for
+    /// `ball`, its frame id. `prefix` qualifies the columns.
+    fn clause(&self, prefix: &str, by_frame_id: bool) -> (String, [i64; 2]) {
+        match *self {
+            Self::All => (String::new(), [0, 0]),
+            Self::Window(bounds) if by_frame_id => (
+                format!(" AND {prefix}frame_id BETWEEN ? AND ?"),
+                [bounds.min_frame_id, bounds.max_frame_id],
+            ),
+            Self::Window(bounds) => (
+                format!(" AND {prefix}timestamp_ms BETWEEN ? AND ?"),
+                [bounds.start_ms, bounds.end_ms],
+            ),
+            Self::Ids { first, last } => (
+                format!(" AND {prefix}frame_id BETWEEN ? AND ?"),
+                [first, last],
+            ),
+        }
+    }
+
+    fn is_bounded(&self) -> bool {
+        !matches!(self, Self::All)
+    }
+}
+
+/// Shared frame assembler. The whole-match read and the bounded reads differ
+/// only by `span`, so all produce byte-identical frames for a frame id.
 fn collect_tracking_frames(
     conn: &Connection,
     project_id: &str,
     dataset_id: &str,
-    bounds: Option<WindowBounds>,
+    span: FrameSpan,
 ) -> AppResult<Vec<crate::models::TrackingFrame>> {
     let tactical_scale = active_provider_tactical_scale(conn, project_id, dataset_id)?;
     let source_name = provider_dataset_source(conn, project_id, dataset_id)?;
 
+    let (player_clause, player_bounds) = span.clause("tracking.", false);
     // 1. Player rows. COALESCE keeps the raw team id for datasets without a
     // team roster, which is how CSV import presents its Home/Away columns.
     let player_sql = format!(
@@ -813,14 +919,9 @@ fn collect_tracking_frames(
           ON team.project_id = tracking.project_id
          AND team.dataset_id = tracking.dataset_id
          AND team.team_id = tracking.team_id
-        WHERE tracking.project_id = ? AND tracking.dataset_id = ?{}
+        WHERE tracking.project_id = ? AND tracking.dataset_id = ?{player_clause}
         ORDER BY tracking.frame_id
-        "#,
-        if bounds.is_some() {
-            " AND tracking.timestamp_ms BETWEEN ? AND ?"
-        } else {
-            ""
-        }
+        "#
     );
     let mut player_stmt = conn
         .prepare(player_sql.as_str())
@@ -831,9 +932,9 @@ fn collect_tracking_frames(
     let mut frames_map: HashMap<i32, (i64, Vec<crate::models::PlayerPosition>)> = HashMap::new();
 
     let mut params: Vec<&dyn duckdb::ToSql> = vec![&project_id, &dataset_id];
-    if let Some(bounds) = bounds.as_ref() {
-        params.push(&bounds.start_ms);
-        params.push(&bounds.end_ms);
+    if span.is_bounded() {
+        params.push(&player_bounds[0]);
+        params.push(&player_bounds[1]);
     }
     {
         let player_iter = player_stmt
@@ -867,17 +968,13 @@ fn collect_tracking_frames(
     }
 
     // 2. Ball rows for the same frames, keyed by frame id.
+    let (ball_clause, ball_bounds) = span.clause("", true);
     let ball_sql = format!(
         r#"
         SELECT frame_id, x, y, z
         FROM provider_ball_positions
-        WHERE project_id = ? AND dataset_id = ?{}
-        "#,
-        if bounds.is_some() {
-            " AND frame_id BETWEEN ? AND ?"
-        } else {
-            ""
-        }
+        WHERE project_id = ? AND dataset_id = ?{ball_clause}
+        "#
     );
     let mut ball_stmt = conn
         .prepare(ball_sql.as_str())
@@ -886,9 +983,9 @@ fn collect_tracking_frames(
     let mut balls_map: HashMap<i32, crate::models::BallPosition> = HashMap::new();
 
     let mut ball_params: Vec<&dyn duckdb::ToSql> = vec![&project_id, &dataset_id];
-    if let Some(bounds) = bounds.as_ref() {
-        ball_params.push(&bounds.min_frame_id);
-        ball_params.push(&bounds.max_frame_id);
+    if span.is_bounded() {
+        ball_params.push(&ball_bounds[0]);
+        ball_params.push(&ball_bounds[1]);
     }
     {
         let ball_iter = ball_stmt
@@ -913,24 +1010,20 @@ fn collect_tracking_frames(
 
     // 3. Per-frame semantics for the same span.
     let mut attr_map: HashMap<i32, HashMap<String, String>> = HashMap::new();
+    let (attr_clause, attr_bounds) = span.clause("", false);
     let attr_sql = format!(
         "SELECT frame_id, timestamp_ms, period_id, period_time_ms,
                 ball_status, ball_possession, absolute_timestamp_ms
            FROM provider_frame_metadata
-          WHERE project_id = ? AND dataset_id = ?{}",
-        if bounds.is_some() {
-            " AND timestamp_ms BETWEEN ? AND ?"
-        } else {
-            ""
-        }
+          WHERE project_id = ? AND dataset_id = ?{attr_clause}"
     );
     let mut attr_stmt = conn
         .prepare(attr_sql.as_str())
         .map_err(|e| AppError::Database(e.to_string()))?;
     let mut attr_params: Vec<&dyn duckdb::ToSql> = vec![&project_id, &dataset_id];
-    if let Some(bounds) = bounds.as_ref() {
-        attr_params.push(&bounds.start_ms);
-        attr_params.push(&bounds.end_ms);
+    if span.is_bounded() {
+        attr_params.push(&attr_bounds[0]);
+        attr_params.push(&attr_bounds[1]);
     }
     let attr_iter = attr_stmt
         .query_map(attr_params.as_slice(), |row| {
