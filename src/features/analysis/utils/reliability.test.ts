@@ -221,3 +221,30 @@ describe('bootstrapKappaCI', () => {
     expect(ci.upper).toBe(1)
   })
 })
+
+describe('Compound category normalization', () => {
+  const header =
+    'Frame,Timestamp,Annotation_Category,Annotation_Subcategory,Annotation_Label\n'
+  const a = header + '0,0,C,S,A; B; A\n1,1,C,S,\n'
+  const b = header + '0,0,C,S,B; A\n1,1,C,S,\n'
+  it('uses the same label set in bootstrap and Fleiss estimates', () => {
+    expect(
+      bootstrapKappaCI(a, b, 'Annotation_Label', { iterations: 20, seed: 1 })
+        .kappa
+    ).toBe(1)
+    expect(calculateFleissKappa([a, b, a]).kappa).toBe(1)
+  })
+  it('keeps literal background names distinct in every estimate', () => {
+    const named = header + '0,0,C,S,No Annotation\n1,1,C,S,\n'
+    const empty = header + '0,0,C,S,\n1,1,C,S,\n'
+    expect(
+      bootstrapKappaCI(named, empty, 'Annotation_Label', {
+        iterations: 20,
+        seed: 1,
+      }).kappa
+    ).toBe(0)
+    expect(
+      calculateFleissKappa([named, empty, empty]).observedAgreement
+    ).toBeCloseTo(2 / 3)
+  })
+})

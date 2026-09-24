@@ -336,3 +336,11 @@ To test RTL layout:
 2. Change language to Arabic (ar)
 3. Verify layout mirrors correctly
 4. Check all text alignment uses logical properties
+
+### Analysis quality warnings
+
+Provider QC reports have a required `warnings` array of `{ code, params }`.
+The analysis UI translates each entry through `analysis.dataQuality.warning.*`.
+There is no parallel English text, index matching, or legacy-report fallback.
+Add the corresponding key in all eight languages when adding a QC check.
+General import diagnostics remain separate from the structured QC warnings.

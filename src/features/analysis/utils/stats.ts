@@ -46,7 +46,7 @@ export function buildSunburstData(
 
     // 2. Subcategory (fallback to empty string if missing to maintain 3 levels)
     const subName = ann.subcategory || 'Uncategorized'
-    const subKey = `${ann.category}|${subName}`
+    const subKey = JSON.stringify([ann.category, subName])
     let subNode = subMap.get(subKey)
     if (!subNode) {
       subNode = { name: subName, value: 0, children: [] }
@@ -124,7 +124,7 @@ export function buildSankeyData(
 
     const gapFrames = next.start - current.end
     if (gapFrames <= maxGapFrames) {
-      const key = `${current.name}|->|${next.name}`
+      const key = JSON.stringify([current.name, next.name])
       linkMap.set(key, (linkMap.get(key) || 0) + 1)
     }
   }
@@ -132,7 +132,7 @@ export function buildSankeyData(
   // Build unique nodes
   const nodeNames = new Set<string>()
   for (const [key] of linkMap.entries()) {
-    const [source, target] = key.split('|->|')
+    const [source, target] = JSON.parse(key) as [string, string]
     nodeNames.add(source + ' (From)')
     nodeNames.add(target + ' (To)')
   }
@@ -142,7 +142,7 @@ export function buildSankeyData(
 
   const links: { source: number; target: number; value: number }[] = []
   for (const [key, value] of linkMap.entries()) {
-    const [sourceName, targetName] = key.split('|->|')
+    const [sourceName, targetName] = JSON.parse(key) as [string, string]
     const source = nameToIndex.get(sourceName + ' (From)')
     const target = nameToIndex.get(targetName + ' (To)')
     // Both ends were inserted into nameToIndex when we built `nodes` from the

@@ -168,7 +168,7 @@ const mockContext = {
     width: 10,
     height: 10,
   })),
-  putImageData: vi.fn(),
+  putImageData: vi.fn((_image: ImageData, _x: number, _y: number) => {}),
   save: vi.fn(),
   restore: vi.fn(),
   drawImage: vi.fn(),
@@ -189,8 +189,8 @@ vi.spyOn(kdeUtils, 'computeKDE').mockReturnValue({
 
 describe('PlayerHeatmapDialog', () => {
   const defaultPlayers = [
-    { teamId: 'Home', playerId: 'P1' },
-    { teamId: 'Away', playerId: 'P2' },
+    { teamId: 'Home', playerId: 'P1', side: 'home' },
+    { teamId: 'Away', playerId: 'P2', side: 'away' },
   ]
 
   const defaultTrack = [
@@ -305,6 +305,45 @@ describe('PlayerHeatmapDialog', () => {
     await waitFor(() => {
       expect(kdeUtils.computeKDE).toHaveBeenCalled()
     })
+  })
+
+  it('draws unknown players neutrally without an attacking arrow', async () => {
+    vi.mocked(useTrackingStore).mockImplementation(selector =>
+      selector({
+        trackedPlayers: defaultPlayers.map(player => ({
+          ...player,
+          side: null,
+        })),
+        hasData: true,
+        providerAnalysis: null,
+      } as ReturnType<typeof useTrackingStore.getState>)
+    )
+    render(<PlayerHeatmapDialog open onOpenChange={vi.fn()} />)
+    fireEvent.click(screen.getAllByTestId('select-trigger-sim')[0]!)
+    await waitFor(() => expect(mockContext.putImageData).toHaveBeenCalled())
+    const pixels = mockContext.putImageData.mock.calls.at(
+      -1
+    )?.[0] as unknown as ImageData
+    expect(pixels.data[0]).toBeGreaterThan(0)
+    expect(pixels.data[0]).toBe(pixels.data[1])
+    expect(Math.abs(pixels.data[2]! - pixels.data[0]!)).toBeLessThan(5)
+    expect(mockContext.closePath).not.toHaveBeenCalled()
+  })
+
+  it('ends the loading state when a track query fails', async () => {
+    vi.mocked(commands.loadPlayerTrack).mockResolvedValueOnce({
+      status: 'error',
+      error: { type: 'Database', message: 'query failed' },
+    })
+    render(<PlayerHeatmapDialog open onOpenChange={vi.fn()} />)
+    fireEvent.click(screen.getAllByTestId('select-trigger-sim')[0]!)
+    await waitFor(() =>
+      expect(
+        screen.queryByText('analysis.heatmap.loadingTrack')
+      ).not.toBeInTheDocument()
+    )
+    expect(commands.loadPlayerTrack).toHaveBeenCalled()
+    expect(screen.getByText(/analysis.heatmap.infoPts/)).toBeInTheDocument()
   })
 
   it('triggers export actions from context menu', async () => {

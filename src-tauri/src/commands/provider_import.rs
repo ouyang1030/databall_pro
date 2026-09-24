@@ -400,9 +400,6 @@ fn import_provider_bundle_blocking(
         );
         cancellation.prepare_activation(&dataset_id)?;
         let mut warnings = bundle.preflight.warnings.clone();
-        if let Some(quality) = quality {
-            warnings.extend(quality.warnings);
-        }
         if tracking_stats.ball_frames == 0 {
             warnings.push("Provider tracking contains no usable ball positions".to_string());
         }

@@ -135,7 +135,7 @@ vi.mock('../hooks/useAnnotationTimeFilter', () => ({
   }),
 }))
 
-vi.mock('@/lib/bindings', () => ({
+vi.mock('@/lib/tauri-bindings', () => ({
   commands: {
     computePhysicalMetrics: (...args: unknown[]) =>
       mockComputePhysicalMetrics(...args),
@@ -306,5 +306,80 @@ describe('PhysicalMetricsDialog', () => {
       },
       { timeout: 3000 }
     )
+  })
+})
+
+describe('Metric result ownership', () => {
+  beforeEach(() => {
+    mockComputePhysicalMetrics
+      .mockReset()
+      .mockResolvedValue({ status: 'ok', data: mockMetrics })
+    mockComputeTeamDistanceTimeline
+      .mockReset()
+      .mockResolvedValue({ status: 'ok', data: mockTimeline })
+  })
+
+  it('keeps the new result when a request from a previous opening completes last', async () => {
+    let resolveOld!: (value: unknown) => void
+    mockComputePhysicalMetrics.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolveOld = resolve
+        })
+    )
+    const { rerender } = render(
+      <PhysicalMetricsDialog open onOpenChange={vi.fn()} />
+    )
+    await waitFor(() =>
+      expect(mockComputePhysicalMetrics).toHaveBeenCalledTimes(1)
+    )
+    rerender(<PhysicalMetricsDialog open={false} onOpenChange={vi.fn()} />)
+    rerender(<PhysicalMetricsDialog open onOpenChange={vi.fn()} />)
+    await screen.findByText('Player1')
+    await act(async () =>
+      resolveOld({
+        status: 'ok',
+        data: [{ ...mockMetrics[0], playerId: 'Stale player' }],
+      })
+    )
+    expect(screen.queryByText('Stale player')).not.toBeInTheDocument()
+    expect(screen.getByText('Player1')).toBeInTheDocument()
+  })
+
+  it('reports a timeline error and does not reuse an earlier curve', async () => {
+    const { rerender } = render(
+      <PhysicalMetricsDialog open onOpenChange={vi.fn()} />
+    )
+    await screen.findByTestId('line-chart')
+    rerender(<PhysicalMetricsDialog open={false} onOpenChange={vi.fn()} />)
+    mockComputeTeamDistanceTimeline.mockResolvedValueOnce({
+      status: 'error',
+      error: { message: 'Timeline unavailable' },
+    })
+    rerender(<PhysicalMetricsDialog open onOpenChange={vi.fn()} />)
+    await screen.findByText('Timeline unavailable')
+    expect(screen.queryByTestId('line-chart')).not.toBeInTheDocument()
+  })
+
+  it('does not include unknown players in the away filter', async () => {
+    const user = userEvent.setup()
+    mockComputePhysicalMetrics.mockResolvedValue({
+      status: 'ok',
+      data: [
+        mockMetrics[0],
+        { ...mockMetrics[1], side: null, teamId: 'Unassigned' },
+      ],
+    })
+    render(<PhysicalMetricsDialog open onOpenChange={vi.fn()} />)
+    await screen.findByText('Player2')
+    expect(screen.getByTitle('Unassigned')).toHaveStyle({
+      background: '#71717A',
+    })
+    await user.click(screen.getAllByRole('combobox')[0]!)
+    await user.click(
+      screen.getByRole('option', { name: 'analysis.heatmap.awayPlayer' })
+    )
+    expect(screen.queryByText('Player2')).not.toBeInTheDocument()
+    expect(screen.getByText('No matching players')).toBeInTheDocument()
   })
 })

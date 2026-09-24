@@ -12,8 +12,8 @@
 //! ## Scope: active provider dataset
 //!
 //! Native imports read `provider_tracking_frames` through the active
-//! `provider_datasets` record. Projects created before provider datasets were
-//! introduced fall back to pre-pipeline rows. Video-AI rows are never included.
+//! `provider_datasets` record. Projects without an active provider dataset
+//! return no metrics and need re-import. Video-AI rows are never included.
 //!
 //! ## Data-quality gate (shared by both queries)
 //!

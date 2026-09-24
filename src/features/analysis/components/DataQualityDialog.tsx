@@ -20,6 +20,7 @@ import {
 import {
   formatProviderKind,
   providerPlayerLabel,
+  providerWarningLabel,
 } from '../utils/providerLabels'
 
 interface DataQualityDialogProps {
@@ -43,6 +44,15 @@ export function DataQualityDialog({
     state => state.providerImportDiagnostics
   )
   const providerAnalysis = useTrackingStore(state => state.providerAnalysis)
+
+  const warnings = providerDiagnostics
+    ? [
+        ...providerDiagnostics.warnings,
+        ...(providerDiagnostics.quality?.warnings ?? []).map(warning =>
+          providerWarningLabel(warning, t)
+        ),
+      ]
+    : []
 
   const [report, setReport] = useState<TrackingQcReport | null>(null)
   const [isLoading, setIsLoading] = useState(false)
@@ -128,7 +138,7 @@ export function DataQualityDialog({
           <div className="grid gap-4 py-2">
             {isLoading && (
               <div className="flex items-center justify-center py-8 text-muted-foreground">
-                <Loader2 className="h-5 w-5 animate-spin mr-2" />
+                <Loader2 className="h-5 w-5 animate-spin me-2" />
                 {tt('loading', 'Analyzing tracking data…')}
               </div>
             )}
@@ -273,9 +283,9 @@ export function DataQualityDialog({
                       </div>
                     )}
 
-                    {providerDiagnostics.warnings.length > 0 && (
+                    {warnings.length > 0 && (
                       <ul className="grid gap-1 text-xs text-amber-300">
-                        {providerDiagnostics.warnings.map((warning, index) => (
+                        {warnings.map((warning, index) => (
                           <li
                             key={`${index}-${warning}`}
                             className="flex items-start gap-1.5"
@@ -363,7 +373,7 @@ export function DataQualityDialog({
                   <table className="w-full min-w-[600px] text-xs text-center border-collapse">
                     <thead className="sticky top-0">
                       <tr>
-                        <th className="p-1.5 border border-divider-strong bg-panel-raised text-muted-foreground text-left">
+                        <th className="p-1.5 border border-divider-strong bg-panel-raised text-muted-foreground text-start">
                           {tt('player', 'Player')}
                         </th>
                         <th className="p-1.5 border border-divider-strong bg-panel-raised text-muted-foreground">
@@ -388,7 +398,7 @@ export function DataQualityDialog({
                         const lowCoverage = p.coveragePct < 90
                         return (
                           <tr key={`${p.teamId}-${p.playerId}`}>
-                            <td className="p-1.5 border border-divider-strong text-foreground text-left font-medium">
+                            <td className="p-1.5 border border-divider-strong text-foreground text-start font-medium">
                               {providerPlayerLabel(
                                 providerAnalysis,
                                 p.playerId

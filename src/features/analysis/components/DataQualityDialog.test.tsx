@@ -48,7 +48,7 @@ vi.mock('@/shared/stores/trackingStore', () => ({
           kickoffPeriodsChecked: 2,
           kickoffPeriodsNearCenter: 2,
           synchronizationAllowed: true,
-          warnings: [],
+          warnings: [{ code: 'ballMissing', params: { value: '1.25' } }],
         },
         unmappedEventTypes: ['foul'],
         warnings: ['Ball coverage warning'],
@@ -90,6 +90,11 @@ describe('DataQualityDialog provider diagnostics', () => {
     expect(screen.getByText('dataset-1', { exact: false })).toBeInTheDocument()
     expect(screen.getByText('foul')).toBeInTheDocument()
     expect(screen.getByText('Ball coverage warning')).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        'Ball positions missing in 1.25% of live frames (threshold: 1%).'
+      )
+    ).toBeInTheDocument()
     expect(screen.getByText('Allowed')).toBeInTheDocument()
     expect(computeTrackingQc).toHaveBeenCalledWith('project')
   })

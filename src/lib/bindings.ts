@@ -1262,7 +1262,11 @@ export type ProviderImportDiagnostics = { datasetId: string; kind: ProviderBundl
  */
 export type ProviderImportOverrides = { homeTeam: string | null; awayTeam: string | null }
 export type ProviderImportResult = { imported: boolean; diagnostics: ProviderImportDiagnostics; exports: ProviderExportFile[] }
-export type ProviderQualityReport = { thresholdsVersion: string; evaluatedFrameCount: number; evaluatedAliveFrameCount: number; ballMissingPctAlive: number; longestBallMissingSecAlive: number; ballSpeedInvalidPctAlive: number; longestBallSpeedInvalidSecAlive: number; playersOverSpeedThreshold: number; playersWithLongTrackingGap: number; longestPlayerTrackingGapSec: number; aliveHomeUnderSevenSec: number; aliveAwayUnderSevenSec: number; aliveBallMissingSec: number; kickoffPeriodsChecked: number; kickoffPeriodsNearCenter: number; synchronizationAllowed: boolean; warnings: string[] }
+export type ProviderQualityReport = { thresholdsVersion: string; evaluatedFrameCount: number; evaluatedAliveFrameCount: number; ballMissingPctAlive: number; longestBallMissingSecAlive: number; ballSpeedInvalidPctAlive: number; longestBallSpeedInvalidSecAlive: number; playersOverSpeedThreshold: number; playersWithLongTrackingGap: number; longestPlayerTrackingGapSec: number; aliveHomeUnderSevenSec: number; aliveAwayUnderSevenSec: number; aliveBallMissingSec: number; kickoffPeriodsChecked: number; kickoffPeriodsNearCenter: number; synchronizationAllowed: boolean; warnings: ProviderQualityWarning[] }
+/**
+ * A quality warning translated by the UI using its code and parameters.
+ */
+export type ProviderQualityWarning = { code: string; params: Partial<{ [key in string]: string }> }
 export type ProxyStatus = { 
 /**
  * The clip's true (source) pixel dimensions — the coordinate space the

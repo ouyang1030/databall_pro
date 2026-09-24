@@ -10,6 +10,7 @@ import { useTranslation } from 'react-i18next'
 
 interface SunburstChartProps {
   data: SunburstNode
+  colorForPath: (path: string[]) => string
   width: number
   height: number
   metric: 'frequency' | 'duration'
@@ -32,29 +33,6 @@ interface Slice {
   color: string
   level: number
   node: SunburstNode
-}
-
-// Generate pleasing HSL palettes
-function getColor(
-  index: number,
-  level: number,
-  parentHue = 0
-): { color: string; hue: number } {
-  if (level === 0) return { color: '#ffffff', hue: 0 } // Center is typically white/transparent
-  if (level === 1) {
-    const hue = (index * 137.5) % 360 // Use golden angle for visually distinct hues
-    return { color: `hsl(${hue}, 70%, 50%)`, hue }
-  }
-  if (level === 2) {
-    return {
-      color: `hsl(${parentHue}, 60%, ${40 + (index % 3) * 10}%)`,
-      hue: parentHue,
-    }
-  }
-  return {
-    color: `hsl(${parentHue}, 50%, ${30 + (index % 4) * 10}%)`,
-    hue: parentHue,
-  }
 }
 
 function polarToCartesian(
@@ -126,6 +104,7 @@ function describeArc(
 
 export function SunburstChart({
   data,
+  colorForPath,
   width,
   height,
   metric,
@@ -162,7 +141,7 @@ export function SunburstChart({
       startAngle: number,
       endAngle: number,
       level: number,
-      parentHue: number
+      path: string[]
     ) {
       // Don't render deeper than what fits, or if angle is invisibly small
       if (level > maxDepth || endAngle - startAngle < 0.01) return
@@ -172,20 +151,21 @@ export function SunburstChart({
 
       const children = node.children || []
 
-      children.forEach((child, i) => {
+      children.forEach(child => {
         const sliceAngle =
           totalValue === 0
             ? 0
             : (child.value / totalValue) * (endAngle - startAngle)
         const sliceEndAngle = currentAngle + sliceAngle
 
-        const { color, hue } = getColor(i, level + 1, parentHue)
+        const childPath = [...path, child.name]
+        const color = colorForPath(childPath)
 
         const innerR = centerRadius + level * layerThickness
         const outerR = innerR + layerThickness
 
         list.push({
-          id: `${level}-${i}-${child.name}`,
+          id: JSON.stringify(childPath),
           name: child.name,
           value: child.value,
           startAngle: currentAngle,
@@ -198,14 +178,20 @@ export function SunburstChart({
         })
 
         if (child.children && child.children.length > 0) {
-          traverse(child, currentAngle, sliceEndAngle, level + 1, hue)
+          traverse(child, currentAngle, sliceEndAngle, level + 1, childPath)
         }
 
         currentAngle = sliceEndAngle
       })
     }
 
-    traverse(activeNode, 0, Math.PI * 2, 0, 0)
+    traverse(
+      activeNode,
+      0,
+      Math.PI * 2,
+      0,
+      zoomPath.slice(1).map(node => node.name)
+    )
     return list
   })()
 

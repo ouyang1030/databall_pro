@@ -13,7 +13,11 @@
  * - `calculateFleissKappa`   — chance-corrected agreement for ≥3 raters.
  */
 
-import { parseAnnotationCSV, type AnnotationRow } from './kappa'
+import {
+  annotationCategory,
+  parseAnnotationCSV,
+  type AnnotationRow,
+} from './kappa'
 
 type TargetColumn = keyof AnnotationRow
 
@@ -303,7 +307,7 @@ export function bootstrapKappaCI(
   // Encode labels as integer ids; empty → "No Annotation" (as in calculateKappa).
   const labelId = new Map<string, number>()
   const idOf = (raw: string): number => {
-    const key = raw.length > 0 ? raw : 'No Annotation'
+    const key = annotationCategory(raw)
     let id = labelId.get(key)
     if (id === undefined) {
       id = labelId.size
@@ -413,8 +417,7 @@ export function calculateFleissKappa(
   for (const m of maps) for (const k of m.keys()) frames.add(k)
 
   const category = (v: string | undefined): string => {
-    const t = (v ?? '').trim()
-    return t.length > 0 ? t : 'No Annotation'
+    return annotationCategory(v ?? '')
   }
 
   const catTotals = new Map<string, number>()

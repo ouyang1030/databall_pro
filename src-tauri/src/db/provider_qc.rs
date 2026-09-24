@@ -8,7 +8,7 @@
 
 use super::DuckDb;
 use crate::error::{AppError, AppResult};
-use crate::models::ProviderQualityReport;
+use crate::models::{ProviderQualityReport, ProviderQualityWarning};
 use duckdb::Connection;
 
 pub const PROVIDER_QC_THRESHOLDS_VERSION: &str = "databallpy-0.7.3-qc-v1";
@@ -488,69 +488,111 @@ fn compute_provider_quality(
         && alive_ball_missing_sec <= LIVE_MISSING_SYNC_GATE_SEC;
 
     let mut warnings = Vec::new();
+    let mut push_warning = |code: &str, params: &[(&str, String)]| {
+        warnings.push(ProviderQualityWarning {
+            code: code.to_string(),
+            params: params
+                .iter()
+                .map(|(key, value)| (key.to_string(), value.clone()))
+                .collect(),
+        });
+    };
     if ball_missing_pct > BALL_MISSING_WARN_PCT {
-        warnings.push(format!(
-            "Ball data is missing for {ball_missing_pct:.2}% of evaluated live frames (> 1%)"
-        ));
+        push_warning(
+            "ballMissing",
+            &[("value", format!("{ball_missing_pct:.2}"))],
+        );
     }
     if longest_ball_missing_sec >= BALL_GAP_WARN_SEC {
-        warnings.push(format!(
-            "The longest live-ball data gap is {longest_ball_missing_sec:.2}s (>= 1s)"
-        ));
+        push_warning(
+            "ballGap",
+            &[("value", format!("{longest_ball_missing_sec:.2}"))],
+        );
     }
     if ball_speed_invalid_pct > BALL_SPEED_INVALID_WARN_PCT {
-        warnings.push(format!(
-            "Ball speed is missing or >= 50 m/s for {ball_speed_invalid_pct:.2}% of evaluated transitions (> 1%)"
-        ));
+        push_warning(
+            "ballSpeed",
+            &[("value", format!("{ball_speed_invalid_pct:.2}"))],
+        );
     }
     if longest_ball_speed_invalid_sec > BALL_GAP_WARN_SEC {
-        warnings.push(format!(
-            "The longest invalid ball-speed run is {longest_ball_speed_invalid_sec:.2}s (> 1s)"
-        ));
+        push_warning(
+            "ballSpeedGap",
+            &[("value", format!("{longest_ball_speed_invalid_sec:.2}"))],
+        );
     }
     if player_quality.players_over_speed_threshold > 0 {
-        warnings.push(format!(
-            "{} players exceed 12 m/s for more than 0.5% of observed transitions",
-            player_quality.players_over_speed_threshold
-        ));
+        push_warning(
+            "playerSpeed",
+            &[(
+                "value",
+                player_quality.players_over_speed_threshold.to_string(),
+            )],
+        );
     }
     if player_quality.players_with_long_tracking_gap > 0 {
-        warnings.push(format!(
-            "{} players contain an internal tracking gap of at least 1s",
-            player_quality.players_with_long_tracking_gap
-        ));
+        push_warning(
+            "playerGap",
+            &[(
+                "value",
+                player_quality.players_with_long_tracking_gap.to_string(),
+            )],
+        );
     }
     if frame_quality.kickoff_periods_near_center < frame_quality.kickoff_periods_checked {
-        warnings.push(format!(
-            "{} of {} period-start frames satisfy the DataBallPy kickoff-position check",
-            frame_quality.kickoff_periods_near_center, frame_quality.kickoff_periods_checked
-        ));
+        push_warning(
+            "kickoff",
+            &[
+                (
+                    "value",
+                    frame_quality.kickoff_periods_near_center.to_string(),
+                ),
+                ("total", frame_quality.kickoff_periods_checked.to_string()),
+            ],
+        );
     }
     if frame_quality.orientation_periods_home_in_own_half
         < frame_quality.orientation_periods_checked
     {
-        warnings.push(format!(
-            "Only {} of {} period-start frames with a kick-off shape place the home team in its \
-             own (negative x) half; the normalized attacking direction may be mirrored for the \
-             other periods",
-            frame_quality.orientation_periods_home_in_own_half,
-            frame_quality.orientation_periods_checked
-        ));
+        push_warning(
+            "orientation",
+            &[
+                (
+                    "value",
+                    frame_quality
+                        .orientation_periods_home_in_own_half
+                        .to_string(),
+                ),
+                (
+                    "total",
+                    frame_quality.orientation_periods_checked.to_string(),
+                ),
+            ],
+        );
     }
     if event_orientation.sides_agreeing < event_orientation.sides_checked {
-        warnings.push(format!(
-            "Events and tracking disagree about the attacking direction in period(s) {}: \
-             {} of {} judged team-periods shoot towards their own goal, so the event and \
-             tracking normalizations are mirrored relative to each other",
-            event_orientation.conflicting_periods_label(),
-            event_orientation.sides_checked - event_orientation.sides_agreeing,
-            event_orientation.sides_checked
-        ));
+        push_warning(
+            "eventOrientation",
+            &[
+                ("periods", event_orientation.conflicting_periods_label()),
+                (
+                    "value",
+                    (event_orientation.sides_checked - event_orientation.sides_agreeing)
+                        .to_string(),
+                ),
+                ("total", event_orientation.sides_checked.to_string()),
+            ],
+        );
     }
     if !synchronization_allowed {
-        warnings.push(format!(
-            "Default synchronization disabled: live tracking lacks >=7 home players for {alive_home_under_seven_sec:.2}s, >=7 away players for {alive_away_under_seven_sec:.2}s, or the ball for {alive_ball_missing_sec:.2}s (gate > 30s)"
-        ));
+        push_warning(
+            "syncGate",
+            &[
+                ("home", format!("{alive_home_under_seven_sec:.2}")),
+                ("away", format!("{alive_away_under_seven_sec:.2}")),
+                ("ball", format!("{alive_ball_missing_sec:.2}")),
+            ],
+        );
     }
 
     Ok(ProviderQualityReport {
@@ -836,6 +878,15 @@ mod tests {
         assert_eq!(report.alive_home_under_seven_sec, 30.2);
         assert!(!report.synchronization_allowed);
         assert_eq!(report.ball_missing_pct_alive, 0.0);
+        let gate = report
+            .warnings
+            .iter()
+            .find(|warning| warning.code == "syncGate")
+            .unwrap();
+        assert_eq!(gate.params.get("home").map(String::as_str), Some("30.20"));
+        let encoded = serde_json::to_string(&report).unwrap();
+        let decoded: ProviderQualityReport = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded, report);
 
         let diagnostics = db
             .activate_provider_dataset(
@@ -843,7 +894,7 @@ mod tests {
                 "dataset",
                 ProviderBundleKind::OptaMatchTgv10,
                 Vec::new(),
-                report.warnings.clone(),
+                Vec::new(),
             )
             .unwrap();
         assert_eq!(

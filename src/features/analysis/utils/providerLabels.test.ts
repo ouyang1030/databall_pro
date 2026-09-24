@@ -1,9 +1,11 @@
+import i18n from '@/i18n/config'
 import { describe, expect, it } from 'vitest'
 import type { ProviderAnalysisData } from '@/shared/types'
 import {
   formatProviderKind,
   providerPlayerLabel,
   providerTeamLabel,
+  providerWarningLabel,
 } from './providerLabels'
 
 const analysis: ProviderAnalysisData = {
@@ -70,5 +72,16 @@ describe('provider analysis labels', () => {
     expect(formatProviderKind('canonical_csv', 'databallpy')).toBe(
       'databallpy csv'
     )
+  })
+})
+
+describe('QC warning localization', () => {
+  it('translates a structured warning directly', () => {
+    expect(
+      providerWarningLabel(
+        { code: 'ballMissing', params: { value: '2.50' } },
+        i18n.getFixedT('zh')
+      )
+    ).toBe('活球帧中有 2.50% 缺少球位置（阈值：1%）。')
   })
 })

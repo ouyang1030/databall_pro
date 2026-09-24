@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest'
-import { calculateKappa, parseCsvLine } from './kappa'
+import {
+  calculateKappa,
+  exportClockOf,
+  firstMixedExport,
+  parseCsvLine,
+} from './kappa'
 
 const CSV_HEADER =
   'Frame,Timestamp,Annotation_Category,Annotation_Subcategory,Annotation_Label,Annotation_Notes'
@@ -282,5 +287,56 @@ describe('Confusion matrix', () => {
     expect(result.labels).toEqual([])
     expect(result.matrix).toEqual({})
     expect(result.kappa).toBe(0)
+  })
+})
+
+describe('CSV records and simultaneous label sets', () => {
+  it.each(['\n', '\r\n'])('preserves quoted record separators %j', newline => {
+    const a = `${CSV_HEADER}${newline}0,0,C,S,"Pass${newline}long",${newline}1,1,C,S,,`
+    const b = `${CSV_HEADER}${newline}0,0,C,S,"Pass${newline}short",${newline}1,1,C,S,,`
+    const result = calculateKappa(a, b)
+    expect(result.totalFrames).toBe(2)
+    expect(result.conflicts).toBe(1)
+    expect(result.labels).toContain(`Pass${newline}long`)
+    expect(result.labels).toContain(`Pass${newline}short`)
+  })
+
+  it('rejects unfinished quoted fields', () => {
+    expect(() =>
+      calculateKappa(`${CSV_HEADER}\n0,0,C,S,"unfinished`, CSV_HEADER)
+    ).toThrow(/unclosed/)
+  })
+
+  it('compares sets independently of order and repeated labels', () => {
+    const a = `${CSV_HEADER}\n0,0,C,S,A; B; A,\n1,1,C,S,,`
+    const b = `${CSV_HEADER}\n0,0,C,S,B; A,\n1,1,C,S,,`
+    const result = calculateKappa(a, b)
+    expect(result.kappa).toBe(1)
+    expect(result.conflicts).toBe(0)
+  })
+
+  it('does not confuse a literal No Annotation label with background', () => {
+    const a = `${CSV_HEADER}\n0,0,C,S,No Annotation,\n1,1,C,S,,`
+    const b = `${CSV_HEADER}\n0,0,C,S,,\n1,1,C,S,,`
+    expect(calculateKappa(a, b).conflicts).toBe(1)
+  })
+})
+
+describe('export clock detection', () => {
+  const annotationsOnly =
+    'Frame,Timestamp,Annotation_Category,Annotation_Subcategory,Annotation_Label,Annotation_Notes\n0,0.0000,,,,'
+  const fused =
+    '\uFEFFFrame,Timestamp_Absolute,Timestamp,Ball_X\r\n100000,1.0,0.0,1'
+
+  it('tells Fused Data from Annotations Only by the header', () => {
+    expect(exportClockOf(annotationsOnly)).toBe('video')
+    expect(exportClockOf(fused)).toBe('tracking')
+  })
+
+  it('finds the first file on a different clock', () => {
+    expect(firstMixedExport([annotationsOnly, annotationsOnly])).toBe(-1)
+    expect(firstMixedExport([fused, fused, fused])).toBe(-1)
+    expect(firstMixedExport([annotationsOnly, annotationsOnly, fused])).toBe(2)
+    expect(firstMixedExport([fused, annotationsOnly])).toBe(1)
   })
 })

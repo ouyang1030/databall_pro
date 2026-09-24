@@ -1,3 +1,5 @@
+import type { TFunction } from 'i18next'
+import type { ProviderQualityWarning } from '@/lib/bindings'
 import type { ProviderAnalysisData } from '@/shared/types'
 
 export function providerTeamLabel(
@@ -69,4 +71,11 @@ export function formatProviderKind(
     return 'opta_f24_tracab'
   }
   return kind
+}
+
+export function providerWarningLabel(
+  warning: ProviderQualityWarning,
+  t: TFunction
+): string {
+  return t(`analysis.dataQuality.warning.${warning.code}`, warning.params)
 }

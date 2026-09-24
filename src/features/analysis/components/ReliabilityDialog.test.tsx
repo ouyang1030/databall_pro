@@ -1,12 +1,82 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { writeText } from '@tauri-apps/plugin-clipboard-manager'
 import { ReliabilityDialog } from './ReliabilityDialog'
+import { AnnotationCsvError, calculateKappa } from '../utils/kappa'
+import {
+  bootstrapKappaCI,
+  calculateBinaryIndices,
+  calculateFleissKappa,
+  calculateTemporalIoU,
+} from '../utils/reliability'
+import type {
+  ReliabilityWorkerRequest,
+  ReliabilityWorkerResponse,
+} from '../utils/reliabilityWorkerTypes'
 
 vi.mock('@tauri-apps/plugin-clipboard-manager', () => ({
   writeText: vi.fn().mockResolvedValue(undefined),
 }))
+
+let holdWorkerResults = false
+const pendingWorkerReplies: (() => void)[] = []
+
+class TestReliabilityWorker {
+  onmessage: ((event: MessageEvent<ReliabilityWorkerResponse>) => void) | null =
+    null
+  onerror: ((event: ErrorEvent) => void) | null = null
+  onmessageerror: ((event: MessageEvent) => void) | null = null
+  private stopped = false
+
+  postMessage(request: ReliabilityWorkerRequest) {
+    const deliver = () => {
+      if (this.stopped) return
+      let response: ReliabilityWorkerResponse
+      try {
+        if (request.kind === 'pair') {
+          const { textA, textB, targetColumn } = request
+          response = {
+            kind: 'pair',
+            result: calculateKappa(textA, textB, targetColumn),
+            iou: calculateTemporalIoU(textA, textB, targetColumn),
+            binary: calculateBinaryIndices(textA, textB, targetColumn),
+            ci: bootstrapKappaCI(textA, textB, targetColumn, {
+              iterations: 500,
+            }),
+          }
+        } else {
+          response = {
+            kind: 'fleiss',
+            result: calculateFleissKappa(request.texts, request.targetColumn),
+          }
+        }
+      } catch (error) {
+        response = {
+          kind: 'error',
+          message: String(error),
+          ...(error instanceof AnnotationCsvError ? { code: error.code } : {}),
+        }
+      }
+      this.onmessage?.({
+        data: response,
+      } as MessageEvent<ReliabilityWorkerResponse>)
+    }
+    if (holdWorkerResults) pendingWorkerReplies.push(deliver)
+    else setTimeout(deliver, 0)
+  }
+
+  terminate() {
+    this.stopped = true
+  }
+}
+
+vi.stubGlobal('Worker', TestReliabilityWorker)
+
+afterEach(() => {
+  holdWorkerResults = false
+  pendingWorkerReplies.length = 0
+})
 
 const longLabel = 'A long annotation label that must remain readable in results'
 const csv = [
@@ -24,6 +94,132 @@ function raterFile(name: string, content = csv) {
 }
 
 describe('ReliabilityDialog', () => {
+  it('shows only a spinner while analyzing and restores the button afterward', async () => {
+    const user = userEvent.setup()
+    let complete!: (text: string) => void
+    const slow = new File([csv], 'slow.csv', { type: 'text/csv' })
+    Object.defineProperty(slow, 'text', {
+      value: () => new Promise<string>(resolve => (complete = resolve)),
+    })
+    render(<ReliabilityDialog open onOpenChange={vi.fn()} />)
+    await user.upload(screen.getByLabelText(/Rater A/), slow)
+    await user.upload(screen.getByLabelText(/Rater B/), raterFile('b.csv'))
+
+    const button = screen.getByRole('button', { name: 'Analyze agreement' })
+    await user.click(button)
+    expect(button).toBeDisabled()
+    expect(button).toHaveAttribute('aria-busy', 'true')
+    expect(button.querySelector('svg.animate-spin')).toBeInTheDocument()
+    expect(button).toHaveTextContent('Analyze agreement')
+
+    await act(async () => complete(csv))
+    await screen.findByRole('table', { name: 'Confusion Matrix' })
+    expect(button).toBeEnabled()
+    expect(button).toHaveAttribute('aria-busy', 'false')
+    expect(button.querySelector('svg.animate-spin')).not.toBeInTheDocument()
+  })
+
+  it('restores the button and displays a CSV error from the worker', async () => {
+    const user = userEvent.setup()
+    render(<ReliabilityDialog open onOpenChange={vi.fn()} />)
+    await user.upload(screen.getByLabelText(/Rater A/), raterFile('a.csv'))
+    await user.upload(
+      screen.getByLabelText(/Rater B/),
+      raterFile('bad.csv', 'Frame,Annotation_Label\n0,"unfinished')
+    )
+
+    const button = screen.getByRole('button', { name: 'Analyze agreement' })
+    await user.click(button)
+    expect(
+      await screen.findByText('CSV contains an unclosed quoted field.')
+    ).toBeVisible()
+    expect(button).toBeEnabled()
+    expect(button.querySelector('svg.animate-spin')).not.toBeInTheDocument()
+  })
+
+  it('refuses to compare a Fused Data file with an Annotations-Only file', async () => {
+    const user = userEvent.setup()
+    const fused = [
+      'Frame,Timestamp_Absolute,Timestamp,Annotation_Category,Annotation_Subcategory,Annotation_Label',
+      '100000,1.0,0.0,Attack,Pass,Pass',
+    ].join('\n')
+    render(<ReliabilityDialog open onOpenChange={vi.fn()} />)
+    await user.upload(screen.getByLabelText(/Rater A/), raterFile('a.csv'))
+    await user.upload(
+      screen.getByLabelText(/Rater B/),
+      raterFile('fused.csv', fused)
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Analyze agreement' }))
+    expect(
+      await screen.findByText(
+        /fused\.csv and a\.csv are different export types/
+      )
+    ).toBeVisible()
+    expect(
+      screen.queryByRole('table', { name: 'Confusion Matrix' })
+    ).not.toBeInTheDocument()
+  })
+
+  it('refuses a multi-rater set that mixes export types', async () => {
+    const user = userEvent.setup()
+    const fused = 'Frame,Timestamp_Absolute,Annotation_Label\n100000,1.0,Pass'
+    render(<ReliabilityDialog open onOpenChange={vi.fn()} />)
+    await user.click(screen.getByRole('button', { name: /Multiple raters/ }))
+    await user.upload(screen.getByLabelText(/Choose CSV files/), [
+      raterFile('first.csv'),
+      raterFile('second.csv'),
+      raterFile('third.csv', fused),
+    ])
+
+    await user.click(screen.getByRole('button', { name: 'Compute' }))
+    expect(
+      await screen.findByText(
+        /third\.csv and first\.csv are different export types/
+      )
+    ).toBeVisible()
+  })
+
+  it('shows a localized failure when a file cannot be read', async () => {
+    const user = userEvent.setup()
+    const unreadable = new File([csv], 'unreadable.csv', { type: 'text/csv' })
+    Object.defineProperty(unreadable, 'text', {
+      value: () => Promise.reject(new Error('read failed')),
+    })
+    render(<ReliabilityDialog open onOpenChange={vi.fn()} />)
+    await user.upload(screen.getByLabelText(/Rater A/), unreadable)
+    await user.upload(screen.getByLabelText(/Rater B/), raterFile('b.csv'))
+
+    const button = screen.getByRole('button', { name: 'Analyze agreement' })
+    await user.click(button)
+    expect(
+      await screen.findByText('Calculation failed. Please try again.')
+    ).toBeVisible()
+    expect(button).toBeEnabled()
+    expect(button.querySelector('svg.animate-spin')).not.toBeInTheDocument()
+  })
+
+  it('cancels an active worker when a rater file changes', async () => {
+    holdWorkerResults = true
+    const user = userEvent.setup()
+    render(<ReliabilityDialog open onOpenChange={vi.fn()} />)
+    await user.upload(screen.getByLabelText(/Rater A/), raterFile('a.csv'))
+    await user.upload(screen.getByLabelText(/Rater B/), raterFile('b.csv'))
+
+    const button = screen.getByRole('button', { name: 'Analyze agreement' })
+    await user.click(button)
+    await waitFor(() => expect(pendingWorkerReplies).toHaveLength(1))
+    expect(button).toBeDisabled()
+
+    await user.upload(screen.getByLabelText(/Rater B/), raterFile('new.csv'))
+    await act(async () => pendingWorkerReplies.shift()?.())
+    expect(button).toBeEnabled()
+    expect(button.querySelector('svg.animate-spin')).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('table', { name: 'Confusion Matrix' })
+    ).not.toBeInTheDocument()
+  })
+
   it('calculates, copies full labels, and clears results when a rater is removed', async () => {
     const user = userEvent.setup()
     render(<ReliabilityDialog open onOpenChange={vi.fn()} />)
@@ -93,6 +289,34 @@ describe('ReliabilityDialog', () => {
     expect(await screen.findByText("Fleiss' κ = 1.000")).toBeVisible()
     await user.click(screen.getByRole('button', { name: 'Clear' }))
     expect(screen.queryByText("Fleiss' κ = 1.000")).not.toBeInTheDocument()
+  })
+
+  it('shows only a spinner while computing Fleiss and restores the button', async () => {
+    const user = userEvent.setup()
+    let complete!: (text: string) => void
+    const slow = new File([csv], 'slow.csv', { type: 'text/csv' })
+    Object.defineProperty(slow, 'text', {
+      value: () => new Promise<string>(resolve => (complete = resolve)),
+    })
+    render(<ReliabilityDialog open onOpenChange={vi.fn()} />)
+    await user.click(screen.getByRole('button', { name: /Multiple raters/ }))
+    await user.upload(screen.getByLabelText(/Choose CSV files/), [
+      slow,
+      raterFile('second.csv'),
+      raterFile('third.csv'),
+    ])
+
+    const button = screen.getByRole('button', { name: 'Compute' })
+    await user.click(button)
+    expect(button).toBeDisabled()
+    expect(button).toHaveAttribute('aria-busy', 'true')
+    expect(button.querySelector('svg.animate-spin')).toBeInTheDocument()
+    expect(button).toHaveTextContent('Compute')
+
+    await act(async () => complete(csv))
+    await screen.findByText("Fleiss' κ = 1.000")
+    expect(button).toBeEnabled()
+    expect(button.querySelector('svg.animate-spin')).not.toBeInTheDocument()
   })
 
   it('renders A rows and B columns and recalculates after the target column changes', async () => {
@@ -168,5 +392,54 @@ describe('ReliabilityDialog', () => {
     render(<ReliabilityDialog open onOpenChange={onOpenChange} />)
     await user.keyboard('{Escape}')
     expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+})
+
+describe('Fleiss input invalidation', () => {
+  it.each(['fourth.csv', 'first.csv'])(
+    'invalidates results after adding or replacing %s',
+    async name => {
+      const user = userEvent.setup()
+      render(<ReliabilityDialog open onOpenChange={vi.fn()} />)
+      await user.click(screen.getByRole('button', { name: /Multiple raters/ }))
+      await user.upload(screen.getByLabelText(/Choose CSV files/), [
+        raterFile('first.csv'),
+        raterFile('second.csv'),
+        raterFile('third.csv'),
+      ])
+      await user.click(screen.getByRole('button', { name: 'Compute' }))
+      await screen.findByText("Fleiss' κ = 1.000")
+      await user.upload(
+        screen.getByLabelText(/files selected/),
+        raterFile(name, csv.replaceAll('Shot', 'Pass'))
+      )
+      expect(screen.queryByText("Fleiss' κ = 1.000")).not.toBeInTheDocument()
+    }
+  )
+
+  it('discards a calculation when its file set changes while reading', async () => {
+    const user = userEvent.setup()
+    let complete!: (text: string) => void
+    const slow = new File([csv], 'slow.csv', { type: 'text/csv' })
+    Object.defineProperty(slow, 'text', {
+      value: () =>
+        new Promise<string>(resolve => {
+          complete = resolve
+        }),
+    })
+    render(<ReliabilityDialog open onOpenChange={vi.fn()} />)
+    await user.click(screen.getByRole('button', { name: /Multiple raters/ }))
+    await user.upload(screen.getByLabelText(/Choose CSV files/), [
+      slow,
+      raterFile('second.csv'),
+      raterFile('third.csv'),
+    ])
+    await user.click(screen.getByRole('button', { name: 'Compute' }))
+    await user.upload(
+      screen.getByLabelText(/files selected/),
+      raterFile('fourth.csv')
+    )
+    await act(async () => complete(csv))
+    expect(screen.queryByText("Fleiss' κ = 1.000")).not.toBeInTheDocument()
   })
 })

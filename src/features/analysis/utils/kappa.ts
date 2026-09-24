@@ -16,81 +16,108 @@ export interface ReliabilityResult {
   labels: string[]
 }
 
-/**
- * Split a single CSV line into fields, honoring RFC-4180 double-quoted
- * fields (so labels containing commas — e.g. `"Pass, long"` — parse as one
- * field) and escaped quotes (`""` inside a quoted field → a literal `"`).
- *
- * A naive `line.split(',')` misaligns every column after a quoted comma,
- * silently corrupting the Frame/Label mapping the kappa relies on.
- */
-export function parseCsvLine(line: string): string[] {
-  const fields: string[] = []
-  let field = ''
-  let inQuotes = false
+export class AnnotationCsvError extends Error {
+  constructor(public readonly code: 'unclosedQuote' | 'missingColumns') {
+    super(code)
+  }
+}
 
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i]
-    if (inQuotes) {
-      if (ch === '"') {
-        if (line[i + 1] === '"') {
-          field += '"' // escaped quote
-          i++
-        } else {
-          inQuotes = false
-        }
+/** Parse records before fields: quoted newlines belong to the field. */
+function parseCsvRecords(text: string): string[][] {
+  const records: string[][] = []
+  let record: string[] = []
+  let field = ''
+  let quoted = false
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]
+    if (ch === '"') {
+      if (quoted && text[i + 1] === '"') {
+        field += '"'
+        i++
       } else {
-        field += ch
+        quoted = !quoted
       }
-    } else if (ch === '"') {
-      inQuotes = true
-    } else if (ch === ',') {
-      fields.push(field)
+    } else if (!quoted && ch === ',') {
+      record.push(field)
       field = ''
+    } else if (!quoted && (ch === '\n' || ch === '\r')) {
+      record.push(field)
+      if (record.some(value => value.trim())) records.push(record)
+      record = []
+      field = ''
+      if (ch === '\r' && text[i + 1] === '\n') i++
     } else {
       field += ch
     }
   }
-  fields.push(field)
-  return fields
+  if (quoted) throw new AnnotationCsvError('unclosedQuote')
+  record.push(field)
+  if (record.some(value => value.trim())) records.push(record)
+  return records
 }
 
+export function parseCsvLine(line: string): string[] {
+  return parseCsvRecords(line)[0] ?? ['']
+}
+
+/** Which frame clock an exported CSV's `Frame` column counts. */
+export type ExportClock = 'tracking' | 'video'
+
 /**
- * Parse a standard CSV string into AnnotationRows
- * Assumes header: Frame,Timestamp,Annotation_Category,Annotation_Subcategory,Annotation_Label,...
+ * Fused Data rows are tracking frames — it alone carries `Timestamp_Absolute`;
+ * Annotations-Only rows are video frames. Agreement aligns files on `Frame`,
+ * so files on different clocks share (almost) no frames and κ collapses
+ * without any error. Reads the header line only.
  */
+export function exportClockOf(csvContent: string): ExportClock {
+  const end = csvContent.search(/[\r\n]/)
+  const header = parseCsvLine(end < 0 ? csvContent : csvContent.slice(0, end))
+  return header.some(column => column.trim() === 'Timestamp_Absolute')
+    ? 'tracking'
+    : 'video'
+}
+
+/** Index of the first file on a different clock from the first file, or -1. */
+export function firstMixedExport(csvContents: string[]): number {
+  const [first, ...rest] = csvContents.map(exportClockOf)
+  const index = rest.findIndex(clock => clock !== first)
+  return index < 0 ? -1 : index + 1
+}
+
 export function parseAnnotationCSV(csvContent: string): AnnotationRow[] {
-  const lines = csvContent.split(/\r?\n/).filter(l => l.trim().length > 0)
-  if (lines.length < 2) return []
-
-  const headerLine = lines[0]
-  if (!headerLine) return []
-
-  const header = parseCsvLine(headerLine)
+  const [header, ...records] = parseCsvRecords(csvContent)
+  if (!header) return []
   const frameIdx = header.findIndex(h => h.trim() === 'Frame')
   const catIdx = header.findIndex(h => h.trim() === 'Annotation_Category')
   const subIdx = header.findIndex(h => h.trim() === 'Annotation_Subcategory')
   const lblIdx = header.findIndex(h => h.trim() === 'Annotation_Label')
   const timeIdx = header.findIndex(h => h.trim() === 'Timestamp')
-
   if (frameIdx === -1 || lblIdx === -1) {
-    throw new Error('CSV missing required columns: Frame, Annotation_Label')
+    throw new AnnotationCsvError('missingColumns')
   }
+  return records
+    .map(cols => ({
+      Frame: Number.parseInt(cols[frameIdx] ?? ''),
+      Timestamp: timeIdx >= 0 ? Number.parseFloat(cols[timeIdx] ?? '0') : 0,
+      Annotation_Category: catIdx >= 0 ? (cols[catIdx] ?? '') : '',
+      Annotation_Subcategory: subIdx >= 0 ? (cols[subIdx] ?? '') : '',
+      Annotation_Label: cols[lblIdx] ?? '',
+    }))
+    .filter(row => Number.isFinite(row.Frame))
+}
 
-  return lines
-    .slice(1)
-    .map(line => {
-      // Quote-aware split so labels containing commas stay in one field.
-      const cols = parseCsvLine(line)
-      return {
-        Frame: parseInt(cols[frameIdx] ?? '0'),
-        Timestamp: timeIdx >= 0 ? parseFloat(cols[timeIdx] ?? '0') : 0,
-        Annotation_Category: catIdx >= 0 ? (cols[catIdx] ?? '') : '',
-        Annotation_Subcategory: subIdx >= 0 ? (cols[subIdx] ?? '') : '',
-        Annotation_Label: cols[lblIdx] ?? '',
-      } as AnnotationRow
-    })
-    .filter(r => !isNaN(r.Frame))
+/** The export represents simultaneous labels as a semicolon-separated set. */
+export function annotationCategory(value: string): string {
+  return JSON.stringify(
+    [
+      ...new Set(
+        value
+          .split(';')
+          .map(s => s.trim())
+          .filter(Boolean)
+      ),
+    ].sort()
+  )
 }
 
 /**
@@ -131,18 +158,32 @@ export function calculateKappa(
   // Match the other reliability metrics' whitespace handling and use one
   // background category for both empty values and absent frames.
   const labelOf = (row: AnnotationRow): string =>
-    String(row[targetColumn] ?? '').trim() || 'No Annotation'
+    annotationCategory(String(row[targetColumn] ?? ''))
   filteredA.forEach(r => mapA.set(r.Frame, labelOf(r)))
   filteredB.forEach(r => mapB.set(r.Frame, labelOf(r)))
 
   // Collect all unique labels from the target column
   const allLabels = new Set<string>([
-    'No Annotation',
+    annotationCategory(''),
     ...mapA.values(),
     ...mapB.values(),
   ])
 
-  const labels = Array.from(allLabels).sort()
+  // Keep display labels readable while preserving a distinct empty background,
+  // even when the user has a literal annotation named "No Annotation".
+  const names = new Map<string, string>()
+  const used = new Set<string>()
+  for (const key of [
+    annotationCategory(''),
+    ...[...allLabels].filter(key => key !== annotationCategory('')).sort(),
+  ]) {
+    const parts = JSON.parse(key) as string[]
+    let name = parts.length ? parts.join('; ') : 'No Annotation'
+    while (used.has(name)) name = JSON.stringify(name)
+    used.add(name)
+    names.set(key, name)
+  }
+  const labels = [...names.values()].sort()
 
   // fromEntries creates own properties even for a literal "__proto__" label.
   const matrix: Record<string, Record<string, number>> = Object.fromEntries(
@@ -166,8 +207,10 @@ export function calculateKappa(
   let N = 0
 
   framesToCheck.forEach(f => {
-    const labelA = mapA.get(f) || 'No Annotation' // Or should we treat missing as specific label?
-    const labelB = mapB.get(f) || 'No Annotation'
+    const labelA =
+      names.get(mapA.get(f) ?? annotationCategory('')) ?? 'No Annotation'
+    const labelB =
+      names.get(mapB.get(f) ?? annotationCategory('')) ?? 'No Annotation'
 
     // If both are "No Annotation", we skip?
     // framesToCheck union ensures at least one is NOT "No Annotation" (unless CSV has rows with empty label).

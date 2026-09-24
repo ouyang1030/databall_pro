@@ -134,6 +134,7 @@ export function PlayerHeatmapDialog({
       .then(result => {
         if (cancelled) return
         if (result.status === 'error') {
+          setTrackCache({ key: selectedPlayer, points: [] })
           logger.error('Failed to load player track', { error: result.error })
           toast.error(result.error.message)
           return
@@ -142,6 +143,7 @@ export function PlayerHeatmapDialog({
       })
       .catch(error => {
         if (cancelled) return
+        setTrackCache({ key: selectedPlayer, points: [] })
         logger.error('Failed to load player track', { error })
         toast.error(String(error))
       })
@@ -181,29 +183,14 @@ export function PlayerHeatmapDialog({
     return arr
   })()
 
-  // useMemo / useCallback retained: `isHome` is referenced by the
-  // metrics-rendering effect's deps below, and React Compiler can only
-  // preserve memoization here if the dep chain (playerList → homeTeamId →
-  // isHome) is itself memoised. Removing any of these wrappers makes
-  // Compiler bail out on the surrounding component with
-  // `react-compiler/react-compiler`.
   const teamIds = useMemo(
     () => [...new Set(playerList.map(p => p.teamId))].sort(),
     [playerList]
   )
-
-  // The side arrives resolved from the provider roster. Falling back to the
-  // first team id only matters for a dataset that never attributed sides at
-  // all — and there the colour is arbitrary rather than wrong.
-  const homeTeamId = useMemo(
-    () =>
-      playerList.find(player => player.side === 'home')?.teamId ?? teamIds[0],
-    [playerList, teamIds]
-  )
-
-  const isHome = useCallback(
-    (teamId: string) => teamId === homeTeamId,
-    [homeTeamId]
+  const teamSide = useCallback(
+    (teamId: string): TeamSide | null =>
+      playerList.find(p => p.teamId === teamId)?.side ?? null,
+    [playerList]
   )
 
   // ── Collect player points ─────────────────────────────────────────────────
@@ -325,7 +312,7 @@ export function PlayerHeatmapDialog({
 
       if (selectedPlayer !== 'none' && playerPoints.length > 0) {
         const teamId = selectedPlayer.split('__')[0] ?? ''
-        const home = isHome(teamId)
+        const side = teamSide(teamId)
         const kde = computeKDE(
           playerPoints,
           PITCH_W,
@@ -349,20 +336,25 @@ export function PlayerHeatmapDialog({
             const alpha = Math.pow(val, 0.6) // gamma for better visibility
             const idx = i * 4
 
-            if (home) {
+            if (side === 'home') {
               // Red gradient: transparent → dark red
               imageData.data[idx] = Math.round(
                 220 * alpha + 255 * (1 - alpha) * alpha
               ) // R
               imageData.data[idx + 1] = Math.round(38 * alpha) // G
               imageData.data[idx + 2] = Math.round(38 * alpha) // B
-            } else {
+            } else if (side === 'away') {
               // Blue gradient: transparent → dark blue
               imageData.data[idx] = Math.round(30 * alpha) // R
               imageData.data[idx + 1] = Math.round(64 * alpha) // G
               imageData.data[idx + 2] = Math.round(
                 220 * alpha + 255 * (1 - alpha) * alpha
               ) // B
+            }
+            if (side === null) {
+              imageData.data[idx] = Math.round(113 * alpha)
+              imageData.data[idx + 1] = Math.round(113 * alpha)
+              imageData.data[idx + 2] = Math.round(122 * alpha)
             }
             imageData.data[idx + 3] = Math.round(alpha * 200) // A
           }
@@ -396,34 +388,37 @@ export function PlayerHeatmapDialog({
 
         // ── Direction line (no arrowhead, no text) ─────────────────────────────
 
-        const arrowY = py + ph + 14
-        const midX = px + pw / 2
-        const lineLen = 60
+        if (side !== null) {
+          const home = side === 'home'
+          const arrowY = py + ph + 14
+          const midX = px + pw / 2
+          const lineLen = 60
 
-        ctx.strokeStyle = home ? '#DC2626' : '#2563EB'
-        ctx.lineWidth = 2
+          ctx.strokeStyle = home ? '#DC2626' : '#2563EB'
+          ctx.lineWidth = 2
 
-        const direction = home ? 1 : -1
-        ctx.beginPath()
-        ctx.moveTo(midX - (direction * lineLen) / 2, arrowY)
-        ctx.lineTo(midX + (direction * lineLen) / 2, arrowY)
-        ctx.stroke()
+          const direction = home ? 1 : -1
+          ctx.beginPath()
+          ctx.moveTo(midX - (direction * lineLen) / 2, arrowY)
+          ctx.lineTo(midX + (direction * lineLen) / 2, arrowY)
+          ctx.stroke()
 
-        // Arrowhead
-        const arrowHead = 10
-        ctx.beginPath()
-        ctx.moveTo(midX + (direction * lineLen) / 2, arrowY)
-        ctx.lineTo(
-          midX + direction * (lineLen / 2 - arrowHead),
-          arrowY - arrowHead / 2
-        )
-        ctx.lineTo(
-          midX + direction * (lineLen / 2 - arrowHead),
-          arrowY + arrowHead / 2
-        )
-        ctx.closePath()
-        ctx.fillStyle = home ? '#DC2626' : '#2563EB'
-        ctx.fill()
+          // Arrowhead
+          const arrowHead = 10
+          ctx.beginPath()
+          ctx.moveTo(midX + (direction * lineLen) / 2, arrowY)
+          ctx.lineTo(
+            midX + direction * (lineLen / 2 - arrowHead),
+            arrowY - arrowHead / 2
+          )
+          ctx.lineTo(
+            midX + direction * (lineLen / 2 - arrowHead),
+            arrowY + arrowHead / 2
+          )
+          ctx.closePath()
+          ctx.fillStyle = home ? '#DC2626' : '#2563EB'
+          ctx.fill()
+        }
       } else if (selectedPlayer === 'none') {
         // Placeholder text
         ctx.fillStyle = '#71717A'
@@ -447,7 +442,7 @@ export function PlayerHeatmapDialog({
       }
     }) // end requestAnimationFrame
     return () => cancelAnimationFrame(raf)
-  }, [open, selectedPlayer, playerPoints, renderBandwidth, isHome, t])
+  }, [open, selectedPlayer, playerPoints, renderBandwidth, teamSide, t])
 
   // ── Export helpers ─────────────────────────────────────────────────────────
 
@@ -587,9 +582,7 @@ export function PlayerHeatmapDialog({
                       <div key={tid}>
                         <div className="px-2 py-1 text-[10px] font-semibold text-foreground-subtle uppercase">
                           {providerTeamLabel(providerAnalysis, tid) ||
-                            (isHome(tid)
-                              ? t('analysis.heatmap.homePlayer')
-                              : t('analysis.heatmap.awayPlayer'))}
+                            t('analysis.metrics.unknownTeam')}
                         </div>
                         {playerList
                           .filter(p => p.teamId === tid)
@@ -602,9 +595,12 @@ export function PlayerHeatmapDialog({
                                 <span
                                   className="w-2 h-2 rounded-full"
                                   style={{
-                                    background: isHome(p.teamId)
-                                      ? '#EF4444'
-                                      : '#3B82F6',
+                                    background:
+                                      p.side === 'home'
+                                        ? '#EF4444'
+                                        : p.side === 'away'
+                                          ? '#3B82F6'
+                                          : '#71717A',
                                   }}
                                 />
                                 {p.displayName}
@@ -637,11 +633,11 @@ export function PlayerHeatmapDialog({
               </ContextMenuTrigger>
               <ContextMenuContent className="bg-panel border-border text-foreground">
                 <ContextMenuItem onClick={handleCopy}>
-                  <Copy className="mr-2 h-4 w-4" />
+                  <Copy className="me-2 h-4 w-4" />
                   {t('analysis.heatmap.copyClipboard')}
                 </ContextMenuItem>
                 <ContextMenuItem onClick={handleSave}>
-                  <Download className="mr-2 h-4 w-4" />
+                  <Download className="me-2 h-4 w-4" />
                   {t('analysis.heatmap.savePng')}
                 </ContextMenuItem>
               </ContextMenuContent>

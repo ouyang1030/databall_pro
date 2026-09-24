@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   Dialog,
@@ -18,20 +18,18 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import {
-  calculateKappa,
+  AnnotationCsvError,
+  firstMixedExport,
   type ReliabilityResult,
   type AnnotationRow,
 } from '../utils/kappa'
-import {
-  calculateTemporalIoU,
-  calculateBinaryIndices,
-  calculateFleissKappa,
-  bootstrapKappaCI,
-  type TemporalIoUResult,
-  type BinaryIndices,
-  type FleissResult,
-  type KappaCI,
+import type {
+  TemporalIoUResult,
+  BinaryIndices,
+  FleissResult,
+  KappaCI,
 } from '../utils/reliability'
+import { runReliabilityCalculation } from '../utils/reliabilityWorkerClient'
 import {
   CheckCircle2,
   AlertCircle,
@@ -41,6 +39,7 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  Loader2,
 } from 'lucide-react'
 import { writeText } from '@tauri-apps/plugin-clipboard-manager'
 import { toast } from 'sonner'
@@ -93,7 +92,7 @@ function RaterFileInput({
             aria-label={removeLabel}
             title={removeLabel}
             onClick={onClear}
-            className="absolute top-1 right-1 z-10 rounded p-0.5 text-foreground-subtle opacity-0 group-hover:opacity-100 hover:text-red-400 hover:bg-panel-hover transition"
+            className="absolute top-1 end-1 z-10 rounded p-0.5 text-foreground-subtle opacity-0 group-hover:opacity-100 hover:text-red-400 hover:bg-panel-hover transition"
           >
             <X className="h-4 w-4" />
           </button>
@@ -128,15 +127,53 @@ export function ReliabilityDialog({
   const [binary, setBinary] = useState<BinaryIndices | null>(null)
   const [ci, setCi] = useState<KappaCI | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [pairPending, setPairPending] = useState(false)
 
   // Fleiss' kappa (3+ raters) — independent multi-file input.
   const [fleissFiles, setFleissFiles] = useState<File[]>([])
   const [fleiss, setFleiss] = useState<FleissResult | null>(null)
   const [fleissError, setFleissError] = useState<string | null>(null)
+  const [fleissPending, setFleissPending] = useState(false)
   const [fleissExpanded, setFleissExpanded] = useState(false)
+
+  const pairVersion = useRef(0)
+  const fleissVersion = useRef(0)
+  const pairAbort = useRef<AbortController | null>(null)
+  const fleissAbort = useRef<AbortController | null>(null)
+
+  useEffect(
+    () => () => {
+      pairVersion.current++
+      fleissVersion.current++
+      pairAbort.current?.abort()
+      fleissAbort.current?.abort()
+    },
+    []
+  )
+
+  const cancelPair = () => {
+    pairVersion.current++
+    pairAbort.current?.abort()
+    pairAbort.current = null
+    setPairPending(false)
+  }
+
+  const cancelFleiss = () => {
+    fleissVersion.current++
+    fleissAbort.current?.abort()
+    fleissAbort.current = null
+    setFleissPending(false)
+  }
+
+  const clearFleiss = () => {
+    cancelFleiss()
+    setFleiss(null)
+    setFleissError(null)
+  }
 
   // Clear a rater's file and any results derived from it.
   const clearResults = () => {
+    cancelPair()
     setResult(null)
     setIou(null)
     setBinary(null)
@@ -150,17 +187,49 @@ export function ReliabilityDialog({
     }
     setError(null)
     clearResults()
+    const version = pairVersion.current
+    const controller = new AbortController()
+    pairAbort.current = controller
+    setPairPending(true)
 
     try {
-      const textA = await fileA.text()
-      const textB = await fileB.text()
+      const [textA, textB] = await Promise.all([fileA.text(), fileB.text()])
+      if (version !== pairVersion.current) return
+      if (firstMixedExport([textA, textB]) >= 0) {
+        setError(
+          t('analysis.reliability.mixedExports', {
+            file: fileB.name,
+            reference: fileA.name,
+          })
+        )
+        return
+      }
 
-      setResult(calculateKappa(textA, textB, targetColumn))
-      setIou(calculateTemporalIoU(textA, textB, targetColumn))
-      setBinary(calculateBinaryIndices(textA, textB, targetColumn))
-      setCi(bootstrapKappaCI(textA, textB, targetColumn, { iterations: 500 }))
+      const response = await runReliabilityCalculation(
+        { kind: 'pair', textA, textB, targetColumn },
+        controller.signal
+      )
+      if (version !== pairVersion.current) return
+      if (response.kind !== 'pair') throw new Error('Unexpected result type')
+      setResult(response.result)
+      setIou(response.iou)
+      setBinary(response.binary)
+      setCi(response.ci)
     } catch (e) {
-      setError(String(e))
+      if (version === pairVersion.current) {
+        if (!(e instanceof AnnotationCsvError))
+          logger.error('Reliability agreement calculation failed', { error: e })
+        setError(
+          e instanceof AnnotationCsvError
+            ? t(`analysis.reliability.csvError.${e.code}`)
+            : t('analysis.reliability.calculationFailed')
+        )
+      }
+    } finally {
+      if (version === pairVersion.current) {
+        pairAbort.current = null
+        setPairPending(false)
+      }
     }
   }
 
@@ -169,14 +238,55 @@ export function ReliabilityDialog({
       setFleissError(t('analysis.reliability.selectThreeFiles'))
       return
     }
-    setFleissError(null)
-    setFleiss(null)
+    clearFleiss()
+    const version = fleissVersion.current
+    const controller = new AbortController()
+    fleissAbort.current = controller
+    setFleissPending(true)
     try {
       const texts = await Promise.all(fleissFiles.map(f => f.text()))
-      setFleiss(calculateFleissKappa(texts, targetColumn))
+      if (version !== fleissVersion.current) return
+      const mixed = firstMixedExport(texts)
+      if (mixed >= 0) {
+        setFleissError(
+          t('analysis.reliability.mixedExports', {
+            file: fleissFiles[mixed]?.name ?? '',
+            reference: fleissFiles[0]?.name ?? '',
+          })
+        )
+        return
+      }
+      const response = await runReliabilityCalculation(
+        { kind: 'fleiss', texts, targetColumn },
+        controller.signal
+      )
+      if (version !== fleissVersion.current) return
+      if (response.kind !== 'fleiss') throw new Error('Unexpected result type')
+      setFleiss(response.result)
     } catch (e) {
-      setFleissError(String(e))
+      if (version === fleissVersion.current) {
+        if (!(e instanceof AnnotationCsvError))
+          logger.error('Reliability Fleiss calculation failed', { error: e })
+        setFleissError(
+          e instanceof AnnotationCsvError
+            ? t(`analysis.reliability.csvError.${e.code}`)
+            : t('analysis.reliability.calculationFailed')
+        )
+      }
+    } finally {
+      if (version === fleissVersion.current) {
+        fleissAbort.current = null
+        setFleissPending(false)
+      }
     }
+  }
+
+  const handleOpenChange = (nextOpen: boolean) => {
+    if (!nextOpen) {
+      cancelPair()
+      cancelFleiss()
+    }
+    onOpenChange(nextOpen)
   }
 
   const getInterpretation = (k: number) => {
@@ -190,30 +300,39 @@ export function ReliabilityDialog({
 
   // Plain-text summary of every computed metric, for copy-to-clipboard.
   const buildReportText = (): string => {
-    const lines: string[] = [`Reliability report — ${targetColumn}`]
+    const lines: string[] = [
+      t('analysis.reliability.title'),
+      t(
+        `analysis.reliability.${targetColumn === 'Annotation_Category' ? 'annotationCategory' : targetColumn === 'Annotation_Subcategory' ? 'annotationSubcategory' : 'annotationLabel'}`
+      ),
+    ]
     if (result) {
       lines.push(
-        `Cohen's kappa: ${result.kappa.toFixed(3)} (${getInterpretation(result.kappa)})`
+        `${t('analysis.reliability.kappa', { value: result.kappa.toFixed(3) })} (${getInterpretation(result.kappa)})`
       )
       if (ci) {
         lines.push(
-          `95% CI (bootstrap, ${ci.iterations}x): [${ci.lower.toFixed(3)}, ${ci.upper.toFixed(3)}]`
+          `${t('analysis.reliability.confidenceInterval')} (${ci.iterations}): [${ci.lower.toFixed(3)}, ${ci.upper.toFixed(3)}]`
         )
       }
-      lines.push(`Observed agreement: ${(result.agreement * 100).toFixed(1)}%`)
-      lines.push(`Frames: ${result.totalFrames}`)
+      lines.push(
+        `${t('analysis.reliability.observedAgreement')}: ${(result.agreement * 100).toFixed(1)}%`
+      )
+      lines.push(
+        `${t('analysis.reliability.totalFrames')}: ${result.totalFrames}`
+      )
     }
     if (binary) {
-      lines.push('', 'Event detection (present vs none)')
+      lines.push('', t('analysis.reliability.detection'))
       lines.push(
-        `PABAK: ${binary.pabak.toFixed(3)}  Event kappa: ${binary.kappa.toFixed(3)}  ` +
-          `Prevalence: ${binary.prevalenceIndex.toFixed(3)}  Bias: ${binary.biasIndex.toFixed(3)}`
+        `PABAK: ${binary.pabak.toFixed(3)}  ${t('analysis.reliability.eventKappa')}: ${binary.kappa.toFixed(3)}  ` +
+          `${t('analysis.reliability.prevalenceIndex')}: ${binary.prevalenceIndex.toFixed(3)}  ${t('analysis.reliability.biasIndex')}: ${binary.biasIndex.toFixed(3)}`
       )
     }
     if (iou) {
       lines.push(
         '',
-        `Temporal overlap (IoU): overall ${(iou.overall * 100).toFixed(1)}%`
+        `${t('analysis.reliability.temporalOverlap')}: ${t('analysis.reliability.overall')} ${(iou.overall * 100).toFixed(1)}%`
       )
       for (const l of iou.perLabel.slice(0, 30)) {
         lines.push(
@@ -227,10 +346,10 @@ export function ReliabilityDialog({
   const buildFleissText = (): string => {
     if (!fleiss) return ''
     return [
-      `Fleiss' kappa: ${fleiss.kappa.toFixed(3)} (${getInterpretation(fleiss.kappa)})`,
-      `Raters: ${fleiss.raters}  Frames: ${fleiss.subjects}  ` +
-        `Observed: ${(fleiss.observedAgreement * 100).toFixed(1)}%  ` +
-        `Categories: ${fleiss.categories}`,
+      `${t('analysis.reliability.fleissKappa', { value: fleiss.kappa.toFixed(3) })} (${getInterpretation(fleiss.kappa)})`,
+      `${t('analysis.reliability.raters')}: ${fleiss.raters}  ${t('analysis.reliability.subjects')}: ${fleiss.subjects}  ` +
+        `${t('analysis.reliability.observedAgreement')}: ${(fleiss.observedAgreement * 100).toFixed(1)}%  ` +
+        `${t('analysis.reliability.categories')}: ${fleiss.categories}`,
     ].join('\n')
   }
 
@@ -249,13 +368,13 @@ export function ReliabilityDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <AdaptiveDialogContent
         preferredWidth={600}
         header={
           <DialogHeader>
             <DialogTitle>{t('analysis.reliability.title')}</DialogTitle>
-            <DialogDescription>
+            <DialogDescription className="w-full !max-w-none">
               {t('analysis.reliability.description')}
             </DialogDescription>
           </DialogHeader>
@@ -270,9 +389,8 @@ export function ReliabilityDialog({
               onValueChange={v => {
                 setTargetColumn(v as keyof AnnotationRow)
                 clearResults()
-                setFleiss(null)
+                clearFleiss()
                 setError(null)
-                setFleissError(null)
               }}
             >
               <SelectTrigger>
@@ -343,9 +461,13 @@ export function ReliabilityDialog({
 
           <Button
             onClick={handleCalculate}
-            disabled={!fileA || !fileB}
+            disabled={!fileA || !fileB || pairPending}
+            aria-busy={pairPending}
             className="w-full"
           >
+            {pairPending && (
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            )}
             {t('analysis.reliability.calculateKappa')}
           </Button>
 
@@ -498,10 +620,10 @@ export function ReliabilityDialog({
                               >
                                 {l.label}
                               </td>
-                              <td className="py-0.5 pr-2 font-mono text-foreground text-right w-14">
+                              <td className="py-0.5 pe-2 font-mono text-foreground text-end w-14">
                                 {(l.iou * 100).toFixed(0)}%
                               </td>
-                              <td className="py-0.5 font-mono text-foreground-subtle text-right">
+                              <td className="py-0.5 font-mono text-foreground-subtle text-end">
                                 {l.intersection}/{l.union}
                               </td>
                             </tr>
@@ -607,6 +729,7 @@ export function ReliabilityDialog({
                         const picked = Array.from(e.target.files ?? [])
                         // Accumulate across selections, de-duping by file name so
                         // picking files one at a time adds up instead of replacing.
+                        clearFleiss()
                         setFleissFiles(prev => {
                           const byName = new Map(prev.map(f => [f.name, f]))
                           for (const f of picked) byName.set(f.name, f)
@@ -629,7 +752,7 @@ export function ReliabilityDialog({
                                 key={f.name}
                                 className="flex h-7 w-7 items-center justify-center rounded border border-divider-strong bg-panel-raised shadow-sm"
                                 style={{
-                                  marginLeft: i > 0 ? -10 : 0,
+                                  marginInlineStart: i > 0 ? -10 : 0,
                                   zIndex: 10 - i,
                                 }}
                               >
@@ -673,10 +796,9 @@ export function ReliabilityDialog({
                         })}
                         onClick={() => {
                           setFleissFiles([])
-                          setFleiss(null)
-                          setFleissError(null)
+                          clearFleiss()
                         }}
-                        className="absolute top-1/2 right-1 -translate-y-1/2 z-10 rounded p-0.5 text-foreground-subtle hover:text-red-400 hover:bg-panel-hover transition"
+                        className="absolute top-1/2 end-1 -translate-y-1/2 z-10 rounded p-0.5 text-foreground-subtle hover:text-red-400 hover:bg-panel-hover transition"
                       >
                         <X className="h-4 w-4" />
                       </button>
@@ -685,8 +807,15 @@ export function ReliabilityDialog({
                   <Button
                     variant="secondary"
                     onClick={handleFleiss}
-                    disabled={fleissFiles.length < 3}
+                    disabled={fleissFiles.length < 3 || fleissPending}
+                    aria-busy={fleissPending}
                   >
+                    {fleissPending && (
+                      <Loader2
+                        className="h-4 w-4 animate-spin"
+                        aria-hidden="true"
+                      />
+                    )}
                     {t('analysis.reliability.compute', {
                       defaultValue: 'Compute',
                     })}

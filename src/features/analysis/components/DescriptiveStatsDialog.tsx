@@ -26,6 +26,7 @@ import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
 import { useProjectStore } from '@/shared/stores/projectStore'
 
 import { buildSunburstData, buildSankeyData } from '../utils/stats'
+import { createTagColors } from '../utils/tagColors'
 import { SunburstChart } from './SunburstChart'
 import { TransitionSankey } from './TransitionSankey'
 
@@ -112,7 +113,9 @@ export function DescriptiveStatsDialog({
     mergeLoops
   )
 
-  // Extract color mapping from Code Window Layout
+  const tagColors = createTagColors(layout?.buttons ?? [])
+
+  // Extract color mapping from Code Window Layout for the Sankey.
   const colorMap = (() => {
     const map: Record<string, string> = {}
     if (!layout) return map
@@ -198,7 +201,7 @@ export function DescriptiveStatsDialog({
               value="sunburst"
               className="text-xs data-[state=active]:bg-panel-raised"
             >
-              <PieChart className="w-3.5 h-3.5 mr-2" />
+              <PieChart className="w-3.5 h-3.5 me-2" />
               {t('analysis.descriptiveStats.sunburst', {
                 defaultValue: 'Sunburst Chart',
               })}
@@ -207,7 +210,7 @@ export function DescriptiveStatsDialog({
               value="sankey"
               className="text-xs data-[state=active]:bg-panel-raised"
             >
-              <GitMerge className="w-3.5 h-3.5 mr-2" />
+              <GitMerge className="w-3.5 h-3.5 me-2" />
               {t('analysis.descriptiveStats.sankey', {
                 defaultValue: 'Transition Sankey',
               })}
@@ -262,6 +265,7 @@ export function DescriptiveStatsDialog({
               ) : (
                 <SunburstChart
                   data={sunburstData}
+                  colorForPath={tagColors.forPath}
                   width={450}
                   height={450}
                   metric={metric}
@@ -325,7 +329,7 @@ export function DescriptiveStatsDialog({
               </div>
 
               {/* Merge Self Loops */}
-              <div className="flex items-center gap-2 ml-auto">
+              <div className="flex items-center gap-2 ms-auto">
                 <Switch
                   checked={mergeLoops}
                   onCheckedChange={setMergeLoops}

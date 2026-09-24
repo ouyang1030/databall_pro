@@ -27,7 +27,7 @@ import {
   Legend,
   ResponsiveContainer,
 } from 'recharts'
-import { commands } from '@/lib/bindings'
+import { commands } from '@/lib/tauri-bindings'
 import type {
   PlayerPhysicalMetrics,
   TeamDistanceTimeSeries,
@@ -161,27 +161,25 @@ export function PhysicalMetricsDialog({
   const annotationFilter = useAnnotationTimeFilter()
   const { computeTimeRanges, resetFilters } = annotationFilter
 
-  // Derive unique team IDs from metrics. The side is resolved from the
-  // provider roster before the rows leave Rust, so the id itself is only a
-  // label here — the ordering fallback covers a dataset that never attributed
-  // sides, where either assignment is equally arbitrary.
-  const teamIds = [...new Set(metrics.map(m => m.teamId))].sort()
-  const homeTeam =
-    metrics.find(m => m.side === 'home')?.teamId ?? teamIds[0] ?? 'Home'
-  const awayTeam =
-    metrics.find(m => m.side === 'away')?.teamId ??
-    teamIds.find(id => id !== homeTeam) ??
-    'Away'
-  const homeTeamName = providerTeamLabel(providerAnalysis, homeTeam)
-  const awayTeamName = providerTeamLabel(providerAnalysis, awayTeam)
+  const homeTeam = metrics.find(m => m.side === 'home')?.teamId
+  const awayTeam = metrics.find(m => m.side === 'away')?.teamId
+  const homeTeamName = homeTeam
+    ? providerTeamLabel(providerAnalysis, homeTeam)
+    : t('analysis.heatmap.homePlayer')
+  const awayTeamName = awayTeam
+    ? providerTeamLabel(providerAnalysis, awayTeam)
+    : t('analysis.heatmap.awayPlayer')
 
   // Fetch metrics + timeline when dialog opens or annotation filter changes
   useEffect(() => {
     if (!open || !currentProject || !hasData) return
 
+    let cancelled = false
     const fetchData = async () => {
       setIsLoading(true)
       setError(null)
+      setMetrics([])
+      setTimeline([])
       try {
         // Hook returns seconds; Rust command expects milliseconds
         const rangesSec = computeTimeRanges()
@@ -193,6 +191,7 @@ export function PhysicalMetricsDialog({
           commands.computePhysicalMetrics(currentProject.id, timeRanges),
           commands.computeTeamDistanceTimeline(currentProject.id),
         ])
+        if (cancelled) return
         if (metricsResult.status === 'ok') {
           setMetrics(metricsResult.data)
         } else {
@@ -200,15 +199,20 @@ export function PhysicalMetricsDialog({
         }
         if (timelineResult.status === 'ok') {
           setTimeline(timelineResult.data)
+        } else {
+          setError(timelineResult.error.message)
         }
       } catch (e) {
-        setError(String(e))
+        if (!cancelled) setError(String(e))
       } finally {
-        setIsLoading(false)
+        if (!cancelled) setIsLoading(false)
       }
     }
 
-    fetchData()
+    void fetchData()
+    return () => {
+      cancelled = true
+    }
   }, [open, currentProject, hasData, computeTimeRanges])
 
   // Reset filters when dialog closes
@@ -223,8 +227,8 @@ export function PhysicalMetricsDialog({
   // Filter by team (client-side)
   const filteredMetrics = metrics.filter(m => {
     if (teamFilter === 'all') return true
-    if (teamFilter === 'home') return m.teamId === homeTeam
-    if (teamFilter === 'away') return m.teamId === awayTeam
+    if (teamFilter === 'home') return m.side === 'home'
+    if (teamFilter === 'away') return m.side === 'away'
     return true
   })
 
@@ -309,9 +313,9 @@ export function PhysicalMetricsDialog({
   }
 
   // Get team color for a player
-  const getTeamColor = (teamId: string) => {
-    if (teamId === homeTeam) return TEAM_COLORS.home
-    if (teamId === awayTeam) return TEAM_COLORS.away
+  const getTeamColor = (side: PlayerPhysicalMetrics['side']) => {
+    if (side === 'home') return TEAM_COLORS.home
+    if (side === 'away') return TEAM_COLORS.away
     return TEAM_COLORS.unknown
   }
 
@@ -320,11 +324,12 @@ export function PhysicalMetricsDialog({
     // Group by minute, build cumulative sums per team
     const minuteMap = new Map<number, { home: number; away: number }>()
     for (const point of timeline) {
+      if (point.side === null) continue
       const existing = minuteMap.get(point.minute) ?? { home: 0, away: 0 }
-      if (point.teamId === homeTeam) {
-        existing.home = point.distanceKm
-      } else if (point.teamId === awayTeam) {
-        existing.away = point.distanceKm
+      if (point.side === 'home') {
+        existing.home += point.distanceKm
+      } else if (point.side === 'away') {
+        existing.away += point.distanceKm
       }
       minuteMap.set(point.minute, existing)
     }
@@ -339,8 +344,8 @@ export function PhysicalMetricsDialog({
       cumAway += vals.away
       return {
         minute: min,
-        [homeTeam]: Number(cumHome.toFixed(2)),
-        [awayTeam]: Number(cumAway.toFixed(2)),
+        home: Number(cumHome.toFixed(2)),
+        away: Number(cumAway.toFixed(2)),
       }
     })
   }
@@ -350,11 +355,11 @@ export function PhysicalMetricsDialog({
     return filteredMetrics.map(m => ({
       playerId: providerPlayerLabel(providerAnalysis, m.playerId),
       teamId: m.teamId,
-      'Walk (0-7)': Number(m.walkDistanceKm.toFixed(3)),
-      'Jog (7-14)': Number(m.jogDistanceKm.toFixed(3)),
-      'Run (14-20)': Number(m.runDistanceKm.toFixed(3)),
-      'HSR (20-25)': Number(m.hsrDistanceKm.toFixed(3)),
-      'Sprint (>25)': Number(m.sprintDistanceKm.toFixed(3)),
+      walk: Number(m.walkDistanceKm.toFixed(3)),
+      jog: Number(m.jogDistanceKm.toFixed(3)),
+      run: Number(m.runDistanceKm.toFixed(3)),
+      hsr: Number(m.hsrDistanceKm.toFixed(3)),
+      sprint: Number(m.sprintDistanceKm.toFixed(3)),
     }))
   }
 
@@ -435,7 +440,7 @@ export function PhysicalMetricsDialog({
             {/* Loading State */}
             {isLoading && (
               <div className="flex items-center justify-center py-8 text-muted-foreground">
-                <Loader2 className="h-5 w-5 animate-spin mr-2" />
+                <Loader2 className="h-5 w-5 animate-spin me-2" />
                 {t('analysis.metrics.loading')}
               </div>
             )}
@@ -490,12 +495,14 @@ export function PhysicalMetricsDialog({
                       <Tooltip
                         contentStyle={tooltipStyle}
                         labelStyle={{ color: 'var(--popover-foreground)' }}
-                        labelFormatter={v => `${v} min`}
+                        labelFormatter={v =>
+                          t('analysis.metrics.minuteValue', { value: v })
+                        }
                       />
                       <Legend wrapperStyle={{ fontSize: 11 }} />
                       <Line
                         type="monotone"
-                        dataKey={homeTeam}
+                        dataKey="home"
                         name={homeTeamName}
                         stroke={TEAM_COLORS.home}
                         strokeWidth={2}
@@ -503,7 +510,7 @@ export function PhysicalMetricsDialog({
                       />
                       <Line
                         type="monotone"
-                        dataKey={awayTeam}
+                        dataKey="away"
                         name={awayTeamName}
                         stroke={TEAM_COLORS.away}
                         strokeWidth={2}
@@ -557,55 +564,31 @@ export function PhysicalMetricsDialog({
                         wrapperStyle={{ fontSize: 11 }}
                         content={() => (
                           <div className="flex justify-center gap-3 mt-1 text-[11px]">
-                            {(
-                              [
-                                ['Walk (0-7)', ZONE_COLORS.walk],
-                                ['Jog (7-14)', ZONE_COLORS.jog],
-                                ['Run (14-20)', ZONE_COLORS.run],
-                                ['HSR (20-25)', ZONE_COLORS.hsr],
-                                ['Sprint (>25)', ZONE_COLORS.sprint],
-                              ] as const
-                            ).map(([label, color]) => (
+                            {ZONES.map(({ key, color, rangeI18nKey }) => (
                               <span
-                                key={label}
+                                key={key}
                                 className="flex items-center gap-1"
                               >
                                 <span
                                   className="w-2.5 h-2.5 inline-block"
                                   style={{ background: color }}
                                 />
-                                {label}
+                                {t(rangeI18nKey)}
                               </span>
                             ))}
                           </div>
                         )}
                       />
                       {/* Stack order: Walk (bottom) → Sprint (top) */}
-                      <Bar
-                        dataKey="Walk (0-7)"
-                        stackId="dist"
-                        fill={ZONE_COLORS.walk}
-                      />
-                      <Bar
-                        dataKey="Jog (7-14)"
-                        stackId="dist"
-                        fill={ZONE_COLORS.jog}
-                      />
-                      <Bar
-                        dataKey="Run (14-20)"
-                        stackId="dist"
-                        fill={ZONE_COLORS.run}
-                      />
-                      <Bar
-                        dataKey="HSR (20-25)"
-                        stackId="dist"
-                        fill={ZONE_COLORS.hsr}
-                      />
-                      <Bar
-                        dataKey="Sprint (>25)"
-                        stackId="dist"
-                        fill={ZONE_COLORS.sprint}
-                      />
+                      {ZONES.map(zone => (
+                        <Bar
+                          key={zone.key}
+                          dataKey={zone.key}
+                          name={t(zone.rangeI18nKey)}
+                          stackId="dist"
+                          fill={zone.color}
+                        />
+                      ))}
                     </BarChart>
                   </ResponsiveContainer>
                 </div>
@@ -650,13 +633,13 @@ export function PhysicalMetricsDialog({
                   <tbody>
                     {sortedMetrics.map(({ metric: m }) => (
                       <tr key={m.playerId}>
-                        <td className="p-1.5 border border-divider-strong text-foreground text-left font-medium">
+                        <td className="p-1.5 border border-divider-strong text-foreground text-start font-medium">
                           {providerPlayerLabel(providerAnalysis, m.playerId)}
                         </td>
                         <td className="p-1.5 border border-divider-strong">
                           <span
                             className="inline-block w-2.5 h-2.5 rounded-full"
-                            style={{ background: getTeamColor(m.teamId) }}
+                            style={{ background: getTeamColor(m.side) }}
                             title={providerTeamLabel(
                               providerAnalysis,
                               m.teamId

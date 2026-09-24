@@ -312,11 +312,17 @@ calculation button, Cohen results, then the optional Fleiss section. Its
 preferred width stays at 600px; intrinsic content can expand it within the
 viewport bounds. It does not switch to columns or move the calculation button
 into a footer when results appear.
+Its header description fills the available header width as results expand the
+dialog, overriding the shared prose-width limit for this dialog only.
 
 The confusion matrix uses Rater A for rows and Rater B for columns. Keep its
 column headings and row labels sticky inside the table's own scroll region,
 using `scope="col"`/`scope="row"` and logical positioning for RTL. Changing the
 target column clears existing Cohen and Fleiss results before recalculation.
+Each calculation runs in a short-lived Web Worker so the button spinner remains
+responsive. The button keeps its label and is disabled while busy. File or
+target-column changes and dialog closure cancel in-flight calculations;
+completed workers terminate after delivering their result.
 
 ## shadcn/ui Usage
 

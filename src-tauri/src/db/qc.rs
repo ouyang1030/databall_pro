@@ -10,9 +10,8 @@
 //! gaps, out-of-order, duplicates) are computed in Rust from a one-row-per-frame
 //! timeline so the logic is unit-testable without a database.
 //!
-//! Native imports read the active provider dataset directly. Legacy projects
-//! without a provider registry fall back to CSV-imported rows. Video-AI rows
-//! remain outside both paths.
+//! Queries require an active provider dataset. Projects without one return an
+//! empty report and need re-import; video-AI rows are never included.
 
 use super::DuckDb;
 use crate::error::{AppError, AppResult};
@@ -61,7 +60,7 @@ fn provider_timeline_stats(timeline: &[(i64, i64, i32)]) -> TimelineStats {
         let dt = window[1].1 - window[0].1;
         if dt < 0 {
             out_of_order += 1;
-        } else {
+        } else if dt > 0 {
             pos_dts.push(dt);
             largest_gap_ms = largest_gap_ms.max(dt as f64);
         }
@@ -281,11 +280,112 @@ mod tests {
     use super::*;
 
     #[test]
+    fn qc_uses_period_spans_and_all_metadata_frames_for_coverage() {
+        use crate::db::provider::NewProviderDataset;
+        use crate::models::{ProviderBundleKind, ProviderFrameSample, ProviderPlayerSample};
+        let db = DuckDb::new();
+        db.connect(":memory:").unwrap();
+        db.init_schema().unwrap();
+        db.begin_provider_dataset(NewProviderDataset {
+            project_id: "project",
+            dataset_id: "dataset",
+            kind: ProviderBundleKind::CanonicalCsv,
+            match_id: None,
+            frame_rate: 10.0,
+            archive_path: "sources.zip",
+            manifest_json: "{}",
+        })
+        .unwrap();
+        let frames: Vec<_> = [0, 100, 600_000, 600_100, 600_200]
+            .into_iter()
+            .enumerate()
+            .map(|(i, timestamp_ms)| {
+                let period_id = if i < 2 { 1 } else { 2 };
+                let mut players = Vec::new();
+                if i < 4 {
+                    players.push(ProviderPlayerSample {
+                        player_id: "a".into(),
+                        team_id: "home".into(),
+                        jersey: None,
+                        is_goalkeeper: false,
+                        x: 0.0,
+                        y: 0.0,
+                    });
+                }
+                if i == 0 || i == 2 {
+                    players.push(ProviderPlayerSample {
+                        player_id: "b".into(),
+                        team_id: "away".into(),
+                        jersey: None,
+                        is_goalkeeper: false,
+                        x: 1.0,
+                        y: 1.0,
+                    });
+                }
+                ProviderFrameSample {
+                    frame_id: i as i64,
+                    provider_frame_id: i.to_string(),
+                    timestamp_ms,
+                    absolute_timestamp_ms: None,
+                    period_id,
+                    period_time_ms: if period_id == 1 {
+                        timestamp_ms
+                    } else {
+                        timestamp_ms - 600_000
+                    },
+                    ball_status: None,
+                    ball_possession: None,
+                    is_gap_fill: false,
+                    players,
+                    ball: None,
+                }
+            })
+            .collect();
+        db.append_provider_frames("project", "dataset", &frames)
+            .unwrap();
+        db.activate_provider_dataset(
+            "project",
+            "dataset",
+            ProviderBundleKind::CanonicalCsv,
+            Vec::new(),
+            Vec::new(),
+        )
+        .unwrap();
+        let report = db.compute_tracking_qc("project").unwrap();
+        assert_eq!(report.total_frames, 5);
+        assert_eq!(report.total_player_rows, 6);
+        assert_eq!(report.num_players, 2);
+        assert_eq!(report.duration_sec, 0.3);
+        assert_eq!(report.nominal_hz, 10.0);
+        assert_eq!(report.gap_count, 0);
+        let a = report.players.iter().find(|p| p.player_id == "a").unwrap();
+        let b = report.players.iter().find(|p| p.player_id == "b").unwrap();
+        assert_eq!(a.coverage_pct, 80.0);
+        assert_eq!(a.effective_hz, 10.0);
+        assert_eq!(b.coverage_pct, 40.0);
+        assert_eq!(b.effective_hz, 0.0);
+    }
+
+    #[test]
     fn median_handles_odd_even_empty() {
         assert_eq!(median_i64(&mut []), 0.0);
         assert_eq!(median_i64(&mut [40]), 40.0);
         assert_eq!(median_i64(&mut [40, 40, 40]), 40.0);
         assert_eq!(median_i64(&mut [10, 40, 20, 30]), 25.0); // (20+30)/2
+    }
+
+    #[test]
+    fn duplicates_do_not_hide_sampling_gaps() {
+        let timeline: Vec<_> = [0, 0, 0, 0, 100, 1000]
+            .into_iter()
+            .enumerate()
+            .map(|(i, ts)| (i as i64, ts, 1))
+            .collect();
+        let stats = provider_timeline_stats(&timeline);
+        assert_eq!(stats.median_dt_ms, 500.0);
+        assert_eq!(stats.gap_count, 1);
+        assert_eq!(stats.duplicate_timestamps, 3);
+        assert_eq!(stats.largest_gap_ms, 900.0);
     }
 
     #[test]
@@ -313,7 +413,7 @@ mod tests {
             (5, 700, 1),
         ];
         let s = provider_timeline_stats(&timeline);
-        // positive dts: 100,100,0,(skip -100),600  → median of [0,100,100,600]=100
+        // Positive dts: [100,100,600]; duplicate and backwards steps are excluded.
         assert_eq!(s.median_dt_ms, 100.0);
         // one backward step (200 → 100)
         assert_eq!(s.out_of_order, 1);

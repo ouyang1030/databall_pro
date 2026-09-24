@@ -144,3 +144,49 @@ describe('stats.ts - buildSankeyData', () => {
     expect(dataMerge.nodes[link1!.target]?.name).toBe('B (To)')
   })
 })
+
+describe('Free-text grouping keys', () => {
+  const annotation = (
+    category: string,
+    subcategory: string,
+    startFrame: number
+  ) =>
+    ({
+      category,
+      subcategory,
+      label: 'label',
+      startFrame,
+      endFrame: startFrame + 1,
+    }) as Annotation
+
+  test('keeps categories separate when their paths contain pipes', () => {
+    const result = buildSunburstData(
+      [annotation('A|B', 'C', 0), annotation('A', 'B|C', 10)],
+      'frequency'
+    )
+    expect(
+      result.children?.map(category => [
+        category.name,
+        category.value,
+        category.children?.[0]?.name,
+        category.children?.[0]?.value,
+      ])
+    ).toEqual([
+      ['A|B', 1, 'C', 1],
+      ['A', 1, 'B|C', 1],
+    ])
+  })
+
+  test('keeps delimiter-like names intact in transitions', () => {
+    const result = buildSankeyData(
+      [annotation('A|->|B', '', 0), annotation('C', '', 10)],
+      1,
+      25,
+      'category',
+      false
+    )
+    const link = result.links[0]!
+    expect(result.nodes[link.source]?.name).toBe('A|->|B (From)')
+    expect(result.nodes[link.target]?.name).toBe('C (To)')
+  })
+})

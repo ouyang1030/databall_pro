@@ -36,6 +36,15 @@ layout are unchanged. In Category mode, a clip tooltip shows its subcategory
 and frame range; in Subcategory mode it shows its category and frame range.
 The label remains visible inside the clip and is not repeated in the tooltip.
 
+### Descriptive statistics colors
+
+The Sunburst chart resolves colors from real Tag buttons by the full
+Category/Subcategory/Label path. Each parent ring uses the first matching Tag
+in layout order; a label ring uses its exact Tag color. Missing paths inherit
+the nearest parent color, or a stable category color when no Tag is configured.
+Text buttons do not participate in Sunburst colors. The Transition Sankey keeps
+its own name-based color mapping and link coloring.
+
 ## Architecture
 
 ### Window placement and closing

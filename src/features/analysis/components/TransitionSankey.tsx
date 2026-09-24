@@ -208,7 +208,8 @@ export function TransitionSankey({
                       {cleanNodeName(item.target.name)}
                     </div>
                     <div className="mt-1">
-                      Transitions:{' '}
+                      {t('analysis.sankey.transitions')}
+                      {': '}
                       <span className="font-bold">{item.value}</span>
                     </div>
                   </div>
@@ -221,7 +222,8 @@ export function TransitionSankey({
                     {cleanNodeName(item.name ?? '')}
                   </div>
                   <div className="mt-1 text-muted-foreground">
-                    Value:{' '}
+                    {t('analysis.sankey.value')}
+                    {': '}
                     <span className="font-bold text-foreground">
                       {item.value}
                     </span>

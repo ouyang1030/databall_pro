@@ -373,6 +373,14 @@ pub struct ProviderImportDiagnostics {
     pub warnings: Vec<String>,
 }
 
+/// A quality warning translated by the UI using its code and parameters.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderQualityWarning {
+    pub code: String,
+    pub params: HashMap<String, String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderQualityReport {
@@ -392,7 +400,7 @@ pub struct ProviderQualityReport {
     pub kickoff_periods_checked: i64,
     pub kickoff_periods_near_center: i64,
     pub synchronization_allowed: bool,
-    pub warnings: Vec<String>,
+    pub warnings: Vec<ProviderQualityWarning>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]

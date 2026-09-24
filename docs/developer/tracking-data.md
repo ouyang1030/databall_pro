@@ -524,8 +524,8 @@ centre caches, physical metrics, team distance, QC, gap detection, provider
 synchronization, and export resolve the active dataset and query provider
 tables directly. Activation removes an obsolete pre-pipeline projection
 instead of duplicating the match into `tracking_frames`; video AI rows and
-checkpoints in that table are preserved. Projects without a provider registry
-continue to read their historical CSV rows as a lazy compatibility fallback.
+checkpoints in that table are preserved. Analysis (physical metrics, team distance and QC) requires an active provider
+dataset; projects without one return empty results and require re-import.
 
 Tracking data uses DuckDB (not SQLite) because:
 
