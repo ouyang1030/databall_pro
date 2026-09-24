@@ -146,123 +146,114 @@ pub async fn start_ai_tracking(
     Ok(job_id)
 }
 
+struct TrackingJobSetup {
+    database_lease: DuckDbWriteLease,
+    calibration: CalibrationPayload,
+    track_id_base: u32,
+    model_path: std::path::PathBuf,
+    ffmpeg_path: std::path::PathBuf,
+}
+
+fn prepare_tracking_job(app: &AppHandle, active: &QueuedJob) -> AppResult<TrackingJobSetup> {
+    let duckdb = app.state::<DuckDb>();
+    let database_lease = duckdb.begin_write_session_at(&active.database_path)?;
+    let sqlite_path = std::path::Path::new(&active.database_path).with_file_name("project.sqlite");
+    let calibration = load_calibration_payload(
+        &app.state::<SqliteDb>(),
+        &sqlite_path,
+        &active.calibration_id,
+        &active.project_id,
+    )?;
+    let model_path = super::model_paths::resolve_bundled_model(
+        app,
+        super::model_paths::DETECTOR_MODEL_ENV,
+        super::model_paths::DETECTOR_MODEL_FILE,
+    )
+    .ok_or_else(|| {
+        AppError::FileNotFound(
+            "AI tracking model (best_stg2.onnx) not found in app resources".into(),
+        )
+    })?;
+    let ffmpeg_path = super::video::get_ffmpeg_path()?;
+    let track_id_base = duckdb
+        .highest_ai_track_id(&active.project_id, &active.video_id)
+        .unwrap_or_else(|error| {
+            log::warn!(
+                "AI tracking: could not read the clip's highest track id ({error}); \
+                 re-used identities may re-point existing bound effects"
+            );
+            0
+        });
+    Ok(TrackingJobSetup {
+        database_lease,
+        calibration,
+        track_id_base,
+        model_path,
+        ffmpeg_path,
+    })
+}
+
 async fn start_next_ai_tracking_job(app: AppHandle) -> AppResult<Option<String>> {
-    let manager = app.state::<SidecarManager>();
-    let sqlite = app.state::<SqliteDb>();
-    let Some(active) = manager.queue.start_next_if_idle()? else {
+    let Some(active) = app.state::<SidecarManager>().queue.start_next_if_idle()? else {
         return Ok(None);
     };
-
     let active_job_id = active.job_id.clone();
     let project_id = active.project_id.clone();
     let video_id = active.video_id.clone();
-    let fail_start = |err: AppError| {
-        let _ = manager.queue.complete_active(&active_job_id);
+    let fail_start = |error: AppError| {
+        complete_ai_tracking_job(&app, &active_job_id);
         emit_ai_tracking_error(
             &app,
             &active_job_id,
             &project_id,
             &video_id,
-            err.to_string(),
+            error.to_string(),
             false,
         );
-        err
+        error
     };
-
-    let database_lease = match app
-        .state::<DuckDb>()
-        .begin_write_session_at(&active.database_path)
+    let active_for_setup = active.clone();
+    let setup = match blocking::run(app.clone(), move |app| {
+        prepare_tracking_job(app, &active_for_setup)
+    })
+    .await
     {
-        Ok(lease) => lease,
+        Ok(setup) => setup,
         Err(error) => return Err(fail_start(error)),
     };
-
-    let sqlite_path = std::path::Path::new(&active.database_path).with_file_name("project.sqlite");
-    let calibration_payload = match load_calibration_payload(
-        &sqlite,
-        &sqlite_path,
-        &active.calibration_id,
-        &active.project_id,
-    ) {
-        Ok(payload) => payload,
-        Err(err) => return Err(fail_start(err)),
-    };
-    let model_path = match super::model_paths::resolve_bundled_model(
-        &app,
-        super::model_paths::DETECTOR_MODEL_ENV,
-        super::model_paths::DETECTOR_MODEL_FILE,
-    ) {
-        Some(path) => path,
-        None => {
-            return Err(fail_start(AppError::FileNotFound(
-                "AI tracking model (best_stg2.onnx) not found in app resources".into(),
-            )))
-        }
-    };
-    let ffmpeg = match super::video::get_ffmpeg_path() {
-        Ok(path) => path,
-        Err(err) => return Err(fail_start(err)),
-    };
-
-    // NB: clearing of prior `ai-*` rows is deferred to the per-job consumer
-    // — see `consume_job_events` — so that a job that crashes during warm-up
-    // (model load, calibration parse) doesn't wipe the existing dataset before
-    // producing any replacement rows. The clear happens lazily on the first
-    // FrameBatch we successfully receive.
-
-    // Read the clip's highest existing track id *now*, while its rows are still
-    // there — the clear above is deferred to the consumer, so by the time the
-    // job produces anything this is gone. Identities continue above it so a
-    // re-track cannot hand an old id to a new player, which is what silently
-    // re-pointed bound telestration effects at strangers.
-    let track_id_base = app
-        .try_state::<DuckDb>()
-        .map(|duckdb| {
-            duckdb
-                .highest_ai_track_id(&active.project_id, &active.video_id)
-                .unwrap_or_else(|err| {
-                    // Not fatal, but say so: falling back to 0 means this run
-                    // reuses ids, and any effect bound from an earlier run will
-                    // follow the wrong player rather than simply going blank.
-                    log::warn!(
-                        "AI tracking: could not read the clip's highest track id ({err}); \
-                         re-used identities may re-point existing bound effects"
-                    );
-                    0
-                })
-        })
-        // Same consequence as the error above — ids restart at 1 and an effect
-        // bound from an earlier run follows a stranger — so it gets the same
-        // warning rather than passing for a clip that has simply never been
-        // tracked.
-        .unwrap_or_else(|| {
-            log::warn!(
-                "AI tracking: no database handle when reading the clip's highest \
-                 track id; re-used identities may re-point existing bound effects"
-            );
-            0
-        });
-
-    // Subscribe BEFORE spawning the job so we don't miss the first FrameBatch
-    // on a fast start (small clip + warm session cache).
-    let events = manager.subscribe();
 
     let request = crate::inference::pipeline::NativeTrackingRequest {
         job_id: active.job_id.clone(),
         video_path: std::path::PathBuf::from(&active.video_path),
-        calibration: crate::inference::detector::Calibration::from_payload(&calibration_payload),
+        calibration: crate::inference::detector::Calibration::from_payload(&setup.calibration),
         frame_skip: active.frame_skip.max(1),
-        track_id_base,
+        track_id_base: setup.track_id_base,
     };
-    let cancel_flag = manager.register_native_job(&active.job_id);
-    let sender = manager.event_sender();
+    let (sender, events, cancel_flag) = {
+        let manager = app.state::<SidecarManager>();
+        let (sender, events) = manager.job_channel();
+        let cancel_flag = manager.register_native_job(&active.job_id);
+        (sender, events, cancel_flag)
+    };
+
+    let consumer_app = app.clone();
+    let consumer_job_id = active.job_id.clone();
+    let database_lease = setup.database_lease;
+    tauri::async_runtime::spawn_blocking(move || {
+        consume_job_events(
+            consumer_app,
+            events,
+            consumer_job_id,
+            project_id,
+            video_id,
+            database_lease,
+        );
+    });
+
     let app_for_cleanup = app.clone();
     let job_for_cleanup = active.job_id.clone();
+    let send_cancel_flag = cancel_flag.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        // Stamp the stride and the id base on every run. Two comparison runs
-        // are otherwise indistinguishable in the log, and the numbers they
-        // produce — abstention rate, ambiguous groups, identity count — are
-        // only comparable against a known stride.
         log::info!(
             "AI tracking job {} running on the native engine (frame_skip={}, \
              track ids continue above {})",
@@ -272,13 +263,13 @@ async fn start_next_ai_tracking_job(app: AppHandle) -> AppResult<Option<String>>
         );
         crate::inference::pipeline::run_tracking_job(
             &request,
-            &model_path,
-            &ffmpeg,
+            &setup.model_path,
+            &setup.ffmpeg_path,
             &cancel_flag,
-            &|msg| {
-                // A send error just means no live subscribers — the consumer
-                // subscribed before spawn, so this only happens at teardown.
-                let _ = sender.send(msg);
+            &|message| {
+                if sender.blocking_send(message).is_err() {
+                    send_cancel_flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
             },
         );
         if let Some(manager) = app_for_cleanup.try_state::<SidecarManager>() {
@@ -286,24 +277,14 @@ async fn start_next_ai_tracking_job(app: AppHandle) -> AppResult<Option<String>>
         }
     });
 
-    tauri::async_runtime::spawn(consume_job_events(
-        app,
-        events,
-        active.job_id.clone(),
-        project_id,
-        video_id,
-        database_lease,
-    ));
-
     Ok(Some(active_job_id))
 }
 
-/// Per-job consumer: filters broadcast messages by `job_id`, persists rows
-/// to DuckDB, and emits frontend events. Exits on JobComplete or Error so
-/// the spawned task doesn't leak across jobs.
-async fn consume_job_events(
+/// Per-job consumer on the blocking pool. The private bounded channel preserves
+/// message order and applies backpressure while synchronous database work runs.
+fn consume_job_events(
     app: AppHandle,
-    mut events: tokio::sync::broadcast::Receiver<SidecarMessage>,
+    mut events: tokio::sync::mpsc::Receiver<SidecarMessage>,
     job_id: String,
     project_id: String,
     video_id: String,
@@ -315,30 +296,27 @@ async fn consume_job_events(
     let mut persist_elapsed = Duration::ZERO;
     let mut smooth_persist_elapsed = Duration::ZERO;
     let mut persisted_batches = 0usize;
-    // Lazy-clear flag: we wipe prior `ai-*` rows for this project only
-    // when the sidecar actually produces a first FrameBatch. A sidecar
-    // that crashes during warm-up (or gets force_stop'd on window-close)
-    // therefore leaves the existing dataset intact instead of leaving an
-    // empty table behind.
     let mut needs_clear = true;
-    loop {
-        let msg = match events.recv().await {
-            Ok(msg) => msg,
-            Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
-                log::warn!("AI tracking consumer lagged by {n} messages — sidecar is producing faster than DB writes");
-                continue;
-            }
-            Err(tokio::sync::broadcast::error::RecvError::Closed) => {
-                log::warn!("AI tracking consumer: broadcast closed");
+    let mut persistence_failure: Option<String> = None;
+
+    while let Some(message) = events.blocking_recv() {
+        if persistence_failure.is_some() {
+            if matches!(
+                message,
+                SidecarMessage::JobComplete { .. }
+                    | SidecarMessage::JobCancelled { .. }
+                    | SidecarMessage::Error { .. }
+            ) {
                 break;
             }
-        };
+            continue;
+        }
 
-        match msg {
+        match message {
             SidecarMessage::FrameBatch {
-                job_id: mid,
+                job_id: message_job_id,
                 frames,
-            } if mid == job_id => {
+            } if message_job_id == job_id => {
                 if profile && !first_batch_seen {
                     log::info!(
                         "[track-probe {job_id}] first_batch_received={:.2} ms ({} frames)",
@@ -351,56 +329,45 @@ async fn consume_job_events(
                     );
                     first_batch_seen = true;
                 }
-                if needs_clear {
-                    if let Some(duckdb) = app.try_state::<DuckDb>() {
-                        match duckdb.clear_ai_tracking_rows_for_video(&project_id, &video_id) {
-                            Ok(n) if n > 0 => log::info!(
-                                "AI tracking: cleared {n} stale ai-* rows for project {project_id} video {video_id} before persisting first batch of job {job_id}"
-                            ),
-                            Ok(_) => {}
-                            Err(e) => log::warn!("AI tracking: failed to clear stale rows: {e}"),
-                        }
-                    }
-                    needs_clear = false;
-                }
                 let persist_started = profile.then(Instant::now);
-                let persist_result = persist_frame_batch(&app, &project_id, &video_id, &frames);
+                let result = if needs_clear {
+                    replace_with_first_frame_batch(&app, &project_id, &video_id, &frames)
+                } else {
+                    persist_frame_batch(&app, &project_id, &video_id, &frames).map(|_| 0)
+                };
                 if let Some(started) = persist_started {
                     persist_elapsed += started.elapsed();
                 }
-                persisted_batches += 1;
-                if let Err(err) = persist_result {
-                    log::error!("AI tracking: failed to persist frame batch: {err}");
-                    emit_ai_tracking_error(
-                        &app,
-                        &job_id,
-                        &project_id,
-                        &video_id,
-                        err.to_string(),
-                        false,
-                    );
+                match result {
+                    Ok(deleted) => {
+                        if needs_clear && deleted > 0 {
+                            log::info!(
+                                "AI tracking: atomically replaced {deleted} stale rows for project {project_id} video {video_id} with the first batch of job {job_id}"
+                            );
+                        }
+                        needs_clear = false;
+                        persisted_batches += 1;
+                    }
+                    Err(error) => {
+                        fail_persistence(&app, &job_id, error, &mut persistence_failure);
+                        continue;
+                    }
                 }
-                // One event per batch, not per frame. Frames arrive in
-                // an early small batch and larger steady batches; re-emitting
-                // them one at a time meant ~135,000
-                // serialized IPC messages for a 90-minute match at 25 fps,
-                // each one waking every open window to run the same
-                // seven-condition scope check before discarding it.
                 let _ = app.emit(
                     TRACKING_FRAME_BATCH_EVENT,
                     tracking_frame_batch_event(&job_id, &project_id, &video_id, &frames),
                 );
             }
             SidecarMessage::SmoothedTrackBatch {
-                job_id: mid,
+                job_id: message_job_id,
                 merges,
                 tracks,
-            } if mid == job_id => {
+            } if message_job_id == job_id => {
                 if let Some(duckdb) = app.try_state::<DuckDb>() {
-                    let smooth_persist_started = profile.then(Instant::now);
+                    let started = profile.then(Instant::now);
                     let result =
                         duckdb.apply_smoothed_tracks(&project_id, &video_id, &merges, &tracks);
-                    if let Some(started) = smooth_persist_started {
+                    if let Some(started) = started {
                         smooth_persist_elapsed += started.elapsed();
                     }
                     match result {
@@ -412,41 +379,52 @@ async fn consume_job_events(
                                   {re_keyed} rows re-keyed, {dropped} duplicate rows dropped \
                                   where a merge crossed a double detection)",
                                 merges.len()
-                            )
-                        }
-                        Err(err) => {
-                            log::error!("AI tracking: smoother UPDATE failed: {err}");
-                            emit_ai_tracking_error(
-                                &app,
-                                &job_id,
-                                &project_id,
-                                &video_id,
-                                err.to_string(),
-                                true,
                             );
                         }
+                        Err(error) => {
+                            fail_persistence(&app, &job_id, error, &mut persistence_failure);
+                        }
                     }
-                }
-            }
-            SidecarMessage::Checkpoint {
-                job_id: mid,
-                last_frame,
-            } if mid == job_id => {
-                if let Some(duckdb) = app.try_state::<DuckDb>() {
-                    let _ = duckdb.update_ai_tracking_checkpoint(
-                        &project_id,
-                        &video_id,
+                } else {
+                    fail_persistence(
+                        &app,
                         &job_id,
-                        last_frame as i64,
-                        0, // Sprint 4: store last_timestamp_ms once the protocol carries it
+                        AppError::Database(
+                            "DuckDB state unavailable when applying smoothed tracks".into(),
+                        ),
+                        &mut persistence_failure,
                     );
                 }
             }
+            SidecarMessage::Checkpoint {
+                job_id: message_job_id,
+                last_frame,
+            } if message_job_id == job_id => {
+                let result = app
+                    .try_state::<DuckDb>()
+                    .ok_or_else(|| {
+                        AppError::Database(
+                            "DuckDB state unavailable when updating AI checkpoint".into(),
+                        )
+                    })
+                    .and_then(|duckdb| {
+                        duckdb.update_ai_tracking_checkpoint(
+                            &project_id,
+                            &video_id,
+                            &job_id,
+                            last_frame as i64,
+                            0,
+                        )
+                    });
+                if let Err(error) = result {
+                    fail_persistence(&app, &job_id, error, &mut persistence_failure);
+                }
+            }
             SidecarMessage::Progress {
-                job_id: mid,
+                job_id: message_job_id,
                 current_frame,
                 total_frames,
-            } if mid == job_id => {
+            } if message_job_id == job_id => {
                 let _ = app.emit(
                     "ai-tracking-progress",
                     serde_json::json!({
@@ -459,9 +437,9 @@ async fn consume_job_events(
                 );
             }
             SidecarMessage::JobComplete {
-                job_id: mid,
+                job_id: message_job_id,
                 total_frames,
-            } if mid == job_id => {
+            } if message_job_id == job_id => {
                 if profile {
                     log::info!(
                         "[track-probe {job_id}] consumer: first_batch_seen={}, batches={}, \
@@ -477,9 +455,7 @@ async fn consume_job_events(
                             * 1000.0,
                     );
                 }
-                if let Some(manager) = app.try_state::<SidecarManager>() {
-                    let _ = manager.queue.complete_active(&job_id);
-                }
+                complete_ai_tracking_job(&app, &job_id);
                 let _ = app.emit(
                     "ai-tracking-complete",
                     serde_json::json!({
@@ -489,42 +465,24 @@ async fn consume_job_events(
                         "totalFrames": total_frames,
                     }),
                 );
-                break;
+                return;
             }
-            SidecarMessage::JobCancelled { job_id: mid } if mid == job_id => {
-                if let Some(manager) = app.try_state::<SidecarManager>() {
-                    let _ = manager.queue.complete_active(&job_id);
-                }
-                break;
+            SidecarMessage::JobCancelled {
+                job_id: message_job_id,
+            } if message_job_id == job_id => {
+                complete_ai_tracking_job(&app, &job_id);
+                return;
             }
             SidecarMessage::Error {
-                job_id: mid,
+                job_id: message_job_id,
                 message,
                 recoverable,
-            } => {
-                let matches_us = mid.as_deref() == Some(job_id.as_str());
-                if matches_us || mid.is_none() {
-                    emit_ai_tracking_error(
-                        &app,
-                        &job_id,
-                        &project_id,
-                        &video_id,
-                        message,
-                        recoverable,
-                    );
-                    // The native runner emits Error only as its terminal
-                    // outcome. `recoverable` means the user may retry after
-                    // changing calibration/input; it does not mean this job
-                    // keeps running.
-                    if let Some(manager) = app.try_state::<SidecarManager>() {
-                        let _ = manager.queue.complete_active(&job_id);
-                    }
-                    break;
-                }
+            } if message_job_id.as_deref() == Some(job_id.as_str()) || message_job_id.is_none() => {
+                complete_ai_tracking_job(&app, &job_id);
+                emit_ai_tracking_error(&app, &job_id, &project_id, &video_id, message, recoverable);
+                return;
             }
             SidecarMessage::BackendBenchmark { provider, fps } => {
-                // Broadcast — not job-scoped. Emits once per sidecar warm-up
-                // so the BackendBadge / RightPanel can show CoreML/CPU.
                 let _ = app.emit(
                     "ai-tracking-backend",
                     serde_json::json!({ "provider": provider, "fps": fps }),
@@ -533,8 +491,30 @@ async fn consume_job_events(
             _ => {}
         }
     }
+
+    complete_ai_tracking_job(&app, &job_id);
+    let message = persistence_failure.unwrap_or_else(|| {
+        "AI tracking job channel closed without a terminal acknowledgement".into()
+    });
+    emit_ai_tracking_error(&app, &job_id, &project_id, &video_id, message, false);
 }
 
+fn complete_ai_tracking_job(app: &AppHandle, job_id: &str) {
+    if let Some(manager) = app.try_state::<SidecarManager>() {
+        let _ = manager.queue.complete_active(job_id);
+    }
+}
+
+fn fail_persistence(app: &AppHandle, job_id: &str, error: AppError, failure: &mut Option<String>) {
+    if failure.is_some() {
+        return;
+    }
+    log::error!("AI tracking persistence failed for job {job_id}: {error}");
+    *failure = Some(error.to_string());
+    if let Some(manager) = app.try_state::<SidecarManager>() {
+        manager.cancel_native_job(job_id);
+    }
+}
 fn emit_ai_tracking_error(
     app: &AppHandle,
     job_id: &str,
@@ -568,6 +548,21 @@ fn persist_frame_batch(
     };
     let ai_frames: Vec<AiTrackedFrame> = frames.iter().map(AiTrackedFrame::from).collect();
     duckdb.insert_ai_frames(project_id, video_id, &ai_frames)
+}
+
+fn replace_with_first_frame_batch(
+    app: &AppHandle,
+    project_id: &str,
+    video_id: &str,
+    frames: &[TrackedFrame],
+) -> AppResult<usize> {
+    let Some(duckdb) = app.try_state::<DuckDb>() else {
+        return Err(AppError::Database(
+            "DuckDB state unavailable when replacing AI tracking rows".into(),
+        ));
+    };
+    let ai_frames: Vec<AiTrackedFrame> = frames.iter().map(AiTrackedFrame::from).collect();
+    duckdb.replace_ai_tracking_with_first_batch(project_id, video_id, &ai_frames)
 }
 
 /// Event carrying a batch of freshly tracked frames to the overlay.

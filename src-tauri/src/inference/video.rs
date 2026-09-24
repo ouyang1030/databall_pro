@@ -6,10 +6,12 @@
 //! the command layer via `commands::video::get_ffmpeg_path`) so the inference
 //! crate never depends upward on Tauri state.
 
+use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 use std::process::{Child, ChildStdout, Command, Stdio};
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::Duration;
 
 use super::frame::BgrFrame;
@@ -29,6 +31,7 @@ const BLACK_MEAN_THRESHOLD: f64 = 12.0;
 /// Python 150: each 1080p BGR frame is ~6 MB of pipe traffic, and clips whose
 /// first 30 frames are all black are covered by the brightest-frame fallback.
 const MAX_SCAN_FRAMES: usize = 30;
+const STDERR_TAIL_LINES: usize = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct VideoProbe {
@@ -251,6 +254,9 @@ pub struct FrameStream {
     child: Child,
     stdout: ChildStdout,
     pts_rx: mpsc::Receiver<f64>,
+    stderr_tail: Arc<Mutex<VecDeque<String>>>,
+    stderr_thread: Option<JoinHandle<()>>,
+    finished: bool,
     pts_fallback: bool,
     probe: VideoProbe,
     processed_w: usize,
@@ -337,19 +343,33 @@ impl FrameStream {
         // Drain stderr on a thread: forward each showinfo pts_time, discard
         // the rest (an undrained pipe would deadlock ffmpeg at ~64 KB).
         let (pts_tx, pts_rx) = mpsc::channel::<f64>();
-        std::thread::spawn(move || {
+        let stderr_tail = Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_TAIL_LINES)));
+        let stderr_tail_for_thread = Arc::clone(&stderr_tail);
+        let stderr_thread = std::thread::spawn(move || {
             let pts_re = regex::Regex::new(r"pts_time:([0-9.eE+-]+)").expect("static regex");
             for line in BufReader::new(stderr).lines() {
                 let Ok(line) = line else { break };
-                if !line.contains("showinfo") {
-                    continue;
-                }
-                if let Some(c) = pts_re.captures(&line) {
+                if let Some(c) = line
+                    .contains("showinfo")
+                    .then(|| pts_re.captures(&line))
+                    .flatten()
+                {
                     if let Ok(pts) = c[1].parse::<f64>() {
                         if pts_tx.send(pts).is_err() {
                             break; // receiver gone — stream dropped
                         }
                     }
+                    continue;
+                }
+                let diagnostic = line.trim();
+                if diagnostic.is_empty() {
+                    continue;
+                }
+                if let Ok(mut tail) = stderr_tail_for_thread.lock() {
+                    if tail.len() == STDERR_TAIL_LINES {
+                        tail.pop_front();
+                    }
+                    tail.push_back(diagnostic.chars().take(500).collect());
                 }
             }
         });
@@ -358,6 +378,9 @@ impl FrameStream {
             child,
             stdout,
             pts_rx,
+            stderr_tail,
+            stderr_thread: Some(stderr_thread),
+            finished: false,
             pts_fallback: false,
             probe,
             processed_w,
@@ -400,6 +423,44 @@ impl FrameStream {
         };
         ((self.index * self.frame_skip as u64) as f64 / fps * 1000.0).round() as i64
     }
+
+    fn finish_at_eof(&mut self, partial_bytes: usize) -> InferenceResult<()> {
+        let status = self
+            .child
+            .wait()
+            .map_err(|e| InferenceError::Video(format!("failed to reap ffmpeg stream: {e}")))?;
+        self.finished = true;
+        self.join_stderr_thread();
+        let detail = self
+            .stderr_tail
+            .lock()
+            .map(|tail| tail.iter().cloned().collect::<Vec<_>>().join(" | "))
+            .unwrap_or_default();
+        if let Some(message) = stream_end_error(status.success(), partial_bytes, &detail) {
+            return Err(InferenceError::Video(message));
+        }
+        Ok(())
+    }
+
+    fn join_stderr_thread(&mut self) {
+        if let Some(thread) = self.stderr_thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn stream_end_error(success: bool, partial_bytes: usize, detail: &str) -> Option<String> {
+    let detail = if detail.is_empty() {
+        "<no diagnostic output>"
+    } else {
+        detail
+    };
+    if !success {
+        return Some(format!("ffmpeg stream exited before completion: {detail}"));
+    }
+    (partial_bytes > 0).then(|| {
+        format!("ffmpeg stream ended with a partial raw frame ({partial_bytes} bytes): {detail}")
+    })
 }
 
 impl Iterator for FrameStream {
@@ -408,10 +469,22 @@ impl Iterator for FrameStream {
     fn next(&mut self) -> Option<Self::Item> {
         let frame_bytes = self.processed_w * self.processed_h * 3;
         let mut buffer = vec![0u8; frame_bytes];
-        match self.stdout.read_exact(&mut buffer) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return None,
-            Err(e) => return Some(Err(InferenceError::Video(format!("frame read: {e}")))),
+        let mut bytes_read = 0usize;
+        while bytes_read < frame_bytes {
+            match self.stdout.read(&mut buffer[bytes_read..]) {
+                Ok(0) => {
+                    return match self.finish_at_eof(bytes_read) {
+                        Ok(()) => None,
+                        Err(error) => Some(Err(error)),
+                    };
+                }
+                Ok(read) => bytes_read += read,
+                Err(error) => {
+                    return Some(Err(InferenceError::Video(format!(
+                        "frame read failed after {bytes_read} bytes: {error}"
+                    ))));
+                }
+            }
         }
         let image = match BgrFrame::new(self.processed_w, self.processed_h, buffer) {
             Ok(f) => f,
@@ -432,8 +505,12 @@ impl Iterator for FrameStream {
 impl Drop for FrameStream {
     fn drop(&mut self) {
         // Cancellation path: the consumer just drops the stream mid-iteration.
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        if !self.finished {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+            self.finished = true;
+        }
+        self.join_stderr_thread();
     }
 }
 
@@ -499,6 +576,16 @@ Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'match.mp4':
     fn returns_none_without_video_stream() {
         assert!(parse_probe("Stream #0:0: Audio: mp3").is_none());
         assert!(parse_probe("").is_none());
+    }
+
+    #[test]
+    fn stream_end_distinguishes_clean_eof_from_decoder_failure() {
+        assert_eq!(stream_end_error(true, 0, ""), None);
+        assert_eq!(
+            stream_end_error(false, 0, "corrupt packet").as_deref(),
+            Some("ffmpeg stream exited before completion: corrupt packet")
+        );
+        assert!(stream_end_error(true, 17, "").is_some());
     }
 
     /// The source-override scale must map processed (proxy) pixels back to the

@@ -644,6 +644,91 @@ describe('TrackingStore window residency', () => {
     expect(commands.loadTrackingWindow).not.toHaveBeenCalled()
   })
 
+  it('does not display the previous window while a paused seek loads', async () => {
+    await useTrackingStore.getState().ensureWindowFor(10)
+    let resolveWindow!: (
+      value: Awaited<ReturnType<typeof commands.loadTrackingWindow>>
+    ) => void
+    vi.mocked(commands.loadTrackingWindow).mockImplementation(
+      () =>
+        new Promise(resolve => {
+          resolveWindow = resolve
+        })
+    )
+
+    // Interpolation alone would clamp 75s to the last frame of window 0.
+    expect(useTrackingStore.getState().getFrameAtTime(75)).toBeNull()
+    const ready = useTrackingStore.getState().ensureWindowFor(75)
+    expect(commands.loadTrackingWindow).toHaveBeenCalledTimes(2)
+
+    resolveWindow({
+      status: 'ok',
+      data: {
+        frames: [frameAt(75, 75)],
+        requestedStart: TRACKING_WINDOW_SEC,
+        requestedEnd: TRACKING_WINDOW_SEC * 2,
+        extent: null,
+      },
+    })
+    await ready
+    expect(useTrackingStore.getState().getFrameAtTime(75)?.timestamp).toBe(75)
+  })
+
+  it('waits for an in-flight window before an offline caller renders it', async () => {
+    let resolveWindow!: (
+      value: Awaited<ReturnType<typeof commands.loadTrackingWindow>>
+    ) => void
+    vi.mocked(commands.loadTrackingWindow).mockImplementation(
+      () =>
+        new Promise(resolve => {
+          resolveWindow = resolve
+        })
+    )
+
+    const playbackLoad = useTrackingStore.getState().ensureWindowFor(10)
+    const exportLoad = useTrackingStore.getState().ensureWindowFor(10)
+    let exportReady = false
+    void exportLoad.then(() => {
+      exportReady = true
+    })
+    await Promise.resolve()
+    expect(commands.loadTrackingWindow).toHaveBeenCalledTimes(1)
+    expect(exportReady).toBe(false)
+
+    resolveWindow({
+      status: 'ok',
+      data: {
+        frames: [frameAt(10, 10)],
+        requestedStart: 0,
+        requestedEnd: TRACKING_WINDOW_SEC,
+        extent: null,
+      },
+    })
+    await Promise.all([playbackLoad, exportLoad])
+    expect(exportReady).toBe(true)
+    expect(useTrackingStore.getState().frames[0]?.frameId).toBe(10)
+  })
+
+  it('propagates a failed in-flight window to an offline caller', async () => {
+    let resolveWindow!: (
+      value: Awaited<ReturnType<typeof commands.loadTrackingWindow>>
+    ) => void
+    vi.mocked(commands.loadTrackingWindow).mockImplementation(
+      () =>
+        new Promise(resolve => {
+          resolveWindow = resolve
+        })
+    )
+    const playbackLoad = useTrackingStore.getState().ensureWindowFor(10)
+    const exportLoad = useTrackingStore.getState().ensureWindowFor(10)
+    resolveWindow({
+      status: 'error',
+      error: { type: 'Database', message: 'window failed' },
+    } as Awaited<ReturnType<typeof commands.loadTrackingWindow>>)
+    await expect(playbackLoad).rejects.toThrow('window failed')
+    await expect(exportLoad).rejects.toThrow('window failed')
+  })
+
   it('does not let a slow window from the previous project populate the new project', async () => {
     let resolveA!: (
       value: Awaited<ReturnType<typeof commands.loadTrackingWindow>>

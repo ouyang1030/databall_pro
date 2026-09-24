@@ -29,16 +29,20 @@ import {
 } from '@/features/tracking-ai/utils/aiTrackingEvent'
 import { logger } from '@/lib/logger'
 
-// Module-level listener handles so live job subscriptions survive hot
-// reloads and aren't tied to any React component lifecycle. The store's
-// startAITracking / cancelAITracking actions are the only mutators.
-let aiTrackingUnlistens: UnlistenFn[] = []
+// Module-level listener handles so live job subscriptions survive hot reloads.
+// The generation prevents an awaited registration/cancel from an older task
+// from cleaning up or overwriting the task that replaced it.
+let aiTrackingGeneration = 0
+let aiTrackingListeners: {
+  generation: number
+  unlistens: UnlistenFn[]
+} | null = null
 
 /**
  * Window indices with a load in flight. Module-level so concurrent render-tick
  * calls to `ensureWindowFor` cannot queue the same window twice.
  */
-const pendingWindows = new Set<string>()
+const pendingWindows = new Map<string, Promise<void>>()
 let providerWindowProjectId: string | null = null
 let providerWindowGeneration = 0
 
@@ -327,7 +331,7 @@ export const useTrackingStore = create<TrackingState>()(
 
       reset: () => {
         const activeTracking = get().aiTracking
-        cleanupAiTrackingListeners()
+        invalidateAiTrackingGeneration()
         if (activeTracking.isRunning && activeTracking.jobId) {
           // Project teardown owns the active UI subscription. Stop the native
           // job too so it cannot occupy the single runner slot after the next
@@ -648,95 +652,116 @@ export const useTrackingStore = create<TrackingState>()(
         if (offset > PREFETCH_THRESHOLD) wanted.push(current + 1)
         else if (offset < 1 - PREFETCH_THRESHOLD) wanted.push(current - 1)
 
-        const missing = wanted.filter(
+        const needed = wanted.filter(index => index >= 0 && index <= lastIndex)
+        const missing = needed.filter(
           index =>
-            index >= 0 &&
-            index <= lastIndex &&
             !residentWindows.includes(index) &&
             !pendingWindows.has(
               providerWindowRequestKey(projectId, requestGeneration, index)
             )
         )
-        if (missing.length === 0) return
+        if (missing.length === 0) {
+          await Promise.all(
+            needed.map(index =>
+              pendingWindows.get(
+                providerWindowRequestKey(projectId, requestGeneration, index)
+              )
+            )
+          )
+          return
+        }
         const currentIsMissing = missing.includes(current)
         if (currentIsMissing) set({ isWindowLoading: true })
+        const operation = (async () => {
+          try {
+            const loaded = await Promise.all(
+              missing.map(async index => {
+                const { start, end } = windowRange(index, origin)
+                const result = await commands.loadTrackingWindow(
+                  projectId,
+                  start,
+                  end
+                )
+                return { index, result }
+              })
+            )
+            if (!isCurrentProviderWindowScope(projectId, requestGeneration)) {
+              return
+            }
 
-        for (const index of missing) {
-          pendingWindows.add(
-            providerWindowRequestKey(projectId, requestGeneration, index)
-          )
-        }
-        try {
-          const loaded = await Promise.all(
-            missing.map(async index => {
-              const { start, end } = windowRange(index, origin)
-              const result = await commands.loadTrackingWindow(
-                projectId,
-                start,
-                end
+            // A seek during the load may have moved the playhead away; only keep
+            // windows that are still wanted.
+            const state = get()
+            const keep = new Set(state.residentWindows)
+            const byIndex = new Map<number, TrackingFrame[]>()
+            for (const frame of state.frames) {
+              const index = windowIndexFor(frame.timestamp, origin)
+              const bucket = byIndex.get(index) ?? []
+              bucket.push(frame)
+              byIndex.set(index, bucket)
+            }
+            for (const { index, result } of loaded) {
+              if (result.status === 'error') {
+                throw new Error(
+                  `Failed to load tracking window ${index}: ${result.error.message}`
+                )
+              }
+              byIndex.set(index, result.data.frames)
+              keep.add(index)
+            }
+
+            // Evict the windows furthest from the playhead.
+            const retained = [...keep]
+              .sort(
+                (a, b) => Math.abs(a - current) - Math.abs(b - current) || a - b
               )
-              return { index, result }
-            })
-          )
-          if (!isCurrentProviderWindowScope(projectId, requestGeneration)) {
-            return
-          }
+              .slice(0, MAX_RESIDENT_WINDOWS)
+            const retainedSet = new Set(retained)
+            const frames = retained
+              .flatMap(index => byIndex.get(index) ?? [])
+              .filter(
+                (frame, position, all) =>
+                  all.findIndex(other => other.frameId === frame.frameId) ===
+                  position
+              )
+              .sort((a, b) => a.timestamp - b.timestamp)
 
-          // A seek during the load may have moved the playhead away; only keep
-          // windows that are still wanted.
-          const state = get()
-          const keep = new Set(state.residentWindows)
-          const byIndex = new Map<number, TrackingFrame[]>()
-          for (const frame of state.frames) {
-            const index = windowIndexFor(frame.timestamp, origin)
-            const bucket = byIndex.get(index) ?? []
-            bucket.push(frame)
-            byIndex.set(index, bucket)
-          }
-          for (const { index, result } of loaded) {
-            if (result.status === 'error') {
-              throw new Error(
-                `Failed to load tracking window ${index}: ${result.error.message}`
+            set({
+              frames,
+              residentWindows: [...retainedSet],
+              isWindowLoading: false,
+            })
+          } catch (error) {
+            if (!isCurrentProviderWindowScope(projectId, requestGeneration)) {
+              return
+            }
+            logger.error('Failed to load tracking window', { error })
+            set({ isWindowLoading: false, error: String(error) })
+            throw error
+          } finally {
+            for (const index of missing) {
+              pendingWindows.delete(
+                providerWindowRequestKey(projectId, requestGeneration, index)
               )
             }
-            byIndex.set(index, result.data.frames)
-            keep.add(index)
           }
-
-          // Evict the windows furthest from the playhead.
-          const retained = [...keep]
-            .sort(
-              (a, b) => Math.abs(a - current) - Math.abs(b - current) || a - b
-            )
-            .slice(0, MAX_RESIDENT_WINDOWS)
-          const retainedSet = new Set(retained)
-          const frames = retained
-            .flatMap(index => byIndex.get(index) ?? [])
-            .filter(
-              (frame, position, all) =>
-                all.findIndex(other => other.frameId === frame.frameId) ===
-                position
-            )
-            .sort((a, b) => a.timestamp - b.timestamp)
-
-          set({
-            frames,
-            residentWindows: [...retainedSet],
-            isWindowLoading: false,
-          })
-        } catch (error) {
-          if (!isCurrentProviderWindowScope(projectId, requestGeneration)) {
-            return
-          }
-          logger.error('Failed to load tracking window', { error })
-          set({ isWindowLoading: false, error: String(error) })
-        } finally {
-          for (const index of missing) {
-            pendingWindows.delete(
-              providerWindowRequestKey(projectId, requestGeneration, index)
-            )
-          }
+        })()
+        for (const index of missing) {
+          pendingWindows.set(
+            providerWindowRequestKey(projectId, requestGeneration, index),
+            operation
+          )
         }
+        await Promise.all([
+          operation,
+          ...needed
+            .filter(index => !missing.includes(index))
+            .map(index =>
+              pendingWindows.get(
+                providerWindowRequestKey(projectId, requestGeneration, index)
+              )
+            ),
+        ])
       },
 
       setSyncOffset: offset => set({ syncOffset: offset }),
@@ -851,6 +876,7 @@ export const useTrackingStore = create<TrackingState>()(
           projectId: request.projectId,
           videoId: request.videoId,
         }
+        const generation = beginAiTrackingGeneration()
         set(state => ({
           aiTracking: {
             ...state.aiTracking,
@@ -868,7 +894,17 @@ export const useTrackingStore = create<TrackingState>()(
           // Install all listeners before starting Rust. The client-allocated
           // job id lets them filter exactly even if a tiny clip completes
           // before the command promise resolves.
-          await subscribeToAiTrackingEvents(eventScope, set)
+          const subscribed = await subscribeToAiTrackingEvents(
+            eventScope,
+            generation,
+            set
+          )
+          if (
+            !subscribed ||
+            !isCurrentAiTrackingGeneration(generation, eventScope)
+          ) {
+            return null
+          }
           const currentProject = useProjectStore.getState()
           if (
             currentProject.projectEpoch !== projectEpoch ||
@@ -886,11 +922,20 @@ export const useTrackingStore = create<TrackingState>()(
           if (result.status === 'error') {
             throw new Error(result.error.message)
           }
+          if (!isCurrentAiTrackingGeneration(generation, eventScope)) {
+            void commands.cancelAiTracking(jobId)
+            return null
+          }
           await get().loadAITrackingQueue()
-          return jobId
+          return isCurrentAiTrackingGeneration(generation, eventScope)
+            ? jobId
+            : null
         } catch (error) {
-          cleanupAiTrackingListeners()
+          cleanupAiTrackingListeners(generation)
           logger.error('Failed to start AI tracking', { error })
+          if (!isCurrentAiTrackingGeneration(generation, eventScope)) {
+            return null
+          }
           set(state => ({
             aiTracking: {
               ...state.aiTracking,
@@ -906,37 +951,41 @@ export const useTrackingStore = create<TrackingState>()(
       },
 
       cancelAITracking: async (jobId?: string) => {
-        const targetJobId = jobId ?? get().aiTracking.jobId
+        const active = get().aiTracking
+        const targetJobId = jobId ?? active.jobId
         if (!targetJobId) return
-        const result = await commands.cancelAiTracking(targetJobId)
-        if (result.status === 'error') {
+        const ownsCurrentTask = active.jobId === targetJobId
+        const cancelGeneration = ownsCurrentTask
+          ? invalidateAiTrackingGeneration()
+          : aiTrackingGeneration
+        if (ownsCurrentTask) {
           set(state => ({
             aiTracking: {
               ...state.aiTracking,
-              error: result.error.message,
+              isRunning: false,
+              jobId: null,
+              projectId: null,
+              videoId: null,
             },
           }))
+        }
+        const result = await commands.cancelAiTracking(targetJobId)
+        if (result.status === 'error') {
+          if (ownsCurrentTask && aiTrackingGeneration === cancelGeneration) {
+            set(state => ({
+              aiTracking: {
+                ...state.aiTracking,
+                error: result.error.message,
+              },
+            }))
+          } else {
+            logger.warn('Failed to cancel stale AI tracking job', {
+              jobId: targetJobId,
+              error: result.error.message,
+            })
+          }
           return
         }
-        cleanupAiTrackingListeners()
-        set(state => ({
-          aiTracking: {
-            ...state.aiTracking,
-            isRunning: false,
-            jobId:
-              state.aiTracking.jobId === targetJobId
-                ? null
-                : state.aiTracking.jobId,
-            projectId:
-              state.aiTracking.jobId === targetJobId
-                ? null
-                : state.aiTracking.projectId,
-            videoId:
-              state.aiTracking.jobId === targetJobId
-                ? null
-                : state.aiTracking.videoId,
-          },
-        }))
         await get().loadAITrackingQueue()
       },
 
@@ -950,7 +999,7 @@ export const useTrackingStore = create<TrackingState>()(
       },
 
       getFrameAtTime: (videoTimestamp: number) => {
-        const { frames, syncOffset, driftRate } = get()
+        const { frames, extent, residentWindows, syncOffset, driftRate } = get()
 
         // Apply Sync Formula: T_data = (T_video * Drift) + Offset
         // syncOffset is in seconds
@@ -959,7 +1008,24 @@ export const useTrackingStore = create<TrackingState>()(
         // Playback and scrubbing both come through here, so this is where the
         // resident window is kept ahead of the playhead. Fire-and-forget: the
         // next tick renders the frames once they land.
-        void get().ensureWindowFor(targetTime)
+        void get()
+          .ensureWindowFor(targetTime)
+          .catch(() => {
+            // ensureWindowFor records the error in the store for the UI.
+          })
+        // Interpolation clamps to the nearest loaded frame outside its input
+        // range. A seek into an unloaded window must not show the old window's
+        // players while that request is still pending.
+        if (
+          extent &&
+          targetTime >= extent.startTimestamp &&
+          targetTime <= extent.endTimestamp &&
+          !residentWindows.includes(
+            windowIndexFor(targetTime, extent.startTimestamp)
+          )
+        ) {
+          return null
+        }
         if (frames.length === 0) return null
 
         // Use smoothing by default with user-recommended settings
@@ -1008,19 +1074,22 @@ export const useTrackingStore = create<TrackingState>()(
  */
 async function subscribeToAiTrackingEvents(
   scope: AiTrackingEventScope,
+  generation: number,
   set: (
     fn: (state: { aiTracking: AiTrackingSlice }) => {
       aiTracking: AiTrackingSlice
     }
   ) => void
-): Promise<void> {
-  cleanupAiTrackingListeners()
-
+): Promise<boolean> {
   const registered: UnlistenFn[] = []
   try {
     registered.push(
       await listen<AiTrackingProgressPayload>('ai-tracking-progress', event => {
-        if (!matchesAiTrackingEventScope(event.payload, scope)) return
+        if (
+          !isCurrentAiTrackingGeneration(generation, scope) ||
+          !matchesAiTrackingEventScope(event.payload, scope)
+        )
+          return
         const total = event.payload.totalFrames
         const current = event.payload.currentFrame
         const pct = total > 0 ? Math.min(100, (current / total) * 100) : 0
@@ -1036,7 +1105,11 @@ async function subscribeToAiTrackingEvents(
     )
     registered.push(
       await listen<AiTrackingCompletePayload>('ai-tracking-complete', event => {
-        if (!matchesAiTrackingEventScope(event.payload, scope)) return
+        if (
+          !isCurrentAiTrackingGeneration(generation, scope) ||
+          !matchesAiTrackingEventScope(event.payload, scope)
+        )
+          return
         set(state => ({
           aiTracking: {
             ...state.aiTracking,
@@ -1046,12 +1119,16 @@ async function subscribeToAiTrackingEvents(
             currentFrame: event.payload.totalFrames,
           },
         }))
-        cleanupAiTrackingListeners()
+        cleanupAiTrackingListeners(generation)
       })
     )
     registered.push(
       await listen<AiTrackingErrorPayload>('ai-tracking-error', event => {
-        if (!matchesAiTrackingEventScope(event.payload, scope)) return
+        if (
+          !isCurrentAiTrackingGeneration(generation, scope) ||
+          !matchesAiTrackingEventScope(event.payload, scope)
+        )
+          return
         set(state => ({
           aiTracking: {
             ...state.aiTracking,
@@ -1061,10 +1138,15 @@ async function subscribeToAiTrackingEvents(
             error: event.payload.message,
           },
         }))
-        cleanupAiTrackingListeners()
+        cleanupAiTrackingListeners(generation)
       })
     )
-    aiTrackingUnlistens = registered
+    if (!isCurrentAiTrackingGeneration(generation, scope)) {
+      for (const unlisten of registered) unlisten()
+      return false
+    }
+    aiTrackingListeners = { generation, unlistens: registered }
+    return true
   } catch (error) {
     for (const unlisten of registered) {
       try {
@@ -1077,8 +1159,39 @@ async function subscribeToAiTrackingEvents(
   }
 }
 
-function cleanupAiTrackingListeners(): void {
-  for (const fn of aiTrackingUnlistens) {
+function beginAiTrackingGeneration(): number {
+  aiTrackingGeneration += 1
+  cleanupAiTrackingListeners()
+  return aiTrackingGeneration
+}
+
+function invalidateAiTrackingGeneration(): number {
+  aiTrackingGeneration += 1
+  cleanupAiTrackingListeners()
+  return aiTrackingGeneration
+}
+
+function isCurrentAiTrackingGeneration(
+  generation: number,
+  scope: AiTrackingEventScope
+): boolean {
+  const active = useTrackingStore.getState().aiTracking
+  return (
+    aiTrackingGeneration === generation &&
+    active.jobId === scope.jobId &&
+    active.projectId === scope.projectId &&
+    active.videoId === scope.videoId
+  )
+}
+
+function cleanupAiTrackingListeners(generation?: number): void {
+  if (
+    !aiTrackingListeners ||
+    (generation !== undefined && aiTrackingListeners.generation !== generation)
+  ) {
+    return
+  }
+  for (const fn of aiTrackingListeners.unlistens) {
     try {
       fn()
     } catch {
@@ -1086,7 +1199,7 @@ function cleanupAiTrackingListeners(): void {
       // backend already dropped the channel; nothing actionable here.
     }
   }
-  aiTrackingUnlistens = []
+  aiTrackingListeners = null
 }
 
 type AiTrackingSlice = TrackingState['aiTracking']

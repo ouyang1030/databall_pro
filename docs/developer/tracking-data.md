@@ -50,6 +50,13 @@ interpolation across a window edge needs no second round trip. The store keeps
 at most three 60-second windows resident (`TRACKING_WINDOW_SEC`) and prefetches
 the next one once the playhead passes 75 % of the current window; on the
 licensed 25 Hz sample that is ~1,500 frames instead of 168,829.
+Concurrent callers of `ensureWindowFor` await the same pending request. Pitch
+animation export awaits each target window before rendering its frame and
+aborts if the active project, dataset, or sync parameters change. When a paused
+seek finishes loading, Pitch invalidates its draw cache and redraws at that
+playhead time. `getFrameAtTime` returns no frame while that window is absent,
+even if interpolation could clamp to a frame in a different resident window;
+the canvas hides the previous player nodes until the requested data arrives.
 
 Whole-match questions are answered by queries rather than resident frames:
 
@@ -85,6 +92,15 @@ Rust consumer; a replacement job therefore cannot overlap stale writes.
 Runner errors are terminal for that attempt even when marked recoverable:
 recoverable means the analyst may retry after correcting calibration or input,
 not that the failed native job still owns the queue.
+
+Each native job owns a bounded, ordered channel between inference and its
+blocking database consumer. A full channel slows inference instead of dropping
+frame batches, checkpoints, or the terminal acknowledgement. The first batch
+atomically replaces the clip's previous AI rows, so an insert failure rolls the
+clear back. Any later persistence failure cancels that run and suppresses its
+progress and completion events. Post-processing divides a track at every gap
+that interpolation intentionally leaves open, preventing a smoothing kernel
+from pulling bounding boxes across a scene cut or long dropout.
 
 The provider ball belongs to `provider_ball_positions`. An AI detection whose
 class is `ball` remains in the selected video's pixel detection stream; it

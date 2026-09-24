@@ -74,6 +74,38 @@ fn insert_ai_frames_lands_rows_as_ai_raw() {
 }
 
 #[test]
+fn first_batch_replacement_rolls_back_the_clear_when_insert_fails() {
+    let db = setup();
+    let previous = [frame(
+        0,
+        0,
+        vec![detection(Some(1), "player", [10.0, 20.0, 30.0, 60.0])],
+    )];
+    let previous_rows: Vec<AiTrackedFrame> = previous.iter().map(AiTrackedFrame::from).collect();
+    db.insert_ai_frames("proj", "clip-A", &previous_rows)
+        .expect("seed previous generation");
+
+    let invalid = [frame(
+        0,
+        0,
+        vec![
+            detection(Some(2), "player", [20.0, 20.0, 30.0, 60.0]),
+            detection(Some(2), "player", [21.0, 20.0, 30.0, 60.0]),
+        ],
+    )];
+    let invalid_rows: Vec<AiTrackedFrame> = invalid.iter().map(AiTrackedFrame::from).collect();
+    assert!(db
+        .replace_ai_tracking_with_first_batch("proj", "clip-A", &invalid_rows)
+        .is_err());
+
+    let loaded = db
+        .get_ai_detection_frames_for_video("proj", "clip-A")
+        .expect("load rows after rollback");
+    assert_eq!(loaded.len(), 1);
+    assert_eq!(loaded[0].detections[0].track_id, Some(1));
+}
+
+#[test]
 fn untracked_detections_are_dropped_on_insert() {
     // Regression: untracked detections used to collide on the
     // (project_id, frame_id, player_id) PK because ai-track-None ⇒

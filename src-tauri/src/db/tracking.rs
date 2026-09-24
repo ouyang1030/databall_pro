@@ -36,59 +36,32 @@ impl DuckDb {
         video_id: &str,
         frames: &[AiTrackedFrame],
     ) -> AppResult<()> {
-        self.with_conn_mut(|conn| {
-            let mut appender = conn
-                .appender("tracking_frames")
-                .map_err(|e| AppError::Database(e.to_string()))?;
+        self.with_conn_mut(|conn| append_ai_frames(conn, project_id, video_id, frames))
+    }
 
-            for frame in frames {
-                for det in frame.detections {
-                    // Skip untracked detections — without a stable track_id the
-                    // PK (project_id, frame_id, player_id) collapses to
-                    // "ai-track-0" for every unattributed detection in a frame,
-                    // triggering PRIMARY KEY collisions inside a single insert.
-                    // Untracked dets are also useless downstream (no continuity
-                    // for trajectory / heatmap / speed work).
-                    let Some(track_id) = det.track_id else {
-                        continue;
-                    };
-                    let player_id = ai_player_id(video_id, track_id as i64);
-                    let team_str: Option<String> = det.team.map(|t: u8| t.to_string());
-                    appender
-                        .append_row(duckdb::params![
-                            project_id,
-                            frame.frame_id as i64,
-                            frame.ts_ms,
-                            player_id,
-                            team_str,
-                            0.0_f64,     // x (meters) — populated by post-process
-                            0.0_f64,     // y (meters) — populated by post-process
-                            None::<f64>, // speed
-                            det.bbox[0],
-                            det.bbox[1],
-                            det.bbox[2],
-                            det.bbox[3],
-                            det.cls.clone(),
-                            Some(track_id),
-                            det.conf as f64,
-                            det.team.map(|t: u8| t as i16),
-                            // F36 two-state design: rows land as 'ai-raw' first,
-                            // get UPDATE'd to 'ai' after Sprint 4 smoother passes
-                            // SmoothedTrackBatch back. If smoothing crashes, the
-                            // raw rows stay queryable for a Re-smooth retry.
-                            "ai-raw",
-                            video_id,
-                        ])
-                        .map_err(|e| {
-                            log::error!("AI appender error: {e}");
-                            AppError::Database(e.to_string())
-                        })?;
-                }
-            }
-            appender
-                .flush()
+    /// Atomically replace one clip's previous AI rows with the first batch of a
+    /// new run. A failed clear or append rolls back both halves, so a retry can
+    /// never inherit a half-cleared or half-written generation.
+    pub fn replace_ai_tracking_with_first_batch(
+        &self,
+        project_id: &str,
+        video_id: &str,
+        frames: &[AiTrackedFrame],
+    ) -> AppResult<usize> {
+        self.with_conn_mut(|conn| {
+            let tx = conn
+                .transaction()
                 .map_err(|e| AppError::Database(e.to_string()))?;
-            Ok(())
+            let deleted = tx
+                .execute(
+                    "DELETE FROM tracking_frames \
+                     WHERE project_id = ? AND video_id = ? AND source IN ('ai-raw', 'ai')",
+                    duckdb::params![project_id, video_id],
+                )
+                .map_err(|e| AppError::Database(e.to_string()))?;
+            append_ai_frames(&tx, project_id, video_id, frames)?;
+            tx.commit().map_err(|e| AppError::Database(e.to_string()))?;
+            Ok(deleted)
         })
     }
 
@@ -534,6 +507,57 @@ impl DuckDb {
             Ok((re_keyed, dropped, updated_total, inserted_total))
         })
     }
+}
+
+fn append_ai_frames(
+    conn: &duckdb::Connection,
+    project_id: &str,
+    video_id: &str,
+    frames: &[AiTrackedFrame<'_>],
+) -> AppResult<()> {
+    let mut appender = conn
+        .appender("tracking_frames")
+        .map_err(|e| AppError::Database(e.to_string()))?;
+
+    for frame in frames {
+        for det in frame.detections {
+            // Rows without an identity have no trajectory value and would all
+            // collide on the same synthetic key within a frame.
+            let Some(track_id) = det.track_id else {
+                continue;
+            };
+            let player_id = ai_player_id(video_id, track_id as i64);
+            let team_str: Option<String> = det.team.map(|t: u8| t.to_string());
+            appender
+                .append_row(duckdb::params![
+                    project_id,
+                    frame.frame_id as i64,
+                    frame.ts_ms,
+                    player_id,
+                    team_str,
+                    0.0_f64,
+                    0.0_f64,
+                    None::<f64>,
+                    det.bbox[0],
+                    det.bbox[1],
+                    det.bbox[2],
+                    det.bbox[3],
+                    det.cls.clone(),
+                    Some(track_id),
+                    det.conf as f64,
+                    det.team.map(|t: u8| t as i16),
+                    "ai-raw",
+                    video_id,
+                ])
+                .map_err(|e| {
+                    log::error!("AI appender error: {e}");
+                    AppError::Database(e.to_string())
+                })?;
+        }
+    }
+    appender
+        .flush()
+        .map_err(|e| AppError::Database(e.to_string()))
 }
 
 /// Rewrite persisted rows onto the identities offline association merged, in a

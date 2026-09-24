@@ -174,30 +174,42 @@ pub fn smooth_tracks(tracks: HashMap<u32, Vec<TrackPoint>>) -> HashMap<u32, Vec<
             continue;
         }
         points.sort_by_key(|p| p.frame_idx);
-        let n = points.len();
-        let mut coords: [Vec<f64>; 4] =
-            std::array::from_fn(|i| points.iter().map(|p| p.bbox[i]).collect::<Vec<f64>>());
-
-        if n >= SAVGOL_WINDOW {
-            for series in &mut coords {
-                *series = savgol_filter_nearest(series, SAVGOL_WINDOW, SAVGOL_POLYORDER);
+        let mut start = 0usize;
+        for i in 1..=points.len() {
+            // `interpolate_tracks` fills every permitted gap. A remaining
+            // frame jump is therefore an intentional discontinuity and must
+            // not become adjacent samples in the smoothing kernel.
+            if i == points.len() || points[i].frame_idx > points[i - 1].frame_idx.saturating_add(1)
+            {
+                smooth_track_run(&mut points[start..i]);
+                start = i;
             }
-        } else if n >= 2 {
-            // Short track: a small centered mean beats SavGol with a tiny
-            // window and still removes single-frame outliers.
-            let k = 3.min(n);
-            for series in &mut coords {
-                *series = running_mean(series, k);
-            }
-        }
-        // Single-point tracks pass through unchanged.
-
-        for (i, p) in points.iter_mut().enumerate() {
-            p.bbox = [coords[0][i], coords[1][i], coords[2][i], coords[3][i]];
         }
         out.insert(track_id, points);
     }
     out
+}
+
+fn smooth_track_run(run: &mut [TrackPoint]) {
+    let n = run.len();
+    if n < 2 {
+        return;
+    }
+    let mut coords: [Vec<f64>; 4] =
+        std::array::from_fn(|i| run.iter().map(|p| p.bbox[i]).collect::<Vec<f64>>());
+    if n >= SAVGOL_WINDOW {
+        for series in &mut coords {
+            *series = savgol_filter_nearest(series, SAVGOL_WINDOW, SAVGOL_POLYORDER);
+        }
+    } else {
+        let k = 3.min(n);
+        for series in &mut coords {
+            *series = running_mean(series, k);
+        }
+    }
+    for (i, point) in run.iter_mut().enumerate() {
+        point.bbox = [coords[0][i], coords[1][i], coords[2][i], coords[3][i]];
+    }
 }
 
 /// Smooth a dense per-frame field-*corner* camera track — the durable fix for
@@ -555,6 +567,41 @@ mod tests {
         assert!(spike < 150.0, "spike {spike} should be damped");
         // Endpoints stay near their neighborhood mean.
         assert!((smoothed[&1][0].bbox[0] - 100.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn bbox_smoothing_does_not_blur_across_an_unbridged_gap() {
+        let mut tracks = HashMap::new();
+        tracks.insert(
+            1u32,
+            vec![
+                point(0, 0.0),
+                point(1, 0.0),
+                point(20, 500.0),
+                point(21, 500.0),
+            ],
+        );
+
+        let smoothed = smooth_tracks(tracks);
+        let xs: Vec<f64> = smoothed[&1].iter().map(|p| p.bbox[0]).collect();
+        assert_eq!(xs, vec![0.0, 0.0, 500.0, 500.0]);
+    }
+
+    #[test]
+    fn savgol_smoothing_keeps_long_runs_on_each_side_of_a_gap_independent() {
+        let mut points = Vec::new();
+        for frame in 0..SAVGOL_WINDOW as u64 {
+            points.push(point(frame, frame as f64));
+        }
+        for offset in 0..SAVGOL_WINDOW as u64 {
+            points.push(point(100 + offset, 1_000.0 + offset as f64));
+        }
+        let mut tracks = HashMap::new();
+        tracks.insert(1u32, points);
+
+        let smoothed = smooth_tracks(tracks);
+        assert!(smoothed[&1][SAVGOL_WINDOW - 1].bbox[0] < 20.0);
+        assert!(smoothed[&1][SAVGOL_WINDOW].bbox[0] > 990.0);
     }
 
     #[test]

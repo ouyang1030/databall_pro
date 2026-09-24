@@ -6,15 +6,16 @@
 //! detection batch after save.
 
 use crate::commands::blocking;
-use crate::db::SqliteDb;
+use crate::db::{DuckDb, DuckDbWriteLease, SqliteDb};
 use crate::error::{AppError, AppResult};
+use crate::inference::field_calib::track::AUTO_MAP_FRAME_STEP;
 use crate::models::calibration::{
     apply_homography, invert_3x3, solve_homography, solve_homography_n,
     solve_homography_n_weighted, CalibrationCorrespondence, CalibrationError, FieldCalibration,
     FIFA_FIELD_CORNERS,
 };
 use crate::sidecar::protocol::{FieldTrackFrame, SidecarMessage};
-use crate::sidecar::SidecarManager;
+use crate::sidecar::{FieldJobReservation, FieldJobReservationError, SidecarManager};
 use crate::utils::path::validate_path;
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -631,6 +632,7 @@ fn nearest_track_calibration(
 
 /// Delete every dense per-frame `auto_track` row for a clip (manual keyframes
 /// untouched). Called once before a fresh per-frame pass overwrites the track.
+#[cfg(test)]
 fn clear_calibration_track(
     sqlite: &SqliteDb,
     project_id: &str,
@@ -650,6 +652,7 @@ fn clear_calibration_track(
 /// rows in one transaction. The `ON CONFLICT ... WHERE source='auto_track'`
 /// guard means a track frame that lands on the exact ms of a manual keyframe is
 /// dropped rather than clobbering the user's correction.
+#[cfg(test)]
 fn insert_calibration_track_frames(
     sqlite: &SqliteDb,
     project_id: &str,
@@ -3023,8 +3026,15 @@ struct FieldTrackingError {
     message: String,
 }
 
+struct FieldTrackingGuards {
+    sqlite_path: std::path::PathBuf,
+    _database_lease: DuckDbWriteLease,
+    field_reservation: Option<FieldJobReservation>,
+}
+
 /// Start a dense per-frame calibration pass over the clip. Streams a
-/// calibration for every `frame_step`-th frame into the `auto_track` rows so
+/// calibration for every `frame_step`-th frame (default
+/// [`AUTO_MAP_FRAME_STEP`]) into the `auto_track` rows so
 /// the overlay tracks a moving camera exactly (no interpolation lag). Returns a
 /// `job_id` immediately; progress/completion arrive as `field-tracking-*`
 /// events. Cancel via `cancel_field_tracking(job_id)`.
@@ -3040,21 +3050,78 @@ pub async fn start_field_tracking(
 ) -> AppResult<String> {
     let video_path = validate_path(&video_path)?;
     let app = window.app_handle().clone();
-    let ffmpeg = super::video::get_ffmpeg_path()?;
-    // Subscribe BEFORE spawning the job so we don't miss the first batch.
-    let events = manager.subscribe();
+    // Taking the write lease and checking the project exists both touch DuckDB
+    // and SQLite, and `SqliteDb::with_conn_at` holds a std Mutex for the whole
+    // closure. Doing that in the command body parks a tokio worker for however
+    // long another writer holds the lock — `smooth_persisted_track` runs a
+    // single UPDATE transaction over tens of thousands of rows — and every
+    // other command and `emit` queues behind it. Hand it to the blocking pool.
+    let (database_lease, sqlite_path) = {
+        let project_id = project_id.clone();
+        blocking::run(app.clone(), move |app| {
+            let duckdb = app.state::<DuckDb>();
+            let duckdb_path = duckdb
+                .connected_path()?
+                .ok_or_else(|| AppError::Database("Database not initialized".into()))?;
+            let database_lease = duckdb.begin_write_session_at(&duckdb_path)?;
+            let sqlite_path = duckdb_path.with_file_name("project.sqlite");
+            app.state::<SqliteDb>().with_conn_at(&sqlite_path, |conn| {
+                let exists: bool = conn.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?1)",
+                    [&project_id],
+                    |row| row.get(0),
+                )?;
+                if exists {
+                    Ok(())
+                } else {
+                    Err(AppError::Validation(
+                        "Field tracking project is not active".into(),
+                    ))
+                }
+            })?;
+            Ok((database_lease, sqlite_path))
+        })
+        .await?
+    };
     let job_id = Uuid::new_v4().to_string();
+    let field_reservation = match manager.reserve_field_job(&project_id, &video_id, &job_id) {
+        Ok(reservation) => reservation,
+        Err(FieldJobReservationError::Active(existing)) => return Ok(existing),
+        Err(FieldJobReservationError::Unavailable) => {
+            return Err(AppError::Internal("Field job registry unavailable".into()));
+        }
+    };
+    let ffmpeg = super::video::get_ffmpeg_path()?;
+    let guards = FieldTrackingGuards {
+        sqlite_path,
+        _database_lease: database_lease,
+        field_reservation: Some(field_reservation),
+    };
+    let (sender, events) = manager.job_channel();
 
     let job = crate::inference::field_calib::track::FieldTrackJob {
         job_id: job_id.clone(),
         video_path,
-        frame_step: frame_step.unwrap_or(1).max(1),
+        frame_step: frame_step.unwrap_or(AUTO_MAP_FRAME_STEP).max(1),
     };
     let keypoint_model = resolve_pitch_model_path(&app);
     let cancel_flag = manager.register_native_job(&job_id);
-    let sender = manager.event_sender();
+    let consumer_app = app.clone();
+    let consumer_job_id = job_id.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        consume_field_track_events(
+            consumer_app,
+            events,
+            consumer_job_id,
+            project_id,
+            video_id,
+            guards,
+        );
+    });
+
     let app_for_cleanup = app.clone();
     let job_for_cleanup = job_id.clone();
+    let send_cancel_flag = cancel_flag.clone();
     tauri::async_runtime::spawn_blocking(move || {
         log::info!(
             "field tracking job {} running on the native engine",
@@ -3065,22 +3132,16 @@ pub async fn start_field_tracking(
             keypoint_model.as_deref(),
             &ffmpeg,
             &cancel_flag,
-            &|msg| {
-                let _ = sender.send(msg);
+            &|message| {
+                if sender.blocking_send(message).is_err() {
+                    send_cancel_flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
             },
         );
         if let Some(manager) = app_for_cleanup.try_state::<SidecarManager>() {
             manager.unregister_native_job(&job_for_cleanup);
         }
     });
-
-    tauri::async_runtime::spawn(consume_field_track_events(
-        app,
-        events,
-        job_id.clone(),
-        project_id,
-        video_id,
-    ));
 
     Ok(job_id)
 }
@@ -3100,41 +3161,43 @@ pub async fn cancel_field_tracking(
 /// Per-job consumer: persists each streamed batch as `auto_track` rows (clearing
 /// the prior track lazily on the first batch so a crash mid-warmup leaves the
 /// old track intact) and forwards progress / completion / errors to the UI.
-async fn consume_field_track_events(
+fn consume_field_track_events(
     app: AppHandle,
-    mut events: tokio::sync::broadcast::Receiver<SidecarMessage>,
+    mut events: tokio::sync::mpsc::Receiver<SidecarMessage>,
     job_id: String,
     project_id: String,
     video_id: String,
+    mut guards: FieldTrackingGuards,
 ) {
-    let mut needs_clear = true;
     let mut written: u64 = 0;
     let mut conf_sum: f64 = 0.0;
     let mut low_conf_count: u64 = 0;
-    loop {
-        let msg = match events.recv().await {
-            Ok(msg) => msg,
-            Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
-                log::warn!("field-tracking consumer lagged by {n} messages");
-                continue;
-            }
-            Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-        };
-        match msg {
+    while let Some(message) = events.blocking_recv() {
+        match message {
             SidecarMessage::FieldTrackBatch {
                 job_id: mid,
                 frames,
             } if mid == job_id => {
                 let Some(sqlite) = app.try_state::<SqliteDb>() else {
-                    break;
+                    emit_field_tracking_failure(
+                        &app,
+                        &mut guards,
+                        &job_id,
+                        "SQLite state unavailable while persisting field track".into(),
+                    );
+                    return;
                 };
-                if needs_clear {
-                    if let Err(e) = clear_calibration_track(&sqlite, &project_id, &video_id) {
-                        log::warn!("field-tracking: clear prior track failed: {e}");
-                    }
-                    needs_clear = false;
+                if let Err(error) = sqlite.with_conn_at(&guards.sqlite_path, |_| Ok(())) {
+                    emit_field_tracking_failure(&app, &mut guards, &job_id, error.to_string());
+                    return;
                 }
-                match insert_calibration_track_frames(&sqlite, &project_id, &video_id, &frames) {
+                match insert_calibration_track_frames_inner(
+                    &sqlite,
+                    &project_id,
+                    &video_id,
+                    &frames,
+                    true,
+                ) {
                     Ok(()) => {
                         written += frames.len() as u64;
                         for f in &frames {
@@ -3144,14 +3207,9 @@ async fn consume_field_track_events(
                             }
                         }
                     }
-                    Err(e) => {
-                        let _ = app.emit(
-                            "field-tracking-error",
-                            FieldTrackingError {
-                                job_id: job_id.clone(),
-                                message: e.to_string(),
-                            },
-                        );
+                    Err(error) => {
+                        emit_field_tracking_failure(&app, &mut guards, &job_id, error.to_string());
+                        return;
                     }
                 }
             }
@@ -3178,8 +3236,13 @@ async fn consume_field_track_events(
                 // track so playback stops shaking (raw per-frame solves wobble a
                 // few px). Runs once, now that the whole track is on disk.
                 if let Some(sqlite) = app.try_state::<SqliteDb>() {
-                    if let Err(e) = smooth_persisted_track(&sqlite, &project_id, &video_id) {
-                        log::warn!("field-tracking: corner-track smoothing failed: {e}");
+                    if let Err(error) = sqlite.with_conn_at(&guards.sqlite_path, |_| Ok(())) {
+                        emit_field_tracking_failure(&app, &mut guards, &job_id, error.to_string());
+                        return;
+                    }
+                    if let Err(error) = smooth_persisted_track(&sqlite, &project_id, &video_id) {
+                        emit_field_tracking_failure(&app, &mut guards, &job_id, error.to_string());
+                        return;
                     }
                 }
                 let mean_confidence = if written > 0 {
@@ -3187,6 +3250,10 @@ async fn consume_field_track_events(
                 } else {
                     0.0
                 };
+                // The task is no longer attachable once persistence is done:
+                // release it before publishing the final event so a new panel
+                // cannot receive an already-emitted job ID and wait forever.
+                drop(guards.field_reservation.take());
                 let _ = app.emit(
                     "field-tracking-complete",
                     FieldTrackingComplete {
@@ -3197,23 +3264,42 @@ async fn consume_field_track_events(
                         low_conf_count,
                     },
                 );
-                break;
+                return;
             }
             SidecarMessage::Error {
                 job_id: Some(mid),
                 message,
                 ..
             } if mid == job_id => {
-                let _ = app.emit(
-                    "field-tracking-error",
-                    FieldTrackingError {
-                        job_id: job_id.clone(),
-                        message,
-                    },
-                );
-                break;
+                emit_field_tracking_failure(&app, &mut guards, &job_id, message);
+                return;
             }
             _ => {}
         }
     }
+    emit_field_tracking_failure(
+        &app,
+        &mut guards,
+        &job_id,
+        "Field tracking job channel closed without a terminal acknowledgement".into(),
+    );
+}
+
+fn emit_field_tracking_failure(
+    app: &AppHandle,
+    guards: &mut FieldTrackingGuards,
+    job_id: &str,
+    message: String,
+) {
+    if let Some(manager) = app.try_state::<SidecarManager>() {
+        manager.cancel_native_job(job_id);
+    }
+    drop(guards.field_reservation.take());
+    let _ = app.emit(
+        "field-tracking-error",
+        FieldTrackingError {
+            job_id: job_id.to_string(),
+            message,
+        },
+    );
 }

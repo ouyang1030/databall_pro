@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   handlers: new Map<string, EventHandler>(),
   order: [] as string[],
   failListenName: null as string | null,
+  listenDelays: new Map<string, Promise<void>>(),
   startAiTracking: vi.fn(),
   listAiTrackingQueue: vi.fn(),
   cancelAiTracking: vi.fn(),
@@ -18,6 +19,7 @@ vi.mock('@tauri-apps/api/event', () => ({
   listen: vi.fn(
     async (name: string, handler: EventHandler): Promise<() => void> => {
       mocks.order.push(`listen:${name}`)
+      await mocks.listenDelays.get(name)
       if (name === mocks.failListenName) {
         throw new Error(`failed to listen: ${name}`)
       }
@@ -57,6 +59,7 @@ beforeEach(() => {
   mocks.handlers.clear()
   mocks.order.length = 0
   mocks.failListenName = null
+  mocks.listenDelays.clear()
   useProjectStore.setState({
     currentProject: {
       id: request.projectId,
@@ -206,6 +209,103 @@ describe('trackingStore AI event lifecycle', () => {
       projectId: null,
       videoId: null,
     })
+  })
+
+  it('does not invoke Rust when reset invalidates an awaited listener registration', async () => {
+    let releaseListener!: () => void
+    const listenerGate = new Promise<void>(resolve => {
+      releaseListener = resolve
+    })
+    mocks.listenDelays.set('ai-tracking-progress', listenerGate)
+
+    const start = useTrackingStore.getState().startAITracking(request)
+    await vi.waitFor(() =>
+      expect(mocks.order).toContain('listen:ai-tracking-progress')
+    )
+    useTrackingStore.getState().reset()
+    releaseListener()
+
+    await expect(start).resolves.toBeNull()
+    expect(mocks.startAiTracking).not.toHaveBeenCalled()
+    expect(mocks.handlers.has('ai-tracking-progress')).toBe(false)
+  })
+
+  it('a late failed start cannot clear the replacement task', async () => {
+    let rejectFirstStart!: (reason: Error) => void
+    const firstStart = new Promise<never>((_, reject) => {
+      rejectFirstStart = reject
+    })
+    mocks.startAiTracking
+      .mockImplementationOnce(() => firstStart)
+      .mockImplementationOnce(async (input: AiTrackingEventScope) => ({
+        status: 'ok',
+        data: input.jobId,
+      }))
+
+    const stale = useTrackingStore.getState().startAITracking(request)
+    await vi.waitFor(() =>
+      expect(mocks.startAiTracking).toHaveBeenCalledTimes(1)
+    )
+    useTrackingStore.getState().reset()
+    const replacement = await useTrackingStore.getState().startAITracking({
+      ...request,
+      videoId: 'clip-b.mp4',
+    })
+    expect(replacement).not.toBeNull()
+
+    rejectFirstStart(new Error('late failure'))
+    await expect(stale).resolves.toBeNull()
+    expect(useTrackingStore.getState().aiTracking).toMatchObject({
+      isRunning: true,
+      jobId: replacement,
+      videoId: 'clip-b.mp4',
+      error: null,
+    })
+    expect(mocks.handlers.has('ai-tracking-progress')).toBe(true)
+  })
+
+  it('a late cancel response cannot overwrite the replacement task', async () => {
+    let resolveCancel!: (result: {
+      status: 'error'
+      error: { message: string }
+    }) => void
+    mocks.cancelAiTracking.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolveCancel = resolve
+        })
+    )
+    mocks.startAiTracking.mockImplementation(
+      async (input: AiTrackingEventScope) => ({
+        status: 'ok',
+        data: input.jobId,
+      })
+    )
+    useTrackingStore.setState(state => ({
+      aiTracking: {
+        ...state.aiTracking,
+        isRunning: true,
+        ...scopeFor(request, 'job-cancelled'),
+      },
+    }))
+
+    const staleCancel = useTrackingStore
+      .getState()
+      .cancelAITracking('job-cancelled')
+    const replacement = await useTrackingStore.getState().startAITracking({
+      ...request,
+      videoId: 'clip-b.mp4',
+    })
+
+    resolveCancel({ status: 'error', error: { message: 'late cancel error' } })
+    await staleCancel
+    expect(useTrackingStore.getState().aiTracking).toMatchObject({
+      isRunning: true,
+      jobId: replacement,
+      videoId: 'clip-b.mp4',
+      error: null,
+    })
+    expect(mocks.handlers.has('ai-tracking-progress')).toBe(true)
   })
 })
 

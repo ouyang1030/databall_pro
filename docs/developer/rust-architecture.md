@@ -84,13 +84,27 @@ connection. `db::commit_project_session` then holds both connection locks and
 replaces the pair together. A failed candidate or a stale concurrent open
 therefore leaves the active session usable.
 
-Long-running provider imports and AI tracking jobs acquire a
-`DuckDbWriteLease` for the exact `project-tracking.duckdb` path they started
-against. A project switch is rejected while such a lease exists, and queued AI
-jobs carry the expected database path so they cannot resume against a later
-project connection. Connection failures preserve the current connection and
-all DuckDB recovery files; application code must never delete a WAL to recover
-from an open error.
+Long-running provider imports, AI tracking jobs, and per-frame field calibration
+jobs acquire a `DuckDbWriteLease` for the exact `project-tracking.duckdb` path
+they started against. A project switch is rejected while such a lease exists,
+and queued AI jobs carry the expected database path so they cannot resume against a later
+project connection. Field calibration also verifies the matching SQLite path,
+reserves one active job per project/video, and holds the reservation until its
+persistence consumer finishes. Re-entering that video's Auto map returns the
+active job ID so its progress and cancellation controls can reconnect. The
+first field-track batch deletes the old automatic track and inserts the
+replacement inside one SQLite transaction; failed preparation or insertion
+leaves the prior track intact. Connection failures preserve the current
+connection and all DuckDB recovery files;
+application code must never delete a WAL to recover from an open error.
+
+Native inference jobs use one bounded `tokio::sync::mpsc` channel per job. The
+runner calls `blocking_send`, and a blocking-pool consumer performs ordered
+database writes, so a slow database applies backpressure without dropping frame
+batches or terminal messages. Persistence errors cancel the runner, drain it to
+its terminal acknowledgement, release the queue slot, and emit exactly one job
+error. Never route correctness-critical job messages through a shared broadcast
+channel: lagged broadcast receivers are allowed to lose messages.
 
 ## Adding New Commands
 

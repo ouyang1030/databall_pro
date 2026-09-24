@@ -908,7 +908,8 @@ async verifyCalibrationWithFrame(calibrationId: string, sampleDetections: BBox[]
 },
 /**
  * Start a dense per-frame calibration pass over the clip. Streams a
- * calibration for every `frame_step`-th frame into the `auto_track` rows so
+ * calibration for every `frame_step`-th frame (default
+ * [`AUTO_MAP_FRAME_STEP`]) into the `auto_track` rows so
  * the overlay tracks a moving camera exactly (no interpolation lag). Returns a
  * `job_id` immediately; progress/completion arrive as `field-tracking-*`
  * events. Cancel via `cancel_field_tracking(job_id)`.

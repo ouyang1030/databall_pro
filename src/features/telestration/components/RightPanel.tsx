@@ -28,7 +28,7 @@ import {
 import type { LucideIcon } from 'lucide-react'
 import { toast } from 'sonner'
 
-import { listen } from '@tauri-apps/api/event'
+import { listen, type Event as TauriEvent } from '@tauri-apps/api/event'
 import { commands } from '@/lib/bindings'
 import type {
   CalibrationKeyframe,
@@ -153,12 +153,6 @@ interface Preset {
 
 // Categories mirror LiveTagPro's tool palette vocabulary so analysts moving
 // between tools don't have to relearn naming. Order = display order in tabs.
-/** Auto-map calibrates every Nth frame; the DB interpolates calibration
- *  between the results and the per-frame One-Euro filter smooths them, so a
- *  moving broadcast camera tracks cleanly at a stride of 3 — ~3× faster than
- *  calibrating every frame, with no visible lag on normal pans. */
-const AUTO_MAP_FRAME_STEP = 3
-
 const CATEGORIES: readonly PresetCategory[] = ['basic', 'common', 'tactics']
 
 /**
@@ -2142,6 +2136,9 @@ function CalibrationBody({ videoPath }: { videoPath: string | null }) {
     const project = useProjectStore.getState().currentProject
     if (!project || !videoId || !videoPath) return
     const store = useCalibrationStore.getState()
+    const isCurrentClip = () =>
+      useProjectStore.getState().currentProject?.id === project.id &&
+      useCalibrationStore.getState().videoId === videoId
     cleanupTrackListeners()
     const generation = trackListenerGenRef.current
     /** Keep a resolved listener only while this setup is still the current one;
@@ -2157,26 +2154,43 @@ function CalibrationBody({ videoPath }: { videoPath: string | null }) {
     setTrackProgress({ current: 0, total: 0, written: 0 })
     store.setStatus('auto-running')
     try {
-      const unProg = await listen<{
+      const pendingEvents: (() => void)[] = []
+      interface ProgressPayload {
         jobId: string
         currentFrame: number
         totalFrames: number
         written: number
-      }>('field-tracking-progress', e => {
+      }
+      const onProgress = (e: TauriEvent<ProgressPayload>) => {
+        if (trackListenerGenRef.current !== generation) return
+        if (trackJobIdRef.current === null) {
+          pendingEvents.push(() => onProgress(e))
+          return
+        }
         if (e.payload.jobId !== trackJobIdRef.current) return
         setTrackProgress({
           current: e.payload.currentFrame,
           total: e.payload.totalFrames,
           written: e.payload.written,
         })
-      })
+      }
+      const unProg = await listen<ProgressPayload>(
+        'field-tracking-progress',
+        onProgress
+      )
       if (!keep(unProg)) return
-      const unDone = await listen<{
+      interface CompletePayload {
         jobId: string
         written: number
         meanConfidence: number
         lowConfCount: number
-      }>('field-tracking-complete', e => {
+      }
+      const onComplete = (e: TauriEvent<CompletePayload>) => {
+        if (trackListenerGenRef.current !== generation) return
+        if (trackJobIdRef.current === null) {
+          pendingEvents.push(() => onComplete(e))
+          return
+        }
         if (e.payload.jobId !== trackJobIdRef.current) return
         cleanupTrackListeners()
         trackJobIdRef.current = null
@@ -2191,11 +2205,13 @@ function CalibrationBody({ videoPath }: { videoPath: string | null }) {
             project.id,
             videoId
           )
+          if (!isCurrentClip()) return
           const overall =
             overallRes.status === 'ok'
               ? (overallRes.data ?? meanConfidence)
               : meanConfidence
           const res = await commands.calibrationAtTime(project.id, videoId, tMs)
+          if (!isCurrentClip()) return
           if (res.status === 'ok' && res.data) {
             store.setResolved(res.data, 'auto', 'per-frame', overall)
             if (overall >= AUTO_TRACK_CONFIDENCE) {
@@ -2222,6 +2238,7 @@ function CalibrationBody({ videoPath }: { videoPath: string | null }) {
             store.setStatus('idle')
           }
         })().catch((err: unknown) => {
+          if (!isCurrentClip()) return
           // This handler is fire-and-forget, so without a catch a throw from
           // `maybeAutoStartAiTracking` (its IPC calls all throw on error)
           // vanishes as an unhandled rejection: tracking silently never starts
@@ -2233,27 +2250,48 @@ function CalibrationBody({ videoPath }: { videoPath: string | null }) {
           })
           useTrackingStore.getState().setAITrackingNotice(message)
         })
-      })
-      if (!keep(unDone)) return
-      const unErr = await listen<{ jobId: string; message: string }>(
-        'field-tracking-error',
-        e => {
-          if (e.payload.jobId !== trackJobIdRef.current) return
-          cleanupTrackListeners()
-          trackJobIdRef.current = null
-          setTrackProgress(null)
-          store.setError(e.payload.message)
-        }
+      }
+      const unDone = await listen<CompletePayload>(
+        'field-tracking-complete',
+        onComplete
       )
+      if (!keep(unDone)) return
+      interface ErrorPayload {
+        jobId: string
+        message: string
+      }
+      const onError = (e: TauriEvent<ErrorPayload>) => {
+        if (trackListenerGenRef.current !== generation) return
+        if (trackJobIdRef.current === null) {
+          pendingEvents.push(() => onError(e))
+          return
+        }
+        if (e.payload.jobId !== trackJobIdRef.current) return
+        cleanupTrackListeners()
+        trackJobIdRef.current = null
+        setTrackProgress(null)
+        store.setError(e.payload.message)
+      }
+      const unErr = await listen<ErrorPayload>('field-tracking-error', onError)
       if (!keep(unErr)) return
       const res = await commands.startFieldTracking(
         project.id,
         videoId,
         videoPath,
-        AUTO_MAP_FRAME_STEP
+        // Rust's AUTO_MAP_FRAME_STEP — one definition, shared with the
+        // calibration benchmark.
+        null
       )
+      if (trackListenerGenRef.current !== generation || !isCurrentClip()) return
       if (res.status === 'ok') {
         trackJobIdRef.current = res.data
+        while (
+          pendingEvents.length > 0 &&
+          trackJobIdRef.current === res.data &&
+          trackListenerGenRef.current === generation
+        ) {
+          pendingEvents.shift()?.()
+        }
       } else {
         cleanupTrackListeners()
         setTrackProgress(null)
@@ -2262,6 +2300,7 @@ function CalibrationBody({ videoPath }: { videoPath: string | null }) {
         )
       }
     } catch (err) {
+      if (trackListenerGenRef.current !== generation || !isCurrentClip()) return
       cleanupTrackListeners()
       setTrackProgress(null)
       store.setError(err instanceof Error ? err.message : String(err))
