@@ -188,7 +188,7 @@ fn enumerate_cameras() -> AppResult<Vec<CameraDevice>> {
             "-i",
             "dummy",
         ]);
-        crate::utils::process::hide_console(&mut command);
+        crate::utils::process::tie_to_host(&mut command);
         let output = command
             .output()
             .map_err(|e| AppError::Internal(format!("Failed to list devices: {e}")))?;

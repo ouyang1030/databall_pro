@@ -138,6 +138,9 @@ pub async fn generate_proxy(
         std::fs::create_dir_all(parent)
             .map_err(|e| AppError::Io(format!("could not create proxies dir: {e}")))?;
     }
+    // Any temp file already sitting there belongs to an encode that is over —
+    // this one has not spawned yet, and each attempt uses a fresh name.
+    sweep_proxy_temp_files(&project);
 
     // Probe duration for progress; a failure here just means no progress bar.
     let duration_s = crate::inference::video::probe(&ffmpeg, &source)
@@ -202,6 +205,45 @@ pub async fn generate_proxy(
     )))
 }
 
+/// Delete the partial files an interrupted proxy encode leaves in `proxies/`.
+///
+/// `attempt_output_path` names each attempt `.<stem>.<encoder>.<uuid>.mp4`
+/// with a **fresh UUID every time**, and only `publish_output` renames one to
+/// its final name. So an encode that is cancelled, crashes or is killed leaves
+/// a file that nothing will ever publish, nothing will ever resume, and
+/// `proxy_is_fresh` does not recognise — a 4K clip interrupted a few times
+/// quietly parks several hundred MB there.
+///
+/// Only dot-prefixed `.mp4` files are removed, so a published
+/// `<stem>.proxy.mp4` is never touched. Best-effort: a file that cannot be
+/// removed (another process still writing it on Windows) is logged and left.
+pub(crate) fn sweep_proxy_temp_files(project_dir: &Path) -> usize {
+    let dir = project_dir.join("proxies");
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return 0;
+    };
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if !name.starts_with('.') || !name.ends_with(".mp4") {
+            continue;
+        }
+        match std::fs::remove_file(&path) {
+            Ok(()) => {
+                log::info!("removed orphaned proxy temp {}", path.display());
+                removed += 1;
+            }
+            Err(error) => {
+                log::warn!("could not remove proxy temp {}: {error}", path.display())
+            }
+        }
+    }
+    removed
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn run_proxy_attempt(
     window: &Window,
@@ -236,6 +278,13 @@ async fn run_proxy_attempt(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
+    // A proxy encode is long (minutes on a 4K clip) and entirely in the
+    // background, so it is the FFmpeg most likely to still be running when the
+    // window closes or the host dies. `kill_on_drop` covers dropping the
+    // future (clip switch, cancellation); `tie_to_host` covers the host dying
+    // without running any shutdown path.
+    command.kill_on_drop(true);
+    crate::utils::process::tie_to_host_tokio(&mut command);
     let mut child = command
         .spawn()
         .map_err(|error| format!("failed to spawn FFmpeg: {error}"))?;
@@ -310,5 +359,37 @@ mod tests {
             Path::new("/nope/proxy.mp4"),
             Path::new("/nope/src.mp4")
         ));
+    }
+    #[test]
+    fn the_temp_sweep_removes_orphaned_partials_and_keeps_the_published_proxy() {
+        let project = tempfile::tempdir().expect("tempdir");
+        let proxies = project.path().join("proxies");
+        std::fs::create_dir_all(&proxies).unwrap();
+
+        // Two interrupted attempts: `attempt_output_path` picks a fresh UUID
+        // every time, so neither will ever be resumed or published.
+        let orphan_a = proxies.join(".match.proxy.h264_videotoolbox.abc123.mp4");
+        let orphan_b = proxies.join(".match.proxy.libx264.def456.mp4");
+        std::fs::write(&orphan_a, vec![0u8; 2048]).unwrap();
+        std::fs::write(&orphan_b, vec![0u8; 2048]).unwrap();
+
+        // The real thing, plus the frame index that lives in the same folder.
+        let published = proxies.join("match.proxy.mp4");
+        let index = proxies.join("match.index.json");
+        std::fs::write(&published, vec![0u8; 4096]).unwrap();
+        std::fs::write(&index, b"{}").unwrap();
+
+        assert_eq!(sweep_proxy_temp_files(project.path()), 2);
+
+        assert!(!orphan_a.exists());
+        assert!(!orphan_b.exists());
+        assert!(published.exists(), "a published proxy must survive");
+        assert!(index.exists(), "the frame index must survive");
+    }
+
+    #[test]
+    fn the_temp_sweep_is_a_no_op_without_a_proxies_directory() {
+        let project = tempfile::tempdir().expect("tempdir");
+        assert_eq!(sweep_proxy_temp_files(project.path()), 0);
     }
 }

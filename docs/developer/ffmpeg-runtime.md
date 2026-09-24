@@ -128,6 +128,54 @@ segment whose extension is not in `allowed_segment_extensions`
 to key or init URIs, so an extensionless remote resource gets an extensionless
 proxy URL.
 
+## Child-process lifetime
+
+**No FFmpeg child may outlive the app.** It holds the camera, it keeps writing,
+and nothing looks for it at the next launch. There are two separate problems
+and they need different mechanisms.
+
+### Orderly exit
+
+Covered already, and all three paths send **SIGTERM, never SIGKILL** — FFmpeg
+treats SIGTERM like `q` on stdin, so it flushes, writes the trailing `moov`
+atom and runs the `+faststart` pass. SIGKILL leaves an unplayable MP4:
+
+| Path                                   | Where                                                                              |
+| -------------------------------------- | ---------------------------------------------------------------------------------- |
+| Window close / project close           | `force_stop`, `stop_capture_session`                                               |
+| `RunEvent::ExitRequested`              | `lib.rs`                                                                           |
+| Cmd+Q on macOS (skips `ExitRequested`) | the vendored tao `applicationWillTerminate` hook, plus the `libc::atexit` fallback |
+
+### The host dies without running any of that
+
+A segfault, an abort or a Windows task kill runs no shutdown path at all, and
+the child is re-parented to launchd / init. Each platform gets what it has:
+
+| Platform | Mechanism                                                                                                                                                              |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Linux    | `PR_SET_PDEATHSIG` = `SIGTERM` in `pre_exec` (`utils::process::tie_to_host`)                                                                                           |
+| Windows  | a kill-on-close Job Object the process joins during setup (`utils::process::assign_to_host_job`)                                                                       |
+| macOS    | **no kernel equivalent** — PIDs are recorded to `<app data>/live-ffmpeg.pids` while children run, and `sweep_orphaned_ffmpeg` signals the survivors at the next launch |
+
+The macOS sweep checks that a recorded PID is _still an ffmpeg process_ before
+signalling it. PIDs are recycled, and a record written before a crash hours ago
+may name something else entirely by now.
+
+### Rules for new code
+
+- **Every** `Command` that spawns FFmpeg calls `utils::process::tie_to_host`
+  (or `tie_to_host_tokio`). Not just live capture: a background proxy encode
+  that survives a crash burns a core writing a file nothing will ever publish.
+  That was a real defect — `generate_proxy` and `build_frame_index` had no
+  lifecycle registration at all.
+- Tokio-spawned children also set `kill_on_drop(true)`, so dropping the future
+  (clip switch, cancellation) stops the process.
+- A long job that writes to a temp name must have a sweep for the partials an
+  interruption leaves behind; see `proxy::sweep_proxy_temp_files`.
+- A stop that arrives **while a start is still in flight** must cancel it. The
+  live manager has `startup_cancelled` for this; a start that ignored it kept
+  the camera and wrote into a closed project.
+
 ## Encoder selection
 
 Candidate order is platform-specific and always ends in `libx264`:

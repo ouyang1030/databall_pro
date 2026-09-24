@@ -269,7 +269,7 @@ fn find_default_dshow_audio_device() -> Option<String> {
         "-i",
         "dummy",
     ]);
-    crate::utils::process::hide_console(&mut command);
+    crate::utils::process::tie_to_host(&mut command);
     let output = command.output().ok()?;
     let name = parse_dshow_devices(&String::from_utf8_lossy(&output.stderr))
         .into_iter()

@@ -30,7 +30,10 @@ use std::time::{Duration, Instant};
 // PID statics + the atexit handler live in their own module so the
 // signal-safety contract stays visually obvious — see live/pid.rs.
 mod pid;
-pub use pid::{install_exit_handler, DBP_FFMPEG_PID, DBP_PREVIEW_PID};
+pub use pid::{
+    clear_live_pid_record, init_pid_record, install_exit_handler, record_live_pids,
+    sweep_orphaned_ffmpeg, DBP_FFMPEG_PID, DBP_PREVIEW_PID,
+};
 
 // HLS-over-HTTP server for the live preview pipeline — token-gated
 // playlist + segment streaming.  See live/hls_server.rs.
@@ -73,6 +76,14 @@ const MIN_USEFUL_MP4_BYTES: u64 = 4 * 1024;
 /// Grace periods for user-requested shutdown and app-exit cleanup.
 const CAPTURE_STOP_TIMEOUT: Duration = Duration::from_secs(10);
 const CAPTURE_EXIT_TIMEOUT: Duration = Duration::from_secs(12);
+
+/// How long a stop waits for an in-flight start to roll back.
+///
+/// Short on purpose: this is spent on the macOS window-close path, which runs
+/// synchronously on the main thread. A start checks for cancellation between
+/// steps, so the realistic wait is one step, not a whole readiness poll — and
+/// when it does time out the flag stays set, so the rollback still happens.
+const STARTUP_CANCEL_TIMEOUT: Duration = Duration::from_millis(1500);
 const PREVIEW_STOP_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Maximum time to wait for FFmpeg to produce the first HLS segment before
@@ -186,6 +197,17 @@ pub struct LiveStreamManager {
     /// remux, the stop path's finalize and join — so the two never work on
     /// the same file at once.
     recording_io: Arc<Mutex<()>>,
+    /// Raised when a stop arrives while a start is still in flight.
+    ///
+    /// A start takes tens of seconds (yt-dlp resolution, device re-enumeration,
+    /// up to 15 s per encoder candidate waiting for the first segment). A
+    /// `stop_live_capture` or `force_stop` landing in that window used to find
+    /// no process, reset the manager to `Idle` and return — and then the start
+    /// went right on to spawn FFmpeg, register its PID and publish `Running`.
+    /// The capture kept the camera and kept writing into a closed project with
+    /// no UI left to stop it. The start now checks this flag at every step and
+    /// rolls back instead.
+    startup_cancelled: Arc<AtomicBool>,
 }
 
 impl LiveStreamManager {
@@ -197,6 +219,7 @@ impl LiveStreamManager {
             current_hls_dir: Arc::new(Mutex::new(None)),
             server_shutdown: Arc::new(Mutex::new(None)),
             hls_token: Arc::new(Mutex::new(None)),
+            startup_cancelled: Arc::new(AtomicBool::new(false)),
             stderr_tail: Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_RING_CAPACITY))),
             needs_post_finalize: Arc::new(Mutex::new(false)),
             proxy_params: Arc::new(Mutex::new(None)),
@@ -230,8 +253,52 @@ impl LiveStreamManager {
     /// Forced`). On the graceful path FFmpeg has already produced a
     /// moov-at-front MP4 on its own; re-muxing it would waste time and
     /// disk I/O.
+    /// True once a stop has asked the in-flight start to give up.
+    fn startup_cancelled(&self) -> bool {
+        self.startup_cancelled.load(Ordering::SeqCst)
+    }
+
+    /// Ask an in-flight start to roll back, and wait (bounded) for it to do so.
+    ///
+    /// Returns once the manager is no longer `Starting`, or after
+    /// [`STARTUP_CANCEL_TIMEOUT`]. Bounded because this runs on the macOS
+    /// window-close path, which must not block AppKit indefinitely; if the
+    /// wait does time out the flag is still set, so the start rolls back on
+    /// its own as soon as it reaches its next checkpoint.
+    fn cancel_startup_and_wait(&self) {
+        let starting = self
+            .status
+            .lock()
+            .map(|status| matches!(*status, CaptureStatus::Starting))
+            .unwrap_or(false);
+        if !starting {
+            return;
+        }
+        log::info!("stop arrived during startup; asking the start to roll back");
+        self.startup_cancelled.store(true, Ordering::SeqCst);
+
+        let deadline = std::time::Instant::now() + STARTUP_CANCEL_TIMEOUT;
+        while std::time::Instant::now() < deadline {
+            let still_starting = self
+                .status
+                .lock()
+                .map(|status| matches!(*status, CaptureStatus::Starting))
+                .unwrap_or(false);
+            if !still_starting {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        log::warn!(
+            "startup did not roll back within {STARTUP_CANCEL_TIMEOUT:?}; \
+             the flag stays set and it will roll back at its next checkpoint"
+        );
+    }
+
     pub fn force_stop(&self) {
+        self.cancel_startup_and_wait();
         DBP_FFMPEG_PID.store(0, Ordering::SeqCst);
+        clear_live_pid_record();
         stop_hls_server(&self.server_shutdown);
 
         // Snapshot the recording path BEFORE we tear the process down, so we
@@ -685,7 +752,7 @@ fn join_segments(primary: &str, parts: &[String]) -> AppResult<()> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
-    crate::utils::process::hide_console(&mut cmd);
+    crate::utils::process::tie_to_host(&mut cmd);
 
     let output = cmd.output();
     let _ = std::fs::remove_file(&list);
@@ -935,6 +1002,20 @@ fn validate_capture_output(output_path: &str) -> AppResult<String> {
     Ok(validated.to_string_lossy().to_string())
 }
 
+/// Give up on an in-flight start when a stop has asked it to.
+///
+/// Called at every point in `start_live_capture_inner` where the next step
+/// would either spawn a process or publish state the UI can no longer reach:
+/// before each spawn, after readiness, and before `Running`.
+fn bail_if_startup_cancelled(manager: &LiveStreamManager) -> AppResult<()> {
+    if manager.startup_cancelled() {
+        return Err(AppError::Validation(
+            "Live capture was stopped while it was starting".to_string(),
+        ));
+    }
+    Ok(())
+}
+
 /// Atomically claim the manager's startup state. The process lock is acquired
 /// before the status lock everywhere the watchdog needs both, avoiding a lock
 /// order inversion while also preventing two concurrent starts.
@@ -956,6 +1037,9 @@ fn begin_capture_startup(manager: &LiveStreamManager) -> AppResult<()> {
         ));
     }
     *status = CaptureStatus::Starting;
+    // Fresh start, fresh flag: a cancellation raised for a previous attempt
+    // must not abort this one.
+    manager.startup_cancelled.store(false, Ordering::SeqCst);
     Ok(())
 }
 
@@ -1221,7 +1305,7 @@ fn start_live_capture_inner(
         cmd.stdin(Stdio::piped());
         cmd.stdout(Stdio::null());
         cmd.stderr(Stdio::piped());
-        crate::utils::process::hide_console(&mut cmd);
+        crate::utils::process::tie_to_host(&mut cmd);
         cmd
     };
 
@@ -1255,6 +1339,15 @@ fn start_live_capture_inner(
                 .is_some_and(|value| value.kind.is_hardware());
             log::info!("Trying live capture encoder: {attempt_name} (hardware={hardware})");
 
+            // Do not spawn anything the stop path can no longer see.
+            if manager.startup_cancelled() {
+                log::info!("live capture start cancelled before spawning {attempt_name}");
+                cleanup_failed_live_attempt(manager, &hls_dir, &output_path);
+                return Err(AppError::Validation(
+                    "Live capture was stopped while it was starting".to_string(),
+                ));
+            }
+
             let mut cmd = build_command(candidate.as_ref());
             log::info!("Starting FFmpeg live capture: {}", command_for_log(&cmd));
 
@@ -1271,13 +1364,30 @@ fn start_live_capture_inner(
             };
 
             DBP_FFMPEG_PID.store(child.id() as i32, Ordering::SeqCst);
+            // Mirror it to disk: the in-memory tracker dies with the process,
+            // and a crash is exactly when we need to know this PID next launch.
+            record_live_pids();
             if let Some(stderr) = child.stderr.take() {
                 drain_stderr(stderr, Arc::clone(&manager.stderr_tail));
             }
             *lock(&manager.process, "process")? = Some(child);
 
             match wait_for_m3u8(&hls_m3u8, &hls_dir, &manager.process, &manager.stderr_tail) {
-                Ok(()) => break 'attempts attempt_name,
+                Ok(()) => {
+                    // A stop can have landed during the readiness wait — the
+                    // longest window in the whole start. The process exists
+                    // now, so tear it down rather than just bailing.
+                    if manager.startup_cancelled() {
+                        log::info!(
+                            "live capture start cancelled after {attempt_name} became ready"
+                        );
+                        cleanup_failed_live_attempt(manager, &hls_dir, &output_path);
+                        return Err(AppError::Validation(
+                            "Live capture was stopped while it was starting".to_string(),
+                        ));
+                    }
+                    break 'attempts attempt_name;
+                }
                 Err(error) => {
                     log::warn!("Live encoder {attempt_name} failed before readiness: {error}");
                     cleanup_failed_live_attempt(manager, &hls_dir, &output_path);
@@ -1289,6 +1399,7 @@ fn start_live_capture_inner(
         return Err(error);
     };
 
+    bail_if_startup_cancelled(manager)?;
     *lock(&manager.status, "status")? = CaptureStatus::Running;
     if !reconnecting {
         *lock(&manager.session_encoder, "session_encoder")? =
@@ -1449,6 +1560,11 @@ pub async fn stop_live_capture(app: tauri::AppHandle) -> AppResult<String> {
 }
 
 fn stop_capture_session(manager: &LiveStreamManager) -> AppResult<String> {
+    // A start still in flight owns no process yet, so everything below would
+    // find nothing to stop and report a no-op while the start carried on to
+    // spawn FFmpeg behind us. Cancel it first and let it roll back.
+    manager.cancel_startup_and_wait();
+
     let recording_path = lock(&manager.current_recording_path, "recording_path")?.clone();
     let has_chain = lock(&manager.segment_chain, "segment_chain")?.is_some();
     if recording_path.is_none() && !has_chain {
@@ -1457,6 +1573,9 @@ fn stop_capture_session(manager: &LiveStreamManager) -> AppResult<String> {
     }
 
     *lock(&manager.status, "status")? = CaptureStatus::Stopping;
+    // The children are about to be gone; a stale record would make the next
+    // launch signal whatever the OS has since given those PIDs to.
+    clear_live_pid_record();
     let _io = lock(&manager.recording_io, "recording_io")?;
 
     // Snapshot whether the session needs a post-finalize remux to put
@@ -1568,7 +1687,7 @@ fn finalize_mp4_faststart(path: &str) -> AppResult<()> {
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
 
-    crate::utils::process::hide_console(&mut cmd);
+    crate::utils::process::tie_to_host(&mut cmd);
 
     let output = cmd.output().map_err(|e| {
         AppError::Internal(format!("Failed to spawn ffmpeg for MP4 finalization: {e}"))
@@ -1976,7 +2095,7 @@ fn start_network_preview_inner(
     cmd.stdin(Stdio::piped());
     cmd.stdout(Stdio::null());
     cmd.stderr(Stdio::piped());
-    crate::utils::process::hide_console(&mut cmd);
+    crate::utils::process::tie_to_host(&mut cmd);
 
     // Before the spawn, not after: a proxied playlist is FFmpeg's *input*, so
     // the server has to be listening by the time it opens it. The capture
@@ -2366,6 +2485,58 @@ mod tests {
         );
         assert!(manager.hls_token.lock().unwrap().is_none());
         assert!(manager.proxy_params.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn a_stop_during_startup_cancels_the_start_and_leaves_nothing_behind() {
+        // The defect: a stop landing while a start was still resolving its
+        // source found no process, reset the manager to Idle and returned —
+        // and the start then went on to spawn FFmpeg and publish Running, with
+        // no UI left that could stop it.
+        let manager = LiveStreamManager::new();
+        begin_capture_startup(&manager).expect("claim startup");
+        assert!(
+            !manager.startup_cancelled(),
+            "a fresh start must not begin cancelled"
+        );
+
+        // A stop arrives while the start is still in flight.
+        stop_capture_session(&manager).expect("stop is a no-op but still cancels");
+
+        assert!(
+            manager.startup_cancelled(),
+            "the in-flight start is told to give up"
+        );
+        // Every checkpoint the start would reach now refuses.
+        assert!(bail_if_startup_cancelled(&manager).is_err());
+        assert!(manager.process.lock().unwrap().is_none());
+        assert_eq!(DBP_FFMPEG_PID.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn cancelling_a_startup_does_not_block_when_nothing_is_starting() {
+        // `force_stop` runs synchronously on the macOS window-close path, so
+        // the common case (nothing starting) must not wait at all.
+        let manager = LiveStreamManager::new();
+        let began = std::time::Instant::now();
+        manager.cancel_startup_and_wait();
+        assert!(began.elapsed() < STARTUP_CANCEL_TIMEOUT);
+        assert!(!manager.startup_cancelled());
+    }
+
+    #[test]
+    fn a_later_start_is_not_aborted_by_an_earlier_cancellation() {
+        let manager = LiveStreamManager::new();
+        begin_capture_startup(&manager).expect("claim startup");
+        stop_capture_session(&manager).expect("stop");
+        assert!(manager.startup_cancelled());
+
+        // Roll the manager back to Idle the way a cancelled start does, then
+        // start again: the stale flag must not kill the new attempt.
+        rollback_startup(&manager);
+        begin_capture_startup(&manager).expect("claim startup again");
+        assert!(!manager.startup_cancelled());
+        assert!(bail_if_startup_cancelled(&manager).is_ok());
     }
 
     #[test]

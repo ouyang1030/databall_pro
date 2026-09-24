@@ -108,13 +108,19 @@ async fn decode_frame_index(ffmpeg: &Path, source: &Path) -> AppResult<FrameInde
 
     // Decode every frame, print showinfo (which carries `pts_time`), discard
     // pixels via the null muxer — much cheaper than piping rawvideo.
-    let mut child = Command::new(ffmpeg)
+    let mut command = Command::new(ffmpeg);
+    command
         .args(["-hide_banner", "-nostats", "-i"])
         .arg(source)
         .args(["-map", "0:v:0", "-an", "-vf", "showinfo", "-f", "null", "-"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::piped());
+    // Same reasoning as the proxy encode: a full decode pass outlives a lot of
+    // user actions, and nothing else was stopping it.
+    command.kill_on_drop(true);
+    crate::utils::process::tie_to_host_tokio(&mut command);
+    let mut child = command
         .spawn()
         .map_err(|e| AppError::Internal(format!("failed to spawn ffmpeg for frame index: {e}")))?;
 

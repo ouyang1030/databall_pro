@@ -235,6 +235,13 @@ pub fn run() {
             // captured after the app quits. SIGTERM rather than SIGKILL so
             // FFmpeg still writes the moov atom — see pid.rs.
             commands::live::install_exit_handler();
+
+            // Anything FFmpeg that survived a crash of the PREVIOUS run is
+            // still holding the camera and still writing. Ask it to finish and
+            // exit before this run starts its own capture — SIGTERM, so
+            // yesterday's recording ends up playable rather than moov-less.
+            commands::live::init_pid_record(app.handle());
+            commands::live::sweep_orphaned_ffmpeg();
             // Locate a bundled static ffmpeg (if shipped) so video features
             // don't depend on a system install. Falls back to system ffmpeg.
             commands::video::init_bundled_ffmpeg(app.handle());
@@ -249,6 +256,12 @@ pub fn run() {
                 "App handle initialized for package: {}",
                 app.package_info().name
             );
+
+            // Before anything spawns FFmpeg: on Windows this puts the process
+            // into a kill-on-close job object, so a crash or a task kill takes
+            // the children with it. No-op elsewhere (Linux uses
+            // PR_SET_PDEATHSIG per spawn, macOS uses the startup sweep).
+            crate::utils::process::assign_to_host_job();
 
             // NOTE: Application menu is built from JavaScript for i18n support
             // See src/lib/menu.ts for the menu implementation
