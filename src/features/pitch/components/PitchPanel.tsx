@@ -112,11 +112,16 @@ const DEFAULT_EXPORT_DURATION_SEC = 60
  * imperatively from the same element rather than from playback store state.
  * Call this from an event handler — never while rendering.
  */
-function readVideoTimeline(): { currentTime: number; maxDuration: number } {
+function readVideoTimeline(): {
+  currentTime: number
+  maxDuration: number
+  wasPlaying: boolean
+} {
   const video = document.querySelector('video')
   return {
     currentTime: video?.currentTime ?? 0,
     maxDuration: video?.duration || DEFAULT_EXPORT_DURATION_SEC,
+    wasPlaying: Boolean(video && !video.paused),
   }
 }
 
@@ -477,6 +482,7 @@ export function PitchPanel() {
   const [exportDialogVideo, setExportDialogVideo] = useState({
     currentTime: 0,
     maxDuration: DEFAULT_EXPORT_DURATION_SEC,
+    wasPlaying: false,
   })
   const [animationExportProgress, setAnimationExportProgress] =
     useState<AnimationExportProgress | null>(null)
@@ -484,8 +490,27 @@ export function PitchPanel() {
   const animationExportAbortRef = useRef<AbortController | null>(null)
 
   const openAnimationExportDialog = () => {
+    // Pause first, then snapshot. The dialog shows the clip range it is about
+    // to export ("12–18 s"); leaving the video running meant the playhead kept
+    // moving behind the dialog and the export — which used to re-read it —
+    // wrote a different range than the one on screen.
+    document.querySelector('video')?.pause()
     setExportDialogVideo(readVideoTimeline())
     setExportDialogOpen(true)
+  }
+
+  const closeAnimationExportDialog = (open: boolean) => {
+    setExportDialogOpen(open)
+    if (!open && exportDialogVideo.wasPlaying) {
+      void document
+        .querySelector('video')
+        ?.play()
+        .catch(error => {
+          logger.warn('Failed to resume video after closing export dialog', {
+            error,
+          })
+        })
+    }
   }
 
   const cancelAnimationExport = () => {
@@ -526,8 +551,10 @@ export function PitchPanel() {
     }
     animationExportInFlightRef.current = true
     const video = document.querySelector('video')
-    const { currentTime, maxDuration } = readVideoTimeline()
-    const shouldResumeVideo = Boolean(video && !video.paused)
+    // The range the dialog showed, not wherever the playhead is now — the two
+    // used to diverge whenever the dialog was opened during playback.
+    const { currentTime, maxDuration, wasPlaying } = exportDialogVideo
+    const shouldResumeVideo = wasPlaying
     const defaultFilename = `pitch-animation-${Math.round(currentTime)}s.mp4`
     const abortController = new AbortController()
     animationExportAbortRef.current = abortController
@@ -547,17 +574,67 @@ export function PitchPanel() {
         ? selectedPath
         : `${selectedPath}.mp4`
 
-      frameDir = await makePitchAnimationFrameDir()
+      const trackingScope = useTrackingStore.getState()
+      const projectId = currentProject?.id
+      const extent = trackingScope.extent
+      const syncOffset = trackingScope.syncOffset
+      const driftRate = trackingScope.driftRate
+      if (!projectId || !extent) {
+        throw new Error('Pitch tracking data is not available for export')
+      }
+
       const timeRange = computeTimeRange(currentTime, maxDuration, bSec, aSec)
+      const frameCount = getAnimationFrameCount(timeRange.duration, exportFps)
+      // Ask the encoder what it will accept *before* rendering. Every frame is
+      // a PNG written to app data, so a too-long range used to spend minutes
+      // producing a sequence the backend then refused — with the reason only in
+      // the log.
+      const { maxFrames } = await commands.pitchAnimationLimits()
+      if (frameCount > maxFrames) {
+        toast.error(t('pitch.exportAnimationTooLong'), {
+          description: t('pitch.exportAnimationTooLongDetail', {
+            frames: frameCount,
+            maxFrames,
+            seconds: Math.floor(maxFrames / exportFps),
+          }),
+        })
+        return false
+      }
+
+      frameDir = await makePitchAnimationFrameDir()
       setAnimationExportProgress({
         phase: 'render',
         completed: 0,
-        total: getAnimationFrameCount(timeRange.duration, exportFps),
+        total: frameCount,
       })
 
       const sequence = await writePitchAnimationFrames(
-        targetTime =>
-          pitchCanvasRef.current?.renderFrameAtTime(targetTime) ?? null,
+        async targetTime => {
+          const store = useTrackingStore.getState()
+          if (
+            useProjectStore.getState().currentProject?.id !== projectId ||
+            store.extent !== extent ||
+            store.syncOffset !== syncOffset ||
+            store.driftRate !== driftRate
+          ) {
+            throw new Error('Pitch tracking data changed during export')
+          }
+          const dataTime = targetTime * driftRate + syncOffset
+          await store.ensureWindowFor(dataTime)
+          if (abortController.signal.aborted) {
+            throw new PitchAnimationCancelledError()
+          }
+          const current = useTrackingStore.getState()
+          if (
+            useProjectStore.getState().currentProject?.id !== projectId ||
+            current.extent !== extent ||
+            current.syncOffset !== syncOffset ||
+            current.driftRate !== driftRate
+          ) {
+            throw new Error('Pitch tracking data changed during export')
+          }
+          return pitchCanvasRef.current?.renderFrameAtTime(targetTime) ?? null
+        },
         {
           frameDir,
           currentTime,
@@ -597,7 +674,11 @@ export function PitchPanel() {
         return false
       }
       logger.error('Failed to export pitch animation', { error: err })
-      toast.error(t('pitch.exportAnimationFailed'))
+      // Keep the backend's own reason on screen — the generic title alone left
+      // the user with no idea what to change.
+      toast.error(t('pitch.exportAnimationFailed'), {
+        description: err instanceof Error ? err.message : undefined,
+      })
       return false
     } finally {
       try {
@@ -973,7 +1054,7 @@ export function PitchPanel() {
                           autoFocus
                         />
                         <span className="text-muted-foreground font-semibold">
-                          vs
+                          {t('pitch.importReview.versus')}
                         </span>
                         <input
                           type="text"
@@ -1165,7 +1246,7 @@ export function PitchPanel() {
       {replacementDialog}
       <PitchAnimationExportDialog
         open={exportDialogOpen}
-        onOpenChange={setExportDialogOpen}
+        onOpenChange={closeAnimationExportDialog}
         currentTime={exportDialogVideo.currentTime}
         maxDuration={exportDialogVideo.maxDuration}
         progress={animationExportProgress}

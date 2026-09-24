@@ -352,39 +352,82 @@ Detection rows also land in DuckDB's `tracking_frames` table with
 `source = 'ai_tracking'` and a synthesized `player_id = ai-track-{trackId}`
 to coexist with CSV-imported Path A data.
 
-### Auto-calibration (Sprint 5.5a) — invisible
+### Auto-calibration — invisible
 
-`autoCalibrateField(videoPath, timeMs?)` decodes one frame and runs the
-calibration ladder inside the sidecar:
+The strategy ladder (`inference::field_calib::calibrate_with_policy`) runs
+in-process as part of the dense field-tracking pass, one cold start per sampled
+frame: pitch-keypoint ML + chamfer refine → classical green-mask seed → low-tier
+keypoint rescue → centre-circle rescue (the last two gated by
+`CalibrationPolicy`). The ladder also has a seed-refine rung ahead of all of
+these, but the field-tracking pass passes no seed, so it never runs there. There is no single-frame
+auto-calibration command — `autoCalibrateField` was removed along with
+`saveCalibration` once it was found that neither had a caller
+(`openspec/changes/gate-persisted-calibration-geometry`).
 
-1. **OpenCV classical**: HSV green-mask → largest contour → `approxPolyDP` to
-   4 vertices → confidence = polygon-area / convex-hull-area. ~75% success
-   on F#1 (fixed high-camera) footage; MIT-clean, no model file.
-2. **TVCalib ONNX** (Sprint 5.5b slot, ships when user trains the model).
-3. Failure → `pointsPixel: null` → caller falls back to manual
-   `CalibrationDialog`.
+The whole flow is automatic — the user never sees a "Start AI tracking" button.
+`TelestrationPanel` resolves a clip's calibration on selection, and the dialogs
+only appear when that fails.
 
-`TelestrationPanel` fires this automatically on clip selection — the user
-never sees a "Start AI tracking" button. Sequence:
-clip select → loadCalibration (cached) → autoCalibrateField (if absent) →
-saveCalibration → startAiTracking. Manual dialog only on auto failure.
+### Field calibration
 
-### Field calibration (Sprint 2)
+Calibration commands live in `src-tauri/src/commands/field_calibration.rs`.
 
-Calibration commands live in `src-tauri/src/commands/field_calibration.rs`
-and back the 4-point Konva picker in `src/features/tracking-ai`.
+| Command                              | Purpose                                                                                     |
+| ------------------------------------ | ------------------------------------------------------------------------------------------- |
+| `saveCalibrationFromCorrespondences` | The only save path: N-point DLT from picked pixel↔field pairs, gated as below               |
+| `loadCalibration`                    | Load the keyframe at `(projectId, videoId, timeMs)`                                         |
+| `calibrationAtTime`                  | The pose at an arbitrary time: dense track + manual deltas, else keyframe interpolation     |
+| `calibrationTrackSeries`             | The same answer for a whole clip, so the overlay interpolates locally with no per-frame IPC |
+| `listCalibrationKeyframes`           | The sparse keyframes, dense `auto_track` rows excluded                                      |
+| `deleteCalibrationKeyframe`          | Remove one keyframe, leaving any dense track sample at that time in place                   |
+| `listCalibrationReviewSpans`         | Stretches worth a human look: gaps and low-confidence runs                                  |
+| `verifyCalibrationWithFrame`         | Project bbox bottom-centers through `homography` and count inside the field                 |
 
-| Command                       | Purpose                                                                     |
-| ----------------------------- | --------------------------------------------------------------------------- |
-| `validateCalibrationGeometry` | Pure check: convexity, aspect 1.2–2.5, inner angle ≥30°                     |
-| `saveCalibration`             | Solve DLT homography, upsert `video_calibrations` row                       |
-| `loadCalibration`             | Load by `(projectId, videoId, segmentIdx)`                                  |
-| `verifyCalibrationWithFrame`  | Project bbox bottom-centers through `homography` and count inside the field |
+Storage lives in the SQLite table `video_calibrations`
+(`src-tauri/src/db/sqlite.rs`): created at migration **v14**, re-keyed by
+`time_ms` at **v16** (time-keyed keyframes, for moving broadcast cameras), then
+`correspondences_json` at **v17**, `confidence` at **v18** and `source` at
+**v19**. `homography` is pixel→field (m); the inverse is stored alongside and is
+field→pixel. Four-corner saves use an 8×8 LU decomposition via `nalgebra`;
+N-point saves use the Hartley-normalised DLT (`models/calibration.rs`).
 
-Storage lives in SQLite table `video_calibrations` (migration v14). The
-homography is solved with an 8×8 LU decomposition via `nalgebra`; the inverse
-is stored alongside. `homography` is pixel→field (m); the inverse is
-field→pixel.
+#### What a save has to pass
+
+`saveCalibrationFromCorrespondences` refuses a calibration that is degenerate in
+any of three ways, so a broken pose never reaches the overlay, the burn-in
+export or the tracker's ROI polygon:
+
+1. **Collinear references.** If the pixel set or the field set lies on one line
+   the points cannot determine a homography. This has to be caught on the input
+   — the collapsed matrix the solver returns satisfies every one of those points
+   exactly, so no later check would notice.
+2. **A matrix that does not fit its own points.** The median distance between
+   each reference's field position and where the solved homography puts it must
+   stay under `MAX_REFERENCE_RESIDUAL_M` (10 m). A correspondence order that
+   folds the pitch over itself leaves `solve_homography_n` with no solution of
+   the form it looks for — its inhomogeneous DLT pins `h22 = 1` — and it returns
+   a collapsed matrix that is finite, convex once reprojected, and measured 34 m
+   out. Good poses measure 0 m, so the bound is deliberately loose.
+3. **A folded outline.** The four FIFA corners reprojected through the inverse
+   must form a simple, finite quadrilateral.
+
+What the gate deliberately does **not** check is where those corners land. A
+moving broadcast camera puts them thousands of pixels outside the frame;
+measured over such poses the outline's bounding-box aspect ratio runs 5.4–20.0
+and its smallest interior angle 4–23°. The old 1.2–2.5 and ≥30° bounds — tuned
+for a four-corner picker in which every corner was on screen — rejected all of
+them, and retired with that picker.
+
+#### Track coverage
+
+A row with `source = 'auto_track'` is one sample of the dense per-frame track.
+`track_corners_at` is the single place that decides whether the track covers a
+given time: a centred 120 ms triangular average, else a bracketing pair within
+`MAX_TRACK_GAP_MS`, else the nearest sample within that same cap — and `None`
+beyond it, which sends the caller to the sparse keyframe path. Every reader
+(`calibrationAtTime`, `calibrationTrackSeries`, the smoothing pass) goes through
+it, so a partial track — a cancelled Auto map, say — can no longer answer for
+parts of the clip it never measured.
 
 AI inference (detection, tracking, calibration, scene cuts) runs **in-process**
 in the `inference` module — there is no Python sidecar. Job runners publish

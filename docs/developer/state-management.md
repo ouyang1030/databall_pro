@@ -63,10 +63,10 @@ const [windowWidth, setWindowWidth] = useState(window.innerWidth)
 
 ## Where a Store Lives
 
-| Used by               | Path                                          |
-| --------------------- | --------------------------------------------- |
-| More than one feature | `src/shared/stores/<name>Store.ts`            |
-| Exactly one feature   | `src/features/<feature>/store/<name>Store.ts` |
+| Used by               | Path                                           |
+| --------------------- | ---------------------------------------------- |
+| More than one feature | `src/shared/stores/<name>Store.ts`             |
+| Exactly one feature   | `src/features/<feature>/stores/<name>Store.ts` |
 
 There is no third place. `src/store/` used to be one — it held `ui-store.ts`
 and `live-store.ts` while seven equally cross-cutting stores sat in

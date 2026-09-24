@@ -1,5 +1,4 @@
-//! Pitch-keypoint auto-calibration — port of the ML half of the sidecar's
-//! `auto_calibrate_tvcalib.py`.
+//! Pitch-keypoint auto-calibration — the ML half of the calibration ladder.
 //!
 //! Model contract (`pitch_keypoints.onnx`, see
 //! `resources/models/PITCH_KEYPOINTS_MODEL_CARD.md`):
@@ -14,22 +13,26 @@
 //! field-meter) correspondences → deterministic RANSAC homography → FIFA
 //! corner reprojection + confidence gating.
 //!
-//! **Boundary note:** the Python pipeline follows this fit with a chamfer
-//! line/circle refinement (`refine_seed_against_lines`) that snaps the pose
-//! onto the painted markings — that step needs a Powell optimizer and stays in
-//! Python until a later phase. Consequently this native fit corresponds to the
-//! Python "tvcalib-keypoints" (raw) path, including its narrow-spread
-//! confidence down-weighting; the refine-rescued acceptance branch (3 inliers
-//! on a center-circle view) is intentionally NOT ported, because without the
-//! refine there is nothing to rescue the ill-conditioned fit.
+//! **Boundary note:** this module is the raw keypoint fit only, including its
+//! narrow-spread confidence down-weighting. The chamfer refine that snaps the
+//! pose onto the painted markings, and the rescues that follow it, live in
+//! [`super::field_calib`], which is what production calls.
 
 use std::sync::Arc;
 
 use super::backend::LoadedModel;
 use super::field_calib::chamfer;
 use super::frame::BgrFrame;
-use super::geometry::{apply_homography, order_quad, ransac_homography, Quad};
+use super::geometry::{pose_quad, ransac_homography, Quad};
 use super::{InferenceError, InferenceResult};
+
+// FIFA pitch dimensions in meters — shared with the line template, so the
+// atlas and the chamfer fit can never describe two different pitches.
+use super::field_calib::chamfer::{
+    CENTER_CIRCLE as CC, FIELD_L as L, FIELD_W as W, GA_DEPTH, GA_HALF, PA_DEPTH, PA_HALF, PEN_SPOT,
+};
+
+pub use super::field_calib::chamfer::FIFA_CORNERS;
 
 pub const INPUT_W: usize = 960;
 pub const INPUT_H: usize = 540;
@@ -56,25 +59,13 @@ const SUBPIXEL_RADIUS: usize = 2;
 /// confidence is scaled down proportionally.
 pub(crate) const MIN_SPREAD_FRAC: f64 = 0.06;
 
-/// FIFA pitch dimensions in meters.
-const L: f64 = 105.0;
-const W: f64 = 68.0;
-const PA_DEPTH: f64 = 16.5;
-const PA_HALF: f64 = 20.16;
-const GA_DEPTH: f64 = 5.5;
-const GA_HALF: f64 = 9.16;
-const PEN_SPOT: f64 = 11.0;
-const CC: f64 = 9.15; // center-circle / penalty-arc radius
-
-pub const FIFA_CORNERS: Quad = [[0.0, 0.0], [L, 0.0], [L, W], [0.0, W]];
-
 pub const NUM_KEYPOINTS: usize = 41;
 
 /// Canonical pitch-keypoint atlas (meters on a 105×68 pitch).
 ///
 /// CHANNEL ORDER IS THE CONTRACT: the trained model emits heatmaps in exactly
-/// this order. Mirrors the Python `PITCH_KEYPOINTS` and the frontend
-/// `FIELD_REFERENCES` atlas — all three must stay in sync.
+/// this order. Mirrors the frontend `FIELD_REFERENCES` atlas — the two must
+/// stay in sync.
 pub fn pitch_keypoints() -> &'static [(&'static str, f64, f64); NUM_KEYPOINTS] {
     static ATLAS: std::sync::OnceLock<[(&'static str, f64, f64); NUM_KEYPOINTS]> =
         std::sync::OnceLock::new();
@@ -220,9 +211,8 @@ impl PitchKeypointModel {
         ))
     }
 
-    /// The pre-RANSAC stage on its own: forward pass + peak-pick. Exposed so
-    /// diagnostics (e.g. the A/B parity harness `tools/ab_native_parity.py`)
-    /// can compare intermediate keypoints, not just the final fit.
+    /// The pre-RANSAC stage on its own: forward pass + peak-pick at the
+    /// normal threshold.
     pub fn detect_keypoints(&self, frame: &BgrFrame) -> InferenceResult<Vec<DetectedKeypoint>> {
         self.detect_keypoints_down_to(frame, KP_PEAK_THRESHOLD)
     }
@@ -243,16 +233,24 @@ impl PitchKeypointModel {
             InferenceError::ModelContract("pitch keypoint model produced no outputs".into())
         })?;
 
-        // Accept [1, K, h, w] or [K, h, w].
+        // Accept [1, K, h, w] or [K, h, w], every dimension concrete and the
+        // buffer exactly that size: the decode below slices it by plane.
         let dims: Vec<usize> = heatmaps.shape.iter().map(|&d| d.max(0) as usize).collect();
         let (k, hm_h, hm_w) = match dims.as_slice() {
-            [1, k, h, w] | [k, h, w] => (*k, *h, *w),
+            [1, k, h, w] | [k, h, w] if *h > 0 && *w > 0 => (*k, *h, *w),
             other => {
                 return Err(InferenceError::ModelContract(format!(
                     "unexpected heatmap shape {other:?}"
                 )))
             }
         };
+        if heatmaps.data.len() != k * hm_h * hm_w {
+            return Err(InferenceError::ModelContract(format!(
+                "heatmap buffer holds {} values, shape {dims:?} needs {}",
+                heatmaps.data.len(),
+                k * hm_h * hm_w
+            )));
+        }
 
         let data: Vec<f32>;
         let (channels, plane_data) = if k == 35 {
@@ -314,11 +312,10 @@ fn extract_keypoints(
     let mut out = Vec::new();
     for ch in 0..channels.min(NUM_KEYPOINTS) {
         let hm = &heatmaps[ch * plane..(ch + 1) * plane];
-        let (peak_idx, peak_val) = hm
-            .iter()
-            .enumerate()
-            .max_by(|a, b| a.1.total_cmp(b.1))
-            .expect("heatmap plane is non-empty");
+        let Some((peak_idx, peak_val)) = hm.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1))
+        else {
+            continue;
+        };
         if *peak_val < threshold {
             continue;
         }
@@ -431,11 +428,7 @@ fn fit_from_keypoints(
         return None;
     }
 
-    let mut quad = [[0.0f64; 2]; 4];
-    for (corner, out) in FIFA_CORNERS.iter().zip(quad.iter_mut()) {
-        *out = apply_homography(&fit.homography, *corner)?;
-    }
-    let quad = order_quad(&quad);
+    let quad = pose_quad(&fit.homography, &FIFA_CORNERS)?;
     // A homography through clustered keypoints can put the pitch thousands of
     // px away; the same refusal as the ladder's raw path.
     if !chamfer::shows_pitch(&quad, src_w as usize, src_h as usize) {
@@ -499,7 +492,7 @@ pub(crate) fn minor_axis_spread_frac(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::inference::geometry::apply_homography;
+    use crate::inference::geometry::{apply_homography, order_quad};
     use crate::models::calibration::solve_homography;
 
     /// The scorer both calibration strategies now share.

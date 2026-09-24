@@ -34,10 +34,7 @@
 use nalgebra::{DMatrix, Matrix3, Vector3};
 
 use super::super::pitch_keypoints::DetectedKeypoint;
-use super::chamfer::{FieldMasks, FIELD_L, FIELD_W};
-
-/// Centre-circle radius (m) — the FIFA value `chamfer` draws with.
-const CIRCLE_R: f64 = 9.15;
+use super::chamfer::{FieldMasks, CENTER_CIRCLE as CIRCLE_R, FIELD_L, FIELD_W};
 /// Pixels considered "on" the current ellipse when refitting, per pass.
 const FIT_BANDS: [f64; 3] = [14.0, 8.0, 5.0];
 /// White pixels are only taken this far from the estimated circle centre, in
@@ -538,9 +535,10 @@ fn vanishing_position(field_y: f64, pixel: [f64; 2], p1: [f64; 2], p2: [f64; 2])
     v.is_finite().then_some(v)
 }
 
-/// An ellipse can only be the centre circle if it sits where the keypoints say
-/// and is roughly the size they imply — the fit is otherwise free to run off
-/// along a touchline.
+/// An ellipse can only be the centre circle if its centre sits within `r0` of
+/// where the keypoints put it — the fit is otherwise free to run off along a
+/// touchline. Size is not checked here; the line fit that ranks the candidates
+/// is what refuses a wrong-sized circle.
 fn plausible_circle(conic: &Conic, centre: [f64; 2], r0: f64) -> bool {
     let Some(own) = conic.centre() else {
         return false;

@@ -80,6 +80,28 @@ describe('animationExport utility', () => {
   })
 
   describe('writePitchAnimationFrames', () => {
+    it('waits for an asynchronous tracking frame before writing the PNG', async () => {
+      let resolveFrame!: (canvas: HTMLCanvasElement) => void
+      const renderFrame = vi.fn(
+        () =>
+          new Promise<HTMLCanvasElement>(resolve => {
+            resolveFrame = resolve
+          })
+      )
+      const writing = writePitchAnimationFrames(renderFrame, {
+        frameDir: '/mock/appdata/pitch-animation/wait',
+        currentTime: 5,
+        maxDuration: 20,
+        beforeSec: 0,
+        afterSec: 0.1,
+        fps: 10,
+      })
+      await vi.waitFor(() => expect(renderFrame).toHaveBeenCalledTimes(1))
+      expect(writeFile).not.toHaveBeenCalled()
+      resolveFrame(makeCanvas())
+      await writing
+      expect(writeFile).toHaveBeenCalledTimes(1)
+    })
     it('writes one fixed-size PNG at a time and reports progress', async () => {
       const renderFrame = vi.fn(() => makeCanvas())
       const onProgress = vi.fn()
@@ -124,7 +146,7 @@ describe('animationExport utility', () => {
       ).rejects.toBeInstanceOf(PitchAnimationCancelledError)
 
       expect(renderFrame).toHaveBeenCalledTimes(3)
-      expect(writeFile).toHaveBeenCalledTimes(3)
+      expect(writeFile).toHaveBeenCalledTimes(2)
     })
 
     it('does not render at all when the signal is already aborted', async () => {

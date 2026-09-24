@@ -8,7 +8,7 @@
 //! every seed / caller — the Python code recomputed them per call.
 
 use super::super::frame::BgrFrame;
-use super::super::geometry::{apply_homography, order_quad, Quad};
+use super::super::geometry::{apply_homography, canonical_pose, order_quad, pose_quad, Quad};
 use super::mask::{
     bgr_to_gray, bgr_to_hsv, close_disk, dilate_disk, distance_transform, hsv_in_range,
     largest_component_filled, open_disk, otsu_binarize, tophat_disk, GrayImage,
@@ -17,15 +17,17 @@ use super::powell::{minimize, PowellOptions};
 use super::CalibrationPolicy;
 use crate::models::calibration::solve_homography;
 
-// ─── FIFA pitch model (meters) — keep in sync with pitch_keypoints.rs ───────
+// ─── FIFA pitch model (meters) — the one definition; the keypoint atlas and
+// the circle construction read it from here ──────────────────────────────────
 pub const FIELD_L: f64 = 105.0;
 pub const FIELD_W: f64 = 68.0;
-const PA_DEPTH: f64 = 16.5;
-const PA_HALF: f64 = 20.16;
-const GA_DEPTH: f64 = 5.5;
-const GA_HALF: f64 = 9.16;
-const PEN_SPOT: f64 = 11.0;
-const CENTER_CIRCLE: f64 = 9.15;
+pub(crate) const PA_DEPTH: f64 = 16.5;
+pub(crate) const PA_HALF: f64 = 20.16;
+pub(crate) const GA_DEPTH: f64 = 5.5;
+pub(crate) const GA_HALF: f64 = 9.16;
+pub(crate) const PEN_SPOT: f64 = 11.0;
+/// Centre-circle and penalty-arc radius.
+pub(crate) const CENTER_CIRCLE: f64 = 9.15;
 
 pub const FIFA_CORNERS: Quad = [
     [0.0, 0.0],
@@ -520,7 +522,7 @@ fn collapsed(masks: &FieldMasks, seed: &Quad, refined: &Quad) -> bool {
     if extent <= 0.0 {
         return true;
     }
-    let drift = order_quad(seed)
+    let drift = seed
         .iter()
         .zip(refined.iter())
         .map(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1]))
@@ -530,9 +532,14 @@ fn collapsed(masks: &FieldMasks, seed: &Quad, refined: &Quad) -> bool {
 
 /// Powell-refine one seed against the chamfer field; returns
 /// `(inlier_ratio, refined_quad)`. A result that collapsed away from the seed
-/// (see [`collapsed`]) scores `0.0`, which every caller's acceptance refuses —
-/// the guard holds wherever the refine is used, independently of the frame
-/// tracker's own jump check.
+/// (see [`collapsed`]) or is no longer a pose of the whole pitch in front of
+/// the camera (see [`canonical_pose`]) scores `0.0`, which every caller's
+/// acceptance refuses — the guard holds wherever the refine is used,
+/// independently of the frame tracker's own jump check.
+///
+/// The optimiser moves each corner in place, so the result keeps the seed's
+/// corner labelling; it is never re-sorted by screen position, which would
+/// hand back a different pose from the one that scored.
 pub fn refine(masks: &FieldMasks, seed: &Quad) -> (f64, Quad) {
     let x0: Vec<f64> = seed.iter().flatten().copied().collect();
     let mut cost = |params: &[f64]| chamfer_cost(masks, params);
@@ -545,16 +552,20 @@ pub fn refine(masks: &FieldMasks, seed: &Quad) -> (f64, Quad) {
             max_iter: MAX_REFINE_ITERS,
         },
     );
-    let quad = order_quad(&[
+    let quad: Quad = [
         [result.x[0], result.x[1]],
         [result.x[2], result.x[3]],
         [result.x[4], result.x[5]],
         [result.x[6], result.x[7]],
-    ]);
+    ];
     if collapsed(masks, seed, &quad) {
         log::debug!("chamfer refine collapsed away from its seed; refused");
         return (0.0, quad);
     }
+    let Some(quad) = canonical_pose(&quad) else {
+        log::debug!("chamfer refine folded the pitch behind the camera; refused");
+        return (0.0, quad);
+    };
     (inlier_ratio(masks, &quad), quad)
 }
 
@@ -562,8 +573,7 @@ pub fn refine(masks: &FieldMasks, seed: &Quad) -> (f64, Quad) {
 /// geometry gate) — the partial-view / center-circle companion used by the
 /// keypoint path and by the field tracker's jump verification.
 pub fn refine_seed_against_lines(masks: &FieldMasks, seed: &Quad) -> Option<(Quad, f64)> {
-    let ordered = order_quad(seed);
-    let (ratio, quad) = refine(masks, &ordered);
+    let (ratio, quad) = refine(masks, &canonical_pose(seed)?);
     if ratio < ACCEPT_INLIER_RATIO {
         return None;
     }
@@ -572,11 +582,12 @@ pub fn refine_seed_against_lines(masks: &FieldMasks, seed: &Quad) -> Option<(Qua
 
 /// Build the multi-hypothesis seed list: the caller's seed (if any), plus the
 /// green ROI's min-area rectangle mapped through every pitch-sub-rectangle
-/// hypothesis × 4 corner rotations (covers end-on framings).
+/// hypothesis × 4 corner rotations. The quarter turns are the end-on framings;
+/// the half turns are the same pose relabelled and fold into their twin.
 pub fn candidate_seeds(masks: &FieldMasks, seed: Option<&Quad>) -> Vec<Quad> {
     let mut seeds: Vec<Quad> = Vec::new();
-    if let Some(s) = seed {
-        seeds.push(order_quad(s));
+    if let Some(s) = seed.and_then(canonical_pose) {
+        seeds.push(s);
     }
     let Some(roi_quad) = green_min_area_rect(&masks.green) else {
         return seeds;
@@ -592,19 +603,16 @@ pub fn candidate_seeds(masks: &FieldMasks, seed: Option<&Quad>) -> Vec<Quad> {
             let Ok(h_sub) = solve_homography(sub, roi) else {
                 continue;
             };
-            let mut full = [[0.0f64; 2]; 4];
-            let mut valid = true;
-            for (out, corner) in full.iter_mut().zip(FIFA_CORNERS.iter()) {
-                match apply_homography(&h_sub, *corner) {
-                    Some(p) => *out = p,
-                    None => {
-                        valid = false;
-                        break;
-                    }
-                }
-            }
-            if valid {
-                seeds.push(order_quad(&full));
+            let Some(full) = pose_quad(&h_sub, &FIFA_CORNERS) else {
+                continue;
+            };
+            let same = |other: &Quad| {
+                full.iter()
+                    .zip(other.iter())
+                    .all(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1]) < 1.0)
+            };
+            if !seeds.iter().any(same) {
+                seeds.push(full);
             }
         }
     }
@@ -1235,8 +1243,11 @@ mod tests {
         };
         let caller: Quad = [[1.0, 1.0], [99.0, 1.0], [99.0, 59.0], [1.0, 59.0]];
         let seeds = candidate_seeds(&masks, Some(&caller));
-        assert_eq!(seeds[0], order_quad(&caller));
-        // 6 hypotheses × 4 rotations, minus any degenerate solves.
-        assert!(seeds.len() > 12, "got {} seeds", seeds.len());
+        assert_eq!(seeds[0], caller);
+        // 6 hypotheses × {side-on, end-on}: the half turns are the same poses.
+        assert!(seeds.len() > 6, "got {} seeds", seeds.len());
+        for (i, a) in seeds.iter().enumerate() {
+            assert!(!seeds[i + 1..].contains(a), "seed {i} repeated");
+        }
     }
 }

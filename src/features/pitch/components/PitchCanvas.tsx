@@ -15,8 +15,8 @@ import {
   PITCH_LENGTH_WITH_PADDING,
 } from '../utils/coordinates'
 import type { InterpolatedPlayer } from '@/features/sync/utils/interpolation'
-import type { TeamSide } from '@/shared/types/tracking'
 import { computeConvexHull, computePolygonArea } from '../utils/convexHull'
+import { isGoalkeeper } from '../utils/goalkeeper'
 import { computeVoronoi, type VoronoiInputPlayer } from '../utils/voronoi'
 import { assignPlayersToLines, isFrameDead } from '../utils/formation'
 import {
@@ -39,6 +39,12 @@ import {
   type PitchPalette,
 } from '../pitchPalette'
 import { injectPngDpi } from '../utils/pngDpi'
+import { useTranslation } from 'react-i18next'
+import {
+  pitchAreaComparisonText,
+  pitchLengthText,
+  pitchWidthText,
+} from '../utils/metricLabels'
 import {
   getStageExportPixelRatio,
   PITCH_EXPORT_HEIGHT,
@@ -47,16 +53,6 @@ import {
 
 /** DPI the copied still image declares and is actually rendered at. */
 const PITCH_IMAGE_DPI = 300
-
-/**
- * Player ids datasets conventionally give the goalkeeper, per side, for
- * datasets that carry no explicit GK id. Consulted only after the store's
- * configured GK id and the `_gk` suffix miss.
- */
-const GK_ID_FALLBACKS: Record<TeamSide, readonly string[]> = {
-  home: ['home_1', 'Home_1', 'home_01', 'Home_01'],
-  away: ['away_1', 'Away_1', 'away_01', 'Away_01'],
-}
 
 /**
  * Fill for a player the dataset never attributed to a side. Deliberately not
@@ -85,6 +81,7 @@ interface PitchCanvasProps {
 export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
   function PitchCanvas({ appearance = DEFAULT_PITCH_APPEARANCE }, ref) {
     useRenderCounter('PitchCanvas')
+    const { i18n: activeI18n } = useTranslation()
     const containerRef = useRef<HTMLDivElement>(null)
     const layerRef = useRef<Konva.Layer>(null)
     const updateFrameRef = useRef<((overrideTime?: number) => void) | null>(
@@ -172,12 +169,7 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
       restoreLiveFrame: (targetTime: number) => {
         const stage = layerRef.current?.getStage()
         animationRef.current?.start()
-        historyQueueRef.current = []
-        markingStateRef.current = createInitialMarkingState()
-        lastMarkingFrameIdRef.current = null
-        lastMarkingResultRef.current = null
-        lastFormationTimeRef.current = -Infinity
-        lastRenderTimeRef.current = -1
+        invalidateFastPath()
         updateFrameRef.current?.(targetTime)
         stage?.draw()
       },
@@ -185,6 +177,7 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
     const [dimensions, setDimensions] = useState({ width: 400, height: 260 })
     const showTeamCenter = useTrackingStore(state => state.showTeamCenter)
     const providerAnalysis = useTrackingStore(state => state.providerAnalysis)
+    const residentFrames = useTrackingStore(state => state.frames)
     const appearanceRef = useRef(appearance)
     const jerseyLookupRef = useRef(buildPitchJerseyLookup(providerAnalysis))
 
@@ -221,6 +214,34 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
     const lastMarkingFrameIdRef = useRef<number | null>(null)
     const lastMarkingResultRef = useRef<MarkingResult | null>(null)
 
+    /**
+     * Drop everything the paused fast path uses to decide "nothing changed".
+     *
+     * `updateFrame` returns immediately when the playhead and the overlay
+     * toggles all match the previous tick — which is what keeps a paused pitch
+     * at 0% CPU. A paused video produces no new playhead time, so anything else
+     * that changes what a frame should look like (the canvas being resized and
+     * its nodes destroyed, a new provider, a late-arriving data window,
+     * appearance, language) has to say so here, or the guard holds and the
+     * overlay silently stops matching its inputs. Cheap: the next tick just
+     * does one full redraw.
+     */
+    const invalidateFastPath = () => {
+      lastRenderTimeRef.current = -1
+      lastFlippedRef.current = null
+      lastShowTrailsRef.current = null
+      lastShowVoronoiRef.current = null
+      lastShowConvexHullRef.current = null
+      lastShowMarkingRef.current = null
+      lastShowFormationRef.current = null
+      lastShowTeamCenterRef.current = null
+      historyQueueRef.current = []
+      markingStateRef.current = createInitialMarkingState()
+      lastMarkingFrameIdRef.current = null
+      lastMarkingResultRef.current = null
+      lastFormationTimeRef.current = -Infinity
+    }
+
     // Responsive sizing with ResizeObserver
     useEffect(() => {
       if (!containerRef.current) return
@@ -254,9 +275,9 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
       if (layerRef.current) {
         layerRef.current.destroyChildren()
         nodesRef.current.clear()
-        markingStateRef.current = createInitialMarkingState()
-        lastMarkingFrameIdRef.current = null
-        lastMarkingResultRef.current = null
+        // Every node this effect's guard would have skipped redrawing is gone,
+        // so the next tick has to do the full pass — see `invalidateFastPath`.
+        invalidateFastPath()
       }
 
       // `overrideTime` renders a specific instant instead of the playhead, for
@@ -316,70 +337,71 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
 
         const frame = store.getFrameAtTime(currentTime)
 
-        let markingResult = null
-        if (showMarking && frame) {
-          // Only re-run classification when the underlying data frame advances;
-          // reuse the cached result on intervening render frames.
-          if (frame.frameId !== lastMarkingFrameIdRef.current) {
-            const { result, nextState } = measure('marking', () =>
-              computeMarking(
-                frame,
-                markingStateRef.current,
-                frame.ball,
-                store.homeGkId,
-                store.awayGkId
-              )
-            )
-            markingStateRef.current = nextState
-            lastMarkingFrameIdRef.current = frame.frameId
-            lastMarkingResultRef.current = result
-          }
-          markingResult = lastMarkingResultRef.current
-        }
-
-        // Out-of-play frames are non-tactical. We still skip formation *detection*
-        // while dead, but the overlay fades out/in (shared dead-ball ramp) rather
-        // than hard-cutting — matching the marking network.
-        const ballDead = frame ? isFrameDead(frame) : false
-        const deadBallOpacity =
-          frame && (showMarking || store.showFormation)
-            ? computeDeadBallOpacity(store.frames, frame)
-            : 1.0
-
-        // Re-detect the formation over a sliding window as the playhead advances
-        // (or jumps on a scrub), so the label and lines track the current phase.
-        // Throttled by playhead delta and deferred off the RAF frame.
-        if (
-          overrideTime === undefined &&
-          store.showFormation &&
-          store.formationWindowSec > 0 &&
-          !ballDead
-        ) {
-          if (Math.abs(currentTime - lastFormationTimeRef.current) > 2) {
-            lastFormationTimeRef.current = currentTime
-            setTimeout(
-              () => useTrackingStore.getState().recomputeFormation(),
-              0
-            )
-          }
-        }
-
-        const layer = layerRef.current
-        if (!layer || !frame) {
-          return
-        }
-
-        // Debug log (throttled)
-        if (Math.random() < 0.01) {
-          console.log('PitchCanvas Frame:', {
-            t: currentTime,
-            ft: frame.timestamp,
-            players: frame.players.length,
-            nodes: nodesRef.current.size,
-          })
-        }
-
+        // Inside the error boundary: `computeMarking` and
+        // `computeDeadBallOpacity` read loose provider attributes off the
+        // frame, and anything thrown here would otherwise escape into
+        // Konva's global animation loop and stop every overlay in the window.
         try {
+          let markingResult = null
+          if (showMarking && frame) {
+            // Only re-run classification when the underlying data frame advances;
+            // reuse the cached result on intervening render frames.
+            if (frame.frameId !== lastMarkingFrameIdRef.current) {
+              const { result, nextState } = measure('marking', () =>
+                computeMarking(
+                  frame,
+                  markingStateRef.current,
+                  frame.ball,
+                  store.homeGkId,
+                  store.awayGkId
+                )
+              )
+              markingStateRef.current = nextState
+              lastMarkingFrameIdRef.current = frame.frameId
+              lastMarkingResultRef.current = result
+            }
+            markingResult = lastMarkingResultRef.current
+          }
+
+          // Out-of-play frames are non-tactical. We still skip formation *detection*
+          // while dead, but the overlay fades out/in (shared dead-ball ramp) rather
+          // than hard-cutting — matching the marking network.
+          const ballDead = frame ? isFrameDead(frame) : false
+          const deadBallOpacity =
+            frame && (showMarking || store.showFormation)
+              ? computeDeadBallOpacity(store.frames, frame)
+              : 1.0
+
+          // Re-detect the formation over a sliding window as the playhead advances
+          // (or jumps on a scrub), so the label and lines track the current phase.
+          // Throttled by playhead delta and deferred off the RAF frame.
+          if (
+            overrideTime === undefined &&
+            store.showFormation &&
+            store.formationWindowSec > 0 &&
+            !ballDead
+          ) {
+            if (Math.abs(currentTime - lastFormationTimeRef.current) > 2) {
+              lastFormationTimeRef.current = currentTime
+              setTimeout(
+                () => useTrackingStore.getState().recomputeFormation(),
+                0
+              )
+            }
+          }
+
+          const layer = layerRef.current
+          if (!layer || !frame) {
+            // Seeking into an unloaded window must not leave the previous
+            // playhead's players on the pitch (or in an exported frame).
+            if (layer) {
+              nodesRef.current.forEach(node => node.visible(false))
+              if (overrideTime !== undefined) layer.draw()
+              else layer.batchDraw()
+            }
+            return
+          }
+
           // 1. Update/Create Players
           const processedIds = new Set<string>()
           // Live (interpolated) projected positions, keyed by `teamId-playerId`,
@@ -497,11 +519,7 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
                 : side === 'away'
                   ? store.awayGkId
                   : null
-            const isGk =
-              side !== null &&
-              (player.playerId === gkId ||
-                player.playerId.toLowerCase().endsWith('_gk') ||
-                GK_ID_FALLBACKS[side].includes(player.playerId))
+            const isGk = isGoalkeeper(player.playerId, side, gkId)
 
             if (!isGk && side !== null) {
               const ptProjected = pt
@@ -838,11 +856,10 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
             showConvexHull &&
             (homePointsRaw.length >= 3 || awayPointsRaw.length >= 3)
           ) {
-            const homeAreaStr =
-              homePointsRaw.length >= 3 ? `${homeArea.toFixed(1)} m²` : 'N/A'
-            const awayAreaStr =
-              awayPointsRaw.length >= 3 ? `${awayArea.toFixed(1)} m²` : 'N/A'
-            const text = `Home: ${homeAreaStr}   |   Away: ${awayAreaStr}`
+            const text = pitchAreaComparisonText(
+              homePointsRaw.length >= 3 ? homeArea : null,
+              awayPointsRaw.length >= 3 ? awayArea : null
+            )
             const textY = (PADDING_METERS / 2) * ppm - 6
 
             if (!areaTextNode) {
@@ -999,7 +1016,7 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
               }
               wText.position({ x: wTextX, y: wTextY })
               wText.width(100)
-              wText.text(`W: ${W_meters.toFixed(1)}m`)
+              wText.text(pitchWidthText(W_meters))
               wText.fontSize(fontSize)
               wText.visible(true)
               wText.moveToBottom()
@@ -1053,7 +1070,7 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
               }
               lText.position({ x: lTextX, y: lTextY })
               lText.width(100)
-              lText.text(`L: ${L_meters.toFixed(1)}m`)
+              lText.text(pitchLengthText(L_meters))
               lText.fontSize(fontSize)
               lText.visible(true)
               lText.moveToBottom()
@@ -1504,9 +1521,8 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
 
           // Export renders directly into a detached canvas below, so scheduling
           // a live-layer repaint for every generated frame is unnecessary.
-          if (layer && overrideTime === undefined) {
-            layer.batchDraw()
-          }
+          if (overrideTime === undefined) layer.batchDraw()
+          else layer.draw()
         } catch (err) {
           console.error('PitchCanvas Update Error:', err)
         }
@@ -1533,9 +1549,21 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
       jerseyLookupRef.current = buildPitchJerseyLookup(providerAnalysis)
       // Provider replacement can happen while playback is paused. Invalidate
       // the fast-path guard and refresh the existing imperative marker nodes.
-      lastRenderTimeRef.current = -1
+      invalidateFastPath()
       updateFrameRef.current?.()
     }, [providerAnalysis])
+
+    useEffect(() => {
+      // A paused video has no new playhead time to break the fast-path guard.
+      // Once its asynchronously loaded window arrives, draw that time again.
+      invalidateFastPath()
+      updateFrameRef.current?.()
+    }, [residentFrames])
+
+    useEffect(() => {
+      invalidateFastPath()
+      updateFrameRef.current?.()
+    }, [activeI18n.resolvedLanguage])
 
     useEffect(() => {
       appearanceRef.current = appearance
@@ -1550,6 +1578,11 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
         }
       }
       layerRef.current?.batchDraw()
+      // The team-center markers are patched above, but the player stroke colour
+      // (`isGrass ? undefined : 'white'`) is only applied inside `updateFrame` —
+      // which the guard would skip while paused.
+      invalidateFastPath()
+      updateFrameRef.current?.()
     }, [appearance])
 
     useEffect(() => {

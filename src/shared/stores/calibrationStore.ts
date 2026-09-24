@@ -127,6 +127,12 @@ export interface CalibrationActions {
   /** Clip changed — reset everything except the new videoId. */
   beginClip: (videoId: string | null) => void
   setStatus: (status: CalibrationStatus) => void
+  /**
+   * A calibration is now resolved. Omitting `confidence` keeps whatever the
+   * pill is already showing — it used to default to 0, so a manual commit
+   * (which has no confidence of its own to report) blanked the number until
+   * the asynchronous recompute put it back.
+   */
   setResolved: (
     calibration: FieldCalibration,
     source: 'auto' | 'manual',
@@ -196,17 +202,17 @@ export const useCalibrationStore = create<
   ...initialState,
   beginClip: videoId => set({ ...initialState, videoId }),
   setStatus: status => set({ status, error: null }),
-  setResolved: (calibration, source, method = '', confidence = 0) =>
-    set({
+  setResolved: (calibration, source, method = '', confidence) =>
+    set(state => ({
       status: source === 'auto' ? 'auto' : 'manual',
       calibration,
       method: source === 'manual' ? 'manual' : method,
-      confidence,
+      confidence: confidence ?? state.confidence,
       error: null,
       // A resolved calibration is now the basis again (e.g. after a manual
       // commit), so the overlay should fall back to it rather than stay hidden.
       manualFromScratch: false,
-    }),
+    })),
   setAwaitingManual: (method = '', confidence = 0) =>
     set({
       status: 'awaiting-manual',

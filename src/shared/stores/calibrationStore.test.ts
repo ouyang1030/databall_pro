@@ -63,6 +63,28 @@ describe('calibrationStore inline editor', () => {
     expect(useCalibrationStore.getState().workingPoints).toEqual({})
   })
 
+  it('setResolved keeps the confidence when the caller has none to report', () => {
+    const s = useCalibrationStore.getState()
+    const calibration = {
+      id: 'c1',
+    } as unknown as Parameters<typeof s.setResolved>[0]
+
+    s.setResolved(calibration, 'auto', 'native', 0.82)
+    expect(useCalibrationStore.getState().confidence).toBeCloseTo(0.82)
+
+    // A manual commit has no confidence of its own. It used to default to 0,
+    // blanking the pill until the asynchronous recompute put the number back.
+    s.setResolved(calibration, 'manual')
+    const after = useCalibrationStore.getState()
+    expect(after.confidence).toBeCloseTo(0.82)
+    expect(after.status).toBe('manual')
+    expect(after.method).toBe('manual')
+
+    // An explicit value still wins, including an explicit zero.
+    s.setResolved(calibration, 'auto', 'cached', 0)
+    expect(useCalibrationStore.getState().confidence).toBe(0)
+  })
+
   it('toggleExpanded flips the panel-width flag', () => {
     expect(useCalibrationStore.getState().expanded).toBe(false)
     useCalibrationStore.getState().toggleExpanded()

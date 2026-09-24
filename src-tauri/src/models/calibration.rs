@@ -337,6 +337,93 @@ mod tests {
         assert!(matches!(result, Err(CalibrationError::Singular)));
     }
 
+    /// Why the read paths keep the 4-point LU solver.
+    ///
+    /// `normalize_points` warns that a broadcast pan pushes reference points to
+    /// x ≈ −5000 / +8000 and that an unnormalized design matrix then "swings the
+    /// whole homography" when one point moves. That is a least-squares problem:
+    /// it applies to the N-point path, which is why that path is normalized.
+    ///
+    /// With exactly four correspondences the system is square and exactly
+    /// determined — there is no residual for normalization to redistribute, so
+    /// both solvers land on the same answer. Measured over quads from tactical
+    /// (all corners on screen) to extreme (corners at x = −18000 / +31000):
+    /// round-trip error stays at 1e-13..1e-11 px for both, and a 1 px drag of
+    /// one corner moves the far goal mouth by an identical amount to six
+    /// decimals. Switching the read paths to the normalized DLT would cost a
+    /// little accuracy and buy nothing.
+    #[test]
+    fn four_point_solvers_agree_even_on_extreme_broadcast_quads() {
+        let apply = |h: &[f64; 9], p: [f64; 2]| {
+            let w = h[6] * p[0] + h[7] * p[1] + h[8];
+            [
+                (h[0] * p[0] + h[1] * p[1] + h[2]) / w,
+                (h[3] * p[0] + h[4] * p[1] + h[5]) / w,
+            ]
+        };
+        let quads = [
+            [
+                [100.0, 80.0],
+                [1820.0, 80.0],
+                [1820.0, 1000.0],
+                [100.0, 1000.0],
+            ],
+            [
+                [-5000.0, 220.0],
+                [8000.0, 260.0],
+                [9800.0, 1040.0],
+                [-6600.0, 1010.0],
+            ],
+            [
+                [-18000.0, 300.0],
+                [26000.0, 305.0],
+                [31000.0, 1060.0],
+                [-22000.0, 1055.0],
+            ],
+        ];
+        for quad in quads {
+            let pairs: Vec<_> = quad
+                .iter()
+                .zip(FIFA_FIELD_CORNERS.iter())
+                .map(|(p, f)| (*p, *f))
+                .collect();
+            let lu = solve_homography(quad, FIFA_FIELD_CORNERS).unwrap();
+            let dlt = solve_homography_n(&pairs).unwrap();
+
+            // Both reproduce the picked pixels from the field corners.
+            for (solver, h) in [("lu", lu), ("dlt", dlt)] {
+                let inv = invert_3x3(h).unwrap();
+                for i in 0..4 {
+                    let px = apply(&inv, FIFA_FIELD_CORNERS[i]);
+                    let d = ((px[0] - quad[i][0]).powi(2) + (px[1] - quad[i][1]).powi(2)).sqrt();
+                    assert!(d < 1e-6, "{solver} corner {i} round-trip off by {d} px");
+                }
+            }
+
+            // And they react identically to a 1 px hand-drag, which is the
+            // sensitivity the normalization comment is about.
+            let mut nudged = quad;
+            nudged[0][0] += 1.0;
+            let nudged_pairs: Vec<_> = nudged
+                .iter()
+                .zip(FIFA_FIELD_CORNERS.iter())
+                .map(|(p, f)| (*p, *f))
+                .collect();
+            let probe = [52.5, 0.0]; // far goal mouth, not the centroid
+            let moved = |before: [f64; 9], after: [f64; 9]| {
+                let a = apply(&invert_3x3(before).unwrap(), probe);
+                let b = apply(&invert_3x3(after).unwrap(), probe);
+                ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt()
+            };
+            let lu_move = moved(lu, solve_homography(nudged, FIFA_FIELD_CORNERS).unwrap());
+            let dlt_move = moved(dlt, solve_homography_n(&nudged_pairs).unwrap());
+            assert!(
+                (lu_move - dlt_move).abs() < 1e-6,
+                "solvers differ in sensitivity: lu={lu_move} dlt={dlt_move}"
+            );
+        }
+    }
+
     #[test]
     fn solve_homography_n_matches_4pt_solver_on_clean_data() {
         // With exactly 4 noise-free correspondences the SVD-LSQ solver

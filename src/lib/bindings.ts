@@ -437,6 +437,9 @@ async cleanupPitchAnimationFrames(frameDir: string) : Promise<Result<null, AppEr
     else return { status: "error", error: e  as any };
 }
 },
+async pitchAnimationLimits() : Promise<PitchAnimationLimits> {
+    return await TAURI_INVOKE("pitch_animation_limits");
+},
 /**
  * Gap detection reads every frame timestamp in the dataset, so it runs off
  * the async runtime — see `commands/blocking.rs`.
@@ -760,14 +763,6 @@ async loadAiTrackIdsForVideo(projectId: string, videoId: string) : Promise<Resul
     else return { status: "error", error: e  as any };
 }
 },
-async saveCalibration(projectId: string, videoId: string, timeMs: number, pointsPixel: [([number, number]), ([number, number]), ([number, number]), ([number, number])]) : Promise<Result<FieldCalibration, AppError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("save_calibration", { projectId, videoId, timeMs, pointsPixel }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
 /**
  * LiveTagPro-style N-point calibration: accepts ≥4 arbitrary (pixel,
  * field) correspondences from the dense reference atlas in the UI, solves
@@ -803,6 +798,9 @@ async loadCalibration(projectId: string, videoId: string, timeMs: number) : Prom
  * this is the static calibration (current behaviour); with several it blends
  * them so the pitch overlay / tracker follow a moving broadcast camera.
  * Returns `None` when the clip has no calibration yet.
+ * 
+ * The body lives in [`calibration_at_time_inner`] so the tests exercise the
+ * command's real path instead of a copy that can drift away from it.
  */
 async calibrationAtTime(projectId: string, videoId: string, timeMs: number) : Promise<Result<FieldCalibration | null, AppError>> {
     try {
@@ -903,14 +901,6 @@ async deleteCalibrationKeyframe(projectId: string, videoId: string, timeMs: numb
 async verifyCalibrationWithFrame(calibrationId: string, sampleDetections: BBox[]) : Promise<Result<VerifyReport, AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("verify_calibration_with_frame", { calibrationId, sampleDetections }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async autoCalibrateField(videoPath: string, timeMs: number | null, seedPointsPixel: [([number, number]), ([number, number]), ([number, number]), ([number, number])] | null) : Promise<Result<AutoCalibrateOutcome, AppError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("auto_calibrate_field", { videoPath, timeMs, seedPointsPixel }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1031,18 +1021,6 @@ language: string | null;
  * Path to the last opened project (for auto-restore)
  */
 last_project_path: string | null }
-/**
- * Result of an automatic calibration attempt. `points_pixel = None` ⇒ all
- * strategies (classical CV, TVCalib) gave up and the caller should fall
- * back to the manual 4-point picker.
- */
-export type AutoCalibrateOutcome = { pointsPixel: [([number, number]), ([number, number]), ([number, number]), ([number, number])] | null; confidence: number; method: string; 
-/**
- * On-screen (pixel↔field) correspondences for the DLT N-point save path.
- * When present the frontend calls `save_calibration_from_correspondences`
- * (no 4-corner aspect gate) instead of the 4-corner `save_calibration`.
- */
-correspondences: CalibrationCorrespondence[] | null }
 /**
  * Detection batch row used by `verify_calibration_with_frame`. The Python
  * detector returns bbox as `[u, v, w, h]` in pixels — we only need the
@@ -1174,6 +1152,16 @@ recording_path: string }
  */
 export type NetworkPreviewSession = { hlsUrl: string }
 /**
+ * The bounds the frontend has to respect *before* it starts rendering.
+ * 
+ * Rendering a pitch animation writes one PNG per frame to app data, which for
+ * a long clip takes minutes. The encoder used to be the only thing that knew
+ * about the cap, so an over-long export did all of that work and was then
+ * rejected — with the reason buried in a log line. Handing the limits out lets
+ * the caller refuse up front, in its own language.
+ */
+export type PitchAnimationLimits = { maxFrames: number; minFps: number; maxFps: number }
+/**
  * Physical metrics computed per player from tracking data
  * Speed zones (km/h): Walk 0-7, Jog 7-14, Run 14-20, HSR 20-25, Sprint >25
  */
@@ -1288,7 +1276,7 @@ sourceWidth: number; sourceHeight: number;
  * the playing (proxy) element made `overlay=shortest=1` clip the tail off
  * the exported file. `0.0` when the probe reported no duration.
  */
-sourceDurationMs: number;
+sourceDurationMs: number; 
 /**
  * Absolute path to a ready, up-to-date proxy, or `null` if none exists yet.
  */

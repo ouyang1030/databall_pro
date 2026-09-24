@@ -476,6 +476,12 @@ impl ClipTracker {
 /// Everything Auto map derives from one frame on its own: masks and the
 /// cold-start calibration. Independent of every other frame, so it may be
 /// computed out of order on any thread; only [`ClipTracker::step`] needs order.
+/// Auto map calibrates every Nth decoded frame: the persisted track is
+/// interpolated and smoothed between the results, so a moving broadcast camera
+/// still tracks cleanly at ~3× the speed of calibrating every frame. The one
+/// definition — the app's command defaults to it and the benchmark runs at it.
+pub const AUTO_MAP_FRAME_STEP: u32 = 3;
+
 pub(super) struct PreparedFrame {
     pub(super) ts_ms: i64,
     /// `source_dim / processed_dim`, to put quads back into source pixels.

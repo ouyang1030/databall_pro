@@ -624,7 +624,7 @@ The 2D Pitch Panel supports dynamic visual overlays computed directly from playe
 - **Algorithm:** Andrew's Monotone Chain algorithm ($O(N \log N)$) implemented in `src/features/pitch/utils/convexHull.ts`. The upper hull iterates the sorted points backward in place (no array copy).
 - **Exclusion:** Goalkeepers are excluded from the hull computation.
 - **Visuals:** Shaded semi-transparent team polygon (`rgba(..., 0.15)`), dynamic area calculation text centered at the top, and dynamic team dimensions (length and width) bounding the team's extent.
-- **Per-frame cost:** all hull/area work is **skipped entirely when the overlay is off** (`showConvexHull`), and each team's hull is computed **at most once per frame**. Because convex-hull membership is invariant under the data→pixel affine transform, `PitchCanvas` hulls in data space (for the shoelace area in m²) and projects those same vertices to pixels for the rendered polygon — instead of running the hull a second time. See `computePolygonArea` and the `projectRaw` reuse in `PitchCanvas.tsx`.
+- **Per-frame cost:** all hull/area work is **skipped entirely when the overlay is off** (`showConvexHull`), and each team's hull is computed **at most once per frame**. Because convex-hull membership is invariant under the data→pixel affine transform, `PitchCanvas` hulls in data space (for the shoelace area in m²) and projects those same vertices to pixels for the rendered polygon — instead of running the hull a second time. See `computePolygonArea` and the `toCanvasCoords` reuse in `PitchCanvas.tsx`.
 
 ### 2. Voronoi Diagram
 

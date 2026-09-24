@@ -57,6 +57,7 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         // Pitch animation
         pitch_export::export_pitch_animation,
         pitch_export::cleanup_pitch_animation_frames,
+        pitch_export::pitch_animation_limits,
         // Gaps
         gaps::detect_data_gaps,
         // Export
@@ -94,7 +95,6 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         ai_tracking::load_ai_detection_frame_window,
         ai_tracking::load_ai_track_ids_for_video,
         // Field calibration (Epic 4 Sprint 2)
-        field_calibration::save_calibration,
         field_calibration::save_calibration_from_correspondences,
         field_calibration::load_calibration,
         field_calibration::calibration_at_time,
@@ -105,7 +105,6 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         field_calibration::list_calibration_review_spans,
         field_calibration::delete_calibration_keyframe,
         field_calibration::verify_calibration_with_frame,
-        field_calibration::auto_calibrate_field,
         field_calibration::start_field_tracking,
         field_calibration::cancel_field_tracking,
         // Web Player capture flow (live capture, Phase 2)

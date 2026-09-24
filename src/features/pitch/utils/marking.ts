@@ -27,6 +27,7 @@ import type {
   TeamSide,
 } from '@/shared/types/tracking'
 import { solveAssignment } from './formation'
+import { gkIdForSide, isGoalkeeper } from './goalkeeper'
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -202,6 +203,36 @@ function num(v: number | undefined): number {
 // ── Possession detection (fallback chain) ────────────────────────────────────
 
 /**
+ * Read a loose provider attribute off a frame as a lowercased string.
+ *
+ * These keys are not on `TrackingFrame` — they ride along from whatever CSV or
+ * provider bundle was imported, so the value is `unknown` and a malformed row
+ * can put a number or an object there. `as string` followed by `.toLowerCase()`
+ * would throw, and both call sites below run *before* the caller's try/catch
+ * (`PitchCanvas.tsx`), so the exception escapes into Konva's global animation
+ * loop and stops every overlay in the window. `isFrameDead` in `formation.ts`
+ * already guards the same read this way.
+ */
+function looseAttr(
+  frame: TrackingFrame,
+  keys: readonly string[]
+): string | null {
+  const raw = frame as unknown as Record<string, unknown>
+  for (const key of keys) {
+    const value = raw[key]
+    if (typeof value === 'string') return value.toLowerCase().trim()
+  }
+  return null
+}
+
+const POSSESSION_KEYS = [
+  'team_possession',
+  'ball_possession',
+  'possession',
+] as const
+const BALL_STATUS_KEYS = ['ball_status', 'ballStatus', 'status'] as const
+
+/**
  * Determine which team is attacking (has possession) on this frame.
  *
  * Fallback chain:
@@ -216,12 +247,8 @@ export function detectAttackingTeam(
   lastDefendingTeam: TeamSide | null
 ): TeamSide | null {
   // 1. Explicit possession attribute
-  const raw = frame as unknown as Record<string, unknown>
-  const possVal = (raw.team_possession ??
-    raw.ball_possession ??
-    raw.possession) as string | undefined
-  if (possVal) {
-    const lower = possVal.toLowerCase().trim()
+  const lower = looseAttr(frame, POSSESSION_KEYS)
+  if (lower) {
     if (lower === 'home' || lower === '0') return 'home'
     if (lower === 'away' || lower === '1') return 'away'
   }
@@ -385,9 +412,10 @@ export function computeMarking(
   const attackers: PlayerPosition[] = []
   for (const p of frame.players) {
     if (p.side === null) continue
-    const isGk =
-      p.side === 'home' ? p.playerId === homeGkId : p.playerId === awayGkId
-    if (isGk) continue
+    if (
+      isGoalkeeper(p.playerId, p.side, gkIdForSide(p.side, homeGkId, awayGkId))
+    )
+      continue
 
     if (p.side === defendingTeam) {
       defenders.push(p)
@@ -756,12 +784,7 @@ export function computeDeadBallOpacity(
 ): number {
   if (frames.length === 0) return 1.0
 
-  const rawCurrent = currentFrame as unknown as Record<string, unknown>
-  const currentStatus = (rawCurrent.ball_status ??
-    rawCurrent.ballStatus ??
-    rawCurrent.status ??
-    'alive') as string
-  const isDead = currentStatus.toLowerCase().trim() === 'dead'
+  const isDead = looseAttr(currentFrame, BALL_STATUS_KEYS) === 'dead'
 
   if (!isDead) {
     return 1.0
@@ -789,12 +812,7 @@ export function computeDeadBallOpacity(
   for (let i = currentIndex + 1; i < frames.length; i++) {
     const f = frames[i]
     if (!f) continue
-    const rawF = f as unknown as Record<string, unknown>
-    const status = (rawF.ball_status ??
-      rawF.ballStatus ??
-      rawF.status ??
-      'alive') as string
-    if (status.toLowerCase().trim() !== 'dead') {
+    if (looseAttr(f, BALL_STATUS_KEYS) !== 'dead') {
       nextAliveTimestamp = f.timestamp
       break
     }
@@ -805,12 +823,7 @@ export function computeDeadBallOpacity(
   for (let i = currentIndex - 1; i >= 0; i--) {
     const f = frames[i]
     if (!f) continue
-    const rawF = f as unknown as Record<string, unknown>
-    const status = (rawF.ball_status ??
-      rawF.ballStatus ??
-      rawF.status ??
-      'alive') as string
-    if (status.toLowerCase().trim() !== 'dead') {
+    if (looseAttr(f, BALL_STATUS_KEYS) !== 'dead') {
       lastAliveTimestamp = f.timestamp
       break
     }

@@ -21,8 +21,10 @@ pub(super) const ASPECT_RATIO_MAX: f64 = 2.5;
 /// approxPolyDP epsilon ladder as fractions of the hull perimeter.
 const EPSILON_LADDER: [f64; 4] = [0.015, 0.025, 0.04, 0.06];
 
-/// Convex + aspect-ratio gate, mirroring both the Python `_passes_geometry`
-/// and the Rust manual-save validation.
+/// Convex + aspect-ratio gate for a green blob that is the *whole* pitch seen
+/// roughly side-on. The 1.2–2.5 band means nothing for a partial or broadcast
+/// view (those run 5.4–20), which is why the save path no longer applies it
+/// (`openspec/changes/gate-persisted-calibration-geometry`).
 pub fn passes_geometry(quad: &Quad) -> bool {
     if !is_convex(quad) {
         return false;

@@ -310,9 +310,13 @@ Changes that are _meant_ to move calibration output (thresholds, fallbacks,
 smoothing) are judged on ground truth: the projects' own manual keyframes,
 outlier-cleaned, via the opt-in `calibration_benchmark`
 (`inference/field_calib/bench.rs` — its module docs say how to annotate and
-run it). It reports per-keyframe grid error in px at 1080p, raw and smoothed,
-by project and by calibration method. Footage and annotations stay in the
-projects; only the harness is committed.
+run it). It reports per-keyframe grid error in px at 1080p, by project and by
+calibration method, for two stages of the same run: **smoothed** (the tracker's
+output) and **saved** (that output re-smoothed the way the save path does it,
+then read back through `track_corners_at` the way the overlay reads it). The
+saved figure is what users see; a change that moves one stage and not the other
+lives in the save path. Raw poses are in the `DBP_CALIB_BENCH_OUT` JSON as well.
+Footage and annotations stay in the projects; only the harness is committed.
 
 A behaviour change large enough to argue about ships behind a
 `CalibrationPolicy` flag with a benchmark variant beside it, so the A/B is one

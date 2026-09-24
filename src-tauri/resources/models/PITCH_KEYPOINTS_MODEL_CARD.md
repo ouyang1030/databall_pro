@@ -1,14 +1,15 @@
 # Model Card — `pitch_keypoints.onnx`
 
 The cold-start initialiser for field calibration. A heatmap keypoint detector
-that locates named pitch landmarks in a single frame; the sidecar
-(`databallpro_ai.auto_calibrate_tvcalib`) turns the detected keypoints into a
-homography and then snaps it onto the white lines with the classical refiner.
+that locates named pitch landmarks in a single frame; the native runtime
+(`src/inference/pitch_keypoints.rs`, then `src/inference/field_calib`) turns the
+detected keypoints into a homography and then snaps it onto the white lines with
+the chamfer refiner.
 
 > **Backwards compatibility.** The runtime accepts **both** 35-channel (v1) and
 > 41-channel (v2) models. When a 35-channel model is loaded, channels are
-> remapped to the v2 layout automatically (the 6 new channels are zero-filled,
-> 2 dropped channels are discarded). Retrain to get the full 41-channel atlas.
+> remapped to the v2 layout automatically (the 8 new channels — 6–9 and 15–18 —
+> are zero-filled, 2 dropped channels are discarded). Retrain to get the full 41-channel atlas.
 
 ## I/O contract
 
@@ -17,14 +18,14 @@ homography and then snaps it onto the white lines with the classical refiner.
 | Input  | `input`    | `[1, 3, 540, 960]`  | float32 | ImageNet-normalised, **RGB**, CHW. Straight resize from source frame (no letterbox).                                           |
 | Output | `heatmaps` | `[1, 41, 135, 240]` | float32 | Per-keypoint probability in `[0, 1]` (apply sigmoid **in-graph**). Channel order = the table below. Output stride 4 (input/4). |
 
-`auto_calibrate_tvcalib._extract_keypoints` peak-picks each channel; a channel
-whose max ≥ `KP_PEAK_THRESHOLD` (0.45) contributes one correspondence at the
-peak cell's centre, mapped back to source pixels. Off-screen / occluded
+`pitch_keypoints::extract_keypoints` peak-picks each channel; a channel whose
+max ≥ `KP_PEAK_THRESHOLD` (0.45) contributes one correspondence at the
+soft-argmax position around the peak cell, mapped back to source pixels. Off-screen / occluded
 keypoints should be all-zero channels.
 
 Constants to keep in sync if you change the architecture: `INPUT_W=960`,
-`INPUT_H=540`, `_INPUT_NAME="input"`, `NUM_KEYPOINTS=41` in
-`auto_calibrate_tvcalib.py`. The grid resolution (135×240) is read from the
+`INPUT_H=540`, `MODEL_INPUT_NAME="input"`, `NUM_KEYPOINTS=41` in
+`src/inference/pitch_keypoints.rs`. The grid resolution (135×240) is read from the
 output tensor at runtime, so only the **channel count + order** are hard
 contracts.
 
@@ -98,13 +99,14 @@ v2 atlas (41 channels) — 4+2+4+1+4+4+8+8+2+4:
    )
    ```
    Keep sigmoid inside the graph. Drop the file here and re-run
-   `pytest tests/test_auto_calibrate_tvcalib.py`.
+   `cargo test --test native_inference pitch_keypoint`.
 7. **Sanity.** With the real model in place, run the app's _Auto map_ on an
-   end-on clip; set `DBP_CALIB_DEBUG=/tmp/dbg` to dump the projected overlay.
+   end-on clip and judge the result on the manual-keyframe benchmark
+   (`calibration_benchmark` in `src/inference/field_calib/bench.rs`).
 
 ## Licensing
 
 Train with whatever (GPL) code is convenient; only the resulting `.onnx`
-tensors ship. The fitting + refinement (`auto_calibrate_tvcalib.py`,
-`auto_calibrate_lines.py`) is our own Apache/BSD-stack code. Flag the dataset
+tensors ship. The fitting + refinement (`src/inference/pitch_keypoints.rs`,
+`src/inference/field_calib/`) is our own code. Flag the dataset
 licence (SoccerNet is research-use) separately from the weights.

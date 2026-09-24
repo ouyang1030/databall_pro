@@ -19,6 +19,7 @@
  */
 
 import type { TeamSide, TrackingFrame } from '@/shared/types/tracking'
+import { isGoalkeeper } from './goalkeeper'
 
 /** A single persistent role slot, averaged over the analysis window. */
 export interface FormationRoleAnchor {
@@ -47,7 +48,7 @@ export interface TeamFormation {
   /** 0–1 quality estimate based on line separation and template recognition. */
   confidence: number
   anchors: FormationRoleAnchor[]
-  /** Number of full frames that contributed to the estimate. */
+  /** Number of sampled full frames that contributed (see `maxSamples`). */
   frameCount: number
 }
 
@@ -61,7 +62,11 @@ export interface FormationOptions {
   awayGkId: string | null
   /** Max EM iterations for role normalisation. Default 8. */
   maxIterations?: number
-  /** Cap on frames fed to the solver; the window is sampled evenly. Default 400. */
+  /**
+   * Target number of frames fed to the solver; the window is sampled evenly
+   * with an integer step, so the real count lands between this and roughly
+   * twice it (799 frames at 400 gives step 1 → all 799). Default 400.
+   */
   maxSamples?: number
   /** Convergence threshold for template movement in metres. Default 0.05. */
   epsilon?: number
@@ -628,7 +633,7 @@ function collectTeamFrames(
     let c = 0
     for (const pl of f.players) {
       if (pl.side !== side) continue
-      if (pl.playerId === gkId) continue
+      if (isGoalkeeper(pl.playerId, side, gkId)) continue
       c++
     }
     rawCounts.push(c)
@@ -662,7 +667,7 @@ function collectTeamFrames(
     let w = 0
     for (const pl of frame.players) {
       if (pl.side !== side) continue
-      if (pl.playerId === gkId) continue
+      if (isGoalkeeper(pl.playerId, side, gkId)) continue
       if (w >= k) break
       // Normalise: home attacks +x already; mirror away through the origin.
       px[w] = mirrored ? -pl.x : pl.x

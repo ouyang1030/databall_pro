@@ -316,25 +316,12 @@ pub fn largest_component_filled(mask: &GrayImage) -> Option<(GrayImage, usize)> 
         labels[start] = next_label;
         while let Some(i) = stack.pop() {
             count += 1;
-            let (x, y) = (i % w, i / w);
-            let mut visit = |j: usize| {
+            for_each_neighbour4(i, w, h, |j| {
                 if mask.data[j] != 0 && labels[j] == 0 {
                     labels[j] = next_label;
                     stack.push(j);
                 }
-            };
-            if x > 0 {
-                visit(i - 1);
-            }
-            if x + 1 < w {
-                visit(i + 1);
-            }
-            if y > 0 {
-                visit(i - w);
-            }
-            if y + 1 < h {
-                visit(i + w);
-            }
+            });
         }
         if count > best_count {
             best_count = count;
@@ -371,25 +358,12 @@ pub fn largest_component_filled(mask: &GrayImage) -> Option<(GrayImage, usize)> 
         seed(y * w + w - 1, &mut outside, &mut stack);
     }
     while let Some(i) = stack.pop() {
-        let (x, y) = (i % w, i / w);
-        let mut visit = |j: usize| {
+        for_each_neighbour4(i, w, h, |j| {
             if filled.data[j] == 0 && !outside[j] {
                 outside[j] = true;
                 stack.push(j);
             }
-        };
-        if x > 0 {
-            visit(i - 1);
-        }
-        if x + 1 < w {
-            visit(i + 1);
-        }
-        if y > 0 {
-            visit(i - w);
-        }
-        if y + 1 < h {
-            visit(i + w);
-        }
+        });
     }
     for (dst, &is_outside) in filled.data.iter_mut().zip(outside.iter()) {
         if *dst == 0 && !is_outside {
@@ -397,6 +371,25 @@ pub fn largest_component_filled(mask: &GrayImage) -> Option<(GrayImage, usize)> 
         }
     }
     Some((filled, best_count))
+}
+
+/// Call `visit` with each in-bounds 4-neighbour of pixel `i` in a `w`×`h`
+/// row-major image: left, right, up, down.
+#[inline]
+fn for_each_neighbour4(i: usize, w: usize, h: usize, mut visit: impl FnMut(usize)) {
+    let (x, y) = (i % w, i / w);
+    if x > 0 {
+        visit(i - 1);
+    }
+    if x + 1 < w {
+        visit(i + 1);
+    }
+    if y > 0 {
+        visit(i - w);
+    }
+    if y + 1 < h {
+        visit(i + w);
+    }
 }
 
 /// Exact Euclidean distance transform (Felzenszwalb-Huttenlocher): per pixel,
@@ -777,6 +770,25 @@ mod tests {
         assert_eq!(filled.at(1, 1), 255);
         assert_eq!(filled.at(2, 2), 255);
         assert_eq!(filled.at(5, 1), 0, "small component dropped");
+    }
+
+    /// Neighbours stop at the image edge (no wrap from a row's last pixel to
+    /// the next row's first) and are 4-connected, so a hole that touches the
+    /// outside only diagonally is still enclosed.
+    #[test]
+    fn components_do_not_wrap_rows_and_holes_are_4_connected() {
+        let img = image_from(&[
+            &[0, 0, 0, 255, 255, 255],
+            &[255, 255, 0, 255, 0, 255],
+            &[0, 0, 0, 255, 255, 0],
+        ]);
+        let (filled, count) = largest_component_filled(&img).unwrap();
+        // The right-hand ring (7 px) beats the 2 px bar at the start of row 1,
+        // which the ring's (5, 0) must not reach through the row break.
+        assert_eq!(count, 7);
+        assert_eq!(filled.at(0, 1), 0);
+        // (4, 1) meets the background only through the (5, 2) corner.
+        assert_eq!(filled.at(4, 1), 255);
     }
 
     #[test]

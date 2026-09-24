@@ -116,6 +116,10 @@ vi.mock('@/lib/tauri-bindings', () => ({
     cancelProviderImport: vi
       .fn()
       .mockResolvedValue({ status: 'ok', data: true }),
+    // Infallible command: returns the struct directly, not a Result.
+    pitchAnimationLimits: vi
+      .fn()
+      .mockResolvedValue({ maxFrames: 3600, minFps: 1, maxFps: 60 }),
     // NewLiveProjectDialog's mount-time cleanup calls closeWebPlayer; tests
     // that render MainWindow indirectly trigger this even when the dialog
     // itself never opens. Stub both Web Player commands so they no-op.

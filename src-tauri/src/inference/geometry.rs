@@ -38,10 +38,12 @@ pub fn apply_homography(h: &[f64; 9], pt: [f64; 2]) -> Option<[f64; 2]> {
 /// within the top/bottom pair) — the manual-picker convention the Rust DLT
 /// solver and the wire payloads share.
 ///
-/// Caveat (kept for parity with the Python `_order_quad`): the screen-position
-/// heuristic assumes a roughly side-on framing. On end-on views where the
-/// pitch length runs vertically it can pair the wrong field corner with a
-/// screen corner; see the migration notes in [`super`].
+/// For unlabelled screen points only (a green blob's outline). Never apply it
+/// to a quad that is already a pose — pitch corners projected through a
+/// homography: sorting by screen position pairs the wrong field corner with a
+/// pixel whenever the pitch length runs vertically (end-on views), and the
+/// re-solved homography is then a different pose altogether. Poses go through
+/// [`canonical_pose`].
 pub fn order_quad(pts: &[[f64; 2]; 4]) -> Quad {
     let mut sorted = *pts;
     sorted.sort_by(|a, b| a[1].total_cmp(&b[1]));
@@ -49,6 +51,81 @@ pub fn order_quad(pts: &[[f64; 2]; 4]) -> Quad {
     top.sort_by(|a, b| a[0].total_cmp(&b[0]));
     bottom.sort_by(|a, b| a[0].total_cmp(&b[0]));
     [top[0], top[1], bottom[1], bottom[0]]
+}
+
+/// Relabellings of a rectangle's corners that are symmetries of the pitch —
+/// identity, mirror along its length, mirror across it, half turn. `quad[i]`
+/// is the pixel of field corner `i`; relabelling by one of these is the same
+/// view of the same painted lines, just with the field axes renamed.
+const PITCH_SYMMETRIES: [[usize; 4]; 4] = [[0, 1, 2, 3], [1, 0, 3, 2], [3, 2, 1, 0], [2, 3, 0, 1]];
+
+/// A pose quad (`quad[i]` = the pixel of field corner `i`) in the screen
+/// convention the rest of the app shares — field corner 0 top-left, 1
+/// top-right — or `None` when it is not a pose of a whole pitch in front of the
+/// camera.
+///
+/// The convention is reached by choosing among [`PITCH_SYMMETRIES`] only, so
+/// the pose itself never changes: on a side-on view this is exactly what
+/// [`order_quad`] returned, and on an end-on view it keeps the true pose where
+/// `order_quad` would pair a touchline corner with a goal-line one.
+///
+/// A pitch rectangle that lies wholly in front of the camera projects to a
+/// convex quad. One that does not — a corner behind the camera, as when a
+/// broadcast camera pans towards a penalty area — projects that corner through
+/// to the far side of the image, and four corners can no longer describe the
+/// view: the app's own save path refuses such an outline, and interpolating or
+/// smoothing its corners means nothing. Refusing it here lets the caller fall
+/// back instead of emitting a pose thousands of pixels off.
+pub fn canonical_pose(quad: &Quad) -> Option<Quad> {
+    if !is_convex_quad(quad) {
+        return None;
+    }
+    let screen = order_quad(quad);
+    let distance = |q: &Quad| -> f64 {
+        q.iter()
+            .zip(screen.iter())
+            .map(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1]))
+            .sum()
+    };
+    PITCH_SYMMETRIES
+        .iter()
+        .map(|p| -> Quad { std::array::from_fn(|i| quad[p[i]]) })
+        .min_by(|a, b| distance(a).total_cmp(&distance(b)))
+}
+
+/// The pose of `h` (field → pixel) as a [`canonical_pose`] quad of the given
+/// field `corners`; `None` when a corner has no finite projection or the pitch
+/// is not wholly in front of the camera.
+pub fn pose_quad(h: &[f64; 9], corners: &Quad) -> Option<Quad> {
+    let mut quad = [[0.0f64; 2]; 4];
+    for (out, corner) in quad.iter_mut().zip(corners.iter()) {
+        *out = apply_homography(h, *corner)?;
+    }
+    canonical_pose(&quad)
+}
+
+/// Whether four points, taken in order, make a convex non-self-intersecting
+/// quad: every turn has the same sign. A collinear triple is skipped rather
+/// than failed; four points on one line are not a quad at all.
+pub fn is_convex_quad(pts: &Quad) -> bool {
+    if pts.iter().any(|p| !p[0].is_finite() || !p[1].is_finite()) {
+        return false;
+    }
+    let mut last_sign = 0.0;
+    for i in 0..4 {
+        let p0 = pts[i];
+        let p1 = pts[(i + 1) % 4];
+        let p2 = pts[(i + 2) % 4];
+        let cross = (p1[0] - p0[0]) * (p2[1] - p1[1]) - (p1[1] - p0[1]) * (p2[0] - p1[0]);
+        if cross.abs() < 1e-9 {
+            continue;
+        }
+        if last_sign != 0.0 && cross.signum() != last_sign {
+            return false;
+        }
+        last_sign = cross.signum();
+    }
+    last_sign != 0.0
 }
 
 /// Expand a convex quad outward by `buffer_px` along each centroid→vertex
@@ -240,6 +317,135 @@ mod tests {
         assert_eq!(q[1], [950.0, 60.0]); // TR
         assert_eq!(q[2], [900.0, 700.0]); // BR
         assert_eq!(q[3], [80.0, 720.0]); // BL
+    }
+
+    const PITCH: Quad = [[0.0, 0.0], [105.0, 0.0], [105.0, 68.0], [0.0, 68.0]];
+
+    /// Field → pixel homography of a 1920×1080 pinhole camera (f = 1500 px)
+    /// standing at `pos` (metres, z up) and looking at `look` on the pitch.
+    fn camera(pos: [f64; 3], look: [f64; 3]) -> [f64; 9] {
+        let sub = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+        let cross = |a: [f64; 3], b: [f64; 3]| {
+            [
+                a[1] * b[2] - a[2] * b[1],
+                a[2] * b[0] - a[0] * b[2],
+                a[0] * b[1] - a[1] * b[0],
+            ]
+        };
+        let unit = |a: [f64; 3]| {
+            let n = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt();
+            [a[0] / n, a[1] / n, a[2] / n]
+        };
+        let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let z = unit(sub(look, pos));
+        let x = unit(cross(z, [0.0, 0.0, 1.0]));
+        let y = cross(z, x);
+        let (f, cx, cy) = (1500.0, 960.0, 540.0);
+        // P = K [R | t] restricted to the ground plane: columns r1, r2, t.
+        let row = |r: [f64; 3]| [r[0], r[1], -dot(r, pos)];
+        let (rx, ry, rz) = (row(x), row(y), row(z));
+        let mut h = [0.0; 9];
+        for c in 0..3 {
+            h[c] = f * rx[c] + cx * rz[c];
+            h[3 + c] = f * ry[c] + cy * rz[c];
+            h[6 + c] = rz[c];
+        }
+        h
+    }
+
+    /// Worst pixel disagreement between two poses over the field points `truth`
+    /// shows on screen, allowing for the pitch's own symmetries.
+    fn pose_error(truth: &[f64; 9], quad: &Quad) -> f64 {
+        let got = solve_homography(PITCH, *quad).unwrap();
+        let mut best = f64::INFINITY;
+        for (mx, my) in [(false, false), (true, false), (false, true), (true, true)] {
+            let mut worst: f64 = 0.0;
+            for i in 0..=21 {
+                for j in 0..=17 {
+                    let (x, y) = (i as f64 * 5.0, j as f64 * 4.0);
+                    let denom = truth[6] * x + truth[7] * y + truth[8];
+                    let Some(want) = apply_homography(truth, [x, y]) else {
+                        continue;
+                    };
+                    if denom <= 0.0
+                        || !(0.0..1920.0).contains(&want[0])
+                        || !(0.0..1080.0).contains(&want[1])
+                    {
+                        continue;
+                    }
+                    let field = [
+                        if mx { 105.0 - x } else { x },
+                        if my { 68.0 - y } else { y },
+                    ];
+                    let p = apply_homography(&got, field).unwrap();
+                    worst = worst.max((p[0] - want[0]).hypot(p[1] - want[1]));
+                }
+            }
+            best = best.min(worst);
+        }
+        best
+    }
+
+    #[test]
+    fn canonical_pose_matches_screen_order_on_a_side_on_view() {
+        let h = camera([52.5, -40.0, 20.0], [52.5, 34.0, 0.0]);
+        let mut raw = [[0.0; 2]; 4];
+        for (out, c) in raw.iter_mut().zip(PITCH.iter()) {
+            *out = apply_homography(&h, *c).unwrap();
+        }
+        let pose = pose_quad(&h, &PITCH).unwrap();
+        assert_eq!(pose, order_quad(&raw));
+        assert!(pose_error(&h, &pose) < 1e-6);
+    }
+
+    /// Screen sorting pairs a touchline corner with a goal-line one here and
+    /// the re-solved pose lands ~2 000 px off; the symmetry choice keeps it.
+    #[test]
+    fn canonical_pose_keeps_an_end_on_pose() {
+        let h = camera([-20.0, 34.0, 15.0], [40.0, 34.0, 0.0]);
+        let mut raw = [[0.0; 2]; 4];
+        for (out, c) in raw.iter_mut().zip(PITCH.iter()) {
+            *out = apply_homography(&h, *c).unwrap();
+        }
+        assert!(pose_error(&h, &order_quad(&raw)) > 500.0);
+        let pose = pose_quad(&h, &PITCH).unwrap();
+        assert!(pose_error(&h, &pose) < 1e-6);
+    }
+
+    /// A broadcast camera panned to the penalty area puts the near corner
+    /// behind itself; four corners cannot tell that view, so no pose at all.
+    #[test]
+    fn pose_quad_refuses_a_corner_behind_the_camera() {
+        let h = camera([52.5, -25.0, 18.0], [95.0, 34.0, 0.0]);
+        let mut raw = [[0.0; 2]; 4];
+        for (out, c) in raw.iter_mut().zip(PITCH.iter()) {
+            *out = apply_homography(&h, *c).unwrap();
+        }
+        assert!(pose_error(&h, &order_quad(&raw)) > 1000.0);
+        assert!(pose_quad(&h, &PITCH).is_none());
+    }
+
+    #[test]
+    fn convexity_rejects_bowties_and_lines() {
+        assert!(is_convex_quad(&PITCH));
+        assert!(!is_convex_quad(&[
+            [0.0, 0.0],
+            [10.0, 10.0],
+            [10.0, 0.0],
+            [0.0, 10.0]
+        ]));
+        assert!(!is_convex_quad(&[
+            [0.0, 0.0],
+            [1.0, 0.0],
+            [2.0, 0.0],
+            [3.0, 0.0]
+        ]));
+        assert!(!is_convex_quad(&[
+            [0.0, 0.0],
+            [f64::NAN, 0.0],
+            [1.0, 1.0],
+            [0.0, 1.0]
+        ]));
     }
 
     #[test]

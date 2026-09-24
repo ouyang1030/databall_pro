@@ -117,7 +117,9 @@ export async function makePitchAnimationFrameDir(): Promise<string> {
  * enough to be worth interrupting.
  */
 export async function writePitchAnimationFrames(
-  renderFrameAtTime: (time: number) => HTMLCanvasElement | null,
+  renderFrameAtTime: (
+    time: number
+  ) => Promise<HTMLCanvasElement | null> | HTMLCanvasElement | null,
   options: AnimationFrameOptions
 ): Promise<AnimationFrameSequence> {
   const {
@@ -151,7 +153,10 @@ export async function writePitchAnimationFrames(
       timeRange.endTime,
       timeRange.startTime + frameIndex / fps
     )
-    const canvas = renderFrameAtTime(targetTime)
+    const canvas = await renderFrameAtTime(targetTime)
+    if (signal?.aborted) {
+      throw new PitchAnimationCancelledError()
+    }
     if (!canvas) {
       throw new Error(`Failed to render pitch animation frame ${frameIndex}`)
     }

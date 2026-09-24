@@ -1,19 +1,24 @@
-//! Field auto-calibration — the native port of the Python sidecar's
-//! calibration stack (`auto_calibrate.py` + `auto_calibrate_tvcalib.py` +
-//! `auto_calibrate_lines.py` + `auto_calibrate_cv.py`).
+//! Field auto-calibration: one frame in, one pitch pose (or `None`) out.
 //!
-//! Strategy ladder (mirrors `calibrate_frame`):
+//! Strategy ladder ([`calibrate_with_policy`]):
 //!
-//! 1. **Seed refine** — refine a caller-supplied quad (existing / manual
-//!    calibration) against the white lines via the multi-seed chamfer fit.
+//! 1. **Seed refine** — refine a caller-supplied quad against the white lines
+//!    via the multi-seed chamfer fit. Only when a seed is given; the dense
+//!    field-tracking pass (`track.rs`) gives none.
 //! 2. **Keypoint ML** — pitch-keypoint model cold-start: heatmap peaks →
 //!    RANSAC homography → FIFA-corner quad → chamfer refine snaps it onto the
-//!    painted lines; falls back to the spread-gated raw fit when the refine
-//!    declines.
-//! 3. **Classical** — green-blob quad as a chamfer seed; honest `None` on the
-//!    hard views.
+//!    painted lines; falls back to the raw fit, if it still shows a pitch,
+//!    when the refine declines.
+//! 3. **Classical** — green-blob quad as a chamfer seed.
+//! 4. **Low-tier rescue** (`CalibrationPolicy::lowtier_rescue`) — weak
+//!    keypoints seed a line fit that must be confirmed from both sides.
+//! 5. **Centre-circle rescue** (`CalibrationPolicy::circle_initialiser`) — the
+//!    painted circle and halfway line carry a pose when no keypoint set does.
 //!
-//! `None` ⇒ the caller falls back to the manual dialog.
+//! Every pose is a quad of the four FIFA corners, produced through
+//! [`super::geometry::pose_quad`] / [`super::geometry::canonical_pose`] — never
+//! by sorting pixels — and a pitch not wholly in front of the camera is no
+//! pose. `None` ⇒ the frame stays uncalibrated and the caller falls back.
 
 pub mod chamfer;
 pub mod classical;
@@ -26,11 +31,10 @@ pub mod track;
 mod bench;
 
 use super::frame::BgrFrame;
-use super::geometry::{apply_homography, order_quad, ransac_homography, Quad};
+use super::geometry::{apply_homography, pose_quad, ransac_homography, Quad};
 use super::pitch_keypoints::{
-    minor_axis_spread_frac, pitch_keypoints, score_keypoint_fit, DetectedKeypoint,
-    PitchKeypointModel, FIFA_CORNERS, KP_PEAK_THRESHOLD, KP_SEED_THRESHOLD, MIN_KEYPOINTS,
-    MIN_SPREAD_FRAC, RANSAC_ITERATIONS, RANSAC_REPROJ_PX,
+    pitch_keypoints, score_keypoint_fit, DetectedKeypoint, PitchKeypointModel, FIFA_CORNERS,
+    KP_PEAK_THRESHOLD, KP_SEED_THRESHOLD, MIN_KEYPOINTS, RANSAC_ITERATIONS, RANSAC_REPROJ_PX,
 };
 use super::InferenceResult;
 use crate::models::calibration::solve_homography;
@@ -277,11 +281,8 @@ fn lowtier_rescue(
     let field: Vec<[f64; 2]> = keypoints.iter().map(|k| k.field).collect();
     let pixel: Vec<[f64; 2]> = keypoints.iter().map(|k| k.pixel).collect();
     let fit = ransac_homography(&field, &pixel, RANSAC_REPROJ_PX, RANSAC_ITERATIONS).ok()?;
-    let mut quad = [[0.0f64; 2]; 4];
-    for (out, corner) in quad.iter_mut().zip(FIFA_CORNERS.iter()) {
-        *out = apply_homography(&fit.homography, *corner)?;
-    }
-    let (refined, ratio) = refine_seed_against_lines(masks, &order_quad(&quad))?;
+    let quad = pose_quad(&fit.homography, &FIFA_CORNERS)?;
+    let (refined, ratio) = refine_seed_against_lines(masks, &quad)?;
     if chamfer::reverse_coverage(masks, &refined) < policy.reverse_coverage_min {
         return None;
     }
@@ -342,11 +343,7 @@ fn circle_rescue(
             if error > CIRCLE_ORIENTATION_TOLERANCE * fit.radius {
                 return None;
             }
-            let mut quad = [[0.0f64; 2]; 4];
-            for (out, corner) in quad.iter_mut().zip(FIFA_CORNERS.iter()) {
-                *out = apply_homography(&h, *corner)?;
-            }
-            Some((error, order_quad(&quad)))
+            Some((error, pose_quad(&h, &FIFA_CORNERS)?))
         })
         .collect();
     ranked.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -442,20 +439,9 @@ pub fn keypoint_calibrate(
     let pixel: Vec<[f64; 2]> = keypoints.iter().map(|k| k.pixel).collect();
     let fit = ransac_homography(&field, &pixel, RANSAC_REPROJ_PX, RANSAC_ITERATIONS).ok()?;
 
-    // Few inliers are acceptable only on a narrow-spread (center-circle) view,
-    // where the chamfer refine is the real accuracy gate.
-    if fit.inlier_count < MIN_KEYPOINTS {
-        let spread = minor_axis_spread_frac(&pixel, &fit.inliers, src_w, src_h);
-        if fit.inlier_count < 3 || spread >= MIN_SPREAD_FRAC {
-            return None;
-        }
-    }
-
-    let mut quad = [[0.0f64; 2]; 4];
-    for (out, corner) in quad.iter_mut().zip(FIFA_CORNERS.iter()) {
-        *out = apply_homography(&fit.homography, *corner)?;
-    }
-    let quad = order_quad(&quad);
+    // A pitch that is not wholly in front of the camera cannot be told as four
+    // corners (see `pose_quad`); no pose is better than a scrambled one.
+    let quad = pose_quad(&fit.homography, &FIFA_CORNERS)?;
 
     // Snap the pose onto the ACTUAL white lines + circle. On success this is
     // the most accurate result we have; emit atlas correspondences so the
@@ -484,9 +470,7 @@ pub fn keypoint_calibrate(
     // for review.
     // Shared with `fit_from_keypoints`: the same score decides what the user
     // is shown and what gates auto-calibration, whichever strategy in the
-    // ladder answered. (The narrow-spread 3-inlier case reaching here was
-    // only ever worth a refine attempt; `score_keypoint_fit` rejects it on
-    // the same `MIN_KEYPOINTS` floor.)
+    // ladder answered.
     let (confidence, correspondences) = score_keypoint_fit(keypoints, &fit, src_w, src_h)?;
     Some(AutoCalibResult {
         points_pixel: quad,
@@ -619,6 +603,27 @@ mod tests {
         kps
     }
 
+    /// The centre spot and circle cardinals — the only paint a centre view
+    /// shows — land within `tol_px` of where [`CENTRE_VIEW`] puts them.
+    fn assert_centre_view_within(pose: &Quad, tol_px: f64) {
+        let truth = solve_homography(FIFA_CORNERS, CENTRE_VIEW).unwrap();
+        let got = solve_homography(FIFA_CORNERS, *pose).unwrap();
+        for field in [
+            [52.5, 34.0],
+            [61.65, 34.0],
+            [43.35, 34.0],
+            [52.5, 24.85],
+            [52.5, 43.15],
+        ] {
+            let (a, b) = (
+                apply_homography(&truth, field).unwrap(),
+                apply_homography(&got, field).unwrap(),
+            );
+            let d = (a[0] - b[0]).hypot(a[1] - b[1]);
+            assert!(d < tol_px, "{field:?}: {d:.1} px off");
+        }
+    }
+
     #[test]
     fn weak_keypoints_rescue_a_degenerate_centre_view() {
         let frame = chamfer::test_frames::synthetic_pitch_frame(&CENTRE_VIEW, 960, 540, 11);
@@ -639,22 +644,7 @@ mod tests {
             lowtier_rescue(&all, &masks, w, h, &CalibrationPolicy::default()).expect("rescued");
         assert_eq!(rescued.method, "tvcalib-lowtier+linefit");
         assert!(rescued.confidence <= LOWTIER_CONFIDENCE_CAP);
-        let truth = solve_homography(FIFA_CORNERS, CENTRE_VIEW).unwrap();
-        let got = solve_homography(FIFA_CORNERS, rescued.points_pixel).unwrap();
-        for field in [
-            [52.5, 34.0],
-            [61.65, 34.0],
-            [43.35, 34.0],
-            [52.5, 24.85],
-            [52.5, 43.15],
-        ] {
-            let (a, b) = (
-                apply_homography(&truth, field).unwrap(),
-                apply_homography(&got, field).unwrap(),
-            );
-            let d = (a[0] - b[0]).hypot(a[1] - b[1]);
-            assert!(d < 4.0, "{field:?}: {d:.1} px off");
-        }
+        assert_centre_view_within(&rescued.points_pixel, 4.0);
     }
 
     #[test]
@@ -696,22 +686,7 @@ mod tests {
         let rescued = circle_rescue(&kps, &masks, 960.0, 540.0, &with_circle()).expect("rescued");
         assert_eq!(rescued.method, "circle-conic+linefit");
         assert!(rescued.confidence <= LOWTIER_CONFIDENCE_CAP);
-        let truth = solve_homography(FIFA_CORNERS, CENTRE_VIEW).unwrap();
-        let got = solve_homography(FIFA_CORNERS, rescued.points_pixel).unwrap();
-        for field in [
-            [52.5, 34.0],
-            [61.65, 34.0],
-            [43.35, 34.0],
-            [52.5, 24.85],
-            [52.5, 43.15],
-        ] {
-            let (a, b) = (
-                apply_homography(&truth, field).unwrap(),
-                apply_homography(&got, field).unwrap(),
-            );
-            let d = (a[0] - b[0]).hypot(a[1] - b[1]);
-            assert!(d < 6.0, "{field:?}: {d:.1} px off");
-        }
+        assert_centre_view_within(&rescued.points_pixel, 6.0);
     }
 
     #[test]

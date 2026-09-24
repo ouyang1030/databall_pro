@@ -36,8 +36,11 @@ All support **CSV** and **JSON** output formats.
 
 The Pitch Panel context menu supports:
 
-- copying the current pitch as a PNG rendered at `300 / 96 = 3.125` scale with
-  one 300-DPI PNG `pHYs` metadata chunk;
+- copying the current pitch as a PNG rendered at a fixed 4238×2850 (the
+  300-DPI version of a 1356×912 CSS-px pitch), carrying one 300-DPI `pHYs`
+  metadata chunk. The Konva pixel ratio is derived from the live stage width
+  (`getStageExportPixelRatio`, `exportRaster.ts`), so it changes with the panel
+  — the _output size_ is what stays constant, not the scale factor;
 - exporting a tactical animation as H.264 MP4 at 15, 20, or 30 FPS.
 
 Animation export is MP4-only. The previous GIF and animated-clipboard paths

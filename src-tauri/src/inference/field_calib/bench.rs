@@ -6,6 +6,9 @@
 //! runs Auto map in-process exactly as the app does (parallel preparation,
 //! temporal repair, zero-phase smoothing), reads the pose at each keyframe's
 //! time, and measures how far it puts the pitch from where the person did.
+//! Twice: as the tracker smooths it, and as the app saves and reads it back
+//! (the save path's re-smoothing, then `track_corners_at`) — the second is
+//! what the overlay shows.
 //!
 //! * **Cleaning.** Points more than 15 px (at 1080p) from the homography fitted
 //!   through all of a keyframe's points are dropped — typically auto-seeded
@@ -15,9 +18,11 @@
 //! * **Error.** A 5 m × 4 m grid over the pitch, restricted to points the
 //!   ground truth puts on screen; per keyframe the median and p90 of the
 //!   distance between the two projections, in px normalised to 1080p.
-//! * **Timing.** The pose is interpolated between the two processed frames that
-//!   bracket the keyframe's time (the keyframe sits on the playhead, Auto map on
-//!   every third frame).
+//! * **Timing.** The smoothed pose is interpolated between the two processed
+//!   frames that bracket the keyframe's time (the keyframe sits on the
+//!   playhead, Auto map on every `AUTO_MAP_FRAME_STEP`-th frame); the saved
+//!   pose is whatever `track_corners_at` answers there, including its reach
+//!   across short gaps.
 //!
 //! Footage and annotations stay in the projects (broadcast licences); nothing
 //! here is committed but the harness. Annotate by clearing the picker's points
@@ -57,8 +62,11 @@ use super::super::video::{resolve_decode_source, FrameStream, DEFAULT_TARGET_MAX
 use super::chamfer::{refine_seed_against_lines, reverse_coverage, FIFA_CORNERS};
 use super::track::{
     field_track_workers, prepare_frame, run_frame_ordered, ClipTracker, ZeroPhaseSmoother,
+    AUTO_MAP_FRAME_STEP,
 };
 use super::CalibrationPolicy;
+use crate::commands::field_calibration::track_corners_at;
+use crate::inference::smoother::smooth_corner_track;
 use crate::models::calibration::{
     apply_homography, solve_homography, solve_homography_n, CalibrationCorrespondence,
 };
@@ -67,8 +75,6 @@ use crate::models::calibration::{
 /// all of a keyframe's points are treated as unchecked and dropped.
 const GT_OUTLIER_PX: f64 = 15.0;
 const GT_MIN_POINTS: usize = 6;
-/// Auto map's stride in the app.
-const FRAME_STEP: u32 = 3;
 /// A keyframe counts as "good" at or below this median error (px at 1080p).
 const GOOD_PX: f64 = 10.0;
 
@@ -89,6 +95,10 @@ struct Processed {
 
 struct Clip {
     frames: Vec<Processed>,
+    /// The track as the app persists it (the smoothed poses, re-smoothed by
+    /// `smooth_corner_track` on save), time-ordered — read back through
+    /// `track_corners_at`, exactly as the overlay reads the saved rows.
+    persisted: Vec<(i64, Quad)>,
     source_w: f64,
     source_h: f64,
 }
@@ -106,6 +116,9 @@ struct Outcome {
     raw_p90_px: Option<f64>,
     smoothed_median_px: Option<f64>,
     smoothed_p90_px: Option<f64>,
+    /// What the user gets: the persisted track read back at the keyframe.
+    persisted_median_px: Option<f64>,
+    persisted_p90_px: Option<f64>,
     /// Reverse coverage of the nearest processed frame's raw pose.
     coverage: Option<f64>,
     /// For overlays: the ground-truth field → pixel homography and the
@@ -158,7 +171,7 @@ fn run_auto_map(
     let stream = FrameStream::open(
         ffmpeg,
         &decode,
-        FRAME_STEP,
+        AUTO_MAP_FRAME_STEP,
         DEFAULT_TARGET_MAX_DIM,
         source_override,
     )
@@ -209,8 +222,16 @@ fn run_auto_map(
     for f in smoother.flush() {
         frames[f.meta].smoothed = Some(to_source(f.result.points_pixel, scale));
     }
+    // The save path: every smoothed pose becomes a row, then the whole track
+    // is re-smoothed (`smooth_persisted_track`).
+    let (times, mut corners): (Vec<i64>, Vec<Quad>) = frames
+        .iter()
+        .filter_map(|f| Some((f.ts_ms, f.smoothed?)))
+        .unzip();
+    smooth_corner_track(&times, &mut corners);
     Clip {
         frames,
+        persisted: times.into_iter().zip(corners).collect(),
         source_w,
         source_h,
     }
@@ -308,18 +329,9 @@ fn pose_error(gt: &[f64; 9], candidate: &[f64; 9], w: f64, h: f64) -> Option<(f6
     Some((d[d.len() / 2], d[(d.len() - 1) * 9 / 10]))
 }
 
-fn summarise(label: &str, outcomes: &[&Outcome], smoothed: bool) {
+fn summarise(label: &str, outcomes: &[&Outcome], error: fn(&Outcome) -> Option<f64>) {
     let n = outcomes.len();
-    let mut med: Vec<f64> = outcomes
-        .iter()
-        .filter_map(|o| {
-            if smoothed {
-                o.smoothed_median_px
-            } else {
-                o.raw_median_px
-            }
-        })
-        .collect();
+    let mut med: Vec<f64> = outcomes.iter().filter_map(|o| error(o)).collect();
     let failed = n - med.len();
     med.sort_by(f64::total_cmp);
     if med.is_empty() {
@@ -381,10 +393,18 @@ fn variants() -> Vec<(&'static str, CalibrationPolicy)> {
         ("players-out", players_out),
     ];
     match std::env::var("DBP_BENCH_VARIANTS") {
-        Ok(list) => all
-            .into_iter()
-            .filter(|(label, _)| list.split(',').any(|want| want.trim() == *label))
-            .collect(),
+        Ok(list) => {
+            let known: Vec<&str> = all.iter().map(|(label, _)| *label).collect();
+            let picked: Vec<_> = all
+                .into_iter()
+                .filter(|(label, _)| list.split(',').any(|want| want.trim() == *label))
+                .collect();
+            assert!(
+                !picked.is_empty(),
+                "DBP_BENCH_VARIANTS={list:?} names no variant; known: {known:?}"
+            );
+            picked
+        }
         Err(_) => all,
     }
 }
@@ -436,7 +456,11 @@ fn calibration_benchmark() {
                     let rescued = clip
                         .frames
                         .iter()
-                        .filter(|f| f.raw.as_ref().is_some_and(|(_, m)| m.contains("lowtier")))
+                        .filter(|f| {
+                            f.raw
+                                .as_ref()
+                                .is_some_and(|(_, m)| m.contains("lowtier") || m.contains("circle"))
+                        })
                         .count();
                     format!(
                         "{label} {:.0}% ({rescued} rescued)",
@@ -494,6 +518,9 @@ fn calibration_benchmark() {
                     };
                     let raw = measure(&|f| f.raw.as_ref().map(|(q, _)| *q));
                     let smoothed = measure(&|f| f.smoothed);
+                    let persisted = track_corners_at(&clip.persisted, kf.time_ms)
+                        .and_then(|q| field_to_pixel(&q))
+                        .and_then(|h| pose_error(&gt, &h, clip.source_w, clip.source_h));
                     let smoothed_quad = pose_at(&clip.frames, kf.time_ms, |f| f.smoothed);
                     let nearest = clip
                         .frames
@@ -501,16 +528,21 @@ fn calibration_benchmark() {
                         .min_by_key(|f| (f.ts_ms - kf.time_ms).abs());
                     let method = nearest.and_then(|f| f.raw.as_ref().map(|(_, m)| m.clone()));
                     let coverage = nearest.and_then(|f| f.coverage);
+                    let saved =
+                        persisted.map_or("    —".to_string(), |(p, _)| format!("{p:5.1}"));
                     line += &match smoothed {
                         Some((m, _)) => format!(
-                            " {label} {:>13} {m:5.1} cov {:.2} |",
+                            " {label} {:>13} {m:5.1} saved {saved} cov {:.2} |",
                             method
                                 .as_deref()
                                 .unwrap_or("-")
                                 .trim_start_matches("tvcalib"),
                             coverage.unwrap_or(0.0)
                         ),
-                        None => format!(" {label} {:>13}    —           |", "uncalibrated"),
+                        None => format!(
+                            " {label} {:>13}    —  saved {saved}          |",
+                            "uncalibrated"
+                        ),
                     };
                     outcomes.push(Outcome {
                         variant: label.to_string(),
@@ -524,6 +556,8 @@ fn calibration_benchmark() {
                         raw_p90_px: raw.map(|e| e.1),
                         smoothed_median_px: smoothed.map(|e| e.0),
                         smoothed_p90_px: smoothed.map(|e| e.1),
+                        persisted_median_px: persisted.map(|e| e.0),
+                        persisted_p90_px: persisted.map(|e| e.1),
                         coverage,
                         gt_field_to_pixel: gt,
                         smoothed_quad,
@@ -534,21 +568,29 @@ fn calibration_benchmark() {
         }
     }
 
-    eprintln!("\n== summary (smoothed, per-keyframe median error, px at 1080p)");
+    eprintln!("\n== summary (per-keyframe median error, px at 1080p)");
     let mut projects: Vec<String> = outcomes.iter().map(|o| o.project.clone()).collect();
     projects.dedup();
+    let smoothed: fn(&Outcome) -> Option<f64> = |o| o.smoothed_median_px;
+    let persisted: fn(&Outcome) -> Option<f64> = |o| o.persisted_median_px;
     for (label, _) in &variants {
-        eprintln!("{label}");
         let of_variant: Vec<&Outcome> = outcomes.iter().filter(|o| o.variant == *label).collect();
-        for p in &projects {
-            let of: Vec<&Outcome> = of_variant
-                .iter()
-                .copied()
-                .filter(|o| o.project == *p)
-                .collect();
-            summarise(p, &of, true);
+        // The saved track is what the overlay shows; the tracker's smoothed
+        // output is what the calibration code produces. A change that moves
+        // one and not the other is in the save path.
+        for (stage, error) in [("smoothed", smoothed), ("saved", persisted)] {
+            eprintln!("{label} — {stage}");
+            for p in &projects {
+                let of: Vec<&Outcome> = of_variant
+                    .iter()
+                    .copied()
+                    .filter(|o| o.project == *p)
+                    .collect();
+                summarise(p, &of, error);
+            }
+            summarise("ALL", &of_variant, error);
         }
-        summarise("ALL", &of_variant, true);
+        eprintln!("{label} — smoothed, by method");
         let mut methods: Vec<String> = of_variant.iter().filter_map(|o| o.method.clone()).collect();
         methods.sort();
         methods.dedup();
@@ -558,7 +600,7 @@ fn calibration_benchmark() {
                 .copied()
                 .filter(|o| o.method.as_deref() == Some(m.as_str()))
                 .collect();
-            summarise(&format!("  · {m}"), &of, true);
+            summarise(&format!("  · {m}"), &of, smoothed);
         }
     }
     if let Some(out) = std::env::var_os("DBP_CALIB_BENCH_OUT") {

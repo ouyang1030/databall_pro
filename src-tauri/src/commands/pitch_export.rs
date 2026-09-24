@@ -17,6 +17,34 @@ use std::time::{Duration, SystemTime};
 use tauri::Manager;
 
 const MAX_PITCH_ANIMATION_FRAMES: u32 = 3_600;
+
+/// The bounds the frontend has to respect *before* it starts rendering.
+///
+/// Rendering a pitch animation writes one PNG per frame to app data, which for
+/// a long clip takes minutes. The encoder used to be the only thing that knew
+/// about the cap, so an over-long export did all of that work and was then
+/// rejected — with the reason buried in a log line. Handing the limits out lets
+/// the caller refuse up front, in its own language.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PitchAnimationLimits {
+    pub max_frames: u32,
+    pub min_fps: f64,
+    pub max_fps: f64,
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn pitch_animation_limits() -> PitchAnimationLimits {
+    PitchAnimationLimits {
+        max_frames: MAX_PITCH_ANIMATION_FRAMES,
+        min_fps: MIN_PITCH_ANIMATION_FPS,
+        max_fps: MAX_PITCH_ANIMATION_FPS,
+    }
+}
+
+const MIN_PITCH_ANIMATION_FPS: f64 = 1.0;
+const MAX_PITCH_ANIMATION_FPS: f64 = 60.0;
 /// Age at which an abandoned frame directory is swept at startup. A single
 /// export can take minutes, so this has to stay comfortably longer than any
 /// live export could run; the only directories it can reach belong to a
@@ -154,9 +182,9 @@ pub async fn export_pitch_animation(
     fps: f64,
     frame_count: u32,
 ) -> AppResult<String> {
-    if !fps.is_finite() || !(1.0..=60.0).contains(&fps) {
+    if !fps.is_finite() || !(MIN_PITCH_ANIMATION_FPS..=MAX_PITCH_ANIMATION_FPS).contains(&fps) {
         return Err(AppError::Validation(format!(
-            "Pitch animation FPS must be between 1 and 60, got {fps}"
+            "Pitch animation FPS must be between {MIN_PITCH_ANIMATION_FPS} and {MAX_PITCH_ANIMATION_FPS}, got {fps}"
         )));
     }
     if frame_count == 0 || frame_count > MAX_PITCH_ANIMATION_FRAMES {
