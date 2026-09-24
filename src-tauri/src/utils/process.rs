@@ -35,8 +35,8 @@ pub fn hide_console(command: &mut Command) {
 /// - **Linux**: `PR_SET_PDEATHSIG` with `SIGTERM` — the kernel signals the
 ///   child when its parent dies, with the same signal the orderly path uses,
 ///   so the MP4 is still finalized.
-/// - **Windows**: handled once at the process level by a kill-on-close Job
-///   Object (see [`assign_to_host_job`]); here this only hides the console.
+/// - **Windows**: only hides the console here. The long-running child must
+///   also be passed to [`tie_child_to_host`] after it is spawned.
 /// - **macOS**: no kernel equivalent exists. Covered by the startup sweep
 ///   instead — PIDs are recorded while they run and signalled at next launch.
 ///
@@ -51,9 +51,10 @@ pub fn tie_to_host(command: &mut Command) {
         use std::io;
         use std::os::unix::process::CommandExt;
         // SAFETY: `pre_exec` runs between fork and exec, where only
-        // async-signal-safe calls are allowed. `prctl` and `getppid` are both
-        // on that list, and this closure allocates nothing, takes no lock and
-        // cannot panic.
+        // async-signal-safe calls are allowed. `prctl`, `getppid` and `_exit`
+        // are all on that list, and this closure allocates nothing, takes no
+        // lock and cannot panic. `_exit`, not `exit`: the latter would run the
+        // host's atexit hooks (including `kill_ffmpeg_on_exit`) in the child.
         unsafe {
             command.pre_exec(|| {
                 // 1 == PR_SET_PDEATHSIG
@@ -63,7 +64,7 @@ pub fn tie_to_host(command: &mut Command) {
                 // The parent may have died between fork and here, in which
                 // case the death signal just armed will never fire.
                 if libc::getppid() == 1 {
-                    std::process::exit(0);
+                    libc::_exit(0);
                 }
                 Ok(())
             });
@@ -76,62 +77,88 @@ pub fn tie_to_host_tokio(command: &mut tokio::process::Command) {
     tie_to_host(command.as_std_mut());
 }
 
-/// Put this process — and therefore every child it spawns afterwards — into a
-/// Job Object that kills its members when the last handle to it closes, which
-/// the kernel does for us when the process dies, however it dies.
+/// Windows half of [`tie_to_host`]: put a spawned child into a kill-on-close
+/// Job Object whose only handle this process holds, so the kernel kills the
+/// child when this process dies, however it dies. No-op elsewhere.
 ///
-/// Windows has no `PR_SET_PDEATHSIG`; this is the equivalent. It applies to
-/// children spawned *after* the assignment, so it is called once during setup
-/// rather than per spawn. Failure is logged and the app continues: this is a
-/// safety net for crashes, not a feature anything depends on.
-#[cfg(windows)]
-pub fn assign_to_host_job() {
-    use std::mem;
-    use windows::Win32::Foundation::CloseHandle;
-    use windows::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
-        SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-    };
-    use windows::Win32::System::Threading::GetCurrentProcess;
-
-    // SAFETY: plain Win32 calls with locally owned, correctly sized structs.
-    // The job handle is deliberately leaked: it must stay open for the life of
-    // the process, because closing it is what kills the members.
-    unsafe {
-        let job = match CreateJobObjectW(None, None) {
-            Ok(handle) => handle,
-            Err(error) => {
-                log::warn!(
-                    "could not create the job object ({error}); FFmpeg may outlive a host crash"
-                );
-                return;
-            }
-        };
-        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = mem::zeroed();
-        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        if let Err(error) = SetInformationJobObject(
-            job,
-            JobObjectExtendedLimitInformation,
-            &info as *const _ as *const std::ffi::c_void,
-            mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-        ) {
-            log::warn!(
-                "could not set job object limits ({error}); FFmpeg may outlive a host crash"
-            );
-            let _ = CloseHandle(job);
-            return;
-        }
-        if let Err(error) = AssignProcessToJobObject(job, GetCurrentProcess()) {
-            log::warn!(
-                "could not assign this process to a job object ({error}); FFmpeg may outlive a host crash"
-            );
-            let _ = CloseHandle(job);
-            return;
-        }
-        log::info!("assigned to a kill-on-close job object");
+/// Only the children passed here join the job. The host itself must not: a
+/// job is inherited by every process it spawns, and the updater's installer
+/// and anything the opener launches would then be killed when the app exits.
+pub fn tie_child_to_host(child: &std::process::Child) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        assign_to_host_job(child.as_raw_handle());
     }
+    #[cfg(not(windows))]
+    let _ = child;
 }
 
-#[cfg(not(windows))]
-pub fn assign_to_host_job() {}
+/// [`tie_child_to_host`] for Tokio's `Child`.
+pub fn tie_tokio_child_to_host(child: &tokio::process::Child) {
+    #[cfg(windows)]
+    {
+        if let Some(handle) = child.raw_handle() {
+            assign_to_host_job(handle);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = child;
+}
+
+/// The process-wide kill-on-close job, created on first use. `None` when
+/// creation failed; that is logged once and children then run untied.
+#[cfg(windows)]
+fn host_job() -> Option<windows::Win32::Foundation::HANDLE> {
+    use std::sync::OnceLock;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::JobObjects::{
+        CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+
+    // Stored as an address: `HANDLE` is not `Send`. The handle is deliberately
+    // never closed — closing it is what kills the members.
+    static JOB: OnceLock<Option<usize>> = OnceLock::new();
+    let job = JOB.get_or_init(|| {
+        // SAFETY: plain Win32 calls with a locally owned, correctly sized struct.
+        unsafe {
+            let job = match CreateJobObjectW(None, None) {
+                Ok(job) => job,
+                Err(error) => {
+                    log::warn!("could not create the job object ({error}); FFmpeg may outlive a host crash");
+                    return None;
+                }
+            };
+            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            if let Err(error) = SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                &info as *const _ as *const std::ffi::c_void,
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            ) {
+                log::warn!(
+                    "could not set job object limits ({error}); FFmpeg may outlive a host crash"
+                );
+                return None;
+            }
+            Some(job.0 as usize)
+        }
+    });
+    job.map(|address| HANDLE(address as *mut std::ffi::c_void))
+}
+
+#[cfg(windows)]
+fn assign_to_host_job(child: std::os::windows::io::RawHandle) {
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::JobObjects::AssignProcessToJobObject;
+
+    let Some(job) = host_job() else {
+        return;
+    };
+    // SAFETY: `child` is the live process handle owned by the caller's `Child`.
+    if let Err(error) = unsafe { AssignProcessToJobObject(job, HANDLE(child)) } {
+        log::warn!("could not tie FFmpeg to the host job ({error}); it may outlive a host crash");
+    }
+}

@@ -186,7 +186,7 @@ import {
   captureResumeState,
   resumeSeekTarget,
 } from '../lib/playbackSourceSwap'
-import { useFrameIndex } from '../hooks/useFrameIndex'
+import { useFrameIndex } from '@/hooks/useFrameIndex'
 import { useTimelineResize } from '../hooks/useTimelineResize'
 import { useVideoElementInfo } from '../hooks/useVideoElementInfo'
 import type { Clip } from '../types'

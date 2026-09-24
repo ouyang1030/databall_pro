@@ -287,6 +287,7 @@ async fn run_proxy_attempt(
     let mut child = command
         .spawn()
         .map_err(|error| format!("failed to spawn FFmpeg: {error}"))?;
+    crate::utils::process::tie_tokio_child_to_host(&child);
 
     let stderr = child
         .stderr

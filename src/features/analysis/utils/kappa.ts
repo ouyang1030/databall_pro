@@ -1,3 +1,5 @@
+import { TAG_SEPARATOR } from '@/lib/tag-separator'
+
 export interface AnnotationRow {
   Frame: number
   Timestamp: number
@@ -112,7 +114,7 @@ export function annotationCategory(value: string): string {
     [
       ...new Set(
         value
-          .split(';')
+          .split(TAG_SEPARATOR)
           .map(s => s.trim())
           .filter(Boolean)
       ),

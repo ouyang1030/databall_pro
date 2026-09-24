@@ -122,3 +122,18 @@ describe('adjacentFrameTime boundaries', () => {
     expect(frameOfTime(null, adjacentFrameTime(null, 0.1, 1, NaN))).toBe(4)
   })
 })
+
+// The same fixture and expectations as `export.rs`
+// `pts_clock_matches_the_player_frame_mapping`: preview, clips and data
+// exports must turn a frame number into the same time.
+describe('presentationTimeOfFrame matches the export clock', () => {
+  const vfr: FrameIndex = { fps: 30, count: 4, ptsMs: [0, 33, 70, 100] }
+
+  it('reads indexed frames and extrapolates past the last one', () => {
+    expect(presentationTimeOfFrame(vfr, 0)).toBe(0)
+    expect(presentationTimeOfFrame(vfr, 2)).toBe(0.07)
+    expect(presentationTimeOfFrame(vfr, 3)).toBe(0.1)
+    expect(presentationTimeOfFrame(vfr, 4)).toBeCloseTo(0.1 + 1 / 30, 9)
+    expect(presentationTimeOfFrame(vfr, 6)).toBeCloseTo(0.1 + 3 / 30, 9)
+  })
+})

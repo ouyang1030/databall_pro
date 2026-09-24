@@ -1,3 +1,4 @@
+use crate::commands::project::require_target_project_id;
 use crate::db::{DuckDb, SqliteDb};
 use crate::error::{AppError, AppResult};
 use crate::models::{provider_event_ordinal, Annotation, ProviderExportFile, ProviderExportKind};
@@ -111,8 +112,10 @@ impl VideoClock {
     /// Presentation time in seconds of video frame `frame`.
     ///
     /// Past the last indexed frame the index is extrapolated at its rate, so a
-    /// range ending on the frame after the last still reaches it. Frames before
-    /// 0 stay linear (negative), outside every extent.
+    /// range ending on the frame after the last still reaches it. This is the
+    /// player's mapping too (`presentationTimeOfFrame` in `frameNav.ts`); keep
+    /// the two in step. Frames before 0 stay linear (negative), outside every
+    /// extent.
     pub fn seconds_of_frame(&self, frame: f64) -> f64 {
         match self {
             Self::Linear { fps } => frame / fps,
@@ -357,11 +360,8 @@ fn legacy_player_prefix(team_id: &str, player_id: &str) -> String {
 
 /// The fused export's player column prefix.
 ///
-/// Delegates to `provider_export`'s layout so the two exports name the same
-/// player identically. They used to disagree — this path joined the roster but
-/// did not sanitize or map `0`/`1`, so the same player could be `home_7` in one
-/// file and `Home Team FC_7` in the other, and joining the two on column name
-/// silently dropped rows.
+/// Delegates to `provider_export`'s layout so the fused and provider exports
+/// name the same player identically and can be joined on column name.
 fn player_prefix(
     layout: Option<&crate::provider_export::PlayerColumnLayout>,
     team_id: &str,
@@ -379,27 +379,12 @@ fn player_prefix(
 /// in row order. The returned vector is parallel to it: `by_frame[i]` holds the
 /// indices into `annotations` that are active on row `i`.
 ///
-/// ## Why this is not "round the frame number and compare"
-///
-/// The previous implementation mapped each tracking row forward onto a video
-/// frame — `((t - offset) / drift * fps).round()` — and matched a point
-/// annotation with `video_frame == start_frame`. Whenever the video runs faster
-/// than the tracking, that rounded mapping cannot produce every video frame
-/// number, and an annotation sitting on an unreachable number matched nothing
-/// and vanished from the export. It is not an edge case: live capture records
-/// at 30 fps (`commands/live/ffmpeg.rs`) and provider tracking is typically
-/// 25 Hz, which leaves one video frame in six unreachable; 10 Hz tracking
-/// against 25 fps video leaves 60% of them unreachable.
-///
-/// So the containment is inverted. Each annotation is converted to the data
-/// clock once, and a point annotation attaches to the single tracking row whose
-/// span `[t_k, t_k+1)` contains it. Every annotation inside the tracking extent
-/// therefore lands on exactly one row at any cadence ratio, and two annotations
-/// that fall in the same row simply both appear there — which the `"; "`-joined
-/// columns already express.
-///
-/// Ranges keep their existing meaning (a row is active when its own time falls
-/// inside the range), minus the rounding.
+/// Each annotation is converted to the data clock once. A point annotation
+/// attaches to the single row whose span `[t_k, t_k+1)` contains it, so it lands
+/// on exactly one row at any video/tracking cadence ratio (rounding tracking
+/// rows onto video frames instead would leave some video frames unreachable —
+/// one in six for 30 fps video against 25 Hz tracking). A range is active on
+/// every row whose own time falls inside it.
 fn annotations_by_frame_index(
     frame_timestamps: &[f64],
     annotations: &[Annotation],
@@ -651,252 +636,191 @@ fn write_fused_export_windowed(
         )
     };
 
-    // Branch: JSON or CSV
+    let mut header: Vec<String> = [
+        "Frame",
+        "Timestamp_Absolute",
+        "Timestamp",
+        "Ball_X",
+        "Ball_Y",
+        "Ball_Z",
+    ]
+    .map(str::to_string)
+    .into();
+    if is_native_provider {
+        header.extend(
+            [
+                "ball_vx",
+                "ball_vy",
+                "ball_velocity",
+                "ball_ax",
+                "ball_ay",
+                "ball_acceleration",
+            ]
+            .map(str::to_string),
+        );
+    }
+    for prefix in &unique_players {
+        header.push(format!("{prefix}_X"));
+        header.push(format!("{prefix}_Y"));
+    }
+    header.extend(unique_attributes.iter().cloned());
+    if provider_events_by_frame.is_some() {
+        header.extend(
+            [
+                "databallpy_event",
+                "event_id",
+                "sync_certainty",
+                "databallpro_event",
+                "databallpro_event_ids",
+            ]
+            .map(str::to_string),
+        );
+    }
+    header.extend(
+        [
+            "Annotation_Category",
+            "Annotation_Subcategory",
+            "Annotation_Label",
+            "Annotation_Notes",
+        ]
+        .map(str::to_string),
+    );
+
+    // Pass 2: one row of cells per frame, in `header` order, window by window.
+    let mut ball_motion = BallMotionTracker::default();
+    let rows = WindowedFrames::new(project_db, project_id, &windows)
+        .enumerate()
+        .map(|(frame_index, frame)| -> AppResult<Vec<Cell>> {
+            let frame = frame?;
+            let mut row = Vec::with_capacity(header.len());
+            row.push(Cell::Int(frame.frame_id.into()));
+            row.push(Cell::Num(absolute_timestamp_sec(&frame)));
+            row.push(Cell::Num(frame.timestamp));
+            // A missing height is unknown, not "on the ground".
+            match &frame.ball {
+                Some(ball) => row.extend([Cell::Num(ball.x), Cell::Num(ball.y), Cell::num(ball.z)]),
+                None => row.extend([Cell::Empty, Cell::Empty, Cell::Empty]),
+            }
+            if is_native_provider {
+                let motion = ball_motion.advance(&frame);
+                row.extend(
+                    [
+                        motion.vx,
+                        motion.vy,
+                        motion.velocity,
+                        motion.ax,
+                        motion.ay,
+                        motion.acceleration,
+                    ]
+                    .map(Cell::num),
+                );
+            }
+            let frame_players = player_positions(&frame, provider_player_prefixes.as_ref());
+            for prefix in &unique_players {
+                let position = frame_players.get(prefix);
+                row.push(Cell::num(position.map(|(x, _)| *x)));
+                row.push(Cell::num(position.map(|(_, y)| *y)));
+            }
+            for attr in &unique_attributes {
+                row.push(Cell::text(frame.attributes.get(attr).cloned()));
+            }
+            if let Some(events_by_frame) = provider_events_by_frame.as_ref() {
+                let events = events_by_frame
+                    .get(&frame.frame_id)
+                    .map(Vec::as_slice)
+                    .unwrap_or_default();
+                let cells = provider_event_cells(events);
+                row.push(Cell::text(cells.databallpy_event));
+                row.push(cells.event_id.map_or(Cell::Empty, Cell::Int));
+                row.push(Cell::num(cells.sync_certainty));
+                row.push(Cell::text(cells.databallpro_event));
+                row.push(Cell::text(cells.databallpro_event_ids));
+            }
+            let cells = resolve_annotations(frame_index);
+            row.extend(
+                [
+                    cells.categories,
+                    cells.subcategories,
+                    cells.labels,
+                    cells.notes,
+                ]
+                .map(Cell::Text),
+            );
+            Ok(row)
+        });
+
     if is_json_output(output_path) {
-        // ── JSON Export ──
-        // Streamed one row at a time: the whole match as a `Value` tree plus
-        // its pretty-printed string used to cost two more copies of the data.
+        // Streamed one row at a time rather than built as one `Value` tree.
         write_atomically(output_path, |writer| {
             writer.write_all(b"[")?;
-            // Pass 2: rows, window by window.
-            let mut ball_motion = BallMotionTracker::default();
-            for (frame_index, frame) in
-                WindowedFrames::new(project_db, project_id, &windows).enumerate()
-            {
-                let frame = frame?;
-                let mut obj = serde_json::Map::new();
-                obj.insert("Frame".into(), json!(frame.frame_id));
-                obj.insert(
-                    "Timestamp_Absolute".into(),
-                    json!(absolute_timestamp_sec(&frame)),
-                );
-                obj.insert("Timestamp".into(), json!(frame.timestamp));
-
-                // Ball. A missing height is unknown, not "on the ground".
-                if let Some(ball) = &frame.ball {
-                    obj.insert("Ball_X".into(), json!(ball.x));
-                    obj.insert("Ball_Y".into(), json!(ball.y));
-                    obj.insert("Ball_Z".into(), json!(ball.z));
-                } else {
-                    obj.insert("Ball_X".into(), Value::Null);
-                    obj.insert("Ball_Y".into(), Value::Null);
-                    obj.insert("Ball_Z".into(), Value::Null);
-                }
-
-                if is_native_provider {
-                    let motion = ball_motion.advance(&frame);
-                    obj.insert("ball_vx".into(), json!(motion.vx));
-                    obj.insert("ball_vy".into(), json!(motion.vy));
-                    obj.insert("ball_velocity".into(), json!(motion.velocity));
-                    obj.insert("ball_ax".into(), json!(motion.ax));
-                    obj.insert("ball_ay".into(), json!(motion.ay));
-                    obj.insert("ball_acceleration".into(), json!(motion.acceleration));
-                }
-
-                // Players
-                let frame_players = player_positions(&frame, provider_player_prefixes.as_ref());
-                for prefix in &unique_players {
-                    let position = frame_players.get(prefix);
-                    obj.insert(
-                        format!("{prefix}_X"),
-                        position.map_or(Value::Null, |(x, _)| json!(x)),
-                    );
-                    obj.insert(
-                        format!("{prefix}_Y"),
-                        position.map_or(Value::Null, |(_, y)| json!(y)),
-                    );
-                }
-
-                // Attributes
-                for attr in &unique_attributes {
-                    obj.insert(
-                        attr.clone(),
-                        frame
-                            .attributes
-                            .get(attr)
-                            .map_or(Value::Null, |val| json!(val)),
-                    );
-                }
-
-                // Synchronized provider events, present whenever the active
-                // dataset carries an event projection.
-                if let Some(events_by_frame) = provider_events_by_frame.as_ref() {
-                    let events = events_by_frame
-                        .get(&frame.frame_id)
-                        .map(Vec::as_slice)
-                        .unwrap_or_default();
-                    let cells = provider_event_cells(events);
-                    obj.insert("databallpy_event".into(), json!(cells.databallpy_event));
-                    obj.insert("event_id".into(), json!(cells.event_id));
-                    obj.insert("sync_certainty".into(), json!(cells.sync_certainty));
-                    obj.insert("databallpro_event".into(), json!(cells.databallpro_event));
-                    obj.insert(
-                        "databallpro_event_ids".into(),
-                        json!(cells.databallpro_event_ids),
-                    );
-                }
-
-                // Active Annotations
-                let cells = resolve_annotations(frame_index);
-                obj.insert("Annotation_Category".into(), json!(cells.categories));
-                obj.insert("Annotation_Subcategory".into(), json!(cells.subcategories));
-                obj.insert("Annotation_Label".into(), json!(cells.labels));
-                obj.insert("Annotation_Notes".into(), json!(cells.notes));
-
-                if frame_index > 0 {
+            for (index, row) in rows.enumerate() {
+                let object: serde_json::Map<String, Value> = header
+                    .iter()
+                    .cloned()
+                    .zip(row?.into_iter().map(Cell::into_json))
+                    .collect();
+                if index > 0 {
                     writer.write_all(b",")?;
                 }
                 writer.write_all(b"\n  ")?;
-                serde_json::to_writer(&mut *writer, &obj)?;
+                serde_json::to_writer(&mut *writer, &object)?;
             }
             writer.write_all(b"\n]\n")?;
             Ok(())
         })?;
     } else {
-        // ── CSV Export ──
         write_atomically(output_path, |writer| {
-            let mut wtr = csv::Writer::from_writer(writer);
-
-            // Header
-            let mut header = vec![
-                "Frame".to_string(),
-                "Timestamp_Absolute".to_string(),
-                "Timestamp".to_string(),
-                "Ball_X".to_string(),
-                "Ball_Y".to_string(),
-                "Ball_Z".to_string(),
-            ];
-
-            if is_native_provider {
-                header.extend(
-                    [
-                        "ball_vx",
-                        "ball_vy",
-                        "ball_velocity",
-                        "ball_ax",
-                        "ball_ay",
-                        "ball_acceleration",
-                    ]
-                    .map(str::to_string),
-                );
+            let mut csv = csv::Writer::from_writer(writer);
+            csv.write_record(&header)?;
+            for row in rows {
+                csv.write_record(row?.into_iter().map(Cell::into_csv))?;
             }
-
-            // Player headers
-            for prefix in &unique_players {
-                header.push(format!("{prefix}_X"));
-                header.push(format!("{prefix}_Y"));
-            }
-
-            // Attribute headers
-            for attr in &unique_attributes {
-                header.push(attr.clone());
-            }
-
-            if provider_events_by_frame.is_some() {
-                header.extend(
-                    [
-                        "databallpy_event",
-                        "event_id",
-                        "sync_certainty",
-                        "databallpro_event",
-                        "databallpro_event_ids",
-                    ]
-                    .map(str::to_string),
-                );
-            }
-
-            header.push("Annotation_Category".to_string());
-            header.push("Annotation_Subcategory".to_string());
-            header.push("Annotation_Label".to_string());
-            header.push("Annotation_Notes".to_string());
-
-            wtr.write_record(&header)?;
-
-            // Rows
-            // Pass 2: rows, window by window.
-            let mut ball_motion = BallMotionTracker::default();
-            for (frame_index, frame) in
-                WindowedFrames::new(project_db, project_id, &windows).enumerate()
-            {
-                let frame = frame?;
-                let mut record = Vec::with_capacity(header.len());
-
-                // Frame Info
-                record.push(frame.frame_id.to_string());
-                record.push(absolute_timestamp_sec(&frame).to_string());
-                record.push(frame.timestamp.to_string());
-
-                // Ball. A missing height is unknown, not "on the ground".
-                if let Some(ball) = &frame.ball {
-                    record.push(ball.x.to_string());
-                    record.push(ball.y.to_string());
-                    record.push(optional_cell(ball.z));
-                } else {
-                    record.push(String::new());
-                    record.push(String::new());
-                    record.push(String::new());
-                }
-
-                if is_native_provider {
-                    let motion = ball_motion.advance(&frame);
-                    record.push(optional_cell(motion.vx));
-                    record.push(optional_cell(motion.vy));
-                    record.push(optional_cell(motion.velocity));
-                    record.push(optional_cell(motion.ax));
-                    record.push(optional_cell(motion.ay));
-                    record.push(optional_cell(motion.acceleration));
-                }
-
-                // Players
-                let frame_players = player_positions(&frame, provider_player_prefixes.as_ref());
-                for prefix in &unique_players {
-                    let position = frame_players.get(prefix);
-                    record.push(optional_cell(position.map(|(x, _)| *x)));
-                    record.push(optional_cell(position.map(|(_, y)| *y)));
-                }
-
-                // Attributes
-                for attr in &unique_attributes {
-                    record.push(frame.attributes.get(attr).cloned().unwrap_or_default());
-                }
-
-                if let Some(events_by_frame) = provider_events_by_frame.as_ref() {
-                    let events = events_by_frame
-                        .get(&frame.frame_id)
-                        .map(Vec::as_slice)
-                        .unwrap_or_default();
-                    let cells = provider_event_cells(events);
-                    record.push(cells.databallpy_event.unwrap_or_default());
-                    record.push(optional_cell(cells.event_id));
-                    record.push(optional_cell(cells.sync_certainty));
-                    record.push(cells.databallpro_event.unwrap_or_default());
-                    record.push(cells.databallpro_event_ids.unwrap_or_default());
-                }
-
-                // Active Annotations
-                let cells = resolve_annotations(frame_index);
-                record.push(cells.categories);
-                record.push(cells.subcategories);
-                record.push(cells.labels);
-                record.push(cells.notes);
-
-                wtr.write_record(&record)?;
-            }
-
-            wtr.flush()?;
+            csv.flush()?;
             Ok(())
         })?;
     }
 
     Ok(FusedExportSummary {
-        row_count: u32::try_from(frame_count).unwrap_or(u32::MAX),
-        dropped_annotations: u32::try_from(dropped_annotations).unwrap_or(u32::MAX),
+        row_count: frame_count as u32,
+        dropped_annotations: dropped_annotations as u32,
     })
 }
 
-/// Empty cell for an unknown value, the value's display form otherwise.
-fn optional_cell<T: ToString>(value: Option<T>) -> String {
-    value.map(|value| value.to_string()).unwrap_or_default()
+/// One fused-export cell: written as text to CSV, typed in JSON. `Empty` is an
+/// unknown value — an empty CSV cell, `null` in JSON.
+enum Cell {
+    Int(i64),
+    Num(f64),
+    Text(String),
+    Empty,
+}
+
+impl Cell {
+    fn num(value: Option<f64>) -> Self {
+        value.map_or(Self::Empty, Self::Num)
+    }
+
+    fn text(value: Option<String>) -> Self {
+        value.map_or(Self::Empty, Self::Text)
+    }
+
+    fn into_csv(self) -> String {
+        match self {
+            Self::Int(value) => value.to_string(),
+            Self::Num(value) => value.to_string(),
+            Self::Text(value) => value,
+            Self::Empty => String::new(),
+        }
+    }
+
+    fn into_json(self) -> Value {
+        match self {
+            Self::Int(value) => json!(value),
+            Self::Num(value) => json!(value),
+            Self::Text(value) => json!(value),
+            Self::Empty => Value::Null,
+        }
+    }
 }
 
 /// This frame's player positions, keyed by export column prefix.
@@ -970,9 +894,9 @@ impl ExportInputs {
 /// Resolve the project the export belongs to and read everything the export
 /// needs from SQLite, releasing the singleton lock before returning.
 ///
-/// The lock used to be held for the whole export, queueing every annotation
-/// edit behind the DuckDB read and the file write. `with_conn_at` also refuses
-/// to read a different project's database than the one `project_dir` names.
+/// Holding the lock only this long keeps annotation edits from queueing behind
+/// the DuckDB read and the file write. `with_conn_at` refuses to read a
+/// different project's database than the one `project_dir` names.
 fn read_export_inputs(sqlite: &SqliteDb, project_dir: &str) -> AppResult<ExportInputs> {
     let project_dir = validate_path(project_dir)?;
     let sqlite_path = project_dir.join("project.sqlite");
@@ -980,13 +904,13 @@ fn read_export_inputs(sqlite: &SqliteDb, project_dir: &str) -> AppResult<ExportI
         return Err(AppError::FileNotFound("Project database not found".into()));
     }
     sqlite.with_conn_at(&sqlite_path, |sqlite_conn| {
-        let (project_id, video_path, sync_offset_ms, drift_rate): (String, String, f64, f64) =
-            sqlite_conn.query_row(
-                "SELECT id, video_path, sync_offset_ms, COALESCE(drift_rate, 1.0)
-                 FROM projects LIMIT 1",
-                [],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-            )?;
+        let project_id = require_target_project_id(sqlite_conn, &project_dir)?;
+        let (video_path, sync_offset_ms, drift_rate): (String, f64, f64) = sqlite_conn.query_row(
+            "SELECT video_path, sync_offset_ms, COALESCE(drift_rate, 1.0)
+             FROM projects WHERE id = ?1",
+            [&project_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )?;
         let annotations = load_project_annotations(sqlite_conn, &project_id)?;
         Ok(ExportInputs {
             project_dir: project_dir.clone(),
@@ -1083,8 +1007,8 @@ fn export_provider_data_blocking(
     }
     // Only the project id comes from SQLite; release the lock before the
     // provider projection is streamed out of DuckDB.
-    let project_id: String = sqlite.with_conn_at(&sqlite_path, |connection| {
-        Ok(connection.query_row("SELECT id FROM projects LIMIT 1", [], |row| row.get(0))?)
+    let project_id = sqlite.with_conn_at(&sqlite_path, |connection| {
+        require_target_project_id(connection, &project_dir)
     })?;
     export_active_provider_data(project_db, &project_id, &output_path, kind)
 }
@@ -1092,10 +1016,8 @@ fn export_provider_data_blocking(
 /// Video-frame span `[start, end]` an annotation covers in the
 /// annotations-only export, or `None` when it lies wholly before frame 0.
 ///
-/// Negative frames clamp to 0 (they used to wrap to ~4.29e9 through `as u32`
-/// and matched nothing). An end before its start is treated as a point at the
-/// start, which is how the fused export already reads it; the old range test
-/// `[start, end)` was empty for it and the annotation silently vanished.
+/// Negative frames clamp to 0. An end before its start is treated as a point at
+/// the start, as the fused export reads it.
 fn annotation_span(annotation: &Annotation) -> Option<(u32, u32)> {
     let start = annotation.start_frame;
     let end = annotation
@@ -1105,7 +1027,7 @@ fn annotation_span(annotation: &Annotation) -> Option<(u32, u32)> {
     if end < 0 {
         return None;
     }
-    let clamp = |frame: i32| u32::try_from(frame.max(0)).unwrap_or_default();
+    let clamp = |frame: i32| frame.max(0) as u32;
     Some((clamp(start), clamp(end)))
 }
 
@@ -1126,8 +1048,7 @@ pub fn write_annotations_only(
 
     // Bucket annotations per frame once rather than scanning every
     // annotation for every frame.
-    let frame_slots = usize::try_from(total_frames).unwrap_or(usize::MAX);
-    let mut by_frame: Vec<Vec<usize>> = vec![Vec::new(); frame_slots];
+    let mut by_frame: Vec<Vec<usize>> = vec![Vec::new(); total_frames as usize];
     for (annotation_index, annotation) in annotations.iter().enumerate() {
         let Some((start, end)) = annotation_span(annotation) else {
             continue;
@@ -1274,6 +1195,33 @@ mod tests {
         db.connect(path).unwrap();
         db.init_schema().unwrap();
         db
+    }
+
+    #[test]
+    fn export_inputs_come_from_the_row_the_marker_names() {
+        // A database holding two project rows (written before `create_project`
+        // refused to build on top of an existing project): the export must use
+        // the directory's own row, as every other project command does.
+        let temp = tempdir().unwrap();
+        let dir = temp.path().canonicalize().unwrap();
+        let db = setup_sqlite(&dir.join("project.sqlite"));
+        let wanted = uuid::Uuid::new_v4().to_string();
+        db.with_conn(|conn| {
+            for (id, created_at, offset) in [("older", "2023-01-01", 1.0), (wanted.as_str(), "2024-01-01", 2.0)] {
+                conn.execute(
+                    "INSERT INTO projects (id, name, video_path, sync_offset_ms, created_at, updated_at)
+                     VALUES (?1, ?1, '/v.mp4', ?2, ?3, ?3)",
+                    rusqlite::params![id, offset, created_at],
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        std::fs::write(dir.join(".research-project"), &wanted).unwrap();
+
+        let inputs = read_export_inputs(&db, &dir.to_string_lossy()).unwrap();
+        assert_eq!(inputs.project_id, wanted);
+        assert_eq!(inputs.sync_offset_ms, 2.0);
     }
 
     /// Read the annotations through `conn`, then write the fused export — the
@@ -2630,6 +2578,20 @@ mod tests {
             VideoClock::resolve(Some(late_start), 25.0).seconds_of_frame(0.0),
             0.5
         );
+    }
+
+    /// The same fixture and expectations as `frameNav.test.ts`
+    /// ("presentationTimeOfFrame matches the export clock"): the player, clip
+    /// cuts and this export must turn a frame number into the same time.
+    #[test]
+    fn pts_clock_matches_the_player_frame_mapping() {
+        let clock = VideoClock::resolve(Some(frame_index(30.0, vec![0, 33, 70, 100])), 30.0);
+        assert!(matches!(clock, VideoClock::Pts { .. }));
+        assert_eq!(clock.seconds_of_frame(0.0), 0.0);
+        assert_eq!(clock.seconds_of_frame(2.0), 0.07);
+        assert_eq!(clock.seconds_of_frame(3.0), 0.1);
+        assert!((clock.seconds_of_frame(4.0) - (0.1 + 1.0 / 30.0)).abs() < 1e-9);
+        assert!((clock.seconds_of_frame(6.0) - (0.1 + 3.0 / 30.0)).abs() < 1e-9);
     }
 
     #[test]

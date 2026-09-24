@@ -123,6 +123,7 @@ async fn decode_frame_index(ffmpeg: &Path, source: &Path) -> AppResult<FrameInde
     let mut child = command
         .spawn()
         .map_err(|e| AppError::Internal(format!("failed to spawn ffmpeg for frame index: {e}")))?;
+    crate::utils::process::tie_tokio_child_to_host(&child);
 
     let stderr = child
         .stderr

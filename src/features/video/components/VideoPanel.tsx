@@ -42,6 +42,7 @@ import {
   effectiveFps,
   frameCount,
   frameOfTime,
+  presentationTimeOfFrame,
   timeOfFrame,
 } from '@/features/vfx/lib/frameNav'
 
@@ -101,7 +102,7 @@ export function VideoPanel() {
   useEffect(() => {
     setFrameIndex(frameIndex)
     return () => setFrameIndex(null)
-  }, [frameIndex, setFrameIndex, videoPath])
+  }, [frameIndex, setFrameIndex])
 
   const [videoSrc, setVideoSrc] = useState<string | null>(null)
   const [isLoading, setIsLoading] = useState(!!videoPath)
@@ -737,7 +738,9 @@ export function VideoPanel() {
         <div className="absolute bottom-0 left-0 right-0 z-10 px-3 pb-2 pt-4 bg-gradient-to-t from-black/60 to-transparent opacity-0 group-hover/video:opacity-100 transition-opacity">
           <div className="flex items-center gap-2">
             <span className="text-xs font-mono text-white/70 shrink-0">
-              {formatDurationDisplay(fps > 0 ? currentFrame / fps : 0)}
+              {formatDurationDisplay(
+                presentationTimeOfFrame(frameIndex, currentFrame)
+              )}
             </span>
 
             <div

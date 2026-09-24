@@ -19,26 +19,11 @@
 //! the residual stays at zero because the collapsed matrix satisfies every
 //! point, so that one has to be caught on the input.
 //!
-//! This module used to also bound the outline's bounding-box aspect ratio
-//! (1.2–2.5) and its smallest interior angle (≥ 30°). Both were tuned for a
-//! four-corner picker in which the analyst clicked all four corners *on screen*,
-//! and both reject ordinary moving-camera poses — measured over broadcast quads
-//! with corners outside the frame, the aspect ratio runs 5.4–20.0 and the
-//! smallest interior angle 4–23°. They went out with the picker; see
-//! `openspec/changes/gate-persisted-calibration-geometry`.
-
-use serde::{Deserialize, Serialize};
+//! Aspect-ratio and interior-angle bounds are deliberately absent: broadcast
+//! poses with corners off frame run an aspect of 5.4–20 and angles of 4–23°
+//! (`openspec/changes/gate-persisted-calibration-geometry`).
 
 use crate::inference::geometry::is_convex_quad;
-use specta::Type;
-
-/// Outcome of [`geometry_check`].
-#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
-#[serde(tag = "status", rename_all = "snake_case")]
-pub enum GeometryReport {
-    Convex,
-    Concave,
-}
 
 /// How far a persisted calibration may put its own reference points from where
 /// the user placed them, in metres, before the solve is treated as degenerate.
@@ -89,11 +74,8 @@ pub(super) fn points_are_collinear(pts: &[[f64; 2]]) -> bool {
 /// the tracker builds from it is nonsense and every projection through it is
 /// wrong. Everything else — however extreme the perspective — is a pose some
 /// camera can genuinely produce.
-pub(super) fn geometry_check(pts: [[f64; 2]; 4]) -> GeometryReport {
-    if pts.iter().any(|p| !p[0].is_finite() || !p[1].is_finite()) || !is_convex_quad(&pts) {
-        return GeometryReport::Concave;
-    }
-    GeometryReport::Convex
+pub(super) fn outline_is_usable(pts: &[[f64; 2]; 4]) -> bool {
+    is_convex_quad(pts)
 }
 
 #[cfg(test)]
@@ -109,7 +91,7 @@ mod tests {
 
     #[test]
     fn accepts_a_pitch_that_fits_on_screen() {
-        assert_eq!(geometry_check(TACTICAL), GeometryReport::Convex);
+        assert!(outline_is_usable(&TACTICAL));
     }
 
     /// The reason the aspect and angle bounds are gone: these are ordinary
@@ -136,9 +118,8 @@ mod tests {
                 [-46000.0, 1065.0],
             ],
         ] {
-            assert_eq!(
-                geometry_check(quad),
-                GeometryReport::Convex,
+            assert!(
+                outline_is_usable(&quad),
                 "rejected a legitimate off-frame pose: {quad:?}"
             );
         }
@@ -153,15 +134,15 @@ mod tests {
             [1820.0, 80.0],
             [100.0, 1000.0],
         ];
-        assert_eq!(geometry_check(bowtie), GeometryReport::Concave);
+        assert!(!outline_is_usable(&bowtie));
     }
 
     #[test]
     fn rejects_non_finite_corners() {
         let mut bad = TACTICAL;
         bad[2][0] = f64::NAN;
-        assert_eq!(geometry_check(bad), GeometryReport::Concave);
+        assert!(!outline_is_usable(&bad));
         bad[2][0] = f64::INFINITY;
-        assert_eq!(geometry_check(bad), GeometryReport::Concave);
+        assert!(!outline_is_usable(&bad));
     }
 }

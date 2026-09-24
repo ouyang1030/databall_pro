@@ -1363,6 +1363,7 @@ fn start_live_capture_inner(
                 }
             };
 
+            crate::utils::process::tie_child_to_host(&child);
             DBP_FFMPEG_PID.store(child.id() as i32, Ordering::SeqCst);
             // Mirror it to disk: the in-memory tracker dies with the process,
             // and a crash is exactly when we need to know this PID next launch.
@@ -2119,6 +2120,7 @@ fn start_network_preview_inner(
         AppError::Internal(format!("Failed to start preview FFmpeg: {e}"))
     })?;
 
+    crate::utils::process::tie_child_to_host(&child);
     DBP_PREVIEW_PID.store(child.id() as i32, Ordering::SeqCst);
 
     if let Some(stderr) = child.stderr.take() {

@@ -29,6 +29,7 @@ import { buildSunburstData, buildSankeyData } from '../utils/stats'
 import { createTagColors } from '../utils/tagColors'
 import { SunburstChart } from './SunburstChart'
 import { TransitionSankey } from './TransitionSankey'
+import { presentationTimeOfFrame } from '@/features/vfx/lib/frameNav'
 
 interface DescriptiveStatsDialogProps {
   open: boolean
@@ -76,6 +77,7 @@ export function DescriptiveStatsDialog({
   const { t } = useTranslation()
   const annotations = useAnnotationStore(state => state.annotations)
   const fps = usePlaybackStore(state => state.fps)
+  const frameIndex = usePlaybackStore(state => state.frameIndex)
   const layout = useCodeWindowStore(state => state.layout)
   const currentProject = useProjectStore(state => state.currentProject)
 
@@ -96,7 +98,7 @@ export function DescriptiveStatsDialog({
 
     const [startSec, endSec] = range
     return annotations.filter(ann => {
-      const annStartSec = ann.startFrame / fps
+      const annStartSec = presentationTimeOfFrame(frameIndex, ann.startFrame)
       return annStartSec >= startSec && annStartSec < endSec
     })
   })()

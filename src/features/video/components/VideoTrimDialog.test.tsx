@@ -43,6 +43,7 @@ describe('VideoTrimDialog', () => {
       fps: 25,
       filename: 'match.mp4',
     })
+    usePlaybackStore.getState().setFrameIndex({ fps: 25, count: 0, ptsMs: [] })
     usePlaybackStore.getState().setCurrentFrame(100)
     vi.mocked(commands.getMediaUrl).mockResolvedValue({
       status: 'ok',

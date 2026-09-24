@@ -313,10 +313,7 @@ fn consume_job_events(
         }
 
         match message {
-            SidecarMessage::FrameBatch {
-                job_id: message_job_id,
-                frames,
-            } if message_job_id == job_id => {
+            SidecarMessage::FrameBatch { frames, .. } => {
                 if profile && !first_batch_seen {
                     log::info!(
                         "[track-probe {job_id}] first_batch_received={:.2} ms ({} frames)",
@@ -358,73 +355,50 @@ fn consume_job_events(
                     tracking_frame_batch_event(&job_id, &project_id, &video_id, &frames),
                 );
             }
-            SidecarMessage::SmoothedTrackBatch {
-                job_id: message_job_id,
-                merges,
-                tracks,
-            } if message_job_id == job_id => {
-                if let Some(duckdb) = app.try_state::<DuckDb>() {
-                    let started = profile.then(Instant::now);
-                    let result =
-                        duckdb.apply_smoothed_tracks(&project_id, &video_id, &merges, &tracks);
-                    if let Some(started) = started {
-                        smooth_persist_elapsed += started.elapsed();
+            SidecarMessage::SmoothedTrackBatch { merges, tracks, .. } => {
+                let started = profile.then(Instant::now);
+                let result = app.state::<DuckDb>().apply_smoothed_tracks(
+                    &project_id,
+                    &video_id,
+                    &merges,
+                    &tracks,
+                );
+                if let Some(started) = started {
+                    smooth_persist_elapsed += started.elapsed();
+                }
+                match result {
+                    Ok((re_keyed, dropped, updated, bridged)) => {
+                        log::info!(
+                            "AI tracking: smoothed {updated} rows for job {job_id} \
+                             ({bridged} interpolated rows bridged gaps where the track \
+                              had no detection; tracklet association merged {} identities, \
+                              {re_keyed} rows re-keyed, {dropped} duplicate rows dropped \
+                              where a merge crossed a double detection)",
+                            merges.len()
+                        );
                     }
-                    match result {
-                        Ok((re_keyed, dropped, updated, bridged)) => {
-                            log::info!(
-                                "AI tracking: smoothed {updated} rows for job {job_id} \
-                                 ({bridged} interpolated rows bridged gaps where the track \
-                                  had no detection; tracklet association merged {} identities, \
-                                  {re_keyed} rows re-keyed, {dropped} duplicate rows dropped \
-                                  where a merge crossed a double detection)",
-                                merges.len()
-                            );
-                        }
-                        Err(error) => {
-                            fail_persistence(&app, &job_id, error, &mut persistence_failure);
-                        }
+                    Err(error) => {
+                        fail_persistence(&app, &job_id, error, &mut persistence_failure);
                     }
-                } else {
-                    fail_persistence(
-                        &app,
-                        &job_id,
-                        AppError::Database(
-                            "DuckDB state unavailable when applying smoothed tracks".into(),
-                        ),
-                        &mut persistence_failure,
-                    );
                 }
             }
-            SidecarMessage::Checkpoint {
-                job_id: message_job_id,
-                last_frame,
-            } if message_job_id == job_id => {
-                let result = app
-                    .try_state::<DuckDb>()
-                    .ok_or_else(|| {
-                        AppError::Database(
-                            "DuckDB state unavailable when updating AI checkpoint".into(),
-                        )
-                    })
-                    .and_then(|duckdb| {
-                        duckdb.update_ai_tracking_checkpoint(
-                            &project_id,
-                            &video_id,
-                            &job_id,
-                            last_frame as i64,
-                            0,
-                        )
-                    });
+            SidecarMessage::Checkpoint { last_frame, .. } => {
+                let result = app.state::<DuckDb>().update_ai_tracking_checkpoint(
+                    &project_id,
+                    &video_id,
+                    &job_id,
+                    last_frame as i64,
+                    0,
+                );
                 if let Err(error) = result {
                     fail_persistence(&app, &job_id, error, &mut persistence_failure);
                 }
             }
             SidecarMessage::Progress {
-                job_id: message_job_id,
                 current_frame,
                 total_frames,
-            } if message_job_id == job_id => {
+                ..
+            } => {
                 let _ = app.emit(
                     "ai-tracking-progress",
                     serde_json::json!({
@@ -436,10 +410,7 @@ fn consume_job_events(
                     }),
                 );
             }
-            SidecarMessage::JobComplete {
-                job_id: message_job_id,
-                total_frames,
-            } if message_job_id == job_id => {
+            SidecarMessage::JobComplete { total_frames, .. } => {
                 if profile {
                     log::info!(
                         "[track-probe {job_id}] consumer: first_batch_seen={}, batches={}, \
@@ -467,17 +438,15 @@ fn consume_job_events(
                 );
                 return;
             }
-            SidecarMessage::JobCancelled {
-                job_id: message_job_id,
-            } if message_job_id == job_id => {
+            SidecarMessage::JobCancelled { .. } => {
                 complete_ai_tracking_job(&app, &job_id);
                 return;
             }
             SidecarMessage::Error {
-                job_id: message_job_id,
                 message,
                 recoverable,
-            } if message_job_id.as_deref() == Some(job_id.as_str()) || message_job_id.is_none() => {
+                ..
+            } => {
                 complete_ai_tracking_job(&app, &job_id);
                 emit_ai_tracking_error(&app, &job_id, &project_id, &video_id, message, recoverable);
                 return;
@@ -541,13 +510,9 @@ fn persist_frame_batch(
     video_id: &str,
     frames: &[TrackedFrame],
 ) -> AppResult<()> {
-    let Some(duckdb) = app.try_state::<DuckDb>() else {
-        return Err(AppError::Database(
-            "DuckDB state unavailable when persisting AI tracking frames".into(),
-        ));
-    };
     let ai_frames: Vec<AiTrackedFrame> = frames.iter().map(AiTrackedFrame::from).collect();
-    duckdb.insert_ai_frames(project_id, video_id, &ai_frames)
+    app.state::<DuckDb>()
+        .insert_ai_frames(project_id, video_id, &ai_frames)
 }
 
 fn replace_with_first_frame_batch(
@@ -556,13 +521,9 @@ fn replace_with_first_frame_batch(
     video_id: &str,
     frames: &[TrackedFrame],
 ) -> AppResult<usize> {
-    let Some(duckdb) = app.try_state::<DuckDb>() else {
-        return Err(AppError::Database(
-            "DuckDB state unavailable when replacing AI tracking rows".into(),
-        ));
-    };
     let ai_frames: Vec<AiTrackedFrame> = frames.iter().map(AiTrackedFrame::from).collect();
-    duckdb.replace_ai_tracking_with_first_batch(project_id, video_id, &ai_frames)
+    app.state::<DuckDb>()
+        .replace_ai_tracking_with_first_batch(project_id, video_id, &ai_frames)
 }
 
 /// Event carrying a batch of freshly tracked frames to the overlay.

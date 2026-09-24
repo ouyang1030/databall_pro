@@ -22,6 +22,7 @@ import type { Annotation } from '@/lib/bindings'
 import { useProjectStore } from '@/shared/stores/projectStore'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
+import { presentationTimeOfFrame } from '@/features/vfx/lib/frameNav'
 
 interface ClipPreviewDialogProps {
   open: boolean
@@ -46,7 +47,10 @@ export function ClipPreviewDialog({
 
   // Get project and playback info for regenerating clips
   const currentProject = useProjectStore(state => state.currentProject)
-  const fps = usePlaybackStore(state => state.fps)
+  const frameIndex = usePlaybackStore(state => state.frameIndex)
+  const secondsBetween = (start: number, end: number) =>
+    presentationTimeOfFrame(frameIndex, end) -
+    presentationTimeOfFrame(frameIndex, start)
   const totalFrames = usePlaybackStore(state => state.totalFrames)
   const updateAnnotation = useAnnotationStore(state => state.updateAnnotation)
   const generateClipForAnnotation = useAnnotationStore(
@@ -152,7 +156,7 @@ export function ClipPreviewDialog({
   }
 
   // Calculate duration from current edit values
-  const editDuration = ((editEndFrame - editStartFrame) / fps).toFixed(2)
+  const editDuration = secondsBetween(editStartFrame, editEndFrame).toFixed(2)
 
   if (!annotation) return null
 
@@ -320,9 +324,10 @@ export function ClipPreviewDialog({
                 <div className="flex justify-between">
                   <span className="text-foreground-subtle">Duration:</span>
                   <span className="text-foreground">
-                    {((annotation.endFrame ?? annotation.startFrame) -
-                      annotation.startFrame) /
-                      fps}
+                    {secondsBetween(
+                      annotation.startFrame,
+                      annotation.endFrame ?? annotation.startFrame
+                    ).toFixed(2)}
                     s
                   </span>
                 </div>

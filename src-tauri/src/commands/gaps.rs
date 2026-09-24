@@ -106,7 +106,7 @@ fn calculate_gaps(samples: &[GapSample]) -> Vec<GapInterval> {
     let mut intervals = samples
         .windows(2)
         .filter(|pair| pair[0].period_id == pair[1].period_id)
-        .filter_map(|pair| pair[1].timestamp_ms.checked_sub(pair[0].timestamp_ms))
+        .map(|pair| pair[1].timestamp_ms - pair[0].timestamp_ms)
         .filter(|interval| *interval > 0)
         .collect::<Vec<_>>();
     if intervals.is_empty() {
@@ -120,11 +120,8 @@ fn calculate_gaps(samples: &[GapSample]) -> Vec<GapInterval> {
     for sample in samples.iter().copied().filter(|sample| !sample.is_gap_fill) {
         if let Some(previous) = previous_real {
             if previous.period_id == sample.period_id {
-                let Some(diff) = sample.timestamp_ms.checked_sub(previous.timestamp_ms) else {
-                    previous_real = Some(sample);
-                    continue;
-                };
-                if diff > 0 && diff as f64 > threshold_ms {
+                let diff = sample.timestamp_ms - previous.timestamp_ms;
+                if diff as f64 > threshold_ms {
                     gaps.push(GapInterval {
                         start: previous.timestamp_ms as f64 / 1_000.0,
                         end: sample.timestamp_ms as f64 / 1_000.0,

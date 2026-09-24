@@ -151,11 +151,11 @@ atom and runs the `+faststart` pass. SIGKILL leaves an unplayable MP4:
 A segfault, an abort or a Windows task kill runs no shutdown path at all, and
 the child is re-parented to launchd / init. Each platform gets what it has:
 
-| Platform | Mechanism                                                                                                                                                              |
-| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Linux    | `PR_SET_PDEATHSIG` = `SIGTERM` in `pre_exec` (`utils::process::tie_to_host`)                                                                                           |
-| Windows  | a kill-on-close Job Object the process joins during setup (`utils::process::assign_to_host_job`)                                                                       |
-| macOS    | **no kernel equivalent** — PIDs are recorded to `<app data>/live-ffmpeg.pids` while children run, and `sweep_orphaned_ffmpeg` signals the survivors at the next launch |
+| Platform | Mechanism                                                                                                                                                                                                                                                      |
+| -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Linux    | `PR_SET_PDEATHSIG` = `SIGTERM` in `pre_exec` (`utils::process::tie_to_host`)                                                                                                                                                                                   |
+| Windows  | each long-running child (capture, preview, proxy, frame index) joins a kill-on-close Job Object after spawn (`utils::process::tie_child_to_host`); the host never joins it, or the updater's installer and anything the opener launches would die with the app |
+| macOS    | **no kernel equivalent** — PIDs are recorded to `<app data>/live-ffmpeg.pids` while children run, and `sweep_orphaned_ffmpeg` signals the survivors at the next launch                                                                                         |
 
 The macOS sweep checks that a recorded PID is _still an ffmpeg process_ before
 signalling it. PIDs are recycled, and a record written before a crash hours ago

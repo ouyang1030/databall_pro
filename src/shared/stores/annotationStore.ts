@@ -10,7 +10,7 @@ import type {
 } from '@/lib/bindings'
 import { logger } from '@/lib/logger'
 import { containsTagSeparator } from '@/lib/tag-separator'
-import { useProjectStore } from './projectStore'
+import { captureProjectGuard, useProjectStore } from './projectStore'
 import {
   annotationTag,
   tagName,
@@ -21,18 +21,6 @@ import { presentationTimeOfFrame } from '@/features/vfx/lib/frameNav'
 
 let mutationRevision = 0
 let loadRequest = 0
-
-function currentProjectGuard() {
-  const { currentProject, projectEpoch } = useProjectStore.getState()
-  return () => {
-    const current = useProjectStore.getState()
-    return (
-      current.projectEpoch === projectEpoch &&
-      current.currentProject?.projectDir === currentProject?.projectDir &&
-      current.currentProject?.id === currentProject?.id
-    )
-  }
-}
 
 interface AnnotationState {
   annotations: Annotation[]
@@ -98,7 +86,7 @@ export const useAnnotationStore = create<AnnotationState & AnnotationActions>()(
       loadAnnotations: async (projectPath, projectId) => {
         const request = ++loadRequest
         const revision = mutationRevision
-        const isCurrent = currentProjectGuard()
+        const isCurrent = captureProjectGuard()
         set({ isLoading: true, error: null })
         try {
           const result = await commands.getProjectAnnotations(
@@ -130,7 +118,7 @@ export const useAnnotationStore = create<AnnotationState & AnnotationActions>()(
         skipUndo = false,
         skipContinuity = false
       ) => {
-        const isCurrent = currentProjectGuard()
+        const isCurrent = captureProjectGuard()
         set({ error: null })
         try {
           // Calculate endFrame if not provided (Continuity Logic)
@@ -242,7 +230,7 @@ export const useAnnotationStore = create<AnnotationState & AnnotationActions>()(
       },
 
       updateAnnotation: async (projectPath, input, skipUndo = false) => {
-        const isCurrent = currentProjectGuard()
+        const isCurrent = captureProjectGuard()
         set({ error: null })
         try {
           // Fetch previous state for undo
@@ -316,7 +304,7 @@ export const useAnnotationStore = create<AnnotationState & AnnotationActions>()(
       },
 
       deleteAnnotation: async (projectPath, annotationId, skipUndo = false) => {
-        const isCurrent = currentProjectGuard()
+        const isCurrent = captureProjectGuard()
         set({ isLoading: true, error: null })
         try {
           // Get annotation before deleting for Undo
@@ -394,16 +382,12 @@ export const useAnnotationStore = create<AnnotationState & AnnotationActions>()(
       },
 
       retagAnnotation: async (projectPath, input, skipUndo = false) => {
-        const projectEpoch = useProjectStore.getState().projectEpoch
-        const inProject = () => {
-          const project = useProjectStore.getState().currentProject
-          return (
-            useProjectStore.getState().projectEpoch === projectEpoch &&
-            project?.id === input.projectId &&
-            project.projectDir === projectPath
-          )
-        }
-        if (!inProject())
+        const isCurrent = captureProjectGuard()
+        const project = useProjectStore.getState().currentProject
+        if (
+          project?.id !== input.projectId ||
+          project.projectDir !== projectPath
+        )
           throw new Error(i18n.t('timeline.retag.projectChanged'))
         // The backend rejects this too, but as a Validation error, which
         // below means "tag changed underneath" — check first to say why.
@@ -431,7 +415,7 @@ export const useAnnotationStore = create<AnnotationState & AnnotationActions>()(
                 : 'timeline.retag.failed'
           throw new Error(i18n.t(key))
         }
-        if (!inProject())
+        if (!isCurrent())
           throw new Error(i18n.t('timeline.retag.projectChanged'))
         const { annotation, previousTag, changed } = result.data
         if (changed) mutationRevision++
@@ -444,7 +428,7 @@ export const useAnnotationStore = create<AnnotationState & AnnotationActions>()(
         let commandId: string | null = null
         if (changed && !skipUndo) {
           const { useUndoStore } = await import('./undoStore')
-          if (!inProject())
+          if (!isCurrent())
             throw new Error(i18n.t('timeline.retag.projectChanged'))
           const nextTag = annotationTag(annotation)
           commandId = `retag-${annotation.id}-${crypto.randomUUID()}`

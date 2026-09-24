@@ -22,6 +22,7 @@ import { Loader2, Video, AlertCircle } from 'lucide-react'
 import { useProjectStore } from '@/shared/stores/projectStore'
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
+import { presentationTimeOfFrame } from '@/features/vfx/lib/frameNav'
 import { commands } from '@/lib/tauri-bindings'
 import { toast } from 'sonner'
 import { save } from '@tauri-apps/plugin-dialog'
@@ -99,7 +100,7 @@ export function VideoExportDialog({
   const { t } = useTranslation()
   const currentProject = useProjectStore(state => state.currentProject)
   const annotations = useAnnotationStore(state => state.annotations)
-  const fps = usePlaybackStore(state => state.fps)
+  const frameIndex = usePlaybackStore(state => state.frameIndex)
   const generateClipForAnnotation = useAnnotationStore(
     state => state.generateClipForAnnotation
   )
@@ -375,8 +376,11 @@ export function VideoExportDialog({
                     <span className="font-mono">
                       {t('export.video.seconds', {
                         value: (
-                          ((ann.endFrame ?? ann.startFrame) - ann.startFrame) /
-                          fps
+                          presentationTimeOfFrame(
+                            frameIndex,
+                            ann.endFrame ?? ann.startFrame
+                          ) -
+                          presentationTimeOfFrame(frameIndex, ann.startFrame)
                         ).toFixed(1),
                         defaultValue: '{{value}} s',
                       })}

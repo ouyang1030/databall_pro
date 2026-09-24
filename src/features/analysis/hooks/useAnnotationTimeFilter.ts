@@ -11,6 +11,7 @@ import { useAnnotationStore } from '@/shared/stores/annotationStore'
 import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import { useTrackingStore } from '@/shared/stores/trackingStore'
+import { presentationTimeOfFrame } from '@/features/vfx/lib/frameNav'
 
 export interface AnnotationTimeFilter {
   categoryFilter: string
@@ -37,7 +38,7 @@ export interface AnnotationTimeFilter {
 export function useAnnotationTimeFilter(): AnnotationTimeFilter {
   const annotations = useAnnotationStore(state => state.annotations)
   const buttons = useCodeWindowStore(state => state.layout?.buttons)
-  const fps = usePlaybackStore(state => state.fps)
+  const frameIndex = usePlaybackStore(state => state.frameIndex)
   const syncOffset = useTrackingStore(state => state.syncOffset)
   const driftRate = useTrackingStore(state => state.driftRate)
 
@@ -90,8 +91,11 @@ export function useAnnotationTimeFilter(): AnnotationTimeFilter {
     return filtered
       .filter(a => a.endFrame !== null)
       .map(a => {
-        const startSec = a.startFrame / fps
-        const endSec = (a.endFrame ?? a.startFrame) / fps
+        const startSec = presentationTimeOfFrame(frameIndex, a.startFrame)
+        const endSec = presentationTimeOfFrame(
+          frameIndex,
+          a.endFrame ?? a.startFrame
+        )
         const startData = startSec * driftRate + syncOffset
         const endData = endSec * driftRate + syncOffset
         return [startData, endData] as [number, number]

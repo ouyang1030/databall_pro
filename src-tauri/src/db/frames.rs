@@ -868,28 +868,24 @@ enum FrameSpan {
 }
 
 impl FrameSpan {
-    /// Extra `WHERE` clause and parameters on a table's timestamp or, for
-    /// `ball`, its frame id. `prefix` qualifies the columns.
-    fn clause(&self, prefix: &str, by_frame_id: bool) -> (String, [i64; 2]) {
+    /// Extra `WHERE` clause and its parameters on a table's timestamp or,
+    /// for `ball`, its frame id. `prefix` qualifies the columns.
+    fn clause(&self, prefix: &str, by_frame_id: bool) -> (String, Vec<i64>) {
         match *self {
-            Self::All => (String::new(), [0, 0]),
+            Self::All => (String::new(), Vec::new()),
             Self::Window(bounds) if by_frame_id => (
                 format!(" AND {prefix}frame_id BETWEEN ? AND ?"),
-                [bounds.min_frame_id, bounds.max_frame_id],
+                vec![bounds.min_frame_id, bounds.max_frame_id],
             ),
             Self::Window(bounds) => (
                 format!(" AND {prefix}timestamp_ms BETWEEN ? AND ?"),
-                [bounds.start_ms, bounds.end_ms],
+                vec![bounds.start_ms, bounds.end_ms],
             ),
             Self::Ids { first, last } => (
                 format!(" AND {prefix}frame_id BETWEEN ? AND ?"),
-                [first, last],
+                vec![first, last],
             ),
         }
-    }
-
-    fn is_bounded(&self) -> bool {
-        !matches!(self, Self::All)
     }
 }
 
@@ -932,10 +928,11 @@ fn collect_tracking_frames(
     let mut frames_map: HashMap<i32, (i64, Vec<crate::models::PlayerPosition>)> = HashMap::new();
 
     let mut params: Vec<&dyn duckdb::ToSql> = vec![&project_id, &dataset_id];
-    if span.is_bounded() {
-        params.push(&player_bounds[0]);
-        params.push(&player_bounds[1]);
-    }
+    params.extend(
+        player_bounds
+            .iter()
+            .map(|bound| bound as &dyn duckdb::ToSql),
+    );
     {
         let player_iter = player_stmt
             .query_map(params.as_slice(), |row| {
@@ -983,10 +980,7 @@ fn collect_tracking_frames(
     let mut balls_map: HashMap<i32, crate::models::BallPosition> = HashMap::new();
 
     let mut ball_params: Vec<&dyn duckdb::ToSql> = vec![&project_id, &dataset_id];
-    if span.is_bounded() {
-        ball_params.push(&ball_bounds[0]);
-        ball_params.push(&ball_bounds[1]);
-    }
+    ball_params.extend(ball_bounds.iter().map(|bound| bound as &dyn duckdb::ToSql));
     {
         let ball_iter = ball_stmt
             .query_map(ball_params.as_slice(), |row| {
@@ -1021,10 +1015,7 @@ fn collect_tracking_frames(
         .prepare(attr_sql.as_str())
         .map_err(|e| AppError::Database(e.to_string()))?;
     let mut attr_params: Vec<&dyn duckdb::ToSql> = vec![&project_id, &dataset_id];
-    if span.is_bounded() {
-        attr_params.push(&attr_bounds[0]);
-        attr_params.push(&attr_bounds[1]);
-    }
+    attr_params.extend(attr_bounds.iter().map(|bound| bound as &dyn duckdb::ToSql));
     let attr_iter = attr_stmt
         .query_map(attr_params.as_slice(), |row| {
             Ok((

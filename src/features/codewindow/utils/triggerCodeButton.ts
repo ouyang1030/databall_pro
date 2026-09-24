@@ -2,7 +2,10 @@ import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
 import { useAnnotationRetagStore } from '@/shared/stores/annotationRetagStore'
 import { useCodeWindowBridgeStore } from '@/shared/stores/codeWindowBridgeStore'
-import { useProjectStore } from '@/shared/stores/projectStore'
+import {
+  captureProjectGuard,
+  useProjectStore,
+} from '@/shared/stores/projectStore'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import { codeButtonTag } from '@/features/annotation/utils/annotationTag'
 import { emitAnnotationChanged } from '@/lib/cross-window-sync'
@@ -18,15 +21,7 @@ export function triggerCodeButton(buttonId: string): Promise<void> {
     return Promise.resolve()
   }
   const project = useProjectStore.getState().currentProject
-  const projectEpoch = useProjectStore.getState().projectEpoch
-  const inProject = () => {
-    const current = useProjectStore.getState()
-    return (
-      current.projectEpoch === projectEpoch &&
-      current.currentProject?.id === project?.id &&
-      current.currentProject?.projectDir === project?.projectDir
-    )
-  }
+  const inProject = captureProjectGuard()
   const code = useCodeWindowStore.getState()
   const button = code.layout?.buttons.find(b => b.id === buttonId)
   const tag = button && codeButtonTag(button)

@@ -39,7 +39,7 @@ vi.mock('@/shared/stores/codeWindowStore', () => ({
 }))
 vi.mock('@/shared/stores/playbackStore', () => ({
   usePlaybackStore: (selector: (state: unknown) => unknown) =>
-    selector({ fps: 25 }),
+    selector({ fps: 25, frameIndex: { fps: 25, count: 0, ptsMs: [] } }),
 }))
 vi.mock('@/shared/stores/trackingStore', () => ({
   useTrackingStore: (selector: (state: unknown) => unknown) =>

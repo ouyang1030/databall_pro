@@ -15,7 +15,7 @@ import {
   type TrackingExtent,
   type TrackingFrame,
 } from '@/shared/types'
-import { useProjectStore } from './projectStore'
+import { captureProjectGuard, useProjectStore } from './projectStore'
 import { useUIStore } from '@/shared/stores/uiStore'
 import { getInterpolatedFrame } from '@/features/sync/utils/interpolation'
 import {
@@ -331,7 +331,7 @@ export const useTrackingStore = create<TrackingState>()(
 
       reset: () => {
         const activeTracking = get().aiTracking
-        invalidateAiTrackingGeneration()
+        nextAiTrackingGeneration()
         if (activeTracking.isRunning && activeTracking.jobId) {
           // Project teardown owns the active UI subscription. Stop the native
           // job too so it cannot occupy the single runner slot after the next
@@ -852,7 +852,7 @@ export const useTrackingStore = create<TrackingState>()(
 
       startAITracking: async (request: StartAITrackingInput) => {
         const projectAtStart = useProjectStore.getState().currentProject
-        const projectEpoch = useProjectStore.getState().projectEpoch
+        const inProject = captureProjectGuard()
         if (!projectAtStart || projectAtStart.id !== request.projectId) {
           logger.error('Refusing AI tracking for a project that is not open', {
             projectId: request.projectId,
@@ -876,7 +876,7 @@ export const useTrackingStore = create<TrackingState>()(
           projectId: request.projectId,
           videoId: request.videoId,
         }
-        const generation = beginAiTrackingGeneration()
+        const generation = nextAiTrackingGeneration()
         set(state => ({
           aiTracking: {
             ...state.aiTracking,
@@ -905,13 +905,7 @@ export const useTrackingStore = create<TrackingState>()(
           ) {
             return null
           }
-          const currentProject = useProjectStore.getState()
-          if (
-            currentProject.projectEpoch !== projectEpoch ||
-            currentProject.currentProject?.id !== projectAtStart.id ||
-            currentProject.currentProject.projectDir !==
-              projectAtStart.projectDir
-          ) {
+          if (!inProject()) {
             throw new Error('Project changed before AI tracking started')
           }
           const result = await commands.startAiTracking({
@@ -956,7 +950,7 @@ export const useTrackingStore = create<TrackingState>()(
         if (!targetJobId) return
         const ownsCurrentTask = active.jobId === targetJobId
         const cancelGeneration = ownsCurrentTask
-          ? invalidateAiTrackingGeneration()
+          ? nextAiTrackingGeneration()
           : aiTrackingGeneration
         if (ownsCurrentTask) {
           set(state => ({
@@ -1159,13 +1153,9 @@ async function subscribeToAiTrackingEvents(
   }
 }
 
-function beginAiTrackingGeneration(): number {
-  aiTrackingGeneration += 1
-  cleanupAiTrackingListeners()
-  return aiTrackingGeneration
-}
-
-function invalidateAiTrackingGeneration(): number {
+/** Start a new AI-tracking generation: every older task's listeners and
+ *  pending awaits become stale. Returns the new generation. */
+function nextAiTrackingGeneration(): number {
   aiTrackingGeneration += 1
   cleanupAiTrackingListeners()
   return aiTrackingGeneration

@@ -145,11 +145,9 @@ fn timestamp_column(headers: &csv::StringRecord) -> Option<TimestampColumn> {
     })
 }
 
-fn checked_round_to_i64(value: f64) -> Option<i64> {
-    if !value.is_finite() || value < i64::MIN as f64 || value > i64::MAX as f64 {
-        return None;
-    }
-    Some(value.round() as i64)
+/// Whole milliseconds, or `None` for NaN / infinity.
+fn finite_ms(value: f64) -> Option<i64> {
+    value.is_finite().then(|| value.round() as i64)
 }
 
 fn parse_datetime_to_ms(value: &str) -> Option<i64> {
@@ -183,11 +181,11 @@ fn parse_timedelta_to_ms(value: &str) -> Option<i64> {
     {
         return None;
     }
-    let second_ms = checked_round_to_i64(seconds * 1_000.0)?;
+    // Checked: the fields come from a user's file, and an absurd hour count
+    // must fail the row rather than overflow.
     days.checked_mul(86_400_000)?
         .checked_add(hours.checked_mul(3_600_000)?)?
-        .checked_add(minutes.checked_mul(60_000)?)?
-        .checked_add(second_ms)
+        .checked_add(minutes * 60_000 + (seconds * 1_000.0).round() as i64)
 }
 
 /// Parse a timestamp according to the selected column's declared unit.
@@ -199,23 +197,23 @@ fn parse_timestamp_to_ms(value: &str, kind: TimestampKind) -> Option<i64> {
         return None;
     }
     match kind {
-        TimestampKind::Milliseconds => trimmed.parse::<f64>().ok().and_then(checked_round_to_i64),
+        TimestampKind::Milliseconds => trimmed.parse::<f64>().ok().and_then(finite_ms),
         TimestampKind::Seconds => trimmed
             .parse::<f64>()
             .ok()
-            .and_then(|seconds| checked_round_to_i64(seconds * 1_000.0))
+            .and_then(|seconds| finite_ms(seconds * 1_000.0))
             .or_else(|| parse_datetime_to_ms(trimmed)),
         TimestampKind::DateTime => parse_datetime_to_ms(trimmed).or_else(|| {
             trimmed
                 .parse::<f64>()
                 .ok()
-                .and_then(|seconds| checked_round_to_i64(seconds * 1_000.0))
+                .and_then(|seconds| finite_ms(seconds * 1_000.0))
         }),
         TimestampKind::Timedelta => parse_timedelta_to_ms(trimmed).or_else(|| {
             trimmed
                 .parse::<f64>()
                 .ok()
-                .and_then(|seconds| checked_round_to_i64(seconds * 1_000.0))
+                .and_then(|seconds| finite_ms(seconds * 1_000.0))
         }),
     }
 }
@@ -276,7 +274,7 @@ pub fn probe_csv_preflight(path: &Path) -> CsvPreflight {
             inferred_frame_rate = timestamps_ms
                 .windows(2)
                 .filter_map(|pair| pair[1].checked_sub(pair[0]))
-                .filter_map(i64::checked_abs)
+                .map(i64::saturating_abs)
                 .filter(|delta| *delta > 0)
                 .min()
                 .map(|delta| 1_000.0 / delta as f64);
@@ -365,10 +363,8 @@ where
         total_rows += 1;
         let record = result.map_err(|e| AppError::Internal(e.to_string()))?;
 
-        // Parse Frame ID. A malformed frame number used to become 0 silently.
-        // When the whole column is unusable — a float frame column such as
-        // `1.0`, `2.0` is the realistic case — every row landed on frame 0 and
-        // the frame-id dedup below then collapsed the match into one frame.
+        // A malformed frame number is an error, not frame 0: a float column
+        // (`1.0`, `2.0`) would otherwise collapse the match into one frame.
         let raw_frame = record.get(idx_frame).unwrap_or_default().trim();
         let frame_id: i32 = raw_frame.parse().map_err(|_| {
             AppError::ParseError(format!(
@@ -379,9 +375,8 @@ where
         })?;
         saw_frame_zero |= frame_id == 0;
 
-        // Parse Timestamp. Both the "column present but unparsable" and the
-        // "no column at all" paths used to fall back to a hard-coded 25 Hz,
-        // which rescaled the whole timeline of a 10 Hz export by 2.5x.
+        // No guessed cadence: an unparsable time is an error, and a missing
+        // time column needs the cadence declared in the filename.
         let timestamp: f64 = if let Some(timestamp) = timestamp {
             let raw = record.get(timestamp.index).unwrap_or_default().trim();
             parse_timestamp_to_ms(raw, timestamp.kind)

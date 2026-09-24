@@ -5,7 +5,7 @@ import type { CodeButton, CodeWindowLayout } from '@/lib/bindings'
 import i18n from '@/i18n/config'
 import { logger } from '@/lib/logger'
 import { containsTagSeparator } from '@/lib/tag-separator'
-import { useProjectStore } from './projectStore'
+import { captureProjectGuard } from './projectStore'
 
 let loadRequest = 0
 const saveChains = new Map<string, Promise<void>>()
@@ -147,17 +147,9 @@ export const useCodeWindowStore = create<CodeWindowState & CodeWindowActions>()(
 
       loadLayout: async projectPath => {
         const request = ++loadRequest
-        const { currentProject, projectEpoch } = useProjectStore.getState()
+        const inProject = captureProjectGuard()
         const layoutBefore = get().layout
-        const isCurrent = () => {
-          const current = useProjectStore.getState()
-          return (
-            request === loadRequest &&
-            current.projectEpoch === projectEpoch &&
-            current.currentProject?.id === currentProject?.id &&
-            current.currentProject?.projectDir === currentProject?.projectDir
-          )
-        }
+        const isCurrent = () => request === loadRequest && inProject()
         set({ isLoading: true })
         try {
           const result = await commands.loadCodeWindowLayout(projectPath)
@@ -196,7 +188,7 @@ export const useCodeWindowStore = create<CodeWindowState & CodeWindowActions>()(
             i18n.t('codeWindow.tagSeparatorSave', { label: invalid.label })
           )
         }
-        const { currentProject, projectEpoch } = useProjectStore.getState()
+        const inProject = captureProjectGuard()
 
         // Preserve invocation order for this project. A second debounce can
         // fire while the first IPC is still writing; without a chain, the
@@ -212,15 +204,7 @@ export const useCodeWindowStore = create<CodeWindowState & CodeWindowActions>()(
             if (result.status === 'error') {
               throw new Error(result.error.message)
             }
-            const current = useProjectStore.getState()
-            if (
-              get().layout !== layout ||
-              current.projectEpoch !== projectEpoch ||
-              current.currentProject?.id !== currentProject?.id ||
-              current.currentProject?.projectDir !== currentProject?.projectDir
-            ) {
-              return
-            }
+            if (get().layout !== layout || !inProject()) return
             set({ isDirty: false })
             logger.debug('Code window layout saved')
           })

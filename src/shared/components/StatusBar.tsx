@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
+import { presentationTimeOfFrame } from '@/features/vfx/lib/frameNav'
 
 // Helper to format timestamp
 function formatTimestamp(seconds: number): string {
@@ -22,11 +23,12 @@ export function StatusBar() {
   const { t } = useTranslation()
   const currentFrame = usePlaybackStore(state => state.currentFrame)
   const fps = usePlaybackStore(state => state.fps)
+  const frameIndex = usePlaybackStore(state => state.frameIndex)
   const isVideoLoaded = usePlaybackStore(state => state.isVideoLoaded)
   const playbackSpeed = usePlaybackStore(state => state.playbackSpeed)
   const annotationCount = useAnnotationStore(state => state.annotations.length)
 
-  const currentTime = currentFrame / (fps || 25)
+  const currentTime = presentationTimeOfFrame(frameIndex, currentFrame)
 
   return (
     <div className="flex h-6 w-full shrink-0 items-center justify-between border-t border-border bg-app-chrome px-3 text-xs">

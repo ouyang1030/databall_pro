@@ -23,14 +23,10 @@ use specta::{specta, Type};
 use tauri::{AppHandle, Emitter, Manager, State, Window};
 use uuid::Uuid;
 
-// Geometry helpers + GeometryReport enum — pulled out because they're
-// pure math, called from the dialog on every pointermove, and share
-// nothing with the DB / sidecar flows.  Re-export the public type so
-// `bindings.rs` and external callers still see it via this module.
+// Pure-math degeneracy checks, kept apart from the DB / sidecar flows.
 mod geometry;
 mod review;
-pub use geometry::GeometryReport;
-use geometry::{geometry_check, points_are_collinear, MAX_REFERENCE_RESIDUAL_M};
+use geometry::{outline_is_usable, points_are_collinear, MAX_REFERENCE_RESIDUAL_M};
 
 /// Detection batch row used by `verify_calibration_with_frame`. The Python
 /// detector returns bbox as `[u, v, w, h]` in pixels — we only need the
@@ -278,7 +274,7 @@ fn save_from_correspondences_inner(
     // the ROI polygon built from it is meaningless, and every projection
     // downstream is wrong. Where the corners land is deliberately not
     // checked — a moving broadcast camera puts them far off frame.
-    if geometry_check(points_pixel) != GeometryReport::Convex {
+    if !outline_is_usable(&points_pixel) {
         return Err(AppError::Validation(
             "Calibration reference points do not define a usable view of the pitch".into(),
         ));
@@ -442,7 +438,7 @@ fn verify_calibration_inner(
         )
         .optional()
         .map_err(|e| AppError::Database(e.to_string()))?
-        .ok_or_else(|| AppError::NotFound("missing".into()))
+        .ok_or_else(|| AppError::NotFound(format!("Calibration not found: {calibration_id}")))
         .and_then(calibration_from_row)
     })?;
 
@@ -630,40 +626,13 @@ fn nearest_track_calibration(
     })
 }
 
-/// Delete every dense per-frame `auto_track` row for a clip (manual keyframes
-/// untouched). Called once before a fresh per-frame pass overwrites the track.
-#[cfg(test)]
-fn clear_calibration_track(
-    sqlite: &SqliteDb,
-    project_id: &str,
-    video_id: &str,
-) -> AppResult<usize> {
-    sqlite.with_conn(|conn| {
-        let n = conn.execute(
-            "DELETE FROM video_calibrations
-             WHERE project_id = ?1 AND video_id = ?2 AND source = 'auto_track'",
-            params![project_id, video_id],
-        )?;
-        Ok(n)
-    })
-}
-
 /// Solve + bulk-insert a batch of per-frame field calibrations as `auto_track`
 /// rows in one transaction. The `ON CONFLICT ... WHERE source='auto_track'`
 /// guard means a track frame that lands on the exact ms of a manual keyframe is
 /// dropped rather than clobbering the user's correction.
-#[cfg(test)]
-fn insert_calibration_track_frames(
-    sqlite: &SqliteDb,
-    project_id: &str,
-    video_id: &str,
-    frames: &[FieldTrackFrame],
-) -> AppResult<()> {
-    insert_calibration_track_frames_inner(sqlite, project_id, video_id, frames, false)
-}
-
 fn insert_calibration_track_frames_inner(
     sqlite: &SqliteDb,
+    sqlite_path: &std::path::Path,
     project_id: &str,
     video_id: &str,
     frames: &[FieldTrackFrame],
@@ -721,8 +690,8 @@ fn insert_calibration_track_frames_inner(
         });
     }
 
-    sqlite.with_conn_mut(|conn| {
-        let tx = conn.transaction()?;
+    sqlite.with_conn_at(sqlite_path, |conn| {
+        let tx = conn.unchecked_transaction()?;
         if replace_existing {
             // Scoped to the span this batch actually covers, never the whole
             // clip. A fresh pass is delivered batch by batch and any of them may
@@ -790,9 +759,14 @@ fn insert_calibration_track_frames_inner(
 /// anti-jitter fix: every downstream reader (overlay, distance lines, the bulk
 /// `calibration_track_series`) then sees a steady camera track without paying a
 /// per-read smoothing cost. No-op when there are fewer than two dense frames.
-fn smooth_persisted_track(sqlite: &SqliteDb, project_id: &str, video_id: &str) -> AppResult<()> {
+fn smooth_persisted_track(
+    sqlite: &SqliteDb,
+    sqlite_path: &std::path::Path,
+    project_id: &str,
+    video_id: &str,
+) -> AppResult<()> {
     // Pull the whole dense track (id + time + raw corner pixels), time-ordered.
-    let rows: Vec<(String, i64, [[f64; 2]; 4])> = sqlite.with_conn(|conn| {
+    let rows: Vec<(String, i64, [[f64; 2]; 4])> = sqlite.with_conn_at(sqlite_path, |conn| {
         let mut stmt = conn.prepare(
             "SELECT id, time_ms, points_pixel_json FROM video_calibrations
              WHERE project_id = ?1 AND video_id = ?2 AND source = 'auto_track'
@@ -846,8 +820,8 @@ fn smooth_persisted_track(sqlite: &SqliteDb, project_id: &str, video_id: &str) -
         });
     }
 
-    sqlite.with_conn_mut(|conn| {
-        let tx = conn.transaction()?;
+    sqlite.with_conn_at(sqlite_path, |conn| {
+        let tx = conn.unchecked_transaction()?;
         {
             let mut stmt = tx.prepare(
                 "UPDATE video_calibrations
@@ -1697,6 +1671,44 @@ fn compute_overall_confidence(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Delete every dense per-frame `auto_track` row for a clip (manual keyframes
+    /// untouched).
+    fn clear_calibration_track(
+        sqlite: &SqliteDb,
+        project_id: &str,
+        video_id: &str,
+    ) -> AppResult<usize> {
+        sqlite.with_conn(|conn| {
+            let n = conn.execute(
+                "DELETE FROM video_calibrations
+                 WHERE project_id = ?1 AND video_id = ?2 AND source = 'auto_track'",
+                params![project_id, video_id],
+            )?;
+            Ok(n)
+        })
+    }
+
+    fn insert_calibration_track_frames(
+        sqlite: &SqliteDb,
+        project_id: &str,
+        video_id: &str,
+        frames: &[FieldTrackFrame],
+    ) -> AppResult<()> {
+        insert_calibration_track_frames_inner(
+            sqlite,
+            &db_path(sqlite),
+            project_id,
+            video_id,
+            frames,
+            false,
+        )
+    }
+
+    /// Where a test database is connected, for the path-checked writers.
+    fn db_path(sqlite: &SqliteDb) -> std::path::PathBuf {
+        sqlite.connected_path().unwrap().unwrap()
+    }
     use tempfile::tempdir;
 
     #[test]
@@ -1714,6 +1726,39 @@ mod tests {
         assert_eq!(interpolate_corner_pixels(&[], 0), None);
         // single keyframe is static at any time
         assert_eq!(interpolate_corner_pixels(&[(0, a)], 9999), Some(a));
+    }
+
+    #[test]
+    fn track_writes_refuse_a_database_that_is_no_longer_open() {
+        let (db, project_id, dir) = setup_db_with_project();
+        let stale = dir.path().join("other-project").join("project.sqlite");
+        let frame = FieldTrackFrame {
+            time_ms: 0,
+            points_pixel: good_quad(),
+            correspondences: None,
+            confidence: 0.9,
+        };
+
+        assert!(insert_calibration_track_frames_inner(
+            &db,
+            &stale,
+            &project_id,
+            "video-A",
+            &[frame],
+            true
+        )
+        .is_err());
+        assert!(smooth_persisted_track(&db, &stale, &project_id, "video-A").is_err());
+        let count: i64 = db
+            .with_conn(|conn| {
+                Ok(
+                    conn.query_row("SELECT COUNT(*) FROM video_calibrations", [], |row| {
+                        row.get(0)
+                    })?,
+                )
+            })
+            .unwrap();
+        assert_eq!(count, 0);
     }
 
     fn setup_db_with_project() -> (SqliteDb, String, tempfile::TempDir) {
@@ -1762,6 +1807,7 @@ mod tests {
         };
         assert!(insert_calibration_track_frames_inner(
             &db,
+            &db_path(&db),
             &project_id,
             "video-A",
             &[invalid],
@@ -1784,10 +1830,15 @@ mod tests {
             correspondences: None,
             confidence: 0.9,
         };
-        assert!(
-            insert_calibration_track_frames_inner(&db, &project_id, "video-A", &[valid], true,)
-                .is_err()
-        );
+        assert!(insert_calibration_track_frames_inner(
+            &db,
+            &db_path(&db),
+            &project_id,
+            "video-A",
+            &[valid],
+            true,
+        )
+        .is_err());
         let times: Vec<i64> = db
             .with_conn(|conn| {
                 let mut stmt = conn.prepare(
@@ -2084,7 +2135,8 @@ mod tests {
         let moved = good_quad().map(|p| [p[0] + 30.0, p[1]]);
         let batch: Vec<FieldTrackFrame> =
             (0..=1000).step_by(100).map(|t| frame(t, moved)).collect();
-        insert_calibration_track_frames_inner(&db, &project_id, vid, &batch, true).unwrap();
+        insert_calibration_track_frames_inner(&db, &db_path(&db), &project_id, vid, &batch, true)
+            .unwrap();
 
         let corners_at = |t: i64| {
             db.with_conn(|conn| auto_track_corners_at(conn, &project_id, vid, t))
@@ -3174,25 +3226,12 @@ fn consume_field_track_events(
     let mut low_conf_count: u64 = 0;
     while let Some(message) = events.blocking_recv() {
         match message {
-            SidecarMessage::FieldTrackBatch {
-                job_id: mid,
-                frames,
-            } if mid == job_id => {
-                let Some(sqlite) = app.try_state::<SqliteDb>() else {
-                    emit_field_tracking_failure(
-                        &app,
-                        &mut guards,
-                        &job_id,
-                        "SQLite state unavailable while persisting field track".into(),
-                    );
-                    return;
-                };
-                if let Err(error) = sqlite.with_conn_at(&guards.sqlite_path, |_| Ok(())) {
-                    emit_field_tracking_failure(&app, &mut guards, &job_id, error.to_string());
-                    return;
-                }
+            SidecarMessage::FieldTrackBatch { frames, .. } => {
+                // Path-checked write: a project switch mid-run fails the batch
+                // instead of writing into the new project's database.
                 match insert_calibration_track_frames_inner(
-                    &sqlite,
+                    &app.state::<SqliteDb>(),
+                    &guards.sqlite_path,
                     &project_id,
                     &video_id,
                     &frames,
@@ -3214,10 +3253,10 @@ fn consume_field_track_events(
                 }
             }
             SidecarMessage::FieldTrackProgress {
-                job_id: mid,
                 current_frame,
                 total_frames,
-            } if mid == job_id => {
+                ..
+            } => {
                 let _ = app.emit(
                     "field-tracking-progress",
                     FieldTrackingProgress {
@@ -3228,22 +3267,18 @@ fn consume_field_track_events(
                     },
                 );
             }
-            SidecarMessage::FieldTrackComplete {
-                job_id: mid,
-                total_frames,
-            } if mid == job_id => {
+            SidecarMessage::FieldTrackComplete { total_frames, .. } => {
                 // Durable anti-jitter: SavGol-smooth the freshly written corner
                 // track so playback stops shaking (raw per-frame solves wobble a
                 // few px). Runs once, now that the whole track is on disk.
-                if let Some(sqlite) = app.try_state::<SqliteDb>() {
-                    if let Err(error) = sqlite.with_conn_at(&guards.sqlite_path, |_| Ok(())) {
-                        emit_field_tracking_failure(&app, &mut guards, &job_id, error.to_string());
-                        return;
-                    }
-                    if let Err(error) = smooth_persisted_track(&sqlite, &project_id, &video_id) {
-                        emit_field_tracking_failure(&app, &mut guards, &job_id, error.to_string());
-                        return;
-                    }
+                if let Err(error) = smooth_persisted_track(
+                    &app.state::<SqliteDb>(),
+                    &guards.sqlite_path,
+                    &project_id,
+                    &video_id,
+                ) {
+                    emit_field_tracking_failure(&app, &mut guards, &job_id, error.to_string());
+                    return;
                 }
                 let mean_confidence = if written > 0 {
                     (conf_sum / written as f64) as f32
@@ -3266,11 +3301,7 @@ fn consume_field_track_events(
                 );
                 return;
             }
-            SidecarMessage::Error {
-                job_id: Some(mid),
-                message,
-                ..
-            } if mid == job_id => {
+            SidecarMessage::Error { message, .. } => {
                 emit_field_tracking_failure(&app, &mut guards, &job_id, message);
                 return;
             }

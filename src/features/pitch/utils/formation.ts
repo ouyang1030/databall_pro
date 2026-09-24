@@ -94,24 +94,34 @@ const KNOWN_FORMATIONS = new Set([
 ])
 
 /**
- * True when the ball is out of play on this frame (`ball_status === 'dead'`).
- * Tolerates the snake/camel attribute variants and defaults to alive when the
- * status is absent (e.g. tracking data without a status column). Dead frames are
- * excluded from formation averaging and suppress the overlay — players stand in
- * non-tactical positions during throw-ins, free kicks, etc.
- *
- * The attribute is flattened onto the frame as `unknown`, so the value is only
- * trusted when it is actually a string: a provider that encodes ball status
- * numerically (0/1) or as a boolean previously reached `.toLowerCase()` on a
- * non-string and threw inside the render tick. Anything unusable falls back to
- * the same "alive" default as an absent status rather than guessing which
- * numeric value means dead.
+ * The first of `keys` present among the frame's provider attributes,
+ * lowercased and trimmed. Attributes are flattened onto the frame and are
+ * always strings on the wire (`HashMap<String, String>` in Rust).
+ */
+export function frameAttribute(
+  frame: TrackingFrame,
+  keys: readonly string[]
+): string | null {
+  // `shared/types` omits the flattened attributes; the wire type
+  // (`bindings.ts` `TrackingFrame`) declares them as strings.
+  const attributes = frame as unknown as Partial<Record<string, string>>
+  for (const key of keys) {
+    const value = attributes[key]
+    if (value !== undefined) return value.toLowerCase().trim()
+  }
+  return null
+}
+
+export const BALL_STATUS_KEYS = ['ball_status', 'ballStatus', 'status'] as const
+
+/**
+ * True when the ball is out of play on this frame (`ball_status === 'dead'`),
+ * alive when the status is absent. Dead frames are excluded from formation
+ * averaging and suppress the overlay — players stand in non-tactical positions
+ * during throw-ins, free kicks, etc.
  */
 export function isFrameDead(frame: TrackingFrame): boolean {
-  const raw = frame as unknown as Record<string, unknown>
-  const status = raw.ball_status ?? raw.ballStatus ?? raw.status
-  if (typeof status !== 'string') return false
-  return status.toLowerCase().trim() === 'dead'
+  return frameAttribute(frame, BALL_STATUS_KEYS) === 'dead'
 }
 
 /**

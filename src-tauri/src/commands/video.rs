@@ -689,7 +689,7 @@ fn encode_hex(s: &str) -> String {
 
 fn decode_hex(s: &str) -> Option<String> {
     let encoded = s.as_bytes();
-    if encoded.len() % 2 != 0 || !encoded.iter().all(u8::is_ascii_hexdigit) {
+    if encoded.len() % 2 != 0 {
         return None;
     }
     let mut bytes = Vec::with_capacity(encoded.len() / 2);

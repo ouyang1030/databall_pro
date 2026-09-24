@@ -77,17 +77,24 @@ export function timeOfFrame(index: FrameIndex | null, n: number): number {
  * of an fps slot. Use it for timeline geometry, persisted playback position,
  * and FFmpeg cut boundaries where the exact media timestamp is the value being
  * represented rather than a browser seek target.
+ *
+ * Past the last indexed frame the index is extrapolated at its rate, so a
+ * range ending on the frame after the last still covers the last frame. This
+ * is the same mapping the data exports use (`VideoClock::seconds_of_frame` in
+ * `src-tauri/src/commands/export.rs`); keep the two in step.
  */
 export function presentationTimeOfFrame(
   index: FrameIndex | null,
   n: number
 ): number {
+  const frame = Math.max(0, n)
   if (hasPts(index)) {
     const pts = index.ptsMs
-    const clamped = Math.min(Math.max(0, n), pts.length - 1)
-    return (pts[clamped] as number) / 1000
+    const last = pts.length - 1
+    if (frame <= last) return (pts[Math.floor(frame)] as number) / 1000
+    return (pts[last] as number) / 1000 + (frame - last) / effectiveFps(index)
   }
-  return Math.max(0, n / effectiveFps(index))
+  return frame / effectiveFps(index)
 }
 
 /** Total frame count when known (PTS list length), else `null`. */

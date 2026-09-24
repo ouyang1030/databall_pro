@@ -125,3 +125,13 @@ export const useProjectStore = create<ProjectState>()(
     }
   )
 )
+
+/**
+ * Snapshot which project is open. The returned check stays true until that
+ * project is closed or replaced — `projectEpoch` changes on every switch — so
+ * async work can drop results that arrive after the user moved on.
+ */
+export function captureProjectGuard(): () => boolean {
+  const epoch = useProjectStore.getState().projectEpoch
+  return () => useProjectStore.getState().projectEpoch === epoch
+}

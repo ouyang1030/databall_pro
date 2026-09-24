@@ -27,11 +27,8 @@ const PROJECT_COLUMNS: &str = "SELECT id, name, video_path, scheme_path, sync_of
 ///
 /// `create_project` writes the new project's UUID into `.research-project`, so
 /// the marker is the authoritative answer to "which row in `projects` does this
-/// directory mean". That question used to have no answer: creating a project on
-/// top of an existing one inserted a SECOND row, and every read took whichever
-/// row SQLite happened to return first while every write hit both. The guard in
-/// `create_project_blocking` stops new databases from getting into that state;
-/// this resolves the ones already in it.
+/// directory mean". Older databases can hold more than one row (a project
+/// created on top of another); `create_project_blocking` now refuses that.
 ///
 /// Returns `None` for a marker that is empty or not a UUID — directories from
 /// before the marker carried an id. Callers fall back to the oldest row.
@@ -72,7 +69,10 @@ fn target_project_id(
 
 /// [`target_project_id`] for the write paths, where "no project row" is an
 /// error rather than something to fall back from.
-fn require_target_project_id(conn: &rusqlite::Connection, project_dir: &Path) -> AppResult<String> {
+pub(crate) fn require_target_project_id(
+    conn: &rusqlite::Connection,
+    project_dir: &Path,
+) -> AppResult<String> {
     target_project_id(conn, project_dir)
         .map_err(|e| AppError::Database(e.to_string()))?
         .ok_or_else(|| AppError::Validation("Project has no metadata row".into()))
@@ -102,29 +102,11 @@ fn project_from_row(row: &rusqlite::Row, project_dir: &str) -> rusqlite::Result<
 /// `project_dir` from the caller-provided path. Centralised because every
 /// project command (create/open/update_*) returns the same shape.
 fn load_project_from_conn(conn: &rusqlite::Connection, project_dir: &Path) -> AppResult<Project> {
-    let project_dir_str = project_dir.to_string_lossy().to_string();
-    let dir = project_dir.to_path_buf();
-    use rusqlite::OptionalExtension;
-
-    if let Some(id) =
-        target_project_id(conn, &dir).map_err(|e| AppError::Database(e.to_string()))?
-    {
-        let found = conn
-            .query_row(&format!("{PROJECT_COLUMNS} WHERE id = ?1"), [&id], |row| {
-                project_from_row(row, &project_dir_str)
-            })
-            .optional()
-            .map_err(|e| AppError::Database(e.to_string()))?;
-        if let Some(project) = found {
-            return Ok(project);
-        }
-    }
-
-    conn.query_row(
-        &format!("{PROJECT_COLUMNS} ORDER BY created_at, rowid LIMIT 1"),
-        [],
-        |row| project_from_row(row, &project_dir_str),
-    )
+    let id = require_target_project_id(conn, project_dir)?;
+    let project_dir = project_dir.to_string_lossy();
+    conn.query_row(&format!("{PROJECT_COLUMNS} WHERE id = ?1"), [&id], |row| {
+        project_from_row(row, &project_dir)
+    })
     .map_err(|e| AppError::Database(e.to_string()))
 }
 

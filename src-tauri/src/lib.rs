@@ -257,12 +257,6 @@ pub fn run() {
                 app.package_info().name
             );
 
-            // Before anything spawns FFmpeg: on Windows this puts the process
-            // into a kill-on-close job object, so a crash or a task kill takes
-            // the children with it. No-op elsewhere (Linux uses
-            // PR_SET_PDEATHSIG per spawn, macOS uses the startup sweep).
-            crate::utils::process::assign_to_host_job();
-
             // NOTE: Application menu is built from JavaScript for i18n support
             // See src/lib/menu.ts for the menu implementation
 
@@ -289,9 +283,6 @@ pub fn run() {
             // tauri-plugin-single-instance, which recreates the main window
             // inside the zombie process and produces a white, unresponsive UI
             // until the user kills the leftover from Task Manager / `pkill`.
-            // The hidden quick-pane window used to be what lingered; it has
-            // since been removed, and this exit is the guarantee that nothing
-            // else takes its place.
             //
             // macOS: we deliberately do NOT call `app_handle.exit(0)`
             // from this callback. Doing so re-enters AppKit termination

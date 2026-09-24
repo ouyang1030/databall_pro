@@ -25,6 +25,7 @@ import { useProjectStore } from '@/shared/stores/projectStore'
 import { commands } from '@/lib/tauri-bindings'
 import { toast } from 'sonner'
 import { logger } from '@/lib/logger'
+import { presentationTimeOfFrame } from '@/features/vfx/lib/frameNav'
 
 interface VideoTrimDialogProps {
   open: boolean
@@ -161,8 +162,10 @@ export function VideoTrimDialog({ open, onOpenChange }: VideoTrimDialogProps) {
 
     initializedVideoRef.current = videoPath
     const playback = usePlaybackStore.getState()
-    const sampledIn =
-      playback.fps > 0 ? playback.currentFrame / playback.fps : 0
+    const sampledIn = presentationTimeOfFrame(
+      playback.frameIndex,
+      playback.currentFrame
+    )
     const initialOut = playback.duration
     const initialIn =
       initialOut > 0

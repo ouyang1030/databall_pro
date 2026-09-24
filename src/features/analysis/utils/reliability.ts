@@ -13,6 +13,7 @@
  * - `calculateFleissKappa`   — chance-corrected agreement for ≥3 raters.
  */
 
+import { TAG_SEPARATOR } from '@/lib/tag-separator'
 import {
   annotationCategory,
   parseAnnotationCSV,
@@ -37,7 +38,7 @@ function frameValueMap(
 function splitLabels(value: string): string[] {
   if (!value) return []
   return value
-    .split(';')
+    .split(TAG_SEPARATOR)
     .map(s => s.trim())
     .filter(s => s.length > 0)
 }
