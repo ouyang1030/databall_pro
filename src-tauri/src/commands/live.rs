@@ -647,14 +647,20 @@ fn is_useful_recording(len: Option<u64>) -> bool {
 
 /// `/dir/live_x.mp4`, 2 → `/dir/live_x_part2.mp4`, skipping names in use.
 fn next_part_path(primary: &str, from: usize, taken: impl Fn(&str) -> bool) -> String {
-    let path = Path::new(primary);
-    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("live");
+    // Built on the string rather than `Path::with_file_name`: on Windows that
+    // joins with `\` even when `primary` uses `/`, and the chain compares
+    // these paths as strings.
+    let name_start = primary
+        .rfind(std::path::is_separator)
+        .map_or(0, |index| index + 1);
+    let (dir, name) = primary.split_at(name_start);
+    let stem = Path::new(name)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("live");
     let mut n = from;
     loop {
-        let candidate = path
-            .with_file_name(format!("{stem}_part{n}.mp4"))
-            .to_string_lossy()
-            .into_owned();
+        let candidate = format!("{dir}{stem}_part{n}.mp4");
         if !taken(&candidate) {
             return candidate;
         }

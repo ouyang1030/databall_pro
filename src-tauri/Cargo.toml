@@ -1,6 +1,6 @@
 [package]
 name = "Databallpro"
-version = "0.4.8"
+version = "0.4.9"
 description = "Football video annotation tool for sports science research"
 authors = ["krystal"]
 edition = "2021"
@@ -85,7 +85,7 @@ tauri-nspanel = { git = "https://github.com/ahkohd/tauri-nspanel", branch = "v2.
 ort = { version = "=2.0.0-rc.12", features = ["coreml"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-windows = { version = "0.59", features = ["Win32_System_JobObjects", "Win32_Foundation", "Win32_System_Threading", "Win32_Storage_FileSystem"] }
+windows = { version = "0.59", features = ["Win32_System_JobObjects", "Win32_Foundation", "Win32_Security", "Win32_System_Threading", "Win32_Storage_FileSystem"] }
 # DirectML execution provider — mirrors the Python sidecar's DML → CPU ladder.
 # (CUDA is deliberately not enabled yet: it multiplies the download/bundle
 # size; revisit when a Windows GPU build is benchmarked.)
