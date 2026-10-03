@@ -383,17 +383,6 @@ async updateAnnotationClipPath(projectPath: string, annotationId: string, clipPa
 }
 },
 /**
- * Copy a clip to a user-selected destination
- */
-async copyClip(sourcePath: string, destPath: string) : Promise<Result<null, AppError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("copy_clip", { sourcePath, destPath }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-/**
  * Merge multiple video segments into a single file
  * 
  * Uses ffmpeg concat demuxer to join video files without re-encoding.
@@ -608,14 +597,6 @@ async saveVfxEffect(projectPath: string, clipPath: string, effect: StoredVfxEffe
 async deleteVfxEffect(projectPath: string, clipPath: string, effectId: string) : Promise<Result<null, AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("delete_vfx_effect", { projectPath, clipPath, effectId }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async clearVfxEffects(projectPath: string, clipPath: string) : Promise<Result<null, AppError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("clear_vfx_effects", { projectPath, clipPath }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };

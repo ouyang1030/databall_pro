@@ -97,10 +97,6 @@ impl StageProbe {
         Self::with_enabled(false)
     }
 
-    pub fn from_env() -> Self {
-        Self::with_enabled(std::env::var_os(PROBE_ENV).is_some())
-    }
-
     pub fn with_enabled(enabled: bool) -> Self {
         Self {
             enabled,

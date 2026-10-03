@@ -131,28 +131,6 @@ pub async fn delete_vfx_effect(
     .await
 }
 
-#[tauri::command]
-#[specta]
-pub async fn clear_vfx_effects(
-    app: AppHandle,
-    project_path: String,
-    clip_path: String,
-) -> AppResult<()> {
-    blocking::with(app, move |sqlite: &SqliteDb| {
-        let db_path = project_db_path(&project_path)?;
-
-        sqlite.with_conn_at(&db_path, |conn| {
-            conn.execute(
-                "DELETE FROM vfx_effects WHERE clip_path = ?1",
-                params![clip_path],
-            )
-            .map_err(|e| AppError::Database(format!("Failed to clear VFX effects: {e}")))?;
-            Ok(())
-        })
-    })
-    .await
-}
-
 /// Load the freeze-frame hold segments blob for a clip. `None` = the clip
 /// has no holds (never had any, or they were all removed).
 #[tauri::command]

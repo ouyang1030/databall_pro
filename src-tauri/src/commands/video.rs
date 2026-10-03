@@ -502,40 +502,6 @@ pub async fn update_annotation_clip_path(
     .await
 }
 
-/// Copy a clip to a user-selected destination
-#[tauri::command]
-#[specta]
-pub async fn copy_clip(
-    app: tauri::AppHandle,
-    source_path: String,
-    dest_path: String,
-) -> AppResult<()> {
-    crate::commands::blocking::run(app, move |_| copy_clip_inner(source_path, dest_path)).await
-}
-
-fn copy_clip_inner(source_path: String, dest_path: String) -> AppResult<()> {
-    let source_canonical = validate_path(&source_path)?;
-
-    // Verify the destination's parent exists and reject `..` segments —
-    // otherwise an unvalidated `dest_path` lets an attacker overwrite
-    // arbitrary files anywhere the OS user can write.
-    let dest_path = validate_parent_path(&dest_path)?;
-    if source_canonical == dest_path {
-        return Err(AppError::Validation(
-            "Source and destination must be different files".into(),
-        ));
-    }
-
-    crate::utils::fs::copy_atomically(&source_canonical, &dest_path)?;
-
-    log::info!(
-        "Clip copied: {} -> {}",
-        source_canonical.display(),
-        dest_path.display()
-    );
-    Ok(())
-}
-
 /// Merge multiple video segments into a single file
 ///
 /// Uses ffmpeg concat demuxer to join video files without re-encoding.
@@ -947,23 +913,6 @@ mod tests {
         assert!(decode_hex("1").is_none()); // odd length
         assert!(decode_hex("0中").is_none()); // never slice inside UTF-8
         assert!(decode_hex("c3a9").is_some_and(|value| value == "é"));
-    }
-
-    #[test]
-    fn failed_copy_preserves_an_existing_destination() {
-        let dir = tempfile::tempdir().unwrap();
-        let source_directory = dir.path().join("source-directory");
-        let destination = dir.path().join("destination.mp4");
-        std::fs::create_dir(&source_directory).unwrap();
-        std::fs::write(&destination, b"original bytes").unwrap();
-
-        let result = copy_clip_inner(
-            source_directory.to_string_lossy().to_string(),
-            destination.to_string_lossy().to_string(),
-        );
-
-        assert!(result.is_err());
-        assert_eq!(std::fs::read(destination).unwrap(), b"original bytes");
     }
 
     #[test]

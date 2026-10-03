@@ -39,15 +39,6 @@ impl BgrFrame {
         })
     }
 
-    /// Mean intensity over all bytes — the near-black-leader-frame test the
-    /// calibration sampler uses (`mean < 12` ⇒ treat as black).
-    pub fn mean_intensity(&self) -> f64 {
-        if self.data.is_empty() {
-            return 0.0;
-        }
-        self.data.iter().map(|&b| b as u64).sum::<u64>() as f64 / self.data.len() as f64
-    }
-
     /// Bilinear resize with OpenCV's pixel-center convention
     /// (`src = (dst + 0.5) * scale − 0.5`), so outputs stay comparable with
     /// the Python pipeline's `cv2.resize(..., INTER_LINEAR)`.
@@ -127,12 +118,6 @@ mod tests {
     fn new_rejects_wrong_buffer_length() {
         assert!(BgrFrame::new(4, 4, vec![0u8; 47]).is_err());
         assert!(BgrFrame::new(4, 4, vec![0u8; 48]).is_ok());
-    }
-
-    #[test]
-    fn mean_intensity_of_solid_frame() {
-        let f = solid(8, 8, [10, 20, 30]);
-        assert!((f.mean_intensity() - 20.0).abs() < 1e-9);
     }
 
     #[test]

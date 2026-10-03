@@ -16,6 +16,39 @@ use databallpro_lib::models::{
 };
 use databallpro_lib::sidecar::protocol::{TrackedDetection, TrackedFrame};
 
+/// Whole-dataset reads only these tests need; production reads go through the
+/// windowed APIs.
+trait TestQueries {
+    fn get_all_imported_tracking_frames(
+        &self,
+        project_id: &str,
+    ) -> Result<Vec<TrackingFrame>, String>;
+    fn get_ai_detection_frames_for_video(
+        &self,
+        project_id: &str,
+        video_id: &str,
+    ) -> Result<Vec<TrackedFrame>, String>;
+}
+
+impl TestQueries for DuckDb {
+    fn get_all_imported_tracking_frames(
+        &self,
+        project_id: &str,
+    ) -> Result<Vec<TrackingFrame>, String> {
+        self.get_imported_tracking_frames_between(project_id, i64::MIN, i64::MAX)
+            .map_err(|e| e.to_string())
+    }
+
+    fn get_ai_detection_frames_for_video(
+        &self,
+        project_id: &str,
+        video_id: &str,
+    ) -> Result<Vec<TrackedFrame>, String> {
+        self.get_ai_detection_frame_window(project_id, video_id, 0, i64::MAX)
+            .map_err(|e| e.to_string())
+    }
+}
+
 /// Build a tracking frame with two players, one ball.
 fn frame(frame_id: i32, timestamp: f64, p1: (f64, f64), p2: (f64, f64)) -> TrackingFrame {
     TrackingFrame {
@@ -229,15 +262,10 @@ fn provider_reads_and_reimport_stay_isolated_from_per_video_ai() {
         .all(|p| !p.player_id.contains("ai-track")));
     assert!(loaded.iter().all(|f| f.ball.is_some()));
 
-    let closest = db
-        .get_frame_at_timestamp("isolated_proj", 0.0)
-        .expect("load closest provider frame")
-        .expect("provider frame");
-    assert_eq!(closest.players.len(), 2, "AI detections must not be merged");
-    assert!(closest
-        .players
-        .iter()
-        .all(|p| !p.player_id.contains("ai-track")));
+    assert!(
+        loaded.iter().all(|f| f.players.len() == 2),
+        "AI detections must not be merged"
+    );
 
     let replacement = vec![frame(10, 20.0, (9.0, 8.0), (7.0, 6.0))];
     stage_csv_import(&db, "isolated_proj", &replacement);

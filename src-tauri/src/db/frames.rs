@@ -1,12 +1,12 @@
-//! DuckDB frame-lookup queries — single-frame seek and full-clip read.
+//! DuckDB frame-lookup queries for the active provider dataset.
 //!
-//!   - `get_frame_at_timestamp` — closest frame to a given second, used
-//!     by the synchronization tools that overlay tracking on the video.
-//!   - `get_all_imported_tracking_frames` — provider-only bulk load for a
-//!     project, used to hydrate the Pitch / formation caches.
+//!   - the playback-window reads — frames in a resolved time window, which
+//!     is what the Pitch / formation caches hydrate from.
+//!   - `get_imported_tracking_frames_between` — frames in a frame-id span,
+//!     for streaming exports.
 //!
-//! Extracted from `db/duckdb.rs` because these are the two heaviest
-//! row-decoders in the file (both reassemble `TrackingFrame` from a
+//! Extracted from `db/duckdb.rs` because these are the heaviest
+//! row-decoders in the file (they reassemble `TrackingFrame` from a
 //! join of `tracking_frames` + `ball_positions`) and stand alone from
 //! the write-path / metrics / schema concerns.
 
@@ -238,6 +238,7 @@ impl DuckDb {
 
     /// Query tracking frame at a specific timestamp (in seconds)
     /// Returns the frame closest to the given timestamp
+    #[cfg(test)]
     pub fn get_frame_at_timestamp(
         &self,
         project_id: &str,
@@ -392,16 +393,12 @@ impl DuckDb {
         })
     }
 
+    #[cfg(test)]
     pub fn get_all_imported_tracking_frames(
         &self,
         project_id: &str,
     ) -> AppResult<Vec<crate::models::TrackingFrame>> {
-        let Some(dataset_id) = self.active_provider_dataset_id(project_id)? else {
-            return Ok(Vec::new());
-        };
-        self.with_conn(|conn| {
-            collect_tracking_frames(conn, project_id, &dataset_id, FrameSpan::All)
-        })
+        self.get_imported_tracking_frames_between(project_id, i64::MIN, i64::MAX)
     }
 
     /// Frame-id spans `[first, last]` of at most `frames_per_window` frames
@@ -445,7 +442,7 @@ impl DuckDb {
     }
 
     /// Frames with `frame_id` in `[first, last]` of the active dataset,
-    /// assembled exactly as `get_all_imported_tracking_frames` assembles them.
+    /// assembled the same way for every read path.
     pub fn get_imported_tracking_frames_between(
         &self,
         project_id: &str,
@@ -857,8 +854,6 @@ fn window_bounds(
 /// Which frames `collect_tracking_frames` assembles.
 #[derive(Debug, Clone, Copy)]
 enum FrameSpan {
-    /// The whole dataset.
-    All,
     /// A resolved time window (player rows and metadata by timestamp, ball by
     /// frame id), for the playback-window reads.
     Window(WindowBounds),
@@ -872,7 +867,6 @@ impl FrameSpan {
     /// for `ball`, its frame id. `prefix` qualifies the columns.
     fn clause(&self, prefix: &str, by_frame_id: bool) -> (String, Vec<i64>) {
         match *self {
-            Self::All => (String::new(), Vec::new()),
             Self::Window(bounds) if by_frame_id => (
                 format!(" AND {prefix}frame_id BETWEEN ? AND ?"),
                 vec![bounds.min_frame_id, bounds.max_frame_id],
@@ -889,8 +883,8 @@ impl FrameSpan {
     }
 }
 
-/// Shared frame assembler. The whole-match read and the bounded reads differ
-/// only by `span`, so all produce byte-identical frames for a frame id.
+/// Shared frame assembler. The time-window read and the frame-id read differ
+/// only by `span`, so both produce byte-identical frames for a frame id.
 fn collect_tracking_frames(
     conn: &Connection,
     project_id: &str,

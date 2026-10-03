@@ -1,6 +1,5 @@
 //! Video decode via the bundled FFmpeg binary — the native replacement for
-//! the sidecar's PyAV `_sample_frame` (single frame) and `VideoSource`
-//! (streaming, phase 2).
+//! the sidecar's PyAV `VideoSource` (streaming, phase 2).
 //!
 //! Layering: this module takes the ffmpeg path as a *parameter* (resolved by
 //! the command layer via `commands::video::get_ffmpeg_path`) so the inference
@@ -24,13 +23,6 @@ use super::{InferenceError, InferenceResult};
 /// pole-shaped bboxes; raising it just wastes decode bandwidth.
 pub const DEFAULT_TARGET_MAX_DIM: usize = 1920;
 
-/// Mean BGR value below this ⇒ treat the frame as a black leader and keep
-/// scanning (same threshold as the Python `_BLACK_MEAN_THRESH`).
-const BLACK_MEAN_THRESHOLD: f64 = 12.0;
-/// How many frames to scan past `time_ms` for a non-black one. Lower than the
-/// Python 150: each 1080p BGR frame is ~6 MB of pipe traffic, and clips whose
-/// first 30 frames are all black are covered by the brightest-frame fallback.
-const MAX_SCAN_FRAMES: usize = 30;
 const STDERR_TAIL_LINES: usize = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -133,69 +125,6 @@ fn parse_probe(ffmpeg_stderr: &str) -> Option<VideoProbe> {
         }
     }
     None
-}
-
-/// Decode one *non-black* frame near `time_ms`, scanning forward up to
-/// [`MAX_SCAN_FRAMES`] frames (clips often open on a black cover/leader that
-/// would make every calibration strategy fail). If every scanned frame is
-/// black, the brightest one is returned so the caller still gets *something*.
-pub fn sample_frame(ffmpeg: &Path, video_path: &Path, time_ms: i64) -> InferenceResult<BgrFrame> {
-    let VideoProbe { width, height, .. } = probe(ffmpeg, video_path)?;
-    let frame_bytes = width * height * 3;
-    let seek_seconds = (time_ms.max(0) as f64) / 1000.0;
-
-    let mut child = Command::new(ffmpeg)
-        .arg("-hide_banner")
-        .args(["-v", "error"])
-        // -ss before -i = keyframe-fast seek, matching the PyAV behavior.
-        .args(["-ss", &format!("{seek_seconds:.3}")])
-        .arg("-i")
-        .arg(video_path)
-        .args(["-frames:v", &MAX_SCAN_FRAMES.to_string()])
-        .args(["-f", "rawvideo", "-pix_fmt", "bgr24", "-"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| InferenceError::Video(format!("failed to spawn ffmpeg decode: {e}")))?;
-
-    let mut stdout = child
-        .stdout
-        .take()
-        .expect("stdout is piped by construction");
-
-    let mut brightest: Option<(f64, BgrFrame)> = None;
-    let mut result = None;
-    for _ in 0..MAX_SCAN_FRAMES {
-        let mut buffer = vec![0u8; frame_bytes];
-        if let Err(err) = stdout.read_exact(&mut buffer) {
-            // Short clip / EOF mid-scan: fall through to the brightest frame.
-            log::debug!("native inference: frame scan ended early: {err}");
-            break;
-        }
-        let frame = BgrFrame::new(width, height, buffer).map_err(InferenceError::Video)?;
-        let mean = frame.mean_intensity();
-        if mean >= BLACK_MEAN_THRESHOLD {
-            result = Some(frame);
-            break;
-        }
-        if brightest.as_ref().is_none_or(|(m, _)| mean > *m) {
-            brightest = Some((mean, frame));
-        }
-    }
-
-    // Stop decoding as soon as we have what we need; reap the child so it
-    // never outlives us as a zombie.
-    let _ = child.kill();
-    let _ = child.wait();
-
-    match result.or(brightest.map(|(_, f)| f)) {
-        Some(frame) => Ok(frame),
-        None => Err(InferenceError::Video(format!(
-            "no frame decoded from {} at {time_ms} ms",
-            video_path.display()
-        ))),
-    }
 }
 
 /// Pick the cheapest decode source for an inference pass: the clip's playback

@@ -37,9 +37,9 @@ Provider datasets and video AI detections are separate data products:
 | AI detections (`source IN ('ai', 'ai-raw')`) | Project + video | Pixel bounding boxes                     | Telestration tracking and VFX                    |
 
 Native rows are keyed by `dataset_id` in provider-specific tables. Provider
-read commands resolve the one active dataset. `load_tracking_window`,
-`load_tracking_extent` and `get_frame_at_timestamp` are provider-only, so the
-frontend `trackingStore.frames` cache never contains AI rows.
+read commands resolve the one active dataset. `load_tracking_window` and
+`load_tracking_extent` are provider-only, so the frontend
+`trackingStore.frames` cache never contains AI rows.
 
 ### Windowed tracking reads
 

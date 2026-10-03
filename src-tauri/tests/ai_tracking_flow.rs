@@ -7,7 +7,8 @@
 //!   2. apply_smoothed_tracks → those rows get UPDATEd to source='ai'
 //!      with smoother bbox values (F36 two-state design).
 //!   3. ai_tracking_checkpoint round-trips through update_ai_tracking_checkpoint.
-//!   4. clear_ai_tracking_rows removes ai-* rows but preserves csv.
+//!   4. replace_ai_tracking_with_first_batch removes that clip's ai-* rows
+//!      but preserves csv.
 //!   5. The bug we already fixed in production: clearing-then-failing
 //!      shouldn't leave the DB worse than before.
 //!
@@ -36,6 +37,52 @@ fn frame(frame_idx: u64, ts_ms: u64, dets: Vec<TrackedDetection>) -> TrackedFram
         frame_idx,
         ts_ms,
         detections: dets,
+    }
+}
+
+/// Read-side queries only these tests need; production reads go through the
+/// windowed APIs.
+trait TestQueries {
+    fn count_ai_tracking_rows(
+        &self,
+        project_id: &str,
+        video_id: &str,
+        source: &str,
+    ) -> Result<i64, String>;
+    fn get_ai_detection_frames_for_video(
+        &self,
+        project_id: &str,
+        video_id: &str,
+    ) -> Result<Vec<TrackedFrame>, String>;
+}
+
+impl TestQueries for DuckDb {
+    fn count_ai_tracking_rows(
+        &self,
+        project_id: &str,
+        video_id: &str,
+        source: &str,
+    ) -> Result<i64, String> {
+        self.with_conn(|conn| {
+            Ok(conn
+                .query_row(
+                    "SELECT COUNT(*) FROM tracking_frames \
+                     WHERE project_id = ? AND video_id = ? AND source = ?",
+                    duckdb::params![project_id, video_id, source],
+                    |row| row.get::<_, i64>(0),
+                )
+                .expect("count AI tracking rows"))
+        })
+        .map_err(|e| e.to_string())
+    }
+
+    fn get_ai_detection_frames_for_video(
+        &self,
+        project_id: &str,
+        video_id: &str,
+    ) -> Result<Vec<TrackedFrame>, String> {
+        self.get_ai_detection_frame_window(project_id, video_id, 0, i64::MAX)
+            .map_err(|e| e.to_string())
     }
 }
 
@@ -623,7 +670,7 @@ fn ai_tracking_row_counts_are_scoped_to_video() {
 }
 
 #[test]
-fn clear_for_video_scopes_to_that_clip_and_keeps_csv() {
+fn replacing_a_clip_scopes_to_that_clip_and_keeps_csv() {
     // Regression for the "switching videos wipes all AI data" bug:
     //   - Two clips' AI rows coexist in the same project
     //   - Clearing clip-A's AI rows must NOT touch clip-B's or any csv rows
@@ -675,7 +722,7 @@ fn clear_for_video_scopes_to_that_clip_and_keeps_csv() {
     );
 
     let removed = db
-        .clear_ai_tracking_rows_for_video("proj", "clip-A")
+        .replace_ai_tracking_with_first_batch("proj", "clip-A", &[])
         .expect("clear A");
     assert_eq!(removed, 1, "only clip-A's single ai-raw row removed");
 

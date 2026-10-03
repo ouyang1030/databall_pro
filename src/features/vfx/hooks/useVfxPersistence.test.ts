@@ -43,7 +43,6 @@ vi.mock('@/lib/tauri-bindings', () => ({
     listVfxEffects: vi.fn(),
     saveVfxEffect: vi.fn().mockResolvedValue({ status: 'ok', data: null }),
     deleteVfxEffect: vi.fn().mockResolvedValue({ status: 'ok', data: null }),
-    clearVfxEffects: vi.fn().mockResolvedValue({ status: 'ok', data: null }),
     loadVfxHolds: vi.fn().mockResolvedValue({ status: 'ok', data: null }),
     saveVfxHolds: vi.fn().mockResolvedValue({ status: 'ok', data: null }),
   },
@@ -97,7 +96,6 @@ beforeEach(() => {
   vi.mocked(commands.listVfxEffects).mockReset()
   vi.mocked(commands.saveVfxEffect).mockClear()
   vi.mocked(commands.deleteVfxEffect).mockClear()
-  vi.mocked(commands.clearVfxEffects).mockClear()
   vi.mocked(commands.loadVfxHolds).mockReset()
   vi.mocked(commands.saveVfxHolds).mockClear()
   windowMocks.closeHandler = null
@@ -427,7 +425,6 @@ describe('useVfxPersistence — load + autosave + delete flow', () => {
       '/p/clip.mp4',
       'a'
     )
-    expect(commands.clearVfxEffects).not.toHaveBeenCalled()
   })
 
   it('removing the last effect deletes that row, not the whole clip', async () => {
@@ -449,7 +446,6 @@ describe('useVfxPersistence — load + autosave + delete flow', () => {
       '/p/clip.mp4',
       'a'
     )
-    expect(commands.clearVfxEffects).not.toHaveBeenCalled()
   })
 
   it('clearAll deletes each loaded effect by id', async () => {
@@ -469,7 +465,6 @@ describe('useVfxPersistence — load + autosave + delete flow', () => {
     expect(
       vi.mocked(commands.deleteVfxEffect).mock.calls.map(call => call[2])
     ).toEqual(['a', 'b'])
-    expect(commands.clearVfxEffects).not.toHaveBeenCalled()
   })
 
   it('leaves unreadable rows alone when every visible effect is removed', async () => {
@@ -489,7 +484,6 @@ describe('useVfxPersistence — load + autosave + delete flow', () => {
       .mocked(commands.deleteVfxEffect)
       .mock.calls.map(c => c[2])
     expect(deleted).toEqual(['a'])
-    expect(commands.clearVfxEffects).not.toHaveBeenCalled()
   })
 
   it('serializes a delete after an unresolved save so stale data cannot reappear', async () => {

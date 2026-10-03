@@ -94,6 +94,7 @@ impl CanonicalEventType {
         }
     }
 
+    #[cfg(test)]
     pub fn is_databallpy(&self) -> bool {
         matches!(
             self,

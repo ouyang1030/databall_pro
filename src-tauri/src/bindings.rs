@@ -51,7 +51,6 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         video::replace_file,
         video::auto_clip_annotation,
         video::update_annotation_clip_path,
-        video::copy_clip,
         video::merge_video_segments,
         video::get_media_url,
         // Pitch animation
@@ -74,7 +73,6 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         vfx::list_vfx_effects,
         vfx::save_vfx_effect,
         vfx::delete_vfx_effect,
-        vfx::clear_vfx_effects,
         vfx::load_vfx_holds,
         vfx::save_vfx_holds,
         // VFX burn-in export (E5-α)

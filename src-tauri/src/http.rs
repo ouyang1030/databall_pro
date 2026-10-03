@@ -558,12 +558,16 @@ struct ConnectionSlot(Arc<AtomicUsize>);
 
 impl ConnectionSlot {
     fn claim(active: &Arc<AtomicUsize>) -> Option<Self> {
-        active
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |open| {
-                (open < MAX_CONCURRENT_CONNECTIONS).then_some(open + 1)
-            })
-            .ok()
-            .map(|_| ConnectionSlot(Arc::clone(active)))
+        // A plain compare-exchange loop rather than `fetch_update`, which newer
+        // toolchains deprecate for a `try_update` older ones do not have.
+        let mut open = active.load(Ordering::SeqCst);
+        while open < MAX_CONCURRENT_CONNECTIONS {
+            match active.compare_exchange_weak(open, open + 1, Ordering::SeqCst, Ordering::SeqCst) {
+                Ok(_) => return Some(ConnectionSlot(Arc::clone(active))),
+                Err(current) => open = current,
+            }
+        }
+        None
     }
 }
 

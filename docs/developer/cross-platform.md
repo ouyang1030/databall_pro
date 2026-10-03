@@ -83,44 +83,6 @@ if platform::is_macos() {
 }
 ```
 
-## Platform-Specific Strings
-
-Use `getPlatformStrings()` for platform-appropriate UI labels:
-
-```typescript
-import { getPlatformStrings, formatShortcut } from '@/lib/platform-strings'
-import { usePlatform } from '@/hooks/use-platform'
-
-function FileMenu() {
-  const platform = usePlatform()
-  const strings = getPlatformStrings(platform)
-
-  return (
-    <MenuItem>
-      {strings.revealInFileManager} {/* "Reveal in Finder" or "Show in Explorer" */}
-    </MenuItem>
-  )
-}
-
-// Format keyboard shortcuts for display
-formatShortcut('macos', 'K') // "⌘K"
-formatShortcut('windows', 'K') // "Ctrl+K"
-formatShortcut('macos', 'S', ['shift', 'mod']) // "⇧⌘S"
-```
-
-Available strings:
-
-| Property              | macOS              | Windows            | Linux           |
-| --------------------- | ------------------ | ------------------ | --------------- |
-| `revealInFileManager` | "Reveal in Finder" | "Show in Explorer" | "Show in Files" |
-| `fileManagerName`     | "Finder"           | "Explorer"         | "Files"         |
-| `modifierKey`         | "Cmd"              | "Ctrl"             | "Ctrl"          |
-| `modifierKeySymbol`   | "⌘"                | "Ctrl"             | "Ctrl"          |
-| `optionKey`           | "Option"           | "Alt"              | "Alt"           |
-| `preferencesLabel`    | "Preferences"      | "Settings"         | "Preferences"   |
-| `quitLabel`           | "Quit"             | "Exit"             | "Quit"          |
-| `trashName`           | "Trash"            | "Recycle Bin"      | "Trash"         |
-
 ## Title Bar Architecture
 
 The title bar system uses platform detection to render appropriate controls:
@@ -337,18 +299,16 @@ For opacity transitions on Windows title bars, use `transform-gpu` to fix WebKit
 ## Best Practices
 
 1. **Test with `forcePlatform`** - Verify layouts for all platforms during development
-2. **Use platform strings** - Never hardcode platform-specific labels
-3. **Normalize paths** - Always convert Windows paths before sending to frontend
-4. **Prefer conditional compilation** - Use `#[cfg(...)]` over runtime checks in Rust when possible
-5. **Keep Linux simple** - Native decorations work best across desktop environments
-6. **Document platform assumptions** - Note any platform-specific behavior in comments
+2. **Normalize paths** - Always convert Windows paths before sending to frontend
+3. **Prefer conditional compilation** - Use `#[cfg(...)]` over runtime checks in Rust when possible
+4. **Keep Linux simple** - Native decorations work best across desktop environments
+5. **Document platform assumptions** - Note any platform-specific behavior in comments
 
 ## Files Reference
 
-| File                                   | Purpose                      |
-| -------------------------------------- | ---------------------------- |
-| `src/hooks/use-platform.ts`            | Platform detection hooks     |
-| `src/lib/platform-strings.ts`          | Platform-specific UI strings |
-| `src/components/titlebar/TitleBar.tsx` | Platform-aware title bar     |
-| `src-tauri/src/utils/platform.rs`      | Rust platform utilities      |
-| `src-tauri/tauri.*.conf.json`          | Platform-specific configs    |
+| File                                   | Purpose                   |
+| -------------------------------------- | ------------------------- |
+| `src/hooks/use-platform.ts`            | Platform detection hooks  |
+| `src/components/titlebar/TitleBar.tsx` | Platform-aware title bar  |
+| `src-tauri/src/utils/platform.rs`      | Rust platform utilities   |
+| `src-tauri/tauri.*.conf.json`          | Platform-specific configs |

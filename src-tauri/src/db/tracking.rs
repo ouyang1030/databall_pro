@@ -122,29 +122,6 @@ impl DuckDb {
         })
     }
 
-    /// Delete every AI-sourced row for one clip within a project. Called
-    /// before a fresh tracking job starts on that clip so re-running
-    /// overwrites instead of colliding on the (project_id, frame_id,
-    /// player_id) PK. Other clips' AI data and CSV-imported rows are kept
-    /// untouched — this is what makes switching back to a previously
-    /// tracked clip instant.
-    pub fn clear_ai_tracking_rows_for_video(
-        &self,
-        project_id: &str,
-        video_id: &str,
-    ) -> AppResult<usize> {
-        self.with_conn(|conn| {
-            let deleted = conn
-                .execute(
-                    "DELETE FROM tracking_frames \
-                     WHERE project_id = ? AND video_id = ? AND source IN ('ai-raw', 'ai')",
-                    duckdb::params![project_id, video_id],
-                )
-                .map_err(|e| AppError::Database(e.to_string()))?;
-            Ok(deleted)
-        })
-    }
-
     /// Cheap existence check: does this clip already have any AI tracking
     /// rows? The auto-pipeline reads this before kicking off a job so a
     /// clip switch that lands on already-tracked footage doesn't re-run
@@ -204,7 +181,7 @@ impl DuckDb {
     /// nothing can be reported and re-bound, one attached to a stranger cannot
     /// even be noticed.
     ///
-    /// Must be read **before** `clear_ai_tracking_rows_for_video` wipes the
+    /// Must be read **before** `replace_ai_tracking_with_first_batch` wipes the
     /// clip, which is why the tracking command captures it when it builds the
     /// job rather than when the first batch lands.
     pub fn highest_ai_track_id(&self, project_id: &str, video_id: &str) -> AppResult<u32> {
@@ -248,36 +225,6 @@ impl DuckDb {
             })
             .collect()
         })
-    }
-
-    /// Count existing AI tracking rows for a (project, video, source).
-    /// Lets the frontend decide whether to offer Resume vs Re-smooth.
-    pub fn count_ai_tracking_rows(
-        &self,
-        project_id: &str,
-        video_id: &str,
-        source: &str,
-    ) -> AppResult<i64> {
-        self.with_conn(|conn| {
-            conn.query_row(
-                "SELECT COUNT(*) FROM tracking_frames \
-                 WHERE project_id = ? AND video_id = ? AND source = ?",
-                duckdb::params![project_id, video_id, source],
-                |row| row.get::<_, i64>(0),
-            )
-            .map_err(|e| AppError::Database(e.to_string()))
-        })
-    }
-
-    /// Load persisted AI detection frames for one clip in the same wire shape
-    /// emitted by the live sidecar stream. This lets the telestration overlay
-    /// rehydrate boxes/halos when a clip was tracked in a previous session.
-    pub fn get_ai_detection_frames_for_video(
-        &self,
-        project_id: &str,
-        video_id: &str,
-    ) -> AppResult<Vec<TrackedFrame>> {
-        self.get_ai_detection_frame_window(project_id, video_id, 0, i64::MAX)
     }
 
     /// Load one bounded timestamp range of persisted AI detections. Inclusive
