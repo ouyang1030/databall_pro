@@ -39,6 +39,10 @@
 //! struck out so the track simply goes unmatched for the frame — declining to
 //! guess, and leaving a gap the post-pass interpolator bridges. Bounded by
 //! `max_consecutive_abstain` so a permanently ambiguous pair still resolves.
+//! Both the high-score and the low-score stage refuse this way — a crossing
+//! that has collapsed onto one weak box is the same symmetric matrix one stage
+//! later. The unconfirmed stage does not: over four real clips its matrix was
+//! never ambiguous once.
 //!
 //! Arbitration: an ambiguous group is where the *geometry* has run out, not
 //! where information has. Before abstaining, the group is offered to the
@@ -310,6 +314,48 @@ pub struct InputBox {
     pub edge_dist_boxes: f32,
 }
 
+/// What the ambiguity check did over one association stage, accumulated across
+/// a job. `DBP_TRACK_DEBUG=1` prints one line per stage from it.
+#[derive(Debug, Clone, Copy, Default)]
+struct AmbiguityStats {
+    /// Rows offered to the stage, and how many of them abstained. A rate far
+    /// above a few percent on ordinary play means the margin is too wide.
+    rows: u64,
+    abstained: u64,
+    /// Ambiguous groups offered to arbitration, and how many colour actually
+    /// decided. A resolution rate near zero means the descriptor is not earning
+    /// its keep on this footage (kit clash, floodlights); a rate near one means
+    /// `DECISIVE_SEPARATION` is too loose.
+    offered: u64,
+    resolved: u64,
+    /// Groups colour declined, split by whether a stronger descriptor could
+    /// have decided them: `visible` had usable patches on every member and
+    /// simply did not separate (ReID's target), `no_evidence` held an unusable
+    /// or immature model (ReID would abstain there too).
+    unresolved_but_visible: u64,
+    unresolved_no_evidence: u64,
+}
+
+impl AmbiguityStats {
+    fn absorb(&mut self, frame: &AmbiguityStats) {
+        self.rows += frame.rows;
+        self.abstained += frame.abstained;
+        self.offered += frame.offered;
+        self.resolved += frame.resolved;
+        self.unresolved_but_visible += frame.unresolved_but_visible;
+        self.unresolved_no_evidence += frame.unresolved_no_evidence;
+    }
+}
+
+/// One stage's outcome from [`ByteTracker::decline_ambiguous`]: which rows
+/// abstained, which detections were caught up in an abstention (indices into
+/// the frame's boxes), and the frame's contribution to the stage tally.
+struct Declined {
+    rows: Vec<bool>,
+    dets: Vec<usize>,
+    stats: AmbiguityStats,
+}
+
 struct Track {
     external_id: Option<u32>,
     state: TrackState,
@@ -372,18 +418,10 @@ pub struct ByteTracker {
     frame_id: u64,
     next_external_id: u32,
     tracks: Vec<Track>,
-    /// Tuning instrumentation for [`AMBIGUITY_MARGIN`] (`DBP_TRACK_DEBUG=1`):
-    /// stage-1 rows offered, and how many of them abstained. A rate far above a
-    /// few percent on ordinary play means the margin is too wide.
-    abstain_attempts: u64,
-    abstain_events: u64,
-    /// Companion instrumentation for the appearance cue: ambiguous groups
-    /// offered to arbitration, and how many colour actually decided. A
-    /// resolution rate near zero means the descriptor is not earning its keep
-    /// on this footage (kit clash, floodlights); a rate near one means
-    /// `DECISIVE_SEPARATION` is too loose.
-    arbitration_offered: u64,
-    arbitration_resolved: u64,
+    /// Tuning instrumentation (`DBP_TRACK_DEBUG=1`) for the ambiguity check, one
+    /// tally per stage that runs it — see [`AmbiguityStats`].
+    stage1: AmbiguityStats,
+    stage2: AmbiguityStats,
     /// Duplicate-prune count. `pruned_live` must stay at zero: it is the
     /// regression guard for the tie-break described on
     /// [`ByteTracker::prune_duplicates`], which used to evict the track holding
@@ -417,12 +455,6 @@ pub struct ByteTracker {
     /// already silently returned zero twice for the second reason.
     boxes_seen: u64,
     boxes_at_edge: u64,
-    /// Ambiguous groups colour declined, split by whether a stronger
-    /// descriptor could have decided them: `visible` had usable patches on
-    /// every member and simply did not separate (ReID's target), `no_evidence`
-    /// held an unusable or immature model (ReID would abstain there too).
-    unresolved_but_visible: u64,
-    unresolved_no_evidence: u64,
     debug_stats: bool,
 }
 
@@ -472,10 +504,8 @@ impl ByteTracker {
             frame_id: 0,
             next_external_id: 0,
             tracks: Vec::new(),
-            abstain_attempts: 0,
-            abstain_events: 0,
-            arbitration_offered: 0,
-            arbitration_resolved: 0,
+            stage1: AmbiguityStats::default(),
+            stage2: AmbiguityStats::default(),
             pruned_live: 0,
             pruned_lost: 0,
             lifecycle: Vec::new(),
@@ -483,8 +513,6 @@ impl ByteTracker {
             fallback_dt: 1.0 / rate,
             boxes_seen: 0,
             boxes_at_edge: 0,
-            unresolved_but_visible: 0,
-            unresolved_no_evidence: 0,
             debug_stats: std::env::var_os("DBP_TRACK_DEBUG").is_some(),
         }
     }
@@ -551,88 +579,21 @@ impl ByteTracker {
 
         // ── Stage 1: pool vs high-score detections (full envelope). ──
         let mut cost = hybrid_cost(self, &pool, boxes, &high, dt, sf, STAGE1_GATE);
-        // Decline the matches the matrix cannot justify, instead of letting the
-        // solver commit to the arbitrary optimum of a symmetric cost — but ask
-        // jersey colour first, since a group the *geometry* cannot separate is
-        // not necessarily a group without information in it. A track that has
-        // already abstained up to `max_consecutive_abstain` frames is exempt from
-        // the unresolved case and takes its best candidate regardless.
-        let mut abstained = vec![false; pool.len()];
-        // Detections caught up in an abstention, so they cannot go on to found a
-        // brand-new identity below — see the founding loop.
-        let mut abstained_dets = vec![false; boxes.len()];
         // Rows that will be matched under duress this frame: their appearance
         // model must not learn from a match it was forced into.
         let forced: Vec<bool> = pool
             .iter()
             .map(|&t| self.tracks[t].consecutive_abstains >= self.max_consecutive_abstain)
             .collect();
-        let groups = ambiguous_groups(&cost, pool.len(), high.len(), AMBIGUITY_MARGIN);
-        for group in &groups {
-            // Groups are scanned from the *original* matrix and a cell can sit
-            // in both a row group and a column group, so an earlier group may
-            // already have struck part of this one. Re-read what is still
-            // feasible before deciding anything: arbitrating over a struck cell
-            // can name a winner that is no longer matchable, which leaves the
-            // row with nothing while recording neither a resolution nor an
-            // abstention — and a row that never records an abstention never
-            // reaches `max_consecutive_abstain`, so its escape hatch is gone.
-            let live: Vec<(usize, usize)> = group
-                .iter()
-                .copied()
-                .filter(|&(pi, di)| cost[pi * high.len() + di] < INFEASIBLE)
-                .collect();
-            // Fewer than two survivors means an earlier group already decided
-            // this one; there is no longer a choice to make.
-            if live.len() < 2 {
-                continue;
-            }
-            self.arbitration_offered += 1;
-            match self.arbitrate(&pool, boxes, &high, &live) {
-                // Colour decided. Strike only the losers, leaving the winner
-                // matchable — including for a forced row, whose mandatory guess
-                // this turns into an informed one. No abstention is recorded:
-                // the ambiguity was resolved, not declined.
-                Some(winner) => {
-                    self.arbitration_resolved += 1;
-                    for &(pi, di) in &live {
-                        if (pi, di) != winner {
-                            cost[pi * high.len() + di] = INFEASIBLE;
-                        }
-                    }
-                }
-                // Colour cannot separate them either (same-team crossing, or an
-                // unusable patch): abstain on the whole group, as without it.
-                None => {
-                    // Why colour failed decides whether a better descriptor
-                    // would have helped: a group whose patches were all usable
-                    // and simply did not separate is reachable by ReID, while
-                    // one holding an unusable or immature model is not.
-                    let all_usable = live.iter().all(|&(pi, di)| {
-                        self.tracks[pool[pi]].mature_appearance().is_some()
-                            && boxes[high[di]]
-                                .appearance
-                                .filter(Appearance::is_usable)
-                                .is_some()
-                    });
-                    if all_usable {
-                        self.unresolved_but_visible += 1;
-                    } else {
-                        self.unresolved_no_evidence += 1;
-                    }
-                    for &(pi, di) in &live {
-                        if forced[pi] {
-                            continue;
-                        }
-                        cost[pi * high.len() + di] = INFEASIBLE;
-                        abstained[pi] = true;
-                        abstained_dets[high[di]] = true;
-                    }
-                }
-            }
+        let declined = self.decline_ambiguous(&pool, boxes, &high, &mut cost, &forced);
+        self.stage1.absorb(&declined.stats);
+        let abstained = declined.rows;
+        // Detections caught up in an abstention, so they cannot go on to found a
+        // brand-new identity below — see the founding loop.
+        let mut abstained_dets = vec![false; boxes.len()];
+        for det_idx in declined.dets {
+            abstained_dets[det_idx] = true;
         }
-        self.abstain_attempts += pool.len() as u64;
-        self.abstain_events += abstained.iter().filter(|&&a| a).count() as u64;
 
         let stage1 = gated_assignment(
             &cost,
@@ -652,13 +613,23 @@ impl ByteTracker {
 
         // ── Stage 2: still-unmatched *tracked* pool tracks vs low-score dets
         //    (tighter gate). ──
-        let r_tracked: Vec<usize> = stage1
+        // Kept as (pool row, track) so a row's stage-1 verdict — forced, or
+        // already abstained this frame — is still known here.
+        let r_rows: Vec<usize> = stage1
             .unmatched_rows
             .iter()
-            .map(|&pi| pool[pi])
-            .filter(|&t| self.tracks[t].state == TrackState::Tracked)
+            .copied()
+            .filter(|&pi| self.tracks[pool[pi]].state == TrackState::Tracked)
             .collect();
-        let cost = hybrid_cost(self, &r_tracked, boxes, &second, dt, sf, SECOND_STAGE_GATE);
+        let r_tracked: Vec<usize> = r_rows.iter().map(|&pi| pool[pi]).collect();
+        let mut cost = hybrid_cost(self, &r_tracked, boxes, &second, dt, sf, SECOND_STAGE_GATE);
+        // The same refusal as stage 1, for the same reason: Hungarian returns a
+        // matching for a symmetric matrix too. This is where a crossing lands
+        // once it has collapsed — two tracked players, and one weak box for the
+        // pair of them. A row forced in stage 1 is still forced here.
+        let forced2: Vec<bool> = r_rows.iter().map(|&pi| forced[pi]).collect();
+        let declined = self.decline_ambiguous(&r_tracked, boxes, &second, &mut cost, &forced2);
+        self.stage2.absorb(&declined.stats);
         let stage2 = gated_assignment(
             &cost,
             r_tracked.len(),
@@ -672,7 +643,13 @@ impl ByteTracker {
             ids[det_idx] = self.associate(r_tracked[ti], &boxes[det_idx], false);
         }
         for &ti in &stage2.unmatched_rows {
-            self.tracks[r_tracked[ti]].state = TrackState::Lost;
+            let track = &mut self.tracks[r_tracked[ti]];
+            track.state = TrackState::Lost;
+            // One abstention per frame, however many stages declined: the bound
+            // is a count of frames, and stage 1 has already counted this one.
+            if declined.rows[ti] && !abstained[r_rows[ti]] {
+                track.consecutive_abstains += 1;
+            }
         }
 
         // ── Unconfirmed tracks vs the high dets stage 1 left over. ──
@@ -776,6 +753,98 @@ impl ByteTracker {
         ids
     }
 
+    /// Decline the matches one stage's matrix cannot justify, instead of
+    /// letting the solver commit to the arbitrary optimum of a symmetric cost —
+    /// but ask jersey colour first, since a group the *geometry* cannot separate
+    /// is not necessarily a group without information in it.
+    ///
+    /// `rows` are track indices and `dets` detection indices, in the order
+    /// `cost` was built over them. A row marked `forced` has already abstained
+    /// up to `max_consecutive_abstain` frames: it is exempt from the unresolved
+    /// case and takes its best candidate regardless.
+    fn decline_ambiguous(
+        &self,
+        rows: &[usize],
+        boxes: &[InputBox],
+        dets: &[usize],
+        cost: &mut [f64],
+        forced: &[bool],
+    ) -> Declined {
+        let mut out = Declined {
+            rows: vec![false; rows.len()],
+            dets: Vec::new(),
+            stats: AmbiguityStats {
+                rows: rows.len() as u64,
+                ..AmbiguityStats::default()
+            },
+        };
+        for group in &ambiguous_groups(cost, rows.len(), dets.len(), AMBIGUITY_MARGIN) {
+            // Groups are scanned from the *original* matrix and a cell can sit
+            // in both a row group and a column group, so an earlier group may
+            // already have struck part of this one. Re-read what is still
+            // feasible before deciding anything: arbitrating over a struck cell
+            // can name a winner that is no longer matchable, which leaves the
+            // row with nothing while recording neither a resolution nor an
+            // abstention — and a row that never records an abstention never
+            // reaches `max_consecutive_abstain`, so its escape hatch is gone.
+            let live: Vec<(usize, usize)> = group
+                .iter()
+                .copied()
+                .filter(|&(ri, di)| cost[ri * dets.len() + di] < INFEASIBLE)
+                .collect();
+            // Fewer than two survivors means an earlier group already decided
+            // this one; there is no longer a choice to make.
+            if live.len() < 2 {
+                continue;
+            }
+            out.stats.offered += 1;
+            match self.arbitrate(rows, boxes, dets, &live) {
+                // Colour decided. Strike only the losers, leaving the winner
+                // matchable — including for a forced row, whose mandatory guess
+                // this turns into an informed one. No abstention is recorded:
+                // the ambiguity was resolved, not declined.
+                Some(winner) => {
+                    out.stats.resolved += 1;
+                    for &(ri, di) in &live {
+                        if (ri, di) != winner {
+                            cost[ri * dets.len() + di] = INFEASIBLE;
+                        }
+                    }
+                }
+                // Colour cannot separate them either (same-team crossing, or an
+                // unusable patch): abstain on the whole group, as without it.
+                None => {
+                    // Why colour failed decides whether a better descriptor
+                    // would have helped: a group whose patches were all usable
+                    // and simply did not separate is reachable by ReID, while
+                    // one holding an unusable or immature model is not.
+                    let all_usable = live.iter().all(|&(ri, di)| {
+                        self.tracks[rows[ri]].mature_appearance().is_some()
+                            && boxes[dets[di]]
+                                .appearance
+                                .filter(Appearance::is_usable)
+                                .is_some()
+                    });
+                    if all_usable {
+                        out.stats.unresolved_but_visible += 1;
+                    } else {
+                        out.stats.unresolved_no_evidence += 1;
+                    }
+                    for &(ri, di) in &live {
+                        if forced[ri] {
+                            continue;
+                        }
+                        cost[ri * dets.len() + di] = INFEASIBLE;
+                        out.rows[ri] = true;
+                        out.dets.push(dets[di]);
+                    }
+                }
+            }
+        }
+        out.stats.abstained = out.rows.iter().filter(|&&a| a).count() as u64;
+        out
+    }
+
     /// Move every track marked `Removed` into the lifecycle log before `retain`
     /// drops it. A track without a recorded cause is a bug in whichever site
     /// marked it, so it is attributed as `Expired` and flagged in the report by
@@ -813,7 +882,7 @@ impl ByteTracker {
     /// Silent unless `DBP_TRACK_DEBUG` is set. `final_line` forces an emit
     /// regardless of the periodic cadence.
     fn log_abstain_rate(&self, final_line: bool) {
-        if !self.debug_stats || self.abstain_attempts == 0 {
+        if !self.debug_stats || self.stage1.rows == 0 {
             return;
         }
         // Periodic while a long clip runs; always once at the end, since a
@@ -821,30 +890,39 @@ impl ByteTracker {
         if !final_line && self.frame_id % ABSTAIN_LOG_EVERY_N_FRAMES != 0 {
             return;
         }
-        let rate = self.abstain_events as f64 / self.abstain_attempts as f64 * 100.0;
-        let (events, attempts, frames) =
-            (self.abstain_events, self.abstain_attempts, self.frame_id);
-        let (offered, resolved) = (self.arbitration_offered, self.arbitration_resolved);
-        let resolved_pct = if offered == 0 {
-            0.0
-        } else {
-            resolved as f64 / offered as f64 * 100.0
-        };
         let tag = if final_line { " (final)" } else { "" };
+        let frames = self.frame_id;
+        for (stage, stats) in [("stage-1", &self.stage1), ("stage-2", &self.stage2)] {
+            let pct = |part: u64, whole: u64| {
+                if whole == 0 {
+                    0.0
+                } else {
+                    part as f64 / whole as f64 * 100.0
+                }
+            };
+            log::debug!(
+                "unresolved {stage} groups: {} had usable patches on every member and \
+                 still did not separate (a stronger descriptor's target), {} lacked \
+                 usable evidence at all (out of reach for any descriptor)",
+                stats.unresolved_but_visible,
+                stats.unresolved_no_evidence,
+            );
+            log::debug!(
+                "tracking abstention{tag}: {:.2}% ({}/{} {stage} rows over {frames} \
+                 frames) margin={AMBIGUITY_MARGIN}; jersey arbitration: {}/{} groups \
+                 resolved ({:.1}%) sep={DECISIVE_SEPARATION} \
+                 min_sim={MIN_ABSOLUTE_SIMILARITY}",
+                pct(stats.abstained, stats.rows),
+                stats.abstained,
+                stats.rows,
+                stats.resolved,
+                stats.offered,
+                pct(stats.resolved, stats.offered),
+            );
+        }
         log::debug!(
-            "unresolved stage-1 groups: {} had usable patches on every member and \
-             still did not separate (a stronger descriptor's target), {} lacked \
-             usable evidence at all (out of reach for any descriptor)",
-            self.unresolved_but_visible,
-            self.unresolved_no_evidence,
-        );
-        log::debug!(
-            "tracking abstention{tag}: {rate:.2}% ({events}/{attempts} stage-1 rows \
-             over {frames} frames) margin={AMBIGUITY_MARGIN}; jersey arbitration: \
-             {resolved}/{offered} groups resolved ({resolved_pct:.1}%) \
-             sep={DECISIVE_SEPARATION} min_sim={MIN_ABSOLUTE_SIMILARITY}; \
-             duplicate prune: {} removed a lost track, {} removed a track matched \
-             this frame",
+            "duplicate prune{tag}: {} removed a lost track, {} removed a track \
+             matched this frame",
             self.pruned_lost,
             self.pruned_live
         );
@@ -911,9 +989,9 @@ impl ByteTracker {
     /// candidate we cannot see is not a comparison.
     fn arbitrate(
         &self,
-        pool: &[usize],
+        rows: &[usize],
         boxes: &[InputBox],
-        high: &[usize],
+        dets: &[usize],
         group: &[(usize, usize)],
     ) -> Option<(usize, usize)> {
         if group.len() < 2 {
@@ -922,8 +1000,8 @@ impl ByteTracker {
         let mut best: Option<((usize, usize), f64)> = None;
         let mut runner_up = f64::NEG_INFINITY;
         for &(pi, di) in group {
-            let model = self.tracks[pool[pi]].mature_appearance()?;
-            let obs = boxes[high[di]].appearance.filter(Appearance::is_usable)?;
+            let model = self.tracks[rows[pi]].mature_appearance()?;
+            let obs = boxes[dets[di]].appearance.filter(Appearance::is_usable)?;
             let score = model.similarity(&obs);
             match best {
                 Some((_, top)) if top >= score => runner_up = runner_up.max(score),
@@ -1633,6 +1711,83 @@ mod tests {
         assert_eq!(ids[0], Some(id));
     }
 
+    /// Two established players two metres apart, standing still.
+    fn two_standing_players(tracker: &mut ByteTracker) -> (u32, u32) {
+        let (mut a, mut b) = (None, None);
+        for _ in 0..4 {
+            let ids = tracker.update(
+                &[player_at(10.0, 34.0, 0.9), player_at(12.0, 34.0, 0.9)],
+                DT,
+                STATIC,
+            );
+            (a, b) = (ids[0], ids[1]);
+        }
+        (a.unwrap(), b.unwrap())
+    }
+
+    #[test]
+    fn contested_low_score_detection_is_not_awarded_arbitrarily() {
+        // The crossing after it has collapsed: both players' confident boxes are
+        // gone and one weak box sits exactly between them. Stage 2 used to hand
+        // it to whichever track the solver happened to prefer.
+        let mut tracker = ByteTracker::for_football(30.0);
+        let (id_a, id_b) = two_standing_players(&mut tracker);
+
+        let ids = tracker.update(&[player_at(11.0, 34.0, 0.3)], DT, STATIC);
+        assert_eq!(ids[0], None, "a symmetric low-score box must go unclaimed");
+        assert_eq!(tracker.stage2.abstained, 2);
+        assert!(tracker
+            .tracks
+            .iter()
+            .all(|t| t.state == TrackState::Lost && t.consecutive_abstains == 1));
+
+        // Both come back as themselves once they are separable again.
+        let ids = tracker.update(
+            &[player_at(10.0, 34.0, 0.9), player_at(12.0, 34.0, 0.9)],
+            DT,
+            STATIC,
+        );
+        assert_eq!(ids, vec![Some(id_a), Some(id_b)]);
+    }
+
+    #[test]
+    fn declining_in_both_stages_counts_as_one_abstention() {
+        // A confident box and a weak one, both exactly between the two players:
+        // each stage declines, and the bound must still read "one frame".
+        let mut tracker = ByteTracker::for_football(30.0);
+        two_standing_players(&mut tracker);
+
+        let ids = tracker.update(
+            &[player_at(11.0, 34.0, 0.9), player_at(11.0, 34.0, 0.3)],
+            DT,
+            STATIC,
+        );
+        assert_eq!(ids, vec![None, None]);
+        assert_eq!(tracker.stage1.abstained, 2);
+        assert_eq!(tracker.stage2.abstained, 2);
+        assert!(tracker.tracks.iter().all(|t| t.consecutive_abstains == 1));
+    }
+
+    #[test]
+    fn a_row_forced_in_stage_one_stays_forced_in_stage_two() {
+        // Out of abstentions: the escape hatch has to open in whichever stage
+        // the track's only candidate turns up in, or two players shoulder to
+        // shoulder behind a weak box strand each other indefinitely.
+        let mut tracker = ByteTracker::for_football(30.0);
+        let (id_a, id_b) = two_standing_players(&mut tracker);
+        let bound = tracker.max_consecutive_abstain;
+        for track in &mut tracker.tracks {
+            track.consecutive_abstains = bound;
+        }
+
+        let ids = tracker.update(&[player_at(11.0, 34.0, 0.3)], DT, STATIC);
+        assert!(
+            ids[0] == Some(id_a) || ids[0] == Some(id_b),
+            "a forced row takes its best candidate: {ids:?}"
+        );
+        assert_eq!(tracker.stage2.abstained, 0);
+    }
+
     #[test]
     fn sub_threshold_score_never_creates_a_track() {
         let mut tracker = ByteTracker::for_football(30.0);
@@ -2001,11 +2156,11 @@ mod tests {
             "B lost its identity across the crossing"
         );
         assert_eq!(
-            tracker.abstain_events, 0,
+            tracker.stage1.abstained, 0,
             "colour was decisive throughout, so nothing should have abstained"
         );
         assert!(
-            tracker.arbitration_resolved > 0,
+            tracker.stage1.resolved > 0,
             "the crossing never reached arbitration"
         );
     }
@@ -2036,7 +2191,7 @@ mod tests {
             final_b = ids[1];
         }
         assert!(
-            tracker.abstain_events > 0,
+            tracker.stage1.abstained > 0,
             "a same-team crossing must still abstain — colour cannot separate it"
         );
         assert_eq!(final_a, Some(id_a));

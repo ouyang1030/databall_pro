@@ -73,6 +73,23 @@ struct Event {
     flipped: bool,
 }
 
+/// Minimal stderr logger — the same one `native_tracking` installs — so one run
+/// yields both this audit and the tracker's own `DBP_TRACK_DEBUG` tallies, and
+/// an A/B does not need two harnesses to agree on what they ran.
+struct StderrLogger;
+
+impl log::Log for StderrLogger {
+    fn enabled(&self, _metadata: &log::Metadata) -> bool {
+        true
+    }
+    fn log(&self, record: &log::Record) {
+        eprintln!("[{}] {}", record.level(), record.args());
+    }
+    fn flush(&self) {}
+}
+
+static LOGGER: StderrLogger = StderrLogger;
+
 fn detector_model() -> Option<PathBuf> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/models/best_stg2.onnx");
     path.exists().then_some(path)
@@ -81,6 +98,9 @@ fn detector_model() -> Option<PathBuf> {
 #[test]
 #[ignore = "requires bundled ONNX weights + DBP_TEST_CLIP video"]
 fn crossings_on_a_real_clip() {
+    if log::set_logger(&LOGGER).is_ok() {
+        log::set_max_level(log::LevelFilter::Debug);
+    }
     let Some(model) = detector_model() else {
         eprintln!("skipping: detector weights not present");
         return;
@@ -106,7 +126,13 @@ fn crossings_on_a_real_clip() {
             field_corners: FIFA_FIELD_CORNERS,
             keyframes: vec![],
         },
-        frame_skip: 3,
+        // Honour `DBP_FRAME_SKIP`, as `native_tracking` does, so the audit can
+        // be taken at the stride the app ships without editing the harness.
+        frame_skip: std::env::var("DBP_FRAME_SKIP")
+            .ok()
+            .and_then(|v| v.parse::<u32>().ok())
+            .filter(|&v| v > 0)
+            .unwrap_or(3),
     };
 
     let messages = Mutex::new(Vec::<SidecarMessage>::new());
@@ -124,6 +150,10 @@ fn crossings_on_a_real_clip() {
     // ── Trajectories, in arrival order (the processed-frame sequence). ──
     let mut tracks: BTreeMap<u32, Vec<Sample>> = BTreeMap::new();
     let mut ordinal = 0usize;
+    // `DBP_AUDIT_DUMP=<file.csv>` writes every tracked person box, so an event
+    // this audit flags can be drawn over the frames and looked at instead of
+    // argued about.
+    let mut dump = std::env::var_os("DBP_AUDIT_DUMP").map(|_| String::from("id,ts_ms,x,y,w,h\n"));
     for msg in messages.into_inner().unwrap() {
         let SidecarMessage::FrameBatch { frames, .. } = msg else {
             continue;
@@ -134,6 +164,12 @@ fn crossings_on_a_real_clip() {
                     continue;
                 };
                 let [x, y, w, h] = det.bbox;
+                if let Some(rows) = dump.as_mut() {
+                    rows.push_str(&format!(
+                        "{id},{},{x:.1},{y:.1},{w:.1},{h:.1}\n",
+                        frame.ts_ms
+                    ));
+                }
                 tracks.entry(id).or_default().push(Sample {
                     ordinal,
                     ts_ms: frame.ts_ms,
@@ -146,6 +182,9 @@ fn crossings_on_a_real_clip() {
         }
     }
     assert!(ordinal > 10, "too few frames: {ordinal}");
+    if let (Some(rows), Some(path)) = (dump, std::env::var_os("DBP_AUDIT_DUMP")) {
+        std::fs::write(&path, rows).expect("write the audit dump");
+    }
 
     report_track_gaps(&tracks, ordinal);
 
