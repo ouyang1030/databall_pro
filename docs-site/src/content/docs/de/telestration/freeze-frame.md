@@ -24,3 +24,20 @@ Jede Zeichnung auf einem Freeze bietet in ihren Eigenschaften drei Sichtbarkeits
 - **Whole clip** — löst die Zeichnung vom Freeze.
 
 Ein Klick auf einen Freeze-Block in der Zeitleiste springt zur genauen Bildposition zurück, um weiter zu bearbeiten. Das Löschen eines Freeze entfernt auch dessen Zeichnungen (ein Rückgängig stellt alles wieder her). Clips ohne Freezes werden exakt wie zuvor exportiert.
+
+## Eine Abfolge auf einem Freeze aufbauen
+
+Zeichnungen auf einem Freeze erscheinen **nacheinander**, nicht alle auf einmal — der Kniff aus der TV-Analyse, mit dem du einen Moment Schritt für Schritt erklären kannst: Der erste Pfeil zeichnet sich ein, dann öffnet sich die Zone, dann erscheint die Beschriftung.
+
+Das bekommst du ohne weiteres Zutun. Jede Zeichnung, die du einem Freeze hinzufügst, nimmt den nächsten Platz ein, 0,3 s hinter der vorherigen. Zeichne drei Pfeile in der Reihenfolge, in der du sie erklären möchtest, und spiele den Freeze ab.
+
+Um eine Zeichnung zeitlich zu verschieben, wähle sie aus und öffne die **Funkel**-Schaltfläche in ihrer schwebenden Werkzeugleiste:
+
+- **Style** — _Generate_ zeichnet den Effekt so ein, wie es zu seiner Form passt (ein Pfeil wächst vom Ende zur Spitze, eine Zone öffnet sich von der Mitte aus, ein Spielerring steigt vom Rasen auf); _Fade_ blendet ihn einfach ein; bei _None_ erscheint er sofort.
+- **Entrance duration** — wie lange die Animation dauert.
+- **Delay** — wie lange sie nach Beginn des Freeze wartet. Dieser Regler legt die Reihenfolge fest: Gib deinen Zeichnungen 0 s, 0,7 s und 1,4 s, und sie erscheinen in genau dieser Reihenfolge.
+- **Replay entrance** — spielt die Animation erneut ab, damit du das Timing prüfen kannst, während das Video pausiert bleibt.
+
+Wenn eine Verzögerung zusammen mit ihrer Dauer über das Ende des Freeze hinausreicht, weist dich das Feld darauf hin, und der Auftritt wird beschleunigt, damit er rechtzeitig fertig wird, statt abgeschnitten zu werden — die klarere Lösung ist allerdings meist ein längerer Freeze.
+
+Die exportierte Datei zeigt genau die Abfolge, die du in der Vorschau gesehen hast. Zeichnungen außerhalb eines Freeze sowie Zeichnungen aus Projekten, die vor Einführung dieser Funktion gespeichert wurden, behalten ihr bisheriges Verhalten, sofern du ihnen keinen Auftritt gibst.

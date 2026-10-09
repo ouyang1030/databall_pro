@@ -1,235 +1,96 @@
-# External APIs
+# External APIs and Network Access
 
-Patterns for calling external HTTP APIs from Tauri applications.
+Databallpro is a local-first desktop app. It has no backend of its own, no user
+accounts and no API tokens. This doc lists the few places it touches the
+network and the rules that keep them safe.
 
-> **Note:** HTTP client dependencies are not installed in this app. Install `reqwest` (Rust) and optionally `tauri-plugin-keyring` (for token storage) when your app needs external API calls.
+## What Talks to the Network
 
-## Rust vs Frontend: When to Use Which
+| Path                         | Who makes the request      | Purpose                                                 |
+| ---------------------------- | -------------------------- | ------------------------------------------------------- |
+| Live capture, network source | FFmpeg, `yt-dlp`           | Read an HLS / stream URL the user supplied              |
+| Live preview proxy           | Rust (`reqwest::blocking`) | Relay a remote playlist and its segments to the webview |
+| Updater                      | `tauri-plugin-updater`     | `latest.json` from the public releases repository       |
+| Opener                       | The user's browser         | Help center and issue links (`src/lib/help-urls.ts`)    |
 
-**Default recommendation: Use Rust backend (reqwest)**
-
-| Approach         | Pros                                           | Cons                            |
-| ---------------- | ---------------------------------------------- | ------------------------------- |
-| Rust (reqwest)   | CORS bypass, secure token storage, type safety | More code per endpoint          |
-| Frontend (fetch) | Less boilerplate, familiar API                 | CORS restrictions, exposed keys |
-
-### Use Rust Backend For
-
-- All authenticated API calls (keeps tokens out of WebView)
-- APIs with CORS restrictions (desktop apps bypass CORS from Rust)
-- Calls requiring response caching to local storage
-- Production applications
-
-### Use Frontend Fetch For
-
-- Public APIs with no authentication
-- Rapid prototyping before moving to Rust
-- Third-party SDKs requiring browser context
-
-## Setup
-
-```bash
-# Rust HTTP client
-cd src-tauri && cargo add reqwest --features json,rustls-tls
-```
-
-For secure token storage, see the Authentication section below.
-
-## Architecture Pattern
-
-Follow the same pattern as local data: Tauri commands wrap API calls, TanStack Query provides caching.
-
-```
-React Component → TanStack Query → Tauri Command (reqwest) → External API
-```
-
-### Rust Command
-
-```rust
-use reqwest;
-use serde::{Deserialize, Serialize};
-use specta::Type;
-
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
-pub struct User {
-    pub id: u32,
-    pub name: String,
-    pub email: String,
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn fetch_user(user_id: u32) -> Result<User, String> {
-    let client = reqwest::Client::new();
-
-    let response = client
-        .get(format!("https://api.example.com/users/{user_id}"))
-        .timeout(std::time::Duration::from_secs(10))
-        .send()
-        .await
-        .map_err(|e| format!("Network error: {e}"))?;
-
-    if !response.status().is_success() {
-        return Err(format!("API error: {}", response.status()));
-    }
-
-    response.json::<User>()
-        .await
-        .map_err(|e| format!("Parse error: {e}"))
-}
-```
-
-### React Service
+The webview itself makes **no** outbound requests. The CSP in
+`src-tauri/tauri.conf.json` limits `connect-src` and `media-src` to the app,
+the asset protocol and `http://127.0.0.1:*`.
 
 ```typescript
-// src/services/users.ts
-export const userQueryKeys = {
-  all: ['users'] as const,
-  user: (id: number) => [...userQueryKeys.all, id] as const,
-}
+// ❌ BAD: blocked by the CSP, and bypasses every check below
+const res = await fetch('https://example.com/data.json')
 
-export function useUser(userId: number) {
-  return useQuery({
-    queryKey: userQueryKeys.user(userId),
-    queryFn: async () => unwrapResult(await commands.fetchUser(userId)),
-    staleTime: 1000 * 60 * 5, // Cache for 5 minutes
-  })
-}
-
-export function useUpdateUser() {
-  const queryClient = useQueryClient()
-
-  return useMutation({
-    mutationFn: async ({
-      userId,
-      data,
-    }: {
-      userId: number
-      data: Partial<User>
-    }) => {
-      const result = await commands.updateUser(userId, data)
-      if (result.status === 'error') throw new Error(result.error)
-      return result.data
-    },
-    onSuccess: (_, { userId }) => {
-      queryClient.invalidateQueries({ queryKey: userQueryKeys.user(userId) })
-    },
-  })
-}
+// ✅ GOOD: a typed command; Rust makes the request
+const result = await commands.myCommand(args)
 ```
 
-## Authentication
+Do not widen the CSP to make a `fetch` work. Add a command.
 
-### Token Storage Options
+## The Two Loopback Servers
 
-| Option                    | Security            | Use When                          |
-| ------------------------- | ------------------- | --------------------------------- |
-| `keyring` crate           | High (OS keychain)  | API tokens, credentials           |
-| `tauri-plugin-stronghold` | High (encrypted DB) | Multiple secrets, encryption keys |
-| `tauri-plugin-store`      | Low (plain JSON)    | Non-sensitive data only           |
+Video and live preview reach the webview over HTTP on `127.0.0.1`, served by
+the app itself: the media server in `commands/video.rs` and the HLS server in
+`commands/live/hls_server.rs`. Both are token-gated and share
+`src-tauri/src/http.rs` for request parsing, the token check, CORS, Range
+replies and the accept loop. A third local server extends `http.rs`; it does
+not copy a handler. See [rust-architecture.md](./rust-architecture.md).
 
-For OS keychain access, use the `keyring` crate directly:
+## The HLS Proxy
 
-```bash
-cd src-tauri && cargo add keyring
-```
+A remote playlist is proxied rather than handed to the webview, because the CSP
+forbids the direct request and the upstream usually needs headers the page
+carried. `ProxyParams::new` builds **one** `reqwest` client per capture
+session; the confinement rules live in that constructor, so a client cannot be
+built without them.
+
+| Rule                                               | Why                                                                                                                            |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| Fetch only from the session's origin               | The proxy must not become a way to read arbitrary URLs                                                                         |
+| Custom redirect policy: same-origin hops only      | `reqwest` follows ten redirects by default; an on-origin playlist could 302 to `169.254.169.254` or a localhost service (SSRF) |
+| A refused redirect is answered as an error         | Relaying the 3xx would send the webview off-origin instead                                                                     |
+| Idle budget measured in progress, not elapsed time | A slow but live segment download must not be cut; a stalled one must                                                           |
+| `Connection: close` on proxied replies             | Keep-alive against the single-purpose server stalls playback                                                                   |
+
+If you add an outbound request in Rust, reuse this client's shape: an explicit
+timeout, and a redirect policy you chose rather than the default.
+
+### Sources that bind URLs to a session
+
+Some providers (YouTube live) issue manifest URLs that 403 on every segment
+when replayed from another client. Those are resolved with `yt-dlp -g` and fed
+straight to FFmpeg, bypassing the proxy. See `commands/live/source.rs`.
+
+## Credentials and Logs
+
+There is no token store because there is nothing to store. What does need care
+is what the user pastes:
+
+- **Stream URLs can embed credentials** (`rtsp://user:pass@host`, signed query
+  strings). Anything logged goes through `src-tauri/src/utils/redact.rs` —
+  `command_for_log` for a whole FFmpeg command line, `redact_url_for_log` and
+  `redact_urls_in_text` for strings. Logs are written to disk.
+- **Request headers captured from a page are untrusted.** Any key or value
+  containing CR or LF is dropped before it becomes a `-headers` /
+  `-user_agent` argument (`commands/live/ffmpeg.rs`); a smuggled `\r\n` would
+  otherwise inject request lines into FFmpeg's GET.
 
 ```rust
-use keyring::Entry;
+// ❌ BAD: the URL, credentials included, lands in the log file
+log::info!("starting capture from {url}");
 
-#[tauri::command]
-#[specta::specta]
-pub fn save_auth_token(token: String) -> Result<(), String> {
-    let entry = Entry::new("myapp", "auth_token")
-        .map_err(|e| format!("Keyring error: {e}"))?;
-    entry.set_password(&token)
-        .map_err(|e| format!("Failed to save token: {e}"))
-}
-
-#[tauri::command]
-#[specta::specta]
-pub fn get_auth_token() -> Result<Option<String>, String> {
-    let entry = Entry::new("myapp", "auth_token")
-        .map_err(|e| format!("Keyring error: {e}"))?;
-    match entry.get_password() {
-        Ok(token) => Ok(Some(token)),
-        Err(keyring::Error::NoEntry) => Ok(None),
-        Err(e) => Err(format!("Failed to get token: {e}")),
-    }
-}
+// ✅ GOOD
+log::info!("starting capture from {}", redact_url_for_log(&url));
 ```
 
-### Authenticated Requests
+## Adding a Real External API
 
-```rust
-#[tauri::command]
-#[specta::specta]
-pub async fn fetch_protected_data() -> Result<Data, String> {
-    let entry = Entry::new("myapp", "auth_token")
-        .map_err(|e| format!("Keyring error: {e}"))?;
-    let token = entry.get_password()
-        .map_err(|_| "Not authenticated")?;
+Nothing in the app needs one today. If that changes:
 
-    let client = reqwest::Client::new();
-    client
-        .get("https://api.example.com/protected")
-        .header("Authorization", format!("Bearer {token}"))
-        .send()
-        .await
-        .map_err(|e| format!("Request failed: {e}"))?
-        .json::<Data>()
-        .await
-        .map_err(|e| format!("Parse error: {e}"))
-}
-```
-
-## Error Handling
-
-See [error-handling.md](./error-handling.md) for complete patterns. Key points for API calls:
-
-```typescript
-// Configure retry for network errors, not validation errors
-const { data } = useQuery({
-  queryKey: ['api-data'],
-  queryFn: fetchData,
-  retry: (failureCount, error) => {
-    if (error.message.includes('validation')) return false
-    return failureCount < 3
-  },
-})
-```
-
-## Offline Handling
-
-For apps that need to work offline, cache API responses to SQLite:
-
-```rust
-#[tauri::command]
-#[specta::specta]
-pub async fn fetch_with_cache(app: tauri::AppHandle, id: u32) -> Result<Data, String> {
-    // Try network first
-    match fetch_from_api(id).await {
-        Ok(data) => {
-            cache_to_db(&app, &data)?;  // Cache for offline
-            Ok(data)
-        }
-        Err(_) => {
-            // Fallback to cache on network error
-            load_from_cache(&app, id)
-        }
-    }
-}
-```
-
-See [data-persistence.md](./data-persistence.md) for SQLite setup.
-
-## Quick Reference
-
-| Task            | Pattern                                  |
-| --------------- | ---------------------------------------- |
-| Basic API call  | Rust command with reqwest                |
-| Caching         | TanStack Query (frontend) or SQLite      |
-| Token storage   | `keyring` crate (OS keychain)            |
-| Type safety     | tauri-specta (same as local commands)    |
-| Error handling  | Result types, see error-handling.md      |
-| Offline support | Cache to SQLite, fallback on network err |
+- Make the request in Rust, behind a typed command. Never from the webview.
+- Run blocking work through `commands/blocking.rs`.
+- Give the client a timeout and an explicit redirect policy.
+- Keep the result in the Zustand store that owns the feature. TanStack Query is
+  reserved for preferences — see [state-management.md](./state-management.md).
+- A secret belongs in the OS keychain, not in `preferences.json` or a project
+  directory. Projects are copied between machines.

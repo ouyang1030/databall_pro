@@ -1,314 +1,187 @@
 # Cross-Platform Development
 
-This app supports macOS, Windows, and Linux. This guide covers platform-specific patterns, utilities, and configuration.
+Databallpro ships on macOS, Windows and Linux. This doc covers where the three
+diverge and where the code that hides the difference lives.
 
 ## Overview
 
-| Platform | Title Bar         | Window Controls | Decorations |
-| -------- | ----------------- | --------------- | ----------- |
-| macOS    | Custom + vibrancy | Left (traffic)  | Hidden      |
-| Windows  | Custom            | Right           | Hidden      |
-| Linux    | Native + toolbar  | Native          | Visible     |
+| Platform | Window chrome                                | Window controls                        | Release artifact       |
+| -------- | -------------------------------------------- | -------------------------------------- | ---------------------- |
+| macOS    | Native decorations, `titleBarStyle: Overlay` | Native traffic lights over `AppHeader` | `.dmg`, `aarch64` only |
+| Windows  | Decorations switched off at runtime          | `WindowsWindowControls` in `AppHeader` | `.msi` and NSIS `.exe` |
+| Linux    | Native decorations                           | Native                                 | `.AppImage`            |
 
-**Design decisions:**
-
-- macOS is the primary development target
-- No Windows code signing (configure your own certificates)
-- Linux uses native decorations for desktop environment compatibility
-- Keyboard shortcuts use `mod+` prefix (Cmd on macOS, Ctrl elsewhere)
+- macOS is the primary development target.
+- Keyboard shortcuts use the `mod+` prefix (Cmd on macOS, Ctrl elsewhere).
+- The release targets are dictated by the ONNX Runtime prebuilt libraries: no
+  `x86_64` macOS build exists, and Linux needs glibc 2.38, hence
+  `ubuntu-24.04` in CI. See [releases.md](./releases.md).
 
 ## Platform Detection
 
-### Frontend (React)
+### Frontend
 
-Use the platform hook for UI decisions:
+`src/hooks/use-platform.ts` wraps `@tauri-apps/plugin-os` and caches the result:
 
 ```typescript
 import { usePlatform, getPlatform } from '@/hooks/use-platform'
 
-// In components
-function MyComponent() {
-  const platform = usePlatform()
-
-  if (platform === 'macos') {
-    return <MacOSSpecificUI />
-  }
-  // ...
-}
-
-// In callbacks or non-hook contexts
-function handleAction() {
-  const platform = getPlatform()
-  // ...
-}
+const platform = usePlatform() // in components
+const platform = getPlatform() // in callbacks and non-React code
 ```
 
-Convenience hooks are also available:
+`useIsMacOS` / `useIsWindows` / `useIsLinux` exist for single checks. An
+unsupported platform throws rather than falling back to a guess.
 
-```typescript
-import { useIsMacOS, useIsWindows, useIsLinux } from '@/hooks/use-platform'
+### Rust
 
-function MyComponent() {
-  const isMacOS = useIsMacOS()
-  // ...
-}
-```
-
-### Backend (Rust)
-
-Use conditional compilation for platform-specific code:
+Use conditional compilation. There is no runtime platform helper module:
 
 ```rust
-// Compile-time checks (preferred for performance)
+// ✅ GOOD: the other platforms do not compile this at all
 #[cfg(target_os = "macos")]
-fn macos_only() {
-    // Only compiled on macOS
-}
+fn macos_only() {}
 
-#[cfg(target_os = "windows")]
-fn windows_only() {
-    // Only compiled on Windows
-}
-
-#[cfg(target_os = "linux")]
-fn linux_only() {
-    // Only compiled on Linux
-}
-
-// Runtime checks (for dynamic behavior)
-use crate::utils::platform;
-
-if platform::is_macos() {
-    // macOS runtime behavior
-}
+// ❌ BAD: there is no `utils::platform` — do not add runtime checks for
+// something the compiler can decide
+if platform::is_macos() {}
 ```
 
-## Title Bar Architecture
+Keep the `#[cfg]` inside a shared helper so call sites stay platform-free. The
+helpers in `src-tauri/src/utils/` are written that way: `hide_console` is a
+no-op off Windows, `tie_child_to_host` is a no-op off Windows, and callers
+invoke them unconditionally.
 
-The title bar system uses platform detection to render appropriate controls:
+## Window Chrome
 
-```
-TitleBar.tsx (router)
-├── macOS: MacOSWindowControls (left) + TitleBarContent
-├── Windows: TitleBarContent + WindowsWindowControls (right)
-└── Linux: LinuxTitleBar (toolbar only, no window controls)
-```
+There is one window configuration, in `src-tauri/tauri.conf.json`. The
+`tauri.{macos,windows,linux}.conf.json` files exist but are empty — platform
+differences are applied in code, not by config merge.
 
-### Testing Other Platforms
+| Platform | What happens                                                                                              | Where                                     |
+| -------- | --------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| macOS    | `decorations: true` + `titleBarStyle: Overlay` + `hiddenTitle`: native traffic lights and rounded corners | `tauri.conf.json`, `recreate_main_window` |
+| Windows  | `set_decorations(false)` on the main window during setup, and on a recreated one                          | `src-tauri/src/lib.rs`                    |
+| Linux    | Config applies unchanged                                                                                  | —                                         |
 
-In development, use the `forcePlatform` prop to preview other platform layouts:
+`AppHeader` (`src/components/layout/AppHeader.tsx`) is the title bar on every
+platform and branches on `usePlatform()`:
 
-```tsx
-// Only works in development builds
-<TitleBar forcePlatform="windows" />
-<TitleBar forcePlatform="linux" />
-```
+- **macOS** reserves a 72 px spacer on the leading edge for the traffic lights.
+- **Windows** renders `WindowsWindowControls` on the trailing edge.
+- **Linux** renders neither; the native decorations carry the controls.
 
-### Custom Title Bars
+If you change `decorations` in the config, change both Windows call sites in
+`lib.rs` with it: the config value is what macOS needs, and Windows overrides
+it.
 
-If building custom title bars, use the shared components:
+### Drag regions
 
-```tsx
-import {
-  TitleBarLeftActions,
-  TitleBarRightActions,
-  TitleBarTitle,
-} from '@/components/titlebar'
+`data-tauri-drag-region` marks the draggable header. `src/App.css` adds
+`app-region: drag` for it (Windows needs that for touch and pen input) and
+`no-drag` for buttons, links and inputs inside. Give any new interactive
+element in the header the `no-drag` class if it is not one of those tags.
 
-function CustomTitleBar() {
-  return (
-    <div data-tauri-drag-region className="...">
-      <TitleBarLeftActions />
-      <TitleBarTitle title="My App" />
-      <TitleBarRightActions />
-    </div>
-  )
-}
-```
+### Menus on secondary windows
 
-## Path Handling
+On Windows a new window inherits the app menu as a menu bar. The Code Window
+and Telestration windows clear it with an empty `setAsWindowMenu` in
+`src/App.tsx`. A new secondary window needs the same treatment. macOS has one
+app-wide menu, so nothing is needed there. See [menus.md](./menus.md).
 
-Windows uses backslashes (`\`) in paths, but the frontend expects forward slashes (`/`). Normalize paths when sending from Rust to React:
+### Runtime-created windows and drag-and-drop
 
-```rust
-use crate::utils::platform::normalize_path_for_serialization;
+A `WebviewWindow` created at runtime defaults to `dragDropEnabled: true`, which
+makes macOS intercept in-page HTML5 drag-and-drop. A window that needs in-page
+dragging must pass `dragDropEnabled: false` explicitly.
 
-#[tauri::command]
-fn get_file_path() -> String {
-    let path = some_path();
-    // Converts "C:\Users\foo\file.txt" to "C:/Users/foo/file.txt"
-    normalize_path_for_serialization(&path)
-}
-```
+## Window Close and App Exit
 
-The frontend can then use paths consistently:
+The platforms need different shutdown paths, and getting it wrong costs a live
+recording or leaves a zombie process.
 
-```typescript
-// Works on all platforms
-const parts = filePath.split('/')
-```
+| Platform        | Main window closed                                                                                                    |
+| --------------- | --------------------------------------------------------------------------------------------------------------------- |
+| macOS           | Stops the live recording synchronously (`force_stop`). Does **not** call `app.exit`.                                  |
+| Windows / Linux | Calls `app.exit(0)`, otherwise a hidden window keeps the process alive and the next launch reuses it with a blank UI. |
 
-## Tauri Configuration
+`app.exit` from the macOS close path raises an Objective-C exception, which is
+why the two branches differ. Cmd+Q on macOS does not deliver
+`RunEvent::ExitRequested`; the `libc::atexit` hook and the vendored `tao` cover
+that path. See [ffmpeg-runtime.md](./ffmpeg-runtime.md) for the full
+child-process story.
 
-Tauri v2 automatically merges platform-specific config files using [JSON Merge Patch](https://datatracker.ietf.org/doc/html/rfc7396).
+## Child Processes
 
-### Config Files
+Every FFmpeg / yt-dlp spawn goes through `src-tauri/src/utils/process.rs`:
 
-```
-src-tauri/
-├── tauri.conf.json         # Base config (safe defaults)
-├── tauri.macos.conf.json   # macOS overrides
-├── tauri.windows.conf.json # Windows overrides
-└── tauri.linux.conf.json   # Linux overrides
-```
+| Helper              | Windows                                         | Linux                             | macOS                                           |
+| ------------------- | ----------------------------------------------- | --------------------------------- | ----------------------------------------------- |
+| `hide_console`      | `CREATE_NO_WINDOW`                              | no-op                             | no-op                                           |
+| `tie_to_host`       | hides the console                               | `PR_SET_PDEATHSIG` with `SIGTERM` | none available — startup sweep of recorded PIDs |
+| `tie_child_to_host` | assigns the child to a kill-on-close Job Object | no-op                             | no-op                                           |
 
-### Key Differences
+Call `tie_to_host` on every FFmpeg command, and additionally
+`tie_child_to_host` on a long-running child after it is spawned. The host
+process itself must never join the job: the updater's installer would inherit
+it and die with the app.
 
-**Base config** (`tauri.conf.json`):
+## Paths
 
-```json
-{
-  "app": {
-    "windows": [
-      {
-        "decorations": true,
-        "transparent": false
-      }
-    ]
-  }
-}
-```
+- **Validate, don't normalize.** Paths from the webview go through
+  `utils::path::validate_path` (existing file) or `validate_parent_path` (file
+  about to be created). They are passed back as the OS gave them.
+- **The webview builds paths with the platform separator** where it must
+  compose one (`NewProjectDialog`, `NewLiveProjectDialog`). Do not
+  `split('/')` a path that came from Rust.
+- **Free space**: `utils::disk::available_bytes` has a real implementation on
+  both Unix (`statvfs`) and Windows (`GetDiskFreeSpaceExW`).
+- **Atomic replace**: `std::fs::rename` replaces an existing file on all three
+  platforms, so `utils::fs` needs no platform branch. See
+  [data-persistence.md](./data-persistence.md).
 
-**macOS** (`tauri.macos.conf.json`):
+## Other Platform Seams
 
-```json
-{
-  "app": {
-    "windows": [
-      {
-        "decorations": false,
-        "transparent": true,
-        "windowEffects": {
-          "effects": ["hudWindow"]
-        }
-      }
-    ]
-  }
-}
-```
+| Area                   | Difference                                                           | Where                                        |
+| ---------------------- | -------------------------------------------------------------------- | -------------------------------------------- |
+| Capture devices        | `avfoundation` / `dshow` / `/dev/video*`                             | `commands/live/devices.rs`, `live/ffmpeg.rs` |
+| Hardware encoders      | Probed per platform, with a software fallback                        | `commands/ffmpeg_encoder.rs`                 |
+| Inference backend      | Execution provider chosen per platform                               | `inference/backend.rs`                       |
+| NSPanel plugin         | macOS only                                                           | `lib.rs`                                     |
+| Fullscreen accelerator | `Cmd+Ctrl+F` on macOS, `F11` elsewhere                               | `src/lib/menu.ts`                            |
+| Windows test binaries  | Need the comctl32 v6 manifest, supplied through a `.drectve` section | `lib.rs`                                     |
 
-**Windows** (`tauri.windows.conf.json`):
-
-```json
-{
-  "app": {
-    "windows": [
-      {
-        "decorations": false,
-        "transparent": false
-      }
-    ]
-  }
-}
-```
-
-**Linux** (`tauri.linux.conf.json`):
-
-```json
-{
-  "app": {
-    "windows": [
-      {
-        "decorations": true,
-        "transparent": false
-      }
-    ]
-  }
-}
-```
-
-### Important: JSON Merge Patch Behavior
-
-JSON Merge Patch **replaces arrays entirely**, not element-by-element. Each platform config must include the **complete** `windows` array with all properties, not just overrides.
-
-## Building for Each Platform
-
-### Development
+## Building
 
 ```bash
-# Runs on current platform
-npm run dev
+npm run tauri:dev               # current platform, unoptimized Rust
+npm run tauri dev -- --release  # when inference speed matters
+npm run tauri:build
 ```
 
-### Production Builds
+Builds are not cross-compiled; CI builds each platform on its own runner
+(`.github/workflows/release.yml`):
 
-Builds are platform-specific. You can only build for your current OS (cross-compilation requires additional setup):
+| Platform | Runner           | Bundles                |
+| -------- | ---------------- | ---------------------- |
+| macOS    | `macos-15`       | `aarch64-apple-darwin` |
+| Windows  | `windows-latest` | `msi`, `nsis`          |
+| Linux    | `ubuntu-24.04`   | `appimage`             |
+
+Linux builds need the WebKitGTK toolchain:
 
 ```bash
-# Build for current platform
-npm run build
+sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
 ```
-
-### CI/CD Builds
-
-The GitHub Actions release workflow builds for all platforms:
-
-| Platform | Runner           | Output      |
-| -------- | ---------------- | ----------- |
-| macOS    | `macos-latest`   | `.dmg`      |
-| Windows  | `windows-latest` | `.msi`      |
-| Linux    | `ubuntu-22.04`   | `.AppImage` |
-
-See `.github/workflows/release.yml` for the full configuration.
-
-### Linux Dependencies
-
-Linux builds require additional system libraries:
-
-```bash
-sudo apt-get update
-sudo apt-get install -y \
-  libwebkit2gtk-4.1-dev \
-  libappindicator3-dev \
-  librsvg2-dev \
-  patchelf
-```
-
-## CSS Considerations
-
-### Windows Drag Regions
-
-Windows requires an additional CSS rule for drag regions to work with touch/pen input:
-
-```css
-*[data-tauri-drag-region] {
-  app-region: drag;
-}
-```
-
-This is already included in the app's global styles.
-
-### GPU Acceleration
-
-For opacity transitions on Windows title bars, use `transform-gpu` to fix WebKit rendering quirks:
-
-```tsx
-<div className="transform-gpu transition-opacity" />
-```
-
-## Best Practices
-
-1. **Test with `forcePlatform`** - Verify layouts for all platforms during development
-2. **Normalize paths** - Always convert Windows paths before sending to frontend
-3. **Prefer conditional compilation** - Use `#[cfg(...)]` over runtime checks in Rust when possible
-4. **Keep Linux simple** - Native decorations work best across desktop environments
-5. **Document platform assumptions** - Note any platform-specific behavior in comments
 
 ## Files Reference
 
-| File                                   | Purpose                   |
-| -------------------------------------- | ------------------------- |
-| `src/hooks/use-platform.ts`            | Platform detection hooks  |
-| `src/components/titlebar/TitleBar.tsx` | Platform-aware title bar  |
-| `src-tauri/src/utils/platform.rs`      | Rust platform utilities   |
-| `src-tauri/tauri.*.conf.json`          | Platform-specific configs |
+| File                                                | Purpose                                      |
+| --------------------------------------------------- | -------------------------------------------- |
+| `src/hooks/use-platform.ts`                         | Platform detection                           |
+| `src/components/layout/AppHeader.tsx`               | Title bar on every platform                  |
+| `src/components/titlebar/WindowsWindowControls.tsx` | Windows minimize / maximize / close          |
+| `src-tauri/src/lib.rs`                              | Window creation, decorations, close and exit |
+| `src-tauri/src/utils/process.rs`                    | Console hiding, child lifetime               |
+| `src-tauri/src/utils/disk.rs`                       | Free-space check                             |
+| `src-tauri/tauri.conf.json`                         | The one window configuration                 |

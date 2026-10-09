@@ -47,9 +47,12 @@ src-tauri/src/
 │   ├── metrics.rs       # extension impl — physical-metric queries
 │   ├── tracking.rs      # extension impl — AI tracking persistence
 │   └── sqlite.rs
-└── utils/               # Path validation, URL redaction, etc.
-    ├── path.rs
-    └── redact.rs
+└── utils/               # Shared helpers; platform `#[cfg]` stays inside them
+    ├── disk.rs          # free-space check (statvfs / GetDiskFreeSpaceExW)
+    ├── fs.rs            # atomic write / copy / replace
+    ├── path.rs          # validate_path, validate_parent_path, resolve_within
+    ├── process.rs       # hide_console, tie_to_host, tie_child_to_host
+    └── redact.rs        # credential redaction for logs
 ```
 
 ### The two local HTTP servers
@@ -216,7 +219,9 @@ fn desktop_only() { /* ... */ }
 fn non_linux() { /* ... */ }
 ```
 
-Platform utilities live in `utils/platform.rs`.
+There is no `utils/platform.rs`. A platform difference belongs inside the
+shared helper that hides it (`utils/process.rs`, `utils/disk.rs`), so call
+sites stay unconditional. See [cross-platform.md](./cross-platform.md).
 
 ## Per-Frame Inference Pipelines
 
@@ -385,5 +390,6 @@ When adding new features:
 
 1. **New command domain?** Create new file in `commands/`
 2. **New shared types?** Add to `types.rs`
-3. **Platform-specific utils?** Add to `utils/platform.rs`
-4. **New plugin?** Register in `lib.rs` setup
+3. **Platform-specific behaviour?** Put the `#[cfg]` inside a helper in `utils/`
+4. **Writing a file?** Use `utils/fs.rs` — see [data-persistence.md](./data-persistence.md)
+5. **New plugin?** Register in `lib.rs` setup

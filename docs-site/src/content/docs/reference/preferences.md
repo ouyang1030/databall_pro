@@ -6,10 +6,11 @@ description: 'Application preferences and how automatic updates work.'
 In Settings > Preferences you can configure:
 
 - **Theme**: Light / Dark / System
-- **Language**: Language selection (English, Chinese, German, French, Spanish)
+- **Language**: English, 中文, Deutsch, Français, Español, 日本語, 한국어 or العربية.
+  Arabic switches the whole interface to a right-to-left layout.
 
 The selected theme is saved between launches and is applied to the main
-window, Code Window, Telestration, Quick Pane and native window controls.
+window, Code Window, Telestration and native window controls.
 System follows operating-system appearance changes while the app is running.
 
 ## Auto Updates

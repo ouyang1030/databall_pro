@@ -257,10 +257,12 @@ src-tauri/
 
 ## Multi-Window Architecture
 
-This app uses two windows:
+This app uses three windows:
 
 1. **Main Window** (`main`) — Full workspace with video, timeline, pitch, details
 2. **Code Window** (`code-window`) — Independent annotation button panel
+3. **Telestration** (`telestration`) — Drawing, effects and burn-in export for
+   clips. Created at runtime by `src/lib/telestration.ts`.
 
 ### Key Constraints
 
@@ -307,10 +309,13 @@ useEffect(() => {
 
 ### Dual Database Strategy
 
-| Database           | Engine | Purpose                                             |
-| ------------------ | ------ | --------------------------------------------------- |
-| `project.sqlite`   | SQLite | Annotations, project metadata, coding scheme        |
-| DuckDB (in-memory) | DuckDB | Tracking data (high-performance columnar analytics) |
+| Database                  | Engine | Purpose                                             |
+| ------------------------- | ------ | --------------------------------------------------- |
+| `project.sqlite`          | SQLite | Annotations, project metadata, VFX, calibrations    |
+| `project-tracking.duckdb` | DuckDB | Tracking data (high-performance columnar analytics) |
+
+Both files live in the project directory and are opened and published as one
+session. See [data-persistence.md](./data-persistence.md).
 
 ### Tracking Data Flow
 
@@ -402,13 +407,15 @@ fn is_blocked_directory(path: &Path) -> bool {
 
 ### Atomic File Operations
 
-All disk writes use atomic operations to prevent corruption:
+Any file a reader could observe half-written is written beside its destination
+and renamed over it, through the one helper in `src-tauri/src/utils/fs.rs`:
 
 ```rust
-// Write to temp file, then rename (atomic)
-std::fs::write(&temp_path, content)?;
-std::fs::rename(&temp_path, &final_path)?;
+crate::utils::fs::write_atomically(&dest, |writer| Ok(writer.write_all(bytes)?))?;
 ```
+
+Do not hand-roll temp-then-rename; see
+[data-persistence.md](./data-persistence.md) for what the helper gets right.
 
 See [Tauri Security Documentation](https://v2.tauri.app/security/) for detailed guidance.
 

@@ -19,5 +19,17 @@ description: 'Wiedergabesteuerung, bildgenaues Schrittsteuern und Wiedergabegesc
 - Anzeige von Videozeit und Bildnummer
 - Zurück-Schaltfläche und Vorwärts-Schaltfläche
 - Anpassung der Wiedergabegeschwindigkeit (0,25x – 2x)
-- Fortschrittsleiste zum Scrubben
+- Fortschrittsleiste zum Scrubben, mit einer Bildvorschau über der Leiste,
+  während du mit der Maus darüberfährst oder ziehst
 - Klick auf die Zeitleiste, um zu einer bestimmten Position zu springen
+
+## Flüssige 4K-Wiedergabe
+
+Für große Clips wird beim ersten Öffnen eine leichtere Kopie für die Wiedergabe
+erstellt. Sie entsteht im Hintergrund – die Kopfzeile zeigt währenddessen einen
+kleinen Prozentwert – und das Original läuft so lange weiter, es wird also
+nichts blockiert. Sobald die Kopie fertig ist, übernimmt sie beim nächsten
+Pausieren, ohne dass sich deine Position ändert.
+
+Das betrifft nur die Wiedergabe. Zeichnungen, Kalibrierung und Exporte
+verwenden weiterhin den Original-Clip in voller Auflösung.

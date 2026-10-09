@@ -40,14 +40,14 @@ Technical documentation for building and extending Databallpro — a Tauri-based
 | [UI Patterns](./ui-patterns.md)            | CSS architecture, components, timeline snapping and overlap indicators |
 | [Internationalization](./i18n-patterns.md) | Eight application languages, help-center locales, RTL                  |
 | [Notifications](./notifications.md)        | Toast and native notifications                                         |
-| [Cross-Platform](./cross-platform.md)      | Platform detection, OS-specific adaptations                            |
+| [Cross-Platform](./cross-platform.md)      | Window chrome, close/exit paths, child processes, release targets      |
 
 ## Data & Storage
 
 | Document                                  | Description                                  |
 | ----------------------------------------- | -------------------------------------------- |
-| [Data Persistence](./data-persistence.md) | File storage patterns, atomic writes, SQLite |
-| [External APIs](./external-apis.md)       | HTTP API calls, authentication, caching      |
+| [Data Persistence](./data-persistence.md) | Project layout, atomic writes, SQLite/DuckDB |
+| [External APIs](./external-apis.md)       | Network access, HLS proxy, log redaction     |
 
 ## Quality & Tooling
 

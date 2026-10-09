@@ -1,13 +1,17 @@
 ---
 title: 'Daten exportieren'
-description: 'Fusionierte Daten oder nur Annotationen exportieren, und was jedes Ausgabeformat enthält.'
+description: 'Daten als CSV oder JSON exportieren oder Annotationen zu einem Video schneiden – und was jede Ausgabe enthält.'
 ---
 
 <!-- TODO(screenshot): Export dialog with the fused-data option selected -->
 
 ## Exportoptionen
 
-Klicke auf die Schaltfläche **Export** in der App-Kopfzeile. Zwei Exportformate stehen zur Verfügung:
+Klicke auf die Schaltfläche **Export** in der App-Kopfzeile und wähle **Data Export** oder **Video Export**.
+
+## Daten-Export
+
+**Fused Data** und **Annotations Only** stehen immer zur Verfügung. **Event Data** erscheint als drittes Format, wenn die Tracking-Daten aus einem Anbieter-Paket stammen, das Ereignisse enthält.
 
 ### 1. Fusionierte Daten (Fused Data)
 
@@ -31,10 +35,32 @@ Führt Tracking-Daten und Annotationsdaten in einer einzigen Datei zusammen. Jed
 2. Es wird geprüft, welcher Annotationsbereich `[startFrame, endFrame]` diese Videobildnummer enthält
 3. Die passenden Annotationsinformationen werden ausgegeben
 
-### 2. Nur Annotationen (Annotations Only)
+Liegen einige Annotationen außerhalb des Zeitraums, den die Tracking-Daten abdecken, lassen sie sich keiner Zeile zuordnen. Der Export wird trotzdem abgeschlossen und teilt dir mit, wie viele Annotationen nicht in der Datei enthalten sind.
+
+### 2. Ereignisdaten (Event Data)
+
+Exportiert die Ereignisse, die mit einem Anbieter-Paket geliefert wurden – Pässe, Schüsse, Fouls und so weiter, so wie der Anbieter sie erfasst hat. Das Format wird nur angeboten, wenn das importierte Paket tatsächlich Ereignisse enthält.
+
+### 3. Nur Annotationen (Annotations Only)
 
 Exportiert ausschließlich Annotationsdaten, ohne Tracking-Daten.
 
-## Dateiformate
+### Dateiformate
 
-Beide Exportformate unterstützen die Dateitypen **CSV** und **JSON**.
+Jeder Daten-Export unterstützt **CSV** und **JSON**.
+
+Ein Export hinterlässt nie eine halb geschriebene Datei. Schlägt er mittendrin fehl – volle Festplatte, abgezogenes Laufwerk –, bleibt eine Datei, die du zuvor an denselben Ort exportiert hast, unverändert erhalten.
+
+## Video-Export
+
+Schneidet für jede Annotation einen Clip und fügt alle zu einem einzigen Video zusammen – ein Highlight-Zusammenschnitt von allem, was du kodiert hast.
+
+1. Wähle **Export > Video Export**.
+2. Grenze die Auswahl mit den Filtern **Category** und **Subcategory** ein oder lasse beide auf _Alle_. Die Liste zeigt, welche Annotationen enthalten sein werden.
+3. Klicke auf **Merge & Export** und wähle den Speicherort der Datei.
+
+Nur Annotationen mit einer Dauer lassen sich schneiden. Punktereignisse – ein Anfang ohne Ende – werden als ausgelassen aufgeführt. Können einige Clips nicht erzeugt werden, wird der Export mit den übrigen abgeschlossen und teilt dir mit, wie viele fehlen.
+
+**Stop** beendet den Export nach dem Clip, der gerade geschnitten wird. Der Dialog bleibt geöffnet, solange Clips erzeugt oder zusammengeführt werden.
+
+Wie du stattdessen einen einzelnen Clip exportierst, steht unter [Annotieren](/DataballPro/de/annotation/annotating/). Wie du ein Video mit eingebrannten Zeichnungen exportierst, steht unter [Freeze-Frame-Zeichnung](/DataballPro/de/telestration/freeze-frame/).

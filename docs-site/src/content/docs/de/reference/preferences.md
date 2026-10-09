@@ -6,9 +6,9 @@ description: 'Anwendungseinstellungen und wie automatische Updates funktionieren
 Unter Settings > Preferences kannst du Folgendes konfigurieren:
 
 - **Theme**: Light / Dark / System
-- **Language**: Sprachauswahl (Englisch, Chinesisch, Deutsch, Französisch, Spanisch)
+- **Language**: English, 中文, Deutsch, Français, Español, 日本語, 한국어 oder العربية. Mit Arabisch wechselt die gesamte Oberfläche zu einem Rechts-nach-links-Layout.
 
-Das gewählte Theme wird zwischen den Programmstarts gespeichert und auf das Hauptfenster, das Code Window, Telestration, das Quick Pane sowie die nativen Fenstersteuerelemente angewendet. Bei System werden Änderungen der Betriebssystemdarstellung während der Laufzeit der App übernommen.
+Das gewählte Theme wird zwischen den Programmstarts gespeichert und auf das Hauptfenster, das Code Window, Telestration sowie die nativen Fenstersteuerelemente angewendet. Bei System werden Änderungen der Betriebssystemdarstellung während der Laufzeit der App übernommen.
 
 ## Automatische Updates
 

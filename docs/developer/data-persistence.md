@@ -1,265 +1,189 @@
 # Data Persistence
 
-Patterns for saving and loading data to disk.
+Where Databallpro keeps data on disk, and the rules for writing it.
 
 ## Choosing a Storage Method
 
-| Need              | Solution           | When to Use                                                           |
-| ----------------- | ------------------ | --------------------------------------------------------------------- |
-| App preferences   | Preferences System | Strongly-typed settings (theme, shortcuts)                            |
-| Relational data   | SQLite             | User data requiring queries, relationships                            |
-| External API data | TanStack Query     | Remote data with caching (see [external-apis.md](./external-apis.md)) |
+| Data                                             | Store                     | Scope   | Frontend owner                             |
+| ------------------------------------------------ | ------------------------- | ------- | ------------------------------------------ |
+| Theme, language, pitch appearance, last project  | `preferences.json`        | App     | TanStack Query (`services/preferences.ts`) |
+| Annotations, project metadata, VFX, calibrations | `project.sqlite`          | Project | Zustand store                              |
+| Tracking frames, provider datasets, AI tracking  | `project-tracking.duckdb` | Project | Zustand store                              |
+| Code Window layout                               | `code-window.json`        | Project | Zustand store                              |
+| Derived media (proxies, frame indexes)           | `proxies/`                | Project | none — rebuilt on demand                   |
 
 ```
-Need to persist data?
-├─ App settings? → Preferences (Rust struct + TanStack Query)
-├─ User data with queries/relationships? → SQLite (see below)
-└─ Remote API data? → external-apis.md
+Need to persist something?
+├─ Small, app-global, read at startup, written rarely? → preferences.json
+├─ Rows the user creates or edits?                     → project.sqlite
+├─ Per-frame or per-sample data, aggregated in queries? → project-tracking.duckdb
+└─ Regenerable from the source video?                   → proxies/, never a database
 ```
 
-All data goes through Rust for type safety and security. Use TanStack Query on the frontend for loading states and cache invalidation.
+Everything goes through a Rust command; the webview never opens these files.
+On the frontend, project data lives in a Zustand store that calls `commands.*`
+and refreshes on the app's own events. TanStack Query is used for preferences
+only — see [state-management.md](./state-management.md) for why a `useQuery`
+over project data is a mistake here.
 
 ## File Locations
 
 ```
-~/Library/Application Support/com.myapp.app/  (macOS)
-└── preferences.json                          # App preferences
+<app data dir>/                      # com.databallpro.app
+└── preferences.json
+
+<project dir>/                       # chosen by the user
+├── project.sqlite                   # + -wal / -shm while open
+├── project-tracking.duckdb
+├── code-window.json
+├── <video files>
+└── proxies/
+    ├── <stem>.proxy.mp4             # ≤1080p playback proxy
+    └── <stem>-<hash>.index.json     # frame index (PTS per frame)
 ```
 
-## Atomic Write Pattern (Critical)
+The frame index name carries a hash of the full source path. A clips directory
+can hold `camera-a/match.mp4` and `camera-b/match.mp4`, and a basename-only
+cache made them overwrite each other. Key any new per-video cache the same way.
+Both caches are fresh only while at least as new as their source.
 
-All file writes use atomic operations to prevent corruption:
+A project is a directory. It is self-contained and movable: nothing inside the
+app data directory refers to project contents except `last_project_path`.
+
+## Atomic Writes (Critical)
+
+Any file a reader could observe half-written is written beside its destination
+and renamed over it. Use `src-tauri/src/utils/fs.rs`; do not hand-roll it.
+
+| Helper                          | Use for                                                   |
+| ------------------------------- | --------------------------------------------------------- |
+| `write_atomically`              | Produce a file from a writer closure (exports, JSON, CSV) |
+| `copy_atomically`               | Copy an existing file over a destination                  |
+| `temporary_sibling` + `replace` | An external tool (FFmpeg) writes the temporary itself     |
 
 ```rust
-// Write to temp file first, then rename (atomic)
-let temp_path = file_path.with_extension("tmp");
-std::fs::write(&temp_path, content)?;
-std::fs::rename(&temp_path, &file_path)?;
+// ✅ GOOD
+crate::utils::fs::write_atomically(&dest, |writer| Ok(writer.write_all(bytes)?))?;
+
+// ❌ BAD: fixed temp name — two concurrent saves share it and corrupt each other
+let temp = dest.with_extension("tmp");
+std::fs::write(&temp, bytes)?;
+std::fs::rename(&temp, &dest)?;
+
+// ❌ BAD: back up, then rename — leaves a moment with no destination file
+std::fs::rename(&dest, &backup)?;
+std::fs::rename(&temp, &dest)?;
 ```
 
-**Why**: If the app crashes during write, you either have the old file or the new file - never a corrupted partial file.
+What the helper gets right, and why each point matters:
 
-## Preferences System
+- **Unique temporary name** (UUID): concurrent writers cannot collide, so no
+  lock is needed around a save.
+- **Same directory as the destination**: the rename never crosses a volume.
+- **Extension kept last** (`.name.<uuid>.tmp.mp4`): FFmpeg picks its muxer from
+  the extension.
+- **Temporary removed on every failure path**: a failed trim or proxy encode
+  leaves nothing behind.
+- **`std::fs::rename` replaces atomically on all three platforms**, so there is
+  no backup dance and no platform branch.
 
-### Rust Side
+`commands/preferences.rs` still uses the older fixed-name pattern. It is safe
+there only because preference writes are serialized on the frontend; do not
+copy it.
+
+## Preferences
+
+`AppPreferences` (`src-tauri/src/types.rs`) is the whole schema. To add a field:
+
+1. Add it to the struct with `#[serde(default = ...)]` so existing files load.
+2. Add it to `Default`, and validate it in `save_preferences` if it is an enum
+   in disguise (see `validate_theme`).
+3. Add it to the fallback object in `preferencesQueryOptions`.
+4. `npm run rust:bindings`.
+
+Writes go through `useUpdatePreferences`, which takes a **patch**, merges it
+into the current value, and runs with a serial mutation scope. That is what
+prevents two settings changed in quick succession from overwriting each other.
+Do not call `commands.savePreferences` directly from a component.
+
+## Project Databases
+
+Both databases are Tauri-managed singletons (`SqliteDb`, `DuckDb`) shared by
+every window and command.
+
+### One session, two connections
+
+A project is a SQLite + DuckDB **pair**. Opening or creating a project prepares
+both candidate connections, runs every migration, reads the project metadata,
+and only then publishes them together through `db::commit_project_session`,
+holding both connection mutexes. No command can observe SQLite from one project
+and DuckDB from another. See [rust-architecture.md](./rust-architecture.md).
+
+Reopening the path that is already connected is a no-op. The Code Window calls
+`open_project` after the main window has, and on Windows a second open would
+collide with the file lock.
+
+### Access
 
 ```rust
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
-pub struct AppPreferences {
-    pub theme: String,
-    // Add new preferences here
-}
+// ✅ GOOD: every query goes through the locking preamble
+sqlite.with_conn(|conn| { /* read */ })?;
+sqlite.with_conn_mut(|conn| { /* transaction */ })?;
 
-impl Default for AppPreferences {
-    fn default() -> Self {
-        Self {
-            theme: "dark".to_string(),
-        }
-    }
-}
+// ❌ BAD: opening the project file yourself
+rusqlite::Connection::open(project_dir.join("project.sqlite"))?;
 ```
 
-### React Side
+Long DuckDB jobs (AI tracking, provider import) take a `DuckDbWriteLease` for
+the exact database path, so a project switch cannot hand their writes to a
+different project. Database work is blocking: run it through
+`commands/blocking.rs`, not directly on the async runtime.
 
-```typescript
-// src/services/preferences.ts
-export function usePreferences() {
-  return useQuery({
-    queryKey: ['preferences'],
-    queryFn: async () => unwrapResult(await commands.loadPreferences()),
-  })
-}
+### SQLite migrations
 
-export function useUpdatePreferences() {
-  const queryClient = useQueryClient()
+`MIGRATIONS` in `src-tauri/src/db/sqlite.rs` is an append-only list of
+`(version, sql)`. `init_schema` applies each pending entry in its own
+transaction and records it in `schema_version`.
 
-  return useMutation({
-    mutationFn: async (patch: Partial<AppPreferences>) => {
-      const current =
-        queryClient.getQueryData<AppPreferences>(['preferences']) ??
-        unwrapResult(await commands.loadPreferences())
-      const next = { ...current, ...patch }
-      unwrapResult(await commands.savePreferences(next))
-      return next
-    },
-    onSuccess: preferences => {
-      queryClient.setQueryData(['preferences'], preferences)
-    },
-    scope: { id: 'preferences' },
-  })
-}
-```
+- **Never edit an existing entry.** Add a new numbered one.
+- An `ALTER TABLE ... ADD COLUMN` migration must also be registered in
+  `migration_columns_already_present`. Databases from before versioning
+  already have some of those columns, and re-running the `ALTER` fails with
+  `duplicate column name`.
+- A rebuild migration (`CREATE TABLE x_vN` → copy → drop → rename) is the
+  pattern for anything SQLite cannot `ALTER`.
 
-Patch updates preserve unrelated fields, and serial mutation scope prevents two
-preference writes in one QueryClient from racing.
+DuckDB schema and its tables are covered in
+[tracking-data.md](./tracking-data.md).
 
-## Adding New Persistent Data
+### Replace, don't append
 
-### 1. Define Rust struct
+Writers that regenerate a set of rows (AI tracking for a clip, a provider
+re-import) stage the new rows and swap them in one transaction. A failure rolls
+back to the previous data instead of leaving a mix.
+
+## Path Safety
+
+A path from the webview is untrusted input. Validate it with
+`src-tauri/src/utils/path.rs` before touching the filesystem:
+
+| Function               | Use when                                               |
+| ---------------------- | ------------------------------------------------------ |
+| `validate_path`        | The file or directory must already exist               |
+| `validate_parent_path` | The leaf is about to be created (save-as, new project) |
+| `resolve_within`       | A request path must stay inside a serving root         |
 
 ```rust
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
-pub struct MyData {
-    pub field: String,
-}
+// ❌ BAD: lexical — `root.join("../../etc/passwd")` still "starts with" root
+if !root.join(request).starts_with(&root) { reject() }
 
-impl Default for MyData {
-    fn default() -> Self {
-        Self { field: "default".to_string() }
-    }
-}
+// ✅ GOOD
+let file = crate::utils::path::resolve_within(&root, request)?;
 ```
 
-### 2. Add Tauri commands
+## Disk Space
 
-Follow the pattern in `src-tauri/src/commands/preferences.rs`:
-
-- `load_*` command with Default fallback
-- `save_*` command with atomic write
-
-### 3. Register commands
-
-Add to `src-tauri/src/bindings.rs` and regenerate bindings:
-
-```bash
-npm run rust:bindings
-```
-
-### 4. Create React hooks
-
-```typescript
-export function useMyData() {
-  return useQuery({
-    queryKey: ['my-data'],
-    queryFn: async () => unwrapResult(await commands.loadMyData()),
-  })
-}
-```
-
-## Security
-
-### Filename Validation
-
-Always validate filenames to prevent path traversal:
-
-```rust
-if filename.contains("..") || filename.contains("/") || filename.contains("\\") {
-    return Err("Invalid filename".to_string());
-}
-```
-
-### Directory Permissions
-
-Use Tauri's `app_data_dir()` for safe storage locations - never write to arbitrary paths.
-
-## SQLite Database (When Needed)
-
-> **Note:** SQLite is not installed in this app. Add it when your app needs relational data with queries.
-
-### When to Use SQLite
-
-| Use Case                         | Recommendation     |
-| -------------------------------- | ------------------ |
-| Simple key-value settings        | Preferences System |
-| User data with relationships     | SQLite             |
-| Data requiring complex queries   | SQLite             |
-| Large datasets (1000+ records)   | SQLite             |
-| Data needing atomic transactions | SQLite             |
-
-### Approach Options
-
-| Approach   | Use When                                              |
-| ---------- | ----------------------------------------------------- |
-| `rusqlite` | Simpler setup, synchronous queries, smaller apps      |
-| `sqlx`     | Async queries, compile-time SQL checking, larger apps |
-
-Both integrate with Tauri commands and tauri-specta for type safety.
-
-### Setup (rusqlite)
-
-```bash
-cd src-tauri && cargo add rusqlite --features bundled
-```
-
-### Architecture Pattern
-
-Tauri commands wrap database operations, TanStack Query provides frontend caching.
-
-```
-React Component → TanStack Query → Tauri Command (rusqlite) → SQLite
-```
-
-```rust
-use rusqlite::{Connection, params};
-use std::sync::Mutex;
-use tauri::State;
-
-// Database connection managed as Tauri state
-pub struct DbConnection(pub Mutex<Connection>);
-
-#[tauri::command]
-#[specta::specta]
-pub fn get_items(db: State<DbConnection>) -> Result<Vec<Item>, String> {
-    let conn = db.0.lock().map_err(|e| e.to_string())?;
-    let mut stmt = conn
-        .prepare("SELECT id, name, created_at FROM items ORDER BY created_at DESC")
-        .map_err(|e| e.to_string())?;
-
-    let items = stmt
-        .query_map([], |row| {
-            Ok(Item {
-                id: row.get(0)?,
-                name: row.get(1)?,
-                created_at: row.get(2)?,
-            })
-        })
-        .map_err(|e| e.to_string())?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| e.to_string())?;
-
-    Ok(items)
-}
-```
-
-Initialize in `src-tauri/src/lib.rs`:
-
-```rust
-let db_path = app.path().app_data_dir()?.join("app.db");
-let conn = Connection::open(&db_path)?;
-
-// Run migrations
-conn.execute(
-    "CREATE TABLE IF NOT EXISTS items (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        name TEXT NOT NULL,
-        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-    )",
-    [],
-)?;
-
-app.manage(DbConnection(Mutex::new(conn)));
-```
-
-```typescript
-// Frontend: TanStack Query for caching and loading states
-export function useItems() {
-  return useQuery({
-    queryKey: ['items'],
-    queryFn: async () => unwrapResult(await commands.getItems()),
-  })
-}
-
-export function useAddItem() {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: (item: CreateItem) => commands.addItem(item),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['items'] }),
-  })
-}
-```
-
-### Migration Rules
-
-- Run migrations at app startup before managing database state
-- Use `IF NOT EXISTS` / `IF EXISTS` for idempotent migrations
-- For complex apps, consider a version table to track applied migrations
+Check `utils::disk::available_bytes` before a write that can be large (live
+capture, burn-in export). It returns `u64::MAX` when the volume cannot be
+queried, so a failed check permits the write: the guard exists to give a clear
+message early, not to be the last line of defence.
