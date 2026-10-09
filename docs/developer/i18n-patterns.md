@@ -88,6 +88,11 @@ pages. Update the matching annotation guides and keyboard reference in
 `docs-site/src/content/docs/` whenever an interaction changes, using the labels
 from the corresponding application locale.
 
+**Help > Documentation** opens the help center in the app's language through
+`helpCenterUrl` (`src/lib/help-urls.ts`); languages without a translation fall
+back to English. A new help-center locale must be added to
+`HELP_CENTER_LOCALES` as well as to `docs-site/astro.config.mjs`.
+
 ## Key Naming Conventions
 
 Use dot notation to organize keys by feature/component:

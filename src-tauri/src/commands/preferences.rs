@@ -2,6 +2,7 @@
 //!
 //! Handles loading and saving user preferences to disk.
 
+use std::io::Write;
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager};
 
@@ -49,7 +50,7 @@ pub async fn load_preferences(app: AppHandle) -> Result<AppPreferences, String> 
 }
 
 /// Saves user preferences to disk.
-/// Uses atomic write (temp file + rename) to prevent corruption.
+/// Written atomically, so a crash mid-save leaves the previous file intact.
 #[tauri::command]
 #[specta::specta]
 pub async fn save_preferences(app: AppHandle, preferences: AppPreferences) -> Result<(), String> {
@@ -65,22 +66,13 @@ pub async fn save_preferences(app: AppHandle, preferences: AppPreferences) -> Re
         format!("Failed to serialize preferences: {e}")
     })?;
 
-    // Write to a temporary file first, then rename (atomic operation)
-    let temp_path = prefs_path.with_extension("tmp");
-
-    std::fs::write(&temp_path, json_content).map_err(|e| {
+    crate::utils::fs::write_atomically(&prefs_path, |writer| {
+        Ok(writer.write_all(json_content.as_bytes())?)
+    })
+    .map_err(|e| {
         log::error!("Failed to write preferences file: {e}");
         format!("Failed to write preferences file: {e}")
     })?;
-
-    if let Err(rename_err) = std::fs::rename(&temp_path, &prefs_path) {
-        log::error!("Failed to finalize preferences file: {rename_err}");
-        // Clean up the temp file to avoid leaving orphaned files on disk
-        if let Err(remove_err) = std::fs::remove_file(&temp_path) {
-            log::warn!("Failed to remove temp file after rename failure: {remove_err}");
-        }
-        return Err(format!("Failed to finalize preferences file: {rename_err}"));
-    }
 
     log::info!("Successfully saved preferences to {prefs_path:?}");
     Ok(())

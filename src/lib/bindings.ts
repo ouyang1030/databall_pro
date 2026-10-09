@@ -22,7 +22,7 @@ async loadPreferences() : Promise<Result<AppPreferences, string>> {
 },
 /**
  * Saves user preferences to disk.
- * Uses atomic write (temp file + rename) to prevent corruption.
+ * Written atomically, so a crash mid-save leaves the previous file intact.
  */
 async savePreferences(preferences: AppPreferences) : Promise<Result<null, string>> {
     try {

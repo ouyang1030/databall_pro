@@ -87,10 +87,6 @@ What the helper gets right, and why each point matters:
 - **`std::fs::rename` replaces atomically on all three platforms**, so there is
   no backup dance and no platform branch.
 
-`commands/preferences.rs` still uses the older fixed-name pattern. It is safe
-there only because preference writes are serialized on the frontend; do not
-copy it.
-
 ## Preferences
 
 `AppPreferences` (`src-tauri/src/types.rs`) is the whole schema. To add a field:

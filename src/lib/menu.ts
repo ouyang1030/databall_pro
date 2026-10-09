@@ -18,7 +18,7 @@ import { logger } from '@/lib/logger'
 import { getPlatform } from '@/hooks/use-platform'
 import { openCodeWindow } from '@/lib/code-window'
 import { openTelestrationWindow } from '@/lib/telestration'
-import { HELP_URLS, openHelpUrl } from '@/lib/help-urls'
+import { HELP_URLS, helpCenterUrl, openHelpUrl } from '@/lib/help-urls'
 import { pickAndOpenProject, closeCurrentProject } from '@/lib/project-actions'
 
 const APP_NAME = 'DataballPro'
@@ -262,7 +262,7 @@ export async function buildAppMenu(): Promise<Menu> {
         await MenuItem.new({
           id: 'help-documentation',
           text: t('menu.documentation', { defaultValue: 'Documentation' }),
-          action: () => openHelpUrl(HELP_URLS.documentation),
+          action: () => openHelpUrl(helpCenterUrl(i18n.language)),
         }),
         await MenuItem.new({
           id: 'help-report-issue',

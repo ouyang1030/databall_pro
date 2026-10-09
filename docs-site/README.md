@@ -59,3 +59,7 @@ in place with a `<!-- TODO(screenshot): ... -->` comment, invisible in the built
 Create `src/content/docs/<lang>/` mirroring the English tree, then add the locale to
 `locales` in `astro.config.mjs`. Keep UI terminology consistent with `locales/*.json`
 in the app itself.
+
+The app's **Help > Documentation** menu item opens this site in the app's language
+(`helpCenterUrl` in `src/lib/help-urls.ts`). Add the new locale to
+`HELP_CENTER_LOCALES` there too, or its users keep landing on the English pages.
