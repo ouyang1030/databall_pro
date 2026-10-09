@@ -1,26 +1,26 @@
-import { useRef } from 'react'
+import { useRef, type ReactNode } from 'react'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import { frameOfTime } from '@/features/vfx/lib/frameNav'
 
 interface TimelineRulerProps {
   zoomLevel: number // pixels per second
   duration: number
+  children?: ReactNode
 }
 
-export function TimelineRuler({ zoomLevel, duration }: TimelineRulerProps) {
+export function TimelineRuler({
+  zoomLevel,
+  duration,
+  children,
+}: TimelineRulerProps) {
   const rulerRef = useRef<HTMLDivElement>(null)
   const seekToFrame = usePlaybackStore(state => state.seekToFrame)
   const frameIndex = usePlaybackStore(state => state.frameIndex)
 
   const handleMouseDown = (e: React.MouseEvent) => {
     if (!rulerRef.current) return
-    // Calculate time from position: (offsetX + scrollLeft) / zoomLevel
-    // Note: If this component is inside the scroll container, offsetX is relative to viewport?
-    // We usually put Ruler inside the scroll content, so e.nativeEvent.offsetX works better relative to target.
-    // However, for precise dragging, we might use clientX.
-
-    // Let's assume Ruler is WIDTH = duration * zoomLevel.
-    const clickX = e.nativeEvent.offsetX
+    if (e.button !== 0) return
+    const clickX = e.clientX - rulerRef.current.getBoundingClientRect().left
     const time = clickX / zoomLevel
     const frame = frameOfTime(frameIndex, time)
 
@@ -55,6 +55,7 @@ export function TimelineRuler({ zoomLevel, duration }: TimelineRulerProps) {
       onMouseDown={handleMouseDown}
     >
       {ticks}
+      {children}
     </div>
   )
 }

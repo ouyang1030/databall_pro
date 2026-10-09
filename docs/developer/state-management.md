@@ -61,6 +61,17 @@ const [isDropdownOpen, setIsDropdownOpen] = useState(false)
 const [windowWidth, setWindowWidth] = useState(window.innerWidth)
 ```
 
+Timeline overlap detection is a local display setting owned by `TimelinePanel`
+and passed to its controls as props. The toggle resets on project identity
+changes; overlap intervals are derived from committed `annotationStore` data,
+not persisted or copied into another store. Playback updates and row grouping
+do not require recomputing the frame intersections.
+
+Tag replacement has a different scope: its draft is shared with Code Window,
+so `annotationRetagStore` owns that transient session and the main window
+coordinates its standalone mirror. Only committing the draft changes the
+annotation store. See [Code Window](./code-window.md#timeline-tag-replacement).
+
 ## Where a Store Lives
 
 | Used by               | Path                                           |

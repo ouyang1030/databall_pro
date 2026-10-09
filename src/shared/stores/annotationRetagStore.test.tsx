@@ -498,7 +498,7 @@ describe('timeline and Code Window interaction', () => {
     expect(commands.retagAnnotation).not.toHaveBeenCalled()
   })
 
-  it('places the icon immediately before zoom and previews until second activation', async () => {
+  it('places the icon before the overlap toggle and zoom, and previews until second activation', async () => {
     render(
       <>
         <TimelinePanel />
@@ -506,7 +506,11 @@ describe('timeline and Code Window interaction', () => {
       </>
     )
     const icon = screen.getByRole('button', { name: 'Change tag' })
-    expect(icon.parentElement?.nextElementSibling).toBe(
+    const overlap = icon.parentElement?.nextElementSibling
+    expect(overlap).toContainElement(
+      screen.getByRole('button', { name: 'Overlap detection' })
+    )
+    expect(overlap?.nextElementSibling).toBe(
       screen.getByRole('button', { name: 'Zoom out' })
     )
     fireEvent.click(icon)

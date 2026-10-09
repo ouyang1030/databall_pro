@@ -175,6 +175,18 @@ Use mode. Recording pending and playback frame state stay untouched by draft
 selection. The target cannot be dragged, resized, or exchanged for another
 selection until the session ends.
 
+`TimelineRetagControl` is hidden when neither a label nor a replacement session
+is selected; an ineligible selected label leaves the action disabled with a
+reason. The overlap toggle is a sibling rendered immediately after it, before
+the zoom controls, and is hidden while the project has no annotations.
+
+Overlap detection reads committed annotations across all rows. Retagging changes
+the participant paths and row reveal targets after saving, but cannot create or
+remove a temporal overlap because it preserves frame boundaries. Its participant
+list must honor the same selection lock as clicking a timeline clip. See
+[UI Patterns](./ui-patterns.md#timeline-overlap-indicators) for marker geometry,
+lazy participant lookup and the project-scoped display toggle.
+
 Recording mutations return the created/updated annotation or `null` on failure;
 deletion returns a success boolean. Callers use these results to advance pending,
 and Undo commands throw on failure so the history stays available for retry.

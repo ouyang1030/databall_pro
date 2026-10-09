@@ -80,6 +80,12 @@ bleiben erhalten. Die gespeicherte Änderung lässt sich in einem Schritt rückg
 Zeigt das eigenständige Fenster **Verbindung zum Hauptfenster wird hergestellt…**,
 warte auf die Verbindung oder klicke auf **Erneut versuchen**, bevor du einen Tag wählst.
 
+Die benachbarte **Überlappungserkennung** prüft gespeicherte Bereiche aller
+Zeitleistenzeilen. Eine Tag-Änderung aktualisiert den Pfad in der Liste, ohne
+den Überlappungsbereich zu ändern. Einschränkungen beim Ersetzen und das
+Auswählen verdeckter Labels erläutert der
+[Zeitleisten-Leitfaden](/DataballPro/de/annotation/timeline/).
+
 ## Tastatursteuerung im Code Window
 
 Im Code Window stehen folgende Tastenkürzel zur Steuerung des Hauptfensters zur Verfügung:

@@ -16,6 +16,9 @@ description: '主窗口与 Code Window 中的所有快捷键。'
 | 重做        | `Cmd+Shift+Z`   | `Ctrl+Shift+Z` | 重做标注操作                    |
 | 标注快捷键  | 自定义字母/数字 | 相同           | 绑定到 Code Window 按钮的快捷键 |
 
+拖动时间线标签边缘时，按住 **Alt / Option** 临时关闭播放头吸附；按 **Esc**
+取消本次未保存的调整。
+
 ## Code Window
 
 | 快捷键                         | 作用                                        |
@@ -38,3 +41,10 @@ description: '主窗口与 Code Window 中的所有快捷键。'
 更换 tag 期间，单独按 **Enter** 保存，按 **Esc** 取消；绑定 tag 的快捷键优先
 选择候选。保存或取消前，标注撤销/重做、Delete/Backspace 和帧编辑暂停。
 文本输入框、已打开的弹窗和命令面板优先处理自己的键盘输入。
+
+## 检查重叠
+
+重叠检测没有全局快捷键。使用 **Tab** 聚焦工具栏开关或顶部蓝条，再按 **Enter**
+或**空格**操作。列表内用 **Tab** 切换区间和标签，**Enter** 激活当前项，**Esc**
+关闭列表。列表打开时，Enter／Esc 操作该列表，不会保存或取消更换 tag。
+完整操作见[时间线指南](/DataballPro/zh-cn/annotation/timeline/)。

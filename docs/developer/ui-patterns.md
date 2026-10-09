@@ -423,7 +423,72 @@ For panels that toggle visibility, prefer CSS over conditional rendering:
 
 This preserves scroll position, form state, and resize dimensions.
 
+## Timeline edge snapping
+
+`TimelineClip` uses the local `useClipDrag` hook for gesture previews and the
+pure `resizeSnap` helper for frame selection. A completed tag's resize edge
+captures the paused playhead at 8 CSS px and releases beyond 12 CSS px.
+Distance uses the raw endpoint and source PTS geometry; a snap stores the
+playhead ordinal directly. Alt / Option bypasses snapping, Escape cancels, and
+one pointer release submits one update through `annotationStore` and its undo
+history. The clip body and open-ended annotations retain ordinary movement.
+The released range stays on screen until that save settles, and a new gesture
+on the same clip waits for it: clearing the preview first would draw the old
+range for the length of the save, and a gesture started meanwhile would begin
+from the range being replaced. The thresholds are `SNAP_CAPTURE_PX` /
+`SNAP_RELEASE_PX` in `resizeSnap.ts` and `DRAG_THRESHOLD_PX` in the hook.
+
+Only the active gesture subscribes to playback changes and installs keyboard
+and scroll listeners. It prevents the default action of a bare Alt press, which
+on Windows would move focus to the window menu and blur the gesture away. A
+paused playhead is an eligible target up to the frame index's own length, not
+the duration × fps estimate, which can fall short on variable-rate video. A changed playhead or frame index clears its snap target;
+source, range, project, retag or zoom changes cancel the draft. The tracks
+viewport ref supplies content coordinates, including scrolling during a drag.
+The localized snap hint is portalled outside clip overflow; geometry transitions
+are disabled during the gesture. Overlapping handles select the nearer endpoint.
+
+Tests live in `utils/resizeSnap.test.ts` and `components/TimelineClip.test.tsx`
+under `src/features/timeline`, including real annotation-store undo/redo with
+mocked IPC. No new persistent state or backend command is needed.
+
 ## Best Practices
+
+### Timeline overlap indicators
+
+`detectAnnotationOverlaps` sweeps saved frame boundaries across all project
+annotations, regardless of presentation row. Equal-frame events are aggregated
+before counting, so boundary contact is not an overlap. Null-ended and
+non-positive ranges are excluded. Continuous overlap regions are merged without
+enumerating annotation pairs (`O(n log n)`); participant details are computed
+only when inspecting a marker.
+
+`TimelinePanel` owns the session-only toggle and resets it on project identity
+changes. Results are derived from the existing annotation store, with no second
+cache or persistence. React Compiler reuses the calculation while playback
+advances; a regression test checks this. Grouping and retagging only change
+participant paths and row reveal targets, not overlap geometry. Unsaved clip
+drag/retag previews do not affect results.
+
+`TimelineOverlapMarkers` uses the same source-PTS mapping as clips, inside the
+synchronized ruler. Short bars retain a 3 px minimum visual width; colliding
+12 px hit targets share a popover listing the distinct frame ranges. The
+`timeline-overlap` theme token supplies blue in both appearances. Marker events
+do not bubble into ruler seeks; ordinary ruler clicks use content-relative
+client coordinates. Participant selection respects the retag lock and reveals
+the existing clip without changing its data. The toggle sits between the retag
+icon and the zoom controls and is not rendered while the current project has no
+annotations.
+While enabled, the toggle carries a region-count badge at its top-end corner
+(`0` when empty, capped at `99+`) and repeats the count in its accessible name.
+The badge is its own button, a sibling of the toggle: it seeks to the first
+region starting after the playhead and wraps to the first. Bars are 4 px tall so
+tick labels keep their position when detection is toggled.
+Range text uses the ruler's `m:ss` clock with milliseconds plus the duration in
+seconds. Both the hover tooltip and the popover are portalled yet still bubble
+React events to the ruler, so each stops `mousedown` itself. `revealClip` in
+`TimelinePanel` is the single vertical scroll-into-view helper for retag and
+overlap selection.
 
 ### Pitch Canvas palettes
 

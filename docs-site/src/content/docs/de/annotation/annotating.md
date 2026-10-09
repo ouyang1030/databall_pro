@@ -38,10 +38,24 @@ Jede Annotation enthält:
 
 Im Details Panel kannst du:
 
-- Kategorie, Beschriftung, Notizen usw. der Annotation ändern
-- Start- und Endbild anpassen
+- Beschriftung, Unterkategorie und Start-/Endbild der Auswahl ansehen
+- Notizen bearbeiten
 - Annotationen löschen
 - Videoclips erzeugen
+
+Um Kategorie, Unterkategorie oder Label einer abgeschlossenen Annotation zu
+ändern, diese in der Zeitleiste auswählen, **Tag ändern** aktivieren und einen
+Code-Window-Tag wählen. Die Zeitleiste zeigt zunächst die Vorschau. Erneut
+**Tag ändern** anklicken oder **Enter** drücken, um zu speichern; **Esc** bricht
+ab. Bildbereich, Notizen und Clip-Zuordnung bleiben erhalten. Die gespeicherte
+Änderung entspricht einem Undo-Schritt.
+
+Den Clip oder seine Kanten in der Zeitleiste ziehen, um den Bildbereich zu
+ändern. **Überlappungserkennung** direkt rechts von **Tag ändern** zeigt
+gleichzeitige Annotationen innerhalb einer Zeile und zeilenübergreifend,
+etwa Angriff und Verteidigung. Über die blauen Balken lassen sich beteiligte
+Labels prüfen und auswählen. Details stehen im
+[Zeitleisten-Leitfaden](/DataballPro/de/annotation/timeline/).
 
 ## Rückgängig/Wiederholen
 

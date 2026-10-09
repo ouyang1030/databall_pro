@@ -1,4 +1,7 @@
 import { TimelineRetagControl } from './TimelineRetagControl'
+import { TimelineOverlapControl } from './TimelineOverlapControl'
+import { TimelineOverlapMarkers } from './TimelineOverlapMarkers'
+import { detectAnnotationOverlaps } from '../utils/detectAnnotationOverlaps'
 import { useAnnotationRetagStore } from '@/shared/stores/annotationRetagStore'
 /**
  * TimelinePanel Component
@@ -63,6 +66,19 @@ function isZoomWheel(event: WheelEvent): boolean {
   return true
 }
 
+/** Scroll the tracks viewport vertically until the annotation's clip is visible. */
+function revealClip(container: HTMLElement, annotationId: string) {
+  const clip = [
+    ...container.querySelectorAll<HTMLElement>('[data-annotation-id]'),
+  ].find(element => element.dataset.annotationId === annotationId)
+  if (!clip) return
+  const bounds = container.getBoundingClientRect()
+  const target = clip.getBoundingClientRect()
+  if (target.top < bounds.top) container.scrollTop -= bounds.top - target.top
+  else if (target.bottom > bounds.bottom)
+    container.scrollTop += target.bottom - bounds.bottom
+}
+
 export function TimelinePanel() {
   useRenderCounter('TimelinePanel')
   const { t } = useTranslation()
@@ -80,6 +96,23 @@ export function TimelinePanel() {
     mode: TimelineGroupingMode
   }>({ projectId: null, mode: 'category' })
   const activeProjectId = currentProject?.id ?? null
+  const [overlapState, setOverlapState] = useState({
+    projectId: activeProjectId,
+    enabled: false,
+  })
+  if (overlapState.projectId !== activeProjectId) {
+    setOverlapState({ projectId: activeProjectId, enabled: false })
+  }
+  const overlapsEnabled =
+    !!activeProjectId &&
+    overlapState.projectId === activeProjectId &&
+    overlapState.enabled
+  const projectAnnotations = annotations.filter(
+    a => a.projectId === activeProjectId
+  )
+  const overlapRanges = overlapsEnabled
+    ? detectAnnotationOverlaps(projectAnnotations)
+    : []
   const requestedGroupingMode =
     groupingSelection.projectId === activeProjectId
       ? groupingSelection.mode
@@ -102,16 +135,7 @@ export function TimelinePanel() {
   const lastRetag = useAnnotationRetagStore(state => state.lastSaved)
   useEffect(() => {
     if (!lastRetag || !tracksRef.current) return
-    const container = tracksRef.current
-    const clip = [
-      ...container.querySelectorAll<HTMLElement>('[data-annotation-id]'),
-    ].find(element => element.dataset.annotationId === lastRetag.annotationId)
-    if (!clip) return
-    const bounds = container.getBoundingClientRect()
-    const target = clip.getBoundingClientRect()
-    if (target.top < bounds.top) container.scrollTop -= bounds.top - target.top
-    else if (target.bottom > bounds.bottom)
-      container.scrollTop += target.bottom - bounds.bottom
+    revealClip(tracksRef.current, lastRetag.annotationId)
   }, [lastRetag])
 
   const handleZoomIn = () => setZoomLevel(prev => Math.min(prev * 1.5, 200))
@@ -304,6 +328,21 @@ export function TimelinePanel() {
     setClipPreviewOpen(true)
   }
 
+  // Badge click: next region after the playhead, wrapping to the first.
+  const handleNextOverlap = () => {
+    const { currentFrame: frame } = usePlaybackStore.getState()
+    const next =
+      overlapRanges.find(range => range.startFrame > frame) ?? overlapRanges[0]
+    if (next) seekToFrame(next.startFrame)
+  }
+
+  const handleOverlapSelect = (annotation: Annotation) => {
+    const session = useAnnotationRetagStore.getState().session
+    if (session && session.annotationId !== annotation.id) return
+    useAnnotationStore.getState().selectAnnotation(annotation.id)
+    if (tracksRef.current) revealClip(tracksRef.current, annotation.id)
+  }
+
   return (
     <div className="flex flex-col h-full w-full bg-workspace border-t border-border">
       {/* Toolkit Header */}
@@ -318,6 +357,19 @@ export function TimelinePanel() {
         </span>
         <div className="flex items-center gap-1 min-w-0">
           <TimelineRetagControl />
+          {projectAnnotations.length > 0 && (
+            <TimelineOverlapControl
+              enabled={overlapsEnabled}
+              count={overlapRanges.length}
+              onToggle={() =>
+                setOverlapState({
+                  projectId: activeProjectId,
+                  enabled: !overlapsEnabled,
+                })
+              }
+              onNext={handleNextOverlap}
+            />
+          )}
           <Button
             aria-label={t('timeline.retag.zoomOut')}
             variant="ghost"
@@ -403,7 +455,18 @@ export function TimelinePanel() {
                   <TimelineRuler
                     zoomLevel={zoomLevel}
                     duration={effectiveDuration}
-                  />
+                  >
+                    {overlapsEnabled && (
+                      <TimelineOverlapMarkers
+                        key={activeProjectId}
+                        ranges={overlapRanges}
+                        annotations={projectAnnotations}
+                        zoomLevel={zoomLevel}
+                        groupingMode={groupingMode}
+                        onSelect={handleOverlapSelect}
+                      />
+                    )}
+                  </TimelineRuler>
                 </div>
               </div>
 
@@ -434,6 +497,7 @@ export function TimelinePanel() {
 
                   {/* Tracks */}
                   <TimelineTracks
+                    viewportRef={tracksRef}
                     zoomLevel={zoomLevel}
                     duration={effectiveDuration}
                     groups={trackGroups}

@@ -76,6 +76,12 @@ the saved replacement can be undone in one step.
 If the independent window shows **Connecting to the main window…**, wait for
 connection or click **Retry** before choosing a tag.
 
+The neighbouring **Overlap detection** control checks saved ranges across all
+timeline rows. Changing a tag updates its path in the overlap list without
+changing the overlap interval. See the
+[Timeline guide](/DataballPro/annotation/timeline/) for replacement restrictions,
+overlap inspection and selecting a label hidden behind another clip.
+
 ## Code Window Keyboard Controls
 
 The following keyboard controls are available in the Code Window to control the main window:

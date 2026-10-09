@@ -169,3 +169,9 @@ commit a replacement. The handler prevents Enter's native button click before
 committing so a focused tag button cannot also start recording or change the
 candidate. Keep this behavior synchronized with `timeline.retag.preview` in
 all eight locales and the help center's keyboard reference.
+
+The overlap toggle and marker buttons handle Enter/Space locally, so activating
+them does not also commit a replacement or trigger a recording/playback shortcut.
+An open overlap popover owns its keyboard input and closes with Escape. It can
+show a replacement target, but selection of any other participant remains
+disabled until the retag session ends. Overlap detection has no global shortcut.

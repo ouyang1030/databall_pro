@@ -2,7 +2,10 @@ import { useAnnotationRetagStore } from '@/shared/stores/annotationRetagStore'
 import { tagName, tagColor } from '@/features/annotation/utils/annotationTag'
 import { toast } from 'sonner'
 import i18n from '@/i18n/config'
-import { useState } from 'react'
+import { useState, type RefObject } from 'react'
+import { createPortal } from 'react-dom'
+import { useTranslation } from 'react-i18next'
+import { useClipDrag, type ClipDragMode } from '../hooks/useClipDrag'
 import type { Annotation } from '@/lib/bindings'
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
 import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
@@ -11,48 +14,29 @@ import { cn } from '@/lib/utils'
 import { getContrastColor } from '@/lib/color-contrast'
 import { Video } from 'lucide-react'
 import type { TimelineGroupingMode } from '../utils/groupAnnotations'
-import {
-  frameOfTime,
-  presentationTimeOfFrame,
-} from '@/features/vfx/lib/frameNav'
+import { presentationTimeOfFrame } from '@/features/vfx/lib/frameNav'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
 
 interface TimelineClipProps {
   annotation: Annotation
   zoomLevel: number
+  viewportRef?: RefObject<HTMLDivElement | null>
   groupingMode?: TimelineGroupingMode
   onDoubleClick?: (annotation: Annotation) => void
 }
 
-type DragMode = 'move' | 'resize-left' | 'resize-right'
-
-interface DragState {
-  mode: DragMode
-  startX: number
-  origStartFrame: number
-  origEndFrame: number | null
-  previewStart: number
-  previewEnd: number | null
-  moved: boolean
-}
-
-// Pixels from each edge that count as a resize handle (only when the clip
-// has an endFrame). Generous enough to grab comfortably without crowding
-// the move zone on narrow clips.
 const EDGE_HANDLE_PX = 6
-// Below this pointer travel we treat the gesture as a click, not a drag —
-// so a sloppy click still selects the clip but doesn't write to the DB.
-const DRAG_THRESHOLD_PX = 3
 
 export function TimelineClip({
   annotation,
   zoomLevel,
+  viewportRef,
   groupingMode = 'category',
   onDoubleClick,
 }: TimelineClipProps) {
+  const { t } = useTranslation()
   const selectedId = useAnnotationStore(state => state.selectedAnnotationId)
   const selectAnnotation = useAnnotationStore(state => state.selectAnnotation)
-  const updateAnnotation = useAnnotationStore(state => state.updateAnnotation)
   const currentProject = useProjectStore(state => state.currentProject)
 
   const session = useAnnotationRetagStore(state => state.session)
@@ -64,8 +48,14 @@ export function TimelineClip({
   const frameIndex = usePlaybackStore(state => state.frameIndex)
   const hasRange = annotation.endFrame !== null
 
-  const [drag, setDrag] = useState<DragState | null>(null)
-  const [hoverMode, setHoverMode] = useState<DragMode | null>(null)
+  const { drag, startDrag, moveDrag, finishDrag, cancelDrag } = useClipDrag({
+    annotation,
+    zoomLevel,
+    viewportRef,
+    projectDir: currentProject?.projectDir,
+    blocked: !!session,
+  })
+  const [hoverMode, setHoverMode] = useState<ClipDragMode | null>(null)
 
   const buttons = useCodeWindowStore(state => state.layout?.buttons)
   const color = tagColor(shownTag, buttons)
@@ -73,8 +63,8 @@ export function TimelineClip({
   // Display frames track the drag preview while dragging, otherwise the
   // committed annotation. This lets the clip visually follow the pointer
   // before we hit the DB.
-  const displayStart = drag ? drag.previewStart : annotation.startFrame
-  const displayEnd = drag ? drag.previewEnd : annotation.endFrame
+  const displayStart = drag ? drag.startFrame : annotation.startFrame
+  const displayEnd = drag ? drag.endFrame : annotation.endFrame
 
   const left = presentationTimeOfFrame(frameIndex, displayStart) * zoomLevel
   const width =
@@ -84,8 +74,14 @@ export function TimelineClip({
         zoomLevel
       : 10 // Default width for point events
 
-  const zoneFromOffset = (offsetX: number, elementWidth: number): DragMode => {
+  const zoneFromOffset = (
+    offsetX: number,
+    elementWidth: number
+  ): ClipDragMode => {
     if (!hasRange) return 'move'
+    if (elementWidth <= EDGE_HANDLE_PX * 2) {
+      return offsetX <= elementWidth / 2 ? 'resize-left' : 'resize-right'
+    }
     if (offsetX <= EDGE_HANDLE_PX) return 'resize-left'
     if (offsetX >= elementWidth - EDGE_HANDLE_PX) return 'resize-right'
     return 'move'
@@ -110,115 +106,17 @@ export function TimelineClip({
     const offsetX = e.clientX - rect.left
     const mode = zoneFromOffset(offsetX, rect.width)
 
-    target.setPointerCapture(e.pointerId)
-
-    setDrag({
-      mode,
-      startX: e.clientX,
-      origStartFrame: annotation.startFrame,
-      origEndFrame: annotation.endFrame,
-      previewStart: annotation.startFrame,
-      previewEnd: annotation.endFrame,
-      moved: false,
-    })
+    startDrag(e, mode)
   }
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!drag) {
-      // Hover affordance — update cursor zone so the user can see which
-      // edge will get grabbed before pressing.
+    if (drag) {
+      moveDrag(e)
+    } else {
       const rect = e.currentTarget.getBoundingClientRect()
-      const offsetX = e.clientX - rect.left
-      const next = zoneFromOffset(offsetX, rect.width)
+      const next = zoneFromOffset(e.clientX - rect.left, rect.width)
       if (next !== hoverMode) setHoverMode(next)
-      return
     }
-
-    const pixelDelta = e.clientX - drag.startX
-    const timeDelta = pixelDelta / zoomLevel
-    const shiftedFrame = (frame: number) =>
-      frameOfTime(
-        frameIndex,
-        presentationTimeOfFrame(frameIndex, frame) + timeDelta
-      )
-
-    let nextStart = drag.origStartFrame
-    let nextEnd = drag.origEndFrame
-
-    if (drag.mode === 'move') {
-      const originalStartTime = presentationTimeOfFrame(
-        frameIndex,
-        drag.origStartFrame
-      )
-      const targetStartTime = originalStartTime + timeDelta
-      if (targetStartTime < 0) {
-        // frameOfTime clamps negative input to zero, so detect the boundary
-        // in source-time space and retain the original source-time duration.
-        nextStart = 0
-        if (drag.origEndFrame !== null) {
-          const duration =
-            presentationTimeOfFrame(frameIndex, drag.origEndFrame) -
-            originalStartTime
-          nextEnd = frameOfTime(frameIndex, duration)
-        }
-      } else {
-        nextStart = frameOfTime(frameIndex, targetStartTime)
-        if (drag.origEndFrame !== null) {
-          nextEnd = shiftedFrame(drag.origEndFrame)
-        }
-      }
-    } else if (drag.mode === 'resize-left') {
-      nextStart = Math.max(0, shiftedFrame(drag.origStartFrame))
-      if (drag.origEndFrame !== null && nextStart >= drag.origEndFrame) {
-        nextStart = drag.origEndFrame - 1
-      }
-    } else if (drag.mode === 'resize-right') {
-      if (drag.origEndFrame !== null) {
-        nextEnd = shiftedFrame(drag.origEndFrame)
-        if (nextEnd <= drag.origStartFrame) {
-          nextEnd = drag.origStartFrame + 1
-        }
-      }
-    }
-
-    const moved = drag.moved || Math.abs(pixelDelta) > DRAG_THRESHOLD_PX
-
-    setDrag({ ...drag, previewStart: nextStart, previewEnd: nextEnd, moved })
-  }
-
-  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!drag) return
-    e.currentTarget.releasePointerCapture(e.pointerId)
-
-    const changed =
-      drag.previewStart !== drag.origStartFrame ||
-      drag.previewEnd !== drag.origEndFrame
-
-    if (
-      drag.moved &&
-      changed &&
-      currentProject &&
-      !useAnnotationRetagStore.getState().session
-    ) {
-      // Persist via the existing store action — picks up undo/redo
-      // and broadcasts the update to other windows.
-      updateAnnotation(currentProject.projectDir, {
-        id: annotation.id,
-        projectId: annotation.projectId,
-        startFrame: drag.previewStart,
-        endFrame: drag.previewEnd,
-        label: null,
-        notes: null,
-      })
-    }
-
-    setDrag(null)
-  }
-
-  const handlePointerCancel = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!drag) return
-    e.currentTarget.releasePointerCapture(e.pointerId)
-    setDrag(null)
   }
 
   const handleDoubleClick = (e: React.MouseEvent) => {
@@ -249,73 +147,104 @@ export function TimelineClip({
   }`
 
   return (
-    <div
-      // Remount the clip DOM after each save so the short pulse also repeats
-      // when consecutive replacements remain in the same timeline row.
-      key={
-        lastSaved?.annotationId === annotation.id
-          ? lastSaved.token
-          : annotation.id
-      }
-      data-annotation-id={annotation.id}
-      data-retag-draft={!!draftTag || undefined}
-      className={cn(
-        'group absolute h-5 top-1 rounded text-[9px] px-1 overflow-hidden whitespace-nowrap leading-5 select-none transition-all',
-        'hover:brightness-110 hover:shadow-sm',
-        isSelected
-          ? 'ring-2 ring-white z-10 shadow-md brightness-110'
-          : 'opacity-80',
-        drag && 'z-20 shadow-lg brightness-110',
-        draftTag && 'outline outline-2 outline-cyan-300',
-        lastSaved?.annotationId === annotation.id &&
-          'motion-safe:animate-[pulse_700ms_ease-in-out_2]'
-      )}
-      style={{
-        left: `${left}px`,
-        width: `${Math.max(width, 2)}px`,
-        backgroundColor: color,
-        color: getContrastColor(color),
-        cursor,
-        touchAction: 'none',
-      }}
-      title={tooltip}
-      onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerUp}
-      onPointerCancel={handlePointerCancel}
-      onPointerLeave={() => {
-        if (!drag) setHoverMode(null)
-      }}
-      onDoubleClick={handleDoubleClick}
-    >
-      <div className="flex items-center gap-1 overflow-hidden h-full">
-        {annotation.clipPath && <Video className="h-3 w-3 shrink-0" />}
-        {width > 20 && <span className="truncate">{tagName(shownTag)}</span>}
-      </div>
+    <>
+      <div
+        // Remount the clip DOM after each save so the short pulse also repeats
+        // when consecutive replacements remain in the same timeline row.
+        key={
+          lastSaved?.annotationId === annotation.id
+            ? lastSaved.token
+            : annotation.id
+        }
+        data-annotation-id={annotation.id}
+        data-retag-draft={!!draftTag || undefined}
+        className={cn(
+          'group absolute h-5 top-1 rounded text-[9px] px-1 overflow-hidden whitespace-nowrap leading-5 select-none transition-all',
+          'hover:brightness-110 hover:shadow-sm',
+          isSelected
+            ? 'ring-2 ring-white z-10 shadow-md brightness-110'
+            : 'opacity-80',
+          drag && 'z-20 shadow-lg brightness-110 transition-none',
+          draftTag && 'outline outline-2 outline-cyan-300',
+          lastSaved?.annotationId === annotation.id &&
+            'motion-safe:animate-[pulse_700ms_ease-in-out_2]'
+        )}
+        style={{
+          left: `${left}px`,
+          width: `${Math.max(width, 2)}px`,
+          backgroundColor: color,
+          color: getContrastColor(color),
+          cursor,
+          touchAction: 'none',
+        }}
+        title={tooltip}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={finishDrag}
+        onPointerCancel={cancelDrag}
+        onPointerLeave={() => {
+          if (!drag) setHoverMode(null)
+        }}
+        onDoubleClick={handleDoubleClick}
+      >
+        <div className="flex items-center gap-1 overflow-hidden h-full">
+          {annotation.clipPath && <Video className="h-3 w-3 shrink-0" />}
+          {width > 20 && <span className="truncate">{tagName(shownTag)}</span>}
+        </div>
 
-      {/* Resize-handle affordances. Only visible on hover/selection and
+        {/* Resize-handle affordances. Only visible on hover/selection and
           only meaningful for range annotations — point events have no
           endFrame to resize. */}
-      {hasRange && !session && (
-        <>
+        {hasRange && !session && (
+          <>
+            <div
+              className={cn(
+                'absolute left-0 top-0 bottom-0 w-1 bg-white/40 pointer-events-none transition-opacity',
+                drag?.snapped &&
+                  drag.mode === 'resize-left' &&
+                  'bg-white shadow-[0_0_4px_white]',
+                isSelected || hoverMode || drag
+                  ? 'opacity-100'
+                  : 'opacity-0 group-hover:opacity-100'
+              )}
+            />
+            <div
+              className={cn(
+                'absolute right-0 top-0 bottom-0 w-1 bg-white/40 pointer-events-none transition-opacity',
+                drag?.snapped &&
+                  drag.mode === 'resize-right' &&
+                  'bg-white shadow-[0_0_4px_white]',
+                isSelected || hoverMode || drag
+                  ? 'opacity-100'
+                  : 'opacity-0 group-hover:opacity-100'
+              )}
+            />
+          </>
+        )}
+      </div>
+      {drag?.snapped &&
+        createPortal(
           <div
-            className={cn(
-              'absolute left-0 top-0 bottom-0 w-1 bg-white/40 pointer-events-none transition-opacity',
-              isSelected || hoverMode || drag
-                ? 'opacity-100'
-                : 'opacity-0 group-hover:opacity-100'
-            )}
-          />
-          <div
-            className={cn(
-              'absolute right-0 top-0 bottom-0 w-1 bg-white/40 pointer-events-none transition-opacity',
-              isSelected || hoverMode || drag
-                ? 'opacity-100'
-                : 'opacity-0 group-hover:opacity-100'
-            )}
-          />
-        </>
-      )}
-    </div>
+            role="status"
+            className="fixed z-[100] pointer-events-none rounded border border-border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-md"
+            style={{
+              left: Math.max(8, Math.min(drag.hintX, window.innerWidth - 320)),
+              top: Math.min(drag.hintY, window.innerHeight - 64),
+              maxWidth: 'min(320px, calc(100vw - 16px))',
+            }}
+          >
+            <div>
+              {t('timeline.resize.snapped', {
+                frame:
+                  drag.mode === 'resize-left' ? drag.startFrame : drag.endFrame,
+              })}
+            </div>
+            <div className="text-muted-foreground">
+              {t('timeline.resize.bypass')}
+            </div>
+          </div>,
+          document.body
+        )}
+    </>
   )
 }

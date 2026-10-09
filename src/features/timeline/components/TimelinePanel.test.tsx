@@ -5,6 +5,7 @@ import { TimelinePanel } from './TimelinePanel'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
 import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
+import { useProjectStore } from '@/shared/stores/projectStore'
 
 // Mock sub-components if needed, but integration test with them is better for layout checks
 // However, ResizeObserver often fails in JSDOM.
@@ -56,6 +57,39 @@ describe('TimelinePanel', () => {
     expect(screen.getByText('Phase A')).toBeDefined()
     // Should find the clip label
     expect(screen.getByText('Test Clip')).toBeDefined()
+  })
+
+  it('passes the scrolling viewport to clip resizing', () => {
+    usePlaybackStore.setState({
+      currentFrame: 90,
+      totalFrames: 3000,
+      isPlaying: false,
+    })
+    const update = vi.fn().mockResolvedValue(null)
+    const originalUpdate = useAnnotationStore.getState().updateAnnotation
+    useAnnotationStore.setState({ updateAnnotation: update })
+    useProjectStore.setState({
+      currentProject: { id: 'p1', projectDir: '/tmp/project' } as any,
+    })
+    const { container, unmount } = render(<TimelinePanel />)
+    const clip = container.querySelector<HTMLElement>('[data-annotation-id]')!
+    const viewport = clip.closest<HTMLElement>('.overflow-auto')!
+    vi.spyOn(clip, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      width: 40,
+      bottom: 50,
+    } as DOMRect)
+    fireEvent.pointerDown(clip, { button: 0, clientX: 38, pointerId: 1 })
+    fireEvent.pointerMove(clip, { clientX: 42, pointerId: 1 })
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    viewport.scrollLeft = 12
+    fireEvent.scroll(viewport)
+    expect(screen.getByRole('status')).toHaveTextContent('Snapped to frame 90')
+    fireEvent.pointerCancel(clip)
+    expect(update).not.toHaveBeenCalled()
+    unmount()
+    useAnnotationStore.setState({ updateAnnotation: originalUpdate })
+    useProjectStore.setState({ currentProject: null })
   })
 
   it('adjusts zoom level', () => {

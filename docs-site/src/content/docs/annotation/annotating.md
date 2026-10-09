@@ -38,10 +38,22 @@ Each annotation contains:
 
 In the Details Panel you can:
 
-- Modify the annotation's category, label, notes, etc.
-- Adjust start and end frames
+- View the selected annotation's label, subcategory and start/end frames
+- Edit notes
 - Delete annotations
 - Generate video clips
+
+To change a completed annotation's category, subcategory or label, select it in
+the timeline and use **Change tag**, then choose a Code Window tag. The timeline
+previews your choice; click **Change tag** again or press **Enter** to save,
+or **Esc** to cancel. This keeps the frame range, notes and clip association.
+The saved change is one undo step.
+
+To adjust timing, drag the clip or either edge in the timeline. To check for
+simultaneous annotations, enable **Overlap detection** immediately right of
+**Change tag**. It includes both same-row and cross-row overlaps, such as
+Attack and Defence. Blue bars let you inspect and select the involved labels.
+See the [Timeline guide](/DataballPro/annotation/timeline/) for the full workflows.
 
 ## Undo/Redo
 

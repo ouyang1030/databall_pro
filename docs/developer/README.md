@@ -35,12 +35,12 @@ Technical documentation for building and extending Databallpro — a Tauri-based
 
 ## UI & UX
 
-| Document                                   | Description                                           |
-| ------------------------------------------ | ----------------------------------------------------- |
-| [UI Patterns](./ui-patterns.md)            | CSS architecture, shadcn/ui components                |
-| [Internationalization](./i18n-patterns.md) | Eight application languages, help-center locales, RTL |
-| [Notifications](./notifications.md)        | Toast and native notifications                        |
-| [Cross-Platform](./cross-platform.md)      | Platform detection, OS-specific adaptations           |
+| Document                                   | Description                                                            |
+| ------------------------------------------ | ---------------------------------------------------------------------- |
+| [UI Patterns](./ui-patterns.md)            | CSS architecture, components, timeline snapping and overlap indicators |
+| [Internationalization](./i18n-patterns.md) | Eight application languages, help-center locales, RTL                  |
+| [Notifications](./notifications.md)        | Toast and native notifications                                         |
+| [Cross-Platform](./cross-platform.md)      | Platform detection, OS-specific adaptations                            |
 
 ## Data & Storage
 

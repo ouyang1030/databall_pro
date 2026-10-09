@@ -1,6 +1,6 @@
 ---
 title: 'Die Zeitleiste'
-description: 'Annotationsspuren, Bildbereiche bearbeiten und Tag-Änderungen als Vorschau speichern.'
+description: 'Tags ändern, Bildgrenzen am Playhead einrasten und überlappende Labels in allen Zeilen prüfen.'
 ---
 
 <!-- TODO(screenshot): Timeline with several annotation tracks and a selected clip -->
@@ -19,6 +19,8 @@ description: 'Annotationsspuren, Bildbereiche bearbeiten und Tag-Änderungen als
 - **Lineal**: Anzeige der Bildnummer-/Zeitskala
 - **Zoom**: Anpassung der Zoomstufe der Zeitleiste
 - **Lückenebene**: Zeigt Lücken in den Tracking-Daten an (gelbe Markierungen)
+- **Überlappungserkennung**: Optionale blaue Balken markieren zeitliche
+  Überlappungen innerhalb einer Zeile und zwischen verschiedenen Zeilen.
 
 ## Interaktionen
 
@@ -26,11 +28,35 @@ description: 'Annotationsspuren, Bildbereiche bearbeiten und Tag-Änderungen als
 - Annotationsclips per Drag & Drop ziehen, um ihren Zeitbereich anzupassen
 - Klick auf einen Annotationsclip, um ihn auszuwählen und im Details Panel anzuzeigen
 
+## Eine Kante am Playhead einrasten lassen
+
+Das Video am gewünschten Bild pausieren und die linke oder rechte Kante einer
+abgeschlossenen Annotation ziehen. Innerhalb von 8 px zur roten Linie rastet
+die Kante ein; **An Bild N eingerastet** erscheint. Die rechte Kante nach rechts
+ziehen, um das Label zu verlängern, oder zu einem Bild innerhalb des Labels,
+um es zu verkürzen. Die linke Kante funktioniert entsprechend; die andere bleibt fest.
+
+Mehr als 12 px von der Linie wegziehen, um die Kante zu lösen, oder **Alt / Option**
+gedrückt halten, um das Einrasten vorübergehend auszusetzen. Loslassen speichert
+einen einzelnen Undo-Schritt; **Esc** bricht ab. Mindestens ein Bild bleibt erhalten.
+Das Verschieben des ganzen Labels, Punktannotationen und das Ziehen während
+der Wiedergabe verwenden kein Einrasten.
+
+Wechselt der Playhead das Bild oder beginnt die Wiedergabe während des Ziehens,
+wird ohne Einrasten weitergearbeitet. Eine neue Ziehbewegung verwendet das neue
+pausierte Bild. Horizontales Scrollen ist beim Ziehen möglich; eine Zoomänderung
+verwirft die ungespeicherte Anpassung.
+
 ## Den Tag eines Labels ändern
+
+**Tag ändern** korrigiert Kategorie, Unterkategorie und Label gemeinsam anhand
+der vorhandenen Tags im [Code Window](/DataballPro/de/annotation/code-window/).
+Das Tauschsymbol erscheint nach der Auswahl eines Labels. Bei laufenden
+Annotationen, im Edit-Modus oder ohne verwendbaren Tag ist es deaktiviert.
 
 1. Ein abgeschlossenes Label in der Zeitleiste auswählen (Code Window im
    **Use**-Modus).
-2. Auf das Tauschsymbol unmittelbar links vom Zoom klicken. Beim Überfahren
+2. Auf das Tauschsymbol links vom Zoom klicken. Beim Überfahren
    oder Fokussieren erscheint **Tag ändern**. Bei Bedarf wird Code Window im
    Arbeitsbereich eingeblendet.
 3. Einen Code-Window-Tag anklicken oder sein Tastenkürzel drücken. Mehrere
@@ -53,3 +79,34 @@ Folge der Meldung, um erneut zu speichern, einen Tag zu wählen oder abzubrechen
 und das Label erneut auszuwählen.
 Textfelder, Dialoge und die Befehlspalette behalten ihre Tastatursteuerung;
 außerhalb dieser Elemente speichert Enter ohne Zusatztasten die Änderung.
+
+## Überlappende Annotationen finden
+
+**Überlappungserkennung** über das Ebenensymbol zwischen **Tag ändern** und dem
+Zoom einschalten; es erscheint, sobald das Projekt mindestens ein Label enthält. Blaue Balken oben am
+Lineal zeigen überlappende gespeicherte Bereiche in allen Zeilen, auch zwischen
+Angriff und Verteidigung. Category/Subcategory ändert nur die Darstellung.
+Sich berührende Endpunkte, Punktannotationen und laufende Aufnahmen zählen nicht.
+Solange die Erkennung aktiv ist, zeigt ein Zähler oben rechts am Symbol die Anzahl
+der Überlappungsbereiche (`0`, wenn keine gefunden wurden). Ein Klick auf den
+Zähler springt zur nächsten Überlappung nach dem Playhead und beginnt nach der
+letzten wieder bei der ersten.
+
+Überfahren oder Fokussieren zeigt Zeit, Bildbereich und Tags. Ein Klick springt
+zum Beginn der Überlappung und öffnet die Liste beteiligter Annotationen.
+Eine Annotation auswählen, um ihre Zeile einzublenden und den Clip auszuwählen.
+Nahe kurze Balken teilen sich bei geringer Vergrößerung eine Liste; dort den
+gewünschten Bereich zum Anspringen wählen. Vor der Auswahl eines anderen Labels
+eine laufende Tag-Änderung speichern oder abbrechen.
+
+Die Anzeige aktualisiert sich nach erfolgreichem Speichern, Löschen, Undo,
+Redo und Code-Window-Aktualisierungen. Ungespeicherte Vorschauen ändern sie nicht.
+Die Erkennung ist standardmäßig aus und wird beim Projektwechsel zurückgesetzt.
+Sie verändert keine Annotationen und verhindert kein Speichern.
+
+Beispiel: Ein Angriffslabel von 12–26 Sekunden und ein Verteidigungslabel von
+23–37 Sekunden erzeugen einen blauen Balken von 23–26 Sekunden. Die Liste zeigt
+den vollständigen Tag-Pfad und die aktuelle Zeile. Eine Tag-Änderung kann das
+Label in eine andere Zeile verschieben; der Überlappungsbereich bleibt gleich,
+weil der Bildbereich erhalten bleibt. Die Balken kennzeichnen gleichzeitige
+Annotationen zur Prüfung, nicht automatisch einen Fehler.

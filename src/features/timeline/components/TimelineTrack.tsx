@@ -1,3 +1,4 @@
+import type { RefObject } from 'react'
 import type { Annotation } from '@/lib/bindings'
 import { TimelineClip } from './TimelineClip'
 import type { TimelineGroupingMode } from '../utils/groupAnnotations'
@@ -6,6 +7,7 @@ interface TimelineTrackProps {
   label: string
   annotations: Annotation[]
   zoomLevel: number
+  viewportRef?: RefObject<HTMLDivElement | null>
   groupingMode: TimelineGroupingMode
   onClipDoubleClick?: (annotation: Annotation) => void
 }
@@ -13,6 +15,7 @@ interface TimelineTrackProps {
 export function TimelineTrack({
   annotations,
   zoomLevel,
+  viewportRef,
   groupingMode,
   onClipDoubleClick,
 }: TimelineTrackProps) {
@@ -36,6 +39,7 @@ export function TimelineTrack({
           key={a.id}
           annotation={a}
           zoomLevel={zoomLevel}
+          viewportRef={viewportRef}
           groupingMode={groupingMode}
           onDoubleClick={onClipDoubleClick}
         />

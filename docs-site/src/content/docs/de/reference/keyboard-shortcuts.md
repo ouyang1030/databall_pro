@@ -16,6 +16,9 @@ description: 'Alle Tastenkürzel im Hauptfenster und im Code Window.'
 | Wiederholen              | `Cmd+Shift+Z`                  | `Ctrl+Shift+Z` | Annotationsaktion wiederholen                 |
 | Annotations-Tastenkürzel | Individueller Buchstabe/Ziffer | Gleich         | An Code-Window-Schaltflächen gebundene Kürzel |
 
+Beim Ziehen einer Annotationskante in der Zeitleiste setzt **Alt / Option**
+das Einrasten am Playhead vorübergehend aus; **Esc** verwirft die Anpassung.
+
 ## Code Window
 
 | Tastenkürzel                   | Aktion                                                                           |
@@ -41,3 +44,12 @@ ab. An Tags gebundene Tasten wählen zuerst den jeweiligen Kandidaten. Bis zum
 Speichern oder Abbrechen sind Annotations-Rückgängig/Wiederholen,
 Delete/Backspace und Bildbereichsänderungen gesperrt. Textfelder, offene Dialoge
 und die Befehlspalette behalten ihre eigene Tastatursteuerung.
+
+## Überlappungen prüfen
+
+Für die Erkennung gibt es kein globales Tastenkürzel. Mit **Tab** den Schalter
+oder einen blauen Balken fokussieren; **Enter** oder **Leertaste** aktiviert ihn.
+In der Liste wechselt **Tab** zwischen Bereichen und Annotationen, **Enter**
+aktiviert die Auswahl, **Esc** schließt die Liste. Solange sie geöffnet ist,
+bedienen Enter/Esc die Liste, statt eine Tag-Änderung zu speichern oder abzubrechen.
+Siehe [Die Zeitleiste](/DataballPro/de/annotation/timeline/).
