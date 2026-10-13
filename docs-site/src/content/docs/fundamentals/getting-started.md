@@ -35,6 +35,21 @@ A project folder will be created in the chosen directory, containing `project.sq
 
 If the video file path has changed, the system will prompt you to relink the video file.
 
+## Moving a Project to Another Computer
+
+A project is one folder. To continue working on another computer running the same operating system:
+
+1. Close the project (or quit the application) so everything is written to disk.
+2. Copy the **whole** project folder — compress it first so hidden files come along.
+3. Copy the match video as well. It is not stored inside the project folder.
+4. On the other computer, click **Open Project** on the Welcome screen and select the folder. When prompted, relink the video.
+
+What comes with the folder: annotations and their clips, provider tracking and events, AI tracking and pitch calibration, and the telestration effects and freeze frames drawn on clips in the project's `clips` folder.
+
+What stays behind: the Recent Projects list, the manual order of clips in the telestration list, and effects drawn on clips opened from a folder outside the project.
+
+The other computer needs the same application version or a newer one.
+
 ## Project Folder Naming
 
 For maximum cross-platform reliability — especially on Windows, where downstream tools such as FFmpeg, SQLite, and DuckDB can behave inconsistently with non-standard paths — follow the conventions below when choosing a project folder name.

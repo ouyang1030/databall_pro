@@ -18,7 +18,10 @@ pub struct Annotation {
     pub scheme_version: String,
     pub notes: Option<String>,
     pub tags: Vec<String>,
-    pub clip_path: Option<String>, // Path to auto-clipped video segment
+    // The auto-clipped video segment. An absolute path wherever the window
+    // sees it; stored relative to the project folder (see
+    // `commands::annotation::clip_location`).
+    pub clip_path: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }

@@ -2,10 +2,10 @@ use crate::commands::blocking;
 use crate::db::SqliteDb;
 use crate::error::{AppError, AppResult};
 use crate::models::{Annotation, CreateAnnotation};
-use crate::utils::path::validate_path;
+use crate::utils::path::{from_project_relative, to_project_relative, validate_path};
 use rusqlite::params;
 use specta::specta;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Emitter};
 use uuid::Uuid;
 
@@ -51,8 +51,50 @@ fn validate_annotation_tag(tag: &crate::models::AnnotationTag) -> AppResult<()> 
 
 /// Validate the project path and resolve the database expected to be active.
 fn project_db_path(project_path: &str) -> AppResult<PathBuf> {
-    let canonical = validate_path(project_path)?;
-    Ok(canonical.join("project.sqlite"))
+    Ok(project_database(&validate_path(project_path)?))
+}
+
+fn project_database(project_root: &Path) -> PathBuf {
+    project_root.join("project.sqlite")
+}
+
+/// What is stored for an auto-clip the window names by its absolute path: the
+/// path relative to the project folder, so the annotation still finds its clip
+/// after the folder is moved or copied to another computer.
+pub(crate) fn stored_clip_path(project_path: &str, clip_path: &str) -> String {
+    to_project_relative(Path::new(project_path), clip_path)
+}
+
+/// Where an annotation's auto-clip is now, as the absolute path the window
+/// opens it by.
+///
+/// A row from an earlier build holds an absolute path instead of a relative
+/// one. That path is right until the project is moved; after that the file it
+/// names is gone, and the clip is where auto-clips have always been written —
+/// `clips/` in the project — under the same name. If it is not there either,
+/// the stored path is returned and the window reports the clip as missing.
+fn clip_location(project_root: &Path, stored: &str) -> String {
+    let stored_path = Path::new(stored);
+    if stored_path.is_absolute() && !stored_path.exists() {
+        let moved = stored_path
+            .file_name()
+            .map(|name| project_root.join("clips").join(name))
+            .filter(|moved| moved.exists());
+        if let Some(moved) = moved {
+            return moved.to_string_lossy().into_owned();
+        }
+    }
+    from_project_relative(project_root, stored)
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// An annotation as the window receives it. Reading never rewrites the row.
+fn with_clip_location(project_root: &Path, mut annotation: Annotation) -> Annotation {
+    annotation.clip_path = annotation
+        .clip_path
+        .map(|stored| clip_location(project_root, &stored));
+    annotation
 }
 
 #[tauri::command]
@@ -131,9 +173,9 @@ pub async fn get_project_annotations(
     project_id: String,
 ) -> AppResult<Vec<Annotation>> {
     blocking::with(app, move |sqlite: &SqliteDb| {
-        let db_path = project_db_path(&project_path)?;
+        let project_root = validate_path(&project_path)?;
 
-        sqlite.with_conn_at(&db_path, |conn| {
+        sqlite.with_conn_at(project_database(&project_root), |conn| {
             let mut stmt = conn.prepare(
                 "SELECT id, project_id, category, subcategory, label, start_frame, end_frame, coder_id, scheme_version, notes, tags, clip_path, created_at, updated_at
                  FROM annotations
@@ -164,7 +206,8 @@ pub async fn get_project_annotations(
 
             let mut annotations = Vec::new();
             for row in rows {
-                annotations.push(row.map_err(|e| AppError::Database(e.to_string()))?);
+                let annotation = row.map_err(|e| AppError::Database(e.to_string()))?;
+                annotations.push(with_clip_location(&project_root, annotation));
             }
 
             Ok(annotations)
@@ -181,12 +224,12 @@ pub async fn update_annotation(
     input: crate::models::UpdateAnnotation,
 ) -> AppResult<Annotation> {
     blocking::with(app, move |sqlite: &SqliteDb| {
-        let db_path = project_db_path(&project_path)?;
+        let project_root = validate_path(&project_path)?;
         if let Some(label) = input.label.as_deref() {
             validate_tag_text("Label", label)?;
         }
 
-        sqlite.with_conn_at(&db_path, |conn| {
+        sqlite.with_conn_at(project_database(&project_root), |conn| {
             let transaction = conn.unchecked_transaction()?;
             let mut existing: Annotation = transaction
                 .query_row(
@@ -242,7 +285,7 @@ pub async fn update_annotation(
                 return Err(AppError::NotFound("Annotation disappeared during update".into()));
             }
             transaction.commit()?;
-            Ok(existing)
+            Ok(with_clip_location(&project_root, existing))
         })
     })
     .await
@@ -257,8 +300,17 @@ pub async fn restore_annotation(
 ) -> AppResult<Annotation> {
     blocking::with(app, move |sqlite: &SqliteDb| {
         let db_path = project_db_path(&project_path)?;
+        // The window holds the clip's absolute path; the row keeps the form
+        // clip paths are stored in.
+        let stored = Annotation {
+            clip_path: annotation
+                .clip_path
+                .as_deref()
+                .map(|clip_path| stored_clip_path(&project_path, clip_path)),
+            ..annotation.clone()
+        };
         sqlite.with_conn_at(&db_path, |conn| {
-            restore_annotation_at(conn, &annotation)?;
+            restore_annotation_at(conn, &stored)?;
             Ok(annotation)
         })
     })
@@ -386,8 +438,11 @@ pub async fn retag_annotation(
 ) -> AppResult<crate::models::RetagAnnotationResult> {
     let events = app.clone();
     blocking::with(app, move |sqlite: &SqliteDb| {
-        let db_path = project_db_path(&project_path)?;
-        let result = sqlite.with_conn_at(&db_path, |conn| retag_at(conn, input))?;
+        let project_root = validate_path(&project_path)?;
+        let mut result = sqlite.with_conn_at(project_database(&project_root), |conn| {
+            retag_at(conn, input)
+        })?;
+        result.annotation = with_clip_location(&project_root, result.annotation);
         if result.changed {
             // The commit already succeeded. An event delivery failure must not report a
             // failed mutation and encourage a duplicate retry.
@@ -687,5 +742,134 @@ mod retag_tests {
         request.project_id = "other".into();
         assert!(retag_at(&conn, request).is_err());
         assert!(!retag_at(&conn, input(original())).unwrap().changed);
+    }
+}
+
+#[cfg(test)]
+mod clip_path_tests {
+    use super::{clip_location, restore_annotation_at, stored_clip_path, with_clip_location};
+    use crate::models::Annotation;
+    use rusqlite::Connection;
+    use std::path::{Path, PathBuf};
+    use tempfile::tempdir;
+
+    const CLIP: &str = "Attack_1000_5000_0a1b2c3d.mp4";
+
+    /// A project folder with one auto-clip in `clips/`, by its resolved path.
+    fn project(parent: &Path, name: &str) -> PathBuf {
+        let root = parent.canonicalize().unwrap().join(name);
+        std::fs::create_dir_all(root.join("clips")).unwrap();
+        std::fs::write(root.join("clips").join(CLIP), b"").unwrap();
+        root
+    }
+
+    fn text(path: &Path) -> String {
+        path.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn a_clip_is_stored_relative_and_found_under_the_moved_project() {
+        let parent = tempdir().unwrap();
+        let before = project(parent.path(), "match");
+        let clip = before.join("clips").join(CLIP);
+        let stored = stored_clip_path(&text(&before), &text(&clip));
+        assert_eq!(stored, format!("clips/{CLIP}"));
+        assert_eq!(clip_location(&before, &stored), text(&clip));
+
+        let after = before.with_file_name("match-on-another-computer");
+        std::fs::rename(&before, &after).unwrap();
+        let found = clip_location(&after, &stored);
+        assert_eq!(found, text(&after.join("clips").join(CLIP)));
+        assert!(Path::new(&found).exists());
+    }
+
+    #[test]
+    fn an_absolute_path_from_an_earlier_build_is_used_while_its_file_exists() {
+        let parent = tempdir().unwrap();
+        let root = project(parent.path(), "match");
+        let stored = text(&root.join("clips").join(CLIP));
+        assert_eq!(clip_location(&root, &stored), stored);
+
+        // A clip kept somewhere else entirely is not second-guessed either.
+        let elsewhere = tempdir().unwrap();
+        let external = elsewhere.path().canonicalize().unwrap().join(CLIP);
+        std::fs::write(&external, b"").unwrap();
+        assert_eq!(clip_location(&root, &text(&external)), text(&external));
+    }
+
+    #[test]
+    fn an_absolute_path_whose_file_is_gone_falls_back_to_the_projects_clips() {
+        let parent = tempdir().unwrap();
+        let before = project(parent.path(), "match");
+        let stored_by_an_earlier_build = text(&before.join("clips").join(CLIP));
+
+        let after = before.with_file_name("match-on-another-computer");
+        std::fs::rename(&before, &after).unwrap();
+        assert_eq!(
+            clip_location(&after, &stored_by_an_earlier_build),
+            text(&after.join("clips").join(CLIP))
+        );
+
+        // Nowhere to be found: the stored path is reported as it is.
+        std::fs::remove_file(after.join("clips").join(CLIP)).unwrap();
+        assert_eq!(
+            clip_location(&after, &stored_by_an_earlier_build),
+            stored_by_an_earlier_build
+        );
+    }
+
+    #[test]
+    fn undo_restores_the_clip_in_its_stored_form() {
+        let parent = tempdir().unwrap();
+        let root = project(parent.path(), "match");
+        let clip = text(&root.join("clips").join(CLIP));
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE annotations (
+                id TEXT PRIMARY KEY, project_id TEXT, category TEXT, subcategory TEXT,
+                label TEXT, start_frame INTEGER, end_frame INTEGER, coder_id TEXT,
+                scheme_version TEXT, notes TEXT, tags TEXT, clip_path TEXT,
+                created_at TEXT, updated_at TEXT
+            );",
+        )
+        .unwrap();
+        // What the window holds: the clip by its absolute path.
+        let held = Annotation {
+            id: "a".into(),
+            project_id: "p".into(),
+            category: "Attack".into(),
+            subcategory: None,
+            label: "Corner".into(),
+            start_frame: 25,
+            end_frame: Some(125),
+            coder_id: "coder".into(),
+            scheme_version: "v7".into(),
+            notes: None,
+            tags: Vec::new(),
+            clip_path: Some(clip.clone()),
+            created_at: "created".into(),
+            updated_at: "updated".into(),
+        };
+        let stored = Annotation {
+            clip_path: held
+                .clip_path
+                .as_deref()
+                .map(|clip_path| stored_clip_path(&text(&root), clip_path)),
+            ..held.clone()
+        };
+        restore_annotation_at(&conn, &stored).unwrap();
+
+        let row: Option<String> = conn
+            .query_row("SELECT clip_path FROM annotations", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(row, Some(format!("clips/{CLIP}")));
+        // And the window gets the same file back.
+        assert_eq!(with_clip_location(&root, stored).clip_path, Some(clip));
+        // An annotation without a clip stays without one.
+        let bare = Annotation {
+            clip_path: None,
+            ..held
+        };
+        assert_eq!(with_clip_location(&root, bare).clip_path, None);
     }
 }

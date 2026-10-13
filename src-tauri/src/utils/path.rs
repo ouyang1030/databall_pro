@@ -148,6 +148,89 @@ pub fn resolve_within(root: &Path, request_path: &str) -> AppResult<PathBuf> {
     Ok(canonical_target)
 }
 
+/// The form in which a file inside a project folder is written into that
+/// project's database: its path relative to the folder, with `/` separators,
+/// so the row still names the file after the folder is moved, renamed or
+/// copied to another computer.
+///
+/// A file outside the folder has no such form and is returned unchanged, as is
+/// a path that is already relative or contains `..`. [`from_project_relative`]
+/// is the way back.
+///
+/// The file need not exist. An edit may be written after its clip was deleted
+/// or renamed and must still land on the row it belongs to, so the path is
+/// compared as it was given as well as resolved — and so is the root, because
+/// the two may have been spelled through different links to the same place
+/// (`/tmp` and `/private/tmp` on macOS).
+pub fn to_project_relative(project_root: &Path, path: &str) -> String {
+    let given = Path::new(path);
+    let leaves_or_is_relative = !given.is_absolute()
+        || given
+            .components()
+            .any(|component| matches!(component, std::path::Component::ParentDir));
+    if leaves_or_is_relative {
+        return path.to_string();
+    }
+    let resolved_root = project_root.canonicalize().ok();
+    let resolved = given.canonicalize().ok();
+    // Resolved against resolved first: it is the pairing that cannot be fooled
+    // by a link.
+    let roots = resolved_root.as_deref().into_iter().chain([project_root]);
+    for root in roots {
+        for candidate in resolved.as_deref().into_iter().chain([given]) {
+            if let Some(relative) = relative_within(root, candidate) {
+                return relative;
+            }
+        }
+    }
+    path.to_string()
+}
+
+/// Where a path written by [`to_project_relative`] is now, under the folder
+/// the project was opened from. A stored path that is absolute — a file
+/// outside the project, or a row written before paths were stored relative —
+/// is returned as it is.
+pub fn from_project_relative(project_root: &Path, stored: &str) -> PathBuf {
+    let path = Path::new(stored);
+    let stays_inside = path
+        .components()
+        .all(|component| matches!(component, std::path::Component::Normal(_)));
+    if !stays_inside {
+        return PathBuf::from(stored);
+    }
+    // Joined part by part so the result uses the platform's own separator.
+    stored
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .fold(project_root.to_path_buf(), |joined, part| joined.join(part))
+}
+
+/// `path` below `root` as `a/b/c`, or `None` when it is not below it.
+fn relative_within(root: &Path, path: &Path) -> Option<String> {
+    let root = without_verbatim_prefix(root);
+    let path = without_verbatim_prefix(path);
+    let parts = path
+        .strip_prefix(&root)
+        .ok()?
+        .components()
+        .map(|component| match component {
+            std::path::Component::Normal(part) => part.to_str(),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    (!parts.is_empty()).then(|| parts.join("/"))
+}
+
+/// Windows spells a resolved path `\\?\C:\…`, while the same path joined by
+/// hand has no such prefix; the two have to compare equal.
+fn without_verbatim_prefix(path: &Path) -> PathBuf {
+    #[cfg(target_os = "windows")]
+    if let Some(plain) = path.to_str().and_then(|text| text.strip_prefix(r"\\?\")) {
+        return PathBuf::from(plain);
+    }
+    path.to_path_buf()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -311,6 +394,128 @@ mod tests {
         assert!(
             result.is_err(),
             "a symlink out of the root must be rejected: {result:?}"
+        );
+    }
+
+    /// A project folder holding `clips/a.mp4`, by its resolved path.
+    fn project_with_clip() -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let dir = tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        std::fs::create_dir_all(root.join("clips").join("half-2")).unwrap();
+        let clip = root.join("clips").join("a.mp4");
+        std::fs::write(&clip, b"").unwrap();
+        (dir, root, clip)
+    }
+
+    #[test]
+    fn a_file_inside_the_project_is_stored_relative_to_it() {
+        let (_dir, root, clip) = project_with_clip();
+        assert_eq!(
+            to_project_relative(&root, &clip.to_string_lossy()),
+            "clips/a.mp4"
+        );
+        let nested = root.join("clips").join("half-2").join("b.mp4");
+        std::fs::write(&nested, b"").unwrap();
+        assert_eq!(
+            to_project_relative(&root, &nested.to_string_lossy()),
+            "clips/half-2/b.mp4"
+        );
+        let beside_the_database = root.join("c.mp4");
+        std::fs::write(&beside_the_database, b"").unwrap();
+        assert_eq!(
+            to_project_relative(&root, &beside_the_database.to_string_lossy()),
+            "c.mp4"
+        );
+    }
+
+    #[test]
+    fn a_file_outside_the_project_keeps_its_absolute_path() {
+        let (_dir, root, _clip) = project_with_clip();
+        let elsewhere = tempdir().unwrap();
+        let external = elsewhere.path().canonicalize().unwrap().join("a.mp4");
+        std::fs::write(&external, b"").unwrap();
+        let external = external.to_string_lossy().into_owned();
+        assert_eq!(to_project_relative(&root, &external), external);
+        // A sibling whose name merely starts with the project's is outside too.
+        let sibling = format!("{}-copy/clips/a.mp4", root.to_string_lossy());
+        assert_eq!(to_project_relative(&root, &sibling), sibling);
+        // The folder itself is not a file inside it.
+        let itself = root.to_string_lossy().into_owned();
+        assert_eq!(to_project_relative(&root, &itself), itself);
+    }
+
+    #[test]
+    fn a_relative_or_escaping_path_is_left_as_given() {
+        let (_dir, root, _clip) = project_with_clip();
+        assert_eq!(to_project_relative(&root, "clips/a.mp4"), "clips/a.mp4");
+        let escaping = format!("{}/clips/../../a.mp4", root.to_string_lossy());
+        assert_eq!(to_project_relative(&root, &escaping), escaping);
+    }
+
+    #[test]
+    fn a_file_that_no_longer_exists_still_gets_its_relative_form() {
+        let (_dir, root, clip) = project_with_clip();
+        std::fs::remove_file(&clip).unwrap();
+        assert_eq!(
+            to_project_relative(&root, &clip.to_string_lossy()),
+            "clips/a.mp4"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_root_and_the_file_may_be_spelled_through_a_link() {
+        let (dir, root, clip) = project_with_clip();
+        let link = dir.path().canonicalize().unwrap().with_extension("link");
+        std::os::unix::fs::symlink(&root, &link).unwrap();
+        let through_link = link.join("clips").join("a.mp4");
+
+        // Either side through the link, or both.
+        assert_eq!(
+            to_project_relative(&root, &through_link.to_string_lossy()),
+            "clips/a.mp4"
+        );
+        assert_eq!(
+            to_project_relative(&link, &clip.to_string_lossy()),
+            "clips/a.mp4"
+        );
+        // And once the file is gone only the spelling is left to go by.
+        std::fs::remove_file(&clip).unwrap();
+        assert_eq!(
+            to_project_relative(&link, &through_link.to_string_lossy()),
+            "clips/a.mp4"
+        );
+        std::fs::remove_file(&link).unwrap();
+    }
+
+    #[test]
+    fn a_stored_path_is_found_again_wherever_the_project_is_now() {
+        let (dir, root, clip) = project_with_clip();
+        let stored = to_project_relative(&root, &clip.to_string_lossy());
+        assert_eq!(from_project_relative(&root, &stored), clip);
+
+        // The folder is renamed: the same stored value names the moved file.
+        let moved = root.with_extension("moved");
+        std::fs::rename(&root, &moved).unwrap();
+        let found = from_project_relative(&moved, &stored);
+        assert_eq!(found, moved.join("clips").join("a.mp4"));
+        assert!(found.exists());
+        std::fs::rename(&moved, &root).unwrap();
+        drop(dir);
+    }
+
+    #[test]
+    fn an_absolute_or_escaping_stored_path_is_returned_as_stored() {
+        let root = Path::new("/project");
+        let absolute = if cfg!(windows) {
+            r"C:\elsewhere\a.mp4"
+        } else {
+            "/elsewhere/a.mp4"
+        };
+        assert_eq!(from_project_relative(root, absolute), Path::new(absolute));
+        assert_eq!(
+            from_project_relative(root, "../a.mp4"),
+            Path::new("../a.mp4")
         );
     }
 }

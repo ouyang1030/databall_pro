@@ -1,18 +1,26 @@
 //! VFX effect persistence (E2-γ.4).
 //!
 //! User-drawn arrows / text / zones on telestration clips are stored as
-//! JSON blobs keyed by clip path. Schema evolves on the TypeScript side
+//! JSON blobs keyed by clip. Schema evolves on the TypeScript side
 //! (VfxEffect discriminated union); Rust only stores and round-trips the
 //! payload string, so adding new effect kinds in v2.1 needs no SQL
 //! migration.
+//!
+//! A clip's key is its path relative to the project folder (`clips/a.mp4`),
+//! so effects and holds follow the folder when it is moved or copied to
+//! another computer. A clip the analyst opened from a folder outside the
+//! project has no such path and keeps its absolute one. The `clip_path`
+//! column holds that key; rows an earlier build wrote under an absolute path
+//! for an in-project clip are neither read nor touched.
 
 use crate::commands::blocking;
 use crate::db::SqliteDb;
 use crate::error::{AppError, AppResult};
-use crate::utils::path::validate_path;
-use rusqlite::params;
+use crate::utils::path::{to_project_relative, validate_path};
+use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use specta::specta;
+use std::path::{Path, PathBuf};
 use tauri::AppHandle;
 
 /// The project's database path, for `SqliteDb::with_conn_at`.
@@ -22,12 +30,27 @@ use tauri::AppHandle;
 /// pending edits when its project changes, and by then the connection can
 /// already be the new project's — the old project's effects landed in the new
 /// project's `vfx_effects`. `with_conn_at` refuses instead.
-fn project_db_path(project_path: &str) -> AppResult<std::path::PathBuf> {
+fn project_db_path(project_path: &str) -> AppResult<PathBuf> {
     let db_path = validate_path(project_path)?.join("project.sqlite");
     if !db_path.exists() {
         return Err(AppError::FileNotFound("Project database not found".into()));
     }
     Ok(db_path)
+}
+
+/// Where a clip's rows are: the project database, and the clip's key in it.
+struct ClipRows {
+    db_path: PathBuf,
+    clip_key: String,
+}
+
+/// Every command goes through here, so a clip has one key whichever of them
+/// reads or writes it.
+fn clip_rows(project_path: &str, clip_path: &str) -> AppResult<ClipRows> {
+    Ok(ClipRows {
+        db_path: project_db_path(project_path)?,
+        clip_key: to_project_relative(Path::new(project_path), clip_path),
+    })
 }
 
 #[derive(Serialize, Deserialize, specta::Type, Debug, Clone)]
@@ -41,6 +64,90 @@ pub struct StoredVfxEffect {
     pub payload_json: String,
 }
 
+fn list_effects(conn: &Connection, clip_key: &str) -> AppResult<Vec<StoredVfxEffect>> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, kind, payload_json
+             FROM vfx_effects
+             WHERE clip_path = ?1
+             ORDER BY created_at ASC",
+        )
+        .map_err(|e| AppError::Database(e.to_string()))?;
+
+    let rows = stmt
+        .query_map(params![clip_key], |row| {
+            Ok(StoredVfxEffect {
+                id: row.get(0)?,
+                kind: row.get(1)?,
+                payload_json: row.get(2)?,
+            })
+        })
+        .map_err(|e| AppError::Database(e.to_string()))?;
+
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row.map_err(|e| AppError::Database(e.to_string()))?);
+    }
+    Ok(out)
+}
+
+fn save_effect(conn: &Connection, clip_key: &str, effect: &StoredVfxEffect) -> AppResult<()> {
+    conn.execute(
+        "INSERT INTO vfx_effects (clip_path, id, kind, payload_json)
+         VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(clip_path, id) DO UPDATE SET
+             kind = excluded.kind,
+             payload_json = excluded.payload_json",
+        params![clip_key, effect.id, effect.kind, effect.payload_json],
+    )
+    .map_err(|e| AppError::Database(format!("Failed to save VFX effect: {e}")))?;
+    Ok(())
+}
+
+fn delete_effect(conn: &Connection, clip_key: &str, effect_id: &str) -> AppResult<()> {
+    conn.execute(
+        "DELETE FROM vfx_effects WHERE clip_path = ?1 AND id = ?2",
+        params![clip_key, effect_id],
+    )
+    .map_err(|e| AppError::Database(format!("Failed to delete VFX effect: {e}")))?;
+    Ok(())
+}
+
+fn load_holds(conn: &Connection, clip_key: &str) -> AppResult<Option<String>> {
+    conn.query_row(
+        "SELECT payload_json FROM vfx_holds WHERE clip_path = ?1",
+        params![clip_key],
+        |row| row.get::<_, String>(0),
+    )
+    .map(Some)
+    .or_else(|e| match e {
+        rusqlite::Error::QueryReturnedNoRows => Ok(None),
+        other => Err(AppError::Database(other.to_string())),
+    })
+}
+
+fn save_holds(conn: &Connection, clip_key: &str, payload_json: Option<&str>) -> AppResult<()> {
+    match payload_json {
+        Some(payload) => conn
+            .execute(
+                "INSERT INTO vfx_holds (clip_path, payload_json, updated_at)
+                 VALUES (?1, ?2, datetime('now'))
+                 ON CONFLICT(clip_path) DO UPDATE SET
+                     payload_json = excluded.payload_json,
+                     updated_at = excluded.updated_at",
+                params![clip_key, payload],
+            )
+            .map_err(|e| AppError::Database(format!("Failed to save VFX holds: {e}")))?,
+        None => conn
+            .execute(
+                "DELETE FROM vfx_holds WHERE clip_path = ?1",
+                params![clip_key],
+            )
+            .map_err(|e| AppError::Database(format!("Failed to clear VFX holds: {e}")))?,
+    };
+    Ok(())
+}
+
 #[tauri::command]
 #[specta]
 pub async fn list_vfx_effects(
@@ -49,34 +156,8 @@ pub async fn list_vfx_effects(
     clip_path: String,
 ) -> AppResult<Vec<StoredVfxEffect>> {
     blocking::with(app, move |sqlite: &SqliteDb| {
-        let db_path = project_db_path(&project_path)?;
-
-        sqlite.with_conn_at(&db_path, |conn| {
-            let mut stmt = conn
-                .prepare(
-                    "SELECT id, kind, payload_json
-                     FROM vfx_effects
-                     WHERE clip_path = ?1
-                     ORDER BY created_at ASC",
-                )
-                .map_err(|e| AppError::Database(e.to_string()))?;
-
-            let rows = stmt
-                .query_map(params![clip_path], |row| {
-                    Ok(StoredVfxEffect {
-                        id: row.get(0)?,
-                        kind: row.get(1)?,
-                        payload_json: row.get(2)?,
-                    })
-                })
-                .map_err(|e| AppError::Database(e.to_string()))?;
-
-            let mut out = Vec::new();
-            for row in rows {
-                out.push(row.map_err(|e| AppError::Database(e.to_string()))?);
-            }
-            Ok(out)
-        })
+        let ClipRows { db_path, clip_key } = clip_rows(&project_path, &clip_path)?;
+        sqlite.with_conn_at(&db_path, |conn| list_effects(conn, &clip_key))
     })
     .await
 }
@@ -90,20 +171,8 @@ pub async fn save_vfx_effect(
     effect: StoredVfxEffect,
 ) -> AppResult<()> {
     blocking::with(app, move |sqlite: &SqliteDb| {
-        let db_path = project_db_path(&project_path)?;
-
-        sqlite.with_conn_at(&db_path, |conn| {
-            conn.execute(
-                "INSERT INTO vfx_effects (clip_path, id, kind, payload_json)
-                 VALUES (?1, ?2, ?3, ?4)
-                 ON CONFLICT(clip_path, id) DO UPDATE SET
-                     kind = excluded.kind,
-                     payload_json = excluded.payload_json",
-                params![clip_path, effect.id, effect.kind, effect.payload_json],
-            )
-            .map_err(|e| AppError::Database(format!("Failed to save VFX effect: {e}")))?;
-            Ok(())
-        })
+        let ClipRows { db_path, clip_key } = clip_rows(&project_path, &clip_path)?;
+        sqlite.with_conn_at(&db_path, |conn| save_effect(conn, &clip_key, &effect))
     })
     .await
 }
@@ -117,16 +186,8 @@ pub async fn delete_vfx_effect(
     effect_id: String,
 ) -> AppResult<()> {
     blocking::with(app, move |sqlite: &SqliteDb| {
-        let db_path = project_db_path(&project_path)?;
-
-        sqlite.with_conn_at(&db_path, |conn| {
-            conn.execute(
-                "DELETE FROM vfx_effects WHERE clip_path = ?1 AND id = ?2",
-                params![clip_path, effect_id],
-            )
-            .map_err(|e| AppError::Database(format!("Failed to delete VFX effect: {e}")))?;
-            Ok(())
-        })
+        let ClipRows { db_path, clip_key } = clip_rows(&project_path, &clip_path)?;
+        sqlite.with_conn_at(&db_path, |conn| delete_effect(conn, &clip_key, &effect_id))
     })
     .await
 }
@@ -141,20 +202,8 @@ pub async fn load_vfx_holds(
     clip_path: String,
 ) -> AppResult<Option<String>> {
     blocking::with(app, move |sqlite: &SqliteDb| {
-        let db_path = project_db_path(&project_path)?;
-
-        sqlite.with_conn_at(&db_path, |conn| {
-            conn.query_row(
-                "SELECT payload_json FROM vfx_holds WHERE clip_path = ?1",
-                params![clip_path],
-                |row| row.get::<_, String>(0),
-            )
-            .map(Some)
-            .or_else(|e| match e {
-                rusqlite::Error::QueryReturnedNoRows => Ok(None),
-                other => Err(AppError::Database(other.to_string())),
-            })
-        })
+        let ClipRows { db_path, clip_key } = clip_rows(&project_path, &clip_path)?;
+        sqlite.with_conn_at(&db_path, |conn| load_holds(conn, &clip_key))
     })
     .await
 }
@@ -170,28 +219,9 @@ pub async fn save_vfx_holds(
     payload_json: Option<String>,
 ) -> AppResult<()> {
     blocking::with(app, move |sqlite: &SqliteDb| {
-        let db_path = project_db_path(&project_path)?;
-
+        let ClipRows { db_path, clip_key } = clip_rows(&project_path, &clip_path)?;
         sqlite.with_conn_at(&db_path, |conn| {
-            match &payload_json {
-                Some(payload) => conn
-                    .execute(
-                        "INSERT INTO vfx_holds (clip_path, payload_json, updated_at)
-                         VALUES (?1, ?2, datetime('now'))
-                         ON CONFLICT(clip_path) DO UPDATE SET
-                             payload_json = excluded.payload_json,
-                             updated_at = excluded.updated_at",
-                        params![clip_path, payload],
-                    )
-                    .map_err(|e| AppError::Database(format!("Failed to save VFX holds: {e}")))?,
-                None => conn
-                    .execute(
-                        "DELETE FROM vfx_holds WHERE clip_path = ?1",
-                        params![clip_path],
-                    )
-                    .map_err(|e| AppError::Database(format!("Failed to clear VFX holds: {e}")))?,
-            };
-            Ok(())
+            save_holds(conn, &clip_key, payload_json.as_deref())
         })
     })
     .await
@@ -373,5 +403,147 @@ mod tests {
             Ok(())
         })
         .unwrap();
+    }
+
+    /// A project folder with its database and one clip in `clips/`, closed
+    /// again so the folder can be renamed on every platform.
+    fn project_on_disk(parent: &Path, name: &str) -> PathBuf {
+        let root = parent.join(name);
+        std::fs::create_dir_all(root.join("clips")).unwrap();
+        std::fs::write(root.join("clips").join("a.mp4"), b"").unwrap();
+        let db = SqliteDb::new();
+        db.connect(root.join("project.sqlite")).unwrap();
+        db.init_schema().unwrap();
+        root
+    }
+
+    /// Connected by its canonical path, as `open_project` does.
+    fn open(root: &Path) -> SqliteDb {
+        let db = SqliteDb::new();
+        db.connect(root.canonicalize().unwrap().join("project.sqlite"))
+            .unwrap();
+        db.init_schema().unwrap();
+        db
+    }
+
+    fn rows_of(root: &Path, clip: &Path) -> ClipRows {
+        clip_rows(&root.to_string_lossy(), &clip.to_string_lossy()).unwrap()
+    }
+
+    fn arrow(id: &str, payload: &str) -> StoredVfxEffect {
+        StoredVfxEffect {
+            id: id.into(),
+            kind: "arrow".into(),
+            payload_json: payload.into(),
+        }
+    }
+
+    #[test]
+    fn effects_and_holds_follow_a_project_folder_that_is_moved() {
+        let parent = tempdir().unwrap();
+        let before = project_on_disk(parent.path(), "match");
+        let stored = rows_of(&before, &before.join("clips").join("a.mp4"));
+        assert_eq!(stored.clip_key, "clips/a.mp4");
+        {
+            let db = open(&before);
+            db.with_conn_at(&stored.db_path, |conn| {
+                save_effect(conn, &stored.clip_key, &arrow("e1", "{\"v\":1}"))?;
+                save_holds(conn, &stored.clip_key, Some("[1]"))
+            })
+            .unwrap();
+        }
+
+        // Sent to another computer, renamed, moved to another disk.
+        let after = parent.path().join("match-on-another-computer");
+        std::fs::rename(&before, &after).unwrap();
+
+        let found = rows_of(&after, &after.join("clips").join("a.mp4"));
+        assert_eq!(found.clip_key, stored.clip_key);
+        let db = open(&after);
+        db.with_conn_at(&found.db_path, |conn| {
+            let effects = list_effects(conn, &found.clip_key)?;
+            assert_eq!(effects.len(), 1);
+            assert_eq!(effects[0].payload_json, "{\"v\":1}");
+            assert_eq!(load_holds(conn, &found.clip_key)?.as_deref(), Some("[1]"));
+
+            // An edit made there lands on the same rows.
+            save_effect(conn, &found.clip_key, &arrow("e1", "{\"v\":2}"))?;
+            save_holds(conn, &found.clip_key, None)?;
+            assert_eq!(
+                list_effects(conn, &found.clip_key)?[0].payload_json,
+                "{\"v\":2}"
+            );
+            assert_eq!(load_holds(conn, &found.clip_key)?, None);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn rows_an_earlier_build_keyed_by_absolute_path_are_neither_read_nor_touched() {
+        let parent = tempdir().unwrap();
+        let root = project_on_disk(parent.path(), "match");
+        let clip = root.join("clips").join("a.mp4");
+        let absolute = clip.to_string_lossy().into_owned();
+        let rows = rows_of(&root, &clip);
+        let db = open(&root);
+        db.with_conn_at(&rows.db_path, |conn| {
+            save_effect(conn, &absolute, &arrow("old", "{\"old\":true}"))?;
+            save_holds(conn, &absolute, Some("[\"old\"]"))?;
+
+            assert!(list_effects(conn, &rows.clip_key)?.is_empty());
+            assert_eq!(load_holds(conn, &rows.clip_key)?, None);
+
+            // Drawing on the clip again writes beside them, under its new key.
+            save_effect(conn, &rows.clip_key, &arrow("new", "{}"))?;
+            save_holds(conn, &rows.clip_key, Some("[\"new\"]"))?;
+            delete_effect(conn, &rows.clip_key, "old")?;
+
+            let earlier = list_effects(conn, &absolute)?;
+            assert_eq!(earlier.len(), 1);
+            assert_eq!(earlier[0].payload_json, "{\"old\":true}");
+            assert_eq!(load_holds(conn, &absolute)?.as_deref(), Some("[\"old\"]"));
+            assert_eq!(list_effects(conn, &rows.clip_key)?.len(), 1);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn a_clip_outside_the_project_keeps_its_absolute_key() {
+        let parent = tempdir().unwrap();
+        let root = project_on_disk(parent.path(), "match");
+        let elsewhere = tempdir().unwrap();
+        let external = elsewhere.path().canonicalize().unwrap().join("a.mp4");
+        std::fs::write(&external, b"").unwrap();
+
+        let rows = rows_of(&root, &external);
+        assert_eq!(rows.clip_key, external.to_string_lossy());
+        // The same file name inside the project is a different clip.
+        let inside = rows_of(&root, &root.join("clips").join("a.mp4"));
+        assert_ne!(rows.clip_key, inside.clip_key);
+
+        let db = open(&root);
+        db.with_conn_at(&rows.db_path, |conn| {
+            // The same generated id in both, as two clips may well have.
+            save_effect(conn, &rows.clip_key, &arrow("x", "{\"clip\":\"outside\"}"))?;
+            save_effect(conn, &inside.clip_key, &arrow("x", "{\"clip\":\"inside\"}"))?;
+            delete_effect(conn, &inside.clip_key, "x")?;
+            let kept = list_effects(conn, &rows.clip_key)?;
+            assert_eq!(kept.len(), 1);
+            assert_eq!(kept[0].payload_json, "{\"clip\":\"outside\"}");
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn an_edit_for_a_clip_whose_file_is_gone_still_finds_its_rows() {
+        let parent = tempdir().unwrap();
+        let root = project_on_disk(parent.path(), "match");
+        let clip = root.join("clips").join("a.mp4");
+        let while_present = rows_of(&root, &clip).clip_key;
+        std::fs::remove_file(&clip).unwrap();
+        assert_eq!(rows_of(&root, &clip).clip_key, while_present);
     }
 }

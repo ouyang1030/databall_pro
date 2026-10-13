@@ -486,17 +486,20 @@ pub async fn update_annotation_clip_path(
     crate::commands::blocking::with(app, move |sqlite: &crate::db::SqliteDb| {
         let project_canonical = validate_path(&project_path)?;
         let db_path = project_canonical.join("project.sqlite");
+        // Stored relative to the project folder, so the clip is still found
+        // after the folder moves. Readers get the absolute path back.
+        let stored = crate::commands::annotation::stored_clip_path(&project_path, &clip_path);
 
         sqlite.with_conn_at(&db_path, |conn| {
             conn.execute(
                 "UPDATE annotations SET clip_path = ?1, updated_at = datetime('now') WHERE id = ?2",
-                params![clip_path, annotation_id],
+                params![stored, annotation_id],
             )
             .map_err(|e| AppError::Database(format!("Failed to update clip path: {e}")))?;
             Ok(())
         })?;
 
-        log::info!("Updated clip_path for annotation {annotation_id}: {clip_path}");
+        log::info!("Updated clip_path for annotation {annotation_id}: {stored}");
         Ok(())
     })
     .await

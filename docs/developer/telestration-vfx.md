@@ -305,6 +305,17 @@ whole clip, so an unreadable row is never swept away with a visible one. Hydrati
 duplicate IDs. SQLite migration v22 makes identity
 `PRIMARY KEY (clip_path, id)`; save and delete commands always use both fields,
 so the same generated ID in two clips cannot overwrite or delete its sibling.
+
+`clip_path` holds the clip's _key_, not necessarily a path that can be opened.
+For a clip inside the persistence root it is the path relative to that root
+(`clips/a.mp4`), so effects and holds follow the project folder when it is
+moved; for a clip the analyst opened from a folder outside the project it is
+the absolute path, and those effects stay tied to where that clip lives. The
+five commands in `commands/vfx.rs` derive the key in one place (`clip_rows`);
+the webview keeps passing the clip's absolute path, and its `clipWriteKey` is
+only an in-memory queue key. Rows an earlier build wrote under an absolute
+path for an in-project clip are not migrated and not read — see
+[data-persistence.md](./data-persistence.md#paths-stored-inside-a-project).
 Color fields accept only supported hex/RGB(A) syntax, and paint, typography,
 zoom and calibrated-size fields have finite upper bounds.
 

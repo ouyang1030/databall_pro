@@ -50,6 +50,43 @@ Both caches are fresh only while at least as new as their source.
 A project is a directory. It is self-contained and movable: nothing inside the
 app data directory refers to project contents except `last_project_path`.
 
+### Paths stored inside a project
+
+A row that names a file in the project must still name it after the folder is
+renamed, moved to another disk or copied to another computer. Write the path
+with `utils::path::to_project_relative` and read it back with
+`from_project_relative`:
+
+| File is…                   | Stored as                                    |
+| -------------------------- | -------------------------------------------- |
+| inside the project folder  | relative to it, `/`-separated: `clips/a.mp4` |
+| outside the project folder | the absolute path, unchanged                 |
+
+The conversion happens in Rust, at the command. The webview goes on sending and
+receiving absolute paths, so no component has to know the rule.
+
+| Data                               | Keyed or located by        | Moves with the folder                  |
+| ---------------------------------- | -------------------------- | -------------------------------------- |
+| Telestration effects and holds     | project-relative clip path | yes; not for a clip outside the folder |
+| Annotation auto-clips              | project-relative clip path | yes                                    |
+| AI tracking, calibration           | clip file name             | yes                                    |
+| Proxies                            | clip file stem             | yes                                    |
+| Frame index                        | hash of the full clip path | rebuilt on first use                   |
+| Main video (`projects.video_path`) | absolute path              | no — the user relinks it               |
+| Recent projects, manual clip order | app data / `localStorage`  | no — per computer                      |
+
+Two things are left from before paths were stored this way:
+
+- `vfx_effects` / `vfx_holds` rows keyed by an absolute path are not migrated
+  and not read for an in-project clip. They stay in the table.
+- An `annotations.clip_path` that is still absolute is used as it is while its
+  file exists; once it does not, the same file name under `<project>/clips/`
+  is used instead (`commands::annotation::clip_location`). Reading never
+  rewrites the row; the next write stores the relative form.
+
+Do not add a third exception. A new column that names a project file goes
+through the two functions from the start.
+
 ## Atomic Writes (Critical)
 
 Any file a reader could observe half-written is written beside its destination

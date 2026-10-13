@@ -440,9 +440,12 @@ const MIGRATIONS: &[(i32, &str)] = &[
         "ALTER TABLE projects ADD COLUMN tracking_epoch REAL DEFAULT 0.0;",
     ),
     // v13 — vfx_effects table (E2-γ.4 telestration persistence). One row per
-    // user-drawn arrow / text / zone, scoped by absolute clip path. Payload
-    // is opaque JSON so the VfxEffect schema can evolve in v2.1 without a
-    // schema migration.
+    // user-drawn arrow / text / zone, scoped by clip. `clip_path` was the
+    // clip's absolute path; it is now the clip's key — its path relative to
+    // the project folder, see `commands::vfx` — with no migration, so rows an
+    // earlier build wrote for in-project clips are no longer read. Payload is
+    // opaque JSON so the VfxEffect schema can evolve in v2.1 without a schema
+    // migration.
     (
         13,
         r#"
@@ -546,6 +549,7 @@ const MIGRATIONS: &[(i32, &str)] = &[
     // presentation timeline). One JSON blob per clip — the segment list is
     // small and always read/written whole, so per-row granularity would only
     // add churn. Payload shape is versioned on the TypeScript side.
+    // `clip_path` holds the same clip key as `vfx_effects`.
     (
         20,
         r#"

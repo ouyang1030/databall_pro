@@ -35,6 +35,21 @@ Im gewählten Verzeichnis wird ein Projektordner erstellt, der `project.sqlite` 
 
 Wenn sich der Pfad zur Videodatei geändert hat, fordert dich das System auf, die Videodatei erneut zu verknüpfen.
 
+## Ein Projekt auf einen anderen Computer übertragen
+
+Ein Projekt ist ein Ordner. So arbeitest du auf einem anderen Computer mit demselben Betriebssystem weiter:
+
+1. Schließe das Projekt (oder beende die Anwendung), damit alles auf die Festplatte geschrieben ist.
+2. Kopiere den **gesamten** Projektordner — komprimiere ihn vorher, damit auch versteckte Dateien mitkommen.
+3. Kopiere auch das Spielvideo. Es liegt nicht im Projektordner.
+4. Klicke auf dem anderen Computer im Willkommensbildschirm auf **Open Project** und wähle den Ordner aus. Verknüpfe das Video erneut, wenn du dazu aufgefordert wirst.
+
+Was mit dem Ordner mitkommt: Annotationen und ihre Clips, Provider-Tracking und Events, KI-Tracking und Spielfeldkalibrierung sowie die Telestration-Effekte und Standbilder auf Clips im Ordner `clips` des Projekts.
+
+Was zurückbleibt: die Liste **Recent Projects**, die manuelle Reihenfolge der Clips in der Telestration-Liste und Effekte auf Clips, die aus einem Ordner außerhalb des Projekts geöffnet wurden.
+
+Auf dem anderen Computer muss dieselbe oder eine neuere Version der Anwendung installiert sein.
+
 ## Benennung des Projektordners
 
 Für maximale plattformübergreifende Zuverlässigkeit — insbesondere unter Windows, wo nachgelagerte Werkzeuge wie FFmpeg, SQLite und DuckDB bei nicht standardmäßigen Pfaden inkonsistent reagieren können — solltest du bei der Wahl eines Projektordnernamens die folgenden Konventionen beachten.
