@@ -1,15 +1,15 @@
 id: no-store-subscription-in-lib-tsx
 valid:
-  # lib/ may read a store, but only through getState().
+  # lib/ may read any store through getState().
   - |
     const visible = useUIStore.getState().leftSidebarVisible
-  # Other stores are out of this rule's scope.
   - |
     const project = useProjectStore.getState().currentProject
 invalid:
-  # A subscription couples lib/ to React's render cycle.
+  # Direct store hook invocation couples lib/ to React's render cycle.
   - |
     const value = useUIStore(state => state.value)
-  # Even with no selector.
+  - |
+    const project = useProjectStore(state => state.currentProject)
   - |
     const store = useUIStore()

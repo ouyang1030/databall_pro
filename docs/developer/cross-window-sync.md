@@ -62,31 +62,17 @@ const unlisten = await onLayoutChanged(({ projectDir }) => { ... })
 
 ## Listener Cleanup Pattern
 
-All listeners return `Promise<UnlistenFn>`. Since `listen()` is async, the component may unmount before the promise resolves. Use the **cancelled flag pattern**:
+All listeners return `Promise<UnlistenFn>`. Since `listen()` is async, a component may unmount before the promise resolves. In React components, use `useAsyncListener` (`@/hooks/useAsyncListener`):
 
 ```typescript
-useEffect(() => {
-  let unlisten: (() => void) | null = null
-  let cancelled = false
+import { useAsyncListener } from '@/hooks/useAsyncListener'
 
-  onSomeEvent(payload => {
-    // Handle event
-  })
-    .then(fn => {
-      if (cancelled)
-        fn() // Already unmounted — immediately unsubscribe
-      else unlisten = fn // Normal case — save for cleanup
-    })
-    .catch(() => {}) // Swallow errors during shutdown
-
-  return () => {
-    cancelled = true
-    unlisten?.()
-  }
-}, [])
+useAsyncListener(onSomeEvent, payload => {
+  // Handle event
+})
 ```
 
-**Why `.catch(() => {})`?** During app shutdown, the Tauri event system may reject. Swallowing prevents unhandled rejection warnings.
+Pass `{ enabled: !embedded }` for conditional listeners and `{ label: 'playback sync' }` to name the listener in the warning logged if registration fails. Internally, `useAsyncListener` tracks a `cancelled` flag to unsubscribe immediately on early unmount, logs a warning if registration fails while mounted, and ignores benign rejections after unmount during app shutdown.
 
 ## Data Flow Examples
 
@@ -145,7 +131,7 @@ rollback when creation or focusing fails.
 3. Add emitter function: `export function emitMyEvent(payload) { emit(MY_EVENT, payload) }`
 4. Add listener function: `export function onMyEvent(callback) { return listen(MY_EVENT, ...) }`
 5. Wire up emitter in the sending window's component
-6. Wire up listener in the receiving window's component with cancelled flag pattern
+6. Subscribe in the receiving window's component with `useAsyncListener`
 7. Add tests in `src/lib/cross-window-sync.test.ts`
 
 ## Authoritative Code Window routing

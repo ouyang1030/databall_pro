@@ -16,4 +16,4 @@ Developer behavior and ownership are documented in
 [Code Window](./developer/code-window.md#timeline-tag-replacement) and
 [UI Patterns](./developer/ui-patterns.md#timeline-overlap-indicators).
 
-Also here: [`CONTRIBUTING.md`](./CONTRIBUTING.md), [`SECURITY.md`](./SECURITY.md), [`USING_THIS_TEMPLATE.md`](./USING_THIS_TEMPLATE.md).
+Also here: [`CONTRIBUTING.md`](./CONTRIBUTING.md), [`SECURITY.md`](./SECURITY.md).

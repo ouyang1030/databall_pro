@@ -337,13 +337,7 @@ See `src/lib/cross-window-sync.ts` for the event definitions.
 ## Adding a New Store
 
 1. Create the store file where [Where a Store Lives](#where-a-store-lives) puts
-   it — `src/shared/stores/` when more than one feature uses it
-2. Follow the pattern with `devtools` middleware
-3. Add no-destructure rule to `.ast-grep/rules/zustand/no-destructure.yml`
-
-```yaml
-rule:
-  any:
-    - pattern: const { $$$PROPS } = useUIStore($$$ARGS)
-    - pattern: const { $$$PROPS } = useNewStore($$$ARGS) # Add new store
-```
+   it — `src/shared/stores/<name>Store.ts` when more than one feature uses it, or
+   `src/features/<feature>/stores/<name>Store.ts` when scoped to one feature.
+2. Name the hook `use<Name>Store` — the `ast-grep` rules (`no-destructure-zustand`
+   and `no-store-subscription-in-lib`) match `^use[A-Z][A-Za-z]*Store$` automatically.

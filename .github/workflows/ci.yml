@@ -52,6 +52,9 @@ jobs:
       - name: AST-grep architecture lint
         run: npm run ast:lint
 
+      - name: AST-grep rule tests
+        run: npm run ast:test
+
       - name: Vitest unit tests
         run: npm run test:run
 

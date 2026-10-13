@@ -5,7 +5,7 @@ Patterns for consistent error handling across Rust and TypeScript.
 ## Error Propagation Flow
 
 ```
-Rust Command (Result<T, E>) → tauri-specta → TypeScript discriminated union → TanStack Query/UI
+Rust Command (Result<T, E>) → tauri-specta → TypeScript discriminated union → Zustand Store / UI
 ```
 
 Rust `Result<T, E>` types become TypeScript discriminated unions:
@@ -69,170 +69,72 @@ type MyError =
 
 ## TypeScript Error Handling
 
-### Pattern 1: Explicit Handling (Event Handlers)
+### Pattern 1: Explicit Result Handling (Standard across Stores & UI)
+
+Zustand stores and UI event handlers check `result.status` directly:
 
 ```typescript
-// ✅ GOOD: Handle errors inline with user feedback
 const handleSave = async () => {
-  const result = await commands.saveData(data)
+  const result = await commands.updateProjectMetadata(
+    projectDir,
+    author,
+    description,
+    keywords
+  )
   if (result.status === 'error') {
-    toast.error('Save failed', { description: result.error })
+    logger.error('Save failed', { error: result.error })
+    toast.error(
+      t('projectSettings.saveFailed', { message: result.error.message })
+    )
     return
   }
-  toast.success('Saved!')
+  toast.success(t('projectSettings.saved'))
 }
 ```
 
-### Pattern 2: unwrapResult (TanStack Query)
+### Pattern 2: `unwrapResult` (Boundary Propagation / Preferences Query)
+
+Use `unwrapResult` only when throwing into an outer `try/catch` or in `src/services/preferences.ts` (the sole TanStack Query module in this app — do not introduce new `useQuery` hooks for project data; see [state-management.md](./state-management.md)):
 
 ```typescript
-// ✅ GOOD: Let TanStack Query handle errors
-const { data, error } = useQuery({
-  queryKey: ['data'],
-  queryFn: async () => unwrapResult(await commands.loadData()),
+// Inside src/services/preferences.ts only
+const { data } = useQuery({
+  queryKey: ['preferences'],
+  queryFn: async () => unwrapResult(await commands.loadPreferences()),
 })
 ```
 
 ### Pattern 3: Graceful Degradation
 
+For non-critical startup or optional reads, log a warning and fall back cleanly:
+
 ```typescript
-// ✅ GOOD: Fall back to defaults on error
-const { data } = useQuery({
-  queryKey: ['preferences'],
-  queryFn: async () => {
-    const result = await commands.loadPreferences()
-    if (result.status === 'error') {
-      logger.warn('Failed to load preferences, using defaults')
-      return defaultPreferences
-    }
-    return result.data
-  },
-})
+const result = await commands.loadPreferences()
+if (result.status === 'error') {
+  logger.warn('Failed to load preferences, using defaults', {
+    error: result.error,
+  })
+  return defaultPreferences
+}
+return result.data
 ```
 
 ## User-Facing vs Technical Errors
 
-### Rust: Log Technical Details, Return User Messages
-
-```rust
-// ✅ GOOD: Log technical details, return user-friendly message
-pub async fn load_file(path: &str) -> Result<String, String> {
-    log::debug!("Loading file: {path}");
-
-    std::fs::read_to_string(path).map_err(|e| {
-        log::error!("Failed to read file {path}: {e}");  // Technical log
-        format!("Could not read file")                   // User message
-    })
-}
-```
-
-### TypeScript: Toast for Users, Logger for Debugging
-
-```typescript
-// ✅ GOOD: Separate user feedback from technical logging
-const result = await commands.saveData(data)
-if (result.status === 'error') {
-  logger.error('Save failed', { error: result.error, data }) // Technical
-  toast.error('Failed to save') // User-facing
-}
-```
-
-## Retry Configuration
-
-Configure TanStack Query retry behavior based on error type:
-
-```typescript
-// ✅ GOOD: Smart retry logic
-const { data } = useQuery({
-  queryKey: ['data'],
-  queryFn: loadData,
-  retry: (failureCount, error) => {
-    // Don't retry client errors (4xx)
-    if (error.message.includes('API error: 4')) return false
-    // Retry network/server errors up to 3 times
-    return failureCount < 3
-  },
-})
-```
-
-Default retry settings in `query-client.ts`:
-
-| Query Type | Retries | Rationale                            |
-| ---------- | ------- | ------------------------------------ |
-| Queries    | 1       | Transient failures may recover       |
-| Mutations  | 1       | Avoid duplicate writes on slow saves |
-
-## Global Error Toasts
-
-Avoid per-query error toasts (causes duplicates). Use global handling:
-
-```typescript
-// ✅ GOOD: Centralized in query-client.ts
-const queryClient = new QueryClient({
-  queryCache: new QueryCache({
-    onError: (error, query) => {
-      if (query.meta?.errorToast !== false) {
-        toast.error('Something went wrong')
-      }
-    },
-  }),
-})
-
-// Opt out for specific queries
-useQuery({
-  queryKey: ['optional-feature'],
-  queryFn: loadOptional,
-  meta: { errorToast: false },
-})
-```
+- **Rust**: Log technical context (`log::error!("Failed to read {path}: {e}")`) and return a clean error variant or message to the frontend.
+- **TypeScript**: Record diagnostics via `logger.error(...)` and show localized feedback via `toast.error(t(...))`.
 
 ## React Error Boundaries
 
-Error boundaries catch render errors, not async errors:
-
-| Caught by Error Boundary    | NOT Caught                          |
-| --------------------------- | ----------------------------------- |
-| Errors during render        | Errors in event handlers            |
-| Errors in lifecycle methods | Async code (promises)               |
-| Errors in constructors      | Errors in the error boundary itself |
-
-For async Tauri command errors, use explicit handling or `unwrapResult` with TanStack Query.
-
-## Rollback Pattern
-
-For multi-step operations, rollback on failure:
-
-```typescript
-// ✅ GOOD: Rollback on failure
-const handleChange = async (newValue: string) => {
-  const oldValue = currentValue
-
-  // Step 1: Update backend
-  const result = await commands.updateValue(newValue)
-  if (result.status === 'error') {
-    toast.error('Update failed')
-    return
-  }
-
-  // Step 2: Persist
-  try {
-    await savePreferences.mutateAsync({ ...prefs, value: newValue })
-  } catch {
-    // Rollback step 1
-    await commands.updateValue(oldValue)
-    toast.error('Save failed, changes reverted')
-  }
-}
-```
+Error boundaries catch synchronous render errors only — never async command promises or event handlers. Always handle `Result` explicitly on async IPC paths.
 
 ## Quick Reference
 
-| Scenario               | Rust Error Type | TypeScript Pattern   | User Feedback    |
-| ---------------------- | --------------- | -------------------- | ---------------- |
-| Simple command         | `String`        | if/else + toast      | Toast on error   |
-| Multiple failure modes | Structured enum | Match on `.type`     | Context-specific |
-| Data fetching          | Either          | `unwrapResult`       | Query error UI   |
-| Optional feature       | Either          | Graceful degradation | Silent fallback  |
-| Critical operation     | Structured enum | Explicit + rollback  | Toast + recovery |
+| Scenario                       | Rust Error Type          | TypeScript Pattern               | User Feedback                   |
+| ------------------------------ | ------------------------ | -------------------------------- | ------------------------------- |
+| Simple command                 | `String`                 | `if (result.status === 'error')` | Localized toast                 |
+| Multiple failure modes         | Tagged enum (`AppError`) | Switch on `result.error.type`    | Context-specific UI / toast     |
+| Optional / startup read        | Either                   | Log warning + default fallback   | Silent fallback                 |
+| Preferences (`preferences.ts`) | `String`                 | `unwrapResult` in `useQuery`     | Query error boundary / fallback |
 
-See also: [tauri-commands.md](./tauri-commands.md) for Result type patterns, [logging.md](./logging.md) for logging best practices.
+See also: [tauri-commands.md](./tauri-commands.md) and [logging.md](./logging.md).

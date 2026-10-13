@@ -65,34 +65,28 @@ const preferences = unwrapResult(await commands.loadPreferences())
 
 **When to use each pattern:**
 
-| Pattern          | Use When                                                        |
-| ---------------- | --------------------------------------------------------------- |
-| `unwrapResult`   | TanStack Query functions, errors should propagate to a boundary |
-| Manual `if/else` | Event handlers, need explicit error handling (toasts, UI state) |
+| Pattern                                 | Use When                                                                                                                                         |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Manual `if (result.status === 'error')` | Standard across Zustand stores and UI event handlers                                                                                             |
+| `unwrapResult`                          | Outer `try/catch` pipelines, or `src/services/preferences.ts` (the sole TanStack Query module; see [state-management.md](./state-management.md)) |
 
-**TanStack Query example** (preferred pattern for data fetching):
-
-```typescript
-import { useQuery } from '@tanstack/react-query'
-import { commands, unwrapResult } from '@/lib/tauri-bindings'
-
-const { data, error } = useQuery({
-  queryKey: ['preferences'],
-  queryFn: async () => unwrapResult(await commands.loadPreferences()),
-})
-// TanStack Query handles the thrown error automatically
-```
-
-**Event handler example** (explicit error handling):
+**Standard store / event handler example:**
 
 ```typescript
 const handleSave = async () => {
-  const result = await commands.savePreferences(preferences)
+  const result = await commands.updateProjectMetadata(
+    projectDir,
+    author,
+    description,
+    keywords
+  )
   if (result.status === 'error') {
-    toast.error('Failed to save', { description: result.error })
+    toast.error(
+      t('projectSettings.saveFailed', { message: result.error.message })
+    )
     return
   }
-  toast.success('Preferences saved!')
+  toast.success(t('projectSettings.saved'))
 }
 ```
 

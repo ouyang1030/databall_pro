@@ -256,7 +256,14 @@
         display: flex;
         align-items: baseline;
         gap: 6px;
-        margin-right: 4px;
+        margin: 0 4px 0 -6px;
+        padding: 4px 6px;
+        background: none;
+        border: 0;
+        border-radius: 8px;
+      }
+      .score:hover {
+        background: var(--raised);
       }
       .score strong {
         font-size: 22px;
@@ -403,6 +410,9 @@
       #tracksCanvas.hit {
         cursor: pointer;
       }
+      #tracksCanvas.pick {
+        cursor: col-resize;
+      }
 
       #splitter {
         height: 5px;
@@ -524,6 +534,169 @@
       body:not(.ready) #empty {
         display: flex;
       }
+
+      .menu-wrap {
+        position: relative;
+      }
+      #exportMenu {
+        position: absolute;
+        top: calc(100% + 4px);
+        right: 0;
+        z-index: 15;
+        display: flex;
+        flex-direction: column;
+        min-width: 200px;
+        padding: 4px;
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        box-shadow: 0 6px 24px rgb(0 0 0 / 0.25);
+      }
+      #exportMenu[hidden] {
+        display: none;
+      }
+      #exportMenu button {
+        height: 30px;
+        padding: 0 10px;
+        background: none;
+        border: 0;
+        border-radius: 6px;
+        text-align: start;
+        white-space: nowrap;
+      }
+      #exportMenu button:hover:not(:disabled) {
+        background: var(--raised);
+      }
+      #exportMenu button:disabled {
+        opacity: 0.4;
+        cursor: default;
+      }
+
+      #editor {
+        position: fixed;
+        z-index: 20;
+        width: 340px;
+        max-width: calc(100vw - 16px);
+        padding: 10px 12px;
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        box-shadow: 0 10px 32px rgb(0 0 0 / 0.3);
+      }
+      #editor[hidden] {
+        display: none;
+      }
+      .ed-head {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-bottom: 8px;
+        font-weight: 600;
+      }
+      .ed-head b {
+        display: grid;
+        place-items: center;
+        flex: none;
+        width: 22px;
+        height: 22px;
+        border-radius: 6px;
+        background: var(--text);
+        color: var(--panel);
+        font-size: 12px;
+      }
+      .ed-head span {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .ed-list {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        max-height: 140px;
+        overflow-y: auto;
+        margin-bottom: 6px;
+        padding-bottom: 6px;
+        border-bottom: 1px solid var(--border);
+      }
+      .ed-list[hidden] {
+        display: none;
+      }
+      .ed-list label {
+        display: grid;
+        grid-template-columns: auto 1fr;
+        gap: 0 6px;
+        padding: 3px 4px;
+        border-radius: 6px;
+      }
+      .ed-list label:hover {
+        background: var(--raised);
+      }
+      .ed-list input {
+        grid-row: span 2;
+        margin: 2px 0 0;
+      }
+      .ed-row {
+        display: grid;
+        grid-template-columns: 92px 1fr;
+        align-items: center;
+        gap: 8px;
+        margin: 6px 0;
+        color: var(--muted);
+      }
+      .ed-row select,
+      .ed-row input {
+        min-width: 0;
+        height: 28px;
+        padding: 0 6px;
+        background: var(--raised);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        color: var(--text);
+      }
+      #edErr {
+        min-height: 1.4em;
+        color: var(--label);
+      }
+      .ed-foot {
+        display: flex;
+        justify-content: flex-end;
+        gap: 6px;
+        margin-top: 4px;
+      }
+      .btn.danger {
+        margin-right: auto;
+        color: var(--label);
+      }
+      .btn.danger:hover {
+        border-color: var(--label);
+      }
+      .btn.primary {
+        background: var(--text);
+        border-color: var(--text);
+        color: var(--panel);
+      }
+
+      #toast {
+        position: fixed;
+        bottom: 16px;
+        left: 50%;
+        z-index: 30;
+        display: none;
+        max-width: min(640px, calc(100vw - 32px));
+        padding: 8px 12px;
+        background: var(--text);
+        border-radius: 8px;
+        color: var(--panel);
+        transform: translateX(-50%);
+      }
+      #toast.show {
+        display: block;
+      }
+      #toast.err {
+        background: var(--label);
+        color: #fff;
+      }
     </style>
   </head>
   <body>
@@ -575,9 +748,10 @@
     </header>
 
     <div class="bar" id="summary">
-      <div class="score">
-        <strong id="pct">–</strong><span class="dim">agreement</span>
-      </div>
+      <button class="score" id="score" aria-pressed="false">
+        <strong id="pct">–</strong
+        ><span class="dim" id="scoreName">agreement</span>
+      </button>
       <div id="chips"></div>
       <span class="grow"></span>
       <button class="btn" id="prev" title="Previous difference">
@@ -589,7 +763,39 @@
       <button class="icon-btn" id="zout" title="Zoom out (−)">−</button>
       <button class="icon-btn" id="zin" title="Zoom in (+)">+</button>
       <button class="btn" id="fit" title="Fit annotations (0)">Fit</button>
-      <button class="btn" id="export">Export CSV</button>
+      <button
+        class="icon-btn"
+        id="undo"
+        title="Undo edit (⌘Z / Ctrl+Z)"
+        disabled
+      >
+        ↶
+      </button>
+      <button
+        class="icon-btn"
+        id="redo"
+        title="Redo edit (⇧⌘Z / Ctrl+Shift+Z)"
+        disabled
+      >
+        ↷
+      </button>
+      <div class="menu-wrap">
+        <button
+          class="btn"
+          id="export"
+          aria-haspopup="menu"
+          aria-expanded="false"
+        >
+          Export ▾
+        </button>
+        <div id="exportMenu" role="menu" hidden>
+          <button role="menuitem" data-x="diff">
+            Differences (current view)
+          </button>
+          <button role="menuitem" data-x="A">Rater A CSV</button>
+          <button role="menuitem" data-x="B">Rater B CSV</button>
+        </div>
+      </div>
     </div>
 
     <main>
@@ -644,6 +850,34 @@
       <button class="btn" id="demo">Load sample data</button>
     </div>
     <div id="tip"></div>
+    <form id="editor" hidden>
+      <div class="ed-head"><b id="edSide"></b><span id="edFile"></span></div>
+      <div class="ed-list" id="edList"></div>
+      <label class="ed-row">Category<select id="edC"></select></label>
+      <label class="ed-row">Subcategory<select id="edS"></select></label>
+      <label class="ed-row">Label<select id="edL"></select></label>
+      <label class="ed-row"
+        >Start frame<input id="edStart" type="number" step="1"
+      /></label>
+      <label class="ed-row"
+        >End frame<input id="edEnd" type="number" step="1"
+      /></label>
+      <div class="dim" id="edSpan"></div>
+      <div id="edErr"></div>
+      <div class="ed-foot">
+        <button
+          type="button"
+          class="btn danger"
+          id="edDelete"
+          title="Delete this annotation (undo with ⌘Z / Ctrl+Z)"
+        >
+          Delete
+        </button>
+        <button type="button" class="btn" id="edCancel">Cancel</button>
+        <button type="submit" class="btn primary" id="edApply">Apply</button>
+      </div>
+    </form>
+    <div id="toast" role="status"></div>
     <input id="file" type="file" accept=".csv,text/csv" hidden />
 
     <script>
@@ -663,7 +897,10 @@
         category: 'Annotation_Category',
         subcategory: 'Annotation_Subcategory',
         label: 'Annotation_Label',
+        notes: 'Annotation_Notes',
       }
+      const LEVEL_KEY = { category: 'c', subcategory: 's', label: 'l' }
+      const levelValue = (t, level) => t[LEVEL_KEY[level]] || NONE
 
       function parseQuotedRecord(rec) {
         const out = []
@@ -692,14 +929,86 @@
         return n % 2 === 1
       }
 
+      const fieldsOf = rec =>
+        rec.indexOf('"') < 0 ? rec.split(',') : parseQuotedRecord(rec)
+
+      /** One field without splitting the whole record. */
+      function fieldAt(rec, i) {
+        if (rec.indexOf('"') >= 0) return parseQuotedRecord(rec)[i]
+        let start = 0
+        for (let k = 0; k < i; k++) {
+          start = rec.indexOf(',', start) + 1
+          if (!start) return undefined
+        }
+        const end = rec.indexOf(',', start)
+        return rec.slice(start, end < 0 ? rec.length : end)
+      }
+
+      /** Offsets [start, end) of every field in the raw record, quotes included. */
+      function fieldSpans(rec) {
+        const spans = []
+        let start = 0
+        let quoted = false
+        for (let i = 0; i < rec.length; i++) {
+          const ch = rec[i]
+          if (ch === '"') quoted = !quoted
+          else if (ch === ',' && !quoted) {
+            spans.push(start, i)
+            start = i + 1
+          }
+        }
+        spans.push(start, rec.length)
+        return spans
+      }
+
+      function columnIndex(header) {
+        const names = header.map(h => h.replace(/^﻿/, '').trim())
+        const idx = {}
+        for (const k in COLUMNS) idx[k] = names.indexOf(COLUMNS[k])
+        return { idx, names }
+      }
+
+      /**
+       * Splits streamed text into records: `onRecord(text, newline)` gets each
+       * record without its "\n" (a "\r" stays), and whether one followed.
+       */
+      function createRecordSplitter(onRecord) {
+        let carry = ''
+        return {
+          push(chunk) {
+            const buf = carry + chunk
+            let start = 0
+            let from = 0
+            for (;;) {
+              const nl = buf.indexOf('\n', from)
+              if (nl < 0) break
+              const rec = buf.slice(start, nl)
+              // A newline inside an open quote belongs to the field.
+              if (rec.indexOf('"') >= 0 && oddQuotes(rec)) {
+                from = nl + 1
+                continue
+              }
+              onRecord(rec, true)
+              start = from = nl + 1
+            }
+            carry = buf.slice(start)
+          },
+          finish() {
+            if (carry) onRecord(carry, false)
+            carry = ''
+          },
+        }
+      }
+
       /**
        * Streaming reader for the app's Fused Data / Annotations Only CSV. Keeps
        * only rows that carry an annotation; `row` is the row's position in the
        * file, so runs are rebuilt from adjacent rows whatever the frame step.
+       * `frames` holds every data row's frame, annotated or not.
        */
       function createCsvReader() {
-        let carry = ''
         let idx = null
+        const frames = []
         const out = {
           rows: [],
           rowCount: 0,
@@ -716,12 +1025,11 @@
         function handle(rec) {
           if (rec.endsWith('\r')) rec = rec.slice(0, -1)
           if (!rec.trim()) return
-          const f =
-            rec.indexOf('"') < 0 ? rec.split(',') : parseQuotedRecord(rec)
+          const f = fieldsOf(rec)
           if (!idx) {
-            const names = f.map(h => h.replace(/^﻿/, '').trim())
-            idx = {}
-            for (const k in COLUMNS) idx[k] = names.indexOf(COLUMNS[k])
+            const header = columnIndex(f)
+            const names = header.names
+            idx = header.idx
             out.has = {
               category: idx.category >= 0,
               subcategory: idx.subcategory >= 0,
@@ -743,6 +1051,7 @@
           const frame = Number.parseInt(f[idx.frame], 10)
           if (!Number.isFinite(frame)) return
           const row = out.rowCount++
+          frames.push(frame)
           const ts = idx.time >= 0 ? Number.parseFloat(f[idx.time]) : NaN
           if (row === 0) {
             out.firstFrame = frame
@@ -755,32 +1064,25 @@
           const c = idx.category >= 0 ? f[idx.category] || '' : ''
           const s = idx.subcategory >= 0 ? f[idx.subcategory] || '' : ''
           const l = idx.label >= 0 ? f[idx.label] || '' : ''
-          if ((c + s + l).trim()) out.rows.push({ frame, row, c, s, l })
+          const n = idx.notes >= 0 ? f[idx.notes] || '' : ''
+          if ((c + s + l).trim()) out.rows.push({ frame, row, c, s, l, n })
         }
 
+        const splitter = createRecordSplitter(handle)
         return {
-          push(chunk) {
-            const buf = carry + chunk
-            let start = 0
-            let from = 0
-            for (;;) {
-              const nl = buf.indexOf('\n', from)
-              if (nl < 0) break
-              const rec = buf.slice(start, nl)
-              // A newline inside an open quote belongs to the field.
-              if (rec.indexOf('"') >= 0 && oddQuotes(rec)) {
-                from = nl + 1
-                continue
-              }
-              handle(rec)
-              start = from = nl + 1
-            }
-            carry = buf.slice(start)
-          },
+          push: splitter.push,
           finish() {
-            if (carry) handle(carry)
-            carry = ''
+            splitter.finish()
             if (!idx) throw new Error('empty file')
+            out.frames = Int32Array.from(frames)
+            out.sorted = frames.every((f, i) => !i || frames[i - 1] <= f)
+            out.frameSet = new Set(frames)
+            // Reliability keys rows by frame, so a repeated frame keeps its last row.
+            out.lastRow = null
+            if (out.frameSet.size < frames.length) {
+              out.lastRow = new Map()
+              frames.forEach((f, i) => out.lastRow.set(f, i))
+            }
             return out
           },
         }
@@ -794,8 +1096,7 @@
        * is a value present on adjacent rows; `end` is exclusive.
        */
       function buildSegments(rows, level) {
-        const key =
-          level === 'category' ? 'c' : level === 'subcategory' ? 's' : 'l'
+        const key = LEVEL_KEY[level]
         const open = new Map()
         const out = []
         for (const r of rows) {
@@ -824,6 +1125,7 @@
                 value,
                 start: r.frame,
                 end: r.frame + 1,
+                firstRow: r.row,
                 lastRow: r.row,
                 paths: new Set([path]),
                 ev: null,
@@ -834,6 +1136,297 @@
           }
         }
         return out.sort((a, b) => a.start - b.start || a.end - b.end)
+      }
+
+      const tagKey = t => `${t.c}\u0000${t.s}\u0000${t.l}`
+      const byPosition = (a, b) => a.r0 - b.r0 || a.r1 - b.r1 || a.id - b.id
+
+      /**
+       * The annotations behind the rows: a run of one category › subcategory ›
+       * label on adjacent rows, rows [r0, r1). Simultaneous annotations zip by
+       * position, as in buildSegments. Notes may contain ";", so an annotation
+       * takes its notes from a row it has alone, or whose cell splits into one
+       * part per annotation.
+       */
+      function instancesFromRows(rows) {
+        const open = new Map()
+        const out = []
+        for (const r of rows) {
+          const cs = splitCell(r.c)
+          const ss = splitCell(r.s)
+          const ls = splitCell(r.l)
+          const n = Math.max(cs.length, ss.length, ls.length)
+          const notes = n === 1 ? [r.n] : r.n.split('; ')
+          const seen = new Set()
+          for (let i = 0; i < n; i++) {
+            const t = { c: cs[i] || '', s: ss[i] || '', l: ls[i] || '' }
+            if (!t.c && !t.s && !t.l) continue
+            const key = tagKey(t)
+            if (seen.has(key)) continue
+            seen.add(key)
+            let inst = open.get(key)
+            if (inst && inst.r1 === r.row) inst.r1 = r.row + 1
+            else {
+              inst = {
+                id: out.length,
+                ...t,
+                r0: r.row,
+                r1: r.row + 1,
+                notes: null,
+                orig: null,
+              }
+              open.set(key, inst)
+              out.push(inst)
+            }
+            if (inst.notes == null && notes.length === n) inst.notes = notes[i]
+          }
+        }
+        return out
+      }
+
+      /**
+       * Rows as the app's export writes them: simultaneous annotations ordered
+       * by start, end, then file order, "; "-joined in every column.
+       */
+      function rowsFromInstances(instances, frames) {
+        const at = new Map()
+        for (const inst of [...instances].sort(byPosition))
+          for (let r = inst.r0; r < inst.r1; r++) {
+            const list = at.get(r)
+            if (list) list.push(inst)
+            else at.set(r, [inst])
+          }
+        return [...at.keys()]
+          .sort((a, b) => a - b)
+          .map(row => {
+            const list = at.get(row)
+            const col = k => list.map(i => i[k] ?? '').join('; ')
+            const [c, s, l, n] = ['c', 's', 'l', 'notes'].map(col)
+            return { frame: frames[row], row, c, s, l, n }
+          })
+      }
+
+      const isEdited = i =>
+        !!i.orig &&
+        (i.c !== i.orig.c ||
+          i.s !== i.orig.s ||
+          i.l !== i.orig.l ||
+          i.r0 !== i.orig.r0 ||
+          i.r1 !== i.orig.r1)
+
+      /** What an edit may choose: every category, the subcategories seen under it, every label. */
+      function tagChoices(...lists) {
+        const categories = new Set()
+        const subcategories = new Map()
+        const labels = new Set()
+        for (const list of lists)
+          for (const t of list) {
+            categories.add(t.c)
+            if (!subcategories.has(t.c)) subcategories.set(t.c, new Set())
+            subcategories.get(t.c).add(t.s)
+            labels.add(t.l)
+          }
+        const sorted = set => [...set].sort((a, b) => a.localeCompare(b))
+        return {
+          categories: sorted(categories),
+          subcategories: new Map(
+            [...subcategories].map(([c, s]) => [c, sorted(s)])
+          ),
+          labels: sorted(labels),
+        }
+      }
+
+      function firstRowFrom(frames, f) {
+        let lo = 0
+        let hi = frames.length
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1
+          if (frames[mid] < f) lo = mid + 1
+          else hi = mid
+        }
+        return lo
+      }
+      const firstRowAfter = (frames, f) => firstRowFrom(frames, f + 1)
+
+      /**
+       * Checks a tag against the choices and snaps `start`/`end` (frames, end
+       * inclusive) to the file's rows, which `frames` must hold sorted.
+       * Returns rows [r0, r1); throws on anything invalid.
+       */
+      function rowsForChange(frames, change, choices) {
+        const { c, s, l, start, end } = change
+        if (!choices.categories.includes(c))
+          throw new Error(`Category “${c}” is in neither file.`)
+        if (!(choices.subcategories.get(c) || []).includes(s))
+          throw new Error(`Subcategory “${s}” never occurs under “${c}”.`)
+        if (!choices.labels.includes(l))
+          throw new Error(`Label “${l}” is in neither file.`)
+        if (!Number.isInteger(start) || !Number.isInteger(end))
+          throw new Error('Frames must be whole numbers.')
+        if (start > end) throw new Error('The start frame is after the end.')
+        const r0 = firstRowFrom(frames, start)
+        const r1 = firstRowAfter(frames, end)
+        if (r0 >= r1) throw new Error('The file has no rows in that range.')
+        return [r0, r1]
+      }
+
+      /**
+       * Folds every annotation of `inst`'s tag that overlaps or touches it
+       * into it, since the file could not tell them apart.
+       */
+      function mergeSameTag(inst, others) {
+        const key = tagKey(inst)
+        let rest = others
+        for (let merged = true; merged; ) {
+          merged = false
+          rest = rest.filter(o => {
+            if (tagKey(o) !== key || o.r0 > inst.r1 || o.r1 < inst.r0)
+              return true
+            inst = {
+              ...inst,
+              r0: Math.min(inst.r0, o.r0),
+              r1: Math.max(inst.r1, o.r1),
+              notes: inst.notes ?? o.notes,
+              // Merged, not deleted: see changeCounts.
+              absorbed: [...(inst.absorbed || []), o.id, ...(o.absorbed || [])],
+            }
+            merged = true
+            return false
+          })
+        }
+        return { instances: [...rest, inst].sort(byPosition), inst }
+      }
+
+      /**
+       * Retag and/or move one annotation, merging it with any annotation of
+       * the same tag it then overlaps or touches. Like an addition, it may not
+       * share a row with another tag. Returns null when nothing changes;
+       * throws on an invalid edit.
+       */
+      function applyEdit(instances, frames, id, change, choices) {
+        const old = instances.find(i => i.id === id)
+        if (!old) throw new Error('That annotation is no longer there.')
+        const [r0, r1] = rowsForChange(frames, change, choices)
+        const { c, s, l } = change
+        if (
+          c === old.c &&
+          s === old.s &&
+          l === old.l &&
+          r0 === old.r0 &&
+          r1 === old.r1
+        )
+          return null
+        const others = instances.filter(i => i !== old)
+        refuseOverlap(others, { c, s, l, r0, r1 })
+        const orig = old.orig || {
+          c: old.c,
+          s: old.s,
+          l: old.l,
+          r0: old.r0,
+          r1: old.r1,
+        }
+        return mergeSameTag({ ...old, c, s, l, r0, r1, orig }, others)
+      }
+
+      /** Annotations of another tag sharing a row with `t`'s rows [r0, r1). */
+      function overlapping(instances, t) {
+        const key = tagKey(t)
+        return instances.filter(
+          i => tagKey(i) !== key && i.r0 < t.r1 && t.r0 < i.r1
+        )
+      }
+
+      /** One rater's phases do not run at once: refuse a range that would. */
+      function refuseOverlap(instances, t) {
+        const clash = overlapping(instances, t)
+        if (clash.length)
+          throw new Error(
+            `It overlaps ${clash.map(i => [i.c, i.s, i.l].filter(Boolean).join(' › ')).join(', ')}.`
+          )
+      }
+
+      /**
+       * Adds one annotation with id `id`; a range overlapping another tag is
+       * refused, the same tag merges.
+       */
+      function addInstance(instances, frames, change, choices, id) {
+        const [r0, r1] = rowsForChange(frames, change, choices)
+        const { c, s, l } = change
+        const inst = {
+          id,
+          c,
+          s,
+          l,
+          r0,
+          r1,
+          notes: null,
+          orig: null,
+          added: true,
+        }
+        refuseOverlap(instances, inst)
+        return mergeSameTag(inst, instances)
+      }
+
+      /**
+       * What a new annotation starts as, from a right-click at `frame` (or a
+       * Shift-drag over `range`) on the row of `value`: the tag of the other
+       * rater's annotation of that value at `frame` and, on a right-click, its
+       * frames; otherwise the row's value alone over `span` frames from
+       * `frame`, or over the range. Unknown parts of the tag are null.
+       */
+      function draftFor({
+        other,
+        otherFrames,
+        value,
+        level,
+        frame,
+        range,
+        span,
+        choices,
+      }) {
+        const hit = other.find(
+          i =>
+            levelValue(i, level) === value &&
+            otherFrames[i.r0] <= frame &&
+            frame <= otherFrames[i.r1 - 1]
+        )
+        let tag = { c: null, s: null, l: null }
+        if (hit) tag = { c: hit.c, s: hit.s, l: hit.l }
+        else if (value !== NONE && level === 'category') tag.c = value
+        else if (value !== NONE && level === 'label') tag.l = value
+        else if (value !== NONE) {
+          const under = choices.categories.filter(c =>
+            (choices.subcategories.get(c) || []).includes(value)
+          )
+          if (under.length === 1) tag = { ...tag, c: under[0], s: value }
+        }
+        const [start, end] =
+          range ||
+          (hit
+            ? [otherFrames[hit.r0], otherFrames[hit.r1 - 1]]
+            : [frame, frame + span - 1])
+        return { ...tag, start, end, copied: !!hit }
+      }
+
+      /** Removes one annotation; its rows keep any other annotation they carry. */
+      function deleteInstance(instances, id) {
+        const old = instances.find(i => i.id === id)
+        if (!old) throw new Error('That annotation is no longer there.')
+        return instances.filter(i => i !== old)
+      }
+
+      /** Annotations changed, added and deleted since the file was read. */
+      function changeCounts(base, current) {
+        const present = new Set()
+        for (const i of current) {
+          present.add(i.id)
+          for (const id of i.absorbed || []) present.add(id)
+        }
+        return {
+          edited: current.filter(i => !i.added && isEdited(i)).length,
+          added: current.filter(i => i.added).length,
+          deleted: base.filter(i => !present.has(i.id)).length,
+        }
       }
 
       function overlapOf(a, b) {
@@ -989,6 +1582,179 @@
         }
         return lines.join('\n') + '\n'
       }
+
+      function unionSize(a, b) {
+        let n = a.size
+        for (const f of b) if (!a.has(f)) n++
+        return n
+      }
+
+      /**
+       * Each frame's values in one column as Reliability reads them: split on
+       * ";", trimmed, empty ones and duplicates dropped, sorted. A frame with
+       * no value is left out; a repeated frame keeps its last row.
+       */
+      function frameValues(rows, lastRow, level) {
+        const k = LEVEL_KEY[level]
+        const out = new Map()
+        for (const r of rows) {
+          if (lastRow && lastRow.get(r.frame) !== r.row) continue
+          const vs = [...new Set(splitCell(r[k]).filter(Boolean))].sort()
+          if (vs.length) out.set(r.frame, vs)
+        }
+        return out
+      }
+
+      const kappaFrom = (po, pe) =>
+        1 - pe < 1e-9 ? (po > 1 - 1e-9 ? 1 : 0) : (po - pe) / (1 - pe)
+
+      /**
+       * Cohen's κ over `n` frames, computed as Reliability's calculateKappa
+       * (src/features/analysis/utils/kappa.ts): a frame's category is its whole
+       * value set, and a frame neither map holds is "No Annotation" on both
+       * sides. `perValue` is each value's binary κ, present or absent per frame.
+       */
+      function cohenKappa(mapA, mapB, n) {
+        const NO = '[]'
+        const rows = new Map()
+        const cols = new Map()
+        const bin = new Map()
+        const add = (m, k, d) => m.set(k, (m.get(k) || 0) + d)
+        const binOf = v => bin.get(v) || bin.set(v, [0, 0, 0]).get(v)
+        let agree = 0
+        let seen = 0
+        const visit = (va, vb) => {
+          const ka = va ? JSON.stringify(va) : NO
+          const kb = vb ? JSON.stringify(vb) : NO
+          if (ka === kb) agree++
+          add(rows, ka, 1)
+          add(cols, kb, 1)
+          seen++
+          for (const v of va || []) binOf(v)[vb && vb.includes(v) ? 0 : 1]++
+          for (const v of vb || []) if (!va || !va.includes(v)) binOf(v)[2]++
+        }
+        for (const [f, va] of mapA) visit(va, mapB.get(f))
+        for (const [f, vb] of mapB) if (!mapA.has(f)) visit(null, vb)
+        if (!n) return { kappa: 0, po: 0, pe: 0, n: 0, perValue: new Map() }
+        const background = n - seen
+        agree += background
+        add(rows, NO, background)
+        add(cols, NO, background)
+        let sumPe = 0
+        for (const [k, c] of rows) sumPe += c * (cols.get(k) || 0)
+        const po = agree / n
+        const pe = sumPe / (n * n)
+        const perValue = new Map()
+        for (const [v, [n11, n12, n21]] of bin) {
+          const n22 = n - n11 - n12 - n21
+          perValue.set(
+            v,
+            kappaFrom(
+              (n11 + n22) / n,
+              ((n11 + n12) * (n11 + n21) + (n21 + n22) * (n12 + n22)) / (n * n)
+            )
+          )
+        }
+        return { kappa: kappaFrom(po, pe), po, pe, n, perValue }
+      }
+
+      /**
+       * Data rows whose annotation cells must be rewritten: only rows an edit
+       * touched, and only where the cells really differ, so every other row is
+       * written back byte for byte.
+       */
+      function rowChanges(base, current, baseRows, currentRows) {
+        const changes = new Map()
+        if (base === current) return changes
+        const kept = new Set(current)
+        const was = new Set(base)
+        const touched = new Set()
+        const touch = i => {
+          for (let r = i.r0; r < i.r1; r++) touched.add(r)
+        }
+        for (const i of base) if (!kept.has(i)) touch(i)
+        for (const i of current) if (!was.has(i)) touch(i)
+        const before = new Map(baseRows.map(r => [r.row, r]))
+        const after = new Map(currentRows.map(r => [r.row, r]))
+        const norm = v => (v ? splitCell(v).join(';') : '')
+        for (const row of touched) {
+          const a = before.get(row)
+          const b = after.get(row)
+          if (['c', 's', 'l'].every(k => norm(a?.[k]) === norm(b?.[k])))
+            continue
+          changes.set(row, {
+            c: b ? b.c : '',
+            s: b ? b.s : '',
+            l: b ? b.l : '',
+            n: b ? b.n : '',
+          })
+        }
+        return changes
+      }
+
+      /**
+       * Writes a loaded file back with `changes` (data row → annotation cells)
+       * applied. Rows are counted as createCsvReader counts them; the header,
+       * every other column, quoting, line endings and a BOM are copied as-is.
+       * `frames` is the loaded file's Frame column: the text must carry the
+       * same frames row for row, or `changes` would land on the wrong rows.
+       */
+      function createCsvRewriter(changes, frames) {
+        const mismatch = () =>
+          new Error('the file no longer matches the one loaded')
+        const parts = []
+        let buf = ''
+        let idx = null
+        let row = 0
+        const emit = s => {
+          buf += s
+          if (buf.length > 1 << 20) {
+            parts.push(buf)
+            buf = ''
+          }
+        }
+        const splitter = createRecordSplitter((rec, newline) => {
+          const eol = newline ? '\n' : ''
+          const body = rec.endsWith('\r') ? rec.slice(0, -1) : rec
+          if (!body.trim()) return emit(rec + eol)
+          if (!idx) {
+            idx = columnIndex(fieldsOf(body)).idx
+            return emit(rec + eol)
+          }
+          const frame = Number.parseInt(fieldAt(body, idx.frame), 10)
+          if (!Number.isFinite(frame)) return emit(rec + eol)
+          if (frame !== frames[row]) throw mismatch()
+          const cells = changes.get(row++)
+          if (!cells) return emit(rec + eol)
+          const put = [
+            [idx.category, cells.c],
+            [idx.subcategory, cells.s],
+            [idx.label, cells.l],
+            [idx.notes, cells.n],
+          ]
+            .filter(([col]) => col >= 0)
+            .sort((a, b) => a[0] - b[0])
+          const spans = fieldSpans(body)
+          let out = ''
+          let at = 0
+          for (const [col, text] of put) {
+            if (2 * col + 1 >= spans.length) continue
+            out += body.slice(at, spans[2 * col]) + csvCell(text)
+            at = spans[2 * col + 1]
+          }
+          emit(out + body.slice(at) + rec.slice(body.length) + eol)
+        })
+        return {
+          push: splitter.push,
+          finish() {
+            splitter.finish()
+            if (row !== frames.length) throw mismatch()
+            if (buf) parts.push(buf)
+            buf = ''
+            return parts
+          },
+        }
+      }
       /* CORE-END */
 
       // ───────────────────────────── state ─────────────────────────────
@@ -1033,8 +1799,36 @@
         hover: null,
         hoverX: null,
         time: null,
+        metric: 'agreement', // or 'kappa'
+        union: 0, // frames in either file
+        kappa: null,
+        edit: null, // the open editor
+        pick: null, // a Shift-drag range being picked
+        history: { undo: [], redo: [] },
       }
       const ready = () => !!(S.files.A && S.files.B)
+      const sideOf = f => (S.files.A === f ? 'A' : 'B')
+      const unsaved = f => !!f && f.inst !== f.saved
+
+      /**
+       * A loaded file: `base` holds its annotations as read, `inst` as edited
+       * (the same array until the first edit), `saved` as last exported.
+       */
+      function fileState(name, data, source) {
+        const base = instancesFromRows(data.rows)
+        const f = { name, data, source, base, inst: base, saved: base }
+        // Ids for added annotations; never reused, even after an undo.
+        f.nextId = base.length
+        f.rows = data.rows
+        f.cache = {}
+        return f
+      }
+
+      function forget(f) {
+        if (!f) return
+        for (const k of ['undo', 'redo'])
+          S.history[k] = S.history[k].filter(h => h.file !== f)
+      }
 
       // ───────────────────────────── loading ─────────────────────────────
       async function readFile(file, onProgress) {
@@ -1062,20 +1856,37 @@
         const f = S.files[side]
         el.classList.toggle('loaded', !!f)
         el.querySelector('.fn').textContent = f ? f.name : 'Drop CSV'
+        const n = f ? changeCounts(f.base, f.inst) : {}
         el.querySelector('.meta').textContent =
-          text ?? (f ? `${f.data.rowCount.toLocaleString()} rows` : '')
+          text ??
+          (f
+            ? `${f.data.rowCount.toLocaleString()} rows${n.edited ? ` · ${n.edited} edited` : ''}${n.added ? ` · ${n.added} added` : ''}${n.deleted ? ` · ${n.deleted} deleted` : ''}`
+            : '')
+      }
+
+      /** Asks before an action drops edits that were never exported. */
+      function mayDiscard(...files) {
+        const lost = files.filter(unsaved)
+        return (
+          !lost.length ||
+          confirm(
+            `Discard the edits to ${lost.map(f => f.name).join(' and ')} that were not exported?`
+          )
+        )
       }
 
       async function load(side, file) {
+        if (!mayDiscard(S.files[side])) return
         $('err').textContent = ''
         const el = slotEl(side)
         el.querySelector('.fn').textContent = file.name
+        forget(S.files[side])
         try {
           const data = await readFile(file, p => {
             el.querySelector('.meta').textContent = `${Math.round(p * 100)}%`
           })
           if (!data.rowCount) throw new Error('no data rows')
-          S.files[side] = { name: file.name, data, cache: {} }
+          S.files[side] = fileState(file.name, data, file)
         } catch (e) {
           S.files[side] = null
           $('err').textContent = `${file.name}: ${e.message}`
@@ -1087,7 +1898,9 @@
       function loadText(side, name, text) {
         const reader = createCsvReader()
         reader.push(text)
-        S.files[side] = { name, data: reader.finish(), cache: {} }
+        forget(S.files[side])
+        const source = new Blob([text], { type: 'text/csv' })
+        S.files[side] = fileState(name, reader.finish(), source)
         paintSlot(side)
       }
 
@@ -1095,6 +1908,8 @@
       function start() {
         const { A, B } = S.files
         document.body.classList.remove('ready')
+        closeEditor()
+        S.kappa = null
         if (!A || !B) return
         if (A.data.clock !== B.data.clock) {
           const kind = f =>
@@ -1122,6 +1937,7 @@
         S.time = timeModel(A.data) || timeModel(B.data)
         if (!S.time) S.unit = 'frames'
         $('unit').querySelector('[data-v="time"]').disabled = !S.time
+        S.union = unionSize(A.data.frameSet, B.data.frameSet)
         S.sel = null
         S.selected = null
         document.body.classList.add('ready')
@@ -1147,12 +1963,44 @@
       // ───────────────────────────── compute ─────────────────────────────
       function segmentsOf(side) {
         const f = S.files[side]
-        return (f.cache[S.level] ||= buildSegments(f.data.rows, S.level))
+        const segs = (f.cache[S.level] ||= buildSegments(f.rows, S.level))
+        // Segments carry their side and the edited annotations inside them.
+        for (const s of segs) {
+          s.side = side
+          s.edits = null
+        }
+        for (const i of f.inst) {
+          if (!i.added && !isEdited(i)) continue
+          const v = levelValue(i, S.level)
+          for (const s of segs)
+            if (s.value === v && s.firstRow <= i.r0 && i.r0 <= s.lastRow)
+              (s.edits ||= []).push(i)
+        }
+        return segs
+      }
+
+      /** Cohen's κ at the current level; edits replace `rows`, so it is cached by them. */
+      function kappaNow() {
+        const { A, B } = S.files
+        const k = S.kappa
+        if (k && k.level === S.level && k.a === A.rows && k.b === B.rows)
+          return k
+        return (S.kappa = {
+          level: S.level,
+          a: A.rows,
+          b: B.rows,
+          ...cohenKappa(
+            frameValues(A.rows, A.data.lastRow, S.level),
+            frameValues(B.rows, B.data.lastRow, S.level),
+            S.union
+          ),
+        })
       }
 
       function recompute() {
         if (!ready()) return
         S.segs = { A: segmentsOf('A'), B: segmentsOf('B') }
+        kappaNow()
         const keep = S.selected && { ...S.selected }
         S.events = compare(S.segs.A, S.segs.B, S.tol, S.thr)
         S.stats = valueStats(S.events)
@@ -1176,12 +2024,69 @@
       const eventOn = ev =>
         (ev.a && valueOn(ev.a.value)) || (ev.b && valueOn(ev.b.value))
 
+      const valueKappa = v => S.kappa.perValue.get(v) ?? null
+      /** κ to `digits` places, without a "-0.00" for a value that rounds to zero. */
+      const fmtKappa = (k, digits) => {
+        const s = k.toFixed(digits)
+        return Number(s) === 0 ? (0).toFixed(digits) : s
+      }
+
+      /** Landis & Koch, as the app's Reliability dialog words it. */
+      const kappaWord = k =>
+        k < 0
+          ? 'poor'
+          : k <= 0.2
+            ? 'slight'
+            : k <= 0.4
+              ? 'fair'
+              : k <= 0.6
+                ? 'moderate'
+                : k <= 0.8
+                  ? 'substantial'
+                  : 'almost perfect'
+
+      function paintScore(totals) {
+        const kappa = S.metric === 'kappa'
+        const k = S.kappa
+        const column = COLUMNS[S.level]
+        $('score').setAttribute('aria-pressed', kappa)
+        if (kappa) {
+          $('pct').textContent = k.n ? `κ ${fmtKappa(k.kappa, 3)}` : '–'
+          $('scoreName').textContent = k.n
+            ? `${kappaWord(k.kappa)} · Po ${(100 * k.po).toFixed(1)}%`
+            : 'κ'
+          $('score').title =
+            `Cohen's κ on ${column}, frame by frame over ${k.n.toLocaleString()} frames — the same number as Reliability in the app. Ignores ±frames, overlap and filters. Click for matched-segment agreement.`
+        } else {
+          $('pct').textContent = totals.total
+            ? `${Math.round((100 * totals.agree) / totals.total)}%`
+            : '–'
+          $('scoreName').textContent = 'agreement'
+          $('score').title =
+            "Share of matched segments that agree within ±frames and the overlap threshold. Click for Cohen's κ."
+        }
+        $('sort').querySelector('[value="worst"]').textContent = kappa
+          ? 'Lowest κ'
+          : 'Lowest agreement'
+      }
+
       /** Re-derive everything that depends on filters, then repaint. */
       function refresh() {
         const order = {
-          worst: (a, b) =>
-            a[1].agree / a[1].total - b[1].agree / b[1].total ||
-            b[1].total - a[1].total,
+          worst:
+            S.metric === 'kappa'
+              ? (a, b) => {
+                  const x = valueKappa(a[0])
+                  const y = valueKappa(b[0])
+                  return (
+                    (x == null) - (y == null) ||
+                    (x ?? 0) - (y ?? 0) ||
+                    b[1].total - a[1].total
+                  )
+                }
+              : (a, b) =>
+                  a[1].agree / a[1].total - b[1].agree / b[1].total ||
+                  b[1].total - a[1].total,
           count: (a, b) => b[1].total - a[1].total,
           name: () => 0,
         }[S.sort]
@@ -1204,9 +2109,7 @@
           totals[ev.state]++
           totals.total++
         }
-        $('pct').textContent = totals.total
-          ? `${Math.round((100 * totals.agree) / totals.total)}%`
-          : '–'
+        paintScore(totals)
         $('chips').innerHTML = STATES.map(
           s =>
             `<button class="chip" data-s="${s}" style="--c:var(--${s})" aria-pressed="${S.states.has(s)}"><i></i>${STATE_NAME[s]}<span>${totals[s]}</span></button>`
@@ -1232,8 +2135,11 @@
             const d = typeof a === 'string' ? a.localeCompare(b) : a - b
             return (d || x.start - y.start) * S.sortDir
           })
-        for (const b of ['prev', 'next', 'export'])
-          $(b).disabled = !S.list.length
+        for (const b of ['prev', 'next']) $(b).disabled = !S.list.length
+        $('exportMenu').querySelector('[data-x="diff"]').disabled =
+          !S.list.length
+        $('undo').disabled = !S.history.undo.length
+        $('redo').disabled = !S.history.redo.length
 
         renderValues()
         renderList()
@@ -1253,7 +2159,12 @@
             const bar = STATES.map(s =>
               c[s] ? `<i style="--c:var(--${s});flex:${c[s]}"></i>` : ''
             ).join('')
-            return `<button class="val ${cls}" data-i="${i}" title="${esc(v.value)}"><span class="name">${esc(v.value)}</span><span><span class="pct">${Math.round((100 * c.agree) / c.total)}%</span> <span class="dim">${c.agree}/${c.total}</span></span><span class="stack">${bar}</span></button>`
+            const k = valueKappa(v.value)
+            const score =
+              S.metric === 'kappa'
+                ? `<span class="pct">κ ${k == null ? '–' : fmtKappa(k, 2)}</span> <span class="dim">${c.total}</span>`
+                : `<span class="pct">${Math.round((100 * c.agree) / c.total)}%</span> <span class="dim">${c.agree}/${c.total}</span>`
+            return `<button class="val ${cls}" data-i="${i}" title="${esc(v.value)}"><span class="name">${esc(v.value)}</span><span>${score}</span><span class="stack">${bar}</span></button>`
           })
           .join('')
       }
@@ -1490,9 +2401,34 @@
                 segRect(ctx, x - 1, top - 1, sw + 2, LANE_H + 2)
                 ctx.stroke()
               }
+              if (s.edits) {
+                // Edited: a corner notch, like a changed spreadsheet cell.
+                const n = Math.min(8, sw)
+                ctx.fillStyle = theme.text
+                ctx.beginPath()
+                ctx.moveTo(x + sw - n, top)
+                ctx.lineTo(x + sw, top)
+                ctx.lineTo(x + sw, top + n)
+                ctx.fill()
+              }
             }
           }
           ctx.restore()
+        }
+
+        const pick = S.pick
+        const at = pick ? S.rows.indexOf(pick.lane.row) : -1
+        if (at >= 0) {
+          const top = at * ROW_H - y0 + (pick.lane.side === 'A' ? 7 : 24)
+          const a = xOf(Math.floor(Math.min(pick.lane.frame, pick.f1)), w)
+          const b = xOf(Math.floor(Math.max(pick.lane.frame, pick.f1)) + 1, w)
+          ctx.globalAlpha = 0.2
+          ctx.fillStyle = theme.text
+          ctx.fillRect(a, top, b - a, LANE_H)
+          ctx.globalAlpha = 1
+          ctx.lineWidth = 1
+          ctx.strokeStyle = theme.text
+          ctx.strokeRect(a + 0.5, top + 0.5, b - a - 1, LANE_H - 1)
         }
 
         ctx.fillStyle = theme.border
@@ -1611,9 +2547,9 @@
       }
 
       // ───────────────────────────── interaction ─────────────────────────────
-      function hitTest(x, y) {
-        const canvas = $('tracksCanvas')
-        const w = canvas.clientWidth
+      /** The row and lane (A or B) under a point of the tracks canvas, and its frame. */
+      function laneAt(x, y) {
+        const w = $('tracksCanvas').clientWidth
         if (x < gutter()) return null
         const yy = y + $('tracks').scrollTop
         const row = S.rows[Math.floor(yy / ROW_H)]
@@ -1626,10 +2562,17 @@
               ? 'B'
               : null
         if (!side) return null
-        const f = frameAt(x, w)
+        return { row, side, frame: frameAt(x, w) }
+      }
+
+      function hitTest(x, y) {
+        const lane = laneAt(x, y)
+        if (!lane) return null
+        const w = $('tracksCanvas').clientWidth
+        const f = lane.frame
         const pad = (2 * (S.view.x1 - S.view.x0)) / (w - gutter())
         let best = null
-        for (const s of row[side]) {
+        for (const s of lane.row[lane.side]) {
           if (s.start - pad > f) break
           if (
             f < s.end + pad &&
@@ -1651,15 +2594,332 @@
           s
             ? `<dt>${name}</dt><dd>${esc([...s.paths].slice(0, 3).join(' · '))}<br><span class="dim">${fmtRange(s)} · ${s.end - s.start} f</span></dd>`
             : ''
+        const was = s =>
+          (s?.edits || [])
+            .slice(0, 2)
+            .map(i =>
+              i.added
+                ? `<dt>✚ ${s.side}</dt><dd class="dim">added</dd>`
+                : `<dt>✎ ${s.side}</dt><dd class="dim">was ${esc(pathOf(i.orig))}<br>${fmtRows(S.files[s.side], i.orig)}</dd>`
+            )
+            .join('')
         tip.innerHTML = `${pill(ev.state)}<dl>${line('A', ev.a)}${line('B', ev.b)}${
           ev.iou == null
             ? ''
             : `<dt>Δ</dt><dd>start ${fmtDelta(ev.ds) || 0} · end ${fmtDelta(ev.de) || 0} · IoU ${ev.iou.toFixed(2)}</dd>`
-        }</dl>`
+        }${was(ev.a)}${was(ev.b)}</dl>`
         tip.style.display = 'block'
         const r = tip.getBoundingClientRect()
         tip.style.left = `${Math.min(cx + 14, window.innerWidth - r.width - 8)}px`
         tip.style.top = `${cy + 16 + r.height > window.innerHeight ? cy - r.height - 10 : cy + 16}px`
+      }
+
+      // ───────────────────────────── editing ─────────────────────────────
+      const pathOf = t => [t.c, t.s, t.l].filter(Boolean).join(' › ')
+      /** Inclusive frame range of rows [r0, r1) in one file. */
+      const fmtRows = (f, i) =>
+        `${fmtPos(f.data.frames[i.r0])}–${fmtPos(f.data.frames[i.r1 - 1])}`
+
+      /** The annotations a segment at the current level is made of. */
+      function instancesIn(seg) {
+        return S.files[seg.side].inst.filter(
+          i =>
+            levelValue(i, S.level) === seg.value &&
+            i.r0 <= seg.lastRow &&
+            i.r1 > seg.firstRow
+        )
+      }
+
+      function setOptions(sel, values, current) {
+        const at = values.indexOf(current)
+        sel.innerHTML =
+          (at < 0 ? '<option value="-1" selected>Choose…</option>' : '') +
+          values
+            .map(
+              (v, k) =>
+                `<option value="${k}"${k === at ? ' selected' : ''}>${v ? esc(v) : '(empty)'}</option>`
+            )
+            .join('')
+        S.edit.options[sel.id] = values
+      }
+      const chosen = sel => {
+        const k = Number(sel.value)
+        return k >= 0 ? S.edit.options[sel.id][k] : null
+      }
+
+      /** Right-click on a segment: edit the annotation under the pointer. */
+      function openEditor(seg, frame, cx, cy) {
+        const f = S.files[seg.side]
+        const list = instancesIn(seg)
+        if (!list.length) return
+        const { frames } = f.data
+        const under =
+          list.find(
+            i => frames[i.r0] <= frame && frame < frames[i.r1 - 1] + 1
+          ) || list[0]
+        S.edit = {
+          mode: 'edit',
+          file: f,
+          side: seg.side,
+          id: under.id,
+          choices: tagChoices(S.files.A.inst, S.files.B.inst),
+          options: {},
+        }
+        showTip(null)
+        select(seg.ev, false)
+        $('edSide').textContent = seg.side
+        $('edFile').textContent = f.name
+        $('edDelete').hidden = false
+        $('edApply').textContent = 'Apply'
+        $('edList').hidden = list.length < 2
+        $('edList').innerHTML = list
+          .map(
+            i =>
+              `<label><input type="radio" name="edInst" value="${i.id}"${i === under ? ' checked' : ''} /><span>${esc(pathOf(i))}</span><span class="dim">${fmtRows(f, i)}</span></label>`
+          )
+          .join('')
+        fillEditor()
+        placeEditor(cx, cy)
+      }
+
+      /**
+       * Right-click on an empty lane, or Shift-drag over `range` on one: add
+       * an annotation for that rater, drafted from the other rater's.
+       */
+      function openAdd(lane, range, cx, cy) {
+        const f = S.files[lane.side]
+        const other = S.files[lane.side === 'A' ? 'B' : 'A']
+        const choices = tagChoices(S.files.A.inst, S.files.B.inst)
+        const frame = Math.floor(range ? (range[0] + range[1]) / 2 : lane.frame)
+        const draft = draftFor({
+          other: other.inst,
+          otherFrames: other.data.frames,
+          value: lane.row.value,
+          level: S.level,
+          frame,
+          range,
+          // Three seconds, or 75 frames when the file has no time column.
+          span: Math.max(1, Math.round(3 / (S.time ? S.time.per : 1 / 25))),
+          choices,
+        })
+        S.edit = { mode: 'add', file: f, side: lane.side, choices, options: {} }
+        showTip(null)
+        $('edSide').textContent = lane.side
+        $('edFile').textContent = `New annotation · ${f.name}`
+        $('edList').hidden = true
+        $('edDelete').hidden = true
+        $('edApply').textContent = 'Add'
+        setOptions($('edC'), choices.categories, draft.c)
+        setOptions($('edS'), choices.subcategories.get(draft.c) || [], draft.s)
+        setOptions($('edL'), choices.labels, draft.l)
+        setFrameInputs(f.data.frames, draft.start, draft.end)
+        updateEditor()
+        placeEditor(cx, cy)
+      }
+
+      function setFrameInputs(frames, start, end) {
+        for (const id of ['edStart', 'edEnd']) {
+          $(id).min = frames[0]
+          $(id).max = frames[frames.length - 1]
+        }
+        $('edStart').value = start
+        $('edEnd').value = end
+      }
+
+      function placeEditor(cx, cy) {
+        const ed = $('editor')
+        ed.hidden = false
+        const r = ed.getBoundingClientRect()
+        ed.style.left = `${Math.max(8, Math.min(cx + 8, window.innerWidth - r.width - 8))}px`
+        ed.style.top = `${Math.max(8, cy + 8 + r.height > window.innerHeight ? cy - r.height - 8 : cy + 8)}px`
+        $('edC').focus()
+      }
+
+      function fillEditor() {
+        const E = S.edit
+        const i = E.file.inst.find(x => x.id === E.id)
+        const { frames } = E.file.data
+        E.inst = i
+        setOptions($('edC'), E.choices.categories, i.c)
+        setOptions($('edS'), E.choices.subcategories.get(i.c) || [], i.s)
+        setOptions($('edL'), E.choices.labels, i.l)
+        setFrameInputs(frames, frames[i.r0], frames[i.r1 - 1])
+        updateEditor()
+      }
+
+      function editorChange() {
+        return {
+          c: chosen($('edC')),
+          s: chosen($('edS')),
+          l: chosen($('edL')),
+          start: Number($('edStart').value),
+          end: Number($('edEnd').value),
+        }
+      }
+
+      function updateEditor() {
+        const E = S.edit
+        const i = E.inst
+        const { frames, sorted } = E.file.data
+        const ch = editorChange()
+        const whole = Number.isInteger(ch.start) && Number.isInteger(ch.end)
+        const n = ch.end - ch.start + 1
+        $('edSpan').textContent = !whole
+          ? ''
+          : `${S.time ? `${fmtTime(timeOf(ch.start))}–${fmtTime(timeOf(ch.end))} · ` : ''}${n > 0 ? n : 0} f`
+        const tagged = ch.c != null && ch.s != null && ch.l != null
+        // One rater's phases do not run at once: ask for other frames.
+        let clash = []
+        if (sorted && whole && ch.start <= ch.end) {
+          const r0 = firstRowFrom(frames, ch.start)
+          const r1 = firstRowAfter(frames, ch.end)
+          if (r0 < r1)
+            clash = overlapping(
+              E.file.inst.filter(o => o !== i),
+              { ...ch, r0, r1 }
+            )
+        }
+        $('edErr').textContent = !sorted
+          ? 'The frames in this file are out of order, so it cannot be edited.'
+          : clash.length
+            ? `Overlaps ${clash
+                .slice(0, 3)
+                .map(o => `${pathOf(o)} (${fmtRows(E.file, o)})`)
+                .join(
+                  ', '
+                )}${clash.length > 3 ? ` and ${clash.length - 3} more` : ''}. Change the start or end frame.`
+            : ''
+        const changed =
+          E.mode === 'add' ||
+          ch.c !== i.c ||
+          ch.s !== i.s ||
+          ch.l !== i.l ||
+          ch.start !== frames[i.r0] ||
+          ch.end !== frames[i.r1 - 1]
+        $('edApply').disabled =
+          !sorted || !changed || !whole || !tagged || clash.length > 0
+      }
+
+      function closeEditor() {
+        S.edit = null
+        $('editor').hidden = true
+      }
+
+      function applyEditor() {
+        const E = S.edit
+        let res
+        try {
+          res =
+            E.mode === 'add'
+              ? addInstance(
+                  E.file.inst,
+                  E.file.data.frames,
+                  editorChange(),
+                  E.choices,
+                  E.file.nextId++
+                )
+              : applyEdit(
+                  E.file.inst,
+                  E.file.data.frames,
+                  E.id,
+                  editorChange(),
+                  E.choices
+                )
+        } catch (err) {
+          $('edErr').textContent = err.message
+          return
+        }
+        closeEditor()
+        if (!res) return
+        commit(E.file, res.instances)
+        const v = levelValue(res.inst, S.level)
+        const seg = S.segs[E.side].find(
+          s =>
+            s.value === v &&
+            s.firstRow <= res.inst.r0 &&
+            res.inst.r0 <= s.lastRow
+        )
+        if (seg) select(seg.ev, false)
+      }
+
+      function deleteFromEditor() {
+        const E = S.edit
+        const inst = E.file.inst.find(i => i.id === E.id)
+        let instances
+        try {
+          instances = deleteInstance(E.file.inst, E.id)
+        } catch (err) {
+          $('edErr').textContent = err.message
+          return
+        }
+        closeEditor()
+        commit(E.file, instances)
+        select(null, false)
+        toast(`Deleted ${pathOf(inst)} from ${E.side} — ⌘Z / Ctrl+Z to undo`)
+      }
+
+      /** One undo step: the file's annotations before and after. */
+      function commit(f, instances) {
+        S.history.undo.push({ file: f, before: f.inst, after: instances })
+        S.history.redo = []
+        setInstances(f, instances)
+      }
+
+      function setInstances(f, inst) {
+        f.inst = inst
+        f.rows =
+          inst === f.base ? f.data.rows : rowsFromInstances(inst, f.data.frames)
+        f.cache = {}
+        paintSlot(sideOf(f))
+        recompute()
+      }
+
+      function travel(from, to, pick) {
+        const h = S.history[from].pop()
+        if (!h) return
+        S.history[to].push(h)
+        closeEditor()
+        setInstances(h.file, pick(h))
+      }
+      const undoEdit = () => travel('undo', 'redo', h => h.before)
+      const redoEdit = () => travel('redo', 'undo', h => h.after)
+
+      function bindEditor() {
+        const ed = $('editor')
+        $('edList').addEventListener('change', e => {
+          S.edit.id = Number(e.target.value)
+          fillEditor()
+        })
+        $('edC').addEventListener('change', () => {
+          const c = chosen($('edC'))
+          setOptions(
+            $('edS'),
+            S.edit.choices.subcategories.get(c) || [],
+            chosen($('edS'))
+          )
+          updateEditor()
+        })
+        for (const id of ['edS', 'edL', 'edStart', 'edEnd'])
+          $(id).addEventListener('input', updateEditor)
+        $('edCancel').addEventListener('click', closeEditor)
+        $('edDelete').addEventListener('click', deleteFromEditor)
+        ed.addEventListener('submit', e => {
+          e.preventDefault()
+          if (!$('edApply').disabled) applyEditor()
+        })
+        ed.addEventListener('keydown', e => {
+          if (e.key === 'Escape') {
+            closeEditor()
+            e.preventDefault()
+            e.stopPropagation()
+          } else if (e.key === 'Enter' && e.target.tagName === 'SELECT') {
+            e.preventDefault()
+            ed.requestSubmit()
+          }
+        })
+        document.addEventListener('pointerdown', e => {
+          if (S.edit && !ed.contains(e.target)) closeEditor()
+        })
       }
 
       function bindTimeline() {
@@ -1668,7 +2928,18 @@
         let drag = null
 
         canvas.addEventListener('pointerdown', e => {
+          if (e.button !== 0) return
           canvas.setPointerCapture(e.pointerId)
+          const r = canvas.getBoundingClientRect()
+          const lane =
+            e.shiftKey && laneAt(e.clientX - r.left, e.clientY - r.top)
+          if (lane) {
+            // Shift-drag: pick a range on this lane to add an annotation.
+            S.pick = { lane, x0: e.clientX, f1: lane.frame }
+            canvas.classList.add('pick')
+            showTip(null)
+            return
+          }
           drag = {
             x: e.clientX,
             y: e.clientY,
@@ -1680,6 +2951,15 @@
           const r = canvas.getBoundingClientRect()
           const x = e.clientX - r.left
           const y = e.clientY - r.top
+          if (S.pick) {
+            S.pick.f1 = Math.max(
+              S.extent.x0,
+              Math.min(S.extent.x1 - 1, frameAt(x, r.width))
+            )
+            S.hoverX = x
+            draw()
+            return
+          }
           if (drag) {
             const dx = e.clientX - drag.x
             const dy = e.clientY - drag.y
@@ -1696,11 +2976,33 @@
           S.hover = seg ? seg.ev : null
           S.hoverX = x
           canvas.classList.toggle('hit', !!seg)
-          showTip(seg, e.clientX, e.clientY)
+          showTip(S.edit ? null : seg, e.clientX, e.clientY)
           draw()
+        })
+        canvas.addEventListener('contextmenu', e => {
+          const r = canvas.getBoundingClientRect()
+          const x = e.clientX - r.left
+          const seg = hitTest(x, e.clientY - r.top)
+          const lane = !seg && laneAt(x, e.clientY - r.top)
+          if (!seg && !lane) return
+          e.preventDefault()
+          drag = null
+          if (seg) openEditor(seg, frameAt(x, r.width), e.clientX, e.clientY)
+          else openAdd(lane, null, e.clientX, e.clientY)
         })
         canvas.addEventListener('pointerup', e => {
           const r = canvas.getBoundingClientRect()
+          if (S.pick) {
+            const { lane, x0, f1 } = S.pick
+            S.pick = null
+            canvas.classList.remove('pick')
+            if (Math.abs(e.clientX - x0) >= 4) {
+              const a = Math.floor(Math.min(lane.frame, f1))
+              const b = Math.floor(Math.max(lane.frame, f1))
+              openAdd(lane, [a, b], e.clientX, e.clientY)
+            } else draw()
+            return
+          }
           if (drag && !drag.moved) {
             const seg = hitTest(e.clientX - r.left, e.clientY - r.top)
             select(seg ? seg.ev : null, false)
@@ -1839,14 +3141,30 @@
         $('zin').addEventListener('click', () => zoom(0.6))
         $('zout').addEventListener('click', () => zoom(1 / 0.6))
         $('fit').addEventListener('click', fitView)
-        $('export').addEventListener('click', () => {
-          const csv = differencesCsv(S.list, S.level, S.time ? timeOf : null)
-          const a = document.createElement('a')
-          a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }))
-          a.download = `annotation-differences-${S.level}.csv`
-          a.click()
-          URL.revokeObjectURL(a.href)
+        $('score').addEventListener('click', () => {
+          S.metric = S.metric === 'kappa' ? 'agreement' : 'kappa'
+          refresh()
         })
+        $('undo').addEventListener('click', undoEdit)
+        $('redo').addEventListener('click', redoEdit)
+
+        const menu = $('exportMenu')
+        const setMenu = open => {
+          menu.hidden = !open
+          $('export').setAttribute('aria-expanded', open)
+        }
+        $('export').addEventListener('click', () => setMenu(menu.hidden))
+        menu.addEventListener('click', e => {
+          const x = e.target.closest('button')?.dataset.x
+          if (!x) return
+          setMenu(false)
+          if (x === 'diff') exportDifferences()
+          else exportRater(x)
+        })
+        document.addEventListener('pointerdown', e => {
+          if (!menu.hidden && !e.target.closest('.menu-wrap')) setMenu(false)
+        })
+
         $('swap').addEventListener('click', () => {
           S.files = { A: S.files.B, B: S.files.A }
           paintSlot('A')
@@ -1856,6 +3174,22 @@
         $('demo').addEventListener('click', loadDemo)
 
         window.addEventListener('keydown', e => {
+          if (
+            (e.metaKey || e.ctrlKey) &&
+            !e.altKey &&
+            e.key.toLowerCase() === 'z' &&
+            ready() &&
+            !e.target.matches?.('input, select, textarea')
+          ) {
+            e.shiftKey ? redoEdit() : undoEdit()
+            e.preventDefault()
+            return
+          }
+          if (e.key === 'Escape' && !menu.hidden) {
+            setMenu(false)
+            e.preventDefault()
+            return
+          }
           if (
             e.target.matches?.('input, select') ||
             e.metaKey ||
@@ -1892,6 +3226,78 @@
         $('splitter').addEventListener('pointerup', () => (splitting = false))
 
         syncGroups()
+      }
+
+      // ───────────────────────────── export ─────────────────────────────
+      let toastTimer = 0
+      function toast(text, error = false) {
+        const el = $('toast')
+        el.textContent = text
+        el.classList.toggle('err', error)
+        el.classList.add('show')
+        clearTimeout(toastTimer)
+        toastTimer = setTimeout(
+          () => el.classList.remove('show'),
+          error ? 12000 : 5000
+        )
+      }
+
+      function download(blob, name) {
+        const a = document.createElement('a')
+        a.href = URL.createObjectURL(blob)
+        a.download = name
+        a.click()
+        setTimeout(() => URL.revokeObjectURL(a.href), 60000)
+      }
+
+      function exportDifferences() {
+        const csv = differencesCsv(S.list, S.level, S.time ? timeOf : null)
+        download(
+          new Blob([csv], { type: 'text/csv' }),
+          `annotation-differences-${S.level}.csv`
+        )
+      }
+
+      /**
+       * The loaded file with its edits: read again from disk and copied, with
+       * only the changed rows' annotation cells rewritten.
+       */
+      async function exportRater(side) {
+        const f = S.files[side]
+        const inst = f.inst
+        const changes = rowChanges(f.base, inst, f.data.rows, f.rows)
+        const name = `${f.name.replace(/\.csv$/i, '')}_edited.csv`
+        const writer = createCsvRewriter(changes, f.data.frames)
+        try {
+          const stream = f.source.stream().getReader()
+          // Keep a BOM: the header line is copied as it is.
+          const decoder = new TextDecoder('utf-8', { ignoreBOM: true })
+          let done = 0
+          let shown = -1
+          for (;;) {
+            const { value, done: end } = await stream.read()
+            if (end) break
+            writer.push(decoder.decode(value, { stream: true }))
+            done += value.byteLength
+            const pct = Math.floor((100 * done) / f.source.size)
+            if (pct !== shown) toast(`Exporting ${name} · ${(shown = pct)}%`)
+          }
+          writer.push(decoder.decode())
+          download(new Blob(writer.finish(), { type: 'text/csv' }), name)
+        } catch (err) {
+          toast(
+            `Could not read ${f.name} again (${err.message}) — was it moved or changed? The edits are still here.`,
+            true
+          )
+          return
+        }
+        if (S.files[side] === f) {
+          f.saved = inst
+          paintSlot(side)
+        }
+        toast(
+          `Saved ${name} · ${changes.size.toLocaleString()} row${changes.size === 1 ? '' : 's'} changed`
+        )
       }
 
       function bindFiles() {
@@ -2002,6 +3408,7 @@
       }
 
       function loadDemo() {
+        if (!mayDiscard(S.files.A, S.files.B)) return
         const { a, b } = demoCsv()
         loadText('A', 'sample_rater_A.csv', a)
         loadText('B', 'sample_rater_B.csv', b)
@@ -2013,6 +3420,12 @@
       bindControls()
       bindFiles()
       bindTimeline()
+      bindEditor()
+      window.addEventListener('beforeunload', e => {
+        if (!unsaved(S.files.A) && !unsaved(S.files.B)) return
+        e.preventDefault()
+        e.returnValue = ''
+      })
       matchMedia('(prefers-color-scheme: dark)').addEventListener(
         'change',
         () => {

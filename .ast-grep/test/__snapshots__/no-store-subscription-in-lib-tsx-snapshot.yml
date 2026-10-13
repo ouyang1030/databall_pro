@@ -1,6 +1,13 @@
 id: no-store-subscription-in-lib-tsx
 snapshots:
   ? |
+    const project = useProjectStore(state => state.currentProject)
+  : labels:
+    - source: useProjectStore(state => state.currentProject)
+      style: primary
+      start: 16
+      end: 62
+  ? |
     const store = useUIStore()
   : labels:
     - source: useUIStore()

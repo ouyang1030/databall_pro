@@ -284,26 +284,15 @@ Defined in `src/lib/cross-window-sync.ts`:
 
 ### Async Listener Cleanup Pattern
 
-All cross-window event listeners use a `cancelled` flag pattern to handle the race condition where the component unmounts before the async `listen()` promise resolves:
+Tauri `listen()` returns `Promise<UnlistenFn>`, which can resolve after a component unmounts. In React components, subscribe via `useAsyncListener` (`src/hooks/useAsyncListener.ts`), which encapsulates the `cancelled` flag and shutdown-rejection guard automatically:
 
 ```typescript
-useEffect(() => {
-  let unlisten: (() => void) | null = null
-  let cancelled = false
-  onSomeEvent(payload => {
-    // handle event
-  })
-    .then(fn => {
-      if (cancelled) fn()
-      else unlisten = fn
-    })
-    .catch(() => {})
-  return () => {
-    cancelled = true
-    unlisten?.()
-  }
-}, [])
+useAsyncListener(onSomeEvent, payload => {
+  // handle event
+})
 ```
+
+Only hand-roll `let cancelled = false` + `let unlisten` when combining a listener with imperative setup inside a non-component module or complex multi-resource effect.
 
 ## Data Architecture
 
@@ -458,12 +447,12 @@ See [static-analysis.md](./static-analysis.md) for all tools included.
 | Skipping input validation       | Security vulnerabilities            | Always validate in Rust       |
 | Magic/implicit patterns         | Hard for AI and humans to follow    | Prefer explicit, clear code   |
 | Sharing Zustand across windows  | JS contexts are isolated            | Use cross-window events       |
-| Missing cancelled flag          | Race condition in async listeners   | Use cancelled flag pattern    |
+| Uncleaned async listeners       | Race condition on early unmount     | Use `useAsyncListener` hook   |
 
 ## Adding New Features
 
 1. **Commands** - Add to appropriate command group file
-2. **State** - Choose appropriate layer (useState/Zustand/TanStack Query)
+2. **State** - Choose appropriate layer (`useState` or Zustand; TanStack Query is for `preferences.ts` only)
 3. **UI** - Follow component architecture, place in appropriate `features/` module
 4. **Persistence** - Use established [data-persistence.md](./data-persistence.md) patterns
 5. **Cross-Window** - If the feature spans windows, add events to `cross-window-sync.ts`

@@ -4,33 +4,32 @@ All static analysis tools configured in this app and how to use them.
 
 ## Quick Reference
 
-| Tool           | Purpose                  | Command                  | In check:all    |
-| -------------- | ------------------------ | ------------------------ | --------------- |
-| TypeScript     | Type checking            | `npm run typecheck`      | Yes             |
-| ESLint         | Syntax, style, TS rules  | `npm run lint`           | Yes             |
-| Prettier       | Code formatting          | `npm run format:check`   | Yes             |
-| ast-grep       | Architecture patterns    | `npm run ast:lint`       | Yes             |
-| ast-grep tests | The rules' own tests     | `npm run ast:test`       | Yes             |
-| React Compiler | Automatic memoization    | Build-time               | Yes             |
-| cargo fmt      | Rust formatting          | `npm run rust:fmt:check` | Yes             |
-| clippy         | Rust linting             | `npm run rust:clippy`    | Yes             |
-| Vitest         | Frontend tests           | `npm run test:run`       | No (`test:all`) |
-| cargo test     | Rust tests               | `npm run rust:test`      | No (`test:all`) |
-| knip           | Unused code detection    | `npm run knip`           | No              |
-| jscpd          | Duplicate code detection | `npm run jscpd`          | No              |
+| Tool           | Purpose                  | Command                  | In check:all       |
+| -------------- | ------------------------ | ------------------------ | ------------------ |
+| TypeScript     | Type checking            | `npm run typecheck`      | Yes (`check:fe`)   |
+| ESLint         | Syntax, style, TS rules  | `npm run lint`           | Yes (`check:fe`)   |
+| Prettier       | Code formatting          | `npm run format:check`   | Yes (`check:fe`)   |
+| ast-grep       | Architecture patterns    | `npm run ast:lint`       | Yes (`check:fe`)   |
+| ast-grep tests | The rules' own tests     | `npm run ast:test`       | Yes (`check:all`)  |
+| React Compiler | Automatic memoization    | Build-time               | Yes                |
+| cargo fmt      | Rust formatting          | `npm run rust:fmt:check` | Yes (`check:rust`) |
+| clippy         | Rust linting             | `npm run rust:clippy`    | Yes (`check:rust`) |
+| Vitest         | Frontend tests           | `npm run test:run`       | No (`test:all`)    |
+| cargo test     | Rust tests               | `npm run rust:test`      | No (`test:all`)    |
+| knip           | Unused code detection    | `npm run knip`           | No                 |
+| jscpd          | Duplicate code detection | `npm run jscpd`          | No                 |
 
 ## Running All Checks
 
 ```bash
-npm run check:all    # Must pass before commits — static gates only, no tests
+npm run check:fe     # Fast frontend static gates (typecheck + lint + ast:lint + format:check)
+npm run check:rust   # Rust static gates (cargo fmt --check + clippy)
+npm run check:all    # Must pass before commits — check:fe + ast:test + check:rust
 npm run test:all     # Vitest + cargo test
 npm run fix:all      # Auto-fix what can be fixed
 ```
 
-`check:all` is typecheck + lint + ast:lint + ast:test + format:check + rust:fmt:check
-
-- rust:clippy. It deliberately runs no tests, so a green `check:all` is not a green
-  build — run `test:all` too.
+`check:all` combines `check:fe`, `ast:test`, and `check:rust`. Use `check:fe` or `check:rust` for fast iteration within one boundary, and run `npm run check:all` plus `npm run test:all` before finishing changes.
 
 ## Tool Details
 
@@ -114,8 +113,6 @@ Detects duplicated code blocks. Not in `check:all` - use periodically.
 ```bash
 npm run jscpd
 ```
-
-Use the `/cleanup` command for guided analysis and cleanup of both knip and jscpd findings.
 
 ## CI Integration
 

@@ -1,6 +1,6 @@
 [package]
 name = "Databallpro"
-version = "0.5.0"
+version = "0.6.0"
 description = "Football video annotation tool for sports science research"
 authors = ["krystal"]
 edition = "2021"

@@ -58,31 +58,21 @@ npx ast-grep scan -r .ast-grep/rules/zustand/no-destructure.yml
 ```yaml
 id: no-destructure-zustand
 message: |
-  Don't destructure Zustand stores - use selectors instead.
+  Never destructure from Zustand stores. Use selector syntax instead.
 
-  BAD: const { visible } = useUIStore()
-  GOOD: const visible = useUIStore(state => state.visible)
+  BAD: const { leftSidebarVisible } = useUIStore()
+  GOOD: const leftSidebarVisible = useUIStore(state => state.leftSidebarVisible)
 severity: error
 language: Tsx
 rule:
-  any:
-    - pattern: const { $$$PROPS } = useUIStore($$$ARGS)
-    - pattern: const { $$$PROPS } = usePreferencesStore($$$ARGS)
-note: |
-  Destructuring subscribes to the entire store, causing unnecessary re-renders.
-  See docs/developer/state-management.md for details.
+  pattern: const { $$$PROPS } = $STORE($$$ARGS)
+constraints:
+  STORE:
+    regex: '^use[A-Z][A-Za-z]*Store$'
 ```
 
-## Adding New Stores to Existing Rules
-
-When you add a new Zustand store, update the no-destructure rule:
-
-```yaml
-rule:
-  any:
-    - pattern: const { $$$PROPS } = useUIStore($$$ARGS)
-    - pattern: const { $$$PROPS } = useNewStore($$$ARGS) # Add new store
-```
+Using a naming-convention regex constraint (`^use[A-Z][A-Za-z]*Store$`) covers
+new stores automatically without maintaining a hardcoded store list.
 
 ## Common Patterns
 

@@ -35,6 +35,7 @@ import { logger } from '@/lib/logger'
 import { onTogglePlayback, onStepFrame } from '@/lib/cross-window-sync'
 import { VideoTrimDialog } from './VideoTrimDialog'
 import { LiveVideoPlayer } from './LiveVideoPlayer'
+import { useAsyncListener } from '@/hooks/useAsyncListener'
 import { useRenderCounter } from '@/hooks/useRenderCounter'
 import { useFrameIndex } from '@/hooks/useFrameIndex'
 import {
@@ -445,32 +446,20 @@ export function VideoPanel() {
   }, [videoSrc, togglePlayPause, stepByFrame, seekToFrame])
 
   // Listen for playback controls from Code Window
-  useEffect(() => {
-    let unlistenToggle: (() => void) | null = null
-    let unlistenStep: (() => void) | null = null
-    let cancelled = false
-    onTogglePlayback(() => {
+  useAsyncListener(
+    onTogglePlayback,
+    () => {
       togglePlayPause()
-    })
-      .then(fn => {
-        if (cancelled) fn()
-        else unlistenToggle = fn
-      })
-      .catch(() => undefined)
-    onStepFrame(direction => {
+    },
+    { label: 'playback toggles' }
+  )
+  useAsyncListener(
+    onStepFrame,
+    direction => {
       stepByFrame(direction === 'forward' ? 1 : -1)
-    })
-      .then(fn => {
-        if (cancelled) fn()
-        else unlistenStep = fn
-      })
-      .catch(() => undefined)
-    return () => {
-      cancelled = true
-      unlistenToggle?.()
-      unlistenStep?.()
-    }
-  }, [togglePlayPause, stepByFrame])
+    },
+    { label: 'frame steps' }
+  )
 
   // Handle Context Menu
   const handleContextMenu = async (e: React.MouseEvent) => {

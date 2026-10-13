@@ -16,6 +16,7 @@ import { useAnnotationStore } from '@/shared/stores/annotationStore'
 import { PreferencesDialog } from '@/components/PreferencesDialog'
 import { Toaster } from 'sonner'
 import { useTheme } from '@/hooks/use-theme'
+import { useAsyncListener } from '@/hooks/useAsyncListener'
 import { useMainWindowEventListeners } from '@/hooks/useMainWindowEventListeners'
 import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
 import { useUIStore } from '@/shared/stores/uiStore'
@@ -57,103 +58,59 @@ export function MainWindow() {
   }, [currentFrame, isPlaying])
 
   // Listen for annotation changes from Code Window → reload annotations
-  useEffect(() => {
-    let unlisten: (() => void) | null = null
-    let cancelled = false
-    onAnnotationChanged(({ projectDir, projectId }) => {
+  useAsyncListener(
+    onAnnotationChanged,
+    ({ projectDir, projectId }) => {
       const active = useProjectStore.getState().currentProject
       if (active?.id !== projectId || active.projectDir !== projectDir) return
       void useAnnotationStore
         .getState()
         .loadAnnotations(projectDir, projectId)
         .catch(error => logger.error('Failed to reload annotations', { error }))
-    })
-      .then(fn => {
-        if (cancelled) fn()
-        else unlisten = fn
-      })
-      .catch(error =>
-        logger.error('Failed to subscribe to annotation changes', { error })
-      )
-    return () => {
-      cancelled = true
-      unlisten?.()
-    }
-  }, [])
+    },
+    { label: 'annotation changes' }
+  )
 
   // Listen for layout changes from Code Window → reload shortcuts
-  useEffect(() => {
-    let unlisten: (() => void) | null = null
-    let cancelled = false
-    onLayoutChanged(({ projectDir }) => {
+  useAsyncListener(
+    onLayoutChanged,
+    ({ projectDir }) => {
       if (useProjectStore.getState().currentProject?.projectDir !== projectDir)
         return
       void useCodeWindowStore
         .getState()
         .loadLayout(projectDir)
         .catch(error => logger.error('Failed to reload code layout', { error }))
-    })
-      .then(fn => {
-        if (cancelled) fn()
-        else unlisten = fn
-      })
-      .catch(error =>
-        logger.error('Failed to subscribe to layout changes', { error })
-      )
-    return () => {
-      cancelled = true
-      unlisten?.()
-    }
-  }, [])
+    },
+    { label: 'layout changes' }
+  )
 
   // Listen for embed requests from Code Window → toggle embedded mode
-  useEffect(() => {
-    let unlisten: (() => void) | null = null
-    let cancelled = false
-    onEmbedCodeWindow(embed => {
+  useAsyncListener(
+    onEmbedCodeWindow,
+    embed => {
       useUIStore.getState().setCodeWindowEmbedded(embed)
-    })
-      .then(fn => {
-        if (cancelled) fn()
-        else unlisten = fn
-      })
-      .catch(error =>
-        logger.error('Failed to subscribe to embed changes', { error })
-      )
-    return () => {
-      cancelled = true
-      unlisten?.()
-    }
-  }, [])
+    },
+    { label: 'embed changes' }
+  )
 
   // Auxiliary windows (Code Window) ask for the active project on mount when
   // their URL-param fallback fails. Re-broadcasting via the existing
   // `cross:project-changed` / `cross:project-cleared` channels lets them
   // reuse the same loader path. Required on Windows where path encoding in
   // WebviewWindow URLs has been observed to drop the dir.
-  useEffect(() => {
-    let unlisten: (() => void) | null = null
-    let cancelled = false
-    onRequestCurrentProject(() => {
+  useAsyncListener(
+    onRequestCurrentProject,
+    () => {
       const project = useProjectStore.getState().currentProject
       if (project?.projectDir) {
         emitProjectChanged({ projectDir: project.projectDir })
       } else {
         emitProjectCleared()
       }
-    })
-      .then(fn => {
-        if (cancelled) fn()
-        else unlisten = fn
-      })
-      .catch(error =>
-        logger.error('Failed to subscribe to project requests', { error })
-      )
-    return () => {
-      cancelled = true
-      unlisten?.()
-    }
-  }, [])
+    },
+    { label: 'project requests' }
+  )
 
   return (
     <div className="flex h-screen w-full flex-col overflow-hidden bg-background">

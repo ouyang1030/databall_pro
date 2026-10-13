@@ -36,6 +36,7 @@ import {
   emitEmbedCodeWindow,
 } from '@/lib/cross-window-sync'
 import { openCodeWindow } from '@/lib/code-window'
+import { useAsyncListener } from '@/hooks/useAsyncListener'
 import { DEFAULT_CODE_WINDOW_LAYOUT } from '../defaultLayout'
 import { TACTICAL_PHASES_LAYOUT } from '../tacticalPhasesLayout'
 import {
@@ -103,28 +104,16 @@ export function CodeWindowPanel({
   }
 
   // Listen for playback sync from main window (currentFrame) — standalone only
-  useEffect(() => {
-    if (embedded) return
-    let unlisten: (() => void) | null = null
-    let cancelled = false
-    onPlaybackSync(({ currentFrame, isPlaying }) => {
+  useAsyncListener(
+    onPlaybackSync,
+    ({ currentFrame, isPlaying }) => {
       const store = usePlaybackStore.getState()
       if (store.currentFrame !== currentFrame)
         store.setCurrentFrame(currentFrame)
       if (store.isPlaying !== isPlaying) store.setPlaying(isPlaying)
-    })
-      .then(fn => {
-        if (cancelled) fn()
-        else unlisten = fn
-      })
-      .catch(error =>
-        logger.error('Failed to subscribe to playback sync', { error })
-      )
-    return () => {
-      cancelled = true
-      unlisten?.()
-    }
-  }, [embedded])
+    },
+    { enabled: !embedded, label: 'playback sync' }
+  )
 
   // Sync window title with current project and language (standalone window only)
   useEffect(() => {
