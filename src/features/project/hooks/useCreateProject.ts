@@ -11,6 +11,7 @@ import { useAnnotationStore } from '@/shared/stores/annotationStore'
 import { readTextFile } from '@tauri-apps/plugin-fs'
 import type { Project, CreateProjectInput } from '../types'
 import { logger } from '@/lib/logger'
+import { VIDEO_EXTENSIONS } from '@/lib/video-extensions'
 
 interface UseCreateProjectReturn {
   isCreating: boolean
@@ -29,7 +30,7 @@ export function useCreateProject(): UseCreateProjectReturn {
       filters: [
         {
           name: 'Video',
-          extensions: ['mp4', 'mkv', 'mov', 'avi', 'm4v'],
+          extensions: VIDEO_EXTENSIONS,
         },
       ],
     })

@@ -14,6 +14,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { useProjectStore } from '@/shared/stores/projectStore'
 import { commands } from '@/lib/tauri-bindings'
+import { VIDEO_EXTENSIONS } from '@/lib/video-extensions'
 
 interface RelinkVideoDialogProps {
   open: boolean
@@ -45,7 +46,7 @@ export function RelinkVideoDialog({
       filters: [
         {
           name: t('dialog.pick.videoFilesFilter'),
-          extensions: ['mp4', 'mov', 'avi', 'mkv', 'webm'],
+          extensions: VIDEO_EXTENSIONS,
         },
       ],
     })

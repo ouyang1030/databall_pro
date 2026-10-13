@@ -5,9 +5,8 @@ import { open as openDialog } from '@tauri-apps/plugin-dialog'
 import i18n from '@/i18n/config'
 
 import { logger } from '@/lib/logger'
+import { VIDEO_EXTENSION_PATTERN } from '@/lib/video-extensions'
 import type { Clip } from '../types'
-
-const VIDEO_EXT = /\.(mp4|mov|avi|mkv|webm|m4v)$/i
 
 export interface ClipDiscovery {
   /** `?projectDir=` from the window URL, or null if absent. */
@@ -31,7 +30,7 @@ const scanFolder = async (dirPath: string): Promise<Clip[]> => {
   const entries = await readDir(dirPath)
   const videos = await Promise.all(
     entries
-      .filter(e => e.isFile && VIDEO_EXT.test(e.name))
+      .filter(e => e.isFile && VIDEO_EXTENSION_PATTERN.test(e.name))
       .map(async e => ({
         name: e.name,
         path: await join(dirPath, e.name),
