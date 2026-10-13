@@ -1,0 +1,2031 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Annotation Compare · DataballPro</title>
+    <link
+      rel="icon"
+      href="data:image/png;base64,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"
+    />
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #fafafa;
+        --panel: #ffffff;
+        --raised: #f4f4f5;
+        --text: #18181b;
+        --muted: #71717a;
+        --border: #e4e4e7;
+        --grid: #ededf0;
+        --accent: #18181b;
+        --ghost: #d4d4d8;
+        --agree: #10b981;
+        --boundary: #d97706;
+        --label: #dc2626;
+        --onlyA: #2563eb;
+        --onlyB: #9333ea;
+        --issues-h: 30vh;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #0f0f11;
+          --panel: #17171a;
+          --raised: #222226;
+          --text: #f4f4f5;
+          --muted: #9a9aa5;
+          --border: #2c2c31;
+          --grid: #222226;
+          --accent: #f4f4f5;
+          --ghost: #3a3a41;
+          --agree: #34d399;
+          --boundary: #fbbf24;
+          --label: #f87171;
+          --onlyA: #60a5fa;
+          --onlyB: #c084fc;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+      }
+      body {
+        display: flex;
+        flex-direction: column;
+        background: var(--bg);
+        color: var(--text);
+        font:
+          13px/1.4 system-ui,
+          -apple-system,
+          'Segoe UI',
+          sans-serif;
+        font-variant-numeric: tabular-nums;
+        overflow: hidden;
+      }
+      button,
+      input,
+      select {
+        font: inherit;
+        color: inherit;
+      }
+      button {
+        cursor: pointer;
+      }
+      button:focus-visible,
+      input:focus-visible,
+      select:focus-visible {
+        outline: 2px solid var(--onlyA);
+        outline-offset: 1px;
+      }
+
+      .bar {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+        padding: 8px 12px;
+        background: var(--panel);
+        border-bottom: 1px solid var(--border);
+      }
+      /* One line always: only the file names give way. */
+      .bar.top,
+      #summary {
+        flex-wrap: nowrap;
+      }
+      #summary > :not(#chips):not(.grow) {
+        flex: none;
+      }
+      #chips {
+        display: flex;
+        gap: 6px;
+        min-width: 0;
+        overflow: hidden;
+      }
+      .chip {
+        flex: none;
+      }
+      @media (max-width: 1200px) {
+        kbd,
+        .score .dim {
+          display: none;
+        }
+      }
+      .bar.top > :not(.slot):not(.grow) {
+        flex: none;
+      }
+      .field {
+        white-space: nowrap;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-right: 6px;
+        font-weight: 600;
+        font-size: 14px;
+        letter-spacing: -0.01em;
+        white-space: nowrap;
+      }
+      .brand img {
+        border-radius: 6px;
+      }
+      .grow {
+        flex: 1;
+      }
+      .slot {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex: 0 1 auto;
+        min-width: 64px;
+        max-width: 300px;
+        height: 30px;
+        padding: 0 10px 0 4px;
+        white-space: nowrap;
+        background: var(--raised);
+        border: 1px dashed var(--border);
+        border-radius: 8px;
+      }
+      .slot.loaded {
+        border-style: solid;
+      }
+      .slot.over {
+        border-color: var(--onlyA);
+        background: color-mix(in srgb, var(--onlyA) 14%, var(--raised));
+      }
+      .slot b {
+        display: grid;
+        place-items: center;
+        width: 22px;
+        height: 22px;
+        border-radius: 6px;
+        background: var(--text);
+        color: var(--panel);
+        font-size: 12px;
+      }
+      .slot .fn {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .slot b,
+      .slot .meta {
+        flex: none;
+      }
+      .slot .meta,
+      .dim {
+        color: var(--muted);
+      }
+      .icon-btn,
+      .btn {
+        height: 30px;
+        padding: 0 10px;
+        background: var(--raised);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        white-space: nowrap;
+      }
+      .icon-btn {
+        width: 30px;
+        padding: 0;
+      }
+      .btn:hover,
+      .icon-btn:hover,
+      .slot:hover {
+        border-color: var(--muted);
+      }
+      .btn:disabled,
+      .icon-btn:disabled {
+        opacity: 0.4;
+        cursor: default;
+      }
+      kbd {
+        margin-left: 6px;
+        padding: 0 4px;
+        border: 1px solid var(--border);
+        border-radius: 4px;
+        color: var(--muted);
+        font: inherit;
+        font-size: 11px;
+      }
+      .seg {
+        display: flex;
+        padding: 2px;
+        background: var(--raised);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+      }
+      .seg button {
+        height: 24px;
+        padding: 0 10px;
+        background: none;
+        border: 0;
+        border-radius: 6px;
+        color: var(--muted);
+      }
+      .seg button[aria-pressed='true'] {
+        background: var(--panel);
+        color: var(--text);
+        box-shadow: 0 0 0 1px var(--border);
+      }
+      .seg button:disabled {
+        opacity: 0.35;
+        cursor: default;
+      }
+      .field {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        color: var(--muted);
+      }
+      .field input {
+        width: 58px;
+        height: 30px;
+        padding: 0 6px;
+        background: var(--raised);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        color: var(--text);
+      }
+
+      .score {
+        display: flex;
+        align-items: baseline;
+        gap: 6px;
+        margin-right: 4px;
+      }
+      .score strong {
+        font-size: 22px;
+        line-height: 1;
+      }
+      .chip {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        height: 28px;
+        padding: 0 10px;
+        background: var(--raised);
+        border: 1px solid var(--border);
+        border-radius: 999px;
+      }
+      .chip i,
+      .pill i {
+        width: 9px;
+        height: 9px;
+        border-radius: 3px;
+        background: var(--c);
+      }
+      .chip[aria-pressed='false'] {
+        opacity: 0.45;
+      }
+      .chip[aria-pressed='false'] i {
+        background: var(--ghost);
+      }
+      .chip span {
+        color: var(--muted);
+      }
+
+      main {
+        flex: 1;
+        display: flex;
+        min-height: 0;
+      }
+      aside {
+        display: flex;
+        flex-direction: column;
+        width: 264px;
+        min-width: 200px;
+        background: var(--panel);
+        border-right: 1px solid var(--border);
+      }
+      .side-tools {
+        display: flex;
+        gap: 6px;
+        padding: 8px;
+        border-bottom: 1px solid var(--border);
+      }
+      .side-tools input,
+      .side-tools select {
+        min-width: 0;
+        height: 28px;
+        padding: 0 8px;
+        background: var(--raised);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+      }
+      .side-tools input {
+        flex: 1;
+      }
+      #values {
+        flex: 1;
+        overflow-y: auto;
+        padding: 4px;
+      }
+      .val {
+        display: grid;
+        grid-template-columns: 1fr auto;
+        gap: 2px 8px;
+        width: 100%;
+        padding: 6px 8px;
+        background: none;
+        border: 0;
+        border-radius: 8px;
+        text-align: start;
+      }
+      .val:hover {
+        background: var(--raised);
+      }
+      .val.off {
+        opacity: 0.4;
+      }
+      .val.on {
+        background: var(--raised);
+        box-shadow: inset 2px 0 0 var(--text);
+      }
+      .val .name {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .val .pct {
+        font-weight: 600;
+      }
+      .stack {
+        grid-column: 1 / -1;
+        display: flex;
+        height: 5px;
+        overflow: hidden;
+        border-radius: 3px;
+        background: var(--grid);
+      }
+      .stack i {
+        background: var(--c);
+      }
+
+      .timeline {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        position: relative;
+      }
+      canvas {
+        display: block;
+        width: 100%;
+      }
+      #overview {
+        height: 34px;
+        border-bottom: 1px solid var(--border);
+        cursor: pointer;
+      }
+      #ruler {
+        height: 24px;
+        border-bottom: 1px solid var(--border);
+      }
+      #tracks {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        overflow-x: hidden;
+      }
+      #tracksCanvas {
+        position: sticky;
+        top: 0;
+        cursor: grab;
+      }
+      #tracksCanvas.drag {
+        cursor: grabbing;
+      }
+      #tracksCanvas.hit {
+        cursor: pointer;
+      }
+
+      #splitter {
+        height: 5px;
+        background: var(--border);
+        cursor: row-resize;
+      }
+      #issues {
+        height: var(--issues-h);
+        min-height: 60px;
+        overflow: auto;
+        background: var(--panel);
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+      }
+      th,
+      td {
+        padding: 5px 10px;
+        text-align: start;
+        white-space: nowrap;
+        border-bottom: 1px solid var(--grid);
+      }
+      th {
+        position: sticky;
+        top: 0;
+        z-index: 1;
+        background: var(--panel);
+        color: var(--muted);
+        font-weight: 500;
+        cursor: pointer;
+        user-select: none;
+        box-shadow: 0 1px 0 var(--border);
+      }
+      th[aria-sort]::after {
+        content: ' ↑';
+      }
+      th[aria-sort='descending']::after {
+        content: ' ↓';
+      }
+      td.num,
+      th.num {
+        text-align: end;
+      }
+      tbody tr {
+        cursor: pointer;
+      }
+      tbody tr:hover {
+        background: var(--raised);
+      }
+      tbody tr.sel {
+        background: color-mix(in srgb, var(--onlyA) 18%, transparent);
+      }
+      .pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      #tip {
+        position: fixed;
+        z-index: 10;
+        display: none;
+        max-width: 340px;
+        padding: 8px 10px;
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        box-shadow: 0 6px 24px rgb(0 0 0 / 0.25);
+        pointer-events: none;
+      }
+      #tip dl {
+        display: grid;
+        grid-template-columns: auto 1fr;
+        gap: 2px 10px;
+        margin: 6px 0 0;
+      }
+      #tip dt {
+        color: var(--muted);
+      }
+      #tip dd {
+        margin: 0;
+      }
+
+      #empty {
+        flex: 1;
+        display: none;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 14px;
+      }
+      #empty .drop {
+        display: grid;
+        place-items: center;
+        width: min(520px, 80vw);
+        height: 180px;
+        border: 2px dashed var(--border);
+        border-radius: 14px;
+        color: var(--muted);
+        font-size: 15px;
+      }
+      body.dragging #empty .drop {
+        border-color: var(--onlyA);
+        color: var(--text);
+      }
+      #err {
+        color: var(--label);
+        min-height: 1.4em;
+        text-align: center;
+        padding: 0 16px;
+      }
+      body:not(.ready) main,
+      body:not(.ready) #splitter,
+      body:not(.ready) #issues,
+      body:not(.ready) #summary {
+        display: none;
+      }
+      body:not(.ready) #empty {
+        display: flex;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="bar top">
+      <div class="brand">
+        <img
+          src="data:image/png;base64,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"
+          alt=""
+          width="24"
+          height="24"
+        />DataballPro
+      </div>
+      <span class="grow"></span>
+      <button class="slot" data-side="A" title="Rater A — click or drop a CSV">
+        <b>A</b><span class="fn">Drop CSV</span><span class="meta"></span>
+      </button>
+      <button class="icon-btn" id="swap" title="Swap A and B">⇄</button>
+      <button class="slot" data-side="B" title="Rater B — click or drop a CSV">
+        <b>B</b><span class="fn">Drop CSV</span><span class="meta"></span>
+      </button>
+      <div class="seg" id="level" role="group" aria-label="Compare by">
+        <button data-v="category">Category</button>
+        <button data-v="subcategory">Subcategory</button>
+        <button data-v="label">Label</button>
+      </div>
+      <label
+        class="field"
+        title="Start and end may each differ by this many frames and still agree"
+      >
+        ±<input id="tol" type="number" min="0" step="1" value="5" />frames
+      </label>
+      <label
+        class="field"
+        title="Minimum overlap: IoU for the same label; share of the shorter segment for different labels"
+      >
+        Overlap ≥<input
+          id="thr"
+          type="number"
+          min="0"
+          max="1"
+          step="0.05"
+          value="0.5"
+        />
+      </label>
+      <div class="seg" id="unit" role="group" aria-label="Units">
+        <button data-v="frames">Frames</button>
+        <button data-v="time">Time</button>
+      </div>
+    </header>
+
+    <div class="bar" id="summary">
+      <div class="score">
+        <strong id="pct">–</strong><span class="dim">agreement</span>
+      </div>
+      <div id="chips"></div>
+      <span class="grow"></span>
+      <button class="btn" id="prev" title="Previous difference">
+        ‹ Prev<kbd>P</kbd>
+      </button>
+      <button class="btn" id="next" title="Next difference">
+        Next ›<kbd>N</kbd>
+      </button>
+      <button class="icon-btn" id="zout" title="Zoom out (−)">−</button>
+      <button class="icon-btn" id="zin" title="Zoom in (+)">+</button>
+      <button class="btn" id="fit" title="Fit annotations (0)">Fit</button>
+      <button class="btn" id="export">Export CSV</button>
+    </div>
+
+    <main>
+      <aside>
+        <div class="side-tools">
+          <input
+            id="query"
+            type="search"
+            placeholder="Filter…"
+            aria-label="Filter values"
+          />
+          <select id="sort" aria-label="Sort values">
+            <option value="worst">Lowest agreement</option>
+            <option value="count">Most segments</option>
+            <option value="name">Name</option>
+          </select>
+          <button class="btn" id="clearSel" hidden>All</button>
+        </div>
+        <div id="values"></div>
+      </aside>
+      <section class="timeline">
+        <canvas id="overview"></canvas>
+        <canvas id="ruler"></canvas>
+        <div id="tracks">
+          <canvas id="tracksCanvas"></canvas>
+          <div id="spacer"></div>
+        </div>
+      </section>
+    </main>
+    <div id="splitter"></div>
+    <section id="issues">
+      <table>
+        <thead>
+          <tr>
+            <th data-k="state">Type</th>
+            <th data-k="a">A</th>
+            <th data-k="b">B</th>
+            <th data-k="start" class="num">A range</th>
+            <th data-k="bstart" class="num">B range</th>
+            <th data-k="ds" class="num">Δ start</th>
+            <th data-k="de" class="num">Δ end</th>
+            <th data-k="iou" class="num">IoU</th>
+          </tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </section>
+
+    <div id="empty">
+      <div class="drop">Drop two exported annotation CSVs</div>
+      <div id="err"></div>
+      <button class="btn" id="demo">Load sample data</button>
+    </div>
+    <div id="tip"></div>
+    <input id="file" type="file" accept=".csv,text/csv" hidden />
+
+    <script>
+      /* CORE-START — parsing, segment reconstruction and matching; no DOM. */
+      const NONE = '(none)'
+      const STATES = ['agree', 'boundary', 'label', 'onlyA', 'onlyB']
+      const STATE_NAME = {
+        agree: 'Agree',
+        boundary: 'Boundary',
+        label: 'Different',
+        onlyA: 'Only A',
+        onlyB: 'Only B',
+      }
+      const COLUMNS = {
+        frame: 'Frame',
+        time: 'Timestamp',
+        category: 'Annotation_Category',
+        subcategory: 'Annotation_Subcategory',
+        label: 'Annotation_Label',
+      }
+
+      function parseQuotedRecord(rec) {
+        const out = []
+        let field = ''
+        let quoted = false
+        for (let i = 0; i < rec.length; i++) {
+          const ch = rec[i]
+          if (ch === '"') {
+            if (quoted && rec[i + 1] === '"') {
+              field += '"'
+              i++
+            } else quoted = !quoted
+          } else if (ch === ',' && !quoted) {
+            out.push(field)
+            field = ''
+          } else field += ch
+        }
+        out.push(field)
+        return out
+      }
+
+      function oddQuotes(s) {
+        let n = 0
+        let i = -1
+        while ((i = s.indexOf('"', i + 1)) >= 0) n++
+        return n % 2 === 1
+      }
+
+      /**
+       * Streaming reader for the app's Fused Data / Annotations Only CSV. Keeps
+       * only rows that carry an annotation; `row` is the row's position in the
+       * file, so runs are rebuilt from adjacent rows whatever the frame step.
+       */
+      function createCsvReader() {
+        let carry = ''
+        let idx = null
+        const out = {
+          rows: [],
+          rowCount: 0,
+          minFrame: Infinity,
+          maxFrame: -Infinity,
+          firstFrame: NaN,
+          firstTs: NaN,
+          lastFrame: NaN,
+          lastTs: NaN,
+          clock: 'video',
+          has: {},
+        }
+
+        function handle(rec) {
+          if (rec.endsWith('\r')) rec = rec.slice(0, -1)
+          if (!rec.trim()) return
+          const f =
+            rec.indexOf('"') < 0 ? rec.split(',') : parseQuotedRecord(rec)
+          if (!idx) {
+            const names = f.map(h => h.replace(/^﻿/, '').trim())
+            idx = {}
+            for (const k in COLUMNS) idx[k] = names.indexOf(COLUMNS[k])
+            out.has = {
+              category: idx.category >= 0,
+              subcategory: idx.subcategory >= 0,
+              label: idx.label >= 0,
+              time: idx.time >= 0,
+            }
+            out.clock = names.includes('Timestamp_Absolute')
+              ? 'tracking'
+              : 'video'
+            if (
+              idx.frame < 0 ||
+              !(out.has.category || out.has.subcategory || out.has.label)
+            )
+              throw new Error(
+                'not an annotation export (no Frame / Annotation_* columns)'
+              )
+            return
+          }
+          const frame = Number.parseInt(f[idx.frame], 10)
+          if (!Number.isFinite(frame)) return
+          const row = out.rowCount++
+          const ts = idx.time >= 0 ? Number.parseFloat(f[idx.time]) : NaN
+          if (row === 0) {
+            out.firstFrame = frame
+            out.firstTs = ts
+          }
+          out.lastFrame = frame
+          out.lastTs = ts
+          if (frame < out.minFrame) out.minFrame = frame
+          if (frame > out.maxFrame) out.maxFrame = frame
+          const c = idx.category >= 0 ? f[idx.category] || '' : ''
+          const s = idx.subcategory >= 0 ? f[idx.subcategory] || '' : ''
+          const l = idx.label >= 0 ? f[idx.label] || '' : ''
+          if ((c + s + l).trim()) out.rows.push({ frame, row, c, s, l })
+        }
+
+        return {
+          push(chunk) {
+            const buf = carry + chunk
+            let start = 0
+            let from = 0
+            for (;;) {
+              const nl = buf.indexOf('\n', from)
+              if (nl < 0) break
+              const rec = buf.slice(start, nl)
+              // A newline inside an open quote belongs to the field.
+              if (rec.indexOf('"') >= 0 && oddQuotes(rec)) {
+                from = nl + 1
+                continue
+              }
+              handle(rec)
+              start = from = nl + 1
+            }
+            carry = buf.slice(start)
+          },
+          finish() {
+            if (carry) handle(carry)
+            carry = ''
+            if (!idx) throw new Error('empty file')
+            return out
+          },
+        }
+      }
+
+      const splitCell = v => v.split(';').map(s => s.trim())
+
+      /**
+       * Rebuild segments at one level. Simultaneous annotations are "; "-joined
+       * in the same order in all three columns, so they zip by position. A run
+       * is a value present on adjacent rows; `end` is exclusive.
+       */
+      function buildSegments(rows, level) {
+        const key =
+          level === 'category' ? 'c' : level === 'subcategory' ? 's' : 'l'
+        const open = new Map()
+        const out = []
+        for (const r of rows) {
+          const cs = splitCell(r.c)
+          const ss = splitCell(r.s)
+          const ls = splitCell(r.l)
+          const n = Math.max(cs.length, ss.length, ls.length)
+          const seen = new Set()
+          for (let i = 0; i < n; i++) {
+            const t = { c: cs[i] || '', s: ss[i] || '', l: ls[i] || '' }
+            if (!t.c && !t.s && !t.l) continue
+            const value = t[key] || NONE
+            const path = [t.c, t.s, t.l].filter(Boolean).join(' › ')
+            const o = open.get(value)
+            if (seen.has(value)) {
+              o.paths.add(path)
+              continue
+            }
+            seen.add(value)
+            if (o && o.lastRow === r.row - 1) {
+              o.end = r.frame + 1
+              o.lastRow = r.row
+              o.paths.add(path)
+            } else {
+              const seg = {
+                value,
+                start: r.frame,
+                end: r.frame + 1,
+                lastRow: r.row,
+                paths: new Set([path]),
+                ev: null,
+              }
+              open.set(value, seg)
+              out.push(seg)
+            }
+          }
+        }
+        return out.sort((a, b) => a.start - b.start || a.end - b.end)
+      }
+
+      function overlapOf(a, b) {
+        return Math.max(0, Math.min(a.end, b.end) - Math.max(a.start, b.start))
+      }
+
+      /**
+       * One-to-one greedy matching.
+       *  agree    same value, IoU ≥ thr, start and end each within ±tol
+       *  boundary same value, overlapping (or within tol of touching), not agree
+       *  label    different values sharing ≥ thr of the shorter segment
+       *  onlyA/B  everything left
+       */
+      function compare(A, B, tol, thr) {
+        for (const s of A) s.ev = null
+        for (const s of B) s.ev = null
+        const events = []
+        const emit = (state, a, b) => {
+          const ev = { state, a, b, iou: null, ds: null, de: null }
+          if (a && b) {
+            const inter = overlapOf(a, b)
+            ev.iou = inter / (a.end - a.start + (b.end - b.start) - inter)
+            ev.ds = b.start - a.start
+            ev.de = b.end - a.end
+          }
+          ev.start = Math.min(a ? a.start : Infinity, b ? b.start : Infinity)
+          ev.end = Math.max(a ? a.end : -Infinity, b ? b.end : -Infinity)
+          if (a) a.ev = ev
+          if (b) b.ev = ev
+          events.push(ev)
+          return ev
+        }
+
+        const byValue = new Map()
+        for (const b of B) {
+          if (!byValue.has(b.value)) byValue.set(b.value, [])
+          byValue.get(b.value).push(b)
+        }
+        const same = []
+        for (const a of A) {
+          for (const b of byValue.get(a.value) || []) {
+            if (b.start - a.end > tol) break
+            if (a.start - b.end > tol) continue
+            const inter = overlapOf(a, b)
+            same.push({
+              a,
+              b,
+              iou: inter / (a.end - a.start + (b.end - b.start) - inter),
+              off: Math.abs(b.start - a.start) + Math.abs(b.end - a.end),
+            })
+          }
+        }
+        same.sort((x, y) => y.iou - x.iou || x.off - y.off)
+        for (const { a, b, iou } of same) {
+          if (a.ev || b.ev) continue
+          const within =
+            Math.abs(b.start - a.start) <= tol && Math.abs(b.end - a.end) <= tol
+          emit(within && iou >= thr ? 'agree' : 'boundary', a, b)
+        }
+
+        const restB = B.filter(b => !b.ev)
+        const cross = []
+        for (const a of A) {
+          if (a.ev) continue
+          for (const b of restB) {
+            if (b.start >= a.end) break
+            const inter = overlapOf(a, b)
+            if (!inter) continue
+            if (inter / Math.min(a.end - a.start, b.end - b.start) >= thr)
+              cross.push({ a, b, inter })
+          }
+        }
+        cross.sort((x, y) => y.inter - x.inter)
+        for (const { a, b } of cross) if (!a.ev && !b.ev) emit('label', a, b)
+
+        for (const a of A) if (!a.ev) emit('onlyA', a, null)
+        for (const b of B) if (!b.ev) emit('onlyB', null, b)
+        events.sort((x, y) => x.start - y.start || x.end - y.end)
+        events.forEach((ev, i) => (ev.id = i))
+        return events
+      }
+
+      function emptyCounts() {
+        return { agree: 0, boundary: 0, label: 0, onlyA: 0, onlyB: 0, total: 0 }
+      }
+
+      /** Per-value state counts; a "Different" event counts for both values. */
+      function valueStats(events) {
+        const stats = new Map()
+        for (const ev of events) {
+          const values = new Set()
+          if (ev.a) values.add(ev.a.value)
+          if (ev.b) values.add(ev.b.value)
+          for (const v of values) {
+            if (!stats.has(v)) stats.set(v, emptyCounts())
+            const s = stats.get(v)
+            s[ev.state]++
+            s.total++
+          }
+        }
+        return stats
+      }
+
+      function csvCell(v) {
+        const s = v == null ? '' : String(v)
+        return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+      }
+
+      /** Frames are inclusive in the file: `*_end_frame` is the last active frame. */
+      function differencesCsv(events, level, timeOf) {
+        const t = f => (timeOf ? timeOf(f).toFixed(3) : '')
+        const head = [
+          'type',
+          'level',
+          'a_value',
+          'b_value',
+          'a_start_frame',
+          'a_end_frame',
+          'b_start_frame',
+          'b_end_frame',
+          'a_start_s',
+          'a_end_s',
+          'b_start_s',
+          'b_end_s',
+          'delta_start_frames',
+          'delta_end_frames',
+          'iou',
+        ]
+        const lines = [head.join(',')]
+        for (const ev of events) {
+          const { a, b } = ev
+          lines.push(
+            [
+              STATE_NAME[ev.state],
+              level,
+              a ? a.value : '',
+              b ? b.value : '',
+              a ? a.start : '',
+              a ? a.end - 1 : '',
+              b ? b.start : '',
+              b ? b.end - 1 : '',
+              a ? t(a.start) : '',
+              a ? t(a.end - 1) : '',
+              b ? t(b.start) : '',
+              b ? t(b.end - 1) : '',
+              ev.ds ?? '',
+              ev.de ?? '',
+              ev.iou == null ? '' : ev.iou.toFixed(3),
+            ]
+              .map(csvCell)
+              .join(',')
+          )
+        }
+        return lines.join('\n') + '\n'
+      }
+      /* CORE-END */
+
+      // ───────────────────────────── state ─────────────────────────────
+      const $ = id => document.getElementById(id)
+      const esc = s =>
+        String(s).replace(
+          /[&<>"']/g,
+          c =>
+            ({
+              '&': '&amp;',
+              '<': '&lt;',
+              '>': '&gt;',
+              '"': '&quot;',
+              "'": '&#39;',
+            })[c]
+        )
+
+      const ROW_H = 44
+      const LANE_H = 13
+      const MIN_SPAN = 20
+      const S = {
+        files: { A: null, B: null },
+        level: 'label',
+        tol: 5,
+        thr: 0.5,
+        unit: 'frames',
+        states: new Set(STATES),
+        sel: null, // null = every value
+        query: '',
+        sort: 'worst',
+        sortKey: 'start',
+        sortDir: 1,
+        segs: { A: [], B: [] },
+        events: [],
+        stats: new Map(),
+        values: [],
+        rows: [],
+        list: [],
+        extent: { x0: 0, x1: 1 },
+        view: { x0: 0, x1: 1 },
+        selected: null,
+        hover: null,
+        hoverX: null,
+        time: null,
+      }
+      const ready = () => !!(S.files.A && S.files.B)
+
+      // ───────────────────────────── loading ─────────────────────────────
+      async function readFile(file, onProgress) {
+        const reader = createCsvReader()
+        const stream = file.stream().getReader()
+        const decoder = new TextDecoder()
+        let done = 0
+        for (;;) {
+          const { value, done: end } = await stream.read()
+          if (end) break
+          reader.push(decoder.decode(value, { stream: true }))
+          done += value.byteLength
+          onProgress(done / file.size)
+        }
+        reader.push(decoder.decode())
+        return reader.finish()
+      }
+
+      function slotEl(side) {
+        return document.querySelector(`.slot[data-side="${side}"]`)
+      }
+
+      function paintSlot(side, text) {
+        const el = slotEl(side)
+        const f = S.files[side]
+        el.classList.toggle('loaded', !!f)
+        el.querySelector('.fn').textContent = f ? f.name : 'Drop CSV'
+        el.querySelector('.meta').textContent =
+          text ?? (f ? `${f.data.rowCount.toLocaleString()} rows` : '')
+      }
+
+      async function load(side, file) {
+        $('err').textContent = ''
+        const el = slotEl(side)
+        el.querySelector('.fn').textContent = file.name
+        try {
+          const data = await readFile(file, p => {
+            el.querySelector('.meta').textContent = `${Math.round(p * 100)}%`
+          })
+          if (!data.rowCount) throw new Error('no data rows')
+          S.files[side] = { name: file.name, data, cache: {} }
+        } catch (e) {
+          S.files[side] = null
+          $('err').textContent = `${file.name}: ${e.message}`
+        }
+        paintSlot(side)
+        start()
+      }
+
+      function loadText(side, name, text) {
+        const reader = createCsvReader()
+        reader.push(text)
+        S.files[side] = { name, data: reader.finish(), cache: {} }
+        paintSlot(side)
+      }
+
+      /** Called whenever the pair of files changes. */
+      function start() {
+        const { A, B } = S.files
+        document.body.classList.remove('ready')
+        if (!A || !B) return
+        if (A.data.clock !== B.data.clock) {
+          const kind = f =>
+            f.data.clock === 'tracking' ? 'Fused Data' : 'Annotations Only'
+          $('err').textContent =
+            `A is ${kind(A)}, B is ${kind(B)} — their Frame columns count different clocks.`
+          return
+        }
+        const available = ['category', 'subcategory', 'label'].filter(
+          l => A.data.has[l] && B.data.has[l]
+        )
+        if (!available.length) {
+          $('err').textContent = 'The two files share no annotation column.'
+          return
+        }
+        for (const b of $('level').children)
+          b.disabled = !available.includes(b.dataset.v)
+        if (!available.includes(S.level))
+          S.level = available[available.length - 1]
+
+        S.extent = {
+          x0: Math.min(A.data.minFrame, B.data.minFrame),
+          x1: Math.max(A.data.maxFrame, B.data.maxFrame) + 1,
+        }
+        S.time = timeModel(A.data) || timeModel(B.data)
+        if (!S.time) S.unit = 'frames'
+        $('unit').querySelector('[data-v="time"]').disabled = !S.time
+        S.sel = null
+        S.selected = null
+        document.body.classList.add('ready')
+        recompute()
+        fitView()
+      }
+
+      /** Linear frame → seconds from the file's first and last rows. */
+      function timeModel(d) {
+        const df = d.lastFrame - d.firstFrame
+        const dt = d.lastTs - d.firstTs
+        if (!d.has.time || !(df > 0) || !(dt > 0)) return null
+        let per = dt / df
+        let t0 = d.firstTs
+        if (per > 1) {
+          per /= 1000 // millisecond timestamps
+          t0 /= 1000
+        }
+        return { f0: d.firstFrame, t0, per }
+      }
+      const timeOf = f => S.time.t0 + (f - S.time.f0) * S.time.per
+
+      // ───────────────────────────── compute ─────────────────────────────
+      function segmentsOf(side) {
+        const f = S.files[side]
+        return (f.cache[S.level] ||= buildSegments(f.data.rows, S.level))
+      }
+
+      function recompute() {
+        if (!ready()) return
+        S.segs = { A: segmentsOf('A'), B: segmentsOf('B') }
+        const keep = S.selected && { ...S.selected }
+        S.events = compare(S.segs.A, S.segs.B, S.tol, S.thr)
+        S.stats = valueStats(S.events)
+        S.selected =
+          (keep &&
+            S.events.find(
+              e =>
+                e.start === keep.start &&
+                e.end === keep.end &&
+                e.state === keep.state
+            )) ||
+          null
+        if (S.sel) {
+          S.sel = new Set([...S.sel].filter(v => S.stats.has(v)))
+          if (!S.sel.size) S.sel = null
+        }
+        refresh()
+      }
+
+      const valueOn = v => !S.sel || S.sel.has(v)
+      const eventOn = ev =>
+        (ev.a && valueOn(ev.a.value)) || (ev.b && valueOn(ev.b.value))
+
+      /** Re-derive everything that depends on filters, then repaint. */
+      function refresh() {
+        const order = {
+          worst: (a, b) =>
+            a[1].agree / a[1].total - b[1].agree / b[1].total ||
+            b[1].total - a[1].total,
+          count: (a, b) => b[1].total - a[1].total,
+          name: () => 0,
+        }[S.sort]
+        S.values = [...S.stats.entries()]
+          .sort((a, b) => order(a, b) || a[0].localeCompare(b[0]))
+          .map(([value, counts]) => ({ value, counts }))
+
+        const lanes = new Map(
+          S.values.map(v => [v.value, { value: v.value, A: [], B: [] }])
+        )
+        for (const s of S.segs.A) lanes.get(s.value).A.push(s)
+        for (const s of S.segs.B) lanes.get(s.value).B.push(s)
+        S.rows = S.values
+          .filter(v => valueOn(v.value))
+          .map(v => lanes.get(v.value))
+
+        const shown = S.events.filter(eventOn)
+        const totals = emptyCounts()
+        for (const ev of shown) {
+          totals[ev.state]++
+          totals.total++
+        }
+        $('pct').textContent = totals.total
+          ? `${Math.round((100 * totals.agree) / totals.total)}%`
+          : '–'
+        $('chips').innerHTML = STATES.map(
+          s =>
+            `<button class="chip" data-s="${s}" style="--c:var(--${s})" aria-pressed="${S.states.has(s)}"><i></i>${STATE_NAME[s]}<span>${totals[s]}</span></button>`
+        ).join('')
+
+        const key = {
+          state: ev => STATES.indexOf(ev.state),
+          a: ev => (ev.a ? ev.a.value : ''),
+          b: ev => (ev.b ? ev.b.value : ''),
+          start: ev => ev.start,
+          bstart: ev => (ev.b ? ev.b.start : null),
+          ds: ev => (ev.ds == null ? null : Math.abs(ev.ds)),
+          de: ev => (ev.de == null ? null : Math.abs(ev.de)),
+          iou: ev => ev.iou,
+        }[S.sortKey]
+        S.list = shown
+          .filter(ev => ev.state !== 'agree' && S.states.has(ev.state))
+          .sort((x, y) => {
+            const a = key(x)
+            const b = key(y)
+            if (a == null || b == null)
+              return (a == null) - (b == null) || x.start - y.start
+            const d = typeof a === 'string' ? a.localeCompare(b) : a - b
+            return (d || x.start - y.start) * S.sortDir
+          })
+        for (const b of ['prev', 'next', 'export'])
+          $(b).disabled = !S.list.length
+
+        renderValues()
+        renderList()
+        layoutTracks()
+        draw()
+      }
+
+      // ───────────────────────────── sidebar + list ─────────────────────────────
+      function renderValues() {
+        const q = S.query.toLowerCase()
+        $('clearSel').hidden = !S.sel
+        $('values').innerHTML = S.values
+          .map((v, i) => {
+            if (q && !v.value.toLowerCase().includes(q)) return ''
+            const c = v.counts
+            const cls = S.sel ? (S.sel.has(v.value) ? 'on' : 'off') : ''
+            const bar = STATES.map(s =>
+              c[s] ? `<i style="--c:var(--${s});flex:${c[s]}"></i>` : ''
+            ).join('')
+            return `<button class="val ${cls}" data-i="${i}" title="${esc(v.value)}"><span class="name">${esc(v.value)}</span><span><span class="pct">${Math.round((100 * c.agree) / c.total)}%</span> <span class="dim">${c.agree}/${c.total}</span></span><span class="stack">${bar}</span></button>`
+          })
+          .join('')
+      }
+
+      const fmtTime = (sec, digits = 2) => {
+        const sign = sec < 0 ? '-' : ''
+        sec = Math.abs(sec)
+        const h = Math.floor(sec / 3600)
+        const m = Math.floor((sec % 3600) / 60)
+        const s = (sec % 60)
+          .toFixed(digits)
+          .padStart(digits ? digits + 3 : 2, '0')
+        return `${sign}${h ? `${h}:${String(m).padStart(2, '0')}` : m}:${s}`
+      }
+      const fmtPos = f => (S.unit === 'time' ? fmtTime(timeOf(f)) : String(f))
+      const fmtRange = s => (s ? `${fmtPos(s.start)}–${fmtPos(s.end - 1)}` : '')
+      const fmtDelta = d => {
+        if (d == null) return ''
+        const sign = d > 0 ? '+' : d < 0 ? '−' : ''
+        return S.unit === 'time'
+          ? `${sign}${(Math.abs(d) * S.time.per).toFixed(2)}s`
+          : `${sign}${Math.abs(d)}`
+      }
+      const pill = state =>
+        `<span class="pill" style="--c:var(--${state})"><i></i>${STATE_NAME[state]}</span>`
+
+      function renderList() {
+        for (const th of document.querySelectorAll('th')) {
+          if (th.dataset.k === S.sortKey)
+            th.setAttribute(
+              'aria-sort',
+              S.sortDir > 0 ? 'ascending' : 'descending'
+            )
+          else th.removeAttribute('aria-sort')
+        }
+        $('rows').innerHTML = S.list
+          .map(
+            ev =>
+              `<tr data-id="${ev.id}"${ev === S.selected ? ' class="sel"' : ''}><td>${pill(ev.state)}</td><td>${ev.a ? esc(ev.a.value) : ''}</td><td>${ev.b ? esc(ev.b.value) : ''}</td><td class="num">${fmtRange(ev.a)}</td><td class="num">${fmtRange(ev.b)}</td><td class="num">${fmtDelta(ev.ds)}</td><td class="num">${fmtDelta(ev.de)}</td><td class="num">${ev.iou == null ? '' : ev.iou.toFixed(2)}</td></tr>`
+          )
+          .join('')
+      }
+
+      // ───────────────────────────── view ─────────────────────────────
+      function setView(x0, x1) {
+        const E = S.extent
+        const span = Math.min(Math.max(x1 - x0, MIN_SPAN), E.x1 - E.x0)
+        let a = (x0 + x1) / 2 - span / 2
+        a = Math.max(E.x0, Math.min(a, E.x1 - span))
+        S.view = { x0: a, x1: a + span }
+        draw()
+      }
+
+      function fitView() {
+        const segs = [...S.segs.A, ...S.segs.B]
+        if (!segs.length) return setView(S.extent.x0, S.extent.x1)
+        const a = Math.min(...segs.map(s => s.start))
+        const b = Math.max(...segs.map(s => s.end))
+        const pad = Math.max(10, (b - a) * 0.03)
+        setView(a - pad, b + pad)
+      }
+
+      function zoom(factor, anchor) {
+        const { x0, x1 } = S.view
+        anchor ??= (x0 + x1) / 2
+        setView(
+          anchor - (anchor - x0) * factor,
+          anchor + (x1 - anchor) * factor
+        )
+      }
+
+      function select(ev, reveal) {
+        S.selected = ev
+        if (ev && reveal) {
+          const span = ev.end - ev.start
+          const { x0, x1 } = S.view
+          // Keep the zoom when the event already reads well in the current view.
+          if (ev.start < x0 || ev.end > x1 || span < (x1 - x0) / 60) {
+            const pad = Math.max(span * 1.5, 60)
+            S.view = { x0: ev.start - pad, x1: ev.end + pad }
+            setView(S.view.x0, S.view.x1)
+          }
+          const row = S.rows.findIndex(r => r.value === (ev.a || ev.b).value)
+          const el = $('tracks')
+          if (row >= 0) {
+            const y = row * ROW_H
+            if (y < el.scrollTop || y + ROW_H > el.scrollTop + el.clientHeight)
+              el.scrollTop = Math.max(0, y - el.clientHeight / 2 + ROW_H / 2)
+          }
+        }
+        for (const tr of $('rows').children)
+          tr.classList.toggle('sel', !!ev && Number(tr.dataset.id) === ev.id)
+        if (ev)
+          $('rows').querySelector('.sel')?.scrollIntoView({ block: 'nearest' })
+        draw()
+      }
+
+      function step(dir) {
+        if (!S.list.length) return
+        let i = S.list.indexOf(S.selected)
+        if (i < 0) {
+          // Nothing selected: enter the list at the edge of the current view.
+          const byTime = [...S.list].sort((a, b) => a.start - b.start)
+          const next = byTime.find(e => e.start >= S.view.x0) || byTime[0]
+          const prev =
+            [...byTime].reverse().find(e => e.start < S.view.x1) ||
+            byTime[byTime.length - 1]
+          return select(dir > 0 ? next : prev, true)
+        }
+        select(S.list[(i + dir + S.list.length) % S.list.length], true)
+      }
+
+      // ───────────────────────────── canvas ─────────────────────────────
+      let theme = {}
+      function readTheme() {
+        const cs = getComputedStyle(document.documentElement)
+        for (const k of [
+          'bg',
+          'panel',
+          'raised',
+          'text',
+          'muted',
+          'border',
+          'grid',
+          'ghost',
+          ...STATES,
+        ])
+          theme[k] = cs.getPropertyValue(`--${k}`).trim()
+      }
+
+      function prep(canvas, h) {
+        const dpr = window.devicePixelRatio || 1
+        const w = canvas.clientWidth
+        h ??= canvas.clientHeight
+        if (
+          canvas.width !== Math.round(w * dpr) ||
+          canvas.height !== Math.round(h * dpr)
+        ) {
+          canvas.width = Math.round(w * dpr)
+          canvas.height = Math.round(h * dpr)
+        }
+        const ctx = canvas.getContext('2d')
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+        ctx.clearRect(0, 0, w, h)
+        ctx.font = '12px system-ui, -apple-system, "Segoe UI", sans-serif'
+        ctx.textBaseline = 'middle'
+        return { ctx, w, h }
+      }
+
+      const gutter = () => (window.innerWidth < 900 ? 120 : 190)
+      const xOf = (f, w) =>
+        gutter() + ((f - S.view.x0) / (S.view.x1 - S.view.x0)) * (w - gutter())
+      const frameAt = (x, w) =>
+        S.view.x0 + ((x - gutter()) / (w - gutter())) * (S.view.x1 - S.view.x0)
+
+      function layoutTracks() {
+        const el = $('tracks')
+        const canvas = $('tracksCanvas')
+        canvas.style.height = `${el.clientHeight}px`
+        $('spacer').style.height =
+          `${Math.max(0, S.rows.length * ROW_H - el.clientHeight)}px`
+      }
+
+      function ellipsize(ctx, text, max) {
+        if (ctx.measureText(text).width <= max) return text
+        let lo = 0
+        let hi = text.length
+        while (lo < hi) {
+          const mid = (lo + hi + 1) >> 1
+          if (ctx.measureText(text.slice(0, mid) + '…').width <= max) lo = mid
+          else hi = mid - 1
+        }
+        return text.slice(0, lo) + '…'
+      }
+
+      function segRect(ctx, x, y, w, h) {
+        ctx.beginPath()
+        if (ctx.roundRect) ctx.roundRect(x, y, w, h, Math.min(3, w / 2))
+        else ctx.rect(x, y, w, h)
+      }
+
+      function drawTracks() {
+        const el = $('tracks')
+        const { ctx, w, h } = prep($('tracksCanvas'), el.clientHeight)
+        const g = gutter()
+        const y0 = el.scrollTop
+        const first = Math.max(0, Math.floor(y0 / ROW_H))
+        const last = Math.min(S.rows.length, Math.ceil((y0 + h) / ROW_H))
+
+        if (S.selected) {
+          const a = Math.max(g, xOf(S.selected.start, w))
+          const b = Math.min(w, xOf(S.selected.end, w))
+          if (b > a) {
+            ctx.globalAlpha = 0.1
+            ctx.fillStyle = theme.text
+            ctx.fillRect(a, 0, Math.max(1, b - a), h)
+            ctx.globalAlpha = 1
+          }
+        }
+
+        for (let i = first; i < last; i++) {
+          const row = S.rows[i]
+          const y = i * ROW_H - y0
+          ctx.fillStyle = theme.grid
+          ctx.fillRect(0, y + ROW_H - 1, w, 1)
+          ctx.fillStyle = theme.text
+          ctx.fillText(ellipsize(ctx, row.value, g - 44), 10, y + ROW_H / 2)
+          ctx.fillStyle = theme.muted
+          ctx.fillText('A', g - 20, y + 7 + LANE_H / 2)
+          ctx.fillText('B', g - 20, y + 24 + LANE_H / 2)
+
+          ctx.save()
+          ctx.beginPath()
+          ctx.rect(g, y, w - g, ROW_H)
+          ctx.clip()
+          for (const [side, top] of [
+            ['A', y + 7],
+            ['B', y + 24],
+          ]) {
+            for (const s of row[side]) {
+              if (s.end < S.view.x0) continue
+              if (s.start > S.view.x1) break
+              const x = xOf(s.start, w)
+              const sw = Math.max(2, xOf(s.end, w) - x)
+              const on = S.states.has(s.ev.state)
+              ctx.globalAlpha = on ? (s.ev.state === 'agree' ? 0.55 : 1) : 0.6
+              ctx.fillStyle = on ? theme[s.ev.state] : theme.ghost
+              segRect(ctx, x, top, sw, LANE_H)
+              ctx.fill()
+              ctx.globalAlpha = 1
+              if (s.ev === S.selected || s.ev === S.hover) {
+                ctx.lineWidth = s.ev === S.selected ? 2 : 1
+                ctx.strokeStyle = theme.text
+                segRect(ctx, x - 1, top - 1, sw + 2, LANE_H + 2)
+                ctx.stroke()
+              }
+            }
+          }
+          ctx.restore()
+        }
+
+        ctx.fillStyle = theme.border
+        ctx.fillRect(g - 1, 0, 1, h)
+        if (S.hoverX != null && S.hoverX > g) {
+          ctx.globalAlpha = 0.5
+          ctx.fillStyle = theme.muted
+          ctx.fillRect(S.hoverX, 0, 1, h)
+          ctx.globalAlpha = 1
+        }
+      }
+
+      function niceStep(raw, units) {
+        for (const u of units) if (u >= raw) return u
+        const p = 10 ** Math.floor(Math.log10(raw))
+        return [1, 2, 5, 10].map(m => m * p).find(v => v >= raw)
+      }
+
+      function drawRuler() {
+        const { ctx, w, h } = prep($('ruler'))
+        const g = gutter()
+        const span = S.view.x1 - S.view.x0
+        const perPx = span / (w - g)
+        ctx.fillStyle = theme.muted
+        ctx.fillText(S.unit === 'time' ? 'time' : 'frame', 10, h / 2)
+        ctx.save()
+        ctx.beginPath()
+        ctx.rect(g, 0, w - g, h)
+        ctx.clip()
+        if (S.unit === 'time') {
+          const per = S.time.per
+          const stepS = niceStep(
+            perPx * per * 90,
+            [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600]
+          )
+          const digits = stepS < 1 ? 1 : 0
+          const toFrame = t => S.time.f0 + (t - S.time.t0) / per
+          for (
+            let t = Math.ceil(timeOf(S.view.x0) / stepS) * stepS;
+            toFrame(t) <= S.view.x1;
+            t += stepS
+          ) {
+            const x = xOf(toFrame(t), w)
+            ctx.fillStyle = theme.border
+            ctx.fillRect(x, h - 6, 1, 6)
+            ctx.fillStyle = theme.muted
+            ctx.fillText(fmtTime(t, digits), x + 4, h / 2)
+          }
+        } else {
+          const stepF = Math.max(1, niceStep(perPx * 90, []))
+          for (
+            let f = Math.ceil(S.view.x0 / stepF) * stepF;
+            f <= S.view.x1;
+            f += stepF
+          ) {
+            const x = xOf(f, w)
+            ctx.fillStyle = theme.border
+            ctx.fillRect(x, h - 6, 1, 6)
+            ctx.fillStyle = theme.muted
+            ctx.fillText(String(f), x + 4, h / 2)
+          }
+        }
+        if (S.hoverX != null && S.hoverX > g) {
+          const text = fmtPos(Math.floor(frameAt(S.hoverX, w)))
+          const tw = ctx.measureText(text).width + 10
+          const x = Math.min(w - tw, Math.max(g, S.hoverX - tw / 2))
+          ctx.fillStyle = theme.text
+          segRect(ctx, x, 3, tw, h - 6)
+          ctx.fill()
+          ctx.fillStyle = theme.panel
+          ctx.fillText(text, x + 5, h / 2)
+        }
+        ctx.restore()
+      }
+
+      const overviewX = (f, w) =>
+        gutter() +
+        ((f - S.extent.x0) / (S.extent.x1 - S.extent.x0)) * (w - gutter())
+
+      function drawOverview() {
+        const { ctx, w, h } = prep($('overview'))
+        const g = gutter()
+        ctx.fillStyle = theme.muted
+        ctx.fillText(`${S.list.length} differences`, 10, h / 2)
+        ctx.fillStyle = theme.raised
+        ctx.fillRect(g, 6, w - g, h - 12)
+        for (const pass of ['agree', 'diff']) {
+          for (const ev of S.events) {
+            if ((ev.state === 'agree') !== (pass === 'agree')) continue
+            if (!eventOn(ev) || !S.states.has(ev.state)) continue
+            const x = overviewX(ev.start, w)
+            ctx.globalAlpha = pass === 'agree' ? 0.35 : 1
+            ctx.fillStyle = theme[ev.state]
+            ctx.fillRect(x, 6, Math.max(1.5, overviewX(ev.end, w) - x), h - 12)
+          }
+        }
+        ctx.globalAlpha = 1
+        const a = overviewX(S.view.x0, w)
+        const b = Math.max(a + 3, overviewX(S.view.x1, w))
+        ctx.strokeStyle = theme.text
+        ctx.lineWidth = 1.5
+        ctx.strokeRect(a + 0.75, 2.75, b - a - 1.5, h - 5.5)
+      }
+
+      let queued = false
+      function draw() {
+        if (queued || !ready()) return
+        queued = true
+        requestAnimationFrame(() => {
+          queued = false
+          if (!document.body.classList.contains('ready')) return
+          drawOverview()
+          drawRuler()
+          drawTracks()
+        })
+      }
+
+      // ───────────────────────────── interaction ─────────────────────────────
+      function hitTest(x, y) {
+        const canvas = $('tracksCanvas')
+        const w = canvas.clientWidth
+        if (x < gutter()) return null
+        const yy = y + $('tracks').scrollTop
+        const row = S.rows[Math.floor(yy / ROW_H)]
+        if (!row) return null
+        const inRow = yy % ROW_H
+        const side =
+          inRow >= 5 && inRow < 22
+            ? 'A'
+            : inRow >= 22 && inRow < 40
+              ? 'B'
+              : null
+        if (!side) return null
+        const f = frameAt(x, w)
+        const pad = (2 * (S.view.x1 - S.view.x0)) / (w - gutter())
+        let best = null
+        for (const s of row[side]) {
+          if (s.start - pad > f) break
+          if (
+            f < s.end + pad &&
+            (!best || s.end - s.start < best.end - best.start)
+          )
+            best = s
+        }
+        return best
+      }
+
+      function showTip(seg, cx, cy) {
+        const tip = $('tip')
+        if (!seg) {
+          tip.style.display = 'none'
+          return
+        }
+        const ev = seg.ev
+        const line = (name, s) =>
+          s
+            ? `<dt>${name}</dt><dd>${esc([...s.paths].slice(0, 3).join(' · '))}<br><span class="dim">${fmtRange(s)} · ${s.end - s.start} f</span></dd>`
+            : ''
+        tip.innerHTML = `${pill(ev.state)}<dl>${line('A', ev.a)}${line('B', ev.b)}${
+          ev.iou == null
+            ? ''
+            : `<dt>Δ</dt><dd>start ${fmtDelta(ev.ds) || 0} · end ${fmtDelta(ev.de) || 0} · IoU ${ev.iou.toFixed(2)}</dd>`
+        }</dl>`
+        tip.style.display = 'block'
+        const r = tip.getBoundingClientRect()
+        tip.style.left = `${Math.min(cx + 14, window.innerWidth - r.width - 8)}px`
+        tip.style.top = `${cy + 16 + r.height > window.innerHeight ? cy - r.height - 10 : cy + 16}px`
+      }
+
+      function bindTimeline() {
+        const canvas = $('tracksCanvas')
+        const tracks = $('tracks')
+        let drag = null
+
+        canvas.addEventListener('pointerdown', e => {
+          canvas.setPointerCapture(e.pointerId)
+          drag = {
+            x: e.clientX,
+            y: e.clientY,
+            view: { ...S.view },
+            top: tracks.scrollTop,
+          }
+        })
+        canvas.addEventListener('pointermove', e => {
+          const r = canvas.getBoundingClientRect()
+          const x = e.clientX - r.left
+          const y = e.clientY - r.top
+          if (drag) {
+            const dx = e.clientX - drag.x
+            const dy = e.clientY - drag.y
+            if (!drag.moved && Math.hypot(dx, dy) < 4) return
+            drag.moved = true
+            canvas.classList.add('drag')
+            showTip(null)
+            const perPx = (drag.view.x1 - drag.view.x0) / (r.width - gutter())
+            tracks.scrollTop = drag.top - dy
+            setView(drag.view.x0 - dx * perPx, drag.view.x1 - dx * perPx)
+            return
+          }
+          const seg = hitTest(x, y)
+          S.hover = seg ? seg.ev : null
+          S.hoverX = x
+          canvas.classList.toggle('hit', !!seg)
+          showTip(seg, e.clientX, e.clientY)
+          draw()
+        })
+        canvas.addEventListener('pointerup', e => {
+          const r = canvas.getBoundingClientRect()
+          if (drag && !drag.moved) {
+            const seg = hitTest(e.clientX - r.left, e.clientY - r.top)
+            select(seg ? seg.ev : null, false)
+          }
+          drag = null
+          canvas.classList.remove('drag')
+        })
+        canvas.addEventListener('pointerleave', () => {
+          S.hover = null
+          S.hoverX = null
+          showTip(null)
+          draw()
+        })
+        canvas.addEventListener('dblclick', e => {
+          const r = canvas.getBoundingClientRect()
+          const seg = hitTest(e.clientX - r.left, e.clientY - r.top)
+          if (!seg) return
+          const pad = Math.max((seg.ev.end - seg.ev.start) * 0.5, 15)
+          setView(seg.ev.start - pad, seg.ev.end + pad)
+        })
+
+        const onWheel = e => {
+          e.preventDefault()
+          const r = canvas.getBoundingClientRect()
+          const w = r.width
+          if (e.altKey) {
+            tracks.scrollTop += e.deltaY
+          } else if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+            const d =
+              ((e.deltaX || e.deltaY) * (S.view.x1 - S.view.x0)) /
+              (w - gutter())
+            setView(S.view.x0 + d, S.view.x1 + d)
+          } else {
+            const x = Math.max(gutter(), e.clientX - r.left)
+            zoom(
+              Math.exp(e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)),
+              frameAt(x, w)
+            )
+          }
+        }
+        tracks.addEventListener('wheel', onWheel, { passive: false })
+        $('ruler').addEventListener('wheel', onWheel, { passive: false })
+        $('overview').addEventListener('wheel', onWheel, { passive: false })
+        tracks.addEventListener('scroll', draw)
+
+        const ov = $('overview')
+        const jump = e => {
+          const r = ov.getBoundingClientRect()
+          const t = (e.clientX - r.left - gutter()) / (r.width - gutter())
+          const c = S.extent.x0 + t * (S.extent.x1 - S.extent.x0)
+          const half = (S.view.x1 - S.view.x0) / 2
+          setView(c - half, c + half)
+        }
+        ov.addEventListener('pointerdown', e => {
+          ov.setPointerCapture(e.pointerId)
+          jump(e)
+        })
+        ov.addEventListener('pointermove', e => e.buttons && jump(e))
+      }
+
+      function bindControls() {
+        const pressed = (group, value) => {
+          for (const b of group.children)
+            b.setAttribute('aria-pressed', b.dataset.v === value)
+        }
+        const syncGroups = () => {
+          pressed($('level'), S.level)
+          pressed($('unit'), S.unit)
+        }
+        $('level').addEventListener('click', e => {
+          const v = e.target.dataset.v
+          if (!v || e.target.disabled) return
+          S.level = v
+          S.sel = null
+          S.selected = null
+          syncGroups()
+          recompute()
+        })
+        $('unit').addEventListener('click', e => {
+          const v = e.target.dataset.v
+          if (!v || e.target.disabled) return
+          S.unit = v
+          syncGroups()
+          refresh()
+        })
+        $('tol').addEventListener('input', e => {
+          S.tol = Math.max(0, Math.round(Number(e.target.value) || 0))
+          recompute()
+        })
+        $('thr').addEventListener('input', e => {
+          S.thr = Math.min(1, Math.max(0, Number(e.target.value) || 0))
+          recompute()
+        })
+        $('chips').addEventListener('click', e => {
+          const s = e.target.closest('.chip')?.dataset.s
+          if (!s) return
+          S.states.has(s) ? S.states.delete(s) : S.states.add(s)
+          refresh()
+        })
+        $('values').addEventListener('click', e => {
+          const i = e.target.closest('.val')?.dataset.i
+          if (i == null) return
+          const v = S.values[i].value
+          // First click solos a value; further clicks add or remove.
+          if (!S.sel) S.sel = new Set([v])
+          else if (S.sel.has(v)) S.sel.delete(v)
+          else S.sel.add(v)
+          if (!S.sel.size) S.sel = null
+          refresh()
+        })
+        $('clearSel').addEventListener('click', () => {
+          S.sel = null
+          refresh()
+        })
+        $('query').addEventListener('input', e => {
+          S.query = e.target.value
+          renderValues()
+        })
+        $('sort').addEventListener('change', e => {
+          S.sort = e.target.value
+          refresh()
+        })
+        document.querySelector('thead').addEventListener('click', e => {
+          const k = e.target.dataset.k
+          if (!k) return
+          S.sortDir = S.sortKey === k ? -S.sortDir : 1
+          S.sortKey = k
+          refresh()
+        })
+        $('rows').addEventListener('click', e => {
+          const id = e.target.closest('tr')?.dataset.id
+          if (id != null) select(S.events[id], true)
+        })
+        $('prev').addEventListener('click', () => step(-1))
+        $('next').addEventListener('click', () => step(1))
+        $('zin').addEventListener('click', () => zoom(0.6))
+        $('zout').addEventListener('click', () => zoom(1 / 0.6))
+        $('fit').addEventListener('click', fitView)
+        $('export').addEventListener('click', () => {
+          const csv = differencesCsv(S.list, S.level, S.time ? timeOf : null)
+          const a = document.createElement('a')
+          a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }))
+          a.download = `annotation-differences-${S.level}.csv`
+          a.click()
+          URL.revokeObjectURL(a.href)
+        })
+        $('swap').addEventListener('click', () => {
+          S.files = { A: S.files.B, B: S.files.A }
+          paintSlot('A')
+          paintSlot('B')
+          start()
+        })
+        $('demo').addEventListener('click', loadDemo)
+
+        window.addEventListener('keydown', e => {
+          if (
+            e.target.matches?.('input, select') ||
+            e.metaKey ||
+            e.ctrlKey ||
+            !ready()
+          )
+            return
+          const k = e.key.toLowerCase()
+          if (k === 'n' || k === 'arrowright') step(1)
+          else if (k === 'p' || k === 'arrowleft') step(-1)
+          else if (k === '+' || k === '=') zoom(0.6)
+          else if (k === '-') zoom(1 / 0.6)
+          else if (k === '0') fitView()
+          else if (k === 'escape') select(null, false)
+          else return
+          e.preventDefault()
+        })
+
+        let splitting = false
+        $('splitter').addEventListener('pointerdown', e => {
+          splitting = true
+          e.target.setPointerCapture(e.pointerId)
+        })
+        $('splitter').addEventListener('pointermove', e => {
+          if (!splitting) return
+          const h = Math.max(
+            60,
+            Math.min(window.innerHeight - 220, window.innerHeight - e.clientY)
+          )
+          document.documentElement.style.setProperty('--issues-h', `${h}px`)
+          layoutTracks()
+          draw()
+        })
+        $('splitter').addEventListener('pointerup', () => (splitting = false))
+
+        syncGroups()
+      }
+
+      function bindFiles() {
+        let target = 'A'
+        for (const el of document.querySelectorAll('.slot')) {
+          el.addEventListener('click', () => {
+            target = el.dataset.side
+            $('file').click()
+          })
+          el.addEventListener('dragover', () => el.classList.add('over'))
+          el.addEventListener('dragleave', () => el.classList.remove('over'))
+        }
+        $('file').addEventListener('change', e => {
+          if (e.target.files[0]) load(target, e.target.files[0])
+          e.target.value = ''
+        })
+        window.addEventListener('dragover', e => {
+          e.preventDefault()
+          document.body.classList.add('dragging')
+        })
+        window.addEventListener('dragleave', e => {
+          if (!e.relatedTarget) document.body.classList.remove('dragging')
+        })
+        window.addEventListener('drop', e => {
+          e.preventDefault()
+          document.body.classList.remove('dragging')
+          for (const el of document.querySelectorAll('.slot'))
+            el.classList.remove('over')
+          const files = [...e.dataTransfer.files]
+          if (!files.length) return
+          const slot = e.target.closest?.('.slot')?.dataset.side
+          if (files.length > 1) {
+            load('A', files[0])
+            load('B', files[1])
+          } else load(slot || (!S.files.A ? 'A' : 'B'), files[0])
+        })
+      }
+
+      // ───────────────────────────── sample data ─────────────────────────────
+      function demoCsv() {
+        let seed = 7
+        const rnd = () => {
+          seed = (seed + 0x6d2b79f5) | 0
+          let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+        }
+        const int = n => Math.floor(rnd() * n)
+        const jitter = n => int(2 * n + 1) - n
+        const tags = [
+          ['In-Possession', 'Build Up', 'Short Pass'],
+          ['In-Possession', 'Build Up', 'Carry'],
+          ['In-Possession', 'Build Up', 'Switch'],
+          ['In-Possession', 'Progression', 'Through Ball'],
+          ['In-Possession', 'Progression', 'Dribble'],
+          ['In-Possession', 'Final Third', 'Cross'],
+          ['In-Possession', 'Final Third', 'Shot'],
+          ['Out-of-Possession', 'High Press', 'Press'],
+          ['Out-of-Possession', 'High Press', 'Tackle'],
+          ['Out-of-Possession', 'Mid Block', 'Interception'],
+          ['Out-of-Possession', 'Mid Block', 'Clearance'],
+          ['Transition', 'Counter Attack', 'Long Pass'],
+        ]
+        const N = 15000
+        const fps = 25
+        const A = []
+        const B = []
+        for (let f = 120; f < N - 500; ) {
+          const tag = tags[int(tags.length)]
+          const len = 30 + int(260)
+          const gap = 20 + int(200)
+          A.push({ tag, s: f, e: f + len })
+          const r = rnd()
+          if (r < 0.6) B.push({ tag, s: f + jitter(4), e: f + len + jitter(4) })
+          else if (r < 0.76)
+            B.push({
+              tag,
+              s: f + (rnd() < 0.5 ? -1 : 1) * (8 + int(Math.min(40, len / 3))),
+              e: f + len + jitter(4),
+            })
+          else if (r < 0.9)
+            B.push({
+              tag: tags[int(tags.length)],
+              s: f + jitter(3),
+              e: f + len + jitter(3),
+            })
+          if (gap > 70 && rnd() < 0.12)
+            B.push({
+              tag: tags[int(tags.length)],
+              s: f + len + 12,
+              e: f + len + gap - 12,
+            })
+          f += len + gap
+        }
+        const toCsv = list => {
+          const cells = Array.from({ length: N }, () => [])
+          for (const a of list)
+            for (let i = Math.max(0, a.s); i < Math.min(N, a.e); i++)
+              cells[i].push(a.tag)
+          const col = (c, k) => c.map(t => t[k]).join('; ')
+          let out =
+            'Frame,Timestamp,Annotation_Category,Annotation_Subcategory,Annotation_Label,Annotation_Notes\n'
+          for (let i = 0; i < N; i++)
+            out += `${i},${(i / fps).toFixed(4)},${col(cells[i], 0)},${col(cells[i], 1)},${col(cells[i], 2)},\n`
+          return out
+        }
+        return { a: toCsv(A), b: toCsv(B) }
+      }
+
+      function loadDemo() {
+        const { a, b } = demoCsv()
+        loadText('A', 'sample_rater_A.csv', a)
+        loadText('B', 'sample_rater_B.csv', b)
+        start()
+      }
+
+      // ───────────────────────────── boot ─────────────────────────────
+      readTheme()
+      bindControls()
+      bindFiles()
+      bindTimeline()
+      matchMedia('(prefers-color-scheme: dark)').addEventListener(
+        'change',
+        () => {
+          readTheme()
+          draw()
+        }
+      )
+      new ResizeObserver(() => {
+        if (!ready()) return
+        layoutTracks()
+        draw()
+      }).observe(document.body)
+      if (location.hash === '#demo') loadDemo()
+    </script>
+  </body>
+</html>

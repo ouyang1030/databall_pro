@@ -796,8 +796,6 @@
   "pitch.import.failed": "تعذر استبدال تتبع المزود",
   "pitch.replace.title": "استبدال تتبع المزود؟",
   "pitch.replace.description": "سيؤدي هذا إلى استبدال {{count}} إطار محمل حالياً ببيانات من {{file}}.",
-  "pitch.replace.aiPreserved": "سيتم الاحتفاظ بتتبع الذكاء الاصطناعي للفيديو وتأثيرات الرسم التكتيكي.",
-  "pitch.replace.syncReminder": "إذا كانت هذه الحزمة تستخدم خطاً زمنياً مختلفاً، فراجع إزاحة المزامنة بعد الاستيراد.",
   "pitch.replace.cancel": "إلغاء",
   "pitch.replace.confirm": "استبدال التتبع",
   "pitch.controls.formation": "اكتشاف التشكيل",

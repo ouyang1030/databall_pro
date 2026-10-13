@@ -115,7 +115,7 @@ describe('DataExportDialog', () => {
     trackingStoreState.providerAnalysis = {
       teams: [],
       players: [],
-      events: [{ eventId: 'event-0', eventType: 'pass' }],
+      events: [{ eventId: '0', eventType: 'pass' }],
     }
     render(<DataExportDialog open={true} onOpenChange={vi.fn()} />)
 
@@ -249,7 +249,7 @@ describe('DataExportDialog', () => {
     trackingStoreState.providerAnalysis = {
       teams: [],
       players: [],
-      events: [{ eventId: 'event-0', eventType: 'pass' }],
+      events: [{ eventId: '0', eventType: 'pass' }],
     }
     render(<DataExportDialog open={true} onOpenChange={vi.fn()} />)
     await chooseFormat('Event Data')

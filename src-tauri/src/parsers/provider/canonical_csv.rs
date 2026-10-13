@@ -104,6 +104,31 @@ fn canonical_csv_event_types(attributes: &HashMap<String, String>) -> Vec<String
     types
 }
 
+/// The id each event type on a row was exported under, when the file lists
+/// them: `databallpro_event_ids` runs parallel to `databallpro_event`. Files
+/// written before the ids lost their `event-` prefix are read the same way.
+fn canonical_csv_event_ids(attributes: &HashMap<String, String>) -> HashMap<String, i64> {
+    let (Some(types), Some(ids)) = (
+        canonical_csv_attribute(attributes, "databallpro_event"),
+        canonical_csv_attribute(attributes, "databallpro_event_ids"),
+    ) else {
+        return HashMap::new();
+    };
+    let types = types.split([';', ',']).collect::<Vec<_>>();
+    let ids = ids.split([';', ',']).collect::<Vec<_>>();
+    if types.len() != ids.len() {
+        return HashMap::new();
+    }
+    let mut by_type = HashMap::new();
+    for (raw_type, id) in types.into_iter().zip(ids) {
+        let id = id.trim();
+        if let Ok(id) = id.strip_prefix("event-").unwrap_or(id).parse::<i64>() {
+            by_type.entry(raw_type.trim().to_lowercase()).or_insert(id);
+        }
+    }
+    by_type
+}
+
 fn canonical_csv_event_type(raw_type: &str) -> Option<CanonicalEventType> {
     match raw_type {
         "pass" => Some(CanonicalEventType::Pass),
@@ -200,6 +225,10 @@ pub(super) fn parse_events(bundle: &DetectedProviderBundle) -> AppResult<ParsedP
         let mut row_index = 0_usize;
         let mut epoch = None;
         let mut seen_source_ids = std::collections::HashSet::new();
+        let mut seen_event_ids = std::collections::HashSet::new();
+        // Events whose id another event already holds: `(raw, canonical)`
+        // positions, renumbered once the highest id in the file is known.
+        let mut repeated = Vec::<(usize, Option<usize>)>::new();
         // Same parse, same order, same origin as the tracking stream:
         // event frame ids and clocks are derived exactly as
         // `stream_provider_tracking` derives them for these rows.
@@ -217,13 +246,20 @@ pub(super) fn parse_events(bundle: &DetectedProviderBundle) -> AppResult<ParsedP
                 .and_then(|value| value.parse::<f64>().ok())
                 .filter(|value| value.is_finite());
 
+            let listed_ids = canonical_csv_event_ids(&frame.attributes);
             for raw_type in canonical_csv_event_types(&frame.attributes) {
-                let ordinal = event_id_attr
-                    .as_deref()
-                    .and_then(|value| value.parse::<i64>().ok())
+                let listed_id = listed_ids.get(&raw_type).copied();
+                let ordinal = listed_id
+                    .or_else(|| {
+                        event_id_attr
+                            .as_deref()
+                            .and_then(|value| value.parse::<i64>().ok())
+                    })
                     .unwrap_or(event_ordinal);
-                let base_source_id = event_id_attr
-                    .clone()
+                let is_repeated = !seen_event_ids.insert(ordinal);
+                let base_source_id = listed_id
+                    .map(|id| id.to_string())
+                    .or_else(|| event_id_attr.clone())
                     .unwrap_or_else(|| format!("csv-{event_ordinal}"));
                 let mut source_event_id = base_source_id.clone();
                 let mut suffix = 1;
@@ -249,9 +285,16 @@ pub(super) fn parse_events(bundle: &DetectedProviderBundle) -> AppResult<ParsedP
                     .to_string(),
                 });
 
+                let raw_index = raw.len() - 1;
+                if is_repeated {
+                    repeated.push((raw_index, None));
+                }
                 if let Some(canonical_type) = canonical_csv_event_type(&raw_type) {
+                    if is_repeated {
+                        repeated.last_mut().unwrap().1 = Some(canonical.len());
+                    }
                     canonical.push(CanonicalProviderEvent {
-                        canonical_event_id: uuid::Uuid::new_v4().to_string(),
+                        event_id: ordinal,
                         source_event_id,
                         event_type: canonical_type,
                         subtype: None,
@@ -291,6 +334,16 @@ pub(super) fn parse_events(bundle: &DetectedProviderBundle) -> AppResult<ParsedP
             row_index += 1;
             Ok(())
         })?;
+        // An id is the event's identity within the dataset, so a file that
+        // gives two events one id keeps it on the first and the rest take the
+        // numbers after the highest.
+        let first_free = seen_event_ids.iter().max().map_or(0, |highest| highest + 1);
+        for (event_id, (raw_index, canonical_index)) in (first_free..).zip(repeated) {
+            raw[raw_index].ordinal = event_id;
+            if let Some(canonical_index) = canonical_index {
+                canonical[canonical_index].event_id = event_id;
+            }
+        }
     }
     Ok(ParsedProviderEvents {
         raw,
@@ -315,13 +368,17 @@ where
     let mut epoch = None;
     let mut stats = TrackingStreamStats::default();
     let mut batch = Vec::with_capacity(FRAME_BATCH_SIZE);
+    // A date-time without an offset is a local clock — what a Match XML + TGV
+    // export writes. It still orders the frames, but storing it as absolute
+    // time would let a later export present it as a UTC instant.
+    let clock_is_instant = !crate::parsers::csv::csv_clock_is_local(csv_path)?;
     crate::parsers::csv::stream_csv_tracking(csv_path, |frame| {
         let epoch = *epoch.get_or_insert(frame.timestamp);
         batch.push(ProviderFrameSample {
             frame_id: canonical_csv_frame_id(stats.frame_count as usize + batch.len()),
             provider_frame_id: frame.frame_id.to_string(),
             timestamp_ms: canonical_csv_period_time_ms(frame.timestamp, epoch),
-            absolute_timestamp_ms: (frame.timestamp > 1_000_000_000.0)
+            absolute_timestamp_ms: (clock_is_instant && frame.timestamp > 1_000_000_000.0)
                 .then_some((frame.timestamp * 1_000.0).round() as i64),
             period_id: canonical_csv_period_id(&frame.attributes),
             period_time_ms: canonical_csv_period_time_ms(frame.timestamp, epoch),
@@ -395,6 +452,45 @@ mod tests {
         })
         .expect("stream tracking");
         periods
+    }
+
+    #[test]
+    fn only_a_clock_with_an_offset_becomes_absolute_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let absolute_and_relative = |datetimes: [&str; 2]| {
+            let bundle = csv_bundle(
+                dir.path(),
+                &format!(
+                    "frame,datetime,home_1_x,home_1_y\n0,{},0,0\n1,{},1,1\n",
+                    datetimes[0], datetimes[1]
+                ),
+            );
+            let mut frames = Vec::new();
+            stream_provider_tracking(&bundle, |batch| {
+                frames.extend(
+                    batch
+                        .iter()
+                        .map(|frame| (frame.absolute_timestamp_ms, frame.period_time_ms)),
+                );
+                Ok(())
+            })
+            .expect("stream tracking");
+            frames
+        };
+        let first_ms = 1_732_046_403_800;
+        assert_eq!(
+            absolute_and_relative([
+                "2024-11-19T20:00:03.800+00:00",
+                "2024-11-19T20:00:03.840+00:00"
+            ]),
+            vec![(Some(first_ms), 0), (Some(first_ms + 40), 40)]
+        );
+        // The local clock a Match XML + TGV export writes: the frames keep
+        // their spacing and claim no instant.
+        assert_eq!(
+            absolute_and_relative(["2024-11-19T20:00:03.800", "2024-11-19T20:00:03.840"]),
+            vec![(None, 0), (None, 40)]
+        );
     }
 
     #[test]
@@ -533,5 +629,64 @@ mod tests {
             vec![&CanonicalEventType::Pass, &CanonicalEventType::Carry]
         );
         assert_eq!(parsed.unmapped_types, vec!["vendor_event"]);
+    }
+
+    fn event_ids(parsed: &ParsedProviderEvents) -> Vec<(&str, i64)> {
+        parsed
+            .canonical
+            .iter()
+            .map(|event| (event.event_type.as_str(), event.event_id))
+            .collect()
+    }
+
+    #[test]
+    fn events_on_one_row_take_the_ids_the_row_lists_for_them() {
+        let dir = tempfile::tempdir().unwrap();
+        // The second spelling is what files exported before the prefix was
+        // dropped carry.
+        for listed in ["106;107", "event-106;event-107"] {
+            let bundle = csv_bundle(
+                dir.path(),
+                &format!(
+                    "frame,timestamp,databallpy_event,event_id,databallpro_event,databallpro_event_ids,home_1_x,home_1_y\n\
+                     0,0.00,pass,107,recovery;pass,{listed},0,0\n"
+                ),
+            );
+            let parsed = parse_events(&bundle).expect("parse events");
+            assert_eq!(event_ids(&parsed), vec![("pass", 107), ("recovery", 106)]);
+            assert_eq!(
+                parsed
+                    .raw
+                    .iter()
+                    .map(|event| (event.source_event_id.as_str(), event.ordinal))
+                    .collect::<Vec<_>>(),
+                vec![("107", 107), ("106", 106)]
+            );
+        }
+    }
+
+    #[test]
+    fn events_given_one_id_between_them_stay_distinct() {
+        let dir = tempfile::tempdir().unwrap();
+        let bundle = csv_bundle(
+            dir.path(),
+            "frame,timestamp,databallpy_event,databallpro_event,event_id,home_1_x,home_1_y\n\
+             0,0.00,pass,pass;carry,42,0,0\n\
+             1,0.04,shot,shot,43,1,1\n",
+        );
+        let parsed = parse_events(&bundle).expect("parse events");
+        // The pass keeps 42; the carry takes the number after the highest.
+        assert_eq!(
+            event_ids(&parsed),
+            vec![("pass", 42), ("carry", 44), ("shot", 43)]
+        );
+        assert_eq!(
+            parsed
+                .raw
+                .iter()
+                .map(|event| event.ordinal)
+                .collect::<Vec<_>>(),
+            vec![42, 44, 43]
+        );
     }
 }

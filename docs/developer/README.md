@@ -32,6 +32,7 @@ Technical documentation for building and extending Databallpro — a Tauri-based
 | [Telestration Holds](./telestration-holds.md) | Freeze-frame inserts: two-clock model, hold-aware export            |
 | [FFmpeg Runtime](./ffmpeg-runtime.md)         | Runtime ownership, capabilities, encoder fallback                   |
 | [Tracking Data](./tracking-data.md)           | Provider import, Pitch projection/labels, sync, DuckDB              |
+| [Provider Bundles](./provider-bundles.md)     | F24/F7 + TRACAB and Match XML + TGV side by side: import to export  |
 
 ## UI & UX
 

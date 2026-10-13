@@ -6,10 +6,7 @@
       "away_1_x": "7.5",
       "home_9_x": "0.0",
       "period_id": "1",
-      "datetime": "2023-11-14T22:13:20+00:00",
-      "gametime_td": "00:00:00.000",
-      "dataset_id": "dataset",
-      "export_schema_version": "databallpro-export-1"
+      "datetime": "2023-11-14T22:13:20"
     },
     {
       "frame": "1700000000100",

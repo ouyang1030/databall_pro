@@ -245,7 +245,7 @@ fn value_f64(attrs: &HashMap<String, String>, key: &str) -> Option<f64> {
 fn base_canonical(seed: CanonicalSeed) -> CanonicalProviderEvent {
     let start_known = seed.start_x.is_some() && seed.start_y.is_some();
     CanonicalProviderEvent {
-        canonical_event_id: format!("event-{}", seed.ordinal),
+        event_id: seed.ordinal,
         source_event_id: seed.source_event_id,
         event_type: seed.event_type,
         subtype: seed.subtype,

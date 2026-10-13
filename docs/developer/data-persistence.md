@@ -149,6 +149,44 @@ transaction and records it in `schema_version`.
 - A rebuild migration (`CREATE TABLE x_vN` → copy → drop → rename) is the
   pattern for anything SQLite cannot `ALTER`.
 
+### DuckDB schema changes
+
+`init_schema` in `src-tauri/src/db/duckdb.rs` does three things on every open,
+in this order:
+
+1. **The baseline batch.** Idempotent statements only — `CREATE TABLE IF NOT
+EXISTS` in the current shape, `ADD COLUMN IF NOT EXISTS` for additions.
+2. **Shape-checked rebuilds.** `rekey_provider_events_by_event_id` looks for the
+   old `canonical_event_id` column and, only if it is there, rebuilds
+   `provider_events` keyed by `event_id` in one transaction. DuckDB cannot alter
+   a primary key in place, so the rows are copied aside with the new key
+   computed, the table dropped and created again, and the rows copied back.
+3. **`MIGRATIONS`.** The same append-only `(version, sql)` ledger as SQLite,
+   one transaction and one `schema_version` row per entry.
+
+The rekey is decided by the table's shape and not by a ledger version because a
+ledger version is only a claim. One real project file already recorded version
+2 — written by a development build in July 2026 for a migration that did not
+survive — while its table was unchanged; a rekey numbered 2 was silently skipped
+there and every provider query then failed on a missing column. Unit tests did
+not show this; migrating copies of real project files did.
+
+- `MIGRATIONS` entries are numbered from `FIRST_FREE_MIGRATION_VERSION` (3).
+  Entry 3 is a marker with no SQL of its own: it is recorded once the rekey
+  has left the table in its new shape, so that a build from before the rekey
+  finds a ledger newer than it knows and logs that, where it would otherwise
+  only fail on the missing column. It is never read to decide anything. The
+  next real migration is 4.
+- A change that leaves existing files unusable when skipped should check the
+  shape it is changing, as the rekey does.
+- Before trusting a schema change, run it on copies of real project files:
+  `DBP_SYNC_APPLY=<copy> cargo test --release --lib sync_apply_to_copy -- --ignored --nocapture`
+  opens a copy through `init_schema`.
+- A read-only connection cannot be upgraded. A tool that opens a project file
+  read-only (`sync/bench.rs`) checks for the new column and says what to do.
+- A build older than a project file will fail where a table it reads has
+  changed. Downgrades are not supported.
+
 DuckDB schema and its tables are covered in
 [tracking-data.md](./tracking-data.md).
 

@@ -19,15 +19,15 @@ description: '将数据导出为 CSV 或 JSON，或把标注剪辑成视频，�
 
 **列结构：**
 
-| 列                                  | 说明                                     |
-| ----------------------------------- | ---------------------------------------- |
-| Frame                               | 帧编号                                   |
-| Timestamp_Absolute                  | 数据源自身记录的实际时钟时间（如有记录） |
-| Timestamp                           | 存储的相对时间戳                         |
-| Ball_X, Ball_Y, Ball_Z              | 球的坐标                                 |
-| {Player}\_X, {Player}\_Y            | 球员坐标                                 |
-| {Attribute}                         | 自定义属性                               |
-| Category, Subcategory, Label, Notes | 该帧生效的标注信息                       |
+| 列                                  | 说明                              |
+| ----------------------------------- | --------------------------------- |
+| Frame                               | 帧编号                            |
+| Timestamp_Absolute                  | 该帧的 UTC 时刻（数据源有记录时） |
+| Timestamp                           | 存储的相对时间戳                  |
+| Ball_X, Ball_Y, Ball_Z              | 球的坐标                          |
+| {Player}\_X, {Player}\_Y            | 球员坐标                          |
+| {Attribute}                         | 自定义属性                        |
+| Category, Subcategory, Label, Notes | 该帧生效的标注信息                |
 
 **标注匹配逻辑：**
 

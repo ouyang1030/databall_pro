@@ -22,15 +22,15 @@ Merges tracking data and annotation data into a single file. Each row represents
 
 **Column structure:**
 
-| Column                              | Description                                           |
-| ----------------------------------- | ----------------------------------------------------- |
-| Frame                               | Frame ID                                              |
-| Timestamp_Absolute                  | The source's own wall-clock time, when it records one |
-| Timestamp                           | Stored relative timestamp                             |
-| Ball_X, Ball_Y, Ball_Z              | Ball coordinates                                      |
-| {Player}\_X, {Player}\_Y            | Player coordinates                                    |
-| {Attribute}                         | Custom attributes                                     |
-| Category, Subcategory, Label, Notes | Annotations active at this frame                      |
+| Column                              | Description                                       |
+| ----------------------------------- | ------------------------------------------------- |
+| Frame                               | Frame ID                                          |
+| Timestamp_Absolute                  | The frame's UTC time, when the source records one |
+| Timestamp                           | Stored relative timestamp                         |
+| Ball_X, Ball_Y, Ball_Z              | Ball coordinates                                  |
+| {Player}\_X, {Player}\_Y            | Player coordinates                                |
+| {Attribute}                         | Custom attributes                                 |
+| Category, Subcategory, Label, Notes | Annotations active at this frame                  |
 
 **Annotation matching logic:**
 

@@ -784,8 +784,6 @@
   "pitch.import.failed": "Provider tracking could not be replaced",
   "pitch.replace.title": "Replace Provider Tracking?",
   "pitch.replace.description": "This will replace {{count}} currently loaded frames with data from {{file}}.",
-  "pitch.replace.aiPreserved": "Video AI tracking and telestration effects will be preserved.",
-  "pitch.replace.syncReminder": "If this CSV uses a different timeline, review the sync offset after import.",
   "pitch.replace.cancel": "Cancel",
   "pitch.replace.confirm": "Replace Tracking",
   "pitch.controls.formation": "Detect Formation",

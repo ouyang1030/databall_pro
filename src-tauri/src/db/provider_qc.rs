@@ -15,7 +15,10 @@ pub const PROVIDER_QC_THRESHOLDS_VERSION: &str = "databallpy-0.7.3-qc-v1";
 
 const BALL_MISSING_WARN_PCT: f64 = 1.0;
 const BALL_GAP_WARN_SEC: f64 = 1.0;
-const BALL_SPEED_MAX_MS: f64 = 50.0;
+/// Fastest a ball can plausibly travel. Above it a sample is a tracking
+/// artefact — a ball swapped at a restart — not a kick; QC counts it and the
+/// exports leave its speed empty.
+pub(crate) const BALL_SPEED_MAX_MS: f64 = 50.0;
 const BALL_SPEED_INVALID_WARN_PCT: f64 = 1.0;
 const PLAYER_SPEED_MAX_MS: f64 = 12.0;
 const PLAYER_SPEED_INVALID_WARN_PCT: f64 = 0.5;

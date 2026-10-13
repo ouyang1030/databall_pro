@@ -1,0 +1,901 @@
+<!doctype html>
+<html lang="zh">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Sync Label · DataballPro</title>
+    <style>
+      :root {
+        --bg: #14171c;
+        --panel: #1d2128;
+        --line: #2f3540;
+        --text: #e6e9ee;
+        --muted: #9aa3b2;
+        --accent: #ffd23f;
+        --home: #4c9bff;
+        --away: #ff6b5e;
+        --ok: #4fd08a;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        height: 100vh;
+        display: grid;
+        grid-template-columns: 300px 1fr;
+        background: var(--bg);
+        color: var(--text);
+        font:
+          13px/1.45 -apple-system,
+          'PingFang SC',
+          'Segoe UI',
+          sans-serif;
+      }
+      aside {
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+        border-inline-end: 1px solid var(--line);
+        background: var(--panel);
+      }
+      .box {
+        padding: 10px 12px;
+        border-block-end: 1px solid var(--line);
+      }
+      .muted {
+        color: var(--muted);
+      }
+      button,
+      select,
+      input[type='text'] {
+        font: inherit;
+        color: var(--text);
+        background: #2a303a;
+        border: 1px solid var(--line);
+        border-radius: 5px;
+        padding: 4px 9px;
+      }
+      button {
+        cursor: pointer;
+      }
+      button:hover {
+        border-color: var(--muted);
+      }
+      button.primary {
+        background: #3b5bdb;
+        border-color: #3b5bdb;
+      }
+      button.on {
+        border-color: var(--accent);
+        color: var(--accent);
+      }
+      #events {
+        flex: 1;
+        overflow-y: auto;
+        min-height: 0;
+      }
+      .event {
+        display: grid;
+        grid-template-columns: 18px 1fr auto;
+        gap: 6px;
+        padding: 5px 12px;
+        cursor: pointer;
+        border-block-end: 1px solid #252a33;
+      }
+      .event:hover {
+        background: #252a33;
+      }
+      .event.current {
+        background: #2c3442;
+      }
+      .dot {
+        color: var(--muted);
+      }
+      .dot.done {
+        color: var(--ok);
+      }
+      .dot.part {
+        color: var(--accent);
+      }
+      main {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        min-height: 0;
+      }
+      #head {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px 18px;
+        align-items: baseline;
+      }
+      #head b {
+        font-size: 15px;
+      }
+      #stage {
+        flex: 1;
+        min-height: 0;
+        position: relative;
+      }
+      canvas {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+      #readout {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px 18px;
+        font-variant-numeric: tabular-nums;
+      }
+      #readout b {
+        color: var(--accent);
+        font-size: 15px;
+      }
+      .row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        align-items: center;
+      }
+      input[type='range'] {
+        flex: 1;
+        min-width: 200px;
+      }
+      table {
+        border-collapse: collapse;
+      }
+      td {
+        padding: 2px 10px 2px 0;
+        font-variant-numeric: tabular-nums;
+      }
+      kbd {
+        background: #2a303a;
+        border: 1px solid var(--line);
+        border-radius: 3px;
+        padding: 0 4px;
+        font: inherit;
+      }
+      #empty {
+        margin: auto;
+        max-width: 560px;
+        text-align: center;
+        color: var(--muted);
+      }
+    </style>
+  </head>
+  <body>
+    <aside>
+      <div class="box">
+        <div class="row">
+          <button id="open" class="primary">打开 bundle.json</button>
+          <input id="file" type="file" accept=".json,application/json" hidden />
+        </div>
+        <div id="match" class="muted" style="margin-top: 6px">尚未加载</div>
+      </div>
+      <div class="box row">
+        <button id="export">导出标注 CSV</button>
+        <button id="import">导入 CSV 续标</button>
+        <input id="csv" type="file" accept=".csv,text/csv" hidden />
+      </div>
+      <div class="box muted" id="progress">—</div>
+      <div id="events"></div>
+      <div class="box muted">
+        <kbd>←</kbd><kbd>→</kbd> 1 帧 · <kbd>Shift</kbd> 5 帧 ·
+        <kbd>空格</kbd> 播放<br />
+        <kbd>Enter</kbd> 标记当前帧 · <kbd>E</kbd> 范围终点 ·
+        <kbd>U</kbd> unknown<br />
+        <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> 切换端点 · <kbd>N</kbd>/<kbd
+          >P</kbd
+        >
+        下/上一个 · <kbd>Z</kbd> 缩放
+      </div>
+    </aside>
+    <main>
+      <div class="box" id="head">
+        <span class="muted">加载 bundle 后开始</span>
+      </div>
+      <div id="stage">
+        <canvas id="pitch"></canvas>
+      </div>
+      <div class="box">
+        <div id="readout"></div>
+        <div class="row" style="margin-top: 6px">
+          <button id="back5">−5</button>
+          <button id="back1">−1</button>
+          <button id="play">▶ 播放</button>
+          <button id="fwd1">+1</button>
+          <button id="fwd5">+5</button>
+          <input id="slider" type="range" min="0" max="0" value="0" />
+          <select id="speed" title="播放速度">
+            <option value="1">1×</option>
+            <option value="0.5">0.5×</option>
+            <option value="0.25" selected>0.25×</option>
+          </select>
+          <button id="clock">跳到事件时钟</button>
+          <button id="zoom" class="on">缩放跟球</button>
+        </div>
+      </div>
+      <div class="box">
+        <div class="row" id="endpoints"></div>
+        <div class="row" style="margin-top: 6px">
+          <button id="mark" class="primary">标记当前帧</button>
+          <button id="range">设为范围终点</button>
+          <select id="unknown">
+            <option value="">标为 unknown…</option>
+            <option value="wrong_actor">
+              wrong_actor · 该球员始终不在球附近
+            </option>
+            <option value="not_found">not_found · 轨迹上找不到这个动作</option>
+            <option value="unclear">unclear · 无法定位到 10 帧以内</option>
+          </select>
+          <button id="same" hidden>终止 = 首次触球</button>
+          <button id="clear">清除此端点</button>
+          <span id="actorHint" class="muted" hidden
+            >首次触球的球员：在球场上点击该球员；球出界前无人触球则标在出界帧、不选球员</span
+          >
+        </div>
+        <table id="labels" style="margin-top: 6px"></table>
+      </div>
+    </main>
+    <script>
+      'use strict'
+
+      const ENDPOINTS = ['start', 'first_contact', 'termination']
+      const ENDPOINT_NAME = {
+        start: '开始',
+        first_contact: '首次触球',
+        termination: '终止',
+      }
+      const START_RULE = {
+        pass: '球离开该球员的第一帧',
+        clearance: '球离开该球员的第一帧',
+        shot: '球离开该球员的第一帧',
+        recovery: '该球员第一次触到球的帧',
+        tackle: '该球员第一次触到球的帧',
+        take_on: '该球员第一次触到球的帧',
+      }
+      const ZOOM_WIDTH_M = 36
+      const TRAIL_FRAMES = 12
+
+      const $ = id => document.getElementById(id)
+      const canvas = $('pitch')
+      const ctx = canvas.getContext('2d')
+
+      let bundle = null
+      let labels = {} // event id -> endpoint -> {frame, max, actor, unknown}
+      let current = 0
+      let frame = 0
+      let endpoint = 'start'
+      let zoom = true
+      let playing = null
+
+      const storageKey = () => `sync-label:${bundle.match_id}`
+      const event = () => bundle.events[current]
+      const metres = cm => (cm === null || cm === undefined ? null : cm / 100)
+      // Names and ids come from the provider file; never let them be markup.
+      const esc = value =>
+        String(value ?? '').replace(
+          /[&<>"']/g,
+          ch =>
+            ({
+              '&': '&amp;',
+              '<': '&lt;',
+              '>': '&gt;',
+              '"': '&quot;',
+              "'": '&#39;',
+            })[ch]
+        )
+
+      function ballAt(ev, index) {
+        const x = metres(ev.ball[3 * index])
+        const y = metres(ev.ball[3 * index + 1])
+        return x === null || y === null
+          ? null
+          : { x, y, z: metres(ev.ball[3 * index + 2]) }
+      }
+
+      function playerAt(ev, id, index) {
+        const track = ev.players[id]
+        if (!track) return null
+        const x = metres(track[2 * index])
+        const y = metres(track[2 * index + 1])
+        return x === null || y === null ? null : { x, y }
+      }
+
+      function clockText(ms) {
+        const sign = ms < 0 ? '−' : ''
+        const abs = Math.abs(ms)
+        const minutes = Math.floor(abs / 60000)
+        const seconds = ((abs % 60000) / 1000).toFixed(2).padStart(5, '0')
+        return `${sign}${minutes}:${seconds}`
+      }
+
+      function playerText(id) {
+        const player = bundle.players[id]
+        if (!player) return esc(id)
+        const team = bundle.teams[player.team]
+        return esc(
+          `#${player.jersey} ${player.name}${team ? ` (${team.name})` : ''}`
+        )
+      }
+
+      function wanted(ev) {
+        return ev.termination ? ENDPOINTS : ['start']
+      }
+
+      function status(ev) {
+        const mine = labels[ev.id] || {}
+        const done = wanted(ev).filter(name => mine[name]).length
+        return done === 0
+          ? 'none'
+          : done === wanted(ev).length
+            ? 'done'
+            : 'part'
+      }
+
+      function save() {
+        try {
+          localStorage.setItem(storageKey(), JSON.stringify(labels))
+        } catch {
+          // Storage can be unavailable on file://; the CSV export is the record.
+        }
+      }
+
+      // ---------- drawing ----------
+
+      function view(ev) {
+        const { length, width } = bundle.pitch
+        const rect = canvas.getBoundingClientRect()
+        const margin = 4
+        const ball = ballAt(ev, frame)
+        let centre = { x: 0, y: 0 }
+        let span = length + 2 * margin
+        if (zoom && ball) {
+          centre = ball
+          span = ZOOM_WIDTH_M
+        }
+        const scale =
+          zoom && ball
+            ? rect.width / span
+            : Math.min(rect.width / span, rect.height / (width + 2 * margin))
+        return {
+          scale,
+          sx: x => rect.width / 2 + (x - centre.x) * scale,
+          // Provider y grows upwards; the screen's grows downwards.
+          sy: y => rect.height / 2 - (y - centre.y) * scale,
+          wx: px => centre.x + (px - rect.width / 2) / scale,
+          wy: py => centre.y - (py - rect.height / 2) / scale,
+        }
+      }
+
+      function drawPitch(v) {
+        const { length, width } = bundle.pitch
+        const hl = length / 2
+        const hw = width / 2
+        ctx.fillStyle = '#1f5a36'
+        ctx.fillRect(
+          v.sx(-hl - 3),
+          v.sy(hw + 3),
+          (length + 6) * v.scale,
+          (width + 6) * v.scale
+        )
+        ctx.strokeStyle = 'rgba(255,255,255,0.55)'
+        ctx.lineWidth = 1.5
+        const box = (x0, y0, x1, y1) =>
+          ctx.strokeRect(
+            v.sx(x0),
+            v.sy(y1),
+            (x1 - x0) * v.scale,
+            (y1 - y0) * v.scale
+          )
+        box(-hl, -hw, hl, hw)
+        ctx.beginPath()
+        ctx.moveTo(v.sx(0), v.sy(-hw))
+        ctx.lineTo(v.sx(0), v.sy(hw))
+        ctx.stroke()
+        ctx.beginPath()
+        ctx.arc(v.sx(0), v.sy(0), 9.15 * v.scale, 0, 2 * Math.PI)
+        ctx.stroke()
+        for (const side of [-1, 1]) {
+          const goal = side * hl
+          box(
+            Math.min(goal, goal - side * 16.5),
+            -20.16,
+            Math.max(goal, goal - side * 16.5),
+            20.16
+          )
+          box(
+            Math.min(goal, goal - side * 5.5),
+            -9.16,
+            Math.max(goal, goal - side * 5.5),
+            9.16
+          )
+          box(
+            Math.min(goal, goal + side * 2),
+            -3.66,
+            Math.max(goal, goal + side * 2),
+            3.66
+          )
+        }
+      }
+
+      function draw() {
+        const rect = canvas.getBoundingClientRect()
+        const ratio = window.devicePixelRatio || 1
+        canvas.width = Math.round(rect.width * ratio)
+        canvas.height = Math.round(rect.height * ratio)
+        ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
+        ctx.clearRect(0, 0, rect.width, rect.height)
+        if (!bundle) return
+        const ev = event()
+        const v = view(ev)
+        drawPitch(v)
+
+        // Ball trail: where it has just been, fading out.
+        for (let back = TRAIL_FRAMES; back >= 1; back--) {
+          const ball = frame - back >= 0 ? ballAt(ev, frame - back) : null
+          if (!ball) continue
+          ctx.fillStyle = `rgba(255,255,255,${0.5 * (1 - back / (TRAIL_FRAMES + 1))})`
+          ctx.beginPath()
+          ctx.arc(v.sx(ball.x), v.sy(ball.y), 2.5, 0, 2 * Math.PI)
+          ctx.fill()
+        }
+
+        const radius = Math.max(6, Math.min(13, 0.55 * v.scale))
+        const picked =
+          labels[ev.id] &&
+          labels[ev.id].first_contact &&
+          labels[ev.id].first_contact.actor
+        for (const id of Object.keys(ev.players)) {
+          const at = playerAt(ev, id, frame)
+          if (!at) continue
+          const player = bundle.players[id] || {}
+          const team = bundle.teams[player.team] || {}
+          const x = v.sx(at.x)
+          const y = v.sy(at.y)
+          ctx.fillStyle = team.side === 'Away' ? '#ff6b5e' : '#4c9bff'
+          ctx.beginPath()
+          ctx.arc(x, y, radius, 0, 2 * Math.PI)
+          ctx.fill()
+          if (id === ev.player || id === picked) {
+            ctx.strokeStyle = id === ev.player ? '#ffd23f' : '#4fd08a'
+            ctx.lineWidth = 3
+            ctx.beginPath()
+            ctx.arc(x, y, radius + 4, 0, 2 * Math.PI)
+            ctx.stroke()
+          }
+          ctx.fillStyle = '#fff'
+          ctx.font = `600 ${Math.round(radius * 1.05)}px sans-serif`
+          ctx.textAlign = 'center'
+          ctx.textBaseline = 'middle'
+          ctx.fillText(player.jersey ?? '', x, y + 0.5)
+        }
+
+        const ball = ballAt(ev, frame)
+        if (ball) {
+          ctx.fillStyle = '#fff'
+          ctx.strokeStyle = '#000'
+          ctx.lineWidth = 1.5
+          ctx.beginPath()
+          ctx.arc(
+            v.sx(ball.x),
+            v.sy(ball.y),
+            Math.max(4, 0.22 * v.scale),
+            0,
+            2 * Math.PI
+          )
+          ctx.fill()
+          ctx.stroke()
+        }
+
+        const state = ev.state[frame]
+        if (state === 'g' || state === 'd') {
+          ctx.fillStyle =
+            state === 'g' ? 'rgba(255,107,94,0.9)' : 'rgba(0,0,0,0.55)'
+          ctx.fillRect(10, 10, state === 'g' ? 190 : 120, 24)
+          ctx.fillStyle = '#fff'
+          ctx.font = '600 13px sans-serif'
+          ctx.textAlign = 'left'
+          ctx.textBaseline = 'middle'
+          ctx.fillText(
+            state === 'g' ? '补帧（不可标记这一帧）' : '供应商：死球',
+            18,
+            22
+          )
+        }
+      }
+
+      // ---------- panels ----------
+
+      function renderHead() {
+        const ev = event()
+        const rule = START_RULE[ev.stratum] || ''
+        $('head').innerHTML =
+          `<b>${current + 1} / ${bundle.events.length} · ${esc(ev.type)}</b>` +
+          `<span>球员 <b style="color:var(--accent);font-size:13px">${playerText(ev.player)}</b></span>` +
+          `<span class="muted">第 ${esc(ev.period)} 节 · 事件时钟 ${clockText(ev.clock_ms)} · id ${esc(ev.id)}</span>` +
+          `<span class="muted">开始 = ${rule}</span>`
+      }
+
+      function renderReadout() {
+        const ev = event()
+        const ball = ballAt(ev, frame)
+        const actor = playerAt(ev, ev.player, frame)
+        const gap =
+          ball && actor
+            ? Math.hypot(ball.x - actor.x, ball.y - actor.y).toFixed(2) + ' m'
+            : '—'
+        const delta = (ev.t[frame] - ev.clock_ms) / 1000
+        $('readout').innerHTML =
+          `<span>帧号 <b>${esc(ev.frames[frame])}</b></span>` +
+          `<span>轨迹时钟 ${clockText(ev.t[frame])}</span>` +
+          `<span class="muted">相对事件时钟 ${delta >= 0 ? '+' : '−'}${Math.abs(delta).toFixed(2)} s</span>` +
+          `<span class="muted">球高 ${ball && ball.z !== null ? ball.z.toFixed(2) + ' m' : '—'}</span>` +
+          `<span class="muted">球员–球 ${gap}</span>`
+        $('slider').max = ev.frames.length - 1
+        $('slider').value = frame
+      }
+
+      function renderLabels() {
+        const ev = event()
+        const mine = labels[ev.id] || {}
+        if (!wanted(ev).includes(endpoint)) endpoint = 'start'
+        $('endpoints').innerHTML = wanted(ev)
+          .map(
+            (name, index) =>
+              `<button data-endpoint="${name}" class="${name === endpoint ? 'on' : ''}">${index + 1} ${ENDPOINT_NAME[name]}</button>`
+          )
+          .join('')
+        $('same').hidden = endpoint !== 'termination'
+        $('actorHint').hidden = endpoint !== 'first_contact'
+        $('labels').innerHTML = wanted(ev)
+          .map(name => {
+            const label = mine[name]
+            let text = '<span class="muted">未标</span>'
+            if (label && label.unknown) text = `unknown · ${esc(label.unknown)}`
+            else if (label) {
+              text = `帧 ${Number(label.frame)}${label.max ? ` – ${Number(label.max)}` : ''}`
+              if (name === 'first_contact')
+                text += label.actor
+                  ? ` · ${playerText(label.actor)}`
+                  : ' · <span style="color:var(--away)">出界（无人触球）</span>' +
+                    '<span class="muted"> · 有人触球请点击该球员</span>'
+              text += ` <button data-goto="${Number(label.frame)}">定位</button>`
+            }
+            return `<tr><td>${ENDPOINT_NAME[name]}</td><td>${text}</td></tr>`
+          })
+          .join('')
+      }
+
+      function renderList() {
+        const marks = { none: '○', part: '◐', done: '●' }
+        $('events').innerHTML = bundle.events
+          .map((ev, index) => {
+            const state = status(ev)
+            const jersey = (bundle.players[ev.player] || {}).jersey ?? '?'
+            return (
+              `<div class="event ${index === current ? 'current' : ''}" data-index="${index}">` +
+              `<span class="dot ${state}">${marks[state]}</span>` +
+              `<span>${esc(ev.type)}${ev.termination ? ' +终止' : ''} · #${esc(jersey)}</span>` +
+              `<span class="muted">${esc(ev.period)}H ${clockText(ev.clock_ms).slice(0, -3)}</span></div>`
+            )
+          })
+          .join('')
+        const done = bundle.events.filter(ev => status(ev) === 'done').length
+        $('progress').textContent = `已完成 ${done} / ${bundle.events.length}`
+        const row = $('events').querySelector('.current')
+        if (row) row.scrollIntoView({ block: 'nearest' })
+      }
+
+      function refresh(list) {
+        renderHead()
+        renderReadout()
+        renderLabels()
+        if (list) renderList()
+        draw()
+      }
+
+      // ---------- actions ----------
+
+      function clockFrame(ev) {
+        let best = 0
+        for (let i = 1; i < ev.t.length; i++) {
+          if (
+            Math.abs(ev.t[i] - ev.clock_ms) < Math.abs(ev.t[best] - ev.clock_ms)
+          )
+            best = i
+        }
+        return best
+      }
+
+      function select(index) {
+        stop()
+        current = Math.max(0, Math.min(bundle.events.length - 1, index))
+        endpoint = 'start'
+        frame = clockFrame(event())
+        refresh(true)
+      }
+
+      function step(by) {
+        const ev = event()
+        frame = Math.max(0, Math.min(ev.frames.length - 1, frame + by))
+        renderReadout()
+        draw()
+      }
+
+      function stop() {
+        if (playing) cancelAnimationFrame(playing)
+        playing = null
+        $('play').textContent = '▶ 播放'
+      }
+
+      function play() {
+        if (playing) return stop()
+        const ev = event()
+        const speed = Number($('speed').value)
+        const from = frame
+        const origin = ev.t[frame]
+        const started = performance.now()
+        $('play').textContent = '❚❚ 暂停'
+        const tick = now => {
+          const target = origin + (now - started) * speed
+          let next = from
+          while (next + 1 < ev.frames.length && ev.t[next + 1] <= target) next++
+          if (next !== frame) {
+            frame = next
+            renderReadout()
+            draw()
+          }
+          if (next + 1 >= ev.frames.length) return stop()
+          playing = requestAnimationFrame(tick)
+        }
+        playing = requestAnimationFrame(tick)
+      }
+
+      function setLabel(change) {
+        const ev = event()
+        labels[ev.id] = labels[ev.id] || {}
+        const next = change(labels[ev.id][endpoint])
+        if (next) labels[ev.id][endpoint] = next
+        else delete labels[ev.id][endpoint]
+        if (Object.keys(labels[ev.id]).length === 0) delete labels[ev.id]
+        save()
+        renderLabels()
+        renderList()
+        draw()
+      }
+
+      function mark() {
+        const ev = event()
+        if (ev.state[frame] === 'g') return
+        const frameId = ev.frames[frame]
+        setLabel(old => ({
+          frame: frameId,
+          actor: old && !old.unknown ? old.actor : undefined,
+        }))
+      }
+
+      function markRangeEnd() {
+        const frameId = event().frames[frame]
+        setLabel(old => {
+          if (!old || old.unknown || frameId <= old.frame) return old
+          return { ...old, max: frameId }
+        })
+      }
+
+      // A first contact with no player is the ball leaving play untouched.
+      const OUT_OF_PLAY = 'out_of_play'
+      const outOfPlay = (name, label) =>
+        name === 'first_contact' && !label.unknown && !label.actor
+
+      function toCsv() {
+        const rows = [
+          'source_event_id,endpoint,frame_id,frame_id_max,actor_id,note',
+        ]
+        for (const ev of bundle.events) {
+          for (const name of ENDPOINTS) {
+            const label = labels[ev.id] && labels[ev.id][name]
+            if (!label) continue
+            rows.push(
+              label.unknown
+                ? `${ev.id},${name},unknown,,,${label.unknown}`
+                : `${ev.id},${name},${label.frame},${label.max ?? ''},${label.actor ?? ''},${outOfPlay(name, label) ? OUT_OF_PLAY : ''}`
+            )
+          }
+        }
+        return rows.join('\n') + '\n'
+      }
+
+      function fromCsv(text) {
+        const known = new Set(bundle.events.map(ev => ev.id))
+        let taken = 0
+        for (const line of text.split(/\r?\n/).slice(1)) {
+          const [id, name, frameId, max, actor, note] = line
+            .split(',')
+            .map(field => field.trim())
+          if (!known.has(id) || !ENDPOINTS.includes(name)) continue
+          if (frameId !== 'unknown' && !/^\d+$/.test(frameId)) continue
+          labels[id] = labels[id] || {}
+          labels[id][name] =
+            frameId === 'unknown'
+              ? { unknown: note || 'unclear' }
+              : {
+                  frame: Number(frameId),
+                  max: /^\d+$/.test(max || '') ? Number(max) : undefined,
+                  actor: actor || undefined,
+                }
+          taken++
+        }
+        save()
+        return taken
+      }
+
+      function load(data) {
+        bundle = data
+        labels = {}
+        try {
+          labels = JSON.parse(localStorage.getItem(storageKey()) || '{}')
+        } catch {
+          labels = {}
+        }
+        $('match').textContent =
+          `${bundle.project} · match ${bundle.match_id} · ${bundle.events.length} 个样本 · ${bundle.frame_rate} Hz`
+        const first = bundle.events.findIndex(ev => status(ev) !== 'done')
+        select(first < 0 ? 0 : first)
+      }
+
+      // ---------- wiring ----------
+
+      $('open').onclick = () => $('file').click()
+      $('file').onchange = async e => {
+        const file = e.target.files[0]
+        if (file) load(JSON.parse(await file.text()))
+      }
+      $('import').onclick = () => bundle && $('csv').click()
+      $('csv').onchange = async e => {
+        const file = e.target.files[0]
+        if (!file) return
+        const taken = fromCsv(await file.text())
+        refresh(true)
+        alert(`已导入 ${taken} 条标注`)
+      }
+      $('export').onclick = () => {
+        if (!bundle) return
+        const link = document.createElement('a')
+        link.href = URL.createObjectURL(
+          new Blob([toCsv()], { type: 'text/csv' })
+        )
+        link.download = `labels_${bundle.match_id}.csv`
+        link.click()
+        URL.revokeObjectURL(link.href)
+      }
+      $('events').onclick = e => {
+        const row = e.target.closest('.event')
+        if (row) select(Number(row.dataset.index))
+      }
+      $('endpoints').onclick = e => {
+        const name = e.target.dataset.endpoint
+        if (!name) return
+        endpoint = name
+        renderLabels()
+      }
+      $('labels').onclick = e => {
+        const frameId = e.target.dataset.goto
+        if (!frameId) return
+        const index = event().frames.indexOf(Number(frameId))
+        if (index >= 0) step(index - frame)
+      }
+      $('back5').onclick = () => step(-5)
+      $('back1').onclick = () => step(-1)
+      $('fwd1').onclick = () => step(1)
+      $('fwd5').onclick = () => step(5)
+      $('play').onclick = () => bundle && play()
+      $('slider').oninput = e => bundle && step(Number(e.target.value) - frame)
+      $('clock').onclick = () => bundle && step(clockFrame(event()) - frame)
+      $('zoom').onclick = () => {
+        zoom = !zoom
+        $('zoom').classList.toggle('on', zoom)
+        draw()
+      }
+      $('mark').onclick = () => bundle && mark()
+      $('range').onclick = () => bundle && markRangeEnd()
+      $('clear').onclick = () => bundle && setLabel(() => null)
+      $('unknown').onchange = e => {
+        if (bundle && e.target.value)
+          setLabel(() => ({ unknown: e.target.value }))
+        e.target.value = ''
+      }
+      $('same').onclick = () => {
+        if (!bundle) return
+        const first = labels[event().id] && labels[event().id].first_contact
+        if (first)
+          setLabel(() =>
+            first.unknown
+              ? { unknown: first.unknown }
+              : { frame: first.frame, max: first.max }
+          )
+      }
+      canvas.onclick = e => {
+        if (!bundle || endpoint !== 'first_contact') return
+        const ev = event()
+        const rect = canvas.getBoundingClientRect()
+        const v = view(ev)
+        const at = {
+          x: v.wx(e.clientX - rect.left),
+          y: v.wy(e.clientY - rect.top),
+        }
+        let nearest = null
+        for (const id of Object.keys(ev.players)) {
+          const player = playerAt(ev, id, frame)
+          if (!player) continue
+          const distance = Math.hypot(player.x - at.x, player.y - at.y)
+          if (distance <= 2.5 && (!nearest || distance < nearest.distance))
+            nearest = { id, distance }
+        }
+        if (!nearest) return
+        // Picking the player before marking the frame marks this frame too;
+        // it used to be dropped without a word.
+        const frameId = ev.state[frame] === 'g' ? null : ev.frames[frame]
+        setLabel(old =>
+          old && !old.unknown
+            ? { ...old, actor: nearest.id }
+            : frameId === null
+              ? old
+              : { frame: frameId, actor: nearest.id }
+        )
+      }
+      window.addEventListener('resize', draw)
+      window.addEventListener('keydown', e => {
+        if (!bundle || e.target.tagName === 'SELECT' || e.metaKey || e.ctrlKey)
+          return
+        const jump = e.shiftKey ? 5 : 1
+        const keys = {
+          ArrowLeft: () => step(-jump),
+          ArrowRight: () => step(jump),
+          ' ': play,
+          Enter: mark,
+          e: markRangeEnd,
+          u: () => $('unknown').focus(),
+          n: () => select(current + 1),
+          p: () => select(current - 1),
+          z: () => $('zoom').click(),
+          1: () => $('endpoints').children[0]?.click(),
+          2: () => $('endpoints').children[1]?.click(),
+          3: () => $('endpoints').children[2]?.click(),
+        }
+        const action = keys[e.key.length === 1 ? e.key.toLowerCase() : e.key]
+        if (!action) return
+        e.preventDefault()
+        if (
+          document.activeElement &&
+          document.activeElement.tagName === 'BUTTON'
+        )
+          document.activeElement.blur()
+        action()
+      })
+
+      // `?bundle=<url>[&event=<n>&frame=<k>]` loads without the picker, for
+      // serving the folder over HTTP.
+      const query = new URLSearchParams(location.search)
+      const bundleUrl = query.get('bundle')
+        ? new URL(query.get('bundle'), location.href)
+        : null
+      // Only a bundle served next to this page: a link must not be able to
+      // point the tool at somebody else's file.
+      if (bundleUrl && bundleUrl.origin === location.origin) {
+        fetch(bundleUrl)
+          .then(response => response.json())
+          .then(data => {
+            load(data)
+            if (query.get('event')) select(Number(query.get('event')))
+            if (query.get('frame')) step(Number(query.get('frame')))
+          })
+      }
+      draw()
+    </script>
+  </body>
+</html>

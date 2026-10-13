@@ -39,6 +39,7 @@ pub mod models;
 mod parsers;
 mod provider_export;
 pub mod sidecar;
+mod sync;
 mod types;
 mod utils;
 

@@ -7,17 +7,13 @@
       "away_4_x": "10.0",
       "home_9_x": "-10.0",
       "period_id": "1",
-      "datetime": "2026-01-01T00:00:04+00:00",
-      "gametime_td": "00:00:00.000",
-      "dataset_id": "dataset",
-      "export_schema_version": "databallpro-export-1"
+      "datetime": "2026-01-01T00:00:04+00:00"
     },
     {
       "frame": "101",
       "ball_x": "",
       "away_4_x": "",
       "period_id": "1",
-      "gametime_td": "00:00:00.040",
       "canonical_frame_id": "1",
       "timestamp_ms": "40"
     }

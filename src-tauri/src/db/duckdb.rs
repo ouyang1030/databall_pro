@@ -61,7 +61,139 @@ const BASELINE_SCHEMA_VERSION: i32 = 1;
 /// baseline cannot express idempotently — renames, type changes, data
 /// backfills. Strictly append-only: never edit or renumber an existing entry,
 /// because databases in the field have already recorded it as applied.
-const MIGRATIONS: &[(i32, &str)] = &[];
+const MIGRATIONS: &[(i32, &str)] = &[
+    // A marker, not a change: `rekey_provider_events_by_event_id` has already
+    // rebuilt the table by the time this runs, going by its shape. Recording
+    // a version for it lets a build from before the rekey see a ledger newer
+    // than it knows and say so in its log, where it would otherwise only fail
+    // on the missing `canonical_event_id` column.
+    (3, "SELECT 1;"),
+];
+
+/// The lowest version a `MIGRATIONS` entry may take. Version 2 is already
+/// recorded in project files a development build wrote in July 2026, for a
+/// migration that did not survive, so an entry numbered 2 would be skipped in
+/// exactly those files. A test holds `MIGRATIONS` to it.
+#[cfg(test)]
+const FIRST_FREE_MIGRATION_VERSION: i32 = 3;
+
+/// Rebuilds a `provider_events` table that is still keyed by the
+/// `canonical_event_id` text — `event-<n>` for a native bundle, a UUID for a
+/// CSV — so that it is keyed by the integer `event_id` the baseline now
+/// creates.
+///
+/// An event keeps the number it was already exported under: its raw row's
+/// ordinal, else the `<n>` of `event-<n>`, else a numeric source id (`<n>` or
+/// `csv-<n>`). Where a dataset gave two events the same number, or none, the
+/// first keeps it and the others take the numbers after the dataset's highest.
+/// A primary key cannot be altered in place, so the table is rebuilt; the
+/// `CREATE TABLE` here must stay the baseline's.
+const REKEY_PROVIDER_EVENTS_BY_EVENT_ID: &str = r#"
+CREATE TABLE provider_events_rekeyed AS
+WITH candidates AS (
+    SELECT event.*,
+           COALESCE(
+               raw.ordinal,
+               TRY_CAST(NULLIF(regexp_extract(event.canonical_event_id, '^event-([0-9]+)$', 1), '') AS BIGINT),
+               TRY_CAST(event.source_event_id AS BIGINT),
+               TRY_CAST(NULLIF(regexp_extract(event.source_event_id, '^csv-([0-9]+)$', 1), '') AS BIGINT)
+           ) AS candidate
+      FROM provider_events AS event
+      LEFT JOIN provider_raw_events AS raw
+        ON raw.project_id = event.project_id
+       AND raw.dataset_id = event.dataset_id
+       AND raw.source_event_id = event.source_event_id
+),
+ranked AS (
+    SELECT *,
+           ROW_NUMBER() OVER (
+               PARTITION BY project_id, dataset_id, candidate
+               ORDER BY period_id, period_time_ms, canonical_event_id
+           ) AS occurrence,
+           COALESCE(MAX(candidate) OVER (PARTITION BY project_id, dataset_id), -1) AS highest
+      FROM candidates
+)
+SELECT * EXCLUDE (candidate, occurrence, highest, canonical_event_id),
+       CASE WHEN candidate IS NOT NULL AND occurrence = 1 THEN candidate
+            ELSE highest + ROW_NUMBER() OVER (
+                     PARTITION BY project_id, dataset_id,
+                                  (candidate IS NOT NULL AND occurrence = 1)
+                     ORDER BY period_id, period_time_ms, canonical_event_id
+                 )
+       END AS event_id
+  FROM ranked;
+
+DROP TABLE provider_events;
+
+CREATE TABLE provider_events (
+    project_id VARCHAR NOT NULL,
+    dataset_id VARCHAR NOT NULL,
+    event_id BIGINT NOT NULL,
+    source_event_id VARCHAR NOT NULL,
+    semantic_profile VARCHAR NOT NULL,
+    event_type VARCHAR NOT NULL,
+    subtype VARCHAR,
+    period_id INTEGER NOT NULL,
+    period_time_ms BIGINT NOT NULL,
+    team_id VARCHAR,
+    player_id VARCHAR,
+    opponent_id VARCHAR,
+    receiver_id VARCHAR,
+    start_x DOUBLE,
+    start_y DOUBLE,
+    end_x DOUBLE,
+    end_y DOUBLE,
+    outcome BOOLEAN,
+    facets_json VARCHAR NOT NULL,
+    provenance_json VARCHAR NOT NULL,
+    frame_id BIGINT,
+    sync_offset_ms BIGINT,
+    sync_method VARCHAR,
+    sync_confidence DOUBLE,
+    normalization_version VARCHAR NOT NULL,
+    PRIMARY KEY (project_id, dataset_id, event_id)
+);
+
+INSERT INTO provider_events
+SELECT project_id, dataset_id, event_id, source_event_id, semantic_profile,
+       event_type, subtype, period_id, period_time_ms, team_id, player_id,
+       opponent_id, receiver_id, start_x, start_y, end_x, end_y, outcome,
+       facets_json, provenance_json, frame_id, sync_offset_ms, sync_method,
+       sync_confidence, COALESCE(normalization_version, 'databallpro-1')
+  FROM provider_events_rekeyed;
+
+DROP TABLE provider_events_rekeyed;
+"#;
+
+/// Applies `REKEY_PROVIDER_EVENTS_BY_EVENT_ID` to a database that still has the
+/// old key, and does nothing to one that does not.
+///
+/// It is decided by the table's shape rather than by a ledger version: the
+/// ledger of a real project file already claimed the next version without the
+/// table having changed, and a change this one skips leaves every provider
+/// query failing on a missing column.
+fn rekey_provider_events_by_event_id(conn: &mut Connection) -> AppResult<()> {
+    let keyed_by_text: bool = conn
+        .query_row(
+            "SELECT COUNT(*) > 0 FROM information_schema.columns
+              WHERE table_name = 'provider_events'
+                AND column_name = 'canonical_event_id'",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|error| AppError::Database(error.to_string()))?;
+    if !keyed_by_text {
+        return Ok(());
+    }
+    log::info!("Rekeying provider_events by event_id");
+    let tx = conn
+        .transaction()
+        .map_err(|error| AppError::Database(error.to_string()))?;
+    tx.execute_batch(REKEY_PROVIDER_EVENTS_BY_EVENT_ID)
+        .map_err(|error| AppError::Database(error.to_string()))?;
+    tx.commit()
+        .map_err(|error| AppError::Database(error.to_string()))
+}
 
 /// Bring the connected database up to the latest known schema version.
 ///
@@ -549,10 +681,12 @@ impl DuckDb {
                     PRIMARY KEY (project_id, dataset_id, source_event_id)
                 );
 
+                -- A file from before `event_id` keeps its old table here and is
+                -- rebuilt by `rekey_provider_events_by_event_id` below.
                 CREATE TABLE IF NOT EXISTS provider_events (
                     project_id VARCHAR NOT NULL,
                     dataset_id VARCHAR NOT NULL,
-                    canonical_event_id VARCHAR NOT NULL,
+                    event_id BIGINT NOT NULL,
                     source_event_id VARCHAR NOT NULL,
                     semantic_profile VARCHAR NOT NULL,
                     event_type VARCHAR NOT NULL,
@@ -575,7 +709,7 @@ impl DuckDb {
                     sync_method VARCHAR,
                     sync_confidence DOUBLE,
                     normalization_version VARCHAR NOT NULL,
-                    PRIMARY KEY (project_id, dataset_id, canonical_event_id)
+                    PRIMARY KEY (project_id, dataset_id, event_id)
                 );
 
                 ALTER TABLE provider_frame_metadata
@@ -644,6 +778,7 @@ impl DuckDb {
             )
             .map_err(|e| AppError::Database(e.to_string()))?;
 
+            rekey_provider_events_by_event_id(conn)?;
             apply_schema_migrations(conn)
         })
     }
@@ -748,6 +883,45 @@ mod tests {
         db
     }
 
+    /// `provider_events` as every project file had it before `event_id`.
+    const LEGACY_PROVIDER_EVENTS: &str = r#"
+        DROP TABLE provider_events;
+        CREATE TABLE provider_events (
+            project_id VARCHAR NOT NULL,
+            dataset_id VARCHAR NOT NULL,
+            canonical_event_id VARCHAR NOT NULL,
+            source_event_id VARCHAR NOT NULL,
+            semantic_profile VARCHAR NOT NULL,
+            event_type VARCHAR NOT NULL,
+            subtype VARCHAR,
+            period_id INTEGER NOT NULL,
+            period_time_ms BIGINT NOT NULL,
+            team_id VARCHAR,
+            player_id VARCHAR,
+            opponent_id VARCHAR,
+            receiver_id VARCHAR,
+            start_x DOUBLE,
+            start_y DOUBLE,
+            end_x DOUBLE,
+            end_y DOUBLE,
+            outcome BOOLEAN,
+            facets_json VARCHAR NOT NULL,
+            provenance_json VARCHAR NOT NULL,
+            frame_id BIGINT,
+            sync_offset_ms BIGINT,
+            sync_method VARCHAR,
+            sync_confidence DOUBLE,
+            normalization_version VARCHAR DEFAULT 'databallpro-1',
+            PRIMARY KEY (project_id, dataset_id, canonical_event_id)
+        );
+    "#;
+
+    fn known_versions() -> Vec<i32> {
+        std::iter::once(BASELINE_SCHEMA_VERSION)
+            .chain(MIGRATIONS.iter().map(|(version, _)| *version))
+            .collect()
+    }
+
     fn recorded_versions(db: &DuckDb) -> Vec<i32> {
         db.with_conn(|conn| {
             let mut statement = conn
@@ -764,9 +938,9 @@ mod tests {
     }
 
     #[test]
-    fn a_fresh_database_records_the_baseline_schema_version() {
+    fn a_fresh_database_records_every_schema_version() {
         let db = setup_duckdb();
-        assert_eq!(recorded_versions(&db), vec![BASELINE_SCHEMA_VERSION]);
+        assert_eq!(recorded_versions(&db), known_versions());
     }
 
     #[test]
@@ -776,16 +950,18 @@ mod tests {
         db.init_schema().unwrap();
         // A duplicate stamp would violate the primary key, so a second row here
         // would mean init_schema had already started failing on reopen.
-        assert_eq!(recorded_versions(&db), vec![BASELINE_SCHEMA_VERSION]);
+        assert_eq!(recorded_versions(&db), known_versions());
     }
 
     /// A project file written before the ledger existed has no `schema_version`
-    /// table, but the idempotent baseline has already brought it up to date, so
-    /// it must be stamped rather than migrated.
+    /// table, but the idempotent baseline has already brought it up to the
+    /// baseline, so it must be stamped there and then migrated like any other.
     #[test]
     fn a_database_predating_the_ledger_is_stamped_at_the_baseline() {
         let db = setup_duckdb();
         db.with_conn(|conn| {
+            conn.execute_batch(LEGACY_PROVIDER_EVENTS)
+                .map_err(|error| AppError::Database(error.to_string()))?;
             conn.execute_batch(
                 "INSERT INTO tracking_frames
                      (project_id, frame_id, timestamp_ms, player_id, x, y)
@@ -799,7 +975,7 @@ mod tests {
 
         db.init_schema().unwrap();
 
-        assert_eq!(recorded_versions(&db), vec![BASELINE_SCHEMA_VERSION]);
+        assert_eq!(recorded_versions(&db), known_versions());
         let surviving_rows: i64 = db
             .with_conn(|conn| {
                 conn.query_row(
@@ -824,16 +1000,112 @@ mod tests {
         .unwrap();
 
         db.init_schema().unwrap();
+        let mut expected = known_versions();
+        expected.push(999);
         assert_eq!(
             recorded_versions(&db),
-            vec![BASELINE_SCHEMA_VERSION, 999],
+            expected,
             "a newer ledger must be left exactly as found"
         );
     }
 
+    /// A project written before `event_id` existed: native rows named
+    /// `event-<n>`, CSV rows named by UUID, some sharing a number or having
+    /// none.
     #[test]
-    fn migrations_are_ordered_and_start_above_the_baseline() {
-        let mut previous = BASELINE_SCHEMA_VERSION;
+    fn provider_events_from_before_event_id_keep_their_numbers() {
+        let db = setup_duckdb();
+        db.with_conn(|conn| {
+            conn.execute_batch(LEGACY_PROVIDER_EVENTS)
+                .map_err(|error| AppError::Database(error.to_string()))?;
+            conn.execute_batch(
+                r#"
+                INSERT INTO provider_raw_events
+                    (project_id, dataset_id, source_event_id, ordinal, period_id,
+                     period_time_ms, original_type, raw_payload)
+                VALUES ('p', 'native', '2936049361', 4, 1, 0, 'pass', '{}'),
+                       ('p', 'native', '2936049379', 9, 1, 5000, 'pass', '{}'),
+                       ('p', 'csv', '101', 101, 1, 1000, 'pass', '{}'),
+                       ('p', 'csv', '101-1', 101, 1, 1000, 'carry', '{}');
+                INSERT INTO provider_events
+                    (project_id, dataset_id, canonical_event_id, source_event_id,
+                     semantic_profile, event_type, period_id, period_time_ms,
+                     facets_json, provenance_json, frame_id, sync_method)
+                VALUES ('p', 'native', 'event-9', '2936049379', 'databallpro', 'pass', 1, 5000, '{}', '{}', 100, 'nw'),
+                       ('p', 'native', 'event-4', '2936049361', 'databallpro', 'pass', 1, 0, '{}', '{}', 0, 'nw'),
+                       ('p', 'csv', 'aaaa-uuid', '101', 'databallpro', 'pass', 1, 1000, '{}', '{}', 25, 'csv_direct'),
+                       ('p', 'csv', 'bbbb-uuid', '101-1', 'databallpro', 'carry', 1, 1000, '{}', '{}', 25, 'csv_direct'),
+                       ('p', 'csv', 'cccc-uuid', 'csv-7', 'databallpro', 'shot', 1, 2000, '{}', '{}', 50, 'csv_direct'),
+                       ('p', 'opaque', 'zzzz-uuid', 'provider-event', 'databallpro', 'pass', 1, 0, '{}', '{}', NULL, NULL);
+                "#,
+            )
+            .map_err(|error| AppError::Database(error.to_string()))?;
+            Ok(())
+        })
+        .unwrap();
+
+        db.init_schema().unwrap();
+
+        assert_eq!(recorded_versions(&db), known_versions());
+        let rows = db
+            .with_conn(|conn| {
+                let mut statement = conn
+                    .prepare(
+                        "SELECT dataset_id, source_event_id, event_id, frame_id, sync_method
+                           FROM provider_events
+                          ORDER BY dataset_id, event_id",
+                    )
+                    .map_err(|error| AppError::Database(error.to_string()))?;
+                let rows = statement
+                    .query_map([], |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, i64>(2)?,
+                            row.get::<_, Option<i64>>(3)?,
+                            row.get::<_, Option<String>>(4)?,
+                        ))
+                    })
+                    .map_err(|error| AppError::Database(error.to_string()))?
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|error| AppError::Database(error.to_string()))?;
+                Ok(rows)
+            })
+            .unwrap();
+        let row = |dataset: &str,
+                   source: &str,
+                   event_id: i64,
+                   frame: Option<i64>,
+                   method: Option<&str>| {
+            (
+                dataset.to_string(),
+                source.to_string(),
+                event_id,
+                frame,
+                method.map(str::to_string),
+            )
+        };
+        assert_eq!(
+            rows,
+            vec![
+                // No raw row: the number in the source id.
+                row("csv", "csv-7", 7, Some(50), Some("csv_direct")),
+                // Two events exported under 101: the first keeps it.
+                row("csv", "101", 101, Some(25), Some("csv_direct")),
+                row("csv", "101-1", 102, Some(25), Some("csv_direct")),
+                // The raw ordinal, which `event-<n>` repeated.
+                row("native", "2936049361", 4, Some(0), Some("nw")),
+                row("native", "2936049379", 9, Some(100), Some("nw")),
+                // Nothing to go by: numbered from zero.
+                row("opaque", "provider-event", 0, None, None),
+            ]
+        );
+    }
+
+    #[test]
+    fn migrations_are_ordered_and_start_above_the_versions_already_taken() {
+        let mut previous = FIRST_FREE_MIGRATION_VERSION - 1;
+        assert!(previous >= BASELINE_SCHEMA_VERSION);
         for (version, _) in MIGRATIONS {
             assert!(
                 *version > previous,
@@ -841,6 +1113,64 @@ mod tests {
             );
             previous = *version;
         }
+    }
+
+    fn provider_events_shape(db: &DuckDb) -> Vec<(String, String, String)> {
+        db.with_conn(|conn| {
+            let mut statement = conn
+                .prepare(
+                    "SELECT column_name, data_type, is_nullable
+                       FROM information_schema.columns
+                      WHERE table_name = 'provider_events'
+                      ORDER BY ordinal_position",
+                )
+                .map_err(|error| AppError::Database(error.to_string()))?;
+            let columns = statement
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+                .map_err(|error| AppError::Database(error.to_string()))?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|error| AppError::Database(error.to_string()))?;
+            Ok(columns)
+        })
+        .unwrap()
+    }
+
+    /// The ledger of a real project file held version 2 while its table was
+    /// still keyed by text. The rekey has to reach such a file all the same.
+    #[test]
+    fn a_ledger_that_already_claims_a_later_version_does_not_block_the_rekey() {
+        let db = setup_duckdb();
+        let fresh = provider_events_shape(&db);
+        db.with_conn(|conn| {
+            conn.execute_batch(LEGACY_PROVIDER_EVENTS)
+                .map_err(|error| AppError::Database(error.to_string()))?;
+            conn.execute_batch(
+                "INSERT INTO schema_version (version) VALUES (2);
+                 INSERT INTO provider_events
+                     (project_id, dataset_id, canonical_event_id, source_event_id,
+                      semantic_profile, event_type, period_id, period_time_ms,
+                      facets_json, provenance_json)
+                 VALUES ('p', 'd', 'event-12', 'raw', 'databallpro', 'pass', 1, 0, '{}', '{}');",
+            )
+            .map_err(|error| AppError::Database(error.to_string()))?;
+            Ok(())
+        })
+        .unwrap();
+
+        db.init_schema().unwrap();
+        db.init_schema().unwrap();
+
+        // The marker is recorded after the stale 2, once the table is rebuilt.
+        assert_eq!(recorded_versions(&db), vec![BASELINE_SCHEMA_VERSION, 2, 3]);
+        // The rebuilt table is the one a new database gets.
+        assert_eq!(provider_events_shape(&db), fresh);
+        let event_id: i64 = db
+            .with_conn(|conn| {
+                conn.query_row("SELECT event_id FROM provider_events", [], |row| row.get(0))
+                    .map_err(|error| AppError::Database(error.to_string()))
+            })
+            .unwrap();
+        assert_eq!(event_id, 12);
     }
 
     #[test]

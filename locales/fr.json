@@ -713,8 +713,6 @@
   "pitch.import.failed": "Impossible de remplacer le suivi fournisseur",
   "pitch.replace.title": "Remplacer le suivi fournisseur ?",
   "pitch.replace.description": "Cette action remplacera les {{count}} images chargées par les données de {{file}}.",
-  "pitch.replace.aiPreserved": "Le suivi vidéo par IA et les effets de téléscription seront conservés.",
-  "pitch.replace.syncReminder": "Si ce CSV utilise une autre chronologie, vérifiez le décalage de synchronisation après l’importation.",
   "pitch.replace.cancel": "Annuler",
   "pitch.replace.confirm": "Remplacer le suivi",
   "pitch.controls.formation": "Détecter la formation",

@@ -98,7 +98,7 @@ impl DuckDb {
 
             let mut event_stmt = conn
                 .prepare(
-                    "SELECT event.canonical_event_id,
+                    "SELECT CAST(event.event_id AS VARCHAR),
                             event.event_type,
                             event.frame_id,
                             COALESCE(
@@ -133,7 +133,7 @@ impl DuckDb {
                         AND event.start_x IS NOT NULL
                         AND event.start_y IS NOT NULL
                         AND COALESCE(frame.timestamp_ms, period_frame.timestamp_ms) IS NOT NULL
-                      ORDER BY timestamp_ms, event.canonical_event_id",
+                      ORDER BY timestamp_ms, event.event_id",
                 )
                 .map_err(|error| AppError::Database(error.to_string()))?;
             let events = event_stmt
@@ -592,7 +592,7 @@ impl DuckDb {
                         .append_row(duckdb::params![
                             project_id,
                             dataset_id,
-                            event.canonical_event_id,
+                            event.event_id,
                             event.source_event_id,
                             DATABALLPRO_PROFILE,
                             event.event_type.as_str(),
@@ -641,7 +641,7 @@ impl DuckDb {
                  CREATE TEMP TABLE provider_sync_candidates (
                     project_id VARCHAR NOT NULL,
                     dataset_id VARCHAR NOT NULL,
-                    canonical_event_id VARCHAR NOT NULL,
+                    event_id BIGINT NOT NULL,
                     frame_id BIGINT NOT NULL,
                     period_time_ms BIGINT NOT NULL
                  );",
@@ -652,7 +652,7 @@ impl DuckDb {
                 INSERT INTO provider_sync_candidates
                 SELECT event.project_id,
                        event.dataset_id,
-                       event.canonical_event_id,
+                       event.event_id,
                        ARG_MIN(frame.frame_id,
                                ABS(frame.period_time_ms - event.period_time_ms)),
                        ARG_MIN(frame.period_time_ms,
@@ -668,7 +668,7 @@ impl DuckDb {
                  WHERE event.project_id = ?
                    AND event.dataset_id = ?
                  GROUP BY event.project_id, event.dataset_id,
-                          event.canonical_event_id
+                          event.event_id
                 "#,
                 duckdb::params![project_id, dataset_id],
             )
@@ -684,8 +684,8 @@ impl DuckDb {
                   FROM provider_sync_candidates AS nearest
                  WHERE nearest.project_id = event.project_id
                    AND nearest.dataset_id = event.dataset_id
-                   AND nearest.canonical_event_id =
-                       event.canonical_event_id
+                   AND nearest.event_id =
+                       event.event_id
                 "#,
                 duckdb::params![method, confidence],
             )
@@ -724,7 +724,7 @@ impl DuckDb {
                  CREATE TEMP TABLE provider_tgv_sync_candidates (
                     project_id VARCHAR NOT NULL,
                     dataset_id VARCHAR NOT NULL,
-                    canonical_event_id VARCHAR NOT NULL,
+                    event_id BIGINT NOT NULL,
                     frame_id BIGINT NOT NULL,
                     offset_ms BIGINT NOT NULL,
                     confidence DOUBLE NOT NULL
@@ -736,20 +736,20 @@ impl DuckDb {
                 INSERT INTO provider_tgv_sync_candidates
                 SELECT project_id,
                        dataset_id,
-                       canonical_event_id,
+                       event_id,
                        frame_id,
                        offset_ms,
                        GREATEST(0.0, 1.0 - ABS(offset_ms) / ?)
                   FROM (
                     SELECT event.project_id,
                            event.dataset_id,
-                           event.canonical_event_id,
+                           event.event_id,
                            frame.frame_id,
                            frame.period_time_ms - event.period_time_ms AS offset_ms,
                            ROW_NUMBER() OVER (
                                PARTITION BY event.project_id,
                                             event.dataset_id,
-                                            event.canonical_event_id
+                                            event.event_id
                                ORDER BY ABS(frame.period_time_ms - event.period_time_ms),
                                         frame.period_time_ms,
                                         frame.frame_id
@@ -793,7 +793,7 @@ impl DuckDb {
                   FROM provider_tgv_sync_candidates AS candidate
                  WHERE candidate.project_id = event.project_id
                    AND candidate.dataset_id = event.dataset_id
-                   AND candidate.canonical_event_id = event.canonical_event_id
+                   AND candidate.event_id = event.event_id
                 "#,
                 duckdb::params![sync_method],
             )

@@ -687,8 +687,6 @@
   "pitch.import.failed": "プロバイダートラッキングデータを置換できませんでした",
   "pitch.replace.title": "プロバイダートラッキングデータを置換しますか？",
   "pitch.replace.description": "現在読み込まれている {{count}} フレームを {{file}} のデータで置換します。",
-  "pitch.replace.aiPreserved": "動画の AI トラッキングおよびテレストレーション効果は保持されます。",
-  "pitch.replace.syncReminder": "この形式が異なるタイムラインを使用している場合は、インポート後に同期オフセットを確認してください。",
   "pitch.replace.cancel": "キャンセル",
   "pitch.replace.confirm": "トラッキングデータを置換",
   "pitch.controls.formation": "フォーメーション検出",

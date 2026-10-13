@@ -255,6 +255,12 @@ pub(super) fn parse_tracab_roster(
                 }
             }
             Ok(Event::End(event)) => match event.name().as_ref() {
+                // TRACAB lists the match officials as `<Player>` entries of a
+                // `<Referees>` block after the two teams. Only a player inside
+                // a team block belongs to a roster.
+                b"Player" if side.is_empty() => {
+                    player_id = None;
+                }
                 b"Player" => {
                     if let Some(player_id) = player_id.take() {
                         let name = [first_name.take(), last_name.take()]
@@ -313,6 +319,7 @@ pub(super) fn parse_tracab_roster(
                         });
                     }
                     side.clear();
+                    team_id.clear();
                 }
                 b"TeamId" | b"LongName" | b"PlayerId" | b"JerseyNo" | b"FirstName"
                 | b"LastName" | b"StartFrameCount" | b"EndFrameCount" => text_target = "",
@@ -706,13 +713,7 @@ pub(super) fn parse_f24_events(
 /// to be normalized, which left extra-time events at 90+ minutes while the
 /// tracking clock restarted at zero — no extra-time event could ever sync.
 pub(super) fn f24_period_start_minutes(period_id: i32) -> f64 {
-    match period_id {
-        2 => 45.0,
-        3 => 90.0,
-        4 => 105.0,
-        5 => 120.0,
-        _ => 0.0,
-    }
+    crate::models::period_start_minutes(period_id) as f64
 }
 
 pub(super) fn finalize_f24_event(
@@ -1206,6 +1207,64 @@ pub(super) fn parse_events(bundle: &DetectedProviderBundle) -> AppResult<ParsedP
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn match_officials_in_tracab_metadata_are_not_players() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("metadata.xml");
+        let player = |id: &str, shirt: u32| {
+            format!(
+                "<Player><PlayerId>{id}</PlayerId><FirstName>F</FirstName><LastName>{id}</LastName>\
+                 <JerseyNo>{shirt}</JerseyNo><StartFrameCount>100</StartFrameCount>\
+                 <EndFrameCount>200</EndFrameCount></Player>"
+            )
+        };
+        std::fs::write(
+            &path,
+            format!(
+                r#"<?xml version="1.0" encoding="utf-8"?>
+<TracabMetaData sVersion="1.0">
+  <match iId="1" iFrameRateFps="25" fPitchXSizeMeters="105.00" fPitchYSizeMeters="68.00">
+    <period iId="1" iStartFrame="100" iEndFrame="200" />
+  </match>
+  <HomeTeam><LongName>Home</LongName><TeamId>10</TeamId><Players>{}</Players></HomeTeam>
+  <AwayTeam><LongName>Away</LongName><TeamId>20</TeamId><Players>{}{}</Players></AwayTeam>
+  <Referees>{}{}</Referees>
+</TracabMetaData>"#,
+                player("101", 1),
+                player("201", 1),
+                player("202", 2),
+                // Officials reuse low shirt numbers, here the away keeper's.
+                player("900", 0),
+                player("901", 1),
+            ),
+        )
+        .unwrap();
+        let metadata = parse_tracab_metadata(&path).unwrap();
+        let parsed = parse_tracab_roster(&path, &metadata).unwrap();
+        let mut players: Vec<(&str, &str, &str)> = parsed
+            .players
+            .iter()
+            .map(|player| {
+                (
+                    player.player_id.as_str(),
+                    player.team_id.as_str(),
+                    player.side.as_str(),
+                )
+            })
+            .collect();
+        players.sort_unstable();
+        assert_eq!(
+            players,
+            vec![
+                ("101", "10", "Home"),
+                ("201", "20", "Away"),
+                ("202", "20", "Away")
+            ]
+        );
+        assert_eq!(parsed.roster.len(), 3);
+        assert_eq!(parsed.teams.len(), 2);
+    }
 
     #[test]
     fn f24_period_start_minutes_cover_extra_time_and_penalties() {

@@ -512,7 +512,9 @@ pub(super) fn finalize_match_event(
         "Shot on target" => Some((CanonicalEventType::Shot, Some("on_target".to_string()))),
         "Shot not on target" => Some((CanonicalEventType::Shot, Some("off_target".to_string()))),
         "Goal" => Some((CanonicalEventType::Shot, Some("goal".to_string()))),
-        "Own goal" => Some((CanonicalEventType::OwnGoal, None)),
+        // Real Match XML feeds spell this "Own Goal"; the lowercase form is
+        // kept for bundles written against the earlier mapping.
+        "Own Goal" | "Own goal" => Some((CanonicalEventType::OwnGoal, None)),
         "Running with ball" if duel_type.is_empty() => Some((CanonicalEventType::Carry, None)),
         "Running with ball" => Some((
             CanonicalEventType::Dribble,
@@ -561,10 +563,17 @@ pub(super) fn finalize_match_event(
         .get("IdActor2")
         .filter(|value| !value.is_empty())
         .cloned();
-    event.outcome = match attrs.get("Blocked").map(String::as_str) {
-        Some("True") => Some(false),
-        Some("False") => Some(true),
-        _ if original_type == "Goal" || original_type == "Pass assist" => Some(true),
+    // `is_successful` means the same as in the F24 adapter: a shot succeeds
+    // only by scoring, a pass by reaching a team-mate. `Blocked="False"` says
+    // neither — a shot wide is not blocked either — so it decides nothing here;
+    // an unblocked pass is settled by the reception that follows it, in
+    // `enrich_passes_from_receptions`. The attribute itself stays in the facets.
+    let blocked = attrs.get("Blocked").is_some_and(|value| value == "True");
+    event.outcome = match event.event_type {
+        CanonicalEventType::Shot => Some(original_type == "Goal"),
+        CanonicalEventType::OwnGoal => Some(true),
+        CanonicalEventType::Pass if blocked => Some(false),
+        CanonicalEventType::Pass if original_type == "Pass assist" => Some(true),
         _ => None,
     };
     let mut facets = Map::new();
@@ -607,19 +616,27 @@ pub(super) fn enrich_passes_from_receptions(events: &mut [CanonicalProviderEvent
                     event.player_id.clone(),
                     event.start_x,
                     event.start_y,
-                    event.canonical_event_id.clone(),
+                    event.event_id,
                 )
             });
         if let Some((receiver, x, y, reception_id)) = candidate {
             events[index].receiver_id = receiver;
             events[index].end_x = x;
             events[index].end_y = y;
+            // A team-mate received it. A pass the feed marked blocked keeps
+            // that verdict; one with no reception stays unknown, because the
+            // feed does not record every reception.
+            let outcome_derived = events[index].outcome.is_none();
+            if outcome_derived {
+                events[index].outcome = Some(true);
+            }
             events[index].provenance_json = json!({
                 "type": "provided",
                 "time": "provided",
                 "start": "provided",
                 "end": "derived",
                 "receiver": "derived",
+                "outcome": if outcome_derived { "derived" } else { "provided" },
                 "derivation": "next_same_team_reception",
                 "reception_event_id": reception_id
             })
@@ -938,6 +955,121 @@ mod tests {
             &mut unmapped,
         );
         (canonical[0].start_x, canonical[0].start_y)
+    }
+
+    #[test]
+    fn match_own_goal_is_mapped_in_the_spelling_real_feeds_use() {
+        for name in ["Own Goal", "Own goal"] {
+            let mut raw = Vec::new();
+            let mut canonical = Vec::new();
+            let mut unmapped = BTreeSet::new();
+            finalize_match_event(
+                HashMap::from([
+                    ("EventName".to_string(), name.to_string()),
+                    ("Time".to_string(), "100".to_string()),
+                    ("IdActor1".to_string(), "home-9".to_string()),
+                ]),
+                1,
+                false,
+                &HashMap::from([(
+                    "home-9".to_string(),
+                    ("home".to_string(), "Home".to_string()),
+                )]),
+                &mut raw,
+                &mut canonical,
+                &mut unmapped,
+            );
+            assert!(unmapped.is_empty(), "{name} fell through to unmapped");
+            assert_eq!(canonical[0].event_type, CanonicalEventType::OwnGoal);
+        }
+    }
+
+    /// The canonical events of a first half holding `events`, each given as
+    /// `(EventName, actor, Blocked)`, 500 ms apart.
+    fn match_half(events: &[(&str, &str, &str)]) -> Vec<CanonicalProviderEvent> {
+        let actor_team = HashMap::from([
+            ("h9".to_string(), ("home".to_string(), "Home".to_string())),
+            ("h7".to_string(), ("home".to_string(), "Home".to_string())),
+            ("a4".to_string(), ("away".to_string(), "Away".to_string())),
+        ]);
+        let mut raw = Vec::new();
+        let mut canonical = Vec::new();
+        let mut unmapped = BTreeSet::new();
+        for (index, (name, actor, blocked)) in events.iter().enumerate() {
+            finalize_match_event(
+                HashMap::from([
+                    ("EventName".to_string(), name.to_string()),
+                    ("Time".to_string(), (index * 500).to_string()),
+                    ("IdActor1".to_string(), actor.to_string()),
+                    ("Blocked".to_string(), blocked.to_string()),
+                    ("LocationX".to_string(), "0".to_string()),
+                    ("LocationY".to_string(), "0".to_string()),
+                ]),
+                1,
+                false,
+                &actor_team,
+                &mut raw,
+                &mut canonical,
+                &mut unmapped,
+            );
+        }
+        assert!(unmapped.is_empty(), "{unmapped:?}");
+        enrich_passes_from_receptions(&mut canonical);
+        canonical
+    }
+
+    #[test]
+    fn a_shot_succeeds_only_by_scoring() {
+        let outcomes: Vec<Option<bool>> = match_half(&[
+            ("Goal", "h9", ""),
+            ("Shot on target", "h9", "False"),
+            // Not blocked, and not a success either: it missed.
+            ("Shot not on target", "h9", "False"),
+            ("Shot not on target", "h9", "True"),
+            ("Own Goal", "a4", ""),
+        ])
+        .iter()
+        .map(|event| event.outcome)
+        .collect();
+        assert_eq!(
+            outcomes,
+            vec![
+                Some(true),
+                Some(false),
+                Some(false),
+                Some(false),
+                Some(true)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_pass_succeeds_when_a_team_mate_receives_it() {
+        let events = match_half(&[
+            ("Pass", "h9", ""),
+            ("Reception", "h7", ""),
+            // Nobody on record received this one: unknown, not failed.
+            ("Pass", "h7", ""),
+            ("Reception", "a4", ""),
+            ("Cross", "h9", "False"),
+            ("Reception", "h7", ""),
+            // Blocked stays blocked whatever is keyed after it.
+            ("Cross", "h9", "True"),
+            ("Reception", "h7", ""),
+            ("Cross", "h9", "False"),
+            ("Clearance", "a4", ""),
+            ("Pass assist", "h7", ""),
+        ]);
+        let outcome = |index: usize| events[index].outcome;
+        assert_eq!(outcome(0), Some(true));
+        assert_eq!(events[0].receiver_id.as_deref(), Some("h7"));
+        assert_eq!(outcome(2), None);
+        assert_eq!(outcome(4), Some(true));
+        assert_eq!(outcome(6), Some(false));
+        assert_eq!(outcome(8), None);
+        assert_eq!(outcome(10), Some(true));
+        // Receptions and clearances carry no outcome of their own.
+        assert_eq!((outcome(1), outcome(9)), (None, None));
     }
 
     #[test]

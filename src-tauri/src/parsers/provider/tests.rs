@@ -413,6 +413,34 @@ fn extended_types_do_not_change_databallpy_membership() {
 }
 
 #[test]
+fn an_f24_tackle_keeps_its_databallpy_label() {
+    let source = tempdir().unwrap();
+    for entry in std::fs::read_dir(fixture_root().join("f24_tracab")).unwrap() {
+        let path = entry.unwrap().path();
+        std::fs::copy(&path, source.path().join(path.file_name().unwrap())).unwrap();
+    }
+    let f24 = source.path().join("F24_fixture.xml");
+    let xml = std::fs::read_to_string(&f24).unwrap().replace(
+        "  </Game>",
+        r#"    <Event id="tackle-1" type_id="7" period_id="2" min="45" sec="0.16"
+           team_id="opta-away" player_id="opta-a4" x="30" y="40" outcome="1"/>
+  </Game>"#,
+    );
+    std::fs::write(&f24, xml).unwrap();
+
+    let bundle = detect_provider_bundle(&[source.path().to_path_buf()]).unwrap();
+    let events = parse_provider_events(&bundle).unwrap();
+    let tackle = events
+        .canonical
+        .iter()
+        .find(|event| event.event_type == CanonicalEventType::Tackle)
+        .expect("canonical tackle");
+    assert_eq!(tackle.event_type.as_str(), "tackle");
+    assert!(tackle.event_type.is_databallpy());
+    assert!(crate::provider_export::is_databallpy_type("tackle"));
+}
+
+#[test]
 #[ignore = "requires the licensed F24/F7 provider sample"]
 fn parses_full_f24_tracab_sample() {
     let sample = env::var("DATABALLPRO_F24_SAMPLE_DIR")

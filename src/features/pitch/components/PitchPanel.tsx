@@ -1166,10 +1166,6 @@ export function PitchPanel() {
                     })}
                   </div>
                 )}
-              <div className="rounded-lg border border-border bg-muted/40 p-3 text-start text-xs">
-                <p>{t('pitch.replace.aiPreserved')}</p>
-                <p className="mt-1">{t('pitch.replace.syncReminder')}</p>
-              </div>
             </div>
           </AlertDialogDescription>
         </AlertDialogHeader>

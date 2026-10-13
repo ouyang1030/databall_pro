@@ -19,15 +19,15 @@ Führt Tracking-Daten und Annotationsdaten in einer einzigen Datei zusammen. Jed
 
 **Spaltenstruktur:**
 
-| Spalte                              | Beschreibung                                             |
-| ----------------------------------- | -------------------------------------------------------- |
-| Frame                               | Bild-ID                                                  |
-| Timestamp_Absolute                  | Die eigene Echtzeit-Uhrzeit der Quelle, sofern vorhanden |
-| Timestamp                           | Gespeicherter relativer Zeitstempel                      |
-| Ball_X, Ball_Y, Ball_Z              | Ballkoordinaten                                          |
-| {Player}\_X, {Player}\_Y            | Spielerkoordinaten                                       |
-| {Attribute}                         | Benutzerdefinierte Attribute                             |
-| Category, Subcategory, Label, Notes | Für dieses Bild aktive Annotationen                      |
+| Spalte                              | Beschreibung                                                      |
+| ----------------------------------- | ----------------------------------------------------------------- |
+| Frame                               | Bild-ID                                                           |
+| Timestamp_Absolute                  | Der UTC-Zeitpunkt des Frames, sofern die Quelle einen aufzeichnet |
+| Timestamp                           | Gespeicherter relativer Zeitstempel                               |
+| Ball_X, Ball_Y, Ball_Z              | Ballkoordinaten                                                   |
+| {Player}\_X, {Player}\_Y            | Spielerkoordinaten                                                |
+| {Attribute}                         | Benutzerdefinierte Attribute                                      |
+| Category, Subcategory, Label, Notes | Für dieses Bild aktive Annotationen                               |
 
 **Logik der Annotationszuordnung:**
 

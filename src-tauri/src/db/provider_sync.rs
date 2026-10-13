@@ -4,16 +4,23 @@
 //! pass/shot to the first live frame plus one second, split work between
 //! live/dead intervals, calculate event-aware frame similarity, and use a
 //! Needleman–Wunsch dynamic program to preserve event order.
+//!
+//! The dynamic program itself follows the later upstream correction
+//! (DataBallPy 36907e3): f64 scores with the per-frame gap removed. Upstream's
+//! optional frame-window pruning is not ported.
 
 use super::DuckDb;
 use crate::error::{AppError, AppResult};
 use duckdb::Connection;
 use std::collections::HashMap;
 
-const SYNC_METHOD: &str = "databallpy_0_7_3_needleman_wunsch";
+/// Names this recurrence, similarity and batching together. Datasets imported
+/// before the f64 recurrence carry `databallpy_0_7_3_needleman_wunsch`; a
+/// change that can move a link needs a new name.
+const SYNC_METHOD: &str = "databallpy_nw_stable_v1";
 const INITIAL_EVENT_OFFSET_MS: i64 = 1_000;
-const GAP_EVENT: f32 = -10.0;
-const GAP_FRAME: f32 = 0.2;
+const GAP_EVENT: f64 = -10.0;
+const GAP_FRAME: f64 = 0.2;
 
 #[derive(Debug, Clone)]
 struct SyncFrame {
@@ -26,7 +33,7 @@ struct SyncFrame {
 
 #[derive(Debug, Clone)]
 struct SyncEvent {
-    canonical_event_id: String,
+    event_id: i64,
     event_type: String,
     period_time_ms: i64,
     aligned_time_ms: i64,
@@ -37,7 +44,7 @@ struct SyncEvent {
 
 #[derive(Debug)]
 struct SyncMatch {
-    canonical_event_id: String,
+    event_id: i64,
     frame_id: i64,
     offset_ms: i64,
     confidence: f64,
@@ -206,6 +213,15 @@ fn frame_event_similarity(
     (1.0 - cost).clamp(0.0, 1.0)
 }
 
+/// Order-preserving assignment of events to frames with the highest total
+/// similarity, where an unassigned frame scores `GAP_FRAME` and an unassigned
+/// event `GAP_EVENT`.
+///
+/// Scores are held as `h(frame, event) = f(frame, event) - frame * GAP_FRAME`.
+/// Leaving a frame unassigned then adds nothing, so no rounding builds up along
+/// a batch; in f32 with the gap added per frame it grew with the batch until it
+/// outweighed a small difference between two candidate frames. Ties prefer an
+/// unassigned frame, then a match, then an unassigned event.
 fn needleman_wunsch<F>(n_frames: usize, n_events: usize, mut similarity: F) -> Vec<Option<usize>>
 where
     F: FnMut(usize, usize) -> f64,
@@ -222,15 +238,13 @@ where
         *pointer = 4;
     }
 
-    let mut previous = (0..=n_frames)
-        .map(|frame| frame as f32 * GAP_FRAME)
-        .collect::<Vec<_>>();
-    let mut current = vec![0.0_f32; n_frames + 1];
+    let mut previous = vec![0.0_f64; n_frames + 1];
+    let mut current = vec![0.0_f64; n_frames + 1];
     for event_index in 0..n_events {
-        current[0] = (event_index + 1) as f32 * GAP_EVENT;
+        current[0] = (event_index + 1) as f64 * GAP_EVENT;
         for frame_index in 0..n_frames {
-            let matched = previous[frame_index] + similarity(frame_index, event_index) as f32;
-            let frame_unassigned = current[frame_index] + GAP_FRAME;
+            let matched = previous[frame_index] + similarity(frame_index, event_index) - GAP_FRAME;
+            let frame_unassigned = current[frame_index];
             let event_unassigned = previous[frame_index + 1] + GAP_EVENT;
             let pointer_index = (frame_index + 1) * columns + event_index + 1;
             if frame_unassigned >= matched && frame_unassigned >= event_unassigned {
@@ -332,7 +346,7 @@ fn load_events(
 ) -> AppResult<Vec<SyncEvent>> {
     let mut statement = conn
         .prepare(
-            "SELECT event.canonical_event_id,
+            "SELECT event.event_id,
                     event.event_type,
                     event.period_time_ms,
                     event.player_id,
@@ -347,13 +361,13 @@ fn load_events(
               WHERE event.project_id = ? AND event.dataset_id = ?
                 AND event.period_id = ?
                 AND event.event_type IN ('pass','shot','own_goal','dribble','tackle')
-              ORDER BY event.period_time_ms, event.canonical_event_id",
+              ORDER BY event.period_time_ms, event.event_id",
         )
         .map_err(|error| AppError::Database(error.to_string()))?;
     let raw = statement
         .query_map(duckdb::params![project_id, dataset_id, period_id], |row| {
             Ok((
-                row.get::<_, String>(0)?,
+                row.get::<_, i64>(0)?,
                 row.get::<_, String>(1)?,
                 row.get::<_, i64>(2)?,
                 row.get::<_, Option<String>>(3)?,
@@ -375,18 +389,16 @@ fn load_events(
     Ok(raw
         .into_iter()
         .map(
-            |(canonical_event_id, event_type, period_time_ms, player_id, x, y, team_side)| {
-                SyncEvent {
-                    canonical_event_id,
-                    event_type,
-                    period_time_ms,
-                    aligned_time_ms: first_alive_time_ms
-                        + (period_time_ms - first_event_time_ms)
-                        + INITIAL_EVENT_OFFSET_MS,
-                    player_id,
-                    start: x.zip(y),
-                    team_side,
-                }
+            |(event_id, event_type, period_time_ms, player_id, x, y, team_side)| SyncEvent {
+                event_id,
+                event_type,
+                period_time_ms,
+                aligned_time_ms: first_alive_time_ms
+                    + (period_time_ms - first_event_time_ms)
+                    + INITIAL_EVENT_OFFSET_MS,
+                player_id,
+                start: x.zip(y),
+                team_side,
             },
         )
         .collect())
@@ -440,11 +452,19 @@ fn pitch_length(conn: &Connection, project_id: &str, dataset_id: &str) -> AppRes
     .map_err(|error| AppError::Database(error.to_string()))
 }
 
-fn synchronize(conn: &Connection, project_id: &str, dataset_id: &str) -> AppResult<Vec<SyncMatch>> {
-    let pitch_length_m = pitch_length(conn, project_id, dataset_id)?;
+/// Aligns every period of a dataset. The connection is taken for each read
+/// and released again, so the alignment between them keeps nobody else's
+/// query waiting.
+fn synchronize(db: &DuckDb, project_id: &str, dataset_id: &str) -> AppResult<Vec<SyncMatch>> {
+    let (pitch_length_m, periods) = db.with_conn(|conn| {
+        Ok((
+            pitch_length(conn, project_id, dataset_id)?,
+            load_periods(conn, project_id, dataset_id)?,
+        ))
+    })?;
     let mut matches = Vec::new();
-    for period_id in load_periods(conn, project_id, dataset_id)? {
-        let frames = load_frames(conn, project_id, dataset_id, period_id)?;
+    for period_id in periods {
+        let frames = db.with_conn(|conn| load_frames(conn, project_id, dataset_id, period_id))?;
         let Some(first_alive_time_ms) = frames
             .iter()
             .find(|frame| frame.alive)
@@ -452,7 +472,9 @@ fn synchronize(conn: &Connection, project_id: &str, dataset_id: &str) -> AppResu
         else {
             continue;
         };
-        let events = load_events(conn, project_id, dataset_id, period_id, first_alive_time_ms)?;
+        let events = db.with_conn(|conn| {
+            load_events(conn, project_id, dataset_id, period_id, first_alive_time_ms)
+        })?;
         if events.is_empty() {
             continue;
         }
@@ -480,13 +502,15 @@ fn synchronize(conn: &Connection, project_id: &str, dataset_id: &str) -> AppResu
             if batch_events.is_empty() {
                 continue;
             }
-            let positions = load_player_positions(
-                conn,
-                project_id,
-                dataset_id,
-                batch_frames[0].frame_id,
-                batch_frames[batch_frames.len() - 1].frame_id,
-            )?;
+            let positions = db.with_conn(|conn| {
+                load_player_positions(
+                    conn,
+                    project_id,
+                    dataset_id,
+                    batch_frames[0].frame_id,
+                    batch_frames[batch_frames.len() - 1].frame_id,
+                )
+            })?;
             let player_distances = batch_events
                 .iter()
                 .map(|event| {
@@ -526,7 +550,7 @@ fn synchronize(conn: &Connection, project_id: &str, dataset_id: &str) -> AppResu
                 let event = batch_events[event_index];
                 let frame = &batch_frames[frame_index];
                 matches.push(SyncMatch {
-                    canonical_event_id: event.canonical_event_id.clone(),
+                    event_id: event.event_id,
                     frame_id: frame.frame_id,
                     offset_ms: frame.period_time_ms - event.period_time_ms,
                     confidence: frame_event_similarity(
@@ -549,8 +573,8 @@ impl DuckDb {
         project_id: &str,
         dataset_id: &str,
     ) -> AppResult<()> {
+        let matches = synchronize(self, project_id, dataset_id)?;
         self.with_conn(|conn| {
-            let matches = synchronize(conn, project_id, dataset_id)?;
             conn.execute(
                 "UPDATE provider_events
                     SET frame_id = NULL,
@@ -564,7 +588,7 @@ impl DuckDb {
             conn.execute_batch(
                 "DROP TABLE IF EXISTS provider_nw_sync_results;
                  CREATE TEMP TABLE provider_nw_sync_results (
-                    canonical_event_id VARCHAR NOT NULL,
+                    event_id BIGINT NOT NULL,
                     frame_id BIGINT NOT NULL,
                     offset_ms BIGINT NOT NULL,
                     confidence DOUBLE NOT NULL
@@ -578,7 +602,7 @@ impl DuckDb {
                 for matched in matches {
                     appender
                         .append_row(duckdb::params![
-                            matched.canonical_event_id,
+                            matched.event_id,
                             matched.frame_id,
                             matched.offset_ms,
                             matched.confidence
@@ -599,7 +623,7 @@ impl DuckDb {
                   FROM provider_nw_sync_results AS matched
                  WHERE event.project_id = ?
                    AND event.dataset_id = ?
-                   AND event.canonical_event_id = matched.canonical_event_id
+                   AND event.event_id = matched.event_id
                 "#,
                 duckdb::params![SYNC_METHOD, project_id, dataset_id],
             )
@@ -626,6 +650,153 @@ mod tests {
         ];
         let assignments = needleman_wunsch(5, 3, |frame, event| similarities[frame][event]);
         assert_eq!(assignments, vec![Some(0), Some(2), Some(4)]);
+    }
+
+    /// Score of an alignment under the objective the dynamic program maximises.
+    fn objective(
+        n_frames: usize,
+        assignments: &[Option<usize>],
+        similarity: &dyn Fn(usize, usize) -> f64,
+    ) -> f64 {
+        let matched = assignments.iter().flatten().count();
+        assignments
+            .iter()
+            .enumerate()
+            .map(|(event, frame)| frame.map_or(GAP_EVENT, |frame| similarity(frame, event)))
+            .sum::<f64>()
+            + (n_frames - matched) as f64 * GAP_FRAME
+    }
+
+    /// Best score over every order-preserving alignment, by enumeration.
+    fn best_by_enumeration(
+        n_frames: usize,
+        n_events: usize,
+        similarity: &dyn Fn(usize, usize) -> f64,
+    ) -> f64 {
+        fn extend(
+            assignments: &mut Vec<Option<usize>>,
+            next_frame: usize,
+            n_frames: usize,
+            n_events: usize,
+            similarity: &dyn Fn(usize, usize) -> f64,
+            best: &mut f64,
+        ) {
+            if assignments.len() == n_events {
+                *best = best.max(objective(n_frames, assignments, similarity));
+                return;
+            }
+            assignments.push(None);
+            extend(
+                assignments,
+                next_frame,
+                n_frames,
+                n_events,
+                similarity,
+                best,
+            );
+            for frame in next_frame..n_frames {
+                *assignments.last_mut().unwrap() = Some(frame);
+                extend(assignments, frame + 1, n_frames, n_events, similarity, best);
+            }
+            assignments.pop();
+        }
+        let mut best = f64::NEG_INFINITY;
+        extend(
+            &mut Vec::new(),
+            0,
+            n_frames,
+            n_events,
+            similarity,
+            &mut best,
+        );
+        best
+    }
+
+    #[test]
+    fn a_long_batch_links_the_higher_scoring_frame() {
+        for (n_frames, better, worse) in [(1_000, 100, 900), (72_000, 1_000, 70_000)] {
+            let assignments = needleman_wunsch(n_frames, 1, |frame, _| {
+                if frame == better {
+                    0.900
+                } else if frame == worse {
+                    0.899
+                } else {
+                    0.0
+                }
+            });
+            assert_eq!(assignments, vec![Some(better)], "{n_frames} frames");
+        }
+    }
+
+    #[test]
+    fn the_alignment_is_optimal_on_batches_small_enough_to_enumerate() {
+        let mut state = 0x2545_f491_4f6c_dd1d_u64;
+        for n_frames in 1..=6 {
+            for n_events in 1..=4 {
+                for _ in 0..25 {
+                    let similarities = (0..n_frames * n_events)
+                        .map(|_| {
+                            state ^= state << 13;
+                            state ^= state >> 7;
+                            state ^= state << 17;
+                            // Three decimals, so equal scores do occur.
+                            (state % 1_001) as f64 / 1_000.0
+                        })
+                        .collect::<Vec<_>>();
+                    let similarity =
+                        |frame: usize, event: usize| similarities[frame * n_events + event];
+                    let assignments = needleman_wunsch(n_frames, n_events, similarity);
+
+                    let linked = assignments.iter().flatten().copied().collect::<Vec<_>>();
+                    assert!(linked.windows(2).all(|pair| pair[0] < pair[1]));
+                    assert_eq!(linked.len(), n_frames.min(n_events));
+                    let score = objective(n_frames, &assignments, &similarity);
+                    let best = best_by_enumeration(n_frames, n_events, &similarity);
+                    assert!(
+                        (score - best).abs() < 1e-9,
+                        "{n_frames} frames, {n_events} events: {score} against {best}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_batch_without_frames_or_events_links_nothing() {
+        assert_eq!(needleman_wunsch(0, 2, |_, _| 1.0), vec![None, None]);
+        assert_eq!(
+            needleman_wunsch(3, 0, |_, _| 1.0),
+            Vec::<Option<usize>>::new()
+        );
+    }
+
+    #[test]
+    fn the_first_frame_of_a_batch_can_be_linked() {
+        let assignments = needleman_wunsch(4, 1, |frame, _| [0.9, 0.3, 0.2, 0.1][frame]);
+        assert_eq!(assignments, vec![Some(0)]);
+    }
+
+    #[test]
+    fn equal_similarities_link_the_earlier_frame() {
+        let assignments = needleman_wunsch(5, 1, |frame, _| [0.1, 0.7, 0.1, 0.7, 0.1][frame]);
+        assert_eq!(assignments, vec![Some(1)]);
+    }
+
+    #[test]
+    fn more_events_than_frames_leaves_the_surplus_unassigned() {
+        let assignments = needleman_wunsch(2, 4, |_, _| 0.5);
+        let linked = assignments.iter().flatten().copied().collect::<Vec<_>>();
+        assert_eq!(linked, vec![0, 1]);
+        assert_eq!(assignments.len(), 4);
+    }
+
+    #[test]
+    fn extreme_cost_inputs_stay_finite() {
+        assert_eq!(sigmoid(f64::MAX, 5.0, 6.0), 1.0);
+        let floor = sigmoid(f64::MIN, 5.0, 6.0);
+        assert!(floor.is_finite() && (0.0..1e-300).contains(&floor));
+        assert_eq!(mean_cost([Some(f64::NAN), Some(0.25), None]), 0.25);
+        assert_eq!(mean_cost([Some(f64::INFINITY), None]), 1.0);
     }
 
     #[test]
@@ -663,7 +834,7 @@ mod tests {
             },
         ];
         let event = SyncEvent {
-            canonical_event_id: "event".to_string(),
+            event_id: 0,
             event_type: "pass".to_string(),
             period_time_ms: 0,
             aligned_time_ms: 1_000,

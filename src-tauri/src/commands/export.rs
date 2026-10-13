@@ -1,8 +1,8 @@
 use crate::commands::project::require_target_project_id;
 use crate::db::{DuckDb, SqliteDb};
 use crate::error::{AppError, AppResult};
-use crate::models::{provider_event_ordinal, Annotation, ProviderExportFile, ProviderExportKind};
-use crate::provider_export::{export_active_provider_data, is_databallpy_type};
+use crate::models::{Annotation, ProviderExportFile, ProviderExportKind};
+use crate::provider_export::{export_active_provider_data, is_databallpy_type, joined_event_ids};
 use crate::utils::fs::write_atomically;
 use crate::utils::path::{validate_parent_path, validate_path};
 use rusqlite::Connection;
@@ -16,12 +16,15 @@ use tauri::Manager;
 
 /// Absolute export time for a frame, taken from the adapter's own wall clock.
 ///
-/// Falls back to the relative timestamp for a dataset that records no absolute
-/// time — a CSV import whose source column held relative seconds.
-fn absolute_timestamp_sec(frame: &crate::models::TrackingFrame) -> f64 {
+/// Falls back to the relative timestamp for a dataset with no clock that can
+/// be read as an instant: a CSV import whose source column held relative
+/// seconds, or a provider whose stamps are local time (`utc_wall_clock` is
+/// false), which Unix seconds would silently present as UTC.
+fn absolute_timestamp_sec(frame: &crate::models::TrackingFrame, utc_wall_clock: bool) -> f64 {
     frame
         .attributes
         .get(crate::db::ABSOLUTE_TIMESTAMP_ATTRIBUTE)
+        .filter(|_| utc_wall_clock)
         .and_then(|value| value.parse::<f64>().ok())
         .map(|milliseconds| milliseconds / 1000.0)
         .unwrap_or(frame.timestamp)
@@ -137,8 +140,7 @@ impl VideoClock {
 
 #[derive(Debug)]
 struct SyncedProviderEvent {
-    ordinal: Option<i64>,
-    canonical_event_id: String,
+    event_id: i64,
     event_type: String,
     sync_confidence: Option<f64>,
 }
@@ -183,17 +185,12 @@ fn active_provider_events_by_frame(
     project_db.with_conn(|connection| {
         let mut statement = connection
             .prepare(
-                "SELECT event.frame_id, raw.ordinal, event.source_event_id,
-                        event.canonical_event_id, event.event_type,
+                "SELECT event.frame_id, event.event_id, event.event_type,
                         event.sync_confidence
                    FROM provider_events AS event
-                   LEFT JOIN provider_raw_events AS raw
-                     ON raw.project_id = event.project_id
-                    AND raw.dataset_id = event.dataset_id
-                    AND raw.source_event_id = event.source_event_id
                   WHERE event.project_id = ? AND event.dataset_id = ?
                     AND event.frame_id IS NOT NULL
-                  ORDER BY event.frame_id, raw.ordinal",
+                  ORDER BY event.frame_id, event.event_id",
             )
             .map_err(|error| AppError::Database(error.to_string()))?;
         let rows = statement
@@ -201,13 +198,9 @@ fn active_provider_events_by_frame(
                 Ok((
                     row.get::<_, i32>(0)?,
                     SyncedProviderEvent {
-                        ordinal: provider_event_ordinal(
-                            row.get::<_, Option<i64>>(1)?,
-                            &row.get::<_, String>(2)?,
-                        ),
-                        canonical_event_id: row.get(3)?,
-                        event_type: row.get(4)?,
-                        sync_confidence: row.get(5)?,
+                        event_id: row.get(1)?,
+                        event_type: row.get(2)?,
+                        sync_confidence: row.get(3)?,
                     },
                 ))
             })
@@ -234,21 +227,17 @@ fn provider_event_cells(events: &[SyncedProviderEvent]) -> ProviderEventCells {
         .map(|event| event.event_type.as_str())
         .collect::<Vec<_>>()
         .join(";");
-    let databallpro_event_ids = events
-        .iter()
-        .map(|event| event.canonical_event_id.as_str())
-        .collect::<Vec<_>>()
-        .join(";");
+    let databallpro_event_ids = joined_event_ids(events.iter().map(|event| event.event_id));
 
     let databallpy_link = events
         .iter()
         .find(|event| is_databallpy_type(&event.event_type));
     ProviderEventCells {
         databallpy_event: (!databallpy_event.is_empty()).then_some(databallpy_event),
-        event_id: databallpy_link.and_then(|event| event.ordinal),
+        event_id: databallpy_link.map(|event| event.event_id),
         sync_certainty: databallpy_link.and_then(|event| event.sync_confidence),
         databallpro_event: (!databallpro_event.is_empty()).then_some(databallpro_event),
-        databallpro_event_ids: (!databallpro_event_ids.is_empty()).then_some(databallpro_event_ids),
+        databallpro_event_ids,
     }
 }
 
@@ -281,15 +270,19 @@ impl BallMotionTracker {
             let seconds = frame.timestamp - prior.timestamp;
             let vx = (ball.x - prior.x) / seconds;
             let vy = (ball.y - prior.y) / seconds;
-            cells.vx = Some(vx);
-            cells.vy = Some(vy);
-            cells.velocity = Some(vx.hypot(vy));
-            if let (Some(previous_vx), Some(previous_vy)) = (prior.vx, prior.vy) {
-                let ax = (vx - previous_vx) / seconds;
-                let ay = (vy - previous_vy) / seconds;
-                cells.ax = Some(ax);
-                cells.ay = Some(ay);
-                cells.acceleration = Some(ax.hypot(ay));
+            // Same rule as `tracking_data.csv`: a jump no kick explains leaves
+            // its speed, and the accelerations either side of it, empty.
+            if vx.hypot(vy) <= crate::db::BALL_SPEED_MAX_MS {
+                cells.vx = Some(vx);
+                cells.vy = Some(vy);
+                cells.velocity = Some(vx.hypot(vy));
+                if let (Some(previous_vx), Some(previous_vy)) = (prior.vx, prior.vy) {
+                    let ax = (vx - previous_vx) / seconds;
+                    let ay = (vy - previous_vy) / seconds;
+                    cells.ax = Some(ax);
+                    cells.ay = Some(ay);
+                    cells.acceleration = Some(ax.hypot(ay));
+                }
             }
         }
         self.previous = Some(PreviousBallMotion {
@@ -558,6 +551,10 @@ fn write_fused_export_windowed(
     let provider_player_prefixes =
         crate::provider_export::active_player_column_layout(project_db, project_id)?;
     let is_native_provider = provider_events_by_frame.is_some();
+    // A CSV import has no provider dataset and keeps whatever clock it carries.
+    let utc_wall_clock =
+        crate::provider_export::active_dataset_has_utc_wall_clock(project_db, project_id)?
+            .unwrap_or(true);
 
     // Pass 1: header columns (players & attributes) and every row's time.
     let mut timestamps = Vec::new();
@@ -694,7 +691,7 @@ fn write_fused_export_windowed(
             let frame = frame?;
             let mut row = Vec::with_capacity(header.len());
             row.push(Cell::Int(frame.frame_id.into()));
-            row.push(Cell::Num(absolute_timestamp_sec(&frame)));
+            row.push(Cell::Num(absolute_timestamp_sec(&frame, utc_wall_clock)));
             row.push(Cell::Num(frame.timestamp));
             // A missing height is unknown, not "on the ground".
             match &frame.ball {
@@ -1298,6 +1295,15 @@ mod tests {
     }
 
     fn setup_native_fused_fixture(duck: &DuckDb, sqlite: &SqliteDb, project_id: &str) {
+        setup_native_fused_fixture_of(duck, sqlite, project_id, ProviderBundleKind::OptaMatchTgv10);
+    }
+
+    fn setup_native_fused_fixture_of(
+        duck: &DuckDb,
+        sqlite: &SqliteDb,
+        project_id: &str,
+        kind: ProviderBundleKind,
+    ) {
         sqlite
             .with_conn(|connection| {
                 connection.execute(
@@ -1327,7 +1333,7 @@ mod tests {
         duck.begin_provider_dataset(NewProviderDataset {
             project_id,
             dataset_id: "native-dataset",
-            kind: ProviderBundleKind::OptaMatchTgv10,
+            kind,
             match_id: Some("match-1"),
             frame_rate: 10.0,
             archive_path: "archive.zip",
@@ -1482,7 +1488,7 @@ mod tests {
             ],
             &[
                 CanonicalProviderEvent {
-                    canonical_event_id: "canonical-carry".to_string(),
+                    event_id: 1,
                     source_event_id: "raw-carry".to_string(),
                     event_type: CanonicalEventType::Carry,
                     subtype: None,
@@ -1505,7 +1511,7 @@ mod tests {
                     sync_confidence: Some(0.8),
                 },
                 CanonicalProviderEvent {
-                    canonical_event_id: "canonical-pass".to_string(),
+                    event_id: 2,
                     source_event_id: "raw-pass".to_string(),
                     event_type: CanonicalEventType::Pass,
                     subtype: None,
@@ -1657,10 +1663,8 @@ mod tests {
         assert_eq!(value(event_record, "event_id"), "2");
         assert_eq!(value(event_record, "sync_certainty"), "0.92");
         assert_eq!(value(event_record, "databallpro_event"), "carry;pass");
-        assert_eq!(
-            value(event_record, "databallpro_event_ids"),
-            "canonical-carry;canonical-pass"
-        );
+        // The same ids as `event_id`, one per type in `databallpro_event`.
+        assert_eq!(value(event_record, "databallpro_event_ids"), "1;2");
         assert_eq!(value(event_record, "Annotation_Category"), "Phase");
         assert_eq!(value(event_record, "Annotation_Label"), "Build-up");
 
@@ -1674,10 +1678,7 @@ mod tests {
         assert_eq!(row["event_id"], 2);
         assert_eq!(row["sync_certainty"], 0.92);
         assert_eq!(row["databallpro_event"], "carry;pass");
-        assert_eq!(
-            row["databallpro_event_ids"],
-            "canonical-carry;canonical-pass"
-        );
+        assert_eq!(row["databallpro_event_ids"], "1;2");
         assert_eq!(row["Annotation_Category"], "Phase");
         assert_eq!(row["Annotation_Label"], "Build-up");
     }
@@ -1847,7 +1848,7 @@ mod tests {
                 raw_payload: "{}".to_string(),
             }],
             &[CanonicalProviderEvent {
-                canonical_event_id: "canon-101".to_string(),
+                event_id: 101,
                 source_event_id: "101".to_string(),
                 event_type: CanonicalEventType::Pass,
                 subtype: None,
@@ -1923,7 +1924,7 @@ mod tests {
             "csv-dataset",
             &[],
             &[CanonicalProviderEvent {
-                canonical_event_id: "legacy-canonical".to_string(),
+                event_id: 7,
                 source_event_id: "csv-7".to_string(),
                 event_type: CanonicalEventType::Pass,
                 subtype: None,
@@ -2039,18 +2040,18 @@ mod tests {
         assert_eq!(row["Annotation_Category"], "Phase");
     }
 
-    #[test]
-    fn native_fused_export_uses_the_providers_own_absolute_timestamps() {
+    /// First data row of a native fused export for a dataset of `kind`:
+    /// `(Timestamp_Absolute, Timestamp)`, from the CSV and from the JSON.
+    fn fused_first_row_times(kind: ProviderBundleKind) -> [(f64, f64); 2] {
         let dir = tempdir().unwrap();
-        let sqlite_path = dir.path().join("project.sqlite");
         let csv_path = dir.path().join("fused.csv");
         let json_path = dir.path().join("fused.json");
         let project_id = "native-absolute-time";
-        let sqlite = setup_sqlite(&sqlite_path);
+        let sqlite = setup_sqlite(&dir.path().join("project.sqlite"));
         let duck = DuckDb::new();
         duck.connect(":memory:").unwrap();
         duck.init_schema().unwrap();
-        setup_native_fused_fixture(&duck, &sqlite, project_id);
+        setup_native_fused_fixture_of(&duck, &sqlite, project_id, kind);
 
         // `projects.tracking_epoch` is only ever written by the pre-pipeline
         // importer, so a provider-imported project always passes 0.0 here.
@@ -2068,37 +2069,77 @@ mod tests {
 
         let mut reader = csv::Reader::from_path(&csv_path).unwrap();
         let headers = reader.headers().unwrap().clone();
-        let absolute_index = headers
-            .iter()
-            .position(|header| header == "Timestamp_Absolute")
-            .unwrap();
-        let relative_index = headers
-            .iter()
-            .position(|header| header == "Timestamp")
-            .unwrap();
+        let column = |name: &str| headers.iter().position(|header| header == name).unwrap();
         assert!(
             !headers
                 .iter()
                 .any(|header| header == ABSOLUTE_TIMESTAMP_ATTRIBUTE),
             "the absolute-time attribute must not leak into an extra column"
         );
-
         let record = reader.records().next().unwrap().unwrap();
-        let absolute: f64 = record[absolute_index].parse().unwrap();
-        let relative: f64 = record[relative_index].parse().unwrap();
-        assert!(relative.abs() < 1e-6);
+        let rows: Vec<Value> =
+            serde_json::from_str(&std::fs::read_to_string(&json_path).unwrap()).unwrap();
+        assert!(rows[0].get(ABSOLUTE_TIMESTAMP_ATTRIBUTE).is_none());
+        [
+            (
+                record[column("Timestamp_Absolute")].parse().unwrap(),
+                record[column("Timestamp")].parse().unwrap(),
+            ),
+            (
+                rows[0]["Timestamp_Absolute"].as_f64().unwrap(),
+                rows[0]["Timestamp"].as_f64().unwrap(),
+            ),
+        ]
+    }
+
+    #[test]
+    fn native_fused_export_uses_the_providers_own_absolute_timestamps() {
         // The fixture's first frame carries 1_700_000_000_000 ms. Before this
         // was read from the frame metadata the column collapsed to the relative
         // timestamp, because the epoch was 0.
-        assert!(
-            (absolute - 1_700_000_000.0).abs() < 1e-3,
-            "expected the provider wall-clock time, got {absolute}"
-        );
+        for (absolute, relative) in fused_first_row_times(ProviderBundleKind::OptaF24Tracab25) {
+            assert!(relative.abs() < 1e-6);
+            assert!(
+                (absolute - 1_700_000_000.0).abs() < 1e-3,
+                "expected the provider wall-clock time, got {absolute}"
+            );
+        }
+    }
 
-        let rows: Vec<Value> =
-            serde_json::from_str(&std::fs::read_to_string(&json_path).unwrap()).unwrap();
-        assert!((rows[0]["Timestamp_Absolute"].as_f64().unwrap() - 1_700_000_000.0).abs() < 1e-3);
-        assert!(rows[0].get(ABSOLUTE_TIMESTAMP_ATTRIBUTE).is_none());
+    #[test]
+    fn a_provider_with_only_a_local_clock_exports_no_unix_time() {
+        // Match XML + TGV stamps frames with the local kick-off time. Written
+        // as Unix seconds it would read as an instant several hours off, so
+        // the column repeats the relative time, as it does for any source
+        // without a wall clock.
+        for (absolute, relative) in fused_first_row_times(ProviderBundleKind::OptaMatchTgv10) {
+            assert!(relative.abs() < 1e-6);
+            assert!((absolute - relative).abs() < 1e-6, "got {absolute}");
+        }
+    }
+
+    #[test]
+    fn a_ball_jump_leaves_fused_speed_and_acceleration_empty() {
+        let frame = |frame_id: i32, x: f64| TrackingFrame {
+            frame_id,
+            timestamp: f64::from(frame_id) * 0.1,
+            players: Vec::new(),
+            ball: Some(BallPosition { x, y: 0.0, z: None }),
+            attributes: HashMap::new(),
+        };
+        let mut tracker = BallMotionTracker::default();
+        // 10 m/s, 10 m/s, then a ten-metre step (100 m/s), then 10 m/s again.
+        let cells: Vec<BallMotionCells> = [0.0, 1.0, 2.0, 12.0, 13.0]
+            .into_iter()
+            .enumerate()
+            .map(|(index, x)| tracker.advance(&frame(index as i32, x)))
+            .collect();
+        assert!((cells[2].velocity.unwrap() - 10.0).abs() < 1e-9);
+        assert!(cells[2].acceleration.unwrap().abs() < 1e-9);
+        assert!(cells[3].velocity.is_none() && cells[3].vx.is_none());
+        assert!(cells[3].acceleration.is_none());
+        assert!((cells[4].velocity.unwrap() - 10.0).abs() < 1e-9);
+        assert!(cells[4].acceleration.is_none());
     }
 
     #[test]

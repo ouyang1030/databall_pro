@@ -718,8 +718,6 @@
   "pitch.import.failed": "Anbieter-Tracking konnte nicht ersetzt werden",
   "pitch.replace.title": "Anbieter-Tracking ersetzen?",
   "pitch.replace.description": "Dadurch werden {{count}} aktuell geladene Frames durch Daten aus {{file}} ersetzt.",
-  "pitch.replace.aiPreserved": "Video-KI-Tracking und Telestration-Effekte bleiben erhalten.",
-  "pitch.replace.syncReminder": "Wenn diese CSV eine andere Zeitachse verwendet, prüfen Sie danach den Synchronisationsversatz.",
   "pitch.replace.cancel": "Abbrechen",
   "pitch.replace.confirm": "Tracking ersetzen",
   "pitch.controls.formation": "Formation erkennen",

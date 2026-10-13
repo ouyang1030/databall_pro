@@ -1,10 +1,11 @@
 //! Deciding which provider format a set of dropped paths actually is.
 //!
-//! Detection is by content, not by file name: a directory is expanded, each
-//! candidate is sniffed (UTF-16 BOM, root element, first data line) and only a
-//! complete set of files becomes a bundle. The preflight summary the dialog
-//! shows is assembled here too, so the user confirms against what was really
-//! recognised.
+//! A directory is expanded and only a complete set of files becomes a bundle.
+//! The Match XML is recognised by content (UTF-16 text with the `Match` and
+//! `Events` elements); the TGV, F24, F7 and TRACAB files are picked by file
+//! name, and the bundle is then cross-checked by match id and cadence. The
+//! preflight summary the dialog shows is assembled here too, so the user
+//! confirms against what was really recognised.
 
 use super::*;
 

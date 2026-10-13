@@ -6,8 +6,31 @@ use super::tracking::BallPosition;
 
 pub const DATABALLPRO_PROFILE: &str = "databallpro";
 pub const DATABALLPY_PROFILE: &str = "databallpy-0.7.3";
-pub const PROVIDER_NORMALIZATION_VERSION: &str = "databallpro-1";
+/// Names the rules that turn provider rows into canonical ones, and is stored
+/// on every row they produce. A change that can alter a stored value needs a
+/// new name, so a dataset says which rules it was imported under.
+///
+/// `databallpro-2`: a Match XML shot succeeds only by scoring and a pass by
+/// reaching a team-mate — `Blocked="False"` no longer counts as success, and
+/// other types carry no outcome; TRACAB match officials are left off the
+/// roster. `databallpro-1` is everything imported before that.
+pub const PROVIDER_NORMALIZATION_VERSION: &str = "databallpro-2";
+/// Stays at `-1` while the application is in closed testing: column changes
+/// made before the public release do not rename the format.
 pub const PROVIDER_EXPORT_SCHEMA_VERSION: &str = "databallpro-export-1";
+
+/// Match-clock minute at which a period starts: 45 for the second half, 90
+/// and 105 for extra time, 120 for a shoot-out. Anything else — the first
+/// half, and the pre- and post-match periods some feeds carry — starts at 0.
+pub fn period_start_minutes(period_id: i32) -> i64 {
+    match period_id {
+        2 => 45,
+        3 => 90,
+        4 => 105,
+        5 => 120,
+        _ => 0,
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
@@ -48,21 +71,6 @@ impl ProviderBundleKind {
             Self::OptaMatchTgv10 | Self::OptaMatchTgv25 => "opta",
         }
     }
-}
-
-/// Recover the numeric event ordinal used by DataBallPy-compatible exports.
-/// New imports always persist a raw row; the source-id fallback keeps projects
-/// imported by older builds readable after the export query became tolerant of
-/// missing raw rows.
-pub fn provider_event_ordinal(raw_ordinal: Option<i64>, source_event_id: &str) -> Option<i64> {
-    raw_ordinal.or_else(|| {
-        let source_event_id = source_event_id.trim();
-        source_event_id.parse::<i64>().ok().or_else(|| {
-            source_event_id
-                .strip_prefix("csv-")
-                .and_then(|value| value.parse::<i64>().ok())
-        })
-    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -229,7 +237,10 @@ pub struct RawProviderEvent {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CanonicalProviderEvent {
-    pub canonical_event_id: String,
+    /// The event's identity within its dataset, in the database and in every
+    /// exported file: the raw event's ordinal for a native bundle, the file's
+    /// own event number for a CSV.
+    pub event_id: i64,
     pub source_event_id: String,
     pub event_type: CanonicalEventType,
     pub subtype: Option<String>,
@@ -273,6 +284,7 @@ pub struct ProviderAnalysisPlayer {
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderAnalysisEvent {
+    /// `provider_events.event_id`, as text because the dialogs use it as a key.
     pub event_id: String,
     pub event_type: String,
     pub frame_id: Option<i64>,
@@ -451,7 +463,7 @@ pub struct ProviderImportProgress {
 
 #[cfg(test)]
 mod tests {
-    use super::{provider_event_ordinal, ProviderBundleKind};
+    use super::ProviderBundleKind;
 
     #[test]
     fn tracking_source_names_distinguish_native_and_external_inputs() {
@@ -471,13 +483,5 @@ mod tests {
             ProviderBundleKind::OptaMatchTgv25.tracking_source_name(),
             "opta"
         );
-    }
-
-    #[test]
-    fn event_ordinal_prefers_raw_and_recovers_legacy_csv_ids() {
-        assert_eq!(provider_event_ordinal(Some(9), "csv-1"), Some(9));
-        assert_eq!(provider_event_ordinal(None, "42"), Some(42));
-        assert_eq!(provider_event_ordinal(None, "csv-7"), Some(7));
-        assert_eq!(provider_event_ordinal(None, "provider-event"), None);
     }
 }

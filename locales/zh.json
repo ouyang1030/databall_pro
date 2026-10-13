@@ -755,8 +755,6 @@
   "pitch.import.failed": "无法替换供应商追踪数据",
   "pitch.replace.title": "替换供应商追踪数据？",
   "pitch.replace.description": "这会使用 {{file}} 中的数据替换当前加载的 {{count}} 帧。",
-  "pitch.replace.aiPreserved": "视频 AI 追踪数据和 Telestration 特效将保留。",
-  "pitch.replace.syncReminder": "如果新 CSV 使用不同的时间轴，请在导入后重新检查同步偏移。",
   "pitch.replace.cancel": "取消",
   "pitch.replace.confirm": "替换追踪数据",
   "pitch.controls.formation": "识别阵型",

@@ -713,8 +713,6 @@
   "pitch.import.failed": "No se pudo reemplazar el seguimiento del proveedor",
   "pitch.replace.title": "¿Reemplazar el seguimiento del proveedor?",
   "pitch.replace.description": "Esto reemplazará los {{count}} fotogramas cargados con los datos de {{file}}.",
-  "pitch.replace.aiPreserved": "Se conservarán el seguimiento por IA del video y los efectos de telestración.",
-  "pitch.replace.syncReminder": "Si este CSV usa otra línea temporal, revisa el desplazamiento de sincronización después de importarlo.",
   "pitch.replace.cancel": "Cancelar",
   "pitch.replace.confirm": "Reemplazar seguimiento",
   "pitch.controls.formation": "Detectar formación",

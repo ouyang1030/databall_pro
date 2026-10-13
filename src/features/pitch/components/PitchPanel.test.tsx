@@ -172,7 +172,6 @@ describe('PitchPanel provider CSV replacement', () => {
       })
     ).toBeInTheDocument()
     expect(screen.getByText(/new-provider\.csv/)).toBeInTheDocument()
-    expect(screen.getByText(/Video AI tracking/)).toBeInTheDocument()
     expect(importTrackingData).not.toHaveBeenCalled()
 
     fireEvent.click(screen.getByRole('button', { name: 'Replace Tracking' }))

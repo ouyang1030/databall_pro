@@ -150,12 +150,27 @@ fn finite_ms(value: f64) -> Option<i64> {
     value.is_finite().then(|| value.round() as i64)
 }
 
-fn parse_datetime_to_ms(value: &str) -> Option<i64> {
+/// A date-time that carries its UTC offset: an instant.
+fn parse_instant_to_ms(value: &str) -> Option<i64> {
     use chrono::DateTime;
     DateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S%.f%:z")
         .or_else(|_| DateTime::parse_from_rfc3339(value))
         .ok()
         .map(|value| value.timestamp_millis())
+}
+
+/// A date-time with no offset: a local clock, such as the one a Match XML +
+/// TGV export writes. Read as written — only differences between rows matter.
+fn parse_local_datetime_to_ms(value: &str) -> Option<i64> {
+    use chrono::NaiveDateTime;
+    ["%Y-%m-%dT%H:%M:%S%.f", "%Y-%m-%d %H:%M:%S%.f"]
+        .iter()
+        .find_map(|format| NaiveDateTime::parse_from_str(value, format).ok())
+        .map(|value| value.and_utc().timestamp_millis())
+}
+
+fn parse_datetime_to_ms(value: &str) -> Option<i64> {
+    parse_instant_to_ms(value).or_else(|| parse_local_datetime_to_ms(value))
 }
 
 fn parse_timedelta_to_ms(value: &str) -> Option<i64> {
@@ -294,6 +309,37 @@ pub fn probe_csv_preflight(path: &Path) -> CsvPreflight {
         source_hint,
         inferred_frame_rate,
     }
+}
+
+/// Whether the file's clock column holds date-times written without a UTC
+/// offset. Such a clock orders the rows and measures the time between them,
+/// but does not say when they happened, so nothing read from it may be stored
+/// or exported as an instant. Decided by the first row that has a value.
+pub fn csv_clock_is_local(path: &Path) -> AppResult<bool> {
+    let file = File::open(path)
+        .map_err(|error| AppError::Internal(format!("Failed to open file: {error}")))?;
+    let mut reader = csv::ReaderBuilder::new()
+        .has_headers(true)
+        .flexible(true)
+        .from_reader(file);
+    let headers = reader
+        .headers()
+        .map_err(|error| AppError::Internal(error.to_string()))?
+        .clone();
+    let Some(timestamp) = timestamp_column(&headers) else {
+        return Ok(false);
+    };
+    for record in reader.records() {
+        let record = record.map_err(|error| AppError::Internal(error.to_string()))?;
+        let value = record.get(timestamp.index).map_or("", str::trim);
+        if value.is_empty() || value.eq_ignore_ascii_case("nan") {
+            continue;
+        }
+        return Ok(
+            parse_instant_to_ms(value).is_none() && parse_local_datetime_to_ms(value).is_some()
+        );
+    }
+    Ok(false)
 }
 
 fn visit_csv_tracking<F>(path: &Path, mut visit: F) -> AppResult<()>
@@ -541,6 +587,56 @@ fn parse_csv_tracking(path: impl AsRef<Path>) -> AppResult<Vec<TrackingFrame>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_datetime_without_an_offset_is_read_as_written() {
+        // What a Match XML + TGV export writes: the source's local clock.
+        let with_offset = parse_datetime_to_ms("2024-11-19T20:00:03.800+00:00").unwrap();
+        assert_eq!(
+            parse_datetime_to_ms("2024-11-19T20:00:03.800"),
+            Some(with_offset)
+        );
+        assert_eq!(
+            parse_datetime_to_ms("2024-11-19 20:00:03.800"),
+            Some(with_offset)
+        );
+        assert_eq!(
+            parse_datetime_to_ms("2024-11-19T20:00:04"),
+            Some(with_offset + 200)
+        );
+        assert_eq!(parse_datetime_to_ms("20:00:03"), None);
+    }
+
+    #[test]
+    fn a_clock_column_without_an_offset_is_recognised_as_local() {
+        let dir = tempfile::tempdir().unwrap();
+        let clock_is_local = |name: &str, body: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, body).unwrap();
+            csv_clock_is_local(&path).unwrap()
+        };
+        // The first row may be empty; the first value decides.
+        assert!(clock_is_local(
+            "local.csv",
+            "frame,datetime,home_1_x,home_1_y\n\
+             0,,0,0\n\
+             1,2024-11-19T20:00:03.800,0,0\n",
+        ));
+        assert!(!clock_is_local(
+            "instant.csv",
+            "frame,datetime,home_1_x,home_1_y\n0,2024-11-19T20:00:03.800+00:00,0,0\n",
+        ));
+        // Unix seconds are an instant by definition; relative seconds are
+        // neither, and are kept out of absolute time by their size.
+        assert!(!clock_is_local(
+            "unix.csv",
+            "frame,timestamp,home_1_x,home_1_y\n0,1700000000.0,0,0\n",
+        ));
+        assert!(!clock_is_local(
+            "no-clock-25fps.csv",
+            "frame,home_1_x,home_1_y\n0,0,0\n",
+        ));
+    }
     use std::io::Write;
     use tempfile::NamedTempFile;
 

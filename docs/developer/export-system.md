@@ -96,6 +96,9 @@ playback resumes when it was active before export.
 
 ## Provider Data Conversion
 
+What differs between an F24/F7 + TRACAB file and a Match XML + TGV file is
+tabulated in [provider-bundles.md](./provider-bundles.md#exported-files).
+
 **Rust projection/serializers:** `src-tauri/src/provider_export.rs`
 
 Provider parsing, conversion, and serialization are separate stages:
@@ -115,25 +118,56 @@ exports. It never reads video AI rows.
 - one row per provider frame;
 - deterministic wide player columns (`home_<jersey>_x/y`,
   `away_<jersey>_x/y`);
-- provider/period clocks, absolute RFC 3339 datetime, ball state;
-- streaming ball velocity and acceleration;
+- provider/period clocks, `datetime`, ball state;
+- streaming ball velocity and acceleration, left empty where the ball would
+  have moved faster than `BALL_SPEED_MAX_MS` (50 m/s, the QC limit): a ball
+  re-placed at a restart is not a kick;
 - synchronized DataBallPy-compatible and DataBallPro event columns;
-- dataset, canonical frame, and export-schema lineage.
+- the canonical frame id and the two millisecond clocks (`timestamp_ms`,
+  `period_time_ms`).
 
 ### Event projection
 
 - one row per raw provider event, including unmapped events;
 - `databallpy_event` contains only the five pinned compatible types;
 - `databallpro_event` contains the extended nine-type vocabulary;
-- nullable canonical actors, outcome, coordinates, receiver/opponent,
-  synchronization, facets and provenance;
-- `canonical_event_id` links normalized events to synchronization and Fused
-  Data;
-- `facets_json` and `provenance_json` are the final two columns.
+- nullable canonical actors, outcome, coordinates and synchronization;
+- `event_id` is the row's identity: the raw event's ordinal, and the number a
+  linked row is listed by in `databallpro_event_ids` of the tracking and Fused
+  Data files;
+- `opponent_id`, `receiver_id` and, as the final column, `facets_json` exist
+  only in a Match XML + TGV dataset's file — that adapter is the only one that
+  fills them, so an F24/TRACAB file does not carry three empty columns;
+- `minutes`/`seconds` are the match clock (`period_start_minutes`: the second
+  half starts at 45:00, extra time at 90:00 and 105:00), as F24 and DataBallPy
+  count them, not the period-relative time the tables store;
+- there is no `datetime`: an event's time is its frame's, one join away
+  (`tracking_frame` = `canonical_frame_id`).
+
+`datetime` in the tracking projection is RFC 3339 with its offset for a source
+whose clock is UTC (F24/F7 + TRACAB). Match XML + TGV stamps frames with the
+local kick-off time and restarts the second half on the nominal hour, with no
+time zone anywhere in the bundle, so its `datetime` is written without an
+offset and the manifest says `"datetime_reference": "provider_local_clock"`.
+The CSV import reads both forms.
 
 Provider/debug lineage fields `dataset_id`, `export_schema_version`,
-`sync_method`, `raw_payload_json`, `semantic_profile`, `normalization_version`
-and `source_event_id` remain internal and are not repeated in Event Data rows.
+`sync_method`, `raw_payload_json`, `provenance_json`, `semantic_profile`,
+`normalization_version` and `source_event_id` remain internal and are not
+repeated in either projection's rows; the dataset id and schema version are in
+the export manifest. `gametime_td`, `original_event_id` and
+`canonical_event_id` were dropped before release; the last was
+`event-<event_id>` on every mapped row and empty on the rest, and is gone from
+the database too — `provider_events` is keyed by `event_id`. The
+format is still named `databallpro-export-1`: while the application is in
+closed testing a column change does not rename it.
+
+The manifest's `synchronization_methods` says what chose the `tracking_frame`
+values: one `{ "method", "event_count" }` entry per `sync_method` stored on the
+dataset's linked events, counted from those rows when the export is written
+and ordered by name. A dataset linked by two steps lists both, a dataset
+imported under an earlier method reports that earlier name, and the list is
+empty when no event was linked.
 
 ### CSV/JSON conversion contract
 
@@ -177,25 +211,25 @@ contains a warning.
 
 Columns appear in this order:
 
-| Column                                    | Source                                          | Description                                                        |
-| ----------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------ |
-| `Frame`                                   | `frame.frame_id`                                | Tracking frame ID                                                  |
-| `Timestamp_Absolute`                      | `absolute_timestamp_ms`, else `frame.timestamp` | Provider wall clock, or the relative time when the source has none |
-| `Timestamp`                               | `frame.timestamp`                               | Relative timestamp (epoch-subtracted)                              |
-| `Ball_X`, `Ball_Y`, `Ball_Z`              | `frame.ball`                                    | Ball coordinates; an unknown height is empty/`null`, never `0`     |
-| `ball_vx`, `ball_vy`, `ball_velocity`     | ball finite differences                         | Velocity components and magnitude                                  |
-| `ball_ax`, `ball_ay`, `ball_acceleration` | ball finite differences                         | Acceleration components and magnitude                              |
-| `{side}_{jersey}_X`, `{side}_{jersey}_Y`  | `frame.players[]`                               | Coordinates, named by `provider_export::player_column_layout`      |
-| `{Attribute}`                             | `frame.attributes`                              | Tracking attributes, e.g. `source`, `period_id` (sorted)           |
-| `databallpy_event`                        | synchronized provider events                    | Compatible event types on this frame                               |
-| `event_id`                                | synchronized provider events                    | First DataBallPy-compatible event ordinal                          |
-| `sync_certainty`                          | synchronized provider events                    | Confidence for that compatible event                               |
-| `databallpro_event`                       | synchronized provider events                    | Extended event types on this frame                                 |
-| `databallpro_event_ids`                   | synchronized provider events                    | Canonical event IDs on this frame                                  |
-| `Annotation_Category`                     | matched annotations                             | Annotation category                                                |
-| `Annotation_Subcategory`                  | matched annotations                             | Annotation subcategory                                             |
-| `Annotation_Label`                        | matched annotations                             | Annotation label                                                   |
-| `Annotation_Notes`                        | matched annotations                             | Annotation notes                                                   |
+| Column                                    | Source                                          | Description                                                          |
+| ----------------------------------------- | ----------------------------------------------- | -------------------------------------------------------------------- |
+| `Frame`                                   | `frame.frame_id`                                | Tracking frame ID                                                    |
+| `Timestamp_Absolute`                      | `absolute_timestamp_ms`, else `frame.timestamp` | UTC wall clock, or the relative time when the source has none        |
+| `Timestamp`                               | `frame.timestamp`                               | Relative timestamp (epoch-subtracted)                                |
+| `Ball_X`, `Ball_Y`, `Ball_Z`              | `frame.ball`                                    | Ball coordinates; an unknown height is empty/`null`, never `0`       |
+| `ball_vx`, `ball_vy`, `ball_velocity`     | ball finite differences                         | Velocity components and magnitude; empty above 50 m/s                |
+| `ball_ax`, `ball_ay`, `ball_acceleration` | ball finite differences                         | Acceleration components and magnitude; empty beside an empty speed   |
+| `{side}_{jersey}_X`, `{side}_{jersey}_Y`  | `frame.players[]`                               | Coordinates, named by `provider_export::player_column_layout`        |
+| `{Attribute}`                             | `frame.attributes`                              | Tracking attributes, e.g. `source`, `period_id` (sorted)             |
+| `databallpy_event`                        | synchronized provider events                    | Compatible event types on this frame                                 |
+| `event_id`                                | synchronized provider events                    | First DataBallPy-compatible event ordinal                            |
+| `sync_certainty`                          | synchronized provider events                    | Confidence for that compatible event                                 |
+| `databallpro_event`                       | synchronized provider events                    | Extended event types on this frame                                   |
+| `databallpro_event_ids`                   | synchronized provider events                    | `event_id` of each event on this frame, in `databallpro_event` order |
+| `Annotation_Category`                     | matched annotations                             | Annotation category                                                  |
+| `Annotation_Subcategory`                  | matched annotations                             | Annotation subcategory                                               |
+| `Annotation_Label`                        | matched annotations                             | Annotation label                                                     |
+| `Annotation_Notes`                        | matched annotations                             | Annotation notes                                                     |
 
 The ball-motion and synchronized-event columns are present whenever the active
 provider dataset has an event projection — native bundles and CSV imports
@@ -207,7 +241,7 @@ extended-only events remain represented by `databallpro_event` and
 
 ### Timestamp Columns
 
-- **`Timestamp_Absolute`**: The source's own wall-clock time, taken from `provider_frame_metadata.absolute_timestamp_ms`. Sources that record no wall clock (a CSV with relative seconds) repeat the relative timestamp here.
+- **`Timestamp_Absolute`**: The frame's instant in Unix seconds, taken from `provider_frame_metadata.absolute_timestamp_ms`. A source with no clock that can be read as an instant repeats the relative timestamp here: a CSV with relative seconds, and Match XML + TGV, whose stamps are the local kick-off time (`provider_export::has_utc_wall_clock`). The column stays in every Fused Data file because the Reliability tools recognise the format by it.
 - **`Timestamp`**: The stored relative timestamp (original minus epoch). Smaller numbers, avoids floating-point precision issues.
 
 `Frame` and `Timestamp` here are on the **tracking** clock. The same column

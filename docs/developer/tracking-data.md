@@ -146,6 +146,11 @@ Import/load diagnostics keep units explicit:
 
 ## Native provider import flow
 
+The two native formats are compared stage by stage — recognition, identities,
+clocks, coordinates, event mapping, synchronization and exported columns — in
+[provider-bundles.md](./provider-bundles.md). This section and the ones below
+hold the detail behind that comparison.
+
 ```
 Provider selection
   → content probe and preflight
@@ -176,11 +181,36 @@ preserves those meanings and adds `carry`, `reception`, `recovery`, and
 
 Compatibility behavior is pinned to DataBallPy `0.7.3`, source revision
 `ba80f90a686c8e6359feb6fe709be73a3d013eda`. The Rust implementation uses that
-revision's Opta mappings and synchronization behavior as its golden reference.
+revision's Opta mappings and synchronization workflow as its reference. The
+profile name says what the five event types mean; it does not say which
+alignment produced a link. That is each event's `sync_method`, described under
+F24/TRACAB synchronization below.
 The five-type export projection and F24/TRACAB sequence alignment are
 implemented natively. Full Ajax–PSV acceptance requires all 1,139 compatible
 events to be matched and mean confidence to remain within 0.02 of the external
 DataBallPy golden. The application never invokes that Python package at runtime.
+
+The DataBallPy alignment leaves `clearance` and `recovery` without a frame.
+For F24/TRACAB imports a second step, `synchronize_f24_tracab_uncovered_events`
+(`src-tauri/src/sync/`), links those two types from ball and player
+trajectories and stores `sync_method = databallpro_v1`. It runs after the
+DataBallPy alignment and writes only rows of those two types that hold no
+frame, so the five compatible types stay row-for-row identical. An event whose
+touch cannot be singled out keeps empty synchronization fields. Its
+`sync_confidence` is an alignment score, not a probability, and is included in
+the dataset's average. Measured against hand-labelled frames on two matches,
+about 75–90% of clearances and 45% of recoveries land within 80 ms; see
+`openspec/changes/add-trajectory-event-sync/methodology.md`. The alignment
+core is database-free; `sync/store.rs` is its only database side, and
+`sync/bench.rs` (ignored tests, `DBP_SYNC_BENCH`) measures it on local
+projects.
+
+Both alignment steps take the DuckDB connection to read a period (or a batch)
+and to write their links, and release it while they align, so Pitch and
+analysis reads are not queued behind a whole match of arithmetic. The
+trajectory step watches the import's own cancellation flag — the one
+`cancel_provider_import` sets — between events. A period whose alignment
+exceeds its work budget is left unlinked and named in the import's warnings.
 
 ### Converted provider datasets
 
@@ -207,9 +237,63 @@ row counts, sizes, and the ball-motion derivation method.
 frame. Its leading fields follow the established DataBallPy workflow:
 provider frame, ball, home/away player coordinates, period clocks, absolute
 datetime, ball velocity/acceleration, synchronized event and confidence. It
-appends canonical frame/dataset lineage and an explicit `databallpro_event`
-projection. Ball derivatives use a bounded previous-frame finite difference
-window and reset across periods or missing-ball frames.
+appends the canonical frame id (the key `event_data.csv` links by in
+`tracking_frame`), the two millisecond clocks and an explicit
+`databallpro_event` projection. Ball derivatives use a bounded previous-frame
+finite difference window and reset across periods or missing-ball frames.
+
+Columns removed from the two files before release, so that nobody restores
+them: `gametime_td` (the same value as `period_time_ms`), `dataset_id` and
+`export_schema_version` (constant per file and already in the manifest, yet
+12 % of a full-match tracking file), and from the event file
+`original_event_id` (Opta's per-team counter, empty for Match XML),
+`provenance_json` and `canonical_event_id`. The last was `event-<event_id>` on
+every mapped row and empty exactly where `databallpro_event` is, so `event_id`
+alone identifies a row — in the database as well, where the column no longer
+exists; `databallpro_event_ids` in the tracking and Fused Data files lists
+those `event_id`s (`12;13`). Provenance stays in `provider_events`;
+the CSV import still reads `gametime_td` from files that have it.
+`opponent_id`, `receiver_id` and `facets_json` are written only for a
+Match XML + TGV dataset, the one adapter that fills them; the F24/TRACAB event
+files of three full matches held no value in any of the three. None of this
+renamed the format: it stays `databallpro-export-1` until public release (see
+[provider-bundles.md](./provider-bundles.md#exported-files)).
+
+Four meanings were settled at the same time, each checked against the source
+files of three F24/TRACAB and five TGV matches:
+
+- event `minutes`/`seconds` are the match clock, not the period clock;
+- the event file has no `datetime` (it was the linked frame's time, not the
+  event's own);
+- a Match XML + TGV `datetime` carries no offset, because that feed's clock is
+  local and nominal (see `export-system.md`);
+- ball speed above 50 m/s, and the accelerations beside it, are empty.
+
+`is_successful` for Match XML events now means what it means for F24: a shot
+succeeds only by scoring, an own goal counts as scored, and a pass or cross
+succeeds when the next event is a team-mate's reception within eight seconds
+(the rule that already derived its receiver). `Blocked="True"` is a failure;
+`Blocked="False"` decides nothing — a shot wide is not blocked either — and a
+pass with no reception on record stays unknown. `Blocked` itself is kept in
+`facets_json`.
+
+That rule, and leaving TRACAB match officials off the roster, changed stored
+values, so the rows they produce are stamped
+`normalization_version = databallpro-2` (`PROVIDER_NORMALIZATION_VERSION`).
+A dataset whose rows say `databallpro-1` was imported under the earlier rules
+— `Blocked="False"` counted as success for every Match XML event type — and
+needs re-importing to pick up the new ones. A change that can alter a stored
+canonical value takes a new name, the same way a `sync_method` does; unlike the
+export format, this is not waiting for public release, because the column is
+what tells two imports of one match apart.
+
+**One video offset per match.** Video time maps to tracking time through a
+single offset and drift (`trackingStore`). That holds for TRACAB, whose frame
+counter runs through half-time. It does not hold for a Match XML + TGV match
+with video: the feed starts the second half exactly 60 minutes after the first
+whatever the first half ran to, so an offset set in the first half is minutes
+out in the second. No such match has video yet; per-period offsets are the fix
+when one does.
 
 Missing TRACAB source frames inside one period are materialized as explicit
 gap-fill frames with no fabricated player or ball coordinates. The native frame
@@ -268,8 +352,8 @@ they are credited to the side that conceded, so in the normalized frame they
 must sit at _that_ side's goal — negative x for home, positive x for away. An
 own goal landing at the other end (by more than `OWN_GOAL_END_MARGIN_M`) is
 mirrored back, which is a no-op on a feed that already reports them in the
-conceding team's frame. `provenance_json.own_goal_location` records which branch
-ran. Both Opta own-goal spellings are accepted: the valueless flag qualifier
+conceding team's frame. The stored event's `provenance_json.own_goal_location`
+records which branch ran. Both Opta own-goal spellings are accepted: the valueless flag qualifier
 `28` and `280` with value `OWN_GOAL`.
 
 Two QC checks guard the result, both reported through
@@ -368,7 +452,7 @@ Resolver coverage lives in
 contract is guarded by
 `src/features/pitch/components/PitchCanvas.coordinate-contract.test.ts`.
 
-F24/TRACAB uses `databallpy_0_7_3_needleman_wunsch`. Each period first aligns
+F24/TRACAB uses `databallpy_nw_stable_v1`. Each period first aligns
 its first pass/shot to the first live frame with the upstream one-second seed.
 Live/dead intervals determine bounded batches. Similarity combines time,
 event-to-ball distance, actor-to-ball distance, ball acceleration,
@@ -378,6 +462,28 @@ event order. Confidence is the selected frame/event similarity, not an
 adapter-wide constant. Rust finite differences replace pandas/Savitzky–Golay at
 runtime, so the licensed acceptance uses count/coverage and aggregate-confidence
 tolerances while retaining exact source/frame diagnostics for later refinement.
+
+The method name stands for recurrence, similarity and batching together, and
+changes whenever a link could move:
+
+| `sync_method`                       | Meaning                                                                                                                                                                                                              |
+| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `databallpy_nw_stable_v1`           | Current. Scores are f64 with the per-frame gap removed (`h = f − frame × gap`), the recurrence of DataBallPy `36907e31e8e5fbb460c7033255ba152935a9a776`. Upstream's optional frame-window pruning is not ported.     |
+| `databallpy_0_7_3_needleman_wunsch` | Datasets imported earlier. Same similarity and batching, f32 scores with the gap added per frame; the rounding grew with batch length and could outweigh a small similarity difference between two candidate frames. |
+
+On the two hand-labelled matches the two methods differ on 5 of 1,628 events,
+by one or two frames, none of them a pass or shot. With a whole period as one
+batch — what missing live/dead flags produce — they differ on about 3.7%, by
+up to 440 ms. Existing datasets are not recomputed; a re-import applies the
+current method. The scripts that replay both kernels on a project are in
+`openspec/changes/update-provider-import-upstream-fixes/reference/`.
+
+The native links are not DataBallPy's event for event. On Ajax–PSV, paired by
+event id with DataBallPy 0.7.3's own processed output, 70% of the 1,139 links are on
+the same frame, 93% within 80 ms and 99% within one second. The recurrence is
+not what differs: given the same similarity matrices it returns upstream's
+frames. The difference arises before it — similarity inputs, batch membership,
+or upstream's frame-window pruning — and has not been attributed further.
 
 `event_data.csv` contains one row per raw provider event. Canonical fields are
 left-joined, so unsupported source events stay present with null canonical
@@ -405,6 +511,16 @@ wall clock in `provider_frame_metadata.absolute_timestamp_ms`.
 Exports read the wall clock from that column, falling back to the relative
 timestamp for a source that has none. `projects.tracking_epoch` is a retired
 column from the removed pre-pipeline importer and is no longer read.
+
+Only an instant is stored there. A CSV `datetime` written without a UTC offset
+is a local clock — it is what a Match XML + TGV export writes — so the CSV
+adapter uses it to order and space the frames and leaves
+`absolute_timestamp_ms` empty (`csv_clock_is_local`). Without that, a TGV
+match exported to CSV and imported again would come back as a CSV dataset
+whose local kick-off time reads as UTC. Whether a dataset's stored wall clock
+is UTC is decided from its `ProviderBundleKind` in
+`provider_export::has_utc_wall_clock`, by an exhaustive match: a new adapter
+has to answer the question before it compiles.
 
 ### Import replacement
 
@@ -519,6 +635,18 @@ The structural tables preserve information needed before synchronization:
 
 All four are keyed by `project_id` and `dataset_id`, written transactionally
 while the dataset is staged, and removed only with that staged dataset.
+
+The two event tables are keyed differently on purpose. `provider_raw_events`
+is keyed by `source_event_id`, the provider's own id, and `provider_events` by
+`event_id`, an integer that is the event's one identity inside the application:
+the raw event's `ordinal` for a native bundle, the file's own event number for
+a CSV. The synchronization steps, the exports and the analysis payload all
+address an event by it. A CSV that gives two events one number keeps it on the
+first and numbers the rest after the highest (`canonical_csv::parse_events`),
+so the key holds for every source. There is no separate "canonical" id: the
+`event-<n>` text that used to play that part was removed, and a project file
+that still has it is rekeyed when it is opened (see
+[data-persistence.md](./data-persistence.md#duckdb-schema-changes)).
 Datasets have staged, active, or superseded status. Pitch reads, formation/team
 centre caches, physical metrics, team distance, QC, gap detection, provider
 synchronization, and export resolve the active dataset and query provider

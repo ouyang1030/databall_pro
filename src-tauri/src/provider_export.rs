@@ -1,8 +1,8 @@
-use crate::db::DuckDb;
+use crate::db::{DuckDb, BALL_SPEED_MAX_MS};
 use crate::error::{AppError, AppResult};
 use crate::models::{
-    provider_event_ordinal, ProviderExportFile, ProviderExportKind, DATABALLPRO_PROFILE,
-    DATABALLPY_PROFILE, PROVIDER_EXPORT_SCHEMA_VERSION,
+    period_start_minutes, ProviderBundleKind, ProviderExportFile, ProviderExportKind,
+    DATABALLPRO_PROFILE, DATABALLPY_PROFILE, PROVIDER_EXPORT_SCHEMA_VERSION,
 };
 use crate::utils::fs as fs_atomic;
 use chrono::{TimeZone, Utc};
@@ -323,8 +323,7 @@ pub(crate) fn active_player_column_layout(
 
 #[derive(Debug)]
 struct FrameEventLink {
-    ordinal: Option<i64>,
-    canonical_event_id: String,
+    event_id: i64,
     event_type: String,
     sync_confidence: Option<f64>,
 }
@@ -354,21 +353,77 @@ struct BallMotion {
     vy: Option<f64>,
 }
 
-fn format_datetime(timestamp_ms: Option<i64>) -> Option<String> {
+/// A frame's wall-clock time. A source whose clock is UTC is written with its
+/// offset; one that only has a local clock is written without, so nothing
+/// downstream can mistake it for an instant.
+fn format_datetime(timestamp_ms: Option<i64>, utc_wall_clock: bool) -> Option<String> {
     timestamp_ms.and_then(|timestamp| {
-        Utc.timestamp_millis_opt(timestamp)
-            .single()
-            .map(|value| value.to_rfc3339())
+        Utc.timestamp_millis_opt(timestamp).single().map(|value| {
+            if utc_wall_clock {
+                value.to_rfc3339()
+            } else {
+                value.format("%Y-%m-%dT%H:%M:%S%.f").to_string()
+            }
+        })
     })
 }
 
-fn format_game_time(period_time_ms: i64) -> String {
-    let total_ms = period_time_ms.max(0);
-    let hours = total_ms / 3_600_000;
-    let minutes = total_ms % 3_600_000 / 60_000;
-    let seconds = total_ms % 60_000 / 1_000;
-    let millis = total_ms % 1_000;
-    format!("{hours:02}:{minutes:02}:{seconds:02}.{millis:03}")
+/// Whether a dataset's absolute timestamps are instants in UTC.
+///
+/// Match XML + TGV stamps frames with the *local* kick-off time and starts
+/// the second half on the nominal hour whatever the first half ran to, and
+/// nothing in the bundle names a time zone. Its timestamps place frames within
+/// the match; they do not say when they happened. A CSV keeps absolute time
+/// only when its clock was an instant to begin with (see
+/// `canonical_csv::stream_tracking`). A format this build does not know is
+/// not credited with a clock it may not have.
+pub(crate) fn has_utc_wall_clock(
+    conn: &duckdb::Connection,
+    project_id: &str,
+    dataset_id: &str,
+) -> AppResult<bool> {
+    Ok(match dataset_kind(conn, project_id, dataset_id)? {
+        Some(ProviderBundleKind::CanonicalCsv | ProviderBundleKind::OptaF24Tracab25) => true,
+        Some(ProviderBundleKind::OptaMatchTgv10 | ProviderBundleKind::OptaMatchTgv25) | None => {
+            false
+        }
+    })
+}
+
+fn is_match_tgv(conn: &duckdb::Connection, project_id: &str, dataset_id: &str) -> AppResult<bool> {
+    Ok(matches!(
+        dataset_kind(conn, project_id, dataset_id)?,
+        Some(ProviderBundleKind::OptaMatchTgv10 | ProviderBundleKind::OptaMatchTgv25)
+    ))
+}
+
+/// The adapter a dataset was imported through; `None` when its stored format
+/// is one this build does not know.
+fn dataset_kind(
+    conn: &duckdb::Connection,
+    project_id: &str,
+    dataset_id: &str,
+) -> AppResult<Option<ProviderBundleKind>> {
+    let format: String = conn
+        .query_row(
+            "SELECT format FROM provider_datasets WHERE project_id = ? AND dataset_id = ?",
+            duckdb::params![project_id, dataset_id],
+            |row| row.get(0),
+        )
+        .map_err(|error| AppError::Database(error.to_string()))?;
+    Ok(ProviderBundleKind::parse_kind(&format))
+}
+
+/// The same question for the project's active provider dataset; `None` when
+/// the project has none.
+pub(crate) fn active_dataset_has_utc_wall_clock(
+    project_db: &crate::db::DuckDb,
+    project_id: &str,
+) -> AppResult<Option<bool>> {
+    let Some(dataset_id) = project_db.active_provider_dataset_id(project_id)? else {
+        return Ok(None);
+    };
+    project_db.with_conn(|conn| has_utc_wall_clock(conn, project_id, &dataset_id).map(Some))
 }
 
 fn write_provider_tracking(
@@ -380,6 +435,7 @@ fn write_provider_tracking(
 ) -> AppResult<u64> {
     database.with_conn(|conn| {
         let layout = player_column_layout(conn, project_id, dataset_id)?;
+        let utc_wall_clock = has_utc_wall_clock(conn, project_id, dataset_id)?;
         let mut headers = vec![
             "frame".to_string(),
             "ball_x".to_string(),
@@ -396,7 +452,6 @@ fn write_provider_tracking(
             [
                 "period_id",
                 "datetime",
-                "gametime_td",
                 "ball_vx",
                 "ball_vy",
                 "ball_velocity",
@@ -411,8 +466,6 @@ fn write_provider_tracking(
                 "canonical_frame_id",
                 "timestamp_ms",
                 "period_time_ms",
-                "dataset_id",
-                "export_schema_version",
             ]
             .into_iter()
             .map(str::to_string),
@@ -446,17 +499,12 @@ fn write_provider_tracking(
 
         let mut event_statement = conn
             .prepare(
-                "SELECT event.frame_id, raw.ordinal, event.source_event_id,
-                        event.canonical_event_id, event.event_type,
+                "SELECT event.frame_id, event.event_id, event.event_type,
                         event.sync_confidence
                  FROM provider_events AS event
-                 LEFT JOIN provider_raw_events AS raw
-                   ON raw.project_id = event.project_id
-                  AND raw.dataset_id = event.dataset_id
-                  AND raw.source_event_id = event.source_event_id
                  WHERE event.project_id = ? AND event.dataset_id = ?
                    AND event.frame_id IS NOT NULL
-                 ORDER BY event.frame_id, raw.ordinal",
+                 ORDER BY event.frame_id, event.event_id",
             )
             .map_err(|error| AppError::Database(error.to_string()))?;
         let event_rows = event_statement
@@ -464,13 +512,9 @@ fn write_provider_tracking(
                 Ok(FrameEventRow {
                     frame_id: row.get(0)?,
                     link: FrameEventLink {
-                        ordinal: provider_event_ordinal(
-                            row.get::<_, Option<i64>>(1)?,
-                            &row.get::<_, String>(2)?,
-                        ),
-                        canonical_event_id: row.get(3)?,
-                        event_type: row.get(4)?,
-                        sync_confidence: row.get(5)?,
+                        event_id: row.get(1)?,
+                        event_type: row.get(2)?,
+                        sync_confidence: row.get(3)?,
                     },
                 })
             })
@@ -561,11 +605,16 @@ fn write_provider_tracking(
                     let seconds = (timestamp_ms - previous.timestamp_ms) as f64 / 1_000.0;
                     let vx = (x - previous.x) / seconds;
                     let vy = (y - previous.y) / seconds;
-                    velocity = (Some(vx), Some(vy), Some(vx.hypot(vy)));
-                    if let (Some(previous_vx), Some(previous_vy)) = (previous.vx, previous.vy) {
-                        let ax = (vx - previous_vx) / seconds;
-                        let ay = (vy - previous_vy) / seconds;
-                        acceleration = (Some(ax), Some(ay), Some(ax.hypot(ay)));
+                    // A jump no kick explains is a swapped or re-placed ball.
+                    // Its speed stays empty, and with it the accelerations
+                    // into and out of the jump.
+                    if vx.hypot(vy) <= BALL_SPEED_MAX_MS {
+                        velocity = (Some(vx), Some(vy), Some(vx.hypot(vy)));
+                        if let (Some(previous_vx), Some(previous_vy)) = (previous.vx, previous.vy) {
+                            let ax = (vx - previous_vx) / seconds;
+                            let ay = (vy - previous_vy) / seconds;
+                            acceleration = (Some(ax), Some(ay), Some(ax.hypot(ay)));
+                        }
                     }
                 }
                 previous_ball = Some(BallMotion {
@@ -612,11 +661,7 @@ fn write_provider_tracking(
                 .map(|event| event.event_type.as_str())
                 .collect::<Vec<_>>()
                 .join(";");
-            let canonical_ids = events
-                .iter()
-                .map(|event| event.canonical_event_id.as_str())
-                .collect::<Vec<_>>()
-                .join(";");
+            let event_ids = joined_event_ids(events.iter().map(|event| event.event_id));
 
             let mut values = vec![
                 json!(provider_frame_id),
@@ -632,8 +677,7 @@ fn write_provider_tracking(
             }
             values.extend([
                 json!(period_id),
-                optional_value(format_datetime(absolute_timestamp_ms)),
-                json!(format_game_time(period_time_ms)),
+                optional_value(format_datetime(absolute_timestamp_ms, utc_wall_clock)),
                 optional_value(velocity.0),
                 optional_value(velocity.1),
                 optional_value(velocity.2),
@@ -641,15 +685,13 @@ fn write_provider_tracking(
                 optional_value(acceleration.1),
                 optional_value(acceleration.2),
                 optional_value((!databallpy_events.is_empty()).then_some(databallpy_events)),
-                optional_value(databallpy_link.and_then(|event| event.ordinal)),
+                optional_value(databallpy_link.map(|event| event.event_id)),
                 optional_value(databallpy_link.and_then(|event| event.sync_confidence)),
                 optional_value((!databallpro_events.is_empty()).then_some(databallpro_events)),
-                optional_value((!canonical_ids.is_empty()).then_some(canonical_ids)),
+                optional_value(event_ids),
                 json!(frame_id),
                 json!(timestamp_ms),
                 json!(period_time_ms),
-                json!(dataset_id),
-                json!(PROVIDER_EXPORT_SCHEMA_VERSION),
             ]);
             writer.write_row(&headers, &values)?;
             row_count += 1;
@@ -657,6 +699,13 @@ fn write_provider_tracking(
         writer.finish()?;
         Ok(row_count)
     })
+}
+
+/// The `event_id`s of the events on one frame, `;`-separated in the order
+/// their types are listed, so the two columns read side by side.
+pub(crate) fn joined_event_ids(event_ids: impl Iterator<Item = i64>) -> Option<String> {
+    let ids = event_ids.map(|id| id.to_string()).collect::<Vec<_>>();
+    (!ids.is_empty()).then(|| ids.join(";"))
 }
 
 fn raw_payload_field(payload: &Value, key: &str) -> Value {
@@ -676,7 +725,10 @@ fn write_provider_events(
     format: SerializationFormat,
 ) -> AppResult<u64> {
     database.with_conn(|conn| {
-        let headers = [
+        // Only the Match XML adapter fills an opponent, a receiver or facets;
+        // in any other dataset's file they would be three empty columns.
+        let match_tgv = is_match_tgv(conn, project_id, dataset_id)?;
+        let mut headers = [
             "event_id",
             "databallpy_event",
             "period_id",
@@ -688,8 +740,6 @@ fn write_provider_events(
             "is_successful",
             "start_x",
             "start_y",
-            "datetime",
-            "original_event_id",
             "original_annotation_id",
             "original_event",
             "event_type_id",
@@ -698,32 +748,33 @@ fn write_provider_events(
             "sync_certainty",
             "databallpro_event",
             "subtype",
-            "opponent_id",
-            "receiver_id",
-            "end_x",
-            "end_y",
-            "sync_offset_ms",
-            "canonical_event_id",
-            "facets_json",
-            "provenance_json",
         ]
         .into_iter()
         .map(str::to_string)
         .collect::<Vec<_>>();
+        if match_tgv {
+            headers.extend(["opponent_id", "receiver_id"].map(str::to_string));
+        }
+        headers.extend(["end_x", "end_y", "sync_offset_ms"].map(str::to_string));
+        if match_tgv {
+            headers.push("facets_json".to_string());
+        }
         let mut writer = ProjectionWriter::create(output_path, format, &headers)?;
+        // `event_id` is the number a tracking row names the event by in
+        // `databallpro_event_ids`. A raw event with no canonical one has only
+        // its ordinal, which is the same number for a native bundle.
         let mut statement = conn
             .prepare(
-                "SELECT raw.ordinal, raw.source_event_id, raw.period_id,
+                "SELECT COALESCE(event.event_id, raw.ordinal), raw.source_event_id,
+                        raw.period_id,
                         raw.period_time_ms, raw.original_type, raw.team_id,
-                        raw.player_id, raw.raw_payload,
-                        event.canonical_event_id, event.event_type,
+                        raw.player_id, raw.raw_payload, event.event_type,
                         event.subtype, event.player_id, event.team_id,
                         event.opponent_id, event.receiver_id,
                         event.start_x, event.start_y, event.end_x, event.end_y,
-                        event.outcome, event.facets_json, event.provenance_json,
+                        event.outcome, event.facets_json,
                         event.frame_id, event.sync_offset_ms,
-                        event.sync_confidence, player.name, team.name,
-                        frame.absolute_timestamp_ms
+                        event.sync_confidence, player.name, team.name
                  FROM provider_raw_events AS raw
                  LEFT JOIN provider_events AS event
                    ON event.project_id = raw.project_id
@@ -737,10 +788,6 @@ fn write_provider_events(
                    ON team.project_id = raw.project_id
                   AND team.dataset_id = raw.dataset_id
                   AND team.team_id = COALESCE(event.team_id, raw.team_id)
-                 LEFT JOIN provider_frame_metadata AS frame
-                   ON frame.project_id = event.project_id
-                  AND frame.dataset_id = event.dataset_id
-                  AND frame.frame_id = event.frame_id
                  WHERE raw.project_id = ? AND raw.dataset_id = ?
                  ORDER BY raw.ordinal",
             )
@@ -762,20 +809,17 @@ fn write_provider_events(
                     row.get::<_, Option<String>>(11)?,
                     row.get::<_, Option<String>>(12)?,
                     row.get::<_, Option<String>>(13)?,
-                    row.get::<_, Option<String>>(14)?,
+                    row.get::<_, Option<f64>>(14)?,
                     row.get::<_, Option<f64>>(15)?,
                     row.get::<_, Option<f64>>(16)?,
                     row.get::<_, Option<f64>>(17)?,
-                    row.get::<_, Option<f64>>(18)?,
-                    row.get::<_, Option<bool>>(19)?,
-                    row.get::<_, Option<String>>(20)?,
-                    row.get::<_, Option<String>>(21)?,
-                    row.get::<_, Option<i64>>(22)?,
-                    row.get::<_, Option<i64>>(23)?,
-                    row.get::<_, Option<f64>>(24)?,
-                    row.get::<_, Option<String>>(25)?,
-                    row.get::<_, Option<String>>(26)?,
-                    row.get::<_, Option<i64>>(27)?,
+                    row.get::<_, Option<bool>>(18)?,
+                    row.get::<_, Option<String>>(19)?,
+                    row.get::<_, Option<i64>>(20)?,
+                    row.get::<_, Option<i64>>(21)?,
+                    row.get::<_, Option<f64>>(22)?,
+                    row.get::<_, Option<String>>(23)?,
+                    row.get::<_, Option<String>>(24)?,
                 ))
             })
             .map_err(|error| AppError::Database(error.to_string()))?;
@@ -783,7 +827,7 @@ fn write_provider_events(
         let mut row_count = 0_u64;
         for row in rows {
             let (
-                ordinal,
+                event_id,
                 source_event_id,
                 period_id,
                 period_time_ms,
@@ -791,7 +835,6 @@ fn write_provider_events(
                 raw_team_id,
                 raw_player_id,
                 raw_payload,
-                canonical_event_id,
                 event_type,
                 subtype,
                 canonical_player_id,
@@ -804,13 +847,11 @@ fn write_provider_events(
                 end_y,
                 outcome,
                 facets_json,
-                provenance_json,
                 frame_id,
                 sync_offset_ms,
                 sync_confidence,
                 player_name,
                 team_name,
-                absolute_timestamp_ms,
             ) = row.map_err(|error| AppError::Database(error.to_string()))?;
             let raw_payload_value =
                 serde_json::from_str::<Value>(&raw_payload).unwrap_or_else(|_| json!({}));
@@ -818,10 +859,13 @@ fn write_provider_events(
                 .as_deref()
                 .filter(|event_type| is_databallpy_type(event_type))
                 .map(str::to_string);
-            let minutes = period_time_ms / 60_000;
-            let seconds = (period_time_ms % 60_000) as f64 / 1_000.0;
-            let values = vec![
-                json!(ordinal),
+            // The match clock, as the source feeds and DataBallPy count it:
+            // the second half starts at 45:00, not 0:00.
+            let match_clock_ms = period_time_ms + period_start_minutes(period_id) * 60_000;
+            let minutes = match_clock_ms / 60_000;
+            let seconds = (match_clock_ms % 60_000) as f64 / 1_000.0;
+            let mut values = vec![
+                json!(event_id),
                 optional_value(databallpy_event),
                 json!(period_id),
                 json!(minutes),
@@ -832,8 +876,6 @@ fn write_provider_events(
                 optional_value(outcome),
                 optional_value(start_x),
                 optional_value(start_y),
-                optional_value(format_datetime(absolute_timestamp_ms)),
-                raw_payload_field(&raw_payload_value, "event_id"),
                 json!(source_event_id),
                 json!(original_type),
                 raw_payload_field(&raw_payload_value, "type_id"),
@@ -842,15 +884,18 @@ fn write_provider_events(
                 optional_value(sync_confidence),
                 optional_value(event_type),
                 optional_value(subtype),
-                optional_value(opponent_id),
-                optional_value(receiver_id),
+            ];
+            if match_tgv {
+                values.extend([optional_value(opponent_id), optional_value(receiver_id)]);
+            }
+            values.extend([
                 optional_value(end_x),
                 optional_value(end_y),
                 optional_value(sync_offset_ms),
-                optional_value(canonical_event_id),
-                optional_json(facets_json),
-                optional_json(provenance_json),
-            ];
+            ]);
+            if match_tgv {
+                values.push(optional_json(facets_json));
+            }
             writer.write_row(&headers, &values)?;
             row_count += 1;
         }
@@ -894,23 +939,79 @@ fn describe_export(
 }
 
 #[derive(Debug, Serialize)]
+struct SynchronizationMethodCount {
+    method: String,
+    event_count: i64,
+}
+
+/// The methods behind a dataset's event-to-frame links, counted from the
+/// event rows themselves.
+fn synchronization_methods(
+    conn: &duckdb::Connection,
+    project_id: &str,
+    dataset_id: &str,
+) -> AppResult<Vec<SynchronizationMethodCount>> {
+    let mut statement = conn
+        .prepare(
+            "SELECT sync_method, COUNT(*)
+               FROM provider_events
+              WHERE project_id = ? AND dataset_id = ?
+                AND frame_id IS NOT NULL AND sync_method IS NOT NULL
+              GROUP BY sync_method
+              ORDER BY sync_method",
+        )
+        .map_err(|error| AppError::Database(error.to_string()))?;
+    let rows = statement
+        .query_map(duckdb::params![project_id, dataset_id], |row| {
+            Ok(SynchronizationMethodCount {
+                method: row.get(0)?,
+                event_count: row.get(1)?,
+            })
+        })
+        .map_err(|error| AppError::Database(error.to_string()))?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|error| AppError::Database(error.to_string()))
+}
+
+#[derive(Debug, Serialize)]
 struct ProviderExportManifest<'a> {
     dataset_id: &'a str,
     schema_version: &'static str,
     normalization_profile: &'static str,
     compatibility_profile: &'static str,
     ball_motion_method: &'static str,
+    /// Speeds above this are left empty in the tracking file.
+    ball_speed_limit_m_per_s: f64,
+    /// `utc` when `datetime` is an instant, `provider_local_clock` when the
+    /// source only knows its own local time.
+    datetime_reference: &'static str,
+    /// What chose each `tracking_frame`; the event file carries the frame but
+    /// not the method. Empty when no event was linked.
+    synchronization_methods: &'a [SynchronizationMethodCount],
     generated_at: String,
     files: &'a [ProviderExportFile],
 }
 
-fn write_manifest(path: &Path, dataset_id: &str, files: &[ProviderExportFile]) -> AppResult<()> {
+fn write_manifest(
+    path: &Path,
+    dataset_id: &str,
+    utc_wall_clock: bool,
+    synchronization_methods: &[SynchronizationMethodCount],
+    files: &[ProviderExportFile],
+) -> AppResult<()> {
     let manifest = ProviderExportManifest {
         dataset_id,
         schema_version: PROVIDER_EXPORT_SCHEMA_VERSION,
         normalization_profile: DATABALLPRO_PROFILE,
         compatibility_profile: DATABALLPY_PROFILE,
         ball_motion_method: "previous_frame_finite_difference",
+        ball_speed_limit_m_per_s: BALL_SPEED_MAX_MS,
+        datetime_reference: if utc_wall_clock {
+            "utc"
+        } else {
+            "provider_local_clock"
+        },
+        synchronization_methods,
         generated_at: Utc::now().to_rfc3339(),
         files,
     };
@@ -992,7 +1093,19 @@ pub fn materialize_provider_csvs(
         )?,
     ];
     let manifest_path = exports_dir.join(EXPORT_MANIFEST_FILENAME);
-    write_manifest(&manifest_path, dataset_id, &files)?;
+    let (utc_wall_clock, synchronization_methods) = database.with_conn(|conn| {
+        Ok((
+            has_utc_wall_clock(conn, project_id, dataset_id)?,
+            synchronization_methods(conn, project_id, dataset_id)?,
+        ))
+    })?;
+    write_manifest(
+        &manifest_path,
+        dataset_id,
+        utc_wall_clock,
+        &synchronization_methods,
+        &files,
+    )?;
     Ok(MaterializedProviderExports {
         files,
         manifest_path,
@@ -1307,7 +1420,7 @@ mod tests {
         period_time_ms: i64,
     ) -> CanonicalProviderEvent {
         CanonicalProviderEvent {
-            canonical_event_id: format!("canonical-{ordinal}"),
+            event_id: ordinal,
             source_event_id: source_event_id.to_string(),
             event_type,
             subtype: None,
@@ -1623,6 +1736,300 @@ mod tests {
         database
     }
 
+    /// Five frames 100 ms apart with the ball at `ball_x`, and one pass two
+    /// seconds into each of periods 1, 2 and 3.
+    fn clock_dataset(kind: ProviderBundleKind, ball_x: [f64; 5]) -> DuckDb {
+        let database = DuckDb::new();
+        database.connect(":memory:").unwrap();
+        database.init_schema().unwrap();
+        database
+            .begin_provider_dataset(NewProviderDataset {
+                project_id: "project",
+                dataset_id: "dataset",
+                kind,
+                match_id: Some("match"),
+                frame_rate: 10.0,
+                archive_path: "sources.zip",
+                manifest_json: "{}",
+            })
+            .unwrap();
+        let frames = (0..5_i64)
+            .map(|frame_id| ProviderFrameSample {
+                frame_id,
+                provider_frame_id: frame_id.to_string(),
+                timestamp_ms: frame_id * 100,
+                absolute_timestamp_ms: Some(1_700_000_000_000 + frame_id * 100),
+                period_id: 1,
+                period_time_ms: frame_id * 100,
+                ball_status: None,
+                ball_possession: None,
+                is_gap_fill: false,
+                players: Vec::new(),
+                ball: Some(BallPosition {
+                    x: ball_x[frame_id as usize],
+                    y: 0.0,
+                    z: Some(0.0),
+                }),
+            })
+            .collect::<Vec<_>>();
+        database
+            .append_provider_frames("project", "dataset", &frames)
+            .unwrap();
+        let (raw, events): (Vec<_>, Vec<_>) = (1..=3)
+            .map(|period_id| {
+                let source_event_id = format!("raw-{period_id}");
+                let mut event = canonical(
+                    i64::from(period_id) - 1,
+                    &source_event_id,
+                    CanonicalEventType::Pass,
+                    2_000,
+                );
+                event.period_id = period_id;
+                let raw = RawProviderEvent {
+                    source_event_id,
+                    ordinal: i64::from(period_id) - 1,
+                    period_id,
+                    period_time_ms: 2_000,
+                    original_type: "Pass".to_string(),
+                    team_id: None,
+                    player_id: None,
+                    raw_payload: "{}".to_string(),
+                };
+                (raw, event)
+            })
+            .unzip();
+        database
+            .insert_provider_events("project", "dataset", &raw, &events)
+            .unwrap();
+        database
+    }
+
+    fn projected_rows(database: &DuckDb, kind: ProviderExportKind) -> Vec<Value> {
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("rows.json");
+        write_projection(
+            database,
+            "project",
+            "dataset",
+            kind,
+            &path,
+            SerializationFormat::Json,
+        )
+        .unwrap();
+        serde_json::from_reader(File::open(path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_ball_jump_no_kick_explains_leaves_speed_and_acceleration_empty() {
+        // One metre a frame is 10 m/s. The ten-metre step into the fourth
+        // frame would be 100 m/s: a re-placed ball, not a kick.
+        let database = clock_dataset(
+            ProviderBundleKind::OptaF24Tracab25,
+            [0.0, 1.0, 2.0, 12.0, 13.0],
+        );
+        let rows = projected_rows(&database, ProviderExportKind::Tracking);
+        let speed = |row: usize| rows[row]["ball_velocity"].as_f64();
+        let acceleration = |row: usize| rows[row]["ball_acceleration"].as_f64();
+        assert_eq!(speed(1), Some(10.0));
+        assert!((speed(2).unwrap() - 10.0).abs() < 1e-9);
+        assert!(acceleration(2).unwrap().abs() < 1e-9);
+        // The jump itself, then the frame whose acceleration would need it.
+        assert_eq!((speed(3), acceleration(3)), (None, None));
+        assert!(rows[3]["ball_vx"].is_null() && rows[3]["ball_ax"].is_null());
+        assert!((speed(4).unwrap() - 10.0).abs() < 1e-9);
+        assert_eq!(acceleration(4), None);
+    }
+
+    #[test]
+    fn event_minutes_run_on_the_match_clock() {
+        let database = clock_dataset(ProviderBundleKind::OptaF24Tracab25, [0.0; 5]);
+        let rows = projected_rows(&database, ProviderExportKind::Events);
+        let clock = |row: usize| {
+            (
+                rows[row]["period_id"].as_i64().unwrap(),
+                rows[row]["minutes"].as_i64().unwrap(),
+                rows[row]["seconds"].as_f64().unwrap(),
+            )
+        };
+        // Two seconds into each period: 0:02, 45:02 and 90:02.
+        assert_eq!(clock(0), (1, 0, 2.0));
+        assert_eq!(clock(1), (2, 45, 2.0));
+        assert_eq!(clock(2), (3, 90, 2.0));
+        // The frame an event is linked to carries the time; the event row no
+        // longer repeats it.
+        assert!(rows[0].get("datetime").is_none());
+    }
+
+    #[test]
+    fn a_local_clock_is_exported_without_an_offset() {
+        for (kind, first, second, reference) in [
+            (
+                ProviderBundleKind::OptaF24Tracab25,
+                "2023-11-14T22:13:20+00:00",
+                "2023-11-14T22:13:20.100+00:00",
+                "utc",
+            ),
+            // Match XML + TGV stamps frames with the local kick-off time.
+            (
+                ProviderBundleKind::OptaMatchTgv10,
+                "2023-11-14T22:13:20",
+                "2023-11-14T22:13:20.100",
+                "provider_local_clock",
+            ),
+        ] {
+            let database = clock_dataset(kind, [0.0; 5]);
+            let rows = projected_rows(&database, ProviderExportKind::Tracking);
+            assert_eq!(rows[0]["datetime"], first);
+            assert_eq!(rows[1]["datetime"], second);
+
+            let directory = tempdir().unwrap();
+            let materialized =
+                materialize_provider_csvs(&database, directory.path(), "project", "dataset")
+                    .unwrap();
+            let manifest: Value =
+                serde_json::from_reader(File::open(&materialized.manifest_path).unwrap()).unwrap();
+            assert_eq!(manifest["datetime_reference"], reference);
+            assert_eq!(manifest["ball_speed_limit_m_per_s"], 50.0);
+        }
+    }
+
+    fn csv_headers(path: &str) -> Vec<String> {
+        csv::Reader::from_path(path)
+            .unwrap()
+            .headers()
+            .unwrap()
+            .iter()
+            .map(str::to_string)
+            .collect()
+    }
+
+    #[test]
+    fn only_a_match_tgv_event_file_has_the_columns_only_that_feed_fills() {
+        let tgv_only = ["opponent_id", "receiver_id", "facets_json"];
+        for (fixture_name, expected) in [("f24_tracab", false), ("match_tgv", true)] {
+            let (_directory, _database, materialized) = materialize_sanitized_fixture(fixture_name);
+            let headers = csv_headers(&materialized.files[1].path);
+            for column in tgv_only {
+                assert_eq!(
+                    headers.iter().any(|header| header == column),
+                    expected,
+                    "{fixture_name}: {column}"
+                );
+            }
+            assert!(!headers.iter().any(|header| header == "canonical_event_id"));
+            // The columns every adapter fills keep their order around them.
+            let position = |name: &str| headers.iter().position(|header| header == name).unwrap();
+            assert!(position("subtype") < position("end_x"));
+            assert_eq!(position("sync_offset_ms"), position("end_y") + 1);
+        }
+    }
+
+    #[test]
+    fn a_frame_lists_its_events_by_the_event_files_own_id() {
+        let (_directory, _database, materialized) = materialize_sanitized_fixture("match_tgv");
+        let mut events = csv::Reader::from_path(&materialized.files[1].path).unwrap();
+        let event_headers = events.headers().unwrap().clone();
+        let column = |name: &str| {
+            event_headers
+                .iter()
+                .position(|header| header == name)
+                .unwrap()
+        };
+        let linked = events
+            .records()
+            .map(Result::unwrap)
+            .filter(|record| !record[column("tracking_frame")].is_empty())
+            .map(|record| {
+                (
+                    record[column("tracking_frame")].to_string(),
+                    record[column("event_id")].to_string(),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert!(!linked.is_empty());
+
+        let mut tracking = csv::Reader::from_path(&materialized.files[0].path).unwrap();
+        let tracking_headers = tracking.headers().unwrap().clone();
+        let column = |name: &str| {
+            tracking_headers
+                .iter()
+                .position(|header| header == name)
+                .unwrap()
+        };
+        let ids_by_frame = tracking
+            .records()
+            .map(Result::unwrap)
+            .map(|record| {
+                (
+                    record[column("canonical_frame_id")].to_string(),
+                    record[column("databallpro_event_ids")].to_string(),
+                )
+            })
+            .collect::<HashMap<_, _>>();
+        for (frame, event_id) in linked {
+            assert!(
+                ids_by_frame[&frame].split(';').any(|id| id == event_id),
+                "frame {frame} lists {:?}, not event {event_id}",
+                ids_by_frame[&frame]
+            );
+        }
+    }
+
+    #[test]
+    fn event_ids_on_a_frame_are_joined_in_order() {
+        assert_eq!(
+            joined_event_ids([4, 12].into_iter()),
+            Some("4;12".to_string())
+        );
+        assert_eq!(joined_event_ids(std::iter::empty()), None);
+    }
+
+    fn manifest_synchronization_methods(database: &DuckDb) -> Value {
+        let directory = tempdir().unwrap();
+        let materialized =
+            materialize_provider_csvs(database, directory.path(), "project", "dataset").unwrap();
+        let mut manifest: Value =
+            serde_json::from_reader(File::open(&materialized.manifest_path).unwrap()).unwrap();
+        manifest["synchronization_methods"].take()
+    }
+
+    #[test]
+    fn the_manifest_names_the_methods_stored_on_the_linked_events() {
+        let database = setup_provider_database();
+        let rewrite = |sql: &str| {
+            database
+                .with_conn(|conn| {
+                    conn.execute(sql, [])
+                        .map_err(|error| AppError::Database(error.to_string()))
+                })
+                .unwrap();
+        };
+        assert_eq!(
+            manifest_synchronization_methods(&database),
+            json!([{"method": "period_clock_nearest_100ms", "event_count": 2}])
+        );
+
+        // A dataset imported before the f64 recurrence keeps the old name on
+        // its rows, and a second step may have linked other events.
+        rewrite(
+            "UPDATE provider_events SET sync_method = 'databallpy_0_7_3_needleman_wunsch'
+              WHERE event_type = 'pass'",
+        );
+        rewrite(
+            "UPDATE provider_events SET sync_method = 'databallpro_v1' WHERE event_type = 'carry'",
+        );
+        assert_eq!(
+            manifest_synchronization_methods(&database),
+            json!([
+                {"method": "databallpro_v1", "event_count": 1},
+                {"method": "databallpy_0_7_3_needleman_wunsch", "event_count": 1}
+            ])
+        );
+
+        rewrite("UPDATE provider_events SET frame_id = NULL, sync_method = NULL");
+        assert_eq!(manifest_synchronization_methods(&database), json!([]));
+    }
+
     #[test]
     fn materialized_csvs_use_consumer_projection_and_publish_as_a_set() {
         let directory = tempdir().unwrap();
@@ -1655,19 +2062,22 @@ mod tests {
             "semantic_profile",
             "normalization_version",
             "source_event_id",
+            "original_event_id",
+            "provenance_json",
         ] {
             assert!(!event_headers.iter().any(|header| header == removed));
         }
-        assert!(event_headers
+        // Constant per file, and already in the manifest beside it.
+        for removed in ["gametime_td", "dataset_id", "export_schema_version"] {
+            assert!(!tracking_headers.iter().any(|header| header == removed));
+        }
+        // `event_id` is the same number without the `event-` prefix.
+        assert!(!event_headers
             .iter()
             .any(|header| header == "canonical_event_id"));
         assert_eq!(
-            event_headers.get(event_headers.len() - 2),
-            Some("facets_json")
-        );
-        assert_eq!(
             event_headers.get(event_headers.len() - 1),
-            Some("provenance_json")
+            Some("facets_json")
         );
         let databallpy_index = event_headers
             .iter()
@@ -1735,12 +2145,13 @@ mod tests {
             "semantic_profile",
             "normalization_version",
             "source_event_id",
+            "original_event_id",
+            "provenance_json",
         ] {
             assert!(rows[0].get(removed).is_none());
         }
-        assert_eq!(rows[0]["canonical_event_id"], "canonical-0");
+        assert!(rows[0].get("canonical_event_id").is_none());
         assert!(rows[0]["facets_json"].is_object());
-        assert!(rows[0]["provenance_json"].is_object());
 
         let tracking_output = directory.path().join("tracking.json");
         let tracking_result = export_active_provider_data(
@@ -1756,7 +2167,10 @@ mod tests {
         let tracking_rows = tracking_rows.as_array().unwrap();
         assert!(tracking_rows[1]["home_9_x"].is_number());
         assert!(tracking_rows[1]["ball_vx"].is_number());
-        assert_eq!(tracking_rows[1]["dataset_id"], "dataset");
+        for removed in ["gametime_td", "dataset_id", "export_schema_version"] {
+            assert!(tracking_rows[1].get(removed).is_none());
+        }
+        assert_eq!(tracking_rows[1]["canonical_frame_id"], 1);
     }
 
     fn materialize_licensed_sample(environment_key: &str) {

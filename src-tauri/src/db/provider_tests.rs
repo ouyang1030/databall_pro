@@ -42,7 +42,7 @@ fn frame(frame_id: i64, period_time_ms: i64) -> ProviderFrameSample {
 
 fn event() -> CanonicalProviderEvent {
     CanonicalProviderEvent {
-        canonical_event_id: "event-1".to_string(),
+        event_id: 1,
         source_event_id: "raw-1".to_string(),
         event_type: CanonicalEventType::Pass,
         subtype: None,
@@ -1498,11 +1498,11 @@ fn tgv_direct_sync_is_period_scoped_deterministic_and_event_specific() {
     let mut first = event();
     first.period_time_ms = 120;
     let mut tie = event();
-    tie.canonical_event_id = "event-2".to_string();
+    tie.event_id = 2;
     tie.source_event_id = "raw-2".to_string();
     tie.period_time_ms = 150;
     let mut outside = event();
-    outside.canonical_event_id = "event-3".to_string();
+    outside.event_id = 3;
     outside.source_event_id = "raw-3".to_string();
     outside.period_time_ms = 251;
     let raw = [("raw-1", 120), ("raw-2", 150), ("raw-3", 251)]
@@ -1529,17 +1529,17 @@ fn tgv_direct_sync_is_period_scoped_deterministic_and_event_specific() {
     db.with_conn(|conn| {
         let mut statement = conn
             .prepare(
-                "SELECT canonical_event_id, frame_id, sync_offset_ms,
+                "SELECT event_id, frame_id, sync_offset_ms,
                         sync_method, sync_confidence
                    FROM provider_events
                   WHERE project_id = 'project' AND dataset_id = 'dataset'
-                  ORDER BY canonical_event_id",
+                  ORDER BY event_id",
             )
             .map_err(|error| AppError::Database(error.to_string()))?;
         let rows = statement
             .query_map([], |row| {
                 Ok((
-                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(0)?,
                     row.get::<_, Option<i64>>(1)?,
                     row.get::<_, Option<i64>>(2)?,
                     row.get::<_, Option<String>>(3)?,
@@ -1552,7 +1552,7 @@ fn tgv_direct_sync_is_period_scoped_deterministic_and_event_specific() {
         assert_eq!(
             rows[0],
             (
-                "event-1".to_string(),
+                1,
                 Some(0),
                 Some(-20),
                 Some("tgv_period_clock_direct_100ms".to_string()),
@@ -1564,7 +1564,7 @@ fn tgv_direct_sync_is_period_scoped_deterministic_and_event_specific() {
         assert_eq!(rows[1].4, Some(0.5));
         assert_eq!(
             rows[2],
-            ("event-3".to_string(), None, None, None, None),
+            (3, None, None, None, None),
             "events outside the validated half-cadence window remain unmatched"
         );
         Ok(())
