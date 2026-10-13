@@ -66,6 +66,17 @@ const initialState: PlaybackState = {
   videoRevision: 0,
 }
 
+/** A `<video>` with no duration metadata reports `Infinity`; hold 0 instead. */
+function finiteDuration(duration: number): number {
+  return Number.isFinite(duration) && duration > 0 ? duration : 0
+}
+
+/** Frame total from fps math — 0 (unknown) until both inputs are usable. */
+function estimatedTotalFrames(duration: number, fps: number): number {
+  const total = Math.ceil(finiteDuration(duration) * fps)
+  return Number.isFinite(total) && total > 0 ? total : 0
+}
+
 export const usePlaybackStore = create<PlaybackState & PlaybackActions>()(
   devtools(
     set => ({
@@ -83,10 +94,10 @@ export const usePlaybackStore = create<PlaybackState & PlaybackActions>()(
       setVideoInfo: ({ duration, fps, filename, totalFrames }) =>
         set(
           {
-            duration,
+            duration: finiteDuration(duration),
             fps,
             filename,
-            totalFrames: totalFrames ?? Math.ceil(duration * fps),
+            totalFrames: totalFrames ?? estimatedTotalFrames(duration, fps),
             isVideoLoaded: true,
             isLoading: false,
           },
@@ -103,8 +114,8 @@ export const usePlaybackStore = create<PlaybackState & PlaybackActions>()(
       updateLiveDuration: duration =>
         set(
           state => ({
-            duration,
-            totalFrames: Math.ceil(duration * state.fps),
+            duration: finiteDuration(duration),
+            totalFrames: estimatedTotalFrames(duration, state.fps),
           }),
           undefined,
           'updateLiveDuration'

@@ -152,6 +152,22 @@ describe('VideoPanel', () => {
     )
   })
 
+  it('reports an unknown length for a video with no duration metadata', async () => {
+    await renderAndFlush()
+    const video = screen.getByTestId('video-player-file')
+    // What a recorder-written WebM reports before any frame index exists.
+    Object.defineProperty(video, 'duration', {
+      configurable: true,
+      value: Infinity,
+    })
+
+    fireEvent.loadedMetadata(video)
+
+    expect(mockPlaybackStore.setVideoInfo).toHaveBeenCalledWith(
+      expect.objectContaining({ duration: 0, totalFrames: 0 })
+    )
+  })
+
   it('cancels the active video-frame callback when the player unmounts', () => {
     const requestVideoFrameCallback = vi.fn().mockReturnValue(7)
     const cancelVideoFrameCallback = vi.fn()

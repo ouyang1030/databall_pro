@@ -9,6 +9,7 @@ import {
   frameOfTime,
   presentationTimeOfFrame,
   snapMsToFramePts,
+  resolveDurationSec,
   timeOfFrame,
 } from './frameNav'
 
@@ -135,5 +136,27 @@ describe('presentationTimeOfFrame matches the export clock', () => {
     expect(presentationTimeOfFrame(vfr, 3)).toBe(0.1)
     expect(presentationTimeOfFrame(vfr, 4)).toBeCloseTo(0.1 + 1 / 30, 9)
     expect(presentationTimeOfFrame(vfr, 6)).toBeCloseTo(0.1 + 3 / 30, 9)
+  })
+})
+
+describe('resolveDurationSec', () => {
+  const index: FrameIndex = { fps: 25, count: 3, ptsMs: [0, 40, 80] }
+
+  it('trusts a finite element duration', () => {
+    expect(resolveDurationSec(index, 12.5)).toBe(12.5)
+    expect(resolveDurationSec(null, 12.5)).toBe(12.5)
+  })
+
+  it('falls back to the end of the last indexed frame', () => {
+    // A recorder-written WebM reports Infinity; the index ends at 80 ms + 40 ms.
+    expect(resolveDurationSec(index, Infinity)).toBeCloseTo(0.12, 9)
+    expect(resolveDurationSec(index, NaN)).toBeCloseTo(0.12, 9)
+  })
+
+  it('is unknown without a duration or a PTS list', () => {
+    expect(resolveDurationSec(null, Infinity)).toBeNull()
+    expect(
+      resolveDurationSec({ fps: 25, count: 0, ptsMs: [] }, Infinity)
+    ).toBeNull()
   })
 })

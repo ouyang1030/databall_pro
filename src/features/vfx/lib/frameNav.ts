@@ -103,6 +103,24 @@ export function frameCount(index: FrameIndex | null): number | null {
 }
 
 /**
+ * Media duration in seconds, or `null` when nothing knows it yet.
+ *
+ * A WebM written by a browser recorder carries no duration, and the `<video>`
+ * element reports `Infinity` for it. The PTS list is then the only honest
+ * answer: the end of the last frame, extrapolated at the index's rate.
+ */
+export function resolveDurationSec(
+  index: FrameIndex | null,
+  elementDurationSec: number
+): number | null {
+  if (Number.isFinite(elementDurationSec) && elementDurationSec > 0) {
+    return elementDurationSec
+  }
+  const count = frameCount(index)
+  return count != null ? presentationTimeOfFrame(index, count) : null
+}
+
+/**
  * Seek target for one exact neighbouring displayed frame. This is the single
  * stepping primitive used by both playback controls and timeline shortcuts.
  */

@@ -265,6 +265,28 @@ mod tests {
         }
     }
 
+    /// A browser-recorded WebM has no duration in its header, so nothing can
+    /// be derived from `duration × fps`. Counting decoded frames is the only
+    /// count there is, and it must not come up short or empty.
+    #[tokio::test]
+    async fn indexes_a_webm_that_carries_no_duration() {
+        let ffmpeg = crate::commands::video::get_ffmpeg_path().expect("ffmpeg is required");
+        let fixture = media_fixture("no-duration.webm");
+        let probe = crate::inference::video::probe(&ffmpeg, &fixture).expect("fixture probes");
+        assert_eq!(
+            probe.duration_s, 0.0,
+            "fixture must stay duration-less — regenerate it through a pipe"
+        );
+
+        let index = decode_frame_index(&ffmpeg, &fixture)
+            .await
+            .expect("duration-less WebM should decode");
+        assert_eq!(index.count, 8);
+        assert!((index.fps - 25.0).abs() < 0.02, "{}", index.fps);
+        assert_strict_pts(&index);
+        assert_eq!(index.pts_ms.last().copied(), Some(280));
+    }
+
     #[tokio::test]
     async fn indexes_real_vfr_fixture_without_collapsing_irregular_pts() {
         let ffmpeg = crate::commands::video::get_ffmpeg_path().expect("ffmpeg is required");

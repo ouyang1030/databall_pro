@@ -502,6 +502,40 @@ Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'match.mp4':
     }
 
     #[test]
+    fn a_missing_duration_parses_as_unknown() {
+        let stderr = "\
+Input #0, matroska,webm, from 'recording.webm':
+  Duration: N/A, start: 0.000000, bitrate: N/A
+  Stream #0:0: Video: vp8, yuv420p(tv, progressive), 64x64, SAR 1:1 DAR 1:1, 25 fps, 25 tbr, 1k tbn";
+        let p = parse_probe(stderr).unwrap();
+        assert_eq!((p.width, p.height), (64, 64));
+        assert!((p.fps - 25.0).abs() < 1e-9);
+        assert_eq!(p.duration_s, 0.0);
+    }
+
+    /// The stream is read until ffmpeg closes the pipe, never until an
+    /// expected frame count. A browser-recorded WebM has no duration, so the
+    /// estimate is "unknown" (0) — and every frame must still arrive.
+    #[test]
+    fn a_stream_with_no_duration_is_read_to_its_real_end() {
+        let ffmpeg = crate::commands::video::get_ffmpeg_path().expect("ffmpeg is required");
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join("fixtures")
+            .join("frame_index")
+            .join("no-duration.webm");
+        let stream = FrameStream::open(&ffmpeg, &fixture, 1, DEFAULT_TARGET_MAX_DIM, None)
+            .expect("fixture opens");
+        assert_eq!(stream.total_frames_estimate(), 0);
+
+        let frames: Vec<StreamFrame> = stream
+            .collect::<InferenceResult<_>>()
+            .expect("every frame decodes");
+        assert_eq!(frames.len(), 8);
+        assert_eq!(frames.last().map(|f| f.ts_ms), Some(280));
+    }
+
+    #[test]
     fn returns_none_without_video_stream() {
         assert!(parse_probe("Stream #0:0: Audio: mp3").is_none());
         assert!(parse_probe("").is_none());

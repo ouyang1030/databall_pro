@@ -61,6 +61,33 @@ describe('playbackStore', () => {
       expect(state.totalFrames).toBe(135000)
       expect(state.isVideoLoaded).toBe(true)
     })
+
+    it('holds an unknown total for a video that reports no duration', () => {
+      // A recorder-written WebM: `<video>.duration` is Infinity.
+      usePlaybackStore.getState().setVideoInfo({
+        duration: Infinity,
+        fps: 25,
+        filename: 'recording.webm',
+      })
+
+      const state = usePlaybackStore.getState()
+      expect(state.duration).toBe(0)
+      expect(state.totalFrames).toBe(0)
+
+      // Stepping must stay on a real frame number, not run off to Infinity.
+      usePlaybackStore.getState().stepForward()
+      expect(usePlaybackStore.getState().currentFrame).toBe(0)
+    })
+
+    it('takes the frame total from the index once it is known', () => {
+      usePlaybackStore.getState().setVideoInfo({
+        duration: 0.32,
+        fps: 25,
+        filename: 'recording.webm',
+        totalFrames: 8,
+      })
+      expect(usePlaybackStore.getState().totalFrames).toBe(8)
+    })
   })
 
   describe('setLoading', () => {

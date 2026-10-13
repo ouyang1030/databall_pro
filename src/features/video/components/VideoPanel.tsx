@@ -43,6 +43,7 @@ import {
   frameCount,
   frameOfTime,
   presentationTimeOfFrame,
+  resolveDurationSec,
   timeOfFrame,
 } from '@/features/vfx/lib/frameNav'
 
@@ -308,12 +309,17 @@ export function VideoPanel() {
       height: video.videoHeight,
     })
     const resolvedFps = effectiveFps(frameIndex)
+    // A recorder-written WebM has no duration (`Infinity` here). Report an
+    // unknown length and frame total until the frame index supplies both,
+    // rather than letting `Infinity * fps` reach the store.
+    const durationSec = resolveDurationSec(frameIndex, video.duration)
     setVideoInfo({
-      duration: video.duration,
+      duration: durationSec ?? 0,
       fps: resolvedFps,
       filename: currentProject?.videoPath?.split(/[\\/]/).pop() || 'video',
       totalFrames:
-        frameCount(frameIndex) ?? Math.ceil(video.duration * resolvedFps),
+        frameCount(frameIndex) ??
+        (durationSec !== null ? Math.ceil(durationSec * resolvedFps) : 0),
     })
   }, [currentProject?.videoPath, frameIndex, setVideoInfo])
 
@@ -322,9 +328,11 @@ export function VideoPanel() {
   // frame-number domain while navigation switches to exact PTS timestamps.
   useEffect(() => {
     const video = videoRef.current
-    if (!frameIndex || !video || !Number.isFinite(video.duration)) return
+    if (!frameIndex || !video) return
+    const durationSec = resolveDurationSec(frameIndex, video.duration)
+    if (durationSec === null) return
     setVideoInfo({
-      duration: video.duration,
+      duration: durationSec,
       fps: effectiveFps(frameIndex),
       filename: currentProject?.videoPath?.split(/[\\/]/).pop() || 'video',
       totalFrames: frameCount(frameIndex) ?? undefined,
