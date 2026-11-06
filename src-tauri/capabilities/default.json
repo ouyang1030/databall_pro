@@ -23,7 +23,6 @@
     "clipboard-manager:allow-write-image",
     "clipboard-manager:allow-write-text",
     "dialog:default",
-    "shell:default",
     "fs:default",
     "fs:allow-read-file",
     "fs:allow-write-file",

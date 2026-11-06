@@ -140,6 +140,25 @@ git tag v1.0.0
 git push origin main --tags
 ```
 
+### Local installer builds
+
+Use `npm run tauri:build` on the native release platform. It applies the
+matching `src-tauri/bundle-resources/{macos,windows,linux}.json` resource
+allowlist; the release workflow passes the same config to Tauri. Install the
+two release model weights and the verified FFmpeg artifact with its licenses
+first. Missing payload files fail the build.
+
+The base config retains optional resource directories for development and
+the CI smoke build without release assets. Plain `tauri build` does not apply
+the release allowlist; use the npm script for distributable installers. Extra
+models, conversion scripts, caches and executables for other platforms are
+excluded from release resources. Keep the allowlists in sync with model
+filenames and the licenses copied by `scripts/build-ffmpeg-release.sh`.
+
+On signed Windows releases, the certificate step adds signing settings to
+the Windows resource config in the runner checkout. Both settings then reach
+the same `--config` input, without a resource overlay replacing `TAURI_CONFIG`.
+
 ### Actions usage and FFmpeg cache
 
 Daily CI runs frontend checks and Rust checks on Linux. The full Linux Tauri
@@ -249,8 +268,9 @@ Users can manually check via:
 Each release creates:
 
 - **macOS**: `.dmg` installer
-- **Windows**: `.msi` installer (when configured)
-- **Linux**: `.deb` and `.AppImage` (when configured)
+- **Windows**: NSIS `x64-setup.exe` (recommended download) and `.msi` for managed
+  enterprise deployments; both remain published and signed when configured
+- **Linux**: `.AppImage`
 - **Auto-updater**: `latest.json` manifest and `.sig` signature files
 
 ### FFmpeg sidecar

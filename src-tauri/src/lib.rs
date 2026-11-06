@@ -169,7 +169,6 @@ pub fn run() {
 
     app_builder
         .plugin(tauri_plugin_fs::init())
-        .plugin(tauri_plugin_shell::init())
         // Scope note — the bare `**` entry that used to sit in
         // `tauri.conf.json`'s `assetProtocol.scope` is gone. It granted the
         // webview every file the OS user can read, and it was there because

@@ -1,0 +1,15 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "resources": [
+      "resources/models/best_stg2.onnx",
+      "resources/models/pitch_keypoints.onnx",
+      "resources/models/MODEL_CARD.md",
+      "resources/models/PITCH_KEYPOINTS_MODEL_CARD.md",
+      "resources/bin/ffmpeg",
+      "resources/bin/licenses/FFmpeg-COPYING.GPLv3",
+      "resources/bin/licenses/x264-COPYING",
+      "resources/bin/licenses/THIRD_PARTY_NOTICES.md"
+    ]
+  }
+}

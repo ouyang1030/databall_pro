@@ -33,6 +33,11 @@ npm run install:ffmpeg-artifact -- \
   --destination src-tauri/resources/bin
 ```
 
+Release builds use the explicit per-platform resource lists in
+`src-tauri/bundle-resources/`. Only the matching executable and its license
+notices are shipped; this README, spare binaries and other files here are not.
+Use `npm run tauri:build` for local installer builds so the same list is applied.
+
 On Windows, use `ffmpeg.exe`. The verifier is read-only. It rejects a wrong
 version, binary architecture, incompatible macOS deployment target, non-system
 dynamic dependency, or missing baseline encoder/decoder/filter/muxer/protocol.

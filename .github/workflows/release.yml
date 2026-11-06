@@ -31,17 +31,17 @@ jobs:
           # x86_64-apple-darwin after rc.10, so a universal binary can no
           # longer be linked without building ONNX Runtime from source.
           - platform: 'macos-15'
-            args: '--target aarch64-apple-darwin'
+            args: '--target aarch64-apple-darwin --config src-tauri/bundle-resources/macos.json'
             ffmpegHost: 'darwin-arm64'
             ffmpegBinary: 'ffmpeg'
           - platform: 'windows-latest'
-            args: '--bundles msi,nsis'
+            args: '--bundles msi,nsis --config src-tauri/bundle-resources/windows.json'
             ffmpegHost: 'win32-x64'
             ffmpegBinary: 'ffmpeg.exe'
           # 24.04 (glibc 2.39) is required: ort's prebuilt ONNX Runtime
           # references __isoc23_strtol* which only exist from glibc 2.38.
           - platform: 'ubuntu-24.04'
-            args: '--bundles appimage'
+            args: '--bundles appimage --config src-tauri/bundle-resources/linux.json'
             ffmpegHost: 'linux-x64'
             ffmpegBinary: 'ffmpeg'
 
@@ -126,7 +126,8 @@ jobs:
           set -euo pipefail
           gh release download "$MODELS_TAG" \
             --repo "${{ github.repository }}" \
-            --pattern '*.onnx' \
+            --pattern 'best_stg2.onnx' \
+            --pattern 'pitch_keypoints.onnx' \
             --dir src-tauri/resources/models \
             --clobber
           # Linux and Git Bash on Windows ship coreutils' sha256sum; macOS
@@ -299,19 +300,16 @@ jobs:
           & $signTool.FullName verify /pa /v 'src-tauri/resources/bin/ffmpeg.exe'
           & 'src-tauri/resources/bin/ffmpeg.exe' -version
 
-          $tauriConfig = @{
-            bundle = @{
-              windows = @{
-                certificateThumbprint = $certificate.Thumbprint
-                digestAlgorithm = 'sha256'
-                timestampUrl = 'http://timestamp.digicert.com'
-              }
-            }
-          } | ConvertTo-Json -Compress -Depth 4
-          "TAURI_CONFIG=$tauriConfig" | Out-File `
-            -FilePath $env:GITHUB_ENV `
-            -Encoding utf8 `
-            -Append
+          # Keep signing and resources in the same CLI config: --config sets
+          # TAURI_CONFIG itself, replacing a separately exported signing patch.
+          $configPath = 'src-tauri/bundle-resources/windows.json'
+          $tauriConfig = Get-Content $configPath -Raw | ConvertFrom-Json -AsHashtable
+          $tauriConfig.bundle.windows = @{
+            certificateThumbprint = $certificate.Thumbprint
+            digestAlgorithm = 'sha256'
+            timestampUrl = 'http://timestamp.digicert.com'
+          }
+          $tauriConfig | ConvertTo-Json -Depth 4 | Set-Content $configPath -Encoding utf8
 
       # The signing steps above double as the smoke test that the bundled
       # binary still runs after being installed, so an unsigned run has to do
@@ -364,7 +362,8 @@ jobs:
               If macOS reports the app is damaged, the build was not code-signed —
               clear the quarantine flag with
               `xattr -cr /Applications/DataballPro.app` and reopen it.
-            - **Windows**: Download the `.msi` or `.exe` installer and run it.
+            - **Windows**: Download the `x64-setup.exe` installer (recommended).
+              The `.msi` installer remains available for managed enterprise deployments.
               An unsigned build raises a SmartScreen prompt: choose
               "More info" → "Run anyway".
             - **Linux**: Download the `.AppImage` file, make it executable (`chmod +x`), and run

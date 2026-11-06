@@ -57,6 +57,13 @@ This application is designed to bridge the gap between qualitative video analysi
 
 ## Getting Started
 
+### Download the app
+
+Get the installers from [the latest release](https://github.com/ouyang1030/DataballPro/releases/latest).
+On Windows, choose **`x64-setup.exe` (recommended)** for the smaller download.
+The **MSI** remains available for managed enterprise deployments.
+On macOS, choose the ARM64 `.dmg`; on Linux, choose the `.AppImage`.
+
 ### Prerequisites
 
 - **Node.js**: 24+ (see `.nvmrc`)
@@ -76,7 +83,7 @@ npm install
 # 3. Run Development Server
 npm run tauri:dev
 
-# 4. Build Development software
+# 4. Build an installer (requires the release models, FFmpeg and its licenses)
 npm run tauri:build
 ```
 
