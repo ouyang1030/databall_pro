@@ -27,20 +27,20 @@ describe('TACTICAL_PHASES_LAYOUT', () => {
     const attackingCount = buttons.filter(
       b => b.category === 'Attacking'
     ).length
-    const attackingTransCount = buttons.filter(
-      b => b.category === 'Attacking Transition'
+    const defensiveTransCount = buttons.filter(
+      b => b.category === 'Defensive Transition'
     ).length
     const defendingCount = buttons.filter(
       b => b.category === 'Defending'
     ).length
-    const defendingTransCount = buttons.filter(
-      b => b.category === 'Defending Transition'
+    const attackingTransCount = buttons.filter(
+      b => b.category === 'Attacking Transition'
     ).length
 
     expect(attackingCount).toBe(21) // Build Up (1+4+2) + Progression (1+4+2) + Creation (1+4+2)
-    expect(attackingTransCount).toBe(14) // Counterpressing (1+4+2) + Delay & Recovery (1+4+2)
+    expect(defensiveTransCount).toBe(14) // Counterpressing (1+4+2) + Delay & Recovery (1+4+2)
     expect(defendingCount).toBe(21) // Low Block (1+4+2) + Mid Block (1+4+2) + High Block (1+4+2)
-    expect(defendingTransCount).toBe(14) // Counterattack (1+4+2) + Delayed Attack (1+4+2)
+    expect(attackingTransCount).toBe(14) // Counterattack (1+4+2) + Delayed Attack (1+4+2)
   })
 
   it('contains the correct subphases (2nd Level)', () => {
@@ -49,14 +49,14 @@ describe('TACTICAL_PHASES_LAYOUT', () => {
     expect(findByLabel('Progression', 'Attacking', 'Progression')).toBeDefined()
     expect(findByLabel('Creation', 'Attacking', 'Creation')).toBeDefined()
 
-    // Attacking Transition Subphases
+    // Defensive Transition Subphases
     expect(
-      findByLabel('Counterpressing', 'Attacking Transition', 'Counterpressing')
+      findByLabel('Counterpressing', 'Defensive Transition', 'Counterpressing')
     ).toBeDefined()
     expect(
       findByLabel(
         'Delay & Recovery',
-        'Attacking Transition',
+        'Defensive Transition',
         'Delay and recovery'
       )
     ).toBeDefined()
@@ -66,13 +66,27 @@ describe('TACTICAL_PHASES_LAYOUT', () => {
     expect(findByLabel('Mid Block', 'Defending', 'Mid Block')).toBeDefined()
     expect(findByLabel('High Block', 'Defending', 'High Block')).toBeDefined()
 
-    // Defending Transition Subphases
+    // Attacking Transition Subphases
     expect(
-      findByLabel('Counterattack', 'Defending Transition', 'Counterattack')
+      findByLabel('Counterattack', 'Attacking Transition', 'Counterattack')
     ).toBeDefined()
     expect(
-      findByLabel('Delayed Attack', 'Defending Transition', 'Delayed Attack')
+      findByLabel('Delayed Attack', 'Attacking Transition', 'Delayed Attack')
     ).toBeDefined()
+  })
+
+  it.each([
+    ['Counterpressing', 'Defensive Transition'],
+    ['Delay and recovery', 'Defensive Transition'],
+    ['Counterattack', 'Attacking Transition'],
+    ['Delayed Attack', 'Attacking Transition'],
+  ])('assigns every %s header and tag to %s', (subcategory, category) => {
+    const phaseButtons = buttons.filter(b => b.subcategory === subcategory)
+    expect(phaseButtons).toHaveLength(7)
+    expect(phaseButtons.filter(b => b.buttonType === 'text')).toHaveLength(1)
+    expect(new Set(phaseButtons.map(b => b.category))).toEqual(
+      new Set([category])
+    )
   })
 
   it('contains formations, Other, and Unclear labels for all subphases (3rd Level)', () => {
@@ -80,13 +94,13 @@ describe('TACTICAL_PHASES_LAYOUT', () => {
       { category: 'Attacking', subcategory: 'Build up' },
       { category: 'Attacking', subcategory: 'Progression' },
       { category: 'Attacking', subcategory: 'Creation' },
-      { category: 'Attacking Transition', subcategory: 'Counterpressing' },
-      { category: 'Attacking Transition', subcategory: 'Delay and recovery' },
+      { category: 'Defensive Transition', subcategory: 'Counterpressing' },
+      { category: 'Defensive Transition', subcategory: 'Delay and recovery' },
       { category: 'Defending', subcategory: 'Low Block' },
       { category: 'Defending', subcategory: 'Mid Block' },
       { category: 'Defending', subcategory: 'High Block' },
-      { category: 'Defending Transition', subcategory: 'Counterattack' },
-      { category: 'Defending Transition', subcategory: 'Delayed Attack' },
+      { category: 'Attacking Transition', subcategory: 'Counterattack' },
+      { category: 'Attacking Transition', subcategory: 'Delayed Attack' },
     ]
 
     for (const sub of subphases) {
@@ -101,19 +115,19 @@ describe('TACTICAL_PHASES_LAYOUT', () => {
     expect(findByLabel('2-3-5', 'Attacking', 'Progression')).toBeDefined()
     expect(findByLabel('2-3-5', 'Attacking', 'Creation')).toBeDefined()
     expect(
-      findByLabel('2-3-5', 'Attacking Transition', 'Counterpressing')
+      findByLabel('2-3-5', 'Defensive Transition', 'Counterpressing')
     ).toBeDefined()
     expect(
-      findByLabel('4-4-2', 'Attacking Transition', 'Delay and recovery')
+      findByLabel('4-4-2', 'Defensive Transition', 'Delay and recovery')
     ).toBeDefined()
     expect(findByLabel('5-4-1', 'Defending', 'Low Block')).toBeDefined()
     expect(findByLabel('4-4-2', 'Defending', 'Mid Block')).toBeDefined()
     expect(findByLabel('4-3-3', 'Defending', 'High Block')).toBeDefined()
     expect(
-      findByLabel('2-4-4', 'Defending Transition', 'Counterattack')
+      findByLabel('2-4-4', 'Attacking Transition', 'Counterattack')
     ).toBeDefined()
     expect(
-      findByLabel('2-3-5', 'Defending Transition', 'Delayed Attack')
+      findByLabel('2-3-5', 'Attacking Transition', 'Delayed Attack')
     ).toBeDefined()
   })
 
