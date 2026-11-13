@@ -481,6 +481,20 @@ fn freeze_seek_sec(at_sec: f64, fps: f64) -> f64 {
     (at_sec - 0.5 / fps).max(0.0)
 }
 
+/// The frame rate [`freeze_seek_sec`] backs off by: the clip's own.
+///
+/// The export rate is a different thing — 15, 25 or 30 by preset — and half
+/// of *its* frame is a whole frame or more of a 50/60 fps clip, so the seek
+/// landed on the frame before the one the preview froze on. Falls back to the
+/// export rate only when the clip's stream line states none.
+fn freeze_seek_rate(ffmpeg: &Path, input: &str, export_fps: f64) -> f64 {
+    crate::inference::video::probe(ffmpeg, Path::new(input))
+        .ok()
+        .map(|source| source.fps)
+        .filter(|fps| fps.is_finite() && *fps > 0.0)
+        .unwrap_or(export_fps)
+}
+
 /// Presentation duration implied by a plan (source + frozen time).
 pub fn plan_duration_sec(plan: &[PlanSegment]) -> f64 {
     plan.iter()
@@ -496,7 +510,7 @@ pub fn plan_duration_sec(plan: &[PlanSegment]) -> f64 {
 /// Run FFmpeg to completion, buffering stderr; on failure surface its last
 /// line (the human-readable cause) in the error.
 fn run_ffmpeg_quiet(ffmpeg: &Path, args: &[String], cancelled: &AtomicBool) -> AppResult<()> {
-    let mut child = Command::new(ffmpeg)
+    let mut child = crate::utils::process::tied_command(ffmpeg)
         .args(args)
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -617,7 +631,11 @@ fn spawn_overlay_session(
     progress_span: f64,
 ) -> AppResult<BurnInSession> {
     let args = build_overlay_args(video_input, partial_output_path, fps, candidate);
-    let mut child = Command::new(ffmpeg)
+    let mut command = Command::new(ffmpeg);
+    // Console hiding only: the session is fed by later commands, and Linux
+    // ties `tie_to_host`'s death signal to the spawning thread.
+    crate::utils::process::hide_console(&mut command);
+    let mut child = command
         .args(&args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -728,7 +746,7 @@ fn probe_burn_in_encoder(
         "-".to_string(),
     ]);
 
-    let mut child = Command::new(ffmpeg)
+    let mut child = crate::utils::process::tied_command(ffmpeg)
         .args(&args)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -898,7 +916,7 @@ fn parse_ffmpeg_duration(line: &str) -> Option<f64> {
 /// post-export sanity check for the presentation timeline; `None` on any
 /// parse trouble (the check is best-effort, never fails an export).
 fn probe_duration_sec(ffmpeg: &Path, path: &Path) -> Option<f64> {
-    let out = Command::new(ffmpeg)
+    let out = crate::utils::process::tied_command(ffmpeg)
         .arg("-hide_banner")
         .arg("-i")
         .arg(path)
@@ -913,7 +931,7 @@ fn probe_duration_sec(ffmpeg: &Path, path: &Path) -> Option<f64> {
 /// Does the input have at least one audio stream? Parses `ffmpeg -i` stream
 /// info from stderr — cheap and avoids an ffprobe dependency.
 fn input_has_audio(ffmpeg: &Path, input: &str) -> bool {
-    let output = Command::new(ffmpeg)
+    let output = crate::utils::process::tied_command(ffmpeg)
         .args(["-hide_banner", "-i", input])
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -951,6 +969,7 @@ fn build_presentation_base(
     // final overlay re-encode doesn't compound visible loss.
     let (preset, _) = quality.ffmpeg_args();
     let has_audio = input_has_audio(ffmpeg, input);
+    let seek_fps = freeze_seek_rate(ffmpeg, input, fps);
 
     let mut list_lines = Vec::new();
     for (i, segment) in plan.iter().enumerate() {
@@ -996,7 +1015,7 @@ fn build_presentation_base(
                         "-y".into(),
                         "-nostats".into(),
                         "-ss".into(),
-                        format!("{:.4}", freeze_seek_sec(*at_sec, fps)),
+                        format!("{:.4}", freeze_seek_sec(*at_sec, seek_fps)),
                         "-i".into(),
                         input.into(),
                         "-frames:v".into(),
@@ -1505,6 +1524,23 @@ pub async fn finish_burn_in_export(
     frame_count: u32,
 ) -> AppResult<String> {
     let slot = manager.take(&export_id)?;
+    // Waits for FFmpeg to drain and finalise the file, probes it and moves it
+    // into place: blocking work, so off the async runtime.
+    let finish_export_id = export_id.clone();
+    let output = tauri::async_runtime::spawn_blocking(move || {
+        finish_burn_in_session(&slot, &finish_export_id, frame_count)
+    })
+    .await
+    .map_err(|error| AppError::Internal(format!("Burn-in finish task failed: {error}")))??;
+    emit_burn_in_progress(&app, &export_id, "ffmpeg", 100.0);
+    Ok(output)
+}
+
+fn finish_burn_in_session(
+    slot: &BurnInSessionSlot,
+    export_id: &str,
+    frame_count: u32,
+) -> AppResult<String> {
     let mut guard = slot
         .session
         .lock()
@@ -1591,7 +1627,6 @@ pub async fn finish_burn_in_export(
         }
     }
 
-    emit_burn_in_progress(&app, &export_id, "ffmpeg", 100.0);
     let output = session.output_path.to_string_lossy().to_string();
     log::info!(
         "Burn-in export complete with {}: {output}",
@@ -1610,13 +1645,16 @@ pub async fn cancel_burn_in_export(
         return Ok(());
     };
     slot.cancelled.store(true, Ordering::Release);
-    let mut guard = slot
+    let session = slot
         .session
         .lock()
-        .map_err(|_| AppError::Internal("Burn-in session is poisoned".into()))?;
-    if let Some(session) = guard.take() {
-        drop(guard);
-        session.abort();
+        .map_err(|_| AppError::Internal("Burn-in session is poisoned".into()))?
+        .take();
+    if let Some(session) = session {
+        // Kills and reaps FFmpeg and deletes the work files: off the runtime.
+        tauri::async_runtime::spawn_blocking(move || session.abort())
+            .await
+            .map_err(|error| AppError::Internal(format!("Burn-in cancel task failed: {error}")))?;
     }
     Ok(())
 }
@@ -2048,6 +2086,52 @@ mod tests {
         let stored_down = (frame7 * 1000.0).round() / 1000.0;
         let seek_down = freeze_seek_sec(stored_down, fps);
         assert!(seek_down > 6.0 / fps && seek_down < frame7);
+    }
+
+    #[test]
+    fn a_freeze_on_a_60fps_clip_is_the_frame_asked_for_at_every_export_rate() {
+        let Ok(ffmpeg) = get_ffmpeg_path() else {
+            return;
+        };
+        let directory = tempfile::tempdir().unwrap();
+        let clip = directory.path().join("clip60.mp4");
+        let made = Command::new(&ffmpeg)
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+            .arg("testsrc2=size=160x90:rate=60:duration=1")
+            .args(["-c:v", "libx264", "-pix_fmt", "yuv420p"])
+            .arg(&clip)
+            .status();
+        if !made.is_ok_and(|status| status.success()) {
+            return;
+        }
+        let frame = |args: &[&str], name: &str| {
+            let png = directory.path().join(name);
+            let mut command = Command::new(&ffmpeg);
+            command.args(["-v", "error", "-y"]);
+            if let [seek] = args {
+                command.args(["-ss", seek]).arg("-i").arg(&clip);
+            } else {
+                command.arg("-i").arg(&clip).args(args);
+            }
+            assert!(command
+                .args(["-frames:v", "1"])
+                .arg(&png)
+                .status()
+                .unwrap()
+                .success());
+            std::fs::read(png).unwrap()
+        };
+        // Frame 31 sits at 516.667 ms; the frame index stores it as 517 ms.
+        let wanted = frame(&["-vf", "select=eq(n\\,31)"], "wanted.png");
+        let clip_str = clip.to_string_lossy();
+        for export_fps in [15.0, 25.0, 30.0] {
+            let rate = freeze_seek_rate(&ffmpeg, &clip_str, export_fps);
+            let seek = format!("{:.4}", freeze_seek_sec(0.517, rate));
+            assert!(
+                frame(&[&seek], "got.png") == wanted,
+                "export at {export_fps} fps froze another frame (seek {seek})"
+            );
+        }
     }
 
     #[test]
