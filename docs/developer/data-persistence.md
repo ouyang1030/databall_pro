@@ -77,8 +77,12 @@ receiving absolute paths, so no component has to know the rule.
 
 Two things are left from before paths were stored this way:
 
-- `vfx_effects` / `vfx_holds` rows keyed by an absolute path are not migrated
-  and not read for an in-project clip. They stay in the table.
+- `vfx_effects` / `vfx_holds` rows keyed by an in-project clip's absolute path
+  are moved to the relative key when the project is opened
+  (`commands::vfx::relativize_clip_keys`). A row whose relative key is already
+  taken keeps its absolute key, so a newer edit is never overwritten. An
+  absolute key under a folder the project has since been moved away from is
+  not recognised and stays as it is.
 - An `annotations.clip_path` that is still absolute is used as it is while its
   file exists; once it does not, the same file name under `<project>/clips/`
   is used instead (`commands::annotation::clip_location`). Reading never

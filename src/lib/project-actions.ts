@@ -9,6 +9,7 @@ import i18n from '@/i18n/config'
 import { open as openDialog } from '@tauri-apps/plugin-dialog'
 import { exists } from '@tauri-apps/plugin-fs'
 import { toast } from 'sonner'
+import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import { useProjectStore } from '@/shared/stores/projectStore'
 import { useTrackingStore } from '@/shared/stores/trackingStore'
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
@@ -34,6 +35,21 @@ export type LoadProjectResult =
     }
   | { status: 'gone'; projectDir: string }
   | { status: 'error'; message: string }
+
+/**
+ * Call before making `next` the current project. A different video starts at
+ * its first frame; nothing else clears the playhead, and until the new video
+ * reports a time a tag would be coded at the old project's frame.
+ */
+export function resetPlayheadFor(next: Pick<Project, 'videoPath'>): void {
+  if (useProjectStore.getState().currentProject?.videoPath === next.videoPath)
+    return
+  usePlaybackStore.setState({
+    currentFrame: 0,
+    isPlaying: false,
+    seekTrigger: null,
+  })
+}
 
 /**
  * Core "load this project" function. No UI side effects (no toasts, no
@@ -84,6 +100,21 @@ export async function loadProjectFromDir(
     // its own UX (relink dialog vs toast).
     const videoExists = await commands.checkVideoExists(project.videoPath)
     if (!videoExists) {
+      // `openProject` has already moved the backend's databases to this
+      // project, and the one on screen stays there. Left like that, every
+      // write for the project on screen is refused and its tracking reads
+      // come back empty. Hand the backend back, or close what it can no
+      // longer serve.
+      const onScreen = useProjectStore.getState().currentProject
+      if (onScreen && onScreen.projectDir !== project.projectDir) {
+        const restored = await commands.openProject(onScreen.projectDir)
+        if (restored.status === 'error') {
+          logger.error('Could not return to the open project', {
+            error: restored.error,
+          })
+          await closeCurrentProject()
+        }
+      }
       return {
         status: 'missing-video',
         projectDir,
@@ -92,6 +123,7 @@ export async function loadProjectFromDir(
       }
     }
 
+    resetPlayheadFor(project)
     useProjectStore.getState().setCurrentProject(project)
     useProjectStore.getState().addRecentProject(projectDir)
 

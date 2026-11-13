@@ -305,6 +305,16 @@ export function NewLiveProjectDialog() {
     // fails, we must tell the backend to stop — otherwise the camera keeps
     // recording with no UI to control it.
     let captureStarted = false
+    const rollBackCapture = async () => {
+      if (captureStarted) {
+        try {
+          await commands.stopLiveCapture()
+        } catch (stopErr) {
+          logger.warn('Failed to stop capture after error', { error: stopErr })
+        }
+      }
+      useLiveStore.getState().reset()
+    }
 
     try {
       // 1. Create the project directory if it doesn't exist
@@ -329,29 +339,27 @@ export function NewLiveProjectDialog() {
 
       // 3. Create the Database/Project using the expected new video file
       // Now that the file is touched by Rust beforehand, creating the project initializes it safely.
-      const project = await createProject({
-        name: name.trim(),
-        videoPath: outputPath,
-        schemePath: null,
-        projectDir,
-      })
+      const project = await createProject(
+        {
+          name: name.trim(),
+          videoPath: outputPath,
+          schemePath: null,
+          projectDir,
+        },
+        { keepLiveCapture: true }
+      )
 
-      if (project) {
-        setNewLiveProjectDialogOpen(false)
+      if (!project) {
+        // createProject reports a failure itself and returns null rather
+        // than throwing; the capture it was to record has no project now.
+        await rollBackCapture()
+        return
       }
+      setNewLiveProjectDialogOpen(false)
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
       setError(t('newLiveProject.error.startFailed', { message: msg }))
-
-      // Roll back backend state if capture was already running when the error hit.
-      if (captureStarted) {
-        try {
-          await commands.stopLiveCapture()
-        } catch (stopErr) {
-          logger.warn('Failed to stop capture after error', { error: stopErr })
-        }
-      }
-      useLiveStore.getState().reset()
+      await rollBackCapture()
     } finally {
       setIsStartingCapture(false)
     }

@@ -314,7 +314,8 @@ the absolute path, and those effects stay tied to where that clip lives. The
 five commands in `commands/vfx.rs` derive the key in one place (`clip_rows`);
 the webview keeps passing the clip's absolute path, and its `clipWriteKey` is
 only an in-memory queue key. Rows an earlier build wrote under an absolute
-path for an in-project clip are not migrated and not read — see
+path for an in-project clip are moved to the relative key when the project is
+opened — see
 [data-persistence.md](./data-persistence.md#paths-stored-inside-a-project).
 Color fields accept only supported hex/RGB(A) syntax, and paint, typography,
 zoom and calibrated-size fields have finite upper bounds.

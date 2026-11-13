@@ -172,8 +172,80 @@ fn create_project_blocking(
         )));
     }
 
+    // A failure part-way used to leave the marker and whichever database had
+    // been built: the folder was then refused as "already a project" and could
+    // not be opened as one either. The commit is the last step and publishes
+    // nothing when it fails, so on any error nothing has used these files yet.
+    let new_files = NewProjectFiles::before(&project_dir);
+    let result = build_project(duckdb, sqlite, &project_dir, &video_path, input);
+    if result.is_err() {
+        new_files.remove();
+    }
+    result
+}
+
+/// What `create_project_blocking` may add to the chosen folder, minus what
+/// was already there, so a failed create removes only its own files.
+struct NewProjectFiles {
+    dir: PathBuf,
+    dir_existed: bool,
+    files: Vec<PathBuf>,
+}
+
+impl NewProjectFiles {
+    fn before(project_dir: &Path) -> Self {
+        let files = [
+            PROJECT_MARKER,
+            "project.sqlite",
+            "project.sqlite-wal",
+            "project.sqlite-shm",
+            "project.sqlite-journal",
+            "project-tracking.duckdb",
+            "project-tracking.duckdb.wal",
+        ]
+        .iter()
+        .map(|name| project_dir.join(name))
+        .filter(|path| !path.exists())
+        .collect();
+        Self {
+            dir: project_dir.to_path_buf(),
+            dir_existed: project_dir.exists(),
+            files,
+        }
+    }
+
+    fn remove(self) {
+        for file in self.files.iter().filter(|file| file.exists()) {
+            if let Err(error) = fs::remove_file(file) {
+                log::warn!(
+                    "Could not remove {} after a failed create: {error}",
+                    file.display()
+                );
+            }
+        }
+        if !self.dir_existed {
+            if let Err(error) = fs::remove_dir(&self.dir) {
+                log::warn!(
+                    "Could not remove {} after a failed create: {error}",
+                    self.dir.display()
+                );
+            }
+        }
+    }
+}
+
+/// The part of `create_project_blocking` that writes into `project_dir`. The
+/// prepared connections are dropped by the time it returns, so a failure's
+/// files can be removed.
+fn build_project(
+    duckdb: &DuckDb,
+    sqlite: &SqliteDb,
+    project_dir: &Path,
+    video_path: &Path,
+    input: CreateProjectInput,
+) -> AppResult<Project> {
     // Create project directory if it doesn't exist (parent is verified above).
-    fs::create_dir_all(&project_dir)?;
+    fs::create_dir_all(project_dir)?;
 
     // Generate project ID
     let project_id = Uuid::new_v4().to_string();
@@ -248,7 +320,12 @@ fn create_project_blocking(
 /// Open an existing project from a directory
 #[tauri::command]
 #[specta::specta]
-pub async fn open_project(app: tauri::AppHandle, project_dir: String) -> AppResult<Project> {
+pub async fn open_project(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    project_dir: String,
+) -> AppResult<Project> {
+    let ends_live_capture = open_ends_live_capture(window.label());
     // Everything up to the preferences write is blocking: two connections,
     // two schema migrations and a metadata read. The preference update is
     // async and stays on the runtime, after the handoff returns.
@@ -259,6 +336,7 @@ pub async fn open_project(app: tauri::AppHandle, project_dir: String) -> AppResu
             &app.state::<SqliteDb>(),
             app,
             project_dir,
+            ends_live_capture,
         )
     })
     .await?;
@@ -294,11 +372,22 @@ pub async fn open_project(app: tauri::AppHandle, project_dir: String) -> AppResu
     Ok(project)
 }
 
+/// Whether an `open_project` from this window ends a running live capture.
+///
+/// Only the main window switches projects. The Code Window and Telestration
+/// call the same command to attach to the project the main window already has
+/// open — and a Code Window opened to tag a live session must not stop the
+/// recording it was opened for.
+fn open_ends_live_capture(window_label: &str) -> bool {
+    window_label == "main"
+}
+
 fn open_project_blocking(
     duckdb: &DuckDb,
     sqlite: &SqliteDb,
     app: &AppHandle,
     project_dir: String,
+    ends_live_capture: bool,
 ) -> AppResult<Project> {
     let project_dir = validate_path(&project_dir)?;
 
@@ -320,7 +409,9 @@ fn open_project_blocking(
     // Both pipelines, not just the capture: the same stale frontend state
     // leaves a network preview running, and that one holds its FFmpeg child,
     // its HLS server thread and its port into the project we are opening.
-    crate::commands::live::stop_all_live_pipelines(app);
+    if ends_live_capture {
+        crate::commands::live::stop_all_live_pipelines(app);
+    }
 
     // Check for marker file
     let marker_path = project_dir.join(PROJECT_MARKER);
@@ -369,10 +460,19 @@ fn open_project_blocking(
     };
 
     log::info!("Loading project metadata from candidate SQLite...");
-    let project = match prepared_sqlite.as_ref() {
-        Some(candidate) => load_project(candidate, &project_dir)?,
-        None => load_project(sqlite, &project_dir)?,
-    };
+    let project_sqlite = prepared_sqlite.as_ref().unwrap_or(sqlite);
+    let project = load_project(project_sqlite, &project_dir)?;
+
+    // Effects and holds an earlier build stored under an in-project clip's
+    // absolute path. Left alone they only stay hidden, so a failure here must
+    // not keep the project from opening.
+    match project_sqlite.with_conn_at(&sqlite_path, |conn| {
+        crate::commands::vfx::relativize_clip_keys(conn, &project_dir)
+    }) {
+        Ok(0) => {}
+        Ok(moved) => log::info!("Moved {moved} effect/hold rows to project-relative clip keys"),
+        Err(error) => log::warn!("Could not move effects stored by absolute clip path: {error}"),
+    }
 
     commit_project_session(
         sqlite,
@@ -592,6 +692,14 @@ mod tests {
     }
 
     #[test]
+    fn only_the_main_window_ends_a_live_capture_by_opening_a_project() {
+        assert!(open_ends_live_capture("main"));
+        // Both attach to the main window's project through `open_project`.
+        assert!(!open_ends_live_capture("code-window"));
+        assert!(!open_ends_live_capture("telestration"));
+    }
+
+    #[test]
     fn test_load_project_round_trips_metadata() {
         // Smoke-test the central `load_project` helper used by every
         // project-update command. Insert a row, then read it back via
@@ -688,6 +796,96 @@ mod tests {
         );
         // The pre-existing database is untouched: still exactly one project.
         assert_eq!(project_count(&sqlite), 1);
+    }
+
+    /// An open project whose DuckDB is being written to: switching away from
+    /// it is refused, after the new project's databases are already built.
+    struct BusyProject {
+        _parent: tempfile::TempDir,
+        parent: PathBuf,
+        sqlite: SqliteDb,
+        duckdb: DuckDb,
+        lease: Option<crate::db::DuckDbWriteLease>,
+    }
+
+    fn busy_project() -> BusyProject {
+        let dir = tempdir().unwrap();
+        let parent = dir.path().to_path_buf();
+        let open_dir = parent.join("Open");
+        std::fs::create_dir_all(&open_dir).unwrap();
+        let sqlite = setup_sqlite(&open_dir.join("project.sqlite"));
+        let duck_path = open_dir.join("project-tracking.duckdb");
+        let duckdb = DuckDb::new();
+        duckdb.connect(&duck_path).unwrap();
+        duckdb.init_schema().unwrap();
+        let lease = Some(duckdb.begin_write_session_at(&duck_path).unwrap());
+        std::fs::write(parent.join("match.mp4"), b"not really a video").unwrap();
+        BusyProject {
+            _parent: dir,
+            parent,
+            sqlite,
+            duckdb,
+            lease,
+        }
+    }
+
+    fn create_in(busy: &BusyProject, project_dir: &Path) -> AppResult<Project> {
+        create_project_blocking(
+            &busy.duckdb,
+            &busy.sqlite,
+            CreateProjectInput {
+                name: "Final".into(),
+                project_dir: project_dir.to_string_lossy().to_string(),
+                video_path: busy.parent.join("match.mp4").to_string_lossy().to_string(),
+                scheme_path: None,
+            },
+        )
+    }
+
+    fn entries(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().to_string())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn a_failed_create_leaves_the_folder_free_for_another_try() {
+        // The marker used to stay behind with both databases: the retry was
+        // refused as "already a project", and the folder could not be opened
+        // as one either.
+        let mut busy = busy_project();
+        let project_dir = busy.parent.join("Final");
+
+        let error = create_in(&busy, &project_dir).unwrap_err();
+        assert!(matches!(error, AppError::Validation(_)), "{error:?}");
+        assert!(
+            !project_dir.exists(),
+            "left behind: {:?}",
+            entries(&project_dir)
+        );
+
+        busy.lease = None;
+        let project = create_in(&busy, &project_dir).unwrap();
+        assert_eq!(
+            busy.sqlite.connected_path().unwrap(),
+            Some(Path::new(&project.project_dir).join("project.sqlite"))
+        );
+        assert_eq!(project_count(&busy.sqlite), 1);
+    }
+
+    #[test]
+    fn a_failed_create_keeps_what_the_chosen_folder_already_held() {
+        let busy = busy_project();
+        let project_dir = busy.parent.join("Season");
+        std::fs::create_dir_all(&project_dir).unwrap();
+        std::fs::write(project_dir.join("notes.txt"), b"mine").unwrap();
+
+        create_in(&busy, &project_dir).unwrap_err();
+
+        assert_eq!(entries(&project_dir), ["notes.txt"]);
     }
 
     #[test]

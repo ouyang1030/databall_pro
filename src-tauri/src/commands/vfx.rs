@@ -10,8 +10,9 @@
 //! so effects and holds follow the folder when it is moved or copied to
 //! another computer. A clip the analyst opened from a folder outside the
 //! project has no such path and keeps its absolute one. The `clip_path`
-//! column holds that key; rows an earlier build wrote under an absolute path
-//! for an in-project clip are neither read nor touched.
+//! column holds that key. Rows an earlier build wrote under an absolute path
+//! for an in-project clip are not read by the commands here; opening the
+//! project moves them to the relative key ([`relativize_clip_keys`]).
 
 use crate::commands::blocking;
 use crate::db::SqliteDb;
@@ -51,6 +52,34 @@ fn clip_rows(project_path: &str, clip_path: &str) -> AppResult<ClipRows> {
         db_path: project_db_path(project_path)?,
         clip_key: to_project_relative(Path::new(project_path), clip_path),
     })
+}
+
+/// Move rows an earlier build keyed by an in-project clip's absolute path to
+/// the key [`clip_rows`] derives now, so their effects and holds show again.
+/// `open_project` runs it on every open; once a project's rows have moved it
+/// finds nothing to do.
+///
+/// A row whose new key is already taken stays where it is: that one was
+/// written after keys became relative, so it is the newer of the two, and
+/// overwriting it would lose an edit. Returns how many rows moved.
+pub(crate) fn relativize_clip_keys(conn: &Connection, project_root: &Path) -> AppResult<usize> {
+    let mut moved = 0;
+    for table in ["vfx_effects", "vfx_holds"] {
+        let keys = conn
+            .prepare(&format!("SELECT DISTINCT clip_path FROM {table}"))?
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        for key in keys {
+            let relative = to_project_relative(project_root, &key);
+            if relative != key {
+                moved += conn.execute(
+                    &format!("UPDATE OR IGNORE {table} SET clip_path = ?1 WHERE clip_path = ?2"),
+                    params![relative, key],
+                )?;
+            }
+        }
+    }
+    Ok(moved)
 }
 
 #[derive(Serialize, Deserialize, specta::Type, Debug, Clone)]
@@ -504,6 +533,84 @@ mod tests {
             assert_eq!(earlier[0].payload_json, "{\"old\":true}");
             assert_eq!(load_holds(conn, &absolute)?.as_deref(), Some("[\"old\"]"));
             assert_eq!(list_effects(conn, &rows.clip_key)?.len(), 1);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn opening_the_project_rekeys_rows_stored_by_an_in_project_absolute_path() {
+        // The shape of 20260502_Ajax_PSV: five effects and a hold for clips in
+        // `clips/`, all under absolute keys, invisible since 1ee6e7b.
+        let parent = tempdir().unwrap();
+        let root = project_on_disk(parent.path(), "match");
+        let clip = root.join("clips").join("a.mp4");
+        let absolute = clip.to_string_lossy().into_owned();
+        let elsewhere = tempdir().unwrap();
+        let external = elsewhere
+            .path()
+            .join("b.mp4")
+            .to_string_lossy()
+            .into_owned();
+        let rows = rows_of(&root, &clip);
+        let db = open(&root);
+        db.with_conn_at(&rows.db_path, |conn| {
+            save_effect(conn, &absolute, &arrow("e1", "{\"n\":1}"))?;
+            save_effect(conn, &absolute, &arrow("e2", "{\"n\":2}"))?;
+            save_holds(conn, &absolute, Some("[\"h\"]"))?;
+            save_effect(conn, &external, &arrow("x", "{}"))?;
+
+            assert_eq!(relativize_clip_keys(conn, &root)?, 3);
+
+            let effects = list_effects(conn, &rows.clip_key)?;
+            assert_eq!(effects.len(), 2);
+            assert_eq!(
+                load_holds(conn, &rows.clip_key)?.as_deref(),
+                Some("[\"h\"]")
+            );
+            assert!(list_effects(conn, &absolute)?.is_empty());
+            // A clip outside the project keeps its key.
+            assert_eq!(list_effects(conn, &external)?.len(), 1);
+            // Every open runs it; once done there is nothing left to move.
+            assert_eq!(relativize_clip_keys(conn, &root)?, 0);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn rekeying_never_overwrites_a_row_already_under_the_relative_key() {
+        // Drawn again after 1ee6e7b: the row under the relative key is the
+        // newer one. The older row stays where it was, nothing is lost.
+        let parent = tempdir().unwrap();
+        let root = project_on_disk(parent.path(), "match");
+        let clip = root.join("clips").join("a.mp4");
+        let absolute = clip.to_string_lossy().into_owned();
+        let rows = rows_of(&root, &clip);
+        let db = open(&root);
+        db.with_conn_at(&rows.db_path, |conn| {
+            save_effect(conn, &absolute, &arrow("same", "{\"old\":true}"))?;
+            save_effect(conn, &absolute, &arrow("only-old", "{}"))?;
+            save_holds(conn, &absolute, Some("[\"old\"]"))?;
+            save_effect(conn, &rows.clip_key, &arrow("same", "{\"new\":true}"))?;
+            save_holds(conn, &rows.clip_key, Some("[\"new\"]"))?;
+
+            assert_eq!(relativize_clip_keys(conn, &root)?, 1);
+
+            let mut current = list_effects(conn, &rows.clip_key)?;
+            current.sort_by(|a, b| a.id.cmp(&b.id));
+            assert_eq!(current.len(), 2);
+            assert_eq!(current[0].id, "only-old");
+            assert_eq!(current[1].payload_json, "{\"new\":true}");
+            assert_eq!(
+                load_holds(conn, &rows.clip_key)?.as_deref(),
+                Some("[\"new\"]")
+            );
+            assert_eq!(
+                list_effects(conn, &absolute)?[0].payload_json,
+                "{\"old\":true}"
+            );
+            assert_eq!(load_holds(conn, &absolute)?.as_deref(), Some("[\"old\"]"));
             Ok(())
         })
         .unwrap();

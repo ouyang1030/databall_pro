@@ -47,6 +47,53 @@ use tauri::Manager;
 
 // Re-export only what's needed externally
 
+/// Shut the capture, tracking and export pipelines down when the main window
+/// is destroyed (and, off macOS, exit).
+///
+/// Attached to every main window, not just the first: on macOS closing the
+/// window leaves the app running and the dock recreates it through
+/// [`recreate_main_window`], and a window created there without this handler
+/// would close with FFmpeg still recording.
+fn watch_main_window(window: &tauri::WebviewWindow) {
+    let app_handle = window.app_handle().clone();
+    window.on_window_event(move |event| {
+        if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
+            log::info!("Main window close requested; waiting for webview flush guard");
+            return;
+        }
+        if !matches!(event, tauri::WindowEvent::Destroyed) {
+            return;
+        }
+        log::info!("Main window destroyed; performing clean shutdown");
+
+        #[cfg(target_os = "macos")]
+        {
+            // Stop the live recording (writes moov, runs
+            // faststart) so the file on disk is playable
+            // when the user re-opens the project later.
+            // force_stop returns once FFmpeg has exited
+            // (or the 12 s grace fires), so we block the
+            // close just long enough to finalise the MP4.
+            commands::live::stop_all_live_pipelines(&app_handle);
+            if let Some(sidecar) = app_handle.try_state::<sidecar::SidecarManager>() {
+                sidecar.force_stop();
+            }
+            if let Some(burn_in) = app_handle.try_state::<commands::burn_in::BurnInExportManager>()
+            {
+                burn_in.force_stop();
+            }
+            // Intentional: do not call app_handle.exit(0)
+            // here. See the block comment where `run()` attaches this.
+        }
+
+        #[cfg(not(target_os = "macos"))]
+        {
+            log::info!("Exiting app to avoid zombie process");
+            app_handle.exit(0);
+        }
+    });
+}
+
 /// Recreate the main window from config (used when the window was closed but the app is still running)
 fn recreate_main_window(handle: &tauri::AppHandle) {
     let Some(config) = handle.config().app.windows.first().cloned() else {
@@ -86,7 +133,10 @@ fn recreate_main_window(handle: &tauri::AppHandle) {
         builder = builder.decorations(false);
     }
 
-    let _ = builder.build();
+    match builder.build() {
+        Ok(window) => watch_main_window(&window),
+        Err(error) => log::error!("Failed to recreate the main window: {error}"),
+    }
 }
 
 /// Application entry point. Sets up all plugins and initializes the app.
@@ -303,44 +353,7 @@ pub fn run() {
             // `applicationWillTerminate` and SIGTERMs FFmpeg on the way
             // out — that path now produces a playable MP4 too.
             if let Some(window) = app.get_webview_window("main") {
-                let app_handle = app.handle().clone();
-                window.on_window_event(move |event| {
-                    if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
-                        log::info!("Main window close requested; waiting for webview flush guard");
-                        return;
-                    }
-                    if !matches!(event, tauri::WindowEvent::Destroyed) {
-                        return;
-                    }
-                    log::info!("Main window destroyed; performing clean shutdown");
-
-                    #[cfg(target_os = "macos")]
-                    {
-                        // Stop the live recording (writes moov, runs
-                        // faststart) so the file on disk is playable
-                        // when the user re-opens the project later.
-                        // force_stop returns once FFmpeg has exited
-                        // (or the 12 s grace fires), so we block the
-                        // close just long enough to finalise the MP4.
-                        commands::live::stop_all_live_pipelines(&app_handle);
-                        if let Some(sidecar) = app_handle.try_state::<sidecar::SidecarManager>() {
-                            sidecar.force_stop();
-                        }
-                        if let Some(burn_in) =
-                            app_handle.try_state::<commands::burn_in::BurnInExportManager>()
-                        {
-                            burn_in.force_stop();
-                        }
-                        // Intentional: do not call app_handle.exit(0)
-                        // here. See block comment above.
-                    }
-
-                    #[cfg(not(target_os = "macos"))]
-                    {
-                        log::info!("Exiting app to avoid zombie process");
-                        app_handle.exit(0);
-                    }
-                });
+                watch_main_window(&window);
             }
 
             Ok(())

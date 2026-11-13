@@ -14,6 +14,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { useProjectStore } from '@/shared/stores/projectStore'
 import { commands } from '@/lib/tauri-bindings'
+import { loadProjectFromDir } from '@/lib/project-actions'
 import { VIDEO_EXTENSIONS } from '@/lib/video-extensions'
 
 interface RelinkVideoDialogProps {
@@ -33,8 +34,6 @@ export function RelinkVideoDialog({
 }: RelinkVideoDialogProps) {
   const { t } = useTranslation()
   const [isRelinking, setIsRelinking] = useState(false)
-  const setCurrentProject = useProjectStore(state => state.setCurrentProject)
-  const addRecentProject = useProjectStore(state => state.addRecentProject)
   const removeRecentProject = useProjectStore(
     state => state.removeRecentProject
   )
@@ -62,8 +61,16 @@ export function RelinkVideoDialog({
       if (ipcResult.status !== 'ok') {
         throw new Error(ipcResult.error.message)
       }
-      setCurrentProject(ipcResult.data)
-      addRecentProject(projectDir)
+      // Through the same path as any other open: setting the project alone
+      // showed it without its annotations, code window layout or tracking.
+      const opened = await loadProjectFromDir(projectDir)
+      if (opened.status !== 'opened') {
+        throw new Error(
+          opened.status === 'error'
+            ? opened.message
+            : t('toast.project.relinkFailed')
+        )
+      }
       toast.success(t('toast.project.videoRelinked', { name: projectName }))
       onOpenChange(false)
     } catch (error) {
