@@ -77,6 +77,29 @@ pub fn cached_frame_index(project: &Path, source: &Path) -> Option<FrameIndex> {
     serde_json::from_slice(&bytes).ok()
 }
 
+/// The clip's container frame rate, or 0.0 when its stream line states none.
+///
+/// Read from the header, so it answers at once, where [`build_frame_index`]
+/// decodes the whole clip — minutes for a full match. The player numbers
+/// frames at this rate until the index lands; without it the only rate it has
+/// meanwhile is an assumed 30 fps, and a tag made on a 25 fps match in those
+/// minutes is saved a fifth too late.
+#[tauri::command]
+#[specta]
+pub async fn probe_frame_rate(app: tauri::AppHandle, video_path: String) -> AppResult<f64> {
+    crate::commands::blocking::run(app, move |_| {
+        let source = validate_path(&video_path)?;
+        Ok(container_fps(&get_ffmpeg_path()?, &source))
+    })
+    .await
+}
+
+fn container_fps(ffmpeg: &Path, source: &Path) -> f64 {
+    crate::inference::video::probe(ffmpeg, source)
+        .map(|p| p.fps)
+        .unwrap_or(0.0)
+}
+
 #[tauri::command]
 #[specta]
 pub async fn build_frame_index(project_dir: String, video_path: String) -> AppResult<FrameIndex> {
@@ -102,9 +125,7 @@ pub async fn build_frame_index(project_dir: String, video_path: String) -> AppRe
 }
 
 async fn decode_frame_index(ffmpeg: &Path, source: &Path) -> AppResult<FrameIndex> {
-    let fps = crate::inference::video::probe(ffmpeg, source)
-        .map(|p| p.fps)
-        .unwrap_or(0.0);
+    let fps = container_fps(ffmpeg, source);
 
     // Decode every frame, print showinfo (which carries `pts_time`), discard
     // pixels via the null muxer — much cheaper than piping rawvideo.

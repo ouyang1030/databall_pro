@@ -18,8 +18,11 @@ vi.mock('@/lib/logger', () => ({
   },
 }))
 
+const frameIndexMock = vi.hoisted(() => ({
+  current: null as { fps: number; count: number; ptsMs: number[] } | null,
+}))
 vi.mock('@/hooks/useFrameIndex', () => ({
-  useFrameIndex: () => null,
+  useFrameIndex: () => frameIndexMock.current,
 }))
 
 // Mock stores
@@ -150,6 +153,28 @@ describe('VideoPanel', () => {
     expect(mockPlaybackStore.setVideoInfo).toHaveBeenCalledWith(
       expect.objectContaining({ fps: 30, totalFrames: 300 })
     )
+  })
+
+  it('does not repeat an old seek when the frame index arrives later', async () => {
+    mockPlaybackStore.seekTrigger = { frame: 300, timestamp: 1 } as never
+    try {
+      const { rerender } = render(<VideoPanel />)
+      await act(async () => {})
+      const video = screen.getByTestId<HTMLVideoElement>('video-player-file')
+      mockPlaybackStore.seekTrigger = { frame: 300, timestamp: 2 } as never
+      rerender(<VideoPanel />)
+      expect(video.currentTime).toBeCloseTo(10, 1)
+
+      // The user plays on; minutes later the index build finishes.
+      video.currentTime = 50
+      frameIndexMock.current = { fps: 25, count: 0, ptsMs: [] }
+      rerender(<VideoPanel />)
+
+      expect(video.currentTime).toBe(50)
+    } finally {
+      mockPlaybackStore.seekTrigger = null
+      frameIndexMock.current = null
+    }
   })
 
   it('reports an unknown length for a video with no duration metadata', async () => {

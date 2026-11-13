@@ -134,6 +134,7 @@ vi.mock('@/lib/tauri-bindings', () => ({
       status: 'ok',
       data: { fps: 25, count: 0, ptsMs: [] },
     }),
+    probeFrameRate: vi.fn().mockResolvedValue({ status: 'ok', data: 25 }),
     trimVideo: vi
       .fn()
       .mockResolvedValue({ status: 'ok', data: '/tmp/trimmed.mp4' }),

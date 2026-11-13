@@ -167,8 +167,14 @@ export function VideoPanel() {
   }, [playbackSpeed, isLive, videoSrc])
 
   // Handle seek trigger
+  const handledSeekRef = useRef<typeof seekTrigger>(null)
   useEffect(() => {
     if (!seekTrigger || !videoRef.current) return
+    // Each request is carried out once. The frame index lands minutes after
+    // a match is first opened, and re-running an old request then threw the
+    // playhead back to wherever the user last jumped.
+    if (handledSeekRef.current === seekTrigger) return
+    handledSeekRef.current = seekTrigger
     const video = videoRef.current
     const targetTime = timeOfFrame(frameIndex, seekTrigger.frame)
 

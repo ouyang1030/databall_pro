@@ -682,6 +682,23 @@ async buildFrameIndex(projectDir: string, videoPath: string) : Promise<Result<Fr
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * The clip's container frame rate, or 0.0 when its stream line states none.
+ * 
+ * Read from the header, so it answers at once, where [`build_frame_index`]
+ * decodes the whole clip — minutes for a full match. The player numbers
+ * frames at this rate until the index lands; without it the only rate it has
+ * meanwhile is an assumed 30 fps, and a tag made on a 25 fps match in those
+ * minutes is saved a fifth too late.
+ */
+async probeFrameRate(videoPath: string) : Promise<Result<number, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("probe_frame_rate", { videoPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async startAiTracking(request: StartAITrackingRequest) : Promise<Result<string, AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("start_ai_tracking", { request }) };

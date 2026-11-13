@@ -96,6 +96,7 @@ commands.allow = [
   "get_proxy_status",
   "generate_proxy",
   "build_frame_index",
+  "probe_frame_rate",
   "start_ai_tracking",
   "cancel_ai_tracking",
   "list_ai_tracking_queue",

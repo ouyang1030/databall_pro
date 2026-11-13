@@ -85,6 +85,7 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         proxy::generate_proxy,
         // Frame-accurate seek / step
         frame_index::build_frame_index,
+        frame_index::probe_frame_rate,
         // AI tracking sidecar foundation (Epic 4 Sprint 1)
         ai_tracking::start_ai_tracking,
         ai_tracking::cancel_ai_tracking,

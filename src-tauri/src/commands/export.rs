@@ -73,8 +73,9 @@ impl VideoClock {
 
     /// Choose the clock for a video from its cached frame index, if any.
     ///
-    /// `video_fps` is the rate the player reports; it is the linear rate and
-    /// the extrapolation rate when the index carries none.
+    /// `video_fps` is the rate the player reports; it is the linear rate when
+    /// there is no index, and stands in for the rate of an index that carries
+    /// none.
     pub fn resolve(
         index: Option<crate::commands::frame_index::FrameIndex>,
         video_fps: f64,
@@ -92,7 +93,10 @@ impl VideoClock {
                 (*pts as f64 - position as f64 * 1000.0 / fps).abs() <= Self::UNIFORM_TOLERANCE_MS
             });
         if uniform {
-            Self::linear(video_fps)
+            // At the rate the index was just found uniform at, which is the
+            // rate the player numbered these frames at. `video_fps` is 30
+            // until the player has loaded the video, whatever the video is.
+            Self::linear(fps)
         } else {
             Self::Pts {
                 pts_ms: index.pts_ms,
@@ -2602,6 +2606,23 @@ mod tests {
         );
         assert_eq!(
             VideoClock::resolve(Some(frame_index(25.0, Vec::new())), 25.0),
+            VideoClock::linear(25.0)
+        );
+    }
+
+    /// The player numbered the frames through the cached index. The rate it
+    /// reports can still be the 30 fps it assumes before the video has loaded
+    /// (or when the video never loads), and that is not the index's rate.
+    #[test]
+    fn a_uniform_index_keeps_its_own_rate() {
+        let cfr_25 = frame_index(25.0, (0..500).map(|i| i * 40).collect());
+        let clock = VideoClock::resolve(Some(cfr_25), 30.0);
+        assert_eq!(clock, VideoClock::linear(25.0));
+        assert_eq!(clock.seconds_of_frame(250.0), 10.0);
+        // An index that states no rate has only the player's to go by.
+        let unrated = frame_index(0.0, (0..500).map(|i| i * 40).collect());
+        assert_eq!(
+            VideoClock::resolve(Some(unrated), 25.0),
             VideoClock::linear(25.0)
         );
     }
