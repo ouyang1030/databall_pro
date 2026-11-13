@@ -1,3 +1,11 @@
 [toolchain]
-channel = "stable"
-components = ["rust-analyzer"]
+# Pinned below 1.100: Cargo 1.100 moved build-script OUT_DIRs to
+# target/<profile>/build/<pkg>/<hash>/out, and two build scripts still count
+# three parents up from OUT_DIR to find the target dir. ort-sys rc.12
+# (copy-dylibs) then panics on Windows copying DirectML.dll into a missing
+# directory; tauri-build 2.5.4 copies dev resources into target/<profile>/build.
+# Unpin once ort is >= rc.15 and tauri-build handles the new layout.
+channel = "1.99.1"
+# CI's `rust-toolchain@stable` components land on stable, not on this pin, so
+# everything CI runs must be listed here.
+components = ["rustfmt", "clippy", "rust-analyzer"]

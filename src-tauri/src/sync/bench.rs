@@ -259,8 +259,8 @@ fn report(
                 tally.legacy_distance.push(d);
             }
             if let Some((new, legacy)) = frame_id
-                .and_then(&time_of)
-                .zip(legacy_frame.and_then(&time_of))
+                .and_then(time_of)
+                .zip(legacy_frame.and_then(time_of))
             {
                 tally.shift_ms.push((new - legacy) as f64);
             }

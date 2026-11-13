@@ -215,8 +215,10 @@ jobs:
         if: always() && runner.os == 'Windows' && steps.native-tests.outcome == 'failure'
         shell: pwsh
         run: |
-          $exe = Get-ChildItem 'src-tauri/target/debug/deps' `
+          $exe = Get-ChildItem 'src-tauri/target/debug/deps' -ErrorAction SilentlyContinue `
             -Filter 'databallpro_lib-*.exe' | Select-Object -First 1
+          # A compile failure leaves no binary; the cargo output already says why.
+          if (-not $exe) { Write-Host 'no test binary to run'; exit 0 }
           Write-Host "--- running $($exe.Name) directly ---"
           # Drain the output before reading the exit code. `Select-Object
           # -First n` tears the pipeline down early, which kills the child and
@@ -246,7 +248,7 @@ jobs:
         if: always() && runner.os == 'Windows' && steps.native-tests.outcome == 'failure'
         shell: pwsh
         run: |
-          $exe = Get-ChildItem 'src-tauri/target/debug/deps' `
+          $exe = Get-ChildItem 'src-tauri/target/debug/deps' -ErrorAction SilentlyContinue `
             -Filter 'databallpro_lib-*.exe' | Select-Object -First 1
           if (-not $exe) { Write-Host 'no test binary to analyse'; exit 0 }
           python scripts/check-pe-imports.py $exe.FullName
