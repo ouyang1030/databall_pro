@@ -528,7 +528,10 @@ Every source, CSV included, is staged as a new provider dataset and swapped in
 atomically by `activate_provider_dataset`. Re-importing a match therefore
 supersedes the previous dataset rather than mutating it, and the superseded
 dataset's rows are released in the same transaction. The `provider_datasets`
-row, its archived source bytes and its diagnostics survive as the import record.
+row, its archived source bytes and its diagnostics survive as the import record;
+the CSVs derived from it (`provider-data/<dataset_id>/exports/`) are deleted once
+the new dataset is active, since nothing reads them and the project-root files
+belong to the new dataset.
 
 ### Importing and replacing provider data from Pitch
 

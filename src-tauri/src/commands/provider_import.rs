@@ -12,7 +12,7 @@ use crate::parsers::provider::{
 use crate::provider_export::{materialize_provider_csvs, publish_provider_exports};
 use crate::utils::path::validate_path;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::{Emitter, Manager, State, Window};
@@ -489,6 +489,7 @@ fn import_provider_bundle_blocking(
         } else {
             Vec::new()
         };
+        remove_superseded_exports(project_db, &project_dir, &project.id);
         Ok(ProviderImportResult {
             imported: true,
             diagnostics,
@@ -507,6 +508,37 @@ fn import_provider_bundle_blocking(
     }
     cancellation.finish(&dataset_id);
     result
+}
+
+/// Delete the derived CSVs of every dataset a later import replaced.
+///
+/// Nothing reads them once another dataset is active, and the project-root
+/// files are links to (or copies of) the active dataset's exports, so removing
+/// these frees the space without touching anything published. The archived
+/// source bytes stay: they are the import record. Best effort — the import has
+/// already succeeded.
+fn remove_superseded_exports(project_db: &DuckDb, project_dir: &Path, project_id: &str) {
+    let superseded = match project_db.superseded_provider_dataset_ids(project_id) {
+        Ok(ids) => ids,
+        Err(error) => {
+            log::warn!("Could not list replaced provider datasets: {error}");
+            return;
+        }
+    };
+    for dataset_id in superseded {
+        let exports = project_dir
+            .join("provider-data")
+            .join(&dataset_id)
+            .join("exports");
+        if let Err(error) = std::fs::remove_dir_all(&exports) {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                log::warn!(
+                    "Could not remove replaced dataset exports {}: {error}",
+                    exports.display()
+                );
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -880,6 +912,42 @@ mod tests {
             .map(|entry| entry["method"].as_str().unwrap())
             .collect::<Vec<_>>();
         assert_eq!(methods, ["databallpro_v1", "databallpy_nw_stable_v1"]);
+    }
+
+    /// A replaced dataset keeps its import record — the archived source bytes —
+    /// but not the CSVs derived from it: nothing reads them once a newer
+    /// dataset is active, and on a full match they are tens of megabytes per
+    /// re-import.
+    #[test]
+    fn a_reimport_drops_the_replaced_datasets_derived_csvs_but_keeps_its_archive() {
+        let source = tempdir().unwrap();
+        write_passing_drill_bundle(source.path());
+        let project = tempdir().unwrap();
+        let (database, _, _) = import_bundle_into(project.path(), source.path());
+        let first = database
+            .active_provider_dataset_id("project")
+            .unwrap()
+            .unwrap();
+        drop(database);
+        let (database, _, _) = import_bundle_into(project.path(), source.path());
+        let second = database
+            .active_provider_dataset_id("project")
+            .unwrap()
+            .unwrap();
+        assert_ne!(first, second);
+
+        let datasets = project.path().canonicalize().unwrap().join("provider-data");
+        assert!(datasets.join(&first).join("sources.zip").is_file());
+        assert!(!datasets.join(&first).join("exports").exists());
+        assert!(datasets.join(&second).join("exports").is_dir());
+        // The project-root copies are the new dataset's and stay readable.
+        let published = std::fs::read_to_string(
+            project
+                .path()
+                .join(crate::provider_export::TRACKING_EXPORT_FILENAME),
+        )
+        .unwrap();
+        assert!(published.lines().count() > 1);
     }
 
     /// Match XML + TGV keeps its direct period-clock links for every event

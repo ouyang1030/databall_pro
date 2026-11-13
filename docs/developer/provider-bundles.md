@@ -43,7 +43,7 @@ stage reads; the order, cancellation points and atomic activation are shared.
 | `convert`        | `tracking_data.csv`, `event_data.csv` and the manifest under `provider-data/<dataset_id>/exports/`                    |
 | `validate`       | the staged dataset is checked; the cancellation window closes                                                         |
 | `activate`       | the previous dataset is superseded in one transaction; diagnostics are stored in `provider_datasets.diagnostics_json` |
-| `publish`        | the three files are linked or copied into the project root                                                            |
+| `publish`        | the three files are linked or copied into the project root; replaced datasets' `exports/` folders are then deleted    |
 
 ## Recognising a Bundle
 

@@ -1086,6 +1086,24 @@ impl DuckDb {
         }
     }
 
+    /// Datasets a later import replaced.
+    pub fn superseded_provider_dataset_ids(&self, project_id: &str) -> AppResult<Vec<String>> {
+        self.with_conn(|conn| {
+            let mut statement = conn
+                .prepare(
+                    "SELECT dataset_id FROM provider_datasets
+                      WHERE project_id = ? AND status = 'superseded'",
+                )
+                .map_err(|error| AppError::Database(error.to_string()))?;
+            let ids = statement
+                .query_map([project_id], |row| row.get(0))
+                .map_err(|error| AppError::Database(error.to_string()))?
+                .collect::<Result<Vec<String>, _>>()
+                .map_err(|error| AppError::Database(error.to_string()))?;
+            Ok(ids)
+        })
+    }
+
     pub fn active_provider_dataset_id(&self, project_id: &str) -> AppResult<Option<String>> {
         self.with_conn(|conn| {
             conn.query_row(
