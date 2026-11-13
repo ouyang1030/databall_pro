@@ -96,6 +96,30 @@ describe('RightPanel field tracking events', () => {
     expect(screen.getByRole('button', { name: 'Auto map' })).toBeEnabled()
   })
 
+  it('shows the reason a start was refused, not the raw error object', async () => {
+    tauri().invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'list_calibration_keyframes') return []
+      if (cmd === 'list_calibration_review_spans')
+        return { spans: [], total: 0 }
+      if (cmd === 'start_field_tracking') {
+        throw {
+          type: 'Validation',
+          message: 'Field tracking project is not active',
+        }
+      }
+      return null
+    })
+
+    render(<RightPanel videoPath="/external/clips/clip.mp4" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Auto map' }))
+
+    await waitFor(() => {
+      expect(useCalibrationStore.getState().error).toBe(
+        'Field tracking project is not active'
+      )
+    })
+  })
+
   it('ignores a start failure after switching to another clip', async () => {
     let rejectStart!: (error: Error) => void
     tauri().invoke.mockImplementation(async (cmd: string) => {

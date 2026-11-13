@@ -2072,6 +2072,9 @@ function CalibrationBody({ videoPath }: { videoPath: string | null }) {
     )
     if (res.status === 'error') {
       logger.warn('[calibration] keyframe delete failed', { error: res.error })
+      toast.error(t('telestration.panel.calibration.deleteKeyframeFailed'), {
+        description: res.error.message,
+      })
     }
     // The overlay interpolates across keyframes too, so it refetches as well.
     useCalibrationStore.getState().bumpCalibrationEpoch()
@@ -2295,9 +2298,7 @@ function CalibrationBody({ videoPath }: { videoPath: string | null }) {
       } else {
         cleanupTrackListeners()
         setTrackProgress(null)
-        store.setError(
-          typeof res.error === 'string' ? res.error : JSON.stringify(res.error)
-        )
+        store.setError(res.error.message)
       }
     } catch (err) {
       if (trackListenerGenRef.current !== generation || !isCurrentClip()) return

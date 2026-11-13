@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, type vi } from 'vitest'
+import { toast } from 'sonner'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { VfxVideoProvider } from '@/features/vfx/context/VfxVideoContext'
 import type {
@@ -11,6 +12,10 @@ import type {
 import { useCalibrationStore } from '@/shared/stores/calibrationStore'
 import { useProjectStore } from '@/shared/stores/projectStore'
 import { RightPanel } from './RightPanel'
+
+vi.mock('sonner', () => ({
+  toast: { error: vi.fn(), success: vi.fn(), info: vi.fn(), warning: vi.fn() },
+}))
 
 interface TauriInternals {
   invoke: ReturnType<typeof vi.fn>
@@ -89,6 +94,30 @@ describe('RightPanel camera keyframe list', () => {
       expect(screen.getByText(/Camera keyframes/)).toHaveTextContent('(1)')
     })
     expect(useCalibrationStore.getState().calibrationEpoch).toBe(1)
+  })
+
+  it('says so when a keyframe cannot be deleted', async () => {
+    stored = [keyframe(1000)]
+    tauri().invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'list_calibration_keyframes') return stored
+      if (cmd === 'list_calibration_review_spans') return review
+      if (cmd === 'delete_calibration_keyframe') {
+        throw { type: 'Database', message: 'database is locked' }
+      }
+      return null
+    })
+    render(<RightPanel />)
+    expect(await screen.findByText(/Camera keyframes/)).toHaveTextContent('(1)')
+
+    fireEvent.click(screen.getByTitle('Delete keyframe'))
+
+    await waitFor(() => {
+      expect(toast.error).toHaveBeenCalledWith(
+        'Could not delete the keyframe',
+        { description: 'database is locked' }
+      )
+    })
+    expect(screen.getByText(/Camera keyframes/)).toHaveTextContent('(1)')
   })
 
   it('interleaves review spans with keyframes, seek-only', async () => {

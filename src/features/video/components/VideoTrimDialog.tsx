@@ -20,8 +20,10 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Scissors, Play, Pause, SkipBack, SkipForward } from 'lucide-react'
 import { basename, dirname, extname, join } from '@tauri-apps/api/path'
 import { useTranslation } from 'react-i18next'
+import { useAnnotationStore } from '@/shared/stores/annotationStore'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import { useProjectStore } from '@/shared/stores/projectStore'
+import { useTrackingStore } from '@/shared/stores/trackingStore'
 import { commands } from '@/lib/tauri-bindings'
 import { toast } from 'sonner'
 import { logger } from '@/lib/logger'
@@ -96,6 +98,16 @@ export function VideoTrimDialog({ open, onOpenChange }: VideoTrimDialogProps) {
   const { t } = useTranslation()
   const videoRef = useRef<HTMLVideoElement>(null)
   const currentProject = useProjectStore(state => state.currentProject)
+  // Annotations are frame numbers and tracking sync is an offset on this
+  // video's timeline. A replacement starting at the in point would shift the
+  // video under all of them, and nothing moves them along; a copy is safe.
+  const hasAnnotations = useAnnotationStore(
+    state => state.annotations.length > 0
+  )
+  const hasTracking = useTrackingStore(
+    state => state.hasData || state.syncOffset !== 0 || state.driftRate !== 1
+  )
+  const canOverwrite = !hasAnnotations && !hasTracking
 
   const [inPoint, setInPoint] = useState(0)
   const [outPoint, setOutPoint] = useState(0)
@@ -296,7 +308,8 @@ export function VideoTrimDialog({ open, onOpenChange }: VideoTrimDialogProps) {
           ? fileName.slice(0, -dottedExtension.length)
           : fileName
       const outputExtension = dottedExtension || '.mp4'
-      const suffix = overwriteOriginal ? 'temp' : 'trimmed'
+      const overwrite = overwriteOriginal && canOverwrite
+      const suffix = overwrite ? 'temp' : 'trimmed'
       const outputPath = await join(
         dir,
         `${baseName}_${suffix}_${Date.now()}${outputExtension}`
@@ -310,7 +323,7 @@ export function VideoTrimDialog({ open, onOpenChange }: VideoTrimDialogProps) {
       )
 
       if (result.status === 'ok') {
-        if (overwriteOriginal) {
+        if (overwrite) {
           const replaceResult = await commands.replaceFile(
             outputPath,
             inputPath
@@ -495,20 +508,34 @@ export function VideoTrimDialog({ open, onOpenChange }: VideoTrimDialogProps) {
           </div>
 
           {/* Overwrite option */}
-          <div className="flex items-center space-x-2">
-            <Checkbox
-              id="overwrite"
-              checked={overwriteOriginal}
-              onCheckedChange={checked =>
-                setOverwriteOriginal(checked === true)
-              }
-            />
-            <Label
-              htmlFor="overwrite"
-              className="text-sm text-muted-foreground cursor-pointer"
-            >
-              {t('video.trim.overwrite')}
-            </Label>
+          <div className="space-y-1">
+            <div className="flex items-center space-x-2">
+              <Checkbox
+                id="overwrite"
+                checked={overwriteOriginal && canOverwrite}
+                disabled={!canOverwrite}
+                aria-describedby={
+                  canOverwrite ? undefined : 'overwrite-unavailable'
+                }
+                onCheckedChange={checked =>
+                  setOverwriteOriginal(checked === true)
+                }
+              />
+              <Label
+                htmlFor="overwrite"
+                className="text-sm text-muted-foreground cursor-pointer"
+              >
+                {t('video.trim.overwrite')}
+              </Label>
+            </div>
+            {!canOverwrite && (
+              <p
+                id="overwrite-unavailable"
+                className="text-xs text-muted-foreground"
+              >
+                {t('video.trim.overwriteUnavailable')}
+              </p>
+            )}
           </div>
         </div>
 

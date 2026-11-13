@@ -3,8 +3,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { basename, dirname, extname, join } from '@tauri-apps/api/path'
 
 import { commands, type Project } from '@/lib/tauri-bindings'
+import { useAnnotationStore } from '@/shared/stores/annotationStore'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import { useProjectStore } from '@/shared/stores/projectStore'
+import { useTrackingStore } from '@/shared/stores/trackingStore'
 import { VideoTrimDialog } from './VideoTrimDialog'
 
 const toastMocks = vi.hoisted(() => ({
@@ -37,6 +39,8 @@ describe('VideoTrimDialog', () => {
       projectDir: '/project',
       schemePath: null,
     } as Project)
+    useAnnotationStore.setState({ annotations: [] })
+    useTrackingStore.getState().reset()
     usePlaybackStore.getState().reset()
     usePlaybackStore.getState().setVideoInfo({
       duration: 100,
@@ -140,4 +144,34 @@ describe('VideoTrimDialog', () => {
     expect(usePlaybackStore.getState().videoRevision).toBe(1)
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
+
+  // Annotations are frame numbers and tracking sync is an offset on this
+  // video's timeline; a replacement starting at the in point shifts the video
+  // under all of them by that much.
+  it.each([
+    [
+      'annotations',
+      () =>
+        useAnnotationStore.setState({ annotations: [{ id: 'a' } as never] }),
+    ],
+    ['tracking data', () => useTrackingStore.setState({ hasData: true })],
+    ['a tracking sync', () => useTrackingStore.setState({ syncOffset: 1.2 })],
+  ])(
+    'only saves a copy when the project has %s on this video',
+    async (_, arrange) => {
+      arrange()
+      render(<VideoTrimDialog open onOpenChange={vi.fn()} />)
+
+      const overwrite = await screen.findByRole('checkbox')
+      expect(overwrite).toBeDisabled()
+      expect(screen.getByText(/would no longer line up/)).toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Trim & Save' }))
+      await waitFor(() => expect(commands.trimVideo).toHaveBeenCalledOnce())
+      expect(vi.mocked(commands.trimVideo).mock.calls[0]?.[3]).toMatch(
+        /match_trimmed_/
+      )
+      expect(commands.replaceFile).not.toHaveBeenCalled()
+    }
+  )
 })
