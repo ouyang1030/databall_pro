@@ -118,7 +118,9 @@ Flow:
 Flow:
 
 1. Keydown → lookup `codeWindowStore.shortcuts[key]`
-2. If found → same toggle logic as button click
+2. If found → `triggerCodeButton(button.id)`, the same call a click makes, so a
+   recording started by a key can be ended by a click and the reverse, and the
+   button shows it as recording either way
 3. Toast notification confirms action. Independent-window shortcuts use the same main-window request route as clicks.
 
 ## Code Window Keyboard Controls
