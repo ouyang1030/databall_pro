@@ -39,8 +39,15 @@ um es zu verkürzen. Die linke Kante funktioniert entsprechend; die andere bleib
 Mehr als 12 px von der Linie wegziehen, um die Kante zu lösen, oder **Alt / Option**
 gedrückt halten, um das Einrasten vorübergehend auszusetzen. Loslassen speichert
 einen einzelnen Undo-Schritt; **Esc** bricht ab. Mindestens ein Bild bleibt erhalten.
-Das Verschieben des ganzen Labels, Punktannotationen und das Ziehen während
-der Wiedergabe verwenden kein Einrasten.
+Während der Wiedergabe rastet nichts ein.
+
+Wird die Mitte eines Labels gezogen, verschiebt sich das ganze Label bei gleicher
+Länge. Kommt sein Anfang oder Ende der pausierten roten Linie auf 8 px nahe,
+rastet diese Kante ein und das Label folgt: Ein Label über die Bilder 100–200
+wird zu 260–360, wenn sein Anfang an Bild 260 einrastet, oder zu 160–260, wenn
+sein Ende einrastet. Eine Punktannotation rastet direkt auf dem Bild ein. Eine
+Kante rastet nicht ein, wenn das verschobene Label vor dem ersten Bild beginnen
+oder nach dem letzten enden würde.
 
 Wechselt der Playhead das Bild oder beginnt die Wiedergabe während des Ziehens,
 wird ohne Einrasten weitergearbeitet. Eine neue Ziehbewegung verwendet das neue

@@ -26,6 +26,7 @@ interface TimelineClipProps {
 }
 
 const EDGE_HANDLE_PX = 6
+const SNAPPED_EDGE = 'bg-white shadow-[0_0_4px_white]'
 
 export function TimelineClip({
   annotation,
@@ -200,9 +201,7 @@ export function TimelineClip({
             <div
               className={cn(
                 'absolute left-0 top-0 bottom-0 w-1 bg-white/40 pointer-events-none transition-opacity',
-                drag?.snapped &&
-                  drag.mode === 'resize-left' &&
-                  'bg-white shadow-[0_0_4px_white]',
+                drag?.snapEdge === 'start' && SNAPPED_EDGE,
                 isSelected || hoverMode || drag
                   ? 'opacity-100'
                   : 'opacity-0 group-hover:opacity-100'
@@ -211,9 +210,7 @@ export function TimelineClip({
             <div
               className={cn(
                 'absolute right-0 top-0 bottom-0 w-1 bg-white/40 pointer-events-none transition-opacity',
-                drag?.snapped &&
-                  drag.mode === 'resize-right' &&
-                  'bg-white shadow-[0_0_4px_white]',
+                drag?.snapEdge === 'end' && SNAPPED_EDGE,
                 isSelected || hoverMode || drag
                   ? 'opacity-100'
                   : 'opacity-0 group-hover:opacity-100'
@@ -221,8 +218,17 @@ export function TimelineClip({
             />
           </>
         )}
+        {/* A point annotation sits at its left edge, so that is what snapped. */}
+        {!hasRange && drag?.snapEdge && (
+          <div
+            className={cn(
+              'absolute left-0 top-0 bottom-0 w-1 pointer-events-none',
+              SNAPPED_EDGE
+            )}
+          />
+        )}
       </div>
-      {drag?.snapped &&
+      {drag?.snapEdge &&
         createPortal(
           <div
             role="status"
@@ -236,7 +242,7 @@ export function TimelineClip({
             <div>
               {t('timeline.resize.snapped', {
                 frame:
-                  drag.mode === 'resize-left' ? drag.startFrame : drag.endFrame,
+                  drag.snapEdge === 'start' ? drag.startFrame : drag.endFrame,
               })}
             </div>
             <div className="text-muted-foreground">

@@ -36,12 +36,19 @@ inside it to shorten it. The left edge works the same way; the other edge stays 
 
 Drag more than 12 px away to detach, or hold **Alt / Option** to temporarily
 bypass snapping. Release the pointer to save one undoable change, or press
-**Esc** to cancel. The range keeps at least one frame. Moving the entire tag,
-point annotations and resizing during playback do not snap.
+**Esc** to cancel. The range keeps at least one frame. Dragging during
+playback does not snap.
+
+Drag the middle of a tag to move it without changing its length. When its start
+or end comes within 8 px of the paused playhead, that edge snaps and the whole
+tag follows: a tag spanning frames 100–200 becomes 260–360 when its start snaps
+to frame 260, or 160–260 when its end does. A point annotation snaps onto the
+playhead frame. An edge does not snap if the moved tag would start before the
+first frame or end after the last.
 
 If the playhead changes frames or playback starts during a drag, that gesture
 continues without snapping. Start another drag to use the new paused frame.
-Horizontal scrolling is supported while resizing; changing zoom cancels the
+Horizontal scrolling is supported while dragging; changing zoom cancels the
 unsaved adjustment.
 
 ## Change a label's tag

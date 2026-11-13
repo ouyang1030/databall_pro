@@ -2,14 +2,13 @@ import { useEffect, useRef, useState, type RefObject } from 'react'
 import type { Annotation } from '@/lib/bindings'
 import {
   frameCount,
-  frameOfTime,
   presentationTimeOfFrame,
 } from '@/features/vfx/lib/frameNav'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
 import { useProjectStore } from '@/shared/stores/projectStore'
 import { useAnnotationRetagStore } from '@/shared/stores/annotationRetagStore'
-import { resizeSnap } from '../utils/resizeSnap'
+import { moveSnap, resizeSnap, type SnapEdge } from '../utils/playheadSnap'
 import { toast } from 'sonner'
 import i18n from '@/i18n/config'
 
@@ -23,7 +22,7 @@ interface DragPreview {
   mode: ClipDragMode
   startFrame: number
   endFrame: number | null
-  snapped: boolean
+  snapEdge: SnapEdge | null
   hintX: number
   hintY: number
 }
@@ -91,7 +90,6 @@ export function useClipDrag({
     // duration × average fps and can fall short on variable-rate video.
     const knownFrames = frameCount(playback.frameIndex) ?? playback.totalFrames
     let targetFrame =
-      mode !== 'move' &&
       playback.isVideoLoaded &&
       !playback.isPlaying &&
       playback.currentFrame >= 0 &&
@@ -100,7 +98,7 @@ export function useClipDrag({
         : null
     let position: PointerPosition = event
     let moved = false
-    let snapped = false
+    let snapEdge: SnapEdge | null = null
     const originalStart = annotation.startFrame
     const originalEnd = annotation.endFrame
 
@@ -109,21 +107,25 @@ export function useClipDrag({
       const pixelDelta = contentX(position.clientX) - startX
       moved ||= Math.abs(pixelDelta) > DRAG_THRESHOLD_PX
       const frameIndex = usePlaybackStore.getState().frameIndex
-      const startTime = presentationTimeOfFrame(frameIndex, originalStart)
       const delta = pixelDelta / zoomLevel
       let startFrame = originalStart
       let endFrame = originalEnd
       if (moved) {
         if (mode === 'move') {
-          const time = startTime + delta
-          startFrame = frameOfTime(frameIndex, time)
-          if (originalEnd !== null) {
-            const endTime = presentationTimeOfFrame(frameIndex, originalEnd)
-            endFrame = frameOfTime(
-              frameIndex,
-              time < 0 ? endTime - startTime : endTime + delta
-            )
-          }
+          const next = moveSnap({
+            originalStart,
+            originalEnd,
+            delta,
+            frameIndex,
+            zoomLevel,
+            knownFrames,
+            targetFrame,
+            snapEdge,
+            bypass: position.altKey,
+          })
+          startFrame = next.startFrame
+          endFrame = next.endFrame
+          snapEdge = next.snapEdge
         } else if (originalEnd !== null) {
           const isLeft = mode === 'resize-left'
           const resized = resizeSnap({
@@ -137,10 +139,10 @@ export function useClipDrag({
             minFrame: isLeft ? 0 : originalStart + 1,
             maxFrame: isLeft ? originalEnd - 1 : Infinity,
             targetFrame: originalStart < originalEnd ? targetFrame : null,
-            wasSnapped: snapped,
+            wasSnapped: snapEdge !== null,
             bypass: position.altKey,
           })
-          snapped = resized.snapped
+          snapEdge = resized.snapped ? (isLeft ? 'start' : 'end') : null
           if (isLeft) startFrame = resized.frame
           else endFrame = resized.frame
         }
@@ -151,7 +153,7 @@ export function useClipDrag({
         mode,
         startFrame,
         endFrame,
-        snapped,
+        snapEdge,
         hintX: position.clientX,
         hintY: rect.bottom + 8,
       }
@@ -223,7 +225,7 @@ export function useClipDrag({
       // Keep showing the released range until the store has it. Clearing the
       // preview now would draw the old range for the length of the save.
       release()
-      setDrag({ ...preview, snapped: false })
+      setDrag({ ...preview, snapEdge: null })
       savingRef.current = true
       const settle = (saved: Annotation | null) => {
         savingRef.current = false

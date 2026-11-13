@@ -16,7 +16,7 @@ description: '主窗口与 Code Window 中的所有快捷键。'
 | 重做        | `Cmd+Shift+Z`   | `Ctrl+Shift+Z` | 重做标注操作                    |
 | 标注快捷键  | 自定义字母/数字 | 相同           | 绑定到 Code Window 按钮的快捷键 |
 
-拖动时间线标签边缘时，按住 **Alt / Option** 临时关闭播放头吸附；按 **Esc**
+拖动时间线标签或其边缘时，按住 **Alt / Option** 临时关闭播放头吸附；按 **Esc**
 取消本次未保存的调整。
 
 ## Code Window

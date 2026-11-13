@@ -426,17 +426,28 @@ This preserves scroll position, form state, and resize dimensions.
 ## Timeline edge snapping
 
 `TimelineClip` uses the local `useClipDrag` hook for gesture previews and the
-pure `resizeSnap` helper for frame selection. A completed tag's resize edge
-captures the paused playhead at 8 CSS px and releases beyond 12 CSS px.
-Distance uses the raw endpoint and source PTS geometry; a snap stores the
-playhead ordinal directly. Alt / Option bypasses snapping, Escape cancels, and
-one pointer release submits one update through `annotationStore` and its undo
-history. The clip body and open-ended annotations retain ordinary movement.
+pure `resizeSnap` / `moveSnap` helpers in `playheadSnap.ts` for frame selection.
+A completed tag's resize edge captures the paused playhead at 8 CSS px and
+releases beyond 12 CSS px. Distance uses the raw endpoint and source PTS
+geometry; a snap stores the playhead ordinal directly. Alt / Option bypasses
+snapping, Escape cancels, and one pointer release submits one update through
+`annotationStore` and its undo history.
+
+Moving the clip body measures both edges with the same distances. The edge
+already snapped keeps priority; otherwise the nearer one wins, the start on
+ties, and an open-ended annotation only has its start. The snapped edge takes
+the playhead ordinal. Without a snap only the start goes through `frameOfTime`
+(clamped at frame 0). Either way the end is the start plus the original frame
+span: flooring both edges from seconds used to drop a frame on about 4% of
+drags. On variable-rate video a moved tag therefore keeps its frame count, and
+its width follows the frame density where it lands. An edge is ineligible when the moved range would
+start before frame 0 or end past the known frame count. The preview records
+`snapEdge` (`start` / `end`) for the highlight and the hinted frame.
 The released range stays on screen until that save settles, and a new gesture
 on the same clip waits for it: clearing the preview first would draw the old
 range for the length of the save, and a gesture started meanwhile would begin
 from the range being replaced. The thresholds are `SNAP_CAPTURE_PX` /
-`SNAP_RELEASE_PX` in `resizeSnap.ts` and `DRAG_THRESHOLD_PX` in the hook.
+`SNAP_RELEASE_PX` in `playheadSnap.ts` and `DRAG_THRESHOLD_PX` in the hook.
 
 Only the active gesture subscribes to playback changes and installs keyboard
 and scroll listeners. It prevents the default action of a bare Alt press, which
@@ -448,7 +459,7 @@ viewport ref supplies content coordinates, including scrolling during a drag.
 The localized snap hint is portalled outside clip overflow; geometry transitions
 are disabled during the gesture. Overlapping handles select the nearer endpoint.
 
-Tests live in `utils/resizeSnap.test.ts` and `components/TimelineClip.test.tsx`
+Tests live in `utils/playheadSnap.test.ts` and `components/TimelineClip.test.tsx`
 under `src/features/timeline`, including real annotation-store undo/redo with
 mocked IPC. No new persistent state or backend command is needed.
 

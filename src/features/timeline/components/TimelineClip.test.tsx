@@ -739,24 +739,66 @@ describe('TimelineClip drag interactions', () => {
       )
     })
 
-    it('does not snap when moving the body or a point annotation', async () => {
+    it.each([
+      ['start', 296, 260, 360],
+      ['end', 196, 160, 260],
+    ] as const)(
+      'moves the body until its %s edge lands on the playhead',
+      async (_, to, startFrame, endFrame) => {
+        pauseAt(260)
+        const { clip } = mountSized()
+        down(clip, 140)
+        move(clip, to)
+        expect(clip).toHaveAttribute('title', `(${startFrame}–${endFrame})`)
+        expect(screen.getByRole('status')).toHaveTextContent(
+          'Snapped to frame 260'
+        )
+        await up(clip, to)
+        expect(updateSpy).toHaveBeenCalledExactlyOnceWith(
+          '/tmp/project',
+          expect.objectContaining({ startFrame, endFrame })
+        )
+        expect(screen.queryByRole('status')).not.toBeInTheDocument()
+      }
+    )
+
+    it('moves a point annotation onto the playhead', async () => {
       pauseAt(160)
+      const { clip } = mountSized({ ...baseAnnotation, endFrame: null })
+      down(clip, 105)
+      move(clip, 161)
+      expect(clip).toHaveAttribute('title', '(160)')
+      expect(screen.getByRole('status')).toHaveTextContent(
+        'Snapped to frame 160'
+      )
+      await up(clip, 161)
+      expect(updateSpy).toHaveBeenCalledWith(
+        '/tmp/project',
+        expect.objectContaining({ startFrame: 160, endFrame: null })
+      )
+    })
+
+    it('moves without snapping under Alt or during playback', async () => {
+      pauseAt(260)
       const { clip, unmount } = mountSized()
       down(clip, 140)
-      move(clip, 196)
-      await up(clip, 196)
+      move(clip, 296, true)
+      expect(screen.queryByRole('status')).not.toBeInTheDocument()
+      await up(clip, 296, true)
       expect(updateSpy).toHaveBeenLastCalledWith(
         '/tmp/project',
-        expect.objectContaining({ startFrame: 156, endFrame: 256 })
+        expect.objectContaining({ startFrame: 256, endFrame: 356 })
       )
       unmount()
-      const point = mountSized({ ...baseAnnotation, endFrame: null }).clip
-      down(point, 105)
-      move(point, 161)
-      up(point, 161)
+      usePlaybackStore.setState({ isPlaying: true })
+      const playing = mountSized().clip
+      down(playing, 140)
+      move(playing, 296)
+      expect(screen.queryByRole('status')).not.toBeInTheDocument()
+      await up(playing, 296)
       expect(updateSpy).toHaveBeenLastCalledWith(
         '/tmp/project',
-        expect.objectContaining({ startFrame: 156, endFrame: null })
+        expect.objectContaining({ startFrame: 256, endFrame: 356 })
       )
     })
 

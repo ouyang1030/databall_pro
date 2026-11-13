@@ -16,7 +16,7 @@ description: 'Alle Tastenkürzel im Hauptfenster und im Code Window.'
 | Wiederholen              | `Cmd+Shift+Z`                  | `Ctrl+Shift+Z` | Annotationsaktion wiederholen                 |
 | Annotations-Tastenkürzel | Individueller Buchstabe/Ziffer | Gleich         | An Code-Window-Schaltflächen gebundene Kürzel |
 
-Beim Ziehen einer Annotationskante in der Zeitleiste setzt **Alt / Option**
+Beim Ziehen einer Annotation oder ihrer Kante in der Zeitleiste setzt **Alt / Option**
 das Einrasten am Playhead vorübergehend aus; **Esc** verwirft die Anpassung.
 
 ## Code Window

@@ -16,7 +16,7 @@ description: 'Every shortcut in the main window and the Code Window.'
 | Redo                 | `Cmd+Shift+Z`        | `Ctrl+Shift+Z` | Redo annotation action                 |
 | Annotation shortcuts | Custom letter/number | Same           | Shortcuts bound to Code Window buttons |
 
-While dragging a timeline annotation edge, hold **Alt / Option** to bypass
+While dragging a timeline annotation or its edge, hold **Alt / Option** to bypass
 playhead snapping, or press **Esc** to cancel the unsaved adjustment.
 
 ## Code Window
