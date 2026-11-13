@@ -2,7 +2,6 @@ use crate::error::{AppError, AppResult};
 use crate::utils::path::{validate_parent_path, validate_path};
 use specta::specta;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use super::ffmpeg_encoder::{
     attempt_output_path, offline_encoder_candidates, EncoderCandidate, OfflineEncodeJob,
@@ -64,7 +63,10 @@ pub fn get_ytdlp_path() -> AppResult<PathBuf> {
     } else {
         "yt-dlp"
     };
-    if let Ok(output) = Command::new(probe).arg("--version").output() {
+    if let Ok(output) = crate::utils::process::tied_command(probe)
+        .arg("--version")
+        .output()
+    {
         if output.status.success() {
             log::info!("Found yt-dlp in PATH");
             return Ok(PathBuf::from(probe));
@@ -224,7 +226,7 @@ fn run_trim_attempt(
     duration: f64,
     candidate: &EncoderCandidate,
 ) -> Result<(), String> {
-    let mut command = Command::new(ffmpeg);
+    let mut command = crate::utils::process::tied_command(ffmpeg);
     command
         .args(["-hide_banner", "-nostats", "-y", "-ss"])
         .arg(format!("{start_time:.3}"))
@@ -266,7 +268,7 @@ fn run_trim_attempt(
         }
     }
 
-    let decode = Command::new(ffmpeg)
+    let decode = crate::utils::process::tied_command(ffmpeg)
         .args(["-hide_banner", "-v", "error", "-i"])
         .arg(temp_output)
         .args(["-map", "0:v:0", "-frames:v", "1", "-f", "null", "-"])
@@ -575,7 +577,7 @@ fn merge_video_segments_inner(input_paths: Vec<String>, output_path: String) -> 
     // existing destination.
     let staged_output = crate::utils::fs::temporary_sibling(&output_path);
     let output =
-        Command::new(&ffmpeg)
+        crate::utils::process::tied_command(&ffmpeg)
             .args(["-y", "-f", "concat", "-safe", "0", "-i"])
             .arg(list_path.to_str().ok_or_else(|| {
                 AppError::Internal("Temp file path contains invalid UTF-8".into())

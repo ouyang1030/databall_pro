@@ -4,8 +4,6 @@
 //! source metadata or a fetchable YouTube manifest before the process
 //! lifecycle module constructs FFmpeg commands.
 
-use std::process::Command;
-
 use crate::commands::video::get_ytdlp_path;
 use crate::error::{AppError, AppResult};
 
@@ -114,7 +112,7 @@ pub(super) fn resolve_youtube_url(source_url: &str, referer: Option<&str>) -> Ap
     let watch_url = format!("https://www.youtube.com/watch?v={video_id}");
     log::info!("Resolving YouTube live stream via yt-dlp: {watch_url}");
 
-    let output = Command::new(&ytdlp)
+    let output = crate::utils::process::tied_command(&ytdlp)
         .args([
             "--no-warnings",
             "--no-playlist",

@@ -7,7 +7,7 @@
 use std::collections::BTreeSet;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::OnceLock;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -264,7 +264,7 @@ struct QueryResult {
 }
 
 fn run_query(path: &Path, args: &[&str]) -> Result<QueryResult, String> {
-    let mut child = Command::new(path)
+    let mut child = crate::utils::process::tied_command(path)
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

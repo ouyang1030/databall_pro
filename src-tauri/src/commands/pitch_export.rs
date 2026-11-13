@@ -11,7 +11,7 @@ use crate::commands::video::get_ffmpeg_path;
 use crate::error::{AppError, AppResult};
 use crate::utils::path::{validate_parent_path, validate_path};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, SystemTime};
 use tauri::Manager;
 
@@ -129,7 +129,7 @@ fn encode_pitch_animation_with_candidates(
     for candidate in candidates {
         let attempt = attempt_output_path(output_path, candidate);
         let args = build_pitch_animation_args(frame_pattern, &attempt, fps, frame_count, candidate);
-        let result = Command::new(ffmpeg)
+        let result = crate::utils::process::tied_command(ffmpeg)
             .args(&args)
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
@@ -369,7 +369,7 @@ mod tests {
         };
         let directory = tempfile::tempdir().unwrap();
         let pattern = directory.path().join("frame_%05d.png");
-        let generated = Command::new(&ffmpeg)
+        let generated = std::process::Command::new(&ffmpeg)
             .args([
                 "-y",
                 "-v",

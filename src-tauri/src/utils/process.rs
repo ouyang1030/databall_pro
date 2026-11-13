@@ -72,6 +72,14 @@ pub fn tie_to_host(command: &mut Command) {
     }
 }
 
+/// A [`Command`] already passed through [`tie_to_host`], for the call sites
+/// that build and run one in a single chain.
+pub fn tied_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    let mut command = Command::new(program);
+    tie_to_host(&mut command);
+    command
+}
+
 /// [`tie_to_host`] for Tokio's `Command`, which wraps the std one.
 pub fn tie_to_host_tokio(command: &mut tokio::process::Command) {
     tie_to_host(command.as_std_mut());
