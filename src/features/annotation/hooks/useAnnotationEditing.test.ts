@@ -7,6 +7,7 @@ import { useProjectStore } from '@/shared/stores/projectStore'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
 import { useUndoStore } from '@/shared/stores/undoStore'
+import { toast } from 'sonner'
 
 // Mock toast
 vi.mock('sonner', () => ({
@@ -63,6 +64,40 @@ describe('useAnnotationEditing', () => {
         endFrame: 100,
       })
     )
+  })
+
+  it('does not announce an edit the store could not save', async () => {
+    // The store's actions report failure by value, not by throwing.
+    useAnnotationStore.setState({
+      updateAnnotation: vi.fn().mockResolvedValue(null),
+      deleteAnnotation: vi.fn().mockResolvedValue(false),
+    })
+    renderHook(() => useAnnotationEditing())
+
+    for (const key of ['[', ']', 'Delete']) {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key }))
+      await new Promise(resolve => setTimeout(resolve, 0))
+    }
+
+    expect(toast.success).not.toHaveBeenCalled()
+    // Both range edits say so; the label that is still there speaks for Delete.
+    expect(toast.error).toHaveBeenCalledTimes(2)
+  })
+
+  it('announces an edit that was saved', async () => {
+    useAnnotationStore.setState({
+      updateAnnotation: vi.fn().mockResolvedValue({ id: '123' }),
+      deleteAnnotation: vi.fn().mockResolvedValue(true),
+    })
+    renderHook(() => useAnnotationEditing())
+
+    for (const key of ['[', ']', 'Delete']) {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key }))
+      await new Promise(resolve => setTimeout(resolve, 0))
+    }
+
+    expect(toast.success).toHaveBeenCalledTimes(3)
+    expect(toast.error).not.toHaveBeenCalled()
   })
 
   it('does nothing if no annotation selected', () => {

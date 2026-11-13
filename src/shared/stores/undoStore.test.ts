@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { useUndoStore } from './undoStore'
 import type { Command } from './undoStore'
+import { useProjectStore } from './projectStore'
+import type { Project } from '@/lib/bindings'
 
 describe('undoStore', () => {
   beforeEach(() => {
@@ -112,6 +114,38 @@ describe('undoStore', () => {
     expect(useUndoStore.getState().future).toEqual([])
     expect(useUndoStore.getState().isExecuting).toBe(false)
   })
+  it('does not carry history into another project', async () => {
+    const open = (dir: string) =>
+      useProjectStore
+        .getState()
+        .setCurrentProject({ id: dir, projectDir: dir } as Project)
+    open('/a')
+    const madeInA = createCommand('made-in-a')
+    useUndoStore.getState().pushCommand(madeInA)
+
+    // The same project again (a metadata edit) keeps its history.
+    open('/a')
+    await useUndoStore.getState().undo()
+    expect(madeInA.undo).toHaveBeenCalledTimes(1)
+    await useUndoStore.getState().redo()
+    expect(useUndoStore.getState().past).toEqual([madeInA])
+
+    // In another project the command can only fail; it is dropped unrun.
+    open('/b')
+    await useUndoStore.getState().undo()
+    expect(madeInA.undo).toHaveBeenCalledTimes(1)
+    expect(useUndoStore.getState().past).toEqual([])
+    expect(useUndoStore.getState().canUndo).toBe(false)
+
+    // And a command made in /b is not stacked on top of /a's.
+    open('/a')
+    useUndoStore.getState().pushCommand(madeInA)
+    open('/b')
+    const madeInB = createCommand('made-in-b')
+    useUndoStore.getState().pushCommand(madeInB)
+    expect(useUndoStore.getState().past).toEqual([madeInB])
+  })
+
   it('moves the undone command to future while retaining a concurrently added command', async () => {
     let finish!: () => void
     const command = createCommand('slow')

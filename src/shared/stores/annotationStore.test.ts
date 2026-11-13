@@ -249,6 +249,35 @@ describe('annotationStore', () => {
       '/project/clips/vfr.mp4'
     )
   })
+  it('does not show a clip the database did not record', async () => {
+    useAnnotationStore.setState({
+      annotations: [{ id: 'a', clipPath: null } as Annotation],
+    })
+    vi.mocked(commands.autoClipAnnotation).mockResolvedValue({
+      status: 'ok',
+      data: '/project/clips/a.mp4',
+    })
+    vi.mocked(commands.updateAnnotationClipPath).mockResolvedValue({
+      status: 'error',
+      error: { type: 'Database', message: 'database is locked' },
+    })
+
+    await expect(
+      useAnnotationStore
+        .getState()
+        .generateClipForAnnotation(
+          '/project',
+          '/project/video.mp4',
+          'a',
+          'Attack',
+          1,
+          3
+        )
+    ).rejects.toThrow('database is locked')
+    // Shown now, it would be gone the next time the project is opened.
+    expect(useAnnotationStore.getState().annotations[0]?.clipPath).toBeNull()
+  })
+
   it('returns failure rather than a retained selection when creation fails', async () => {
     useAnnotationStore.setState({
       annotations: [{ id: 'old' } as Annotation],

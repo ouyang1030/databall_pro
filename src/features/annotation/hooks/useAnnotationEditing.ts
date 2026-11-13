@@ -6,7 +6,8 @@ import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import { useProjectStore } from '@/shared/stores/projectStore'
 import { logger } from '@/lib/logger'
-import { toast } from 'sonner' // Assuming sonner is available based on previous context
+import { toast } from 'sonner'
+import i18n from '@/i18n/config'
 
 export function useAnnotationEditing() {
   useEffect(() => {
@@ -120,11 +121,11 @@ export function useAnnotationEditing() {
         // Since we have Undo, we can skip confirm or make it soft.
         // Let's do direct delete with Toast "Deleted (Undo)"
         try {
-          await annotationStore.deleteAnnotation(
+          const deleted = await annotationStore.deleteAnnotation(
             currentProject.projectDir,
             selectedId
           )
-          toast.success('Annotation Deleted')
+          if (deleted) toast.success('Annotation Deleted')
         } catch (err) {
           logger.error('Failed to delete annotation', { error: err })
         }
@@ -137,7 +138,7 @@ export function useAnnotationEditing() {
       if (e.key === '[') {
         e.preventDefault()
         try {
-          await updateAnnotation(currentProject.projectDir, {
+          const saved = await updateAnnotation(currentProject.projectDir, {
             id: selectedId,
             projectId: currentProject.id,
             startFrame: currentFrame,
@@ -145,7 +146,8 @@ export function useAnnotationEditing() {
             label: null,
             notes: null,
           })
-          toast.success(`Set Start Frame: ${currentFrame}`)
+          if (saved) toast.success(`Set Start Frame: ${currentFrame}`)
+          else toast.error(i18n.t('timeline.resize.saveFailed'))
         } catch (err) {
           logger.error('Failed to set start frame', { error: err })
         }
@@ -155,7 +157,7 @@ export function useAnnotationEditing() {
       if (e.key === ']') {
         e.preventDefault()
         try {
-          await updateAnnotation(currentProject.projectDir, {
+          const saved = await updateAnnotation(currentProject.projectDir, {
             id: selectedId,
             projectId: currentProject.id,
             startFrame: null,
@@ -163,7 +165,8 @@ export function useAnnotationEditing() {
             label: null,
             notes: null,
           })
-          toast.success(`Set End Frame: ${currentFrame}`)
+          if (saved) toast.success(`Set End Frame: ${currentFrame}`)
+          else toast.error(i18n.t('timeline.resize.saveFailed'))
         } catch (err) {
           logger.error('Failed to set end frame', { error: err })
         }

@@ -494,11 +494,15 @@ export const useAnnotationStore = create<AnnotationState & AnnotationActions>()(
             const clipPath = result.data
 
             // Update annotation with clip path
-            await commands.updateAnnotationClipPath(
+            const saved = await commands.updateAnnotationClipPath(
               projectPath,
               annotationId,
               clipPath
             )
+            if (saved.status === 'error') {
+              logger.error('Failed to save clip path', { error: saved.error })
+              throw new Error(saved.error.message)
+            }
 
             // Update local state
             mutationRevision++
