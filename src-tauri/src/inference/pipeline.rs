@@ -42,6 +42,8 @@ const SANITY_MIN_MEAN_CONF: f64 = 0.4;
 pub struct NativeTrackingRequest {
     pub job_id: String,
     pub video_path: PathBuf,
+    /// The open project, whose `proxies/` folder holds the clip's proxy.
+    pub project_dir: PathBuf,
     pub calibration: Calibration,
     pub frame_skip: u32,
     /// Highest track id this clip has ever been given, so a re-run mints new
@@ -130,7 +132,7 @@ fn run_inner(
     // Decode the ~1080p proxy when available (≈4× cheaper than 4K); the
     // override keeps detection boxes in source-pixel space.
     let (decode_path, source_override) =
-        super::video::resolve_decode_source(ffmpeg, &request.video_path);
+        super::video::resolve_decode_source(ffmpeg, &request.project_dir, &request.video_path);
     let stream_open_started = profile.then(Instant::now);
     let stream = FrameStream::open(
         ffmpeg,

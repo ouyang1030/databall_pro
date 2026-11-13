@@ -628,6 +628,8 @@ where
 pub struct FieldTrackJob {
     pub job_id: String,
     pub video_path: std::path::PathBuf,
+    /// The open project, whose `proxies/` folder holds the clip's proxy.
+    pub project_dir: std::path::PathBuf,
     pub frame_step: u32,
 }
 
@@ -672,7 +674,7 @@ fn run_field_tracking_inner(
     // Decode the ~1080p proxy when available (≈4× cheaper than 4K); the
     // override keeps emitted corner pixels in source-pixel space.
     let (decode_path, source_override) =
-        super::super::video::resolve_decode_source(ffmpeg, &job.video_path);
+        super::super::video::resolve_decode_source(ffmpeg, &job.project_dir, &job.video_path);
     let stream = FrameStream::open(
         ffmpeg,
         &decode_path,
@@ -1254,8 +1256,11 @@ mod tests {
         let Some((clip, ffmpeg)) = probe_inputs() else {
             return;
         };
-        let (decode_path, source_override) =
-            super::super::super::video::resolve_decode_source(&ffmpeg, &clip);
+        let (decode_path, source_override) = super::super::super::video::resolve_decode_source(
+            &ffmpeg,
+            super::super::super::video::project_of_clips_folder(&clip),
+            &clip,
+        );
         let stream = FrameStream::open(
             &ffmpeg,
             &decode_path,
@@ -1298,6 +1303,7 @@ mod tests {
             .join("resources/models/pitch_keypoints.onnx");
         let job = FieldTrackJob {
             job_id: "probe".into(),
+            project_dir: super::super::super::video::project_of_clips_folder(&clip).into(),
             video_path: clip,
             frame_step: 3,
         };
@@ -1362,8 +1368,11 @@ mod tests {
         let model = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("resources/models/pitch_keypoints.onnx");
         let model = PitchKeypointModel::new(load_model_cached(&model).expect("model"));
-        let (decode_path, source_override) =
-            super::super::super::video::resolve_decode_source(&ffmpeg, &clip);
+        let (decode_path, source_override) = super::super::super::video::resolve_decode_source(
+            &ffmpeg,
+            super::super::super::video::project_of_clips_folder(&clip),
+            &clip,
+        );
         let stream = FrameStream::open(
             &ffmpeg,
             &decode_path,

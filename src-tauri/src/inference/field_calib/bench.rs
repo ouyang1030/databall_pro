@@ -167,7 +167,11 @@ fn run_auto_map(
     model: &PitchKeypointModel,
     policy: &CalibrationPolicy,
 ) -> Clip {
-    let (decode, source_override) = resolve_decode_source(ffmpeg, clip);
+    let (decode, source_override) = resolve_decode_source(
+        ffmpeg,
+        super::super::video::project_of_clips_folder(clip),
+        clip,
+    );
     let stream = FrameStream::open(
         ffmpeg,
         &decode,

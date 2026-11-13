@@ -3154,6 +3154,11 @@ pub async fn start_field_tracking(
     let job = crate::inference::field_calib::track::FieldTrackJob {
         job_id: job_id.clone(),
         video_path,
+        project_dir: guards
+            .sqlite_path
+            .parent()
+            .map(std::path::Path::to_path_buf)
+            .unwrap_or_default(),
         frame_step: frame_step.unwrap_or(AUTO_MAP_FRAME_STEP).max(1),
     };
     let keypoint_model = resolve_pitch_model_path(&app);

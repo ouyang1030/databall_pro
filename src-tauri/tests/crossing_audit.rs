@@ -120,6 +120,13 @@ fn crossings_on_a_real_clip() {
         track_id_base: 0,
         job_id: "crossing-audit".into(),
         video_path: PathBuf::from(&clip),
+        // A probe clip sits in `<project>/clips/`; its proxy, if any, is in
+        // that project's `proxies/`.
+        project_dir: std::path::Path::new(&clip)
+            .parent()
+            .and_then(std::path::Path::parent)
+            .map(std::path::Path::to_path_buf)
+            .unwrap_or_default(),
         calibration: Calibration {
             points_pixel: quad,
             homography: solve_homography(quad, FIFA_FIELD_CORNERS).unwrap(),

@@ -225,6 +225,10 @@ async fn start_next_ai_tracking_job(app: AppHandle) -> AppResult<Option<String>>
     let request = crate::inference::pipeline::NativeTrackingRequest {
         job_id: active.job_id.clone(),
         video_path: std::path::PathBuf::from(&active.video_path),
+        project_dir: std::path::Path::new(&active.database_path)
+            .parent()
+            .map(std::path::Path::to_path_buf)
+            .unwrap_or_default(),
         calibration: crate::inference::detector::Calibration::from_payload(&setup.calibration),
         frame_skip: active.frame_skip.max(1),
         track_id_base: setup.track_id_base,

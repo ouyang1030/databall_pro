@@ -401,6 +401,10 @@ mod tests {
             &FieldTrackJob {
                 job_id: "review-probe".into(),
                 video_path: clip.clone().into(),
+                project_dir: crate::inference::video::project_of_clips_folder(
+                    std::path::Path::new(&clip),
+                )
+                .into(),
                 frame_step: 3,
             },
             Some(&model),
@@ -459,7 +463,11 @@ mod tests {
         use crate::inference::video::{resolve_decode_source, FrameStream, DEFAULT_TARGET_MAX_DIM};
         let poses = poses.into_inner().unwrap();
         let clip_path = std::path::PathBuf::from(&clip);
-        let (decode, over) = resolve_decode_source(&ffmpeg, &clip_path);
+        let (decode, over) = resolve_decode_source(
+            &ffmpeg,
+            crate::inference::video::project_of_clips_folder(&clip_path),
+            &clip_path,
+        );
         let stream = FrameStream::open(&ffmpeg, &decode, 3, DEFAULT_TARGET_MAX_DIM, over).unwrap();
         let name = clip_path.file_stem().unwrap().to_string_lossy().to_string();
         let mut wanted: Vec<i64> = report.spans.iter().map(|s| s.seek_ms).collect();

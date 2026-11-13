@@ -39,7 +39,7 @@ pub struct VideoProbe {
 /// metadata. (ffprobe isn't bundled with the app; ffmpeg prints the same
 /// stream line.)
 pub fn probe(ffmpeg: &Path, video_path: &Path) -> InferenceResult<VideoProbe> {
-    let output = Command::new(ffmpeg)
+    let output = crate::utils::process::tied_command(ffmpeg)
         .args(["-hide_banner", "-i"])
         .arg(video_path)
         .stdin(Stdio::null())
@@ -128,31 +128,42 @@ fn parse_probe(ffmpeg_stderr: &str) -> Option<VideoProbe> {
 }
 
 /// Pick the cheapest decode source for an inference pass: the clip's playback
-/// **proxy** (`<projectDir>/proxies/<stem>.proxy.mp4`) when a fresh one exists,
+/// **proxy** (`<project_dir>/proxies/<stem>.proxy.mp4`) when a fresh one exists,
 /// else the original. Returns `(decode_path, source_override)` where
 /// `source_override` is `Some(original_dims)` only when decoding a proxy — that
 /// keeps [`FrameStream`] outputs in source-pixel space. Decoding a ~1080p proxy
 /// instead of 4K is the dominant per-frame cost for tracking + calibration.
+///
+/// `project_dir` is the project the editor has open, which is where it builds
+/// proxies — not something to read off the clip's path: a clip from a custom
+/// folder has its proxy in the project too, and deriving the project as "two
+/// parents up" sent those clips back to full-resolution decode.
 pub fn resolve_decode_source(
     ffmpeg: &Path,
+    project_dir: &Path,
     clip_path: &Path,
 ) -> (std::path::PathBuf, Option<(usize, usize)>) {
     let source_dims = probe(ffmpeg, clip_path).ok().map(|p| (p.width, p.height));
-    // Clips live under `<projectDir>/clips/`, so the project directory is two
-    // parents up. The path and the freshness rule come from `commands::proxy`,
-    // which owns them — this module used to carry its own copy of both, and a
-    // divergence would silently drop the pipeline back to full-resolution
-    // decode rather than raising anything.
-    let proxy = clip_path
-        .parent()
-        .and_then(|clips| clips.parent())
-        .map(|project_dir| crate::commands::proxy::proxy_path_for(project_dir, clip_path));
-    match (source_dims, proxy) {
-        (Some(dims), Some(px)) if crate::commands::proxy::proxy_is_fresh(&px, clip_path) => {
-            (px, Some(dims))
+    // The path and the freshness rule come from `commands::proxy`, which owns
+    // them — this module used to carry its own copy of both, and a divergence
+    // would silently drop the pipeline back to full-resolution decode rather
+    // than raising anything.
+    let proxy = crate::commands::proxy::proxy_path_for(project_dir, clip_path);
+    match source_dims {
+        Some(dims) if crate::commands::proxy::proxy_is_fresh(&proxy, clip_path) => {
+            (proxy, Some(dims))
         }
         _ => (clip_path.to_path_buf(), None),
     }
+}
+
+/// The project a probe clip from `<project>/clips/` belongs to — for the
+/// measurement tests that take a bare clip path.
+#[cfg(test)]
+pub(crate) fn project_of_clips_folder(clip: &Path) -> &Path {
+    clip.parent()
+        .and_then(Path::parent)
+        .unwrap_or_else(|| Path::new("."))
 }
 
 // ─── Streaming decoder (phase 2) ────────────────────────────────────────────
@@ -243,7 +254,11 @@ impl FrameStream {
         }
         filters.push("showinfo".into());
 
-        let mut child = Command::new(ffmpeg)
+        let mut command = Command::new(ffmpeg);
+        // Console hiding only: the stream is read long after this call, and
+        // Linux ties `tie_to_host`'s death signal to the spawning thread.
+        crate::utils::process::hide_console(&mut command);
+        let mut child = command
             .arg("-hide_banner")
             .arg("-nostats")
             // showinfo logs at info level; the stderr thread filters the rest.
@@ -473,9 +488,40 @@ mod tests {
 
         // No ffmpeg probe will succeed on this, so the source dims are unknown
         // and the original is used — the same answer a missing proxy gives.
-        let (source, dims) = resolve_decode_source(Path::new("/nonexistent/ffmpeg"), &clip);
+        let (source, dims) =
+            resolve_decode_source(Path::new("/nonexistent/ffmpeg"), dir.path(), &clip);
         assert_eq!(source, clip);
         assert_eq!(dims, None);
+    }
+
+    /// The editor builds a clip's proxy under the project it has open, wherever
+    /// the clip itself lives — a custom clips folder included.
+    #[test]
+    fn a_clip_outside_the_projects_clips_folder_still_decodes_its_proxy() {
+        let Ok(ffmpeg) = crate::commands::video::get_ffmpeg_path() else {
+            return;
+        };
+        let dir = tempfile::tempdir().expect("tempdir");
+        let elsewhere = dir.path().join("camera-a");
+        let project = dir.path().join("project");
+        std::fs::create_dir_all(&elsewhere).expect("clip dir");
+        std::fs::create_dir_all(project.join("proxies")).expect("proxies dir");
+        let clip = elsewhere.join("match.mp4");
+        let made = Command::new(&ffmpeg)
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+            .arg("testsrc2=size=320x180:rate=25:duration=0.2")
+            .args(["-c:v", "libx264", "-pix_fmt", "yuv420p"])
+            .arg(&clip)
+            .status();
+        if !made.is_ok_and(|status| status.success()) {
+            return;
+        }
+        let proxy = crate::commands::proxy::proxy_path_for(&project, &clip);
+        std::fs::copy(&clip, &proxy).expect("proxy");
+
+        let (source, dims) = resolve_decode_source(&ffmpeg, &project, &clip);
+        assert_eq!(source, proxy);
+        assert_eq!(dims, Some((320, 180)));
     }
 
     const TYPICAL_STDERR: &str = "\
