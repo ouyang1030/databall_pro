@@ -14,6 +14,11 @@ import {
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useTranslation } from 'react-i18next'
+import {
+  formatDriftRate,
+  parseDriftRate,
+  roundDriftRate,
+} from '@/features/sync/utils/drift'
 
 const SyncInspector = () => {
   const syncOffset = useTrackingStore(state => state.syncOffset)
@@ -73,6 +78,7 @@ export function SyncControls({ className }: { className?: string }) {
 
   // Local state for input editing to avoid jitter
   const [offsetInput, setOffsetInput] = useState(relativeOffset.toFixed(3))
+  const [editingDrift, setEditingDrift] = useState(false)
 
   useEffect(() => {
     setOffsetInput(relativeOffset.toFixed(3))
@@ -169,23 +175,45 @@ export function SyncControls({ className }: { className?: string }) {
           variant="outline"
           size="icon"
           className="h-5 w-5"
-          onClick={() =>
-            setDriftRate(parseFloat((driftRate - 0.001).toFixed(3)))
-          }
+          onClick={() => setDriftRate(roundDriftRate(driftRate - 0.001))}
           title="-0.001"
         >
           <span className="text-[10px]">-</span>
         </Button>
-        <span className="font-mono text-foreground min-w-12 text-center">
-          {driftRate.toFixed(3)}
-        </span>
+        {editingDrift ? (
+          <Input
+            autoFocus
+            defaultValue={String(roundDriftRate(driftRate))}
+            onFocus={e => e.currentTarget.select()}
+            onKeyDown={e => {
+              if (e.key === 'Enter') e.currentTarget.blur()
+              else if (e.key === 'Escape') {
+                // An empty value parses to null, so the blur below keeps the rate.
+                e.currentTarget.value = ''
+                e.currentTarget.blur()
+              }
+            }}
+            onBlur={e => {
+              const rate = parseDriftRate(e.currentTarget.value)
+              if (rate !== null) setDriftRate(rate)
+              setEditingDrift(false)
+            }}
+            className="h-6 w-20 px-1 text-center font-mono text-xs bg-workspace border-divider-strong"
+          />
+        ) : (
+          <button
+            type="button"
+            className="min-w-20 rounded px-1 text-center font-mono text-foreground hover:bg-muted"
+            onClick={() => setEditingDrift(true)}
+          >
+            {formatDriftRate(driftRate)}
+          </button>
+        )}
         <Button
           variant="outline"
           size="icon"
           className="h-5 w-5"
-          onClick={() =>
-            setDriftRate(parseFloat((driftRate + 0.001).toFixed(3)))
-          }
+          onClick={() => setDriftRate(roundDriftRate(driftRate + 0.001))}
           title="+0.001"
         >
           <span className="text-[10px]">+</span>
