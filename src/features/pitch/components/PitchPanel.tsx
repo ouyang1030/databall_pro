@@ -107,16 +107,18 @@ function groupIdentityCandidates(candidates: ProviderIdentityCandidate[]) {
 /** Assumed clip length when the <video> element reports none yet. */
 const DEFAULT_EXPORT_DURATION_SEC = 60
 
+interface VideoTimeline {
+  currentTime: number
+  maxDuration: number
+  wasPlaying: boolean
+}
+
 /**
  * Reads the playhead straight off the DOM, because the pitch overlay is driven
  * imperatively from the same element rather than from playback store state.
  * Call this from an event handler — never while rendering.
  */
-function readVideoTimeline(): {
-  currentTime: number
-  maxDuration: number
-  wasPlaying: boolean
-} {
+function readVideoTimeline(): VideoTimeline {
   const video = document.querySelector('video')
   return {
     currentTime: video?.currentTime ?? 0,
@@ -479,7 +481,7 @@ export function PitchPanel() {
   // Snapshot of the playhead taken when the dialog opens. Reading the <video>
   // element while rendering would be an impure render, and the memoized result
   // could go stale; the dialog only ever needs the instant it was opened at.
-  const [exportDialogVideo, setExportDialogVideo] = useState({
+  const [exportDialogVideo, setExportDialogVideo] = useState<VideoTimeline>({
     currentTime: 0,
     maxDuration: DEFAULT_EXPORT_DURATION_SEC,
     wasPlaying: false,
@@ -490,12 +492,14 @@ export function PitchPanel() {
   const animationExportAbortRef = useRef<AbortController | null>(null)
 
   const openAnimationExportDialog = () => {
-    // Pause first, then snapshot. The dialog shows the clip range it is about
-    // to export ("12–18 s"); leaving the video running meant the playhead kept
-    // moving behind the dialog and the export — which used to re-read it —
-    // wrote a different range than the one on screen.
+    // Snapshot, then pause. The dialog shows the clip range it is about to
+    // export ("12–18 s"); leaving the video running meant the playhead kept
+    // moving behind the dialog and the export wrote a different range than
+    // the one on screen. Pausing before the snapshot recorded every opening
+    // as "not playing", so closing the dialog never resumed playback.
+    const timeline = readVideoTimeline()
     document.querySelector('video')?.pause()
-    setExportDialogVideo(readVideoTimeline())
+    setExportDialogVideo(timeline)
     setExportDialogOpen(true)
   }
 
@@ -537,24 +541,31 @@ export function PitchPanel() {
     }
   }
 
-  const handleExportAnimation = async ({
-    beforeSec: bSec,
-    afterSec: aSec,
-    fps: exportFps,
-  }: {
-    beforeSec: number
-    afterSec: number
-    fps: number
-  }): Promise<boolean> => {
+  const handleExportAnimation = async (
+    {
+      beforeSec: bSec,
+      afterSec: aSec,
+      fps: exportFps,
+    }: {
+      beforeSec: number
+      afterSec: number
+      fps: number
+    },
+    // Each entry point passes the playhead it captured: the dialog its
+    // open-time snapshot, the quick export the instant of the click. A shared
+    // snapshot left the quick export on whatever frame the dialog last saw —
+    // or on 0 s if it had never been opened.
+    { currentTime, maxDuration }: VideoTimeline,
+    // Restart playback once the export settles. The dialog passes false: it
+    // stays open after a failed or cancelled export, and resumes playback
+    // itself when it closes.
+    resumeVideo: boolean
+  ): Promise<boolean> => {
     if (!pitchCanvasRef.current || animationExportInFlightRef.current) {
       return false
     }
     animationExportInFlightRef.current = true
     const video = document.querySelector('video')
-    // The range the dialog showed, not wherever the playhead is now — the two
-    // used to diverge whenever the dialog was opened during playback.
-    const { currentTime, maxDuration, wasPlaying } = exportDialogVideo
-    const shouldResumeVideo = wasPlaying
     const defaultFilename = `pitch-animation-${Math.round(currentTime)}s.mp4`
     const abortController = new AbortController()
     animationExportAbortRef.current = abortController
@@ -698,7 +709,7 @@ export function PitchPanel() {
         })
       }
       setAnimationExportProgress(null)
-      if (shouldResumeVideo && video) {
+      if (resumeVideo && video) {
         void video.play().catch(error => {
           logger.warn('Failed to resume video after pitch animation export', {
             error,
@@ -716,11 +727,14 @@ export function PitchPanel() {
       afterSec: aSec,
       fps: exportFps,
     } = usePitchExportStore.getState()
-    await handleExportAnimation({
-      beforeSec: bSec,
-      afterSec: aSec,
-      fps: exportFps,
-    })
+    // Read at the click; handleExportAnimation pauses before its first await,
+    // so the range written is the one under the playhead right now.
+    const timeline = readVideoTimeline()
+    await handleExportAnimation(
+      { beforeSec: bSec, afterSec: aSec, fps: exportFps },
+      timeline,
+      timeline.wasPlaying
+    )
   }
 
   // ── Pitch content
@@ -1246,7 +1260,9 @@ export function PitchPanel() {
         currentTime={exportDialogVideo.currentTime}
         maxDuration={exportDialogVideo.maxDuration}
         progress={animationExportProgress}
-        onExport={handleExportAnimation}
+        onExport={options =>
+          handleExportAnimation(options, exportDialogVideo, false)
+        }
         onCancel={cancelAnimationExport}
       />
     </>

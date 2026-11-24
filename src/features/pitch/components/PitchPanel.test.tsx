@@ -1,15 +1,36 @@
 import { act, fireEvent, render, screen, waitFor } from '@/test/test-utils'
 import { listen } from '@tauri-apps/api/event'
+import { save } from '@tauri-apps/plugin-dialog'
+import type { Ref } from 'react'
 import { commands, type AppPreferences } from '@/lib/tauri-bindings'
 import { useTrackingStore } from '@/shared/stores/trackingStore'
 import { useUIStore } from '@/shared/stores/uiStore'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PitchPanel } from './PitchPanel'
 
-vi.mock('./PitchCanvas', () => ({
-  PitchCanvas: ({ appearance }: { appearance: string }) => (
-    <div data-testid="pitch-canvas" data-appearance={appearance} />
-  ),
+vi.mock('./PitchCanvas', async () => {
+  const { useImperativeHandle } = await import('react')
+  return {
+    PitchCanvas: ({
+      appearance,
+      ref,
+    }: {
+      appearance: string
+      ref?: Ref<unknown>
+    }) => {
+      useImperativeHandle(ref, () => ({
+        renderFrameAtTime: vi.fn(),
+        restoreLiveFrame: vi.fn(),
+        copyImage: vi.fn(),
+      }))
+      return <div data-testid="pitch-canvas" data-appearance={appearance} />
+    },
+  }
+})
+
+vi.mock('@tauri-apps/plugin-dialog', () => ({
+  open: vi.fn(),
+  save: vi.fn(),
 }))
 
 vi.mock('@/features/sync/components/SyncControls', () => ({
@@ -114,6 +135,122 @@ describe('PitchPanel appearance control', () => {
         'schematic'
       )
     })
+  })
+})
+
+describe('PitchPanel animation export', () => {
+  let video: HTMLVideoElement
+  let playing: boolean
+
+  beforeEach(() => {
+    vi.mocked(commands.loadPreferences).mockResolvedValue({
+      status: 'ok',
+      data: persisted,
+    })
+    useTrackingStore.getState().reset()
+    useTrackingStore.setState({
+      hasImportedTrackingData: true,
+      importTrackingData: originalImportTrackingData,
+    })
+    useUIStore.setState({ codeWindowEmbedded: false })
+    // Cancel at the save dialog: the default filename already carries the
+    // playhead the export would render around.
+    vi.mocked(save).mockReset().mockResolvedValue(null)
+
+    playing = false
+    video = document.createElement('video')
+    Object.defineProperty(video, 'duration', { value: 120 })
+    Object.defineProperty(video, 'paused', { get: () => !playing })
+    video.pause = vi.fn(() => {
+      playing = false
+    })
+    video.play = vi.fn(() => {
+      playing = true
+      return Promise.resolve()
+    })
+    document.body.appendChild(video)
+  })
+
+  afterEach(() => {
+    video.remove()
+  })
+
+  function seekTo(seconds: number) {
+    Object.defineProperty(video, 'currentTime', {
+      value: seconds,
+      configurable: true,
+    })
+  }
+
+  async function chooseMenuItem(name: RegExp) {
+    fireEvent.contextMenu(screen.getByTestId('pitch-canvas'))
+    fireEvent.click(await screen.findByRole('menuitem', { name }))
+  }
+
+  const quickExport = () => chooseMenuItem(/Quick Export Animation/i)
+
+  it('exports around the playhead at the click, not a stale dialog snapshot', async () => {
+    render(<PitchPanel />)
+
+    // Never opened the settings dialog: used to export around 0 s.
+    seekTo(30)
+    await quickExport()
+    await waitFor(() => {
+      expect(save).toHaveBeenLastCalledWith(
+        expect.objectContaining({ defaultPath: 'pitch-animation-30s.mp4' })
+      )
+    })
+
+    // Moved to another frame: used to repeat the previous range.
+    seekTo(75)
+    await quickExport()
+    await waitFor(() => {
+      expect(save).toHaveBeenLastCalledWith(
+        expect.objectContaining({ defaultPath: 'pitch-animation-75s.mp4' })
+      )
+    })
+  })
+
+  it('keeps the video paused behind the dialog and resumes it on close', async () => {
+    render(<PitchPanel />)
+    seekTo(40)
+    playing = true
+
+    await chooseMenuItem(/Animation Export Settings/i)
+    await screen.findByRole('dialog', { name: /Export Pitch Animation/i })
+    expect(video.pause).toHaveBeenCalled()
+
+    // A cancelled save leaves the dialog open, so playback must not restart.
+    fireEvent.click(screen.getByRole('button', { name: /Save File/i }))
+    await waitFor(() => {
+      expect(save).toHaveBeenCalledWith(
+        expect.objectContaining({ defaultPath: 'pitch-animation-40s.mp4' })
+      )
+    })
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: /Save File/i })
+      ).not.toBeDisabled()
+    })
+    expect(video.play).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    })
+    expect(video.play).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves a paused video paused when the dialog closes', async () => {
+    render(<PitchPanel />)
+    seekTo(40)
+
+    await chooseMenuItem(/Animation Export Settings/i)
+    fireEvent.click(await screen.findByRole('button', { name: 'Close' }))
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    })
+    expect(video.play).not.toHaveBeenCalled()
   })
 })
 
