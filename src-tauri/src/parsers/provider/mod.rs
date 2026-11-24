@@ -34,7 +34,10 @@ use identity::*;
 use tgv::*;
 use tracab::*;
 
-pub use archive::archive_provider_bundle;
+pub use archive::{
+    archive_provider_bundle, hash_provider_bundle, is_valid_zip_archive,
+    provider_bundle_fingerprint, provider_bundle_shape, zip_entry_count, ProviderSourceFingerprint,
+};
 pub use detect::detect_provider_bundle;
 pub use identity::{
     apply_provider_identity_resolutions, merge_provider_game_identities,

@@ -6,6 +6,107 @@
 
 use super::*;
 
+/// Canonical identity of a bundle's source bytes: sorted `(name, size_bytes, sha256)`
+/// entries, independent of the order the files were selected.
+pub type ProviderSourceFingerprint = Vec<(String, u64, String)>;
+
+fn build_manifest_json(kind: ProviderBundleKind, files: Vec<Value>) -> String {
+    json!({
+        "format": kind.as_str(),
+        "adapter": kind.as_str(),
+        "parser_version": 1,
+        "normalization_ruleset": "databallpro",
+        "files": files,
+    })
+    .to_string()
+}
+
+fn source_name(source: &Path) -> AppResult<String> {
+    Ok(source
+        .file_name()
+        .ok_or_else(|| AppError::Validation("Provider source has no file name".to_string()))?
+        .to_string_lossy()
+        .into_owned())
+}
+
+fn manifest_file_entry(source: &Path, size_bytes: u64, hash: String) -> AppResult<Value> {
+    let name = source_name(source)?;
+    let encoding = source_encoding(source)?;
+    Ok(json!({
+        "name": name,
+        "size_bytes": size_bytes,
+        "sha256": hash,
+        "encoding": encoding,
+    }))
+}
+
+/// Sorted `(name, size_bytes)` of a bundle's files, from file-system metadata
+/// alone. Bundles of different shape cannot share a fingerprint, so reading and
+/// hashing the files to look for a reusable archive only pays off when a stored
+/// manifest has this shape.
+pub fn provider_bundle_shape(bundle: &DetectedProviderBundle) -> AppResult<Vec<(String, u64)>> {
+    let mut shape = bundle
+        .files
+        .iter()
+        .map(|source| -> AppResult<(String, u64)> {
+            Ok((source_name(source)?, fs::metadata(source)?.len()))
+        })
+        .collect::<AppResult<Vec<_>>>()?;
+    shape.sort();
+    Ok(shape)
+}
+
+/// Compute the manifest (sizes, encodings, SHA-256 digests) without creating a zip.
+/// Used before archiving so a re-import of identical source files can reuse an
+/// existing archive instead of compressing another copy.
+pub fn hash_provider_bundle(bundle: &DetectedProviderBundle) -> AppResult<String> {
+    let mut manifest = Vec::with_capacity(bundle.files.len());
+    for source in &bundle.files {
+        let mut source_file = HashingReader::new(File::open(source)?);
+        std::io::copy(&mut source_file, &mut std::io::sink())?;
+        let (size_bytes, hash) = source_file.finish();
+        manifest.push(manifest_file_entry(source, size_bytes, hash)?);
+    }
+    Ok(build_manifest_json(bundle.kind, manifest))
+}
+
+/// Extract a sorted `(name, size_bytes, sha256)` fingerprint from a stored
+/// `provider_datasets.manifest_json`. Returns `None` for empty or malformed
+/// manifests so they never falsely match a real bundle.
+pub fn provider_bundle_fingerprint(manifest_json: &str) -> Option<ProviderSourceFingerprint> {
+    let parsed: Value = serde_json::from_str(manifest_json).ok()?;
+    let files = parsed.get("files")?.as_array()?;
+    if files.is_empty() {
+        return None;
+    }
+    let mut entries = Vec::with_capacity(files.len());
+    for file in files {
+        let name = file.get("name")?.as_str()?;
+        let size_bytes = file.get("size_bytes")?.as_u64()?;
+        let sha256 = file.get("sha256")?.as_str()?;
+        if name.is_empty() || sha256.is_empty() {
+            return None;
+        }
+        entries.push((name.to_string(), size_bytes, sha256.to_string()));
+    }
+    entries.sort();
+    Some(entries)
+}
+
+/// Entries listed by the central directory of the zip at `path`, or `None`
+/// when it is missing or unreadable — a truncated file from an interrupted
+/// write has no intact central directory.
+pub fn zip_entry_count(path: &Path) -> Option<usize> {
+    let archive = zip::ZipArchive::new(File::open(path).ok()?).ok()?;
+    Some(archive.len())
+}
+
+/// True when `path` is a readable zip listing `expected_files` entries, so a
+/// truncated file from an interrupted write is never reused.
+pub fn is_valid_zip_archive(path: &Path, expected_files: usize) -> bool {
+    zip_entry_count(path) == Some(expected_files)
+}
+
 pub fn archive_provider_bundle(
     bundle: &DetectedProviderBundle,
     archive_path: &Path,
@@ -16,13 +117,9 @@ pub fn archive_provider_bundle(
     let file = File::create(archive_path)?;
     let mut zip = zip::ZipWriter::new(file);
     let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-    let mut manifest = Vec::new();
+    let mut manifest = Vec::with_capacity(bundle.files.len());
     for source in &bundle.files {
-        let name = source
-            .file_name()
-            .ok_or_else(|| AppError::Validation("Provider source has no file name".to_string()))?
-            .to_string_lossy()
-            .into_owned();
+        let name = source_name(source)?;
         let encoding = source_encoding(source)?;
         zip.start_file(&name, options)
             .map_err(|e| AppError::Io(e.to_string()))?;
@@ -37,14 +134,7 @@ pub fn archive_provider_bundle(
         }));
     }
     zip.finish().map_err(|e| AppError::Io(e.to_string()))?;
-    Ok(json!({
-        "format": bundle.kind.as_str(),
-        "adapter": bundle.kind.as_str(),
-        "parser_version": 1,
-        "normalization_ruleset": "databallpro",
-        "files": manifest,
-    })
-    .to_string())
+    Ok(build_manifest_json(bundle.kind, manifest))
 }
 
 pub(super) fn source_encoding(path: &Path) -> AppResult<&'static str> {
@@ -115,5 +205,45 @@ mod tests {
         assert!(archive.is_file());
         assert!(manifest.contains("\"normalization_ruleset\":\"databallpro\""));
         assert!(manifest.contains("\"sha256\""));
+        assert_eq!(hash_provider_bundle(&bundle).unwrap(), manifest);
+        assert!(is_valid_zip_archive(&archive, 1));
+        assert!(!is_valid_zip_archive(&archive, 2));
+
+        // The metadata-only shape lists the same names and sizes as the manifest.
+        let fingerprint = provider_bundle_fingerprint(&manifest).unwrap();
+        let shape = provider_bundle_shape(&bundle).unwrap();
+        assert_eq!(
+            shape,
+            fingerprint
+                .into_iter()
+                .map(|(name, size, _)| (name, size))
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn fingerprint_is_order_independent_and_rejects_empty_manifests() {
+        let a = r#"{"files":[{"name":"b.xml","size_bytes":2,"sha256":"bbb"},{"name":"a.dat","size_bytes":10,"sha256":"aaa"}]}"#;
+        let b = r#"{"files":[{"name":"a.dat","size_bytes":10,"sha256":"aaa"},{"name":"b.xml","size_bytes":2,"sha256":"bbb"}]}"#;
+        assert_eq!(
+            provider_bundle_fingerprint(a),
+            provider_bundle_fingerprint(b)
+        );
+        assert!(provider_bundle_fingerprint("{}").is_none());
+        assert!(provider_bundle_fingerprint(r#"{"files":[]}"#).is_none());
+        assert!(provider_bundle_fingerprint(
+            r#"{"files":[{"name":"a.dat","size_bytes":10,"sha256":""}]}"#
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn truncated_zip_is_not_valid_for_reuse() {
+        let directory = tempdir().unwrap();
+        let corrupt = directory.path().join("sources.zip");
+        fs::write(&corrupt, b"PK\x03\x04truncated").unwrap();
+        assert!(!is_valid_zip_archive(&corrupt, 1));
+        assert_eq!(zip_entry_count(&corrupt), None);
+        assert_eq!(zip_entry_count(&directory.path().join("missing.zip")), None);
     }
 }

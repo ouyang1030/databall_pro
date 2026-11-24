@@ -531,7 +531,18 @@ dataset's rows are released in the same transaction. The `provider_datasets`
 row, its archived source bytes and its diagnostics survive as the import record;
 the CSVs derived from it (`provider-data/<dataset_id>/exports/`) are deleted once
 the new dataset is active, since nothing reads them and the project-root files
-belong to the new dataset.
+belong to the new dataset. When the re-imported source files match an existing
+archive's file names, sizes and SHA-256 digests, that archive is reused rather
+than zipped again (the files are hashed for this only when a stored manifest
+already lists their names and sizes), duplicate `sources.zip` copies for the
+same source set are collapsed to one surviving file (updating `archive_path` on
+all matching records and pruning empty replaced folders), and abandoned
+`staging` rows and orphaned UUID folders from interrupted sessions are
+discarded. Only archives inside the project's own `provider-data/` are reused or
+deduplicated: rows written before `archive_path` was stored project-relative
+hold absolute paths, which in a copied project still name the original folder.
+An unregistered UUID folder whose `sources.zip` still reads back is kept, since
+with its row lost it may be the only copy of that import.
 
 ### Importing and replacing provider data from Pitch
 

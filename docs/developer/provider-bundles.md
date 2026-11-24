@@ -31,19 +31,19 @@ Both formats run through `import_provider_bundle_blocking`
 (`src-tauri/src/commands/provider_import.rs`). The adapter decides what each
 stage reads; the order, cancellation points and atomic activation are shared.
 
-| `progress.stage` | What happens                                                                                                          |
-| ---------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `discover`       | `detect_provider_bundle` selects the files and the kind and cross-checks match ids                                    |
-| `archive`        | the selected files are zipped byte for byte with a SHA-256 each; the list becomes `provider_datasets.manifest_json`   |
-| _(metadata)_     | teams, roster, periods, coordinate transforms; the user's identity resolutions are applied                            |
-| `events`         | every source event is kept in `provider_raw_events`; mapped ones also become `provider_events` rows                   |
-| `tracking`       | frames are streamed in batches of 10,000: gaps filled, coordinates centred, direction normalized                      |
-| _(quality)_      | `compute_and_store_provider_quality`; the hard gate may withhold synchronization, never the tracking                  |
-| `synchronize`    | the method for the bundle kind (see [Synchronization](#synchronization))                                              |
-| `convert`        | `tracking_data.csv`, `event_data.csv` and the manifest under `provider-data/<dataset_id>/exports/`                    |
-| `validate`       | the staged dataset is checked; the cancellation window closes                                                         |
-| `activate`       | the previous dataset is superseded in one transaction; diagnostics are stored in `provider_datasets.diagnostics_json` |
-| `publish`        | the three files are linked or copied into the project root; replaced datasets' `exports/` folders are then deleted    |
+| `progress.stage` | What happens                                                                                                                                                                                   |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `discover`       | `detect_provider_bundle` selects the files and the kind and cross-checks match ids                                                                                                             |
+| `archive`        | the selected files are hashed (SHA-256) into `provider_datasets.manifest_json` and zipped byte for byte — or an existing valid archive with identical file names, sizes and hashes is reused   |
+| _(metadata)_     | teams, roster, periods, coordinate transforms; the user's identity resolutions are applied                                                                                                     |
+| `events`         | every source event is kept in `provider_raw_events`; mapped ones also become `provider_events` rows                                                                                            |
+| `tracking`       | frames are streamed in batches of 10,000: gaps filled, coordinates centred, direction normalized                                                                                               |
+| _(quality)_      | `compute_and_store_provider_quality`; the hard gate may withhold synchronization, never the tracking                                                                                           |
+| `synchronize`    | the method for the bundle kind (see [Synchronization](#synchronization))                                                                                                                       |
+| `convert`        | `tracking_data.csv`, `event_data.csv` and the manifest under `provider-data/<dataset_id>/exports/`                                                                                             |
+| `validate`       | the staged dataset is checked; the cancellation window closes                                                                                                                                  |
+| `activate`       | the previous dataset is superseded in one transaction; diagnostics are stored in `provider_datasets.diagnostics_json`                                                                          |
+| `publish`        | the three files are linked or copied into the project root; superseded `exports/`, duplicate `sources.zip` copies, empty folders, and abandoned `staging` rows/directories are then cleaned up |
 
 ## Recognising a Bundle
 

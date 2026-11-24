@@ -7,7 +7,7 @@ use crate::models::{
     DATABALLPRO_PROFILE, PROVIDER_NORMALIZATION_VERSION,
 };
 use duckdb::OptionalExt;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::duckdb::DuckDb;
 
@@ -37,6 +37,14 @@ pub struct NewProviderDataset<'a> {
     pub frame_rate: f64,
     pub archive_path: &'a str,
     pub manifest_json: &'a str,
+}
+
+#[derive(Debug, Clone)]
+pub struct ProviderDatasetRecord {
+    pub dataset_id: String,
+    pub status: String,
+    pub archive_path: Option<String>,
+    pub manifest_json: String,
 }
 
 impl DuckDb {
@@ -1010,97 +1018,101 @@ impl DuckDb {
     }
 
     pub fn discard_provider_dataset(&self, project_id: &str, dataset_id: &str) {
-        if let Err(error) = self.with_conn(|conn| {
-            conn.execute(
-                "DELETE FROM provider_coordinate_transforms
-                 WHERE project_id = ? AND dataset_id = ?",
-                duckdb::params![project_id, dataset_id],
-            )
-            .map_err(|e| AppError::Database(e.to_string()))?;
-            conn.execute(
-                "DELETE FROM provider_identity_links
-                 WHERE project_id = ? AND dataset_id = ?",
-                duckdb::params![project_id, dataset_id],
-            )
-            .map_err(|e| AppError::Database(e.to_string()))?;
-            conn.execute(
-                "DELETE FROM provider_roster_entries
-                 WHERE project_id = ? AND dataset_id = ?",
-                duckdb::params![project_id, dataset_id],
-            )
-            .map_err(|e| AppError::Database(e.to_string()))?;
-            conn.execute(
-                "DELETE FROM provider_periods
-                 WHERE project_id = ? AND dataset_id = ?",
-                duckdb::params![project_id, dataset_id],
-            )
-            .map_err(|e| AppError::Database(e.to_string()))?;
-            conn.execute(
-                "DELETE FROM provider_teams WHERE project_id = ? AND dataset_id = ?",
-                duckdb::params![project_id, dataset_id],
-            )
-            .map_err(|e| AppError::Database(e.to_string()))?;
-            conn.execute(
-                "DELETE FROM provider_players WHERE project_id = ? AND dataset_id = ?",
-                duckdb::params![project_id, dataset_id],
-            )
-            .map_err(|e| AppError::Database(e.to_string()))?;
-            conn.execute(
-                "DELETE FROM provider_frame_metadata WHERE project_id = ? AND dataset_id = ?",
-                duckdb::params![project_id, dataset_id],
-            )
-            .map_err(|e| AppError::Database(e.to_string()))?;
-            conn.execute(
-                "DELETE FROM provider_tracking_frames WHERE project_id = ? AND dataset_id = ?",
-                duckdb::params![project_id, dataset_id],
-            )
-            .map_err(|e| AppError::Database(e.to_string()))?;
-            conn.execute(
-                "DELETE FROM provider_ball_positions WHERE project_id = ? AND dataset_id = ?",
-                duckdb::params![project_id, dataset_id],
-            )
-            .map_err(|e| AppError::Database(e.to_string()))?;
-            conn.execute(
-                "DELETE FROM provider_quality_reports WHERE project_id = ? AND dataset_id = ?",
-                duckdb::params![project_id, dataset_id],
-            )
-            .map_err(|e| AppError::Database(e.to_string()))?;
-            conn.execute(
-                "DELETE FROM provider_raw_events WHERE project_id = ? AND dataset_id = ?",
-                duckdb::params![project_id, dataset_id],
-            )
-            .map_err(|e| AppError::Database(e.to_string()))?;
-            conn.execute(
-                "DELETE FROM provider_events WHERE project_id = ? AND dataset_id = ?",
-                duckdb::params![project_id, dataset_id],
-            )
-            .map_err(|e| AppError::Database(e.to_string()))?;
-            conn.execute(
+        if let Err(error) = self.with_conn_mut(|conn| {
+            let tx = conn
+                .transaction()
+                .map_err(|e| AppError::Database(e.to_string()))?;
+            let is_active: Option<bool> = tx
+                .query_row(
+                    "SELECT is_active FROM provider_datasets
+                      WHERE project_id = ? AND dataset_id = ?",
+                    duckdb::params![project_id, dataset_id],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(|e| AppError::Database(e.to_string()))?;
+            if is_active == Some(true) {
+                return Ok(());
+            }
+            for table in SUPERSEDED_PURGE_TABLES {
+                tx.execute(
+                    &format!("DELETE FROM {table} WHERE project_id = ? AND dataset_id = ?"),
+                    duckdb::params![project_id, dataset_id],
+                )
+                .map_err(|e| AppError::Database(e.to_string()))?;
+            }
+            tx.execute(
                 "DELETE FROM provider_datasets WHERE project_id = ? AND dataset_id = ? AND is_active = FALSE",
                 duckdb::params![project_id, dataset_id],
             )
             .map_err(|e| AppError::Database(e.to_string()))?;
-            Ok(())
+            tx.commit().map_err(|e| AppError::Database(e.to_string()))
         }) {
             log::warn!("Could not discard staged provider dataset {dataset_id}: {error}");
         }
     }
 
-    /// Datasets a later import replaced.
-    pub fn superseded_provider_dataset_ids(&self, project_id: &str) -> AppResult<Vec<String>> {
+    /// All dataset records for one project, ordered active-first then newest-first.
+    pub fn list_provider_datasets(
+        &self,
+        project_id: &str,
+    ) -> AppResult<Vec<ProviderDatasetRecord>> {
         self.with_conn(|conn| {
             let mut statement = conn
                 .prepare(
-                    "SELECT dataset_id FROM provider_datasets
-                      WHERE project_id = ? AND status = 'superseded'",
+                    "SELECT dataset_id, status, archive_path, manifest_json
+                       FROM provider_datasets
+                      WHERE project_id = ?
+                      ORDER BY is_active DESC, created_at DESC, dataset_id DESC",
                 )
                 .map_err(|error| AppError::Database(error.to_string()))?;
-            let ids = statement
-                .query_map([project_id], |row| row.get(0))
+            let records = statement
+                .query_map([project_id], |row| {
+                    Ok(ProviderDatasetRecord {
+                        dataset_id: row.get(0)?,
+                        status: row.get(1)?,
+                        archive_path: row.get(2)?,
+                        manifest_json: row.get(3)?,
+                    })
+                })
                 .map_err(|error| AppError::Database(error.to_string()))?
-                .collect::<Result<Vec<String>, _>>()
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|error| AppError::Database(error.to_string()))?;
+            Ok(records)
+        })
+    }
+
+    /// Every `dataset_id` known to `provider_datasets` across the database.
+    pub fn all_provider_dataset_ids(&self) -> AppResult<HashSet<String>> {
+        self.with_conn(|conn| {
+            let mut statement = conn
+                .prepare("SELECT dataset_id FROM provider_datasets")
+                .map_err(|error| AppError::Database(error.to_string()))?;
+            let ids = statement
+                .query_map([], |row| row.get(0))
+                .map_err(|error| AppError::Database(error.to_string()))?
+                .collect::<Result<HashSet<String>, _>>()
                 .map_err(|error| AppError::Database(error.to_string()))?;
             Ok(ids)
+        })
+    }
+
+    /// Point a dataset's import record at the surviving copy of its source archive.
+    pub fn update_provider_dataset_archive_path(
+        &self,
+        project_id: &str,
+        dataset_id: &str,
+        archive_path: &str,
+    ) -> AppResult<()> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "UPDATE provider_datasets
+                    SET archive_path = ?
+                  WHERE project_id = ? AND dataset_id = ?",
+                duckdb::params![archive_path, project_id, dataset_id],
+            )
+            .map_err(|error| AppError::Database(error.to_string()))?;
+            Ok(())
         })
     }
 
