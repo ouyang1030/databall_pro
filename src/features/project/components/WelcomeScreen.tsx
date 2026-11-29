@@ -17,7 +17,6 @@ export function WelcomeScreen() {
   return (
     <div className="relative flex h-full w-full items-center justify-center bg-workspace">
       <div className="w-full max-w-lg px-6">
-        {/* Header */}
         <div className="text-center mb-8">
           <h1 className="text-3xl font-bold tracking-tight text-foreground">
             {t('welcome.title')}
@@ -27,7 +26,6 @@ export function WelcomeScreen() {
           </p>
         </div>
 
-        {/* Action Buttons */}
         <div className="flex gap-3 mb-8">
           <Button
             onClick={() => setNewProjectDialogOpen(true)}
@@ -48,7 +46,6 @@ export function WelcomeScreen() {
           </Button>
         </div>
 
-        {/* Recent Projects */}
         <div>
           <h2 className="text-sm font-medium text-muted-foreground mb-3">
             {t('welcome.recentProjects')}
@@ -59,12 +56,10 @@ export function WelcomeScreen() {
         </div>
       </div>
 
-      {/* Footer */}
       <div className="absolute bottom-2 text-center text-xs text-foreground-subtle">
         &copy; 2026 Sports Data Analytics Lab &middot; University of Vienna
       </div>
 
-      {/* Relink Video Dialog */}
       {missingVideo && (
         <RelinkVideoDialog
           open={!!missingVideo}

@@ -386,7 +386,7 @@ export function PlayerHeatmapDialog({
           ctx.strokeRect(px + pw - gaDepth, gaY, gaDepth, gaWidth)
         }
 
-        // ── Direction line (no arrowhead, no text) ─────────────────────────────
+        // ── Direction arrow ────────────────────────────────────────────────────
 
         if (side !== null) {
           const home = side === 'home'
@@ -480,7 +480,6 @@ export function PlayerHeatmapDialog({
       const [, playerId] = (selectedPlayer ?? '').split('__')
       const fileName = `heatmap-${playerId || 'player'}.png`
 
-      // Default path: {projectDir}/outputs/
       let defaultPath = fileName
       if (currentProject?.projectDir) {
         defaultPath = `${currentProject.projectDir}/outputs/${fileName}`
@@ -562,7 +561,6 @@ export function PlayerHeatmapDialog({
           <div className="grid gap-4 py-2">
             {/* Filters Row */}
             <div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] gap-3">
-              {/* Player Selector */}
               <div className="min-w-0 space-y-1">
                 <Label className="text-xs text-foreground-subtle">
                   {t('analysis.heatmap.player')}
@@ -616,7 +614,6 @@ export function PlayerHeatmapDialog({
               <AnnotationFilterSelects {...annotationFilter} />
             </div>
 
-            {/* Canvas with context menu */}
             <ContextMenu>
               <ContextMenuTrigger>
                 <div className="flex justify-center bg-panel-active rounded-lg border border-divider-strong p-2">

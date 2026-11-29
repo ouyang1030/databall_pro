@@ -100,7 +100,6 @@ export function ButtonPropertiesPanel() {
     dragRef.current = null
   }
 
-  // Get selected buttons info
   const selectedButtons = layout.buttons.filter(b =>
     selectedButtonIds.includes(b.id)
   )

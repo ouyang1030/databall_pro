@@ -304,7 +304,7 @@ panel plays back.
 | `captureSource` | `CaptureSource \| null` | Device or network source, for reconnect |
 | `syncDelay`     | `number`                | Playback offset behind live             |
 
-**Key actions:** `setStatus`, `setSession`, `setReconnectParams`, `reset`
+**Key actions:** `setStatus`, `setSession`, `setCaptureSource`, `reset`
 
 `status` is the frontend's own view; Rust's `CaptureStatus` is not queried. A
 reconnect passes `recordingPath` back to `start_live_capture`, which records

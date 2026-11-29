@@ -21,7 +21,6 @@ export type CaptureStatus =
   | 'reconnecting'
 
 interface LiveState {
-  /** Current capture status */
   status: CaptureStatus
   /** HLS playlist URL (http://127.0.0.1:PORT/live.m3u8) for hls.js DVR playback */
   hlsUrl: string | null
@@ -34,23 +33,15 @@ interface LiveState {
   /** Number of reconnection attempts in the current session */
   reconnectAttempts: number
   /**
-   * Original capture source — persisted for auto-reconnect.
+   * Original capture source, kept for auto-reconnect.
    * Set alongside setSession when a live session starts.
    */
   captureSource: CaptureSource | null
-  /**
-   * Directory where recording files are created.
-   * Used by auto-reconnect to create new segment files.
-   */
-  recordingDir: string | null
 
   // Actions
   setStatus: (status: CaptureStatus) => void
   setSession: (hlsUrl: string, recordingPath: string) => void
-  setReconnectParams: (
-    captureSource: CaptureSource,
-    recordingDir: string
-  ) => void
+  setCaptureSource: (captureSource: CaptureSource) => void
   setError: (message: string) => void
   setSyncDelay: (delay: number) => void
   incrementReconnectAttempts: () => void
@@ -65,7 +56,6 @@ const initialState = {
   syncDelay: 0,
   reconnectAttempts: 0,
   captureSource: null,
-  recordingDir: null,
 }
 
 export const useLiveStore = create<LiveState>()(
@@ -88,8 +78,8 @@ export const useLiveStore = create<LiveState>()(
           'setSession'
         ),
 
-      setReconnectParams: (captureSource, recordingDir) =>
-        set({ captureSource, recordingDir }, undefined, 'setReconnectParams'),
+      setCaptureSource: captureSource =>
+        set({ captureSource }, undefined, 'setCaptureSource'),
 
       setError: message =>
         set(

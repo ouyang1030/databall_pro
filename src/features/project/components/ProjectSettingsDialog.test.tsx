@@ -5,14 +5,12 @@ import { vi, describe, it, expect, beforeEach } from 'vitest'
 import { commands } from '@/lib/bindings'
 import { useProjectStore } from '@/shared/stores/projectStore'
 
-// Mock bindings
 vi.mock('@/lib/bindings', () => ({
   commands: {
     updateProjectMetadata: vi.fn(),
   },
 }))
 
-// Mock Store
 vi.mock('@/shared/stores/projectStore', () => ({
   useProjectStore: vi.fn(selector =>
     selector({ currentProject: null, setCurrentProject: vi.fn() })
@@ -102,7 +100,7 @@ describe('ProjectSettingsDialog', () => {
       expect(commands.updateProjectMetadata).toHaveBeenCalledWith(
         mockProject.projectDir,
         'New Author', // value
-        null, // description (empty string -> null in implementation logic? or empty string? let's check comp)
+        null, // description
         null // keywords
       )
     })

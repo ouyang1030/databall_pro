@@ -67,17 +67,7 @@ describe('undoStore', () => {
 
     const state = useUndoStore.getState()
     expect(state.past).toHaveLength(1)
-    expect(state.past[0]!.id).toBe('2') // Only cmd2 in past (if stack logic replaced? No, usually appends)
-    // Wait, if I undo, cmd1 is in future. Past is empty.
-    // If I push cmd2, cmd2 goes to past. Future cleared.
-    // So past should be [cmd2].
-    // If I didn't undo, past would be [cmd1, cmd2].
-
-    // Let's verify standard behavior:
-    // 1. Push C1. Past: [C1], Future: []
-    // 2. Undo. Past: [], Future: [C1]
-    // 3. Push C2. Past: [C2], Future: []
-
+    expect(state.past[0]!.id).toBe('2')
     expect(state.future).toHaveLength(0)
   })
   it('rejects repeated Undo while its mutation is still running', async () => {

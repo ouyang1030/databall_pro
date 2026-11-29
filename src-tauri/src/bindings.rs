@@ -69,13 +69,13 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         live::stop_live_capture,
         live::start_network_preview,
         live::stop_network_preview,
-        // VFX persistence (E2-γ.4)
+        // VFX persistence
         vfx::list_vfx_effects,
         vfx::save_vfx_effect,
         vfx::delete_vfx_effect,
         vfx::load_vfx_holds,
         vfx::save_vfx_holds,
-        // VFX burn-in export (E5-α)
+        // VFX burn-in export
         burn_in::begin_burn_in_export,
         burn_in::push_burn_in_overlay_batch,
         burn_in::finish_burn_in_export,
@@ -86,14 +86,14 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         // Frame-accurate seek / step
         frame_index::build_frame_index,
         frame_index::probe_frame_rate,
-        // AI tracking sidecar foundation (Epic 4 Sprint 1)
+        // AI tracking
         ai_tracking::start_ai_tracking,
         ai_tracking::cancel_ai_tracking,
         ai_tracking::list_ai_tracking_queue,
         ai_tracking::has_ai_tracking_for_video,
         ai_tracking::load_ai_detection_frame_window,
         ai_tracking::load_ai_track_ids_for_video,
-        // Field calibration (Epic 4 Sprint 2)
+        // Field calibration
         field_calibration::save_calibration_from_correspondences,
         field_calibration::load_calibration,
         field_calibration::calibration_at_time,
@@ -106,7 +106,7 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         field_calibration::verify_calibration_with_frame,
         field_calibration::start_field_tracking,
         field_calibration::cancel_field_tracking,
-        // Web Player capture flow (live capture, Phase 2)
+        // Web Player capture flow (live capture)
         web_player::open_web_player,
         web_player::close_web_player,
         web_player::report_detected_stream,

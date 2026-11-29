@@ -9,7 +9,6 @@ import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
 import { useUndoStore } from '@/shared/stores/undoStore'
 import { toast } from 'sonner'
 
-// Mock toast
 vi.mock('sonner', () => ({
   toast: { success: vi.fn(), error: vi.fn() },
 }))
@@ -24,7 +23,6 @@ describe('useAnnotationEditing', () => {
     })
     usePlaybackStore.setState({ currentFrame: 100 })
 
-    // Mock the update action
     useAnnotationStore.setState({
       updateAnnotation: vi.fn(),
       deleteAnnotation: vi.fn().mockResolvedValue(undefined),
@@ -148,35 +146,25 @@ describe('useAnnotationEditing', () => {
     }
   )
 
-  it('does nothing if inside input', () => {
-    renderHook(() => useAnnotationEditing())
+  it.each(['[', ']', 'Delete', 'Backspace'])(
+    'does nothing on %s typed in an input',
+    key => {
+      renderHook(() => useAnnotationEditing())
+      const input = document.createElement('input')
+      document.body.append(input)
 
-    // Create input and focus/dispatch event from it is tricky in JSDOM global window event listener
-    // The hook checks e.target.
-    // We can simulate e.target structure
+      // Bubbles up to the window listener with the input as its target.
+      input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
+      input.remove()
 
-    const input = document.createElement('input')
-    const event = new KeyboardEvent('keydown', { key: '[' })
-    Object.defineProperty(event, 'target', { value: input })
-
-    window.dispatchEvent(event)
-
-    // Note: window.dispatchEvent dispatches to window. target might be window unless we bubble.
-    // Actually, React hooks attach to window.
-    // If we dispatch on window, target is window.
-    // We need to verify if the hook logic `e.target instanceof HTMLInputElement` works with synthetic events here.
-    // The check `e.target` relies on the event target strictly.
-    // If we dispatch on window, target is window.
-
-    // To test the exclusion, we should probably spy on the implementation or assume standard DOM behavior works.
-    // Let's rely on standard JSDOM behavior. If target is window, it proceeds.
-    // If we wanted to test exclusion, we'd need to mock the event target properly.
-    // Mocking the event object passed to the handler:
-    // But we attach real listener.
-    // Let's skip deep DOM event propagation testing and trust the logic, or manually trigger the handler if exposed (it's not).
-
-    // For now, testing the happy path is sufficient.
-  })
+      expect(
+        useAnnotationStore.getState().updateAnnotation
+      ).not.toHaveBeenCalled()
+      expect(
+        useAnnotationStore.getState().deleteAnnotation
+      ).not.toHaveBeenCalled()
+    }
+  )
 })
 
 describe('undo routing between the Code Window and annotations', () => {

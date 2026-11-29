@@ -25,9 +25,7 @@ pub struct Project {
     /// Last zoom level (pixels per second)
     /// Last zoom level (pixels per second)
     pub last_zoom: f64,
-    /// Author of the project
     pub author: Option<String>,
-    /// Description of the project
     pub description: Option<String>,
     /// Keywords/Tags for the project
     pub keywords: Option<String>,
@@ -36,7 +34,6 @@ pub struct Project {
     pub tracking_epoch: f64,
 }
 
-/// Input for creating a new project
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateProjectInput {

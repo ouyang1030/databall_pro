@@ -551,6 +551,7 @@
   "timeline.noClip": "Kein Clip verfügbar",
   "timeline.noClipDescription": "Erstellen Sie zuerst einen Clip im Detail-Panel",
   "timeline.restoredPosition": "Wiedergabeposition wiederhergestellt",
+  "timeline.annotationDeleted": "Annotation gelöscht",
   "timeline.grouping.label": "Gruppieren nach",
   "timeline.grouping.category": "Kategorie",
   "timeline.grouping.subcategory": "Unterkategorie",

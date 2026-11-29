@@ -546,6 +546,7 @@
   "timeline.noClip": "No hay clip disponible",
   "timeline.noClipDescription": "Genere primero un clip desde el panel de Detalles",
   "timeline.restoredPosition": "Posición de reproducción restaurada",
+  "timeline.annotationDeleted": "Anotación eliminada",
   "timeline.grouping.label": "Agrupar por",
   "timeline.grouping.category": "Categoría",
   "timeline.grouping.subcategory": "Subcategoría",

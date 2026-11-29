@@ -45,8 +45,6 @@ mod utils;
 
 use tauri::Manager;
 
-// Re-export only what's needed externally
-
 /// Shut the capture, tracking and export pipelines down when the main window
 /// is destroyed (and, off macOS, exit).
 ///
@@ -144,11 +142,9 @@ fn recreate_main_window(handle: &tauri::AppHandle) {
 pub fn run() {
     let builder = bindings::generate_bindings();
 
-    // Export TypeScript bindings in debug builds
     #[cfg(debug_assertions)]
     bindings::export_ts_bindings();
 
-    // Build with common plugins
     let mut app_builder =
         tauri::Builder::default().plugin(tauri_plugin_updater::Builder::new().build());
 
@@ -191,7 +187,6 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(
             tauri_plugin_log::Builder::new()
-                // Use Debug level in development, Info in production
                 .level(if cfg!(debug_assertions) {
                     log::LevelFilter::Debug
                 } else {
@@ -398,7 +393,6 @@ pub fn run() {
                     burn_in.force_stop();
                 }
 
-                // Close DuckDB connection
                 if let Some(db) = app_handle.try_state::<db::DuckDb>() {
                     db.close();
                 }

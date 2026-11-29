@@ -146,7 +146,6 @@ export async function buildAppMenu(): Promise<Menu> {
       ],
     })
 
-    // File Menu
     const fileSubmenu = await Submenu.new({
       text: t('menu.file', { defaultValue: 'File' }),
       items: [
@@ -171,7 +170,6 @@ export async function buildAppMenu(): Promise<Menu> {
       ],
     })
 
-    // Code Menu
     const codeSubmenu = await Submenu.new({
       text: t('menu.code', { defaultValue: 'Code' }),
       items: [
@@ -183,7 +181,6 @@ export async function buildAppMenu(): Promise<Menu> {
       ],
     })
 
-    // Telestration Menu
     const telestrationSubmenu = await Submenu.new({
       text: t('menu.telestration', { defaultValue: 'Telestration' }),
       items: [
@@ -197,7 +194,6 @@ export async function buildAppMenu(): Promise<Menu> {
       ],
     })
 
-    // Edit Menu
     const editSubmenu = await Submenu.new({
       text: t('menu.edit'),
       items: [
@@ -214,7 +210,6 @@ export async function buildAppMenu(): Promise<Menu> {
       ],
     })
 
-    // Window Menu
     const windowSubmenu = await Submenu.new({
       text: t('menu.window'),
       items: [
@@ -285,7 +280,6 @@ export async function buildAppMenu(): Promise<Menu> {
       ],
     })
 
-    // Set as the application menu
     await menu.setAsAppMenu()
 
     logger.info('Application menu built successfully')

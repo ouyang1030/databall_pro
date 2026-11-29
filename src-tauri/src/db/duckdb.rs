@@ -14,9 +14,8 @@ use std::sync::{
     Arc, Mutex,
 };
 
-/// Snapshot of the streaming checkpoint marker. Surfaced to the frontend
-/// via the `get_ai_tracking_checkpoint` command so the UI can offer Resume
-/// when a previous job left ai-raw rows behind.
+/// Snapshot of the streaming checkpoint marker a tracking job writes as it
+/// goes. No command exposes it: only the integration tests read it back.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct AiTrackingCheckpoint {

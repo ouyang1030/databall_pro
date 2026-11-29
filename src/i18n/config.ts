@@ -32,7 +32,6 @@ i18n.use(initReactI18next).init({
   },
 })
 
-// Update document direction and lang on language change
 i18n.on('languageChanged', lng => {
   const dir = rtlLanguages.includes(lng) ? 'rtl' : 'ltr'
   document.documentElement.dir = dir
@@ -47,5 +46,4 @@ export default i18n
 // Export for use in non-React contexts (like menu building)
 export { i18n }
 
-// Helper to get available languages
 export const availableLanguages = Object.keys(resources)

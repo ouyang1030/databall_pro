@@ -156,7 +156,6 @@ export function PhysicalMetricsDialog({
   const [error, setError] = useState<string | null>(null)
   const [sortState, setSortState] = useState<SortState | null>(null)
 
-  // Filters
   const [teamFilter, setTeamFilter] = useState<TeamFilter>('all')
   const annotationFilter = useAnnotationTimeFilter()
   const { computeTimeRanges, resetFilters } = annotationFilter
@@ -312,7 +311,6 @@ export function PhysicalMetricsDialog({
     )
   }
 
-  // Get team color for a player
   const getTeamColor = (side: PlayerPhysicalMetrics['side']) => {
     if (side === 'home') return TEAM_COLORS.home
     if (side === 'away') return TEAM_COLORS.away
@@ -396,7 +394,6 @@ export function PhysicalMetricsDialog({
           <div className="grid gap-4 py-2">
             {/* Filters Row */}
             <div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] gap-3">
-              {/* Team Filter */}
               <div className="min-w-0 space-y-1">
                 <Label className="text-xs text-foreground-subtle">
                   {t('analysis.metrics.team')}
@@ -437,7 +434,6 @@ export function PhysicalMetricsDialog({
               <AnnotationFilterSelects {...annotationFilter} />
             </div>
 
-            {/* Loading State */}
             {isLoading && (
               <div className="flex items-center justify-center py-8 text-muted-foreground">
                 <Loader2 className="h-5 w-5 animate-spin me-2" />
@@ -445,7 +441,6 @@ export function PhysicalMetricsDialog({
               </div>
             )}
 
-            {/* Error State */}
             {error && (
               <div className="bg-red-900/20 text-red-400 p-3 rounded-md flex items-center gap-2 text-sm">
                 <AlertCircle className="h-4 w-4 shrink-0" />
@@ -594,7 +589,6 @@ export function PhysicalMetricsDialog({
                 </div>
               )}
 
-            {/* Summary Table */}
             {!isLoading && !error && filteredMetrics.length > 0 && (
               <div className="max-h-[min(50dvh,32rem)] overflow-auto overscroll-contain">
                 <table className="w-full min-w-[760px] text-xs text-center border-collapse">
@@ -689,7 +683,6 @@ export function PhysicalMetricsDialog({
               </div>
             )}
 
-            {/* Empty metrics state */}
             {!isLoading &&
               !error &&
               filteredMetrics.length === 0 &&

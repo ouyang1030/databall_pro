@@ -91,7 +91,6 @@ export function DescriptiveStatsDialog({
   const [mergeLoops, setMergeLoops] = useState(true)
   const [maxGapSec, setMaxGapSec] = useState(60)
 
-  // Filtered annotations based on time scope
   const filteredAnnotations = (() => {
     const range = getTimeRangeSeconds(timeScope)
     if (!range) return annotations
@@ -103,10 +102,8 @@ export function DescriptiveStatsDialog({
     })
   })()
 
-  // Sunburst data
   const sunburstData = buildSunburstData(filteredAnnotations, metric)
 
-  // Sankey data
   const sankeyData = buildSankeyData(
     filteredAnnotations,
     maxGapSec,
@@ -219,7 +216,6 @@ export function DescriptiveStatsDialog({
             </TabsTrigger>
           </TabsList>
 
-          {/* SUNBURST TAB */}
           <TabsContent
             value="sunburst"
             className="flex-1 flex flex-col items-center justify-center p-4 min-h-0"
@@ -277,7 +273,6 @@ export function DescriptiveStatsDialog({
             </div>
           </TabsContent>
 
-          {/* SANKEY TAB */}
           <TabsContent value="sankey" className="flex-1 flex flex-col min-h-0">
             <div className="w-full flex flex-wrap items-center gap-4 mb-2 border-b border-border pb-2">
               {/* Level Select */}
@@ -330,7 +325,6 @@ export function DescriptiveStatsDialog({
                 />
               </div>
 
-              {/* Merge Self Loops */}
               <div className="flex items-center gap-2 ms-auto">
                 <Switch
                   checked={mergeLoops}

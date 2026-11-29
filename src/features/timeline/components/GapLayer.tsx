@@ -39,14 +39,7 @@ export const GapLayer = memo(function GapLayer({
         const endPx = interval.end * zoomLevel
         const widthPx = Math.max(endPx - startPx, 1) // Ensure at least 1px visible
 
-        // Color based on gap type
-        // 'MACRO' -> Red (System Failure)
-        // 'MINOR' -> Yellow/Orange (Glitch)
-        // 'MICRO' -> Hidden (Interpolated)
-
-        // However, backend only returns MACRO and MINOR usually, logic filters MICRO?
-        // Let's assume we show what we get.
-
+        // MACRO gaps (> 500 ms) are red, MINOR ones yellow. There is no other type.
         let bgColor = 'rgba(239, 68, 68, 0.3)' // Red-500 30%
         let borderColor = 'rgba(239, 68, 68, 0.8)'
 

@@ -257,7 +257,6 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
       // Initial size
       updateSize()
 
-      // Observe container resize
       const observer = new ResizeObserver(() => updateSize())
       observer.observe(containerRef.current)
 
@@ -269,9 +268,8 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
 
     // Animation Loop
     useEffect(() => {
-      // Re-create nodes if dimensions change (simple approach)
-      // Or just update positions in loop.
-      // If we re-create, we clear the layer.
+      // Clear the layer whenever this effect re-runs; the loop re-creates the
+      // nodes.
       if (layerRef.current) {
         layerRef.current.destroyChildren()
         nodesRef.current.clear()
@@ -1505,7 +1503,6 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
           lastShowFormationRef.current = showFormation
           lastShowTeamCenterRef.current = showTeamCenter
 
-          // Store computed live positions in history queue
           if (showTrails) {
             historyQueueRef.current.push({
               time: currentTime,

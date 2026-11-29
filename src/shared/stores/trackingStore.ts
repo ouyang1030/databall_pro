@@ -104,10 +104,9 @@ type StartAITrackingInput = Omit<
   'jobId' | 'projectPath'
 >
 
-// Sidecar-wide listener (lives outside `subscribeToAiTrackingEvents` since
-// BackendBenchmark fires once per sidecar warm-up, not per job). Registered
-// lazily on first store read so SSR / non-Tauri test environments don't
-// crash; cleaned up only on hot reload.
+// Window-wide listener, kept outside `subscribeToAiTrackingEvents` because
+// `ai-tracking-backend` carries no job id to scope it by. Registered when the
+// first AI tracking job starts, and never removed.
 let backendUnlisten: UnlistenFn | null = null
 
 function ensureBackendListener(
@@ -200,7 +199,7 @@ interface TrackingState {
   awayGkId: string | null
 
   // Sync State
-  syncOffset: number // ms (Data Time = Video Time + syncOffset)
+  syncOffset: number // seconds (Data Time = Video Time * driftRate + syncOffset)
   driftRate: number // default 1.0
   pitchFlipped: boolean
   showConvexHull: boolean
@@ -866,9 +865,9 @@ export const useTrackingStore = create<TrackingState>()(
             ? active.jobId
             : null
         }
-        // Register the backend listener before the Rust command spawns the
-        // sidecar — BackendBenchmark fires within ~hundreds of ms of warm-up
-        // and we don't want to miss it on the first job of the session.
+        // Register the backend listener before the Rust command starts the
+        // job: the backend event fires as soon as the model has loaded, and
+        // the first job of the session must not miss it.
         ensureBackendListener(set)
         const jobId = crypto.randomUUID()
         const eventScope: AiTrackingEventScope = {
@@ -1063,8 +1062,8 @@ export const useTrackingStore = create<TrackingState>()(
 /**
  * Subscribe the store to the three Rust-emitted AI tracking events for a
  * specific jobId. Old subscriptions are cleared first so a re-run of
- * startAITracking can't double-fire. Complete + Error events auto-cleanup
- * — that's the F8 leak fix: store self-manages, no useEffect needed.
+ * startAITracking can't double-fire. Complete + Error events auto-cleanup,
+ * so listeners don't leak: store self-manages, no useEffect needed.
  */
 async function subscribeToAiTrackingEvents(
   scope: AiTrackingEventScope,

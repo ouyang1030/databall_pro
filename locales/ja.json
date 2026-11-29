@@ -531,6 +531,7 @@
   "timeline.gap.title": "{{kind}}: {{start}}秒–{{end}}秒",
   "timeline.uncategorized": "未分類",
   "timeline.restoredPosition": "再生位置を復元しました",
+  "timeline.annotationDeleted": "アノテーションを削除しました",
   "timeline.grouping.label": "グループ化",
   "timeline.grouping.category": "カテゴリ",
   "timeline.grouping.subcategory": "サブカテゴリ",

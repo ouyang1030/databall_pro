@@ -25,7 +25,6 @@ vi.mock('@/hooks/useFrameIndex', () => ({
   useFrameIndex: () => frameIndexMock.current,
 }))
 
-// Mock stores
 const mockPlaybackStore = {
   isPlaying: false,
   playbackSpeed: 1,
@@ -53,7 +52,6 @@ vi.mock('@/shared/stores/playbackStore', () => ({
   ),
 }))
 
-// Mock context menu
 const mockShowContextMenu = vi.fn()
 vi.mock('@/lib/context-menu', () => ({
   showContextMenu: (items: any[]) => mockShowContextMenu(items),
@@ -65,7 +63,6 @@ vi.mock('./VideoTrimDialog', () => ({
     open ? <div data-testid="trim-dialog">Trim Dialog</div> : null,
 }))
 
-// Mock Project Store
 const mockProjectStore = {
   currentProject: {
     id: 'p1',
@@ -126,7 +123,6 @@ describe('VideoPanel', () => {
 
     fireEvent.contextMenu(container)
 
-    // Find trim item and trigger action
     const items = mockShowContextMenu.mock.calls[0]![0]
     const trimItem = items.find((i: any) => i.id === 'trim')
 

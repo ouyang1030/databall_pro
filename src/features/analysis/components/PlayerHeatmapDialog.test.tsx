@@ -123,10 +123,7 @@ vi.mock('@/components/ui/select', () => ({
 
 vi.mock('@/components/ui/slider', () => ({
   Slider: ({ value, onValueChange, max }: any) => (
-    <button
-      data-testid="slider-mock"
-      onClick={() => onValueChange([max])} // Click sets to max
-    >
+    <button data-testid="slider-mock" onClick={() => onValueChange([max])}>
       Value: {value[0]}
     </button>
   ),
@@ -364,7 +361,6 @@ describe('PlayerHeatmapDialog', () => {
       throw new Error('Context menu items not found')
     }
 
-    // Test Copy
     fireEvent.click(copyItem)
     await waitFor(() => expect(writeImage).toHaveBeenCalled())
 

@@ -92,8 +92,7 @@ export function triggerCodeButton(buttonId: string): Promise<RecordingOutcome> {
           notes: null,
           tags: null,
         },
-        false,
-        true
+        false
       )
       if (!inProject()) return null
       if (!created) throw new Error('Annotation was not created')

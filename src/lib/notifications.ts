@@ -55,7 +55,6 @@ export async function notify(
         throw new Error(result.error)
       }
     } else {
-      // Send in-app toast notification
       logger.debug('Sending toast notification', { title, message, type })
 
       const toastContent = message ? `${title}: ${message}` : title
@@ -90,15 +89,12 @@ export async function notify(
  * Convenience functions for common notification types
  */
 export const notifications = {
-  /** Show success notification */
   success: (title: string, message?: string, native?: boolean) =>
     notify(title, message, { type: 'success', native }),
 
-  /** Show error notification */
   error: (title: string, message?: string, native?: boolean) =>
     notify(title, message, { type: 'error', native }),
 
-  /** Show info notification */
   info: (title: string, message?: string, native?: boolean) =>
     notify(title, message, { type: 'info', native }),
 

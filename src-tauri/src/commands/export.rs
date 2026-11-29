@@ -30,7 +30,6 @@ fn absolute_timestamp_sec(frame: &crate::models::TrackingFrame, utc_wall_clock: 
         .unwrap_or(frame.timestamp)
 }
 
-/// Check if the output path wants JSON format
 fn is_json_output(path: &Path) -> bool {
     path.extension()
         .map(|ext| ext.eq_ignore_ascii_case("json"))
@@ -1781,10 +1780,8 @@ mod tests {
         let csv_path = dir.path().join("output.csv");
         let project_id = "test_p1";
 
-        // Init SQLite
         let sqlite = setup_sqlite(&db_path);
 
-        // Init DuckDB
         let duck = DuckDb::new();
         duck.connect(":memory:").unwrap();
         duck.init_schema().unwrap();
@@ -1847,7 +1844,6 @@ mod tests {
         let mut rdr = csv::Reader::from_path(&csv_path).unwrap();
         let headers = rdr.headers().unwrap().clone();
 
-        // Check Headers
         assert!(headers.iter().any(|h| h == "home_p1_X"));
         assert!(headers.iter().any(|h| h == "Annotation_Label"));
         assert!(headers.iter().any(|h| h == "Annotation_Category"));

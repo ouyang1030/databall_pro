@@ -7,14 +7,6 @@ import { useAnnotationStore } from '@/shared/stores/annotationStore'
 import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
 import { useProjectStore } from '@/shared/stores/projectStore'
 
-// Mock sub-components if needed, but integration test with them is better for layout checks
-// However, ResizeObserver often fails in JSDOM.
-// TimelineRuler / Playhead are simple enough.
-// Canvas in Ruler might need mocking if it uses 2d context extensively,
-// but TimelineRuler.tsx uses divs currently (based on previous read).
-// Wait, TimelineRuler.tsx was "Component responsible for displaying time markers...".
-// Let's assume it renders DOM elements.
-
 describe('TimelinePanel', () => {
   beforeEach(() => {
     vi.resetAllMocks()
@@ -23,6 +15,7 @@ describe('TimelinePanel', () => {
       isVideoLoaded: true,
       currentFrame: 0,
       fps: 30,
+      frameIndex: null,
     })
     useAnnotationStore.setState({
       annotations: [
@@ -98,20 +91,22 @@ describe('TimelinePanel', () => {
     // Initial zoom 20px/s
     expect(screen.getByText('20px/s')).toBeDefined()
 
-    // Zoom In
     fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
 
     // 20 * 1.5 = 30
     expect(screen.getByText('30px/s')).toBeDefined()
   })
 
-  it('renders playhead', () => {
-    // Playhead is usually a div with specific styling.
-    // It might differ by test id if available.
-    // Let's assume Playhead component renders something identifiable?
-    // Based on previous code: specific border styling.
-    // Just ensuring no crash is good start.
+  it('places the playhead at the presentation time of a VFR frame', () => {
+    usePlaybackStore.setState({
+      currentFrame: 3,
+      frameIndex: { fps: 25, count: 4, ptsMs: [0, 40, 100, 180] },
+    })
     render(<TimelinePanel />)
+
+    // 0.18 s at 20 px/s; frame / fps would put it at 2.4 px.
+    const { left } = screen.getByTestId('playhead').style
+    expect(parseFloat(left)).toBeCloseTo(3.6)
   })
 
   it('keeps the grouping header blank for category + label schemes', () => {

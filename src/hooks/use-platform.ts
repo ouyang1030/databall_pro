@@ -1,7 +1,7 @@
 import { platform, type Platform } from '@tauri-apps/plugin-os'
 
 /**
- * Supported desktop platforms for this template.
+ * Supported desktop platforms.
  * Other platforms (iOS, Android) are not supported.
  */
 export type AppPlatform = 'macos' | 'windows' | 'linux'

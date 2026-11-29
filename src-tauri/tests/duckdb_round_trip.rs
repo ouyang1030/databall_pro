@@ -2,10 +2,9 @@
 //!
 //! Exercises the full chain: schema init → bulk-insert tracking
 //! frames → compute_physical_metrics → ensure the player totals
-//! match an independent hand calculation.  Catches regressions like
-//! the recent `clear_ai_tracking_rows` race that unit tests in
-//! `duckdb.rs` itself can't (they'd cover the function, but not the
-//! interaction with the metrics pipeline).
+//! match an independent hand calculation.  Catches regressions that
+//! unit tests in `duckdb.rs` itself can't (they'd cover the function,
+//! but not the interaction with the metrics pipeline).
 
 use std::collections::HashMap;
 

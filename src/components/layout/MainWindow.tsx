@@ -114,10 +114,8 @@ export function MainWindow() {
 
   return (
     <div className="flex h-screen w-full flex-col overflow-hidden bg-background">
-      {/* App Header */}
       <AppHeader />
 
-      {/* Show Welcome screen or Workspace based on project state */}
       <div className="flex-1 overflow-hidden flex flex-col">
         {currentProject ? <WorkspaceLayout /> : <WelcomeScreen />}
       </div>

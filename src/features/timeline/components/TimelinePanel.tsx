@@ -12,7 +12,7 @@ import { useAnnotationRetagStore } from '@/shared/stores/annotationRetagStore'
 import { useState, useRef, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
-import { useProjectStore } from '@/shared/stores/projectStore' // Added
+import { useProjectStore } from '@/shared/stores/projectStore'
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
 import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
 import { TimelineRuler } from './TimelineRuler'
@@ -122,7 +122,6 @@ export function TimelinePanel() {
     : 'category'
   const trackGroups = groupAnnotations(annotations, groupingMode)
 
-  // Clip preview dialog state
   const [clipPreviewOpen, setClipPreviewOpen] = useState(false)
   const [selectedClipAnnotation, setSelectedClipAnnotation] =
     useState<Annotation | null>(null)
@@ -141,9 +140,7 @@ export function TimelinePanel() {
   const handleZoomIn = () => setZoomLevel(prev => Math.min(prev * 1.5, 200))
   const handleZoomOut = () => setZoomLevel(prev => Math.max(prev / 1.5, 5))
 
-  // =========================================================================
-  // Story 6-1: Auto-Save & Session Recovery
-  // =========================================================================
+  // Auto-save and session restore
   const currentFrame = usePlaybackStore(state => state.currentFrame)
   const frameIndex = usePlaybackStore(state => state.frameIndex)
   const seekToFrame = usePlaybackStore(state => state.seekToFrame)
@@ -164,8 +161,8 @@ export function TimelinePanel() {
         setZoomLevel(currentProject.lastZoom)
       }
 
-      // Restore Time (only if video loaded)
-      // We delay slightly to ensure video is ready if it's a fresh load
+      // Restore Time. Runs again when the video finishes loading: the project
+      // is only marked restored once `isVideoLoaded` is true.
       if (isVideoLoaded && currentProject.lastVideoTime > 0) {
         const targetFrame = frameOfTime(
           frameIndex,
@@ -200,7 +197,6 @@ export function TimelinePanel() {
 
     return () => clearTimeout(saveState)
   }, [currentProject, currentFrame, frameIndex, zoomLevel, isVideoLoaded])
-  // =========================================================================
 
   // Auto-scroll timeline to keep playhead visible on seek
   useEffect(() => {
@@ -226,7 +222,6 @@ export function TimelinePanel() {
   // Use a default duration if video not loaded (e.g., 60 seconds)
   const effectiveDuration = isVideoLoaded ? duration : 60
 
-  // Total width of the timeline content
   const contentWidth = effectiveDuration * zoomLevel
 
   // Wheel routing on the tracks scroller — mirrors VfxTimeline.
@@ -321,7 +316,6 @@ export function TimelinePanel() {
     }
   }
 
-  // Double-click on clip to open edit/preview dialog
   const handleClipDoubleClick = (annotation: Annotation) => {
     if (useAnnotationRetagStore.getState().session) return
     setSelectedClipAnnotation(annotation)
@@ -489,13 +483,11 @@ export function TimelinePanel() {
                   }}
                   className="relative"
                 >
-                  {/* Gap Layer (Background) */}
                   <GapLayer
                     zoomLevel={zoomLevel}
                     duration={effectiveDuration}
                   />
 
-                  {/* Tracks */}
                   <TimelineTracks
                     viewportRef={tracksRef}
                     zoomLevel={zoomLevel}
@@ -505,7 +497,6 @@ export function TimelinePanel() {
                     onClipDoubleClick={handleClipDoubleClick}
                   />
 
-                  {/* Playhead Overlay */}
                   <Playhead zoomLevel={zoomLevel} />
                 </div>
               </div>
@@ -514,7 +505,6 @@ export function TimelinePanel() {
         </ResizablePanelGroup>
       </div>
 
-      {/* Clip Preview Dialog */}
       <ClipPreviewDialog
         open={clipPreviewOpen}
         onOpenChange={setClipPreviewOpen}

@@ -90,7 +90,6 @@ export function WindowsWindowControls() {
 
   return (
     <div className="flex">
-      {/* Minimize */}
       <button
         type="button"
         onClick={handleMinimize}
@@ -101,7 +100,6 @@ export function WindowsWindowControls() {
         <WindowsIcons.minimize />
       </button>
 
-      {/* Maximize/Restore */}
       <button
         type="button"
         onClick={handleMaximizeToggle}
@@ -114,7 +112,6 @@ export function WindowsWindowControls() {
         {isMaximized ? <WindowsIcons.restore /> : <WindowsIcons.maximize />}
       </button>
 
-      {/* Close */}
       <button
         type="button"
         onClick={handleClose}

@@ -2,7 +2,6 @@ import '@testing-library/jest-dom'
 import { vi } from 'vitest'
 import '@/i18n/config'
 
-// Mock matchMedia for tests
 Object.defineProperty(window, 'matchMedia', {
   writable: true,
   value: vi.fn().mockImplementation(query => ({
@@ -35,7 +34,6 @@ Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
   writable: true,
 })
 
-// Mock ResizeObserver
 global.ResizeObserver = class ResizeObserver {
   observe() {}
   unobserve() {}

@@ -38,7 +38,7 @@ export interface VideoOverlayDimensions {
 export interface VideoOverlayProps {
   /** Video source URL. For local files use `convertFileSrc(path)`. */
   src?: string
-  /** Show native HTMLVideoElement controls. Defaults to true for E1.1 demo. */
+  /** Show native HTMLVideoElement controls. Defaults to true. */
   controls?: boolean
   className?: string
   /**
@@ -91,8 +91,8 @@ export interface VideoOverlayProps {
 
 /**
  * VideoOverlay — `<canvas>` layered over `<video>` with auto-sizing, HiDPI,
- * and a rAF render loop for per-frame VFX (E1.3). All VFX drawing in v2.0
- * attaches via the `onFrame` (dynamic) or `onResize` (static) callbacks.
+ * and a rAF render loop for per-frame VFX. All VFX drawing attaches via the
+ * `onFrame` (dynamic) or `onResize` (static) callbacks.
  */
 export const VideoOverlay = forwardRef<VideoOverlayHandle, VideoOverlayProps>(
   function VideoOverlay(

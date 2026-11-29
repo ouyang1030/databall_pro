@@ -531,6 +531,7 @@
   "timeline.gap.title": "{{kind}}: {{start}}초–{{end}}초",
   "timeline.uncategorized": "미분류",
   "timeline.restoredPosition": "재생 위치 복원됨",
+  "timeline.annotationDeleted": "주석이 삭제되었습니다",
   "timeline.grouping.label": "그룹 기준",
   "timeline.grouping.category": "카테고리",
   "timeline.grouping.subcategory": "하위 카테고리",

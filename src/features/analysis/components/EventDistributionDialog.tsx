@@ -106,13 +106,11 @@ export function EventDistributionDialog({
 }: EventDistributionDialogProps) {
   const { t } = useTranslation()
 
-  // Store data
   const trackedPlayers = useTrackingStore(state => state.trackedPlayers)
   const hasData = useTrackingStore(state => state.hasData)
   const isLoading = useTrackingStore(state => state.isLoading)
   const providerAnalysis = useTrackingStore(state => state.providerAnalysis)
 
-  // Filters
   const [teamFilter, setTeamFilter] = useState<'all' | 'home' | 'away'>('all')
   const annotationFilter = useAnnotationTimeFilter()
   const { computeTimeRanges, resetFilters } = annotationFilter
@@ -223,7 +221,6 @@ export function EventDistributionDialog({
     })
   }, [hasData, computeTimeRanges, providerAnalysis])
 
-  // Filter events by team
   const filteredEvents = useMemo(() => {
     if (teamFilter === 'all') return events
     return events.filter(e => eventSide(e, providerAnalysis) === teamFilter)
@@ -514,7 +511,6 @@ export function EventDistributionDialog({
                 </svg>
               </div>
 
-              {/* Custom Hover Tooltip */}
               {hoveredEvent && (
                 <div
                   className="absolute bg-workspace/95 border border-border text-foreground text-xs px-2.5 py-1.5 rounded-lg shadow-xl pointer-events-none z-50 flex flex-col gap-0.5"

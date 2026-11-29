@@ -427,7 +427,6 @@ export function ReliabilityDialog({
         }
       >
         <div className="grid min-w-0 gap-6 py-4">
-          {/* Target Column Selection */}
           <div className="space-y-2">
             <Label>{t('analysis.reliability.targetColumn')}</Label>
             <Select
@@ -458,7 +457,6 @@ export function ReliabilityDialog({
             </Select>
           </div>
 
-          {/* File Inputs */}
           <div className="grid grid-cols-2 gap-4">
             <RaterFileInput
               id="file-a"
@@ -517,7 +515,6 @@ export function ReliabilityDialog({
             {t('analysis.reliability.calculateKappa')}
           </Button>
 
-          {/* Results */}
           {result && (
             <div className="min-w-0 space-y-4 bg-panel/50 p-4 rounded-lg border border-border">
               <div className="flex items-center justify-between gap-2">
@@ -682,7 +679,6 @@ export function ReliabilityDialog({
                 </div>
               )}
 
-              {/* Confusion Matrix (Simple View) */}
               <div className="mt-4">
                 <Label className="mb-2 block">
                   {t('analysis.reliability.confusionMatrix')}

@@ -3,8 +3,8 @@ import type { SVGProps } from 'react'
 /**
  * Window control icons for Windows-style title bars.
  *
- * macOS uses native traffic lights via `titleBarStyle: 'overlay'`, so its
- * SVG counterparts have been removed (see git history if you need them).
+ * macOS uses native traffic lights via `titleBarStyle: 'overlay'`, so it
+ * needs no icons here.
  */
 
 export const WindowsIcons = {

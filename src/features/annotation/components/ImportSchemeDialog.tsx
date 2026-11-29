@@ -36,7 +36,6 @@ export function ImportSchemeDialog() {
       const parsed = JSON.parse(content)
 
       if (Array.isArray(parsed.buttons)) {
-        // Code Window Layout format
         const layout = parsed as CodeWindowLayout
         useCodeWindowStore.getState().setLayout(layout)
         await useCodeWindowStore.getState().saveLayout(projectDir)

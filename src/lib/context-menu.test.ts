@@ -50,12 +50,10 @@ describe('context-menu utilities', () => {
       action,
     })
 
-    // Should create PredefinedMenuItem for separator
     expect(mockPredefinedMenuItemNew).toHaveBeenCalledWith({
       item: 'Separator',
     })
 
-    // Should create disabled MenuItem
     expect(mockMenuItemNew).toHaveBeenCalledWith({
       id: 'disabled',
       text: 'Disabled',

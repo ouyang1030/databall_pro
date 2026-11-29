@@ -324,7 +324,6 @@ export function VideoExportDialog({
         </DialogHeader>
 
         <div className="space-y-6 py-4">
-          {/* Filters Section */}
           <div className="space-y-4">
             <div className="grid grid-cols-2 gap-4">
               <CountedSelect

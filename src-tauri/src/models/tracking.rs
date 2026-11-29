@@ -48,7 +48,6 @@ pub struct PlayerPosition {
     pub y: f64,
 }
 
-/// Ball position at a frame
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 pub struct BallPosition {
     pub x: f64,

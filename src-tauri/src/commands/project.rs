@@ -247,7 +247,6 @@ fn build_project(
     // Create project directory if it doesn't exist (parent is verified above).
     fs::create_dir_all(project_dir)?;
 
-    // Generate project ID
     let project_id = Uuid::new_v4().to_string();
     let now = chrono_now();
 
@@ -413,7 +412,6 @@ fn open_project_blocking(
         crate::commands::live::stop_all_live_pipelines(app);
     }
 
-    // Check for marker file
     let marker_path = project_dir.join(PROJECT_MARKER);
     if !marker_path.exists() {
         log::error!("Marker file missing at {:?}", marker_path);
@@ -515,7 +513,6 @@ pub async fn update_project_video_path(
         let project_dir = validate_path(&project_dir)?;
         let new_video_path = new_video_canonical.to_string_lossy().to_string();
 
-        // Check for marker file
         let marker_path = project_dir.join(PROJECT_MARKER);
         if !marker_path.exists() {
             return Err(AppError::Validation(
@@ -567,7 +564,6 @@ pub async fn update_project_sync_offset(
     blocking::with(app, move |sqlite: &SqliteDb| {
         let project_dir = validate_path(&project_dir)?;
 
-        // Check for marker file
         let marker_path = project_dir.join(PROJECT_MARKER);
         if !marker_path.exists() {
             return Err(AppError::Validation(

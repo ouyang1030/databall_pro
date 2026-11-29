@@ -90,7 +90,7 @@ pub enum SidecarMessage {
     /// Post-job Savitzky-Golay output. Emitted after `JobComplete` of the
     /// raw pass — Rust UPDATEs the matching `tracking_frames` rows from
     /// `source='ai-raw'` to `source='ai'` with the smoothed bbox values
-    /// (F36 two-state design).
+    /// (two-state design).
     SmoothedTrackBatch {
         job_id: String,
         /// Identities the offline tracklet association merged, as

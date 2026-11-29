@@ -14,7 +14,6 @@ const trackingStoreState = vi.hoisted(() => ({
   },
 }))
 
-// Mock Project Store
 vi.mock('@/shared/stores/projectStore', () => ({
   useProjectStore: vi.fn(selector =>
     selector({
@@ -33,7 +32,6 @@ vi.mock('@/shared/stores/trackingStore', () => ({
 
 import { commands } from '@/lib/tauri-bindings'
 
-// Mock Tauri Commands
 vi.mock('@/lib/tauri-bindings', () => ({
   commands: {
     exportFusedData: vi.fn().mockResolvedValue({
@@ -51,7 +49,6 @@ vi.mock('sonner', () => ({
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() },
 }))
 
-// Mock Save Dialog
 vi.mock('@tauri-apps/plugin-dialog', () => ({
   save: vi.fn().mockResolvedValue('/tmp/output.csv'),
 }))
@@ -156,7 +153,6 @@ describe('DataExportDialog', () => {
     const exportBtn = screen.getByRole('button', { name: /^Export$/ })
     expect(exportBtn).not.toBeDisabled()
 
-    // Click Export
     fireEvent.click(exportBtn)
 
     // Check Invoke (now includes videoFps parameter)

@@ -57,7 +57,7 @@ const castFrame = (f: TrackingFrame): InterpolatedFrame =>
   f as unknown as InterpolatedFrame
 
 /**
- * Standard Linear Interpolation (Original Logic)
+ * Standard Linear Interpolation
  */
 function getLinearFrame(
   frames: TrackingFrame[],
@@ -172,11 +172,8 @@ function getSmoothedFrame(
   const playerWindow = options.playerWindow ?? 0.2
   const ballWindow = options.ballWindow ?? 0.3
 
-  // Find frames in max window
   const maxWindow = Math.max(playerWindow, ballWindow)
 
-  // Filter relevant frames (Optimization: use binary search to find range)
-  // Reuse logic: find starIndex
   let startIndex = 0
   let endIndex = frames.length - 1
 
@@ -225,11 +222,7 @@ function getSmoothedFrame(
 
   if (!closestFrame) return null
 
-  // If closest frame is excessively far (Macro Gap logic), we shouldn't show anything?
-  // Current logic uses 0.5s for macro gap.
-  // We'll trust the weighting to handle small gaps, but if EVERYTHING is excessively far, it's a gap.
-  // User suggestion: maxGap = 2 * windowSize.
-  // Let's use max(playerWindow, ballWindow) * 2 for general "no data" check.
+  // No frame within twice the widest window: treat it as no data.
   if (closestDist > maxWindow * 2) {
     return null
   }
@@ -265,23 +258,19 @@ function getSmoothedFrame(
   for (const f of windowFrames) {
     const dist = Math.abs(f.timestamp - targetTime)
 
-    // Players
     if (dist <= playerWindow) {
       const w = getWeight(f.timestamp, targetTime, playerSigma)
       for (const p of f.players) {
         const key = `${p.teamId}_${p.playerId}`
+        // `base` is the first sample; only x and y are averaged.
         const entry = playerMap.get(key) || { x: 0, y: 0, w: 0, base: p }
         entry.x += p.x * w
         entry.y += p.y * w
         entry.w += w
-        // Update base to closest frame's metadata?
-        // Actually we just need ANY metadata (teamId/playerId is constant).
-        // But sorting out who is visible: if weight is too low, maybe hide?
         playerMap.set(key, entry)
       }
     }
 
-    // Ball
     if (f.ball && dist <= ballWindow) {
       const w = getWeight(f.timestamp, targetTime, ballSigma)
       ballSumX += f.ball.x * w

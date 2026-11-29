@@ -258,7 +258,6 @@ export function AppHeader() {
           </div>
         )}
 
-        {/* Project Context */}
         {currentProject && (
           <div className="flex items-center animate-in fade-in slide-in-from-left-2 duration-300">
             <div className="h-4 w-px bg-panel-raised mx-3" />
@@ -273,7 +272,6 @@ export function AppHeader() {
 
       {/* Right Group */}
       <div className="flex items-center gap-1">
-        {/* macOS: Settings & Export on right */}
         {platform === 'macos' && (
           <div className="flex items-center gap-1 me-2">
             {settingsMenu}
@@ -281,7 +279,6 @@ export function AppHeader() {
           </div>
         )}
 
-        {/* Windows: Window Controls on right */}
         {platform === 'windows' && <WindowsWindowControls />}
       </div>
 

@@ -40,7 +40,6 @@ export function PreferencesDialog() {
         </DialogHeader>
 
         <div className="grid gap-5 py-4">
-          {/* Theme */}
           <div className="flex items-center justify-between">
             <Label
               htmlFor="pref-theme"
@@ -71,7 +70,6 @@ export function PreferencesDialog() {
             </Select>
           </div>
 
-          {/* Language */}
           <div className="flex items-center justify-between">
             <Label
               htmlFor="pref-lang"

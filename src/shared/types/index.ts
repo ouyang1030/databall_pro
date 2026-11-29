@@ -39,5 +39,4 @@ export type {
   TrackingExtent,
 } from '@/lib/bindings'
 
-// Re-export commands
 export { commands } from '@/lib/bindings'

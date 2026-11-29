@@ -840,7 +840,6 @@ export function CodeWindowPanel({
         )}
       </div>
 
-      {/* Canvas */}
       <div
         className="relative flex-1 min-h-0 overflow-hidden"
         onClick={handleCanvasClick}
@@ -883,7 +882,6 @@ export function CodeWindowPanel({
             />
           ))}
 
-          {/* Marquee Selection Box Overlay */}
           {marquee && marquee.active && (
             <div
               className="absolute border border-blue-500 bg-blue-500/20 pointer-events-none z-50 rounded"
@@ -897,7 +895,6 @@ export function CodeWindowPanel({
           )}
         </div>
 
-        {/* Properties panel overlay (edit mode only) */}
         {isEditMode && <ButtonPropertiesPanel />}
       </div>
     </div>

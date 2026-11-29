@@ -1,9 +1,8 @@
-//! Field calibration commands (Epic 4 Sprint 2, T12).
+//! Field calibration commands.
 //!
-//! The 4-point picker in `CalibrationDialog` calls these to persist the
-//! homography, validate the picked points geometrically while the user
-//! drags markers, and verify the saved calibration against a sample
-//! detection batch after save.
+//! The inline editor and `NPointCalibrationDialog` save point
+//! correspondences through these. They also verify a saved calibration,
+//! resolve the calibration at a given time, and run Auto map.
 
 use crate::commands::blocking;
 use crate::db::{DuckDb, DuckDbWriteLease, SqliteDb};
@@ -23,14 +22,13 @@ use specta::{specta, Type};
 use tauri::{AppHandle, Emitter, Manager, State, Window};
 use uuid::Uuid;
 
-// Pure-math degeneracy checks, kept apart from the DB / sidecar flows.
+// Pure-math degeneracy checks, kept apart from the DB / job flows.
 mod geometry;
 mod review;
 use geometry::{outline_is_usable, points_are_collinear, MAX_REFERENCE_RESIDUAL_M};
 
-/// Detection batch row used by `verify_calibration_with_frame`. The Python
-/// detector returns bbox as `[u, v, w, h]` in pixels — we only need the
-/// bottom-center to test "is this player standing inside the field?", so
+/// Pixel-space box checked by `verify_calibration_with_frame`. Only its
+/// bottom-center is used, to test "is this point inside the field?", so
 /// `x` + `y` + `width` + `height` is all we accept.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -145,16 +143,12 @@ fn calibration_from_row(row: CalibrationRow) -> AppResult<FieldCalibration> {
 
 /// LiveTagPro-style N-point calibration: accepts ≥4 arbitrary (pixel,
 /// field) correspondences from the dense reference atlas in the UI, solves
-/// the homography via DLT least-squares (SVD), and persists alongside the
-/// legacy 4-corner record so downstream consumers (sidecar / overlay
-/// drawer) keep working unchanged.
+/// the homography via DLT least-squares (SVD), and persists it.
 ///
-/// For schema-compat with the existing `video_calibrations` table, the
-/// canonical FIFA pitch corners stay in `field_corners_json`, and
-/// `points_pixel_json` carries the first 4 pixel correspondences supplied
-/// by the user (purely a display / debug aid — the H matrix is what
-/// downstream code actually reads). A future schema migration can persist
-/// the full N-tuple list.
+/// `field_corners_json` holds the canonical FIFA pitch corners and
+/// `points_pixel_json` the same corners reprojected into pixels, which the
+/// detector builds its ROI polygon from. The correspondences themselves go
+/// to `correspondences_json`.
 #[tauri::command]
 #[specta]
 pub async fn save_calibration_from_correspondences(
@@ -255,7 +249,7 @@ fn save_from_correspondences_inner(
     }
     let inverse = invert_3x3(homography).map_err(map_calib_err)?;
 
-    // `points_pixel` is what the sidecar's detector reads to build the ROI
+    // `points_pixel` is what the detector reads to build the ROI
     // polygon — it MUST represent the four pitch corners in pixel space, NOT
     // the user's first four reference clicks (which can be anywhere on the
     // pitch: center spot, penalty spots, etc.). With the wrong polygon every
@@ -542,9 +536,9 @@ fn nearest_track_calibration(
             return Ok(Some(calibration_from_row(row)?));
         }
         // 2. Otherwise blend the two dense track frames bracketing the playhead.
-        //    The track is solved per-frame independently, so even after the
-        //    sidecar's One-Euro corner smoothing a little stair-stepping remains
-        //    between sampled frames; linearly interpolating the bracketing
+        //    The track only has sampled frames, so even after Auto map's
+        //    zero-phase smoothing a little stair-stepping remains
+        //    between them; linearly interpolating the bracketing
         //    corners removes it (and adds a light extra low-pass). Frames are
         //    tens of ms apart, so unlike the old multi-second keyframe blend this
         //    introduces no perceptible lag. If the two bracketing frames are far
@@ -1128,9 +1122,9 @@ const SMOOTH_HALF_MS: i64 = 120;
 ///
 /// Three tiers, in order:
 ///
-///  1. The dense track is solved independently per frame, so even after the
-///     One-Euro pass the corners still wobble a few px frame-to-frame — which
-///     reads as the overlay "shaking" during playback. Smooth it with a
+///  1. Even after Auto map's own zero-phase smoothing, the corners can still
+///     wobble frame-to-frame, which reads as the overlay "shaking" during
+///     playback. Smooth them with a
 ///     SYMMETRIC triangular-weighted moving average over `[t-W, t+W]`. Because
 ///     the window is centred on `t`, a locally-linear pan averages to ~the value
 ///     at `t` (no lag) while zero-mean per-frame jitter cancels; weights taper to

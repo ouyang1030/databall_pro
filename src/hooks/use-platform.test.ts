@@ -1,7 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { renderHook } from '@testing-library/react'
 
-// Mock the Tauri OS plugin
 vi.mock('@tauri-apps/plugin-os', () => ({
   platform: vi.fn(() => 'macos'),
 }))
@@ -19,7 +18,6 @@ const {
 
 describe('Platform Detection', () => {
   beforeEach(() => {
-    // Reset the platform cache before each test
     __resetPlatformCache()
     vi.clearAllMocks()
   })

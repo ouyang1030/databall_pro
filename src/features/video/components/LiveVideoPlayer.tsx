@@ -61,19 +61,11 @@ async function attemptReconnect(interruptReason: string): Promise<void> {
   try {
     for (let attempt = 0; attempt < MAX_RECONNECT_ATTEMPTS; attempt++) {
       const store = useLiveStore.getState()
-      const { captureSource, recordingPath, recordingDir } = store
+      const { captureSource, recordingPath } = store
 
-      // We need the source (to know what to reconnect to) and the
-      // original recording path (so the project's videoPath stays
-      // valid). recordingDir is kept as a defensive fallback for any
-      // older session that managed to lose recordingPath.
-      const targetPath =
-        recordingPath ??
-        (recordingDir
-          ? `${recordingDir}/live_${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}.mp4`
-          : null)
-
-      if (!captureSource || !targetPath) {
+      // The source says what to reconnect to, the recording path which
+      // session to continue.
+      if (!captureSource || !recordingPath) {
         store.setError(interruptReason)
         return
       }
@@ -83,7 +75,7 @@ async function attemptReconnect(interruptReason: string): Promise<void> {
       store.incrementReconnectAttempts()
 
       logger.info(
-        `Live reconnect attempt ${attempt + 1}/${MAX_RECONNECT_ATTEMPTS} in ${delayMs}ms (target: ${targetPath})`
+        `Live reconnect attempt ${attempt + 1}/${MAX_RECONNECT_ATTEMPTS} in ${delayMs}ms (target: ${recordingPath})`
       )
       await new Promise<void>(resolve => setTimeout(resolve, delayMs))
 
@@ -94,7 +86,7 @@ async function attemptReconnect(interruptReason: string): Promise<void> {
       try {
         const result = await commands.startLiveCapture(
           captureSource,
-          targetPath
+          recordingPath
         )
         if (result.status === 'ok') {
           const s = result.data
@@ -396,7 +388,6 @@ export function LiveVideoPlayer({ videoRef, ...props }: LiveVideoPlayerProps) {
         {...props}
       />
 
-      {/* Connecting */}
       {showConnecting && (
         <div style={overlayStyle}>
           <div style={{ fontSize: 32 }}>⏳</div>
@@ -407,7 +398,6 @@ export function LiveVideoPlayer({ videoRef, ...props }: LiveVideoPlayerProps) {
         </div>
       )}
 
-      {/* Reconnecting */}
       {showReconnecting && (
         <div style={overlayStyle}>
           <div style={{ fontSize: 32 }}>🔄</div>
@@ -421,7 +411,6 @@ export function LiveVideoPlayer({ videoRef, ...props }: LiveVideoPlayerProps) {
         </div>
       )}
 
-      {/* Error */}
       {showError && (
         <div
           style={{

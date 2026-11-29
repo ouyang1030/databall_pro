@@ -80,7 +80,6 @@ export async function initializeLanguage(
       })
     }
 
-    // Fallback to English
     await i18n.changeLanguage('en')
     logger.info('Language set to English (fallback)')
   } catch (error) {

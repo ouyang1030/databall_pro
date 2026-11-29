@@ -3,7 +3,6 @@ import { logger } from '@/lib/logger'
 import { commands, type AppPreferences } from '@/lib/tauri-bindings'
 import type { Theme } from '@/lib/theme-context'
 
-// Query keys for preferences
 export const preferencesQueryKeys = {
   all: ['preferences'] as const,
   preferences: () => [...preferencesQueryKeys.all] as const,

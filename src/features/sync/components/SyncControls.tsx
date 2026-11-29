@@ -111,7 +111,6 @@ export function SyncControls({ className }: { className?: string }) {
         <Link className="h-4 w-4 text-emerald-500" />
         <span className="font-semibold text-foreground">{t('sync.title')}</span>
 
-        {/* Inspector: Show T_data */}
         <div className="ms-2 hidden items-center gap-1 text-xs text-foreground-subtle xl:flex">
           <span>{t('sync.dataTime')}</span>
           <SyncInspector />
@@ -167,7 +166,6 @@ export function SyncControls({ className }: { className?: string }) {
         </Button>
       </div>
 
-      {/* Drift Controls (Compact) */}
       {/* Drift Controls */}
       <div className="ms-2 flex items-center gap-1 border-s border-border ps-3">
         <Label className="me-1 text-muted-foreground">{t('sync.drift')}</Label>
@@ -220,9 +218,7 @@ export function SyncControls({ className }: { className?: string }) {
         </Button>
       </div>
 
-      {/* Reset Action */}
       <div className="ms-auto flex gap-2">
-        {/* Sync Now */}
         <Button
           size="sm"
           variant="ghost"
@@ -236,7 +232,6 @@ export function SyncControls({ className }: { className?: string }) {
           <Crosshair className="h-4 w-4" />
         </Button>
 
-        {/* Save */}
         <Button
           size="sm"
           variant="ghost"
@@ -247,7 +242,6 @@ export function SyncControls({ className }: { className?: string }) {
           <Save className="h-4 w-4" />
         </Button>
 
-        {/* Reset */}
         <Button
           size="sm"
           variant="secondary"
@@ -256,7 +250,7 @@ export function SyncControls({ className }: { className?: string }) {
             // Reset to aligned state: relative offset = 0
             setSyncOffset(baseTimestamp)
             setDriftRate(1.0)
-            setTimeout(() => saveSyncParams(), 100) // Auto-save on reset
+            void saveSyncParams()
           }}
         >
           {t('sync.reset')}

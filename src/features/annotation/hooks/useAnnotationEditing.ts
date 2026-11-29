@@ -55,11 +55,7 @@ export function useAnnotationEditing() {
         return
       }
 
-      // Undo/Redo (Cmd+Z / Ctrl+Z) - Global, even if in input? Usually yes for app state
-      // But standard inputs have their own undo.
-      // Let's allow global undo if NOT in input, OR if modifier used that overrides (hard to say).
-      // Safest: Only if not in input.
-
+      // Undo/Redo (Cmd+Z / Ctrl+Z). Text inputs keep their own undo.
       const isMac = navigator.platform.toUpperCase().indexOf('MAC') >= 0
       const cmdKey = isMac ? e.metaKey : e.ctrlKey
 
@@ -117,15 +113,13 @@ export function useAnnotationEditing() {
       // Delete (Backspace / Delete)
       if (e.key === 'Backspace' || e.key === 'Delete') {
         e.preventDefault()
-        // Confirm? Maybe not for shortcut speed, or toast undoable.
-        // Since we have Undo, we can skip confirm or make it soft.
-        // Let's do direct delete with Toast "Deleted (Undo)"
+        // No confirmation: the delete can be undone.
         try {
           const deleted = await annotationStore.deleteAnnotation(
             currentProject.projectDir,
             selectedId
           )
-          if (deleted) toast.success('Annotation Deleted')
+          if (deleted) toast.success(i18n.t('timeline.annotationDeleted'))
         } catch (err) {
           logger.error('Failed to delete annotation', { error: err })
         }

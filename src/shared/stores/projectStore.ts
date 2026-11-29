@@ -14,8 +14,7 @@ interface ProjectState {
   newProjectDialogOpen: boolean
   newLiveProjectDialogOpen: boolean
   /**
-   * Per-project 2D pitch flip preference, keyed by project directory (a stable
-   * path; the project `id` is "p1" in every project DB so it can't be a key).
+   * Per-project 2D pitch flip preference, keyed by project directory.
    * Persisted so the chosen orientation survives closing and reopening a project.
    */
   pitchFlippedByProject: Record<string, boolean>

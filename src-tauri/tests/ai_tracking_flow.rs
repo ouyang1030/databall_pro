@@ -5,7 +5,7 @@
 //!
 //!   1. insert_ai_frames → rows land with source='ai-raw'
 //!   2. apply_smoothed_tracks → those rows get UPDATEd to source='ai'
-//!      with smoother bbox values (F36 two-state design).
+//!      with smoother bbox values (two-state design).
 //!   3. ai_tracking_checkpoint round-trips through update_ai_tracking_checkpoint.
 //!   4. replace_ai_tracking_with_first_batch removes that clip's ai-* rows
 //!      but preserves csv.
@@ -13,9 +13,7 @@
 //!      shouldn't leave the DB worse than before.
 //!
 //! Out of scope: the Tauri-managed AppHandle / broadcast channel side.
-//! Those need a Tauri test harness (`tauri::test::mock_app`) and are
-//! covered indirectly by the Frontend's useVfxPersistence integration
-//! test plus the real-world bug-report trail.
+//! Those need a Tauri test harness (`tauri::test::mock_app`).
 
 use databallpro_lib::db::{AiTrackedFrame, AiTrackingCheckpoint, DuckDb};
 use databallpro_lib::sidecar::protocol::{
@@ -215,7 +213,7 @@ fn ai_detection_window_returns_only_requested_timestamps() {
 #[test]
 fn apply_smoothed_tracks_promotes_ai_raw_to_ai() {
     // Round-trip: insert ai-raw, then UPDATE via apply_smoothed_tracks,
-    // then assert source='ai' takes over.  This is the central F36
+    // then assert source='ai' takes over.  This is the central
     // two-state design we'd lose if a future smoother refactor broke
     // the UPDATE matching.
     let db = setup();

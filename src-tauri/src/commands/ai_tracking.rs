@@ -582,9 +582,9 @@ pub fn list_ai_tracking_queue(manager: State<'_, SidecarManager>) -> AppResult<V
 }
 
 /// Cheap existence check used by the auto-tracking pipeline to decide
-/// whether the user's video-switch should trigger a fresh sidecar run or
-/// just surface the previously persisted tracks. Returns true if any
-/// `ai-raw` or `ai` row exists for (project_id, video_id).
+/// whether to start a fresh tracking job or keep the previously persisted
+/// tracks. Returns true if any `ai-raw` or `ai` row exists for
+/// (project_id, video_id).
 #[tauri::command]
 #[specta]
 pub async fn has_ai_tracking_for_video(
@@ -640,10 +640,9 @@ pub async fn load_ai_detection_frame_window(
     .await
 }
 
-/// Read a saved calibration row by id and pack it into the wire payload the
-/// Python sidecar expects. Sprint 2 stores everything as JSON strings; here
-/// we deserialize and shape into the typed struct so the protocol layer is
-/// strongly typed end-to-end.
+/// Read a saved calibration row by id and pack it into the payload a
+/// tracking job takes. The row stores its arrays as JSON strings; they are
+/// parsed into the typed struct here.
 fn load_calibration_payload(
     sqlite: &SqliteDb,
     sqlite_path: &std::path::Path,

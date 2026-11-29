@@ -2,8 +2,8 @@
 //! checkpoint progression, source-tagged row counting.
 //!
 //! Extracted from `db/duckdb.rs` to keep the `tracking_frames` write
-//! path next to the `ai_tracking_checkpoint` resume-state queries that
-//! drive the sidecar restart logic.  Mirrors the `metrics.rs` pattern:
+//! path next to the `ai_tracking_checkpoint` queries.  Mirrors the
+//! `metrics.rs` pattern:
 //! sibling `impl DuckDb { ... }` block, reads `inner` directly (which
 //! is `pub(super)` on the type).
 
@@ -124,8 +124,7 @@ impl DuckDb {
 
     /// Cheap existence check: does this clip already have any AI tracking
     /// rows? The auto-pipeline reads this before kicking off a job so a
-    /// clip switch that lands on already-tracked footage doesn't re-run
-    /// the sidecar.
+    /// clip that already has tracks isn't tracked again.
     pub fn has_ai_tracking_for_video(&self, project_id: &str, video_id: &str) -> AppResult<bool> {
         self.with_conn(|conn| {
             let count: i64 = conn
@@ -324,7 +323,7 @@ impl DuckDb {
 
     /// Apply Savitzky-Golay smoothing results to the persisted AI rows.
     ///
-    /// Per F36: the streaming pipeline writes raw rows mid-job, then this
+    /// Two states: the streaming pipeline writes raw rows mid-job, then this
     /// method rewrites them to `source='ai'` with the smoothed bbox values
     /// once the full sequence is available.
     ///

@@ -3,7 +3,6 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { WelcomeScreen } from './WelcomeScreen'
 import { useProjectStore } from '@/shared/stores/projectStore'
 
-// Mock useOpenProject hook
 vi.mock('../hooks/useOpenProject', () => ({
   useOpenProject: () => ({
     openProject: vi.fn(),

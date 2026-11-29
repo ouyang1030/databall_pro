@@ -108,7 +108,6 @@ describe('playbackStore', () => {
 
   describe('navigation actions', () => {
     beforeEach(() => {
-      // Setup video info for navigation tests
       usePlaybackStore.getState().setVideoInfo({
         duration: 100, // 2500 frames at 25fps
         fps: 25,
@@ -185,7 +184,6 @@ describe('playbackStore', () => {
         filename: 'video.mp4',
       })
 
-      // Reset
       usePlaybackStore.getState().reset()
 
       // Verify initial state

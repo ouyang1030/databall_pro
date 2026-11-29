@@ -10,7 +10,6 @@ use super::duckdb::DuckDb;
 use crate::error::{AppError, AppResult};
 
 impl DuckDb {
-    /// Insert detected data gaps
     pub fn insert_data_gaps(
         &self,
         project_id: &str,

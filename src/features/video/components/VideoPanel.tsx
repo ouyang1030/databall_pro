@@ -89,11 +89,9 @@ export function VideoPanel() {
 
   const progressRef = useRef<HTMLDivElement>(null)
 
-  // Dialog states
   const [trimDialogOpen, setTrimDialogOpen] = useState(false)
   const [videoError, setVideoError] = useState<string | null>(null)
 
-  // Memoized video path
   const videoPath = currentProject?.videoPath
   const frameIndex = useFrameIndex(
     currentProject?.projectDir ?? null,
@@ -159,14 +157,12 @@ export function VideoPanel() {
     }
   }, [videoPath, videoRevision])
 
-  // Sync playback speed
   useEffect(() => {
     if (videoRef.current) {
       videoRef.current.playbackRate = playbackSpeed
     }
   }, [playbackSpeed, isLive, videoSrc])
 
-  // Handle seek trigger
   const handledSeekRef = useRef<typeof seekTrigger>(null)
   useEffect(() => {
     if (!seekTrigger || !videoRef.current) return
@@ -467,7 +463,6 @@ export function VideoPanel() {
     { label: 'frame steps' }
   )
 
-  // Handle Context Menu
   const handleContextMenu = async (e: React.MouseEvent) => {
     e.preventDefault()
 

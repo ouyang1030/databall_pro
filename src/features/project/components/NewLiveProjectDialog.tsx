@@ -195,10 +195,9 @@ export function NewLiveProjectDialog() {
     }
   }, [newLiveProjectDialogOpen])
 
-  // Listen for the helper browser's stream-detection events. Mounting once
-  // and switching behaviour on `newLiveProjectDialogOpen` would be cleaner,
-  // but the dialog mounts/unmounts on close so a single global listener
-  // would leak across re-opens.
+  // Listen for the helper browser's stream-detection events. The dialog stays
+  // mounted while closed, so the listener follows `newLiveProjectDialogOpen`
+  // rather than mount.
   useEffect(() => {
     if (!newLiveProjectDialogOpen) return
     const unlistenPromise = listen<{
@@ -334,8 +333,8 @@ export function NewLiveProjectDialog() {
       useLiveStore
         .getState()
         .setSession(session.hls_url, session.recording_path)
-      // Persist source + dir so auto-reconnect can restart capture if FFmpeg crashes
-      useLiveStore.getState().setReconnectParams(source, projectDir)
+      // Keep the source so auto-reconnect can restart capture if FFmpeg crashes
+      useLiveStore.getState().setCaptureSource(source)
 
       // 3. Create the Database/Project using the expected new video file
       // Now that the file is touched by Rust beforehand, creating the project initializes it safely.
@@ -391,7 +390,6 @@ export function NewLiveProjectDialog() {
         </DialogHeader>
 
         <div className="grid gap-4 py-4">
-          {/* Project Name */}
           <div className="grid gap-2">
             <Label htmlFor="live-name">{t('newProject.projectName')}</Label>
             <Input
@@ -410,7 +408,6 @@ export function NewLiveProjectDialog() {
             disabled={isWorking}
           />
 
-          {/* Live Capture Tabs */}
           <div className="flex gap-2 p-1 bg-panel rounded-lg border border-border">
             <Button
               variant={activeTab === 'web' ? 'secondary' : 'ghost'}
@@ -510,7 +507,6 @@ export function NewLiveProjectDialog() {
             </div>
           )}
 
-          {/* Network Input */}
           {activeTab === 'network' && (
             <div className="grid gap-2 animate-in fade-in zoom-in-95 duration-200">
               <Label>{t('newLiveProject.streamUrl')}</Label>
@@ -538,7 +534,6 @@ export function NewLiveProjectDialog() {
             </div>
           )}
 
-          {/* Device Input */}
           {activeTab === 'device' && (
             <div className="grid gap-2 animate-in fade-in zoom-in-95 duration-200">
               <div className="flex justify-between items-center">

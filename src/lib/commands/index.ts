@@ -1,4 +1,3 @@
-// Command system exports
 export * from './registry'
 export * from '../../hooks/use-command-context'
 import { settingsCommands } from './settings-commands'

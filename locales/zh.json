@@ -579,6 +579,7 @@
   "timeline.noClip": "无可用片段",
   "timeline.noClipDescription": "请先在详情面板中生成片段",
   "timeline.restoredPosition": "已恢复播放位置",
+  "timeline.annotationDeleted": "标注已删除",
   "timeline.grouping.label": "分组层级",
   "timeline.grouping.category": "类别",
   "timeline.grouping.subcategory": "子类别",

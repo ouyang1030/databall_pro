@@ -34,8 +34,7 @@ interface AnnotationActions {
   addAnnotation: (
     projectPath: string,
     input: CreateAnnotation,
-    skipUndo?: boolean,
-    skipContinuity?: boolean
+    skipUndo?: boolean
   ) => Promise<Annotation | null>
   updateAnnotation: (
     projectPath: string,
@@ -112,70 +111,15 @@ export const useAnnotationStore = create<AnnotationState & AnnotationActions>()(
         }
       },
 
-      addAnnotation: async (
-        projectPath,
-        input,
-        skipUndo = false,
-        skipContinuity = false
-      ) => {
+      addAnnotation: async (projectPath, input, skipUndo = false) => {
         const isCurrent = captureProjectGuard()
         set({ error: null })
         try {
-          // Calculate endFrame if not provided (Continuity Logic)
-          // Skipped for code window recording — endFrame is set by the second toggle click
-          const finalInput = { ...input }
-          if (finalInput.endFrame === null && !skipContinuity) {
-            const state = get()
-            const sortedAnnotations = [...state.annotations].sort(
-              (a, b) => a.startFrame - b.startFrame
-            )
-            const nextAnnotation = sortedAnnotations.find(
-              a => a.startFrame > finalInput.startFrame
-            )
-
-            if (nextAnnotation) {
-              finalInput.endFrame = nextAnnotation.startFrame
-            }
-          }
-
-          const result = await commands.createAnnotation(
-            projectPath,
-            finalInput
-          )
+          const result = await commands.createAnnotation(projectPath, input)
           if (!isCurrent()) return null
           if (result.status === 'ok') {
             const newAnnotation = result.data
 
-            // Find the previous annotation (latest one before this one)
-            // We want to "close" it by setting its endFrame to the new annotation's startFrame
-            const state = get() // Refresh state in case it changed (unlikely in microtask but safe)
-            const sortedAnnotations = [...state.annotations].sort(
-              (a, b) => a.startFrame - b.startFrame
-            )
-            // Auto-close the previous open annotation (Continuity Logic)
-            // Skipped for code window recording
-            if (!skipContinuity) {
-              const previousAnnotation = sortedAnnotations
-                .filter(a => a.startFrame < newAnnotation.startFrame)
-                .pop()
-
-              if (previousAnnotation && !previousAnnotation.endFrame) {
-                await get().updateAnnotation(
-                  projectPath,
-                  {
-                    id: previousAnnotation.id,
-                    projectId: previousAnnotation.projectId,
-                    startFrame: null,
-                    endFrame: newAnnotation.startFrame,
-                    label: null,
-                    notes: null,
-                  },
-                  true
-                )
-              }
-            }
-
-            if (!isCurrent()) return null
             mutationRevision++
             set(state => ({
               annotations: [...state.annotations, newAnnotation],
@@ -198,8 +142,7 @@ export const useAnnotationStore = create<AnnotationState & AnnotationActions>()(
                   const created = await get().addAnnotation(
                     projectPath,
                     { ...input, id: newAnnotation.id },
-                    true,
-                    skipContinuity
+                    true
                   )
                   if (!created) throw new Error('Annotation recreation failed')
                 },
@@ -210,9 +153,6 @@ export const useAnnotationStore = create<AnnotationState & AnnotationActions>()(
                     true
                   )
                   if (!deleted) throw new Error('Annotation deletion failed')
-                  // Note: We aren't reverting the previous annotation's endFrame here.
-                  // That would require a complex transaction-like undo.
-                  // For now accepting this limitation.
                 },
               })
             }
@@ -493,7 +433,6 @@ export const useAnnotationStore = create<AnnotationState & AnnotationActions>()(
           if (result.status === 'ok') {
             const clipPath = result.data
 
-            // Update annotation with clip path
             const saved = await commands.updateAnnotationClipPath(
               projectPath,
               annotationId,
@@ -516,7 +455,7 @@ export const useAnnotationStore = create<AnnotationState & AnnotationActions>()(
               annotationId,
               clipPath,
             })
-            return clipPath // Return the path
+            return clipPath
           } else {
             // Throw error with backend message so UI can display it
             const errorMessage =

@@ -371,9 +371,6 @@ async autoClipAnnotation(projectPath: string, videoPath: string, annotationId: s
     else return { status: "error", error: e  as any };
 }
 },
-/**
- * Update the clip_path field of an annotation
- */
 async updateAnnotationClipPath(projectPath: string, annotationId: string, clipPath: string) : Promise<Result<null, AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("update_annotation_clip_path", { projectPath, annotationId, clipPath }) };
@@ -726,9 +723,9 @@ async listAiTrackingQueue() : Promise<Result<QueuedJob[], AppError>> {
 },
 /**
  * Cheap existence check used by the auto-tracking pipeline to decide
- * whether the user's video-switch should trigger a fresh sidecar run or
- * just surface the previously persisted tracks. Returns true if any
- * `ai-raw` or `ai` row exists for (project_id, video_id).
+ * whether to start a fresh tracking job or keep the previously persisted
+ * tracks. Returns true if any `ai-raw` or `ai` row exists for
+ * (project_id, video_id).
  */
 async hasAiTrackingForVideo(projectId: string, videoId: string) : Promise<Result<boolean, AppError>> {
     try {
@@ -762,16 +759,12 @@ async loadAiTrackIdsForVideo(projectId: string, videoId: string) : Promise<Resul
 /**
  * LiveTagPro-style N-point calibration: accepts ≥4 arbitrary (pixel,
  * field) correspondences from the dense reference atlas in the UI, solves
- * the homography via DLT least-squares (SVD), and persists alongside the
- * legacy 4-corner record so downstream consumers (sidecar / overlay
- * drawer) keep working unchanged.
+ * the homography via DLT least-squares (SVD), and persists it.
  * 
- * For schema-compat with the existing `video_calibrations` table, the
- * canonical FIFA pitch corners stay in `field_corners_json`, and
- * `points_pixel_json` carries the first 4 pixel correspondences supplied
- * by the user (purely a display / debug aid — the H matrix is what
- * downstream code actually reads). A future schema migration can persist
- * the full N-tuple list.
+ * `field_corners_json` holds the canonical FIFA pitch corners and
+ * `points_pixel_json` the same corners reprojected into pixels, which the
+ * detector builds its ROI polygon from. The correspondences themselves go
+ * to `correspondences_json`.
  */
 async saveCalibrationFromCorrespondences(projectId: string, videoId: string, timeMs: number, correspondences: CalibrationCorrespondence[], weights: number[] | null) : Promise<Result<FieldCalibration, AppError>> {
     try {
@@ -1019,15 +1012,11 @@ language: string | null;
  */
 last_project_path: string | null }
 /**
- * Detection batch row used by `verify_calibration_with_frame`. The Python
- * detector returns bbox as `[u, v, w, h]` in pixels — we only need the
- * bottom-center to test "is this player standing inside the field?", so
+ * Pixel-space box checked by `verify_calibration_with_frame`. Only its
+ * bottom-center is used, to test "is this point inside the field?", so
  * `x` + `y` + `width` + `height` is all we accept.
  */
 export type BBox = { x: number; y: number; width: number; height: number }
-/**
- * Ball position at a frame
- */
 export type BallPosition = { x: number; y: number; z: number | null }
 export type BurnInExportRequest = { inputPath: string; outputPath: string; fps: number; durationSec: number; quality: BurnInQualityPreset; exportId: string; holds?: BurnInHold[] }
 /**
@@ -1077,9 +1066,6 @@ name: string;
  * Whether this is a video device (vs audio-only)
  */
 is_video: boolean }
-/**
- * The type of live capture source
- */
 export type CaptureSource = 
 /**
  * Local camera/capture card device
@@ -1099,13 +1085,7 @@ export type CaptureSource =
 { type: "NetworkStream"; url: string; headers?: Partial<{ [key in string]: string }> | null }
 export type CodeButton = { id: string; label: string; color: string; x: number; y: number; width: number; height: number; category: string; subcategory: string | null; parentId: string | null; shortcut: string | null; zIndex: number; buttonType?: string | null }
 export type CodeWindowLayout = { version: string; buttons: CodeButton[] }
-/**
- * Input for creating a new annotation
- */
 export type CreateAnnotation = { id: string | null; projectId: string; startFrame: number; endFrame: number | null; category: string; subcategory: string | null; label: string; coderId: string; schemeVersion: string; notes: string | null; tags: string[] | null }
-/**
- * Input for creating a new project
- */
 export type CreateProjectInput = { name: string; videoPath: string; schemePath: string | null; projectDir: string }
 export type FieldCalibration = { id: string; projectId: string; videoId: string; segmentIdx: number; pointsPixel: [([number, number]), ([number, number]), ([number, number]), ([number, number])]; homography: [number, number, number, number, number, number, number, number, number]; inverseHomography: [number, number, number, number, number, number, number, number, number]; fieldCorners: [([number, number]), ([number, number]), ([number, number]), ([number, number])]; 
 /**
@@ -1224,15 +1204,7 @@ lastVideoTime: number;
  * Last zoom level (pixels per second)
  * Last zoom level (pixels per second)
  */
-lastZoom: number; 
-/**
- * Author of the project
- */
-author: string | null; 
-/**
- * Description of the project
- */
-description: string | null; 
+lastZoom: number; author: string | null; description: string | null; 
 /**
  * Keywords/Tags for the project
  */

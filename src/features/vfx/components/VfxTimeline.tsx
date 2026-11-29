@@ -556,7 +556,6 @@ function ObjectsTabBody({
             width: `${contentWidth}px`,
           }}
         >
-          {/* Time ruler */}
           {durationMs && durationMs > 0 ? (
             <div
               data-timeline-ruler

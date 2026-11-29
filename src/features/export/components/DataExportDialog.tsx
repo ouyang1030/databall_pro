@@ -169,13 +169,11 @@ export function DataExportDialog({
     }
   }
 
-  // Reset output path when file type changes
   const handleFileTypeChange = (v: string) => {
     setFileType(v as FileType)
     setOutputPath('')
   }
 
-  // Reset output path when format changes
   const handleFormatChange = (v: string) => {
     setFormat(v as ExportMode)
     setOutputPath('')

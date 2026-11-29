@@ -116,19 +116,7 @@ describe('Interpolation', () => {
   })
 
   it('handles gaps correctly (does not smooth across large gaps)', () => {
-    // Frame at 0, 0.1, 0.2 ... GAP ... 1.0, 1.1
-    // If we ask for 1.0, it should not include 0.2 in the window if it's too far?
-    // Actually MaxGap = 2 * window.
-    // If window is 0.2, MaxGap is 0.4.
-    // Distance from 0.2 to 1.0 is 0.8. So 0.2 should have effectively 0 weight or be excluded?
-
-    // Let's test a distinct jump.
-    // 0..0.5: Position 0
-    // 1.0..1.5: Position 10
-    // Gap 0.5 to 1.0 is 0.5s.
-    // If we behave like linear, we shouldn't interpolate the gap > 500ms (existing logic).
-    // With smoothing, we also want to ensure we don't drag values across the gap if we are close to the edge.
-
+    // x jumps from 0 to 10 across a 0.8 s gap.
     const frames = [
       createFrame(0.0, 0, 0),
       createFrame(0.1, 0, 0),
@@ -139,27 +127,13 @@ describe('Interpolation', () => {
       createFrame(1.2, 10, 0),
     ]
 
-    // At 1.0, linear would just give 10.
-    // Smoothing at 1.0: window [0.8, 1.2] (assuming 200ms window).
-    // Frames in window: 1.0, 1.1, 1.2.
-    // 0.2 is at 0.8s distance ( > window/2? no window is radius? user said windowSize=200ms. usually means diameter or radius?)
-    // User said "100ms window approx 1 frame at 10hz". So windowSize is likely the radius or full width?
-    // User said: "Window: [t - window, t + window]". So window is radius.
-    // Wait, "if tracking is 10Hz... 100ms window approx 1 frame". This implies window is the radius.
-    // If window=100ms, range is [t-100, t+100]. Total 200ms.
-    // 10Hz = 100ms interval.
-    // t-100 to t+100 covers t-1(edge), t, t+1(edge). So 3 frames.
-    // User recommended 200ms for 10Hz (approx 2 frames radius).
-
-    // let's assume `window` param is the half-width (radius).
-
+    // The window is a radius, so [0.8, 1.2] holds only the frames at x = 10.
     const res = getInterpolatedFrame(frames, 1.0, {
       smoothing: true,
       playerWindow: 0.2,
     })
     expect(res).not.toBeNull()
-    expect(res!.players[0]!.x).toBeCloseTo(10, 0.5) // Should primarily be influenced by 1.0, 1.1, 1.2.
-    // If it included 0.x, it would pull average down.
+    expect(res!.players[0]!.x).toBeCloseTo(10, 0.5)
   })
 })
 

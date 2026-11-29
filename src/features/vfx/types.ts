@@ -49,7 +49,7 @@ export interface DetectionFrame {
   detections: readonly Detection[]
 }
 
-// ─── Freeze-frame hold segments (telestration-scenario-ux P0) ──────────────
+// ─── Freeze-frame hold segments ────────────────────────────────────────────
 
 /**
  * A freeze-frame insert: during playback (and burn-in export) the video holds
@@ -66,7 +66,7 @@ export interface HoldSegment {
   holdDurationMs: number
 }
 
-// ─── User-drawn VFX effects (E2-β) ─────────────────────────────────────────
+// ─── User-drawn VFX effects ────────────────────────────────────────────────
 
 /** Currently selected drawing tool, or 'none' for no interactive mode.
  *  'select' lets the analyst click an existing effect to highlight + edit it. */

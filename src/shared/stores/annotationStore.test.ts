@@ -10,7 +10,6 @@ import type {
   CreateAnnotation,
 } from '@/lib/bindings'
 
-// Mock the bindings
 vi.mock('@/lib/bindings', () => ({
   commands: {
     getProjectAnnotations: vi.fn(),
@@ -23,8 +22,6 @@ vi.mock('@/lib/bindings', () => ({
   },
 }))
 
-// Mock undoStore to avoid side effects or just rely on real one?
-// Let's spy on it.
 import { useUndoStore } from './undoStore'
 
 describe('annotationStore', () => {
@@ -73,6 +70,27 @@ describe('annotationStore', () => {
     )
     expect(useAnnotationStore.getState().selectedAnnotationId).toBe('new-1')
     expect(pushSpy).toHaveBeenCalled()
+  })
+
+  it('adds an open annotation without touching its neighbours', async () => {
+    const before = { id: 'before', startFrame: 10, endFrame: null }
+    const after = { id: 'after', startFrame: 90, endFrame: 120 }
+    useAnnotationStore.setState({ annotations: [before, after] as any })
+    const input = { id: 'new', startFrame: 50, endFrame: null } as any
+    vi.mocked(commands.createAnnotation).mockResolvedValue({
+      status: 'ok',
+      data: input,
+    })
+
+    await useAnnotationStore.getState().addAnnotation('/path', input)
+
+    expect(commands.createAnnotation).toHaveBeenCalledWith('/path', input)
+    expect(commands.updateAnnotation).not.toHaveBeenCalled()
+    expect(useAnnotationStore.getState().annotations).toEqual([
+      before,
+      after,
+      input,
+    ])
   })
 
   it('updates an annotation (pushes undo)', async () => {

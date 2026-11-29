@@ -106,7 +106,6 @@ export function NewProjectDialog() {
         </DialogHeader>
 
         <div className="grid gap-4 py-4">
-          {/* Project Name */}
           <div className="grid gap-2">
             <Label htmlFor="name">{t('newProject.projectName')}</Label>
             <Input
@@ -118,7 +117,6 @@ export function NewProjectDialog() {
             />
           </div>
 
-          {/* Video File */}
           <div className="grid gap-2">
             <Label htmlFor="video">{t('newProject.videoFile')}</Label>
             <div className="flex gap-2">
@@ -143,7 +141,6 @@ export function NewProjectDialog() {
             </div>
           </div>
 
-          {/* Code Window Layout (Optional) */}
           <div className="grid gap-2">
             <Label htmlFor="layout">
               {t('newProject.codeWindowLayout')}{' '}

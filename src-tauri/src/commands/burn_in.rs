@@ -9,7 +9,7 @@
 //!
 //! - **No holds**: one FFmpeg run overlays the streamed PNGs onto the source
 //!   and stream-copies audio.
-//! - **Freeze-frame holds** (telestration-scenario-ux P0): the video track
+//! - **Freeze-frame holds**: the video track
 //!   is rebuilt on the presentation timeline first — source slices play
 //!   normally, each hold contributes a frozen-frame segment of its duration
 //!   with silent audio — via per-segment encodes + the concat demuxer, then

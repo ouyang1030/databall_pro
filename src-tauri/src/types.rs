@@ -37,7 +37,6 @@ impl Default for AppPreferences {
 // Validation Functions
 // ============================================================================
 
-/// Validates theme value.
 pub fn validate_theme(theme: &str) -> Result<(), String> {
     match theme {
         "light" | "dark" | "system" => Ok(()),

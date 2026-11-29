@@ -319,7 +319,6 @@ export function DataQualityDialog({
                   />
                 </div>
 
-                {/* QC flags */}
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   <FlagCard
                     label={tt('outOfOrder', 'Out-of-order')}

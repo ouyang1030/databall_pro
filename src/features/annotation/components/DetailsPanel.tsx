@@ -105,7 +105,6 @@ export function DetailsPanel() {
           {t('details.title')}
         </h3>
         <div className="flex items-center gap-1">
-          {/* Clip Actions - moved to header */}
           {annotation &&
             (annotation.clipPath ? (
               <Button
@@ -162,7 +161,6 @@ export function DetailsPanel() {
           </div>
         ) : (
           <div className="p-4 space-y-4">
-            {/* Info Grid */}
             <div className="grid grid-cols-2 gap-4 text-sm">
               <div>
                 <Label className="text-foreground-subtle text-xs">
@@ -198,7 +196,6 @@ export function DetailsPanel() {
               </div>
             </div>
 
-            {/* Notes */}
             <div className="space-y-2">
               <Label className="text-foreground-subtle text-xs">
                 {t('details.notes')}
@@ -215,7 +212,6 @@ export function DetailsPanel() {
         )}
       </div>
 
-      {/* Clip Preview Dialog */}
       <ClipPreviewDialog
         open={clipPreviewOpen}
         onOpenChange={setClipPreviewOpen}

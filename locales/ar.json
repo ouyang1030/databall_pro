@@ -606,6 +606,7 @@
   "timeline.noClip": "لا يوجد مقطع متاح",
   "timeline.noClipDescription": "أنشئ مقطعاً أولاً من لوحة التفاصيل",
   "timeline.restoredPosition": "تم استعادة موقع التشغيل",
+  "timeline.annotationDeleted": "تم حذف التعليق التوضيحي",
   "timeline.grouping.label": "التجميع حسب",
   "timeline.grouping.category": "الفئة",
   "timeline.grouping.subcategory": "الفئة الفرعية",

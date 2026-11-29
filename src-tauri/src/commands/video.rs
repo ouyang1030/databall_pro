@@ -120,7 +120,6 @@ fn trim_video_inner(
     // Resolve ffmpeg path (handles macOS GUI app PATH issue)
     let ffmpeg = get_ffmpeg_path()?;
 
-    // Validate time range
     if start_time < 0.0 || end_time <= start_time {
         return Err(AppError::Validation(
             "Invalid time range: end must be greater than start".to_string(),
@@ -299,7 +298,6 @@ pub async fn replace_file(
 }
 
 fn replace_file_inner(source_path: String, dest_path: String) -> AppResult<()> {
-    // Validate and canonicalize source path
     let source_canonical = validate_path(&source_path)?;
     let dest_path = validate_parent_path(&dest_path)?;
     if source_canonical == dest_path {
@@ -372,14 +370,12 @@ fn auto_clip_annotation_inner(
         ));
     }
 
-    // Validate and canonicalize paths
     let video_canonical = validate_path(&video_path)?;
     let project_canonical = validate_path(&project_path)?;
 
     // Resolve ffmpeg path (handles macOS GUI app PATH issue)
     let ffmpeg = get_ffmpeg_path()?;
 
-    // Create clips folder if it doesn't exist
     let clips_dir = project_canonical.join("clips");
     if !clips_dir.exists() {
         std::fs::create_dir_all(&clips_dir)
@@ -474,7 +470,6 @@ fn auto_clip_annotation_inner(
     Ok(output_path_str)
 }
 
-/// Update the clip_path field of an annotation
 #[tauri::command]
 #[specta]
 pub async fn update_annotation_clip_path(
@@ -593,7 +588,6 @@ fn merge_video_segments_inner(input_paths: Vec<String>, output_path: String) -> 
                 AppError::Internal(format!("Failed to execute ffmpeg: {}", e))
             })?;
 
-    // Clean up list file
     if let Err(e) = std::fs::remove_file(&list_path) {
         log::warn!("Failed to remove temporary list file: {}", e);
     }

@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@/test/test-utils'
 import { useTrackingStore } from '@/shared/stores/trackingStore'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { SyncControls } from './SyncControls'
 
 function editDrift(value: string, key: 'Enter' | 'Escape') {
@@ -9,6 +9,31 @@ function editDrift(value: string, key: 'Enter' | 'Escape') {
   fireEvent.change(input, { target: { value } })
   fireEvent.keyDown(input, { key })
 }
+
+describe('SyncControls reset', () => {
+  it('saves the reset values right away', () => {
+    const { saveSyncParams } = useTrackingStore.getState()
+    const saved = vi.fn()
+    useTrackingStore.setState({
+      extent: null,
+      syncOffset: 12,
+      driftRate: 0.9999308,
+      saveSyncParams: async () => {
+        const { syncOffset, driftRate } = useTrackingStore.getState()
+        saved({ syncOffset, driftRate })
+      },
+    })
+    render(<SyncControls />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reset' }))
+
+    expect(saved).toHaveBeenCalledExactlyOnceWith({
+      syncOffset: 0,
+      driftRate: 1,
+    })
+    useTrackingStore.setState({ saveSyncParams })
+  })
+})
 
 describe('SyncControls drift rate', () => {
   beforeEach(() => {

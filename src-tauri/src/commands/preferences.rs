@@ -54,7 +54,6 @@ pub async fn load_preferences(app: AppHandle) -> Result<AppPreferences, String> 
 #[tauri::command]
 #[specta::specta]
 pub async fn save_preferences(app: AppHandle, preferences: AppPreferences) -> Result<(), String> {
-    // Validate theme value
     validate_theme(&preferences.theme)?;
     validate_pitch_appearance(&preferences.pitch_appearance)?;
 

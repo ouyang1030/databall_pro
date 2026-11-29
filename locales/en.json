@@ -608,6 +608,7 @@
   "timeline.noClip": "No clip available",
   "timeline.noClipDescription": "Generate a clip first from the Details panel",
   "timeline.restoredPosition": "Restored playback position",
+  "timeline.annotationDeleted": "Annotation deleted",
   "timeline.grouping.label": "Group tracks by",
   "timeline.grouping.category": "Category",
   "timeline.grouping.subcategory": "Subcategory",

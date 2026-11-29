@@ -3,17 +3,19 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { RecentProjectsList } from './RecentProjectsList'
 import { useProjectStore } from '@/shared/stores/projectStore'
 
-// Mock useOpenProject hook
+const openState = vi.hoisted(() => ({ isOpening: false }))
+
 vi.mock('../hooks/useOpenProject', () => ({
   useOpenProject: () => ({
     openProject: vi.fn(),
     selectAndOpenProject: vi.fn(),
-    isOpening: false,
+    isOpening: openState.isOpening,
   }),
 }))
 
 describe('RecentProjectsList', () => {
   beforeEach(() => {
+    openState.isOpening = false
     useProjectStore.setState({
       currentProject: null,
       recentProjects: [],
@@ -103,23 +105,19 @@ describe('RecentProjectsList', () => {
     expect(screen.getByText('my-project-name')).toBeInTheDocument()
   })
 
-  it('shows loading state when opening project', async () => {
-    // Re-mock with isOpening = true
-    vi.doMock('../hooks/useOpenProject', () => ({
-      useOpenProject: () => ({
-        openProject: vi.fn(),
-        selectAndOpenProject: vi.fn(),
-        isOpening: true,
-      }),
-    }))
-
+  it('shows loading state only while opening a project', () => {
     useProjectStore.setState({
       recentProjects: [
         { path: '/Users/test/projects/test', lastOpened: Date.now() },
       ],
     })
 
-    // Note: This test demonstrates the pattern but may need adjustment
-    // based on how the mock is handled in the test environment
+    const { unmount } = render(<RecentProjectsList />)
+    expect(screen.queryByText('Opening project...')).not.toBeInTheDocument()
+    unmount()
+
+    openState.isOpening = true
+    render(<RecentProjectsList />)
+    expect(screen.getByText('Opening project...')).toBeInTheDocument()
   })
 })

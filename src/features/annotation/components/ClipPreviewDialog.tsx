@@ -41,7 +41,6 @@ export function ClipPreviewDialog({
   const [isEditing, setIsEditing] = useState(false)
   const [isRegenerating, setIsRegenerating] = useState(false)
 
-  // Edit state for frames
   const [editStartFrame, setEditStartFrame] = useState(0)
   const [editEndFrame, setEditEndFrame] = useState(0)
 
@@ -106,7 +105,6 @@ export function ClipPreviewDialog({
 
     setIsRegenerating(true)
     try {
-      // Update annotation frames
       await updateAnnotation(
         currentProject.projectDir,
         {
@@ -175,7 +173,6 @@ export function ClipPreviewDialog({
         </DialogHeader>
 
         <div className="space-y-4">
-          {/* Video Preview */}
           {clipSrc ? (
             <div className="relative aspect-video bg-black rounded-lg overflow-hidden">
               <video
@@ -302,7 +299,6 @@ export function ClipPreviewDialog({
               </div>
 
               <div className="grid grid-cols-2 gap-x-6 gap-y-2 text-sm">
-                {/* Row 1 */}
                 <div className="flex justify-between">
                   <span className="text-foreground-subtle">Category:</span>
                   <span className="text-foreground">{annotation.category}</span>
@@ -314,7 +310,6 @@ export function ClipPreviewDialog({
                   </span>
                 </div>
 
-                {/* Row 2 */}
                 <div className="flex justify-between">
                   <span className="text-foreground-subtle">Label:</span>
                   <span className="text-foreground">
@@ -332,7 +327,6 @@ export function ClipPreviewDialog({
                   </span>
                 </div>
 
-                {/* Row 3 */}
                 <div className="flex justify-between">
                   <span className="text-foreground-subtle">Start Frame:</span>
                   <span className="text-foreground font-mono">

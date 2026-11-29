@@ -222,7 +222,6 @@ describe('TrackingStore Sync Logic', () => {
     // Initial state
     expect(result.current.pitchFlipped).toBe(false)
 
-    // Set to true
     act(() => {
       result.current.setPitchFlipped(true)
     })
@@ -281,7 +280,6 @@ describe('TrackingStore Sync Logic', () => {
     // Initial state
     expect(result.current.showConvexHull).toBe(false)
 
-    // Set to true
     act(() => {
       result.current.setShowConvexHull(true)
     })
@@ -300,7 +298,6 @@ describe('TrackingStore Sync Logic', () => {
     // Initial state
     expect(result.current.showVoronoi).toBe(false)
 
-    // Set to true
     act(() => {
       result.current.setShowVoronoi(true)
     })
@@ -319,7 +316,6 @@ describe('TrackingStore Sync Logic', () => {
     // Initial state
     expect(result.current.showTrails).toBe(false)
 
-    // Set to true
     act(() => {
       result.current.setShowTrails(true)
     })

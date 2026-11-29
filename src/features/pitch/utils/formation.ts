@@ -813,7 +813,6 @@ function buildTeamFormation(
     })
   }
 
-  // Adjust for asymmetric advanced fullbacks
   adjustAsymmetricFullbacks(anchors)
 
   // Re-calculate the adjusted lines array

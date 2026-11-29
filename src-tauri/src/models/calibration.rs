@@ -1,12 +1,11 @@
-//! Field calibration model + homography solver (Epic 4 Sprint 2, T11).
+//! Field calibration model + homography solver.
 //!
-//! `FieldCalibration` is the persisted artifact emitted by the manual 4-point
-//! calibration UI: 4 pixel correspondences with the standard FIFA field
-//! corners + the resulting 3x3 homography (row-major) and its inverse.
+//! `FieldCalibration` is one saved calibration: the standard FIFA field
+//! corners, the same corners in pixels, the 3x3 homography (row-major) and
+//! its inverse, and the point correspondences it was solved from.
 //!
 //! The 3x3 homography is stored as `[f64; 9]` in row-major order — flat
-//! arrays serialize as JSON arrays without extra ceremony, and that matches
-//! what the Python sidecar already expects on the wire.
+//! arrays serialize as JSON arrays without extra ceremony.
 
 use nalgebra::{DMatrix, DVector, Matrix3, SMatrix, SVector};
 

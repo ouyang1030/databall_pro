@@ -27,7 +27,6 @@ const createMockContext = (): CommandContext => ({
   showToast: vi.fn(),
 })
 
-// Mock translation function for testing
 const mockT = ((key: string): string => {
   const translations: Record<string, string> = {
     'commands.openPreferences.label': 'Open Preferences',

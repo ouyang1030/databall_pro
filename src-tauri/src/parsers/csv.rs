@@ -442,7 +442,6 @@ where
         let mut players_map: HashMap<(String, String), (Option<f64>, Option<f64>)> = HashMap::new(); // (Team, ID) -> (x, y)
         let mut ball_coords = (None, None, None); // x, y, z
 
-        // Attributes
         let mut attributes = HashMap::new();
         for (idx, name) in &attr_cols {
             if let Some(val) = record.get(*idx) {

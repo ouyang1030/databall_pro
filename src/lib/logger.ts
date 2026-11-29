@@ -51,23 +51,14 @@ class Logger {
     this.log('debug', message, context)
   }
 
-  /**
-   * Log an info message
-   */
   info(message: string, context?: Record<string, unknown>): void {
     this.log('info', message, context)
   }
 
-  /**
-   * Log a warning message
-   */
   warn(message: string, context?: Record<string, unknown>): void {
     this.log('warn', message, context)
   }
 
-  /**
-   * Log an error message
-   */
   error(message: string, context?: Record<string, unknown>): void {
     this.log('error', message, context)
   }

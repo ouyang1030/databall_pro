@@ -17,9 +17,8 @@ interface State {
  * message instead of a blank screen.
  *
  * The crash goes to `logger.error`, which forwards to the platform log file in
- * release builds — the file a user can send in for diagnosis. It used to also
- * write a JSON file under `recovery/`, but nothing ever read those back, so
- * the log is now the single record and it carries the same fields.
+ * release builds — the file a user can send in for diagnosis. It is the only
+ * record of a crash, so it has to carry everything needed to diagnose one.
  */
 export class ErrorBoundary extends Component<Props, State> {
   constructor(props: Props) {
@@ -36,8 +35,8 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   override componentDidCatch(error: Error, errorInfo: ErrorInfo) {
-    // Everything the deleted recovery file used to carry: which window it was,
-    // where the throw came from, and which component subtree unmounted with it.
+    // Which window it was, where the throw came from, and which component
+    // subtree unmounted with it.
     logger.error('Application crashed', {
       error: error.message,
       stack: error.stack ?? 'No stack trace available',

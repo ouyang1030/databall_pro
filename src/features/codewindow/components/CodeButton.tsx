@@ -279,7 +279,6 @@ export function CodeButton({ button, isRecording, onToggle }: CodeButtonProps) {
 
       {isEditMode && isSelected && (
         <>
-          {/* Right resize handle */}
           <div
             onPointerDown={e => handleResizeStart(e, 'right')}
             onPointerMove={handlePointerMove}
@@ -288,7 +287,6 @@ export function CodeButton({ button, isRecording, onToggle }: CodeButtonProps) {
             onClick={e => e.stopPropagation()}
             title={t('codeWindow.resizeWidth')}
           />
-          {/* Bottom resize handle */}
           <div
             onPointerDown={e => handleResizeStart(e, 'bottom')}
             onPointerMove={handlePointerMove}
@@ -297,7 +295,6 @@ export function CodeButton({ button, isRecording, onToggle }: CodeButtonProps) {
             onClick={e => e.stopPropagation()}
             title={t('codeWindow.resizeHeight')}
           />
-          {/* Bottom-right corner resize handle */}
           <div
             onPointerDown={e => handleResizeStart(e, 'bottom-right')}
             onPointerMove={handlePointerMove}

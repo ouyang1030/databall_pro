@@ -376,7 +376,6 @@ export function VideoTrimDialog({ open, onOpenChange }: VideoTrimDialogProps) {
         </DialogHeader>
 
         <div className="space-y-4">
-          {/* Video Preview */}
           <div className="relative bg-black rounded-lg overflow-hidden aspect-video">
             {videoSrc && (
               <video
@@ -458,7 +457,6 @@ export function VideoTrimDialog({ open, onOpenChange }: VideoTrimDialogProps) {
               />
             </div>
 
-            {/* In/Out point handles */}
             <div className="flex justify-between">
               <Slider
                 value={[inPoint]}
@@ -479,7 +477,6 @@ export function VideoTrimDialog({ open, onOpenChange }: VideoTrimDialogProps) {
             </div>
           </div>
 
-          {/* In/Out Point Controls */}
           <div className="grid grid-cols-2 gap-4">
             <TimecodeField
               label={t('video.trim.inPoint')}
@@ -499,7 +496,6 @@ export function VideoTrimDialog({ open, onOpenChange }: VideoTrimDialogProps) {
             />
           </div>
 
-          {/* Duration info */}
           <div className="text-center text-sm text-muted-foreground">
             {t('video.trim.duration')}{' '}
             <span className="font-mono text-foreground">

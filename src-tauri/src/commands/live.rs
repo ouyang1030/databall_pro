@@ -110,7 +110,6 @@ fn lock<'a, T>(m: &'a Mutex<T>, label: &str) -> AppResult<MutexGuard<'a, T>> {
 // Types
 // ============================================================================
 
-/// The type of live capture source
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(tag = "type")]
 pub enum CaptureSource {
@@ -142,7 +141,6 @@ pub struct LiveCaptureSession {
     pub recording_path: String,
 }
 
-/// Status of the live capture
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 pub enum CaptureStatus {
     Idle,
@@ -1145,7 +1143,6 @@ fn start_live_capture_inner(
     let ffmpeg = get_ffmpeg_path()?;
     let (listener, port) = bind_loopback_listener()?;
 
-    // Create temp directory for HLS segments
     let hls_dir = create_hls_temp_dir()?;
     *lock(&manager.current_hls_dir, "hls_dir")? = Some(hls_dir.clone());
     let hls_m3u8 = hls_dir.join("live.m3u8");

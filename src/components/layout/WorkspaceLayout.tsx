@@ -10,32 +10,9 @@ import { VideoPanel } from '@/features/video/components/VideoPanel'
 import { PitchPanel } from '@/features/pitch/components/PitchPanel'
 import { TimelinePanel } from '@/features/timeline/components/TimelinePanel'
 import { DetailsPanel } from '@/features/annotation/components/DetailsPanel'
-
-/**
- * WorkspaceLayout - Three-zone resizable layout for annotation workspace
- *
- * Layout structure:
- * - Top zone: Video (left) + Pitch (right) - horizontal split
- * - Middle zone: Timeline
- * - Bottom zone: Details (collapsible)
- *
- * Uses react-resizable-panels via shadcn/ui for drag-to-resize functionality.
- * Panel sizes persist to localStorage via autoSaveId.
- */
 import { useAnnotationShortcuts } from '@/features/annotation/hooks/useAnnotationShortcuts'
 import { useAnnotationEditing } from '@/features/annotation/hooks/useAnnotationEditing'
 
-/**
- * WorkspaceLayout - Three-zone resizable layout for annotation workspace
- *
- * Layout structure:
- * - Top zone: Video (left) + Pitch (right) - horizontal split
- * - Middle zone: Timeline
- * - Bottom zone: Details (collapsible)
- *
- * Uses react-resizable-panels via shadcn/ui for drag-to-resize functionality.
- * Panel sizes persist to localStorage via autoSaveId.
- */
 /**
  * Push a collapsed flag into an imperative panel.
  *
@@ -64,6 +41,17 @@ function usePanelCollapse(
   }, [ref, collapsed])
 }
 
+/**
+ * WorkspaceLayout - Three-zone resizable layout for annotation workspace
+ *
+ * Layout structure:
+ * - Top zone: Video (left) + Pitch (right) - horizontal split
+ * - Middle zone: Timeline
+ * - Bottom zone: Details (collapsible)
+ *
+ * Uses react-resizable-panels via shadcn/ui for drag-to-resize functionality.
+ * Panel sizes persist to localStorage via autoSaveId.
+ */
 export function WorkspaceLayout() {
   useAnnotationShortcuts()
   useAnnotationEditing()
@@ -97,7 +85,6 @@ export function WorkspaceLayout() {
           autoSaveId="workspace-layout-horizontal"
           className="h-full"
         >
-          {/* Video Panel */}
           <ResizablePanel defaultSize={50} minSize={20} id="video-panel">
             <VideoPanel />
           </ResizablePanel>

@@ -3,24 +3,22 @@ import { create } from 'zustand'
 import type { FieldCalibration } from '@/lib/bindings'
 
 /**
- * Surfaces the field-calibration state that previously lived hidden inside
- * `useAutoTrackingPipeline` as a useRef. The auto-pipeline still owns the
- * "invisible" success path (open clip → auto-calibrate → save → AI track);
- * this store just mirrors what it computed so the RightPanel's Calibration
- * section can show progress, surface failures, and let the user trigger
- * a manual override.
+ * Field-calibration state of the open clip, shared by `useAutoTrackingPipeline`,
+ * TelestrationPanel and the RightPanel's Calibration section.
+ *
+ * Opening a clip only loads a calibration saved earlier; it never starts one.
+ * Calibrating is the user's action: Auto map, or marking points by hand.
  *
  * Status lifecycle for a clip:
  *
- *   idle ──load existing? yes──> auto    (cached calibration found)
- *        └──┐                   └──┐
- *           v                      v
- *      auto-running ──ok──> auto       (CV autocalibrate succeeded ≥ threshold)
- *                      └fail/low──> awaiting-manual   (user must finish)
- *                                       │
- *                                       └─save──> manual
+ *   idle ──saved calibration found──> auto   (method 'cached')
  *
- *  At any point a re-run (Auto map button) flips back to auto-running.
+ *   Auto map, from any status ──> auto-running
+ *     ├─ calibrated ──> auto ──weak pass──> awaiting-manual
+ *     ├─ nothing at the playhead ──> idle
+ *     └─ error ──> failed
+ *
+ *   Manual save, from any status ──> manual
  */
 /** One placed correspondence in the inline editor's working set. */
 export interface CalibrationWorkingPoint {
@@ -40,19 +38,19 @@ export interface CalibrationWorkingPoint {
 
 export type CalibrationStatus =
   | 'idle' // no clip selected
-  | 'auto-running' // CV auto-calibrate is in flight
-  | 'auto' // resolved by CV autocalibrate
+  | 'auto-running' // Auto map is in flight
+  | 'auto' // resolved by Auto map, or a saved calibration was loaded
   | 'manual' // resolved by user clicking points
-  | 'awaiting-manual' // auto failed / confidence too low → user input required
+  | 'awaiting-manual' // Auto map was weak → the user should refine it
   | 'failed' // pipeline error
 
 export interface CalibrationState {
   /** The clip this state belongs to. Cleared on clip switch. */
   videoId: string | null
   status: CalibrationStatus
-  /** Last auto-calibrate confidence (0..1). Only meaningful when method='cv'/'tvcalib'. */
+  /** Overall confidence (0..1). Not meaningful when method='cached', which carries none. */
   confidence: number
-  /** `'cv' | 'tvcalib' | 'manual' | ''` — which strategy produced the current calibration. */
+  /** `'per-frame' | 'cached' | 'manual' | ''` — where the current calibration came from. */
   method: string
   /** Resolved calibration record, or null if not yet calibrated. */
   calibration: FieldCalibration | null

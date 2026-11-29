@@ -93,8 +93,6 @@ import {
  *   │ ▸ Calibration                │  ← collapsible sections
  *   │ ▸ AI Tracking                │
  *   └──────────────────────────────┘
- *
- * Replaces the flat icon row of the old VfxToolbar in the clip-edit header.
  */
 export function RightPanel({
   disabled = false,
@@ -1873,7 +1871,7 @@ function AiTrackingBody({
  * Compact execution-provider label. Green for hardware-accelerated paths
  * (CoreML / CUDA / DirectML), amber for CPU fallback. Reads from
  * trackingStore.aiTracking.backend, which is set by the `ai-tracking-backend`
- * event the Rust consumer emits after the sidecar's BackendBenchmark.
+ * event Rust emits once a job has loaded the model.
  */
 function BackendChip({ provider }: { provider: string }) {
   const accelerated =

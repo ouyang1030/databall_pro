@@ -10,7 +10,6 @@ import type { Annotation } from '@/lib/bindings'
 import { toast } from 'sonner'
 import { triggerCodeButton } from '@/features/codewindow/utils/triggerCodeButton'
 
-// Mock toast
 vi.mock('sonner', () => ({
   toast: { success: vi.fn(), error: vi.fn() },
 }))
@@ -232,8 +231,7 @@ describe('useAnnotationShortcuts', () => {
         category: 'Phase A',
         subcategory: 'Sub A',
       }),
-      false,
-      true
+      false
     )
     expect(toast.success).toHaveBeenCalledWith('Annotation Added', {
       description: 'Form 1 at frame 300',

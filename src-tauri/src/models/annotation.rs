@@ -26,7 +26,6 @@ pub struct Annotation {
     pub updated_at: String,
 }
 
-/// Input for creating a new annotation
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateAnnotation {

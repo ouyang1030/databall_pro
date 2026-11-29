@@ -3,7 +3,6 @@ import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
 import { presentationTimeOfFrame } from '@/features/vfx/lib/frameNav'
 
-// Helper to format timestamp
 function formatTimestamp(seconds: number): string {
   if (!seconds && seconds !== 0) return '00:00:00.000'
   const h = Math.floor(seconds / 3600)

@@ -220,15 +220,10 @@ interface BurnInProgressEvent {
 /**
  * Standalone Telestration window panel.
  *
- * v2.0 VFX workflow:
- *   1. Lists all clips under `<projectDir>/clips/` (produced by Story 3.6
- *      auto-clip pipeline or manual trims).
+ * VFX workflow:
+ *   1. Lists all clips under `<projectDir>/clips/` (auto-clips or manual trims).
  *   2. Click a clip thumbnail to enter the edit view with VideoOverlay.
- *   3. Apply VFX, then export with FFmpeg burn-in (future epics).
- *
- * E1.3 wires the rAF overlay loop to a mock detection source; the sidecar
- * (E4) will replace `useDetectionFrames` with real RF-DETR + ByteTrack output.
- * Real VFX tools (halo, arrows, zones) land in E2.
+ *   3. Apply VFX, then export with FFmpeg burn-in.
  */
 
 export function TelestrationPanel() {
@@ -671,7 +666,7 @@ export function TelestrationPanel() {
     return () => bindCancelRef.current?.()
   }, [selectedClip?.path])
 
-  // Invisible auto-tracking pipeline (Sprint 5.5a) — full state
+  // Invisible auto-tracking pipeline — full state
   // machine lives in `useAutoTrackingPipeline`; this panel only routes
   // its outputs into the calibration dialog and the canvas overlay.
   const autoTracking = useAutoTrackingPipeline({
@@ -1134,7 +1129,7 @@ export function TelestrationPanel() {
     }
   }, [])
 
-  // ─── Freeze-frame hold playback (telestration-scenario-ux P0) ───────────
+  // ─── Freeze-frame hold playback ─────────────────────────────────────────
   // Small state machine: playing → holding(segment) → playing. Lives in refs
   // (no React state) because it's driven from the rVFC draw loop; inline in
   // the panel per the React-Compiler constraint on canvas-ref hooks.
@@ -1906,7 +1901,7 @@ export function TelestrationPanel() {
         drawMovePlayer(ctx, movePlayerDraft, { ...dctx, reveal: 1 })
       }
 
-      // Selection outline (E2-γ.3 / E3-β) — always drawn on top of the
+      // Selection outline — always drawn on top of the
       // effects themselves so it isn't occluded by neighbours. The
       // currentMs lets the outline track interpolated arrow positions.
       if (selectedEffectId && !followConfirmActive) {

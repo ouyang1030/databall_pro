@@ -35,7 +35,6 @@ export function CommandPalette() {
     {} as Record<string, typeof commands>
   )
 
-  // Handle command execution
   const handleCommandSelect = async (commandId: string) => {
     setCommandPaletteOpen(false)
     setSearch('') // Clear search when closing
@@ -47,7 +46,6 @@ export function CommandPalette() {
     }
   }
 
-  // Handle dialog open/close with search clearing
   const handleOpenChange = (open: boolean) => {
     setCommandPaletteOpen(open)
     if (!open) {
@@ -55,7 +53,6 @@ export function CommandPalette() {
     }
   }
 
-  // Keyboard shortcut handler
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'k' && (e.metaKey || e.ctrlKey)) {

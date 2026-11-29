@@ -95,7 +95,24 @@ vi.mock('@/lib/tauri-bindings', () => ({
   },
 }))
 
-// Mock tauri dialog
+// Radix Select does not open in JSDOM, so its items render as plain buttons.
+vi.mock('@/components/ui/select', async () => {
+  const { createContext, use } = await import('react')
+  const ValueChange = createContext<(value: string) => void>(() => undefined)
+  return {
+    Select: ({ onValueChange, children }: any) => (
+      <ValueChange value={onValueChange}>{children}</ValueChange>
+    ),
+    SelectTrigger: ({ children }: any) => <div>{children}</div>,
+    SelectValue: () => null,
+    SelectContent: ({ children }: any) => <div>{children}</div>,
+    SelectItem: function SelectItem({ value, children }: any) {
+      const onValueChange = use(ValueChange)
+      return <button onClick={() => onValueChange(value)}>{children}</button>
+    },
+  }
+})
+
 vi.mock('@tauri-apps/plugin-dialog', () => ({
   save: vi.fn().mockResolvedValue('/tmp/export.mp4'),
 }))
@@ -115,29 +132,12 @@ describe('VideoExportDialog', () => {
     expect(screen.getByText('3 segments')).toBeInTheDocument()
   })
 
-  // Skipping due to JSDOM/Radix Select interaction issues
-  it.skip('filters annotations by category', async () => {
+  it('filters annotations by category', () => {
     render(<VideoExportDialog open={true} onOpenChange={vi.fn()} />)
 
-    // Open category select
-    // 'All Categories' is inside a span with pointer-events: none
-    // We need to click the combobox button
-    // using fireEvent to bypass pointer-events checks which are flakey in JSDOM with Radix
-    const categoryTrigger = screen.getByText('All Categories').closest('button')
-    expect(categoryTrigger).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /^Category B/ }))
 
-    // Radix UI Select often needs pointerDown to activate trigger
-    fireEvent.pointerDown(categoryTrigger!)
-    fireEvent.click(categoryTrigger!)
-
-    // Select 'Category B'
-    const option = await screen.findByText('Category B')
-    fireEvent.click(option)
-
-    // Expect count to update
-    await waitFor(() => {
-      expect(screen.getByText('1 segments')).toBeInTheDocument()
-    })
+    expect(screen.getByText('1 segments')).toBeInTheDocument()
   })
 
   it('calls generate and merge on export', async () => {
