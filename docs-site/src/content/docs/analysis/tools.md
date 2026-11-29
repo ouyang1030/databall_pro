@@ -22,12 +22,23 @@ here.
    subcategory).
 3. **Analyze agreement** reports Cohen's κ with a bootstrap 95 % confidence
    interval, the observed agreement, a confusion matrix, and an interpretation
-   band (from _poor_ to _almost perfect_).
+   band (from _poor_ to _almost perfect_). Frames that neither rater annotated
+   in the target column count as agreement on the background, but are left out
+   while the ball is dead. A frame only one rater annotated counts as a
+   disagreement, even while the ball is dead.
 4. For present-vs-none event coding it also shows the **event-detection**
    indices — PABAK, Prevalence, and Bias — which diagnose the "kappa paradox"
    (a high Prevalence means the background class dominates; a high Bias means
-   one rater over-marks), plus **temporal overlap (IoU)** between the two
-   raters' marked spans.
+   one rater over-marks). They use the same frames as κ. It also shows the
+   **temporal overlap (IoU)** between the two raters' marked spans.
+
+Dead ball, including half-time and the time before and after the match, is
+recognised from the `ball_status` column of the exported CSVs. The column is
+there when the project's tracking data has a ball status, and it relies on the
+project's video sync. Files exported by older versions may not have it, so
+export them again. The result shows how many frames were left out. It warns you
+if no file has the column, or if the files disagree; in that case, check that
+every project uses the same tracking data and sync.
 
 **Three or more raters — Fleiss' κ**
 
@@ -37,7 +48,8 @@ stacked document tiles inside the box (overlapping when there are several), with
 the count beside them; the **✕** on the right clears the whole selection. You
 can add files one batch at a time — they accumulate and de-duplicate by name.
 Once at least three files are loaded, **Compute** reports the chance-corrected
-Fleiss' κ across all raters. Use the copy button on the result to place the
+Fleiss' κ across all raters, leaving out dead-ball frames that nobody annotated.
+Use the copy button on the result to place the
 figures on the clipboard.
 
 ## Descriptive Statistics

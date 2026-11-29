@@ -1,5 +1,5 @@
 use crate::commands::project::require_target_project_id;
-use crate::db::{DuckDb, SqliteDb};
+use crate::db::{BallStatusSample, DuckDb, SqliteDb};
 use crate::error::{AppError, AppResult};
 use crate::models::{Annotation, ProviderExportFile, ProviderExportKind};
 use crate::provider_export::{export_active_provider_data, is_databallpy_type, joined_event_ids};
@@ -1032,16 +1032,78 @@ fn annotation_span(annotation: &Annotation) -> Option<(u32, u32)> {
     Some((clamp(start), clamp(end)))
 }
 
+/// The Fused Data column of the same name holds the provider's raw value.
+const BALL_STATUS_COLUMN: &str = "ball_status";
+
+/// Whether the ball is in play at a given video time, from the tracking data.
+pub struct BallStatusTimeline {
+    /// In time order.
+    samples: Vec<BallStatusSample>,
+    has_periods: bool,
+    sync_offset_ms: f64,
+    drift_rate: f64,
+}
+
+impl BallStatusTimeline {
+    /// `None` when the source never gives a ball status, as TGV does not.
+    pub fn new(
+        samples: Vec<BallStatusSample>,
+        sync_offset_ms: f64,
+        drift_rate: f64,
+    ) -> Option<Self> {
+        samples
+            .iter()
+            .any(|sample| sample.dead.is_some())
+            .then(|| Self {
+                has_periods: samples.iter().any(|sample| sample.period_id > 0),
+                samples,
+                sync_offset_ms,
+                drift_rate: if drift_rate > 0.0 { drift_rate } else { 1.0 },
+            })
+    }
+
+    /// Whether the ball is dead at `video_sec`, or `None` when the source does
+    /// not say.
+    ///
+    /// There is no play outside the periods, so everything there is dead:
+    /// before the first sample, after the last, between two periods, and in
+    /// period 0. A provider can still flag the ball alive at half-time; TRACAB
+    /// did for about 20 s in the matches checked.
+    fn is_dead_at(&self, video_sec: f64) -> Option<bool> {
+        // T_data = T_video * driftRate + syncOffset. Samples are whole ms.
+        let data_ms = (video_sec * 1000.0 * self.drift_rate + self.sync_offset_ms).round() as i64;
+        let after = self
+            .samples
+            .partition_point(|sample| sample.timestamp_ms <= data_ms);
+        let Some(current) = after.checked_sub(1).map(|index| self.samples[index]) else {
+            return Some(true);
+        };
+        let in_period = current.timestamp_ms == data_ms
+            || self
+                .samples
+                .get(after)
+                .is_some_and(|next| next.period_id == current.period_id);
+        if !in_period || (self.has_periods && current.period_id <= 0) {
+            Some(true)
+        } else {
+            current.dead
+        }
+    }
+}
+
 /// Write the annotations-only export: one row per video frame `0..total_frames`.
 ///
 /// A range annotation is active on `[start, end)`, a point annotation on its
-/// start frame. `Timestamp` is the frame's time on `clock`. The file is
-/// written atomically, like the fused export.
+/// start frame. `Timestamp` is the frame's time on `clock`. With a
+/// `ball_status` timeline, a last column says whether the ball is `alive` or
+/// `dead`, for the Reliability tools to tell dead-ball blanks from the rest.
+/// The file is written atomically, like the fused export.
 pub fn write_annotations_only(
     annotations: &[Annotation],
     output_path: &Path,
     total_frames: u32,
     clock: &VideoClock,
+    ball_status: Option<&BallStatusTimeline>,
 ) -> AppResult<()> {
     if !clock.is_usable() {
         return Err(AppError::Validation("FPS must be greater than zero".into()));
@@ -1070,6 +1132,11 @@ pub fn write_annotations_only(
                 .filter_map(|index| annotations.get(*index)),
         )
     };
+    let status_at = |timeline: &BallStatusTimeline, timestamp: f64| {
+        timeline
+            .is_dead_at(timestamp)
+            .map(|dead| if dead { "dead" } else { "alive" })
+    };
 
     if is_json_output(output_path) {
         // ── JSON Export ──
@@ -1081,18 +1148,19 @@ pub fn write_annotations_only(
                 if frame_id > 0 {
                     writer.write_all(b",")?;
                 }
+                let mut row = json!({
+                    "Frame": frame_id,
+                    "Timestamp": (timestamp * 10000.0).round() / 10000.0,
+                    "Annotation_Category": cells.categories,
+                    "Annotation_Subcategory": cells.subcategories,
+                    "Annotation_Label": cells.labels,
+                    "Annotation_Notes": cells.notes
+                });
+                if let Some(timeline) = ball_status {
+                    row[BALL_STATUS_COLUMN] = json!(status_at(timeline, timestamp));
+                }
                 writer.write_all(b"\n  ")?;
-                serde_json::to_writer(
-                    &mut *writer,
-                    &json!({
-                        "Frame": frame_id,
-                        "Timestamp": (timestamp * 10000.0).round() / 10000.0,
-                        "Annotation_Category": cells.categories,
-                        "Annotation_Subcategory": cells.subcategories,
-                        "Annotation_Label": cells.labels,
-                        "Annotation_Notes": cells.notes
-                    }),
-                )?;
+                serde_json::to_writer(&mut *writer, &row)?;
             }
             writer.write_all(b"\n]\n")?;
             Ok(())
@@ -1101,26 +1169,34 @@ pub fn write_annotations_only(
         // ── CSV Export ──
         write_atomically(output_path, |writer| {
             let mut wtr = csv::Writer::from_writer(writer);
-            wtr.write_record([
+            let mut header = vec![
                 "Frame",
                 "Timestamp",
                 "Annotation_Category",
                 "Annotation_Subcategory",
                 "Annotation_Label",
                 "Annotation_Notes",
-            ])?;
+            ];
+            header.extend(ball_status.map(|_| BALL_STATUS_COLUMN));
+            wtr.write_record(header)?;
 
             for frame_id in 0..total_frames {
                 let timestamp = clock.seconds_of_frame(f64::from(frame_id));
                 let cells = cells_at(frame_id);
-                wtr.write_record([
+                let mut row = vec![
                     frame_id.to_string(),
                     format!("{timestamp:.4}"),
                     cells.categories,
                     cells.subcategories,
                     cells.labels,
                     cells.notes,
-                ])?;
+                ];
+                row.extend(ball_status.map(|timeline| {
+                    status_at(timeline, timestamp)
+                        .unwrap_or_default()
+                        .to_string()
+                }));
+                wtr.write_record(row)?;
             }
 
             wtr.flush()?;
@@ -1129,7 +1205,8 @@ pub fn write_annotations_only(
     }
 }
 
-/// Export only annotations as a frame-by-frame time series (no tracking data).
+/// Export only annotations as a frame-by-frame time series. Of the tracking
+/// data it carries only the ball status, when there is one.
 #[tauri::command]
 #[specta::specta]
 pub async fn export_annotations_only(
@@ -1141,6 +1218,7 @@ pub async fn export_annotations_only(
 ) -> AppResult<()> {
     crate::commands::blocking::run(app, move |app| {
         export_annotations_only_blocking(
+            &app.state::<DuckDb>(),
             &app.state::<SqliteDb>(),
             project_dir,
             output_path,
@@ -1152,6 +1230,7 @@ pub async fn export_annotations_only(
 }
 
 fn export_annotations_only_blocking(
+    project_db: &DuckDb,
     sqlite: &SqliteDb,
     project_dir: String,
     output_path: String,
@@ -1163,11 +1242,18 @@ fn export_annotations_only_blocking(
     let output_path = validate_parent_path(&output_path)?;
     let inputs = read_export_inputs(sqlite, &project_dir)?;
 
+    let ball_status = BallStatusTimeline::new(
+        project_db.imported_ball_status(&inputs.project_id)?,
+        inputs.sync_offset_ms,
+        inputs.drift_rate,
+    );
+
     write_annotations_only(
         &inputs.annotations,
         &output_path,
         total_frames,
         &inputs.clock(video_fps),
+        ball_status.as_ref(),
     )?;
 
     let elapsed = start_time.elapsed().as_secs_f64();
@@ -2470,6 +2556,7 @@ mod tests {
             &output,
             total_frames,
             &VideoClock::linear(25.0),
+            None,
         )
         .unwrap();
         let mut reader = csv::Reader::from_path(&output).unwrap();
@@ -2523,6 +2610,7 @@ mod tests {
             &output,
             3,
             &VideoClock::linear(25.0),
+            None,
         )
         .unwrap();
         let rows: Vec<Value> =
@@ -2532,11 +2620,183 @@ mod tests {
         assert_eq!(rows[1]["Timestamp"], 0.04);
     }
 
+    /// Samples every 100 ms: `(period, dead)`.
+    fn ball_samples(values: &[(i32, Option<bool>)]) -> Vec<BallStatusSample> {
+        (0_i64..)
+            .zip(values)
+            .map(|(index, (period_id, dead))| BallStatusSample {
+                timestamp_ms: index * 100,
+                period_id: *period_id,
+                dead: *dead,
+            })
+            .collect()
+    }
+
+    const ALIVE: Option<bool> = Some(false);
+    const DEAD: Option<bool> = Some(true);
+
+    #[test]
+    fn ball_status_holds_until_the_next_sample() {
+        let samples = ball_samples(&[(1, ALIVE), (1, DEAD), (1, None), (1, ALIVE)]);
+        let timeline = BallStatusTimeline::new(samples, 0.0, 1.0).unwrap();
+        let at = |sec: f64| timeline.is_dead_at(sec);
+        assert_eq!((at(0.0), at(0.09)), (ALIVE, ALIVE));
+        assert_eq!((at(0.1), at(0.19)), (DEAD, DEAD));
+        assert_eq!(at(0.2), None, "a frame with no status stays unknown");
+        assert_eq!(at(0.3), ALIVE, "the last sample itself is still in play");
+    }
+
+    #[test]
+    fn there_is_no_play_outside_the_periods() {
+        // Half-time is recorded as period 0, where the provider says alive.
+        let samples = ball_samples(&[(1, ALIVE), (1, ALIVE), (0, ALIVE), (0, None), (2, ALIVE)]);
+        let recorded = BallStatusTimeline::new(samples, 1000.0, 1.0).unwrap();
+        let at = |data_sec: f64| recorded.is_dead_at(data_sec - 1.0);
+        assert_eq!((at(-0.1), at(0.5)), (DEAD, DEAD), "before and after");
+        assert_eq!((at(0.2), at(0.3)), (DEAD, DEAD), "period 0");
+        assert_eq!((at(0.0), at(0.1), at(0.4)), (ALIVE, ALIVE, ALIVE));
+
+        // Half-time is missing from the data, so nothing covers it.
+        let mut samples = ball_samples(&[(1, ALIVE), (1, ALIVE), (2, ALIVE), (2, ALIVE)]);
+        for sample in &mut samples[2..] {
+            sample.timestamp_ms += 900_000;
+        }
+        let missing = BallStatusTimeline::new(samples, 0.0, 1.0).unwrap();
+        assert_eq!(missing.is_dead_at(450.0), DEAD);
+        assert_eq!(missing.is_dead_at(900.25), ALIVE);
+    }
+
+    #[test]
+    fn a_source_without_periods_goes_by_its_status_alone() {
+        // Every frame of a CSV import can carry period 0.
+        let samples = ball_samples(&[(0, ALIVE), (0, DEAD), (0, ALIVE)]);
+        let timeline = BallStatusTimeline::new(samples, 0.0, 1.0).unwrap();
+        assert_eq!(timeline.is_dead_at(0.0), ALIVE);
+        assert_eq!(timeline.is_dead_at(0.1), DEAD);
+
+        let silent = ball_samples(&[(1, None), (0, None)]);
+        assert!(BallStatusTimeline::new(silent, 0.0, 1.0).is_none());
+        assert!(BallStatusTimeline::new(Vec::new(), 0.0, 1.0).is_none());
+    }
+
+    #[test]
+    fn annotations_only_appends_the_ball_status_on_the_video_clock() {
+        let dir = tempdir().unwrap();
+        // Frame f at 10 fps is at f * 200 ms + 100 ms on the data clock.
+        let samples = ball_samples(&[
+            (1, ALIVE),
+            (1, ALIVE),
+            (1, ALIVE),
+            (1, DEAD),
+            (1, DEAD),
+            (1, None),
+            (1, None),
+        ]);
+        let timeline = BallStatusTimeline::new(samples, 100.0, 2.0).unwrap();
+        let clock = VideoClock::linear(10.0);
+        let annotations = [point_annotation("p", 1)];
+
+        let csv_path = dir.path().join("annotations.csv");
+        write_annotations_only(&annotations, &csv_path, 4, &clock, Some(&timeline)).unwrap();
+        let mut reader = csv::Reader::from_path(&csv_path).unwrap();
+        let header = reader.headers().unwrap().clone();
+        assert_eq!(&header[4], "Annotation_Label", "earlier columns stay put");
+        assert_eq!(&header[6], "ball_status");
+        let statuses: Vec<String> = reader
+            .records()
+            .map(|record| record.unwrap()[6].to_string())
+            .collect();
+        assert_eq!(statuses, ["alive", "dead", "", "dead"]);
+
+        let json_path = dir.path().join("annotations.json");
+        write_annotations_only(&annotations, &json_path, 4, &clock, Some(&timeline)).unwrap();
+        let rows: Vec<Value> =
+            serde_json::from_str(&std::fs::read_to_string(&json_path).unwrap()).unwrap();
+        let statuses: Vec<&Value> = rows.iter().map(|row| &row["ball_status"]).collect();
+        assert_eq!(
+            statuses,
+            [
+                &json!("alive"),
+                &json!("dead"),
+                &Value::Null,
+                &json!("dead")
+            ]
+        );
+
+        // Without a ball status the file is what it always was.
+        write_annotations_only(&annotations, &csv_path, 4, &clock, None).unwrap();
+        let mut reader = csv::Reader::from_path(&csv_path).unwrap();
+        assert_eq!(reader.headers().unwrap().len(), 6);
+    }
+
+    #[test]
+    fn ball_status_is_read_from_the_active_dataset() {
+        let dir = tempdir().unwrap();
+        let duck = DuckDb::new();
+        duck.connect(dir.path().join("tracking.duckdb")).unwrap();
+        duck.init_schema().unwrap();
+        assert!(duck.imported_ball_status("p").unwrap().is_empty());
+
+        // Only a dataset with player positions can be active; this is frame 100.
+        stage_csv_import(
+            &duck,
+            "p",
+            &[TrackingFrame {
+                frame_id: 100,
+                timestamp: 0.0,
+                players: vec![PlayerPosition {
+                    player_id: "1".to_string(),
+                    team_id: "Home".to_string(),
+                    side: Some(crate::models::TeamSide::Home),
+                    x: 0.0,
+                    y: 0.0,
+                }],
+                ball: None,
+                attributes: HashMap::new(),
+            }],
+        );
+        let statuses = [Some(" Dead"), Some("ALIVE"), Some("paused"), None];
+        let frames: Vec<ProviderFrameSample> = (0_i64..)
+            .zip(statuses)
+            .map(|(index, status)| ProviderFrameSample {
+                frame_id: index,
+                provider_frame_id: index.to_string(),
+                // Out of frame order, so the query has to sort by time.
+                timestamp_ms: 400 - index * 100,
+                absolute_timestamp_ms: None,
+                period_id: 1,
+                period_time_ms: 0,
+                ball_status: status.map(str::to_string),
+                ball_possession: None,
+                is_gap_fill: false,
+                players: Vec::new(),
+                ball: None,
+            })
+            .collect();
+        duck.append_provider_frames("p", "csv-dataset", &frames)
+            .unwrap();
+
+        let read = duck.imported_ball_status("p").unwrap();
+        let seen: Vec<_> = read.iter().map(|s| (s.timestamp_ms, s.dead)).collect();
+        assert_eq!(
+            seen,
+            [
+                (0, None),
+                (100, None),
+                (200, None),
+                (300, ALIVE),
+                (400, DEAD)
+            ],
+            "any other word is unknown, not alive"
+        );
+        assert!(duck.imported_ball_status("other").unwrap().is_empty());
+    }
+
     #[test]
     fn annotations_only_rejects_a_non_positive_fps() {
         let dir = tempdir().unwrap();
         let output = dir.path().join("annotations.csv");
-        assert!(write_annotations_only(&[], &output, 3, &VideoClock::linear(0.0)).is_err());
+        assert!(write_annotations_only(&[], &output, 3, &VideoClock::linear(0.0), None).is_err());
         assert!(!output.exists());
     }
 
@@ -2693,7 +2953,7 @@ mod tests {
         let dir = tempdir().unwrap();
         let output = dir.path().join("annotations.json");
         let clock = VideoClock::resolve(Some(vfr_index()), 10.0);
-        write_annotations_only(&[], &output, 5, &clock).unwrap();
+        write_annotations_only(&[], &output, 5, &clock, None).unwrap();
         let rows: Vec<Value> =
             serde_json::from_str(&std::fs::read_to_string(&output).unwrap()).unwrap();
         let stamps: Vec<f64> = rows

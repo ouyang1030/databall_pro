@@ -18,6 +18,7 @@ pub mod sqlite;
 mod tracking; // Extension impls on DuckDb for AI tracking persistence.
 
 pub use duckdb::{AiTrackedFrame, AiTrackingCheckpoint, DuckDb, DuckDbWriteLease};
+pub use frames::BallStatusSample;
 pub(crate) use frames::ABSOLUTE_TIMESTAMP_ATTRIBUTE;
 pub use provider::{NewProviderDataset, ProviderDatasetRecord};
 pub(crate) use provider_qc::BALL_SPEED_MAX_MS;

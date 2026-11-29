@@ -953,7 +953,24 @@ to home/away curves or receive a guessed direction arrow.
 Reliability CSV parsing preserves quoted LF/CRLF fields. Cohen, bootstrap and
 Fleiss compare canonical sets of the export's semicolon-separated simultaneous
 labels (trimmed, unique and sorted), with empty background distinct from a
-literal label named “No Annotation”. The CSV format reserves semicolons as
+literal label named “No Annotation”. These and the present/absent indices
+(event κ, PABAK, Prevalence, Bias) compare the same frames (`comparedFrames` in
+`kappa.ts`); IoU is unaffected by blank frames. A frame that every rater left
+blank in the selected column is background and counts as agreement, except
+while the ball is dead: dead ball is never annotated, so those frames are left
+out. A frame anyone annotated always counts, dead ball or not. With nothing
+annotated, κ is undefined and the dialog says so instead of showing a number.
+
+Whether the ball is dead comes from the CSVs' `ball_status` column (see
+`export-system.md`). It describes the match, so any one file can supply it. A
+frame is dead when some file says so and none says alive, and an unknown status
+never removes a frame. In Fused Data, which has the provider's own value,
+period 0 is dead too when the source numbers its periods: TRACAB flags some
+half-time frames alive. The dialog says how many frames were left out. It warns
+when no file has a status, because dead-ball blanks then stay in and can raise
+κ, and when the files disagree, which usually means different sync settings.
+`tools/annotation-compare.html` has its own copy of these rules; a parity test
+keeps its κ equal to the dialog's. The CSV format reserves semicolons as
 label separators, so annotation and Code Window tag text may not contain one
 (see `export-system.md`). Files are aligned on `Frame`; a set mixing Fused Data
 (tracking frames) with Annotations Only (video frames) is refused rather than

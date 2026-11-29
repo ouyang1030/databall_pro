@@ -22,6 +22,16 @@ const TACTICAL_COORDINATE_SPACE: &str = "tactical_standard_105x68_v1";
 /// read it instead of re-deriving absolute time from `projects.tracking_epoch`,
 /// and keep it out of the exported attribute columns.
 pub(crate) const ABSOLUTE_TIMESTAMP_ATTRIBUTE: &str = "absolute_timestamp_ms";
+/// What a tracking frame says about the ball.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BallStatusSample {
+    pub timestamp_ms: i64,
+    /// `0` is outside every period in a source that numbers its periods.
+    pub period_id: i32,
+    /// `None` when the source does not say, as on a gap-fill frame.
+    pub dead: Option<bool>,
+}
+
 /// Frames sampled by the positional goalkeeper fallback, matching the sample
 /// size the previous in-webview heuristic used.
 const GOALKEEPER_SAMPLE_FRAMES: i64 = 500;
@@ -439,6 +449,38 @@ impl DuckDb {
             .chunks(frames_per_window.max(1))
             .filter_map(|chunk| Some((*chunk.first()?, *chunk.last()?)))
             .collect())
+    }
+
+    /// Ball status of every frame of the active dataset, in time order.
+    pub fn imported_ball_status(&self, project_id: &str) -> AppResult<Vec<BallStatusSample>> {
+        let Some(dataset_id) = self.active_provider_dataset_id(project_id)? else {
+            return Ok(Vec::new());
+        };
+        self.with_conn(|conn| {
+            let mut statement = conn
+                .prepare(
+                    "SELECT timestamp_ms, period_id, lower(trim(ball_status))
+                       FROM provider_frame_metadata
+                      WHERE project_id = ? AND dataset_id = ?
+                      ORDER BY timestamp_ms, frame_id",
+                )
+                .map_err(|error| AppError::Database(error.to_string()))?;
+            let rows = statement
+                .query_map(duckdb::params![project_id, dataset_id], |row| {
+                    Ok(BallStatusSample {
+                        timestamp_ms: row.get(0)?,
+                        period_id: row.get(1)?,
+                        dead: match row.get::<_, Option<String>>(2)?.as_deref() {
+                            Some("dead") => Some(true),
+                            Some("alive") => Some(false),
+                            _ => None,
+                        },
+                    })
+                })
+                .map_err(|error| AppError::Database(error.to_string()))?;
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(|error| AppError::Database(error.to_string()))
+        })
     }
 
     /// Frames with `frame_id` in `[first, last]` of the active dataset,

@@ -43,7 +43,7 @@ Exportiert die Ereignisse, die mit einem Anbieter-Paket geliefert wurden – Pä
 
 ### 3. Nur Annotationen (Annotations Only)
 
-Exportiert ausschließlich Annotationsdaten, ohne Tracking-Daten.
+Exportiert eine Zeile pro Videobild mit den dort aktiven Annotationen, ohne Tracking-Daten. Enthalten die Tracking-Daten den Ballstatus, gibt die Spalte `ball_status` an, ob der Ball in diesem Bild im Spiel (`alive`) oder tot (`dead`) ist. So kann die [Reliabilitätsanalyse](/DataballPro/de/analysis/tools/) nicht annotierte Frames bei totem Ball ausschließen. Die Halbzeitpause und die Zeit vor und nach dem Spiel gelten als `dead`.
 
 ### Dateiformate
 

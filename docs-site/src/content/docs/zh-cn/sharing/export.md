@@ -43,7 +43,7 @@ description: '将数据导出为 CSV 或 JSON，或把标注剪辑成视频，�
 
 ### 3. 仅标注数据（Annotations Only）
 
-仅导出标注数据，不包含追踪数据。
+每个视频帧导出一行，包含该帧生效的标注，不包含追踪数据。如果追踪数据带有球状态，还会有 `ball_status` 列，说明该帧比赛进行中（`alive`）还是死球（`dead`），[信度分析](/DataballPro/zh-cn/analysis/tools/)据此排除未标注的死球帧。中场休息和赛前赛后都算作 `dead`。
 
 ### 文件格式
 

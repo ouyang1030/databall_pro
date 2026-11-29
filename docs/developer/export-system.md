@@ -316,10 +316,29 @@ frame index when one exists.
 | `Frame`               | Video frame number                                   |
 | `Timestamp`           | The frame's video time (`VideoClock`), four decimals |
 | `Annotation_*` (four) | `"; "`-joined, as in Fused Data                      |
+| `ball_status`         | `alive`, `dead` or empty when unknown                |
 
 A range annotation is active on `[start, end)`, a point annotation on its start
 frame. An annotation whose end precedes its start is treated as a point at the
 start (as Fused Data does), and a negative start clamps to frame 0.
+
+`ball_status` is there so the Reliability tools can leave out unannotated
+dead-ball frames (see `tracking-data.md`). It comes from the active tracking
+dataset through the project's sync, so a wrong sync puts it on the wrong frames.
+The column is omitted when the dataset never gives a status, as with TGV, or
+when there is no tracking data. `BallStatusTimeline` gives each video frame the
+status of the latest tracking frame. There is no play outside the periods, so
+these frames are `dead` whatever the provider says:
+
+- before the first tracking frame and after the last;
+- between two tracking frames of different periods, when half-time is missing
+  from the data;
+- in period 0, if any frame has a higher period. TRACAB flags some half-time
+  frames alive. Where every frame is period 0, only the status counts.
+
+This differs from `ball_status` in Fused Data, which is the provider's own value.
+If a source has no periods and no frames for half-time, the last status before
+half-time covers the break.
 
 ## File Format
 

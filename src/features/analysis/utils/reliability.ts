@@ -7,20 +7,27 @@
  * - `calculateTemporalIoU`   — temporal overlap (Jaccard) of when two raters
  *   marked each label, robust to boundary jitter and background prevalence.
  * - `calculateBinaryIndices` — event present/absent 2×2 diagnostics: Cohen κ,
- *   PABAK, Prevalence Index, Bias Index. These explain the "kappa paradox"
- *   (high agreement but low κ when one class — here the empty background —
- *   dominates).
+ *   PABAK, Prevalence Index and Bias Index. These explain the "kappa paradox"
+ *   (high agreement but low κ when one class dominates) for event κ.
  * - `calculateFleissKappa`   — chance-corrected agreement for ≥3 raters.
+ *
+ * All but IoU, which blank frames do not affect, compare the frames that
+ * Cohen's κ does (see `comparedFrames` in `kappa.ts`).
  */
 
 import { TAG_SEPARATOR } from '@/lib/tag-separator'
 import {
-  annotationCategory,
+  comparedFrames,
+  NO_ANNOTATION,
   parseAnnotationCSV,
   type AnnotationRow,
+  type BallStatusUse,
 } from './kappa'
 
 type TargetColumn = keyof AnnotationRow
+
+const categoriesOf = (files: string[], column: TargetColumn) =>
+  comparedFrames(files.map(parseAnnotationCSV), column)
 
 /** Build a frame → raw column-value map (trimmed) from parsed rows. */
 function frameValueMap(
@@ -74,9 +81,9 @@ export interface TemporalIoUResult {
  * Temporal overlap (Jaccard index) of the two raters' annotated time.
  *
  * For each label L, `IoU(L) = |frames both marked L| / |frames either marked L|`.
- * This measures how much the raters' L-periods coincide — unlike frame-by-frame
- * kappa it is not diluted by the (dominant) unannotated background and is
- * tolerant of small onset/offset disagreements only in proportion to their size.
+ * This measures how much the raters' L-periods coincide. Unannotated frames do
+ * not affect it, and small onset/offset disagreements count only in proportion
+ * to their size.
  */
 export function calculateTemporalIoU(
   fileA: string,
@@ -152,7 +159,7 @@ export interface BinaryIndices {
   n12: number
   /** Rater B marked, A did not. */
   n21: number
-  /** Neither marked (background). */
+  /** Neither marked, in frames that count as background. */
   n22: number
   n: number
   observedAgreement: number
@@ -173,9 +180,9 @@ export interface BinaryIndices {
  * Collapses each frame to whether the selected column is non-empty (an event)
  * for each rater, then reports Cohen κ plus PABAK, Prevalence Index and Bias
  * Index (Byrt, Bishop & Carlin 1993). These isolate *detection* agreement from
- * *label* agreement and explain why the multi-label κ can be low while raw
- * agreement is high: a large Prevalence Index means the empty background
- * dominates; a large Bias Index means one rater annotates far more than the
+ * *label* agreement. They also explain why event κ can be low while raw
+ * agreement is high: a large Prevalence Index means annotated or blank frames
+ * dominate; a large Bias Index means one rater annotates far more than the
  * other.
  */
 export function calculateBinaryIndices(
@@ -183,17 +190,13 @@ export function calculateBinaryIndices(
   fileB: string,
   targetColumn: TargetColumn = 'Annotation_Label'
 ): BinaryIndices {
-  const mapA = frameValueMap(parseAnnotationCSV(fileA), targetColumn)
-  const mapB = frameValueMap(parseAnnotationCSV(fileB), targetColumn)
-  const frames = new Set<number>([...mapA.keys(), ...mapB.keys()])
-
   let n11 = 0
   let n12 = 0
   let n21 = 0
   let n22 = 0
-  for (const f of frames) {
-    const aPresent = splitLabels(mapA.get(f) ?? '').length > 0
-    const bPresent = splitLabels(mapB.get(f) ?? '').length > 0
+  for (const [a, b] of categoriesOf([fileA, fileB], targetColumn).categories) {
+    const aPresent = a !== NO_ANNOTATION
+    const bPresent = b !== NO_ANNOTATION
     if (aPresent && bPresent) n11++
     else if (aPresent) n12++
     else if (bPresent) n21++
@@ -285,8 +288,8 @@ function kappaFromCounts(
 /**
  * Percentile bootstrap confidence interval for the two-rater Cohen's κ.
  *
- * Resamples the paired per-frame observations (the same union-of-frames pairing
- * `calculateKappa` uses) with replacement `iterations` times, recomputes κ each
+ * Resamples the paired per-frame observations (the same frames
+ * `calculateKappa` compares) with replacement `iterations` times, recomputes κ each
  * time, and takes the empirical α/2 and 1−α/2 percentiles. A CI that stays well
  * above 0 is the usual bar for "reliable"; a wide CI flags too little data.
  */
@@ -301,14 +304,9 @@ export function bootstrapKappaCI(
   const random =
     options.seed !== undefined ? mulberry32(options.seed) : Math.random
 
-  const mapA = frameValueMap(parseAnnotationCSV(fileA), targetColumn)
-  const mapB = frameValueMap(parseAnnotationCSV(fileB), targetColumn)
-  const frames = new Set<number>([...mapA.keys(), ...mapB.keys()])
-
-  // Encode labels as integer ids; empty → "No Annotation" (as in calculateKappa).
+  // Encode label categories as integer ids.
   const labelId = new Map<string, number>()
-  const idOf = (raw: string): number => {
-    const key = annotationCategory(raw)
+  const idOf = (key: string): number => {
     let id = labelId.get(key)
     if (id === undefined) {
       id = labelId.size
@@ -319,9 +317,12 @@ export function bootstrapKappaCI(
 
   const aIds: number[] = []
   const bIds: number[] = []
-  for (const f of frames) {
-    aIds.push(idOf((mapA.get(f) ?? '').trim()))
-    bIds.push(idOf((mapB.get(f) ?? '').trim()))
+  for (const [a = NO_ANNOTATION, b = NO_ANNOTATION] of categoriesOf(
+    [fileA, fileB],
+    targetColumn
+  ).categories) {
+    aIds.push(idOf(a))
+    bIds.push(idOf(b))
   }
   const n = aIds.length
   const k = labelId.size
@@ -376,7 +377,7 @@ export function bootstrapKappaCI(
 
 // ───────────────────────────── Fleiss' kappa ─────────────────────────────
 
-export interface FleissResult {
+export interface FleissResult extends BallStatusUse {
   kappa: number
   /** Mean per-subject agreement (P̄). */
   observedAgreement: number
@@ -397,7 +398,8 @@ export interface FleissResult {
  * its (compound) label value, or "No Annotation" when empty — matching how
  * Cohen's kappa treats overlapping labels as one compound category. A frame
  * absent from a file is treated as that rater marking "No Annotation", keeping
- * the rater count constant (a requirement of classic Fleiss).
+ * the rater count constant (a requirement of classic Fleiss). A dead-ball frame
+ * no rater annotated is not a subject.
  *
  * With exactly 2 raters Fleiss reduces to Scott's π (uses pooled marginals),
  * which differs slightly from Cohen's κ — that is expected. Intended for ≥3.
@@ -411,24 +413,17 @@ export function calculateFleissKappa(
     throw new Error("Fleiss' kappa requires at least 2 raters")
   }
 
-  const maps = files.map(f =>
-    frameValueMap(parseAnnotationCSV(f), targetColumn)
+  const { categories: compared, ...ballStatusUse } = categoriesOf(
+    files,
+    targetColumn
   )
-  const frames = new Set<number>()
-  for (const m of maps) for (const k of m.keys()) frames.add(k)
-
-  const category = (v: string | undefined): string => {
-    return annotationCategory(v ?? '')
-  }
-
+  const subjects = compared.length
   const catTotals = new Map<string, number>()
   let sumPi = 0
-  let subjects = 0
 
-  for (const f of frames) {
+  for (const categories of compared) {
     const counts = new Map<string, number>()
-    for (const m of maps) {
-      const cat = category(m.get(f))
+    for (const cat of categories) {
       counts.set(cat, (counts.get(cat) ?? 0) + 1)
       catTotals.set(cat, (catTotals.get(cat) ?? 0) + 1)
     }
@@ -436,7 +431,6 @@ export function calculateFleissKappa(
     for (const c of counts.values()) sumSq += c * c
     // Per-subject agreement. raters ≥ 2 so the denominator is non-zero.
     sumPi += (sumSq - raters) / (raters * (raters - 1))
-    subjects++
   }
 
   if (subjects === 0) {
@@ -447,6 +441,7 @@ export function calculateFleissKappa(
       subjects: 0,
       raters,
       categories: 0,
+      ...ballStatusUse,
     }
   }
 
@@ -467,5 +462,6 @@ export function calculateFleissKappa(
     subjects,
     raters,
     categories: catTotals.size,
+    ...ballStatusUse,
   }
 }

@@ -22,6 +22,7 @@ import {
   firstMixedExport,
   type ReliabilityResult,
   type AnnotationRow,
+  type BallStatusUse,
 } from '../utils/kappa'
 import type {
   TemporalIoUResult,
@@ -211,6 +212,11 @@ export function ReliabilityDialog({
       )
       if (version !== pairVersion.current) return
       if (response.kind !== 'pair') throw new Error('Unexpected result type')
+      // κ is undefined without a frame to compare, so don't show a number.
+      if (response.result.totalFrames === 0) {
+        setError(t('analysis.reliability.noAnnotatedFrames'))
+        return
+      }
       setResult(response.result)
       setIou(response.iou)
       setBinary(response.binary)
@@ -262,6 +268,10 @@ export function ReliabilityDialog({
       )
       if (version !== fleissVersion.current) return
       if (response.kind !== 'fleiss') throw new Error('Unexpected result type')
+      if (response.result.subjects === 0) {
+        setFleissError(t('analysis.reliability.noAnnotatedFrames'))
+        return
+      }
       setFleiss(response.result)
     } catch (e) {
       if (version === fleissVersion.current) {
@@ -298,6 +308,40 @@ export function ReliabilityDialog({
     return t('analysis.reliability.almostPerfect')
   }
 
+  // How the ball status decided which blank frames the result counts.
+  const ballStatusNotes = (use: BallStatusUse) => {
+    if (use.ballStatusMissing)
+      return [
+        { warning: true, text: t('analysis.reliability.ballStatusMissing') },
+      ]
+    const notes = [
+      {
+        warning: false,
+        text: t('analysis.reliability.deadBallExcluded', {
+          frames: use.excludedFrames,
+        }),
+      },
+    ]
+    if (use.ballStatusConflicts > 0)
+      notes.push({
+        warning: true,
+        text: t('analysis.reliability.ballStatusConflicts', {
+          frames: use.ballStatusConflicts,
+        }),
+      })
+    return notes
+  }
+
+  const renderBallStatusNotes = (use: BallStatusUse) =>
+    ballStatusNotes(use).map(({ warning, text }) => (
+      <p
+        key={text}
+        className={`text-xs ${warning ? 'text-amber-400' : 'text-foreground-subtle'}`}
+      >
+        {text}
+      </p>
+    ))
+
   // Plain-text summary of every computed metric, for copy-to-clipboard.
   const buildReportText = (): string => {
     const lines: string[] = [
@@ -319,7 +363,8 @@ export function ReliabilityDialog({
         `${t('analysis.reliability.observedAgreement')}: ${(result.agreement * 100).toFixed(1)}%`
       )
       lines.push(
-        `${t('analysis.reliability.totalFrames')}: ${result.totalFrames}`
+        `${t('analysis.reliability.totalFrames')}: ${result.totalFrames}`,
+        ...ballStatusNotes(result).map(note => note.text)
       )
     }
     if (binary) {
@@ -350,6 +395,7 @@ export function ReliabilityDialog({
       `${t('analysis.reliability.raters')}: ${fleiss.raters}  ${t('analysis.reliability.subjects')}: ${fleiss.subjects}  ` +
         `${t('analysis.reliability.observedAgreement')}: ${(fleiss.observedAgreement * 100).toFixed(1)}%  ` +
         `${t('analysis.reliability.categories')}: ${fleiss.categories}`,
+      ...ballStatusNotes(fleiss).map(note => note.text),
     ].join('\n')
   }
 
@@ -534,6 +580,7 @@ export function ReliabilityDialog({
                   <span className="font-mono">{result.totalFrames}</span>
                 </div>
               </div>
+              {renderBallStatusNotes(result)}
 
               {/* Event detection: PABAK / Prevalence / Bias indices */}
               {binary && (
@@ -881,6 +928,7 @@ export function ReliabilityDialog({
                         </span>
                       </div>
                     </div>
+                    {renderBallStatusNotes(fleiss)}
                   </div>
                 )}
               </>

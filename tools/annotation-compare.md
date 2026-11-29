@@ -30,14 +30,20 @@ in the sidebar and the lowest-score sort switch with it.
 - **Agreement** is the share of matched segments that agree. It depends on
   ±frames and the overlap threshold.
 - **κ** is Cohen's κ on the level's column (`Annotation_Category`,
-  `Annotation_Subcategory` or `Annotation_Label`), frame by frame over every
-  frame in either file. A frame's simultaneous values count as one category;
-  an empty frame counts as No Annotation. This is the number the app's
-  Reliability dialog reports for the same two files. It ignores ±frames, the
-  overlap threshold and the filters.
+  `Annotation_Subcategory` or `Annotation_Label`), frame by frame. A frame's
+  simultaneous values count as one category, and a frame with no value in that
+  column is No Annotation. Frames neither rater annotated are left out while
+  the files' `ball_status` says the ball is dead, and count as agreement
+  otherwise; a frame either rater annotated always counts. This is the number
+  the app's Reliability dialog reports for the same two files. It ignores
+  ±frames, the overlap threshold and the filters.
+
+  The score says `no ball_status` when neither file has one, so nothing could
+  be left out, and `ball_status differs` when the files disagree. Frames they
+  disagree on are kept.
 
   For a single value in the sidebar, κ is the binary κ of that value being
-  present or absent on each frame.
+  present or absent on each of those frames.
 
 Both measures are recomputed after every edit.
 

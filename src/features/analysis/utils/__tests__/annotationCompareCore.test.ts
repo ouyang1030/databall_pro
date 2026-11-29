@@ -34,7 +34,7 @@ interface FileData {
   rowCount: number
   frames: Int32Array
   sorted: boolean
-  frameSet: Set<number>
+  ballStatus: string[]
   lastRow: Map<number, number> | null
 }
 interface Segment {
@@ -104,16 +104,20 @@ interface Core {
     change: Change,
     choices: Choices
   ) => { instances: Instance[]; inst: Instance } | null
-  unionSize: (a: Set<number>, b: Set<number>) => number
   frameValues: (
     rows: Row[],
     lastRow: Map<number, number> | null,
     level: Level
   ) => Map<number, string[]>
+  ballInPlay: (...files: FileData[]) => {
+    inPlay: Set<number>
+    missing: boolean
+    conflicts: number
+  }
   cohenKappa: (
     a: Map<number, string[]>,
     b: Map<number, string[]>,
-    n: number
+    inPlay: Set<number>
   ) => {
     kappa: number
     po: number
@@ -144,7 +148,7 @@ const coreSource = html.slice(
 const core = new Function(
   `${coreSource}
   return { createCsvReader, buildSegments, instancesFromRows, rowsFromInstances,
-    isEdited, tagChoices, applyEdit, unionSize, frameValues, cohenKappa,
+    isEdited, tagChoices, applyEdit, frameValues, ballInPlay, cohenKappa,
     rowChanges, createCsvRewriter, deleteInstance, changeCounts,
     overlapping, addInstance, draftFor }`
 )() as Core
@@ -465,7 +469,7 @@ function kappaOf(a: FileData & { cur?: Row[] }, b: FileData, level: Level) {
   return core.cohenKappa(
     core.frameValues(a.cur ?? a.rows, a.lastRow, level),
     core.frameValues(b.rows, b.lastRow, level),
-    core.unionSize(a.frameSet, b.frameSet)
+    core.ballInPlay(a, b).inPlay
   )
 }
 
@@ -516,6 +520,69 @@ describe('annotation-compare kappa', () => {
     }
   })
 
+  it('treats dead-ball frames exactly as Reliability does', () => {
+    const { textA, textB } = raterPair()
+    const column = (text: string, name: string, at: (f: number) => string) =>
+      text
+        .trimEnd()
+        .split('\n')
+        .map((line, i) => `${line},${i ? at(Number.parseInt(line)) : name}`)
+        .join('\n')
+    const ball = (dead: (f: number) => boolean) => (f: number) =>
+      f % 11 === 0 ? '' : dead(f) ? 'Dead' : 'Alive'
+    const statusOf = ball(f => f % 40 < 15)
+    // B's project has a slightly different sync.
+    const shifted = ball(f => (f + 3) % 40 < 15)
+    const period = (f: number) => (f < 300 ? '1' : f < 420 ? '0' : '2')
+    const fused = (text: string, at = period) =>
+      column(column(text, 'ball_status', statusOf), 'period_id', at)
+
+    const cases: Record<string, [string, string]> = {
+      none: [textA, textB],
+      both: [
+        column(textA, 'ball_status', statusOf),
+        column(textB, 'ball_status', statusOf),
+      ],
+      one: [textA, column(textB, 'ball_status', statusOf)],
+      conflicting: [
+        column(textA, 'ball_status', statusOf),
+        column(textB, 'ball_status', shifted),
+      ],
+      periods: [fused(textA), fused(textB)],
+      onlyPeriod0: [fused(textA, () => '0'), fused(textB, () => '0')],
+      periodsWithoutStatus: [
+        column(textA, 'period_id', period),
+        column(textB, 'period_id', period),
+      ],
+    }
+    const compared = new Map<string, number>()
+    for (const [name, [a, b]] of Object.entries(cases)) {
+      const files = [read(a, 7), read(b)] as const
+      const { missing, conflicts } = core.ballInPlay(...files)
+      for (const level of LEVELS) {
+        const ours = kappaOf(...files, level)
+        const app = calculateKappa(a, b, COLUMN[level])
+        expect([ours.kappa, ours.po, ours.n], `${name} ${level}`).toEqual([
+          app.kappa,
+          app.agreement,
+          app.totalFrames,
+        ])
+        expect([missing, conflicts], name).toEqual([
+          app.ballStatusMissing,
+          app.ballStatusConflicts,
+        ])
+      }
+      compared.set(name, kappaOf(...files, 'label').n)
+    }
+    // Each case has to exercise something the others do not.
+    const n = (name: string) => compared.get(name)!
+    expect(n('both')).toBeLessThan(n('conflicting'))
+    expect(n('conflicting')).toBeLessThan(n('none'))
+    expect(n('periods')).toBeLessThan(n('both'))
+    expect(n('onlyPeriod0')).toBe(n('both'))
+    expect(n('periodsWithoutStatus')).toBe(n('none'))
+  })
+
   it('gives each value its binary κ, present or absent per frame', () => {
     const v = (x: string[]) => x
     const mapA = new Map([
@@ -528,7 +595,13 @@ describe('annotation-compare kappa', () => {
       [3, v(['Q'])],
       [4, v(['P'])],
     ])
-    const { perValue } = core.cohenKappa(mapA, mapB, 6)
+    // Frame 1 is annotated with the ball dead; 5 and 6 are blank in play.
+    const { perValue, n } = core.cohenKappa(
+      mapA,
+      mapB,
+      new Set([2, 3, 4, 5, 6])
+    )
+    expect(n).toBe(6)
     // P: n11 = 1 (frame 2), n12 = 2 (1, 3), n21 = 1 (4), n22 = 2 (5, 6).
     const po = 3 / 6
     const pe = (3 * 2 + 3 * 4) / 36

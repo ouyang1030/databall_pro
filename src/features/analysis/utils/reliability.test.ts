@@ -248,3 +248,62 @@ describe('Compound category normalization', () => {
     ).toBeCloseTo(2 / 3)
   })
 })
+
+describe('Dead-ball frames no rater annotated', () => {
+  const a = ['A', 'A', 'B', 'B']
+  const b = ['A', 'B', 'B', '']
+  /** `labels` while the ball is dead, then blank frames with `status`. */
+  const withBlanks = (labels: string[], ...status: string[]) =>
+    [
+      `${HEADER},ball_status`,
+      ...labels.map((label, f) => `${f},0,Cat,Sub,${label},,dead`),
+      ...status.map((s, i) => `${100 + i},0,,,${['', ' ', '; '][i % 3]},,${s}`),
+    ].join('\n')
+  const dead = ['dead', 'dead', 'dead']
+
+  it('do not change the bootstrap, unlike other blank frames', () => {
+    const ci = (...status: string[]) =>
+      bootstrapKappaCI(
+        withBlanks(a, ...status),
+        withBlanks(b, ...status),
+        'Annotation_Label',
+        { iterations: 200, seed: 3 }
+      )
+    expect(ci(...dead)).toEqual(ci())
+    for (const status of ['alive', '']) {
+      const status3 = [status, status, status]
+      expect(ci(...status3).kappa).toBe(
+        calculateKappa(withBlanks(a, ...status3), withBlanks(b, ...status3))
+          .kappa
+      )
+      expect(ci(...status3).kappa).toBeGreaterThan(ci().kappa)
+    }
+  })
+
+  it('are not Fleiss subjects, unlike other blank frames', () => {
+    const fleiss = (...status: string[]) =>
+      calculateFleissKappa([a, b, b].map(r => withBlanks(r, ...status)))
+    // Frame 3 counts: only the first rater annotated it.
+    expect(fleiss()).toMatchObject({ subjects: 4, excludedFrames: 0 })
+    expect(fleiss(...dead)).toEqual({ ...fleiss(), excludedFrames: 3 })
+    expect(fleiss('alive', '', 'dead')).toMatchObject({
+      subjects: 6,
+      excludedFrames: 1,
+    })
+  })
+
+  it('are not counted by the present/absent indices', () => {
+    const status = ['alive', '', 'dead']
+    expect(
+      calculateBinaryIndices(withBlanks(a, ...status), withBlanks(b, ...status))
+    ).toMatchObject({ n11: 3, n12: 1, n21: 0, n22: 2, n: 6 })
+  })
+
+  it('leave nothing to compare when nobody annotated anything', () => {
+    const empty = withBlanks([], 'alive', 'dead')
+    expect(calculateFleissKappa([empty, empty, empty]).subjects).toBe(0)
+    expect(
+      bootstrapKappaCI(empty, empty, 'Annotation_Label', { iterations: 10 })
+    ).toMatchObject({ kappa: 0, lower: 0, upper: 0 })
+  })
+})

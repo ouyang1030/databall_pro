@@ -1,18 +1,32 @@
 import { TAG_SEPARATOR } from '@/lib/tag-separator'
 
+/** Empty when the file does not say. */
+export type BallStatus = 'alive' | 'dead' | ''
+
 export interface AnnotationRow {
   Frame: number
   Timestamp: number
   Annotation_Category: string
   Annotation_Subcategory: string
   Annotation_Label: string
+  Ball_Status: BallStatus
 }
 
-export interface ReliabilityResult {
+/** How the ball status decided which unannotated frames count. */
+export interface BallStatusUse {
+  /** Dead-ball frames left out because no rater annotated them. */
+  excludedFrames: number
+  /** No file has a ball status, so no frame could be left out. */
+  ballStatusMissing: boolean
+  /** Frames that one file calls alive and another dead. They count. */
+  ballStatusConflicts: number
+}
+
+export interface ReliabilityResult extends BallStatusUse {
   kappa: number
   agreement: number // Observed Agreement (Po)
   expected: number // Expected Agreement (Pe)
-  totalFrames: number
+  totalFrames: number // Frames compared (see `comparedFrames`)
   conflicts: number
   matrix: Record<string, Record<string, number>> // Confusion Matrix [RaterA][RaterB] -> count
   labels: string[]
@@ -86,6 +100,29 @@ export function firstMixedExport(csvContents: string[]): number {
   return index < 0 ? -1 : index + 1
 }
 
+/**
+ * Reads a record's ball status. Annotations Only has already worked it out per
+ * video frame. Fused Data has the provider's own value, which can be alive at
+ * half-time, so there period 0 is dead too, as `BallStatusTimeline`
+ * (`export.rs`) has it. A source that numbers no period has only period 0.
+ */
+function ballStatusReader(
+  header: string[],
+  records: string[][]
+): (cols: string[]) => BallStatus {
+  const statusIdx = header.findIndex(h => h.trim() === 'ball_status')
+  const periodIdx = header.findIndex(h => h.trim() === 'period_id')
+  const statusOf = (cols: string[]): BallStatus => {
+    const status = cols[statusIdx]?.trim().toLowerCase()
+    return status === 'alive' || status === 'dead' ? status : ''
+  }
+  const periodOf = (cols: string[]) => Number.parseInt(cols[periodIdx] ?? '')
+
+  if (!records.some(cols => statusOf(cols))) return () => ''
+  const hasPeriods = records.some(cols => periodOf(cols) > 0)
+  return cols => (hasPeriods && periodOf(cols) <= 0 ? 'dead' : statusOf(cols))
+}
+
 export function parseAnnotationCSV(csvContent: string): AnnotationRow[] {
   const [header, ...records] = parseCsvRecords(csvContent)
   if (!header) return []
@@ -97,6 +134,7 @@ export function parseAnnotationCSV(csvContent: string): AnnotationRow[] {
   if (frameIdx === -1 || lblIdx === -1) {
     throw new AnnotationCsvError('missingColumns')
   }
+  const ballStatus = ballStatusReader(header, records)
   return records
     .map(cols => ({
       Frame: Number.parseInt(cols[frameIdx] ?? ''),
@@ -104,6 +142,7 @@ export function parseAnnotationCSV(csvContent: string): AnnotationRow[] {
       Annotation_Category: catIdx >= 0 ? (cols[catIdx] ?? '') : '',
       Annotation_Subcategory: subIdx >= 0 ? (cols[subIdx] ?? '') : '',
       Annotation_Label: cols[lblIdx] ?? '',
+      Ball_Status: ballStatus(cols),
     }))
     .filter(row => Number.isFinite(row.Frame))
 }
@@ -122,9 +161,71 @@ export function annotationCategory(value: string): string {
   )
 }
 
+/** `annotationCategory` of a frame with no annotation. */
+export const NO_ANNOTATION = annotationCategory('')
+
+export interface ComparedFrames extends BallStatusUse {
+  /** Each compared frame's categories, one per file. */
+  categories: string[][]
+}
+
 /**
- * Calculate Cohen's Kappa between two sets of annotations
- * Strategy: Frame-by-frame comparison.
+ * The frames every chance-corrected measure compares: Cohen's κ, its bootstrap
+ * CI, Fleiss' κ and the present/absent indices.
+ *
+ * A frame with no annotation, or absent from a file, is `NO_ANNOTATION`: the
+ * background. When every rater left a frame blank, it counts as agreement
+ * unless the ball is dead. Dead ball is never annotated, so leaving it blank
+ * is not a judgement. A frame anyone annotated counts whatever the ball status.
+ *
+ * The status describes the match, not the rater, so any file can supply it. A
+ * frame is dead when some file says so and none says alive; an unknown status
+ * never removes a frame. With nothing annotated there is nothing to compare.
+ */
+export function comparedFrames(
+  files: AnnotationRow[][],
+  column: keyof AnnotationRow
+): ComparedFrames {
+  const frames = new Set<number>()
+  const dead = new Set<number>()
+  const alive = new Set<number>()
+  const values = files.map(rows => {
+    // A repeated frame keeps its last row.
+    const byFrame = new Map(rows.map(row => [row.Frame, row]))
+    const categories = new Map<number, string>()
+    for (const [frame, row] of byFrame) {
+      frames.add(frame)
+      if (row.Ball_Status === 'dead') dead.add(frame)
+      if (row.Ball_Status === 'alive') alive.add(frame)
+      categories.set(frame, annotationCategory(String(row[column] ?? '')))
+    }
+    return categories
+  })
+
+  const categories: string[][] = []
+  let annotated = false
+  let excludedFrames = 0
+  for (const frame of frames) {
+    const row = values.map(byFrame => byFrame.get(frame) ?? NO_ANNOTATION)
+    if (row.some(category => category !== NO_ANNOTATION)) annotated = true
+    else if (dead.has(frame) && !alive.has(frame)) {
+      excludedFrames++
+      continue
+    }
+    categories.push(row)
+  }
+
+  return {
+    categories: annotated ? categories : [],
+    excludedFrames,
+    ballStatusMissing: dead.size === 0 && alive.size === 0,
+    ballStatusConflicts: [...dead].filter(frame => alive.has(frame)).length,
+  }
+}
+
+/**
+ * Cohen's kappa between two sets of annotations, frame by frame, over
+ * `comparedFrames`.
  */
 export function calculateKappa(
   fileA: string,
@@ -132,16 +233,16 @@ export function calculateKappa(
   targetColumn: keyof AnnotationRow = 'Annotation_Label',
   targetCategory?: string
 ): ReliabilityResult {
-  const rowsA = parseAnnotationCSV(fileA)
-  const rowsB = parseAnnotationCSV(fileB)
-
   // Filter by category if requested
   const filterFn = (r: AnnotationRow) =>
     !targetCategory || r.Annotation_Category === targetCategory
-  const filteredA = rowsA.filter(filterFn)
-  const filteredB = rowsB.filter(filterFn)
+  const { categories, ...ballStatusUse } = comparedFrames(
+    [fileA, fileB].map(file => parseAnnotationCSV(file).filter(filterFn)),
+    targetColumn
+  )
+  const N = categories.length
 
-  if (filteredA.length === 0 && filteredB.length === 0) {
+  if (N === 0) {
     return {
       kappa: 0,
       agreement: 0,
@@ -150,34 +251,20 @@ export function calculateKappa(
       conflicts: 0,
       matrix: {},
       labels: [],
+      ...ballStatusUse,
     }
   }
 
-  // 2. Build Frame Maps using dynamic column
-  const mapA = new Map<number, string>()
-  const mapB = new Map<number, string>()
-
-  // Match the other reliability metrics' whitespace handling and use one
-  // background category for both empty values and absent frames.
-  const labelOf = (row: AnnotationRow): string =>
-    annotationCategory(String(row[targetColumn] ?? ''))
-  filteredA.forEach(r => mapA.set(r.Frame, labelOf(r)))
-  filteredB.forEach(r => mapB.set(r.Frame, labelOf(r)))
-
   // Collect all unique labels from the target column
-  const allLabels = new Set<string>([
-    annotationCategory(''),
-    ...mapA.values(),
-    ...mapB.values(),
-  ])
+  const allLabels = new Set<string>([NO_ANNOTATION, ...categories.flat()])
 
   // Keep display labels readable while preserving a distinct empty background,
   // even when the user has a literal annotation named "No Annotation".
   const names = new Map<string, string>()
   const used = new Set<string>()
   for (const key of [
-    annotationCategory(''),
-    ...[...allLabels].filter(key => key !== annotationCategory('')).sort(),
+    NO_ANNOTATION,
+    ...[...allLabels].filter(key => key !== NO_ANNOTATION).sort(),
   ]) {
     const parts = JSON.parse(key) as string[]
     let name = parts.length ? parts.join('; ') : 'No Annotation'
@@ -195,46 +282,18 @@ export function calculateKappa(
     ])
   )
 
-  // 3. Iterate over the union of frames (or range min..max?)
-  // If we only care about frames where *at least one* rater marked something:
-  // (Segment-based usually ignores pure background-background agreement to avoid inflating kappa)
-  // BUT Standard Cohen's Kappa usually includes True Negatives (Background).
-  // However, in video, background is 99% of frames. Including it makes Kappa ~0.99 artificially.
-  // "segment-by-segment" usually implies we align the segments.
-
-  // Let's stick to the frames present in the files for now (Sparse Approach).
-  // If File A has frame 100, and File B doesn't, Frame 100 is (Label A vs "No Annotation").
-
-  const framesToCheck = new Set<number>([...mapA.keys(), ...mapB.keys()])
-  let N = 0
-
-  framesToCheck.forEach(f => {
-    const labelA =
-      names.get(mapA.get(f) ?? annotationCategory('')) ?? 'No Annotation'
-    const labelB =
-      names.get(mapB.get(f) ?? annotationCategory('')) ?? 'No Annotation'
-
-    // If both are "No Annotation", we skip?
-    // framesToCheck union ensures at least one is NOT "No Annotation" (unless CSV has rows with empty label).
+  for (const [
+    categoryA = NO_ANNOTATION,
+    categoryB = NO_ANNOTATION,
+  ] of categories) {
+    const labelA = names.get(categoryA) ?? 'No Annotation'
+    const labelB = names.get(categoryB) ?? 'No Annotation'
 
     if (!matrix[labelA]) matrix[labelA] = {}
     if (!matrix[labelA][labelB]) matrix[labelA][labelB] = 0
 
     matrix[labelA][labelB]++
-    N++
-  })
-
-  // 4. Calculate Stats
-  if (N === 0)
-    return {
-      kappa: 0,
-      agreement: 0,
-      expected: 0,
-      totalFrames: 0,
-      conflicts: 0,
-      matrix,
-      labels,
-    }
+  }
 
   let sumPo = 0
   labels.forEach(l => {
@@ -267,5 +326,6 @@ export function calculateKappa(
     conflicts: N - sumPo,
     matrix,
     labels,
+    ...ballStatusUse,
   }
 }

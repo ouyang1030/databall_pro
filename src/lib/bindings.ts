@@ -467,7 +467,8 @@ async exportProviderData(projectDir: string, outputPath: string, kind: ProviderE
 }
 },
 /**
- * Export only annotations as a frame-by-frame time series (no tracking data).
+ * Export only annotations as a frame-by-frame time series. Of the tracking
+ * data it carries only the ball status, when there is one.
  */
 async exportAnnotationsOnly(projectDir: string, outputPath: string, totalFrames: number, videoFps: number) : Promise<Result<null, AppError>> {
     try {

@@ -50,7 +50,11 @@ bundle actually contains events.
 
 ### 3. Annotations Only
 
-Exports only annotation data, without tracking data.
+Exports one row per video frame with the annotations active on it, without
+tracking data. If the tracking data has a ball status, a `ball_status` column
+says whether the ball is `alive` or `dead` on that frame, so that the
+[reliability analysis](/DataballPro/analysis/tools/) can leave out unannotated dead
+ball. Half-time and the time before and after the match count as `dead`.
 
 ### File Formats
 

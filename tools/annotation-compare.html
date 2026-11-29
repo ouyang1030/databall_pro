@@ -898,6 +898,8 @@
         subcategory: 'Annotation_Subcategory',
         label: 'Annotation_Label',
         notes: 'Annotation_Notes',
+        ballStatus: 'ball_status',
+        period: 'period_id',
       }
       const LEVEL_KEY = { category: 'c', subcategory: 's', label: 'l' }
       const levelValue = (t, level) => t[LEVEL_KEY[level]] || NONE
@@ -1004,11 +1006,14 @@
        * Streaming reader for the app's Fused Data / Annotations Only CSV. Keeps
        * only rows that carry an annotation; `row` is the row's position in the
        * file, so runs are rebuilt from adjacent rows whatever the frame step.
-       * `frames` holds every data row's frame, annotated or not.
+       * `frames` holds every data row's frame, annotated or not, and
+       * `ballStatus` its 'alive', 'dead' or '' for unknown.
        */
       function createCsvReader() {
         let idx = null
         const frames = []
+        const ballStatus = []
+        const periods = []
         const out = {
           rows: [],
           rowCount: 0,
@@ -1052,6 +1057,9 @@
           if (!Number.isFinite(frame)) return
           const row = out.rowCount++
           frames.push(frame)
+          const status = (f[idx.ballStatus] || '').trim().toLowerCase()
+          ballStatus.push(status === 'alive' || status === 'dead' ? status : '')
+          periods.push(Number.parseInt(f[idx.period], 10))
           const ts = idx.time >= 0 ? Number.parseFloat(f[idx.time]) : NaN
           if (row === 0) {
             out.firstFrame = frame
@@ -1076,10 +1084,16 @@
             if (!idx) throw new Error('empty file')
             out.frames = Int32Array.from(frames)
             out.sorted = frames.every((f, i) => !i || frames[i - 1] <= f)
-            out.frameSet = new Set(frames)
+            // As Reliability reads it: no play in period 0 of Fused Data, unless
+            // the source numbers no period.
+            const hasPeriods =
+              ballStatus.some(Boolean) && periods.some(p => p > 0)
+            out.ballStatus = hasPeriods
+              ? ballStatus.map((s, i) => (periods[i] <= 0 ? 'dead' : s))
+              : ballStatus
             // Reliability keys rows by frame, so a repeated frame keeps its last row.
             out.lastRow = null
-            if (out.frameSet.size < frames.length) {
+            if (new Set(frames).size < frames.length) {
               out.lastRow = new Map()
               frames.forEach((f, i) => out.lastRow.set(f, i))
             }
@@ -1583,12 +1597,6 @@
         return lines.join('\n') + '\n'
       }
 
-      function unionSize(a, b) {
-        let n = a.size
-        for (const f of b) if (!a.has(f)) n++
-        return n
-      }
-
       /**
        * Each frame's values in one column as Reliability reads them: split on
        * ";", trimmed, empty ones and duplicates dropped, sorted. A frame with
@@ -1605,16 +1613,41 @@
         return out
       }
 
+      /**
+       * What Reliability's comparedFrames makes of the files' ball status.
+       * `inPlay` holds the frames that count even when nobody annotated them:
+       * all but those that some file calls dead and none calls alive.
+       */
+      function ballInPlay(...files) {
+        const inPlay = new Set()
+        const dead = new Set()
+        const alive = new Set()
+        for (const { frames, ballStatus, lastRow } of files)
+          frames.forEach((f, i) => {
+            if (lastRow && lastRow.get(f) !== i) return
+            inPlay.add(f)
+            if (ballStatus[i] === 'dead') dead.add(f)
+            if (ballStatus[i] === 'alive') alive.add(f)
+          })
+        let conflicts = 0
+        for (const f of dead) {
+          if (alive.has(f)) conflicts++
+          else inPlay.delete(f)
+        }
+        return { inPlay, missing: !dead.size && !alive.size, conflicts }
+      }
+
       const kappaFrom = (po, pe) =>
         1 - pe < 1e-9 ? (po > 1 - 1e-9 ? 1 : 0) : (po - pe) / (1 - pe)
 
       /**
-       * Cohen's κ over `n` frames, computed as Reliability's calculateKappa
+       * Cohen's κ, computed as Reliability's calculateKappa
        * (src/features/analysis/utils/kappa.ts): a frame's category is its whole
-       * value set, and a frame neither map holds is "No Annotation" on both
-       * sides. `perValue` is each value's binary κ, present or absent per frame.
+       * value set, and a frame a map does not hold is "No Annotation" there. A
+       * frame neither map holds counts only when it is in `inPlay`. `perValue`
+       * is each value's binary κ, present or absent, over the same frames.
        */
-      function cohenKappa(mapA, mapB, n) {
+      function cohenKappa(mapA, mapB, inPlay) {
         const NO = '[]'
         const rows = new Map()
         const cols = new Map()
@@ -1622,24 +1655,26 @@
         const add = (m, k, d) => m.set(k, (m.get(k) || 0) + d)
         const binOf = v => bin.get(v) || bin.set(v, [0, 0, 0]).get(v)
         let agree = 0
-        let seen = 0
+        let n = 0
         const visit = (va, vb) => {
           const ka = va ? JSON.stringify(va) : NO
           const kb = vb ? JSON.stringify(vb) : NO
           if (ka === kb) agree++
           add(rows, ka, 1)
           add(cols, kb, 1)
-          seen++
+          n++
           for (const v of va || []) binOf(v)[vb && vb.includes(v) ? 0 : 1]++
           for (const v of vb || []) if (!va || !va.includes(v)) binOf(v)[2]++
         }
         for (const [f, va] of mapA) visit(va, mapB.get(f))
         for (const [f, vb] of mapB) if (!mapA.has(f)) visit(null, vb)
         if (!n) return { kappa: 0, po: 0, pe: 0, n: 0, perValue: new Map() }
-        const background = n - seen
+        let background = 0
+        for (const f of inPlay) if (!mapA.has(f) && !mapB.has(f)) background++
         agree += background
         add(rows, NO, background)
         add(cols, NO, background)
+        n += background
         let sumPe = 0
         for (const [k, c] of rows) sumPe += c * (cols.get(k) || 0)
         const po = agree / n
@@ -1800,7 +1835,7 @@
         hoverX: null,
         time: null,
         metric: 'agreement', // or 'kappa'
-        union: 0, // frames in either file
+        ball: null, // ballInPlay of the two files
         kappa: null,
         edit: null, // the open editor
         pick: null, // a Shift-drag range being picked
@@ -1937,7 +1972,7 @@
         S.time = timeModel(A.data) || timeModel(B.data)
         if (!S.time) S.unit = 'frames'
         $('unit').querySelector('[data-v="time"]').disabled = !S.time
-        S.union = unionSize(A.data.frameSet, B.data.frameSet)
+        S.ball = ballInPlay(A.data, B.data)
         S.sel = null
         S.selected = null
         document.body.classList.add('ready')
@@ -1992,7 +2027,7 @@
           ...cohenKappa(
             frameValues(A.rows, A.data.lastRow, S.level),
             frameValues(B.rows, B.data.lastRow, S.level),
-            S.union
+            S.ball.inPlay
           ),
         })
       }
@@ -2052,11 +2087,20 @@
         $('score').setAttribute('aria-pressed', kappa)
         if (kappa) {
           $('pct').textContent = k.n ? `κ ${fmtKappa(k.kappa, 3)}` : '–'
+          const { missing, conflicts } = S.ball
+          const warning = missing
+            ? ' · no ball_status'
+            : conflicts
+              ? ' · ball_status differs'
+              : ''
           $('scoreName').textContent = k.n
-            ? `${kappaWord(k.kappa)} · Po ${(100 * k.po).toFixed(1)}%`
+            ? `${kappaWord(k.kappa)} · Po ${(100 * k.po).toFixed(1)}%${warning}`
             : 'κ'
+          const compared = missing
+            ? 'Neither file has a ball_status column, so dead-ball frames that neither rater annotated count as background.'
+            : `Dead-ball frames that neither rater annotated are left out.${conflicts ? ` The files disagree on ball_status in ${conflicts.toLocaleString()} frames, which are kept: check that both projects use the same tracking data and sync.` : ''}`
           $('score').title =
-            `Cohen's κ on ${column}, frame by frame over ${k.n.toLocaleString()} frames — the same number as Reliability in the app. Ignores ±frames, overlap and filters. Click for matched-segment agreement.`
+            `Cohen's κ on ${column}, frame by frame over ${k.n.toLocaleString()} frames — the same number as Reliability in the app. ${compared} Ignores ±frames, overlap and filters. Click for matched-segment agreement.`
         } else {
           $('pct').textContent = totals.total
             ? `${Math.round((100 * totals.agree) / totals.total)}%`

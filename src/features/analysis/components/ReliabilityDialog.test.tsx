@@ -180,6 +180,88 @@ describe('ReliabilityDialog', () => {
     ).toBeVisible()
   })
 
+  it('says there is nothing to compare instead of showing a kappa', async () => {
+    const user = userEvent.setup()
+    const blank =
+      'Frame,Annotation_Category,Annotation_Subcategory,Annotation_Label\n0,,,\n1,,,'
+    const message =
+      'No frame is annotated in the selected column, so there is nothing to compare.'
+    render(<ReliabilityDialog open onOpenChange={vi.fn()} />)
+    await user.upload(
+      screen.getByLabelText(/Rater A/),
+      raterFile('a.csv', blank)
+    )
+    await user.upload(
+      screen.getByLabelText(/Rater B/),
+      raterFile('b.csv', blank)
+    )
+    await user.click(screen.getByRole('button', { name: 'Analyze agreement' }))
+    expect(await screen.findByText(message)).toBeVisible()
+    expect(screen.queryByText(/^Kappa:/)).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /Multiple raters/ }))
+    await user.upload(
+      screen.getByLabelText(/Choose CSV files/),
+      ['1.csv', '2.csv', '3.csv'].map(name => raterFile(name, blank))
+    )
+    await user.click(screen.getByRole('button', { name: 'Compute' }))
+    await waitFor(() => expect(screen.getAllByText(message)).toHaveLength(2))
+    expect(screen.queryByText(/^Fleiss' κ =/)).not.toBeInTheDocument()
+  })
+
+  it('says how the ball status was used, on screen and in the copied text', async () => {
+    const user = userEvent.setup()
+    const missing = /no ball_status column/
+    const excluded = /^Dead-ball frames left out .*: 1$/
+    const conflicts = /disagree on ball_status in 1 frames/
+    const withStatus = (...statuses: string[]) =>
+      [
+        'Frame,Annotation_Category,Annotation_Subcategory,Annotation_Label,ball_status',
+        ...statuses.map((s, f) => `${f},,,${f ? '' : 'Shot'},${s}`),
+      ].join('\n')
+    const a = raterFile('a.csv', withStatus('alive', 'dead', 'alive'))
+    const b = raterFile('b.csv', withStatus('alive', 'dead', 'dead'))
+    const copied = () => vi.mocked(writeText).mock.lastCall?.[0]
+
+    render(<ReliabilityDialog open onOpenChange={vi.fn()} />)
+    const analyze = screen.getByRole('button', { name: 'Analyze agreement' })
+    await user.upload(screen.getByLabelText(/Rater A/), raterFile('old-a.csv'))
+    await user.upload(screen.getByLabelText(/Rater B/), raterFile('old-b.csv'))
+    await user.click(analyze)
+    expect(await screen.findByText(missing)).toBeVisible()
+    expect(screen.queryByText(excluded)).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Copy' }))
+    await waitFor(() => expect(copied()).toMatch(missing))
+
+    for (const name of [/Rater A/, /Rater B/])
+      await user.upload(screen.getByLabelText(name), a)
+    await user.click(analyze)
+    expect(await screen.findByText(excluded)).toBeVisible()
+    expect(screen.queryByText(missing)).not.toBeInTheDocument()
+    expect(screen.queryByText(conflicts)).not.toBeInTheDocument()
+
+    await user.upload(screen.getByLabelText(/Rater B/), b)
+    await user.click(analyze)
+    expect(await screen.findByText(conflicts)).toBeVisible()
+    expect(screen.getByText(excluded)).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Copy' }))
+    await waitFor(() => expect(copied()).toMatch(conflicts))
+    expect(copied()).toContain('Frames Compared: 2')
+
+    await user.click(screen.getByRole('button', { name: /Multiple raters/ }))
+    await user.upload(
+      screen.getByLabelText(/Choose CSV files/),
+      ['1.csv', '2.csv', '3.csv'].map(name =>
+        raterFile(name, withStatus('alive', 'dead', 'alive'))
+      )
+    )
+    await user.click(screen.getByRole('button', { name: 'Compute' }))
+    await waitFor(() => expect(screen.getAllByText(excluded)).toHaveLength(2))
+    await user.click(screen.getAllByRole('button', { name: 'Copy' })[1]!)
+    await waitFor(() => expect(copied()).toMatch(/Fleiss/))
+    expect(copied()).toMatch(/Dead-ball frames left out .*: 1$/)
+  })
+
   it('shows a localized failure when a file cannot be read', async () => {
     const user = userEvent.setup()
     const unreadable = new File([csv], 'unreadable.csv', { type: 'text/csv' })

@@ -3,6 +3,7 @@ import {
   calculateKappa,
   exportClockOf,
   firstMixedExport,
+  parseAnnotationCSV,
   parseCsvLine,
 } from './kappa'
 
@@ -194,6 +195,17 @@ describe('Confusion matrix', () => {
     expect(result.kappa).toBeCloseTo(0.25)
   })
 
+  it('has nothing to compare when both raters left every frame blank', () => {
+    const blank = csv([
+      [1, ''],
+      [2, ''],
+    ])
+    const result = calculateKappa(blank, blank)
+
+    expect(result.totalFrames).toBe(0)
+    expect(result.kappa).toBe(0)
+  })
+
   it.each(['__proto__', 'constructor', 'toString', 'hasOwnProperty'])(
     'counts the literal annotation label %s on both axes',
     label => {
@@ -319,6 +331,136 @@ describe('CSV records and simultaneous label sets', () => {
     const a = `${CSV_HEADER}\n0,0,C,S,No Annotation,\n1,1,C,S,,`
     const b = `${CSV_HEADER}\n0,0,C,S,,\n1,1,C,S,,`
     expect(calculateKappa(a, b).conflicts).toBe(1)
+  })
+})
+
+describe('Dead-ball background', () => {
+  /** An Annotations Only export: each frame's label and ball status. */
+  const withStatus = (rows: [string, string][]) =>
+    [
+      `${CSV_HEADER},ball_status`,
+      ...rows.map(([label, status], f) => `${f},0,,,${label},,${status}`),
+    ].join('\n')
+  const statuses = ['alive', 'dead', 'alive', 'dead', 'dead', '', 'alive']
+  const rater = (labels: string[], status = statuses) =>
+    withStatus(labels.map((label, f) => [label, status[f] ?? '']))
+  // Frame 4 is dead and blank for both; 5 is unknown and 6 alive, both blank.
+  const a = rater(['A', 'A', 'B', '', '', '', ''])
+  const b = rater(['A', 'B', 'B', 'B', '; ', ' ', ''])
+
+  it('leaves out only the dead-ball frames nobody annotated', () => {
+    const result = calculateKappa(a, b)
+    expect(result).toMatchObject({
+      totalFrames: 6,
+      conflicts: 2,
+      excludedFrames: 1,
+      ballStatusMissing: false,
+      ballStatusConflicts: 0,
+    })
+    // Frames 1 and 3 are dead, but someone annotated them.
+    expect(result.matrix).toEqual({
+      A: { A: 1, B: 1, 'No Annotation': 0 },
+      B: { A: 0, B: 1, 'No Annotation': 0 },
+      'No Annotation': { A: 0, B: 1, 'No Annotation': 2 },
+    })
+    // Po = 4/6, Pe = (2·1 + 1·3 + 3·2)/36.
+    expect(result.kappa).toBeCloseTo((4 / 6 - 11 / 36) / (1 - 11 / 36), 12)
+  })
+
+  it('keeps every blank frame, and says so, when no file has a status', () => {
+    const none = statuses.map(() => '')
+    const result = calculateKappa(
+      rater(['A', '', ''], none),
+      rater(['A', '', ''], none)
+    )
+    expect(result).toMatchObject({
+      totalFrames: 3,
+      excludedFrames: 0,
+      ballStatusMissing: true,
+    })
+  })
+
+  it('takes the status from whichever file has one', () => {
+    const plain = `${CSV_HEADER}\n0,0,,,A,\n1,0,,,,\n2,0,,,,`
+    const status = rater(['A', '', ''], ['alive', 'dead', 'alive'])
+    for (const [first, second] of [
+      [plain, status],
+      [status, plain],
+    ] as const)
+      expect(calculateKappa(first, second)).toMatchObject({
+        totalFrames: 2,
+        excludedFrames: 1,
+        ballStatusMissing: false,
+      })
+  })
+
+  it('keeps the frames whose status the files disagree on', () => {
+    const labels = ['A', '', '', '']
+    const result = calculateKappa(
+      rater(labels, ['alive', 'dead', 'dead', 'alive']),
+      rater(labels, ['alive', 'alive', 'dead', 'dead'])
+    )
+    expect(result).toMatchObject({
+      totalFrames: 3,
+      excludedFrames: 1,
+      ballStatusConflicts: 2,
+    })
+  })
+
+  it('has nothing to compare when only the background is left', () => {
+    const blank = rater(['', '', ''])
+    expect(calculateKappa(blank, blank).totalFrames).toBe(0)
+  })
+
+  describe('in Fused Data', () => {
+    const fused = (rows: [period: string, status: string][]) =>
+      parseAnnotationCSV(
+        [
+          'Frame,Timestamp_Absolute,period_id,ball_status,Annotation_Label',
+          ...rows.map(([period, status], f) => `${f},0,${period},${status},`),
+        ].join('\n')
+      ).map(row => row.Ball_Status)
+
+    it('reads the provider’s spelling, and other words as unknown', () => {
+      expect(
+        fused([
+          ['1', 'Alive'],
+          ['1', ' DEAD'],
+          ['1', 'paused'],
+          ['1', ''],
+        ])
+      ).toEqual(['alive', 'dead', '', ''])
+    })
+
+    it('counts period 0 as dead where the source numbers its periods', () => {
+      expect(
+        fused([
+          ['1', 'Alive'],
+          ['0', 'Alive'],
+          ['0', ''],
+          ['', 'Alive'],
+          ['2', 'Alive'],
+        ])
+      ).toEqual(['alive', 'dead', 'dead', 'alive', 'alive'])
+    })
+
+    it('goes by the status alone when every period is 0', () => {
+      expect(
+        fused([
+          ['0', 'Alive'],
+          ['0', 'Dead'],
+        ])
+      ).toEqual(['alive', 'dead'])
+    })
+
+    it('has no status when the provider never gives one', () => {
+      expect(
+        fused([
+          ['1', ''],
+          ['0', ''],
+        ])
+      ).toEqual(['', ''])
+    })
   })
 })
 
