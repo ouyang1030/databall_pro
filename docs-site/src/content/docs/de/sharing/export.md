@@ -9,6 +9,8 @@ description: 'Daten als CSV oder JSON exportieren oder Annotationen zu einem Vid
 
 Klicke auf die Schaltfläche **Export** in der App-Kopfzeile und wähle **Data Export** oder **Video Export**.
 
+![Das Menü Export in der App-Kopfzeile mit Video Export und Data Export](../../../../assets/export_menu.png)
+
 ## Daten-Export
 
 **Fused Data** und **Annotations Only** stehen immer zur Verfügung. **Event Data** erscheint als drittes Format, wenn die Tracking-Daten aus einem Anbieter-Paket stammen, das Ereignisse enthält.

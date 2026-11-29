@@ -10,6 +10,8 @@ description: 'Export data as CSV or JSON, or cut your annotations into a video, 
 Click the **Export** button in the App Header and choose **Data Export** or
 **Video Export**.
 
+![The Export menu in the App Header with Video Export and Data Export](../../../assets/export_menu.png)
+
 ## Data Export
 
 **Fused Data** and **Annotations Only** are always available. **Event Data**

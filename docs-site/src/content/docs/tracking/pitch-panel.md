@@ -4,7 +4,6 @@ description: 'The synchronised 2D tactical view and the advanced overlays availa
 ---
 
 <!-- TODO(screenshot): Pitch panel with players and the ball in a live phase -->
-<!-- TODO(screenshot): Voronoi space control overlay enabled -->
 <!-- TODO(screenshot): Formation and marking overlays enabled -->
 
 The Pitch Panel displays real-time tracking data positions on the field, along with advanced tactical overlays:
@@ -42,12 +41,20 @@ Hover your mouse over the Pitch Panel to reveal toggle buttons in the top-left c
 - Cells are filled with semi-transparent team colors with thin black borders.
 - All cells are dynamically clipped to the field boundaries ($105\text{m} \times 68\text{m}$).
 
+<video controls loop muted playsinline preload="none" width="1356" height="912"
+  poster="/DataballPro/videos/voronoi.webp" src="/DataballPro/videos/voronoi.mp4"
+  aria-label="Animated pitch view in which the Voronoi cells change as the players move"></video>
+
 ### 3. Convex Hull (Hexagon Icon)
 
 - Displays the **Tactical Shape** (convex hull) of each team, excluding goalkeepers.
 - Renders as a semi-transparent shaded polygon in the team's color.
 - Displays the **Real-Time Area** (in square meters, $m^2$) of both teams' hulls, centered at the top of the pitch.
 - Draws **Team Dimension Lines** (length and width in meters) aligned to the outermost field player coordinates of each team.
+
+<video controls loop muted playsinline preload="none" width="1356" height="912"
+  poster="/DataballPro/videos/convex-hull.webp" src="/DataballPro/videos/convex-hull.mp4"
+  aria-label="Animated pitch view of both teams' convex hulls with their area, length and width"></video>
 
 ### 4. Tactical Formation (Network Icon)
 

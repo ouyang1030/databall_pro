@@ -4,7 +4,6 @@ description: '与视频同步的 2D 战术视图，以及其中可用的高级�
 ---
 
 <!-- TODO(screenshot): Pitch panel with players and the ball in a live phase -->
-<!-- TODO(screenshot): Voronoi space control overlay enabled -->
 <!-- TODO(screenshot): Formation and marking overlays enabled -->
 
 Pitch Panel 在球场上实时显示追踪数据中的位置信息，并提供多种高级战术叠加层：
@@ -35,12 +34,20 @@ Pitch Panel 需要已导入的数据提供商追踪数据，包括 canonical CSV
 - 各单元以半透明的球队颜色填充，边框为细黑线。
 - 所有单元都会被动态裁剪，限制在球场边界内（$105\text{m} \times 68\text{m}$）。
 
+<video controls loop muted playsinline preload="none" width="1356" height="912"
+  poster="/DataballPro/videos/voronoi.webp" src="/DataballPro/videos/voronoi.mp4"
+  aria-label="球场动画：Voronoi 单元随球员移动而变化"></video>
+
 ### 3. 凸包（六边形图标）
 
 - 显示每支球队的**战术形状**（凸包），门将除外。
 - 以该球队颜色的半透明多边形呈现。
 - 在球场顶部居中显示两支球队凸包的**实时面积**（单位：平方米，$m^2$）。
 - 绘制**球队尺寸线**（长度和宽度，单位：米），对齐到每支球队最外侧场上球员的坐标。
+
+<video controls loop muted playsinline preload="none" width="1356" height="912"
+  poster="/DataballPro/videos/convex-hull.webp" src="/DataballPro/videos/convex-hull.mp4"
+  aria-label="球场动画：两队的凸包及其面积、长度和宽度"></video>
 
 ### 4. 战术阵型（网络图标）
 

@@ -9,6 +9,8 @@ description: '将数据导出为 CSV 或 JSON，或把标注剪辑成视频，�
 
 点击应用头部的 **Export（导出）** 按钮，然后选择 **Data Export（数据导出）** 或 **Video Export（视频导出）**。
 
+![应用头部的 Export 菜单，包含 Video Export 和 Data Export](../../../../assets/export_menu.png)
+
 ## 数据导出
 
 **Fused Data** 和 **Annotations Only** 始终可用。当追踪数据来自包含事件的数据提供商数据包时，还会出现第三种格式 **Event Data**。

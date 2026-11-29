@@ -8,10 +8,18 @@ Capture at 2x (Retina), crop to the relevant panel, save as PNG under
 ![Alt text describing what the reader should look at](../../../assets/name.png)
 ```
 
+Videos go in `docs-site/public/videos/` as H.264 MP4, each with a WebP poster of
+its first frame. Embed them with a `<video>` element, as in `tracking/pitch-panel.md`.
+Their URLs start with `/DataballPro/`.
+
+Everything here becomes public. Don't show broadcast footage, league or club
+logos, or real players' names. Crop out anything that isn't part of the app, such
+as the desktop or other apps' icons, and remove image metadata.
+
 ### `fundamentals/getting-started.md` — Getting Started
 
 - [ ] Welcome screen with the Recent Projects list
-- [ ] New Project dialog with name and video file selected
+- [x] New Project dialog
 - [ ] Live Capture dialog showing the source picker and preview toggle
 
 ### `fundamentals/workspace.md` — The Workspace
@@ -59,7 +67,8 @@ Capture at 2x (Retina), crop to the relevant panel, save as PNG under
 ### `tracking/pitch-panel.md` — The Pitch Panel
 
 - [ ] Pitch panel with players and the ball in a live phase
-- [ ] Voronoi space control overlay enabled
+- [x] Voronoi overlay (video)
+- [x] Convex hull overlay (video)
 - [ ] Formation and marking overlays enabled
 
 ### `analysis/tools.md` — Analysis Tools
@@ -70,4 +79,9 @@ Capture at 2x (Retina), crop to the relevant panel, save as PNG under
 
 ### `sharing/export.md` — Exporting Data
 
+- [x] Export menu
 - [ ] Export dialog with the fused-data option selected
+
+### `reference/preferences.md` — Preferences & Updates
+
+- [x] Language menu on macOS

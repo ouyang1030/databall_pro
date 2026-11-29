@@ -4,7 +4,6 @@ description: '从视频文件或实时采集源创建项目，以及重新打开
 ---
 
 <!-- TODO(screenshot): Welcome screen with the Recent Projects list -->
-<!-- TODO(screenshot): New Project dialog with name and video file selected -->
 <!-- TODO(screenshot): Live Capture dialog showing the source picker and preview toggle -->
 
 ## 创建项目
@@ -13,8 +12,11 @@ description: '从视频文件或实时采集源创建项目，以及重新打开
 2. 点击 **New Project**，或使用 `Cmd+N` / `Ctrl+N`
 3. 输入项目名称
 4. 选择一个视频文件（支持 MP4、MOV、AVI 及其他格式）
-5. 选择保存项目的目录
-6. 点击 **Create**
+5. （可选）选择 Code Window 布局文件
+6. 选择保存项目的目录
+7. 点击 **Create Project**
+
+![New Project 对话框，可填写项目名称，并选择视频文件、Code Window 布局和保存位置](../../../../assets/new_project.png)
 
 系统会在所选目录下创建一个项目文件夹，其中包含 `project.sqlite`（标注数据库）和配置文件。
 

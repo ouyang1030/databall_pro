@@ -4,7 +4,6 @@ description: 'Die mit dem Video synchronisierte 2D-Taktikansicht und die darin v
 ---
 
 <!-- TODO(screenshot): Pitch panel with players and the ball in a live phase -->
-<!-- TODO(screenshot): Voronoi space control overlay enabled -->
 <!-- TODO(screenshot): Formation and marking overlays enabled -->
 
 Das Pitch Panel zeigt Echtzeit-Tracking-Positionen auf dem Feld an, zusammen mit erweiterten taktischen Overlays:
@@ -35,12 +34,20 @@ Bewege die Maus über das Pitch Panel, um Umschaltflächen oben links einzublend
 - Zellen werden mit halbtransparenten Mannschaftsfarben und dünnen schwarzen Rändern gefüllt.
 - Alle Zellen werden dynamisch auf die Feldgrenzen zugeschnitten ($105\text{m} \times 68\text{m}$).
 
+<video controls loop muted playsinline preload="none" width="1356" height="912"
+  poster="/DataballPro/videos/voronoi.webp" src="/DataballPro/videos/voronoi.mp4"
+  aria-label="Animierte Spielfeldansicht, in der sich die Voronoi-Zellen mit den Spielern verändern"></video>
+
 ### 3. Konvexe Hülle (Sechseck-Symbol)
 
 - Zeigt die **taktische Form** (konvexe Hülle) jeder Mannschaft, Torhüter ausgeschlossen.
 - Wird als halbtransparentes, schattiertes Polygon in der Mannschaftsfarbe dargestellt.
 - Zeigt die **Echtzeitfläche** (in Quadratmetern, $m^2$) beider Mannschaftshüllen, zentriert am oberen Rand des Platzes.
 - Zeichnet **Team-Dimensionslinien** (Länge und Breite in Metern), ausgerichtet an den äußersten Feldspielerkoordinaten jeder Mannschaft.
+
+<video controls loop muted playsinline preload="none" width="1356" height="912"
+  poster="/DataballPro/videos/convex-hull.webp" src="/DataballPro/videos/convex-hull.mp4"
+  aria-label="Animierte Spielfeldansicht mit den konvexen Hüllen beider Mannschaften samt Fläche, Länge und Breite"></video>
 
 ### 4. Taktische Formation (Netzwerk-Symbol)
 

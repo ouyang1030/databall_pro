@@ -4,7 +4,6 @@ description: 'Create a project from a video file or a live capture source, and r
 ---
 
 <!-- TODO(screenshot): Welcome screen with the Recent Projects list -->
-<!-- TODO(screenshot): New Project dialog with name and video file selected -->
 <!-- TODO(screenshot): Live Capture dialog showing the source picker and preview toggle -->
 
 ## Creating a Project
@@ -13,8 +12,11 @@ description: 'Create a project from a video file or a live capture source, and r
 2. Click **New Project** or use `Cmd+N` / `Ctrl+N`
 3. Enter a project name
 4. Select a video file (supports MP4, MOV, AVI, and other formats)
-5. Choose a directory to save the project
-6. Click **Create**
+5. (Optional) Select a Code Window layout file
+6. Choose a directory to save the project
+7. Click **Create Project**
+
+![The New Project dialog with fields for the project name, video file, Code Window layout and project location](../../../assets/new_project.png)
 
 A project folder will be created in the chosen directory, containing `project.sqlite` (annotation database) and configuration files.
 
