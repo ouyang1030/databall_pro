@@ -2,7 +2,9 @@ use crate::commands::blocking;
 use crate::db::SqliteDb;
 use crate::error::{AppError, AppResult};
 use crate::models::{Annotation, CreateAnnotation};
-use crate::utils::path::{from_project_relative, to_project_relative, validate_path};
+use crate::utils::path::{
+    absolute_path_file_name, from_project_relative, to_project_relative, validate_path,
+};
 use rusqlite::params;
 use specta::specta;
 use std::path::{Path, PathBuf};
@@ -69,15 +71,18 @@ pub(crate) fn stored_clip_path(project_path: &str, clip_path: &str) -> String {
 /// opens it by.
 ///
 /// A row from an earlier build holds an absolute path instead of a relative
-/// one. That path is right until the project is moved; after that the file it
-/// names is gone, and the clip is where auto-clips have always been written —
-/// `clips/` in the project — under the same name. If it is not there either,
-/// the stored path is returned and the window reports the clip as missing.
+/// one. That path is right until the project is moved, possibly to a computer
+/// whose system writes paths differently; after that the file it names is
+/// gone, and the clip is where auto-clips have always been written — `clips/`
+/// in the project — under the same name. If it is not there either, the stored
+/// path is returned and the window reports the clip as missing.
 fn clip_location(project_root: &Path, stored: &str) -> String {
     let stored_path = Path::new(stored);
-    if stored_path.is_absolute() && !stored_path.exists() {
-        let moved = stored_path
-            .file_name()
+    // `is_absolute` goes by this system's rules: Windows would look for
+    // `/Users/…` on whichever drive is current.
+    let still_there = stored_path.is_absolute() && stored_path.exists();
+    if !still_there {
+        let moved = absolute_path_file_name(stored)
             .map(|name| project_root.join("clips").join(name))
             .filter(|moved| moved.exists());
         if let Some(moved) = moved {
@@ -816,6 +821,28 @@ mod clip_path_tests {
             clip_location(&after, &stored_by_an_earlier_build),
             stored_by_an_earlier_build
         );
+    }
+
+    #[test]
+    fn an_absolute_path_another_system_wrote_falls_back_to_the_projects_clips() {
+        let parent = tempdir().unwrap();
+        let root = project(parent.path(), "match");
+        let clip = root.join("clips").join(CLIP);
+        let stored_elsewhere = [
+            format!("/Users/x/match/clips/{CLIP}"),
+            format!(r"C:\match\clips\{CLIP}"),
+            format!(r"\\?\C:\match\clips\{CLIP}"),
+            format!(r"\\server\share\match\clips\{CLIP}"),
+        ];
+        for stored in &stored_elsewhere {
+            assert_eq!(clip_location(&root, stored), text(&clip), "{stored}");
+        }
+
+        // Nowhere to be found: reported as stored, not joined to the project.
+        std::fs::remove_file(&clip).unwrap();
+        for stored in &stored_elsewhere {
+            assert_eq!(&clip_location(&root, stored), stored);
+        }
     }
 
     #[test]

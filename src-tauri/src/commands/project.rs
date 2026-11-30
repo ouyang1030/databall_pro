@@ -10,7 +10,9 @@ use crate::commands::blocking;
 use crate::db::{commit_project_session, DuckDb, SqliteDb};
 use crate::error::{AppError, AppResult};
 use crate::models::{CreateProjectInput, Project};
-use crate::utils::path::{validate_parent_path, validate_path};
+use crate::utils::path::{
+    from_project_relative, to_project_relative, validate_parent_path, validate_path,
+};
 
 /// Marker file name to identify research project folders
 const PROJECT_MARKER: &str = ".research-project";
@@ -78,12 +80,65 @@ pub(crate) fn require_target_project_id(
         .ok_or_else(|| AppError::Validation("Project has no metadata row".into()))
 }
 
-fn project_from_row(row: &rusqlite::Row, project_dir: &str) -> rusqlite::Result<Project> {
+/// Point this directory's project at `video_path`.
+///
+/// A video inside the project folder is stored relative to it, so it is still
+/// found after the folder moves. Readers get the absolute path back.
+fn store_video_path(
+    conn: &rusqlite::Connection,
+    project_dir: &Path,
+    video_path: &str,
+) -> AppResult<()> {
+    // Scoped to the directory's own row: an unqualified UPDATE rewrote every
+    // row, which in a database holding two projects relinked both at once.
+    let id = require_target_project_id(conn, project_dir)?;
+    conn.execute(
+        "UPDATE projects SET video_path = ?1, updated_at = ?2 WHERE id = ?3",
+        rusqlite::params![
+            to_project_relative(project_dir, video_path),
+            chrono_now(),
+            id
+        ],
+    )?;
+    Ok(())
+}
+
+/// Move a video path an earlier build stored absolute to the form
+/// [`store_video_path`] writes, when the video is in the project folder.
+/// `open_project` runs it on every open; once moved there is nothing to do.
+///
+/// A path into a folder the project has since left stays as it is, for the
+/// user to relink. The video is never looked up by its file name: another file
+/// of the same name would put every annotation on the wrong footage.
+///
+/// Returns whether the row changed.
+fn relativize_video_path(conn: &rusqlite::Connection, project_dir: &Path) -> AppResult<bool> {
+    let id = require_target_project_id(conn, project_dir)?;
+    let stored: String = conn.query_row(
+        "SELECT video_path FROM projects WHERE id = ?1",
+        [&id],
+        |row| row.get(0),
+    )?;
+    let relative = to_project_relative(project_dir, &stored);
+    if relative == stored {
+        return Ok(false);
+    }
+    conn.execute(
+        "UPDATE projects SET video_path = ?1 WHERE id = ?2",
+        rusqlite::params![relative, id],
+    )?;
+    Ok(true)
+}
+
+fn project_from_row(row: &rusqlite::Row, project_dir: &Path) -> rusqlite::Result<Project> {
+    let stored_video_path: String = row.get(2)?;
     Ok(Project {
         id: row.get(0)?,
         name: row.get(1)?,
-        video_path: row.get(2)?,
-        project_dir: project_dir.to_string(),
+        video_path: from_project_relative(project_dir, &stored_video_path)
+            .to_string_lossy()
+            .into_owned(),
+        project_dir: project_dir.to_string_lossy().into_owned(),
         scheme_path: row.get(3)?,
         sync_offset_ms: row.get(4)?,
         drift_rate: row.get(5)?,
@@ -103,9 +158,8 @@ fn project_from_row(row: &rusqlite::Row, project_dir: &str) -> rusqlite::Result<
 /// project command (create/open/update_*) returns the same shape.
 fn load_project_from_conn(conn: &rusqlite::Connection, project_dir: &Path) -> AppResult<Project> {
     let id = require_target_project_id(conn, project_dir)?;
-    let project_dir = project_dir.to_string_lossy();
     conn.query_row(&format!("{PROJECT_COLUMNS} WHERE id = ?1"), [&id], |row| {
-        project_from_row(row, &project_dir)
+        project_from_row(row, project_dir)
     })
     .map_err(|e| AppError::Database(e.to_string()))
 }
@@ -268,14 +322,16 @@ fn build_project(
     prepared_sqlite.connect(&sqlite_path)?;
     prepared_sqlite.init_schema()?;
 
-    // Insert project metadata. Store the canonicalised video_path so future
-    // opens compare cleanly across windows/sessions.
+    // Insert project metadata. The canonicalised video_path is what the window
+    // gets, so future opens compare cleanly across windows/sessions; a video
+    // inside the folder is stored relative to it (see `store_video_path`).
     let video_path_str = video_path.to_string_lossy().to_string();
+    let stored_video_path = to_project_relative(project_dir, &video_path_str);
     prepared_sqlite.with_conn_at(&sqlite_path, |conn| {
         conn.execute(
             "INSERT INTO projects (id, name, video_path, scheme_path, sync_offset_ms, created_at, updated_at)
              VALUES (?1, ?2, ?3, ?4, 0, ?5, ?5)",
-            rusqlite::params![project_id, input.name, video_path_str, scheme_dest, now],
+            rusqlite::params![project_id, input.name, stored_video_path, scheme_dest, now],
         )?;
         Ok(())
     })?;
@@ -457,8 +513,19 @@ fn open_project_blocking(
         Some(candidate)
     };
 
-    log::info!("Loading project metadata from candidate SQLite...");
     let project_sqlite = prepared_sqlite.as_ref().unwrap_or(sqlite);
+
+    // A video path an earlier build stored absolute. Either form can be read,
+    // so a failure here must not keep the project from opening.
+    match project_sqlite.with_conn_at(&sqlite_path, |conn| {
+        relativize_video_path(conn, &project_dir)
+    }) {
+        Ok(false) => {}
+        Ok(true) => log::info!("Stored the video path relative to the project folder"),
+        Err(error) => log::warn!("Could not store the video path relative: {error}"),
+    }
+
+    log::info!("Loading project metadata from candidate SQLite...");
     let project = load_project(project_sqlite, &project_dir)?;
 
     // Effects and holds an earlier build stored under an in-project clip's
@@ -523,20 +590,8 @@ pub async fn update_project_video_path(
         // Sanity-check the SQLite path (the singleton should already be
         // connected, but error out clearly if open_project was never called).
         let sqlite_path = project_dir.join("project.sqlite");
-        let now = chrono_now();
-
-        // Update video path. Scoped to the directory's own row: an
-        // unqualified UPDATE rewrote every row, which in a database holding two
-        // projects relinked both of them at once.
-        let dir = project_dir.clone();
-        let video_path_param = new_video_path.clone();
-        sqlite.with_conn_at(&sqlite_path, move |conn| {
-            let id = require_target_project_id(conn, &dir)?;
-            conn.execute(
-                "UPDATE projects SET video_path = ?1, updated_at = ?2 WHERE id = ?3",
-                rusqlite::params![video_path_param, now, id],
-            )?;
-            Ok(())
+        sqlite.with_conn_at(&sqlite_path, |conn| {
+            store_video_path(conn, &project_dir, &new_video_path)
         })?;
 
         let project = load_project(sqlite, &project_dir)?;
@@ -936,35 +991,181 @@ mod tests {
         insert_project(&db, &wanted, "Mine", "2024-01-01");
         std::fs::write(dir.path().join(PROJECT_MARKER), &wanted).unwrap();
 
-        let project_dir = dir.path().to_path_buf();
-        db.with_conn_at(&sqlite_path, move |conn| {
-            let id = require_target_project_id(conn, &project_dir)?;
-            conn.execute(
-                "UPDATE projects SET video_path = ?1, updated_at = ?2 WHERE id = ?3",
-                rusqlite::params!["/tmp/relinked.mp4", "2024-06-01", id],
-            )?;
-            Ok(())
+        db.with_conn_at(&sqlite_path, |conn| {
+            store_video_path(conn, dir.path(), "/tmp/relinked.mp4")
         })
         .unwrap();
 
-        let untouched: String = db
-            .with_conn(|conn| {
-                Ok(conn
-                    .query_row(
-                        "SELECT video_path FROM projects WHERE id = ?1",
-                        ["other"],
-                        |row| row.get(0),
-                    )
-                    .unwrap())
-            })
-            .unwrap();
         assert_eq!(
-            untouched, "/tmp/video.mp4",
+            stored_video_path(&db, "other"),
+            "/tmp/video.mp4",
             "the other project's video path must not move"
         );
         assert_eq!(
             load_project(&db, dir.path()).unwrap().video_path,
             "/tmp/relinked.mp4"
         );
+    }
+
+    /// What the `projects` row holds, before it is resolved for the window.
+    fn stored_video_path(db: &SqliteDb, id: &str) -> String {
+        db.with_conn(|conn| {
+            Ok(conn.query_row(
+                "SELECT video_path FROM projects WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )?)
+        })
+        .unwrap()
+    }
+
+    fn text(path: &Path) -> String {
+        path.to_string_lossy().into_owned()
+    }
+
+    /// A resolved project folder with a video in it and one row, id `p`, whose
+    /// video path is exactly `stored` — as some build left it.
+    fn project_storing(parent: &Path, stored: impl Fn(&Path) -> String) -> (PathBuf, SqliteDb) {
+        let root = parent.canonicalize().unwrap().join("match");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("live.mp4"), b"not really a video").unwrap();
+        let db = setup_sqlite(&root.join("project.sqlite"));
+        insert_project(&db, "p", "Match", "2023-01-01");
+        let stored = stored(&root);
+        db.with_conn(|conn| {
+            conn.execute("UPDATE projects SET video_path = ?1", [stored])?;
+            Ok(())
+        })
+        .unwrap();
+        (root, db)
+    }
+
+    /// Close the project, move its folder, and open its database there.
+    fn move_project(root: &Path, db: &SqliteDb) -> (PathBuf, SqliteDb) {
+        db.close();
+        let moved = root.with_file_name("match-on-another-computer");
+        std::fs::rename(root, &moved).unwrap();
+        let db = setup_sqlite(&moved.join("project.sqlite"));
+        (moved, db)
+    }
+
+    #[test]
+    fn a_project_created_around_its_video_finds_it_after_a_move() {
+        // A live capture records into the folder before the project exists.
+        let parent = tempdir().unwrap();
+        let root = parent.path().canonicalize().unwrap().join("match");
+        std::fs::create_dir_all(&root).unwrap();
+        let video = root.join("live.mp4");
+        std::fs::write(&video, b"not really a video").unwrap();
+
+        let (sqlite, duckdb) = (SqliteDb::new(), DuckDb::new());
+        let created = create_project_blocking(
+            &duckdb,
+            &sqlite,
+            CreateProjectInput {
+                name: "Match".into(),
+                project_dir: text(&root),
+                video_path: text(&video),
+                scheme_path: None,
+            },
+        )
+        .unwrap();
+        // The window is given the absolute path, now and on the next open.
+        assert_eq!(created.video_path, text(&video));
+        assert_eq!(
+            load_project(&sqlite, &root).unwrap().video_path,
+            text(&video)
+        );
+        assert_eq!(stored_video_path(&sqlite, &created.id), "live.mp4");
+
+        duckdb.close();
+        let (moved, sqlite) = move_project(&root, &sqlite);
+        let found = load_project(&sqlite, &moved).unwrap().video_path;
+        assert_eq!(found, text(&moved.join("live.mp4")));
+        assert!(check_video_exists(found));
+    }
+
+    #[test]
+    fn a_video_relinked_inside_the_project_is_found_after_a_move() {
+        let parent = tempdir().unwrap();
+        let (root, db) = project_storing(parent.path(), |_| r"D:\video\live.mp4".into());
+        // Another system's path is shown as stored, not joined to the project,
+        // and the file of the same name here is not taken for the video.
+        assert_eq!(
+            load_project(&db, &root).unwrap().video_path,
+            r"D:\video\live.mp4"
+        );
+
+        let nested = root.join("video").join("half-1.mp4");
+        std::fs::create_dir_all(nested.parent().unwrap()).unwrap();
+        std::fs::write(&nested, b"not really a video").unwrap();
+        db.with_conn(|conn| store_video_path(conn, &root, &text(&nested)))
+            .unwrap();
+        assert_eq!(stored_video_path(&db, "p"), "video/half-1.mp4");
+
+        let (moved, db) = move_project(&root, &db);
+        assert_eq!(
+            load_project(&db, &moved).unwrap().video_path,
+            text(&moved.join("video").join("half-1.mp4"))
+        );
+    }
+
+    #[test]
+    fn opening_a_project_moves_an_in_project_video_path_to_the_relative_form() {
+        let parent = tempdir().unwrap();
+        let (root, db) = project_storing(parent.path(), |root| text(&root.join("live.mp4")));
+        // An older database can hold a second project; it is not this one's.
+        insert_project(&db, "other", "Other", "2024-01-01");
+        let others_video = text(&root.join("other.mp4"));
+        db.with_conn(|conn| {
+            conn.execute(
+                "UPDATE projects SET video_path = ?1 WHERE id = 'other'",
+                [&others_video],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        let before = load_project(&db, &root).unwrap();
+
+        let relativize = || db.with_conn(|conn| relativize_video_path(conn, &root));
+        assert!(relativize().unwrap());
+        assert_eq!(stored_video_path(&db, "p"), "live.mp4");
+        assert_eq!(stored_video_path(&db, "other"), others_video);
+        // Nothing the window sees has changed.
+        let after = load_project(&db, &root).unwrap();
+        assert_eq!(after.video_path, before.video_path);
+        assert_eq!(after.updated_at, before.updated_at);
+        // Every open runs it; once done there is nothing left to move.
+        assert!(!relativize().unwrap());
+    }
+
+    #[test]
+    fn a_video_path_outside_the_project_is_left_as_stored() {
+        let parent = tempdir().unwrap();
+        let external = parent.path().canonicalize().unwrap().join("live.mp4");
+        std::fs::write(&external, b"not really a video").unwrap();
+        let (root, db) = project_storing(parent.path(), |_| text(&external));
+        let relativize =
+            |db: &SqliteDb, root: &Path| db.with_conn(|conn| relativize_video_path(conn, root));
+
+        assert!(!relativize(&db, &root).unwrap());
+        assert_eq!(
+            load_project(&db, &root).unwrap().video_path,
+            text(&external)
+        );
+
+        // A path into the folder the project was in before it moved is outside
+        // too: the same-named file here is not taken for the video.
+        let former = text(&root.join("live.mp4"));
+        db.with_conn(|conn| {
+            conn.execute("UPDATE projects SET video_path = ?1", [&former])?;
+            Ok(())
+        })
+        .unwrap();
+        let (moved, db) = move_project(&root, &db);
+        assert!(!relativize(&db, &moved).unwrap());
+        let reported = load_project(&db, &moved).unwrap().video_path;
+        assert_eq!(reported, former);
+        assert!(!check_video_exists(reported));
     }
 }

@@ -4,7 +4,7 @@ use crate::error::{AppError, AppResult};
 use crate::models::{Annotation, ProviderExportFile, ProviderExportKind};
 use crate::provider_export::{export_active_provider_data, is_databallpy_type, joined_event_ids};
 use crate::utils::fs::write_atomically;
-use crate::utils::path::{validate_parent_path, validate_path};
+use crate::utils::path::{from_project_relative, validate_parent_path, validate_path};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -873,6 +873,7 @@ impl AnnotationCells {
 struct ExportInputs {
     project_dir: std::path::PathBuf,
     project_id: String,
+    /// Absolute: the stored path is resolved against `project_dir`.
     video_path: String,
     sync_offset_ms: f64,
     drift_rate: f64,
@@ -911,6 +912,11 @@ fn read_export_inputs(sqlite: &SqliteDb, project_dir: &str) -> AppResult<ExportI
             [&project_id],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )?;
+        // Left relative, the video would not be found, and `clock` would fall
+        // back to linear without an error: a VFR export out of step.
+        let video_path = from_project_relative(&project_dir, &video_path)
+            .to_string_lossy()
+            .into_owned();
         let annotations = load_project_annotations(sqlite_conn, &project_id)?;
         Ok(ExportInputs {
             project_dir: project_dir.clone(),
@@ -2980,6 +2986,40 @@ mod tests {
         std::fs::create_dir_all(project_dir.join("proxies")).unwrap();
         write_player_index(&project_dir, &canonical_video, &vfr_index());
 
+        assert!(matches!(inputs.clock(10.0), VideoClock::Pts { .. }));
+    }
+
+    #[test]
+    fn a_moved_projects_export_follows_the_index_of_the_video_inside_it() {
+        let parent = tempdir().unwrap();
+        let before = parent.path().canonicalize().unwrap().join("match");
+        std::fs::create_dir_all(before.join("proxies")).unwrap();
+        std::fs::write(before.join("live.mp4"), b"video").unwrap();
+        let db = setup_sqlite(&before.join("project.sqlite"));
+        db.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO projects (id, name, video_path, created_at, updated_at)
+                 VALUES ('p', 'P', 'live.mp4', '2024', '2024')",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        db.close();
+        let after = before.with_file_name("match-on-another-computer");
+        std::fs::rename(&before, &after).unwrap();
+
+        // The index is keyed by the video's full path, so the player builds it
+        // again where the project is now.
+        let video = after.join("live.mp4").canonicalize().unwrap();
+        write_player_index(&after, &video, &vfr_index());
+
+        let db = setup_sqlite(&after.join("project.sqlite"));
+        let inputs = read_export_inputs(&db, &after.to_string_lossy()).unwrap();
+        assert_eq!(
+            inputs.clock(10.0),
+            VideoClock::resolve(Some(vfr_index()), 10.0)
+        );
         assert!(matches!(inputs.clock(10.0), VideoClock::Pts { .. }));
     }
 

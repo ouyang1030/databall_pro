@@ -41,10 +41,12 @@ If the video file path has changed, the system will prompt you to relink the vid
 
 A project is one folder. To continue working on another computer running the same operating system:
 
-1. Close the project (or quit the application) so everything is written to disk.
+1. Open the project once with the current version, in its original location, so that older file paths are updated. Then quit the application; closing the project is not enough, because its databases stay open.
 2. Copy the **whole** project folder — compress it first so hidden files come along.
-3. Copy the match video as well. It is not stored inside the project folder.
-4. On the other computer, click **Open Project** on the Welcome screen and select the folder. When prompted, relink the video.
+3. If the match video is outside the project folder, copy it as well. Live recordings are saved inside the folder.
+4. On the other computer, click **Open Project** on the Welcome screen and select the folder. A linked video inside the folder is found automatically; if you are prompted, relink the video.
+
+To avoid relinking on future moves, place the video inside the project folder before you relink it.
 
 What comes with the folder: annotations and their clips, provider tracking and events, AI tracking and pitch calibration, and the telestration effects and freeze frames drawn on clips in the project's `clips` folder.
 

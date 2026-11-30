@@ -41,10 +41,12 @@ Wenn sich der Pfad zur Videodatei geändert hat, fordert dich das System auf, di
 
 Ein Projekt ist ein Ordner. So arbeitest du auf einem anderen Computer mit demselben Betriebssystem weiter:
 
-1. Schließe das Projekt (oder beende die Anwendung), damit alles auf die Festplatte geschrieben ist.
+1. Öffne das Projekt einmal mit der aktuellen Version an seinem ursprünglichen Speicherort, damit ältere Dateipfade aktualisiert werden. Beende danach die Anwendung. Nur das Projekt zu schließen reicht nicht aus, weil seine Datenbanken geöffnet bleiben.
 2. Kopiere den **gesamten** Projektordner — komprimiere ihn vorher, damit auch versteckte Dateien mitkommen.
-3. Kopiere auch das Spielvideo. Es liegt nicht im Projektordner.
-4. Klicke auf dem anderen Computer im Willkommensbildschirm auf **Open Project** und wähle den Ordner aus. Verknüpfe das Video erneut, wenn du dazu aufgefordert wirst.
+3. Wenn das Spielvideo außerhalb des Projektordners liegt, kopiere es ebenfalls. Live-Aufnahmen werden im Projektordner gespeichert.
+4. Klicke auf dem anderen Computer im Willkommensbildschirm auf **Open Project** und wähle den Ordner aus. Ein verknüpftes Video im Projektordner wird automatisch gefunden. Verknüpfe das Video erneut, wenn du dazu aufgefordert wirst.
+
+Damit du das Video bei künftigen Übertragungen nicht erneut verknüpfen musst, lege es zuerst in den Projektordner und verknüpfe es dann erneut.
 
 Was mit dem Ordner mitkommt: Annotationen und ihre Clips, Provider-Tracking und Events, KI-Tracking und Spielfeldkalibrierung sowie die Telestration-Effekte und Standbilder auf Clips im Ordner `clips` des Projekts.
 

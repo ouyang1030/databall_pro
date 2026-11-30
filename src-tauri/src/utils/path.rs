@@ -189,12 +189,14 @@ pub fn to_project_relative(project_root: &Path, path: &str) -> String {
 /// Where a path written by [`to_project_relative`] is now, under the folder
 /// the project was opened from. A stored path that is absolute — a file
 /// outside the project, or a row written before paths were stored relative —
-/// is returned as it is.
+/// is returned as it is, also when another operating system wrote it.
 pub fn from_project_relative(project_root: &Path, stored: &str) -> PathBuf {
     let path = Path::new(stored);
-    let stays_inside = path
-        .components()
-        .all(|component| matches!(component, std::path::Component::Normal(_)));
+    // macOS and Linux read all of `C:\a\b.mp4` as one ordinary file name.
+    let stays_inside = absolute_path_separators(stored).is_none()
+        && path
+            .components()
+            .all(|component| matches!(component, std::path::Component::Normal(_)));
     if !stays_inside {
         return PathBuf::from(stored);
     }
@@ -203,6 +205,29 @@ pub fn from_project_relative(project_root: &Path, stored: &str) -> PathBuf {
         .split('/')
         .filter(|part| !part.is_empty())
         .fold(project_root.to_path_buf(), |joined, part| joined.join(part))
+}
+
+/// The file name at the end of a stored absolute path, whichever operating
+/// system wrote it; `None` for a relative path. `Path` only reads the paths of
+/// the system it runs on, and a project may come from another one.
+///
+/// The name is always a single component here, so joining it to a folder
+/// cannot leave that folder.
+pub fn absolute_path_file_name(stored: &str) -> Option<&str> {
+    let name = stored.rsplit(absolute_path_separators(stored)?).next()?;
+    (Path::new(name).file_name() == Some(name.as_ref())).then_some(name)
+}
+
+/// The characters that separate the parts of `stored` when it is an absolute
+/// Windows or Unix path, else `None`. A backslash is an ordinary character in
+/// a Unix file name.
+fn absolute_path_separators(stored: &str) -> Option<&'static [char]> {
+    match stored.as_bytes() {
+        [drive, b':', b'\\' | b'/', ..] if drive.is_ascii_alphabetic() => Some(&['\\', '/']),
+        [b'\\', b'\\', ..] => Some(&['\\', '/']),
+        [b'/', ..] => Some(&['/']),
+        _ => None,
+    }
 }
 
 /// `path` below `root` as `a/b/c`, or `None` when it is not below it.
@@ -507,15 +532,52 @@ mod tests {
     #[test]
     fn an_absolute_or_escaping_stored_path_is_returned_as_stored() {
         let root = Path::new("/project");
-        let absolute = if cfg!(windows) {
-            r"C:\elsewhere\a.mp4"
-        } else {
-            "/elsewhere/a.mp4"
-        };
-        assert_eq!(from_project_relative(root, absolute), Path::new(absolute));
-        assert_eq!(
-            from_project_relative(root, "../a.mp4"),
-            Path::new("../a.mp4")
-        );
+        // Every system's absolute paths, whichever one the test runs on.
+        for stored in [
+            "/elsewhere/a.mp4",
+            r"C:\elsewhere\a.mp4",
+            "C:/elsewhere/a.mp4",
+            r"\\?\C:\elsewhere\a.mp4",
+            r"\\server\share\a.mp4",
+            // Absolute, though it ends in no usable file name.
+            r"C:\",
+            "../a.mp4",
+        ] {
+            assert_eq!(from_project_relative(root, stored), Path::new(stored));
+        }
+    }
+
+    #[test]
+    fn the_file_name_of_an_absolute_path_is_read_whichever_system_wrote_it() {
+        for stored in [
+            "/Users/x/match/clips/a.mp4",
+            r"C:\match\clips\a.mp4",
+            r"C:\match\clips/a.mp4",
+            r"\\?\C:\match\clips\a.mp4",
+            r"\\server\share\clips\a.mp4",
+        ] {
+            assert_eq!(absolute_path_file_name(stored), Some("a.mp4"), "{stored}");
+        }
+        for stored in [
+            "",
+            "a.mp4",
+            "clips/a.mp4",
+            "../a.mp4",
+            // Absolute, but ending in nothing that names a file in a folder.
+            "/",
+            "/match/clips/",
+            "/match/clips/..",
+            r"C:\",
+            r"C:\match\clips\..",
+        ] {
+            assert_eq!(absolute_path_file_name(stored), None, "{stored}");
+        }
+    }
+
+    #[test]
+    fn a_backslash_in_a_unix_file_name_cannot_lead_out_of_the_folder() {
+        // One name on macOS and Linux; on Windows it would be a path.
+        let name = absolute_path_file_name(r"/match/clips/..\a.mp4");
+        assert_eq!(name, (!cfg!(windows)).then_some(r"..\a.mp4"));
     }
 }

@@ -65,17 +65,29 @@ with `utils::path::to_project_relative` and read it back with
 The conversion happens in Rust, at the command. The webview goes on sending and
 receiving absolute paths, so no component has to know the rule.
 
-| Data                               | Keyed or located by        | Moves with the folder                  |
-| ---------------------------------- | -------------------------- | -------------------------------------- |
-| Telestration effects and holds     | project-relative clip path | yes; not for a clip outside the folder |
-| Annotation auto-clips              | project-relative clip path | yes                                    |
-| AI tracking, calibration           | clip file name             | yes                                    |
-| Proxies                            | clip file stem             | yes                                    |
-| Frame index                        | hash of the full clip path | rebuilt on first use                   |
-| Main video (`projects.video_path`) | absolute path              | no — the user relinks it               |
-| Recent projects, manual clip order | app data / `localStorage`  | no — per computer                      |
+| Data                               | Keyed or located by         | Moves with the folder                              |
+| ---------------------------------- | --------------------------- | -------------------------------------------------- |
+| Telestration effects and holds     | project-relative clip path  | yes; not for a clip outside the folder             |
+| Annotation auto-clips              | project-relative clip path  | yes                                                |
+| Main video (`projects.video_path`) | project-relative video path | yes; a video outside the folder has to be relinked |
+| AI tracking, calibration           | clip file name              | yes                                                |
+| Proxies                            | clip file stem              | yes                                                |
+| Frame index                        | hash of the full clip path  | rebuilt on first use                               |
+| Recent projects, manual clip order | app data / `localStorage`   | no — per computer                                  |
 
-Two things are left from before paths were stored this way:
+Every reader of `projects.video_path` has to resolve it, including a query that
+bypasses `load_project`. The fused export is one: given an unresolved path it
+finds no frame index and falls back to a linear clock without an error, which
+puts a variable-frame-rate export out of step.
+
+A stored absolute path may come from another operating system, and
+`Path::is_absolute` and `Path::file_name` only read the paths of the system
+they run on: Windows does not call `/Users/…` absolute, and macOS takes all of
+`C:\a\b.mp4` for one file name. Take the file name of a stored absolute path
+with `utils::path::absolute_path_file_name`. `from_project_relative` returns
+any system's absolute path as it is.
+
+Three things are left from before paths were stored this way:
 
 - `vfx_effects` / `vfx_holds` rows keyed by an in-project clip's absolute path
   are moved to the relative key when the project is opened
@@ -84,11 +96,20 @@ Two things are left from before paths were stored this way:
   absolute key under a folder the project has since been moved away from is
   not recognised and stays as it is.
 - An `annotations.clip_path` that is still absolute is used as it is while its
-  file exists; once it does not, the same file name under `<project>/clips/`
-  is used instead (`commands::annotation::clip_location`). Reading never
-  rewrites the row; the next write stores the relative form.
+  file exists; once it does not, or when another operating system wrote the
+  path, the same file name under `<project>/clips/` is used instead
+  (`commands::annotation::clip_location`). Reading never rewrites the row; the
+  next write stores the relative form.
+- A `projects.video_path` that is absolute and inside the project folder is
+  moved to the relative form when the project is opened
+  (`commands::project::relativize_video_path`). One that points into a folder
+  the project has since been moved away from stays as it is, and the user
+  relinks it. The video is never looked up by its file name: names like
+  `match.mov` repeat, and the wrong video would put every annotation and the
+  sync on other footage without an error. Builds up to v0.7.5 do not resolve
+  the relative form and normally ask for the video to be relinked.
 
-Do not add a third exception. A new column that names a project file goes
+Do not add another exception. A new column that names a project file goes
 through the two functions from the start.
 
 ## Atomic Writes (Critical)
