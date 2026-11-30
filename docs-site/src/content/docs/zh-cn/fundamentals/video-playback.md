@@ -3,8 +3,6 @@ title: '视频播放'
 description: '播放控制、精确到帧的逐帧步进，以及播放速度。'
 ---
 
-<!-- TODO(screenshot): Video panel with the playback bar in focus -->
-
 ## 基本操作
 
 | 操作         | 快捷键                   |
@@ -21,6 +19,10 @@ description: '播放控制、精确到帧的逐帧步进，以及播放速度。
 - 播放速度调整（0.25x – 2x）
 - 拖动进度条；悬停或拖动时，进度条上方会显示该位置的画面预览
 - 点击时间线以跳转到指定位置
+
+截图中的比赛画面已模糊处理：
+
+![Video Panel，播放控制按钮叠加在视频上，下方是进度条](../../../../assets/video_playback.png)
 
 ## 流畅播放 4K
 

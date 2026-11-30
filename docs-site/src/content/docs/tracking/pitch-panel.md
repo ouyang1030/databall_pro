@@ -3,7 +3,6 @@ title: 'The Pitch Panel'
 description: 'The synchronised 2D tactical view and the advanced overlays available on it.'
 ---
 
-<!-- TODO(screenshot): Pitch panel with players and the ball in a live phase -->
 <!-- TODO(screenshot): Formation and marking overlays enabled -->
 
 The Pitch Panel displays real-time tracking data positions on the field, along with advanced tactical overlays:
@@ -23,6 +22,8 @@ overlay until the replacement frames are ready.
 - **Pitch Appearance**: Press the **Palette** button in the top-right corner to switch directly between **Schematic** (the default white analytical view) and **Grass** (a green field with white markings). This choice is saved independently from the app's Light/Dark/System theme.
 - **Interactive Controls**: Toggle buttons fade in on hover in the top-left and top-right corners of the panel to maintain a clean layout.
 - **Copy and Export**: Right-click the panel to copy the current pitch as a 300-DPI PNG, quickly export the saved time range as an H.264 MP4, or adjust the before/after range and 15/20/30 FPS setting. Tactical animation export is MP4-only; playback pauses during rendering and resumes automatically afterward.
+
+![The Pitch Panel in the Grass appearance, with numbered red and blue players and the yellow ball](../../../assets/pitch_panel.png)
 
 ## Advanced Tactical Overlays
 

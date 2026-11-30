@@ -3,7 +3,6 @@ title: 'The Effect Library'
 description: 'Every telestration effect, grouped by category, plus the on-screen timer.'
 ---
 
-<!-- TODO(screenshot): Effect library panel open, showing the categorised presets -->
 <!-- TODO(screenshot): Video frame with an arrow, a halo and a zone drawn on it -->
 
 Draw broadcast-style analysis effects directly over a clip. Effects are saved
@@ -15,6 +14,8 @@ video on export so the output matches what you see in the preview.
 The right-hand panel groups effects into three sections. Pick a tile, then click or
 drag on the video to place the effect; use **Select** to move or edit it, and
 each effect's floating toolbar / properties panel exposes its settings.
+
+![The effect library with its Basic, Common and Tactics sections](../../../assets/effect_library.png)
 
 - **Basic**
   - **Arrow** — a solid or dashed line with a single arrowhead (or none) and

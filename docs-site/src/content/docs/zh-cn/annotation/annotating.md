@@ -3,8 +3,6 @@ title: '事件标注'
 description: '标注方式、每条标注背后的数据结构、编辑，以及撤销/重做。'
 ---
 
-<!-- TODO(screenshot): Details panel showing an annotation being edited -->
-
 ## 标注方式
 
 共有两种标注方式，二者都以 `CodeButton` 作为统一的数据模型：
@@ -50,6 +48,12 @@ description: '标注方式、每条标注背后的数据结构、编辑，以及
 调整时间范围时，拖动时间线上的标签或其左右边缘。检查同时发生的标注时，开启
 更换按钮紧邻右侧的**重叠检测**。它同时覆盖同行和跨行，例如「进攻」与「防守」；
 点击顶部蓝条即可查看并选择相关标签。完整操作见[时间线指南](/DataballPro/zh-cn/annotation/timeline/)。
+
+要输入精确的帧编号，请在时间线中双击标注，然后在预览窗口中点击 **Edit**。修改
+**Start Frame** 和 **End Frame** 后，点击 **Save Frames**。如果该标注已有视频片段，
+按钮会显示为 **Save & Regenerate**，保存时会同时重新生成片段。
+
+![Clip Preview 窗口，正在编辑 Start Frame 和 End Frame](../../../../assets/edit_frame_range.png)
 
 ## 撤销 / 重做
 

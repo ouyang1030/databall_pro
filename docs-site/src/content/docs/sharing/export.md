@@ -3,8 +3,6 @@ title: 'Exporting Data'
 description: 'Export data as CSV or JSON, or cut your annotations into a video, and what each output contains.'
 ---
 
-<!-- TODO(screenshot): Export dialog with the fused-data option selected -->
-
 ## Export Options
 
 Click the **Export** button in the App Header and choose **Data Export** or
@@ -17,6 +15,8 @@ Click the **Export** button in the App Header and choose **Data Export** or
 **Fused Data** and **Annotations Only** are always available. **Event Data**
 appears as a third format when the tracking data came from a provider bundle
 that includes events.
+
+![The Export Data dialog with Fused Data selected and the CSV and JSON file types listed](../../../assets/export_data.png)
 
 ### 1. Fused Data
 

@@ -24,30 +24,31 @@ as the desktop or other apps' icons, and remove image metadata.
 
 ### `fundamentals/workspace.md` — The Workspace
 
-- [ ] Full workspace with all four zones visible, annotated with zone names
+- [x] All four zones (two screenshots, footage blurred)
 - [ ] App header close-up showing the action buttons
 
 ### `fundamentals/video-playback.md` — Video Playback
 
-- [ ] Video panel with the playback bar in focus
+- [x] Video panel with the playback bar (footage blurred)
 
 ### `annotation/code-window.md` — The Code Window
 
 - [ ] Code Window in Edit mode with buttons being arranged
 - [ ] Code Window in Coding mode during playback
 - [ ] Coding scheme import dialog
+- [x] Button properties panel (cropped, no formations shown)
 
 ### `annotation/annotating.md` — Annotating
 
-- [ ] Details panel showing an annotation being edited
+- [x] Clip Preview window with an annotation's frames being edited
 
 ### `annotation/timeline.md` — The Timeline
 
-- [ ] Timeline with several annotation tracks and a selected clip
+- [x] Timeline with several annotation tracks and a selected clip (clip names hidden)
 
 ### `telestration/effects.md` — The Effect Library
 
-- [ ] Effect library panel open, showing the categorised presets
+- [x] Effect library panel open, showing the categorised presets
 - [ ] Video frame with an arrow, a halo and a zone drawn on it
 
 ### `telestration/player-tracking.md` — Player Tracking
@@ -62,11 +63,11 @@ as the desktop or other apps' icons, and remove image metadata.
 ### `tracking/importing.md` — Importing Tracking Data
 
 - [ ] Import dialog showing a detected provider bundle and its teams
-- [ ] Sync controls with the offset and drift rate fields
+- [x] Sync controls with the offset and drift rate fields
 
 ### `tracking/pitch-panel.md` — The Pitch Panel
 
-- [ ] Pitch panel with players and the ball in a live phase
+- [x] Pitch panel with players and the ball in a live phase
 - [x] Voronoi overlay (video)
 - [x] Convex hull overlay (video)
 - [ ] Formation and marking overlays enabled
@@ -74,13 +75,15 @@ as the desktop or other apps' icons, and remove image metadata.
 ### `analysis/tools.md` — Analysis Tools
 
 - [ ] Reliability analysis result with the confusion matrix
-- [ ] Sunburst chart of match labels
-- [ ] Player heatmap with the bandwidth control visible
+- [x] Sunburst chart of match labels
+- [x] Sankey diagram of phase transitions
+- [x] Event distribution
+- [x] Player heatmap with the bandwidth control visible
 
 ### `sharing/export.md` — Exporting Data
 
 - [x] Export menu
-- [ ] Export dialog with the fused-data option selected
+- [x] Export dialog with the fused-data option selected
 
 ### `reference/preferences.md` — Preferences & Updates
 

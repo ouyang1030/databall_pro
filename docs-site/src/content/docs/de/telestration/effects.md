@@ -3,7 +3,6 @@ title: 'Die Effektbibliothek'
 description: 'Jeder Telestration-Effekt, nach Kategorie gruppiert, sowie der Bildschirmtimer.'
 ---
 
-<!-- TODO(screenshot): Effect library panel open, showing the categorised presets -->
 <!-- TODO(screenshot): Video frame with an arrow, a halo and a zone drawn on it -->
 
 Zeichne Analyse-Effekte im Übertragungsstil direkt über einen Clip. Effekte werden pro Clip gespeichert, folgen Spielern, wenn Tracking verfügbar ist, und werden beim Export fest ins Video eingebrannt, sodass die Ausgabe exakt der Vorschau entspricht.
@@ -11,6 +10,8 @@ Zeichne Analyse-Effekte im Übertragungsstil direkt über einen Clip. Effekte we
 ## Die Effektbibliothek
 
 Das rechte Panel gruppiert Effekte in drei Abschnitte. Wähle eine Kachel aus und klicke oder ziehe dann auf dem Video, um den Effekt zu platzieren; verwende **Select**, um ihn zu verschieben oder zu bearbeiten, und die schwebende Symbolleiste bzw. das Eigenschaften-Panel jedes Effekts bietet Zugriff auf dessen Einstellungen.
+
+![Die Effektbibliothek mit den Abschnitten Basic, Common und Tactics](../../../../assets/effect_library.png)
 
 - **Basic**
   - **Arrow** — eine durchgezogene oder gestrichelte Linie mit einer einzelnen Pfeilspitze (oder ohne) und dünner/mittlerer/dicker Strichstärke; ziehe den Biegepunkt, um sie zu krümmen. Ein optionaler wandernder **Shine**-Glanzeffekt läuft entlang des Pfades. Aktiviere **Show distance** im Eigenschaften-Popover, um die kalibrierte Endpunktdistanz als schwarze Pille über der Pfadmitte anzuzeigen; ein diagonaler weißer Glanz läuft während Vorschau, eingefrorenem Bild und Export über die Pille.

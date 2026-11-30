@@ -3,8 +3,6 @@ title: 'Die Zeitleiste'
 description: 'Tags ändern, Bildgrenzen am Playhead einrasten und überlappende Labels in allen Zeilen prüfen.'
 ---
 
-<!-- TODO(screenshot): Timeline with several annotation tracks and a selected clip -->
-
 ## Funktionen der Zeitleiste
 
 - **Playhead**: Eine rote vertikale Linie, die die aktuelle Bildposition anzeigt
@@ -21,6 +19,10 @@ description: 'Tags ändern, Bildgrenzen am Playhead einrasten und überlappende 
 - **Lückenebene**: Zeigt Lücken in den Tracking-Daten an (gelbe Markierungen)
 - **Überlappungserkennung**: Optionale blaue Balken markieren zeitliche
   Überlappungen innerhalb einer Zeile und zwischen verschiedenen Zeilen.
+
+Die Clip-Namen sind in diesem Screenshot ausgeblendet:
+
+![Die Zeitleiste mit vier Annotationsspuren, dem roten Playhead und einem weiß umrandeten ausgewählten Clip](../../../../assets/timeline.png)
 
 ## Interaktionen
 

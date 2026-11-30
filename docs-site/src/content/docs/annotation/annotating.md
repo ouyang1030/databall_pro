@@ -3,8 +3,6 @@ title: 'Annotating'
 description: 'Annotation methods, the data structure behind each annotation, editing, and undo/redo.'
 ---
 
-<!-- TODO(screenshot): Details panel showing an annotation being edited -->
-
 ## Annotation Methods
 
 There are two annotation methods, both using `CodeButton` as the unified data model:
@@ -54,6 +52,13 @@ simultaneous annotations, enable **Overlap detection** immediately right of
 **Change tag**. It includes both same-row and cross-row overlaps, such as
 Attack and Defence. Blue bars let you inspect and select the involved labels.
 See the [Timeline guide](/DataballPro/annotation/timeline/) for the full workflows.
+
+To enter exact frame numbers, double-click the annotation in the timeline and
+click **Edit** in the preview window. Change **Start Frame** and **End Frame**,
+then click **Save Frames**. If the annotation already has a video clip, the
+button is **Save & Regenerate** and also generates the clip again.
+
+![The Clip Preview window with the Start Frame and End Frame fields open for editing](../../../assets/edit_frame_range.png)
 
 ## Undo/Redo
 

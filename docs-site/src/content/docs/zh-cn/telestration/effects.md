@@ -3,7 +3,6 @@ title: '效果库'
 description: '按分类列出的所有战术板绘制效果，以及屏幕计时器。'
 ---
 
-<!-- TODO(screenshot): Effect library panel open, showing the categorised presets -->
 <!-- TODO(screenshot): Video frame with an arrow, a halo and a zone drawn on it -->
 
 直接在视频片段上绘制转播风格的分析效果。效果按片段保存，在有追踪数据时会跟随球员移动，并会在导出时烧录进视频，使输出结果与预览画面一致。
@@ -11,6 +10,8 @@ description: '按分类列出的所有战术板绘制效果，以及屏幕计时
 ## 效果库
 
 右侧面板将效果分为三个分组。选中一个图块，然后在视频上点击或拖动以放置效果；使用 **Select** 来移动或编辑它，每个效果的浮动工具栏 / 属性面板会提供各自的设置项。
+
+![效果库，分为 Basic、Common 和 Tactics 三组](../../../../assets/effect_library.png)
 
 - **Basic（基础）**
   - **Arrow（箭头）** —— 实线或虚线，带单个箭头（或不带箭头），线宽可选细 / 中 / 粗；拖动其弯曲控制点可让它弯曲。可选的移动 **Shine（高光）** 效果会沿路径滑动。在属性弹出面板中启用 **Show distance（显示距离）**，会在路径中点上方以黑色胶囊标签显示经过校准的端点间距离；预览、定格与导出时，一道白色对角高光会在该标签上扫过。

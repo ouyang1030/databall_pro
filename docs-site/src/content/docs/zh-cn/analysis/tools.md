@@ -4,8 +4,6 @@ description: '信度分析、描述性统计、事件分布、体能指标与热
 ---
 
 <!-- TODO(screenshot): Reliability analysis result with the confusion matrix -->
-<!-- TODO(screenshot): Sunburst chart of match labels -->
-<!-- TODO(screenshot): Player heatmap with the bandwidth control visible -->
 
 ## 信度分析
 
@@ -32,6 +30,10 @@ description: '信度分析、描述性统计、事件分布、体能指标与热
 - **Sankey Diagram（桑基图）**：追踪整场比赛中按时间顺序发生的状态转换和事件流，用于识别战术模式和序列依赖关系。
 - 两种可视化图表都支持交互式节点/连线操作，并可导出为高分辨率的 PNG 或 SVG 文件。
 
+![比赛标注的旭日图，内圈是类别，外圈是标签](../../../../assets/sunburst.png)
+
+![四个比赛阶段之间转换的桑基图](../../../../assets/transition_sankey.png)
+
 ## 事件分布
 
 可视化来自 `databallpy_event` 字段的主要追踪事件（`pass`、`shot`、`dribble`、`tackle`）的空间分布：
@@ -43,6 +45,8 @@ description: '信度分析、描述性统计、事件分布、体能指标与热
 - **筛选器**：按球队、Category、Subcategory 和 Label 筛选事件，缩小分析范围。
 - **球队归属**：当数据中标明了涉及的球员时，事件会被放置在该球员位置并归属于他。否则，事件会被放置在球的位置，并归属于最可能的球队——传球和带球按**控球权**判断，射门按**进攻方向（球场一侧）**判断——再归属给该队中离球最近的球员。这样可以避免在有争议的时刻将事件错误地归属给距离更近的对方球员。
 
+![事件分布图，球场上显示传球、射门、带球和抢断的位置，上方是各类事件的次数](../../../../assets/event_distribution.png)
+
 ## 体能指标
 
 基于追踪数据计算球员的体能表现指标（跑动距离、速度等）。
@@ -50,3 +54,5 @@ description: '信度分析、描述性统计、事件分布、体能指标与热
 ## 球员热区图
 
 基于追踪数据生成球员的活动区域热区图。
+
+![球员热区图，右上角是 Bandwidth 滑块](../../../../assets/player_heatmap.png)

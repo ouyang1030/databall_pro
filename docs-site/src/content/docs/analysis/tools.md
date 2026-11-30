@@ -4,8 +4,6 @@ description: 'Reliability analysis, descriptive statistics, event distribution, 
 ---
 
 <!-- TODO(screenshot): Reliability analysis result with the confusion matrix -->
-<!-- TODO(screenshot): Sunburst chart of match labels -->
-<!-- TODO(screenshot): Player heatmap with the bandwidth control visible -->
 
 ## Reliability Analysis
 
@@ -60,6 +58,10 @@ Provides comprehensive visual summaries of match events:
 - **Sankey Diagram**: Traces chronological state transitions and event flows throughout the match to identify tactical patterns and sequential dependencies.
 - Both visualizations support interactive nodes/links and can be exported as high-resolution PNG or SVG files.
 
+![A sunburst chart of match annotations, with categories inside and labels outside](../../../assets/sunburst.png)
+
+![A Sankey diagram of the transitions between the four match phases](../../../assets/transition_sankey.png)
+
 ## Event Distribution
 
 Visualizes the spatial distribution of primary tracking events (`pass`, `shot`, `dribble`, `tackle`) from `databallpy_event` fields:
@@ -71,6 +73,8 @@ Visualizes the spatial distribution of primary tracking events (`pass`, `shot`, 
 - **Filters**: Filter events by Team, Category, Subcategory, and Label to narrow down the analysis.
 - **Team attribution**: When the data names the player involved, the event is placed at and credited to that player. Otherwise it is placed at the ball and attributed to the most likely team — by **possession** for passes and dribbles, and by **attacking direction (pitch side)** for shots — then to the closest player on that team. This avoids mis-crediting an event to the nearer opponent during contested moments.
 
+![Event Distribution with passes, shots, dribbles and tackles on the pitch, and their counts above](../../../assets/event_distribution.png)
+
 ## Physical Metrics
 
 Calculates player physical performance metrics (distance covered, speed, etc.) based on tracking data.
@@ -78,3 +82,5 @@ Calculates player physical performance metrics (distance covered, speed, etc.) b
 ## Player Heatmap
 
 Generates activity zone heatmaps for players based on tracking data.
+
+![A player heatmap, with the Bandwidth slider at the top right](../../../assets/player_heatmap.png)

@@ -53,6 +53,10 @@ Dient zum Erstellen und Konfigurieren von Schaltflächenlayouts:
 - **Schaltflächen löschen/duplizieren**
 - **Schaltflächen per Drag & Drop verschieben**
 
+Der untere Teil des Eigenschaftenbereichs, unterhalb von **Label**:
+
+![Der Eigenschaftenbereich mit Schaltflächentyp, Farbe, Kategorie, Unterkategorie und Tastenkürzel sowie den Schaltflächen Duplicate und Delete](../../../../assets/button_properties.png)
+
 Im Modus **Bearbeiten (Edit)** löschen `Delete` oder `Backspace` nur ausgewählte
 Tag-Schaltflächen oder Gruppenüberschriften. Ein weiterhin ausgewähltes Label
 in der Zeitleiste bleibt erhalten. Rückgängig/Wiederholen betrifft in diesem

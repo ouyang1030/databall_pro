@@ -4,8 +4,6 @@ description: 'Reliabilitätsanalyse, deskriptive Statistik, Ereignisverteilung, 
 ---
 
 <!-- TODO(screenshot): Reliability analysis result with the confusion matrix -->
-<!-- TODO(screenshot): Sunburst chart of match labels -->
-<!-- TODO(screenshot): Player heatmap with the bandwidth control visible -->
 
 ## Reliabilitätsanalyse
 
@@ -32,6 +30,10 @@ Bietet umfassende visuelle Zusammenfassungen der Spielereignisse:
 - **Sankey Diagram**: Verfolgt chronologische Zustandsübergänge und Ereignisabläufe über das gesamte Spiel hinweg, um taktische Muster und sequenzielle Abhängigkeiten zu erkennen.
 - Beide Visualisierungen unterstützen interaktive Knoten/Verbindungen und können als hochauflösende PNG- oder SVG-Dateien exportiert werden.
 
+![Ein Sunburst-Diagramm der Spielannotationen mit den Kategorien innen und den Labels außen](../../../../assets/sunburst.png)
+
+![Ein Sankey-Diagramm der Übergänge zwischen den vier Spielphasen](../../../../assets/transition_sankey.png)
+
 ## Ereignisverteilung
 
 Visualisiert die räumliche Verteilung der primären Tracking-Ereignisse (`pass`, `shot`, `dribble`, `tackle`) aus den `databallpy_event`-Feldern:
@@ -43,6 +45,8 @@ Visualisiert die räumliche Verteilung der primären Tracking-Ereignisse (`pass`
 - **Filter**: Ereignisse nach Team, Category, Subcategory und Label filtern, um die Analyse einzugrenzen.
 - **Team-Zuordnung**: Wenn die Daten den beteiligten Spieler benennen, wird das Ereignis an dessen Position platziert und ihm zugeschrieben. Andernfalls wird es am Ball platziert und der wahrscheinlichsten Mannschaft zugeschrieben — bei Pässen und Dribblings anhand des **Ballbesitzes**, bei Torschüssen anhand der **Angriffsrichtung (Spielfeldseite)** — und anschließend dem nächstgelegenen Spieler dieser Mannschaft. So wird vermieden, dass ein Ereignis in umkämpften Momenten fälschlich dem näheren Gegenspieler zugeschrieben wird.
 
+![Die Ereignisverteilung mit Pässen, Schüssen, Dribblings und Tacklings auf dem Platz und ihrer Anzahl darüber](../../../../assets/event_distribution.png)
+
 ## Physische Kennzahlen
 
 Berechnet physische Leistungskennzahlen der Spieler (zurückgelegte Distanz, Geschwindigkeit usw.) auf Basis der Tracking-Daten.
@@ -50,3 +54,5 @@ Berechnet physische Leistungskennzahlen der Spieler (zurückgelegte Distanz, Ges
 ## Spieler-Heatmap
 
 Erzeugt Aktivitätszonen-Heatmaps für Spieler auf Basis der Tracking-Daten.
+
+![Eine Spieler-Heatmap mit dem Schieberegler Bandwidth oben rechts](../../../../assets/player_heatmap.png)

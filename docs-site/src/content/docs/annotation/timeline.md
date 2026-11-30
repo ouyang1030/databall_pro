@@ -3,8 +3,6 @@ title: 'The Timeline'
 description: 'Change annotation tags, snap frame boundaries, and inspect overlapping labels across all rows.'
 ---
 
-<!-- TODO(screenshot): Timeline with several annotation tracks and a selected clip -->
-
 ## Timeline Features
 
 - **Playhead**: A red vertical line indicating the current frame position
@@ -20,6 +18,10 @@ description: 'Change annotation tags, snap frame boundaries, and inspect overlap
 - **Gap layer**: Displays gaps in tracking data (yellow markers)
 - **Overlap detection**: Optional blue bars above the time scale identify
   overlapping annotations in the same or different rows.
+
+The clip names are hidden in this screenshot:
+
+![The timeline with four annotation tracks, the red playhead and a selected clip outlined in white](../../../assets/timeline.png)
 
 ## Interactions
 

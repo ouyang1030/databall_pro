@@ -3,8 +3,6 @@ title: 'Video Playback'
 description: 'Playback controls, frame-accurate stepping, and playback speed.'
 ---
 
-<!-- TODO(screenshot): Video panel with the playback bar in focus -->
-
 ## Basic Controls
 
 | Action                  | Shortcut                          |
@@ -22,6 +20,10 @@ description: 'Playback controls, frame-accurate stepping, and playback speed.'
 - Progress bar scrubbing, with a frame preview above the bar as you hover or
   drag it
 - Click on the timeline to jump to a specific position
+
+The match footage is blurred in this screenshot:
+
+![The Video Panel with the playback controls over the video and the progress bar below it](../../../assets/video_playback.png)
 
 ## Smooth 4K Playback
 

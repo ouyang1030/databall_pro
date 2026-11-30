@@ -4,7 +4,6 @@ description: 'Unterstützte Anbieter-Datenpakete, der Importablauf und wie die T
 ---
 
 <!-- TODO(screenshot): Import dialog showing a detected provider bundle and its teams -->
-<!-- TODO(screenshot): Sync controls with the offset and drift rate fields -->
 
 ## Tracking-Daten importieren
 
@@ -60,3 +59,5 @@ In den Sync Controls:
 
 - Offset und Drift Rate manuell anpassen
 - Mit der Funktion **Align** die Tracking-Daten automatisch an der aktuellen Videozeit ausrichten
+
+![Die Sync Controls mit Datenzeit, Offset und Drift Rate](../../../../assets/sync_controls.png)

@@ -3,7 +3,6 @@ title: 'Das Pitch Panel'
 description: 'Die mit dem Video synchronisierte 2D-Taktikansicht und die darin verfügbaren erweiterten Overlays.'
 ---
 
-<!-- TODO(screenshot): Pitch panel with players and the ball in a live phase -->
 <!-- TODO(screenshot): Formation and marking overlays enabled -->
 
 Das Pitch Panel zeigt Echtzeit-Tracking-Positionen auf dem Feld an, zusammen mit erweiterten taktischen Overlays:
@@ -16,6 +15,8 @@ Das Pitch Panel benötigt importierte Anbieter-Trackingdaten, darunter canonical
 - **Pitch Appearance**: Drücke die Schaltfläche **Palette** oben rechts, um direkt zwischen **Schematic** (der standardmäßigen weißen analytischen Ansicht) und **Grass** (ein grünes Feld mit weißen Markierungen) zu wechseln. Diese Wahl wird unabhängig vom Light-/Dark-/System-Theme der App gespeichert.
 - **Interaktive Steuerelemente**: Umschaltflächen oben links und oben rechts im Panel blenden beim Hover ein, um ein aufgeräumtes Layout zu bewahren.
 - **Kopieren und Exportieren**: Rechtsklick auf das Panel, um die aktuelle Platzansicht als 300-DPI-PNG zu kopieren, den gespeicherten Zeitbereich schnell als H.264-MP4 zu exportieren oder den Vorher-/Nachher-Bereich sowie die Bildrate (15/20/30 FPS) anzupassen. Der Export taktischer Animationen erfolgt ausschließlich als MP4; die Wiedergabe pausiert während des Renderns und wird danach automatisch fortgesetzt.
+
+![Das Pitch Panel in der Ansicht Grass mit nummerierten roten und blauen Spielern und dem gelben Ball](../../../../assets/pitch_panel.png)
 
 ## Erweiterte taktische Overlays
 

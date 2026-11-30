@@ -3,7 +3,6 @@ title: 'The Workspace'
 description: 'The four resizable zones of the main window and the buttons in the app header.'
 ---
 
-<!-- TODO(screenshot): Full workspace with all four zones visible, annotated with zone names -->
 <!-- TODO(screenshot): App header close-up showing the action buttons -->
 
 After opening a project, the workspace is divided into four resizable zones:
@@ -27,6 +26,14 @@ After opening a project, the workspace is divided into four resizable zones:
 │               Status Bar                     │
 └──────────────────────────────────────────────┘
 ```
+
+The Video Panel, Pitch Panel and Timeline Panel. The match footage is blurred in this screenshot:
+
+![The Video Panel and the Pitch Panel side by side, with the Timeline Panel below them](../../../assets/workspace.png)
+
+Part of the Timeline Panel, with the Details Panel below it showing the selected annotation:
+
+![The left part of the Timeline Panel, with the selected annotation's label in the Details Panel below](../../../assets/timeline_details.png)
 
 - **Dividers** can be dragged to resize each zone; sizes are saved automatically
 - The Details Panel can be collapsed

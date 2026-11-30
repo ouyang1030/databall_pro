@@ -4,7 +4,6 @@ description: 'Supported provider bundles, the import flow, and how tracking time
 ---
 
 <!-- TODO(screenshot): Import dialog showing a detected provider bundle and its teams -->
-<!-- TODO(screenshot): Sync controls with the offset and drift rate fields -->
 
 ## Importing Tracking Data
 
@@ -77,3 +76,5 @@ In the Sync Controls:
 
 - Manually adjust the offset and drift rate
 - Use the **Align** function to automatically align tracking data to the current video time
+
+![The Sync Controls with the data time, the offset and the drift rate](../../../assets/sync_controls.png)

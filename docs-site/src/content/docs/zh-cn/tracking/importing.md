@@ -4,7 +4,6 @@ description: '支持的数据提供商数据包、导入流程，以及追踪数
 ---
 
 <!-- TODO(screenshot): Import dialog showing a detected provider bundle and its teams -->
-<!-- TODO(screenshot): Sync controls with the offset and drift rate fields -->
 
 ## 导入追踪数据
 
@@ -60,3 +59,5 @@ T_video = (T_data - Sync Offset) / Drift Rate
 
 - 可手动调整偏移量和漂移率
 - 使用 **Align（对齐）** 功能，将追踪数据自动对齐到当前视频时间
+
+![Sync Controls，显示数据时间、偏移量和漂移率](../../../../assets/sync_controls.png)

@@ -3,8 +3,6 @@ title: 'Daten exportieren'
 description: 'Daten als CSV oder JSON exportieren oder Annotationen zu einem Video schneiden – und was jede Ausgabe enthält.'
 ---
 
-<!-- TODO(screenshot): Export dialog with the fused-data option selected -->
-
 ## Exportoptionen
 
 Klicke auf die Schaltfläche **Export** in der App-Kopfzeile und wähle **Data Export** oder **Video Export**.
@@ -14,6 +12,8 @@ Klicke auf die Schaltfläche **Export** in der App-Kopfzeile und wähle **Data E
 ## Daten-Export
 
 **Fused Data** und **Annotations Only** stehen immer zur Verfügung. **Event Data** erscheint als drittes Format, wenn die Tracking-Daten aus einem Anbieter-Paket stammen, das Ereignisse enthält.
+
+![Der Dialog Export Data mit ausgewähltem Format Fused Data und den Dateitypen CSV und JSON](../../../../assets/export_data.png)
 
 ### 1. Fusionierte Daten (Fused Data)
 

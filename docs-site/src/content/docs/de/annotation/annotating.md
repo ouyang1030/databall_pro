@@ -3,8 +3,6 @@ title: 'Annotieren'
 description: 'Annotationsmethoden, die Datenstruktur hinter jeder Annotation, Bearbeitung sowie Rückgängig/Wiederholen.'
 ---
 
-<!-- TODO(screenshot): Details panel showing an annotation being edited -->
-
 ## Annotationsmethoden
 
 Es gibt zwei Annotationsmethoden, die beide `CodeButton` als einheitliches Datenmodell verwenden:
@@ -56,6 +54,14 @@ gleichzeitige Annotationen innerhalb einer Zeile und zeilenübergreifend,
 etwa Angriff und Verteidigung. Über die blauen Balken lassen sich beteiligte
 Labels prüfen und auswählen. Details stehen im
 [Zeitleisten-Leitfaden](/DataballPro/de/annotation/timeline/).
+
+Um genaue Bildnummern einzugeben, doppelklicke in der Zeitleiste auf die
+Annotation und klicke im Vorschaufenster auf **Edit**. Ändere **Start Frame**
+und **End Frame** und klicke dann auf **Save Frames**. Hat die Annotation
+bereits einen Videoclip, heißt die Schaltfläche **Save & Regenerate** und
+erzeugt den Clip zugleich neu.
+
+![Das Fenster Clip Preview mit den Feldern Start Frame und End Frame zum Bearbeiten](../../../../assets/edit_frame_range.png)
 
 ## Rückgängig/Wiederholen
 

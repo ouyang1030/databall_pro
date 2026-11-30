@@ -50,6 +50,10 @@ Used to create and configure button layouts:
 - **Delete/Duplicate buttons**
 - **Drag to move buttons**
 
+The lower part of the properties panel, below **Label**:
+
+![The button properties panel with the button type, color, category, subcategory and shortcut, and the Duplicate and Delete buttons](../../../assets/button_properties.png)
+
 `Delete` or `Backspace` removes the selected tag buttons or group headers in Edit
 mode. A label that remains selected in the timeline is preserved. Undo/Redo
 operates on the layout in this mode. When a text field has focus, keyboard input

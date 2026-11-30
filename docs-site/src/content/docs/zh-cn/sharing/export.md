@@ -3,8 +3,6 @@ title: '导出数据'
 description: '将数据导出为 CSV 或 JSON，或把标注剪辑成视频，以及每种输出所包含的内容。'
 ---
 
-<!-- TODO(screenshot): Export dialog with the fused-data option selected -->
-
 ## 导出选项
 
 点击应用头部的 **Export（导出）** 按钮，然后选择 **Data Export（数据导出）** 或 **Video Export（视频导出）**。
@@ -14,6 +12,8 @@ description: '将数据导出为 CSV 或 JSON，或把标注剪辑成视频，�
 ## 数据导出
 
 **Fused Data** 和 **Annotations Only** 始终可用。当追踪数据来自包含事件的数据提供商数据包时，还会出现第三种格式 **Event Data**。
+
+![Export Data 对话框，已选择 Fused Data，并列出 CSV 和 JSON 两种文件类型](../../../../assets/export_data.png)
 
 ### 1. 融合数据（Fused Data）
 

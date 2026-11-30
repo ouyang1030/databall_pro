@@ -3,8 +3,6 @@ title: 'Videowiedergabe'
 description: 'Wiedergabesteuerung, bildgenaues Schrittsteuern und Wiedergabegeschwindigkeit.'
 ---
 
-<!-- TODO(screenshot): Video panel with the playback bar in focus -->
-
 ## Grundlegende Steuerung
 
 | Aktion                             | Tastenkürzel                          |
@@ -22,6 +20,10 @@ description: 'Wiedergabesteuerung, bildgenaues Schrittsteuern und Wiedergabegesc
 - Fortschrittsleiste zum Scrubben, mit einer Bildvorschau über der Leiste,
   während du mit der Maus darüberfährst oder ziehst
 - Klick auf die Zeitleiste, um zu einer bestimmten Position zu springen
+
+Die Spielaufnahme ist in diesem Screenshot unkenntlich gemacht:
+
+![Das Video Panel mit der Wiedergabesteuerung über dem Video und der Fortschrittsleiste darunter](../../../../assets/video_playback.png)
 
 ## Flüssige 4K-Wiedergabe
 

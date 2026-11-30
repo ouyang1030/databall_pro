@@ -3,7 +3,6 @@ title: 'Pitch Panel'
 description: '与视频同步的 2D 战术视图，以及其中可用的高级叠加层。'
 ---
 
-<!-- TODO(screenshot): Pitch panel with players and the ball in a live phase -->
 <!-- TODO(screenshot): Formation and marking overlays enabled -->
 
 Pitch Panel 在球场上实时显示追踪数据中的位置信息，并提供多种高级战术叠加层：
@@ -16,6 +15,8 @@ Pitch Panel 需要已导入的数据提供商追踪数据，包括 canonical CSV
 - **Pitch Appearance（球场外观）**：按下右上角的 **Palette（调色板）** 按钮，可直接在 **Schematic**（默认的白色分析视图）和 **Grass**（带白色标线的绿色球场）之间切换。该选择独立于应用的 Light/Dark/System 主题单独保存。
 - **交互控件**：面板左上角和右上角的切换按钮在鼠标悬停时才会淡入显示，以保持界面简洁。
 - **复制与导出**：右键点击面板可将当前球场画面以 300 DPI PNG 格式复制，也可快速将已保存的时间范围导出为 H.264 MP4，或调整前后范围以及 15/20/30 FPS 的帧率设置。战术动画导出仅支持 MP4 格式；渲染期间播放会暂停，完成后自动恢复。
+
+![使用 Grass 外观的 Pitch Panel，显示带号码的红蓝两队球员和黄色的球](../../../../assets/pitch_panel.png)
 
 ## 高级战术叠加层
 
