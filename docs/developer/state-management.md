@@ -247,18 +247,20 @@ Code Window button layout and keyboard shortcut mapping. This is the **unified d
 
 Tracking data cache and sync parameters.
 
-| State                                                             | Type                      | Purpose                                                    |
-| ----------------------------------------------------------------- | ------------------------- | ---------------------------------------------------------- |
-| `frames`                                                          | `TrackingFrame[]`         | All tracking data frames (sorted by timestamp)             |
-| `gaps`                                                            | `GapInterval[]`           | Detected data gaps                                         |
-| `hasData`                                                         | `boolean`                 | Whether tracking data is loaded                            |
-| `syncOffset`                                                      | `number`                  | Sync offset in seconds                                     |
-| `driftRate`                                                       | `number`                  | Drift rate (default 1.0)                                   |
-| `pitchFlipped`                                                    | `boolean`                 | 180° flip of the 2D pitch view                             |
-| `showConvexHull` / `showVoronoi` / `showTrails` / `showFormation` | `boolean`                 | Tactical overlay toggles                                   |
-| `formationWindowSec`                                              | `number`                  | Sliding detection window centered on playhead (0 = all)    |
-| `formationResult`                                                 | `FormationResult \| null` | Latest per-team detected formation (label, lines, anchors) |
-| `aiTracking`                                                      | `object`                  | AI sidecar runtime state and FIFO queue                    |
+| State                                                             | Type                      | Purpose                                                                          |
+| ----------------------------------------------------------------- | ------------------------- | -------------------------------------------------------------------------------- |
+| `frames`                                                          | `TrackingFrame[]`         | All tracking data frames (sorted by timestamp)                                   |
+| `gaps`                                                            | `GapInterval[]`           | Detected data gaps                                                               |
+| `hasData`                                                         | `boolean`                 | Whether tracking data is loaded                                                  |
+| `syncOffset`                                                      | `number`                  | Sync offset in seconds                                                           |
+| `driftRate`                                                       | `number`                  | Drift rate (default 1.0)                                                         |
+| `pitchFlipped`                                                    | `boolean`                 | 180° flip of the 2D pitch view                                                   |
+| `showConvexHull` / `showVoronoi` / `showTrails` / `showFormation` | `boolean`                 | Tactical overlay toggles                                                         |
+| `formationWindowSec`                                              | `number`                  | Sliding detection window centered on playhead (`10` / `20` / `30` / `60` s)      |
+| `formationPhaseMode`                                              | `FormationPhaseMode`      | Possession phase filter (`auto` / `in_possession` / `out_of_possession` / `all`) |
+| `showFormationAnchors`                                            | `boolean`                 | Whether to render window-averaged 2D role slot rings                             |
+| `formationResult`                                                 | `FormationResult \| null` | Latest per-team detected formation (label, phase, anchors)                       |
+| `aiTracking`                                                      | `object`                  | AI sidecar runtime state and FIFO queue                                          |
 
 **Key actions:** `importTrackingData`, `loadTrackingData`, `ensureWindowFor`, `saveSyncParams`, `alignToCurrentVideoTime`, `getFrameAtTime`
 
@@ -269,7 +271,7 @@ playhead. Match-level values come from `extent`, and whole-match aggregates come
 from provider commands — see
 [Tracking Data → Windowed tracking reads](./tracking-data.md#windowed-tracking-reads).
 
-**Overlay actions:** `setShowConvexHull`, `setShowVoronoi`, `setShowTrails`, `setShowFormation`, `setFormationWindowSec`, `recomputeFormation` (re-runs detection over the window centered on the current playhead — see [Tracking Data → Formation Detection](./tracking-data.md#4-formation-detection))
+**Overlay actions:** `setShowConvexHull`, `setShowVoronoi`, `setShowTrails`, `setShowFormation`, `setFormationWindowSec`, `setFormationPhaseMode`, `setShowFormationAnchors`, `recomputeFormation` (re-runs live detection over the window centered on the playhead), `detectFormationAt` (the same detection without changing `formationResult`, used by MP4 export — see [Tracking Data → Formation Detection](./tracking-data.md#4-formation-detection))
 
 **AI sidecar actions:** `startAITracking`, `cancelAITracking`,
 `loadAITrackingQueue`

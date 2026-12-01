@@ -500,3 +500,145 @@ describe('PitchPanel provider CSV replacement', () => {
     })
   })
 })
+
+describe('PitchPanel formation settings popover', () => {
+  beforeEach(() => {
+    vi.mocked(commands.loadPreferences).mockResolvedValue({
+      status: 'ok',
+      data: persisted,
+    })
+    const home325 = [
+      [-23, -15],
+      [-25, 0],
+      [-23, 15],
+      [-6, -8],
+      [-6, 8],
+      [15, -24],
+      [14, -11],
+      [19, 0],
+      [14, 11],
+      [15, 24],
+    ] as const
+    const away541 = [
+      [-18, -23],
+      [-23, -11],
+      [-24, 0],
+      [-23, 11],
+      [-18, 23],
+      [-1, -20],
+      [-2, -7],
+      [-2, 7],
+      [-1, 20],
+      [22, 0],
+    ] as const
+    const frames = Array.from({ length: 16 }, (_, idx) => ({
+      frameId: idx,
+      timestamp: idx * 0.25,
+      players: [
+        ...home325.map(([x, y], pIdx) => ({
+          playerId: `H${pIdx + 2}`,
+          teamId: 'Home',
+          side: 'home' as const,
+          x,
+          y,
+        })),
+        {
+          playerId: 'H_gk',
+          teamId: 'Home',
+          side: 'home' as const,
+          x: -50,
+          y: 0,
+        },
+        ...away541.map(([x, y], pIdx) => ({
+          playerId: `A${pIdx + 2}`,
+          teamId: 'Away',
+          side: 'away' as const,
+          x: -x,
+          y: -y,
+        })),
+        {
+          playerId: 'A_gk',
+          teamId: 'Away',
+          side: 'away' as const,
+          x: 50,
+          y: 0,
+        },
+      ],
+      ball: { x: 12, y: 0, z: null },
+      team_possession: 'home',
+    }))
+    useTrackingStore.getState().reset()
+    useTrackingStore.setState({
+      hasImportedTrackingData: true,
+      importTrackingData: originalImportTrackingData,
+      frames,
+    })
+    useUIStore.setState({ codeWindowEmbedded: false })
+  })
+
+  it('keeps the two corner toolbars on opposite sides in RTL', async () => {
+    render(<PitchPanel />)
+
+    const overlays = await screen.findByRole('button', {
+      name: /Detect Formation/i,
+    })
+    const appearance = screen.getByRole('button', {
+      name: /Pitch appearance/i,
+    })
+    expect(overlays.closest('.absolute')).toHaveClass('start-4')
+    expect(appearance.closest('.absolute')).toHaveClass('end-4')
+  })
+
+  it('floats formation settings on hover when active without an extra dropdown button', async () => {
+    render(<PitchPanel />)
+
+    const formationButton = await screen.findByRole('button', {
+      name: /Detect Formation/i,
+    })
+
+    // Hovering while inactive must not open the settings panel.
+    fireEvent.mouseEnter(formationButton)
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 180))
+    })
+    expect(screen.queryByText('Possession Phase')).not.toBeInTheDocument()
+
+    // Left-clicking turns formation on and opens the panel without a secondary button.
+    fireEvent.click(formationButton)
+    expect(useTrackingStore.getState().showFormation).toBe(true)
+    expect(await screen.findByText('3-2-5')).toBeInTheDocument()
+    expect(screen.getByText('5-4-1')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Full' })
+    ).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'OOP' }))
+    expect(useTrackingStore.getState().formationPhaseMode).toBe(
+      'out_of_possession'
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: '30s' }))
+    expect(useTrackingStore.getState().formationWindowSec).toBe(30)
+
+    fireEvent.click(
+      screen.getByRole('switch', { name: /Show average role slots/i })
+    )
+    expect(useTrackingStore.getState().showFormationAnchors).toBe(true)
+
+    // Leaving closes the panel; hovering back onto the active icon re-opens it.
+    fireEvent.mouseLeave(formationButton)
+    await waitFor(() => {
+      expect(screen.queryByText('Possession Phase')).not.toBeInTheDocument()
+    })
+
+    fireEvent.mouseEnter(formationButton)
+    expect(await screen.findByText('Possession Phase')).toBeInTheDocument()
+
+    // Clicking the active icon turns formation off and closes the panel immediately.
+    fireEvent.click(formationButton)
+    expect(useTrackingStore.getState().showFormation).toBe(false)
+    await waitFor(() => {
+      expect(screen.queryByText('Possession Phase')).not.toBeInTheDocument()
+    })
+  })
+})

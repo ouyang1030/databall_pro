@@ -20,7 +20,10 @@ import { useUIStore } from '@/shared/stores/uiStore'
 import { getInterpolatedFrame } from '@/features/sync/utils/interpolation'
 import {
   computeFormation,
+  createFormationStabilizer,
   isFrameDead,
+  type DetectFormation,
+  type FormationPhaseMode,
   type FormationResult,
 } from '@/features/pitch/utils/formation'
 import {
@@ -45,11 +48,13 @@ let aiTrackingListeners: {
 const pendingWindows = new Map<string, Promise<void>>()
 let providerWindowProjectId: string | null = null
 let providerWindowGeneration = 0
+let formationStabilizer = createFormationStabilizer()
 
 function activateProviderWindowScope(projectId: string | null): number {
   providerWindowGeneration += 1
   providerWindowProjectId = projectId
   pendingWindows.clear()
+  formationStabilizer = createFormationStabilizer()
   return providerWindowGeneration
 }
 
@@ -159,6 +164,19 @@ const windowRange = (index: number, origin: number) => ({
   end: origin + (index + 1) * TRACKING_WINDOW_SEC,
 })
 
+/**
+ * Whether `dataTime` lies in a part of the dataset whose window is not loaded.
+ * Until it is, the resident frames belong to another part of the match.
+ */
+const isWindowMissing = (
+  { extent, residentWindows }: TrackingState,
+  dataTime: number
+) =>
+  extent !== null &&
+  dataTime >= extent.startTimestamp &&
+  dataTime <= extent.endTimestamp &&
+  !residentWindows.includes(windowIndexFor(dataTime, extent.startTimestamp))
+
 interface TrackingState {
   isImporting: boolean
   importPhase: TrackingImportPhase
@@ -208,8 +226,12 @@ interface TrackingState {
   showFormation: boolean
   showMarking: boolean
   showTeamCenter: boolean
-  /** Sliding analysis window centred on the playhead, in seconds. 0 = whole dataset. */
+  /** Sliding analysis window centred on the playhead, in seconds (10 / 20 / 30 / 60). */
   formationWindowSec: number
+  /** Possession phase filter applied to formation detection. */
+  formationPhaseMode: FormationPhaseMode
+  /** Whether to draw average 2D role anchor rings beneath live formation lines. */
+  showFormationAnchors: boolean
   formationResult: FormationResult | null
 
   aiTracking: {
@@ -264,8 +286,19 @@ interface TrackingState {
   setShowMarking: (show: boolean) => void
   setShowTeamCenter: (show: boolean) => void
   setFormationWindowSec: (seconds: number) => void
-  /** Recomputes the role-based formation over the current analysis window. */
-  recomputeFormation: () => void
+  setFormationPhaseMode: (mode: FormationPhaseMode) => void
+  setShowFormationAnchors: (show: boolean) => void
+  /**
+   * Detects the formation around a video time without changing any state
+   * except the caller's `stabilizer`. Returns `null` when no data is loaded
+   * there, and `previous` when there is too little live play to judge.
+   */
+  detectFormationAt: DetectFormation
+  /**
+   * Re-detects the live formation around `videoTime`, or around the playhead
+   * when omitted.
+   */
+  recomputeFormation: (videoTime?: number) => void
 }
 
 /**
@@ -306,6 +339,8 @@ function createInitialState() {
     showMarking: false,
     showTeamCenter: false,
     formationWindowSec: 20,
+    formationPhaseMode: 'auto' as FormationPhaseMode,
+    showFormationAnchors: false,
     formationResult: null,
     aiTracking: {
       isRunning: false,
@@ -596,6 +631,7 @@ export const useTrackingStore = create<TrackingState>()(
               homeGkId: goalkeeperResult.data.homePlayerId,
               awayGkId: goalkeeperResult.data.awayPlayerId,
             })
+            if (get().showFormation) get().recomputeFormation()
             logger.info('Tracking metadata ready', {
               elapsedMs: Math.round(performance.now() - openedAt),
             })
@@ -777,9 +813,16 @@ export const useTrackingStore = create<TrackingState>()(
       setShowVoronoi: show => set({ showVoronoi: show }),
       setShowTrails: show => set({ showTrails: show }),
       setFormationWindowSec: seconds => {
-        set({ formationWindowSec: Math.max(0, seconds) })
+        formationStabilizer = createFormationStabilizer()
+        set({ formationWindowSec: Math.max(5, seconds) })
         if (get().showFormation) get().recomputeFormation()
       },
+      setFormationPhaseMode: mode => {
+        formationStabilizer = createFormationStabilizer()
+        set({ formationPhaseMode: mode })
+        if (get().showFormation) get().recomputeFormation()
+      },
+      setShowFormationAnchors: show => set({ showFormationAnchors: show }),
       setShowFormation: show => {
         set({ showFormation: show })
         // Compute on enable so the overlay never renders a stale result.
@@ -788,60 +831,70 @@ export const useTrackingStore = create<TrackingState>()(
       setShowMarking: show => set({ showMarking: show }),
       setShowTeamCenter: show => set({ showTeamCenter: show }),
 
-      recomputeFormation: () => {
-        const { frames, homeGkId, awayGkId, formationWindowSec } = get()
-        if (frames.length === 0) {
-          set({ formationResult: null })
-          return
-        }
+      detectFormationAt: (videoTime, stabilizer, previous) => {
+        const state = get()
+        const { frames, homeGkId, awayGkId } = state
+        const { formationWindowSec, formationPhaseMode } = state
+        const dataTime = videoTime * state.driftRate + state.syncOffset
+        // After a seek the resident frames still belong to the old position.
+        // Detecting on them would also make that shape the incumbent here.
+        if (isWindowMissing(state, dataTime)) return null
 
-        // Window the frames to a span centred on the playhead, so the detected
-        // formation reflects the current phase of play rather than a whole-match
-        // average. The playhead is read from the <video> element (the same source
-        // the canvas uses); 0 means analyse everything currently resident.
-        //
-        // `frames` is the resident tracking window, so the analysis span must
-        // fit inside it — a longer request would silently analyse less play than
-        // asked for.
-        let windowed = frames
-        if (formationWindowSec > 0) {
-          const video = document.querySelector('video')
-          const videoTime = video ? video.currentTime : 0
-          const { syncOffset, driftRate } = get()
-          const dataTime = videoTime * driftRate + syncOffset
-          const half = Math.min(formationWindowSec, TRACKING_WINDOW_SEC) / 2
-          windowed = frames.filter(
-            f =>
-              f.timestamp >= dataTime - half && f.timestamp <= dataTime + half
-          )
-          // Fall back to the resident frames if the window is too sparse.
-          if (windowed.length < 10) windowed = frames
-        }
+        // Window the frames around the requested time. When filtering by
+        // possession phase (IP / OOP), allow a wider fallback span inside the
+        // resident window so brief turnovers still retain enough samples.
+        const primaryHalf =
+          Math.min(Math.max(5, formationWindowSec), TRACKING_WINDOW_SEC) / 2
+        const outerHalf =
+          formationPhaseMode === 'all'
+            ? primaryHalf
+            : Math.min(
+                Math.max(formationWindowSec * 2, 40),
+                TRACKING_WINDOW_SEC
+              ) / 2
+        let windowed = frames.filter(
+          f =>
+            f.timestamp >= dataTime - outerHalf &&
+            f.timestamp <= dataTime + outerHalf
+        )
+        if (windowed.length === 0) return null
+        // Low-rate data: use every resident frame.
+        if (windowed.length < 10) windowed = frames
 
         // Exclude dead-ball frames so the averaged shape reflects only in-play
-        // structure (the window spans ±formationWindowSec/2, so it routinely
-        // straddles throw-ins / free kicks where players aren't in formation).
-        // If too little live play remains, keep the last in-play result rather
-        // than computing a meaningless dead-ball shape.
+        // structure. If too little live play remains, keep the last in-play
+        // result rather than computing a meaningless dead-ball shape.
         const alive = windowed.filter(f => !isFrameDead(f))
-        if (alive.length < 10) return
-        windowed = alive
+        if (alive.length < 10) return previous
 
         try {
-          // A sliding window is recomputed repeatedly during playback, so keep
-          // the solver light; whole-match analysis (windowSec 0) can afford more.
-          const tuned = formationWindowSec > 0
-          const formationResult = computeFormation(windowed, {
+          return computeFormation(alive, {
             homeGkId,
             awayGkId,
-            maxSamples: tuned ? 200 : 400,
-            maxIterations: tuned ? 6 : 8,
+            maxSamples: 200,
+            maxIterations: 6,
+            phaseMode: formationPhaseMode,
+            referenceTime: dataTime,
+            primaryWindowHalfSec: primaryHalf,
+            stabilizer,
           })
-          set({ formationResult })
         } catch (error) {
           logger.error('Failed to compute formation', { error })
-          set({ formationResult: null })
+          return null
         }
+      },
+
+      recomputeFormation: videoTime => {
+        const time =
+          videoTime ?? document.querySelector('video')?.currentTime ?? 0
+        const { detectFormationAt, formationResult } = get()
+        set({
+          formationResult: detectFormationAt(
+            time,
+            formationStabilizer,
+            formationResult
+          ),
+        })
       },
 
       setAITrackingNotice: (message: string | null) =>
@@ -992,7 +1045,7 @@ export const useTrackingStore = create<TrackingState>()(
       },
 
       getFrameAtTime: (videoTimestamp: number) => {
-        const { frames, extent, residentWindows, syncOffset, driftRate } = get()
+        const { frames, syncOffset, driftRate } = get()
 
         // Apply Sync Formula: T_data = (T_video * Drift) + Offset
         // syncOffset is in seconds
@@ -1009,16 +1062,7 @@ export const useTrackingStore = create<TrackingState>()(
         // Interpolation clamps to the nearest loaded frame outside its input
         // range. A seek into an unloaded window must not show the old window's
         // players while that request is still pending.
-        if (
-          extent &&
-          targetTime >= extent.startTimestamp &&
-          targetTime <= extent.endTimestamp &&
-          !residentWindows.includes(
-            windowIndexFor(targetTime, extent.startTimestamp)
-          )
-        ) {
-          return null
-        }
+        if (isWindowMissing(get(), targetTime)) return null
         if (frames.length === 0) return null
 
         // Use smoothing by default with user-recommended settings

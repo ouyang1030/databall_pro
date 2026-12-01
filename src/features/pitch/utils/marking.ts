@@ -26,8 +26,15 @@ import type {
   BallPosition,
   TeamSide,
 } from '@/shared/types/tracking'
-import { BALL_STATUS_KEYS, frameAttribute, solveAssignment } from './formation'
+import {
+  BALL_STATUS_KEYS,
+  detectAttackingTeam,
+  frameAttribute,
+  solveAssignment,
+} from './formation'
 import { gkIdForSide, isGoalkeeper } from './goalkeeper'
+
+export { detectAttackingTeam }
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -153,16 +160,6 @@ const PERSISTENCE_FRAMES = 3
  */
 const TEAM_SWITCH_FRAMES = 5
 
-/**
- * Minimum gap (m) between the closest opponent and the closest team-mate to the
- * ball before ball-proximity alone is trusted to assign possession. Below this,
- * the contest is ambiguous and we fall back to a K-nearest majority vote.
- */
-const BALL_PROXIMITY_MARGIN = 1.5
-
-/** Number of nearest players used for the majority-vote tiebreak. */
-const BALL_PROXIMITY_K = 3
-
 /** Crowding: players-per-m² in penalty box above which we raise thresholds. */
 const CROWDING_THRESHOLD = 0.015 // ~6 players / 402 m²
 
@@ -198,96 +195,6 @@ function cosine(ax: number, ay: number, bx: number, by: number): number {
 /** Safe read of a typed-array element (collapses `number | undefined`). */
 function num(v: number | undefined): number {
   return v ?? 0
-}
-
-// ── Possession detection (fallback chain) ────────────────────────────────────
-
-const POSSESSION_KEYS = [
-  'team_possession',
-  'ball_possession',
-  'possession',
-] as const
-
-/**
- * Determine which team is attacking (has possession) on this frame.
- *
- * Fallback chain:
- *   1. `team_possession` attribute from tracking CSV
- *   2. Nearest player to ball → that player's team is attacking
- *   3. Previous frame's defending team (inverted)
- *   4. null → no overlay rendered
- */
-export function detectAttackingTeam(
-  frame: TrackingFrame,
-  ball: BallPosition | null,
-  lastDefendingTeam: TeamSide | null
-): TeamSide | null {
-  // 1. Explicit possession attribute
-  const lower = frameAttribute(frame, POSSESSION_KEYS)
-  if (lower) {
-    if (lower === 'home' || lower === '0') return 'home'
-    if (lower === 'away' || lower === '1') return 'away'
-  }
-
-  // 2. Ball proximity → possession by distance margin, K-nearest as tiebreak.
-  //    A single closest player is too noisy when the ball is contested: the
-  //    nearest player can flip teams frame-to-frame, swapping all roles. We
-  //    only trust proximity when one team is clearly closer; otherwise we vote.
-  //
-  //    Players the dataset never attributed to a side (`side === null`) are
-  //    dropped from both the margin and the vote. Reading them as "not home"
-  //    handed the ball to the away team whenever an unattributed player was
-  //    nearest — and on a dataset with no roster at all, every frame voted
-  //    away and the whole overlay rendered against the wrong team.
-  if (ball && frame.players.length > 0) {
-    const distances = frame.players
-      .filter(p => p.side !== null)
-      .map(p => ({
-        side: p.side,
-        d: euclidean(p.x, p.y, ball.x, ball.y),
-      }))
-
-    let homeMin = Infinity
-    let awayMin = Infinity
-    for (const e of distances) {
-      if (e.side === 'home') homeMin = Math.min(homeMin, e.d)
-      else awayMin = Math.min(awayMin, e.d)
-    }
-
-    // Neither side present (nothing in the frame carries one) → fall through
-    // to the previous-frame chain rather than inventing an answer.
-    if (homeMin !== Infinity || awayMin !== Infinity) {
-      // Only one team present near the ball → trivially theirs.
-      if (homeMin === Infinity) return 'away'
-      if (awayMin === Infinity) return 'home'
-
-      const nearestTeam = homeMin <= awayMin ? 'home' : 'away'
-      if (Math.abs(homeMin - awayMin) >= BALL_PROXIMITY_MARGIN) {
-        return nearestTeam
-      }
-
-      // Ambiguous contest → majority vote over the K nearest players.
-      distances.sort((a, b) => a.d - b.d)
-      const k = Math.min(BALL_PROXIMITY_K, distances.length)
-      let homeVotes = 0
-      let awayVotes = 0
-      for (let i = 0; i < k; i++) {
-        if (distances[i]?.side === 'home') homeVotes++
-        else awayVotes++
-      }
-      if (homeVotes !== awayVotes) {
-        return homeVotes > awayVotes ? 'home' : 'away'
-      }
-      // Still tied → defer to previous-frame fallback below.
-    }
-  }
-
-  // 3. Invert previous defending team
-  if (lastDefendingTeam === 'home') return 'away'
-  if (lastDefendingTeam === 'away') return 'home'
-
-  // 4. Unknown
-  return null
 }
 
 // ── Crowding index ───────────────────────────────────────────────────────────

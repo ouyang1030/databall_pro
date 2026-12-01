@@ -28,7 +28,14 @@ import {
   Settings,
   Pencil,
 } from 'lucide-react'
-import { formatProviderKind } from '@/features/analysis/utils/providerLabels'
+import {
+  formatProviderKind,
+  providerTeamLabel,
+} from '@/features/analysis/utils/providerLabels'
+import type {
+  FormationPhaseMode,
+  ResolvedFormationPhase,
+} from '../utils/formation'
 import { usePitchExportStore } from '../stores/usePitchExportStore'
 import {
   computeTimeRange,
@@ -57,6 +64,8 @@ import {
   ContextMenuItem,
   ContextMenuTrigger,
 } from '@/components/ui/context-menu'
+import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
+import { Switch } from '@/components/ui/switch'
 import { TwoBarsIcon } from './TwoBarsIcon'
 import { PitchCanvas, type PitchCanvasRef } from './PitchCanvas'
 import { useTranslation } from 'react-i18next'
@@ -166,6 +175,22 @@ export function PitchPanel() {
   const setShowTrails = useTrackingStore(state => state.setShowTrails)
   const showFormation = useTrackingStore(state => state.showFormation)
   const setShowFormation = useTrackingStore(state => state.setShowFormation)
+  const formationPhaseMode = useTrackingStore(state => state.formationPhaseMode)
+  const setFormationPhaseMode = useTrackingStore(
+    state => state.setFormationPhaseMode
+  )
+  const formationWindowSec = useTrackingStore(state => state.formationWindowSec)
+  const setFormationWindowSec = useTrackingStore(
+    state => state.setFormationWindowSec
+  )
+  const showFormationAnchors = useTrackingStore(
+    state => state.showFormationAnchors
+  )
+  const setShowFormationAnchors = useTrackingStore(
+    state => state.setShowFormationAnchors
+  )
+  const formationResult = useTrackingStore(state => state.formationResult)
+  const providerAnalysis = useTrackingStore(state => state.providerAnalysis)
   const showMarking = useTrackingStore(state => state.showMarking)
   const setShowMarking = useTrackingStore(state => state.setShowMarking)
   const showTeamCenter = useTrackingStore(state => state.showTeamCenter)
@@ -178,6 +203,36 @@ export function PitchPanel() {
   const [editableHomeTeam, setEditableHomeTeam] = useState<string>('')
   const [editableAwayTeam, setEditableAwayTeam] = useState<string>('')
   const [isEditingTeams, setIsEditingTeams] = useState<boolean>(false)
+  const [formationPopoverOpen, setFormationPopoverOpen] =
+    useState<boolean>(false)
+  const formationHoverOpenTimerRef = useRef<ReturnType<
+    typeof setTimeout
+  > | null>(null)
+  const formationHoverCloseTimerRef = useRef<ReturnType<
+    typeof setTimeout
+  > | null>(null)
+
+  const clearFormationHoverTimers = () => {
+    if (formationHoverOpenTimerRef.current !== null) {
+      clearTimeout(formationHoverOpenTimerRef.current)
+      formationHoverOpenTimerRef.current = null
+    }
+    if (formationHoverCloseTimerRef.current !== null) {
+      clearTimeout(formationHoverCloseTimerRef.current)
+      formationHoverCloseTimerRef.current = null
+    }
+  }
+
+  useEffect(() => {
+    return () => {
+      if (formationHoverOpenTimerRef.current !== null) {
+        clearTimeout(formationHoverOpenTimerRef.current)
+      }
+      if (formationHoverCloseTimerRef.current !== null) {
+        clearTimeout(formationHoverCloseTimerRef.current)
+      }
+    }
+  }, [])
 
   const panelRef = useRef<HTMLDivElement>(null)
   const [dragState, setDragState] = useState<DragState>('idle')
@@ -737,6 +792,80 @@ export function PitchPanel() {
     )
   }
 
+  const resolveTeamDisplayName = (side: 'home' | 'away') => {
+    const resolved = providerTeamLabel(providerAnalysis, side)
+    if (resolved.toLowerCase() === side) {
+      return side === 'home'
+        ? t('pitch.importReview.homeTeam')
+        : t('pitch.importReview.awayTeam')
+    }
+    return resolved
+  }
+
+  const formatPhaseBadge = (phase: ResolvedFormationPhase) => {
+    if (phase === 'in_possession') return t('pitch.formation.phaseShortIp')
+    if (phase === 'out_of_possession') return t('pitch.formation.phaseShortOop')
+    return null
+  }
+
+  const formationPhaseOptions: { mode: FormationPhaseMode; label: string }[] = [
+    { mode: 'auto', label: t('pitch.formation.phaseAuto') },
+    { mode: 'in_possession', label: t('pitch.formation.phaseIp') },
+    { mode: 'out_of_possession', label: t('pitch.formation.phaseOop') },
+    { mode: 'all', label: t('pitch.formation.phaseAll') },
+  ]
+
+  const formationWindowOptions: { seconds: number; label: string }[] = [
+    { seconds: 10, label: t('pitch.formation.windowSec', { value: 10 }) },
+    { seconds: 20, label: t('pitch.formation.windowSec', { value: 20 }) },
+    { seconds: 30, label: t('pitch.formation.windowSec', { value: 30 }) },
+    { seconds: 60, label: t('pitch.formation.windowSec', { value: 60 }) },
+  ]
+
+  const cancelFormationHoverClose = () => {
+    if (formationHoverCloseTimerRef.current !== null) {
+      clearTimeout(formationHoverCloseTimerRef.current)
+      formationHoverCloseTimerRef.current = null
+    }
+  }
+
+  const handleFormationMouseEnter = () => {
+    cancelFormationHoverClose()
+    if (!showFormation || formationPopoverOpen) return
+    if (formationHoverOpenTimerRef.current === null) {
+      formationHoverOpenTimerRef.current = setTimeout(() => {
+        formationHoverOpenTimerRef.current = null
+        if (useTrackingStore.getState().showFormation) {
+          setFormationPopoverOpen(true)
+        }
+      }, 150)
+    }
+  }
+
+  const handleFormationMouseLeave = () => {
+    if (formationHoverOpenTimerRef.current !== null) {
+      clearTimeout(formationHoverOpenTimerRef.current)
+      formationHoverOpenTimerRef.current = null
+    }
+    if (formationHoverCloseTimerRef.current === null) {
+      formationHoverCloseTimerRef.current = setTimeout(() => {
+        formationHoverCloseTimerRef.current = null
+        setFormationPopoverOpen(false)
+      }, 180)
+    }
+  }
+
+  const handleFormationToggleClick = () => {
+    clearFormationHoverTimers()
+    if (showFormation) {
+      setFormationPopoverOpen(false)
+      setShowFormation(false)
+    } else {
+      setShowFormation(true)
+      setFormationPopoverOpen(true)
+    }
+  }
+
   // ── Pitch content
   const pitchContent = hasImportedTrackingData ? (
     <ContextMenu>
@@ -770,7 +899,14 @@ export function PitchPanel() {
           )}
 
           {/* Overlay Toggle Buttons (Top-Left) */}
-          <div className="absolute top-4 left-4 z-10 flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity duration-200">
+          <div
+            className={cn(
+              'absolute top-4 start-4 z-10 flex gap-2 transition-opacity duration-200',
+              formationPopoverOpen
+                ? 'opacity-100'
+                : 'opacity-0 group-hover:opacity-100'
+            )}
+          >
             <Button
               variant="outline"
               size="icon"
@@ -825,23 +961,159 @@ export function PitchPanel() {
               />
             </Button>
 
-            <Button
-              variant="outline"
-              size="icon"
-              className={cn(
-                'h-8 w-8 backdrop-blur shadow-md transition-all duration-200',
-                showFormation
-                  ? 'bg-blue-600 border-blue-500 text-white hover:bg-blue-500 hover:text-white'
-                  : 'bg-panel/90 border-border text-muted-foreground hover:bg-panel-hover hover:text-foreground'
-              )}
-              onClick={() => setShowFormation(!showFormation)}
-              title={t('pitch.controls.formation')}
+            <Popover
+              open={showFormation && formationPopoverOpen}
+              onOpenChange={open => {
+                clearFormationHoverTimers()
+                setFormationPopoverOpen(open)
+              }}
             >
-              <Network
-                className="h-4 w-4"
-                fill={showFormation ? 'currentColor' : 'none'}
-              />
-            </Button>
+              <PopoverAnchor asChild>
+                <Button
+                  variant="outline"
+                  size="icon"
+                  className={cn(
+                    'h-8 w-8 backdrop-blur shadow-md transition-all duration-200',
+                    showFormation
+                      ? 'bg-blue-600 border-blue-500 text-white hover:bg-blue-500 hover:text-white'
+                      : 'bg-panel/90 border-border text-muted-foreground hover:bg-panel-hover hover:text-foreground'
+                  )}
+                  onClick={handleFormationToggleClick}
+                  onMouseEnter={handleFormationMouseEnter}
+                  onMouseLeave={handleFormationMouseLeave}
+                  title={t('pitch.controls.formation')}
+                  aria-label={t('pitch.controls.formation')}
+                >
+                  <Network
+                    className="h-4 w-4"
+                    fill={showFormation ? 'currentColor' : 'none'}
+                  />
+                </Button>
+              </PopoverAnchor>
+              <PopoverContent
+                align="start"
+                sideOffset={6}
+                onOpenAutoFocus={e => e.preventDefault()}
+                onCloseAutoFocus={e => e.preventDefault()}
+                onMouseEnter={cancelFormationHoverClose}
+                onMouseLeave={handleFormationMouseLeave}
+                className="w-64 space-y-3 border-border bg-panel/95 p-3 text-start text-xs text-foreground shadow-xl backdrop-blur"
+              >
+                <div className="space-y-1.5 rounded-md border border-border/70 bg-muted/40 p-2">
+                  {(
+                    [
+                      {
+                        key: 'home' as const,
+                        dotClass: 'bg-red-500',
+                        team: formationResult?.home ?? null,
+                      },
+                      {
+                        key: 'away' as const,
+                        dotClass: 'bg-blue-500',
+                        team: formationResult?.away ?? null,
+                      },
+                    ] as const
+                  ).map(({ key, dotClass, team }) => {
+                    const phaseBadge = team
+                      ? formatPhaseBadge(team.phase)
+                      : null
+                    return (
+                      <div
+                        key={key}
+                        className="flex items-center justify-between gap-2"
+                      >
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <span
+                            className={cn(
+                              'h-2 w-2 shrink-0 rounded-full',
+                              dotClass
+                            )}
+                          />
+                          <span className="truncate font-medium text-foreground">
+                            {resolveTeamDisplayName(key)}
+                          </span>
+                        </div>
+                        {team ? (
+                          <div className="flex shrink-0 items-center gap-1.5 font-mono">
+                            <span className="font-semibold text-foreground">
+                              {team.label}
+                            </span>
+                            {phaseBadge && (
+                              <span className="rounded bg-primary/15 px-1 py-0.5 font-sans text-[10px] font-medium text-primary">
+                                {phaseBadge}
+                              </span>
+                            )}
+                            <span className="text-muted-foreground">
+                              {Math.round(team.confidence * 100)}%
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="text-muted-foreground">—</span>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+
+                <div className="space-y-1.5">
+                  <span className="block text-[11px] font-medium text-muted-foreground">
+                    {t('pitch.formation.phaseLabel')}
+                  </span>
+                  <div className="grid grid-cols-4 gap-1 rounded-md bg-muted/60 p-0.5">
+                    {formationPhaseOptions.map(opt => (
+                      <button
+                        key={opt.mode}
+                        type="button"
+                        onClick={() => setFormationPhaseMode(opt.mode)}
+                        className={cn(
+                          'rounded px-1.5 py-1 text-[11px] font-medium transition-colors cursor-pointer',
+                          formationPhaseMode === opt.mode
+                            ? 'bg-blue-600 text-white shadow-xs'
+                            : 'text-muted-foreground hover:text-foreground'
+                        )}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <span className="block text-[11px] font-medium text-muted-foreground">
+                    {t('pitch.formation.windowLabel')}
+                  </span>
+                  <div className="grid grid-cols-4 gap-1 rounded-md bg-muted/60 p-0.5">
+                    {formationWindowOptions.map(opt => (
+                      <button
+                        key={opt.seconds}
+                        type="button"
+                        onClick={() => setFormationWindowSec(opt.seconds)}
+                        className={cn(
+                          'rounded px-1.5 py-1 text-[11px] font-medium transition-colors cursor-pointer',
+                          formationWindowSec === opt.seconds
+                            ? 'bg-blue-600 text-white shadow-xs'
+                            : 'text-muted-foreground hover:text-foreground'
+                        )}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <label className="flex items-center justify-between gap-2 pt-0.5 cursor-pointer">
+                  <span className="text-[11px] font-medium text-foreground">
+                    {t('pitch.formation.showAnchors')}
+                  </span>
+                  <Switch
+                    size="sm"
+                    checked={showFormationAnchors}
+                    onCheckedChange={setShowFormationAnchors}
+                    aria-label={t('pitch.formation.showAnchors')}
+                  />
+                </label>
+              </PopoverContent>
+            </Popover>
 
             <Button
               variant="outline"
@@ -878,7 +1150,7 @@ export function PitchPanel() {
           </div>
 
           {/* Pitch Appearance and Flip Buttons */}
-          <div className="absolute top-4 right-4 z-10 flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity duration-200">
+          <div className="absolute top-4 end-4 z-10 flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity duration-200">
             <Button
               variant="outline"
               size="icon"

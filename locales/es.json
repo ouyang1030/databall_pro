@@ -950,5 +950,15 @@
   "analysis.dataQuality.warning.syncGate": "Sincronización predeterminada bloqueada: menos de 7 locales durante {{home}} s, menos de 7 visitantes durante {{away}} s o sin balón durante {{ball}} s en juego (límite: >30 s).",
   "analysis.reliability.csvError.unclosedQuote": "El CSV contiene un campo entre comillas sin cerrar.",
   "analysis.reliability.csvError.missingColumns": "El CSV requiere las columnas Frame y Annotation_Label.",
-  "analysis.reliability.mixedExports": "{{file}} y {{reference}} son tipos de exportación distintos: Fused Data cuenta fotogramas de tracking y Annotations Only cuenta fotogramas de vídeo. Exporte el archivo de cada evaluador como Annotations Only."
+  "analysis.reliability.mixedExports": "{{file}} y {{reference}} son tipos de exportación distintos: Fused Data cuenta fotogramas de tracking y Annotations Only cuenta fotogramas de vídeo. Exporte el archivo de cada evaluador como Annotations Only.",
+  "pitch.formation.phaseLabel": "Fase de posesión",
+  "pitch.formation.phaseAuto": "Auto",
+  "pitch.formation.phaseIp": "CP",
+  "pitch.formation.phaseOop": "SP",
+  "pitch.formation.phaseAll": "Todo",
+  "pitch.formation.phaseShortIp": "CP",
+  "pitch.formation.phaseShortOop": "SP",
+  "pitch.formation.windowLabel": "Ventana de análisis",
+  "pitch.formation.windowSec": "{{value}}s",
+  "pitch.formation.showAnchors": "Mostrar posiciones medias de rol"
 }

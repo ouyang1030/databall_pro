@@ -135,6 +135,21 @@ describe('marking', () => {
       expect(detectAttackingTeam(frame1, null, null)).toBe('away')
     })
 
+    it('reads TRACAB H/A possession over the nearest player', () => {
+      const ball = makeBall(10, 5)
+      const players = [
+        makePlayer('Home', 'H1', 30, 20),
+        makePlayer('Away', 'A1', 11, 5), // closest to ball
+      ]
+      const home = makeFrame(players, ball, { team_possession: 'H' })
+      expect(detectAttackingTeam(home, ball, null)).toBe('home')
+
+      const away = makeFrame(players, makeBall(30, 20), {
+        team_possession: 'A',
+      })
+      expect(detectAttackingTeam(away, makeBall(30, 20), null)).toBe('away')
+    })
+
     it('falls back to ball proximity when no possession attribute', () => {
       const ball = makeBall(10, 5)
       const players = [

@@ -950,5 +950,15 @@
   "analysis.dataQuality.warning.syncGate": "Synchronisation par défaut bloquée : moins de 7 joueurs locaux pendant {{home}} s, moins de 7 visiteurs pendant {{away}} s ou ballon absent pendant {{ball}} s en jeu (seuil : >30 s).",
   "analysis.reliability.csvError.unclosedQuote": "Le CSV contient un champ entre guillemets non fermé.",
   "analysis.reliability.csvError.missingColumns": "Le CSV doit contenir les colonnes Frame et Annotation_Label.",
-  "analysis.reliability.mixedExports": "{{file}} et {{reference}} sont des types d’export différents : Fused Data compte les images de tracking, Annotations Only les images vidéo. Exportez le fichier de chaque codeur en Annotations Only."
+  "analysis.reliability.mixedExports": "{{file}} et {{reference}} sont des types d’export différents : Fused Data compte les images de tracking, Annotations Only les images vidéo. Exportez le fichier de chaque codeur en Annotations Only.",
+  "pitch.formation.phaseLabel": "Phase de possession",
+  "pitch.formation.phaseAuto": "Auto",
+  "pitch.formation.phaseIp": "BP",
+  "pitch.formation.phaseOop": "HP",
+  "pitch.formation.phaseAll": "Tout",
+  "pitch.formation.phaseShortIp": "BP",
+  "pitch.formation.phaseShortOop": "HP",
+  "pitch.formation.windowLabel": "Fenêtre d'analyse",
+  "pitch.formation.windowSec": "{{value}}s",
+  "pitch.formation.showAnchors": "Afficher les positions moyennes"
 }

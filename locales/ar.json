@@ -950,5 +950,15 @@
   "analysis.dataQuality.warning.syncGate": "حُظرت المزامنة الافتراضية: أقل من 7 لاعبين مضيفين لمدة {{home}} ث، أو 7 ضيوف لمدة {{away}} ث، أو غياب الكرة لمدة {{ball}} ث أثناء اللعب (الحد: >30 ث).",
   "analysis.reliability.csvError.unclosedQuote": "يحتوي CSV على حقل بعلامات اقتباس غير مغلقة.",
   "analysis.reliability.csvError.missingColumns": "يتطلب CSV عمودي Frame وAnnotation_Label.",
-  "analysis.reliability.mixedExports": "{{file}} و{{reference}} نوعا تصدير مختلفان: Fused Data يعدّ إطارات التتبع وAnnotations Only يعدّ إطارات الفيديو. صدّر ملف كل مقيّم بصيغة Annotations Only."
+  "analysis.reliability.mixedExports": "{{file}} و{{reference}} نوعا تصدير مختلفان: Fused Data يعدّ إطارات التتبع وAnnotations Only يعدّ إطارات الفيديو. صدّر ملف كل مقيّم بصيغة Annotations Only.",
+  "pitch.formation.phaseLabel": "مرحلة الاستحواذ",
+  "pitch.formation.phaseAuto": "تلقائي",
+  "pitch.formation.phaseIp": "استحواذ",
+  "pitch.formation.phaseOop": "دفاع",
+  "pitch.formation.phaseAll": "الكل",
+  "pitch.formation.phaseShortIp": "استحواذ",
+  "pitch.formation.phaseShortOop": "دفاع",
+  "pitch.formation.windowLabel": "نافذة التحليل",
+  "pitch.formation.windowSec": "{{value}}ث",
+  "pitch.formation.showAnchors": "إظهار متوسط مواقع الأدوار"
 }

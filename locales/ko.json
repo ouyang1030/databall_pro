@@ -950,5 +950,15 @@
   "analysis.dataQuality.warning.syncGate": "기본 동기화 차단: 인플레이 중 홈 7명 미만 {{home}}초, 원정 7명 미만 {{away}}초 또는 공 누락 {{ball}}초(기준: 30초 초과).",
   "analysis.reliability.csvError.unclosedQuote": "CSV에 닫히지 않은 따옴표 필드가 있습니다.",
   "analysis.reliability.csvError.missingColumns": "CSV에는 Frame 및 Annotation_Label 열이 필요합니다.",
-  "analysis.reliability.mixedExports": "{{file}}와 {{reference}}는 내보내기 유형이 다릅니다. Fused Data는 트래킹 프레임을, Annotations Only는 동영상 프레임을 셉니다. 모든 평가자의 파일을 Annotations Only로 내보내세요."
+  "analysis.reliability.mixedExports": "{{file}}와 {{reference}}는 내보내기 유형이 다릅니다. Fused Data는 트래킹 프레임을, Annotations Only는 동영상 프레임을 셉니다. 모든 평가자의 파일을 Annotations Only로 내보내세요.",
+  "pitch.formation.phaseLabel": "볼 점유 국면",
+  "pitch.formation.phaseAuto": "자동",
+  "pitch.formation.phaseIp": "공격",
+  "pitch.formation.phaseOop": "수비",
+  "pitch.formation.phaseAll": "전체",
+  "pitch.formation.phaseShortIp": "공격",
+  "pitch.formation.phaseShortOop": "수비",
+  "pitch.formation.windowLabel": "분석 시간창",
+  "pitch.formation.windowSec": "{{value}}초",
+  "pitch.formation.showAnchors": "평균 역할 위치 표시"
 }

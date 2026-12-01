@@ -950,5 +950,15 @@
   "analysis.dataQuality.warning.syncGate": "既定の同期を停止：インプレー中、ホーム7人未満が {{home}} 秒、アウェイ7人未満が {{away}} 秒、ボール欠落が {{ball}} 秒（閾値：30秒超）。",
   "analysis.reliability.csvError.unclosedQuote": "CSVに閉じられていない引用符フィールドがあります。",
   "analysis.reliability.csvError.missingColumns": "CSVにはFrame列とAnnotation_Label列が必要です。",
-  "analysis.reliability.mixedExports": "{{file}} と {{reference}} はエクスポートの種類が異なります。Fused Data はトラッキングフレーム、Annotations Only は動画フレームで数えます。すべての評価者のファイルを Annotations Only で書き出してください。"
+  "analysis.reliability.mixedExports": "{{file}} と {{reference}} はエクスポートの種類が異なります。Fused Data はトラッキングフレーム、Annotations Only は動画フレームで数えます。すべての評価者のファイルを Annotations Only で書き出してください。",
+  "pitch.formation.phaseLabel": "ポゼッション局面",
+  "pitch.formation.phaseAuto": "自動",
+  "pitch.formation.phaseIp": "保持",
+  "pitch.formation.phaseOop": "非保持",
+  "pitch.formation.phaseAll": "全体",
+  "pitch.formation.phaseShortIp": "保持",
+  "pitch.formation.phaseShortOop": "非保持",
+  "pitch.formation.windowLabel": "分析ウィンドウ",
+  "pitch.formation.windowSec": "{{value}}秒",
+  "pitch.formation.showAnchors": "平均ロール位置を表示"
 }

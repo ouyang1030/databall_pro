@@ -950,5 +950,15 @@
   "analysis.dataQuality.warning.syncGate": "Standard-Synchronisierung blockiert: weniger als 7 Heimspieler für {{home}} s, weniger als 7 Auswärtsspieler für {{away}} s oder kein Ball für {{ball}} s im Spiel (Grenze: >30 s).",
   "analysis.reliability.csvError.unclosedQuote": "Die CSV-Datei enthält ein nicht geschlossenes Anführungszeichenfeld.",
   "analysis.reliability.csvError.missingColumns": "Die CSV-Datei benötigt die Spalten Frame und Annotation_Label.",
-  "analysis.reliability.mixedExports": "{{file}} und {{reference}} sind unterschiedliche Exporttypen: Fused Data zählt Tracking-Frames, Annotations Only zählt Video-Frames. Exportieren Sie die Datei jedes Raters als Annotations Only."
+  "analysis.reliability.mixedExports": "{{file}} und {{reference}} sind unterschiedliche Exporttypen: Fused Data zählt Tracking-Frames, Annotations Only zählt Video-Frames. Exportieren Sie die Datei jedes Raters als Annotations Only.",
+  "pitch.formation.phaseLabel": "Ballbesitzphase",
+  "pitch.formation.phaseAuto": "Auto",
+  "pitch.formation.phaseIp": "BB",
+  "pitch.formation.phaseOop": "GB",
+  "pitch.formation.phaseAll": "Alle",
+  "pitch.formation.phaseShortIp": "BB",
+  "pitch.formation.phaseShortOop": "GB",
+  "pitch.formation.windowLabel": "Analysefenster",
+  "pitch.formation.windowSec": "{{value}}s",
+  "pitch.formation.showAnchors": "Durchschnittliche Rollenpositionen"
 }

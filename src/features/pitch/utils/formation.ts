@@ -1,29 +1,49 @@
 /**
- * Formation detection from tracking data (role-based, V2).
+ * Formation detection from tracking data (V3: Scale-Normalised Role EM +
+ * 2D Canonical Template Matching + IP/OOP Phase Separation + Hysteresis).
  *
  * Pipeline (per team, goalkeeper excluded):
- *   1. Normalise every frame so the team always attacks +x ("own goal → opponent
- *      goal"). Tracking data already has the home team attacking left→right, so
- *      home keeps its coordinates and away is mirrored through the origin.
- *   2. Role normalisation (Bialkowski et al., 2014): players swap positions over
- *      time, so we don't average by jersey id. Instead we assign the K outfield
- *      players of each frame to K persistent "role slots" via the Hungarian
- *      algorithm, then refine the slot templates with an EM loop. The average of
- *      a slot is a stable anchor regardless of who occupied it.
- *   3. Line detection + labelling: cluster the role anchors along the attacking
- *      axis into 3 or 4 bands and read off the formation (e.g. "4-3-3").
- *
- * Each role anchor carries both its centred shape (used live by
- * `assignPlayersToLines` to map the current frame's players onto lines) and its
- * de-normalised average data position.
+ *   1. Phase & dead-ball filtering: exclude dead-ball frames, optionally split
+ *      frames by possession phase (`in_possession` vs `out_of_possession`) via
+ *      `detectAttackingTeam`, and normalise coordinates so own→opponent = +x.
+ *   2. Scale-normalised role EM (Bialkowski et al., 2014; Shaw & Glickman, 2019):
+ *      centre each frame on its centroid and normalise longitudinal/lateral
+ *      spread (σx, σy) so compact low blocks and stretched presses align in a
+ *      common dimensionless role space. Seed from the medoid-spread frame and
+ *      refine K persistent role slots with Hungarian + anisotropic EM.
+ *   3. 2D canonical template matching (Bauer et al., 2023): match the K role
+ *      anchors against a curated library of 2D tactical templates via the
+ *      2-Wasserstein (Hungarian) distance, inheriting both the formation label
+ *      and per-role line assignments directly from 2D geometry (with 1D CKmeans
+ *      fallback for non-standard team sizes).
+ *   4. Temporal hysteresis: per `(side, phase)` stabilisation holds an incumbent
+ *      label across brief boundary noise while switching immediately on clear
+ *      tactical shifts or timeline seeks.
  */
 
-import type { TeamSide, TrackingFrame } from '@/shared/types/tracking'
+import type {
+  BallPosition,
+  TeamSide,
+  TrackingFrame,
+} from '@/shared/types/tracking'
 import { isGoalkeeper } from './goalkeeper'
+
+/** User-selectable possession phase filter for formation detection. */
+export type FormationPhaseMode =
+  | 'auto'
+  | 'in_possession'
+  | 'out_of_possession'
+  | 'all'
+
+/** Concrete possession phase used to build a single team's formation. */
+export type ResolvedFormationPhase =
+  | 'in_possession'
+  | 'out_of_possession'
+  | 'all'
 
 /** A single persistent role slot, averaged over the analysis window. */
 export interface FormationRoleAnchor {
-  /** Centred shape coordinates in the normalised (own→opponent = +x) frame. */
+  /** Centred shape coordinates in metres in the normalised (own→opponent = +x) frame. */
   shapeX: number
   shapeY: number
   /** Average data coordinates (de-normalised) of this slot over the window. */
@@ -41,12 +61,19 @@ export interface TeamFormation {
    * players a dataset never attributed to a side never reach a formation.
    */
   side: TeamSide
-  /** Formation label such as "4-3-3" or "4-2-3-1". */
+  /** Formation label such as "4-3-3", "4-2-3-1", or "3-2-5". */
   label: string
   /** Player counts per line, from defence to attack, e.g. [4, 3, 3]. */
   lines: number[]
-  /** 0–1 quality estimate based on line separation and template recognition. */
+  /**
+   * 0–1 quality estimate combining 2D template fit, role stability, and margin,
+   * scaled down when less than `FULL_EVIDENCE_SEC` of play contributed.
+   */
   confidence: number
+  /** Effective possession phase of the frames that contributed to this shape. */
+  phase: ResolvedFormationPhase
+  /** Normalised 2-Wasserstein distance to the matched 2D template, if matched. */
+  templateDistance?: number
   anchors: FormationRoleAnchor[]
   /** Number of sampled full frames that contributed (see `maxSamples`). */
   frameCount: number
@@ -55,6 +82,62 @@ export interface TeamFormation {
 export interface FormationResult {
   home: TeamFormation | null
   away: TeamFormation | null
+}
+
+export interface FormationStabilizerEntry {
+  confirmed: TeamFormation
+  confirmedTemplateLabel: string | null
+  lastTimestamp: number
+  pendingLabel: string | null
+  /** Data time at which `pendingLabel` first beat the confirmed label. */
+  pendingSince: number
+}
+
+/**
+ * Mutable hysteresis state keyed by `${side}:${phase}` so IP and OOP formations
+ * each maintain independent stability without delaying turnovers.
+ */
+export interface FormationStabilizerState {
+  entries: Map<string, FormationStabilizerEntry>
+}
+
+export function createFormationStabilizer(): FormationStabilizerState {
+  return { entries: new Map() }
+}
+
+/** Detects the formation at a video time; returns `previous` to hold it. */
+export type DetectFormation = (
+  videoTime: number,
+  stabilizer: FormationStabilizerState,
+  previous: FormationResult | null
+) => FormationResult | null
+
+/** Seconds of exported clip between two formation detections. */
+const EXPORT_DETECT_INTERVAL_SEC = 2
+
+/**
+ * Formation detection for one offline export. It owns its result, hysteresis
+ * and throttle, so the live panel and an export cannot change each other, and
+ * exporting the same clip twice gives the same labels.
+ */
+export function createExportFormation(
+  detect: DetectFormation
+): (videoTime: number, ballDead: boolean) => FormationResult | null {
+  const stabilizer = createFormationStabilizer()
+  let result: FormationResult | null = null
+  let detectedAt = -Infinity
+  return (videoTime, ballDead) => {
+    const due =
+      !ballDead &&
+      Math.abs(videoTime - detectedAt) >= EXPORT_DETECT_INTERVAL_SEC
+    // A clip can start on a dead ball; detect anyway so the overlay has a shape
+    // to fade in with before the restart.
+    if (result === null || due) {
+      detectedAt = videoTime
+      result = detect(videoTime, stabilizer, result)
+    }
+    return result
+  }
 }
 
 export interface FormationOptions {
@@ -68,30 +151,40 @@ export interface FormationOptions {
    * twice it (799 frames at 400 gives step 1 → all 799). Default 400.
    */
   maxSamples?: number
-  /** Convergence threshold for template movement in metres. Default 0.05. */
+  /** Convergence threshold for standardised template movement. Default 0.015. */
   epsilon?: number
+  /** Possession phase mode. Default `'all'`. */
+  phaseMode?: FormationPhaseMode
+  /**
+   * Data-clock timestamp at the playhead. Used by `'auto'` mode to determine
+   * which team is currently in possession, by `primaryWindowHalfSec` to prefer
+   * local frames before expanding, and by `stabilizer` to detect seeks.
+   */
+  referenceTime?: number
+  /**
+   * Preferred half-window (seconds) around `referenceTime`. When phase
+   * filtering leaves under `FULL_EVIDENCE_SEC` of play inside the preferred
+   * span, `computeFormation` expands into the full supplied `frames` slice.
+   */
+  primaryWindowHalfSec?: number
+  /** Optional temporal hysteresis state across sequential recomputes. */
+  stabilizer?: FormationStabilizerState
 }
 
-/** Common real-world formations, used only to disambiguate 3 vs 4 lines. */
-const KNOWN_FORMATIONS = new Set([
-  // 3 lines
-  '4-4-2',
-  '4-3-3',
-  '3-5-2',
-  '3-4-3',
-  '5-3-2',
-  '4-5-1',
-  '5-4-1',
-  '2-3-5',
-  '3-2-5',
-  '2-4-4',
-  // 4 lines
-  '4-2-3-1',
-  '4-3-2-1',
-  '4-1-4-1',
-  '3-1-4-2',
-  '4-2-2-2',
-])
+/**
+ * Reads a dense numeric array element as a plain `number`. Indices are always in
+ * range here, but `noUncheckedIndexedAccess` widens reads to `number | undefined`;
+ * this collapses that back without non-null assertions (forbidden by lint).
+ */
+function num(v: number | undefined): number {
+  return v ?? 0
+}
+
+function clamp01(v: number): number {
+  return Math.max(0, Math.min(1, v))
+}
+
+// ── Frame attributes, dead-ball & possession detection ───────────────────────
 
 /**
  * The first of `keys` present among the frame's provider attributes,
@@ -114,6 +207,19 @@ export function frameAttribute(
 
 export const BALL_STATUS_KEYS = ['ball_status', 'ballStatus', 'status'] as const
 
+const POSSESSION_KEYS = [
+  'team_possession',
+  'ball_possession',
+  'possession',
+] as const
+
+/**
+ * Minimum gap (m) between the closest opponent and closest team-mate to the
+ * ball before ball-proximity alone is trusted to assign possession.
+ */
+const BALL_PROXIMITY_MARGIN = 1.5
+const BALL_PROXIMITY_K = 3
+
 /**
  * True when the ball is out of play on this frame (`ball_status === 'dead'`),
  * alive when the status is absent. Dead frames are excluded from formation
@@ -125,12 +231,132 @@ export function isFrameDead(frame: TrackingFrame): boolean {
 }
 
 /**
- * Reads a dense numeric array element as a plain `number`. Indices are always in
- * range here, but `noUncheckedIndexedAccess` widens reads to `number | undefined`;
- * this collapses that back without non-null assertions (forbidden by lint).
+ * Determine which team is attacking (has possession) on this frame.
+ *
+ * Fallback chain:
+ *   1. `team_possession` / `ball_possession` / `possession` frame attribute
+ *   2. Nearest player to ball (with margin + K-nearest tiebreak; `side === null`
+ *      players are excluded so unattributed actors never bias possession)
+ *   3. Previous frame's defending team (inverted)
+ *   4. `null` when unknown
  */
-function num(v: number | undefined): number {
-  return v ?? 0
+export function detectAttackingTeam(
+  frame: TrackingFrame,
+  ball: BallPosition | null,
+  lastDefendingTeam: TeamSide | null
+): TeamSide | null {
+  const lower = frameAttribute(frame, POSSESSION_KEYS)
+  if (lower) {
+    // TRACAB records possession as `H` / `A`, stored as delivered.
+    if (lower === 'home' || lower === 'h' || lower === '0') return 'home'
+    if (lower === 'away' || lower === 'a' || lower === '1') return 'away'
+  }
+
+  if (ball && frame.players.length > 0) {
+    const distances: { side: TeamSide; d: number }[] = []
+    for (const p of frame.players) {
+      if (p.side === null) continue
+      const dx = p.x - ball.x
+      const dy = p.y - ball.y
+      distances.push({ side: p.side, d: Math.sqrt(dx * dx + dy * dy) })
+    }
+
+    let homeMin = Infinity
+    let awayMin = Infinity
+    for (const e of distances) {
+      if (e.side === 'home') homeMin = Math.min(homeMin, e.d)
+      else awayMin = Math.min(awayMin, e.d)
+    }
+
+    if (homeMin !== Infinity || awayMin !== Infinity) {
+      if (homeMin === Infinity) return 'away'
+      if (awayMin === Infinity) return 'home'
+
+      const nearestTeam: TeamSide = homeMin <= awayMin ? 'home' : 'away'
+      if (Math.abs(homeMin - awayMin) >= BALL_PROXIMITY_MARGIN) {
+        return nearestTeam
+      }
+
+      distances.sort((a, b) => a.d - b.d)
+      const k = Math.min(BALL_PROXIMITY_K, distances.length)
+      let homeVotes = 0
+      let awayVotes = 0
+      for (let i = 0; i < k; i++) {
+        if (distances[i]?.side === 'home') homeVotes++
+        else awayVotes++
+      }
+      if (homeVotes !== awayVotes) {
+        return homeVotes > awayVotes ? 'home' : 'away'
+      }
+    }
+  }
+
+  if (lastDefendingTeam === 'home') return 'away'
+  if (lastDefendingTeam === 'away') return 'home'
+  return null
+}
+
+/**
+ * Annotates each frame with its inferred attacking team (`'home' | 'away' | null`)
+ * in a single chronological pass.
+ */
+function inferFramePossessions(frames: TrackingFrame[]): (TeamSide | null)[] {
+  const out = new Array<TeamSide | null>(frames.length).fill(null)
+  let lastDefending: TeamSide | null = null
+  for (let i = 0; i < frames.length; i++) {
+    const f = frames[i]
+    if (!f) continue
+    const atk = detectAttackingTeam(f, f.ball, lastDefending)
+    out[i] = atk
+    if (atk === 'home') lastDefending = 'away'
+    else if (atk === 'away') lastDefending = 'home'
+  }
+  return out
+}
+
+/**
+ * Resolves the active attacking team around `referenceTime` via majority vote
+ * over `[referenceTime - 2.5s, referenceTime + 1.5s]`, so brief single-frame
+ * deflections do not flip IP ↔ OOP roles.
+ */
+function resolveActivePossession(
+  frames: TrackingFrame[],
+  possessions: (TeamSide | null)[],
+  referenceTime: number | undefined
+): TeamSide | null {
+  if (frames.length === 0) return null
+  const ref =
+    referenceTime ??
+    frames[Math.floor(frames.length / 2)]?.timestamp ??
+    frames[0]?.timestamp ??
+    0
+
+  let homeVotes = 0
+  let awayVotes = 0
+  let nearestSide: TeamSide | null = null
+  let nearestDt = Infinity
+
+  for (let i = 0; i < frames.length; i++) {
+    const f = frames[i]
+    const side = possessions[i] ?? null
+    if (!f || side === null) continue
+    const dt = f.timestamp - ref
+    if (dt >= -2.5 && dt <= 1.5) {
+      if (side === 'home') homeVotes++
+      else awayVotes++
+    }
+    const absDt = Math.abs(dt)
+    if (absDt < nearestDt) {
+      nearestDt = absDt
+      nearestSide = side
+    }
+  }
+
+  if (homeVotes > 0 || awayVotes > 0) {
+    if (homeVotes === awayVotes) return nearestSide
+    return homeVotes > awayVotes ? 'home' : 'away'
+  }
+  return nearestSide
 }
 
 // ── Hungarian assignment ────────────────────────────────────────────────────
@@ -139,19 +365,15 @@ function num(v: number | undefined): number {
  * Solves the square linear assignment problem (minimisation) with the classic
  * O(n³) Hungarian algorithm using potentials. `costFlat` is a row-major n×n
  * matrix. Returns `assign` where `assign[row] = col`.
- *
- * Typed arrays are used throughout so indexing yields `number` (sidestepping
- * `noUncheckedIndexedAccess`) and to keep the per-frame inner loop allocation-light.
  */
 export function solveAssignment(costFlat: Float64Array, n: number): Int32Array {
   const assign = new Int32Array(n).fill(-1)
   if (n === 0) return assign
 
   const INF = Infinity
-  // 1-indexed potentials/bookkeeping arrays (index 0 is the virtual start node).
   const u = new Float64Array(n + 1)
   const v = new Float64Array(n + 1)
-  const p = new Int32Array(n + 1) // p[j] = row matched to column j
+  const p = new Int32Array(n + 1)
   const way = new Int32Array(n + 1)
 
   for (let i = 1; i <= n; i++) {
@@ -192,7 +414,6 @@ export function solveAssignment(costFlat: Float64Array, n: number): Int32Array {
       j0 = j1
     } while (num(p[j0]) !== 0)
 
-    // Augment along the path.
     do {
       const j1 = num(way[j0])
       p[j0] = num(p[j1])
@@ -219,12 +440,489 @@ export function hungarian(cost: number[][]): number[] {
   return Array.from(solveAssignment(flat, n))
 }
 
-// ── 1D Dynamic Programming clustering (CKmeans) for line detection ───────────
+// ── 2D Canonical Formation Template Library ─────────────────────────────────
+
+export interface FormationTemplateRole {
+  /** Standardised attacking-depth coordinate (mean 0, unit std). */
+  u: number
+  /** Standardised lateral-width coordinate (mean 0, unit std; +v = left flank). */
+  v: number
+  /** Line index from defence (0) to attack. */
+  line: number
+}
+
+export interface FormationTemplate {
+  label: string
+  lines: number[]
+  roles: FormationTemplateRole[]
+}
+
+interface RawRoleSpec {
+  x: number
+  y: number
+  line: number
+}
+
+function buildStandardisedTemplate(
+  label: string,
+  rawRoles: readonly RawRoleSpec[]
+): FormationTemplate {
+  const n = rawRoles.length
+  let mx = 0
+  let my = 0
+  for (const r of rawRoles) {
+    mx += r.x
+    my += r.y
+  }
+  mx /= n
+  my /= n
+
+  let vx = 0
+  let vy = 0
+  for (const r of rawRoles) {
+    const dx = r.x - mx
+    const dy = r.y - my
+    vx += dx * dx
+    vy += dy * dy
+  }
+  const sx = Math.max(1e-6, Math.sqrt(vx / n))
+  const sy = Math.max(1e-6, Math.sqrt(vy / n))
+
+  const maxLine = rawRoles.reduce((m, r) => Math.max(m, r.line), 0)
+  const lines = new Array<number>(maxLine + 1).fill(0)
+  const roles: FormationTemplateRole[] = rawRoles.map(r => {
+    lines[r.line] = (lines[r.line] ?? 0) + 1
+    return {
+      u: (r.x - mx) / sx,
+      v: (r.y - my) / sy,
+      line: r.line,
+    }
+  })
+
+  return { label, lines, roles }
+}
+
+/**
+ * Curated 10-outfield-player 2D templates spanning back-4, back-3/5, diamond,
+ * compact low-block, and modern build-up shapes. They cover every formation in
+ * the built-in Tactical Phases layout, so detection can return any label used
+ * for annotation. Every template is laterally
+ * symmetric and pre-standardised to zero mean and unit standard deviation on
+ * both axes so 2-Wasserstein comparisons are translation- and scale-invariant.
+ */
+export const FORMATION_TEMPLATES: readonly FormationTemplate[] = [
+  buildStandardisedTemplate('4-3-3', [
+    { x: -22, y: -22, line: 0 },
+    { x: -24, y: -7, line: 0 },
+    { x: -24, y: 7, line: 0 },
+    { x: -22, y: 22, line: 0 },
+    { x: -1, y: -12, line: 1 },
+    { x: -6, y: 0, line: 1 },
+    { x: -1, y: 12, line: 1 },
+    { x: 16, y: -20, line: 2 },
+    { x: 21, y: 0, line: 2 },
+    { x: 16, y: 20, line: 2 },
+  ]),
+  buildStandardisedTemplate('4-4-2', [
+    { x: -22, y: -21, line: 0 },
+    { x: -24, y: -7, line: 0 },
+    { x: -24, y: 7, line: 0 },
+    { x: -22, y: 21, line: 0 },
+    { x: -1, y: -22, line: 1 },
+    { x: -3, y: -7, line: 1 },
+    { x: -3, y: 7, line: 1 },
+    { x: -1, y: 22, line: 1 },
+    { x: 20, y: -8, line: 2 },
+    { x: 20, y: 8, line: 2 },
+  ]),
+  buildStandardisedTemplate('4-2-3-1', [
+    { x: -22, y: -22, line: 0 },
+    { x: -24, y: -7, line: 0 },
+    { x: -24, y: 7, line: 0 },
+    { x: -22, y: 22, line: 0 },
+    { x: -8, y: -9, line: 1 },
+    { x: -8, y: 9, line: 1 },
+    { x: 7, y: -20, line: 2 },
+    { x: 6, y: 0, line: 2 },
+    { x: 7, y: 20, line: 2 },
+    { x: 22, y: 0, line: 3 },
+  ]),
+  buildStandardisedTemplate('4-1-4-1', [
+    { x: -22, y: -22, line: 0 },
+    { x: -24, y: -7, line: 0 },
+    { x: -24, y: 7, line: 0 },
+    { x: -22, y: 22, line: 0 },
+    { x: -11, y: 0, line: 1 },
+    { x: 2, y: -22, line: 2 },
+    { x: 1, y: -7, line: 2 },
+    { x: 1, y: 7, line: 2 },
+    { x: 2, y: 22, line: 2 },
+    { x: 21, y: 0, line: 3 },
+  ]),
+  buildStandardisedTemplate('4-5-1', [
+    { x: -21, y: -21, line: 0 },
+    { x: -22, y: -7, line: 0 },
+    { x: -22, y: 7, line: 0 },
+    { x: -21, y: 21, line: 0 },
+    { x: -2, y: -23, line: 1 },
+    { x: -3, y: -11, line: 1 },
+    { x: -4, y: 0, line: 1 },
+    { x: -3, y: 11, line: 1 },
+    { x: -2, y: 23, line: 1 },
+    { x: 21, y: 0, line: 2 },
+  ]),
+  buildStandardisedTemplate('4-3-1-2', [
+    { x: -21, y: -21, line: 0 },
+    { x: -24, y: -7, line: 0 },
+    { x: -24, y: 7, line: 0 },
+    { x: -21, y: 21, line: 0 },
+    { x: -3, y: -12, line: 1 },
+    { x: -9, y: 0, line: 1 },
+    { x: -3, y: 12, line: 1 },
+    { x: 8, y: 0, line: 2 },
+    { x: 21, y: -8, line: 3 },
+    { x: 21, y: 8, line: 3 },
+  ]),
+  buildStandardisedTemplate('4-3-2-1', [
+    { x: -21, y: -21, line: 0 },
+    { x: -24, y: -7, line: 0 },
+    { x: -24, y: 7, line: 0 },
+    { x: -21, y: 21, line: 0 },
+    { x: -5, y: -13, line: 1 },
+    { x: -7, y: 0, line: 1 },
+    { x: -5, y: 13, line: 1 },
+    { x: 9, y: -9, line: 2 },
+    { x: 9, y: 9, line: 2 },
+    { x: 22, y: 0, line: 3 },
+  ]),
+  buildStandardisedTemplate('4-2-2-2', [
+    { x: -21, y: -21, line: 0 },
+    { x: -24, y: -7, line: 0 },
+    { x: -24, y: 7, line: 0 },
+    { x: -21, y: 21, line: 0 },
+    { x: -7, y: -9, line: 1 },
+    { x: -7, y: 9, line: 1 },
+    { x: 7, y: -16, line: 2 },
+    { x: 7, y: 16, line: 2 },
+    { x: 21, y: -8, line: 3 },
+    { x: 21, y: 8, line: 3 },
+  ]),
+  buildStandardisedTemplate('3-5-2', [
+    { x: -24, y: -14, line: 0 },
+    { x: -25, y: 0, line: 0 },
+    { x: -24, y: 14, line: 0 },
+    { x: 1, y: -24, line: 1 },
+    { x: -4, y: -10, line: 1 },
+    { x: -7, y: 0, line: 1 },
+    { x: -4, y: 10, line: 1 },
+    { x: 1, y: 24, line: 1 },
+    { x: 20, y: -8, line: 2 },
+    { x: 20, y: 8, line: 2 },
+  ]),
+  buildStandardisedTemplate('5-3-2', [
+    { x: -17, y: -23, line: 0 },
+    { x: -23, y: -11, line: 0 },
+    { x: -24, y: 0, line: 0 },
+    { x: -23, y: 11, line: 0 },
+    { x: -17, y: 23, line: 0 },
+    { x: -1, y: -12, line: 1 },
+    { x: -3, y: 0, line: 1 },
+    { x: -1, y: 12, line: 1 },
+    { x: 21, y: -8, line: 2 },
+    { x: 21, y: 8, line: 2 },
+  ]),
+  buildStandardisedTemplate('3-4-3', [
+    { x: -24, y: -14, line: 0 },
+    { x: -25, y: 0, line: 0 },
+    { x: -24, y: 14, line: 0 },
+    { x: 0, y: -24, line: 1 },
+    { x: -3, y: -8, line: 1 },
+    { x: -3, y: 8, line: 1 },
+    { x: 0, y: 24, line: 1 },
+    { x: 17, y: -19, line: 2 },
+    { x: 21, y: 0, line: 2 },
+    { x: 17, y: 19, line: 2 },
+  ]),
+  buildStandardisedTemplate('3-4-2-1', [
+    { x: -24, y: -14, line: 0 },
+    { x: -25, y: 0, line: 0 },
+    { x: -24, y: 14, line: 0 },
+    { x: -1, y: -24, line: 1 },
+    { x: -6, y: -8, line: 1 },
+    { x: -6, y: 8, line: 1 },
+    { x: -1, y: 24, line: 1 },
+    { x: 9, y: -10, line: 2 },
+    { x: 9, y: 10, line: 2 },
+    { x: 22, y: 0, line: 3 },
+  ]),
+  buildStandardisedTemplate('5-4-1', [
+    { x: -18, y: -23, line: 0 },
+    { x: -23, y: -11, line: 0 },
+    { x: -24, y: 0, line: 0 },
+    { x: -23, y: 11, line: 0 },
+    { x: -18, y: 23, line: 0 },
+    { x: -1, y: -20, line: 1 },
+    { x: -2, y: -7, line: 1 },
+    { x: -2, y: 7, line: 1 },
+    { x: -1, y: 20, line: 1 },
+    { x: 22, y: 0, line: 2 },
+  ]),
+  buildStandardisedTemplate('3-1-4-2', [
+    { x: -24, y: -14, line: 0 },
+    { x: -25, y: 0, line: 0 },
+    { x: -24, y: 14, line: 0 },
+    { x: -11, y: 0, line: 1 },
+    { x: 3, y: -24, line: 2 },
+    { x: 2, y: -9, line: 2 },
+    { x: 2, y: 9, line: 2 },
+    { x: 3, y: 24, line: 2 },
+    { x: 20, y: -8, line: 3 },
+    { x: 20, y: 8, line: 3 },
+  ]),
+  buildStandardisedTemplate('3-2-5', [
+    { x: -23, y: -15, line: 0 },
+    { x: -25, y: 0, line: 0 },
+    { x: -23, y: 15, line: 0 },
+    { x: -6, y: -8, line: 1 },
+    { x: -6, y: 8, line: 1 },
+    { x: 15, y: -24, line: 2 },
+    { x: 14, y: -11, line: 2 },
+    { x: 19, y: 0, line: 2 },
+    { x: 14, y: 11, line: 2 },
+    { x: 15, y: 24, line: 2 },
+  ]),
+  buildStandardisedTemplate('3-2-4-1', [
+    { x: -23, y: -15, line: 0 },
+    { x: -25, y: 0, line: 0 },
+    { x: -23, y: 15, line: 0 },
+    { x: -7, y: -8, line: 1 },
+    { x: -7, y: 8, line: 1 },
+    { x: 8, y: -24, line: 2 },
+    { x: 7, y: -9, line: 2 },
+    { x: 7, y: 9, line: 2 },
+    { x: 8, y: 24, line: 2 },
+    { x: 21, y: 0, line: 3 },
+  ]),
+  buildStandardisedTemplate('2-3-5', [
+    { x: -25, y: -9, line: 0 },
+    { x: -25, y: 9, line: 0 },
+    { x: -7, y: -16, line: 1 },
+    { x: -9, y: 0, line: 1 },
+    { x: -7, y: 16, line: 1 },
+    { x: 14, y: -24, line: 2 },
+    { x: 13, y: -11, line: 2 },
+    { x: 18, y: 0, line: 2 },
+    { x: 13, y: 11, line: 2 },
+    { x: 14, y: 24, line: 2 },
+  ]),
+  buildStandardisedTemplate('2-4-4', [
+    { x: -24, y: -9, line: 0 },
+    { x: -24, y: 9, line: 0 },
+    { x: -4, y: -22, line: 1 },
+    { x: -5, y: -8, line: 1 },
+    { x: -5, y: 8, line: 1 },
+    { x: -4, y: 22, line: 1 },
+    { x: 18, y: -22, line: 2 },
+    { x: 19, y: -8, line: 2 },
+    { x: 19, y: 8, line: 2 },
+    { x: 18, y: 22, line: 2 },
+  ]),
+  buildStandardisedTemplate('3-3-4', [
+    { x: -24, y: -14, line: 0 },
+    { x: -25, y: 0, line: 0 },
+    { x: -24, y: 14, line: 0 },
+    { x: -4, y: -14, line: 1 },
+    { x: -5, y: 0, line: 1 },
+    { x: -4, y: 14, line: 1 },
+    { x: 18, y: -22, line: 2 },
+    { x: 19, y: -8, line: 2 },
+    { x: 19, y: 8, line: 2 },
+    { x: 18, y: 22, line: 2 },
+  ]),
+  buildStandardisedTemplate('5-2-3', [
+    { x: -18, y: -23, line: 0 },
+    { x: -23, y: -11, line: 0 },
+    { x: -24, y: 0, line: 0 },
+    { x: -23, y: 11, line: 0 },
+    { x: -18, y: 23, line: 0 },
+    { x: -2, y: -8, line: 1 },
+    { x: -2, y: 8, line: 1 },
+    { x: 17, y: -19, line: 2 },
+    { x: 20, y: 0, line: 2 },
+    { x: 17, y: 19, line: 2 },
+  ]),
+]
+
+const KNOWN_FORMATIONS = new Set(FORMATION_TEMPLATES.map(t => t.label))
+
+/** Lateral weight in standardised 2-Wasserstein template distance. */
+const TEMPLATE_LATERAL_WEIGHT = 0.85
+
+/**
+ * Maximum standardised W2 distance before falling back to 1D line clustering.
+ * Deliberately loose: real shapes (median 0.44, 99th percentile 0.72–0.79 on
+ * two 25 Hz matches) overlap random ones, and beyond 0.6 the 1D labels changed
+ * more often and were mostly not known formations. A poor fit lowers the
+ * confidence instead.
+ */
+const MAX_TEMPLATE_W2 = 0.85
+
+/** Minimum spread floor (metres) to prevent noise inflation on degenerate point sets. */
+const MIN_SPREAD_METERS = 3.5
+
+export interface TemplateCandidateFit {
+  templateLabel: string
+  /** Derived label (differs from `templateLabel` when `k === 9`, e.g. `4-4-1`). */
+  label: string
+  lines: number[]
+  assignment: number[]
+  w2: number
+}
+
+export interface TemplateMatchSummary {
+  best: TemplateCandidateFit
+  secondBestW2: number
+  candidates: TemplateCandidateFit[]
+}
+
+function standardise2dPoints(
+  pts: readonly { x: number; y: number }[],
+  minSpread: number
+): { ux: Float64Array; uy: Float64Array } {
+  const n = pts.length
+  const ux = new Float64Array(n)
+  const uy = new Float64Array(n)
+  if (n === 0) return { ux, uy }
+
+  let mx = 0
+  let my = 0
+  for (const p of pts) {
+    mx += p.x
+    my += p.y
+  }
+  mx /= n
+  my /= n
+
+  let vx = 0
+  let vy = 0
+  for (const p of pts) {
+    const dx = p.x - mx
+    const dy = p.y - my
+    vx += dx * dx
+    vy += dy * dy
+  }
+  const sx = Math.max(minSpread, Math.sqrt(vx / n))
+  const sy = Math.max(minSpread, Math.sqrt(vy / n))
+
+  for (let i = 0; i < n; i++) {
+    const p = pts[i]
+    ux[i] = ((p?.x ?? 0) - mx) / sx
+    uy[i] = ((p?.y ?? 0) - my) / sy
+  }
+  return { ux, uy }
+}
+
+/**
+ * Compacts raw line indices (e.g. `[0, 0, 2, 2]` if a singleton line 1 was
+ * vacated by a red card) into contiguous `0 .. L-1` indices and counts.
+ */
+function compactLineAssignment(rawAssignment: number[]): {
+  assignment: number[]
+  lines: number[]
+} {
+  const uniqueSorted = [...new Set(rawAssignment)].sort((a, b) => a - b)
+  const remap = new Map<number, number>()
+  uniqueSorted.forEach((orig, idx) => remap.set(orig, idx))
+
+  const lines = new Array<number>(uniqueSorted.length).fill(0)
+  const assignment = rawAssignment.map(orig => {
+    const mapped = remap.get(orig) ?? 0
+    lines[mapped] = (lines[mapped] ?? 0) + 1
+    return mapped
+  })
+  return { assignment, lines }
+}
+
+/**
+ * Evaluates a set of 2D role points (in normalised `+x` attacking metres)
+ * against all 10-player canonical templates via 2-Wasserstein assignment.
+ * Supports full 10-outfield teams as well as 9-outfield (red-card) shapes.
+ */
+export function matchFormationTemplates(
+  points: readonly { x: number; y: number }[]
+): TemplateMatchSummary | null {
+  const k = points.length
+  if (k !== 10 && k !== 9) return null
+
+  const { ux, uy } = standardise2dPoints(points, MIN_SPREAD_METERS)
+  const size = 10
+  const cost = new Float64Array(size * size)
+  const candidates: TemplateCandidateFit[] = []
+
+  for (const tpl of FORMATION_TEMPLATES) {
+    // Rows 0..k-1 are real role anchors; row 9 (when k === 9) is a zero-cost
+    // dummy player that absorbs whichever single template role was vacated.
+    for (let i = 0; i < size; i++) {
+      const base = i * size
+      if (i < k) {
+        const ax = num(ux[i])
+        const ay = num(uy[i])
+        for (let j = 0; j < size; j++) {
+          const r = tpl.roles[j]
+          const dx = ax - (r?.u ?? 0)
+          const dy = ay - (r?.v ?? 0)
+          cost[base + j] = dx * dx + TEMPLATE_LATERAL_WEIGHT * dy * dy
+        }
+      } else {
+        for (let j = 0; j < size; j++) cost[base + j] = 0
+      }
+    }
+
+    const perm = solveAssignment(cost, size)
+    let totalCost = 0
+    const rawLines: number[] = []
+    for (let i = 0; i < k; i++) {
+      const roleIdx = num(perm[i])
+      totalCost += num(cost[i * size + roleIdx])
+      rawLines.push(tpl.roles[roleIdx]?.line ?? 0)
+    }
+
+    const w2 = Math.sqrt(totalCost / k)
+    const { assignment, lines } = compactLineAssignment(rawLines)
+    candidates.push({
+      templateLabel: tpl.label,
+      label: labelFormation(lines),
+      lines,
+      assignment,
+      w2,
+    })
+  }
+
+  candidates.sort((a, b) => a.w2 - b.w2)
+  const best = candidates[0]
+  if (!best || best.w2 > MAX_TEMPLATE_W2) return null
+
+  const runnerUp = candidates.find(c => c.label !== best.label)
+  const secondBestW2 = runnerUp ? runnerUp.w2 : best.w2 + 0.25
+
+  return { best, secondBestW2, candidates }
+}
+
+function computeTemplateConfidence(
+  w2: number,
+  secondBestW2: number,
+  meanRoleVar: number
+): number {
+  const fitScore = Math.exp(-(w2 * w2) / (2 * 0.42 * 0.42))
+  const stabilityScore = Math.exp(-Math.max(0, meanRoleVar) / 0.9)
+  const marginScore = clamp01((secondBestW2 - w2) / 0.18)
+  return clamp01(0.55 * fitScore + 0.3 * stabilityScore + 0.15 * marginScore)
+}
+
+// ── 1D Dynamic Programming clustering (CKmeans) fallback ────────────────────
 
 interface KMeans1DResult {
-  /** Cluster centres sorted ascending. */
   centers: number[]
-  /** For each input value, the index of its (sorted) cluster. */
   assignment: number[]
 }
 
@@ -232,18 +930,15 @@ export function ckmeans1d(values: number[], k: number): KMeans1DResult {
   const n = values.length
   if (n === 0) return { centers: [], assignment: [] }
   if (n <= k) {
-    // If fewer points than clusters, each point is its own cluster center
     const sorted = [...values].sort((a, b) => a - b)
     const assignment = values.map(val => sorted.indexOf(val))
     return { centers: sorted, assignment }
   }
 
-  // 1. Sort values and keep track of original indices
   const indexed = values.map((val, idx) => ({ val, idx }))
   indexed.sort((a, b) => a.val - b.val)
   const sortedVals = indexed.map(item => item.val)
 
-  // 2. Precompute prefix sums for O(1) range variance computation
   const S1 = new Float64Array(n + 1)
   const S2 = new Float64Array(n + 1)
   for (let i = 1; i <= n; i++) {
@@ -260,17 +955,14 @@ export function ckmeans1d(values: number[], k: number): KMeans1DResult {
     return Math.max(0, sumSq - (sum * sum) / count)
   }
 
-  // 3. DP table: D[k][i] stores min error for k clusters partitioning first i elements
   const D = Array.from({ length: k + 1 }, () => new Float64Array(n + 1))
   const backtrack = Array.from({ length: k + 1 }, () => new Int32Array(n + 1))
 
-  // Base case: 1 cluster
   for (let i = 1; i <= n; i++) {
     const d1 = D[1]
     if (d1) d1[i] = getError(1, i)
   }
 
-  // Fill DP table
   for (let c = 2; c <= k; c++) {
     for (let i = c; i <= n; i++) {
       let minVal = Infinity
@@ -292,7 +984,6 @@ export function ckmeans1d(values: number[], k: number): KMeans1DResult {
     }
   }
 
-  // 4. Backtrack to find optimal contiguous partitions
   const sortedAssignment = new Int32Array(n)
   let right = n
   for (let c = k; c >= 2; c--) {
@@ -307,14 +998,12 @@ export function ckmeans1d(values: number[], k: number): KMeans1DResult {
     sortedAssignment[m - 1] = 0
   }
 
-  // 5. Map back to original indices
   const assignment = new Array<number>(n)
   for (let i = 0; i < n; i++) {
     const originalIdx = indexed[i]?.idx ?? i
     assignment[originalIdx] = sortedAssignment[i] ?? 0
   }
 
-  // 6. Compute centers (already sorted because values were sorted)
   const centers = new Array<number>(k).fill(0)
   const counts = new Array<number>(k).fill(0)
   for (let i = 0; i < n; i++) {
@@ -333,8 +1022,7 @@ export function ckmeans1d(values: number[], k: number): KMeans1DResult {
 }
 
 /**
- * Computes the 1D Silhouette Coefficient to evaluate the quality of clustering.
- * Returns a value in [0, 1] representing the clustering structure quality.
+ * Computes the 1D Silhouette Coefficient to evaluate clustering quality in [0, 1].
  */
 export function computeSilhouetteCoefficient(
   values: number[],
@@ -349,7 +1037,6 @@ export function computeSilhouetteCoefficient(
     const val = values[i] ?? 0
     const cluster = assignment[i] ?? 0
 
-    // 1. Compute a(i): average distance to other points in the same cluster
     let sameSum = 0
     let sameCount = 0
     for (let j = 0; j < n; j++) {
@@ -361,7 +1048,6 @@ export function computeSilhouetteCoefficient(
     }
     const ai = sameCount > 0 ? sameSum / sameCount : 0
 
-    // 2. Compute b(i): average distance to points in the nearest other cluster
     let minOtherAvgDist = Infinity
     for (let c = 0; c < k; c++) {
       if (c === cluster) continue
@@ -382,30 +1068,22 @@ export function computeSilhouetteCoefficient(
     }
     const bi = minOtherAvgDist === Infinity ? 0 : minOtherAvgDist
 
-    // 3. Compute silhouette for point i
-    if (sameCount === 0) {
-      continue
-    }
+    if (sameCount === 0) continue
     const denom = Math.max(ai, bi)
     if (denom > 0) {
       totalSilhouette += (bi - ai) / denom
     }
   }
 
-  // Average over all points, then map [-1, 1] range to [0, 1] (or just clamp negative to 0)
-  const avgSilhouette = totalSilhouette / n
-  return Math.max(0, avgSilhouette)
+  return Math.max(0, totalSilhouette / n)
 }
 
 interface LineDetection {
-  /** Player counts per line, defence → attack. */
   lines: number[]
-  /** Line index per anchor (matching the input order). */
   assignment: number[]
   confidence: number
 }
 
-/** Minimum centre-to-centre gap (metres) required to trust a 4-line split. */
 const FOUR_LINE_MIN_GAP = 6
 
 function countsFor(km: KMeans1DResult, k: number): number[] {
@@ -429,37 +1107,27 @@ export function adjustAsymmetricFullbacks(
   const line1 = anchors.filter(a => a.line === 1)
   if (line0.length === 0 || line1.length === 0) return
 
-  // Mean shapeX of defensive line
   const meanX0 = line0.reduce((sum, a) => sum + a.shapeX, 0) / line0.length
 
   for (const a of anchors) {
     if (a.line === 1) {
-      // Lateral width check in normalized shape coordinates
       const isWide = Math.abs(a.shapeY) > 15.0
       if (!isWide) continue
 
-      // Check if there is already a fullback on the same flank in Line 0
       const isSameFlank = (d: FormationRoleAnchor) =>
         (a.shapeY > 0 && d.shapeY > 0 && d.shapeY > 12.0) ||
         (a.shapeY < 0 && d.shapeY < 0 && d.shapeY < -12.0)
 
-      const hasFullbackSameSide = line0.some(isSameFlank)
-
-      if (!hasFullbackSameSide) {
-        // Check if they are not too far forward (e.g. within 15 meters of defensive line center)
-        const distFromDefenseX = a.shapeX - meanX0
-        if (distFromDefenseX < 15.0) {
-          a.line = 0
-        }
+      if (!line0.some(isSameFlank) && a.shapeX - meanX0 < 15.0) {
+        a.line = 0
       }
     }
   }
 }
 
 /**
- * Clusters anchors along the attacking axis into 3 or 4 lines and decides which
- * split to trust. Prefers a recognised real-world formation; otherwise falls
- * back to 3 lines unless a 4-line split is clearly separated.
+ * 1D fallback line detector along the attacking axis (used when outfield count
+ * is outside the 9–10 player 2D template regime).
  */
 export function detectLines(shapeXs: number[]): LineDetection {
   const n = shapeXs.length
@@ -495,18 +1163,13 @@ export function detectLines(shapeXs: number[]): LineDetection {
     }
   }
 
-  // Confidence: blend line separation (Silhouette Coefficient) against template recognition.
   const silhouette = computeSilhouetteCoefficient(
     shapeXs,
     chosen.assignment,
     chosen.centers.length
   )
-  const sepScore = silhouette
   const known = KNOWN_FORMATIONS.has(lines.join('-'))
-  const confidence = Math.max(
-    0,
-    Math.min(1, 0.5 * sepScore + (known ? 0.5 : 0))
-  )
+  const confidence = clamp01(0.5 * silhouette + (known ? 0.5 : 0))
 
   return { lines, assignment: chosen.assignment, confidence }
 }
@@ -515,7 +1178,7 @@ export function labelFormation(lines: number[]): string {
   return lines.join('-')
 }
 
-// ── Per-frame live assignment (for real-time formation lines) ──────────────────
+// ── Per-frame live assignment (scale-normalised) ────────────────────────────
 
 export interface LivePlayerPoint {
   /** Data coordinates (not normalised, not flipped). */
@@ -524,12 +1187,11 @@ export interface LivePlayerPoint {
 }
 
 /**
- * Assigns the current frame's outfield players to the learned role slots via the
- * Hungarian algorithm and returns the line index for each input player (same
- * order). Matching is done in the normalised (own→opponent = +x), centroid-centred
- * frame so it is translation invariant. This lets the formation lines connect the
- * real players and deform in real time, while the role/line structure stays the
- * one detected over the analysis window.
+ * Assigns the current frame's outfield players to the learned role slots via
+ * Hungarian matching in translation- and scale-normalised space, returning the
+ * line index for each input player. Scale normalisation keeps role assignments
+ * accurate even when the live block compresses into its box or stretches on a
+ * counterattack relative to the window average.
  */
 export function assignPlayersToLines(
   anchors: FormationRoleAnchor[],
@@ -540,38 +1202,64 @@ export function assignPlayersToLines(
   const k = anchors.length
   if (m === 0 || k === 0) return []
 
-  // Normalise to own→opponent and find the live centroid. `side` is already
-  // two-state here, so mirroring on it is a genuine binary choice — unlike
-  // `PlayerPosition.side`, which has a third state and must never collapse.
   const mirrored = side === 'away'
-
-  const cnx: number[] = []
-  const cny: number[] = []
-  let cx = 0
-  let cy = 0
+  const orientedPts: { x: number; y: number }[] = []
   for (const p of players) {
-    const x = mirrored ? -p.x : p.x
-    const y = mirrored ? -p.y : p.y
-    cnx.push(x)
-    cny.push(y)
-    cx += x
-    cy += y
+    orientedPts.push({
+      x: mirrored ? -p.x : p.x,
+      y: mirrored ? -p.y : p.y,
+    })
   }
-  cx /= m
-  cy /= m
 
-  // Rectangular assignment padded to a square: dummy roles cost LARGE so real
-  // players avoid them; dummy players cost 0 so they soak any leftover roles.
+  // Standardise both sets when enough players are present to estimate spread;
+  // for tiny synthetic sets (m < 4 or k < 4), fall back to centroid-centred metres.
+  const useScaleNorm = m >= 4 && k >= 4
+  const anchorPts = anchors.map(a => ({ x: a.shapeX, y: a.shapeY }))
+
+  let pxNorm: Float64Array
+  let pyNorm: Float64Array
+  let axNorm: Float64Array
+  let ayNorm: Float64Array
+
+  if (useScaleNorm) {
+    const pStd = standardise2dPoints(orientedPts, MIN_SPREAD_METERS)
+    const aStd = standardise2dPoints(anchorPts, MIN_SPREAD_METERS)
+    pxNorm = pStd.ux
+    pyNorm = pStd.uy
+    axNorm = aStd.ux
+    ayNorm = aStd.uy
+  } else {
+    pxNorm = new Float64Array(m)
+    pyNorm = new Float64Array(m)
+    let cx = 0
+    let cy = 0
+    for (const p of orientedPts) {
+      cx += p.x
+      cy += p.y
+    }
+    cx /= m
+    cy /= m
+    for (let i = 0; i < m; i++) {
+      pxNorm[i] = (orientedPts[i]?.x ?? 0) - cx
+      pyNorm[i] = (orientedPts[i]?.y ?? 0) - cy
+    }
+    axNorm = new Float64Array(k)
+    ayNorm = new Float64Array(k)
+    for (let j = 0; j < k; j++) {
+      axNorm[j] = anchors[j]?.shapeX ?? 0
+      ayNorm[j] = anchors[j]?.shapeY ?? 0
+    }
+  }
+
   const size = Math.max(m, k)
   const LARGE = 1e9
   const cost = new Float64Array(size * size)
   for (let i = 0; i < size; i++) {
     for (let j = 0; j < size; j++) {
-      const a = j < k ? anchors[j] : undefined
       let c = 0
-      if (i < m && a) {
-        const dx = num(cnx[i]) - cx - a.shapeX
-        const dy = num(cny[i]) - cy - a.shapeY
+      if (i < m && j < k) {
+        const dx = num(pxNorm[i]) - num(axNorm[j])
+        const dy = num(pyNorm[i]) - num(ayNorm[j])
         c = dx * dx + dy * dy
       } else if (i < m) {
         c = LARGE
@@ -589,14 +1277,13 @@ export function assignPlayersToLines(
       lines.push(a.line)
       continue
     }
-    // Fallback (only when padded out): nearest line template by x.
-    const px = num(cnx[i]) - cx
+    const px = num(pxNorm[i])
     let best = 0
     let bestD = Infinity
     for (let j = 0; j < k; j++) {
       const aj = anchors[j]
       if (!aj) continue
-      const d = Math.abs(px - aj.shapeX)
+      const d = Math.abs(px - num(axNorm[j]))
       if (d < bestD) {
         bestD = d
         best = aj.line
@@ -607,7 +1294,7 @@ export function assignPlayersToLines(
   return lines
 }
 
-// ── Role normalisation (Hungarian + EM) ───────────────────────────────────────
+// ── Scale-normalised Role EM + Template Stabilisation ───────────────────────
 
 interface FramePoints {
   px: Float64Array
@@ -615,28 +1302,19 @@ interface FramePoints {
 }
 
 /**
- * Builds normalised (own→opponent = +x) outfield point sets for one team, keeping
- * only frames that contain exactly `k` outfield players. The goalkeeper is
- * excluded. Frames are sampled evenly so the solver stays bounded.
- *
- * Membership is `pl.side === side`, not `(pl.side === 'home') !== isHome`.
- * `PlayerPosition.side` is three-state: `null` means the dataset never
- * attributed the player to a side, and the boolean form silently filed every
- * one of those into the away formation — inflating its modal team size `k`
- * with bodies that are not on that team, which is enough to change the
- * detected shape. Unattributed players now join neither team.
+ * Builds normalised (own→opponent = +x) outfield point sets for one team,
+ * keeping only frames that contain the modal outfield player count `k`.
+ * `fullCount` is how many frames had it before sampling down to `maxSamples`.
+ * Unattributed players (`pl.side === null`) and goalkeepers are excluded.
  */
 function collectTeamFrames(
   frames: TrackingFrame[],
   side: TeamSide,
   gkId: string | null,
   maxSamples: number
-): { frames: FramePoints[]; k: number } {
-  // Two-state from here on: `side` is the team being built, so mirroring is a
-  // genuine binary choice rather than a collapsed tri-state.
+): { frames: FramePoints[]; k: number; fullCount: number } {
   const mirrored = side === 'away'
 
-  // First pass: distribution of outfield counts to pick the modal team size.
   const countHist = new Map<number, number>()
   const rawCounts: number[] = []
   for (const f of frames) {
@@ -657,16 +1335,14 @@ function collectTeamFrames(
       k = size
     }
   }
-  if (k === 0) return { frames: [], k: 0 }
+  if (k === 0) return { frames: [], k: 0, fullCount: 0 }
 
-  // Indices of frames with exactly k outfield players.
   const fullIdx: number[] = []
   for (let i = 0; i < frames.length; i++) {
     if (rawCounts[i] === k) fullIdx.push(i)
   }
-  if (fullIdx.length === 0) return { frames: [], k }
+  if (fullIdx.length === 0) return { frames: [], k, fullCount: 0 }
 
-  // Even sampling across the window.
   const step = Math.max(1, Math.floor(fullIdx.length / maxSamples))
   const out: FramePoints[] = []
   for (let s = 0; s < fullIdx.length; s += step) {
@@ -679,108 +1355,226 @@ function collectTeamFrames(
       if (pl.side !== side) continue
       if (isGoalkeeper(pl.playerId, side, gkId)) continue
       if (w >= k) break
-      // Normalise: home attacks +x already; mirror away through the origin.
       px[w] = mirrored ? -pl.x : pl.x
       py[w] = mirrored ? -pl.y : pl.y
       w++
     }
     if (w === k) out.push({ px, py })
   }
-  return { frames: out, k }
+  return { frames: out, k, fullCount: fullIdx.length }
+}
+
+/** Max timeline delta (s) across which temporal hysteresis remains active. */
+const HYSTERESIS_RESET_GAP_SEC = 8
+/** W2 advantage above which a challenger switches immediately without waiting. */
+const HYSTERESIS_DECISIVE_W2_MARGIN = 0.085
+/**
+ * Seconds of play a close challenger must lead before it replaces the
+ * incumbent. Measured in data time, so recomputing at one playhead position
+ * (a resize, a theme change, a window load) never changes the label. Just under
+ * the 2 s recompute interval: two consecutive recomputes confirm a challenger.
+ */
+const HYSTERESIS_PERSISTENCE_SEC = 1.5
+/** Minimum full-team frames needed to build any formation. */
+const MIN_PHASE_FRAMES = 5
+/** Seconds of play a formation needs before its evidence counts in full. */
+const FULL_EVIDENCE_SEC = 3
+
+function assembleFormationFromFit(
+  side: TeamSide,
+  phase: ResolvedFormationPhase,
+  rawAnchors: { shapeX: number; shapeY: number; x: number; y: number }[],
+  fit: TemplateCandidateFit,
+  secondBestW2: number,
+  meanRoleVar: number,
+  frameCount: number,
+  evidence: number
+): TeamFormation {
+  const anchors: FormationRoleAnchor[] = rawAnchors.map((a, idx) => ({
+    ...a,
+    line: fit.assignment[idx] ?? 0,
+  }))
+  return {
+    teamId: side,
+    side,
+    label: fit.label,
+    lines: fit.lines,
+    confidence:
+      evidence * computeTemplateConfidence(fit.w2, secondBestW2, meanRoleVar),
+    phase,
+    templateDistance: fit.w2,
+    anchors,
+    frameCount,
+  }
 }
 
 function buildTeamFormation(
   side: TeamSide,
+  phase: ResolvedFormationPhase,
   framePoints: FramePoints[],
   k: number,
+  evidence: number,
   maxIterations: number,
-  epsilon: number
+  epsilon: number,
+  referenceTime: number | undefined,
+  stabilizer: FormationStabilizerState | undefined
 ): TeamFormation | null {
   const mirrored = side === 'away'
-  if (framePoints.length < 5 || k < 1) return null
+  const nFrames = framePoints.length
+  if (nFrames < MIN_PHASE_FRAMES || k < 1) return null
 
-  // Centre each frame on its own centroid (translation invariance).
-  const cx = new Float64Array(framePoints.length)
-  const cy = new Float64Array(framePoints.length)
+  // 1. Per-frame centroid + longitudinal/lateral spread normalisation.
+  const cx = new Float64Array(nFrames)
+  const cy = new Float64Array(nFrames)
+  const sx = new Float64Array(nFrames)
+  const sy = new Float64Array(nFrames)
+  const normX = new Float64Array(nFrames * k)
+  const normY = new Float64Array(nFrames * k)
+
   let meanCx = 0
   let meanCy = 0
-  for (let i = 0; i < framePoints.length; i++) {
-    const fp = framePoints[i]
-    if (!fp) continue
-    let sx = 0
-    let sy = 0
-    for (let j = 0; j < k; j++) {
-      sx += num(fp.px[j])
-      sy += num(fp.py[j])
-    }
-    cx[i] = sx / k
-    cy[i] = sy / k
-    meanCx += num(cx[i])
-    meanCy += num(cy[i])
-  }
-  meanCx /= framePoints.length
-  meanCy /= framePoints.length
+  let meanSx = 0
+  let meanSy = 0
 
-  // Initialise templates from the first frame, sorted by (x, y) for stable seeds.
-  const seed = framePoints[0]
-  if (!seed) return null
+  for (let fi = 0; fi < nFrames; fi++) {
+    const fp = framePoints[fi]
+    if (!fp) continue
+    let sumX = 0
+    let sumY = 0
+    for (let j = 0; j < k; j++) {
+      sumX += num(fp.px[j])
+      sumY += num(fp.py[j])
+    }
+    const fcx = sumX / k
+    const fcy = sumY / k
+    cx[fi] = fcx
+    cy[fi] = fcy
+    meanCx += fcx
+    meanCy += fcy
+
+    let varX = 0
+    let varY = 0
+    for (let j = 0; j < k; j++) {
+      const dx = num(fp.px[j]) - fcx
+      const dy = num(fp.py[j]) - fcy
+      varX += dx * dx
+      varY += dy * dy
+    }
+    const fsx = Math.max(MIN_SPREAD_METERS, Math.sqrt(varX / k))
+    const fsy = Math.max(MIN_SPREAD_METERS, Math.sqrt(varY / k))
+    sx[fi] = fsx
+    sy[fi] = fsy
+    meanSx += fsx
+    meanSy += fsy
+
+    const base = fi * k
+    for (let j = 0; j < k; j++) {
+      normX[base + j] = (num(fp.px[j]) - fcx) / fsx
+      normY[base + j] = (num(fp.py[j]) - fcy) / fsy
+    }
+  }
+  meanCx /= nFrames
+  meanCy /= nFrames
+  meanSx /= nFrames
+  meanSy /= nFrames
+
+  // 2. Seed templates from the medoid-spread frame (most representative length/width),
+  //    avoiding sensitivity to a chaotic transition on frame 0.
+  let seedIdx = 0
+  let bestSpreadDist = Infinity
+  for (let fi = 0; fi < nFrames; fi++) {
+    const d = Math.abs(num(sx[fi]) - meanSx) + Math.abs(num(sy[fi]) - meanSy)
+    if (d < bestSpreadDist) {
+      bestSpreadDist = d
+      seedIdx = fi
+    }
+  }
+
+  const seedBase = seedIdx * k
   const seedPts: { x: number; y: number }[] = []
   for (let j = 0; j < k; j++) {
     seedPts.push({
-      x: num(seed.px[j]) - num(cx[0]),
-      y: num(seed.py[j]) - num(cy[0]),
+      x: num(normX[seedBase + j]),
+      y: num(normY[seedBase + j]),
     })
   }
   seedPts.sort((a, b) => (a.x !== b.x ? a.x - b.x : a.y - b.y))
+
   const tx = new Float64Array(k)
   const ty = new Float64Array(k)
+  const roleVarX = new Float64Array(k).fill(1)
+  const roleVarY = new Float64Array(k).fill(1)
   for (let j = 0; j < k; j++) {
     tx[j] = seedPts[j]?.x ?? 0
     ty[j] = seedPts[j]?.y ?? 0
   }
 
+  // 3. Hungarian + anisotropic diagonal-covariance EM in standardised space.
   const cost = new Float64Array(k * k)
-  // Accumulators reused across iterations.
-  const sumX = new Float64Array(k)
-  const sumY = new Float64Array(k)
+  const sumNx = new Float64Array(k)
+  const sumNy = new Float64Array(k)
+  const sumNx2 = new Float64Array(k)
+  const sumNy2 = new Float64Array(k)
+  const sumShapeX = new Float64Array(k)
+  const sumShapeY = new Float64Array(k)
   const counts = new Int32Array(k)
+  const invVx = new Float64Array(k)
+  const invVy = new Float64Array(k)
 
   for (let iter = 0; iter < maxIterations; iter++) {
-    sumX.fill(0)
-    sumY.fill(0)
+    sumNx.fill(0)
+    sumNy.fill(0)
+    sumNx2.fill(0)
+    sumNy2.fill(0)
+    sumShapeX.fill(0)
+    sumShapeY.fill(0)
     counts.fill(0)
 
-    for (let fi = 0; fi < framePoints.length; fi++) {
+    for (let j = 0; j < k; j++) {
+      invVx[j] = 1 / Math.max(0.2, num(roleVarX[j]))
+      invVy[j] = 1 / Math.max(0.2, num(roleVarY[j]))
+    }
+
+    for (let fi = 0; fi < nFrames; fi++) {
       const fp = framePoints[fi]
       if (!fp) continue
       const fcx = num(cx[fi])
       const fcy = num(cy[fi])
-      // cost[player i][role j] = squared distance from centred player to template.
+      const nBase = fi * k
+
       for (let i = 0; i < k; i++) {
-        const pxi = num(fp.px[i]) - fcx
-        const pyi = num(fp.py[i]) - fcy
-        const base = i * k
+        const pnx = num(normX[nBase + i])
+        const pny = num(normY[nBase + i])
+        const rowBase = i * k
         for (let j = 0; j < k; j++) {
-          const dx = pxi - num(tx[j])
-          const dy = pyi - num(ty[j])
-          cost[base + j] = dx * dx + dy * dy
+          const dx = pnx - num(tx[j])
+          const dy = pny - num(ty[j])
+          cost[rowBase + j] = dx * dx * num(invVx[j]) + dy * dy * num(invVy[j])
         }
       }
+
       const assign = solveAssignment(cost, k)
       for (let i = 0; i < k; i++) {
         const role = num(assign[i])
         if (role < 0) continue
-        sumX[role] = num(sumX[role]) + (num(fp.px[i]) - fcx)
-        sumY[role] = num(sumY[role]) + (num(fp.py[i]) - fcy)
+        const pnx = num(normX[nBase + i])
+        const pny = num(normY[nBase + i])
+        sumNx[role] = num(sumNx[role]) + pnx
+        sumNy[role] = num(sumNy[role]) + pny
+        sumNx2[role] = num(sumNx2[role]) + pnx * pnx
+        sumNy2[role] = num(sumNy2[role]) + pny * pny
+        sumShapeX[role] = num(sumShapeX[role]) + (num(fp.px[i]) - fcx)
+        sumShapeY[role] = num(sumShapeY[role]) + (num(fp.py[i]) - fcy)
         counts[role] = num(counts[role]) + 1
       }
     }
 
     let move = 0
     for (let j = 0; j < k; j++) {
-      if (counts[j] === 0) continue
-      const nx = num(sumX[j]) / num(counts[j])
-      const ny = num(sumY[j]) / num(counts[j])
+      const cnt = num(counts[j])
+      if (cnt === 0) continue
+      const nx = num(sumNx[j]) / cnt
+      const ny = num(sumNy[j]) / cnt
       move = Math.max(
         move,
         Math.abs(nx - num(tx[j])),
@@ -788,40 +1582,159 @@ function buildTeamFormation(
       )
       tx[j] = nx
       ty[j] = ny
+      roleVarX[j] = Math.max(0.05, num(sumNx2[j]) / cnt - nx * nx)
+      roleVarY[j] = Math.max(0.05, num(sumNy2[j]) / cnt - ny * ny)
     }
     if (move < epsilon) break
   }
 
-  // Detect lines on the centred template x's, then assemble anchors.
-  const shapeXs: number[] = []
-  for (let j = 0; j < k; j++) shapeXs.push(num(tx[j]))
-  const { assignment, confidence } = detectLines(shapeXs)
-
-  const anchors: FormationRoleAnchor[] = []
+  let meanRoleVar = 0
+  const rawAnchors: { shapeX: number; shapeY: number; x: number; y: number }[] =
+    []
   for (let j = 0; j < k; j++) {
-    const shapeX = num(tx[j])
-    const shapeY = num(ty[j])
-    // Absolute normalised position, then de-normalise back to data coordinates.
+    const cnt = Math.max(1, num(counts[j]))
+    const shapeX = num(sumShapeX[j]) / cnt
+    const shapeY = num(sumShapeY[j]) / cnt
     const absX = shapeX + meanCx
     const absY = shapeY + meanCy
-    anchors.push({
+    meanRoleVar += 0.5 * (num(roleVarX[j]) + num(roleVarY[j]))
+    rawAnchors.push({
       shapeX,
       shapeY,
       x: mirrored ? -absX : absX,
       y: mirrored ? -absY : absY,
-      line: assignment[j] ?? 0,
     })
   }
+  meanRoleVar /= k
 
+  // 4. 2D canonical template matching (for 9–10 outfield players) + hysteresis.
+  const templateSummary = matchFormationTemplates(
+    rawAnchors.map(a => ({ x: a.shapeX, y: a.shapeY }))
+  )
+
+  if (templateSummary) {
+    const { best, secondBestW2, candidates } = templateSummary
+    const candidateFormation = assembleFormationFromFit(
+      side,
+      phase,
+      rawAnchors,
+      best,
+      secondBestW2,
+      meanRoleVar,
+      nFrames,
+      evidence
+    )
+
+    if (!stabilizer) return candidateFormation
+
+    const stabKey = `${side}:${phase}`
+    const prev = stabilizer.entries.get(stabKey)
+    const isContiguous =
+      prev !== undefined &&
+      referenceTime !== undefined &&
+      Math.abs(referenceTime - prev.lastTimestamp) <= HYSTERESIS_RESET_GAP_SEC
+
+    if (!isContiguous || !prev) {
+      stabilizer.entries.set(stabKey, {
+        confirmed: candidateFormation,
+        confirmedTemplateLabel: best.templateLabel,
+        lastTimestamp: referenceTime ?? 0,
+        pendingLabel: null,
+        pendingSince: 0,
+      })
+      return candidateFormation
+    }
+
+    if (best.label === prev.confirmed.label) {
+      stabilizer.entries.set(stabKey, {
+        confirmed: candidateFormation,
+        confirmedTemplateLabel: best.templateLabel,
+        lastTimestamp: referenceTime ?? prev.lastTimestamp,
+        pendingLabel: null,
+        pendingSince: 0,
+      })
+      return candidateFormation
+    }
+
+    // The label first: with nine players one template can yield several labels.
+    // The template is only a fallback, e.g. for the first nine-player fit after
+    // a red card, when no candidate carries the ten-player label.
+    const incumbentFit =
+      candidates.find(c => c.label === prev.confirmed.label) ??
+      candidates.find(c => c.templateLabel === prev.confirmedTemplateLabel)
+    const w2Improvement = incumbentFit ? incumbentFit.w2 - best.w2 : Infinity
+
+    if (w2Improvement >= HYSTERESIS_DECISIVE_W2_MARGIN) {
+      stabilizer.entries.set(stabKey, {
+        confirmed: candidateFormation,
+        confirmedTemplateLabel: best.templateLabel,
+        lastTimestamp: referenceTime ?? prev.lastTimestamp,
+        pendingLabel: null,
+        pendingSince: 0,
+      })
+      return candidateFormation
+    }
+
+    // A new challenger, or a step back in time, starts the clock again.
+    const now = referenceTime ?? prev.lastTimestamp
+    const pendingSince =
+      prev.pendingLabel === best.label && now >= prev.pendingSince
+        ? prev.pendingSince
+        : now
+    if (now - pendingSince >= HYSTERESIS_PERSISTENCE_SEC || !incumbentFit) {
+      stabilizer.entries.set(stabKey, {
+        confirmed: candidateFormation,
+        confirmedTemplateLabel: best.templateLabel,
+        lastTimestamp: referenceTime ?? prev.lastTimestamp,
+        pendingLabel: null,
+        pendingSince: 0,
+      })
+      return candidateFormation
+    }
+
+    const heldFormation = assembleFormationFromFit(
+      side,
+      phase,
+      rawAnchors,
+      incumbentFit,
+      best.w2,
+      meanRoleVar,
+      nFrames,
+      evidence
+    )
+    stabilizer.entries.set(stabKey, {
+      confirmed: heldFormation,
+      confirmedTemplateLabel: incumbentFit.templateLabel,
+      lastTimestamp: referenceTime ?? prev.lastTimestamp,
+      pendingLabel: best.label,
+      pendingSince,
+    })
+    return heldFormation
+  }
+
+  // 5. Fallback for non-standard outfield counts (e.g. small-sided / partial data):
+  //    1D CKmeans along attacking axis + asymmetric fullback adjustment.
+  const shapeXs = rawAnchors.map(a => a.shapeX)
+  const { assignment } = detectLines(shapeXs)
+  const anchors: FormationRoleAnchor[] = rawAnchors.map((a, idx) => ({
+    ...a,
+    line: assignment[idx] ?? 0,
+  }))
   adjustAsymmetricFullbacks(anchors)
 
-  // Re-calculate the adjusted lines array
   const maxLine = anchors.reduce((max, a) => Math.max(max, a.line), 0)
   const lines = new Array<number>(maxLine + 1).fill(0)
   for (const a of anchors) {
-    const currentCount = lines[a.line] ?? 0
-    lines[a.line] = currentCount + 1
+    lines[a.line] = (lines[a.line] ?? 0) + 1
   }
+  const adjustedAssign = anchors.map(a => a.line)
+  const silhouette = computeSilhouetteCoefficient(
+    shapeXs,
+    adjustedAssign,
+    lines.length
+  )
+  const known = KNOWN_FORMATIONS.has(lines.join('-'))
+  const confidence = evidence * clamp01(0.5 * silhouette + (known ? 0.5 : 0))
 
   return {
     teamId: side,
@@ -829,14 +1742,87 @@ function buildTeamFormation(
     label: labelFormation(lines),
     lines,
     confidence,
+    phase,
     anchors,
-    frameCount: framePoints.length,
+    frameCount: nFrames,
   }
 }
 
 /**
- * Computes the role-based formation for both teams over the supplied (already
- * windowed) frames. Returns `null` per team when there is insufficient data.
+ * How many of these frames span `FULL_EVIDENCE_SEC` of play. A frame count
+ * alone depends on the data rate: ten frames are ten seconds at 1 Hz but
+ * 0.4 s, effectively one snapshot, at 25 Hz. The median step ignores the gaps
+ * left by removed dead-ball frames.
+ */
+function framesForFullEvidence(frames: TrackingFrame[]): number {
+  const steps: number[] = []
+  for (let i = 1; i < frames.length; i++) {
+    const step = num(frames[i]?.timestamp) - num(frames[i - 1]?.timestamp)
+    if (step > 0) steps.push(step)
+  }
+  if (steps.length === 0) return MIN_PHASE_FRAMES
+  steps.sort((a, b) => a - b)
+  const median = num(steps[Math.floor(steps.length / 2)])
+  return Math.max(MIN_PHASE_FRAMES, Math.round(FULL_EVIDENCE_SEC / median))
+}
+
+/**
+ * Selects the frames matching a team's requested possession phase, preferring
+ * the inner `±primaryWindowHalfSec` window. When that holds fewer than
+ * `fullEvidenceFrames` of the phase, expands into the wider supplied slice (or
+ * falls back to `'all'` alive frames when possession data is absent).
+ */
+function selectTeamPhaseFrames(
+  frames: TrackingFrame[],
+  possessions: (TeamSide | null)[],
+  hasAnyPossession: boolean,
+  side: TeamSide,
+  desiredPhase: ResolvedFormationPhase,
+  fullEvidenceFrames: number,
+  referenceTime: number | undefined,
+  primaryWindowHalfSec: number | undefined
+): { selected: TrackingFrame[]; resolvedPhase: ResolvedFormationPhase } {
+  const inPrimary = (f: TrackingFrame) =>
+    referenceTime === undefined ||
+    primaryWindowHalfSec === undefined ||
+    (f.timestamp >= referenceTime - primaryWindowHalfSec &&
+      f.timestamp <= referenceTime + primaryWindowHalfSec)
+
+  const primaryAll = frames.filter(inPrimary)
+  const fallbackAll =
+    primaryAll.length >= MIN_PHASE_FRAMES ? primaryAll : frames
+
+  if (desiredPhase === 'all' || !hasAnyPossession) {
+    return { selected: fallbackAll, resolvedPhase: 'all' }
+  }
+
+  const matchesPhase = (atk: TeamSide | null): boolean => {
+    if (atk === null) return false
+    return desiredPhase === 'in_possession' ? atk === side : atk !== side
+  }
+
+  const primaryPhase: TrackingFrame[] = []
+  const widerPhase: TrackingFrame[] = []
+  for (let i = 0; i < frames.length; i++) {
+    const f = frames[i]
+    if (!f || !matchesPhase(possessions[i] ?? null)) continue
+    widerPhase.push(f)
+    if (inPrimary(f)) primaryPhase.push(f)
+  }
+
+  if (primaryPhase.length >= fullEvidenceFrames) {
+    return { selected: primaryPhase, resolvedPhase: desiredPhase }
+  }
+  if (widerPhase.length >= MIN_PHASE_FRAMES) {
+    return { selected: widerPhase, resolvedPhase: desiredPhase }
+  }
+  return { selected: fallbackAll, resolvedPhase: 'all' }
+}
+
+/**
+ * Computes the role-based formation for both teams over the supplied frames.
+ * Supports possession-phase separation (`'auto'`, `'in_possession'`,
+ * `'out_of_possession'`, `'all'`) and optional temporal hysteresis.
  */
 export function computeFormation(
   frames: TrackingFrame[],
@@ -844,13 +1830,101 @@ export function computeFormation(
 ): FormationResult {
   const maxIterations = opts.maxIterations ?? 8
   const maxSamples = opts.maxSamples ?? 400
-  const epsilon = opts.epsilon ?? 0.05
+  const epsilon = opts.epsilon ?? 0.015
+  const phaseMode = opts.phaseMode ?? 'all'
+
+  // Exclude dead-ball frames before possession inference and role averaging.
+  const aliveFrames = frames.filter(f => !isFrameDead(f))
+  if (aliveFrames.length < MIN_PHASE_FRAMES) {
+    return { home: null, away: null }
+  }
+
+  const fullEvidenceFrames = framesForFullEvidence(aliveFrames)
+  const needsPossession = phaseMode !== 'all'
+  const possessions = needsPossession ? inferFramePossessions(aliveFrames) : []
+  const hasAnyPossession = needsPossession && possessions.some(p => p !== null)
+
+  const activeAtk =
+    phaseMode === 'auto' && hasAnyPossession
+      ? resolveActivePossession(aliveFrames, possessions, opts.referenceTime)
+      : null
+
+  const desiredPhaseFor = (side: TeamSide): ResolvedFormationPhase => {
+    if (phaseMode === 'in_possession') return 'in_possession'
+    if (phaseMode === 'out_of_possession') return 'out_of_possession'
+    if (phaseMode === 'auto' && activeAtk !== null) {
+      return activeAtk === side ? 'in_possession' : 'out_of_possession'
+    }
+    return 'all'
+  }
 
   const buildSide = (side: TeamSide): TeamFormation | null => {
     const gkId = side === 'home' ? opts.homeGkId : opts.awayGkId
-    const { frames: fp, k } = collectTeamFrames(frames, side, gkId, maxSamples)
-    if (k === 0) return null
-    return buildTeamFormation(side, fp, k, maxIterations, epsilon)
+    const desired = desiredPhaseFor(side)
+    const { selected, resolvedPhase } = selectTeamPhaseFrames(
+      aliveFrames,
+      possessions,
+      hasAnyPossession,
+      side,
+      desired,
+      fullEvidenceFrames,
+      opts.referenceTime,
+      opts.primaryWindowHalfSec
+    )
+
+    let {
+      frames: fp,
+      k,
+      fullCount,
+    } = collectTeamFrames(selected, side, gkId, maxSamples)
+    let effectivePhase = resolvedPhase
+
+    // If modal-k filtering left fewer than MIN_PHASE_FRAMES on the phase subset,
+    // fall back gracefully to all alive frames in the window.
+    if (fp.length < MIN_PHASE_FRAMES && effectivePhase !== 'all') {
+      const fallback = selectTeamPhaseFrames(
+        aliveFrames,
+        possessions,
+        false,
+        side,
+        'all',
+        fullEvidenceFrames,
+        opts.referenceTime,
+        opts.primaryWindowHalfSec
+      )
+      const retry = collectTeamFrames(fallback.selected, side, gkId, maxSamples)
+      fp = retry.frames
+      k = retry.k
+      fullCount = retry.fullCount
+      effectivePhase = 'all'
+    }
+
+    if (k === 0 || fp.length < MIN_PHASE_FRAMES) {
+      // Hold previous confirmed phase formation if available within reset gap.
+      if (opts.stabilizer && opts.referenceTime !== undefined) {
+        const prev = opts.stabilizer.entries.get(`${side}:${desired}`)
+        if (
+          prev &&
+          Math.abs(opts.referenceTime - prev.lastTimestamp) <=
+            HYSTERESIS_RESET_GAP_SEC
+        ) {
+          return prev.confirmed
+        }
+      }
+      return null
+    }
+
+    return buildTeamFormation(
+      side,
+      effectivePhase,
+      fp,
+      k,
+      Math.min(1, fullCount / fullEvidenceFrames),
+      maxIterations,
+      epsilon,
+      opts.referenceTime,
+      opts.stabilizer
+    )
   }
 
   return { home: buildSide('home'), away: buildSide('away') }

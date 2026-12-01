@@ -18,7 +18,12 @@ import type { InterpolatedPlayer } from '@/features/sync/utils/interpolation'
 import { computeConvexHull, computePolygonArea } from '../utils/convexHull'
 import { isGoalkeeper } from '../utils/goalkeeper'
 import { computeVoronoi, type VoronoiInputPlayer } from '../utils/voronoi'
-import { assignPlayersToLines, isFrameDead } from '../utils/formation'
+import {
+  assignPlayersToLines,
+  createExportFormation,
+  isFrameDead,
+  type FormationResult,
+} from '../utils/formation'
 import {
   buildPitchJerseyLookup,
   resolvePitchJerseyLabel,
@@ -42,6 +47,7 @@ import { injectPngDpi } from '../utils/pngDpi'
 import { useTranslation } from 'react-i18next'
 import {
   pitchAreaComparisonText,
+  pitchFormationLabelText,
   pitchLengthText,
   pitchWidthText,
 } from '../utils/metricLabels'
@@ -143,6 +149,9 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
         // than wrong, but stopping it removes the interleaving entirely.
         // `restoreLiveFrame` restarts it, and both calls are idempotent.
         animationRef.current?.stop()
+        exportFormationRef.current ??= createExportFormation(
+          useTrackingStore.getState().detectFormationAt
+        )
         updateFrameRef.current?.(targetTime)
         const source = stage.toCanvas({
           width: stage.width(),
@@ -169,6 +178,8 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
       restoreLiveFrame: (targetTime: number) => {
         const stage = layerRef.current?.getStage()
         animationRef.current?.start()
+        // Ends the export, so this redraw shows the live formation again.
+        exportFormationRef.current = null
         invalidateFastPath()
         updateFrameRef.current?.(targetTime)
         stage?.draw()
@@ -194,11 +205,19 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
     const lastShowConvexHullRef = useRef<boolean | null>(null)
     const lastShowMarkingRef = useRef<boolean | null>(null)
     const lastShowFormationRef = useRef<boolean | null>(null)
+    const lastShowFormationAnchorsRef = useRef<boolean | null>(null)
+    const lastFormationResultRef = useRef<FormationResult | null>(null)
     const lastShowTeamCenterRef = useRef<boolean | null>(null)
 
     // Playhead time of the last formation recompute, to throttle the (heavy)
     // sliding-window re-detection as the video plays.
     const lastFormationTimeRef = useRef(-Infinity)
+
+    // Formation state of the running export, `null` outside one. Not part of
+    // `invalidateFastPath`: a window load mid-export must not restart it.
+    const exportFormationRef = useRef<ReturnType<
+      typeof createExportFormation
+    > | null>(null)
 
     // Sliding history of computed player canvas coordinates to optimize player trails (0 store calls/smoothing calls during playback)
     const historyQueueRef = useRef<
@@ -234,6 +253,8 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
       lastShowConvexHullRef.current = null
       lastShowMarkingRef.current = null
       lastShowFormationRef.current = null
+      lastShowFormationAnchorsRef.current = null
+      lastFormationResultRef.current = null
       lastShowTeamCenterRef.current = null
       historyQueueRef.current = []
       markingStateRef.current = createInitialMarkingState()
@@ -307,6 +328,7 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
         const showConvexHull = store.showConvexHull
         const showMarking = store.showMarking
         const showFormation = store.showFormation
+        const showFormationAnchors = store.showFormationAnchors
         const showTeamCenter = store.showTeamCenter
 
         // Performance Optimization: If the video is paused and no overlays or flip states changed,
@@ -320,6 +342,8 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
           showConvexHull === lastShowConvexHullRef.current &&
           showMarking === lastShowMarkingRef.current &&
           showFormation === lastShowFormationRef.current &&
+          showFormationAnchors === lastShowFormationAnchorsRef.current &&
+          store.formationResult === lastFormationResultRef.current &&
           showTeamCenter === lastShowTeamCenterRef.current
         ) {
           return
@@ -327,6 +351,10 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
 
         if (overrideTime === undefined) {
           lastRenderTimeRef.current = currentTime
+          // Recorded up front: with no frame at the playhead the pass returns
+          // early, and a changed result would otherwise defeat the guard on
+          // every tick while paused.
+          lastFormationResultRef.current = store.formationResult
         }
 
         // Passed the paused/unchanged guard → this RAF tick does real overlay
@@ -372,20 +400,25 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
 
           // Re-detect the formation over a sliding window as the playhead advances
           // (or jumps on a scrub), so the label and lines track the current phase.
-          // Throttled by playhead delta and deferred off the RAF frame.
-          if (
-            overrideTime === undefined &&
-            store.showFormation &&
-            store.formationWindowSec > 0 &&
-            !ballDead
-          ) {
-            if (Math.abs(currentTime - lastFormationTimeRef.current) > 2) {
-              lastFormationTimeRef.current = currentTime
-              setTimeout(
-                () => useTrackingStore.getState().recomputeFormation(),
-                0
-              )
+          // Live playback defers off the RAF frame; an MP4 export detects
+          // synchronously at `overrideTime`, in its own state, so a live
+          // recompute between two exported frames cannot change the clip.
+          let formationResult = store.formationResult
+          if (store.showFormation && overrideTime !== undefined) {
+            const exportFormation = exportFormationRef.current
+            if (exportFormation) {
+              formationResult = exportFormation(overrideTime, ballDead)
             }
+          } else if (
+            store.showFormation &&
+            !ballDead &&
+            Math.abs(currentTime - lastFormationTimeRef.current) > 2
+          ) {
+            lastFormationTimeRef.current = currentTime
+            setTimeout(
+              () => useTrackingStore.getState().recomputeFormation(currentTime),
+              0
+            )
           }
 
           const layer = layerRef.current
@@ -1163,10 +1196,8 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
 
           // 3e. Formation overlay: lines connect the LIVE players, grouped into the
           // detected formation's lines via per-frame role assignment, so they track
-          // and deform with the players in real time. The label stays the formation
-          // learned over the analysis window.
-          const showFormation = store.showFormation
-          const formationResult = store.formationResult
+          // and deform with the players in real time. An optional anchor overlay
+          // renders the window-averaged 2D role slots.
           const formationProcessed = new Set<string>()
 
           const teamColors: Record<string, string> = {
@@ -1178,6 +1209,70 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
             for (const team of [formationResult.home, formationResult.away]) {
               if (!team) continue
               const color = teamColors[team.teamId] ?? '#22C55E'
+
+              // Optional window-averaged 2D role anchor rings & average line links.
+              if (showFormationAnchors && team.anchors.length > 0) {
+                const anchorsByLine = new Map<
+                  number,
+                  { x: number; y: number }[]
+                >()
+                team.anchors.forEach((anchor, idx) => {
+                  const pt = toCanvasCoords(anchor.x, anchor.y)
+                  const ringId = `formation-${team.teamId}-anchor-${idx}`
+                  formationProcessed.add(ringId)
+                  let ring = nodesRef.current.get(ringId) as
+                    | Konva.Circle
+                    | undefined
+                  const ringRadius = Math.max(4, playerRadius * 0.62)
+                  if (!ring) {
+                    ring = new Konva.Circle({
+                      id: ringId,
+                      radius: ringRadius,
+                      stroke: color,
+                      strokeWidth: 1.5,
+                      dash: [3, 3],
+                      listening: false,
+                    })
+                    layer.add(ring)
+                    nodesRef.current.set(ringId, ring)
+                  }
+                  ring.radius(ringRadius)
+                  ring.stroke(color)
+                  ring.position(pt)
+                  ring.opacity(0.5 * deadBallOpacity)
+                  ring.visible(true)
+                  ring.moveToBottom()
+
+                  const linePts = anchorsByLine.get(anchor.line) ?? []
+                  linePts.push(pt)
+                  anchorsByLine.set(anchor.line, linePts)
+                })
+
+                for (const [lineIdx, pts] of anchorsByLine) {
+                  if (pts.length < 2) continue
+                  const anchorConnId = `formation-${team.teamId}-anchor-conn-${lineIdx}`
+                  formationProcessed.add(anchorConnId)
+                  let anchorConn = nodesRef.current.get(anchorConnId) as
+                    | Konva.Line
+                    | undefined
+                  const ordered = [...pts].sort((a, b) => a.y - b.y)
+                  if (!anchorConn) {
+                    anchorConn = new Konva.Line({
+                      id: anchorConnId,
+                      stroke: color,
+                      strokeWidth: 1.25,
+                      dash: [3, 4],
+                      listening: false,
+                    })
+                    layer.add(anchorConn)
+                    nodesRef.current.set(anchorConnId, anchorConn)
+                  }
+                  anchorConn.points(ordered.flatMap(p => [p.x, p.y]))
+                  anchorConn.opacity(0.28 * deadBallOpacity)
+                  anchorConn.visible(true)
+                  anchorConn.moveToBottom()
+                }
+              }
 
               // Live outfield players: data coords drive the assignment, pixel
               // coords (already flipped) drive the drawing. Both arrays are pushed
@@ -1204,15 +1299,13 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
                 }
 
                 for (const [lineIdx, pts] of byLine) {
+                  if (pts.length < 2) continue
+
                   const connId = `formation-${team.teamId}-conn-${lineIdx}`
                   formationProcessed.add(connId)
                   let conn = nodesRef.current.get(connId) as
                     | Konva.Line
                     | undefined
-                  if (pts.length < 2) {
-                    if (conn) conn.visible(false)
-                    continue
-                  }
                   // Order players across the line (top→bottom of the pitch).
                   const ordered = [...pts].sort((a, b) => a.y - b.y)
                   if (!conn) {
@@ -1238,9 +1331,11 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
               // home left / away right, but mirrored when the pitch is flipped.
               const labelId = `formation-${team.teamId}-label`
               formationProcessed.add(labelId)
-              const labelText = `${team.label}  (${Math.round(
-                team.confidence * 100
-              )}%)`
+              const labelText = pitchFormationLabelText(
+                team.label,
+                team.confidence,
+                team.phase
+              )
               const fontSize = Math.max(11, Math.round(0.32 * ppm))
               let label = nodesRef.current.get(labelId) as
                 | Konva.Text
@@ -1501,6 +1596,7 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
           lastShowConvexHullRef.current = showConvexHull
           lastShowMarkingRef.current = showMarking
           lastShowFormationRef.current = showFormation
+          lastShowFormationAnchorsRef.current = showFormationAnchors
           lastShowTeamCenterRef.current = showTeamCenter
 
           if (showTrails) {

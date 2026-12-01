@@ -950,5 +950,15 @@
   "analysis.dataQuality.warning.syncGate": "Default sync blocked: live tracking lacks ≥7 home players for {{home}} s, ≥7 away players for {{away}} s, or the ball for {{ball}} s (gate: >30 s).",
   "analysis.reliability.csvError.unclosedQuote": "CSV contains an unclosed quoted field.",
   "analysis.reliability.csvError.missingColumns": "CSV requires Frame and Annotation_Label columns.",
-  "analysis.reliability.mixedExports": "{{file}} and {{reference}} are different export types: Fused Data counts tracking frames, Annotations Only counts video frames. Export every rater's file as Annotations Only."
+  "analysis.reliability.mixedExports": "{{file}} and {{reference}} are different export types: Fused Data counts tracking frames, Annotations Only counts video frames. Export every rater's file as Annotations Only.",
+  "pitch.formation.phaseLabel": "Possession Phase",
+  "pitch.formation.phaseAuto": "Auto",
+  "pitch.formation.phaseIp": "IP",
+  "pitch.formation.phaseOop": "OOP",
+  "pitch.formation.phaseAll": "All",
+  "pitch.formation.phaseShortIp": "IP",
+  "pitch.formation.phaseShortOop": "OOP",
+  "pitch.formation.windowLabel": "Analysis Window",
+  "pitch.formation.windowSec": "{{value}}s",
+  "pitch.formation.showAnchors": "Show average role slots"
 }

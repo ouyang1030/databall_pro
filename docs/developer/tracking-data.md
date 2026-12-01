@@ -799,29 +799,28 @@ The 2D Pitch Panel supports dynamic visual overlays computed directly from playe
 
 ### 4. Formation Detection
 
-Detects each team's tactical formation (e.g. `4-3-3`) and draws formation lines that connect the **live** players, deforming with play. Goalkeepers are excluded.
+Detects each team's tactical formation (e.g. `4-3-3`, `4-2-3-1`, `3-2-5`) with possession-phase separation (`IP` vs `OOP`) and draws formation lines that connect the **live** players, deforming with play. Goalkeepers and unattributed (`side === null`) players are excluded.
 
-**Files:** algorithm in `src/features/pitch/utils/formation.ts`; store wiring in `src/shared/stores/trackingStore.ts`; rendering + recompute trigger in `src/features/pitch/components/PitchCanvas.tsx`.
+**Files:** algorithm in `src/features/pitch/utils/formation.ts`; store wiring in `src/shared/stores/trackingStore.ts`; settings popover in `src/features/pitch/components/PitchPanel.tsx`; rendering + recompute trigger in `src/features/pitch/components/PitchCanvas.tsx`.
 
 #### Pipeline
 
-Detection runs over a windowed slice of frames (see _Sliding window_ below) and produces, per team, a label, per-line player counts, a confidence, and a set of **role anchors**:
+Detection runs over a windowed slice of frames (see _Sliding window & possession phases_ below) and produces, per team, a label, per-line player counts, a resolved possession phase, a confidence, and a set of **role anchors**:
 
-1. **Normalize direction** — each team is rotated so it always attacks `+x` ("own goal → opponent goal"). Tracking data already has the home team attacking left→right, so home keeps its coordinates and away is mirrored through the origin (`x → -x, y → -y`).
-2. **Role normalization (Hungarian + EM)** — players swap positions over time, so anchors are **not** averaged by jersey id. Instead, on each frame the `k` outfield players are centered on their own centroid and matched to `k` persistent role slots via the Hungarian algorithm (`solveAssignment`, $O(k^3)$ with potentials). An EM loop iterates assign → re-average until the slot templates converge. This follows Bialkowski et al. (2014) and makes a slot's average position stable regardless of who occupied it.
-3. **Line detection + labelling** — the role anchors' attacking-axis coordinates are clustered into 3 or 4 bands by 1-D k-means (`detectLines`). The split is chosen by preferring a recognized formation from `KNOWN_FORMATIONS` and otherwise requiring a minimum band separation. The label is the per-line counts joined with `-` (`labelFormation`); `confidence` blends band separation with template recognition.
+1. **Normalize direction & filter phase** — dead-ball frames (`isFrameDead`) are excluded first. When `formationPhaseMode` is `'auto'`, `'in_possession'`, or `'out_of_possession'`, frames are annotated with `detectAttackingTeam` and filtered per team (`'auto'` resolves the active attacking team around the playhead via majority vote, pairing the attacking side's `IP` shape with the defending side's `OOP` shape; datasets without ball/possession attributes fall back cleanly to `'all'`). `detectAttackingTeam` trusts the provider's possession value first (`home`/`away`, TRACAB's `H`/`A`, or `0`/`1`) and only guesses from the players nearest the ball when there is none. Each team is rotated so it attacks `+x` (away mirrored `x → -x, y → -y`).
+2. **Scale-normalized Role EM (Bialkowski et al., 2014; Shaw & Glickman, 2019)** — on each frame the `k` outfield players are centered on their centroid and normalized by longitudinal/lateral spread $(\sigma_x, \sigma_y)$ so compact low blocks and stretched presses align in a common dimensionless space. Templates are seeded from the medoid-spread frame and refined via Hungarian assignment (`solveAssignment`, $O(k^3)$) + anisotropic diagonal-covariance EM.
+3. **2D canonical template matching (Bauer et al., 2023)** — for 9–10 outfield players, the learned 2D role anchors are standardized and matched against `FORMATION_TEMPLATES` (20 symmetric canonical shapes spanning back-4, back-3/5, diamond, low-block, and modern `3-2-5` / `3-2-4-1` / `2-3-5` build-up structures, including every formation in the built-in Tactical Phases layout) via the 2-Wasserstein distance (`matchFormationTemplates`). Each role inherits its line assignment directly from the best 2D template; 9-man red-card shapes pad one zero-cost dummy row to derive exact reduced labels (e.g. `4-4-1`). Non-standard sizes (`k < 9`) fall back to 1-D CKmeans (`detectLines` + `adjustAsymmetricFullbacks`). Confidence blends template fit, within-role stability, and runner-up margin, and is scaled down when less than 3 s of play contributed. The 0.85 distance limit is deliberately loose: on real matches a tighter one rejected real shapes, and the 1-D labels that replaced them were no better.
+4. **Temporal hysteresis** — `FormationStabilizerState` tracks confirmed labels per `${side}:${phase}` so `IP` and `OOP` maintain independent stability without delaying turnovers. Marginal boundary challengers must lead for 1.5 s of data time (two recomputes during playback; recomputing at one playhead position never changes the label), whereas decisive structural shifts ($\Delta W_2 \ge 0.085$) and timeline seeks ($|\Delta t| > 8\text{ s}$) switch immediately.
 
-#### Live, per-frame lines
+#### Live, per-frame lines & role anchors
 
-The detected shape is **static** (a learned average), but the drawn lines track the players in real time. Each animation frame, `assignPlayersToLines(anchors, players, side)` matches the current outfield players to the learned role slots (the same translation-invariant Hungarian match) and returns a **line index per player**. The canvas groups the live player pixel positions by line and draws a dashed polyline through each group. So the lines connect real players and deform as they move, while the line _structure_ stays the one detected for the current phase.
+The detected shape is a window average, while the drawn lines track players in real time. Each animation frame, `assignPlayersToLines(anchors, players, side)` matches the current outfield players to the learned role slots in scale-normalized 2D space and returns a **line index per player**. Multi-player lines draw a dashed polyline ordered across pitch width. Enabling `showFormationAnchors` in the Formation settings popover additionally renders translucent rings at the window-averaged 2D role positions.
 
-#### Sliding window + throttled recompute
+#### Sliding window, possession phases & offline MP4 export
 
-A whole-match average is unrealistic — formations change by phase. So:
-
-- `recomputeFormation()` windows the frames to a span **centered on the playhead** of width `formationWindowSec` (default `20` → ±10 s; `0` = whole dataset), then calls `computeFormation`.
-- The canvas RAF loop triggers a recompute when the playhead has moved more than ~2 s since the last one (also fires on scrubs), deferred via `setTimeout(…, 0)` so the heavy solve never blocks a paint.
-- Windowed recomputes run lighter (`maxSamples: 200, maxIterations: 6`); whole-match analysis uses higher quality (`400 / 8`).
+- `recomputeFormation(videoTime?)` windows frames around the active time (`formationWindowSec` presets: `10` / `20` / `30` / `60` s, default `20` → ±10 s), expanding within the resident window when an `IP`/`OOP` phase slice holds less than 3 s of play, whatever the frame rate. It clears the result when the window at the playhead has not loaded or no frames surround it, so a seek never shows, or makes the incumbent of, a shape from elsewhere in the match.
+- Live playback triggers an async `setTimeout(…, 0)` recompute when the playhead moves more than ~2 s, and `PitchCanvas`'s paused fast-path guard watches `formationResult` + `showFormationAnchors` so paused seeks and popover edits repaint immediately.
+- Offline MP4 animation export (`overrideTime !== undefined`) detects synchronously every 2 s of exported clip time through `createExportFormation`. Each export has its own result, hysteresis and throttle and calls the store's `detectFormationAt`, which does not change `formationResult`. A live recompute during an export therefore cannot alter the clip, and exporting the same clip twice gives the same labels. `restoreLiveFrame` ends the export.
 
 #### Dead-ball handling
 
