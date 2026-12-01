@@ -61,11 +61,18 @@ Hover your mouse over the Pitch Panel to reveal toggle buttons in the top-left c
 
 - Detects each team's **tactical formation** (e.g., 4-3-3, 4-4-2, 4-2-3-1) from the tracking data and draws the **formation lines** connecting the outfield players (goalkeepers excluded).
 - **Follows the players in real time:** the lines connect the actual live player positions and deform as the play develops — they are not a fixed template laid over the pitch.
-- **Adapts to the phase of play:** the formation is re-detected over a sliding window centered on the current playhead (±10 seconds by default), so a team will read as a defensive shape (e.g., 5-4-1) while defending and a higher shape (e.g., 3-4-3) while attacking. The result updates automatically as you play or scrub the video.
-- **Labels above the pitch:** each team's formation and a **confidence percentage** (how cleanly the players separate into lines) are shown in the margin above its own half — home on the left, away on the right.
+- **Adapts to the phase of play:** the formation is re-detected over a sliding window centered on the current playhead (±10 seconds by default), and shapes with and without the ball are kept apart, so a team can read as a defensive shape (e.g., 5-4-1) out of possession and a higher shape (e.g., 3-4-3) in possession. The result updates automatically as you play or scrub the video. After a jump, the formation appears once the tracking data there has loaded.
+- **Settings:** turning the overlay on opens its settings. To reopen them later, hover over the button while the overlay is on. They also list each team's current formation.
+  - **Possession Phase:** **Auto** shows each team in the phase it is in at the playhead, **IP** shows both teams in possession, **OOP** shows both out of possession, and **All** ignores possession. If the window holds less than 3 seconds of play in that phase, detection looks further from the playhead. If there is still too little, it uses all play in the window and shows no phase tag.
+  - **Analysis Window:** 10, 20, 30 or 60 seconds in total, centered on the playhead. The default is 20 seconds.
+  - **Show average role slots:** adds dashed rings at each role's average position, with lines joining the roles in the same line.
+- **Uses recorded possession:** the possession in the tracking data comes first. If there is none, it is estimated from the players nearest the ball. If that isn't possible either, possession is ignored.
+- **Steady labels:** a clearly better match changes the label at once. A close alternative must stay ahead for 1.5 seconds of play, so a brief change doesn't make the label flicker.
+- **Labels above the pitch:** each team's formation, its phase (**IP** or **OOP**) when one applies, and a **confidence percentage** are shown in the margin above its own half — home on the left, away on the right. Confidence reflects how well the average positions match a known formation, how steadily players hold their roles and how close the next-best formation is. It is lower when less than 3 seconds of play was available.
 - **Pauses while the ball is out of play:** when the tracking data marks the ball as dead (throw-ins, free kicks, stoppages), the formation overlay **fades out** and detection pauses — players aren't in a tactical shape then. It **fades back in** as the restart approaches. Dead phases are also ignored when averaging the shape, so a long stoppage inside the window doesn't distort the read.
+- **Included in MP4 export:** the formation is re-detected every 2 seconds along the exported clip, independently of the live panel.
 
-> The detection is robust to players swapping positions (e.g., a full-back pushing into midfield): roles are tracked by position slot. During set pieces or when a team is heavily compressed, the formation is inherently ambiguous and the confidence drops accordingly.
+> The label is an automatic estimate, so check it against the video before relying on it. The detection is robust to players swapping positions (e.g., a full-back pushing into midfield): roles are tracked by position slot. During set pieces or when a team is heavily compressed, the formation is inherently ambiguous, so the label may be less reliable.
 
 ### 5. Defensive Marking Network (Shield Icon)
 
@@ -77,6 +84,6 @@ Hover your mouse over the Pitch Panel to reveal toggle buttons in the top-left c
   - **Zonal Marking** — Renders a dashed team-colored circle/halo around the defender representing space responsibility (no line is drawn). Triggered when the defender is structurally goal-side of a nearby attacker but **holds his position** (low displacement) rather than tracking that attacker's movement.
   - **Free/Covering** — No line and no halo. Used when the defender is a spare/covering player — he has **no attacker within marking range** (or is matched to space rather than an opponent).
 - **Set-Piece Crowding Handling**: Compresses the marking distance threshold (by $0.6$) and increases the temporal persistence filter in dense penalty box situations to keep the overlay clean.
-- **Stable attacking/defending sides**: The defending team is read from the possession data and held steady — it only switches after the change is sustained for several frames, so a single contested touch near midfield won't briefly swap which team is highlighted.
+- **Stable attacking/defending sides**: The defending team is read from the possession data, or estimated from the players nearest the ball when there is none, and held steady — it only switches after the change is sustained for several frames, so a single contested touch near midfield won't briefly swap which team is highlighted.
 - **Temporal smoothing**: Uses a 3-frame (or 5-frame if crowded) persistence buffer to prevent visual flickering.
 - **Fades while the ball is out of play**: like the formation overlay, the marking network fades out shortly after the ball goes dead and fades back in as the restart approaches.
