@@ -166,7 +166,7 @@ export function DetailsPanel() {
                 <Label className="text-foreground-subtle text-xs">
                   {t('details.label')}
                 </Label>
-                <div className="font-medium text-foreground">
+                <div className="font-medium text-foreground select-text cursor-text">
                   {annotation.label}
                 </div>
               </div>
@@ -174,7 +174,7 @@ export function DetailsPanel() {
                 <Label className="text-foreground-subtle text-xs">
                   {t('details.subphase')}
                 </Label>
-                <div className="text-foreground">
+                <div className="text-foreground select-text cursor-text">
                   {annotation.subcategory || '-'}
                 </div>
               </div>
@@ -182,7 +182,7 @@ export function DetailsPanel() {
                 <Label className="text-foreground-subtle text-xs">
                   {t('details.startFrame')}
                 </Label>
-                <div className="text-foreground font-mono">
+                <div className="text-foreground font-mono select-text cursor-text">
                   {annotation.startFrame}
                 </div>
               </div>
@@ -190,7 +190,7 @@ export function DetailsPanel() {
                 <Label className="text-foreground-subtle text-xs">
                   {t('details.endFrame')}
                 </Label>
-                <div className="text-foreground font-mono">
+                <div className="text-foreground font-mono select-text cursor-text">
                   {annotation.endFrame ?? '-'}
                 </div>
               </div>

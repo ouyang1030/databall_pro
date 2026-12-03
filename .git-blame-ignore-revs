@@ -1,2 +1,0 @@
-# Pure-move refactors: no behaviour changed, skip when blaming.
-723e08f3a0c5e90b141a8ae9cd77cabbea5c08ff  # split parsers/provider.rs into per-format modules

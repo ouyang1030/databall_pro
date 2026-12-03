@@ -1,4 +1,5 @@
 import { TimelineRetagControl } from './TimelineRetagControl'
+import { TimelineSeekControl } from './TimelineSeekControl'
 import { TimelineOverlapControl } from './TimelineOverlapControl'
 import { TimelineOverlapMarkers } from './TimelineOverlapMarkers'
 import { detectAnnotationOverlaps } from '../utils/detectAnnotationOverlaps'
@@ -350,6 +351,7 @@ export function TimelinePanel() {
           )}
         </span>
         <div className="flex items-center gap-1 min-w-0">
+          <TimelineSeekControl />
           <TimelineRetagControl />
           {projectAnnotations.length > 0 && (
             <TimelineOverlapControl

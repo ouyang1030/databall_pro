@@ -301,24 +301,26 @@ export function ClipPreviewDialog({
               <div className="grid grid-cols-2 gap-x-6 gap-y-2 text-sm">
                 <div className="flex justify-between">
                   <span className="text-foreground-subtle">Category:</span>
-                  <span className="text-foreground">{annotation.category}</span>
+                  <span className="text-foreground select-text cursor-text">
+                    {annotation.category}
+                  </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-foreground-subtle">Subcategory:</span>
-                  <span className="text-foreground">
+                  <span className="text-foreground select-text cursor-text">
                     {annotation.subcategory || '-'}
                   </span>
                 </div>
 
                 <div className="flex justify-between">
                   <span className="text-foreground-subtle">Label:</span>
-                  <span className="text-foreground">
+                  <span className="text-foreground select-text cursor-text">
                     {annotation.label || '-'}
                   </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-foreground-subtle">Duration:</span>
-                  <span className="text-foreground">
+                  <span className="text-foreground select-text cursor-text">
                     {secondsBetween(
                       annotation.startFrame,
                       annotation.endFrame ?? annotation.startFrame
@@ -329,13 +331,13 @@ export function ClipPreviewDialog({
 
                 <div className="flex justify-between">
                   <span className="text-foreground-subtle">Start Frame:</span>
-                  <span className="text-foreground font-mono">
+                  <span className="text-foreground font-mono select-text cursor-text">
                     {annotation.startFrame}
                   </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-foreground-subtle">End Frame:</span>
-                  <span className="text-foreground font-mono">
+                  <span className="text-foreground font-mono select-text cursor-text">
                     {annotation.endFrame ?? '-'}
                   </span>
                 </div>
