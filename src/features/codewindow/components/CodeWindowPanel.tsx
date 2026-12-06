@@ -20,7 +20,10 @@ import {
 } from 'lucide-react'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { Button } from '@/components/ui/button'
-import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
+import {
+  layoutOwnsArrowKeys,
+  useCodeWindowStore,
+} from '@/shared/stores/codeWindowStore'
 import { useProjectStore } from '@/shared/stores/projectStore'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import { useUIStore } from '@/shared/stores/uiStore'
@@ -48,6 +51,16 @@ import {
 
 interface CodeWindowPanelProps {
   embedded?: boolean
+}
+
+/** Arrow-key nudge in Edit mode, in canvas percent. Shift takes the big step. */
+const NUDGE_STEP = 0.25
+const NUDGE_STEP_LARGE = 1
+const NUDGE_DIRECTIONS: Record<string, readonly [number, number]> = {
+  ArrowLeft: [-1, 0],
+  ArrowRight: [1, 0],
+  ArrowUp: [0, -1],
+  ArrowDown: [0, 1],
 }
 
 export function CodeWindowPanel({
@@ -171,6 +184,7 @@ export function CodeWindowPanel({
         ['Delete', 'Backspace', '[', ']'].includes(e.key)
       )
         return
+      if (e.key in NUDGE_DIRECTIONS && layoutOwnsArrowKeys()) return
       switch (e.code) {
         case 'Space':
           e.preventDefault()
@@ -257,6 +271,16 @@ export function CodeWindowPanel({
           e.preventDefault()
           store.deleteSelectedButtons()
         }
+      }
+
+      const nudge = NUDGE_DIRECTIONS[e.key]
+      if (nudge && !isMod && !e.altKey && layoutOwnsArrowKeys()) {
+        e.preventDefault()
+        const step = e.shiftKey ? NUDGE_STEP_LARGE : NUDGE_STEP
+        useCodeWindowStore
+          .getState()
+          .nudgeSelectedButtons(nudge[0] * step, nudge[1] * step, e.repeat)
+        return
       }
 
       if (isMod && e.key === 'c') {

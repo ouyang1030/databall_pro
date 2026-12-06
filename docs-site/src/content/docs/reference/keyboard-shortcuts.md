@@ -34,6 +34,7 @@ playhead snapping, or press **Esc** to cancel the unsaved adjustment.
 | `Cmd+Shift+Z` / `Ctrl+Shift+Z` | Redo a layout edit in Edit mode                                               |
 | `Cmd+C` / `Ctrl+C`             | Copy selected layout items in Edit mode                                       |
 | `Cmd+V` / `Ctrl+V`             | Paste copied layout items in Edit mode                                        |
+| `←` `→` `↑` `↓`                | Nudge selected layout items in Edit mode (`Shift`: bigger step)               |
 
 In Edit mode, annotation tag keys, timeline deletion and frame-edit keys are
 suspended even if a timeline label remains selected. Return to Use mode to

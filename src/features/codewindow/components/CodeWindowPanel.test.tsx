@@ -39,6 +39,7 @@ const {
     duplicateShortcuts: [],
     shortcuts: {},
     deleteSelectedButtons: vi.fn(),
+    nudgeSelectedButtons: vi.fn(),
   }
   const projectState = {
     currentProject: {
@@ -106,7 +107,12 @@ vi.mock('./ButtonPropertiesPanel', () => ({
 vi.mock('@/shared/stores/codeWindowStore', () => {
   const fn: any = (selector: any) => selector(codeWindowState)
   fn.getState = () => codeWindowState
-  return { useCodeWindowStore: fn }
+  return {
+    useCodeWindowStore: fn,
+    layoutOwnsArrowKeys: () =>
+      codeWindowState.isEditMode &&
+      codeWindowState.selectedButtonIds.length > 0,
+  }
 })
 
 vi.mock('@/shared/stores/projectStore', () => {
@@ -394,5 +400,52 @@ describe('CodeWindowPanel edit mode alignments', () => {
     render(<CodeWindowPanel />)
     fireEvent.keyDown(window, { key: 'Backspace' })
     expect(codeWindowState.deleteSelectedButtons).toHaveBeenCalledTimes(1)
+  })
+  it.each([
+    ['ArrowLeft', {}, -0.25, 0],
+    ['ArrowRight', {}, 0.25, 0],
+    ['ArrowUp', {}, 0, -0.25],
+    ['ArrowDown', {}, 0, 0.25],
+    ['ArrowRight', { shiftKey: true }, 1, 0],
+    ['ArrowUp', { shiftKey: true }, 0, -1],
+  ])(
+    'nudges the selection on %s %o instead of stepping frames',
+    (key, modifier, dx, dy) => {
+      render(<CodeWindowPanel />)
+      fireEvent.keyDown(window, { key, code: key, ...modifier })
+      expect(codeWindowState.nudgeSelectedButtons).toHaveBeenCalledWith(
+        dx,
+        dy,
+        false
+      )
+      expect(mockEmitStepFrame).not.toHaveBeenCalled()
+    }
+  )
+
+  it('folds a held arrow key into the previous nudge', () => {
+    render(<CodeWindowPanel />)
+    fireEvent.keyDown(window, { key: 'ArrowDown', repeat: true })
+    expect(codeWindowState.nudgeSelectedButtons).toHaveBeenCalledWith(
+      0,
+      0.25,
+      true
+    )
+  })
+
+  it.each([{ metaKey: true }, { ctrlKey: true }, { altKey: true }])(
+    'leaves arrows held with %o alone',
+    modifier => {
+      render(<CodeWindowPanel />)
+      fireEvent.keyDown(window, { key: 'ArrowRight', ...modifier })
+      expect(codeWindowState.nudgeSelectedButtons).not.toHaveBeenCalled()
+    }
+  )
+
+  it('keeps stepping frames in Edit mode when nothing is selected', () => {
+    codeWindowState.selectedButtonIds = []
+    render(<CodeWindowPanel />)
+    fireEvent.keyDown(window, { key: 'ArrowRight', code: 'ArrowRight' })
+    expect(codeWindowState.nudgeSelectedButtons).not.toHaveBeenCalled()
+    expect(mockEmitStepFrame).toHaveBeenCalledWith('forward')
   })
 })

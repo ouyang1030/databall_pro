@@ -33,14 +33,14 @@ describe('TACTICAL_PHASES_LAYOUT', () => {
     const defendingCount = buttons.filter(
       b => b.category === 'Defending'
     ).length
-    const attackingTransCount = buttons.filter(
-      b => b.category === 'Attacking Transition'
+    const offensiveTransCount = buttons.filter(
+      b => b.category === 'Offensive Transition'
     ).length
 
     expect(attackingCount).toBe(21) // Build Up (1+4+2) + Progression (1+4+2) + Creation (1+4+2)
     expect(defensiveTransCount).toBe(14) // Counterpressing (1+4+2) + Delay & Recovery (1+4+2)
     expect(defendingCount).toBe(21) // Low Block (1+4+2) + Mid Block (1+4+2) + High Block (1+4+2)
-    expect(attackingTransCount).toBe(14) // Counterattack (1+4+2) + Delayed Attack (1+4+2)
+    expect(offensiveTransCount).toBe(14) // Counterattack (1+4+2) + Delayed Attack (1+4+2)
   })
 
   it('contains the correct subphases (2nd Level)', () => {
@@ -66,20 +66,20 @@ describe('TACTICAL_PHASES_LAYOUT', () => {
     expect(findByLabel('Mid Block', 'Defending', 'Mid Block')).toBeDefined()
     expect(findByLabel('High Block', 'Defending', 'High Block')).toBeDefined()
 
-    // Attacking Transition Subphases
+    // Offensive Transition Subphases
     expect(
-      findByLabel('Counterattack', 'Attacking Transition', 'Counterattack')
+      findByLabel('Counterattack', 'Offensive Transition', 'Counterattack')
     ).toBeDefined()
     expect(
-      findByLabel('Delayed Attack', 'Attacking Transition', 'Delayed Attack')
+      findByLabel('Delayed Attack', 'Offensive Transition', 'Delayed Attack')
     ).toBeDefined()
   })
 
   it.each([
     ['Counterpressing', 'Defensive Transition'],
     ['Delay and recovery', 'Defensive Transition'],
-    ['Counterattack', 'Attacking Transition'],
-    ['Delayed Attack', 'Attacking Transition'],
+    ['Counterattack', 'Offensive Transition'],
+    ['Delayed Attack', 'Offensive Transition'],
   ])('assigns every %s header and tag to %s', (subcategory, category) => {
     const phaseButtons = buttons.filter(b => b.subcategory === subcategory)
     expect(phaseButtons).toHaveLength(7)
@@ -99,8 +99,8 @@ describe('TACTICAL_PHASES_LAYOUT', () => {
       { category: 'Defending', subcategory: 'Low Block' },
       { category: 'Defending', subcategory: 'Mid Block' },
       { category: 'Defending', subcategory: 'High Block' },
-      { category: 'Attacking Transition', subcategory: 'Counterattack' },
-      { category: 'Attacking Transition', subcategory: 'Delayed Attack' },
+      { category: 'Offensive Transition', subcategory: 'Counterattack' },
+      { category: 'Offensive Transition', subcategory: 'Delayed Attack' },
     ]
 
     for (const sub of subphases) {
@@ -124,10 +124,10 @@ describe('TACTICAL_PHASES_LAYOUT', () => {
     expect(findByLabel('4-4-2', 'Defending', 'Mid Block')).toBeDefined()
     expect(findByLabel('4-3-3', 'Defending', 'High Block')).toBeDefined()
     expect(
-      findByLabel('2-4-4', 'Attacking Transition', 'Counterattack')
+      findByLabel('2-4-4', 'Offensive Transition', 'Counterattack')
     ).toBeDefined()
     expect(
-      findByLabel('2-3-5', 'Attacking Transition', 'Delayed Attack')
+      findByLabel('2-3-5', 'Offensive Transition', 'Delayed Attack')
     ).toBeDefined()
   })
 

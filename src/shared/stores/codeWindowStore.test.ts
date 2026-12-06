@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { useCodeWindowStore } from './codeWindowStore'
+import { layoutOwnsArrowKeys, useCodeWindowStore } from './codeWindowStore'
 import type { CodeButton, CodeWindowLayout } from '@/lib/bindings'
 import { commands } from '@/lib/bindings'
 import { useProjectStore } from './projectStore'
@@ -387,6 +387,115 @@ describe('codeWindowStore history', () => {
 
     useCodeWindowStore.getState().undo()
     expect(useCodeWindowStore.getState().shortcuts.q).toBeDefined()
+  })
+})
+
+describe('codeWindowStore arrow-key nudge', () => {
+  beforeEach(() => {
+    useCodeWindowStore.getState().reset()
+  })
+
+  const positions = () =>
+    useCodeWindowStore
+      .getState()
+      .layout?.buttons.map(b => [b.id, b.x, b.y] as const)
+
+  it('moves every selected button by the same step and leaves the rest', () => {
+    seed(
+      layoutWith(
+        makeButton('a', { x: 10, y: 10 }),
+        makeButton('b', { x: 30, y: 40 }),
+        makeButton('c', { x: 50, y: 50 })
+      )
+    )
+    useCodeWindowStore.setState({ selectedButtonIds: ['a', 'b'] })
+
+    useCodeWindowStore.getState().nudgeSelectedButtons(0.25, -1)
+
+    expect(positions()).toEqual([
+      ['a', 10.25, 9],
+      ['b', 30.25, 39],
+      ['c', 50, 50],
+    ])
+    expect(useCodeWindowStore.getState().isDirty).toBe(true)
+  })
+
+  it('stops the selection as one block at the canvas edge', () => {
+    seed(
+      layoutWith(
+        makeButton('a', { x: 0.5, y: 20 }),
+        makeButton('b', { x: 20, y: 20 })
+      )
+    )
+    useCodeWindowStore.setState({ selectedButtonIds: ['a', 'b'] })
+
+    useCodeWindowStore.getState().nudgeSelectedButtons(-1, 0)
+
+    // `a` reaches 0; `b` moves the same 0.5 so the gap between them holds.
+    expect(positions()).toEqual([
+      ['a', 0, 20],
+      ['b', 19.5, 20],
+    ])
+  })
+
+  it('records nothing when the selection is already against the edge', () => {
+    seed(layoutWith(makeButton('a', { x: 90, width: 10 })))
+    useCodeWindowStore.setState({ selectedButtonIds: ['a'] })
+
+    useCodeWindowStore.getState().nudgeSelectedButtons(1, 0)
+
+    expect(positions()).toEqual([['a', 90, 10]])
+    expect(useCodeWindowStore.getState().past).toHaveLength(0)
+    expect(useCodeWindowStore.getState().isDirty).toBe(false)
+  })
+
+  it('does nothing without a selection', () => {
+    seed(layoutWith(makeButton('a')))
+
+    useCodeWindowStore.getState().nudgeSelectedButtons(1, 1)
+
+    expect(positions()).toEqual([['a', 10, 10]])
+    expect(useCodeWindowStore.getState().past).toHaveLength(0)
+  })
+
+  it('undoes a held arrow key in one step', () => {
+    seed(layoutWith(makeButton('a', { x: 10 })))
+    useCodeWindowStore.setState({ selectedButtonIds: ['a'] })
+    const { nudgeSelectedButtons } = useCodeWindowStore.getState()
+
+    nudgeSelectedButtons(0.25, 0)
+    nudgeSelectedButtons(0.25, 0, true)
+    nudgeSelectedButtons(0.25, 0, true)
+    expect(positions()).toEqual([['a', 10.75, 10]])
+    expect(useCodeWindowStore.getState().past).toHaveLength(1)
+
+    useCodeWindowStore.getState().undo()
+    expect(positions()).toEqual([['a', 10, 10]])
+  })
+
+  it('gives each separate press its own undo step', () => {
+    seed(layoutWith(makeButton('a', { x: 10 })))
+    useCodeWindowStore.setState({ selectedButtonIds: ['a'] })
+
+    useCodeWindowStore.getState().nudgeSelectedButtons(1, 0)
+    useCodeWindowStore.getState().nudgeSelectedButtons(1, 0)
+    useCodeWindowStore.getState().undo()
+
+    expect(positions()).toEqual([['a', 11, 10]])
+  })
+
+  it('owns the arrow keys only in Edit mode with a selection', () => {
+    seed(layoutWith(makeButton('a')))
+    expect(layoutOwnsArrowKeys()).toBe(false)
+
+    useCodeWindowStore.getState().setEditMode(true)
+    expect(layoutOwnsArrowKeys()).toBe(false)
+
+    useCodeWindowStore.getState().selectButton('a')
+    expect(layoutOwnsArrowKeys()).toBe(true)
+
+    useCodeWindowStore.getState().setEditMode(false)
+    expect(layoutOwnsArrowKeys()).toBe(false)
   })
 })
 

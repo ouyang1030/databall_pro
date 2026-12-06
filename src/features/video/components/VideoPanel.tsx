@@ -1,5 +1,8 @@
 import { useAnnotationRetagStore } from '@/shared/stores/annotationRetagStore'
-import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
+import {
+  layoutOwnsArrowKeys,
+  useCodeWindowStore,
+} from '@/shared/stores/codeWindowStore'
 /**
  * VideoPanel Component
  *
@@ -425,10 +428,13 @@ export function VideoPanel() {
           togglePlayPause()
           break
         case 'ArrowRight':
+          // Nudging selected Code Window buttons in Edit mode.
+          if (layoutOwnsArrowKeys()) break
           e.preventDefault()
           stepByFrame(1)
           break
         case 'ArrowLeft':
+          if (layoutOwnsArrowKeys()) break
           e.preventDefault()
           stepByFrame(-1)
           break

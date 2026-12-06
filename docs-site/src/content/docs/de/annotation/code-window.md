@@ -51,7 +51,8 @@ Dient zum Erstellen und Konfigurieren von Schaltflächenlayouts:
   - **Shortcut**: Tastenkürzel (einzelner Buchstabe oder Ziffer)
   - **Size & Position**: Größe und Position der Schaltfläche (prozentual, auflösungsunabhängig)
 - **Schaltflächen löschen/duplizieren**
-- **Schaltflächen per Drag & Drop verschieben**
+- **Schaltflächen per Drag & Drop verschieben** oder auswählen und mit den
+  Pfeiltasten fein verschieben (mit `Shift` in größeren Schritten)
 
 Der untere Teil des Eigenschaftenbereichs, unterhalb von **Label**:
 

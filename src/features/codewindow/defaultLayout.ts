@@ -67,7 +67,7 @@ export const DEFAULT_CODE_WINDOW_LAYOUT: CodeWindowLayout = {
       y: 12,
       width: 18,
       height: 8,
-      category: 'Attacking Transition',
+      category: 'Offensive Transition',
       subcategory: 'Counterattack',
       parentId: null,
       shortcut: 'L',

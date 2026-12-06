@@ -300,6 +300,32 @@ describe('VideoPanel', () => {
       expect(play).not.toHaveBeenCalled()
     })
 
+    it.each(['ArrowLeft', 'ArrowRight'])(
+      'leaves %s to the Code Window while it nudges a selection',
+      async key => {
+        await renderWithSource()
+        act(() => {
+          useCodeWindowStore.setState({
+            isEditMode: true,
+            selectedButtonIds: ['tag'],
+          })
+        })
+        mockPlaybackStore.setCurrentFrame.mockClear()
+
+        const notPrevented = fireEvent.keyDown(document.body, {
+          key,
+          code: key,
+        })
+
+        expect(notPrevented).toBe(true)
+        expect(mockPlaybackStore.setCurrentFrame).not.toHaveBeenCalled()
+
+        act(() => useCodeWindowStore.getState().setEditMode(false))
+        expect(fireEvent.keyDown(document.body, { key, code: key })).toBe(false)
+        expect(mockPlaybackStore.setCurrentFrame).toHaveBeenCalled()
+      }
+    )
+
     it('ignores Space while the command palette owns the keyboard', async () => {
       await renderWithSource()
       act(() => {

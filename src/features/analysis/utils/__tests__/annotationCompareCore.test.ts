@@ -438,7 +438,7 @@ function raterPair() {
     { c: 'Attacking', s: 'Progression', l: '3-4-3' },
     { c: 'Defending', s: 'Mid Block', l: '4-4-2' },
     { c: 'Defending', s: 'Low Block', l: '5-4-1' },
-    { c: 'Attacking Transition', s: 'Counterpressing', l: '4-3-3' },
+    { c: 'Defensive Transition', s: 'Counterpressing', l: '4-3-3' },
   ]
   const A: Span[] = []
   const B: Span[] = []

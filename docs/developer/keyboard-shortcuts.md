@@ -64,6 +64,11 @@ edits, and `useAnnotationShortcuts` skips tagging keys. This applies even when
 no layout item is selected, so a retained timeline selection cannot be changed
 while editing headers or tags. Undo/Redo still routes to the layout history;
 Delete/Backspace in `CodeWindowPanel` removes only selected layout items.
+Arrow keys nudge the selected layout items (0.25%, Shift 1%) while
+`layoutOwnsArrowKeys()` holds — Edit mode with at least one selected item. The
+frame-step handlers in `VideoPanel` and the standalone Code Window check the
+same helper and step frames again once the selection is cleared. A held arrow
+key folds its repeats into the first press, so one Undo reverts the whole move.
 Annotation shortcuts resume in use mode. Read the current mode with
 `useCodeWindowStore.getState()` in each event handler so switching modes takes
 effect immediately and does not depend on listener registration order.

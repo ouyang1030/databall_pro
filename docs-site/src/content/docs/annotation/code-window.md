@@ -48,7 +48,8 @@ Used to create and configure button layouts:
   - **Shortcut**: Keyboard shortcut (single letter or number)
   - **Size & Position**: Button dimensions and position (percentage-based, resolution-independent)
 - **Delete/Duplicate buttons**
-- **Drag to move buttons**
+- **Drag to move buttons**, or select them and use the arrow keys to nudge
+  (hold `Shift` for bigger steps)
 
 The lower part of the properties panel, below **Label**:
 

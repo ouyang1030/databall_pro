@@ -30,6 +30,13 @@ describe('DEFAULT_CODE_WINDOW_LAYOUT', () => {
     expect(corner!.x).toBeLessThan(goal!.x)
   })
 
+  it('assigns Long Ball to Offensive Transition', () => {
+    const longBall = findByLabel('Long Ball')
+    expect(longBall).toBeDefined()
+    expect(longBall!.category).toBe('Offensive Transition')
+    expect(longBall!.subcategory).toBe('Counterattack')
+  })
+
   it('assigns unique ids to every default button', () => {
     const ids = buttons.map(b => b.id)
     expect(new Set(ids).size).toBe(ids.length)

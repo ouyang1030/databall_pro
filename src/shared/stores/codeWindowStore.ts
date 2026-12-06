@@ -101,6 +101,10 @@ interface CodeWindowActions {
   updateButton: (id: string, updates: Partial<CodeButton>) => void
   deleteButton: (id: string) => void
   deleteSelectedButtons: () => void
+  /** Move the selection by (dx, dy) percent as one block, stopping at the
+   *  canvas edge. `continuing` folds the move into the previous undo step, so
+   *  holding an arrow key undoes in one go. */
+  nudgeSelectedButtons: (dx: number, dy: number, continuing?: boolean) => void
   duplicateButton: (id: string) => void
   copySelectedButtons: () => void
   pasteButtons: () => void
@@ -311,6 +315,43 @@ export const useCodeWindowStore = create<CodeWindowState & CodeWindowActions>()(
           isDirty: true,
         })
         get().mapShortcuts()
+      },
+
+      nudgeSelectedButtons: (dx, dy, continuing = false) => {
+        const { layout, selectedButtonIds } = get()
+        if (!layout) return
+        const selected = layout.buttons.filter(b =>
+          selectedButtonIds.includes(b.id)
+        )
+        if (selected.length === 0) return
+
+        // Clamp the block, not each button, so the selection keeps its shape.
+        const clamp = (d: number, low: number, high: number) =>
+          Math.max(Math.min(0, low), Math.min(Math.max(0, high), d))
+        const moveX = clamp(
+          dx,
+          -Math.min(...selected.map(b => b.x)),
+          100 - Math.max(...selected.map(b => b.x + b.width))
+        )
+        const moveY = clamp(
+          dy,
+          -Math.min(...selected.map(b => b.y)),
+          100 - Math.max(...selected.map(b => b.y + b.height))
+        )
+        if (moveX === 0 && moveY === 0) return
+
+        set({
+          ...(continuing ? {} : historyForMutation(get())),
+          layout: {
+            ...layout,
+            buttons: layout.buttons.map(b =>
+              selectedButtonIds.includes(b.id)
+                ? { ...b, x: b.x + moveX, y: b.y + moveY }
+                : b
+            ),
+          },
+          isDirty: true,
+        })
       },
 
       duplicateButton: id => {
@@ -533,3 +574,10 @@ export const useCodeWindowStore = create<CodeWindowState & CodeWindowActions>()(
     { name: 'code-window-store' }
   )
 )
+
+/** Edit mode with a selection: the arrow keys nudge the selected layout items,
+ *  so the frame-step handlers must leave them alone. */
+export function layoutOwnsArrowKeys(): boolean {
+  const { isEditMode, selectedButtonIds } = useCodeWindowStore.getState()
+  return isEditMode && selectedButtonIds.length > 0
+}

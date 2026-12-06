@@ -21,19 +21,20 @@ das Einrasten am Playhead vorübergehend aus; **Esc** verwirft die Anpassung.
 
 ## Code Window
 
-| Tastenkürzel                   | Aktion                                                                           |
-| ------------------------------ | -------------------------------------------------------------------------------- |
-| `Space`                        | Wiedergabe/Pause des Videos im Hauptfenster umschalten                           |
-| `←`                            | Ein Bild im Hauptfenster zurückspringen                                          |
-| `→`                            | Ein Bild im Hauptfenster vorwärtsspringen                                        |
-| Tag-Tastenkürzel               | Annotation im Use-Modus starten/beenden; während einer Änderung einen Tag wählen |
-| `Enter`                        | Tag-Änderung speichern (Hauptfenster oder eigenständiges Fenster)                |
-| `Esc`                          | Tag-Änderung abbrechen (Hauptfenster oder eigenständiges Fenster)                |
-| `Delete` / `Backspace`         | Ausgewählte Layout-Schaltflächen oder Überschriften im Edit-Modus löschen        |
-| `Cmd+Z` / `Ctrl+Z`             | Layout-Änderung im Edit-Modus rückgängig machen                                  |
-| `Cmd+Shift+Z` / `Ctrl+Shift+Z` | Layout-Änderung im Edit-Modus wiederholen                                        |
-| `Cmd+C` / `Ctrl+C`             | Ausgewählte Layout-Elemente im Edit-Modus kopieren                               |
-| `Cmd+V` / `Ctrl+V`             | Kopierte Layout-Elemente im Edit-Modus einfügen                                  |
+| Tastenkürzel                   | Aktion                                                                            |
+| ------------------------------ | --------------------------------------------------------------------------------- |
+| `Space`                        | Wiedergabe/Pause des Videos im Hauptfenster umschalten                            |
+| `←`                            | Ein Bild im Hauptfenster zurückspringen                                           |
+| `→`                            | Ein Bild im Hauptfenster vorwärtsspringen                                         |
+| Tag-Tastenkürzel               | Annotation im Use-Modus starten/beenden; während einer Änderung einen Tag wählen  |
+| `Enter`                        | Tag-Änderung speichern (Hauptfenster oder eigenständiges Fenster)                 |
+| `Esc`                          | Tag-Änderung abbrechen (Hauptfenster oder eigenständiges Fenster)                 |
+| `Delete` / `Backspace`         | Ausgewählte Layout-Schaltflächen oder Überschriften im Edit-Modus löschen         |
+| `Cmd+Z` / `Ctrl+Z`             | Layout-Änderung im Edit-Modus rückgängig machen                                   |
+| `Cmd+Shift+Z` / `Ctrl+Shift+Z` | Layout-Änderung im Edit-Modus wiederholen                                         |
+| `Cmd+C` / `Ctrl+C`             | Ausgewählte Layout-Elemente im Edit-Modus kopieren                                |
+| `Cmd+V` / `Ctrl+V`             | Kopierte Layout-Elemente im Edit-Modus einfügen                                   |
+| `←` `→` `↑` `↓`                | Ausgewählte Layout-Elemente im Edit-Modus verschieben (`Shift`: größere Schritte) |
 
 Im Modus **Bearbeiten (Edit)** sind Annotationskürzel, das Löschen in der
 Zeitleiste und Bildbereichskürzel gesperrt, auch wenn dort ein Label ausgewählt
