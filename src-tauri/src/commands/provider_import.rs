@@ -165,6 +165,7 @@ fn preflight_provider_bundle_blocking(paths: Vec<String>) -> AppResult<ProviderB
     let bundle = detect_provider_bundle(&paths)?;
     let mut preflight = bundle.preflight.clone();
     let metadata = parse_provider_metadata(&bundle)?;
+    preflight.warnings.extend(metadata.warnings.iter().cloned());
     preflight.automatic_identity_matches = metadata
         .identity_links
         .iter()
@@ -294,6 +295,7 @@ fn import_provider_bundle_blocking(
         cancellation.check(&dataset_id)?;
 
         let mut parsed_metadata = parse_provider_metadata(&bundle)?;
+        let metadata_warnings = std::mem::take(&mut parsed_metadata.warnings);
         cancellation.check(&dataset_id)?;
         apply_provider_identity_resolutions(&mut parsed_metadata, &identity_resolutions)?;
         project_db.insert_provider_metadata(
@@ -417,6 +419,11 @@ fn import_provider_bundle_blocking(
                         ));
                     }
                 }
+                ProviderBundleKind::Fifa => {
+                    synchronization_warnings.extend(
+                        project_db.synchronize_fifa_events_by_latency(&project.id, &dataset_id)?,
+                    );
+                }
                 ProviderBundleKind::CanonicalCsv => {}
             }
         }
@@ -457,6 +464,7 @@ fn import_provider_bundle_blocking(
         );
         cancellation.prepare_activation(&dataset_id)?;
         let mut warnings = bundle.preflight.warnings.clone();
+        warnings.extend(metadata_warnings);
         warnings.extend(synchronization_warnings);
         if tracking_stats.ball_frames == 0 {
             warnings.push("Provider tracking contains no usable ball positions".to_string());

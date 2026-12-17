@@ -8,6 +8,7 @@
 //! - [`canonical_csv`] — databallpy-shaped wide CSV (tracking and events in one file)
 //! - [`tracab`] — Opta F24/F7 events + TRACAB tracking
 //! - [`tgv`] — Opta Match XML + TGV tracking
+//! - [`fifa`] — FIFA EFI event JSON Lines, metadata JSON and zipped tracking
 //!
 //! and in three shared ones: [`detect`] (what did the user actually give us),
 //! [`identity`] (matching players across two feeds), [`geometry`] (which way
@@ -21,6 +22,7 @@
 mod archive;
 mod canonical_csv;
 mod detect;
+mod fifa;
 mod geometry;
 mod identity;
 mod tgv;
@@ -128,6 +130,7 @@ pub struct DetectedProviderBundle {
     pub tracab_tracking: Option<PathBuf>,
     pub match_xml: Option<PathBuf>,
     pub tgv_tracking: Option<PathBuf>,
+    pub fifa: Option<fifa::FifaFiles>,
     pub preflight: ProviderBundlePreflight,
 }
 
@@ -146,6 +149,9 @@ pub struct ParsedProviderMetadata {
     pub roster: Vec<ProviderRosterEntry>,
     pub identity_links: Vec<ProviderIdentityLink>,
     pub transforms: Vec<ProviderCoordinateTransform>,
+    /// What the adapter found suspect but imported anyway; shown before the
+    /// import and listed in its diagnostics.
+    pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Default)]
@@ -228,6 +234,7 @@ pub fn parse_provider_metadata(
         ProviderBundleKind::OptaMatchTgv10 | ProviderBundleKind::OptaMatchTgv25 => {
             tgv::parse_metadata(bundle)
         }
+        ProviderBundleKind::Fifa => fifa::parse_metadata(bundle),
     }
 }
 
@@ -238,6 +245,7 @@ pub fn parse_provider_events(bundle: &DetectedProviderBundle) -> AppResult<Parse
         ProviderBundleKind::OptaMatchTgv10 | ProviderBundleKind::OptaMatchTgv25 => {
             tgv::parse_events(bundle)
         }
+        ProviderBundleKind::Fifa => fifa::parse_events(bundle),
     }
 }
 
@@ -290,6 +298,7 @@ where
         ProviderBundleKind::OptaMatchTgv10 | ProviderBundleKind::OptaMatchTgv25 => {
             stream_tgv(bundle, append_batch)
         }
+        ProviderBundleKind::Fifa => fifa::stream_tracking(bundle, append_batch),
     }
 }
 

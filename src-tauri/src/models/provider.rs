@@ -39,6 +39,9 @@ pub enum ProviderBundleKind {
     OptaF24Tracab25,
     OptaMatchTgv10,
     OptaMatchTgv25,
+    // FIFA event JSON Lines, match metadata JSON and a zip of 50 Hz
+    // `.enriched` tracking documents.
+    Fifa,
 }
 
 impl ProviderBundleKind {
@@ -48,6 +51,7 @@ impl ProviderBundleKind {
             Self::OptaF24Tracab25 => "opta_f24_tracab_25",
             Self::OptaMatchTgv10 => "opta_match_tgv_10",
             Self::OptaMatchTgv25 => "opta_match_tgv_25",
+            Self::Fifa => "fifa",
         }
     }
 
@@ -57,6 +61,7 @@ impl ProviderBundleKind {
             "opta_f24_tracab_25" => Some(Self::OptaF24Tracab25),
             "opta_match_tgv_10" => Some(Self::OptaMatchTgv10),
             "opta_match_tgv_25" => Some(Self::OptaMatchTgv25),
+            "fifa" => Some(Self::Fifa),
             _ => None,
         }
     }
@@ -69,6 +74,7 @@ impl ProviderBundleKind {
             Self::CanonicalCsv => "csv",
             Self::OptaF24Tracab25 => "tracab",
             Self::OptaMatchTgv10 | Self::OptaMatchTgv25 => "opta",
+            Self::Fifa => "fifa",
         }
     }
 }
@@ -85,6 +91,19 @@ pub enum CanonicalEventType {
     Reception,
     Recovery,
     Clearance,
+    // Extended types first delivered by FIFA data. None of them overlaps an
+    // older type, so adding them changed no stored value.
+    Block,
+    Duel,
+    Foul,
+    Offside,
+    FreeKick,
+    Corner,
+    GoalKick,
+    KickOff,
+    Save,
+    Pressure,
+    Offer,
 }
 
 impl CanonicalEventType {
@@ -99,6 +118,17 @@ impl CanonicalEventType {
             Self::Reception => "reception",
             Self::Recovery => "recovery",
             Self::Clearance => "clearance",
+            Self::Block => "block",
+            Self::Duel => "duel",
+            Self::Foul => "foul",
+            Self::Offside => "offside",
+            Self::FreeKick => "free_kick",
+            Self::Corner => "corner",
+            Self::GoalKick => "goal_kick",
+            Self::KickOff => "kick_off",
+            Self::Save => "save",
+            Self::Pressure => "pressure",
+            Self::Offer => "offer",
         }
     }
 
@@ -482,6 +512,16 @@ mod tests {
         assert_eq!(
             ProviderBundleKind::OptaMatchTgv25.tracking_source_name(),
             "opta"
+        );
+        assert_eq!(ProviderBundleKind::Fifa.tracking_source_name(), "fifa");
+    }
+
+    #[test]
+    fn the_fifa_kind_round_trips_through_its_stored_name() {
+        assert_eq!(ProviderBundleKind::Fifa.as_str(), "fifa");
+        assert_eq!(
+            ProviderBundleKind::parse_kind("fifa"),
+            Some(ProviderBundleKind::Fifa)
         );
     }
 }

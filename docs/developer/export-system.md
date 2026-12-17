@@ -18,6 +18,7 @@ offered only when the dataset carries canonical events
 | CSV import                       | Fused Data; Annotations Only             |
 | F24/F7 + TRACAB                  | Fused Data; Event Data; Annotations Only |
 | Match XML + TGV (10 Hz or 25 Hz) | Fused Data; Event Data; Annotations Only |
+| FIFA EFI                         | Fused Data; Event Data; Annotations Only |
 
 **Fused Data** contains tracking frames with matched annotations and, for
 native provider datasets, the provider events synchronized to each frame.
@@ -96,8 +97,8 @@ playback resumes when it was active before export.
 
 ## Provider Data Conversion
 
-What differs between an F24/F7 + TRACAB file and a Match XML + TGV file is
-tabulated in [provider-bundles.md](./provider-bundles.md#exported-files).
+What differs between the files of the three native formats is tabulated in
+[provider-bundles.md](./provider-bundles.md#exported-files).
 
 **Rust projection/serializers:** `src-tauri/src/provider_export.rs`
 
@@ -130,14 +131,15 @@ exports. It never reads video AI rows.
 
 - one row per raw provider event, including unmapped events;
 - `databallpy_event` contains only the five pinned compatible types;
-- `databallpro_event` contains the extended nine-type vocabulary;
+- `databallpro_event` contains the extended vocabulary of twenty types (see
+  [provider-bundles.md](./provider-bundles.md#events));
 - nullable canonical actors, outcome, coordinates and synchronization;
 - `event_id` is the row's identity: the raw event's ordinal, and the number a
   linked row is listed by in `databallpro_event_ids` of the tracking and Fused
   Data files;
 - `opponent_id`, `receiver_id` and, as the final column, `facets_json` exist
-  only in a Match XML + TGV dataset's file — that adapter is the only one that
-  fills them, so an F24/TRACAB file does not carry three empty columns;
+  only in a Match XML + TGV or FIFA dataset's file — the adapters that fill
+  them — so an F24/TRACAB file does not carry three empty columns;
 - `minutes`/`seconds` are the match clock (`period_start_minutes`: the second
   half starts at 45:00, extra time at 90:00 and 105:00), as F24 and DataBallPy
   count them, not the period-relative time the tables store;
@@ -145,7 +147,7 @@ exports. It never reads video AI rows.
   (`tracking_frame` = `canonical_frame_id`).
 
 `datetime` in the tracking projection is RFC 3339 with its offset for a source
-whose clock is UTC (F24/F7 + TRACAB). Match XML + TGV stamps frames with the
+whose clock is UTC (F24/F7 + TRACAB, FIFA EFI). Match XML + TGV stamps frames with the
 local kick-off time and restarts the second half on the nominal hour, with no
 time zone anywhere in the bundle, so its `datetime` is written without an
 offset and the manifest says `"datetime_reference": "provider_local_clock"`.

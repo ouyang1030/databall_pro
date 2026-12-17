@@ -3,32 +3,52 @@
 //! A directory is expanded and only a complete set of files becomes a bundle.
 //! The Match XML is recognised by content (UTF-16 text with the `Match` and
 //! `Events` elements); the TGV, F24, F7 and TRACAB files are picked by file
-//! name, and the bundle is then cross-checked by match id and cadence. The
-//! preflight summary the dialog shows is assembled here too, so the user
-//! confirms against what was really recognised.
+//! name, the FIFA files by content (`fifa::detect_fifa`), and the bundle is
+//! then cross-checked by match id and cadence. The preflight summary the
+//! dialog shows is assembled here too, so the user confirms against what was
+//! really recognised.
 
 use super::*;
 
-pub(super) fn expand_paths(paths: &[PathBuf]) -> AppResult<Vec<PathBuf>> {
+/// The files a selection names: each selected file and each selected
+/// folder's own files, then — with `with_subfolders` — the files of those
+/// folders' immediate subfolders. Hidden entries are skipped. The folders'
+/// own files come first, so a name-picked file is taken from the folder
+/// before its subfolders.
+pub(super) fn expand_paths(paths: &[PathBuf], with_subfolders: bool) -> AppResult<Vec<PathBuf>> {
+    let is_hidden = |entry: &fs::DirEntry| entry.file_name().to_string_lossy().starts_with('.');
     let mut files = BTreeSet::new();
+    let mut nested = BTreeSet::new();
     for path in paths {
         if path.is_dir() {
             for entry in fs::read_dir(path)? {
                 let entry = entry?;
-                if entry.file_type()?.is_file() && entry.file_name() != ".DS_Store" {
+                if is_hidden(&entry) {
+                    continue;
+                }
+                let file_type = entry.file_type()?;
+                if file_type.is_file() {
                     files.insert(entry.path());
+                } else if with_subfolders && file_type.is_dir() {
+                    for inner in fs::read_dir(entry.path())? {
+                        let inner = inner?;
+                        if !is_hidden(&inner) && inner.file_type()?.is_file() {
+                            nested.insert(inner.path());
+                        }
+                    }
                 }
             }
         } else if path.is_file() {
             files.insert(path.clone());
         }
     }
-    if files.is_empty() {
+    nested.retain(|path| !files.contains(path));
+    if files.is_empty() && nested.is_empty() {
         return Err(AppError::InvalidFormat(
             "No provider files were found in the selection".to_string(),
         ));
     }
-    Ok(files.into_iter().collect())
+    Ok(files.into_iter().chain(nested).collect())
 }
 
 pub(super) fn file_prefix(path: &Path, limit: usize) -> AppResult<Vec<u8>> {
@@ -40,6 +60,14 @@ pub(super) fn file_prefix(path: &Path, limit: usize) -> AppResult<Vec<u8>> {
 }
 
 pub(super) fn is_utf16_match_xml(path: &Path) -> bool {
+    // A match video can begin with bytes that look like UTF-16, and the check
+    // below then reads the whole file.
+    if !path
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("xml"))
+    {
+        return false;
+    }
     let Ok(bytes) = file_prefix(path, 4096) else {
         return false;
     };
@@ -84,8 +112,21 @@ pub(super) fn summarize_files(files: &[PathBuf]) -> AppResult<Vec<ProviderFileSu
         .collect()
 }
 
+/// The bundle a selection holds. It is first read as given: the selected
+/// files and each selected folder's own files. Only when that is no bundle are
+/// the folders' subfolders searched as well — a FIFA delivery keeps its three
+/// files in separate subfolders — so a selection that was a bundle keeps
+/// exactly its bundle.
 pub fn detect_provider_bundle(paths: &[PathBuf]) -> AppResult<DetectedProviderBundle> {
-    let files = expand_paths(paths)?;
+    match expand_paths(paths, false).and_then(|files| detect_in_files(&files)) {
+        Err(AppError::InvalidFormat(_)) if paths.iter().any(|path| path.is_dir()) => {
+            detect_in_files(&expand_paths(paths, true)?)
+        }
+        result => result,
+    }
+}
+
+fn detect_in_files(files: &[PathBuf]) -> AppResult<DetectedProviderBundle> {
     let csvs = files
         .iter()
         .filter(|path| {
@@ -100,7 +141,7 @@ pub fn detect_provider_bundle(paths: &[PathBuf]) -> AppResult<DetectedProviderBu
         let probe = crate::parsers::csv::probe_csv_preflight(&csv);
         return Ok(DetectedProviderBundle {
             kind: ProviderBundleKind::CanonicalCsv,
-            files: files.clone(),
+            files: files.to_vec(),
             csv: Some(csv.clone()),
             f24: None,
             f7: None,
@@ -108,6 +149,7 @@ pub fn detect_provider_bundle(paths: &[PathBuf]) -> AppResult<DetectedProviderBu
             tracab_tracking: None,
             match_xml: None,
             tgv_tracking: None,
+            fifa: None,
             preflight: ProviderBundlePreflight {
                 kind: ProviderBundleKind::CanonicalCsv,
                 match_id: None,
@@ -173,6 +215,7 @@ pub fn detect_provider_bundle(paths: &[PathBuf]) -> AppResult<DetectedProviderBu
             tracab_tracking: None,
             match_xml: Some(match_xml),
             tgv_tracking: Some(tgv_tracking),
+            fifa: None,
             preflight: ProviderBundlePreflight {
                 kind: cadence.kind,
                 match_id: metadata.match_id,
@@ -243,6 +286,7 @@ pub fn detect_provider_bundle(paths: &[PathBuf]) -> AppResult<DetectedProviderBu
             tracab_tracking: Some(tracab_tracking),
             match_xml: None,
             tgv_tracking: None,
+            fifa: None,
             preflight: ProviderBundlePreflight {
                 kind: ProviderBundleKind::OptaF24Tracab25,
                 match_id: metadata.match_id,
@@ -257,6 +301,10 @@ pub fn detect_provider_bundle(paths: &[PathBuf]) -> AppResult<DetectedProviderBu
                 csv_source_hint: None,
             },
         });
+    }
+
+    if let Some(bundle) = fifa::detect_fifa(files)? {
+        return Ok(bundle);
     }
 
     Err(AppError::InvalidFormat(

@@ -467,6 +467,10 @@ fn sync_benchmark_bundle() {
             ProviderBundleKind::OptaF24Tracab25 => db
                 .synchronize_f24_tracab_events_needleman_wunsch("project", "dataset")
                 .expect("DataBallPy links"),
+            ProviderBundleKind::Fifa => {
+                db.synchronize_fifa_events_by_latency("project", "dataset")
+                    .expect("latency links");
+            }
             ProviderBundleKind::CanonicalCsv => {}
         }
         eprintln!(

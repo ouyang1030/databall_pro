@@ -1222,7 +1222,7 @@ export type ProviderAnalysisEvent = {
 eventId: string; eventType: string; frameId: number | null; timestamp: number; x: number; y: number; teamId: string | null; teamSide: string | null; playerId: string | null }
 export type ProviderAnalysisPlayer = { playerId: string; teamId: string; side: string; name: string | null; jersey: number | null }
 export type ProviderAnalysisTeam = { teamId: string; side: string; name: string | null }
-export type ProviderBundleKind = "canonical_csv" | "opta_f24_tracab_25" | "opta_match_tgv_10" | "opta_match_tgv_25"
+export type ProviderBundleKind = "canonical_csv" | "opta_f24_tracab_25" | "opta_match_tgv_10" | "opta_match_tgv_25" | "fifa"
 export type ProviderBundlePreflight = { kind: ProviderBundleKind; matchId: string | null; homeTeam: string | null; awayTeam: string | null; matchDate: string | null; frameRate: number; files: ProviderFileSummary[]; warnings: string[]; automaticIdentityMatches: number; identityCandidates: ProviderIdentityCandidate[]; 
 /**
  * When `kind` is `CanonicalCsv`, an optional hint describing the CSV's

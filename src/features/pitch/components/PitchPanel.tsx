@@ -87,7 +87,8 @@ import {
 
 type DragState = 'idle' | 'accept' | 'reject'
 
-const PROVIDER_EXTENSIONS = new Set(['csv', 'xml', 'dat', 'txt'])
+// `json` and `zip` carry FIFA events, metadata and tracking.
+const PROVIDER_EXTENSIONS = new Set(['csv', 'xml', 'dat', 'txt', 'json', 'zip'])
 
 function isProviderPath(p: string) {
   const leaf = fileNameFromPath(p)
@@ -410,7 +411,7 @@ export function PitchPanel() {
       filters: [
         {
           name: t('pitch.import.providerFiles'),
-          extensions: ['csv', 'xml', 'dat', 'txt'],
+          extensions: [...PROVIDER_EXTENSIONS],
         },
       ],
       title: t('pitch.import.selectFolder'),

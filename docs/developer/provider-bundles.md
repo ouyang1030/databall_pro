@@ -1,7 +1,8 @@
 # Provider Bundles
 
-How the two native provider formats — Opta F24/F7 + TRACAB and Match XML +
-TGV — are recognised, normalized, synchronized and exported, side by side.
+How the three native provider formats — Opta F24/F7 + TRACAB, Match XML +
+TGV and FIFA EFI — are recognised, normalized, synchronized and exported, side
+by side.
 
 Storage, the import dialog and Pitch behaviour are in
 [tracking-data.md](./tracking-data.md); file layout, the conversion contract
@@ -11,23 +12,23 @@ no adapter of its own; it is not covered here.
 
 ## At a Glance
 
-|                              | F24/F7 + TRACAB                                                       | Match XML + TGV                             |
-| ---------------------------- | --------------------------------------------------------------------- | ------------------------------------------- |
-| `ProviderBundleKind`         | `opta_f24_tracab_25`                                                  | `opta_match_tgv_10`, `opta_match_tgv_25`    |
-| Adapter                      | `parsers/provider/tracab.rs`                                          | `parsers/provider/tgv.rs`                   |
-| Files                        | F24 events, F7 roster, TRACAB metadata (all XML), TRACAB `.dat`       | Match XML (UTF-16), TGV `.txt`              |
-| Cadence                      | 25 Hz, declared in the TRACAB metadata                                | 10 or 25 Hz, measured from the file         |
-| Player ids                   | two id spaces that have to be linked                                  | one id space                                |
-| Event clock                  | `min`/`sec`, whole seconds, logged by hand                            | `Time`, milliseconds within the period      |
-| Wall clock                   | a UTC instant                                                         | local kick-off time, nominal                |
-| Canonical event types        | pass, shot, own_goal, dribble, tackle, recovery, clearance            | those seven plus carry and reception        |
-| Event-to-frame link          | sequence alignment, then a trajectory step for clearance and recovery | nearest frame on the shared period clock    |
-| Size of `sync_offset_ms`     | seconds                                                               | at most half a frame                        |
-| Columns only this feed fills | —                                                                     | `opponent_id`, `receiver_id`, `facets_json` |
+|                          | F24/F7 + TRACAB                                                       | Match XML + TGV                             | FIFA EFI                                                          |
+| ------------------------ | --------------------------------------------------------------------- | ------------------------------------------- | ----------------------------------------------------------------- |
+| `ProviderBundleKind`     | `opta_f24_tracab_25`                                                  | `opta_match_tgv_10`, `opta_match_tgv_25`    | `fifa`                                                            |
+| Adapter                  | `parsers/provider/tracab.rs`                                          | `parsers/provider/tgv.rs`                   | `parsers/provider/fifa.rs`                                        |
+| Files                    | F24 events, F7 roster, TRACAB metadata (all XML), TRACAB `.dat`       | Match XML (UTF-16), TGV `.txt`              | event JSON Lines, metadata JSON, a zip of `.enriched` documents   |
+| Cadence                  | 25 Hz, declared in the TRACAB metadata                                | 10 or 25 Hz, measured from the file         | 50 Hz; each frame timed by the feed's millisecond clock           |
+| Player ids               | two id spaces that have to be linked                                  | one id space                                | one id space                                                      |
+| Event clock              | `min`/`sec`, whole seconds, logged by hand                            | `Time`, milliseconds within the period      | milliseconds, stamped about a second late                         |
+| Wall clock               | a UTC instant                                                         | local kick-off time, nominal                | a UTC instant                                                     |
+| Canonical event types    | pass, shot, own_goal, dribble, tackle, recovery, clearance            | those seven plus carry and reception        | those nine but own_goal, plus eleven more (see [Events](#events)) |
+| Event-to-frame link      | sequence alignment, then a trajectory step for clearance and recovery | nearest frame on the shared period clock    | nearest frame after a latency measured per period                 |
+| Size of `sync_offset_ms` | seconds                                                               | at most half a frame                        | the latency, about −1 s                                           |
+| Event detail columns     | not written                                                           | `opponent_id`, `receiver_id`, `facets_json` | `opponent_id`, `receiver_id`, `facets_json`                       |
 
 ## One Pipeline
 
-Both formats run through `import_provider_bundle_blocking`
+All three formats run through `import_provider_bundle_blocking`
 (`src-tauri/src/commands/provider_import.rs`). The adapter decides what each
 stage reads; the order, cancellation points and atomic activation are shared.
 
@@ -47,19 +48,31 @@ stage reads; the order, cancellation points and atomic activation are shared.
 
 ## Recognising a Bundle
 
-A directory is expanded to its files; a lone `.csv` is a canonical CSV. Otherwise
-Match XML + TGV is tried first, then the four-file F24 set.
+A directory is expanded to its files, hidden ones skipped; a lone `.csv` is a
+canonical CSV. Otherwise Match XML + TGV is tried first, then the four-file F24
+set, then the three FIFA files. When the selection as given is no bundle, the
+files of each selected folder's immediate subfolders join it and detection
+runs once more: a FIFA delivery keeps its three files in separate subfolders,
+beside a video and other material. A selection that was a bundle on its own
+stays exactly that bundle.
 
-| File            | Recognised by                                                  |
-| --------------- | -------------------------------------------------------------- |
-| Match XML       | content: UTF-16 text that contains `<Match ` and `<Events`     |
-| TGV tracking    | file name contains `tgv` and ends in `.txt` (case-insensitive) |
-| F24 events      | file name contains `f24` and ends in `.xml`                    |
-| F7 roster       | file name contains `f7` and ends in `.xml`                     |
-| TRACAB metadata | file name contains `metadata` and ends in `.xml`               |
-| TRACAB tracking | file name ends in `.dat`                                       |
+| File            | Recognised by                                                                                                  |
+| --------------- | -------------------------------------------------------------------------------------------------------------- |
+| Match XML       | content: UTF-16 text that contains `<Match ` and `<Events`                                                     |
+| TGV tracking    | file name contains `tgv` and ends in `.txt` (case-insensitive)                                                 |
+| F24 events      | file name contains `f24` and ends in `.xml`                                                                    |
+| F7 roster       | file name contains `f7` and ends in `.xml`                                                                     |
+| TRACAB metadata | file name contains `metadata` and ends in `.xml`                                                               |
+| TRACAB tracking | file name ends in `.dat`                                                                                       |
+| FIFA events     | content: a `.json` file whose first line is an object with `match_run_time_in_ms`, `event_type` and `category` |
+| FIFA metadata   | content: a `.json` object of at most 8 MB with `match_id`, `home_team_players` and `away_team_players`         |
+| FIFA tracking   | a `.zip` that holds `.enriched` documents                                                                      |
 
-Only the Match XML is recognised by content. A TGV file the provider named
+The Match XML probe reads only `.xml` files: it reads a whole file once its
+first 4 KB look like UTF-16, and a delivery's match video can look like that.
+
+The Match XML and the FIFA files are recognised by content, the rest by name. A
+TGV file the provider named
 `SOCCER_GAME_OPT_10FPS$<id>.txt` is the same format and is still not picked up
 until `tgv` is in its name. This is a known limit the project owner chose to
 keep; do not describe detection as content-based.
@@ -72,7 +85,9 @@ A bundle is rejected, with nothing written, when:
 - a TGV file name says `10fps` or `25fps` and the measured cadence says the
   other;
 - the TGV cadence is anything but 100 ms or 40 ms, or the epoch and the period
-  clock do not advance by the same amount.
+  clock do not advance by the same amount;
+- the FIFA events, metadata and tracking name different matches, one of them
+  is missing (the message names it), or the selection holds two of one.
 
 ## Players and Teams
 
@@ -106,17 +121,22 @@ unlinked player's events lose that evidence.
 There is no review step. The TGV team code also marks goalkeepers (`0`/`1` home
 and away outfield, `3`/`4` their goalkeepers).
 
+**FIFA EFI has one id space too.** `from_player_id` and `to_player_id` on
+events, `player_id` in the metadata rosters and `playerId` in the tracking are
+the same ids. A tracked `Goalkeeper` is a goalkeeper; shirt numbers come from
+the metadata roster. The referee and the assistants are not imported.
+
 ## Clocks
 
-|                             | F24/F7 + TRACAB                                                            | Match XML + TGV                                                      |
-| --------------------------- | -------------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| Event time in the period    | (`min` − the period's start minute) × 60 + `sec`                           | the `Time` attribute, already milliseconds in the period             |
-| Frame time in the period    | (frame − the period's start frame) ÷ frame rate                            | the period clock written on each line                                |
-| Periods                     | `iStartFrame`/`iEndFrame` in the TRACAB metadata                           | the period id written on each line                                   |
-| Frames outside every period | kept as period `0` (warm-up, half-time); excluded from QC and alignment    | does not arise: every line names its period                          |
-| `provider_frame_id`         | the TRACAB frame number, which counts frames since local midnight          | the epoch in milliseconds                                            |
-| `absolute_timestamp_ms`     | local midnight (F24 `game_date_local` and its offset) + frame ÷ frame rate | the epoch as written                                                 |
-| What that wall clock is     | a real instant                                                             | the local kick-off time; the second half starts exactly 60 min later |
+|                             | F24/F7 + TRACAB                                                            | Match XML + TGV                                                      | FIFA EFI                                                          |
+| --------------------------- | -------------------------------------------------------------------------- | -------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| Event time in the period    | (`min` − the period's start minute) × 60 + `sec`                           | the `Time` attribute, already milliseconds in the period             | `match_run_time_in_ms` − the period's start                       |
+| Frame time in the period    | (frame − the period's start frame) ÷ frame rate                            | the period clock written on each line                                | the clock `t` − the period's start                                |
+| Periods                     | `iStartFrame`/`iEndFrame` in the TRACAB metadata                           | the period id written on each line                                   | each sample's `halfId`; it starts at its segment's `startTimeUTC` |
+| Frames outside every period | kept as period `0` (warm-up, half-time); excluded from QC and alignment    | does not arise: every line names its period                          | does not arise: every sample names its period                     |
+| `provider_frame_id`         | the TRACAB frame number, which counts frames since local midnight          | the epoch in milliseconds                                            | the clock `t` in milliseconds                                     |
+| `absolute_timestamp_ms`     | local midnight (F24 `game_date_local` and its offset) + frame ÷ frame rate | the epoch as written                                                 | the document's `frameTimeUtc` + `t` − its first `t`               |
+| What that wall clock is     | a real instant                                                             | the local kick-off time; the second half starts exactly 60 min later | a real instant                                                    |
 
 The TGV epoch places a frame within the match and does not say when it
 happened. Its exported `datetime` therefore carries no offset and the manifest
@@ -124,7 +144,14 @@ says `"datetime_reference": "provider_local_clock"`. One video offset cannot
 span both halves of a TGV match for the same reason (see
 [tracking-data.md](./tracking-data.md#converted-provider-datasets)).
 
-The exported event `minutes`/`seconds` are the match clock for both feeds: the
+FIFA's `frameCount` is no frame identity: within a period it repeats and jumps
+while `t` advances 19–21 ms a sample. Frames are ordered and identified by
+`t`, and the zip's documents, kept in name order, are read in `frameTimeUtc`
+order. The metadata `kickoff_utc` is no clock either — in the sample delivery
+it lies 160 s before the first frame — and its `phase_start` only cross-checks
+the segment start, with a warning beyond 2 s.
+
+The exported event `minutes`/`seconds` are the match clock for every feed: the
 period time plus `period_start_minutes` (45 for the second half, then 90, 105,
 120).
 
@@ -141,15 +168,24 @@ attacking left to right in every period
 | TGV players and ball          | metres from a corner (`0..length`, `0..width`)         | minus half the pitch, mirrored per period                      |
 | Match XML `LocationX/Y`       | centimetres from the centre                            | ÷ 100, mirrored per period                                     |
 | Match XML `FieldLength/Width` | centimetres when above 1,000, otherwise metres         | to metres; `105 × 68` when absent                              |
+| FIFA players and ball         | centimetres from a corner                              | ÷ 100, minus half a `105 × 68` m pitch, mirrored per period    |
+| FIFA event locations          | fractions of the pitch from a corner                   | × 105 and × 68, centred, mirrored per period                   |
 
 The Match XML mixes units: pitch size and event locations in centimetres, TGV
 positions in metres. Reading the pitch size as metres inflates every tracking
 coordinate a hundredfold.
 
+The FIFA feed states no pitch size, and its event locations are fractions of
+one: `105 × 68` m is recorded as a fallback, and another size would move every
+event by metres. A FIFA take-on's `x`/`y` is where it ends; its start is
+`x_location_start`/`y_location_start`. The `*_mirrored` fields are not read.
+
 Which way a period is played is read from the tracking itself: the sign of the
 home team's mean `x` at the period's first frame, provided it is at least 5 m
 from the centre. Without that evidence even-numbered periods are assumed
-mirrored. Which rule decided is recorded per period in
+mirrored. For FIFA the team's `playDirection` decides when the positions do
+not, and is otherwise only checked: a disagreement is a warning. Which rule
+decided is recorded per period in
 `provider_coordinate_transforms`; see
 [Attacking-direction normalization](./tracking-data.md#attacking-direction-normalization).
 An F24 own goal is additionally placed at the goal of the team it is credited
@@ -157,49 +193,68 @@ to: negative `x` for the home team, positive for the away team.
 
 ## Frames and Gaps
 
-Both feeds keep their native cadence and are never resampled. A frame missing
+Every feed keeps its native cadence and is never resampled. A frame missing
 inside a period becomes an explicit `is_gap_fill` frame with no players and no
 ball, so the timeline stays contiguous and nothing is invented. More than
 30,000 consecutive missing frames reject the import: the frame counter itself
 cannot be trusted. A TGV step that is not a whole multiple of the cadence is a
-rejection, not a gap.
+rejection, not a gap. A FIFA step above 30 ms within a period is a gap, filled
+every 20 ms; a step back on the clock is a rejection.
 
 ## Events
 
 Every source event is stored unchanged in `provider_raw_events` and has a row
 in the event file. Only these are mapped to a canonical type:
 
-| Canonical   | F24 `type_id`                             | Match XML `EventName`                          |
-| ----------- | ----------------------------------------- | ---------------------------------------------- |
-| `pass`      | 1, 2                                      | `Pass`, `Cross`, `Pass assist`                 |
-| `shot`      | 13, 14, 15, 16                            | `Shot on target`, `Shot not on target`, `Goal` |
-| `own_goal`  | 16 with qualifier 28, or 280 = `OWN_GOAL` | `Own Goal`                                     |
-| `dribble`   | 3                                         | `Running with ball` that has a `DuelType`      |
-| `tackle`    | 7                                         | `Tackle`                                       |
-| `carry`     | —                                         | `Running with ball` without a `DuelType`       |
-| `reception` | —                                         | `Reception`                                    |
-| `recovery`  | 8, 49                                     | `Interception`, `Ball recovery`                |
-| `clearance` | 12                                        | `Clearance`, `Clearance uncontrolled`          |
+| Canonical                                      | F24 `type_id`                             | Match XML `EventName`                          | FIFA `event`                                                                                                  |
+| ---------------------------------------------- | ----------------------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `pass`                                         | 1, 2                                      | `Pass`, `Cross`, `Pass assist`                 | `pass`, `cross` (subtype `cross`), `throwin` (`throw_in`)                                                     |
+| `shot`                                         | 13, 14, 15, 16                            | `Shot on target`, `Shot not on target`, `Goal` | `attempt_at_goal`                                                                                             |
+| `own_goal`                                     | 16 with qualifier 28, or 280 = `OWN_GOAL` | `Own Goal`                                     | —                                                                                                             |
+| `dribble`                                      | 3                                         | `Running with ball` that has a `DuelType`      | `ball_progression` with style `take_on_*`                                                                     |
+| `tackle`                                       | 7                                         | `Tackle`                                       | `tackle`                                                                                                      |
+| `carry`                                        | —                                         | `Running with ball` without a `DuelType`       | `ball_progression` with style `step_in_*`                                                                     |
+| `reception`                                    | —                                         | `Reception`                                    | `reception`                                                                                                   |
+| `recovery`                                     | 8, 49                                     | `Interception`, `Ball recovery`                | `interception` (`interception`)                                                                               |
+| `clearance`                                    | 12                                        | `Clearance`, `Clearance uncontrolled`          | `clearance`                                                                                                   |
+| `block`                                        | —                                         | —                                              | `block`                                                                                                       |
+| `duel`                                         | —                                         | —                                              | `aerial_duel`, `duel`, `physical_duel`, `take_on_against` (subtype `aerial`, `ground`, `physical`, `take_on`) |
+| `foul`                                         | —                                         | —                                              | `foul_against`: the fouler; the fouled player is the opponent                                                 |
+| `offside`                                      | —                                         | —                                              | `offside`                                                                                                     |
+| `free_kick`, `corner`, `goal_kick`, `kick_off` | —                                         | —                                              | `freekick`, `corner`, `goalkick`, `kickoff`: the restart; its delivery is a separate event                    |
+| `save`                                         | —                                         | —                                              | `goal_prevention`                                                                                             |
+| `pressure`                                     | —                                         | —                                              | `pressing`, `pushing_on` (subtype the same)                                                                   |
+| `offer`                                        | —                                         | —                                              | `offer`                                                                                                       |
 
 The first five are the `databallpy-0.7.3` profile and fill `databallpy_event`;
-all nine fill `databallpro_event`.
+all twenty fill `databallpro_event`. A FIFA `ball_progression` of another
+style, and the FIFA names the table leaves out — `possession_outcome`,
+`foul_for`, `goal`, `throw`, the referee's and the period events among them —
+stay raw and are listed as unmapped.
 
-| Field                  | F24                    | Match XML                                                                                                       |
-| ---------------------- | ---------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `is_successful`, pass  | `outcome="1"`          | `Blocked="True"` fails; `Pass assist`, or a team-mate's `Reception` next and within 8 s, succeeds; else unknown |
-| `is_successful`, shot  | true only for a goal   | true only for `Goal`                                                                                            |
-| `is_successful`, other | `outcome="1"`          | unknown                                                                                                         |
-| `end_x`, `end_y`       | qualifiers 140 and 141 | the location of the reception that settled the pass                                                             |
-| `receiver_id`          | not in the feed        | the player of that reception                                                                                    |
-| `opponent_id`          | not extracted          | `IdActor2`                                                                                                      |
-| `facets_json`          | empty                  | `DuelType`, `DuelInitiative`, `DuelWinner`, `BodyPart`, `PhaseType`, `StartOfPlay`, `AssistType`, `Blocked`     |
+| Field                  | F24                    | Match XML                                                                                                       | FIFA                                                        |
+| ---------------------- | ---------------------- | --------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| `is_successful`, pass  | `outcome="1"`          | `Blocked="True"` fails; `Pass assist`, or a team-mate's `Reception` next and within 8 s, succeeds; else unknown | `outcome`, below                                            |
+| `is_successful`, shot  | true only for a goal   | true only for `Goal`                                                                                            | true when the team's `goal` follows within 5 s              |
+| `is_successful`, other | `outcome="1"`          | unknown                                                                                                         | `outcome`, below                                            |
+| `end_x`, `end_y`       | qualifiers 140 and 141 | the location of the reception that settled the pass                                                             | `x_location_end`, `y_location_end`                          |
+| `receiver_id`          | not in the feed        | the player of that reception                                                                                    | `to_player_id` of a pass                                    |
+| `opponent_id`          | not extracted          | `IdActor2`                                                                                                      | of a foul: the other team's `foul_for` player within 1 s    |
+| `facets_json`          | empty                  | `DuelType`, `DuelInitiative`, `DuelWinner`, `BodyPart`, `PhaseType`, `StartOfPlay`, `AssistType`, `Blocked`     | every non-null field but ids, clocks, locations and `event` |
+
+A FIFA `outcome` is stated from the actor's team's side. `possession_complete`,
+`teammate_reception`, `possession_won`, `possession_out_of_play_won`,
+`possession_retained`, `opposition_beaten` and `complete` succeed;
+`possession_incomplete`, `possession_out_of_play_lost`, `possession_lost`,
+`opposition_retained`, `defensive_intervention` and `incomplete` fail; an
+interrupted, missing or other outcome is unknown.
 
 `provenance_json` on each canonical row says which fields were provided and
 which were derived.
 
 ## Quality Gate
 
-The same `databallpy-0.7.3-qc-v1` report runs for both feeds after tracking is
+The same `databallpy-0.7.3-qc-v1` report runs for every feed after tracking is
 staged. Its warnings never block anything. Its one hard gate — more than 30
 seconds of live play with fewer than seven players on a side or no usable ball
 — withholds synchronization while the tracking is still activated. The
@@ -208,17 +263,20 @@ thresholds are in
 
 ## Synchronization
 
-|                  | F24/F7 + TRACAB                                                                                | Match XML + TGV                                            |
-| ---------------- | ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| Why this method  | the event clock is whole seconds and hand-logged, so it cannot name a frame                    | both clocks are milliseconds on the same period clock      |
-| Step 1           | `databallpy_nw_stable_v1`: order-preserving alignment of pass, shot, own_goal, dribble, tackle | `tgv_period_clock_direct_100ms` or `_40ms`, every type     |
-| Step 2           | `databallpro_v1`: clearance and recovery from ball and player trajectories                     | —                                                          |
-| A link is        | the frame the alignment chose within the event's batch                                         | the nearest frame of the same period, the earlier on a tie |
-| Left unlinked    | other types; a clearance or recovery whose touch cannot be singled out                         | an event more than half a frame from every frame           |
-| `sync_certainty` | the similarity at the chosen frame (step 1), an alignment score (step 2)                       | `1 − \|offset\| ÷ frame interval`                          |
+|                  | F24/F7 + TRACAB                                                                                | Match XML + TGV                                            | FIFA EFI                                                                                                                                                       |
+| ---------------- | ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Why this method  | the event clock is whole seconds and hand-logged, so it cannot name a frame                    | both clocks are milliseconds on the same period clock      | the event clock is milliseconds but runs a constant latency behind the tracking                                                                                |
+| Step 1           | `databallpy_nw_stable_v1`: order-preserving alignment of pass, shot, own_goal, dribble, tackle | `tgv_period_clock_direct_100ms` or `_40ms`, every type     | `fifa_latency_v1`: per period, the offset (−3…+3 s in 20 ms steps) at which passes and receptions lie nearest their players by median; every type linked at it |
+| Step 2           | `databallpro_v1`: clearance and recovery from ball and player trajectories                     | —                                                          | —                                                                                                                                                              |
+| A link is        | the frame the alignment chose within the event's batch                                         | the nearest frame of the same period, the earlier on a tie | the nearest frame of the same period within 100 ms of the corrected time                                                                                       |
+| Left unlinked    | other types; a clearance or recovery whose touch cannot be singled out                         | an event more than half a frame from every frame           | every event when no period has 50 scored events within a 0.5 m median; a period without its own estimate borrows another's                                     |
+| `sync_certainty` | the similarity at the chosen frame (step 1), an alignment score (step 2)                       | `1 − \|offset\| ÷ frame interval`                          | `1 − min(d, 2 m) ÷ 2 m`, `d` the event location's distance from its player at the frame; empty without both                                                    |
 
-The three methods are separate functions that each write only their own events
-(`db/provider_sync.rs`, `sync/`, `db/provider.rs`). The method stored on an
+The four methods are separate functions that each write only their own events
+(`db/provider_sync.rs`, `sync/`, `db/provider.rs`,
+`db/provider_latency_sync.rs`). The FIFA method logs each period's latency and
+each type's median `d`, and warns for a type above 1 m: in the sample delivery
+only `foul`, whose location is the fouled player's. The method stored on an
 event is the only record of what linked it; the export manifest counts them.
 Kernel, similarity terms and measured accuracy are in
 [tracking-data.md](./tracking-data.md#canonical-event-profiles).
@@ -228,7 +286,8 @@ time. For TGV it is bounded by half a frame. For F24 it is the gap between a
 hand-logged whole-second clock and a 40 ms tracking clock: on the widest of
 three full matches the middle 90 % of passes lie between −2.6 s and +1.6 s. It
 is a screening value — a link several seconds out deserves a look — and not an
-error measure.
+error measure. For FIFA it is the latency: −1,040 ms in both periods of the
+sample delivery.
 
 ## Exported Files
 
@@ -236,21 +295,21 @@ The projection, the CSV/JSON contract and publication are in
 [Provider Data Conversion](./export-system.md#provider-data-conversion). What
 differs by feed:
 
-|                                    | F24/F7 + TRACAB          | Match XML + TGV          |
-| ---------------------------------- | ------------------------ | ------------------------ |
-| tracking `frame`                   | TRACAB frame number      | epoch in milliseconds    |
-| tracking `datetime`                | RFC 3339 with its offset | no offset                |
-| event `original_annotation_id`     | the F24 event `id`       | `<period>-<row ordinal>` |
-| event `event_type_id`              | the F24 `type_id`        | empty                    |
-| event `opponent_id`, `receiver_id` | not written              | written                  |
-| event `facets_json` (last column)  | not written              | written                  |
-| manifest `datetime_reference`      | `utc`                    | `provider_local_clock`   |
-| manifest `synchronization_methods` | two entries              | one entry                |
+|                                    | F24/F7 + TRACAB          | Match XML + TGV          | FIFA EFI            |
+| ---------------------------------- | ------------------------ | ------------------------ | ------------------- |
+| tracking `frame`                   | TRACAB frame number      | epoch in milliseconds    | the clock `t`       |
+| tracking `datetime`                | RFC 3339 with its offset | no offset                | RFC 3339 in UTC     |
+| event `original_annotation_id`     | the F24 event `id`       | `<period>-<row ordinal>` | the FIFA `event_id` |
+| event `event_type_id`              | the F24 `type_id`        | empty                    | empty               |
+| event `opponent_id`, `receiver_id` | not written              | written                  | written             |
+| event `facets_json` (last column)  | not written              | written                  | written             |
+| manifest `datetime_reference`      | `utc`                    | `provider_local_clock`   | `utc`               |
+| manifest `synchronization_methods` | two entries              | one entry                | one entry           |
 
-The three TGV-only columns are decided by the dataset's adapter
-(`is_match_tgv` in `provider_export.rs`, from its `ProviderBundleKind`), not by
-whether a row has a value, so the columns of a file depend only on where the
-data came from.
+These three columns are decided by the dataset's adapter
+(`has_event_detail_columns` in `provider_export.rs`, from its
+`ProviderBundleKind`), not by whether a row has a value, so the columns of a
+file depend only on where the data came from.
 
 `event_id` — the raw event's ordinal — is the one event identity, in
 `provider_events` and in every exported file. The event file writes
@@ -293,9 +352,12 @@ DBP_IMPORT_BUNDLE=<bundle dir> DBP_IMPORT_PROJECT=<empty dir> \
 ```
 
 `verify_import_f24_tracab.py` and `verify_import_tgv.py` in
-`openspec/changes/add-trajectory-event-sync/reference/` then re-parse the
-source files with code that shares nothing with the application and compare
-the database and the three exported files against them.
+`openspec/changes/add-trajectory-event-sync/reference/`, and
+`verify_import_fifa.py` in `openspec/changes/add-fifa-efi-bundle-import/reference/`,
+then re-parse the source files with code that shares nothing with the
+application and compare the database and the three exported files against
+them. The FIFA one prints counts and rounded aggregates only, because that
+data is licensed to stay on the user's machine.
 
 ## Common Mistakes
 
@@ -307,6 +369,10 @@ the database and the three exported files against them.
   between two clocks.
 - ❌ Running the sequence alignment on TGV, or the clock link on F24. ✅ Each
   method depends on what its feed's event clock can and cannot say.
+- ❌ Identifying a FIFA frame by `frameCount`, or reading the zip's documents
+  in name order. ✅ The clock `t` identifies and orders the frames.
+- ❌ Linking FIFA events on their own clock. ✅ It stamps events about a second
+  late; the latency is measured per period.
 - ❌ Looking for a `canonical_event_id`, or building ids like `event-12`. ✅
   There is one identity, the integer `event_id`, in the database and in the
   files alike.

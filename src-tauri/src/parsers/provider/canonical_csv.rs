@@ -140,6 +140,17 @@ fn canonical_csv_event_type(raw_type: &str) -> Option<CanonicalEventType> {
         "reception" => Some(CanonicalEventType::Reception),
         "recovery" => Some(CanonicalEventType::Recovery),
         "clearance" => Some(CanonicalEventType::Clearance),
+        "block" => Some(CanonicalEventType::Block),
+        "duel" => Some(CanonicalEventType::Duel),
+        "foul" => Some(CanonicalEventType::Foul),
+        "offside" => Some(CanonicalEventType::Offside),
+        "free_kick" => Some(CanonicalEventType::FreeKick),
+        "corner" => Some(CanonicalEventType::Corner),
+        "goal_kick" => Some(CanonicalEventType::GoalKick),
+        "kick_off" => Some(CanonicalEventType::KickOff),
+        "save" => Some(CanonicalEventType::Save),
+        "pressure" => Some(CanonicalEventType::Pressure),
+        "offer" => Some(CanonicalEventType::Offer),
         _ => None,
     }
 }
@@ -208,6 +219,7 @@ pub(super) fn parse_metadata(bundle: &DetectedProviderBundle) -> AppResult<Parse
         roster: Vec::new(),
         identity_links: Vec::new(),
         transforms: Vec::new(),
+        warnings: Vec::new(),
     })
 }
 
@@ -452,6 +464,41 @@ mod tests {
         })
         .expect("stream tracking");
         periods
+    }
+
+    #[test]
+    fn every_canonical_type_name_reads_back_as_its_own_type() {
+        // An exported dataset of any adapter must import again with the same
+        // types, the ones FIFA data added included.
+        for event_type in [
+            CanonicalEventType::Pass,
+            CanonicalEventType::Shot,
+            CanonicalEventType::OwnGoal,
+            CanonicalEventType::Dribble,
+            CanonicalEventType::Tackle,
+            CanonicalEventType::Carry,
+            CanonicalEventType::Reception,
+            CanonicalEventType::Recovery,
+            CanonicalEventType::Clearance,
+            CanonicalEventType::Block,
+            CanonicalEventType::Duel,
+            CanonicalEventType::Foul,
+            CanonicalEventType::Offside,
+            CanonicalEventType::FreeKick,
+            CanonicalEventType::Corner,
+            CanonicalEventType::GoalKick,
+            CanonicalEventType::KickOff,
+            CanonicalEventType::Save,
+            CanonicalEventType::Pressure,
+            CanonicalEventType::Offer,
+        ] {
+            assert_eq!(
+                canonical_csv_event_type(event_type.as_str()),
+                Some(event_type.clone()),
+                "{}",
+                event_type.as_str()
+            );
+        }
     }
 
     #[test]

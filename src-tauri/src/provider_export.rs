@@ -383,18 +383,34 @@ pub(crate) fn has_utc_wall_clock(
     dataset_id: &str,
 ) -> AppResult<bool> {
     Ok(match dataset_kind(conn, project_id, dataset_id)? {
-        Some(ProviderBundleKind::CanonicalCsv | ProviderBundleKind::OptaF24Tracab25) => true,
+        Some(
+            ProviderBundleKind::CanonicalCsv
+            | ProviderBundleKind::OptaF24Tracab25
+            | ProviderBundleKind::Fifa,
+        ) => true,
         Some(ProviderBundleKind::OptaMatchTgv10 | ProviderBundleKind::OptaMatchTgv25) | None => {
             false
         }
     })
 }
 
-fn is_match_tgv(conn: &duckdb::Connection, project_id: &str, dataset_id: &str) -> AppResult<bool> {
-    Ok(matches!(
-        dataset_kind(conn, project_id, dataset_id)?,
-        Some(ProviderBundleKind::OptaMatchTgv10 | ProviderBundleKind::OptaMatchTgv25)
-    ))
+/// Whether a dataset's adapter fills an opponent, a receiver and facets. In
+/// any other dataset's file they would be three empty columns.
+fn has_event_detail_columns(
+    conn: &duckdb::Connection,
+    project_id: &str,
+    dataset_id: &str,
+) -> AppResult<bool> {
+    Ok(match dataset_kind(conn, project_id, dataset_id)? {
+        Some(
+            ProviderBundleKind::OptaMatchTgv10
+            | ProviderBundleKind::OptaMatchTgv25
+            | ProviderBundleKind::Fifa,
+        ) => true,
+        Some(ProviderBundleKind::CanonicalCsv | ProviderBundleKind::OptaF24Tracab25) | None => {
+            false
+        }
+    })
 }
 
 /// The adapter a dataset was imported through; `None` when its stored format
@@ -725,9 +741,7 @@ fn write_provider_events(
     format: SerializationFormat,
 ) -> AppResult<u64> {
     database.with_conn(|conn| {
-        // Only the Match XML adapter fills an opponent, a receiver or facets;
-        // in any other dataset's file they would be three empty columns.
-        let match_tgv = is_match_tgv(conn, project_id, dataset_id)?;
+        let detail_columns = has_event_detail_columns(conn, project_id, dataset_id)?;
         let mut headers = [
             "event_id",
             "databallpy_event",
@@ -752,11 +766,11 @@ fn write_provider_events(
         .into_iter()
         .map(str::to_string)
         .collect::<Vec<_>>();
-        if match_tgv {
+        if detail_columns {
             headers.extend(["opponent_id", "receiver_id"].map(str::to_string));
         }
         headers.extend(["end_x", "end_y", "sync_offset_ms"].map(str::to_string));
-        if match_tgv {
+        if detail_columns {
             headers.push("facets_json".to_string());
         }
         let mut writer = ProjectionWriter::create(output_path, format, &headers)?;
@@ -885,7 +899,7 @@ fn write_provider_events(
                 optional_value(event_type),
                 optional_value(subtype),
             ];
-            if match_tgv {
+            if detail_columns {
                 values.extend([optional_value(opponent_id), optional_value(receiver_id)]);
             }
             values.extend([
@@ -893,7 +907,7 @@ fn write_provider_events(
                 optional_value(end_y),
                 optional_value(sync_offset_ms),
             ]);
-            if match_tgv {
+            if detail_columns {
                 values.push(optional_json(facets_json));
             }
             writer.write_row(&headers, &values)?;
@@ -1328,6 +1342,11 @@ mod tests {
             ProviderBundleKind::OptaMatchTgv10 | ProviderBundleKind::OptaMatchTgv25 => database
                 .synchronize_tgv_events_by_period_clock("project", "dataset")
                 .unwrap(),
+            ProviderBundleKind::Fifa => {
+                database
+                    .synchronize_fifa_events_by_latency("project", "dataset")
+                    .unwrap();
+            }
             ProviderBundleKind::CanonicalCsv => {}
         }
         let output_directory = tempdir().unwrap();
@@ -2210,6 +2229,11 @@ mod tests {
             ProviderBundleKind::OptaMatchTgv10 | ProviderBundleKind::OptaMatchTgv25 => database
                 .synchronize_tgv_events_by_period_clock("project", "dataset")
                 .unwrap(),
+            ProviderBundleKind::Fifa => {
+                database
+                    .synchronize_fifa_events_by_latency("project", "dataset")
+                    .unwrap();
+            }
             ProviderBundleKind::CanonicalCsv => {}
         }
         let directory = tempdir().unwrap();

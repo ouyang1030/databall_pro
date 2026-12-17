@@ -146,7 +146,7 @@ Import/load diagnostics keep units explicit:
 
 ## Native provider import flow
 
-The two native formats are compared stage by stage — recognition, identities,
+The three native formats are compared stage by stage — recognition, identities,
 clocks, coordinates, event mapping, synchronization and exported columns — in
 [provider-bundles.md](./provider-bundles.md). This section and the ones below
 hold the detail behind that comparison.
@@ -214,7 +214,8 @@ exceeds its work budget is left unlinked and named in the import's warnings.
 
 ### Converted provider datasets
 
-Native F24/F7 + TRACAB and Match XML + TGV imports automatically materialize:
+Native F24/F7 + TRACAB, Match XML + TGV and FIFA EFI imports automatically
+materialize:
 
 ```
 <project>/
@@ -254,7 +255,7 @@ exists; `databallpro_event_ids` in the tracking and Fused Data files lists
 those `event_id`s (`12;13`). Provenance stays in `provider_events`;
 the CSV import still reads `gametime_td` from files that have it.
 `opponent_id`, `receiver_id` and `facets_json` are written only for a
-Match XML + TGV dataset, the one adapter that fills them; the F24/TRACAB event
+Match XML + TGV or FIFA dataset, the adapters that fill them; the F24/TRACAB event
 files of three full matches held no value in any of the three. None of this
 renamed the format: it stays `databallpro-export-1` until public release (see
 [provider-bundles.md](./provider-bundles.md#exported-files)).
@@ -425,7 +426,7 @@ Pitch resolves jersey labels separately from the per-frame coordinate read.
 This keeps roster metadata out of the animation-loop payload and avoids adding
 per-frame database or IPC work.
 
-Native F24/F7 + TRACAB and Match XML + TGV datasets use the sanitized
+Native F24/F7 + TRACAB, Match XML + TGV and FIFA EFI datasets use the sanitized
 `provider_players` metadata exposed by `active_provider_analysis_data`.
 Resolution accepts either the stable provider team ID or its normalized
 `Home`/`Away` side together with `playerId`. Native metadata is authoritative:
@@ -623,7 +624,7 @@ review sync when the new CSV uses a different timeline.
 
 After a successful native import, the Data Quality dialog also shows the
 persisted provider diagnostics: raw and canonical event counts, counts by the
-nine canonical types, synchronized-event coverage, ball frames, DataBallPy QC
+canonical type, synchronized-event coverage, ball frames, DataBallPy QC
 gate status, unmapped provider labels, and warnings. These values come from
 the activated dataset rather than being recomputed from the published CSV.
 
