@@ -88,6 +88,10 @@ describe('DataQualityDialog provider diagnostics', () => {
       await screen.findByText('Provider import diagnostics')
     ).toBeInTheDocument()
     expect(screen.getByText('dataset-1', { exact: false })).toBeInTheDocument()
+    // Databallpy-type events do not make a native bundle a databallpy CSV.
+    expect(
+      screen.getByText('Dataset dataset-1 · opta_f24_tracab')
+    ).toBeInTheDocument()
     expect(screen.getByText('foul')).toBeInTheDocument()
     expect(screen.getByText('Ball coverage warning')).toBeInTheDocument()
     expect(

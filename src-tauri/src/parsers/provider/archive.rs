@@ -29,8 +29,41 @@ fn source_name(source: &Path) -> AppResult<String> {
         .into_owned())
 }
 
-fn manifest_file_entry(source: &Path, size_bytes: u64, hash: String) -> AppResult<Value> {
-    let name = source_name(source)?;
+/// The name each source is archived and listed under: its file name, or —
+/// when sources from different folders share one, as a FIFA delivery's
+/// subfolders may — its folder's name and its file name.
+fn archive_names(files: &[PathBuf]) -> AppResult<Vec<String>> {
+    let names = files
+        .iter()
+        .map(|source| source_name(source))
+        .collect::<AppResult<Vec<_>>>()?;
+    let archived = files
+        .iter()
+        .zip(&names)
+        .map(|(source, name)| {
+            if names.iter().filter(|other| *other == name).count() == 1 {
+                return name.clone();
+            }
+            match source.parent().and_then(Path::file_name) {
+                Some(folder) => format!("{}/{name}", folder.to_string_lossy()),
+                None => name.clone(),
+            }
+        })
+        .collect::<Vec<_>>();
+    if archived.iter().collect::<BTreeSet<_>>().len() < archived.len() {
+        return Err(AppError::Validation(
+            "Two provider files share both a file name and a folder name".to_string(),
+        ));
+    }
+    Ok(archived)
+}
+
+fn manifest_file_entry(
+    source: &Path,
+    name: String,
+    size_bytes: u64,
+    hash: String,
+) -> AppResult<Value> {
     let encoding = source_encoding(source)?;
     Ok(json!({
         "name": name,
@@ -48,8 +81,9 @@ pub fn provider_bundle_shape(bundle: &DetectedProviderBundle) -> AppResult<Vec<(
     let mut shape = bundle
         .files
         .iter()
-        .map(|source| -> AppResult<(String, u64)> {
-            Ok((source_name(source)?, fs::metadata(source)?.len()))
+        .zip(archive_names(&bundle.files)?)
+        .map(|(source, name)| -> AppResult<(String, u64)> {
+            Ok((name, fs::metadata(source)?.len()))
         })
         .collect::<AppResult<Vec<_>>>()?;
     shape.sort();
@@ -61,11 +95,11 @@ pub fn provider_bundle_shape(bundle: &DetectedProviderBundle) -> AppResult<Vec<(
 /// existing archive instead of compressing another copy.
 pub fn hash_provider_bundle(bundle: &DetectedProviderBundle) -> AppResult<String> {
     let mut manifest = Vec::with_capacity(bundle.files.len());
-    for source in &bundle.files {
+    for (source, name) in bundle.files.iter().zip(archive_names(&bundle.files)?) {
         let mut source_file = HashingReader::new(File::open(source)?);
         std::io::copy(&mut source_file, &mut std::io::sink())?;
         let (size_bytes, hash) = source_file.finish();
-        manifest.push(manifest_file_entry(source, size_bytes, hash)?);
+        manifest.push(manifest_file_entry(source, name, size_bytes, hash)?);
     }
     Ok(build_manifest_json(bundle.kind, manifest))
 }
@@ -118,20 +152,13 @@ pub fn archive_provider_bundle(
     let mut zip = zip::ZipWriter::new(file);
     let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
     let mut manifest = Vec::with_capacity(bundle.files.len());
-    for source in &bundle.files {
-        let name = source_name(source)?;
-        let encoding = source_encoding(source)?;
+    for (source, name) in bundle.files.iter().zip(archive_names(&bundle.files)?) {
         zip.start_file(&name, options)
             .map_err(|e| AppError::Io(e.to_string()))?;
         let mut source_file = HashingReader::new(File::open(source)?);
         std::io::copy(&mut source_file, &mut zip)?;
         let (size_bytes, hash) = source_file.finish();
-        manifest.push(json!({
-            "name": name,
-            "size_bytes": size_bytes,
-            "sha256": hash,
-            "encoding": encoding,
-        }));
+        manifest.push(manifest_file_entry(source, name, size_bytes, hash)?);
     }
     zip.finish().map_err(|e| AppError::Io(e.to_string()))?;
     Ok(build_manifest_json(bundle.kind, manifest))
@@ -219,6 +246,40 @@ mod tests {
                 .map(|(name, size, _)| (name, size))
                 .collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn sources_that_share_a_file_name_are_archived_under_their_folders() {
+        let directory = tempdir().unwrap();
+        let csv = directory.path().join("tracking.csv");
+        fs::write(&csv, "frame_id,timestamp,player_id,x,y\n").unwrap();
+        let mut bundle = detect_provider_bundle(std::slice::from_ref(&csv)).unwrap();
+        bundle.files = ["events", "metadata"]
+            .into_iter()
+            .map(|folder| {
+                fs::create_dir_all(directory.path().join(folder)).unwrap();
+                let source = directory.path().join(folder).join("match.json");
+                fs::write(&source, folder).unwrap();
+                source
+            })
+            .chain([csv])
+            .collect();
+
+        let archive = directory.path().join("sources.zip");
+        let manifest = archive_provider_bundle(&bundle, &archive).unwrap();
+        assert!(is_valid_zip_archive(&archive, 3));
+        assert_eq!(hash_provider_bundle(&bundle).unwrap(), manifest);
+        let names = provider_bundle_fingerprint(&manifest)
+            .unwrap()
+            .into_iter()
+            .map(|(name, ..)| name)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            names,
+            ["events/match.json", "metadata/match.json", "tracking.csv"]
+        );
+        let shape = provider_bundle_shape(&bundle).unwrap();
+        assert!(shape.iter().map(|(name, _)| name).eq(names.iter()));
     }
 
     #[test]

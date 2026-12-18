@@ -235,7 +235,7 @@ pub(super) fn detect_fifa(files: &[PathBuf]) -> AppResult<Option<DetectedProvide
     if let Some((first_file, first_id)) = named.first() {
         if let Some((file, match_id)) = named.iter().find(|(_, id)| id != first_id) {
             return Err(AppError::Validation(format!(
-                "FIFA {first_file} name match {first_id} but the {file} name match {match_id}"
+                "FIFA files name different matches: the {first_file} {first_id}, the {file} {match_id}"
             )));
         }
     }
@@ -349,10 +349,16 @@ fn probe(path: &Path) -> AppResult<Option<Found>> {
     }
 }
 
+/// Whether a zip member is a tracking document: an `.enriched` file, but not
+/// a hidden one such as the `__MACOSX/…/._x.enriched` copy a macOS re-zip
+/// adds for a file's attributes.
 fn is_tracking_member(archive: &ZipArchive<File>, member: usize) -> bool {
-    archive
-        .name_for_index(member)
-        .is_some_and(|name| name.ends_with(".enriched"))
+    archive.name_for_index(member).is_some_and(|name| {
+        name.ends_with(".enriched")
+            && !name
+                .split('/')
+                .any(|part| part.starts_with('.') || part == "__MACOSX")
+    })
 }
 
 fn without_bom(bytes: &[u8]) -> &[u8] {
@@ -363,13 +369,36 @@ fn zip_error(error: zip::result::ZipError) -> AppError {
     AppError::InvalidFormat(format!("FIFA tracking zip cannot be read: {error}"))
 }
 
-/// An identifier as text, whether the feed wrote a number or a string.
+/// An identifier as text, whether the feed wrote a number or a string. A
+/// whole float, as a float column writes `7` (`7.0`), is the integer's text.
 fn id_text(value: &Value) -> Option<String> {
     match value {
-        Value::Number(number) => Some(number.to_string()),
+        Value::Number(number) => Some(match whole(value) {
+            Some(integer) if number.is_f64() => integer.to_string(),
+            _ => number.to_string(),
+        }),
         Value::String(text) if !text.trim().is_empty() => Some(text.trim().to_string()),
         _ => None,
     }
+}
+
+/// A number the feed may write as an integer, a float or a numeric string.
+fn number(value: &Value) -> Option<f64> {
+    match value {
+        Value::Number(number) => number.as_f64(),
+        Value::String(text) => text.trim().parse().ok(),
+        _ => None,
+    }
+    .filter(|number| number.is_finite())
+}
+
+/// A whole number, however the feed wrote it.
+fn whole(value: &Value) -> Option<i64> {
+    value.as_i64().or_else(|| {
+        number(value)
+            .filter(|number| number.fract() == 0.0 && number.abs() < 9.0e15)
+            .map(|number| number as i64)
+    })
 }
 
 fn fifa_id(id: Option<&FifaId>) -> Option<String> {
@@ -377,11 +406,7 @@ fn fifa_id(id: Option<&FifaId>) -> Option<String> {
 }
 
 fn small_int(value: &Value) -> Option<i32> {
-    match value {
-        Value::Number(number) => number.as_i64().and_then(|value| i32::try_from(value).ok()),
-        Value::String(text) => text.trim().parse().ok(),
-        _ => None,
-    }
+    whole(value).and_then(|value| i32::try_from(value).ok())
 }
 
 fn parse_utc_ms(text: &str) -> Option<i64> {
@@ -523,18 +548,7 @@ fn read_member_head(
         Some(split) => Some(split),
         // Another key order or a larger first sample costs a full parse.
         None => {
-            let mut bytes = Vec::new();
-            archive
-                .by_index(member)
-                .map_err(zip_error)?
-                .read_to_end(&mut bytes)?;
-            let mut document =
-                serde_json::from_slice::<TrackingDocument>(&bytes).map_err(|_| {
-                    AppError::ParseError(format!(
-                        "FIFA tracking document {} is not valid JSON",
-                        member + 1
-                    ))
-                })?;
+            let mut document = read_document(archive, member)?;
             let first = std::mem::take(&mut document.samples)
                 .into_iter()
                 .find(|sample| sample_clock(sample).is_some());
@@ -563,6 +577,21 @@ fn read_member_head(
     }))
 }
 
+/// A whole tracking document.
+fn read_document(archive: &mut ZipArchive<File>, member: usize) -> AppResult<TrackingDocument> {
+    let mut bytes = Vec::new();
+    archive
+        .by_index(member)
+        .map_err(zip_error)?
+        .read_to_end(&mut bytes)?;
+    serde_json::from_slice(&bytes).map_err(|_| {
+        AppError::ParseError(format!(
+            "FIFA tracking document {} is not valid JSON",
+            member + 1
+        ))
+    })
+}
+
 fn read_tracking_index(path: &Path, metadata: &MatchMetadata) -> AppResult<TrackingIndex> {
     let mut archive = ZipArchive::new(File::open(path)?).map_err(zip_error)?;
     let mut members = Vec::new();
@@ -585,30 +614,85 @@ fn read_tracking_index(path: &Path, metadata: &MatchMetadata) -> AppResult<Track
         .flat_map(|head| head.document.segments.iter().flatten())
         .filter_map(|segment| Some((segment.segment?, segment.clone())))
         .collect::<BTreeMap<_, _>>();
-    let mut periods = BTreeMap::new();
-    let mut warnings = Vec::new();
-    for head in &members {
-        if periods.contains_key(&head.period_id) {
+    // Each period's first document, and the first sample of each period that
+    // begins inside a document. That can only be the last document or one
+    // the next of which starts in another period, so only those are read
+    // whole.
+    let mut first_documents = BTreeMap::new();
+    for (position, head) in members.iter().enumerate() {
+        first_documents.entry(head.period_id).or_insert(position);
+    }
+    let mut inside = BTreeMap::<i32, (usize, i64, Sample)>::new();
+    for (position, head) in members.iter().enumerate() {
+        if members
+            .get(position + 1)
+            .is_some_and(|next| next.period_id == head.period_id)
+        {
             continue;
         }
-        let segment = segments.get(&head.period_id);
+        for sample in read_document(&mut archive, head.member)?.samples {
+            match sample_clock(&sample) {
+                Some((t, period_id))
+                    if period_id != head.period_id && !inside.contains_key(&period_id) =>
+                {
+                    inside.insert(period_id, (position, t, sample));
+                }
+                _ => {}
+            }
+        }
+    }
+    let period_ids = first_documents
+        .keys()
+        .chain(inside.keys())
+        .copied()
+        .collect::<BTreeSet<_>>();
+    let mut periods = BTreeMap::new();
+    let mut warnings = Vec::new();
+    for period_id in period_ids {
+        let at_head = first_documents.get(&period_id).map(|position| {
+            let head = &members[*position];
+            (*position, head.first_t, &head.first_sample)
+        });
+        let within = inside
+            .get(&period_id)
+            .map(|(position, t, sample)| (*position, *t, sample));
+        let utc = |(position, t, _): (usize, i64, &Sample)| members[position].clock_zero_utc_ms + t;
+        // The period's first sample: its kick-off, which decides its direction.
+        let opening = match (at_head, within) {
+            (Some(head), Some(inner)) => Some(if utc(inner) < utc(head) { inner } else { head }),
+            (head, inner) => head.or(inner),
+        };
+        let Some((position, first_t, first_sample)) = opening else {
+            continue;
+        };
+        let clock_zero_utc_ms = members[position].clock_zero_utc_ms;
+        let segment = segments.get(&period_id);
         let on_clock = |text: Option<&String>| {
             text.and_then(|text| parse_utc_ms(text))
-                .map(|utc_ms| utc_ms - head.clock_zero_utc_ms)
+                .map(|utc_ms| utc_ms - clock_zero_utc_ms)
         };
         // A segment that starts after the period's first frame would give
         // that frame a negative period time; the frame itself is used then.
         let segment_start = on_clock(segment.and_then(|segment| segment.start_time_utc.as_ref()))
-            .filter(|start| *start <= head.first_t);
-        let (flip, direction_source) =
-            period_direction(head, &metadata.home_team_id, &mut warnings);
+            .filter(|start| *start <= first_t);
+        // The direction a document states is the one of the period it is in.
+        let stated_in = first_documents
+            .get(&period_id)
+            .map(|position| &members[*position].document);
+        let (flip, direction_source) = period_direction(
+            period_id,
+            first_sample,
+            stated_in,
+            &metadata.home_team_id,
+            &mut warnings,
+        );
         periods.insert(
-            head.period_id,
+            period_id,
             PeriodClock {
-                start_t: segment_start.unwrap_or(head.first_t),
+                start_t: segment_start.unwrap_or(first_t),
                 end_t: on_clock(segment.and_then(|segment| segment.end_time_utc.as_ref())),
-                first_frame_t: head.first_t,
-                clock_zero_utc_ms: head.clock_zero_utc_ms,
+                first_frame_t: first_t,
+                clock_zero_utc_ms,
                 from_segment: segment_start.is_some(),
                 flip,
                 direction_source,
@@ -642,15 +726,17 @@ fn read_tracking_index(path: &Path, metadata: &MatchMetadata) -> AppResult<Track
 }
 
 /// Which way a period is played, from the home team's positions in its first
-/// sample, which is the kick-off; the feed's own `playDirection` decides only
-/// when the positions do not, and is otherwise checked against them.
+/// sample, which is the kick-off; the `playDirection` of a document in the
+/// period decides only when the positions do not, and is otherwise checked
+/// against them.
 fn period_direction(
-    head: &MemberHead,
+    period_id: i32,
+    first_sample: &Sample,
+    stated_in: Option<&TrackingDocument>,
     home_team_id: &str,
     warnings: &mut Vec<String>,
 ) -> (bool, &'static str) {
-    let home_x = head
-        .first_sample
+    let home_x = first_sample
         .enriched_model
         .iter()
         .filter(|object| {
@@ -663,10 +749,8 @@ fn period_direction(
         .filter_map(|object| object.x)
         .map(|x_cm| x_cm / 100.0 - PITCH.length_m / 2.0)
         .collect::<Vec<_>>();
-    let stated = head
-        .document
-        .details
-        .as_ref()
+    let stated = stated_in
+        .and_then(|document| document.details.as_ref())
         .and_then(|details| details.team.as_ref())
         .into_iter()
         .flatten()
@@ -680,16 +764,15 @@ fn period_direction(
         (Some(flip), stated) => {
             if stated.is_some_and(|stated| stated != flip) {
                 warnings.push(format!(
-                    "FIFA tracking states the home team's direction in period {} \
-                     against its kick-off positions; the positions decide",
-                    head.period_id
+                    "FIFA tracking states the home team's direction in period {period_id} \
+                     against its kick-off positions; the positions decide"
                 ));
             }
             (flip, direction_inference_provenance(true))
         }
         (None, Some(flip)) => (flip, "fifa_play_direction"),
         (None, None) => (
-            assumed_period_direction_flip(head.period_id),
+            assumed_period_direction_flip(period_id),
             direction_inference_provenance(false),
         ),
     }
@@ -882,7 +965,10 @@ fn field_number(fields: &Map<String, Value>, key: &str) -> Option<f64> {
 }
 
 fn field_time(fields: &Map<String, Value>) -> Option<i64> {
-    fields.get("match_run_time_in_ms").and_then(Value::as_i64)
+    let value = fields.get("match_run_time_in_ms")?;
+    value
+        .as_i64()
+        .or_else(|| number(value).map(|ms| ms.round() as i64))
 }
 
 /// The canonical type of a FIFA `event`, with its subtype.
@@ -983,12 +1069,44 @@ fn build_events(
         })
         .collect::<Vec<_>>();
 
+    // Each goal counts for the last shot its team took within
+    // `GOAL_AFTER_SHOT_MS` before it, so a saved shot followed by a scored
+    // rebound stays unsuccessful.
+    let shots = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, fields))| {
+            matches!(
+                canonical_type(
+                    field_text(fields, "event").unwrap_or_default(),
+                    field_text(fields, "style")
+                ),
+                Some((CanonicalEventType::Shot, _))
+            )
+        })
+        .filter_map(|(index, (_, fields))| {
+            Some((index, field_id(fields, "team_id")?, field_time(fields)?))
+        })
+        .collect::<Vec<_>>();
+    let scoring_shots = goals
+        .iter()
+        .filter_map(|(goal_team, goal_time)| {
+            shots
+                .iter()
+                .filter(|(_, team, time)| {
+                    team == goal_team && (0..=GOAL_AFTER_SHOT_MS).contains(&(goal_time - time))
+                })
+                .max_by_key(|(index, _, time)| (*time, *index))
+                .map(|(index, ..)| *index)
+        })
+        .collect::<HashSet<_>>();
+
     let mut raw = Vec::with_capacity(lines.len());
     let mut canonical = Vec::new();
     let mut unmapped = BTreeSet::new();
     let mut source_ids = HashSet::new();
-    for (ordinal, (payload, fields)) in lines.iter().enumerate() {
-        let ordinal = ordinal as i64;
+    for (index, (payload, fields)) in lines.iter().enumerate() {
+        let ordinal = index as i64;
         let name = field_text(fields, "event").unwrap_or_default();
         let period_id = fields
             .get("half_time")
@@ -1027,6 +1145,11 @@ fn build_events(
             });
             continue;
         };
+        // An event without a clock has no place in its period: it stays a
+        // raw row only.
+        let Some(time) = time else {
+            continue;
+        };
         let location =
             |x: &str, y: &str| event_point(field_number(fields, x), field_number(fields, y), flip);
         // A take-on's `x`/`y` is where it ends; its start location is where
@@ -1056,9 +1179,8 @@ fn build_events(
         if is_pass {
             event.receiver_id = field_id(fields, "to_player_id");
         }
-        let actor = time.zip(team_id);
         if name == "foul_against" {
-            event.opponent_id = actor.as_ref().and_then(|(time, team)| {
+            event.opponent_id = team_id.as_ref().and_then(|team| {
                 fouled
                     .iter()
                     .filter(|(other, ..)| other != team)
@@ -1069,11 +1191,7 @@ fn build_events(
             });
         }
         event.outcome = if is_shot {
-            Some(actor.as_ref().is_some_and(|(time, team)| {
-                goals.iter().any(|(goal_team, goal_time)| {
-                    goal_team == team && (0..=GOAL_AFTER_SHOT_MS).contains(&(goal_time - time))
-                })
-            }))
+            Some(scoring_shots.contains(&index))
         } else {
             outcome_success(field_text(fields, "outcome"))
         };
@@ -1115,21 +1233,32 @@ where
     let mut batch = Vec::with_capacity(FRAME_BATCH_SIZE);
     let mut stats = TrackingStreamStats::default();
     let mut previous: Option<(i32, i64)> = None;
+    let mut repeated = 0_u64;
     for head in &index.members {
-        let mut bytes = Vec::new();
-        archive
-            .by_index(head.member)
-            .map_err(zip_error)?
-            .read_to_end(&mut bytes)?;
-        let document = serde_json::from_slice::<TrackingDocument>(&bytes)?;
-        drop(bytes);
+        let document = read_document(&mut archive, head.member)?;
+        let mut at_document_start = true;
         for sample in &document.samples {
             let Some((t, period_id)) = sample_clock(sample) else {
                 continue;
             };
-            // A period that begins inside a document has no head of its own:
-            // it starts at its first frame and keeps the change-of-ends
-            // assumption.
+            if let Some((previous_period, previous_t)) = previous {
+                // A document that overlaps the one before it, or a sample
+                // sent twice, adds nothing: the first copy is kept.
+                if t <= previous_t && (at_document_start || t == previous_t) {
+                    repeated += 1;
+                    continue;
+                }
+                if t <= previous_t || period_id < previous_period {
+                    return Err(AppError::Validation(format!(
+                        "FIFA tracking clock steps back from {previous_t} ms in period \
+                         {previous_period} to {t} ms in period {period_id}"
+                    )));
+                }
+            }
+            at_document_start = false;
+            // A period the index did not find — one that begins inside a
+            // document it does not read whole — starts at its first frame and
+            // keeps the change-of-ends assumption.
             let clock = *periods.entry(period_id).or_insert_with(|| PeriodClock {
                 start_t: t,
                 end_t: None,
@@ -1140,12 +1269,6 @@ where
                 direction_source: direction_inference_provenance(false),
             });
             if let Some((previous_period, previous_t)) = previous {
-                if t <= previous_t || period_id < previous_period {
-                    return Err(AppError::Validation(format!(
-                        "FIFA tracking clock steps back from {previous_t} ms in period \
-                         {previous_period} to {t} ms in period {period_id}"
-                    )));
-                }
                 let step = t - previous_t;
                 if period_id == previous_period && step > GAP_THRESHOLD_MS {
                     let missing = (step + FRAME_INTERVAL_MS / 2) / FRAME_INTERVAL_MS - 1;
@@ -1194,6 +1317,9 @@ where
     if !batch.is_empty() {
         update_stats(&mut stats, &batch);
         append_batch(&batch)?;
+    }
+    if repeated > 0 {
+        log::info!("FIFA tracking: {repeated} samples repeated an earlier one and were left out");
     }
     Ok(stats)
 }
@@ -1424,9 +1550,21 @@ mod tests {
     /// A tracking document in the delivery's key order, with `samples` after
     /// the header; `sorted_keys` puts `samples` before `segments` and `time`.
     fn document(period: i32, samples: Range<i64>, options: Options, sorted_keys: bool) -> String {
-        let samples = samples
-            .filter(|k| period != 1 || !DROPPED.contains(k))
-            .map(|k| sample(period, k))
+        document_of(&[(period, samples)], options, sorted_keys)
+    }
+
+    /// A tracking document holding each part's samples in turn, so a period
+    /// can begin inside it; its header is the first part's period's.
+    fn document_of(parts: &[(i32, Range<i64>)], options: Options, sorted_keys: bool) -> String {
+        let period = parts[0].0;
+        let samples = parts
+            .iter()
+            .flat_map(|(period, samples)| {
+                samples
+                    .clone()
+                    .filter(|k| *period != 1 || !DROPPED.contains(k))
+                    .map(|k| sample(*period, k))
+            })
             .collect::<Vec<_>>();
         let first_t = samples[0]["enrichedModel"][0]["t"].as_i64().unwrap();
         let start = period_start(period);
@@ -2068,6 +2206,187 @@ mod tests {
         }
         for event_type in ["foul", "kick_off", "pressure", "duel", "recovery"] {
             assert!(extended.contains(event_type), "{event_type}");
+        }
+    }
+
+    #[test]
+    fn a_period_that_kicks_off_inside_a_document_starts_at_its_kick_off() {
+        let fixture = write_fixture(Options::default());
+        let options = Options::default();
+        let without_segments = |text: String| {
+            let mut document = serde_json::from_str::<Value>(&text).unwrap();
+            document.as_object_mut().unwrap().remove("segments");
+            document
+        };
+        // Period 2 kicks off inside the document that ends period 1. The next
+        // document opens mid-play with the home keeper far up the other half,
+        // so its first sample would decide the direction wrongly.
+        let mut mid_play = without_segments(document(2, 50..SAMPLES_PER_PERIOD, options, false));
+        mid_play["samples"][0]["enrichedModel"][0]["x"] = json!(500.0);
+        write_zip(
+            &fixture.tracking,
+            &[
+                (
+                    "match_1.enriched",
+                    without_segments(document(1, 0..200, options, false)).to_string(),
+                ),
+                (
+                    "match_2.enriched",
+                    without_segments(document_of(
+                        &[(1, 200..SAMPLES_PER_PERIOD), (2, 0..50)],
+                        options,
+                        false,
+                    ))
+                    .to_string(),
+                ),
+                ("match_3.enriched", mid_play.to_string()),
+            ],
+        );
+        let bundle = detect_provider_bundle(&[fixture.dir.path().to_path_buf()]).unwrap();
+
+        let metadata = parse_metadata(&bundle).unwrap();
+        assert!(metadata.warnings.is_empty(), "{:?}", metadata.warnings);
+        let period_two = metadata
+            .periods
+            .iter()
+            .find(|period| period.period_id == 2)
+            .unwrap();
+        assert_eq!(
+            period_two.start_provider_frame_id,
+            Some(sample_t(2, 0).to_string())
+        );
+        assert!(metadata
+            .transforms
+            .iter()
+            .any(
+                |transform| transform.transform_id == "fifa-tracking-period-2"
+                    && transform
+                        .source_to_canonical_json
+                        .contains("\"scale\":-0.01")
+            ));
+
+        let (frames, stats) = stream(&bundle);
+        assert_eq!(stats.frame_count, 2 * SAMPLES_PER_PERIOD);
+        assert!(frames.iter().all(|frame| frame.period_time_ms >= 0));
+        let kick_off = frames.iter().find(|frame| frame.period_id == 2).unwrap();
+        assert_eq!(kick_off.provider_frame_id, sample_t(2, 0).to_string());
+        assert_eq!(kick_off.period_time_ms, 0);
+    }
+
+    #[test]
+    fn samples_already_streamed_are_left_out_and_a_step_back_is_refused() {
+        let fixture = write_fixture(Options::default());
+        let options = Options::default();
+        let mut twice =
+            serde_json::from_str::<Value>(&document(2, 0..SAMPLES_PER_PERIOD, options, true))
+                .unwrap();
+        let samples = twice["samples"].as_array_mut().unwrap();
+        let repeated = samples[10].clone();
+        samples.insert(10, repeated);
+        // A copy of the end of one document and the start of the next, a
+        // sample sent twice, and the attribute file a macOS re-zip adds.
+        write_zip(
+            &fixture.tracking,
+            &[
+                ("match_1.enriched", document(1, 0..200, options, false)),
+                (
+                    "match_1_copy.enriched",
+                    document(1, 150..250, options, false),
+                ),
+                (
+                    "match_2.enriched",
+                    document(1, 200..SAMPLES_PER_PERIOD, options, false),
+                ),
+                ("match_10.enriched", twice.to_string()),
+                (
+                    "__MACOSX/track/._match_1.enriched",
+                    "\u{0}\u{5}\u{16}\u{7}Mac OS X".to_string(),
+                ),
+            ],
+        );
+        let bundle = detect_provider_bundle(&[fixture.dir.path().to_path_buf()]).unwrap();
+        let (frames, stats) = stream(&bundle);
+        assert_eq!(stats.frame_count, 2 * SAMPLES_PER_PERIOD);
+        assert_eq!(stats.gap_filled_frames, DROPPED.end - DROPPED.start);
+        assert!(frames
+            .windows(2)
+            .all(|pair| pair[0].timestamp_ms < pair[1].timestamp_ms));
+
+        let mut back =
+            serde_json::from_str::<Value>(&document(2, 0..SAMPLES_PER_PERIOD, options, true))
+                .unwrap();
+        back["samples"].as_array_mut().unwrap().swap(20, 21);
+        write_zip(
+            &fixture.tracking,
+            &[
+                (
+                    "match_1.enriched",
+                    document(1, 0..SAMPLES_PER_PERIOD, options, false),
+                ),
+                ("match_10.enriched", back.to_string()),
+            ],
+        );
+        let error = stream_tracking(&bundle, |_| Ok(())).unwrap_err();
+        assert!(error.to_string().contains("steps back"), "{error}");
+    }
+
+    #[test]
+    fn a_goal_counts_for_its_last_shot_and_loosely_written_numbers_still_read() {
+        let lines = [
+            json!({"event": "attempt_at_goal", "half_time": 1, "match_run_time_in_ms": 1_000,
+                   "team_id": 10, "from_player_id": 102}),
+            // The scored rebound.
+            json!({"event": "attempt_at_goal", "half_time": 1, "match_run_time_in_ms": 2_000,
+                   "team_id": 10, "from_player_id": 101}),
+            json!({"event": "attempt_at_goal", "half_time": 1, "match_run_time_in_ms": 2_500,
+                   "team_id": 20, "from_player_id": 202}),
+            json!({"event": "goal", "half_time": 1, "match_run_time_in_ms": 3_000, "team_id": 10}),
+            // Numbers as a float column or a text export writes them.
+            json!({"event": "pass", "event_id": 7.0, "half_time": 1.0,
+                   "match_run_time_in_ms": "4000", "team_id": 10.0,
+                   "from_player_id": 102.0, "to_player_id": "101"}),
+            // A tackle without a clock.
+            json!({"event": "tackle", "half_time": 1, "team_id": 20, "from_player_id": 202}),
+        ]
+        .map(|line| (line.to_string(), line.as_object().unwrap().clone()));
+        let lines = lines
+            .iter()
+            .map(|(payload, fields)| (payload.as_str(), fields.clone()))
+            .collect::<Vec<_>>();
+        let events = build_events(&lines, &HashMap::from([(1, (0, false))]));
+
+        assert_eq!(events.raw.len(), 6);
+        let by_source = |source_event_id: &str| {
+            events
+                .canonical
+                .iter()
+                .find(|event| event.source_event_id == source_event_id)
+        };
+        let outcome = |source_event_id: &str| by_source(source_event_id).unwrap().outcome;
+        assert_eq!(outcome("0"), Some(false), "saved before the rebound");
+        assert_eq!(outcome("1"), Some(true));
+        assert_eq!(outcome("2"), Some(false));
+        let pass = by_source("7").unwrap();
+        assert_eq!((pass.period_id, pass.period_time_ms), (1, 4_000));
+        assert_eq!(pass.team_id.as_deref(), Some("10"));
+        assert_eq!(pass.player_id.as_deref(), Some("102"));
+        assert_eq!(pass.receiver_id.as_deref(), Some("101"));
+        assert!(by_source("5").is_none(), "no clock, no canonical event");
+        assert_eq!(events.canonical.len(), 4);
+    }
+
+    #[test]
+    fn events_and_tracking_put_a_spot_off_the_centre_line_in_one_place() {
+        // A spot a quarter of the length and a tenth of the width from the
+        // corner, as an event fraction and as tracked centimetres. Which side
+        // of the screen positive y is on is for the check against video.
+        for flip in [false, true] {
+            let (event_x, event_y) = event_point(Some(0.25), Some(0.1), flip).unwrap();
+            let (tracked_x, tracked_y) = tracking_point(2_625.0, 680.0, flip);
+            assert!((event_x - tracked_x).abs() < 1e-9, "x, flip {flip}");
+            assert!((event_y - tracked_y).abs() < 1e-9, "y, flip {flip}");
+            let sign = if flip { -1.0 } else { 1.0 };
+            assert!((tracked_y - sign * (6.8 - 34.0)).abs() < 1e-9);
         }
     }
 }

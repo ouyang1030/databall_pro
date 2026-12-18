@@ -149,8 +149,9 @@ pub struct ParsedProviderMetadata {
     pub roster: Vec<ProviderRosterEntry>,
     pub identity_links: Vec<ProviderIdentityLink>,
     pub transforms: Vec<ProviderCoordinateTransform>,
-    /// What the adapter found suspect but imported anyway; shown before the
-    /// import and listed in its diagnostics.
+    /// What the adapter found suspect but imported anyway. They join the
+    /// preflight's warnings, which the import dialog does not show, and the
+    /// import's diagnostics, which the data quality dialog lists.
     pub warnings: Vec<String>,
 }
 

@@ -114,13 +114,14 @@ pub(super) fn summarize_files(files: &[PathBuf]) -> AppResult<Vec<ProviderFileSu
 
 /// The bundle a selection holds. It is first read as given: the selected
 /// files and each selected folder's own files. Only when that is no bundle are
-/// the folders' subfolders searched as well — a FIFA delivery keeps its three
-/// files in separate subfolders — so a selection that was a bundle keeps
-/// exactly its bundle.
+/// the folders' subfolders searched as well, and only for a FIFA delivery,
+/// which keeps its three files in separate subfolders and is recognised by
+/// content. The formats picked by file name are not: in a folder of match
+/// folders they would take each file from whichever match sorts first.
 pub fn detect_provider_bundle(paths: &[PathBuf]) -> AppResult<DetectedProviderBundle> {
     match expand_paths(paths, false).and_then(|files| detect_in_files(&files)) {
-        Err(AppError::InvalidFormat(_)) if paths.iter().any(|path| path.is_dir()) => {
-            detect_in_files(&expand_paths(paths, true)?)
+        Err(error @ AppError::InvalidFormat(_)) if paths.iter().any(|path| path.is_dir()) => {
+            fifa::detect_fifa(&expand_paths(paths, true)?)?.ok_or(error)
         }
         result => result,
     }
@@ -317,25 +318,43 @@ mod tests {
     use super::*;
     use tempfile::tempdir;
 
-    #[test]
-    fn detects_utf16le_match_xml_without_a_bom() {
-        let directory = tempdir().unwrap();
-        let match_path = directory.path().join("Match.xml");
-        let tracking_path = directory.path().join("tracking_tgv_10fps.txt");
+    /// A Match XML + TGV bundle in `folder`: UTF-16LE without a BOM.
+    fn write_tgv_bundle(folder: &Path) {
         let xml = r#"<?xml version="1.0"?><Match IdMatch="42" DateAndTime="2026-01-01"><Team IdTeam="1" Type="HomeTeam" Name="Home"/><Team IdTeam="2" Type="AwayTeam" Name="Away"/><Events/></Match>"#;
         let bytes = xml
             .encode_utf16()
             .flat_map(u16::to_le_bytes)
             .collect::<Vec<_>>();
-        fs::write(&match_path, bytes).unwrap();
+        fs::write(folder.join("Match.xml"), bytes).unwrap();
         fs::write(
-            &tracking_path,
+            folder.join("tracking_tgv_10fps.txt"),
             "0;0,1,0:0,1,9,0,0:0,0,0;\n100;100,1,0:0,1,9,0,0:0,0,0;\n",
         )
         .unwrap();
+    }
+
+    #[test]
+    fn detects_utf16le_match_xml_without_a_bom() {
+        let directory = tempdir().unwrap();
+        write_tgv_bundle(directory.path());
 
         let bundle = detect_provider_bundle(&[directory.path().to_path_buf()]).unwrap();
         assert_eq!(bundle.kind, ProviderBundleKind::OptaMatchTgv10);
         assert_eq!(bundle.preflight.match_id.as_deref(), Some("42"));
+    }
+
+    #[test]
+    fn a_folder_of_match_folders_is_no_bundle() {
+        let directory = tempdir().unwrap();
+        let season = directory.path().join("season");
+        let first_match = season.join("first-match");
+        fs::create_dir_all(&first_match).unwrap();
+        write_tgv_bundle(&first_match);
+
+        // Subfolders are searched for a FIFA delivery only.
+        let error = detect_provider_bundle(&[season]).unwrap_err();
+        assert!(matches!(error, AppError::InvalidFormat(_)), "{error}");
+        let bundle = detect_provider_bundle(&[first_match]).unwrap();
+        assert_eq!(bundle.kind, ProviderBundleKind::OptaMatchTgv10);
     }
 }

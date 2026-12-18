@@ -90,11 +90,17 @@ type DragState = 'idle' | 'accept' | 'reject'
 // `json` and `zip` carry FIFA events, metadata and tracking.
 const PROVIDER_EXTENSIONS = new Set(['csv', 'xml', 'dat', 'txt', 'json', 'zip'])
 
+/**
+ * A provider file, or a folder for the importer to search. A folder has no
+ * real extension even when its name holds a dot (`Match 2026.01.01`): a real
+ * extension has a letter and no space.
+ */
 function isProviderPath(p: string) {
   const leaf = fileNameFromPath(p)
-  if (!leaf.includes('.')) return true
-  const ext = leaf.split('.').pop()?.toLowerCase() ?? ''
-  return PROVIDER_EXTENSIONS.has(ext)
+  const dot = leaf.lastIndexOf('.')
+  if (dot === -1) return true
+  const ext = leaf.slice(dot + 1).toLowerCase()
+  return PROVIDER_EXTENSIONS.has(ext) || !/^[a-z0-9]*[a-z][a-z0-9]*$/.test(ext)
 }
 
 function fileNameFromPath(path: string) {

@@ -461,6 +461,19 @@ describe('PitchPanel provider CSV replacement', () => {
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
   })
 
+  it('takes a dropped folder whose name holds a dot', async () => {
+    await dropOnPitch('/matches/Match 2026.01.01')
+
+    expect(
+      await screen.findByRole('alertdialog', {
+        name: 'Replace Provider Tracking?',
+      })
+    ).toBeInTheDocument()
+    expect(commands.preflightProviderBundle).toHaveBeenCalledWith([
+      '/matches/Match 2026.01.01',
+    ])
+  })
+
   it('displays databallpy csv hint and allows editing team names', async () => {
     const importTrackingData = vi.fn().mockResolvedValue('imported')
     useTrackingStore.setState({ importTrackingData })

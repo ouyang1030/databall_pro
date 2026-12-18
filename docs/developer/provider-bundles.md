@@ -32,29 +32,31 @@ All three formats run through `import_provider_bundle_blocking`
 (`src-tauri/src/commands/provider_import.rs`). The adapter decides what each
 stage reads; the order, cancellation points and atomic activation are shared.
 
-| `progress.stage` | What happens                                                                                                                                                                                   |
-| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `discover`       | `detect_provider_bundle` selects the files and the kind and cross-checks match ids                                                                                                             |
-| `archive`        | the selected files are hashed (SHA-256) into `provider_datasets.manifest_json` and zipped byte for byte — or an existing valid archive with identical file names, sizes and hashes is reused   |
-| _(metadata)_     | teams, roster, periods, coordinate transforms; the user's identity resolutions are applied                                                                                                     |
-| `events`         | every source event is kept in `provider_raw_events`; mapped ones also become `provider_events` rows                                                                                            |
-| `tracking`       | frames are streamed in batches of 10,000: gaps filled, coordinates centred, direction normalized                                                                                               |
-| _(quality)_      | `compute_and_store_provider_quality`; the hard gate may withhold synchronization, never the tracking                                                                                           |
-| `synchronize`    | the method for the bundle kind (see [Synchronization](#synchronization))                                                                                                                       |
-| `convert`        | `tracking_data.csv`, `event_data.csv` and the manifest under `provider-data/<dataset_id>/exports/`                                                                                             |
-| `validate`       | the staged dataset is checked; the cancellation window closes                                                                                                                                  |
-| `activate`       | the previous dataset is superseded in one transaction; diagnostics are stored in `provider_datasets.diagnostics_json`                                                                          |
-| `publish`        | the three files are linked or copied into the project root; superseded `exports/`, duplicate `sources.zip` copies, empty folders, and abandoned `staging` rows/directories are then cleaned up |
+| `progress.stage` | What happens                                                                                                                                                                                                                                                                                               |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `discover`       | `detect_provider_bundle` selects the files and the kind and cross-checks match ids                                                                                                                                                                                                                         |
+| `archive`        | the selected files are hashed (SHA-256) into `provider_datasets.manifest_json` and zipped byte for byte under their file names — prefixed with their folder's name when two share one, as a FIFA delivery's subfolders may — or an existing valid archive with identical names, sizes and hashes is reused |
+| _(metadata)_     | teams, roster, periods, coordinate transforms; the user's identity resolutions are applied                                                                                                                                                                                                                 |
+| `events`         | every source event is kept in `provider_raw_events`; mapped ones also become `provider_events` rows                                                                                                                                                                                                        |
+| `tracking`       | frames are streamed in batches of 10,000: gaps filled, coordinates centred, direction normalized                                                                                                                                                                                                           |
+| _(quality)_      | `compute_and_store_provider_quality`; the hard gate may withhold synchronization, never the tracking                                                                                                                                                                                                       |
+| `synchronize`    | the method for the bundle kind (see [Synchronization](#synchronization))                                                                                                                                                                                                                                   |
+| `convert`        | `tracking_data.csv`, `event_data.csv` and the manifest under `provider-data/<dataset_id>/exports/`                                                                                                                                                                                                         |
+| `validate`       | the staged dataset is checked; the cancellation window closes                                                                                                                                                                                                                                              |
+| `activate`       | the previous dataset is superseded in one transaction; diagnostics are stored in `provider_datasets.diagnostics_json`                                                                                                                                                                                      |
+| `publish`        | the three files are linked or copied into the project root; superseded `exports/`, duplicate `sources.zip` copies, empty folders, and abandoned `staging` rows/directories are then cleaned up                                                                                                             |
 
 ## Recognising a Bundle
 
 A directory is expanded to its files, hidden ones skipped; a lone `.csv` is a
 canonical CSV. Otherwise Match XML + TGV is tried first, then the four-file F24
 set, then the three FIFA files. When the selection as given is no bundle, the
-files of each selected folder's immediate subfolders join it and detection
-runs once more: a FIFA delivery keeps its three files in separate subfolders,
-beside a video and other material. A selection that was a bundle on its own
-stays exactly that bundle.
+files of each selected folder's immediate subfolders join it and only the FIFA
+files are looked for again: a FIFA delivery keeps its three files in separate
+subfolders, beside a video and other material. The formats picked by file name
+are never taken from subfolders — in a folder of match folders they would take
+each file from whichever match sorts first. A selection that was a bundle on
+its own stays exactly that bundle.
 
 | File            | Recognised by                                                                                                  |
 | --------------- | -------------------------------------------------------------------------------------------------------------- |
@@ -151,6 +153,13 @@ order. The metadata `kickoff_utc` is no clock either — in the sample delivery
 it lies 160 s before the first frame — and its `phase_start` only cross-checks
 the segment start, with a warning beyond 2 s.
 
+A FIFA period starts at its first sample, or at its segment start when that is
+not later. A period usually opens a document, but it can kick off inside one —
+extra time changes ends after a minute's break — so the last document, and
+each document the next of which starts in another period, are read whole to
+find it. Hidden zip entries, such as the `__MACOSX/…/._x.enriched` copies a
+macOS re-zip adds, are no documents.
+
 The exported event `minutes`/`seconds` are the match clock for every feed: the
 period time plus `period_start_minutes` (45 for the second half, then 90, 105,
 120).
@@ -183,8 +192,9 @@ event by metres. A FIFA take-on's `x`/`y` is where it ends; its start is
 Which way a period is played is read from the tracking itself: the sign of the
 home team's mean `x` at the period's first frame, provided it is at least 5 m
 from the centre. Without that evidence even-numbered periods are assumed
-mirrored. For FIFA the team's `playDirection` decides when the positions do
-not, and is otherwise only checked: a disagreement is a warning. Which rule
+mirrored. For FIFA the team's `playDirection` in the period's first document
+decides when the positions do not, and is otherwise only checked: a
+disagreement is a warning. Which rule
 decided is recorded per period in
 `provider_coordinate_transforms`; see
 [Attacking-direction normalization](./tracking-data.md#attacking-direction-normalization).
@@ -199,7 +209,9 @@ ball, so the timeline stays contiguous and nothing is invented. More than
 30,000 consecutive missing frames reject the import: the frame counter itself
 cannot be trusted. A TGV step that is not a whole multiple of the cadence is a
 rejection, not a gap. A FIFA step above 30 ms within a period is a gap, filled
-every 20 ms; a step back on the clock is a rejection.
+every 20 ms. A FIFA sample not after the one before it is left out when it
+opens a document — an overlapping copy — or repeats that sample exactly; any
+other step back on the clock is a rejection.
 
 ## Events
 
@@ -235,7 +247,7 @@ stay raw and are listed as unmapped.
 | Field                  | F24                    | Match XML                                                                                                       | FIFA                                                        |
 | ---------------------- | ---------------------- | --------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
 | `is_successful`, pass  | `outcome="1"`          | `Blocked="True"` fails; `Pass assist`, or a team-mate's `Reception` next and within 8 s, succeeds; else unknown | `outcome`, below                                            |
-| `is_successful`, shot  | true only for a goal   | true only for `Goal`                                                                                            | true when the team's `goal` follows within 5 s              |
+| `is_successful`, shot  | true only for a goal   | true only for `Goal`                                                                                            | true for the team's last shot within 5 s before its `goal`  |
 | `is_successful`, other | `outcome="1"`          | unknown                                                                                                         | `outcome`, below                                            |
 | `end_x`, `end_y`       | qualifiers 140 and 141 | the location of the reception that settled the pass                                                             | `x_location_end`, `y_location_end`                          |
 | `receiver_id`          | not in the feed        | the player of that reception                                                                                    | `to_player_id` of a pass                                    |
@@ -247,7 +259,12 @@ A FIFA `outcome` is stated from the actor's team's side. `possession_complete`,
 `possession_retained`, `opposition_beaten` and `complete` succeed;
 `possession_incomplete`, `possession_out_of_play_lost`, `possession_lost`,
 `opposition_retained`, `defensive_intervention` and `incomplete` fail; an
-interrupted, missing or other outcome is unknown.
+interrupted, missing or other outcome is unknown. A shot saved or blocked
+before a scored rebound fails: the goal counts for the rebound only.
+
+FIFA ids and clocks are read as integers, whole floats or numeric strings
+alike, so `7.0` from a float column is the id `7`. An event without
+`match_run_time_in_ms` stays a raw row only: it has no place in its period.
 
 `provenance_json` on each canonical row says which fields were provided and
 which were derived.
@@ -263,14 +280,14 @@ thresholds are in
 
 ## Synchronization
 
-|                  | F24/F7 + TRACAB                                                                                | Match XML + TGV                                            | FIFA EFI                                                                                                                                                       |
-| ---------------- | ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Why this method  | the event clock is whole seconds and hand-logged, so it cannot name a frame                    | both clocks are milliseconds on the same period clock      | the event clock is milliseconds but runs a constant latency behind the tracking                                                                                |
-| Step 1           | `databallpy_nw_stable_v1`: order-preserving alignment of pass, shot, own_goal, dribble, tackle | `tgv_period_clock_direct_100ms` or `_40ms`, every type     | `fifa_latency_v1`: per period, the offset (−3…+3 s in 20 ms steps) at which passes and receptions lie nearest their players by median; every type linked at it |
-| Step 2           | `databallpro_v1`: clearance and recovery from ball and player trajectories                     | —                                                          | —                                                                                                                                                              |
-| A link is        | the frame the alignment chose within the event's batch                                         | the nearest frame of the same period, the earlier on a tie | the nearest frame of the same period within 100 ms of the corrected time                                                                                       |
-| Left unlinked    | other types; a clearance or recovery whose touch cannot be singled out                         | an event more than half a frame from every frame           | every event when no period has 50 scored events within a 0.5 m median; a period without its own estimate borrows another's                                     |
-| `sync_certainty` | the similarity at the chosen frame (step 1), an alignment score (step 2)                       | `1 − \|offset\| ÷ frame interval`                          | `1 − min(d, 2 m) ÷ 2 m`, `d` the event location's distance from its player at the frame; empty without both                                                    |
+|                  | F24/F7 + TRACAB                                                                                | Match XML + TGV                                            | FIFA EFI                                                                                                                                                                   |
+| ---------------- | ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Why this method  | the event clock is whole seconds and hand-logged, so it cannot name a frame                    | both clocks are milliseconds on the same period clock      | the event clock is milliseconds but runs a constant latency behind the tracking                                                                                            |
+| Step 1           | `databallpy_nw_stable_v1`: order-preserving alignment of pass, shot, own_goal, dribble, tackle | `tgv_period_clock_direct_100ms` or `_40ms`, every type     | `fifa_latency_v1`: per period, the offset (−3…+3 s in 20 ms steps) at which passes and receptions lie nearest their players by median; every type linked at it             |
+| Step 2           | `databallpro_v1`: clearance and recovery from ball and player trajectories                     | —                                                          | —                                                                                                                                                                          |
+| A link is        | the frame the alignment chose within the event's batch                                         | the nearest frame of the same period, the earlier on a tie | the nearest frame of the same period within 100 ms of the corrected time                                                                                                   |
+| Left unlinked    | other types; a clearance or recovery whose touch cannot be singled out                         | an event more than half a frame from every frame           | every event when no period has 50 scored events within a 0.5 m median; a period with frames but no estimate of its own borrows another's; one without frames links nothing |
+| `sync_certainty` | the similarity at the chosen frame (step 1), an alignment score (step 2)                       | `1 − \|offset\| ÷ frame interval`                          | `1 − min(d, 2 m) ÷ 2 m`, `d` the event location's distance from its player at the frame; empty without both                                                                |
 
 The four methods are separate functions that each write only their own events
 (`db/provider_sync.rs`, `sync/`, `db/provider.rs`,
@@ -373,6 +390,8 @@ data is licensed to stay on the user's machine.
   in name order. ✅ The clock `t` identifies and orders the frames.
 - ❌ Linking FIFA events on their own clock. ✅ It stamps events about a second
   late; the latency is measured per period.
+- ❌ Searching subfolders for the formats picked by file name. ✅ Only the
+  FIFA files, recognised by content, are looked for there.
 - ❌ Looking for a `canonical_event_id`, or building ids like `event-12`. ✅
   There is one identity, the integer `event_id`, in the database and in the
   files alike.

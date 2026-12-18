@@ -62,7 +62,11 @@ export function formatProviderKind(
   kind: string,
   csvSourceHint?: string | null
 ): string {
-  if (csvSourceHint === 'databallpy') return 'databallpy csv'
+  // The hint describes a CSV only: a native bundle with databallpy-type
+  // events is still its own format.
+  if (kind === 'canonical_csv' && csvSourceHint === 'databallpy') {
+    return 'databallpy csv'
+  }
   const normalized = kind.toLowerCase()
   if (normalized.startsWith('opta_match_tgv')) {
     return 'opta_match_tgv'

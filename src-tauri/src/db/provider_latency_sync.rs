@@ -11,7 +11,7 @@
 use super::DuckDb;
 use crate::error::{AppError, AppResult};
 use duckdb::Connection;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const SYNC_METHOD: &str = "fifa_latency_v1";
 /// Offsets scored, both ways, and their step: one frame.
@@ -124,6 +124,28 @@ fn estimate_latency(samples: &[LatencySample]) -> Option<LatencyEstimate> {
         }
     }
     best
+}
+
+/// One estimate for each period that has events and frames: a period without
+/// frames has nothing to measure and nothing to link.
+fn estimate_periods(
+    events: &[(i64, i32, i64)],
+    samples: &BTreeMap<i32, Vec<LatencySample>>,
+    frames: &BTreeMap<i32, Vec<(i64, i64)>>,
+) -> BTreeMap<i32, Option<LatencyEstimate>> {
+    events
+        .iter()
+        .map(|(_, period_id, _)| *period_id)
+        .filter(|period_id| frames.contains_key(period_id))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .map(|period_id| {
+            let estimate = samples
+                .get(&period_id)
+                .and_then(|period| estimate_latency(period));
+            (period_id, estimate)
+        })
+        .collect()
 }
 
 /// Each period's latency: its own estimate when that stands, otherwise the
@@ -316,15 +338,7 @@ impl DuckDb {
                     .push((time_ms, frame_id));
             }
 
-            let estimates = events
-                .iter()
-                .map(|(_, period_id, _)| {
-                    let estimate = samples
-                        .get(period_id)
-                        .and_then(|period| estimate_latency(period));
-                    (*period_id, estimate)
-                })
-                .collect::<BTreeMap<_, _>>();
+            let estimates = estimate_periods(&events, &samples, &frames);
             for (period_id, estimate) in &estimates {
                 match estimate {
                     Some(estimate) => log::info!(
@@ -535,6 +549,20 @@ mod tests {
         assert!(latencies.is_empty());
         assert_eq!(warnings.len(), 1);
         assert!(warnings[0].contains("not linked"));
+    }
+
+    #[test]
+    fn only_a_period_with_frames_is_measured() {
+        let samples = BTreeMap::from([(1, delayed_samples(60, 1_040))]);
+        let frames = BTreeMap::from([(1, vec![(0, 0), (20, 1)])]);
+        // Period 0 holds events without a half: no frame can take them.
+        let events = [(0, 0, 500), (1, 1, 10_000), (2, 1, 10_500)];
+        let estimates = estimate_periods(&events, &samples, &frames);
+        assert_eq!(estimates.keys().copied().collect::<Vec<_>>(), [1]);
+        assert!(estimates[&1].is_some_and(|estimate| estimate.stands()));
+        let (latencies, warnings) = choose_latencies(&estimates);
+        assert_eq!(latencies, BTreeMap::from([(1, -1_040)]));
+        assert!(warnings.is_empty(), "{warnings:?}");
     }
 
     #[test]

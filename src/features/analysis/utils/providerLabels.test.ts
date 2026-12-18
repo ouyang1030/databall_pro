@@ -73,6 +73,10 @@ describe('provider analysis labels', () => {
     expect(formatProviderKind('canonical_csv', 'databallpy')).toBe(
       'databallpy csv'
     )
+    expect(formatProviderKind('fifa', 'databallpy')).toBe('fifa')
+    expect(formatProviderKind('opta_f24_tracab_25', 'databallpy')).toBe(
+      'opta_f24_tracab'
+    )
   })
 })
 
