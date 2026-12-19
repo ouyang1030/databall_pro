@@ -405,34 +405,30 @@ export function ButtonPropertiesPanel() {
             )}
           </div>
 
-          {/* Single or multiple choice: a setting of the whole group */}
-          <div>
-            <label
-              className={`flex items-start gap-1.5 text-[10px] text-foreground-subtle ${
-                selectedGroup
-                  ? 'cursor-pointer'
-                  : 'cursor-not-allowed opacity-60'
-              }`}
-            >
-              <input
-                type="checkbox"
-                checked={groupIsSingle}
-                disabled={!selectedGroup}
-                onChange={e =>
-                  useCodeWindowStore
-                    .getState()
-                    .setQualifierGroupSingle(selectedGroup, e.target.checked)
-                }
-                className="mt-0.5"
-              />
-              <span>{t('codeWindow.singleChoice')}</span>
-            </label>
-            <p className="mt-0.5 ps-4 text-[10px] leading-tight text-foreground-subtle">
-              {selectedGroup
+          {/* Single or multiple choice: a setting of the whole group. The
+              explanation is a hover hint, so the panel stays one line. */}
+          <label
+            title={
+              selectedGroup
                 ? t('codeWindow.singleChoiceHint')
-                : t('codeWindow.singleNeedsGroup')}
-            </p>
-          </div>
+                : t('codeWindow.singleNeedsGroup')
+            }
+            className={`flex items-center gap-1.5 text-[10px] text-foreground-subtle ${
+              selectedGroup ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'
+            }`}
+          >
+            <input
+              type="checkbox"
+              checked={groupIsSingle}
+              disabled={!selectedGroup}
+              onChange={e =>
+                useCodeWindowStore
+                  .getState()
+                  .setQualifierGroupSingle(selectedGroup, e.target.checked)
+              }
+            />
+            <span>{t('codeWindow.singleChoice')}</span>
+          </label>
         </>
       )}
 

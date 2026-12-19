@@ -74,10 +74,16 @@ describe('ButtonPropertiesPanel qualifier buttons', () => {
     expect(screen.queryByText('Category')).not.toBeInTheDocument()
     const single = screen.getByLabelText('Single choice in this group')
     expect(single).toBeDisabled()
+    // The explanation is a hover hint, not a line of text in the panel.
+    expect(screen.getByTitle('Set a group first')).toBeInTheDocument()
+    expect(screen.queryByText('Set a group first')).not.toBeInTheDocument()
     fireEvent.change(screen.getByPlaceholderText('e.g. Outcome'), {
       target: { value: 'Outcome' },
     })
     expect(stored()?.qualifierGroup).toBe('Outcome')
+    expect(
+      screen.getByTitle('A new value replaces the old one')
+    ).toBeInTheDocument()
     fireEvent.click(screen.getByLabelText('Single choice in this group'))
     expect(useCodeWindowStore.getState().layout?.qualifierGroups).toEqual([
       { name: 'Outcome', single: true },
