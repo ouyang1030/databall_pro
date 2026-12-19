@@ -69,11 +69,11 @@ describe('provider analysis labels', () => {
     expect(formatProviderKind('opta_match_tgv_25')).toBe('opta_match_tgv')
     expect(formatProviderKind('opta_match_tgv25')).toBe('opta_match_tgv')
     expect(formatProviderKind('opta_f24_tracab_25')).toBe('opta_f24_tracab')
-    expect(formatProviderKind('fifa')).toBe('fifa')
+    expect(formatProviderKind('fifa')).toBe('FIFA')
     expect(formatProviderKind('canonical_csv', 'databallpy')).toBe(
       'databallpy csv'
     )
-    expect(formatProviderKind('fifa', 'databallpy')).toBe('fifa')
+    expect(formatProviderKind('fifa', 'databallpy')).toBe('FIFA')
     expect(formatProviderKind('opta_f24_tracab_25', 'databallpy')).toBe(
       'opta_f24_tracab'
     )

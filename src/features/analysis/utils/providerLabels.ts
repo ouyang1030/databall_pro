@@ -74,6 +74,10 @@ export function formatProviderKind(
   if (normalized.startsWith('opta_f24_tracab')) {
     return 'opta_f24_tracab'
   }
+  // The stored kind stays `fifa`; the federation is written in capitals.
+  if (normalized === 'fifa') {
+    return 'FIFA'
+  }
   return kind
 }
 
