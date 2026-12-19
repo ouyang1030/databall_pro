@@ -55,6 +55,7 @@ import {
 } from '../utils/fifaTimeline'
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
+import { FIFA_CODER_ID } from '@/features/annotation/utils/fifaRows'
 import { toast } from 'sonner'
 import { logger } from '@/lib/logger'
 import {
@@ -221,7 +222,7 @@ export function PitchPanel() {
     state => (state.currentProject?.syncOffsetMs ?? 0) !== 0
   )
   const otherCoderAnnotations = useAnnotationStore(
-    state => state.annotations.filter(a => a.coderId !== 'FIFA').length
+    state => state.annotations.filter(a => a.coderId !== FIFA_CODER_ID).length
   )
   const [editableHomeTeam, setEditableHomeTeam] = useState<string>('')
   const [editableAwayTeam, setEditableAwayTeam] = useState<string>('')

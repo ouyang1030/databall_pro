@@ -121,3 +121,18 @@ describe('Timeline grouping hierarchy', () => {
     ])
   })
 })
+
+describe('Timeline track order', () => {
+  it('orders numbers within names by value', () => {
+    const groups = groupAnnotations([
+      annotation('ten', 'AAA_10 Ana', null),
+      annotation('two', 'AAA_2 Bea', null),
+      annotation('build', 'AAA_BUILD UP', null),
+    ])
+    expect(groups.map(group => group.label)).toEqual([
+      'AAA_2 Bea',
+      'AAA_10 Ana',
+      'AAA_BUILD UP',
+    ])
+  })
+})

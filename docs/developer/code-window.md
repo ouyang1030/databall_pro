@@ -28,7 +28,15 @@ does not mutate annotations or persist a separate hierarchy:
   values, the Timeline offers Category/Subcategory row grouping;
 - without `code-window.json`, or when real buttons use
   `category + label`, the Timeline remains grouped by Category and leaves its
-  grouping header blank.
+  grouping header blank;
+- when the project holds annotations of coder `FIFA`, the header is a filter
+  of their rows instead — all, phases, events or players, by the row name as
+  the import classified it (`fifaRowKind`, in step with
+  `parsers/fifa_timeline.rs`) — and rows stay grouped by Category. Other
+  coders' annotations always show.
+
+Rows are ordered by name, numbers within a name by value (`AAA_2 …` before
+`AAA_10 …`).
 
 Changing the grouping selector only moves existing clips between displayed
 rows. Clip labels, start/end frames, annotation records, and the Code Window
@@ -197,7 +205,9 @@ Annotations of coder `FIFA` (scheme `FIFA-timeline-v1`) come from a FIFA
 bundle's coded timeline, imported with the bundle from the Pitch panel
 ([provider-bundles.md](./provider-bundles.md#fifa-coded-timelines)). Their
 category and label are the timeline's row name, and FIFA's labels and
-attributes are their qualifiers. Importing the bundle again replaces them;
+attributes are their qualifiers. The Timeline shows them by kind of row (see
+[Timeline hierarchy consumption](#timeline-hierarchy-consumption)). Importing
+the bundle again replaces them;
 annotations of other coders stay. Exports and the reliability tools read every
 annotation of the project, whatever its coder.
 

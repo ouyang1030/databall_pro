@@ -35,7 +35,11 @@ import { Button } from '@/components/ui/button'
 
 import { ClipPreviewDialog } from '@/features/annotation/components/ClipPreviewDialog'
 import { GapLayer } from './GapLayer'
-import type { Annotation } from '@/lib/bindings'
+import type { Annotation, FifaRowKind } from '@/lib/bindings'
+import {
+  FIFA_CODER_ID,
+  fifaRowKind,
+} from '@/features/annotation/utils/fifaRows'
 import { commands } from '@/lib/tauri-bindings'
 import { logger } from '@/lib/logger'
 import { toast } from 'sonner'
@@ -96,6 +100,10 @@ export function TimelinePanel() {
     projectId: string | null
     mode: TimelineGroupingMode
   }>({ projectId: null, mode: 'category' })
+  const [fifaSelection, setFifaSelection] = useState<{
+    projectId: string | null
+    kind: FifaRowKind | 'all'
+  }>({ projectId: null, kind: 'all' })
   const activeProjectId = currentProject?.id ?? null
   const [overlapState, setOverlapState] = useState({
     projectId: activeProjectId,
@@ -111,17 +119,31 @@ export function TimelinePanel() {
   const projectAnnotations = annotations.filter(
     a => a.projectId === activeProjectId
   )
+  // An imported FIFA timeline's rows are shown by kind, chosen where the
+  // grouping selector otherwise is; other coders' annotations always show.
+  const hasFifaRows = projectAnnotations.some(a => a.coderId === FIFA_CODER_ID)
+  const fifaKind =
+    hasFifaRows && fifaSelection.projectId === activeProjectId
+      ? fifaSelection.kind
+      : 'all'
+  const isShown = (a: Annotation) =>
+    fifaKind === 'all' ||
+    a.coderId !== FIFA_CODER_ID ||
+    fifaRowKind(a.category) === fifaKind
+  const shownProjectAnnotations = projectAnnotations.filter(isShown)
   const overlapRanges = overlapsEnabled
-    ? detectAnnotationOverlaps(projectAnnotations)
+    ? detectAnnotationOverlaps(shownProjectAnnotations)
     : []
   const requestedGroupingMode =
     groupingSelection.projectId === activeProjectId
       ? groupingSelection.mode
       : 'category'
-  const groupingMode = canGroupBySubcategory
-    ? requestedGroupingMode
-    : 'category'
-  const trackGroups = groupAnnotations(annotations, groupingMode)
+  const groupingMode =
+    canGroupBySubcategory && !hasFifaRows ? requestedGroupingMode : 'category'
+  const trackGroups = groupAnnotations(
+    annotations.filter(isShown),
+    groupingMode
+  )
 
   const [clipPreviewOpen, setClipPreviewOpen] = useState(false)
   const [selectedClipAnnotation, setSelectedClipAnnotation] =
@@ -402,24 +424,49 @@ export function TimelinePanel() {
           >
             {/* Grouping selector (aligns with ruler) */}
             <div className="h-8 border-b border-border shrink-0 bg-panel/50 flex items-center px-3">
-              {canGroupBySubcategory && (
-                <button
-                  type="button"
-                  className="w-full text-start text-xs font-medium text-muted-foreground truncate hover:text-foreground transition-colors cursor-pointer select-none"
-                  aria-label={t('timeline.grouping.label')}
-                  onClick={() => {
-                    const nextMode: TimelineGroupingMode =
-                      groupingMode === 'category' ? 'subcategory' : 'category'
-                    setGroupingSelection({
+              {hasFifaRows ? (
+                <select
+                  className="h-6 w-full min-w-0 rounded border border-input bg-background px-1 text-xs text-foreground"
+                  aria-label={t('timeline.fifaFilter.label')}
+                  value={fifaKind}
+                  onChange={event =>
+                    setFifaSelection({
                       projectId: activeProjectId,
-                      mode: nextMode,
+                      kind: event.target.value as FifaRowKind | 'all',
                     })
-                  }}
+                  }
                 >
-                  {groupingMode === 'category'
-                    ? t('timeline.grouping.category')
-                    : t('timeline.grouping.subcategory')}
-                </button>
+                  <option value="all">{t('timeline.fifaFilter.all')}</option>
+                  <option value="phase">
+                    {t('timeline.fifaFilter.phase')}
+                  </option>
+                  <option value="event">
+                    {t('timeline.fifaFilter.event')}
+                  </option>
+                  <option value="player">
+                    {t('timeline.fifaFilter.player')}
+                  </option>
+                </select>
+              ) : (
+                canGroupBySubcategory && (
+                  <button
+                    type="button"
+                    className="w-full text-start text-xs font-medium text-muted-foreground truncate hover:text-foreground transition-colors cursor-pointer select-none"
+                    aria-label={t('timeline.grouping.label')}
+                    onClick={() => {
+                      const nextMode: TimelineGroupingMode =
+                        groupingMode === 'category' ? 'subcategory' : 'category'
+                      setGroupingSelection({
+                        projectId: activeProjectId,
+                        mode: nextMode,
+                      })
+                    }}
+                  >
+                    {groupingMode === 'category'
+                      ? t('timeline.grouping.category')
+                      : t('timeline.grouping.subcategory')}
+                  </button>
+                )
               )}
             </div>
 
@@ -456,7 +503,7 @@ export function TimelinePanel() {
                       <TimelineOverlapMarkers
                         key={activeProjectId}
                         ranges={overlapRanges}
-                        annotations={projectAnnotations}
+                        annotations={shownProjectAnnotations}
                         zoomLevel={zoomLevel}
                         groupingMode={groupingMode}
                         onSelect={handleOverlapSelect}

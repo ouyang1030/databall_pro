@@ -221,4 +221,77 @@ describe('TimelinePanel', () => {
     expect(screen.queryByText('Phase A')).toBeNull()
     expect(screen.getByText('Test Clip')).toBeInTheDocument()
   })
+
+  it('filters FIFA rows by kind in place of the grouping selector', async () => {
+    const user = userEvent.setup()
+    const annotation = (id: string, category: string, coderId: string) =>
+      ({
+        id,
+        projectId: 'project-1',
+        startFrame: 0,
+        endFrame: 60,
+        label: category,
+        category,
+        subcategory: null,
+        coderId,
+        qualifiers: [],
+      }) as any
+    useProjectStore.setState({
+      currentProject: { id: 'project-1' } as any,
+    })
+    useAnnotationStore.setState({
+      annotations: [
+        annotation('phase', 'AAA_BUILD UP', 'FIFA'),
+        annotation('player', 'AAA_10 Ana', 'FIFA'),
+        annotation('event', 'KICK OFF', 'FIFA'),
+        annotation('mine', 'Own phase', 'user'),
+      ],
+    })
+    // A three-level scheme, whose grouping selector the filter replaces.
+    useCodeWindowStore.setState({
+      layout: {
+        version: '1.0',
+        buttons: [
+          {
+            id: 'tag',
+            label: 'Own phase',
+            color: '#123456',
+            x: 0,
+            y: 0,
+            width: 10,
+            height: 10,
+            category: 'Own phase',
+            subcategory: 'Build up',
+            parentId: null,
+            shortcut: null,
+            zIndex: 0,
+          },
+        ],
+      },
+    })
+
+    render(<TimelinePanel />)
+    const tracks = () =>
+      ['AAA_BUILD UP', 'AAA_10 Ana', 'KICK OFF', 'Own phase'].filter(
+        name => screen.queryAllByText(name).length > 0
+      )
+
+    expect(screen.queryByRole('button', { name: 'Group tracks by' })).toBeNull()
+    expect(tracks()).toEqual([
+      'AAA_BUILD UP',
+      'AAA_10 Ana',
+      'KICK OFF',
+      'Own phase',
+    ])
+
+    const filter = screen.getByRole('combobox', { name: 'Show FIFA rows' })
+    await user.selectOptions(filter, 'phase')
+    expect(tracks()).toEqual(['AAA_BUILD UP', 'Own phase'])
+    await user.selectOptions(filter, 'player')
+    expect(tracks()).toEqual(['AAA_10 Ana', 'Own phase'])
+    await user.selectOptions(filter, 'event')
+    expect(tracks()).toEqual(['KICK OFF', 'Own phase'])
+
+    useProjectStore.setState({ currentProject: null })
+  })
 })
