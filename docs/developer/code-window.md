@@ -174,8 +174,14 @@ in the Code Window snapshot; the independent window mirrors it. Both light a
 qualifier button while the target has its qualifier. Changes go through
 `annotationStore.setQualifiers` and the `set_annotation_qualifiers` command,
 which compares the stored list before writing; each change is one undo step.
-The details panel's `QualifierEditor` lists, adds and removes qualifiers the
-same way.
+The details panel's `QualifierEditor` shows the selected annotation's
+qualifiers one line per group, ungrouped last. Each applied qualifier has a
+remove button and the color of its qualifier button, if any. The Code Window's
+qualifier buttons the annotation lacks appear as dashed chips in their group's
+line and apply by the button's own rule (`toggledQualifiers`, honouring
+`replacesGroup`). Other qualifiers are typed in an add form that keeps the
+group for the next entry. One change is in flight at a time, since a second
+one would be compared against a stale list.
 
 ## Button Positioning
 
