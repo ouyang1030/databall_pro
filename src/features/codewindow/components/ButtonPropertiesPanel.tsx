@@ -429,7 +429,7 @@ export function ButtonPropertiesPanel() {
             </label>
             <p className="mt-0.5 ps-4 text-[10px] leading-tight text-foreground-subtle">
               {selectedGroup
-                ? t('codeWindow.singleChoiceHint', { group: selectedGroup })
+                ? t('codeWindow.singleChoiceHint')
                 : t('codeWindow.singleNeedsGroup')}
             </p>
           </div>
