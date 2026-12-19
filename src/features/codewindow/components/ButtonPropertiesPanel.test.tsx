@@ -68,16 +68,25 @@ describe('ButtonPropertiesPanel tag separator', () => {
 describe('ButtonPropertiesPanel qualifier buttons', () => {
   const stored = () => useCodeWindowStore.getState().layout?.buttons[0]
 
-  it('offer a group and the replace option instead of category fields', () => {
+  it('offer a group, and single choice for that group, instead of category fields', () => {
     seed({ buttonType: 'qualifier', label: 'Won', category: '' })
     render(<ButtonPropertiesPanel />)
     expect(screen.queryByText('Category')).not.toBeInTheDocument()
+    const single = screen.getByLabelText('Single choice in this group')
+    expect(single).toBeDisabled()
     fireEvent.change(screen.getByPlaceholderText('e.g. Outcome'), {
       target: { value: 'Outcome' },
     })
-    fireEvent.click(screen.getByLabelText('Keep only one in its group'))
     expect(stored()?.qualifierGroup).toBe('Outcome')
-    expect(stored()?.replacesGroup).toBe(true)
+    fireEvent.click(screen.getByLabelText('Single choice in this group'))
+    expect(useCodeWindowStore.getState().layout?.qualifierGroups).toEqual([
+      { name: 'Outcome', single: true },
+    ])
+    // One layout undo step, as any other button property.
+    useCodeWindowStore.getState().undo()
+    expect(useCodeWindowStore.getState().layout?.qualifierGroups ?? []).toEqual(
+      []
+    )
   })
 
   it('refuses either export separator in the text or the group', () => {

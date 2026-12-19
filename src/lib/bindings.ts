@@ -1095,13 +1095,12 @@ export type CodeButton = { id: string; label: string; color: string; x: number; 
 /**
  * The group of the qualifier a `qualifier` button attaches.
  */
-qualifierGroup?: string | null; 
+qualifierGroup?: string | null }
+export type CodeWindowLayout = { version: string; buttons: CodeButton[]; 
 /**
- * A `qualifier` button that removes the other qualifiers of its group
- * when it adds its own.
+ * Single-choice qualifier groups; absent from layouts that set none.
  */
-replacesGroup?: boolean | null }
-export type CodeWindowLayout = { version: string; buttons: CodeButton[] }
+qualifierGroups?: QualifierGroup[] | null }
 export type CreateAnnotation = { id: string | null; projectId: string; startFrame: number; endFrame: number | null; category: string; subcategory: string | null; label: string; coderId: string; schemeVersion: string; notes: string | null; qualifiers: Qualifier[] | null }
 export type CreateProjectInput = { name: string; videoPath: string; schemePath: string | null; projectDir: string }
 export type FieldCalibration = { id: string; projectId: string; videoId: string; segmentIdx: number; pointsPixel: [([number, number]), ([number, number]), ([number, number]), ([number, number])]; homography: [number, number, number, number, number, number, number, number, number]; inverseHomography: [number, number, number, number, number, number, number, number, number]; fieldCorners: [([number, number]), ([number, number]), ([number, number]), ([number, number])]; 
@@ -1303,6 +1302,12 @@ sourceIsSmall: boolean }
  * `Outcome: Won` or `Player: 10`. An annotation holds any number of them.
  */
 export type Qualifier = { group: string | null; text: string }
+/**
+ * A qualifier group set to single choice: an annotation keeps one qualifier
+ * of it, so adding another replaces it. Groups not listed are multiple
+ * choice.
+ */
+export type QualifierGroup = { name: string; single: boolean }
 export type QueuedJob = { jobId: string; projectId: string; videoId: string; videoPath: string; databasePath: string; calibrationId: string; frameSkip: number; windowLabel: string; queuedAt: string; status: JobStatus }
 export type RetagAnnotation = { id: string; projectId: string; expectedTag: AnnotationTag; tag: AnnotationTag }
 export type RetagAnnotationResult = { annotation: Annotation; previousTag: AnnotationTag; changed: boolean }

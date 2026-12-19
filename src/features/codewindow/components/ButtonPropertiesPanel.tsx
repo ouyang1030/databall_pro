@@ -7,7 +7,10 @@ import {
   containsQualifierSeparator,
   containsTagSeparator,
 } from '@/lib/tag-separator'
-import { isQualifierButton } from '@/features/annotation/utils/qualifiers'
+import {
+  isQualifierButton,
+  isSingleGroup,
+} from '@/features/annotation/utils/qualifiers'
 
 type TagField = 'label' | 'category' | 'subcategory' | 'group'
 
@@ -173,7 +176,10 @@ export function ButtonPropertiesPanel() {
   )
     ? (selectedButtons[0]?.qualifierGroup ?? '')
     : ''
-  const allReplaceGroup = selectedButtons.every(b => b.replacesGroup === true)
+  // Single choice belongs to the group, so it is offered only when the
+  // selection names one group, and it applies to every button of that group.
+  const selectedGroup = allSameGroup.trim()
+  const groupIsSingle = isSingleGroup(layout, selectedGroup || null)
 
   /** One property change across a selection is one undo step. */
   /** Join label lists the way the active language does — a hardcoded
@@ -399,29 +405,34 @@ export function ButtonPropertiesPanel() {
             )}
           </div>
 
-          {/* Replaces the rest of its group (Single or Bulk) */}
-          <label className="flex items-start gap-1.5 text-[10px] text-foreground-subtle cursor-pointer">
-            <input
-              type="checkbox"
-              checked={allReplaceGroup}
-              onChange={e => {
-                const replacesGroup = e.target.checked
-                if (isSingle && button) {
+          {/* Single or multiple choice: a setting of the whole group */}
+          <div>
+            <label
+              className={`flex items-start gap-1.5 text-[10px] text-foreground-subtle ${
+                selectedGroup
+                  ? 'cursor-pointer'
+                  : 'cursor-not-allowed opacity-60'
+              }`}
+            >
+              <input
+                type="checkbox"
+                checked={groupIsSingle}
+                disabled={!selectedGroup}
+                onChange={e =>
                   useCodeWindowStore
                     .getState()
-                    .updateButton(button.id, { replacesGroup })
-                } else {
-                  bulkUpdate({ replacesGroup })
+                    .setQualifierGroupSingle(selectedGroup, e.target.checked)
                 }
-              }}
-              className="mt-0.5"
-            />
-            <span>
-              {t('codeWindow.replacesGroup', {
-                defaultValue: 'Keep only one in its group',
-              })}
-            </span>
-          </label>
+                className="mt-0.5"
+              />
+              <span>{t('codeWindow.singleChoice')}</span>
+            </label>
+            <p className="mt-0.5 ps-4 text-[10px] leading-tight text-foreground-subtle">
+              {selectedGroup
+                ? t('codeWindow.singleChoiceHint', { group: selectedGroup })
+                : t('codeWindow.singleNeedsGroup')}
+            </p>
+          </div>
         </>
       )}
 

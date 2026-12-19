@@ -1,4 +1,4 @@
-import type { CodeButton, Qualifier } from '@/lib/bindings'
+import type { CodeButton, CodeWindowLayout, Qualifier } from '@/lib/bindings'
 
 /** A button that attaches a qualifier instead of recording an annotation. */
 export function isQualifierButton(button: CodeButton): boolean {
@@ -23,22 +23,42 @@ export function qualifierLabel(qualifier: Qualifier): string {
     : qualifier.text
 }
 
-/**
- * A target's qualifiers after a qualifier button press: the qualifier removed
- * when the target has it, otherwise added last — after the target's other
- * qualifiers of its group are removed, when the button replaces its group.
- */
-export function toggledQualifiers(
+/** Whether the layout makes a named qualifier group single choice: an
+ *  annotation then keeps one qualifier of it. Every other group, and
+ *  qualifiers without a group, are multiple choice. */
+export function isSingleGroup(
+  layout: CodeWindowLayout | null | undefined,
+  group: string | null
+): boolean {
+  return (
+    group !== null &&
+    !!layout?.qualifierGroups?.some(g => g.name === group && g.single)
+  )
+}
+
+/** A qualifier added last — after the others of its group are removed, in a
+ *  single-choice group. */
+export function addedQualifier(
   current: Qualifier[],
   qualifier: Qualifier,
-  replacesGroup: boolean
+  single: boolean
 ): Qualifier[] {
-  if (current.some(q => sameQualifier(q, qualifier)))
-    return current.filter(q => !sameQualifier(q, qualifier))
-  const kept = replacesGroup
+  const kept = single
     ? current.filter(q => (q.group ?? null) !== (qualifier.group ?? null))
     : current
   return [...kept, qualifier]
+}
+
+/** A target's qualifiers after a qualifier button press: the qualifier
+ *  removed when the target has it, otherwise added as `addedQualifier` does. */
+export function toggledQualifiers(
+  current: Qualifier[],
+  qualifier: Qualifier,
+  single: boolean
+): Qualifier[] {
+  if (current.some(q => sameQualifier(q, qualifier)))
+    return current.filter(q => !sameQualifier(q, qualifier))
+  return addedQualifier(current, qualifier, single)
 }
 
 /** Qualifiers for a tooltip: the first `max` joined, then how many more. */

@@ -150,9 +150,16 @@ as `code-window.json`.
 
 A qualifier button (`buttonType: "qualifier"`) attaches a qualifier — a text
 with an optional group, Sportscode's label — to an annotation instead of
-recording one. Its `label` is the qualifier text; `qualifierGroup` names the
-group and `replacesGroup` makes it drop the target's other qualifiers of that
-group when it adds its own. `codeButtonTag` returns null for it, so it never
+recording one. Its `label` is the qualifier text and `qualifierGroup` names
+the group. Whether a group is single or multiple choice is a setting of the
+group, not of a button: `CodeWindowLayout.qualifierGroups` lists the
+single-choice groups (`{ name, single: true }`), set from the properties panel
+with `setQualifierGroupSingle` (one layout undo step) and pruned on save to the
+groups a qualifier button still uses. Adding a qualifier of a single-choice
+group removes the annotation's other qualifiers of that group; groups not
+listed, and qualifiers without a group, are multiple choice
+(`isSingleGroup`). `codeButtonTag` returns null for a qualifier button, so it
+never
 records, never takes part in retagging, Timeline grouping or Sunburst colors,
 and its category and subcategory are unused (hidden in the properties panel).
 The layout save checks its text and group for both export separators, `;` and
@@ -178,8 +185,9 @@ The details panel's `QualifierEditor` shows the selected annotation's
 qualifiers one line per group, ungrouped last. Each applied qualifier has a
 remove button and the color of its qualifier button, if any. The Code Window's
 qualifier buttons the annotation lacks appear as dashed chips in their group's
-line and apply by the button's own rule (`toggledQualifiers`, honouring
-`replacesGroup`). Other qualifiers are typed in an add form that keeps the
+line and apply as the button would (`toggledQualifiers`). A single-choice
+group is marked as such, and a typed qualifier of it replaces the group's
+value (`addedQualifier`). Other qualifiers are typed in an add form that keeps the
 group for the next entry. One change is in flight at a time, since a second
 one would be compared against a stale list.
 

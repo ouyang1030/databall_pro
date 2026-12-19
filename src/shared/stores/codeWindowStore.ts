@@ -8,6 +8,10 @@ import {
   containsQualifierSeparator,
   containsTagSeparator,
 } from '@/lib/tag-separator'
+import {
+  buttonQualifier,
+  isQualifierButton,
+} from '@/features/annotation/utils/qualifiers'
 import { captureProjectGuard } from './projectStore'
 
 let loadRequest = 0
@@ -125,6 +129,9 @@ interface CodeWindowActions {
   clearPending: () => void
   setLastRecorded: (annotationId: string | null) => void
   setTargetQualifiers: (qualifiers: Qualifier[] | null) => void
+  /** Make a named qualifier group single or multiple choice, for all of its
+   *  buttons at once. One layout undo step. */
+  setQualifierGroupSingle: (name: string, single: boolean) => void
   markDirty: () => void
   mapShortcuts: () => void
 
@@ -209,6 +216,17 @@ export const useCodeWindowStore = create<CodeWindowState & CodeWindowActions>()(
           )
         }
         const inProject = captureProjectGuard()
+        // A group no qualifier button uses any more keeps no setting on disk.
+        const used = new Set(
+          layout.buttons
+            .filter(isQualifierButton)
+            .map(b => buttonQualifier(b).group)
+        )
+        const kept = layout.qualifierGroups?.filter(g => used.has(g.name))
+        const toSave: CodeWindowLayout =
+          kept && kept.length !== layout.qualifierGroups?.length
+            ? { ...layout, qualifierGroups: kept }
+            : layout
 
         // Preserve invocation order for this project. A second debounce can
         // fire while the first IPC is still writing; without a chain, the
@@ -219,7 +237,7 @@ export const useCodeWindowStore = create<CodeWindowState & CodeWindowActions>()(
           .then(async () => {
             const result = await commands.saveCodeWindowLayout(
               projectPath,
-              layout
+              toSave
             )
             if (result.status === 'error') {
               throw new Error(result.error.message)
@@ -462,6 +480,25 @@ export const useCodeWindowStore = create<CodeWindowState & CodeWindowActions>()(
 
       setLastRecorded: annotationId => {
         set({ lastRecordedAnnotationId: annotationId })
+      },
+
+      setQualifierGroupSingle: (name, single) => {
+        const { layout } = get()
+        const group = name.trim()
+        if (!layout || !group) return
+        const others = (layout.qualifierGroups ?? []).filter(
+          g => g.name !== group
+        )
+        set({
+          ...historyForMutation(get()),
+          layout: {
+            ...layout,
+            qualifierGroups: single
+              ? [...others, { name: group, single }]
+              : others,
+          },
+          isDirty: true,
+        })
       },
 
       setTargetQualifiers: qualifiers => {

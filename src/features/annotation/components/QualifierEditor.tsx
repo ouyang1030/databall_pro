@@ -11,8 +11,10 @@ import { useAnnotationStore } from '@/shared/stores/annotationStore'
 import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
 import { useProjectStore } from '@/shared/stores/projectStore'
 import {
+  addedQualifier,
   buttonQualifier,
   isQualifierButton,
+  isSingleGroup,
   qualifierLabel,
   sameQualifier,
   toggledQualifiers,
@@ -35,7 +37,8 @@ interface GroupRow {
 export function QualifierEditor({ annotation }: { annotation: Annotation }) {
   const { t } = useTranslation()
   const annotations = useAnnotationStore(state => state.annotations)
-  const buttons = useCodeWindowStore(state => state.layout?.buttons)
+  const layout = useCodeWindowStore(state => state.layout)
+  const buttons = layout?.buttons
   const [adding, setAdding] = useState(false)
   const [group, setGroup] = useState('')
   const [text, setText] = useState('')
@@ -109,7 +112,8 @@ export function QualifierEditor({ annotation }: { annotation: Annotation }) {
 
   const add = async () => {
     if (!canAdd) return
-    if (await save([...annotation.qualifiers, candidate])) {
+    const single = isSingleGroup(layout, candidate.group)
+    if (await save(addedQualifier(annotation.qualifiers, candidate, single))) {
       // Keep the group: several players or zones are often added in a row.
       setText('')
       textInput.current?.focus()
@@ -170,6 +174,11 @@ export function QualifierEditor({ annotation }: { annotation: Annotation }) {
             >
               <span className="me-1 max-w-full break-words text-[11px] font-medium text-foreground-subtle">
                 {row.group ?? t('qualifiers.ungrouped')}
+                {isSingleGroup(layout, row.group) && (
+                  <span className="ms-1 rounded border border-border px-1 text-[9px] font-normal uppercase tracking-wide">
+                    {t('qualifiers.single')}
+                  </span>
+                )}
               </span>
               {row.applied.map(qualifier => {
                 const color = colorOf(qualifier)
@@ -227,7 +236,7 @@ export function QualifierEditor({ annotation }: { annotation: Annotation }) {
                         toggledQualifiers(
                           annotation.qualifiers,
                           qualifier,
-                          button.replacesGroup === true
+                          isSingleGroup(layout, qualifier.group)
                         )
                       )
                     }

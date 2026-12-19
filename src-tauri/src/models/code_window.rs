@@ -21,10 +21,16 @@ pub struct CodeButton {
     /// The group of the qualifier a `qualifier` button attaches.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub qualifier_group: Option<String>,
-    /// A `qualifier` button that removes the other qualifiers of its group
-    /// when it adds its own.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub replaces_group: Option<bool>,
+}
+
+/// A qualifier group set to single choice: an annotation keeps one qualifier
+/// of it, so adding another replaces it. Groups not listed are multiple
+/// choice.
+#[derive(Debug, Serialize, Deserialize, Type, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct QualifierGroup {
+    pub name: String,
+    pub single: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize, Type, Clone)]
@@ -32,4 +38,7 @@ pub struct CodeButton {
 pub struct CodeWindowLayout {
     pub version: String,
     pub buttons: Vec<CodeButton>,
+    /// Single-choice qualifier groups; absent from layouts that set none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_groups: Option<Vec<QualifierGroup>>,
 }

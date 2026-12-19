@@ -31,6 +31,9 @@ fn validate_layout_tags(layout: &CodeWindowLayout) -> AppResult<()> {
             validate_tag_text("Subcategory", subcategory)?;
         }
     }
+    for group in layout.qualifier_groups.iter().flatten() {
+        validate_qualifier_text("group", &group.name)?;
+    }
     Ok(())
 }
 
@@ -88,7 +91,7 @@ pub async fn load_code_window_layout(project_path: String) -> AppResult<Option<C
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::code_window::CodeButton;
+    use crate::models::code_window::{CodeButton, QualifierGroup};
 
     fn button(label: &str, button_type: Option<&str>) -> CodeButton {
         CodeButton {
@@ -106,7 +109,6 @@ mod tests {
             z_index: 0,
             button_type: button_type.map(str::to_string),
             qualifier_group: None,
-            replaces_group: None,
         }
     }
 
@@ -116,6 +118,7 @@ mod tests {
         let layout = CodeWindowLayout {
             version: "1.0".to_string(),
             buttons: vec![button("Press; high", None)],
+            qualifier_groups: None,
         };
         let error =
             save_code_window_layout_blocking(dir.path().to_string_lossy().into_owned(), layout)
@@ -132,6 +135,7 @@ mod tests {
                 button("Phase; notes", Some("text")),
                 button("Press", Some("tag")),
             ],
+            qualifier_groups: None,
         };
         assert!(validate_layout_tags(&layout).is_ok());
         let mut subcategory = button("Press", None);
@@ -139,6 +143,7 @@ mod tests {
         assert!(validate_layout_tags(&CodeWindowLayout {
             version: "1.0".to_string(),
             buttons: vec![subcategory],
+            qualifier_groups: None,
         })
         .is_err());
     }
@@ -152,6 +157,7 @@ mod tests {
         let layout = |button: CodeButton| CodeWindowLayout {
             version: "1.0".to_string(),
             buttons: vec![button],
+            qualifier_groups: None,
         };
         assert!(validate_layout_tags(&layout(qualifier.clone())).is_ok());
         let mut piped = qualifier.clone();
@@ -163,21 +169,44 @@ mod tests {
     }
 
     #[test]
-    fn qualifier_fields_round_trip_and_older_layouts_still_load() {
+    fn qualifier_groups_round_trip_and_older_layouts_still_load() {
         let mut qualifier = button("Won", Some("qualifier"));
         qualifier.qualifier_group = Some("Outcome".to_string());
-        qualifier.replaces_group = Some(true);
-        let json = serde_json::to_string(&qualifier).unwrap();
-        let parsed: CodeButton = serde_json::from_str(&json).unwrap();
-        assert_eq!(parsed.qualifier_group.as_deref(), Some("Outcome"));
-        assert_eq!(parsed.replaces_group, Some(true));
-        let older = r##"{"id":"a","label":"Press","color":"#fff","x":0,"y":0,"width":1,"height":1,
-            "category":"Phase","subcategory":null,"parentId":null,"shortcut":null,"zIndex":0}"##;
-        let parsed: CodeButton = serde_json::from_str(older).unwrap();
+        let layout = CodeWindowLayout {
+            version: "1.0".to_string(),
+            buttons: vec![qualifier],
+            qualifier_groups: Some(vec![QualifierGroup {
+                name: "Outcome".to_string(),
+                single: true,
+            }]),
+        };
+        let parsed: CodeWindowLayout =
+            serde_json::from_str(&serde_json::to_string(&layout).unwrap()).unwrap();
         assert_eq!(
-            (parsed.qualifier_group, parsed.replaces_group),
-            (None, None)
+            parsed.buttons[0].qualifier_group.as_deref(),
+            Some("Outcome")
         );
+        assert_eq!(parsed.qualifier_groups, layout.qualifier_groups);
+        let older = r##"{"version":"1.0","buttons":[{"id":"a","label":"Press","color":"#fff",
+            "x":0,"y":0,"width":1,"height":1,"category":"Phase","subcategory":null,
+            "parentId":null,"shortcut":null,"zIndex":0}]}"##;
+        let parsed: CodeWindowLayout = serde_json::from_str(older).unwrap();
+        assert_eq!(parsed.buttons[0].qualifier_group, None);
+        assert_eq!(parsed.qualifier_groups, None);
+    }
+
+    #[test]
+    fn a_qualifier_group_name_follows_the_qualifier_rules() {
+        let layout = |name: &str| CodeWindowLayout {
+            version: "1.0".to_string(),
+            buttons: Vec::new(),
+            qualifier_groups: Some(vec![QualifierGroup {
+                name: name.to_string(),
+                single: true,
+            }]),
+        };
+        assert!(validate_layout_tags(&layout("Outcome")).is_ok());
+        assert!(validate_layout_tags(&layout("Out|come")).is_err());
     }
 
     #[test]
@@ -199,13 +228,13 @@ mod tests {
                 z_index: 0,
                 button_type: None,
                 qualifier_group: None,
-                replaces_group: None,
             }],
+            qualifier_groups: None,
         };
 
         let json = serde_json::to_string(&layout).unwrap();
-        // A tag button's file carries no qualifier fields.
-        assert!(!json.contains("qualifierGroup") && !json.contains("replacesGroup"));
+        // A layout without qualifiers carries no qualifier fields.
+        assert!(!json.contains("qualifierGroup"));
         let parsed: CodeWindowLayout = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed.buttons.len(), 1);
         assert_eq!(parsed.buttons[0].label, "Test");
@@ -218,10 +247,12 @@ mod tests {
         let first = CodeWindowLayout {
             version: "1.0".into(),
             buttons: Vec::new(),
+            qualifier_groups: None,
         };
         let second = CodeWindowLayout {
             version: "2.0".into(),
             buttons: Vec::new(),
+            qualifier_groups: None,
         };
 
         save_code_window_layout_blocking(directory.path().to_string_lossy().into_owned(), first)

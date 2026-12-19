@@ -11,6 +11,7 @@ import { codeButtonTag } from '@/features/annotation/utils/annotationTag'
 import {
   buttonQualifier,
   isQualifierButton,
+  isSingleGroup,
   sameQualifier,
   toggledQualifiers,
 } from '@/features/annotation/utils/qualifiers'
@@ -170,7 +171,7 @@ export function triggerQualifierButton(
     return Promise.resolve(null)
   }
   const qualifier = buttonQualifier(button)
-  const replacesGroup = button.replacesGroup === true
+  const single = isSingleGroup(code.layout, qualifier.group)
   useCodeWindowBridgeStore.getState().startWrite()
   const outcome = recordingQueue
     .then(async (): Promise<QualifierOutcome> => {
@@ -191,7 +192,7 @@ export function triggerQualifierButton(
         .setQualifiers(
           project.projectDir,
           target.id,
-          toggledQualifiers(target.qualifiers, qualifier, replacesGroup)
+          toggledQualifiers(target.qualifiers, qualifier, single)
         )
       if (!inProject()) return null
       if (!updated) {

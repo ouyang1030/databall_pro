@@ -126,6 +126,46 @@ describe('codeWindowStore async layout ownership', () => {
     expect(useCodeWindowStore.getState().isLoading).toBe(false)
   })
 
+  it('saves single-choice settings only for groups a qualifier button uses', async () => {
+    seed({
+      ...layoutWith(
+        makeButton('won', {
+          buttonType: 'qualifier',
+          category: '',
+          qualifierGroup: 'Outcome',
+        })
+      ),
+      qualifierGroups: [
+        { name: 'Outcome', single: true },
+        { name: 'Renamed away', single: true },
+      ],
+    })
+    useCodeWindowStore.setState({ isDirty: true })
+    vi.mocked(commands.saveCodeWindowLayout).mockResolvedValueOnce({
+      status: 'ok',
+      data: null,
+    })
+    await useCodeWindowStore.getState().saveLayout('/project')
+    expect(
+      vi.mocked(commands.saveCodeWindowLayout).mock.calls[0]![1].qualifierGroups
+    ).toEqual([{ name: 'Outcome', single: true }])
+  })
+
+  it('makes a group single choice for all its buttons in one undo step', () => {
+    seed(layoutWith(makeButton('won')))
+    const store = useCodeWindowStore.getState()
+    store.setQualifierGroupSingle(' Outcome ', true)
+    expect(useCodeWindowStore.getState().layout?.qualifierGroups).toEqual([
+      { name: 'Outcome', single: true },
+    ])
+    store.setQualifierGroupSingle('Outcome', false)
+    expect(useCodeWindowStore.getState().layout?.qualifierGroups).toEqual([])
+    useCodeWindowStore.getState().undo()
+    expect(useCodeWindowStore.getState().layout?.qualifierGroups).toEqual([
+      { name: 'Outcome', single: true },
+    ])
+  })
+
   it('serializes saves and keeps edits dirty until their own version is durable', async () => {
     const firstLayout = layoutWith(makeButton('a'))
     seed(firstLayout)

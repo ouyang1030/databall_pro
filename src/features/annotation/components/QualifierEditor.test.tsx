@@ -31,8 +31,7 @@ const annotation: Annotation = {
 const qualifierButton = (
   id: string,
   label: string,
-  group: string,
-  replacesGroup = false
+  group: string
 ): CodeButton => ({
   id,
   label,
@@ -48,7 +47,6 @@ const qualifierButton = (
   zIndex: 0,
   buttonType: 'qualifier',
   qualifierGroup: group,
-  replacesGroup,
 })
 let setQualifiers: ReturnType<typeof vi.fn>
 
@@ -112,17 +110,18 @@ describe('QualifierEditor', () => {
       layout: {
         version: '1',
         buttons: [
-          qualifierButton('won', 'Won', 'Outcome', true),
-          qualifierButton('lost', 'Lost', 'Outcome', true),
+          qualifierButton('won', 'Won', 'Outcome'),
+          qualifierButton('lost', 'Lost', 'Outcome'),
           qualifierButton('seven', '7', 'Player'),
           qualifierButton('zone', 'Left', 'Zone'),
         ],
+        qualifierGroups: [{ name: 'Outcome', single: true }],
       },
     })
     render(<QualifierEditor annotation={annotation} />)
     // Won is applied, so only Lost is offered beside it; Zone gets a line.
     expect(rows().map(row => row.textContent)).toEqual([
-      'OutcomeWonLost',
+      'OutcomesingleWonLost',
       'Player107',
       'ZoneLeft',
       'No groupReview',
@@ -131,6 +130,32 @@ describe('QualifierEditor', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Add Outcome: Lost' }))
     })
     expect(setQualifiers).toHaveBeenLastCalledWith('/project', 'a', [
+      { group: null, text: 'Review' },
+      { group: 'Player', text: '10' },
+      { group: 'Outcome', text: 'Lost' },
+    ])
+  })
+
+  it('replaces the value of a single-choice group when one is typed', async () => {
+    useCodeWindowStore.setState({
+      layout: {
+        version: '1',
+        buttons: [],
+        qualifierGroups: [{ name: 'Outcome', single: true }],
+      },
+    })
+    render(<QualifierEditor annotation={annotation} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    fireEvent.change(screen.getByLabelText('Group (optional)'), {
+      target: { value: 'Outcome' },
+    })
+    fireEvent.change(screen.getByLabelText('Qualifier'), {
+      target: { value: 'Lost' },
+    })
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    })
+    expect(setQualifiers).toHaveBeenCalledWith('/project', 'a', [
       { group: null, text: 'Review' },
       { group: 'Player', text: '10' },
       { group: 'Outcome', text: 'Lost' },

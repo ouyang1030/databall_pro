@@ -52,8 +52,7 @@ const press: CodeButton = {
 const qualifier = (
   id: string,
   label: string,
-  group: string | null,
-  replacesGroup = false
+  group: string | null
 ): CodeButton => ({
   ...base,
   id,
@@ -61,10 +60,9 @@ const qualifier = (
   category: '',
   buttonType: 'qualifier',
   qualifierGroup: group,
-  replacesGroup,
 })
 const wonButton = qualifier('won', 'Won', 'Outcome')
-const lostButton = qualifier('lost', 'Lost', 'Outcome', true)
+const lostButton = qualifier('lost', 'Lost', 'Outcome')
 const won: Qualifier = { group: 'Outcome', text: 'Won' }
 const lost: Qualifier = { group: 'Outcome', text: 'Lost' }
 const ten: Qualifier = { group: 'Player', text: '10' }
@@ -102,7 +100,11 @@ beforeEach(() => {
   })
   code.setState({
     isEditMode: false,
-    layout: { version: 'v1', buttons: [press, wonButton, lostButton] },
+    layout: {
+      version: 'v1',
+      buttons: [press, wonButton, lostButton],
+      qualifierGroups: [{ name: 'Outcome', single: true }],
+    },
     pendingButtonId: null,
     pendingAnnotationId: null,
     lastRecordedAnnotationId: null,

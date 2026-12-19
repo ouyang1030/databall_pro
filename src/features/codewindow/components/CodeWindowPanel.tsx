@@ -325,7 +325,7 @@ export function CodeWindowPanel({
       shortcut: null,
       zIndex: 0,
       buttonType: type,
-      ...(isQualifier ? { qualifierGroup: null, replacesGroup: false } : {}),
+      ...(isQualifier ? { qualifierGroup: null } : {}),
     }
     useCodeWindowStore.getState().addButton(newButton)
   }
