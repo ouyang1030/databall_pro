@@ -105,6 +105,26 @@ fn fifa_annotations(conn: &rusqlite::Connection, project_id: &str) -> AppResult<
     Ok(annotations)
 }
 
+/// The clock the player numbers the project video's frames by, and whether it
+/// comes from the frame index the player cached.
+fn video_clock(
+    project_root: &std::path::Path,
+    video_path: &str,
+    video_fps: f64,
+) -> AppResult<(VideoClock, bool)> {
+    let index = validate_path(&from_project_relative(project_root, video_path).to_string_lossy())
+        .ok()
+        .and_then(|source| cached_frame_index(project_root, &source));
+    let frame_index = index.is_some();
+    let clock = VideoClock::resolve(index, video_fps);
+    if !(clock.fps().is_finite() && clock.fps() > 0.0) {
+        return Err(AppError::Validation(
+            "The video's frame rate is not known yet".into(),
+        ));
+    }
+    Ok((clock, frame_index))
+}
+
 /// The import, and the project it wrote to.
 fn import_blocking(
     duck: &DuckDb,
@@ -173,16 +193,7 @@ fn import_blocking(
         drift_rate,
     };
 
-    let index = validate_path(&from_project_relative(&project_root, &video_path).to_string_lossy())
-        .ok()
-        .and_then(|source| cached_frame_index(&project_root, &source));
-    let frame_index = index.is_some();
-    let clock = VideoClock::resolve(index, options.video_fps);
-    if !(clock.fps().is_finite() && clock.fps() > 0.0) {
-        return Err(AppError::Validation(
-            "The video's frame rate is not known yet".into(),
-        ));
-    }
+    let (clock, frame_index) = video_clock(&project_root, &video_path, options.video_fps)?;
     let (placed, outside_video) = fifa_timeline::place_annotations(
         &plan.annotations,
         &placement,
@@ -345,12 +356,30 @@ mod tests {
                     ],
                 )
                 .map_err(|error| AppError::Database(error.to_string()))?;
+                // The frame that shows the action, 1,040 ms before the event,
+                // which the synchronization linked the event to.
+                let frame_id = 1_000 + ordinal as i64;
+                let period_start_ms = if period == 1 { 0 } else { 3_000_000 };
+                conn.execute(
+                    "INSERT INTO provider_frame_metadata (project_id, dataset_id, frame_id,
+                         provider_frame_id, timestamp_ms, period_id, period_time_ms)
+                     VALUES (?, 'd', ?, ?, ?, ?, ?)",
+                    duckdb::params![
+                        PROJECT,
+                        frame_id,
+                        frame_id.to_string(),
+                        period_start_ms + period_time_ms - 1_040,
+                        period,
+                        period_time_ms - 1_040
+                    ],
+                )
+                .map_err(|error| AppError::Database(error.to_string()))?;
                 conn.execute(
                     "INSERT INTO provider_events (project_id, dataset_id, event_id,
                          source_event_id, semantic_profile, event_type, period_id, period_time_ms,
                          player_id, facets_json, provenance_json, frame_id, sync_offset_ms,
                          sync_method, normalization_version)
-                     VALUES (?, 'd', ?, ?, 'fifa', 'pass', ?, ?, ?, '{}', '{}', 0, -1040,
+                     VALUES (?, 'd', ?, ?, 'fifa', 'pass', ?, ?, ?, '{}', '{}', ?, -1040,
                              'fifa_latency_v1', 'v')",
                     duckdb::params![
                         PROJECT,
@@ -358,7 +387,8 @@ mod tests {
                         format!("e{ordinal}"),
                         period,
                         period_time_ms,
-                        player
+                        player,
+                        frame_id
                     ],
                 )
                 .map_err(|error| AppError::Database(error.to_string()))?;
@@ -508,5 +538,286 @@ mod tests {
         .unwrap_err();
         assert!(matches!(error, AppError::Validation(message) if message.contains("90 %")));
         assert_eq!(stored(&fixture), before);
+    }
+
+    /// The variant of an error, never its message, which can name a row.
+    fn error_kind(error: &AppError) -> &'static str {
+        match error {
+            AppError::Database(_) => "database",
+            AppError::FileNotFound(_) => "file not found",
+            AppError::InvalidFormat(_) => "invalid format",
+            AppError::ParseError(_) => "parse error",
+            AppError::Io(_) => "io",
+            AppError::Validation(_) => "validation",
+            AppError::NotFound(_) => "not found",
+            _ => "other",
+        }
+    }
+
+    /// Figures of an import that name nothing: what a real delivery is
+    /// checked by (`real_delivery_check`). Each player label matched to an
+    /// event is also placed against the frame the synchronization linked that
+    /// event to, through the same video clock.
+    fn check_report(
+        duck: &DuckDb,
+        sqlite: &SqliteDb,
+        project_dir: &Path,
+        timeline: &str,
+        options: &FifaTimelineOptions,
+    ) -> Vec<String> {
+        let mut lines = Vec::new();
+        let outcome = (|| -> AppResult<()> {
+            let parsed = fifa_timeline::parse_timeline(&std::fs::read(timeline)?)
+                .ok_or_else(|| AppError::InvalidFormat(String::new()))?;
+            let summary =
+                fifa_timeline::summarize_timeline(String::new(), String::new(), 0, &parsed);
+            lines.push(format!(
+                "timeline: {} rows, {} clips, {} attributes, {} team codes",
+                summary.row_count,
+                summary.clip_count,
+                summary.attribute_count,
+                summary.teams.len()
+            ));
+            for (kind, name) in [
+                (FifaRowKind::Phase, "phase"),
+                (FifaRowKind::Player, "player"),
+                (FifaRowKind::Event, "event"),
+            ] {
+                let count = summary.counts.iter().filter(|count| count.kind == kind);
+                let (rows, annotations) = count.fold((0, 0), |(rows, annotations), count| {
+                    (rows + count.rows, annotations + count.annotations)
+                });
+                lines.push(format!(
+                    "{name} rows: {rows}, annotations planned: {annotations}"
+                ));
+            }
+
+            let (project_id, result) = import_blocking(
+                duck,
+                sqlite,
+                &project_dir.to_string_lossy(),
+                timeline,
+                options,
+            )?;
+            lines.push(format!(
+                "player rows matched to the roster: {} of {}",
+                result.matched_players, result.player_rows
+            ));
+            lines.push(format!(
+                "player labels matched to an event: {} of {} ({:.1} %)",
+                result.matched_labels,
+                result.player_labels,
+                100.0 * f64::from(result.matched_labels) / f64::from(result.player_labels.max(1))
+            ));
+            lines.push(format!(
+                "annotations created: {}, replaced: {}, outside the video: {}, separators replaced: {}",
+                result.created.len(),
+                result.replaced.len(),
+                result.outside_video,
+                result.replaced_separators
+            ));
+            lines.push(format!(
+                "frames from the frame index: {}",
+                if result.frame_index { "yes" } else { "no" }
+            ));
+
+            // Each matched label against its event's linked frame.
+            let data = duck.fifa_timeline_data(&project_id)?;
+            let rows = fifa_timeline::player_rows(&parsed);
+            let players = fifa_timeline::match_players(&rows, &data.roster);
+            let labels = rows
+                .iter()
+                .zip(&players)
+                .filter_map(|(row, player)| Some((row, player.as_ref()?)))
+                .flat_map(|(row, player)| row.times_ms.iter().map(|time| (player.clone(), *time)))
+                .collect::<Vec<_>>();
+            let estimate = fifa_timeline::estimate_clock(&labels, &data.events)?;
+            let (video_path, sync_offset_ms, drift_rate) =
+                sqlite.with_conn_at(project_database(project_dir), |conn| {
+                    Ok(conn.query_row(
+                        "SELECT video_path, sync_offset_ms, COALESCE(drift_rate, 1.0)
+                           FROM projects WHERE id = ?1",
+                        [&project_id],
+                        |row| {
+                            Ok((
+                                row.get::<_, String>(0)?,
+                                row.get::<_, f64>(1)?,
+                                row.get::<_, f64>(2)?,
+                            ))
+                        },
+                    )?)
+                })?;
+            let placement = Placement {
+                clock_offset_ms: estimate.offset_ms,
+                periods: data.periods,
+                sync_offset_s: sync_offset_ms / 1000.0,
+                drift_rate,
+            };
+            let (clock, _) = video_clock(project_dir, &video_path, options.video_fps)?;
+            let mut linked = std::collections::HashMap::<String, Vec<(i64, i64)>>::new();
+            duck.with_conn(|conn| {
+                let mut statement = conn
+                    .prepare(
+                        "SELECT raw.player_id, raw.period_time_ms + base.start_ms, frame.timestamp_ms
+                           FROM provider_raw_events AS raw
+                           JOIN provider_datasets AS dataset
+                             ON dataset.project_id = raw.project_id
+                            AND dataset.dataset_id = raw.dataset_id
+                            AND dataset.is_active AND dataset.format = 'fifa'
+                           JOIN provider_events AS event
+                             ON event.project_id = raw.project_id
+                            AND event.dataset_id = raw.dataset_id
+                            AND event.source_event_id = raw.source_event_id
+                           JOIN provider_frame_metadata AS frame
+                             ON frame.project_id = event.project_id
+                            AND frame.dataset_id = event.dataset_id
+                            AND frame.frame_id = event.frame_id
+                           JOIN (SELECT dataset_id, period_id,
+                                        MIN(timestamp_ms - period_time_ms) AS start_ms
+                                   FROM provider_frame_metadata WHERE project_id = ?
+                                  GROUP BY dataset_id, period_id) AS base
+                             ON base.dataset_id = raw.dataset_id AND base.period_id = raw.period_id
+                          WHERE raw.project_id = ? AND raw.player_id IS NOT NULL
+                            AND event.sync_method = 'fifa_latency_v1'",
+                    )
+                    .map_err(|error| AppError::Database(error.to_string()))?;
+                let rows = statement
+                    .query_map(duckdb::params![project_id, project_id], |row| {
+                        Ok((row.get::<_, String>(0)?, row.get(1)?, row.get(2)?))
+                    })
+                    .map_err(|error| AppError::Database(error.to_string()))?;
+                for row in rows {
+                    let (player, event_ms, frame_ms) =
+                        row.map_err(|error| AppError::Database(error.to_string()))?;
+                    linked.entry(player).or_default().push((event_ms, frame_ms));
+                }
+                Ok(())
+            })?;
+            let frame_of_data = |data_s: f64| {
+                clock.frame_at_seconds((data_s - placement.sync_offset_s) / drift_rate)
+            };
+            let mut residuals = labels
+                .iter()
+                .filter_map(|(player, time)| {
+                    let (_, frame_ms) = linked
+                        .get(player)?
+                        .iter()
+                        .filter(|(event_ms, _)| (time - event_ms - estimate.offset_ms).abs() <= 200)
+                        .min_by_key(|(event_ms, _)| (time - event_ms - estimate.offset_ms).abs())?;
+                    let placed = clock.frame_at_seconds(placement.video_seconds(*time));
+                    Some((placed - frame_of_data(*frame_ms as f64 / 1000.0)).abs())
+                })
+                .collect::<Vec<_>>();
+            residuals.sort_unstable();
+            let share = |frames: i64| {
+                100.0
+                    * residuals
+                        .iter()
+                        .filter(|residual| **residual <= frames)
+                        .count() as f64
+                    / residuals.len().max(1) as f64
+            };
+            lines.push(format!(
+                "matched actions against their event's linked frame: {} actions, {:.1} % on it, \
+                 {:.1} % within 1 frame, {:.1} % within 2 frames",
+                residuals.len(),
+                share(0),
+                share(1),
+                share(2)
+            ));
+            Ok(())
+        })();
+        if let Err(error) = outcome {
+            lines.push(format!("stopped: {}", error_kind(&error)));
+        }
+        lines
+    }
+
+    /// The check prints figures only: no row, player, team or path of the
+    /// timeline or the project reaches its lines.
+    #[test]
+    fn the_check_report_names_nothing() {
+        let fixture = fixture();
+        let timeline = write_timeline(&fixture.dir, (0..30).map(|step| 10_000 + step * 15_000));
+        let lines = check_report(
+            &fixture.duck,
+            &fixture.sqlite,
+            &fixture.dir,
+            &timeline,
+            &options(vec![
+                FifaRowKind::Phase,
+                FifaRowKind::Player,
+                FifaRowKind::Event,
+            ]),
+        );
+        assert!(
+            !lines.iter().any(|line| line.starts_with("stopped")),
+            "{lines:?}"
+        );
+        assert!(lines.last().unwrap().contains("100.0 % on it"), "{lines:?}");
+        let names = [
+            "Ana", "Lopez", "Eve", "Park", "XA", "XB", "h10", "a7", "PASS", "PRESS", "KICK",
+            "UNITS", PROJECT, "home", "away", "/",
+        ];
+        for line in &lines {
+            for name in names {
+                assert!(!line.contains(name), "{line} names {name}");
+            }
+        }
+    }
+
+    /// The check on a real delivery, local only: `FIFA_CHECK_PROJECT` a copy of
+    /// the project folder, `FIFA_CHECK_DELIVERY` the delivery folder,
+    /// `FIFA_CHECK_VIDEO_FPS` and `FIFA_CHECK_VIDEO_SECONDS` what the player
+    /// reports. Prints `check_report` and nothing else.
+    #[test]
+    #[ignore]
+    fn real_delivery_check() {
+        let variable = |name: &str| std::env::var(name).ok();
+        let (Some(project), Some(delivery)) = (
+            variable("FIFA_CHECK_PROJECT"),
+            variable("FIFA_CHECK_DELIVERY"),
+        ) else {
+            return;
+        };
+        let number = |name: &str| variable(name).and_then(|text| text.parse::<f64>().ok());
+        let lines = (|| -> AppResult<Vec<String>> {
+            let bundle =
+                crate::parsers::provider::detect_provider_bundle(&[std::path::PathBuf::from(
+                    &delivery,
+                )])?;
+            let timeline = bundle
+                .preflight
+                .timelines
+                .iter()
+                .max_by_key(|timeline| timeline.attribute_count)
+                .ok_or_else(|| AppError::NotFound(String::new()))?
+                .path
+                .clone();
+            let project = std::path::PathBuf::from(&project).canonicalize()?;
+            let duck = DuckDb::new();
+            duck.connect(project.join("project-tracking.duckdb"))?;
+            duck.init_schema()?;
+            let sqlite = SqliteDb::new();
+            sqlite.connect(project.join("project.sqlite"))?;
+            sqlite.init_schema()?;
+            let options = FifaTimelineOptions {
+                kinds: vec![FifaRowKind::Phase, FifaRowKind::Player, FifaRowKind::Event],
+                teams: bundle
+                    .preflight
+                    .timelines
+                    .iter()
+                    .find(|summary| summary.path == timeline)
+                    .map(|summary| summary.teams.clone())
+                    .unwrap_or_default(),
+                video_fps: number("FIFA_CHECK_VIDEO_FPS").unwrap_or(25.0),
+                video_duration_s: number("FIFA_CHECK_VIDEO_SECONDS").unwrap_or(0.0),
+            };
+            Ok(check_report(&duck, &sqlite, &project, &timeline, &options))
+        })()
+        .unwrap_or_else(|error| vec![format!("stopped: {}", error_kind(&error))]);
+        for line in lines {
+            println!("{line}");
+        }
     }
 }

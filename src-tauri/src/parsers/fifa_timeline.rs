@@ -26,7 +26,7 @@ use crate::error::{AppError, AppResult};
 use crate::models::{FifaRowKind, FifaTimelineCount, FifaTimelineSummary, Qualifier};
 use serde::Deserialize;
 use serde_json::Value;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// Each player's events as (period, event data time in ms), in time order.
 pub type PlayerEvents = HashMap<String, Vec<(i32, i64)>>;
@@ -198,12 +198,23 @@ fn label_times(clip: &Clip) -> Vec<i64> {
     times
 }
 
-/// How many annotations a clip of `kind` becomes.
-fn annotations_of(kind: FifaRowKind, clip: &Clip) -> usize {
-    match kind {
-        FifaRowKind::Phase => 1,
-        FifaRowKind::Player | FifaRowKind::Event => label_times(clip).len().max(1),
+/// How many annotations a row of `kind` becomes: a phase one per clip, a
+/// player or event row one per distinct label time and one per clip without
+/// label times.
+fn row_annotations(kind: FifaRowKind, row: &Row) -> usize {
+    if kind == FifaRowKind::Phase {
+        return row.clips.len();
     }
+    let mut times = BTreeSet::new();
+    let mut whole = 0;
+    for clip in &row.clips {
+        let clip_times = label_times(clip);
+        if clip_times.is_empty() {
+            whole += 1;
+        }
+        times.extend(clip_times);
+    }
+    times.len() + whole
 }
 
 /// What the preflight lists for a timeline.
@@ -231,9 +242,9 @@ pub fn summarize_timeline(
                 annotations: 0,
             });
         count.rows += 1;
+        count.annotations += row_annotations(class.kind, row) as u32;
         for clip in &row.clips {
             count.clips += 1;
-            count.annotations += annotations_of(class.kind, clip) as u32;
             attribute_count += clip
                 .labels()
                 .iter()
@@ -356,9 +367,9 @@ fn is_chosen(class: &RowClass, kinds: &[FifaRowKind], teams: &[String]) -> bool 
 /// The annotations the chosen rows become, on the timeline's clock.
 ///
 /// A phase clip loses its 2 s of padding at each end. Each distinct label time
-/// of a player or event clip becomes a point with the labels of that moment
-/// (and the clip's labels without a time); a clip without label times stays
-/// whole. A row name containing `;` refuses the import.
+/// of a player or event row becomes a point with the labels of that moment
+/// and the labels without a time of the clips that hold it; a clip without
+/// label times stays whole. A row name containing `;` refuses the import.
 pub fn plan_annotations(
     timeline: &Timeline,
     kinds: &[FifaRowKind],
@@ -377,17 +388,19 @@ pub fn plan_annotations(
                 "The timeline has a row without a name".into(),
             ));
         }
+        let annotation = |start_ms, end_ms, untrimmed, qualifiers| PlannedAnnotation {
+            row_name: row_name.clone(),
+            kind: class.kind,
+            start_ms,
+            end_ms,
+            untrimmed,
+            qualifiers,
+        };
+        // A moment that two clips of the row both hold is one point.
+        let mut moments = BTreeMap::<i64, Vec<&Label>>::new();
         for clip in &row.clips {
             let start = seconds_to_ms(clip.time_start);
             let end = seconds_to_ms(clip.time_end);
-            let annotation = |start_ms, end_ms, untrimmed, qualifiers| PlannedAnnotation {
-                row_name: row_name.clone(),
-                kind: class.kind,
-                start_ms,
-                end_ms,
-                untrimmed,
-                qualifiers,
-            };
             if class.kind == FifaRowKind::Phase {
                 let qualifiers = qualifiers_of(clip.labels(), &mut plan.replaced_separators);
                 plan.annotations.push(annotation(
@@ -415,15 +428,19 @@ pub fn plan_annotations(
                 .filter(|label| label.time_ms().is_none())
                 .collect::<Vec<_>>();
             for time in times {
-                let labels = clip
-                    .labels()
-                    .iter()
-                    .filter(|label| label.time_ms() == Some(time))
-                    .chain(untimed.iter().copied());
-                let qualifiers = qualifiers_of(labels, &mut plan.replaced_separators);
-                plan.annotations
-                    .push(annotation(time, None, None, qualifiers));
+                let labels = moments.entry(time).or_default();
+                labels.extend(
+                    clip.labels()
+                        .iter()
+                        .filter(|label| label.time_ms() == Some(time)),
+                );
+                labels.extend(untimed.iter().copied());
             }
+        }
+        for (time, labels) in moments {
+            let qualifiers = qualifiers_of(labels, &mut plan.replaced_separators);
+            plan.annotations
+                .push(annotation(time, None, None, qualifiers));
         }
     }
     Ok(plan)
@@ -985,6 +1002,37 @@ mod tests {
             ]
         );
         assert_eq!(plan.replaced_separators, 1);
+    }
+
+    #[test]
+    fn a_moment_two_clips_of_a_row_hold_is_one_point() {
+        let timeline = timeline(vec![(
+            "A_10 Player",
+            vec![
+                clip(
+                    100.0,
+                    106.0,
+                    vec![label("PASS", json!("Done"), Some(103.0), json!([]))],
+                ),
+                clip(
+                    100.0,
+                    110.0,
+                    vec![
+                        label("RECEPTION", json!("Yes"), Some(103.0), json!([])),
+                        label("PASS", json!("Done"), Some(107.0), json!([])),
+                    ],
+                ),
+            ],
+        )]);
+        let plan = plan_annotations(&timeline, &all_kinds(), &teams(&["A"])).unwrap();
+        let points = plan
+            .annotations
+            .iter()
+            .map(|annotation| (annotation.start_ms, annotation.qualifiers.len()))
+            .collect::<Vec<_>>();
+        assert_eq!(points, vec![(103_000, 2), (107_000, 1)]);
+        let summary = summarize_timeline(String::new(), String::new(), 0, &timeline);
+        assert_eq!(summary.counts[0].annotations, 2);
     }
 
     #[test]
