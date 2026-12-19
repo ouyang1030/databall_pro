@@ -276,6 +276,8 @@ export function ButtonPropertiesPanel() {
         <label className="text-[10px] text-foreground-subtle block mb-0.5">
           {t('codeWindow.buttonType', { defaultValue: 'Button Type' })}
         </label>
+        {/* Three options in a narrow panel: long labels wrap onto two lines,
+            so the buttons grow with tight leading and stretch to one height. */}
         <div className="grid grid-cols-3 gap-1">
           <button
             type="button"
@@ -286,7 +288,7 @@ export function ButtonPropertiesPanel() {
                     .updateButton(button.id, { buttonType: 'tag' })
                 : bulkUpdate({ buttonType: 'tag' })
             }
-            className={`h-7 px-1.5 text-[10px] rounded border font-medium cursor-pointer transition-colors flex items-center justify-center gap-1 ${
+            className={`min-h-7 px-1 py-1 text-[10px] leading-tight text-center break-words hyphens-auto rounded border font-medium cursor-pointer transition-colors flex items-center justify-center ${
               selectedButtons.every(
                 b => b.buttonType !== 'text' && !isQualifierButton(b)
               )
@@ -305,7 +307,7 @@ export function ButtonPropertiesPanel() {
                     .updateButton(button.id, { buttonType: 'qualifier' })
                 : bulkUpdate({ buttonType: 'qualifier' })
             }
-            className={`h-7 px-1.5 text-[10px] rounded border font-medium cursor-pointer transition-colors flex items-center justify-center gap-1 ${
+            className={`min-h-7 px-1 py-1 text-[10px] leading-tight text-center break-words hyphens-auto rounded border font-medium cursor-pointer transition-colors flex items-center justify-center ${
               allQualifiers
                 ? 'bg-blue-600 border-blue-500 text-white'
                 : 'bg-panel-raised border-divider-strong text-muted-foreground hover:text-foreground'
@@ -322,7 +324,7 @@ export function ButtonPropertiesPanel() {
                     .updateButton(button.id, { buttonType: 'text' })
                 : bulkUpdate({ buttonType: 'text' })
             }
-            className={`h-7 px-1.5 text-[10px] rounded border font-medium cursor-pointer transition-colors flex items-center justify-center gap-1 ${
+            className={`min-h-7 px-1 py-1 text-[10px] leading-tight text-center break-words hyphens-auto rounded border font-medium cursor-pointer transition-colors flex items-center justify-center ${
               (
                 isSingle
                   ? button?.buttonType === 'text'
