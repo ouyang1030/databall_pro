@@ -31,6 +31,6 @@ export const mockAnnotation: Annotation = {
   updatedAt: new Date().toISOString(),
   coderId: 'test-coder',
   schemeVersion: '1.0.0',
-  tags: [],
+  qualifiers: [],
   clipPath: null,
 }

@@ -39,7 +39,7 @@ const baseAnnotation: Annotation = {
   coderId: 'me',
   schemeVersion: 'v1',
   notes: null,
-  tags: [],
+  qualifiers: [],
   clipPath: null,
   createdAt: '',
   updatedAt: '',
@@ -325,6 +325,28 @@ describe('TimelineClip drag interactions', () => {
     const clip = screen.getByTitle('Low Block (100–200)')
     expect(clip).toHaveTextContent('5-4-1')
     expect(clip.title).not.toContain('5-4-1')
+  })
+
+  it('lists qualifiers on a second tooltip line', () => {
+    const annotation = {
+      ...baseAnnotation,
+      subcategory: 'Low Block',
+      qualifiers: [
+        { group: 'Outcome', text: 'Won' },
+        { group: null, text: 'Review' },
+      ],
+    }
+
+    render(
+      <TimelineClip
+        annotation={annotation}
+        zoomLevel={20}
+        groupingMode="category"
+      />
+    )
+
+    const clip = screen.getByTitle(/^Low Block \(100–200\)/)
+    expect(clip.title).toBe('Low Block (100–200)\nOutcome: Won · Review')
   })
 
   it('shows only category and frame range in Subcategory tooltip', () => {

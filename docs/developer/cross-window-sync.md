@@ -104,6 +104,7 @@ CodeWindowPanel: keydown handler (Space/Arrow)
 CodeWindowPanel: button click
   → cross:code-window-request
     → Main: codeWindowAuthority.handle()
+      → triggerButton(): a qualifier button → triggerQualifierButton()
       → triggerCodeButton()
         → active retag session: select draft and publish snapshot
         → ordinary recording: await annotationStore mutation
@@ -111,7 +112,7 @@ CodeWindowPanel: button click
             → MainWindow: filter active project and reload annotations
 ```
 
-Embedded Code Window clicks call `triggerCodeButton()` directly in the main
+Embedded Code Window clicks call `triggerButton()` directly in the main
 window. A committed tag replacement goes through `retag_annotation`, whose Rust
 transaction emits the change notification only after a changed commit.
 
@@ -139,7 +140,9 @@ rollback when creation or focusing fails.
 `cross:code-window-request` carries an ID, observed authority/revision/session,
 project ID, client instance ID, and a typed tag/edit/commit/cancel/snapshot/ready/closed action.
 `cross:code-window-state` carries authority start time, mode revision, snapshot
-sequence, connected client instance ID, project ID/directory, session draft/error, edit mode, and pending IDs.
+sequence, connected client instance ID, project ID/directory, session draft/error, edit mode, pending IDs, and
+`targetQualifiers` — the qualifiers of the annotation a qualifier button would act on, which the standalone
+window mirrors to light the same qualifier buttons.
 `useCodeWindowAuthority` mounts in MainWindow, including when the workspace is
 closed; `useCodeWindowMirror` mounts only in the standalone Code Window.
 

@@ -9,6 +9,7 @@ import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
 import { useProjectStore } from '@/shared/stores/projectStore'
 import { useUIStore } from '@/shared/stores/uiStore'
 import { createCodeWindowAuthority } from '../utils/codeWindowAuthority'
+import { qualifierTarget } from '../utils/triggerCodeButton'
 import { logger } from '@/lib/logger'
 
 export function useCodeWindowAuthority() {
@@ -19,11 +20,22 @@ export function useCodeWindowAuthority() {
       )
     })
     const validate = () => useAnnotationRetagStore.getState().validate()
+    // What a qualifier button would act on changes with the annotations, the
+    // selection and the recording; unchanged values do not notify.
+    const refreshQualifierTarget = () =>
+      useCodeWindowStore
+        .getState()
+        .setTargetQualifiers(qualifierTarget()?.qualifiers ?? null)
+    refreshQualifierTarget()
     const unsubscribe = [
       useAnnotationRetagStore.subscribe(() => authority.broadcast()),
-      useAnnotationStore.subscribe(validate),
+      useAnnotationStore.subscribe(() => {
+        validate()
+        refreshQualifierTarget()
+      }),
       useCodeWindowStore.subscribe(() => {
         validate()
+        refreshQualifierTarget()
         authority.broadcast()
       }),
       useProjectStore.subscribe((state, previous) => {

@@ -8,6 +8,7 @@ import { useEffect, useState } from 'react'
 import { Trash2, Film, Play, Loader2 } from 'lucide-react'
 import { ImportSchemeDialog } from './ImportSchemeDialog'
 import { ClipPreviewDialog } from './ClipPreviewDialog'
+import { QualifierEditor } from './QualifierEditor'
 import { toast } from 'sonner'
 import { useTranslation } from 'react-i18next'
 
@@ -195,6 +196,8 @@ export function DetailsPanel() {
                 </div>
               </div>
             </div>
+
+            <QualifierEditor annotation={annotation} />
 
             <div className="space-y-2">
               <Label className="text-foreground-subtle text-xs">

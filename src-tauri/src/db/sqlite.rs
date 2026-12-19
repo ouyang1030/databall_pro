@@ -285,6 +285,7 @@ const LEGACY_COLUMN_CHECKS: &[(i32, &[(&str, &str)])] = &[
     (18, &[("video_calibrations", "confidence")]),
     (19, &[("video_calibrations", "source")]),
     (21, &[("projects", "tracking_import_version")]),
+    (23, &[("annotations", "qualifiers")]),
 ];
 
 /// Returns true if migration `version` is an ALTER-style migration whose
@@ -591,6 +592,23 @@ const MIGRATIONS: &[(i32, &str)] = &[
         CREATE INDEX idx_vfx_effects_clip ON vfx_effects(clip_path);
         "#,
     ),
+    // v23 — annotation qualifiers: Sportscode-style descriptors, each a text
+    // with an optional group, as a JSON array beside the annotation's tag.
+    // `tags` (v6) never had a reader or writer beyond `[]`; any string it does
+    // hold becomes a qualifier without group, and the column is left unused.
+    (
+        23,
+        r#"
+        ALTER TABLE annotations ADD COLUMN qualifiers TEXT;
+        UPDATE annotations
+        SET qualifiers = (
+            SELECT json_group_array(json_object('group', NULL, 'text', trim(value)))
+            FROM json_each(annotations.tags)
+            WHERE json_each.type = 'text' AND trim(value) <> ''
+        )
+        WHERE json_valid(tags) AND json_type(tags) = 'array';
+        "#,
+    ),
 ];
 
 #[cfg(test)]
@@ -870,6 +888,62 @@ mod tests {
             .expect("second connect to same path must succeed (regression)");
         db.init_schema()
             .expect("schema init after reconnect must succeed");
+    }
+
+    #[test]
+    fn v23_turns_legacy_tags_into_ungrouped_qualifiers() {
+        let dir = tempdir().unwrap();
+        let db = setup_sqlite(&dir.path().join("tags.sqlite"));
+        // Back to v22: no qualifiers column, and rows whose tags hold strings,
+        // nothing, NULL or something that is not JSON.
+        db.with_conn(|conn| {
+            conn.execute_batch(
+                r#"
+                ALTER TABLE annotations DROP COLUMN qualifiers;
+                DELETE FROM schema_version WHERE version = 23;
+                INSERT INTO projects (id, name, video_path) VALUES ('p', 'Match', 'match.mp4');
+                INSERT INTO annotations
+                    (id, project_id, category, label, start_frame, coder_id, scheme_version, tags)
+                VALUES
+                    ('strings', 'p', 'Attack', 'Pass', 1, 'user', 'v', '["aux", " ", 5, " Won "]'),
+                    ('empty', 'p', 'Attack', 'Pass', 2, 'user', 'v', '[]'),
+                    ('null', 'p', 'Attack', 'Pass', 3, 'user', 'v', NULL),
+                    ('broken', 'p', 'Attack', 'Pass', 4, 'user', 'v', 'not-json');
+                "#,
+            )
+            .map_err(|e| AppError::Database(e.to_string()))
+        })
+        .unwrap();
+
+        db.init_schema().unwrap();
+
+        let rows: Vec<(String, Option<String>)> = db
+            .with_conn(|conn| {
+                let mut statement = conn
+                    .prepare("SELECT id, qualifiers FROM annotations ORDER BY start_frame")
+                    .map_err(|e| AppError::Database(e.to_string()))?;
+                let rows = statement
+                    .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+                    .map_err(|e| AppError::Database(e.to_string()))?
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|e| AppError::Database(e.to_string()))?;
+                Ok(rows)
+            })
+            .unwrap();
+        assert_eq!(
+            rows,
+            vec![
+                (
+                    "strings".to_string(),
+                    Some(
+                        r#"[{"group":null,"text":"aux"},{"group":null,"text":"Won"}]"#.to_string()
+                    )
+                ),
+                ("empty".to_string(), Some("[]".to_string())),
+                ("null".to_string(), None),
+                ("broken".to_string(), None),
+            ]
+        );
     }
 
     #[test]

@@ -3,9 +3,13 @@ import { useTranslation } from 'react-i18next'
 import { useCurrentLanguage } from '@/hooks/use-language'
 import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
 import type { CodeButton } from '@/lib/bindings'
-import { containsTagSeparator } from '@/lib/tag-separator'
+import {
+  containsQualifierSeparator,
+  containsTagSeparator,
+} from '@/lib/tag-separator'
+import { isQualifierButton } from '@/features/annotation/utils/qualifiers'
 
-type TagField = 'label' | 'category' | 'subcategory'
+type TagField = 'label' | 'category' | 'subcategory' | 'group'
 
 const COLOR_SWATCHES = [
   '#0FA06F',
@@ -123,12 +127,25 @@ export function ButtonPropertiesPanel() {
     : ''
 
   // Tag buttons turn label/category/subcategory into annotation tags, which
-  // may not contain the export separator; text headers are free-form.
-  const createsAnnotations = selectedButtons.some(b => b.buttonType !== 'text')
+  // may not contain the export separator. A qualifier button's label and
+  // group become a qualifier, which may contain neither export separator.
+  // Text headers are free-form.
+  const createsAnnotations = selectedButtons.some(
+    b => b.buttonType !== 'text' && !isQualifierButton(b)
+  )
+  const qualifies = selectedButtons.some(isQualifierButton)
+  const allQualifiers = selectedButtons.every(isQualifierButton)
+  const isQualifierField = (field: TagField) =>
+    field === 'label' || field === 'group'
+  const rejects = (field: TagField, value: string | null | undefined) =>
+    (qualifies &&
+      isQualifierField(field) &&
+      containsQualifierSeparator(value)) ||
+    (createsAnnotations && field !== 'group' && containsTagSeparator(value))
 
-  /** Refuse an edit that would put the export separator into a tag. */
+  /** Refuse an edit that would put an export separator into a tag. */
   const acceptTagText = (field: TagField, value: string) => {
-    if (createsAnnotations && containsTagSeparator(value)) {
+    if (rejects(field, value)) {
       setRejectedField(field)
       return false
     }
@@ -137,15 +154,26 @@ export function ButtonPropertiesPanel() {
   }
 
   const separatorHint = (field: TagField, value: string | null | undefined) =>
-    rejectedField === field ||
-    (createsAnnotations && containsTagSeparator(value)) ? (
+    rejectedField === field || rejects(field, value) ? (
       <p role="alert" className="text-[10px] text-destructive mt-0.5">
-        {t('codeWindow.tagSeparator', {
-          defaultValue:
-            '";" is not allowed: exports use it to separate simultaneous annotations',
-        })}
+        {qualifies && isQualifierField(field)
+          ? t('codeWindow.qualifierSeparator', {
+              defaultValue:
+                '";" and "|" are not allowed: exports use them to separate annotations and qualifiers',
+            })
+          : t('codeWindow.tagSeparator', {
+              defaultValue:
+                '";" is not allowed: exports use it to separate simultaneous annotations',
+            })}
       </p>
     ) : null
+
+  const allSameGroup = selectedButtons.every(
+    b => (b.qualifierGroup ?? '') === (selectedButtons[0]?.qualifierGroup ?? '')
+  )
+    ? (selectedButtons[0]?.qualifierGroup ?? '')
+    : ''
+  const allReplaceGroup = selectedButtons.every(b => b.replacesGroup === true)
 
   /** One property change across a selection is one undo step. */
   /** Join label lists the way the active language does — a hardcoded
@@ -248,7 +276,7 @@ export function ButtonPropertiesPanel() {
         <label className="text-[10px] text-foreground-subtle block mb-0.5">
           {t('codeWindow.buttonType', { defaultValue: 'Button Type' })}
         </label>
-        <div className="grid grid-cols-2 gap-1">
+        <div className="grid grid-cols-3 gap-1">
           <button
             type="button"
             onClick={() =>
@@ -259,16 +287,31 @@ export function ButtonPropertiesPanel() {
                 : bulkUpdate({ buttonType: 'tag' })
             }
             className={`h-7 px-1.5 text-[10px] rounded border font-medium cursor-pointer transition-colors flex items-center justify-center gap-1 ${
-              (
-                isSingle
-                  ? button?.buttonType !== 'text'
-                  : selectedButtons.every(b => b.buttonType !== 'text')
+              selectedButtons.every(
+                b => b.buttonType !== 'text' && !isQualifierButton(b)
               )
                 ? 'bg-blue-600 border-blue-500 text-white'
                 : 'bg-panel-raised border-divider-strong text-muted-foreground hover:text-foreground'
             }`}
           >
             {t('codeWindow.typeTag', { defaultValue: 'Tag' })}
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              isSingle && button
+                ? useCodeWindowStore
+                    .getState()
+                    .updateButton(button.id, { buttonType: 'qualifier' })
+                : bulkUpdate({ buttonType: 'qualifier' })
+            }
+            className={`h-7 px-1.5 text-[10px] rounded border font-medium cursor-pointer transition-colors flex items-center justify-center gap-1 ${
+              allQualifiers
+                ? 'bg-blue-600 border-blue-500 text-white'
+                : 'bg-panel-raised border-divider-strong text-muted-foreground hover:text-foreground'
+            }`}
+          >
+            {t('codeWindow.typeQualifier', { defaultValue: 'Qualifier' })}
           </button>
           <button
             type="button"
@@ -322,59 +365,123 @@ export function ButtonPropertiesPanel() {
         </div>
       </div>
 
-      {/* Category (Single or Bulk) */}
-      <div>
-        <label className="text-[10px] text-foreground-subtle block mb-0.5">
-          {t('codeWindow.category', { defaultValue: 'Category' })}
-        </label>
-        <input
-          type="text"
-          value={isSingle ? (button?.category ?? '') : allSameCategory}
-          placeholder={isSingle ? '' : '(mixed)'}
-          onChange={e => {
-            if (!acceptTagText('category', e.target.value)) return
-            if (isSingle && button) {
-              useCodeWindowStore
-                .getState()
-                .updateButton(button.id, { category: e.target.value })
-            } else {
-              bulkUpdate({ category: e.target.value })
-            }
-          }}
-          className="w-full h-7 px-2 text-xs bg-panel-raised border border-divider-strong rounded text-foreground focus:outline-none focus:border-blue-500 cursor-text"
-        />
-        {separatorHint(
-          'category',
-          isSingle ? button?.category : allSameCategory
-        )}
-      </div>
+      {allQualifiers && (
+        <>
+          {/* Qualifier group (Single or Bulk) */}
+          <div>
+            <label className="text-[10px] text-foreground-subtle block mb-0.5">
+              {t('codeWindow.qualifierGroup', { defaultValue: 'Group' })}
+            </label>
+            <input
+              type="text"
+              value={isSingle ? (button?.qualifierGroup ?? '') : allSameGroup}
+              placeholder={t('codeWindow.qualifierGroupPlaceholder', {
+                defaultValue: 'e.g. Outcome',
+              })}
+              onChange={e => {
+                if (!acceptTagText('group', e.target.value)) return
+                const qualifierGroup = e.target.value || null
+                if (isSingle && button) {
+                  useCodeWindowStore
+                    .getState()
+                    .updateButton(button.id, { qualifierGroup })
+                } else {
+                  bulkUpdate({ qualifierGroup })
+                }
+              }}
+              className="w-full h-7 px-2 text-xs bg-panel-raised border border-divider-strong rounded text-foreground focus:outline-none focus:border-blue-500 cursor-text"
+            />
+            {separatorHint(
+              'group',
+              isSingle ? button?.qualifierGroup : allSameGroup
+            )}
+          </div>
 
-      {/* Subcategory (Single or Bulk) */}
-      <div>
-        <label className="text-[10px] text-foreground-subtle block mb-0.5">
-          {t('codeWindow.subcategory', { defaultValue: 'Subcategory' })}
-        </label>
-        <input
-          type="text"
-          value={isSingle ? (button?.subcategory ?? '') : allSameSubcategory}
-          placeholder={isSingle ? '' : '(mixed)'}
-          onChange={e => {
-            if (!acceptTagText('subcategory', e.target.value)) return
-            if (isSingle && button) {
-              useCodeWindowStore.getState().updateButton(button.id, {
-                subcategory: e.target.value || null,
-              })
-            } else {
-              bulkUpdate({ subcategory: e.target.value || null })
-            }
-          }}
-          className="w-full h-7 px-2 text-xs bg-panel-raised border border-divider-strong rounded text-foreground focus:outline-none focus:border-blue-500 cursor-text"
-        />
-        {separatorHint(
-          'subcategory',
-          isSingle ? button?.subcategory : allSameSubcategory
-        )}
-      </div>
+          {/* Replaces the rest of its group (Single or Bulk) */}
+          <label className="flex items-start gap-1.5 text-[10px] text-foreground-subtle cursor-pointer">
+            <input
+              type="checkbox"
+              checked={allReplaceGroup}
+              onChange={e => {
+                const replacesGroup = e.target.checked
+                if (isSingle && button) {
+                  useCodeWindowStore
+                    .getState()
+                    .updateButton(button.id, { replacesGroup })
+                } else {
+                  bulkUpdate({ replacesGroup })
+                }
+              }}
+              className="mt-0.5"
+            />
+            <span>
+              {t('codeWindow.replacesGroup', {
+                defaultValue: 'Keep only one in its group',
+              })}
+            </span>
+          </label>
+        </>
+      )}
+
+      {!allQualifiers && (
+        <>
+          {/* Category (Single or Bulk) */}
+          <div>
+            <label className="text-[10px] text-foreground-subtle block mb-0.5">
+              {t('codeWindow.category', { defaultValue: 'Category' })}
+            </label>
+            <input
+              type="text"
+              value={isSingle ? (button?.category ?? '') : allSameCategory}
+              placeholder={isSingle ? '' : '(mixed)'}
+              onChange={e => {
+                if (!acceptTagText('category', e.target.value)) return
+                if (isSingle && button) {
+                  useCodeWindowStore
+                    .getState()
+                    .updateButton(button.id, { category: e.target.value })
+                } else {
+                  bulkUpdate({ category: e.target.value })
+                }
+              }}
+              className="w-full h-7 px-2 text-xs bg-panel-raised border border-divider-strong rounded text-foreground focus:outline-none focus:border-blue-500 cursor-text"
+            />
+            {separatorHint(
+              'category',
+              isSingle ? button?.category : allSameCategory
+            )}
+          </div>
+
+          {/* Subcategory (Single or Bulk) */}
+          <div>
+            <label className="text-[10px] text-foreground-subtle block mb-0.5">
+              {t('codeWindow.subcategory', { defaultValue: 'Subcategory' })}
+            </label>
+            <input
+              type="text"
+              value={
+                isSingle ? (button?.subcategory ?? '') : allSameSubcategory
+              }
+              placeholder={isSingle ? '' : '(mixed)'}
+              onChange={e => {
+                if (!acceptTagText('subcategory', e.target.value)) return
+                if (isSingle && button) {
+                  useCodeWindowStore.getState().updateButton(button.id, {
+                    subcategory: e.target.value || null,
+                  })
+                } else {
+                  bulkUpdate({ subcategory: e.target.value || null })
+                }
+              }}
+              className="w-full h-7 px-2 text-xs bg-panel-raised border border-divider-strong rounded text-foreground focus:outline-none focus:border-blue-500 cursor-text"
+            />
+            {separatorHint(
+              'subcategory',
+              isSingle ? button?.subcategory : allSameSubcategory
+            )}
+          </div>
+        </>
+      )}
 
       {/* Shortcut (Single select only) */}
       {isSingle && button && (

@@ -2,7 +2,9 @@ import type { AnnotationTag, CodeButton } from '@/lib/bindings'
 
 /** Shared by recording, replacement and timeline presentation. */
 export function codeButtonTag(button: CodeButton): AnnotationTag | null {
-  if (button.buttonType === 'text') return null
+  // Text headers create nothing; qualifier buttons qualify, never record.
+  if (button.buttonType === 'text' || button.buttonType === 'qualifier')
+    return null
   const normalize = (value: string) =>
     value.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
   const label = normalize(button.label)

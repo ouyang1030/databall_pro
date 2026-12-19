@@ -124,7 +124,7 @@ describe('annotationStore', () => {
       coderId: 'coder',
       schemeVersion: 'v1',
       notes: null,
-      tags: ['kept'],
+      qualifiers: [{ group: 'Outcome', text: 'Won' }],
       clipPath: '/clips/original.mp4',
       createdAt: 'created',
       updatedAt: 'before',

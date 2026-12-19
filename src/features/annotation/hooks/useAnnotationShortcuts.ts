@@ -1,6 +1,10 @@
 import { useAnnotationRetagStore } from '@/shared/stores/annotationRetagStore'
 import { codeButtonTag } from '../utils/annotationTag'
-import { triggerCodeButton } from '@/features/codewindow/utils/triggerCodeButton'
+import { isQualifierButton } from '../utils/qualifiers'
+import {
+  triggerCodeButton,
+  triggerQualifierButton,
+} from '@/features/codewindow/utils/triggerCodeButton'
 import { useEffect } from 'react'
 import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
 import { useProjectStore } from '@/shared/stores/projectStore'
@@ -57,6 +61,13 @@ export function useAnnotationShortcuts() {
 
       const key = e.key.toLowerCase()
       const button = shortcuts[key]
+
+      if (button && isQualifierButton(button)) {
+        e.preventDefault()
+        // Feedback comes from the button highlight, or a toast without a target.
+        await triggerQualifierButton(button.id)
+        return
+      }
 
       if (button && codeButtonTag(button)) {
         e.preventDefault()

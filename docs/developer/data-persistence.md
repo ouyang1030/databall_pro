@@ -211,6 +211,12 @@ transaction and records it in `schema_version`.
 - A rebuild migration (`CREATE TABLE x_vN` → copy → drop → rename) is the
   pattern for anything SQLite cannot `ALTER`.
 
+`annotations.qualifiers` (v23) holds an annotation's qualifiers as a JSON array
+of `{ "group": string | null, "text": string }`, in the order they were added;
+NULL, as older rows hold, reads as none. v23 turned every string of the
+never-used `tags` column (v6) into a qualifier without group; `tags` stays in
+the table and is no longer read or written.
+
 ### DuckDB schema changes
 
 `init_schema` in `src-tauri/src/db/duckdb.rs` does three things on every open,

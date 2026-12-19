@@ -18,6 +18,13 @@ pub struct CodeButton {
     pub z_index: i32,
     #[serde(default)]
     pub button_type: Option<String>,
+    /// The group of the qualifier a `qualifier` button attaches.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_group: Option<String>,
+    /// A `qualifier` button that removes the other qualifiers of its group
+    /// when it adds its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaces_group: Option<bool>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Type, Clone)]

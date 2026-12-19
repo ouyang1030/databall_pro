@@ -178,6 +178,14 @@ async retagAnnotation(projectPath: string, input: RetagAnnotation) : Promise<Res
     else return { status: "error", error: e  as any };
 }
 },
+async setAnnotationQualifiers(projectPath: string, input: SetAnnotationQualifiers) : Promise<Result<SetAnnotationQualifiersResult, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_annotation_qualifiers", { projectPath, input }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async deleteAnnotation(projectPath: string, annotationId: string) : Promise<Result<null, AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("delete_annotation", { projectPath, annotationId }) };
@@ -984,7 +992,7 @@ async reportDetectedStream(url: string, headers: Partial<{ [key in string]: stri
 /**
  * A single annotation
  */
-export type Annotation = { id: string; projectId: string; category: string; subcategory: string | null; label: string; startFrame: number; endFrame: number | null; coderId: string; schemeVersion: string; notes: string | null; tags: string[]; clipPath: string | null; createdAt: string; updatedAt: string }
+export type Annotation = { id: string; projectId: string; category: string; subcategory: string | null; label: string; startFrame: number; endFrame: number | null; coderId: string; schemeVersion: string; notes: string | null; qualifiers: Qualifier[]; clipPath: string | null; createdAt: string; updatedAt: string }
 /**
  * The complete persisted identity of a tag (null clears the subcategory).
  */
@@ -1083,9 +1091,18 @@ export type CaptureSource =
  * no HTTP-header surface.
  */
 { type: "NetworkStream"; url: string; headers?: Partial<{ [key in string]: string }> | null }
-export type CodeButton = { id: string; label: string; color: string; x: number; y: number; width: number; height: number; category: string; subcategory: string | null; parentId: string | null; shortcut: string | null; zIndex: number; buttonType?: string | null }
+export type CodeButton = { id: string; label: string; color: string; x: number; y: number; width: number; height: number; category: string; subcategory: string | null; parentId: string | null; shortcut: string | null; zIndex: number; buttonType?: string | null; 
+/**
+ * The group of the qualifier a `qualifier` button attaches.
+ */
+qualifierGroup?: string | null; 
+/**
+ * A `qualifier` button that removes the other qualifiers of its group
+ * when it adds its own.
+ */
+replacesGroup?: boolean | null }
 export type CodeWindowLayout = { version: string; buttons: CodeButton[] }
-export type CreateAnnotation = { id: string | null; projectId: string; startFrame: number; endFrame: number | null; category: string; subcategory: string | null; label: string; coderId: string; schemeVersion: string; notes: string | null; tags: string[] | null }
+export type CreateAnnotation = { id: string | null; projectId: string; startFrame: number; endFrame: number | null; category: string; subcategory: string | null; label: string; coderId: string; schemeVersion: string; notes: string | null; qualifiers: Qualifier[] | null }
 export type CreateProjectInput = { name: string; videoPath: string; schemePath: string | null; projectDir: string }
 export type FieldCalibration = { id: string; projectId: string; videoId: string; segmentIdx: number; pointsPixel: [([number, number]), ([number, number]), ([number, number]), ([number, number])]; homography: [number, number, number, number, number, number, number, number, number]; inverseHomography: [number, number, number, number, number, number, number, number, number]; fieldCorners: [([number, number]), ([number, number]), ([number, number]), ([number, number])]; 
 /**
@@ -1280,6 +1297,12 @@ needsGeneration: boolean;
  * help (long edge ≤ cap) — the frontend just plays the original.
  */
 sourceIsSmall: boolean }
+/**
+ * A descriptor attached to an annotation beside its tag, as a Sportscode
+ * label is attached to an instance: a text with an optional group, such as
+ * `Outcome: Won` or `Player: 10`. An annotation holds any number of them.
+ */
+export type Qualifier = { group: string | null; text: string }
 export type QueuedJob = { jobId: string; projectId: string; videoId: string; videoPath: string; databasePath: string; calibrationId: string; frameSkip: number; windowLabel: string; queuedAt: string; status: JobStatus }
 export type RetagAnnotation = { id: string; projectId: string; expectedTag: AnnotationTag; tag: AnnotationTag }
 export type RetagAnnotationResult = { annotation: Annotation; previousTag: AnnotationTag; changed: boolean }
@@ -1313,6 +1336,11 @@ seekMs: number; kind: ReviewKind;
  * Lowest `max(confidence, manual influence)` in the span, 0..1.
  */
 worstScore: number }
+/**
+ * Replace an annotation's qualifiers, provided they are still `expected`.
+ */
+export type SetAnnotationQualifiers = { id: string; projectId: string; expected: Qualifier[]; qualifiers: Qualifier[] }
+export type SetAnnotationQualifiersResult = { annotation: Annotation; previous: Qualifier[]; changed: boolean }
 export type StartAITrackingRequest = { jobId: string; projectId: string; projectPath: string; videoId: string; videoPath: string; calibrationId: string; frameSkip: number }
 export type StoredVfxEffect = { id: string; 
 /**

@@ -1,10 +1,13 @@
 import { create } from 'zustand'
 import { devtools } from 'zustand/middleware'
 import { commands } from '@/lib/bindings'
-import type { CodeButton, CodeWindowLayout } from '@/lib/bindings'
+import type { CodeButton, CodeWindowLayout, Qualifier } from '@/lib/bindings'
 import i18n from '@/i18n/config'
 import { logger } from '@/lib/logger'
-import { containsTagSeparator } from '@/lib/tag-separator'
+import {
+  containsQualifierSeparator,
+  containsTagSeparator,
+} from '@/lib/tag-separator'
 import { captureProjectGuard } from './projectStore'
 
 let loadRequest = 0
@@ -71,6 +74,14 @@ interface CodeWindowState {
   pendingButtonId: string | null
   /** Annotation ID of the pending (in-progress) annotation */
   pendingAnnotationId: string | null
+  /** The annotation a code button last started or ended since the project
+   *  was opened: a qualifier button's target when nothing is recording or
+   *  selected. */
+  lastRecordedAnnotationId: string | null
+  /** The qualifiers of the annotation a qualifier button would act on now,
+   *  or null without one. Kept by the main window and mirrored into the
+   *  independent window, so both highlight the same qualifier buttons. */
+  targetQualifiers: Qualifier[] | null
   isLoading: boolean
   isDirty: boolean
   /** Keyboard shortcut → button mapping (built from layout.buttons) */
@@ -112,6 +123,8 @@ interface CodeWindowActions {
   setLayout: (layout: CodeWindowLayout) => void
   setPending: (buttonId: string | null, annotationId: string | null) => void
   clearPending: () => void
+  setLastRecorded: (annotationId: string | null) => void
+  setTargetQualifiers: (qualifiers: Qualifier[] | null) => void
   markDirty: () => void
   mapShortcuts: () => void
 
@@ -134,6 +147,8 @@ const initialState: CodeWindowState = {
   selectedButtonIds: [],
   pendingButtonId: null,
   pendingAnnotationId: null,
+  lastRecordedAnnotationId: null,
+  targetQualifiers: null,
   isLoading: false,
   isDirty: false,
   shortcuts: {},
@@ -182,10 +197,11 @@ export const useCodeWindowStore = create<CodeWindowState & CodeWindowActions>()(
         if (!layout || !isDirty) return
         // The backend refuses the same layout; say which button, localized,
         // instead of surfacing its English validation message.
-        const invalid = layout.buttons.find(
-          b =>
-            b.buttonType !== 'text' &&
-            [b.label, b.category, b.subcategory].some(containsTagSeparator)
+        const invalid = layout.buttons.find(b =>
+          b.buttonType === 'qualifier'
+            ? [b.label, b.qualifierGroup].some(containsQualifierSeparator)
+            : b.buttonType !== 'text' &&
+              [b.label, b.category, b.subcategory].some(containsTagSeparator)
         )
         if (invalid) {
           throw new Error(
@@ -442,6 +458,20 @@ export const useCodeWindowStore = create<CodeWindowState & CodeWindowActions>()(
 
       clearPending: () => {
         set({ pendingButtonId: null, pendingAnnotationId: null })
+      },
+
+      setLastRecorded: annotationId => {
+        set({ lastRecordedAnnotationId: annotationId })
+      },
+
+      setTargetQualifiers: qualifiers => {
+        // Unchanged values must not notify: the main window recomputes on
+        // every store change, and its subscribers republish snapshots.
+        if (
+          JSON.stringify(qualifiers) === JSON.stringify(get().targetQualifiers)
+        )
+          return
+        set({ targetQualifiers: qualifiers })
       },
 
       markDirty: () => {

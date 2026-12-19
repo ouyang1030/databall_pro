@@ -22,6 +22,41 @@ describe('Kappa Calculation', () => {
     expect(result.agreement).toBe(1)
   })
 
+  it('reads an export with qualifier columns as it reads one without', () => {
+    const plainA = `${CSV_HEADER}
+1,0.04,Attacking,Build up,A,
+2,0.08,Attacking,Build up,A,
+3,0.12,Defending,Block,B,`
+    const plainB = `${CSV_HEADER}
+1,0.04,Attacking,Build up,A,
+2,0.08,Defending,Block,B,
+3,0.12,Defending,Block,B,`
+    const qualified = (csv: string) =>
+      csv
+        .split('\n')
+        .map((line, i) =>
+          i === 0
+            ? `${line},Qualifier_Outcome,Qualifier_Player`
+            : `${line},"Won; ","10 | 7; "`
+        )
+        .join('\n')
+
+    for (const column of [
+      'Annotation_Category',
+      'Annotation_Subcategory',
+      'Annotation_Label',
+    ] as const) {
+      const plain = calculateKappa(plainA, plainB, column)
+      const withQualifiers = calculateKappa(
+        qualified(plainA),
+        qualified(plainB),
+        column
+      )
+      expect(withQualifiers.kappa).toBe(plain.kappa)
+      expect(withQualifiers.agreement).toBe(plain.agreement)
+    }
+  })
+
   it('calculates zero kappa when the raters use different constant labels', () => {
     // A always labels frames with "LabelA"
     // B always labels frames with "LabelB"

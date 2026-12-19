@@ -28,7 +28,7 @@ function annotation(
     coderId: 'user',
     schemeVersion: '1',
     notes: null,
-    tags: [],
+    qualifiers: [],
     clipPath: null,
     createdAt: '',
     updatedAt: '',

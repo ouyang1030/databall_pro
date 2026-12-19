@@ -4,6 +4,7 @@ import { commands } from '@/lib/bindings'
 import type {
   Annotation,
   CreateAnnotation,
+  Qualifier,
   UpdateAnnotation,
   RetagAnnotation,
   RetagAnnotationResult,
@@ -51,6 +52,18 @@ interface AnnotationActions {
     input: RetagAnnotation,
     skipUndo?: boolean
   ) => Promise<RetagAnnotationResult & { commandId: string | null }>
+  /**
+   * Replace an annotation's qualifiers. The backend writes only if the stored
+   * list still equals `expected` (by default the store's copy), so two windows
+   * cannot overwrite each other. One undo step unless `skipUndo`; null when
+   * the save fails.
+   */
+  setQualifiers: (
+    projectPath: string,
+    annotationId: string,
+    qualifiers: Qualifier[],
+    options?: { skipUndo?: boolean; expected?: Qualifier[] }
+  ) => Promise<Annotation | null>
   selectAnnotation: (id: string | null) => void
   clearAnnotations: () => void
   generateClipForAnnotation: (
@@ -394,6 +407,74 @@ export const useAnnotationStore = create<AnnotationState & AnnotationActions>()(
           })
         }
         return { ...result.data, commandId }
+      },
+
+      setQualifiers: async (projectPath, annotationId, qualifiers, options) => {
+        const isCurrent = captureProjectGuard()
+        const annotation = get().annotations.find(a => a.id === annotationId)
+        if (!annotation) return null
+        try {
+          const result = await commands.setAnnotationQualifiers(projectPath, {
+            id: annotation.id,
+            projectId: annotation.projectId,
+            expected: options?.expected ?? annotation.qualifiers,
+            qualifiers,
+          })
+          if (!isCurrent()) return null
+          if (result.status === 'error') {
+            logger.error('Failed to set annotation qualifiers', {
+              error: result.error,
+            })
+            set({ error: result.error.message })
+            return null
+          }
+          const { annotation: updated, previous, changed } = result.data
+          if (changed) mutationRevision++
+          set(state => ({
+            annotations: state.annotations.map(a =>
+              a.id === updated.id ? updated : a
+            ),
+            error: null,
+          }))
+          if (changed && !options?.skipUndo) {
+            const { useUndoStore } = await import('./undoStore')
+            if (!isCurrent()) return updated
+            const next = updated.qualifiers
+            // Each step compares against what it wrote: an undo after another
+            // window changed the list fails instead of discarding that change.
+            useUndoStore.getState().pushCommand({
+              id: `qualifiers-${updated.id}-${crypto.randomUUID()}`,
+              description: i18n.t('qualifiers.undoDescription', {
+                label: updated.label,
+              }),
+              undo: async () => {
+                const undone = await get().setQualifiers(
+                  projectPath,
+                  updated.id,
+                  previous,
+                  { skipUndo: true, expected: next }
+                )
+                if (!undone) throw new Error('Qualifier undo failed')
+              },
+              execute: async () => {
+                const redone = await get().setQualifiers(
+                  projectPath,
+                  updated.id,
+                  next,
+                  { skipUndo: true, expected: previous }
+                )
+                if (!redone) throw new Error('Qualifier redo failed')
+              },
+            })
+          }
+          return updated
+        } catch (e) {
+          if (!isCurrent()) return null
+          logger.error('Unexpected error setting annotation qualifiers', {
+            error: e,
+          })
+          return null
+        }
       },
 
       selectAnnotation: id => {

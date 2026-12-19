@@ -12,7 +12,10 @@ import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
 import { useCodeWindowBridgeStore } from '@/shared/stores/codeWindowBridgeStore'
 import { useProjectStore } from '@/shared/stores/projectStore'
 import { activateTimelineRetag } from '@/lib/commands/timeline-retag-command'
-import { tagPath } from '@/features/annotation/utils/annotationTag'
+import {
+  codeButtonTag,
+  tagPath,
+} from '@/features/annotation/utils/annotationTag'
 
 export function TimelineRetagControl() {
   const { t } = useTranslation()
@@ -24,7 +27,7 @@ export function TimelineRetagControl() {
   const loading = useAnnotationStore(state => state.isLoading)
   const edit = useCodeWindowStore(state => state.isEditMode)
   const hasTags = useCodeWindowStore(state =>
-    state.layout?.buttons.some(b => b.buttonType !== 'text')
+    state.layout?.buttons.some(b => codeButtonTag(b) !== null)
   )
   const busy = useCodeWindowBridgeStore(state => state.busy)
   const project = useProjectStore(state => state.currentProject)

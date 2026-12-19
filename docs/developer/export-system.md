@@ -232,6 +232,7 @@ Columns appear in this order:
 | `Annotation_Subcategory`                  | matched annotations                             | Annotation subcategory                                               |
 | `Annotation_Label`                        | matched annotations                             | Annotation label                                                     |
 | `Annotation_Notes`                        | matched annotations                             | Annotation notes                                                     |
+| `Qualifier_{group}`, `Qualifier`          | matched annotations' qualifiers                 | One column per qualifier group, then one for ungrouped qualifiers    |
 
 The ball-motion and synchronized-event columns are present whenever the active
 provider dataset has an event projection — native bundles and CSV imports
@@ -240,6 +241,16 @@ refer to the first DataBallPy-compatible event named in `databallpy_event`;
 extended-only events remain represented by `databallpro_event` and
 `databallpro_event_ids`. Player columns share their names with
 `tracking_data.csv`, so the two files join on column name.
+
+Qualifier columns follow every other column, in both the fused and the
+annotations-only export (CSV keys and JSON keys alike): `Qualifier_{group}` for
+each group used in the project, in order of group name, then `Qualifier` when
+any qualifier has no group. A project without qualifiers exports no such
+column. Like the other annotation columns, a cell holds one part per
+annotation on the frame, joined by `"; "`; an annotation's part is its
+qualifiers of that group joined by `" | "`, or empty. Reliability and the
+annotation compare page read columns by name, so the extra columns change
+nothing for them.
 
 ### Timestamp Columns
 

@@ -1,3 +1,4 @@
+import { qualifierSummary } from '@/features/annotation/utils/qualifiers'
 import { useAnnotationRetagStore } from '@/shared/stores/annotationRetagStore'
 import { tagName, tagColor } from '@/features/annotation/utils/annotationTag'
 import { toast } from 'sonner'
@@ -143,9 +144,10 @@ export function TimelineClip({
       ? annotation.subcategory?.trim()
       : annotation.category.trim()
   const frameRange = `${displayStart}${displayEnd != null ? `–${displayEnd}` : ''}`
+  const qualifiers = qualifierSummary(annotation.qualifiers)
   const tooltip = `${tooltipContext ? `${tooltipContext} ` : ''}(${frameRange})${
     annotation.clipPath ? ' [Clip]' : ''
-  }`
+  }${qualifiers ? `\n${qualifiers}` : ''}`
 
   return (
     <>

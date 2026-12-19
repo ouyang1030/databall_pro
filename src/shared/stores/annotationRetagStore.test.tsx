@@ -58,7 +58,7 @@ const original: Annotation = {
   coderId: 'coder',
   schemeVersion: 'v7',
   notes: 'keep',
-  tags: ['aux'],
+  qualifiers: [{ group: null, text: 'aux' }],
   clipPath: 'clip.mp4',
   createdAt: 'created',
   updatedAt: 'updated',

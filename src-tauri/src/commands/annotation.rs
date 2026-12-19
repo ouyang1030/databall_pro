@@ -1,7 +1,9 @@
 use crate::commands::blocking;
 use crate::db::SqliteDb;
 use crate::error::{AppError, AppResult};
-use crate::models::{Annotation, CreateAnnotation};
+use crate::models::{
+    Annotation, CreateAnnotation, Qualifier, SetAnnotationQualifiers, SetAnnotationQualifiersResult,
+};
 use crate::utils::path::{
     absolute_path_file_name, from_project_relative, to_project_relative, validate_path,
 };
@@ -11,10 +13,12 @@ use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Emitter};
 use uuid::Uuid;
 
-pub(crate) fn parse_annotation_tags(
+/// The stored qualifiers of an annotation; NULL, as rows from before them
+/// hold, is none.
+pub(crate) fn parse_annotation_qualifiers(
     raw: Option<String>,
     column_index: usize,
-) -> rusqlite::Result<Vec<String>> {
+) -> rusqlite::Result<Vec<Qualifier>> {
     match raw {
         Some(raw) => serde_json::from_str(&raw).map_err(|error| {
             rusqlite::Error::FromSqlConversionFailure(
@@ -41,6 +45,99 @@ pub(crate) fn validate_tag_text(field: &str, value: &str) -> AppResult<()> {
         )));
     }
     Ok(())
+}
+
+/// Separates the qualifiers of one annotation in exported cells (`" | "`).
+pub(crate) const QUALIFIER_SEPARATOR: char = '|';
+
+/// Reject a qualifier's group or text containing either export separator.
+pub(crate) fn validate_qualifier_text(field: &str, value: &str) -> AppResult<()> {
+    if let Some(separator) = [TAG_SEPARATOR, QUALIFIER_SEPARATOR]
+        .into_iter()
+        .find(|separator| value.contains(*separator))
+    {
+        return Err(AppError::Validation(format!(
+            "Qualifier {field} \"{value}\" must not contain '{separator}': exports use it to separate annotations and qualifiers"
+        )));
+    }
+    Ok(())
+}
+
+/// Qualifiers as they are stored: trimmed, a blank group as none, each group
+/// and text once, in the order given. A blank text or a separator is refused.
+pub(crate) fn normalize_qualifiers(qualifiers: Vec<Qualifier>) -> AppResult<Vec<Qualifier>> {
+    let mut normalized: Vec<Qualifier> = Vec::with_capacity(qualifiers.len());
+    for qualifier in qualifiers {
+        let text = qualifier.text.trim().to_string();
+        if text.is_empty() {
+            return Err(AppError::Validation("A qualifier needs a text".into()));
+        }
+        validate_qualifier_text("text", &text)?;
+        let group = qualifier
+            .group
+            .map(|group| group.trim().to_string())
+            .filter(|group| !group.is_empty());
+        if let Some(group) = group.as_deref() {
+            validate_qualifier_text("group", group)?;
+        }
+        let qualifier = Qualifier { group, text };
+        if !normalized.contains(&qualifier) {
+            normalized.push(qualifier);
+        }
+    }
+    Ok(normalized)
+}
+
+/// The columns `annotation_from_row` reads, in its order.
+const ANNOTATION_COLUMNS: &str = "id, project_id, category, subcategory, label, start_frame, \
+     end_frame, coder_id, scheme_version, notes, qualifiers, clip_path, created_at, updated_at";
+
+fn annotation_from_row(row: &rusqlite::Row) -> rusqlite::Result<Annotation> {
+    Ok(Annotation {
+        id: row.get(0)?,
+        project_id: row.get(1)?,
+        category: row.get(2)?,
+        subcategory: row.get(3)?,
+        label: row.get(4)?,
+        start_frame: row.get(5)?,
+        end_frame: row.get(6)?,
+        coder_id: row.get(7)?,
+        scheme_version: row.get(8)?,
+        notes: row.get(9)?,
+        qualifiers: parse_annotation_qualifiers(row.get(10)?, 10)?,
+        clip_path: row.get(11)?,
+        created_at: row.get(12)?,
+        updated_at: row.get(13)?,
+    })
+}
+
+/// One stored annotation, as it is in the database.
+fn read_annotation(
+    conn: &rusqlite::Connection,
+    id: &str,
+    project_id: &str,
+) -> AppResult<Annotation> {
+    conn.query_row(
+        &format!("SELECT {ANNOTATION_COLUMNS} FROM annotations WHERE id = ?1 AND project_id = ?2"),
+        params![id, project_id],
+        annotation_from_row,
+    )
+    .map_err(|error| match error {
+        rusqlite::Error::QueryReturnedNoRows => AppError::NotFound("Annotation not found".into()),
+        error => AppError::from(error),
+    })
+}
+
+/// Tell every window that a project's annotations changed. The commit has
+/// already succeeded, so a delivery failure is only logged: reporting it as a
+/// failed mutation would invite a duplicate retry.
+fn broadcast_annotation_changed(app: &AppHandle, project_path: &str, project_id: &str) {
+    if let Err(error) = app.emit(
+        "cross:annotation-changed",
+        serde_json::json!({ "projectDir": project_path, "projectId": project_id }),
+    ) {
+        log::warn!("Failed to broadcast an annotation change: {error}");
+    }
 }
 
 fn validate_annotation_tag(tag: &crate::models::AnnotationTag) -> AppResult<()> {
@@ -122,14 +219,14 @@ pub async fn create_annotation(
             .clone()
             .unwrap_or_else(|| Uuid::new_v4().to_string());
 
-        let tags = input.tags.unwrap_or_default();
-        let tags_json = serde_json::to_string(&tags)?;
+        let qualifiers = normalize_qualifiers(input.qualifiers.unwrap_or_default())?;
+        let qualifiers_json = serde_json::to_string(&qualifiers)?;
 
         sqlite.with_conn_at(&db_path, |conn| {
             conn.execute(
                 "INSERT INTO annotations (
                     id, project_id, category, subcategory, label,
-                    start_frame, end_frame, coder_id, scheme_version, notes, tags, clip_path
+                    start_frame, end_frame, coder_id, scheme_version, notes, qualifiers, clip_path
                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
                 params![
                     id,
@@ -142,7 +239,7 @@ pub async fn create_annotation(
                     input.coder_id,
                     input.scheme_version,
                     input.notes,
-                    tags_json,
+                    qualifiers_json,
                     Option::<String>::None // clip_path is None on create, set later via auto_clip
                 ],
             )
@@ -161,7 +258,7 @@ pub async fn create_annotation(
             coder_id: input.coder_id,
             scheme_version: input.scheme_version,
             notes: input.notes,
-            tags,
+            qualifiers,
             clip_path: None,
             created_at: chrono::Local::now().to_rfc3339(),
             updated_at: chrono::Local::now().to_rfc3339(),
@@ -181,32 +278,16 @@ pub async fn get_project_annotations(
         let project_root = validate_path(&project_path)?;
 
         sqlite.with_conn_at(project_database(&project_root), |conn| {
-            let mut stmt = conn.prepare(
-                "SELECT id, project_id, category, subcategory, label, start_frame, end_frame, coder_id, scheme_version, notes, tags, clip_path, created_at, updated_at
-                 FROM annotations
-                 WHERE project_id = ?1
-                 ORDER BY start_frame ASC"
-            ).map_err(|e| AppError::Database(e.to_string()))?;
+            let mut stmt = conn
+                .prepare(&format!(
+                    "SELECT {ANNOTATION_COLUMNS} FROM annotations
+                     WHERE project_id = ?1
+                     ORDER BY start_frame ASC"
+                ))
+                .map_err(|e| AppError::Database(e.to_string()))?;
 
             let rows = stmt
-                .query_map(params![project_id], |row| {
-                    Ok(Annotation {
-                        id: row.get(0)?,
-                        project_id: row.get(1)?,
-                        category: row.get(2)?,
-                        subcategory: row.get(3)?,
-                        label: row.get(4)?,
-                        start_frame: row.get(5)?,
-                        end_frame: row.get(6)?,
-                        coder_id: row.get(7)?,
-                        scheme_version: row.get(8)?,
-                        notes: row.get(9)?,
-                        tags: parse_annotation_tags(row.get(10)?, 10)?,
-                        clip_path: row.get(11)?,
-                        created_at: row.get(12)?,
-                        updated_at: row.get(13)?,
-                    })
-                })
+                .query_map(params![project_id], annotation_from_row)
                 .map_err(|e| AppError::Database(e.to_string()))?;
 
             let mut annotations = Vec::new();
@@ -238,7 +319,7 @@ pub async fn update_annotation(
             let transaction = conn.unchecked_transaction()?;
             let mut existing: Annotation = transaction
                 .query_row(
-                    "SELECT category, subcategory, label, start_frame, end_frame, coder_id, scheme_version, notes, tags, clip_path, created_at
+                    "SELECT category, subcategory, label, start_frame, end_frame, coder_id, scheme_version, notes, qualifiers, clip_path, created_at
                      FROM annotations WHERE id = ?1 AND project_id = ?2",
                     params![input.id, input.project_id],
                     |row| {
@@ -253,7 +334,7 @@ pub async fn update_annotation(
                             coder_id: row.get(5)?,
                             scheme_version: row.get(6)?,
                             notes: row.get(7)?,
-                            tags: parse_annotation_tags(row.get(8)?, 8)?,
+                            qualifiers: parse_annotation_qualifiers(row.get(8)?, 8)?,
                             clip_path: row.get(9)?,
                             created_at: row.get(10)?,
                             updated_at: String::new(),
@@ -327,7 +408,7 @@ fn restore_annotation_at(conn: &rusqlite::Connection, annotation: &Annotation) -
         "INSERT INTO annotations (
                     id, project_id, category, subcategory, label,
                     start_frame, end_frame, coder_id, scheme_version,
-                    notes, tags, clip_path, created_at, updated_at
+                    notes, qualifiers, clip_path, created_at, updated_at
                  ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
                  ON CONFLICT(id) DO UPDATE SET
                     project_id = excluded.project_id,
@@ -339,7 +420,7 @@ fn restore_annotation_at(conn: &rusqlite::Connection, annotation: &Annotation) -
                     coder_id = excluded.coder_id,
                     scheme_version = excluded.scheme_version,
                     notes = excluded.notes,
-                    tags = excluded.tags,
+                    qualifiers = excluded.qualifiers,
                     clip_path = excluded.clip_path,
                     created_at = excluded.created_at,
                     updated_at = excluded.updated_at",
@@ -354,7 +435,7 @@ fn restore_annotation_at(conn: &rusqlite::Connection, annotation: &Annotation) -
             annotation.coder_id,
             annotation.scheme_version,
             annotation.notes,
-            serde_json::to_string(&annotation.tags)?,
+            serde_json::to_string(&annotation.qualifiers)?,
             annotation.clip_path,
             annotation.created_at,
             annotation.updated_at,
@@ -370,37 +451,7 @@ fn retag_at(
 ) -> AppResult<crate::models::RetagAnnotationResult> {
     validate_annotation_tag(&input.tag)?;
     let transaction = conn.unchecked_transaction()?;
-    let mut annotation = transaction
-        .query_row(
-            "SELECT id, project_id, category, subcategory, label, start_frame, end_frame,
-                coder_id, scheme_version, notes, tags, clip_path, created_at, updated_at
-         FROM annotations WHERE id = ?1 AND project_id = ?2",
-            params![input.id, input.project_id],
-            |row| {
-                Ok(Annotation {
-                    id: row.get(0)?,
-                    project_id: row.get(1)?,
-                    category: row.get(2)?,
-                    subcategory: row.get(3)?,
-                    label: row.get(4)?,
-                    start_frame: row.get(5)?,
-                    end_frame: row.get(6)?,
-                    coder_id: row.get(7)?,
-                    scheme_version: row.get(8)?,
-                    notes: row.get(9)?,
-                    tags: parse_annotation_tags(row.get(10)?, 10)?,
-                    clip_path: row.get(11)?,
-                    created_at: row.get(12)?,
-                    updated_at: row.get(13)?,
-                })
-            },
-        )
-        .map_err(|error| match error {
-            rusqlite::Error::QueryReturnedNoRows => {
-                AppError::NotFound("Annotation not found".into())
-            }
-            error => AppError::from(error),
-        })?;
+    let mut annotation = read_annotation(&transaction, &input.id, &input.project_id)?;
     let previous_tag = crate::models::AnnotationTag::from(&annotation);
     if previous_tag != input.expected_tag {
         return Err(AppError::Validation(
@@ -449,16 +500,67 @@ pub async fn retag_annotation(
         })?;
         result.annotation = with_clip_location(&project_root, result.annotation);
         if result.changed {
-            // The commit already succeeded. An event delivery failure must not report a
-            // failed mutation and encourage a duplicate retry.
-            if let Err(error) = events.emit(
-                "cross:annotation-changed",
-                serde_json::json!({
-                    "projectDir": project_path, "projectId": result.annotation.project_id,
-                }),
-            ) {
-                log::warn!("Failed to broadcast annotation replacement: {error}");
-            }
+            broadcast_annotation_changed(&events, &project_path, &result.annotation.project_id);
+        }
+        Ok(result)
+    })
+    .await
+}
+
+/// Read, compare and replace an annotation's qualifiers in one transaction.
+/// Nothing but the qualifiers and the update time changes.
+fn set_qualifiers_at(
+    conn: &rusqlite::Connection,
+    input: SetAnnotationQualifiers,
+) -> AppResult<SetAnnotationQualifiersResult> {
+    let qualifiers = normalize_qualifiers(input.qualifiers)?;
+    let transaction = conn.unchecked_transaction()?;
+    let mut annotation = read_annotation(&transaction, &input.id, &input.project_id)?;
+    let previous = annotation.qualifiers.clone();
+    if previous != input.expected {
+        return Err(AppError::Validation(
+            "Annotation qualifiers changed; try again".into(),
+        ));
+    }
+    let changed = previous != qualifiers;
+    if changed {
+        annotation.updated_at = chrono::Local::now().to_rfc3339();
+        transaction.execute(
+            "UPDATE annotations SET qualifiers = ?1, updated_at = ?2
+             WHERE id = ?3 AND project_id = ?4",
+            params![
+                serde_json::to_string(&qualifiers)?,
+                annotation.updated_at,
+                input.id,
+                input.project_id
+            ],
+        )?;
+        annotation.qualifiers = qualifiers;
+    }
+    transaction.commit()?;
+    Ok(SetAnnotationQualifiersResult {
+        annotation,
+        previous,
+        changed,
+    })
+}
+
+#[tauri::command]
+#[specta]
+pub async fn set_annotation_qualifiers(
+    app: AppHandle,
+    project_path: String,
+    input: SetAnnotationQualifiers,
+) -> AppResult<SetAnnotationQualifiersResult> {
+    let events = app.clone();
+    blocking::with(app, move |sqlite: &SqliteDb| {
+        let project_root = validate_path(&project_path)?;
+        let mut result = sqlite.with_conn_at(project_database(&project_root), |conn| {
+            set_qualifiers_at(conn, input)
+        })?;
+        result.annotation = with_clip_location(&project_root, result.annotation);
+        if result.changed {
+            broadcast_annotation_changed(&events, &project_path, &result.annotation.project_id);
         }
         Ok(result)
     })
@@ -497,9 +599,19 @@ pub async fn delete_annotation(
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_annotation_tags, validate_annotation_tag, validate_tag_text};
+    use super::{
+        normalize_qualifiers, parse_annotation_qualifiers, validate_annotation_tag,
+        validate_tag_text,
+    };
     use crate::error::AppError;
-    use crate::models::AnnotationTag;
+    use crate::models::{AnnotationTag, Qualifier};
+
+    fn qualifier(group: Option<&str>, text: &str) -> Qualifier {
+        Qualifier {
+            group: group.map(str::to_string),
+            text: text.to_string(),
+        }
+    }
 
     #[test]
     fn tag_text_may_not_contain_the_export_separator() {
@@ -518,16 +630,57 @@ mod tests {
     }
 
     #[test]
-    fn null_tags_remain_an_empty_business_value() {
+    fn null_qualifiers_are_none() {
         assert_eq!(
-            parse_annotation_tags(None, 10).unwrap(),
-            Vec::<String>::new()
+            parse_annotation_qualifiers(None, 10).unwrap(),
+            Vec::<Qualifier>::new()
         );
     }
 
     #[test]
-    fn malformed_tags_are_not_silently_replaced() {
-        let error = parse_annotation_tags(Some("not-json".to_string()), 10).unwrap_err();
+    fn qualifiers_are_trimmed_deduplicated_and_kept_in_order() {
+        let normalized = normalize_qualifiers(vec![
+            qualifier(Some(" Player "), " 10 "),
+            qualifier(Some(""), "Won"),
+            qualifier(Some("Player"), "10"),
+            qualifier(None, "Won"),
+            qualifier(Some("Player"), "7"),
+        ])
+        .unwrap();
+        assert_eq!(
+            normalized,
+            vec![
+                qualifier(Some("Player"), "10"),
+                qualifier(None, "Won"),
+                qualifier(Some("Player"), "7"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_qualifier_needs_a_text_without_separators() {
+        assert!(normalize_qualifiers(vec![qualifier(Some("Outcome"), "  ")]).is_err());
+        for (group, text) in [
+            (None, "Won; late"),
+            (None, "10 | 7"),
+            (Some("A;B"), "x"),
+            (Some("A|B"), "x"),
+        ] {
+            assert!(matches!(
+                normalize_qualifiers(vec![qualifier(group, text)]),
+                Err(AppError::Validation(_))
+            ));
+        }
+        assert!(normalize_qualifiers(vec![qualifier(
+            Some("BLOCK - LOCATION"),
+            "Final Third,Set Piece"
+        )])
+        .is_ok());
+    }
+
+    #[test]
+    fn malformed_qualifiers_are_not_silently_replaced() {
+        let error = parse_annotation_qualifiers(Some("not-json".to_string()), 10).unwrap_err();
         assert!(matches!(
             error,
             rusqlite::Error::FromSqlConversionFailure(10, _, _)
@@ -537,9 +690,18 @@ mod tests {
 
 #[cfg(test)]
 mod retag_tests {
-    use super::{restore_annotation_at, retag_at};
-    use crate::models::{Annotation, AnnotationTag, RetagAnnotation};
+    use super::{restore_annotation_at, retag_at, set_qualifiers_at};
+    use crate::models::{
+        Annotation, AnnotationTag, Qualifier, RetagAnnotation, SetAnnotationQualifiers,
+    };
     use rusqlite::Connection;
+
+    fn won() -> Qualifier {
+        Qualifier {
+            group: Some("Outcome".into()),
+            text: "Won".into(),
+        }
+    }
 
     fn database() -> Connection {
         let conn = Connection::open_in_memory().unwrap();
@@ -547,9 +709,11 @@ mod retag_tests {
             "CREATE TABLE annotations (
             id TEXT PRIMARY KEY, project_id TEXT, category TEXT, subcategory TEXT, label TEXT,
             start_frame INTEGER, end_frame INTEGER, coder_id TEXT, scheme_version TEXT,
-            notes TEXT, tags TEXT, clip_path TEXT, created_at TEXT, updated_at TEXT
+            notes TEXT, tags TEXT, clip_path TEXT, created_at TEXT, updated_at TEXT,
+            qualifiers TEXT
         ); INSERT INTO annotations VALUES ('a','p','Attack','Set play','Corner',100,200,
-            'coder','v7','keep notes','[\"aux\"]','clip.mp4','created','updated');",
+            'coder','v7','keep notes',NULL,'clip.mp4','created','updated',
+            '[{\"group\":\"Outcome\",\"text\":\"Won\"}]');",
         )
         .unwrap();
         conn
@@ -595,7 +759,7 @@ mod retag_tests {
         assert_eq!(a.coder_id, "coder");
         assert_eq!(a.scheme_version, "v7");
         assert_eq!(a.notes.as_deref(), Some("keep notes"));
-        assert_eq!(a.tags, vec!["aux"]);
+        assert_eq!(a.qualifiers, vec![won()]);
         assert_eq!(a.clip_path.as_deref(), Some("clip.mp4"));
         assert_eq!(a.created_at, "created");
         assert_ne!(a.updated_at, "updated");
@@ -653,7 +817,7 @@ mod retag_tests {
         let conn = database();
         conn.execute(
             "INSERT INTO annotations VALUES ('next','p','Attack',NULL,'Next',300,NULL,
-                'coder','v7',NULL,'[]',NULL,'next-created','next-updated')",
+                'coder','v7',NULL,NULL,NULL,'next-created','next-updated','[]')",
             [],
         )
         .unwrap();
@@ -668,7 +832,7 @@ mod retag_tests {
             coder_id: "coder".into(),
             scheme_version: "v7".into(),
             notes: None,
-            tags: vec!["aux".into()],
+            qualifiers: vec![won()],
             clip_path: Some("clip.mp4".into()),
             created_at: "original-created".into(),
             updated_at: "original-updated".into(),
@@ -680,7 +844,7 @@ mod retag_tests {
 
         let restored = conn
             .query_row(
-                "SELECT end_frame, notes, tags, clip_path, created_at, updated_at
+                "SELECT end_frame, notes, qualifiers, clip_path, created_at, updated_at
                  FROM annotations WHERE id = 'a'",
                 [],
                 |row| {
@@ -700,7 +864,7 @@ mod retag_tests {
             (
                 None,
                 None,
-                "[\"aux\"]".into(),
+                "[{\"group\":\"Outcome\",\"text\":\"Won\"}]".into(),
                 Some("clip.mp4".into()),
                 "original-created".into(),
                 "original-updated".into(),
@@ -747,6 +911,95 @@ mod retag_tests {
         request.project_id = "other".into();
         assert!(retag_at(&conn, request).is_err());
         assert!(!retag_at(&conn, input(original())).unwrap().changed);
+    }
+
+    fn qualify(expected: Vec<Qualifier>, qualifiers: Vec<Qualifier>) -> SetAnnotationQualifiers {
+        SetAnnotationQualifiers {
+            id: "a".into(),
+            project_id: "p".into(),
+            expected,
+            qualifiers,
+        }
+    }
+
+    fn player(text: &str) -> Qualifier {
+        Qualifier {
+            group: Some("Player".into()),
+            text: text.into(),
+        }
+    }
+
+    #[test]
+    fn qualifiers_change_alone_and_return_the_previous_list() {
+        let conn = database();
+        let result =
+            set_qualifiers_at(&conn, qualify(vec![won()], vec![won(), player("10")])).unwrap();
+        assert!(result.changed);
+        assert_eq!(result.previous, vec![won()]);
+        let a = result.annotation;
+        assert_eq!(a.qualifiers, vec![won(), player("10")]);
+        assert_eq!(AnnotationTag::from(&a), original());
+        assert_eq!((a.start_frame, a.end_frame), (100, Some(200)));
+        assert_eq!(a.notes.as_deref(), Some("keep notes"));
+        assert_ne!(a.updated_at, "updated");
+        let stored: String = conn
+            .query_row(
+                "SELECT qualifiers FROM annotations WHERE id = 'a'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            stored,
+            "[{\"group\":\"Outcome\",\"text\":\"Won\"},{\"group\":\"Player\",\"text\":\"10\"}]"
+        );
+    }
+
+    #[test]
+    fn a_stale_qualifier_list_is_refused_without_writing() {
+        let conn = database();
+        assert!(set_qualifiers_at(&conn, qualify(vec![], vec![player("10")])).is_err());
+        let unchanged = set_qualifiers_at(&conn, qualify(vec![won()], vec![won()])).unwrap();
+        assert!(!unchanged.changed);
+        assert_eq!(unchanged.annotation.updated_at, "updated");
+    }
+
+    #[test]
+    fn a_rejected_qualifier_writes_nothing() {
+        let conn = database();
+        let bad = Qualifier {
+            group: None,
+            text: "Won; late".into(),
+        };
+        assert!(set_qualifiers_at(&conn, qualify(vec![won()], vec![bad])).is_err());
+        let unchanged = set_qualifiers_at(&conn, qualify(vec![won()], vec![won()])).unwrap();
+        assert_eq!(unchanged.annotation.qualifiers, vec![won()]);
+    }
+
+    #[test]
+    fn qualifier_undo_and_redo_round_trip() {
+        let conn = database();
+        let after = vec![player("7")];
+        let done = set_qualifiers_at(&conn, qualify(vec![won()], after.clone())).unwrap();
+        let undone = set_qualifiers_at(&conn, qualify(after.clone(), done.previous)).unwrap();
+        assert_eq!(undone.annotation.qualifiers, vec![won()]);
+        let redone = set_qualifiers_at(&conn, qualify(vec![won()], after.clone())).unwrap();
+        assert_eq!(redone.annotation.qualifiers, after);
+    }
+
+    #[test]
+    fn a_retag_keeps_qualifiers() {
+        let conn = database();
+        let result = retag_at(
+            &conn,
+            input(AnnotationTag {
+                category: "Defense".into(),
+                subcategory: None,
+                label: "Press".into(),
+            }),
+        )
+        .unwrap();
+        assert_eq!(result.annotation.qualifiers, vec![won()]);
     }
 }
 
@@ -856,7 +1109,7 @@ mod clip_path_tests {
                 id TEXT PRIMARY KEY, project_id TEXT, category TEXT, subcategory TEXT,
                 label TEXT, start_frame INTEGER, end_frame INTEGER, coder_id TEXT,
                 scheme_version TEXT, notes TEXT, tags TEXT, clip_path TEXT,
-                created_at TEXT, updated_at TEXT
+                created_at TEXT, updated_at TEXT, qualifiers TEXT
             );",
         )
         .unwrap();
@@ -872,7 +1125,7 @@ mod clip_path_tests {
             coder_id: "coder".into(),
             scheme_version: "v7".into(),
             notes: None,
-            tags: Vec::new(),
+            qualifiers: Vec::new(),
             clip_path: Some(clip.clone()),
             created_at: "created".into(),
             updated_at: "updated".into(),

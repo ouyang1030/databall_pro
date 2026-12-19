@@ -6,7 +6,7 @@ import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
 import { useAnnotationRetagStore } from '@/shared/stores/annotationRetagStore'
 import { useProjectStore } from '@/shared/stores/projectStore'
 import { useUIStore } from '@/shared/stores/uiStore'
-import { triggerCodeButton } from './triggerCodeButton'
+import { triggerButton } from './triggerCodeButton'
 
 /** Revision fences mode transitions; sequence orders draft/pending snapshots. */
 let latestStart = 0
@@ -56,6 +56,7 @@ export function createCodeWindowAuthority(
       isEditMode: code.isEditMode,
       pendingButtonId: code.pendingButtonId,
       pendingAnnotationId: code.pendingAnnotationId,
+      targetQualifiers: code.targetQualifiers,
     }
     publish(snapshot)
     return snapshot
@@ -98,7 +99,7 @@ export function createCodeWindowAuthority(
       if (state.session?.phase === 'saving') return
       useCodeWindowStore.getState().setEditMode(request.isEditMode)
       useAnnotationRetagStore.getState().validate()
-    } else if (request.kind === 'tag') await triggerCodeButton(request.buttonId)
+    } else if (request.kind === 'tag') await triggerButton(request.buttonId)
     broadcast()
   }
   return { broadcast, handle }

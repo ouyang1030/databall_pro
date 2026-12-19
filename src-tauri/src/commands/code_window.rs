@@ -8,15 +8,23 @@ use std::io::Write;
 const LAYOUT_FILE: &str = "code-window.json";
 
 /// Tag buttons create annotations from their label, category and subcategory,
-/// so those must not contain the export separator. Text headers create
-/// nothing and are free-form.
+/// so those must not contain the export separator. A qualifier button's label
+/// and group become a qualifier, which must not contain either export
+/// separator. Text headers create nothing and are free-form.
 fn validate_layout_tags(layout: &CodeWindowLayout) -> AppResult<()> {
-    use crate::commands::annotation::validate_tag_text;
+    use crate::commands::annotation::{validate_qualifier_text, validate_tag_text};
     for button in layout
         .buttons
         .iter()
         .filter(|button| button.button_type.as_deref() != Some("text"))
     {
+        if button.button_type.as_deref() == Some("qualifier") {
+            validate_qualifier_text("text", &button.label)?;
+            if let Some(group) = button.qualifier_group.as_deref() {
+                validate_qualifier_text("group", group)?;
+            }
+            continue;
+        }
         validate_tag_text("Label", &button.label)?;
         validate_tag_text("Category", &button.category)?;
         if let Some(subcategory) = button.subcategory.as_deref() {
@@ -97,6 +105,8 @@ mod tests {
             shortcut: None,
             z_index: 0,
             button_type: button_type.map(str::to_string),
+            qualifier_group: None,
+            replaces_group: None,
         }
     }
 
@@ -134,6 +144,43 @@ mod tests {
     }
 
     #[test]
+    fn a_qualifier_button_follows_the_qualifier_rules() {
+        let mut qualifier = button("Won", Some("qualifier"));
+        qualifier.qualifier_group = Some("Outcome".to_string());
+        // Its category is not a tag and is not checked.
+        qualifier.category = "unused; field".to_string();
+        let layout = |button: CodeButton| CodeWindowLayout {
+            version: "1.0".to_string(),
+            buttons: vec![button],
+        };
+        assert!(validate_layout_tags(&layout(qualifier.clone())).is_ok());
+        let mut piped = qualifier.clone();
+        piped.label = "10 | 7".to_string();
+        assert!(validate_layout_tags(&layout(piped)).is_err());
+        let mut grouped = qualifier;
+        grouped.qualifier_group = Some("Out;come".to_string());
+        assert!(validate_layout_tags(&layout(grouped)).is_err());
+    }
+
+    #[test]
+    fn qualifier_fields_round_trip_and_older_layouts_still_load() {
+        let mut qualifier = button("Won", Some("qualifier"));
+        qualifier.qualifier_group = Some("Outcome".to_string());
+        qualifier.replaces_group = Some(true);
+        let json = serde_json::to_string(&qualifier).unwrap();
+        let parsed: CodeButton = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed.qualifier_group.as_deref(), Some("Outcome"));
+        assert_eq!(parsed.replaces_group, Some(true));
+        let older = r##"{"id":"a","label":"Press","color":"#fff","x":0,"y":0,"width":1,"height":1,
+            "category":"Phase","subcategory":null,"parentId":null,"shortcut":null,"zIndex":0}"##;
+        let parsed: CodeButton = serde_json::from_str(older).unwrap();
+        assert_eq!(
+            (parsed.qualifier_group, parsed.replaces_group),
+            (None, None)
+        );
+    }
+
+    #[test]
     fn test_layout_serialization_roundtrip() {
         let layout = CodeWindowLayout {
             version: "1.0".to_string(),
@@ -151,10 +198,14 @@ mod tests {
                 shortcut: None,
                 z_index: 0,
                 button_type: None,
+                qualifier_group: None,
+                replaces_group: None,
             }],
         };
 
         let json = serde_json::to_string(&layout).unwrap();
+        // A tag button's file carries no qualifier fields.
+        assert!(!json.contains("qualifierGroup") && !json.contains("replacesGroup"));
         let parsed: CodeWindowLayout = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed.buttons.len(), 1);
         assert_eq!(parsed.buttons[0].label, "Test");

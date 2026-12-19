@@ -25,6 +25,7 @@ describe('TimelinePanel', () => {
           endFrame: 60, // Ensure width > 20px (at 20px/s, 2s = 40px)
           label: 'Test Clip',
           category: 'Phase A',
+          qualifiers: [],
         } as any,
       ],
     })
@@ -178,6 +179,7 @@ describe('TimelinePanel', () => {
           label: 'Test Clip',
           category: 'Phase A',
           subcategory: 'Build up',
+          qualifiers: [],
         } as any,
       ],
     })

@@ -8,8 +8,16 @@ import {
 } from '@/shared/stores/projectStore'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import { codeButtonTag } from '@/features/annotation/utils/annotationTag'
+import {
+  buttonQualifier,
+  isQualifierButton,
+  sameQualifier,
+  toggledQualifiers,
+} from '@/features/annotation/utils/qualifiers'
 import { emitAnnotationChanged } from '@/lib/cross-window-sync'
 import { logger } from '@/lib/logger'
+import i18n from '@/i18n/config'
+import { toast } from 'sonner'
 import type { Annotation } from '@/lib/bindings'
 
 /**
@@ -71,6 +79,7 @@ export function triggerCodeButton(buttonId: string): Promise<RecordingOutcome> {
         if (!inProject()) return null
         if (!closed) throw new Error('Pending annotation could not be closed')
         pending.clearPending()
+        pending.setLastRecorded(closed.id)
         emitAnnotationChanged({
           projectDir: project.projectDir,
           projectId: project.id,
@@ -90,13 +99,14 @@ export function triggerCodeButton(buttonId: string): Promise<RecordingOutcome> {
           coderId: 'user',
           schemeVersion: 'codewindow-1.0',
           notes: null,
-          tags: null,
+          qualifiers: null,
         },
         false
       )
       if (!inProject()) return null
       if (!created) throw new Error('Annotation was not created')
       useCodeWindowStore.getState().setPending(buttonId, id)
+      useCodeWindowStore.getState().setLastRecorded(id)
       emitAnnotationChanged({
         projectDir: project.projectDir,
         projectId: project.id,
@@ -112,4 +122,104 @@ export function triggerCodeButton(buttonId: string): Promise<RecordingOutcome> {
     })
   recordingQueue = outcome
   return outcome
+}
+
+/** What a qualifier button press did: `null` when it did nothing at all
+ *  (edit mode, a retag session, a project that changed meanwhile). */
+export type QualifierOutcome =
+  | 'added'
+  | 'removed'
+  | 'no-target'
+  | 'failed'
+  | null
+
+/**
+ * The annotation a qualifier button acts on: the one being recorded, else the
+ * one selected on the Timeline, else the one a code button last started or
+ * ended since the project was opened.
+ */
+export function qualifierTarget(): Annotation | null {
+  const { annotations, selectedAnnotationId } = useAnnotationStore.getState()
+  const { pendingAnnotationId, lastRecordedAnnotationId } =
+    useCodeWindowStore.getState()
+  const find = (id: string | null) =>
+    id ? (annotations.find(a => a.id === id) ?? null) : null
+  return (
+    find(pendingAnnotationId) ??
+    find(selectedAnnotationId) ??
+    find(lastRecordedAnnotationId)
+  )
+}
+
+/**
+ * Main window only. Adds the button's qualifier to the target, or removes it
+ * when the target has it. Queued behind recording toggles, so a qualifier
+ * pressed right after a code button reaches the annotation it starts.
+ */
+export function triggerQualifierButton(
+  buttonId: string
+): Promise<QualifierOutcome> {
+  const project = useProjectStore.getState().currentProject
+  const inProject = captureProjectGuard()
+  const code = useCodeWindowStore.getState()
+  const button = code.layout?.buttons.find(b => b.id === buttonId)
+  if (!project || !button || !isQualifierButton(button) || code.isEditMode)
+    return Promise.resolve(null)
+  if (useAnnotationRetagStore.getState().session) {
+    toast.info(i18n.t('qualifiers.retagSession'))
+    return Promise.resolve(null)
+  }
+  const qualifier = buttonQualifier(button)
+  const replacesGroup = button.replacesGroup === true
+  useCodeWindowBridgeStore.getState().startWrite()
+  const outcome = recordingQueue
+    .then(async (): Promise<QualifierOutcome> => {
+      if (
+        !inProject() ||
+        useAnnotationRetagStore.getState().session ||
+        useCodeWindowStore.getState().isEditMode
+      )
+        return null
+      const target = qualifierTarget()
+      if (!target) {
+        toast.info(i18n.t('qualifiers.noTarget'))
+        return 'no-target'
+      }
+      const had = target.qualifiers.some(q => sameQualifier(q, qualifier))
+      const updated = await useAnnotationStore
+        .getState()
+        .setQualifiers(
+          project.projectDir,
+          target.id,
+          toggledQualifiers(target.qualifiers, qualifier, replacesGroup)
+        )
+      if (!inProject()) return null
+      if (!updated) {
+        toast.error(i18n.t('qualifiers.saveFailed'))
+        return 'failed'
+      }
+      return had ? 'removed' : 'added'
+    })
+    .catch((error): QualifierOutcome => {
+      logger.error('Qualifier button failed', { error })
+      return 'failed'
+    })
+    .finally(() => {
+      useCodeWindowBridgeStore.getState().endWrite()
+    })
+  recordingQueue = outcome
+  return outcome
+}
+
+/** The one entry for clicks, shortcuts and the independent window's
+ *  requests: a qualifier button qualifies, any other button records. */
+export function triggerButton(
+  buttonId: string
+): Promise<RecordingOutcome | QualifierOutcome> {
+  const button = useCodeWindowStore
+    .getState()
+    .layout?.buttons.find(b => b.id === buttonId)
+  return button && isQualifierButton(button)
+    ? triggerQualifierButton(buttonId)
+    : triggerCodeButton(buttonId)
 }

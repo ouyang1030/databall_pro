@@ -43,7 +43,7 @@ function annotation(
     coderId: 'user',
     schemeVersion: 'codewindow-1.0',
     notes: null,
-    tags: [],
+    qualifiers: [],
     clipPath: null,
     createdAt: '',
     updatedAt: '',
@@ -77,6 +77,12 @@ describe('Timeline grouping hierarchy', () => {
         ])
       )
     ).toBe(true)
+  })
+
+  it('ignores qualifier buttons, which never record', () => {
+    expect(
+      supportsSubcategoryGrouping(layout([button({ buttonType: 'qualifier' })]))
+    ).toBe(false)
   })
 
   it('groups the same annotations by either presentation dimension', () => {

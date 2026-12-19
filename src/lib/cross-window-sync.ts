@@ -7,6 +7,7 @@
 import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { logger } from './logger'
 import type { RetagSession } from '@/shared/stores/annotationRetagStore'
+import type { Qualifier } from '@/lib/bindings'
 
 const PLAYBACK_SYNC_EVENT = 'cross:playback-sync'
 const TOGGLE_PLAYBACK_EVENT = 'cross:toggle-playback'
@@ -219,6 +220,9 @@ export interface CodeWindowSnapshot {
   isEditMode: boolean
   pendingButtonId: string | null
   pendingAnnotationId: string | null
+  /** The qualifiers of the annotation a qualifier button would act on, so
+   *  the independent window highlights the same qualifier buttons. */
+  targetQualifiers: Qualifier[] | null
 }
 
 export type CodeWindowRequest = {

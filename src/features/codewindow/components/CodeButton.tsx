@@ -4,6 +4,12 @@ import { useTranslation } from 'react-i18next'
 import type { CodeButton as CodeButtonType } from '@/lib/bindings'
 import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
 import { getContrastColor } from '@/lib/color-contrast'
+import {
+  buttonQualifier,
+  isQualifierButton,
+  qualifierLabel,
+  sameQualifier,
+} from '@/features/annotation/utils/qualifiers'
 
 interface CodeButtonProps {
   button: CodeButtonType
@@ -17,6 +23,15 @@ export function CodeButton({ button, isRecording, onToggle }: CodeButtonProps) {
     state => state.session?.draftButtonId === button.id
   )
   const isEditMode = useCodeWindowStore(state => state.isEditMode)
+  // A qualifier button is lit while the annotation it would act on has its
+  // qualifier, so a second press visibly removes it.
+  const hasQualifier = useCodeWindowStore(
+    state =>
+      isQualifierButton(button) &&
+      !!state.targetQualifiers?.some(q =>
+        sameQualifier(q, buttonQualifier(button))
+      )
+  )
   const duplicateShortcuts = useCodeWindowStore(
     state => state.duplicateShortcuts
   )
@@ -200,6 +215,7 @@ export function CodeButton({ button, isRecording, onToggle }: CodeButtonProps) {
   }
 
   const isText = button.buttonType === 'text'
+  const isQualifier = isQualifierButton(button)
 
   const handleClick = (e: React.MouseEvent) => {
     e.stopPropagation()
@@ -216,7 +232,8 @@ export function CodeButton({ button, isRecording, onToggle }: CodeButtonProps) {
 
   return (
     <button
-      aria-pressed={isDraft || isRecording}
+      aria-pressed={isDraft || isRecording || hasQualifier}
+      data-qualifier-active={hasQualifier || undefined}
       data-retag-draft={isDraft || undefined}
       onClick={handleClick}
       onKeyDown={e => {
@@ -235,14 +252,18 @@ export function CodeButton({ button, isRecording, onToggle }: CodeButtonProps) {
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       className={`absolute flex items-center justify-center text-xs font-semibold shadow-md select-none overflow-hidden transition-shadow ${
-        isText ? 'rounded-none tracking-wide font-bold' : 'rounded-md'
+        isText
+          ? 'rounded-none tracking-wide font-bold'
+          : isQualifier
+            ? 'rounded-full border border-dashed border-white/40'
+            : 'rounded-md'
       } ${
         isEditMode
           ? `cursor-move ${isSelected ? 'ring-2 ring-amber-400 shadow-lg z-10' : ''}`
           : isText
             ? 'cursor-default opacity-95'
             : `cursor-pointer hover:brightness-110 active:scale-[0.97] ${isSelected ? 'ring-2 ring-white' : ''}`
-      } ${isDraft ? 'outline outline-2 outline-cyan-300 outline-offset-2' : ''} ${isRecording && !isDraft ? 'animate-pulse ring-2 ring-red-500' : ''}`}
+      } ${isDraft ? 'outline outline-2 outline-cyan-300 outline-offset-2' : ''} ${isRecording && !isDraft ? 'animate-pulse ring-2 ring-red-500' : ''} ${hasQualifier && !isEditMode ? 'ring-2 ring-white border-solid brightness-110' : ''}`}
       style={{
         left: `${button.x}%`,
         top: `${button.y}%`,
@@ -261,10 +282,21 @@ export function CodeButton({ button, isRecording, onToggle }: CodeButtonProps) {
                 defaultValue:
                   '{{key}} is assigned to more than one button — only one of them fires',
               })
-            : button.label
+            : isQualifier
+              ? qualifierLabel(buttonQualifier(button))
+              : button.label
       }
     >
-      <span className="truncate px-1">{button.label}</span>
+      {isQualifier && buttonQualifier(button).group ? (
+        <span className="truncate px-1">
+          <span className="opacity-70 font-normal">
+            {buttonQualifier(button).group}:{' '}
+          </span>
+          {button.label}
+        </span>
+      ) : (
+        <span className="truncate px-1">{button.label}</span>
+      )}
       {button.shortcut && !isText && (
         <span
           className={`absolute bottom-0.5 right-1 text-[9px] ${

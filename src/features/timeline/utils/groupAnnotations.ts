@@ -26,6 +26,7 @@ export function supportsSubcategoryGrouping(
     layout?.buttons.some(
       button =>
         button.buttonType !== 'text' &&
+        button.buttonType !== 'qualifier' &&
         trimmed(button.category) !== '' &&
         trimmed(button.subcategory) !== ''
     )

@@ -141,13 +141,41 @@ See [Keyboard Shortcuts](./keyboard-shortcuts.md#timeline-replacement-scope).
 
 ## Import from Coding Scheme
 
-When a JSON coding scheme is imported:
+`ImportSchemeDialog` (in the annotation details panel) reads a JSON file. A
+file with a `buttons` array is a `CodeWindowLayout`: it is applied with
+`codeWindowStore.setLayout()`, which rebuilds the keyboard mapping, and saved
+as `code-window.json`.
 
-1. `codeStore.importScheme()` saves the JSON file
-2. `codeWindowStore.generateFromScheme()` converts the hierarchy to flat `CodeButton[]`
-3. `mapShortcuts()` rebuilds the keyboard mapping
+## Qualifier buttons
 
-For projects that only have `coding-scheme.json` (no `code-window.json`), the system auto-generates buttons on project open.
+A qualifier button (`buttonType: "qualifier"`) attaches a qualifier — a text
+with an optional group, Sportscode's label — to an annotation instead of
+recording one. Its `label` is the qualifier text; `qualifierGroup` names the
+group and `replacesGroup` makes it drop the target's other qualifiers of that
+group when it adds its own. `codeButtonTag` returns null for it, so it never
+records, never takes part in retagging, Timeline grouping or Sunburst colors,
+and its category and subcategory are unused (hidden in the properties panel).
+The layout save checks its text and group for both export separators, `;` and
+`|`.
+
+`triggerButton` is the one entry for clicks, shortcuts and the independent
+window's `tag` requests: qualifier buttons go to `triggerQualifierButton`,
+every other button to `triggerCodeButton`. Both share one queue, so a
+qualifier pressed right after a code button reaches the annotation it starts.
+The target is, in order, the annotation being recorded, the one selected on
+the Timeline, and `lastRecordedAnnotationId` — the one a code button last
+started or ended since the project was opened. A press adds the qualifier, or
+removes it when the target has it; without a target it changes nothing and a
+toast says so. Edit mode and a retag session make the press a no-op.
+
+The main window keeps `codeWindowStore.targetQualifiers` — the target's
+qualifiers — current from the annotation and code window stores, and sends it
+in the Code Window snapshot; the independent window mirrors it. Both light a
+qualifier button while the target has its qualifier. Changes go through
+`annotationStore.setQualifiers` and the `set_annotation_qualifiers` command,
+which compares the stored list before writing; each change is one undo step.
+The details panel's `QualifierEditor` lists, adds and removes qualifiers the
+same way.
 
 ## Button Positioning
 

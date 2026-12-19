@@ -461,7 +461,7 @@ fn load_project_annotations(
 ) -> AppResult<Vec<Annotation>> {
     let mut stmt = sqlite_conn.prepare(
         "SELECT id, project_id, category, subcategory, label, start_frame, end_frame,
-         coder_id, scheme_version, notes, tags, clip_path, created_at, updated_at
+         coder_id, scheme_version, notes, qualifiers, clip_path, created_at, updated_at
          FROM annotations WHERE project_id = ?
          ORDER BY start_frame, COALESCE(end_frame, start_frame), id",
     )?;
@@ -478,7 +478,7 @@ fn load_project_annotations(
             coder_id: row.get(7)?,
             scheme_version: row.get(8)?,
             notes: row.get(9)?,
-            tags: super::annotation::parse_annotation_tags(row.get(10)?, 10)?,
+            qualifiers: super::annotation::parse_annotation_qualifiers(row.get(10)?, 10)?,
             clip_path: row.get(11)?,
             created_at: row.get(12)?,
             updated_at: row.get(13)?,
@@ -626,6 +626,7 @@ fn write_fused_export_windowed(
     }
 
     // Helper: resolve active annotations for a given tracking row.
+    let qualifier_columns = QualifierColumns::of(annotations);
     let resolve_annotations = |frame_index: usize| -> AnnotationCells {
         AnnotationCells::collect(
             annotation_slots
@@ -633,6 +634,7 @@ fn write_fused_export_windowed(
                 .into_iter()
                 .flatten()
                 .filter_map(|annotation_index| annotations.get(*annotation_index)),
+            &qualifier_columns,
         )
     };
 
@@ -685,6 +687,7 @@ fn write_fused_export_windowed(
         ]
         .map(str::to_string),
     );
+    header.extend(qualifier_columns.headers());
 
     // Pass 2: one row of cells per frame, in `header` order, window by window.
     let mut ball_motion = BallMotionTracker::default();
@@ -746,6 +749,7 @@ fn write_fused_export_windowed(
                 ]
                 .map(Cell::Text),
             );
+            row.extend(cells.qualifiers.into_iter().map(Cell::Text));
             Ok(row)
         });
 
@@ -840,21 +844,84 @@ fn player_positions(
         .collect()
 }
 
-/// The four `"; "`-joined annotation columns of one export row.
+/// The qualifier columns of an export: `Qualifier_<group>` for each group the
+/// project's qualifiers use, in order of group name, then `Qualifier` when any
+/// qualifier has no group. A project without qualifiers has none.
+struct QualifierColumns {
+    groups: Vec<Option<String>>,
+}
+
+impl QualifierColumns {
+    fn of(annotations: &[Annotation]) -> Self {
+        let mut named = std::collections::BTreeSet::new();
+        let mut ungrouped = false;
+        for qualifier in annotations.iter().flat_map(|a| &a.qualifiers) {
+            match &qualifier.group {
+                Some(group) => {
+                    named.insert(group.clone());
+                }
+                None => ungrouped = true,
+            }
+        }
+        let mut groups: Vec<Option<String>> = named.into_iter().map(Some).collect();
+        if ungrouped {
+            groups.push(None);
+        }
+        Self { groups }
+    }
+
+    fn headers(&self) -> impl Iterator<Item = String> + '_ {
+        self.groups.iter().map(|group| match group {
+            Some(group) => format!("Qualifier_{group}"),
+            None => "Qualifier".to_string(),
+        })
+    }
+
+    /// One cell per column: a `" | "`-joined part per annotation, in the
+    /// order of the other annotation columns, joined by `"; "`.
+    fn cells(&self, annotations: &[&Annotation]) -> Vec<String> {
+        self.groups
+            .iter()
+            .map(|group| {
+                annotations
+                    .iter()
+                    .map(|annotation| {
+                        annotation
+                            .qualifiers
+                            .iter()
+                            .filter(|qualifier| &qualifier.group == group)
+                            .map(|qualifier| qualifier.text.as_str())
+                            .collect::<Vec<_>>()
+                            .join(" | ")
+                    })
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            })
+            .collect()
+    }
+}
+
+/// The `"; "`-joined annotation columns of one export row: the four tag and
+/// notes columns, then one per qualifier column.
 struct AnnotationCells {
     categories: String,
     subcategories: String,
     labels: String,
     notes: String,
+    qualifiers: Vec<String>,
 }
 
 impl AnnotationCells {
-    fn collect<'a>(annotations: impl Iterator<Item = &'a Annotation>) -> Self {
+    fn collect<'a>(
+        annotations: impl Iterator<Item = &'a Annotation>,
+        qualifier_columns: &QualifierColumns,
+    ) -> Self {
+        let annotations: Vec<&Annotation> = annotations.collect();
         let mut categories = Vec::new();
         let mut subcategories = Vec::new();
         let mut labels = Vec::new();
         let mut notes = Vec::new();
-        for annotation in annotations {
+        for annotation in &annotations {
             categories.push(annotation.category.as_str());
             subcategories.push(annotation.subcategory.as_deref().unwrap_or_default());
             labels.push(annotation.label.as_str());
@@ -865,6 +932,7 @@ impl AnnotationCells {
             subcategories: subcategories.join("; "),
             labels: labels.join("; "),
             notes: notes.join("; "),
+            qualifiers: qualifier_columns.cells(&annotations),
         }
     }
 }
@@ -1130,11 +1198,14 @@ pub fn write_annotations_only(
             by_frame[frame as usize].push(annotation_index);
         }
     }
+    let qualifier_columns = QualifierColumns::of(annotations);
+    let qualifier_headers: Vec<String> = qualifier_columns.headers().collect();
     let cells_at = |frame_id: u32| {
         AnnotationCells::collect(
             by_frame[frame_id as usize]
                 .iter()
                 .filter_map(|index| annotations.get(*index)),
+            &qualifier_columns,
         )
     };
     let status_at = |timeline: &BallStatusTimeline, timestamp: f64| {
@@ -1164,6 +1235,9 @@ pub fn write_annotations_only(
                 if let Some(timeline) = ball_status {
                     row[BALL_STATUS_COLUMN] = json!(status_at(timeline, timestamp));
                 }
+                for (header, cell) in qualifier_headers.iter().zip(cells.qualifiers) {
+                    row[header.as_str()] = json!(cell);
+                }
                 writer.write_all(b"\n  ")?;
                 serde_json::to_writer(&mut *writer, &row)?;
             }
@@ -1183,6 +1257,7 @@ pub fn write_annotations_only(
                 "Annotation_Notes",
             ];
             header.extend(ball_status.map(|_| BALL_STATUS_COLUMN));
+            header.extend(qualifier_headers.iter().map(String::as_str));
             wtr.write_record(header)?;
 
             for frame_id in 0..total_frames {
@@ -1201,6 +1276,7 @@ pub fn write_annotations_only(
                         .unwrap_or_default()
                         .to_string()
                 }));
+                row.extend(cells.qualifiers);
                 wtr.write_record(row)?;
             }
 
@@ -2327,7 +2403,7 @@ mod tests {
             coder_id: "me".into(),
             scheme_version: "v1".into(),
             notes: None,
-            tags: Vec::new(),
+            qualifiers: Vec::new(),
             clip_path: None,
             created_at: String::new(),
             updated_at: String::new(),
@@ -2601,6 +2677,122 @@ mod tests {
             "an end before its start is a point; a negative start clamps to frame 0"
         );
         assert_eq!(annotation_span(&point_annotation("gone", -4)), None);
+    }
+
+    fn qualified(
+        id: &str,
+        start: i32,
+        end: i32,
+        qualifiers: &[(Option<&str>, &str)],
+    ) -> Annotation {
+        Annotation {
+            qualifiers: qualifiers
+                .iter()
+                .map(|(group, text)| crate::models::Qualifier {
+                    group: group.map(str::to_string),
+                    text: text.to_string(),
+                })
+                .collect(),
+            ..range_annotation(id, start, end)
+        }
+    }
+
+    #[test]
+    fn qualifier_columns_follow_every_other_column_and_align_by_annotation() {
+        let first = qualified(
+            "a",
+            0,
+            3,
+            &[
+                (Some("Outcome"), "Won"),
+                (Some("Player"), "10"),
+                (Some("Player"), "7"),
+            ],
+        );
+        let second = qualified(
+            "b",
+            1,
+            2,
+            &[(Some("BLOCK - LOCATION"), "Mid"), (None, "Review")],
+        );
+        let dir = tempdir().unwrap();
+        let output = dir.path().join("annotations.csv");
+        write_annotations_only(
+            &[first, second],
+            &output,
+            3,
+            &VideoClock::linear(25.0),
+            None,
+        )
+        .unwrap();
+        let mut reader = csv::Reader::from_path(&output).unwrap();
+        let header: Vec<String> = reader
+            .headers()
+            .unwrap()
+            .iter()
+            .map(str::to_string)
+            .collect();
+        assert_eq!(
+            header[6..],
+            [
+                "Qualifier_BLOCK - LOCATION",
+                "Qualifier_Outcome",
+                "Qualifier_Player",
+                "Qualifier"
+            ]
+        );
+        let rows: Vec<Vec<String>> = reader
+            .records()
+            .map(|record| record.unwrap().iter().map(str::to_string).collect())
+            .collect();
+        // Frame 0: only the first annotation; frame 1: both, in label order.
+        assert_eq!(rows[0][6..], ["", "Won", "10 | 7", ""]);
+        assert_eq!(rows[1][2], "Phase; Phase");
+        assert_eq!(rows[1][6..], ["; Mid", "Won; ", "10 | 7; ", "; Review"]);
+    }
+
+    #[test]
+    fn an_export_without_qualifiers_has_no_qualifier_columns() {
+        let dir = tempdir().unwrap();
+        let output = dir.path().join("annotations.csv");
+        write_annotations_only(
+            &[range_annotation("r", 0, 2)],
+            &output,
+            2,
+            &VideoClock::linear(25.0),
+            None,
+        )
+        .unwrap();
+        let mut reader = csv::Reader::from_path(&output).unwrap();
+        let header: Vec<&str> = reader.headers().unwrap().iter().collect::<Vec<_>>();
+        assert_eq!(
+            header,
+            [
+                "Frame",
+                "Timestamp",
+                "Annotation_Category",
+                "Annotation_Subcategory",
+                "Annotation_Label",
+                "Annotation_Notes"
+            ]
+        );
+    }
+
+    #[test]
+    fn annotations_only_json_carries_qualifier_keys() {
+        let dir = tempdir().unwrap();
+        let output = dir.path().join("annotations.json");
+        write_annotations_only(
+            &[qualified("q", 0, 2, &[(Some("Outcome"), "Lost")])],
+            &output,
+            2,
+            &VideoClock::linear(25.0),
+            None,
+        )
+        .unwrap();
+        let rows: Vec<Value> =
+            serde_json::from_str(&std::fs::read_to_string(&output).unwrap()).unwrap();
+        assert_eq!(rows[0]["Qualifier_Outcome"], "Lost");
     }
 
     #[test]

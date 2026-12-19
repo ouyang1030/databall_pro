@@ -2,7 +2,7 @@ import {
   useCodeWindowMirror,
   requestCodeWindow,
 } from '../hooks/useCodeWindowMirror'
-import { triggerCodeButton } from '../utils/triggerCodeButton'
+import { triggerButton } from '../utils/triggerCodeButton'
 import { useAnnotationRetagStore } from '@/shared/stores/annotationRetagStore'
 import { useCodeWindowBridgeStore } from '@/shared/stores/codeWindowBridgeStore'
 import { useEffect, useState, useRef } from 'react'
@@ -303,22 +303,29 @@ export function CodeWindowPanel({
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [isEditMode, embedded])
 
-  const handleAddButton = (type: 'tag' | 'text' = 'tag') => {
+  const handleAddButton = (type: 'tag' | 'text' | 'qualifier' = 'tag') => {
     const isText = type === 'text'
+    const isQualifier = type === 'qualifier'
     const newButton = {
       id: crypto.randomUUID(),
-      label: isText ? 'Group Header' : 'New Tag',
-      color: isText ? '#3F51B5' : '#4CAF50',
+      label: isText
+        ? 'Group Header'
+        : isQualifier
+          ? t('codeWindow.newQualifier', { defaultValue: 'New Qualifier' })
+          : 'New Tag',
+      color: isText ? '#3F51B5' : isQualifier ? '#607D8B' : '#4CAF50',
       x: 10 + Math.random() * 30,
       y: 10 + Math.random() * 30,
-      width: isText ? 20 : 18,
-      height: isText ? 6 : 8,
-      category: 'Attacking',
+      width: isText ? 20 : isQualifier ? 16 : 18,
+      height: isText ? 6 : isQualifier ? 6 : 8,
+      // A qualifier button records nothing, so it has no category.
+      category: isQualifier ? '' : 'Attacking',
       subcategory: null,
       parentId: null,
       shortcut: null,
       zIndex: 0,
       buttonType: type,
+      ...(isQualifier ? { qualifierGroup: null, replacesGroup: false } : {}),
     }
     useCodeWindowStore.getState().addButton(newButton)
   }
@@ -338,7 +345,7 @@ export function CodeWindowPanel({
   }
 
   const handleToggleButton = (buttonId: string) => {
-    if (embedded) void triggerCodeButton(buttonId)
+    if (embedded) void triggerButton(buttonId)
     else requestCodeWindow({ kind: 'tag', buttonId })
   }
 
@@ -658,6 +665,14 @@ export function CodeWindowPanel({
                   className="text-xs cursor-pointer focus:bg-panel-hover"
                 >
                   {t('codeWindow.addTagButton', { defaultValue: 'Add Tag' })}
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={() => handleAddButton('qualifier')}
+                  className="text-xs cursor-pointer focus:bg-panel-hover"
+                >
+                  {t('codeWindow.addQualifierButton', {
+                    defaultValue: 'Add Qualifier',
+                  })}
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   onClick={() => handleAddButton('text')}

@@ -64,3 +64,38 @@ describe('ButtonPropertiesPanel tag separator', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 })
+
+describe('ButtonPropertiesPanel qualifier buttons', () => {
+  const stored = () => useCodeWindowStore.getState().layout?.buttons[0]
+
+  it('offer a group and the replace option instead of category fields', () => {
+    seed({ buttonType: 'qualifier', label: 'Won', category: '' })
+    render(<ButtonPropertiesPanel />)
+    expect(screen.queryByText('Category')).not.toBeInTheDocument()
+    fireEvent.change(screen.getByPlaceholderText('e.g. Outcome'), {
+      target: { value: 'Outcome' },
+    })
+    fireEvent.click(screen.getByLabelText('Keep only one in its group'))
+    expect(stored()?.qualifierGroup).toBe('Outcome')
+    expect(stored()?.replacesGroup).toBe(true)
+  })
+
+  it('refuses either export separator in the text or the group', () => {
+    seed({ buttonType: 'qualifier', label: 'Won', category: '' })
+    render(<ButtonPropertiesPanel />)
+    fireEvent.change(label(), { target: { value: '10 | 7' } })
+    expect(stored()?.label).toBe('Won')
+    expect(screen.getByRole('alert')).toHaveTextContent('"|"')
+    fireEvent.change(screen.getByPlaceholderText('e.g. Outcome'), {
+      target: { value: 'Out;come' },
+    })
+    expect(stored()?.qualifierGroup ?? null).toBeNull()
+  })
+
+  it('turn a tag button into a qualifier button', () => {
+    seed({})
+    render(<ButtonPropertiesPanel />)
+    fireEvent.click(screen.getByRole('button', { name: 'Qualifier' }))
+    expect(stored()?.buttonType).toBe('qualifier')
+  })
+})

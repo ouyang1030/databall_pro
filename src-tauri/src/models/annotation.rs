@@ -3,6 +3,16 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
+/// A descriptor attached to an annotation beside its tag, as a Sportscode
+/// label is attached to an instance: a text with an optional group, such as
+/// `Outcome: Won` or `Player: 10`. An annotation holds any number of them.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct Qualifier {
+    pub group: Option<String>,
+    pub text: String,
+}
+
 /// A single annotation
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -17,7 +27,7 @@ pub struct Annotation {
     pub coder_id: String,
     pub scheme_version: String,
     pub notes: Option<String>,
-    pub tags: Vec<String>,
+    pub qualifiers: Vec<Qualifier>,
     // The auto-clipped video segment. An absolute path wherever the window
     // sees it; stored relative to the project folder (see
     // `commands::annotation::clip_location`).
@@ -39,7 +49,7 @@ pub struct CreateAnnotation {
     pub coder_id: String,
     pub scheme_version: String,
     pub notes: Option<String>,
-    pub tags: Option<Vec<String>>,
+    pub qualifiers: Option<Vec<Qualifier>>,
 }
 
 /// Input for updating an existing annotation
@@ -87,5 +97,23 @@ pub struct RetagAnnotation {
 pub struct RetagAnnotationResult {
     pub annotation: Annotation,
     pub previous_tag: AnnotationTag,
+    pub changed: bool,
+}
+
+/// Replace an annotation's qualifiers, provided they are still `expected`.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SetAnnotationQualifiers {
+    pub id: String,
+    pub project_id: String,
+    pub expected: Vec<Qualifier>,
+    pub qualifiers: Vec<Qualifier>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SetAnnotationQualifiersResult {
+    pub annotation: Annotation,
+    pub previous: Vec<Qualifier>,
     pub changed: bool,
 }
