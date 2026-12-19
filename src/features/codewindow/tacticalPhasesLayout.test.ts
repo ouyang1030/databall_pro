@@ -19,8 +19,8 @@ describe('TACTICAL_PHASES_LAYOUT', () => {
     expect(TACTICAL_PHASES_LAYOUT.version).toBe('1.0')
   })
 
-  it('has exactly 70 buttons', () => {
-    expect(buttons.length).toBe(70)
+  it('has the 122 buttons of the Game4 scheme', () => {
+    expect(buttons.length).toBe(122)
   })
 
   it('contains the four core main phases (1st Level)', () => {
@@ -37,10 +37,10 @@ describe('TACTICAL_PHASES_LAYOUT', () => {
       b => b.category === 'Offensive Transition'
     ).length
 
-    expect(attackingCount).toBe(21) // Build Up (1+4+2) + Progression (1+4+2) + Creation (1+4+2)
-    expect(defensiveTransCount).toBe(14) // Counterpressing (1+4+2) + Delay & Recovery (1+4+2)
-    expect(defendingCount).toBe(21) // Low Block (1+4+2) + Mid Block (1+4+2) + High Block (1+4+2)
-    expect(offensiveTransCount).toBe(14) // Counterattack (1+4+2) + Delayed Attack (1+4+2)
+    expect(attackingCount).toBe(38) // Build Up 13 + Progression 13 + Creation 12
+    expect(defensiveTransCount).toBe(26) // Counterpressing 11 + Delay & Recovery 15
+    expect(defendingCount).toBe(32) // Low Block 9 + Mid Block 12 + High Block 11
+    expect(offensiveTransCount).toBe(26) // Counterattack 13 + Delayed Attack 13
   })
 
   it('contains the correct subphases (2nd Level)', () => {
@@ -76,18 +76,21 @@ describe('TACTICAL_PHASES_LAYOUT', () => {
   })
 
   it.each([
-    ['Counterpressing', 'Defensive Transition'],
-    ['Delay and recovery', 'Defensive Transition'],
-    ['Counterattack', 'Offensive Transition'],
-    ['Delayed Attack', 'Offensive Transition'],
-  ])('assigns every %s header and tag to %s', (subcategory, category) => {
-    const phaseButtons = buttons.filter(b => b.subcategory === subcategory)
-    expect(phaseButtons).toHaveLength(7)
-    expect(phaseButtons.filter(b => b.buttonType === 'text')).toHaveLength(1)
-    expect(new Set(phaseButtons.map(b => b.category))).toEqual(
-      new Set([category])
-    )
-  })
+    ['Counterpressing', 'Defensive Transition', 11],
+    ['Delay and recovery', 'Defensive Transition', 15],
+    ['Counterattack', 'Offensive Transition', 13],
+    ['Delayed Attack', 'Offensive Transition', 13],
+  ])(
+    'assigns every %s header and tag to %s',
+    (subcategory, category, count) => {
+      const phaseButtons = buttons.filter(b => b.subcategory === subcategory)
+      expect(phaseButtons).toHaveLength(count)
+      expect(phaseButtons.filter(b => b.buttonType === 'text')).toHaveLength(1)
+      expect(new Set(phaseButtons.map(b => b.category))).toEqual(
+        new Set([category])
+      )
+    }
+  )
 
   it('contains formations, Other, and Unclear labels for all subphases (3rd Level)', () => {
     const subphases = [
@@ -105,9 +108,10 @@ describe('TACTICAL_PHASES_LAYOUT', () => {
 
     for (const sub of subphases) {
       expect(findByLabel('Other', sub.category, sub.subcategory)).toBeDefined()
+      // Progression's twelve places hold eleven shapes and Other.
       expect(
-        findByLabel('Unclear', sub.category, sub.subcategory)
-      ).toBeDefined()
+        findByLabel('Unclear', sub.category, sub.subcategory) !== undefined
+      ).toBe(sub.subcategory !== 'Progression')
     }
 
     // Specific Team Shapes verification
@@ -190,6 +194,45 @@ describe('TACTICAL_PHASES_LAYOUT', () => {
       const headerBtn = findByLabel(label)
       expect(headerBtn).toBeDefined()
       expect(headerBtn!.buttonType).toBe('text')
+    }
+  })
+
+  it('orders each subphase’s shapes by number, Other and Unclear last', () => {
+    const subphases = new Set(buttons.map(b => b.subcategory))
+    for (const subphase of subphases) {
+      const tags = buttons
+        .filter(b => b.subcategory === subphase && b.buttonType !== 'text')
+        .sort((a, b) => a.y - b.y || a.x - b.x)
+      const labels = tags.map(b => b.label)
+      const shapes = labels.filter(label => /^\d(-\d)+$/.test(label))
+      expect(shapes).toEqual(
+        [...shapes].sort((a, b) =>
+          a.localeCompare(b, undefined, { numeric: true })
+        )
+      )
+      const last = labels.filter(
+        label => label === 'Other' || label === 'Unclear'
+      )
+      expect(labels.slice(-last.length)).toEqual(last)
+      if (last.length === 2) {
+        const lastRow = tags.slice(-2)
+        expect(lastRow[0]?.y).toBe(lastRow[1]?.y)
+      }
+    }
+  })
+
+  it('keeps every button on the canvas and apart from the others', () => {
+    for (const [i, a] of buttons.entries()) {
+      expect(a.x + a.width).toBeLessThanOrEqual(100)
+      expect(a.y + a.height).toBeLessThanOrEqual(100)
+      for (const b of buttons.slice(i + 1)) {
+        const apart =
+          a.x + a.width <= b.x ||
+          b.x + b.width <= a.x ||
+          a.y + a.height <= b.y ||
+          b.y + b.height <= a.y
+        expect(apart, `${a.label} overlaps ${b.label}`).toBe(true)
+      }
     }
   })
 })

@@ -211,8 +211,9 @@ one would be compared against a stale list.
 Annotations of coder `FIFA` (scheme `FIFA-timeline-v1`) come from a FIFA
 bundle's coded timeline, imported with the bundle from the Pitch panel
 ([provider-bundles.md](./provider-bundles.md#fifa-coded-timelines)). Their
-category and label are the timeline's row name, and FIFA's labels and
-attributes are their qualifiers. The Timeline shows them by kind of row (see
+label is the timeline's row name — the category too, except that a phase's
+category is `IP` or `OP` and its subcategory the phase — and FIFA's labels and
+attributes are their qualifiers. The FIFA row filter reads the label. The Timeline shows them by kind of row (see
 [Timeline hierarchy consumption](#timeline-hierarchy-consumption)). Importing
 the bundle again replaces them;
 annotations of other coders stay. Exports and the reliability tools read every
@@ -238,13 +239,17 @@ offers three templates of FIFA's scheme (`fifaLayouts.ts`), built from them
 when chosen — the independent window reads the annotations when the menu
 opens:
 
-- **FIFA phases**: the ten phases, with the ball and without it;
+- **FIFA phases**: the ten phases in two columns, `IP` with the ball and `OP`
+  without it, each beside the qualifier groups FIFA gave it (a group goes
+  with the phase it occurs on most); a phase button records `IP` or `OP` as
+  category and the phase as subcategory and label, as the import files them;
 - **FIFA events**: each event type once;
 - **FIFA players**: `home1` … `home12` and `away1` … `away12`.
 
-None of them is split by team. Their tag buttons record their own name as
-category and label. Below them are qualifier buttons for the qualifiers FIFA
-gave that kind of row, one header per group; for players only the labels'
+None of them is split by team. Event and player buttons record their own
+name as category and label. Below them are qualifier buttons for the
+qualifiers FIFA gave that kind of row, one header per group; for players only
+the labels'
 groups, recognised as the groups an annotation's qualifiers open with (the
 import writes each label before its attributes), since FIFA's player
 attributes would need some two hundred buttons. A generated template's
@@ -255,7 +260,7 @@ it, and **Restore my layout** (`load_code_window_backup`) brings it back.
 
 The application supports loading default schemes when a project does not have a customized button layout. These schemes are defined in the frontend:
 
-- **Tactical Phase Layout** (`src/features/codewindow/tacticalPhasesLayout.ts`): Exports the `TACTICAL_PHASES_LAYOUT` constant, representing a structured 3-level football layout (Core Phase $\rightarrow$ Subphase $\rightarrow$ Subphase Details / Formations) with 70 pre-positioned buttons. Counterpressing and Delay & Recovery belong to **Defensive Transition**; Counterattack and Delayed Attack belong to **Offensive Transition**, for both text headers and formation tags.
+- **Tactical Phase Layout** (`src/features/codewindow/tacticalPhasesLayout.ts`): Exports the `TACTICAL_PHASES_LAYOUT` constant, a 3-level football layout (Core Phase $\rightarrow$ Subphase $\rightarrow$ Formation) of 122 buttons taken from the Game4 project's Code Window: four columns (Attacking, Defensive Transition, Defending, Offensive Transition), each subphase a text header over its formations in numeric order with Other and Unclear last (Progression's twelve places hold eleven formations and Other, without Unclear). Counterpressing and Delay & Recovery belong to **Defensive Transition**; Counterattack and Delayed Attack belong to **Offensive Transition**, for both text headers and formation tags. Every formation it holds has a template in `FORMATION_TEMPLATES` (`formation.ts`), so formation detection can return any of them.
 - **Event Template** (`src/features/codewindow/defaultLayout.ts`): Exports the `DEFAULT_CODE_WINDOW_LAYOUT` constant, representing a flat layout focusing on general match events (e.g. Pass, Shot, Dribble, Tackle) with bound shortcuts.
 
 These templates are managed by the template dropdown in `CodeWindowPanel.tsx` and can be selected to overwrite the current button configuration.

@@ -3,24 +3,24 @@ import type { Annotation, CodeButton, Qualifier } from '@/lib/bindings'
 import { buildFifaLayout, isFifaLayout } from './fifaLayouts'
 
 const headers = {
-  inPossession: 'With ball',
-  outOfPossession: 'Without ball',
   events: 'Events',
   home: 'Home',
   away: 'Away',
   ungrouped: 'No group',
 }
 
+/** A FIFA annotation of a row: phases are filed under IP or OP, the rest under their row name. */
 const fifa = (
-  category: string,
+  label: string,
   qualifiers: [string | null, string][],
-  coderId = 'FIFA'
+  coderId = 'FIFA',
+  category = label
 ): Annotation =>
   ({
     id: crypto.randomUUID(),
     projectId: 'p',
     category,
-    label: category,
+    label,
     subcategory: null,
     coderId,
     qualifiers: qualifiers.map(([group, text]): Qualifier => ({ group, text })),
@@ -31,8 +31,17 @@ const labelsOf = (buttons: CodeButton[], type: string) =>
 
 describe('FIFA Code Window templates', () => {
   const annotations = [
-    fifa('XA_BUILD UP', [['BUILD UP', 'Opposed']]),
-    fifa('XB_PRESS', [['PRESS LOCATION', 'High']]),
+    fifa('XA_BUILD UP', [['BUILD UP', 'Opposed']], 'FIFA', 'IP'),
+    fifa('XB_PRESS', [['PRESS LOCATION', 'High']], 'FIFA', 'OP'),
+    fifa(
+      'XA_PRESS',
+      [
+        ['PRESS LOCATION', 'Mid'],
+        ['PRESS TRIGGER', 'Back pass'],
+      ],
+      'FIFA',
+      'OP'
+    ),
     fifa('XA_THROW IN', [['THROW IN', 'Long']]),
     fifa('XB_THROW IN', [['THROW IN', 'Short']]),
     fifa('KICK OFF', []),
@@ -46,37 +55,49 @@ describe('FIFA Code Window templates', () => {
     fifa('XA_OWN', [['MINE', 'x']], 'user'),
   ]
 
-  it('offers the ten phases, not split by team, with their qualifiers', () => {
+  it('files the ten phases under IP and OP, each beside its qualifiers', () => {
     const layout = buildFifaLayout('phase', annotations, headers)
     expect(isFifaLayout(layout)).toBe(true)
-    expect(labelsOf(layout.buttons, 'tag')).toEqual([
-      'BUILD UP',
-      'PROGRESSION',
-      'FINAL THIRD',
-      'COUNTER ATTACK',
-      'ATTACKING TRANSITION',
-      'PRESS',
-      'BLOCK',
-      'COUNTER PRESS',
-      'DEFENSIVE TRANSITION',
-      'RECOVERY',
+    const tags = layout.buttons.filter(b => b.buttonType === 'tag')
+    expect(tags.map(b => [b.category, b.label])).toEqual([
+      ['IP', 'BUILD UP'],
+      ['IP', 'PROGRESSION'],
+      ['IP', 'FINAL THIRD'],
+      ['IP', 'COUNTER ATTACK'],
+      ['IP', 'ATTACKING TRANSITION'],
+      ['OP', 'PRESS'],
+      ['OP', 'BLOCK'],
+      ['OP', 'COUNTER PRESS'],
+      ['OP', 'DEFENSIVE TRANSITION'],
+      ['OP', 'RECOVERY'],
     ])
-    const tag = layout.buttons.find(b => b.label === 'PRESS')
-    expect([tag?.category, tag?.subcategory]).toEqual(['PRESS', null])
-    expect(
-      layout.buttons
-        .filter(b => b.buttonType === 'qualifier')
-        .map(b => [b.qualifierGroup, b.label])
-    ).toEqual([
-      ['BUILD UP', 'Opposed'],
-      ['PRESS LOCATION', 'High'],
-    ])
+    expect(tags.every(b => b.subcategory === b.label)).toBe(true)
     expect(labelsOf(layout.buttons, 'text')).toEqual([
-      'With ball',
-      'Without ball',
+      'IP',
       'BUILD UP',
+      'OP',
       'PRESS LOCATION',
+      'PRESS TRIGGER',
     ])
+    // A phase's qualifiers sit to its right, within its height.
+    const press = tags.find(b => b.label === 'PRESS') as CodeButton
+    const pressQualifiers = layout.buttons.filter(
+      b =>
+        b.buttonType === 'qualifier' && b.qualifierGroup?.startsWith('PRESS ')
+    )
+    expect(pressQualifiers.map(b => b.label)).toEqual([
+      'High',
+      'Mid',
+      'Back pass',
+    ])
+    for (const b of pressQualifiers) {
+      expect(b.x).toBeGreaterThan(press.x + press.width)
+      expect(b.y).toBeGreaterThanOrEqual(press.y)
+      expect(b.y + b.height).toBeLessThanOrEqual(press.y + press.height + 1e-6)
+    }
+    // OP is the right-hand column.
+    const ip = tags.find(b => b.label === 'BUILD UP') as CodeButton
+    expect(press.x).toBeGreaterThan(ip.x + ip.width)
   })
 
   it('offers each event type once, whatever team the rows were of', () => {
@@ -112,8 +133,21 @@ describe('FIFA Code Window templates', () => {
         )
       )
     )
+    // And a phase with groups of many values, which wrap.
+    const phases = [
+      fifa(
+        'XA_PRESS',
+        Array.from({ length: 7 }, (_, n): [string, string] => [
+          'PRESS LOCATION',
+          `p${n}`,
+        ]),
+        'FIFA',
+        'OP'
+      ),
+      fifa('XA_BLOCK', [['BLOCK LOCATION', 'Low']], 'FIFA', 'OP'),
+    ]
     for (const kind of ['phase', 'event', 'player'] as const) {
-      const { buttons } = buildFifaLayout(kind, many, headers)
+      const { buttons } = buildFifaLayout(kind, [...many, ...phases], headers)
       for (const b of buttons) {
         expect(b.x).toBeGreaterThanOrEqual(0)
         expect(b.y).toBeGreaterThanOrEqual(0)

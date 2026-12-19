@@ -384,8 +384,6 @@ export function CodeWindowPanel({
     }
     await replaceLayout(
       buildFifaLayout(kind, fifaAnnotations, {
-        inPossession: t('codeWindow.fifa.inPossession'),
-        outOfPossession: t('codeWindow.fifa.outOfPossession'),
         events: t('codeWindow.fifa.eventHeader'),
         home: t('codeWindow.fifa.home'),
         away: t('codeWindow.fifa.away'),
@@ -910,7 +908,7 @@ export function CodeWindowPanel({
                     disabled={
                       kind === 'event' &&
                       !fifaAnnotations.some(
-                        a => fifaRowKind(a.category) === 'event'
+                        a => fifaRowKind(a.label) === 'event'
                       )
                     }
                     onClick={() => void handleLoadFifaTemplate(kind)}

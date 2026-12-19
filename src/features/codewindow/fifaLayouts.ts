@@ -46,8 +46,6 @@ export function isFifaLayout(layout: CodeWindowLayout | null): boolean {
 
 /** The section and row headers a template is written with, in the UI language. */
 export interface FifaTemplateHeaders {
-  inPossession: string
-  outOfPossession: string
   events: string
   home: string
   away: string
@@ -84,9 +82,7 @@ function qualifierGroups(
   }
   return [...groups]
     .map(([group, values]) => ({ group, values: [...values].sort(byName) }))
-    .sort((a, b) =>
-      a.group === null ? 1 : b.group === null ? -1 : byName(a.group, b.group)
-    )
+    .sort(groupOrder)
 }
 
 interface Block {
@@ -99,6 +95,190 @@ interface Block {
 }
 
 const rounded = (value: number) => Math.round(value * 100) / 100
+
+/** A button of a generated template, its geometry rounded. */
+function templateButton(
+  id: string,
+  fields: Pick<CodeButton, 'label' | 'color' | 'x' | 'y' | 'width' | 'height'>,
+  kind: Pick<
+    CodeButton,
+    'category' | 'subcategory' | 'buttonType' | 'qualifierGroup'
+  >
+): CodeButton {
+  return {
+    id,
+    ...fields,
+    x: rounded(fields.x),
+    y: rounded(fields.y),
+    width: rounded(fields.width),
+    height: rounded(fields.height),
+    parentId: null,
+    shortcut: null,
+    zIndex: 0,
+    ...kind,
+  }
+}
+
+const groupOrder = (a: QualifierGroupValues, b: QualifierGroupValues) =>
+  a.group === null ? 1 : b.group === null ? -1 : byName(a.group, b.group)
+
+/**
+ * FIFA's phases: IP, the phases with the ball, in the left column and OP,
+ * without it, in the right, each phase beside the qualifier groups FIFA gave
+ * it, a group going with the phase it occurs on most. A phase records IP or OP
+ * as category and itself as subcategory and label, as the import files FIFA's
+ * phase rows.
+ */
+function phaseLayoutButtons(
+  phaseAnnotations: Annotation[],
+  ungrouped: string
+): CodeButton[] {
+  const occurrences = new Map<string | null, Map<string, number>>()
+  const values = new Map<string | null, Set<string>>()
+  for (const annotation of phaseAnnotations) {
+    const phase = fifaRowType(annotation.label).toUpperCase()
+    for (const { group, text } of annotation.qualifiers) {
+      const byPhase = occurrences.get(group) ?? new Map<string, number>()
+      byPhase.set(phase, (byPhase.get(phase) ?? 0) + 1)
+      occurrences.set(group, byPhase)
+      const seen = values.get(group) ?? new Set<string>()
+      seen.add(text)
+      values.set(group, seen)
+    }
+  }
+  const groupsOf = new Map<string, QualifierGroupValues[]>()
+  for (const [group, byPhase] of occurrences) {
+    const [phase] = [...byPhase].sort(
+      (a, b) => b[1] - a[1] || byName(a[0], b[0])
+    )[0] as [string, number]
+    const groups = groupsOf.get(phase) ?? []
+    groups.push({ group, values: [...(values.get(group) ?? [])].sort(byName) })
+    groupsOf.set(phase, groups.sort(groupOrder))
+  }
+
+  const perRow = 5
+  const headerHeight = 5
+  const phaseGap = 1.2
+  const columnWidth = (100 - 2 * MARGIN - 2 * GAP) / 2
+  const phaseWidth = columnWidth * 0.3
+  const groupWidth = columnWidth * 0.22
+  const valueWidth =
+    (columnWidth - phaseWidth - groupWidth - 2 * GAP - (perRow - 1) * GAP) /
+    perRow
+  const groupRows = (group: QualifierGroupValues) =>
+    Math.max(1, Math.ceil(group.values.length / perRow))
+  const rowsOf = (phase: string) =>
+    Math.max(
+      1,
+      (groupsOf.get(phase) ?? []).reduce(
+        (sum, group) => sum + groupRows(group),
+        0
+      )
+    )
+  const columns = [
+    {
+      category: 'IP',
+      phases: FIFA_PHASES_IN_POSSESSION,
+      color: COLORS.inPossession,
+    },
+    {
+      category: 'OP',
+      phases: FIFA_PHASES_OUT_OF_POSSESSION,
+      color: COLORS.outOfPossession,
+    },
+  ]
+  const top = MARGIN + headerHeight + GAP
+  const maxRows = Math.max(
+    ...columns.map(column =>
+      column.phases.reduce((sum, phase) => sum + rowsOf(phase), 0)
+    )
+  )
+  const gaps =
+    (maxRows - 1) * GAP + (FIFA_PHASES_IN_POSSESSION.length - 1) * phaseGap
+  const rowHeight = Math.min(8, (100 - MARGIN - top - gaps) / maxRows)
+  const buttons: CodeButton[] = []
+  const add = (
+    fields: Parameters<typeof templateButton>[1],
+    kind: Parameters<typeof templateButton>[2]
+  ) =>
+    buttons.push(
+      templateButton(`fifa-phase-${buttons.length + 1}`, fields, kind)
+    )
+  let colorIndex = 0
+  columns.forEach((column, columnIndex) => {
+    const x = MARGIN + columnIndex * (columnWidth + 2 * GAP)
+    add(
+      {
+        label: column.category,
+        color: HEADER_COLOR,
+        x,
+        y: MARGIN,
+        width: columnWidth,
+        height: headerHeight,
+      },
+      { category: '', subcategory: null, buttonType: 'text' }
+    )
+    let y = top
+    for (const phase of column.phases) {
+      const rows = rowsOf(phase)
+      add(
+        {
+          label: phase,
+          color: column.color,
+          x,
+          y,
+          width: phaseWidth,
+          height: rows * rowHeight + (rows - 1) * GAP,
+        },
+        { category: column.category, subcategory: phase, buttonType: 'tag' }
+      )
+      let rowY = y
+      for (const group of groupsOf.get(phase) ?? []) {
+        const span = groupRows(group)
+        const groupX = x + phaseWidth + GAP
+        add(
+          {
+            label: group.group ?? ungrouped,
+            color: HEADER_COLOR,
+            x: groupX,
+            y: rowY,
+            width: groupWidth,
+            height: span * rowHeight + (span - 1) * GAP,
+          },
+          { category: '', subcategory: null, buttonType: 'text' }
+        )
+        const color = QUALIFIER_COLORS[
+          colorIndex++ % QUALIFIER_COLORS.length
+        ] as string
+        group.values.forEach((value, index) => {
+          add(
+            {
+              label: value,
+              color,
+              x:
+                groupX +
+                groupWidth +
+                GAP +
+                (index % perRow) * (valueWidth + GAP),
+              y: rowY + Math.floor(index / perRow) * (rowHeight + GAP),
+              width: valueWidth,
+              height: rowHeight,
+            },
+            {
+              category: '',
+              subcategory: null,
+              buttonType: 'qualifier',
+              qualifierGroup: group.group,
+            }
+          )
+        })
+        rowY += span * (rowHeight + GAP)
+      }
+      y += rows * (rowHeight + GAP) + phaseGap
+    }
+  })
+  return buttons
+}
 
 /**
  * Buttons for `blocks`, each a header beside its buttons in rows of its
@@ -148,25 +328,15 @@ function placeBlocks(
   const buttons: CodeButton[] = []
   let end = options.top
   const button = (
-    fields: Pick<
-      CodeButton,
-      'label' | 'color' | 'x' | 'y' | 'width' | 'height'
-    >,
+    fields: Parameters<typeof templateButton>[1],
     kind: Pick<CodeButton, 'category' | 'buttonType' | 'qualifierGroup'>
   ) =>
-    buttons.push({
-      id: `${options.idPrefix}-${buttons.length + 1}`,
-      ...fields,
-      x: rounded(fields.x),
-      y: rounded(fields.y),
-      width: rounded(fields.width),
-      height: rounded(fields.height),
-      subcategory: null,
-      parentId: null,
-      shortcut: null,
-      zIndex: 0,
-      ...kind,
-    })
+    buttons.push(
+      templateButton(`${options.idPrefix}-${buttons.length + 1}`, fields, {
+        subcategory: null,
+        ...kind,
+      })
+    )
   columns.forEach((column, columnIndex) => {
     const x = MARGIN + columnIndex * (columnWidth + 2 * GAP)
     let y = options.top
@@ -217,12 +387,13 @@ function placeBlocks(
 
 /**
  * A Code Window template of FIFA's scheme for one kind of row, built from the
- * project's FIFA annotations: the ten phases, the event types, or players
+ * project's FIFA annotations, whose labels are FIFA's row names: the ten
+ * phases under IP and OP (`phaseLayoutButtons`), the event types, or players
  * `home1` … `home12` and `away1` … `away12` — none of them split by team —
- * above qualifier buttons for the qualifiers FIFA gave that kind of row. Code
- * buttons record their own name as category and label. For players only the
- * labels' groups become buttons; their attributes stay on the imported
- * annotations.
+ * with qualifier buttons for the qualifiers FIFA gave that kind of row. Event
+ * and player buttons record their own name as category and label. For players
+ * only the labels' groups become buttons; their attributes stay on the
+ * imported annotations.
  */
 export function buildFifaLayout(
   kind: FifaRowKind,
@@ -230,51 +401,41 @@ export function buildFifaLayout(
   headers: FifaTemplateHeaders
 ): CodeWindowLayout {
   const ofKind = annotations.filter(
-    a => a.coderId === FIFA_CODER_ID && fifaRowKind(a.category) === kind
+    a => a.coderId === FIFA_CODER_ID && fifaRowKind(a.label) === kind
   )
+  if (kind === 'phase')
+    return {
+      version: `${VERSION_PREFIX}${kind}`,
+      buttons: phaseLayoutButtons(ofKind, headers.ungrouped),
+    }
   const players = (side: 'home' | 'away') =>
     Array.from({ length: FIFA_PLAYERS_PER_TEAM }, (_, n) => `${side}${n + 1}`)
   const codeBlocks: Block[] =
-    kind === 'phase'
+    kind === 'event'
       ? [
           {
-            header: headers.inPossession,
-            color: COLORS.inPossession,
-            labels: FIFA_PHASES_IN_POSSESSION,
-            perRow: 5,
-          },
-          {
-            header: headers.outOfPossession,
-            color: COLORS.outOfPossession,
-            labels: FIFA_PHASES_OUT_OF_POSSESSION,
-            perRow: 5,
+            header: headers.events,
+            color: COLORS.event,
+            labels: [...new Set(ofKind.map(a => fifaRowType(a.label)))].sort(
+              byName
+            ),
+            perRow: 7,
           },
         ]
-      : kind === 'event'
-        ? [
-            {
-              header: headers.events,
-              color: COLORS.event,
-              labels: [
-                ...new Set(ofKind.map(a => fifaRowType(a.category))),
-              ].sort(byName),
-              perRow: 7,
-            },
-          ]
-        : [
-            {
-              header: headers.home,
-              color: COLORS.home,
-              labels: players('home'),
-              perRow: FIFA_PLAYERS_PER_TEAM,
-            },
-            {
-              header: headers.away,
-              color: COLORS.away,
-              labels: players('away'),
-              perRow: FIFA_PLAYERS_PER_TEAM,
-            },
-          ]
+      : [
+          {
+            header: headers.home,
+            color: COLORS.home,
+            labels: players('home'),
+            perRow: FIFA_PLAYERS_PER_TEAM,
+          },
+          {
+            header: headers.away,
+            color: COLORS.away,
+            labels: players('away'),
+            perRow: FIFA_PLAYERS_PER_TEAM,
+          },
+        ]
   const codes = placeBlocks(codeBlocks, {
     top: MARGIN,
     bottom: 100 - MARGIN,

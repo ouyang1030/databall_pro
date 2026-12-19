@@ -23,7 +23,9 @@
 //! project's synchronization takes it to the video ([`Placement`]).
 
 use crate::error::{AppError, AppResult};
-use crate::models::{FifaRowKind, FifaTimelineCount, FifaTimelineSummary, Qualifier};
+use crate::models::{
+    AnnotationTag, FifaRowKind, FifaTimelineCount, FifaTimelineSummary, Qualifier,
+};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -35,13 +37,16 @@ pub type PlayerEvents = HashMap<String, Vec<(i32, i64)>>;
 pub const CODER_ID: &str = "FIFA";
 pub const SCHEME_VERSION: &str = "FIFA-timeline-v1";
 
-/// The phases a phase row names after its team code.
-const PHASES: [&str; 10] = [
+/// The phases a phase row names after its team code: with the ball, the
+/// category `IP`, and without it, `OP`.
+const IN_POSSESSION: [&str; 5] = [
     "BUILD UP",
     "PROGRESSION",
     "FINAL THIRD",
     "COUNTER ATTACK",
     "ATTACKING TRANSITION",
+];
+const OUT_OF_POSSESSION: [&str; 5] = [
     "PRESS",
     "BLOCK",
     "COUNTER PRESS",
@@ -143,6 +148,9 @@ pub struct RowClass {
     pub team: Option<String>,
     /// A player row's shirt number and name.
     pub player: Option<(i32, String)>,
+    /// A phase row's phase as FIFA writes it, and whether it is played with
+    /// the ball.
+    pub phase: Option<(&'static str, bool)>,
 }
 
 /// A row's kind and team code, from its name: `<team>_<phase>` is a phase
@@ -155,16 +163,23 @@ pub fn classify_row(name: &str) -> RowClass {
             kind: FifaRowKind::Event,
             team: None,
             player: None,
+            phase: None,
         };
     };
     let code = code.trim();
     let team = (!code.is_empty()).then(|| code.to_string());
     let rest = rest.split_whitespace().collect::<Vec<_>>().join(" ");
-    if PHASES.iter().any(|phase| phase.eq_ignore_ascii_case(&rest)) {
+    let phase = IN_POSSESSION
+        .iter()
+        .map(|phase| (*phase, true))
+        .chain(OUT_OF_POSSESSION.iter().map(|phase| (*phase, false)))
+        .find(|(phase, _)| phase.eq_ignore_ascii_case(&rest));
+    if phase.is_some() {
         return RowClass {
             kind: FifaRowKind::Phase,
             team,
             player: None,
+            phase,
         };
     }
     let player = rest.split_once(' ').and_then(|(number, player_name)| {
@@ -179,6 +194,25 @@ pub fn classify_row(name: &str) -> RowClass {
         },
         team,
         player,
+        phase: None,
+    }
+}
+
+/// The tag a row's annotations take: a phase row's category is `IP` or `OP`
+/// and its subcategory the phase, with the row's name as label; any other row
+/// is its name as category and label.
+fn row_tag(row_name: &str, class: &RowClass) -> AnnotationTag {
+    match class.phase {
+        Some((phase, with_ball)) => AnnotationTag {
+            category: if with_ball { "IP" } else { "OP" }.to_string(),
+            subcategory: Some(phase.to_string()),
+            label: row_name.to_string(),
+        },
+        None => AnnotationTag {
+            category: row_name.to_string(),
+            subcategory: None,
+            label: row_name.to_string(),
+        },
     }
 }
 
@@ -267,8 +301,7 @@ pub fn summarize_timeline(
 /// An annotation to be, on the timeline's clock.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlannedAnnotation {
-    /// Its category and label.
-    pub row_name: String,
+    pub tag: AnnotationTag,
     pub kind: FifaRowKind,
     pub start_ms: i64,
     /// `None` for a point.
@@ -389,7 +422,7 @@ pub fn plan_annotations(
             ));
         }
         let annotation = |start_ms, end_ms, untrimmed, qualifiers| PlannedAnnotation {
-            row_name: row_name.clone(),
+            tag: row_tag(&row_name, &class),
             kind: class.kind,
             start_ms,
             end_ms,
@@ -723,7 +756,7 @@ impl Placement {
 /// An annotation placed on the project's video.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlacedAnnotation {
-    pub row_name: String,
+    pub tag: AnnotationTag,
     pub start_frame: i32,
     pub end_frame: Option<i32>,
     pub qualifiers: Vec<Qualifier>,
@@ -778,7 +811,7 @@ pub fn place_annotations(
         };
         match frames {
             Some((start_frame, end_frame)) => placed.push(PlacedAnnotation {
-                row_name: annotation.row_name.clone(),
+                tag: annotation.tag.clone(),
                 start_frame,
                 end_frame,
                 qualifiers: annotation.qualifiers.clone(),
@@ -876,6 +909,43 @@ mod tests {
     }
 
     #[test]
+    fn phases_are_ip_or_op_and_other_rows_keep_their_names() {
+        let timeline = timeline(vec![
+            ("A_ build  up", vec![clip(10.0, 30.0, vec![])]),
+            ("B_COUNTER PRESS", vec![clip(10.0, 30.0, vec![])]),
+            ("A_THROW IN", vec![clip(0.0, 6.0, vec![])]),
+            (
+                "A_10 Player",
+                vec![clip(
+                    0.0,
+                    9.0,
+                    vec![label("PASS", json!("Done"), Some(3.0), json!([]))],
+                )],
+            ),
+        ]);
+        let tags = plan_annotations(&timeline, &all_kinds(), &teams(&["A", "B"]))
+            .unwrap()
+            .annotations
+            .into_iter()
+            .map(|annotation| annotation.tag)
+            .collect::<Vec<_>>();
+        let tag = |category: &str, subcategory: Option<&str>, label: &str| AnnotationTag {
+            category: category.into(),
+            subcategory: subcategory.map(str::to_string),
+            label: label.into(),
+        };
+        assert_eq!(
+            tags,
+            vec![
+                tag("IP", Some("BUILD UP"), "A_ build  up"),
+                tag("OP", Some("COUNTER PRESS"), "B_COUNTER PRESS"),
+                tag("A_THROW IN", None, "A_THROW IN"),
+                tag("A_10 Player", None, "A_10 Player"),
+            ]
+        );
+    }
+
+    #[test]
     fn the_summary_counts_annotations_by_kind_and_team() {
         let attributes = json!([{ "category": "STYLE", "name": "Push" }]);
         let timeline = timeline(vec![
@@ -938,7 +1008,7 @@ mod tests {
                 .unwrap()
                 .annotations
                 .into_iter()
-                .map(|annotation| annotation.row_name)
+                .map(|annotation| annotation.tag.label)
                 .collect::<Vec<_>>()
         };
         assert_eq!(names(&[FifaRowKind::Phase], &["A"]), vec!["A_BUILD UP"]);
@@ -1271,7 +1341,11 @@ mod tests {
             drift_rate: 1.0,
         };
         let planned = |start_ms, end_ms, untrimmed| PlannedAnnotation {
-            row_name: "A_PRESS".into(),
+            tag: AnnotationTag {
+                category: "OP".into(),
+                subcategory: Some("PRESS".into()),
+                label: "A_PRESS".into(),
+            },
             kind: FifaRowKind::Phase,
             start_ms,
             end_ms,

@@ -37,7 +37,7 @@ export function isAnnotationShown(
   return (
     !kind ||
     annotation.coderId !== FIFA_CODER_ID ||
-    isFifaRowShown(annotation.category, kind, team)
+    isFifaRowShown(annotation.label, kind, team)
   )
 }
 

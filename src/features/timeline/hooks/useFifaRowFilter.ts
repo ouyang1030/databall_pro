@@ -14,8 +14,9 @@ import {
 /**
  * The Timeline's filter of a project's FIFA rows — the kind of row and the
  * team it shows, remembered for each project — and how to change it; `view` is
- * null for a project without FIFA annotations. The home and away sides, and
- * the teams' names, come from the active dataset.
+ * null for a project without FIFA annotations. A FIFA annotation's label is
+ * its timeline row's name; a phase's category is IP or OP. The home and away
+ * sides, and the teams' names, come from the active dataset.
  */
 export function useFifaRowFilter(projectId: string | null): {
   view: FifaRowFilterView | null
@@ -30,7 +31,7 @@ export function useFifaRowFilter(projectId: string | null): {
     ...new Set(
       annotations
         .filter(a => a.projectId === projectId && a.coderId === FIFA_CODER_ID)
-        .map(a => a.category.trim())
+        .map(a => a.label.trim())
     ),
   ]
   const teamNames: Partial<Record<TeamSide, string>> = {}

@@ -226,13 +226,20 @@ describe('TimelinePanel', () => {
 
   it('filters FIFA rows by kind and team in place of the grouping selector', async () => {
     const user = userEvent.setup()
-    const annotation = (id: string, category: string, coderId: string) =>
+    // A FIFA annotation's label is its row's name; a phase is filed under IP
+    // or OP, any other row under its name.
+    const annotation = (
+      id: string,
+      label: string,
+      coderId: string,
+      category = label
+    ) =>
       ({
         id,
         projectId: 'project-1',
         startFrame: 0,
         endFrame: 60,
-        label: category,
+        label,
         category,
         subcategory: null,
         coderId,
@@ -260,8 +267,8 @@ describe('TimelinePanel', () => {
     })
     useAnnotationStore.setState({
       annotations: [
-        annotation('phase-a', 'AAA_BUILD UP', 'FIFA'),
-        annotation('phase-b', 'BBB_PRESS', 'FIFA'),
+        annotation('phase-a', 'AAA_BUILD UP', 'FIFA', 'IP'),
+        annotation('phase-b', 'BBB_PRESS', 'FIFA', 'OP'),
         annotation('player', 'AAA_10 Ana', 'FIFA'),
         annotation('event', 'KICK OFF', 'FIFA'),
         annotation('mine', 'Own phase', 'user'),
@@ -303,8 +310,11 @@ describe('TimelinePanel', () => {
     const kind = (name: string) => screen.getByRole('button', { name })
 
     expect(screen.queryByRole('button', { name: 'Group tracks by' })).toBeNull()
-    // Phases of both teams to begin with; other coders' rows always show.
+    // Phases of both teams to begin with, in rows IP and OP; other coders'
+    // rows always show.
     expect(tracks()).toEqual(['AAA_BUILD UP', 'BBB_PRESS', 'Own phase'])
+    expect(screen.getByText('IP')).toBeInTheDocument()
+    expect(screen.getByText('OP')).toBeInTheDocument()
     expect(kind('Phases')).toHaveAttribute('aria-pressed', 'true')
     expect(
       screen.getAllByRole('option').map(option => option.textContent)

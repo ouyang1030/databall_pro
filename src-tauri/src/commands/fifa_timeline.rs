@@ -213,13 +213,15 @@ fn import_blocking(
                 "INSERT INTO annotations (
                     id, project_id, category, subcategory, label, start_frame, end_frame,
                     coder_id, scheme_version, notes, qualifiers, clip_path
-                 ) VALUES (?1, ?2, ?3, NULL, ?3, ?4, ?5, ?6, ?7, NULL, ?8, NULL)",
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, NULL, ?10, NULL)",
             )?;
             for annotation in &placed {
                 insert.execute(params![
                     Uuid::new_v4().to_string(),
                     project_id,
-                    annotation.row_name,
+                    annotation.tag.category,
+                    annotation.tag.subcategory,
+                    annotation.tag.label,
                     annotation.start_frame,
                     annotation.end_frame,
                     CODER_ID,
@@ -512,9 +514,14 @@ mod tests {
         let phase = result
             .created
             .iter()
-            .find(|annotation| annotation.category == "XA_PRESS")
+            .find(|annotation| annotation.label == "XA_PRESS")
             .unwrap();
         assert_eq!((phase.start_frame, phase.end_frame), (774, Some(1_174)));
+        // A phase without the ball: category OP, the phase as subcategory.
+        assert_eq!(
+            (phase.category.as_str(), phase.subcategory.as_deref()),
+            ("OP", Some("PRESS"))
+        );
 
         let after = stored(&fixture);
         assert_eq!(after.len(), 63);

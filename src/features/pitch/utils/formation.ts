@@ -739,6 +739,18 @@ export const FORMATION_TEMPLATES: readonly FormationTemplate[] = [
     { x: 19, y: 8, line: 2 },
     { x: 18, y: 22, line: 2 },
   ]),
+  buildStandardisedTemplate('4-2-4', [
+    { x: -22, y: -21, line: 0 },
+    { x: -24, y: -7, line: 0 },
+    { x: -24, y: 7, line: 0 },
+    { x: -22, y: 21, line: 0 },
+    { x: -3, y: -8, line: 1 },
+    { x: -3, y: 8, line: 1 },
+    { x: 18, y: -22, line: 2 },
+    { x: 19, y: -8, line: 2 },
+    { x: 19, y: 8, line: 2 },
+    { x: 18, y: 22, line: 2 },
+  ]),
   buildStandardisedTemplate('5-2-3', [
     { x: -18, y: -23, line: 0 },
     { x: -23, y: -11, line: 0 },
