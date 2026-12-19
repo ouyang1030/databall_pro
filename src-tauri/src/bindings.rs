@@ -2,9 +2,9 @@ use tauri_specta::{collect_commands, Builder};
 
 pub fn generate_bindings() -> Builder<tauri::Wry> {
     use crate::commands::{
-        ai_tracking, annotation, burn_in, code_window, export, field_calibration, frame_index,
-        gaps, live, notifications, pitch_export, preferences, project, provider_import, proxy,
-        tracking, vfx, video, web_player,
+        ai_tracking, annotation, burn_in, code_window, export, field_calibration, fifa_timeline,
+        frame_index, gaps, live, notifications, pitch_export, preferences, project,
+        provider_import, proxy, tracking, vfx, video, web_player,
     };
 
     Builder::<tauri::Wry>::new().commands(collect_commands![
@@ -32,6 +32,8 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         annotation::retag_annotation,
         annotation::set_annotation_qualifiers,
         annotation::delete_annotation,
+        fifa_timeline::import_fifa_timeline,
+        fifa_timeline::replace_annotations,
         // Tracking
         tracking::load_tracking_extent,
         tracking::has_unreadable_pre_pipeline_tracking,

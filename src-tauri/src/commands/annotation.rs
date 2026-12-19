@@ -89,10 +89,11 @@ pub(crate) fn normalize_qualifiers(qualifiers: Vec<Qualifier>) -> AppResult<Vec<
 }
 
 /// The columns `annotation_from_row` reads, in its order.
-const ANNOTATION_COLUMNS: &str = "id, project_id, category, subcategory, label, start_frame, \
+pub(crate) const ANNOTATION_COLUMNS: &str =
+    "id, project_id, category, subcategory, label, start_frame, \
      end_frame, coder_id, scheme_version, notes, qualifiers, clip_path, created_at, updated_at";
 
-fn annotation_from_row(row: &rusqlite::Row) -> rusqlite::Result<Annotation> {
+pub(crate) fn annotation_from_row(row: &rusqlite::Row) -> rusqlite::Result<Annotation> {
     Ok(Annotation {
         id: row.get(0)?,
         project_id: row.get(1)?,
@@ -131,7 +132,7 @@ fn read_annotation(
 /// Tell every window that a project's annotations changed. The commit has
 /// already succeeded, so a delivery failure is only logged: reporting it as a
 /// failed mutation would invite a duplicate retry.
-fn broadcast_annotation_changed(app: &AppHandle, project_path: &str, project_id: &str) {
+pub(crate) fn broadcast_annotation_changed(app: &AppHandle, project_path: &str, project_id: &str) {
     if let Err(error) = app.emit(
         "cross:annotation-changed",
         serde_json::json!({ "projectDir": project_path, "projectId": project_id }),
@@ -153,7 +154,7 @@ fn project_db_path(project_path: &str) -> AppResult<PathBuf> {
     Ok(project_database(&validate_path(project_path)?))
 }
 
-fn project_database(project_root: &Path) -> PathBuf {
+pub(crate) fn project_database(project_root: &Path) -> PathBuf {
     project_root.join("project.sqlite")
 }
 
@@ -192,7 +193,7 @@ fn clip_location(project_root: &Path, stored: &str) -> String {
 }
 
 /// An annotation as the window receives it. Reading never rewrites the row.
-fn with_clip_location(project_root: &Path, mut annotation: Annotation) -> Annotation {
+pub(crate) fn with_clip_location(project_root: &Path, mut annotation: Annotation) -> Annotation {
     annotation.clip_path = annotation
         .clip_path
         .map(|stored| clip_location(project_root, &stored));
@@ -403,7 +404,10 @@ pub async fn restore_annotation(
     .await
 }
 
-fn restore_annotation_at(conn: &rusqlite::Connection, annotation: &Annotation) -> AppResult<()> {
+pub(crate) fn restore_annotation_at(
+    conn: &rusqlite::Connection,
+    annotation: &Annotation,
+) -> AppResult<()> {
     conn.execute(
         "INSERT INTO annotations (
                     id, project_id, category, subcategory, label,

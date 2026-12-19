@@ -194,6 +194,26 @@ async deleteAnnotation(projectPath: string, annotationId: string) : Promise<Resu
     else return { status: "error", error: e  as any };
 }
 },
+async importFifaTimeline(projectPath: string, timelinePath: string, options: FifaTimelineOptions) : Promise<Result<FifaTimelineImport, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("import_fifa_timeline", { projectPath, timelinePath, options }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Remove the annotations `remove` names and restore `restore` as they were,
+ * in one transaction: the undo and redo of a timeline import.
+ */
+async replaceAnnotations(projectPath: string, projectId: string, remove: string[], restore: Annotation[]) : Promise<Result<null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("replace_annotations", { projectPath, projectId, remove, restore }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 /**
  * Time span and frame count of the active tracking dataset.
  * 
@@ -1110,6 +1130,80 @@ export type FieldCalibration = { id: string; projectId: string; videoId: string;
  * `field_corners ↔ points_pixel` pairs as a fallback.
  */
 correspondences: CalibrationCorrespondence[] | null; createdAt: string }
+/**
+ * The three kinds of timeline row.
+ */
+export type FifaRowKind = 
+/**
+ * A team's phase of play: `AAA_BUILD UP`.
+ */
+"phase" | 
+/**
+ * A player's actions: `AAA_10 Name`.
+ */
+"player" | 
+/**
+ * Everything else: `AAA_THROW IN`, or `KICK OFF` without a team code.
+ */
+"event"
+/**
+ * The rows of one kind and team code, and the annotations they would become.
+ */
+export type FifaTimelineCount = { kind: FifaRowKind; 
+/**
+ * `None` for rows without a team code, which follow the event rows.
+ */
+team: string | null; rows: number; clips: number; annotations: number }
+/**
+ * What a timeline import did.
+ */
+export type FifaTimelineImport = { created: Annotation[]; 
+/**
+ * The earlier `FIFA` annotations this import replaced, as they were.
+ */
+replaced: Annotation[]; 
+/**
+ * Player label times that lie within 0.2 s of an event of the same
+ * player at the estimated clock difference.
+ */
+matchedLabels: number; playerLabels: number; matchedPlayers: number; playerRows: number; 
+/**
+ * Annotations left out because they fall outside the video.
+ */
+outsideVideo: number; 
+/**
+ * Qualifier texts whose `;` or `|` became `/`.
+ */
+replacedSeparators: number; 
+/**
+ * Whether frames come from the player's frame index; otherwise from the
+ * frame rate.
+ */
+frameIndex: boolean }
+/**
+ * What a timeline import is asked for.
+ */
+export type FifaTimelineOptions = { kinds: FifaRowKind[]; teams: string[]; 
+/**
+ * The rate the player numbers frames at when no frame index is cached.
+ */
+videoFps: number; 
+/**
+ * The video's length; 0 when unknown.
+ */
+videoDurationS: number }
+/**
+ * A coded timeline found among a FIFA bundle's files.
+ */
+export type FifaTimelineSummary = { path: string; name: string; sizeBytes: number; rowCount: number; clipCount: number; 
+/**
+ * Label attributes over all clips: a lite export keeps fewer.
+ */
+attributeCount: number; 
+/**
+ * Team codes in the order their rows first appear.
+ */
+teams: string[]; counts: FifaTimelineCount[] }
 export type FrameIndex = { 
 /**
  * Nominal frames-per-second from the container (fallback when `pts_ms` is
@@ -1245,7 +1339,12 @@ export type ProviderBundlePreflight = { kind: ProviderBundleKind; matchId: strin
  * origin (e.g. `"databallpy"`) so the UI can display a more specific label
  * without changing the import pipeline.
  */
-csvSourceHint: string | null }
+csvSourceHint: string | null; 
+/**
+ * Coded timelines found among a FIFA bundle's files. They are not part of
+ * the dataset: chosen rows become annotations after its import.
+ */
+timelines: FifaTimelineSummary[] }
 export type ProviderExportFile = { kind: ProviderExportKind; path: string; format: string; rowCount: number; sizeBytes: number; schemaVersion: string }
 export type ProviderExportKind = "tracking" | "events"
 export type ProviderFileSummary = { name: string; sizeBytes: number }

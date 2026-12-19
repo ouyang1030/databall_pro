@@ -2,7 +2,14 @@ import { act, fireEvent, render, screen, waitFor } from '@/test/test-utils'
 import { listen } from '@tauri-apps/api/event'
 import { save } from '@tauri-apps/plugin-dialog'
 import type { Ref } from 'react'
-import { commands, type AppPreferences } from '@/lib/tauri-bindings'
+import {
+  commands,
+  type AppPreferences,
+  type Project,
+} from '@/lib/tauri-bindings'
+import type { FifaTimelineSummary } from '@/lib/bindings'
+import { useAnnotationStore } from '@/shared/stores/annotationStore'
+import { useProjectStore } from '@/shared/stores/projectStore'
 import { useTrackingStore } from '@/shared/stores/trackingStore'
 import { useUIStore } from '@/shared/stores/uiStore'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -66,6 +73,7 @@ function mockCanonicalPreflight() {
       automaticIdentityMatches: 0,
       identityCandidates: [],
       csvSourceHint: null,
+      timelines: [],
     },
   })
 }
@@ -396,6 +404,7 @@ describe('PitchPanel provider CSV replacement', () => {
         warnings: [],
         automaticIdentityMatches: 40,
         csvSourceHint: null,
+        timelines: [],
         identityCandidates: [
           {
             identityLinkId: 'candidate-1',
@@ -451,6 +460,126 @@ describe('PitchPanel provider CSV replacement', () => {
     })
   })
 
+  describe('FIFA timelines', () => {
+    const timeline: FifaTimelineSummary = {
+      path: '/delivery/events/full.json',
+      name: 'full.json',
+      sizeBytes: 1,
+      rowCount: 2,
+      clipCount: 4,
+      attributeCount: 70,
+      teams: ['AAA'],
+      counts: [
+        { kind: 'phase', team: 'AAA', rows: 1, clips: 2, annotations: 2 },
+        { kind: 'player', team: 'AAA', rows: 1, clips: 2, annotations: 3 },
+      ],
+    }
+    const importFifaTimeline = vi.fn()
+    const originalImportFifaTimeline =
+      useAnnotationStore.getState().importFifaTimeline
+
+    const fifaDelivery = (syncOffsetMs: number) => {
+      useProjectStore.setState({
+        currentProject: {
+          id: 'project-1',
+          projectDir: '/project',
+          syncOffsetMs,
+        } as Project,
+      })
+      vi.mocked(commands.preflightProviderBundle).mockResolvedValue({
+        status: 'ok',
+        data: {
+          kind: 'fifa',
+          matchId: '1',
+          homeTeam: 'Home',
+          awayTeam: 'Away',
+          matchDate: null,
+          frameRate: 50,
+          files: [{ name: 'events.json', sizeBytes: 1 }],
+          warnings: [],
+          automaticIdentityMatches: 0,
+          identityCandidates: [],
+          csvSourceHint: null,
+          timelines: [timeline],
+        },
+      })
+    }
+
+    beforeEach(() => {
+      importFifaTimeline.mockReset().mockResolvedValue({
+        created: [],
+        replaced: [],
+        matchedLabels: 99,
+        playerLabels: 100,
+        matchedPlayers: 2,
+        playerRows: 2,
+        outsideVideo: 0,
+        replacedSeparators: 0,
+        frameIndex: true,
+      })
+      useAnnotationStore.setState({ importFifaTimeline })
+    })
+
+    afterEach(() => {
+      useAnnotationStore.setState({
+        importFifaTimeline: originalImportFifaTimeline,
+      })
+      useProjectStore.setState({ currentProject: null })
+    })
+
+    it('imports the chosen rows after the provider import', async () => {
+      const importTrackingData = vi.fn().mockResolvedValue('imported')
+      useTrackingStore.setState({ importTrackingData })
+      fifaDelivery(1_500)
+
+      await dropOnPitch('/delivery')
+      expect(
+        await screen.findByText('FIFA timeline → annotations')
+      ).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'Replace Tracking' }))
+
+      await waitFor(() => {
+        expect(importFifaTimeline).toHaveBeenCalledWith(
+          '/project',
+          timeline.path,
+          expect.objectContaining({
+            kinds: ['phase', 'player', 'event'],
+            teams: ['AAA'],
+          })
+        )
+      })
+      expect(importTrackingData).toHaveBeenCalled()
+    })
+
+    it('imports no timeline when the provider import fails', async () => {
+      const importTrackingData = vi.fn().mockResolvedValue('failed')
+      useTrackingStore.setState({ importTrackingData })
+      fifaDelivery(1_500)
+
+      await dropOnPitch('/delivery')
+      await screen.findByText('FIFA timeline → annotations')
+      fireEvent.click(screen.getByRole('button', { name: 'Replace Tracking' }))
+
+      await waitFor(() => expect(importTrackingData).toHaveBeenCalled())
+      expect(importFifaTimeline).not.toHaveBeenCalled()
+    })
+
+    it('imports no timeline by default before the video is synchronized', async () => {
+      const importTrackingData = vi.fn().mockResolvedValue('imported')
+      useTrackingStore.setState({ importTrackingData })
+      fifaDelivery(0)
+
+      await dropOnPitch('/delivery')
+      expect(
+        await screen.findByText(/does not seem to be synchronized/)
+      ).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'Replace Tracking' }))
+
+      await waitFor(() => expect(importTrackingData).toHaveBeenCalled())
+      expect(importFifaTimeline).not.toHaveBeenCalled()
+    })
+  })
+
   it('ignores a dropped non-CSV file', async () => {
     const importTrackingData = vi.fn().mockResolvedValue('imported')
     useTrackingStore.setState({ importTrackingData })
@@ -492,6 +621,7 @@ describe('PitchPanel provider CSV replacement', () => {
         automaticIdentityMatches: 0,
         identityCandidates: [],
         csvSourceHint: 'databallpy',
+        timelines: [],
       },
     })
 

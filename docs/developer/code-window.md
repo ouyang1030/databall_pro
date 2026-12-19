@@ -191,6 +191,16 @@ value (`addedQualifier`). Other qualifiers are typed in an add form that keeps t
 group for the next entry. One change is in flight at a time, since a second
 one would be compared against a stale list.
 
+## Imported FIFA annotations
+
+Annotations of coder `FIFA` (scheme `FIFA-timeline-v1`) come from a FIFA
+bundle's coded timeline, imported with the bundle from the Pitch panel
+([provider-bundles.md](./provider-bundles.md#fifa-coded-timelines)). Their
+category and label are the timeline's row name, and FIFA's labels and
+attributes are their qualifiers. Importing the bundle again replaces them;
+annotations of other coders stay. Exports and the reliability tools read every
+annotation of the project, whatever its coder.
+
 ## Button Positioning
 
 Buttons use **percentage-based positioning** (`x`, `y`, `width`, `height` as 0–100 percentages) for resolution independence. The Code Window can be resized and buttons maintain relative positions.

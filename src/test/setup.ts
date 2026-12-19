@@ -106,6 +106,8 @@ vi.mock('@/lib/tauri-bindings', () => ({
         warnings: [],
         automaticIdentityMatches: 0,
         identityCandidates: [],
+        csvSourceHint: null,
+        timelines: [],
       },
     })),
     importProviderBundle: vi
@@ -114,6 +116,21 @@ vi.mock('@/lib/tauri-bindings', () => ({
     cancelProviderImport: vi
       .fn()
       .mockResolvedValue({ status: 'ok', data: true }),
+    importFifaTimeline: vi.fn().mockResolvedValue({
+      status: 'ok',
+      data: {
+        created: [],
+        replaced: [],
+        matchedLabels: 0,
+        playerLabels: 0,
+        matchedPlayers: 0,
+        playerRows: 0,
+        outsideVideo: 0,
+        replacedSeparators: 0,
+        frameIndex: false,
+      },
+    }),
+    replaceAnnotations: vi.fn().mockResolvedValue({ status: 'ok', data: null }),
     // Infallible command: returns the struct directly, not a Result.
     pitchAnimationLimits: vi
       .fn()

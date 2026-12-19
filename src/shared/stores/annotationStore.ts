@@ -4,6 +4,8 @@ import { commands } from '@/lib/bindings'
 import type {
   Annotation,
   CreateAnnotation,
+  FifaTimelineImport,
+  FifaTimelineOptions,
   Qualifier,
   UpdateAnnotation,
   RetagAnnotation,
@@ -64,6 +66,16 @@ interface AnnotationActions {
     qualifiers: Qualifier[],
     options?: { skipUndo?: boolean; expected?: Qualifier[] }
   ) => Promise<Annotation | null>
+  /**
+   * Import a FIFA coded timeline's chosen rows as annotations of coder FIFA,
+   * replacing the project's earlier FIFA annotations, as one undo step.
+   * Throws the backend's reason when the timeline cannot be placed.
+   */
+  importFifaTimeline: (
+    projectPath: string,
+    timelinePath: string,
+    options: FifaTimelineOptions
+  ) => Promise<FifaTimelineImport>
   selectAnnotation: (id: string | null) => void
   clearAnnotations: () => void
   generateClipForAnnotation: (
@@ -479,6 +491,62 @@ export const useAnnotationStore = create<AnnotationState & AnnotationActions>()(
 
       selectAnnotation: id => {
         set({ selectedAnnotationId: id })
+      },
+
+      importFifaTimeline: async (projectPath, timelinePath, options) => {
+        const isCurrent = captureProjectGuard()
+        const result = await commands.importFifaTimeline(
+          projectPath,
+          timelinePath,
+          options
+        )
+        if (result.status === 'error') throw new Error(result.error.message)
+        const { created, replaced } = result.data
+        const projectId = created[0]?.projectId ?? replaced[0]?.projectId
+        if (!isCurrent() || !projectId) return result.data
+        // Both directions of the step: the backend in one transaction, then
+        // the store.
+        const swap = (remove: Annotation[], add: Annotation[]) => {
+          const removed = new Set(remove.map(a => a.id))
+          mutationRevision++
+          set(state => ({
+            annotations: [
+              ...state.annotations.filter(a => !removed.has(a.id)),
+              ...add,
+            ],
+            selectedAnnotationId:
+              state.selectedAnnotationId &&
+              removed.has(state.selectedAnnotationId)
+                ? null
+                : state.selectedAnnotationId,
+            error: null,
+          }))
+        }
+        const replaceStored = async (
+          remove: Annotation[],
+          add: Annotation[]
+        ) => {
+          const swapped = await commands.replaceAnnotations(
+            projectPath,
+            projectId,
+            remove.map(a => a.id),
+            add
+          )
+          if (swapped.status === 'error') throw new Error(swapped.error.message)
+          if (isCurrent()) swap(remove, add)
+        }
+        swap(replaced, created)
+        const { useUndoStore } = await import('./undoStore')
+        if (!isCurrent()) return result.data
+        useUndoStore.getState().pushCommand({
+          id: `fifa-timeline-${crypto.randomUUID()}`,
+          description: i18n.t('pitch.fifaTimeline.undoDescription', {
+            count: created.length,
+          }),
+          undo: () => replaceStored(created, replaced),
+          execute: () => replaceStored(replaced, created),
+        })
+        return result.data
       },
 
       generateClipForAnnotation: async (

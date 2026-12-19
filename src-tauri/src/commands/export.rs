@@ -115,6 +115,25 @@ impl VideoClock {
         self.fps().is_finite() && self.fps() > 0.0
     }
 
+    /// The video frame the player shows at `seconds`, the frame a tag made at
+    /// that moment is recorded on (`frameOfTime` in `frameNav.ts`); keep the
+    /// two in step. A time before 0 is frame 0.
+    pub fn frame_at_seconds(&self, seconds: f64) -> i64 {
+        let seconds = seconds.max(0.0);
+        match self {
+            Self::Linear { fps } => (seconds * fps).floor() as i64,
+            Self::Pts { pts_ms, .. } => {
+                // The last frame whose timestamp is not after it, with the
+                // player's half-millisecond allowance for timestamps stored in
+                // whole milliseconds.
+                let target_ms = seconds * 1000.0 + 0.5;
+                pts_ms
+                    .partition_point(|pts| (*pts as f64) <= target_ms)
+                    .saturating_sub(1) as i64
+            }
+        }
+    }
+
     /// Presentation time in seconds of video frame `frame`.
     ///
     /// Past the last indexed frame the index is extrapolated at its rate, so a
@@ -3108,6 +3127,22 @@ mod tests {
         assert_eq!(clock.seconds_of_frame(3.0), 0.1);
         assert!((clock.seconds_of_frame(4.0) - (0.1 + 1.0 / 30.0)).abs() < 1e-9);
         assert!((clock.seconds_of_frame(6.0) - (0.1 + 3.0 / 30.0)).abs() < 1e-9);
+    }
+
+    /// `frameOfTime` in `frameNav.ts`: the frame on screen at a time, as a tag
+    /// made then records it.
+    #[test]
+    fn frame_at_seconds_is_the_frame_the_player_shows() {
+        let clock = VideoClock::resolve(Some(frame_index(30.0, vec![0, 33, 70, 100])), 30.0);
+        assert_eq!(clock.frame_at_seconds(-1.0), 0);
+        assert_eq!(clock.frame_at_seconds(0.0), 0);
+        // Half a millisecond early still shows the frame stored as 33 ms.
+        assert_eq!(clock.frame_at_seconds(0.0329), 1);
+        assert_eq!(clock.frame_at_seconds(0.069), 1);
+        assert_eq!(clock.frame_at_seconds(0.0696), 2);
+        assert_eq!(clock.frame_at_seconds(5.0), 3);
+        assert_eq!(VideoClock::linear(25.0).frame_at_seconds(0.079), 1);
+        assert_eq!(VideoClock::linear(25.0).frame_at_seconds(10.0), 250);
     }
 
     #[test]

@@ -13,6 +13,8 @@
 //! (`DuckDb::synchronize_fifa_events_by_latency`).
 
 use super::*;
+use crate::models::FifaTimelineSummary;
+use crate::parsers::fifa_timeline;
 use serde::Deserialize;
 use std::collections::HashSet;
 use zip::ZipArchive;
@@ -202,6 +204,7 @@ enum Found {
     Events(Option<String>),
     Metadata(Box<MatchMetadata>),
     Tracking(Option<String>),
+    Timeline(Box<FifaTimelineSummary>),
 }
 
 /// The FIFA bundle among `files`: `Ok(None)` when no file is a FIFA file, an
@@ -210,11 +213,13 @@ pub(super) fn detect_fifa(files: &[PathBuf]) -> AppResult<Option<DetectedProvide
     let mut events = Vec::new();
     let mut metadata = Vec::new();
     let mut tracking = Vec::new();
+    let mut timelines = Vec::new();
     for path in files {
         match probe(path)? {
             Some(Found::Events(match_id)) => events.push((path.clone(), match_id)),
             Some(Found::Metadata(found)) => metadata.push((path.clone(), found)),
             Some(Found::Tracking(match_id)) => tracking.push((path.clone(), match_id)),
+            Some(Found::Timeline(summary)) => timelines.push(*summary),
             None => {}
         }
     }
@@ -275,6 +280,7 @@ pub(super) fn detect_fifa(files: &[PathBuf]) -> AppResult<Option<DetectedProvide
             automatic_identity_matches: 0,
             identity_candidates: Vec::new(),
             csv_source_hint: None,
+            timelines,
         },
     }))
 }
@@ -294,7 +300,8 @@ fn only_one<T>(found: Vec<(PathBuf, T)>, what: &str) -> AppResult<(PathBuf, T)> 
 
 /// Which FIFA file `path` is, reading no more than a JSON file's first line,
 /// a JSON file of at most `METADATA_MAX_BYTES`, or the head of a zip's first
-/// tracking document.
+/// tracking document. A JSON file of that size can also be a coded timeline
+/// (`parsers::fifa_timeline`), which is no file of the bundle itself.
 fn probe(path: &Path) -> AppResult<Option<Found>> {
     let extension = path
         .extension()
@@ -314,15 +321,28 @@ fn probe(path: &Path) -> AppResult<Option<Found>> {
                     return Ok(Some(Found::Events(first.get("match_id").and_then(id_text))));
                 }
             }
-            if fs::metadata(path)?.len() > METADATA_MAX_BYTES {
+            let size = fs::metadata(path)?.len();
+            if size > METADATA_MAX_BYTES {
                 return Ok(None);
             }
-            Ok(
-                serde_json::from_slice::<Value>(without_bom(&fs::read(path)?))
-                    .ok()
-                    .and_then(|value| metadata_from_value(&value))
-                    .map(|metadata| Found::Metadata(Box::new(metadata))),
-            )
+            let bytes = fs::read(path)?;
+            if let Some(metadata) = serde_json::from_slice::<Value>(without_bom(&bytes))
+                .ok()
+                .and_then(|value| metadata_from_value(&value))
+            {
+                return Ok(Some(Found::Metadata(Box::new(metadata))));
+            }
+            Ok(fifa_timeline::parse_timeline(&bytes).map(|timeline| {
+                Found::Timeline(Box::new(fifa_timeline::summarize_timeline(
+                    path.to_string_lossy().into_owned(),
+                    path.file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned(),
+                    size,
+                    &timeline,
+                )))
+            }))
         }
         Some("zip") => {
             let Ok(mut archive) = ZipArchive::new(File::open(path)?) else {
@@ -1808,6 +1828,56 @@ mod tests {
         assert_eq!(preflight.away_team.as_deref(), Some("Away Fixture"));
         assert_eq!(preflight.match_date.as_deref(), Some("2026-05-02"));
         assert_eq!(preflight.frame_rate, NOMINAL_FRAME_RATE);
+        assert!(preflight.timelines.is_empty());
+    }
+
+    #[test]
+    fn coded_timelines_beside_the_events_are_listed_but_not_bundled() {
+        let fixture = write_fixture(Options::default());
+        let folder = fixture.events.parent().unwrap();
+        let timeline = |attributes: usize| {
+            let attributes = (0..attributes)
+                .map(|index| json!({ "category": format!("A{index}"), "name": "x" }))
+                .collect::<Vec<_>>();
+            json!({ "row_count": 2, "rows": [
+                { "row_name": "AAA_PRESS", "clips": [{ "time_start": 1.0, "time_end": 9.0 }] },
+                { "row_name": "AAA_10 Ana", "clips": [{ "time_start": 1.0, "time_end": 9.0,
+                    "qualifiers": { "qualifiers_array": [
+                        { "category": "PASS", "name": "Done", "time": 4.0,
+                          "qualifier_attributes": attributes }
+                    ] } }] }
+            ] })
+            .to_string()
+        };
+        fs::write(folder.join("full timeline.json"), timeline(5)).unwrap();
+        fs::write(folder.join("lite timeline.json"), timeline(1)).unwrap();
+        let bundle = detect_provider_bundle(&[fixture.dir.path().to_path_buf()]).unwrap();
+        assert_eq!(
+            bundle.files,
+            vec![
+                fixture.events.clone(),
+                fixture.metadata.clone(),
+                fixture.tracking.clone()
+            ]
+        );
+        let mut timelines = bundle
+            .preflight
+            .timelines
+            .iter()
+            .map(|summary| {
+                (
+                    summary.name.as_str(),
+                    summary.attribute_count,
+                    summary.clip_count,
+                )
+            })
+            .collect::<Vec<_>>();
+        timelines.sort();
+        assert_eq!(
+            timelines,
+            vec![("full timeline.json", 5, 2), ("lite timeline.json", 1, 2)]
+        );
+        assert_eq!(bundle.preflight.timelines[0].teams, vec!["AAA".to_string()]);
     }
 
     #[test]

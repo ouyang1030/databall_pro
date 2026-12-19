@@ -46,6 +46,15 @@ import {
   type AnimationExportProgress,
 } from '../utils/animationExport'
 import { PitchAnimationExportDialog } from './PitchAnimationExportDialog'
+import { FifaTimelineSelection } from './FifaTimelineSelection'
+import {
+  defaultTimelineChoice,
+  timelineRequest,
+  type FifaTimelineChoice,
+  type FifaTimelineRequest,
+} from '../utils/fifaTimeline'
+import { useAnnotationStore } from '@/shared/stores/annotationStore'
+import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import { toast } from 'sonner'
 import { logger } from '@/lib/logger'
 import {
@@ -207,6 +216,13 @@ export function PitchPanel() {
   const updatePreferences = useUpdatePreferences()
 
   const currentProjectId = useProjectStore(state => state.currentProject?.id)
+  // A FIFA timeline is placed on the video through this synchronization.
+  const videoSynchronized = useProjectStore(
+    state => (state.currentProject?.syncOffsetMs ?? 0) !== 0
+  )
+  const otherCoderAnnotations = useAnnotationStore(
+    state => state.annotations.filter(a => a.coderId !== 'FIFA').length
+  )
   const [editableHomeTeam, setEditableHomeTeam] = useState<string>('')
   const [editableAwayTeam, setEditableAwayTeam] = useState<string>('')
   const [isEditingTeams, setIsEditingTeams] = useState<boolean>(false)
@@ -250,6 +266,8 @@ export function PitchPanel() {
   const [identitySelections, setIdentitySelections] = useState<
     Record<string, string>
   >({})
+  const [timelineChoice, setTimelineChoice] =
+    useState<FifaTimelineChoice | null>(null)
   const [optimisticPitchAppearance, setOptimisticPitchAppearance] =
     useState<PitchAppearance | null>(null)
   // Track how many drag-enter events we've seen so leave only clears on final exit
@@ -262,10 +280,48 @@ export function PitchPanel() {
     : DEFAULT_PITCH_APPEARANCE
   const pitchAppearance = optimisticPitchAppearance ?? persistedPitchAppearance
 
+  const importFifaTimeline = async (request: FifaTimelineRequest) => {
+    const project = useProjectStore.getState().currentProject
+    if (!project) return
+    const { fps, duration } = usePlaybackStore.getState()
+    try {
+      const result = await useAnnotationStore
+        .getState()
+        .importFifaTimeline(project.projectDir, request.path, {
+          kinds: request.kinds,
+          teams: request.teams,
+          videoFps: fps,
+          videoDurationS: duration,
+        })
+      const details = [
+        t('pitch.fifaTimeline.matched', {
+          share: Math.round(
+            (100 * result.matchedLabels) / Math.max(1, result.playerLabels)
+          ),
+        }),
+        result.outsideVideo > 0 &&
+          t('pitch.fifaTimeline.outside', { count: result.outsideVideo }),
+        !result.frameIndex && t('pitch.fifaTimeline.noFrameIndex'),
+      ].filter(Boolean)
+      toast.success(
+        t('pitch.fifaTimeline.imported', { count: result.created.length }),
+        { description: details.join(' · ') }
+      )
+    } catch (error) {
+      logger.error('FIFA timeline import failed', { error })
+      toast.error(
+        t('pitch.fifaTimeline.failed', {
+          message: error instanceof Error ? error.message : String(error),
+        })
+      )
+    }
+  }
+
   const importAndReport = async (
     paths: string[],
     identityResolutions: ProviderIdentityResolution[] = [],
-    overrides?: ProviderImportOverrides
+    overrides?: ProviderImportOverrides,
+    timeline: FifaTimelineRequest | null = null
   ) => {
     const outcome = await importTrackingData(
       paths,
@@ -279,6 +335,13 @@ export function PitchPanel() {
     } else {
       toast.error(t('pitch.import.failed'))
     }
+    // The timeline is placed through the imported events and frames.
+    if (!timeline) return
+    if (outcome === 'failed') {
+      toast.error(t('pitch.fifaTimeline.skipped'))
+      return
+    }
+    await importFifaTimeline(timeline)
   }
 
   const requestProviderImport = async (paths: string[]) => {
@@ -326,6 +389,12 @@ export function PitchPanel() {
       ])
     )
     setIdentitySelections(initialSelections)
+    setTimelineChoice(
+      defaultTimelineChoice(
+        preflight.timelines,
+        (useProjectStore.getState().currentProject?.syncOffsetMs ?? 0) !== 0
+      )
+    )
     setPendingSelection({ paths, preflight })
   }
   const requestProviderImportEvent = useEffectEvent(requestProviderImport)
@@ -1303,6 +1372,7 @@ export function PitchPanel() {
         if (!open) {
           setPendingSelection(null)
           setIdentitySelections({})
+          setTimelineChoice(null)
         }
       }}
     >
@@ -1459,6 +1529,17 @@ export function PitchPanel() {
                     })}
                   </div>
                 )}
+              {pendingSelection &&
+                pendingSelection.preflight.timelines.length > 0 &&
+                timelineChoice && (
+                  <FifaTimelineSelection
+                    timelines={pendingSelection.preflight.timelines}
+                    choice={timelineChoice}
+                    onChange={setTimelineChoice}
+                    synchronized={videoSynchronized}
+                    otherAnnotations={otherCoderAnnotations}
+                  />
+                )}
             </div>
           </AlertDialogDescription>
         </AlertDialogHeader>
@@ -1494,10 +1575,20 @@ export function PitchPanel() {
                   rightPlayerId: identitySelections[group.leftPlayerId] || null,
                 }))
                 setIdentitySelections({})
-                void importAndReport(selection.paths, identityResolutions, {
-                  homeTeam: editableHomeTeam || null,
-                  awayTeam: editableAwayTeam || null,
-                })
+                const timeline = timelineRequest(
+                  selection.preflight.timelines,
+                  timelineChoice
+                )
+                setTimelineChoice(null)
+                void importAndReport(
+                  selection.paths,
+                  identityResolutions,
+                  {
+                    homeTeam: editableHomeTeam || null,
+                    awayTeam: editableAwayTeam || null,
+                  },
+                  timeline
+                )
               }
             }}
           >

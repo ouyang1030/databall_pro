@@ -10,7 +10,8 @@
 
 use super::DuckDb;
 use crate::error::{AppError, AppResult};
-use duckdb::Connection;
+use crate::parsers::fifa_timeline::{BundleData, PeriodSpan, PlayerEvents, RosterPlayer};
+use duckdb::{Connection, OptionalExt};
 use std::collections::{BTreeMap, BTreeSet};
 
 const SYNC_METHOD: &str = "fifa_latency_v1";
@@ -466,6 +467,128 @@ impl DuckDb {
                 }
             }
             Ok(warnings)
+        })
+    }
+
+    /// What placing a FIFA timeline reads from the project's active FIFA
+    /// dataset: the roster, each player's events on the data clock, and each
+    /// period's frames with the latency `fifa_latency_v1` corrected its events
+    /// by.
+    ///
+    /// An event's data time is its period time plus its period's start on the
+    /// data clock, which every frame of the period gives as its timestamp
+    /// minus its period time. A period's latency is the median offset of its
+    /// linked events from their frames: each lies within half a frame of it.
+    pub fn fifa_timeline_data(&self, project_id: &str) -> AppResult<BundleData> {
+        self.with_conn(|conn| {
+            let dataset_id = conn
+                .query_row(
+                    "SELECT dataset_id FROM provider_datasets
+                      WHERE project_id = ? AND is_active = TRUE AND format = 'fifa'
+                      LIMIT 1",
+                    [project_id],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()
+                .map_err(database)?
+                .ok_or_else(|| {
+                    AppError::Validation("The project holds no imported FIFA data".into())
+                })?;
+            let params = duckdb::params![project_id, dataset_id];
+
+            let mut statement = conn
+                .prepare(
+                    "SELECT player_id, team_id, jersey, name FROM provider_players
+                      WHERE project_id = ? AND dataset_id = ?",
+                )
+                .map_err(database)?;
+            let roster = statement
+                .query_map(params, |row| {
+                    Ok(RosterPlayer {
+                        player_id: row.get(0)?,
+                        team_id: row.get(1)?,
+                        jersey: row.get(2)?,
+                        name: row.get(3)?,
+                    })
+                })
+                .map_err(database)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(database)?;
+
+            let mut statement = conn
+                .prepare(
+                    "SELECT event.player_id, event.period_id,
+                            event.period_time_ms + base.start_ms AS data_ms
+                       FROM provider_raw_events AS event
+                       JOIN (SELECT period_id, MIN(timestamp_ms - period_time_ms) AS start_ms
+                               FROM provider_frame_metadata
+                              WHERE project_id = ? AND dataset_id = ?
+                              GROUP BY period_id) AS base
+                         ON base.period_id = event.period_id
+                      WHERE event.project_id = ? AND event.dataset_id = ?
+                        AND event.player_id IS NOT NULL
+                      ORDER BY data_ms",
+                )
+                .map_err(database)?;
+            let mut events = PlayerEvents::new();
+            for row in statement
+                .query_map(
+                    duckdb::params![project_id, dataset_id, project_id, dataset_id],
+                    |row| Ok((row.get::<_, String>(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .map_err(database)?
+            {
+                let (player_id, period_id, data_ms) = row.map_err(database)?;
+                events
+                    .entry(player_id)
+                    .or_default()
+                    .push((period_id, data_ms));
+            }
+
+            let mut statement = conn
+                .prepare(
+                    "SELECT frame.period_id, MIN(frame.timestamp_ms), MAX(frame.timestamp_ms),
+                            latency.latency_ms
+                       FROM provider_frame_metadata AS frame
+                       JOIN (SELECT period_id,
+                                    CAST(ROUND(MEDIAN(sync_offset_ms)) AS BIGINT) AS latency_ms
+                               FROM provider_events
+                              WHERE project_id = ? AND dataset_id = ? AND sync_method = ?
+                                AND sync_offset_ms IS NOT NULL
+                              GROUP BY period_id) AS latency
+                         ON latency.period_id = frame.period_id
+                      WHERE frame.project_id = ? AND frame.dataset_id = ?
+                      GROUP BY frame.period_id, latency.latency_ms
+                      ORDER BY frame.period_id",
+                )
+                .map_err(database)?;
+            let periods = statement
+                .query_map(
+                    duckdb::params![project_id, dataset_id, SYNC_METHOD, project_id, dataset_id],
+                    |row| {
+                        Ok(PeriodSpan {
+                            period_id: row.get(0)?,
+                            first_ms: row.get(1)?,
+                            last_ms: row.get(2)?,
+                            latency_ms: row.get(3)?,
+                        })
+                    },
+                )
+                .map_err(database)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(database)?;
+            if periods.is_empty() {
+                return Err(AppError::Validation(
+                    "The FIFA events were not synchronized with the tracking, so the \
+                     timeline cannot be placed"
+                        .into(),
+                ));
+            }
+            Ok(BundleData {
+                roster,
+                events,
+                periods,
+            })
         })
     }
 }

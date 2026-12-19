@@ -170,6 +170,7 @@ fn detect_in_files(files: &[PathBuf]) -> AppResult<DetectedProviderBundle> {
                 automatic_identity_matches: 0,
                 identity_candidates: Vec::new(),
                 csv_source_hint: probe.source_hint,
+                timelines: Vec::new(),
             },
         });
     }
@@ -229,6 +230,7 @@ fn detect_in_files(files: &[PathBuf]) -> AppResult<DetectedProviderBundle> {
                 automatic_identity_matches: 0,
                 identity_candidates: Vec::new(),
                 csv_source_hint: None,
+                timelines: Vec::new(),
             },
         });
     }
@@ -300,6 +302,7 @@ fn detect_in_files(files: &[PathBuf]) -> AppResult<DetectedProviderBundle> {
                 automatic_identity_matches: 0,
                 identity_candidates: Vec::new(),
                 csv_source_hint: None,
+                timelines: Vec::new(),
             },
         });
     }

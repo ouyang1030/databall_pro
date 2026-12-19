@@ -53,6 +53,8 @@ commands.allow = [
   "retag_annotation",
   "set_annotation_qualifiers",
   "delete_annotation",
+  "import_fifa_timeline",
+  "replace_annotations",
   "load_tracking_extent",
   "has_unreadable_pre_pipeline_tracking",
   "load_tracking_window",

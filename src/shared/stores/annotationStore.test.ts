@@ -8,6 +8,8 @@ import type {
   Annotation,
   UpdateAnnotation,
   CreateAnnotation,
+  FifaTimelineImport,
+  FifaTimelineOptions,
 } from '@/lib/bindings'
 
 vi.mock('@/lib/bindings', () => ({
@@ -19,6 +21,8 @@ vi.mock('@/lib/bindings', () => ({
     restoreAnnotation: vi.fn(),
     autoClipAnnotation: vi.fn(),
     updateAnnotationClipPath: vi.fn(),
+    importFifaTimeline: vi.fn(),
+    replaceAnnotations: vi.fn(),
   },
 }))
 
@@ -204,6 +208,97 @@ describe('annotationStore', () => {
 
     expect(commands.restoreAnnotation).toHaveBeenCalledWith('/path', initial)
     expect(useAnnotationStore.getState().annotations).toEqual([initial])
+  })
+
+  describe('FIFA timeline import', () => {
+    const options: FifaTimelineOptions = {
+      kinds: ['phase', 'player'],
+      teams: ['A'],
+      videoFps: 25,
+      videoDurationS: 5400,
+    }
+    const annotation = (id: string, coderId: string) =>
+      ({ id, projectId: 'p', coderId, qualifiers: [] }) as unknown as Annotation
+    const imported = (
+      created: Annotation[],
+      replaced: Annotation[]
+    ): FifaTimelineImport => ({
+      created,
+      replaced,
+      matchedLabels: 99,
+      playerLabels: 100,
+      matchedPlayers: 2,
+      playerRows: 2,
+      outsideVideo: 0,
+      replacedSeparators: 0,
+      frameIndex: true,
+    })
+    const ids = () => useAnnotationStore.getState().annotations.map(a => a.id)
+
+    it('replaces the earlier import and undoes and redoes it as one step', async () => {
+      const mine = annotation('mine', 'user')
+      const earlier = annotation('earlier', 'FIFA')
+      const created = [annotation('new-1', 'FIFA'), annotation('new-2', 'FIFA')]
+      useAnnotationStore.setState({
+        annotations: [mine, earlier],
+        selectedAnnotationId: 'earlier',
+      })
+      vi.mocked(commands.importFifaTimeline).mockResolvedValue({
+        status: 'ok',
+        data: imported(created, [earlier]),
+      })
+      vi.mocked(commands.replaceAnnotations).mockResolvedValue({
+        status: 'ok',
+        data: null,
+      })
+
+      await useAnnotationStore
+        .getState()
+        .importFifaTimeline('/path', '/timeline.json', options)
+
+      expect(commands.importFifaTimeline).toHaveBeenCalledWith(
+        '/path',
+        '/timeline.json',
+        options
+      )
+      expect(ids()).toEqual(['mine', 'new-1', 'new-2'])
+      expect(useAnnotationStore.getState().selectedAnnotationId).toBeNull()
+
+      await useUndoStore.getState().undo()
+      expect(commands.replaceAnnotations).toHaveBeenLastCalledWith(
+        '/path',
+        'p',
+        ['new-1', 'new-2'],
+        [earlier]
+      )
+      expect(ids()).toEqual(['mine', 'earlier'])
+
+      await useUndoStore.getState().redo()
+      expect(commands.replaceAnnotations).toHaveBeenLastCalledWith(
+        '/path',
+        'p',
+        ['earlier'],
+        created
+      )
+      expect(ids()).toEqual(['mine', 'new-1', 'new-2'])
+    })
+
+    it('throws the reason a timeline cannot be placed and changes nothing', async () => {
+      const mine = annotation('mine', 'user')
+      useAnnotationStore.setState({ annotations: [mine] })
+      vi.mocked(commands.importFifaTimeline).mockResolvedValue({
+        status: 'error',
+        error: { type: 'Validation', message: 'Only 52 % of the labels match' },
+      } as never)
+
+      await expect(
+        useAnnotationStore
+          .getState()
+          .importFifaTimeline('/path', '/timeline.json', options)
+      ).rejects.toThrow('Only 52 %')
+      expect(ids()).toEqual(['mine'])
+      expect(useUndoStore.getState().canUndo).toBe(false)
+    })
   })
 
   it('handles update errors', async () => {

@@ -11,6 +11,7 @@ pub mod export;
 pub mod ffmpeg_encoder;
 pub mod ffmpeg_runtime;
 pub mod field_calibration;
+pub mod fifa_timeline;
 pub mod frame_index;
 pub mod gaps;
 pub mod live;

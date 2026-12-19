@@ -1,0 +1,512 @@
+//! Importing a FIFA coded timeline as annotations; the format and the
+//! placement are in `parsers::fifa_timeline`.
+//!
+//! The import runs after the bundle's provider import, whose events, roster,
+//! frames and event latency place the timeline's times. Its annotations carry
+//! the coder `FIFA`, and one transaction replaces the project's earlier ones,
+//! so importing the bundle again replaces rather than adds.
+
+use crate::commands::annotation::{
+    annotation_from_row, broadcast_annotation_changed, project_database, restore_annotation_at,
+    stored_clip_path, with_clip_location, ANNOTATION_COLUMNS,
+};
+use crate::commands::blocking;
+use crate::commands::export::VideoClock;
+use crate::commands::frame_index::cached_frame_index;
+use crate::commands::project::require_target_project_id;
+use crate::db::{DuckDb, SqliteDb};
+use crate::error::{AppError, AppResult};
+use crate::models::{Annotation, FifaTimelineImport, FifaTimelineOptions};
+use crate::parsers::fifa_timeline::{self, Placement, CODER_ID, SCHEME_VERSION};
+use crate::utils::path::{from_project_relative, validate_path};
+use rusqlite::params;
+use specta::specta;
+use tauri::{AppHandle, Manager};
+use uuid::Uuid;
+
+/// Largest timeline read: the preflight lists none larger.
+const MAX_TIMELINE_BYTES: u64 = 8 * 1024 * 1024;
+
+#[tauri::command]
+#[specta]
+pub async fn import_fifa_timeline(
+    app: AppHandle,
+    project_path: String,
+    timeline_path: String,
+    options: FifaTimelineOptions,
+) -> AppResult<FifaTimelineImport> {
+    blocking::run(app, move |app| {
+        let (project_id, result) = import_blocking(
+            &app.state::<DuckDb>(),
+            &app.state::<SqliteDb>(),
+            &project_path,
+            &timeline_path,
+            &options,
+        )?;
+        broadcast_annotation_changed(app, &project_path, &project_id);
+        Ok(result)
+    })
+    .await
+}
+
+/// Remove the annotations `remove` names and restore `restore` as they were,
+/// in one transaction: the undo and redo of a timeline import.
+#[tauri::command]
+#[specta]
+pub async fn replace_annotations(
+    app: AppHandle,
+    project_path: String,
+    project_id: String,
+    remove: Vec<String>,
+    restore: Vec<Annotation>,
+) -> AppResult<()> {
+    blocking::run(app, move |app| {
+        let project_root = validate_path(&project_path)?;
+        app.state::<SqliteDb>()
+            .with_conn_at(project_database(&project_root), |conn| {
+                let transaction = conn.unchecked_transaction()?;
+                for id in &remove {
+                    transaction.execute(
+                        "DELETE FROM annotations WHERE id = ?1 AND project_id = ?2",
+                        params![id, project_id],
+                    )?;
+                }
+                for annotation in &restore {
+                    // The window holds the clip's absolute path; the row keeps
+                    // the form clip paths are stored in.
+                    let stored = Annotation {
+                        clip_path: annotation
+                            .clip_path
+                            .as_deref()
+                            .map(|clip_path| stored_clip_path(&project_path, clip_path)),
+                        ..annotation.clone()
+                    };
+                    restore_annotation_at(&transaction, &stored)?;
+                }
+                transaction.commit()?;
+                Ok(())
+            })?;
+        broadcast_annotation_changed(app, &project_path, &project_id);
+        Ok(())
+    })
+    .await
+}
+
+/// The project's `FIFA` annotations, as stored.
+fn fifa_annotations(conn: &rusqlite::Connection, project_id: &str) -> AppResult<Vec<Annotation>> {
+    let mut statement = conn.prepare(&format!(
+        "SELECT {ANNOTATION_COLUMNS} FROM annotations
+          WHERE project_id = ?1 AND coder_id = ?2
+          ORDER BY start_frame, COALESCE(end_frame, start_frame), id"
+    ))?;
+    let annotations = statement
+        .query_map(params![project_id, CODER_ID], annotation_from_row)?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(annotations)
+}
+
+/// The import, and the project it wrote to.
+fn import_blocking(
+    duck: &DuckDb,
+    sqlite: &SqliteDb,
+    project_path: &str,
+    timeline_path: &str,
+    options: &FifaTimelineOptions,
+) -> AppResult<(String, FifaTimelineImport)> {
+    let project_root = validate_path(project_path)?;
+    let timeline_path = validate_path(timeline_path)?;
+    if std::fs::metadata(&timeline_path)?.len() > MAX_TIMELINE_BYTES {
+        return Err(AppError::Validation(
+            "The timeline is larger than 8 MB".into(),
+        ));
+    }
+    let timeline = fifa_timeline::parse_timeline(&std::fs::read(&timeline_path)?)
+        .ok_or_else(|| AppError::InvalidFormat("The file is not a FIFA timeline".into()))?;
+    let database = project_database(&project_root);
+    let (project_id, video_path, sync_offset_ms, drift_rate) =
+        sqlite.with_conn_at(&database, |conn| {
+            let project_id = require_target_project_id(conn, &project_root)?;
+            let (video_path, sync_offset_ms, drift_rate) = conn.query_row(
+                "SELECT video_path, sync_offset_ms, COALESCE(drift_rate, 1.0)
+                   FROM projects WHERE id = ?1",
+                [&project_id],
+                |row| {
+                    Ok((
+                        row.get::<_, Option<String>>(0)?,
+                        row.get::<_, f64>(1)?,
+                        row.get::<_, f64>(2)?,
+                    ))
+                },
+            )?;
+            Ok((project_id, video_path, sync_offset_ms, drift_rate))
+        })?;
+    let video_path = video_path
+        .filter(|path| !path.is_empty())
+        .ok_or_else(|| AppError::Validation("The project has no video".into()))?;
+    if !(drift_rate.is_finite() && drift_rate > 0.0) {
+        return Err(AppError::Validation(
+            "The project's drift rate must be positive".into(),
+        ));
+    }
+
+    let plan = fifa_timeline::plan_annotations(&timeline, &options.kinds, &options.teams)?;
+    let data = duck.fifa_timeline_data(&project_id)?;
+    let rows = fifa_timeline::player_rows(&timeline);
+    let players = fifa_timeline::match_players(&rows, &data.roster);
+    let labels = rows
+        .iter()
+        .zip(&players)
+        .filter_map(|(row, player)| Some((row, player.as_ref()?)))
+        .flat_map(|(row, player)| row.times_ms.iter().map(|time| (player.clone(), *time)))
+        .collect::<Vec<_>>();
+    let estimate = fifa_timeline::estimate_clock(&labels, &data.events)?;
+    log::info!(
+        "FIFA timeline: clock {} ms from {} of {} player labels",
+        estimate.offset_ms,
+        estimate.matched,
+        estimate.labels
+    );
+    let placement = Placement {
+        clock_offset_ms: estimate.offset_ms,
+        periods: data.periods,
+        sync_offset_s: sync_offset_ms / 1000.0,
+        drift_rate,
+    };
+
+    let index = validate_path(&from_project_relative(&project_root, &video_path).to_string_lossy())
+        .ok()
+        .and_then(|source| cached_frame_index(&project_root, &source));
+    let frame_index = index.is_some();
+    let clock = VideoClock::resolve(index, options.video_fps);
+    if !(clock.fps().is_finite() && clock.fps() > 0.0) {
+        return Err(AppError::Validation(
+            "The video's frame rate is not known yet".into(),
+        ));
+    }
+    let (placed, outside_video) = fifa_timeline::place_annotations(
+        &plan.annotations,
+        &placement,
+        options.video_duration_s,
+        |seconds| clock.frame_at_seconds(seconds),
+    );
+
+    let (created, replaced) = sqlite.with_conn_at(&database, |conn| {
+        let transaction = conn.unchecked_transaction()?;
+        let replaced = fifa_annotations(&transaction, &project_id)?;
+        transaction.execute(
+            "DELETE FROM annotations WHERE project_id = ?1 AND coder_id = ?2",
+            params![project_id, CODER_ID],
+        )?;
+        {
+            let mut insert = transaction.prepare(
+                "INSERT INTO annotations (
+                    id, project_id, category, subcategory, label, start_frame, end_frame,
+                    coder_id, scheme_version, notes, qualifiers, clip_path
+                 ) VALUES (?1, ?2, ?3, NULL, ?3, ?4, ?5, ?6, ?7, NULL, ?8, NULL)",
+            )?;
+            for annotation in &placed {
+                insert.execute(params![
+                    Uuid::new_v4().to_string(),
+                    project_id,
+                    annotation.row_name,
+                    annotation.start_frame,
+                    annotation.end_frame,
+                    CODER_ID,
+                    SCHEME_VERSION,
+                    serde_json::to_string(&annotation.qualifiers)?,
+                ])?;
+            }
+        }
+        let created = fifa_annotations(&transaction, &project_id)?;
+        transaction.commit()?;
+        Ok((created, replaced))
+    })?;
+
+    let located = |annotations: Vec<Annotation>| -> Vec<Annotation> {
+        annotations
+            .into_iter()
+            .map(|annotation| with_clip_location(&project_root, annotation))
+            .collect()
+    };
+    Ok((
+        project_id,
+        FifaTimelineImport {
+            created: located(created),
+            replaced: located(replaced),
+            matched_labels: estimate.matched,
+            player_labels: estimate.labels,
+            matched_players: players.iter().flatten().count() as u32,
+            player_rows: rows.len() as u32,
+            outside_video,
+            replaced_separators: plan.replaced_separators,
+            frame_index,
+        },
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::FifaRowKind;
+    use serde_json::json;
+    use std::path::Path;
+    use tempfile::tempdir;
+
+    const PROJECT: &str = "project-1";
+    /// Where the timeline's clock is ahead of the data clock.
+    const CLOCK_MS: i64 = 290_000;
+
+    struct Fixture {
+        _temp: tempfile::TempDir,
+        dir: std::path::PathBuf,
+        duck: DuckDb,
+        sqlite: SqliteDb,
+    }
+
+    /// A project synchronized 20.01 s behind its data (off the 25 fps frame
+    /// boundaries, so frames do not hang on rounding), with an earlier `FIFA`
+    /// annotation and one of coder `user`; an active FIFA dataset of two
+    /// periods whose events trail the tracking by 1,040 ms.
+    fn fixture() -> Fixture {
+        let temp = tempdir().unwrap();
+        let dir = temp.path().canonicalize().unwrap();
+        let sqlite = SqliteDb::new();
+        sqlite.connect(dir.join("project.sqlite")).unwrap();
+        sqlite.init_schema().unwrap();
+        sqlite
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO projects (id, name, video_path, sync_offset_ms, drift_rate)
+                     VALUES (?1, 'p', '/missing/video.mp4', -20010, 1.0)",
+                    [PROJECT],
+                )?;
+                for (id, coder) in [("earlier", "FIFA"), ("mine", "user")] {
+                    conn.execute(
+                        "INSERT INTO annotations (id, project_id, category, label, start_frame,
+                             end_frame, coder_id, scheme_version)
+                         VALUES (?1, ?2, 'Old', 'Old', 5, NULL, ?3, 'v')",
+                        params![id, PROJECT, coder],
+                    )?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        std::fs::write(dir.join(".research-project"), PROJECT).unwrap();
+
+        let duck = DuckDb::new();
+        duck.connect(":memory:").unwrap();
+        duck.init_schema().unwrap();
+        duck.with_conn(|conn| {
+            conn.execute_batch(&format!(
+                "INSERT INTO provider_datasets (project_id, dataset_id, format, semantic_profile,
+                     frame_rate, manifest_json, status, is_active)
+                 VALUES ('{PROJECT}', 'd', 'fifa', 'fifa', 50, '{{}}', 'active', TRUE);
+                 INSERT INTO provider_players VALUES
+                     ('{PROJECT}', 'd', 'h10', 'home', 'Home', 'Ana Lopez', 10, FALSE),
+                     ('{PROJECT}', 'd', 'a7', 'away', 'Away', 'Eve Park', 7, FALSE);"
+            ))
+            .map_err(|error| AppError::Database(error.to_string()))?;
+            // Period 1 starts the data clock; period 2 starts at 3,000 s.
+            for (frame_id, (period, timestamp_ms, period_start_ms)) in (0..=60)
+                .map(|step| (1, step * 10_000, 0))
+                .chain((0..=60).map(|step| (2, 3_000_000 + step * 10_000, 3_000_000)))
+                .enumerate()
+            {
+                conn.execute(
+                    "INSERT INTO provider_frame_metadata (project_id, dataset_id, frame_id,
+                         provider_frame_id, timestamp_ms, period_id, period_time_ms)
+                     VALUES (?, 'd', ?, ?, ?, ?, ?)",
+                    duckdb::params![
+                        PROJECT,
+                        frame_id as i64,
+                        frame_id.to_string(),
+                        timestamp_ms,
+                        period,
+                        timestamp_ms - period_start_ms
+                    ],
+                )
+                .map_err(|error| AppError::Database(error.to_string()))?;
+            }
+            for (ordinal, (player, period, period_time_ms)) in (0..30)
+                .map(|step| ("h10", 1, 10_000 + step * 15_000))
+                .chain((0..30).map(|step| ("a7", 2, 10_000 + step * 15_000)))
+                .enumerate()
+            {
+                conn.execute(
+                    "INSERT INTO provider_raw_events VALUES
+                         (?, 'd', ?, ?, ?, ?, 'pass', 'team', ?, '{}')",
+                    duckdb::params![
+                        PROJECT,
+                        format!("e{ordinal}"),
+                        ordinal as i64,
+                        period,
+                        period_time_ms,
+                        player
+                    ],
+                )
+                .map_err(|error| AppError::Database(error.to_string()))?;
+                conn.execute(
+                    "INSERT INTO provider_events (project_id, dataset_id, event_id,
+                         source_event_id, semantic_profile, event_type, period_id, period_time_ms,
+                         player_id, facets_json, provenance_json, frame_id, sync_offset_ms,
+                         sync_method, normalization_version)
+                     VALUES (?, 'd', ?, ?, 'fifa', 'pass', ?, ?, ?, '{}', '{}', 0, -1040,
+                             'fifa_latency_v1', 'v')",
+                    duckdb::params![
+                        PROJECT,
+                        ordinal as i64,
+                        format!("e{ordinal}"),
+                        period,
+                        period_time_ms,
+                        player
+                    ],
+                )
+                .map_err(|error| AppError::Database(error.to_string()))?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        Fixture {
+            _temp: temp,
+            dir,
+            duck,
+            sqlite,
+        }
+    }
+
+    /// The label clips of a player row: one action per event, at the event's
+    /// data time plus the timeline's clock difference, in clips of two.
+    fn player_clips(data_times_ms: impl Iterator<Item = i64>) -> Vec<serde_json::Value> {
+        data_times_ms
+            .map(|data_ms| {
+                let time = (data_ms + CLOCK_MS) as f64 / 1000.0;
+                json!({
+                    "time_start": time - 3.0,
+                    "time_end": time + 3.0,
+                    "qualifiers": { "qualifiers_array": [
+                        { "category": "PASS", "name": "Done", "time": time,
+                          "qualifier_attributes": [{ "category": "UNITS", "name": 2.0 }] }
+                    ] }
+                })
+            })
+            .collect()
+    }
+
+    fn write_timeline(dir: &Path, home_events_ms: impl Iterator<Item = i64>) -> String {
+        let rows = json!({
+            "row_count": 4,
+            "rows": [
+                { "row_name": "XA_10 Ana Lopez", "clips": player_clips(home_events_ms) },
+                { "row_name": "XB_7 Eve Park",
+                  "clips": player_clips((0..30).map(|step| 3_000_000 + 10_000 + step * 15_000)) },
+                { "row_name": "XA_PRESS", "clips": [
+                    { "time_start": 300.0, "time_end": 320.0,
+                      "qualifiers": { "qualifiers_array": [
+                          { "category": "PRESS LOCATION", "name": "High", "time": 302.0 }
+                      ] } }
+                ] },
+                { "row_name": "KICK OFF", "clips": [{ "time_start": 291.0, "time_end": 297.0 }] }
+            ]
+        });
+        let path = dir.join("timeline.json");
+        std::fs::write(&path, rows.to_string()).unwrap();
+        path.to_string_lossy().into_owned()
+    }
+
+    fn options(kinds: Vec<FifaRowKind>) -> FifaTimelineOptions {
+        FifaTimelineOptions {
+            kinds,
+            teams: vec!["XA".into(), "XB".into()],
+            video_fps: 25.0,
+            video_duration_s: 4_000.0,
+        }
+    }
+
+    fn stored(fixture: &Fixture) -> Vec<(String, String)> {
+        fixture
+            .sqlite
+            .with_conn(|conn| {
+                let mut statement = conn.prepare(
+                    "SELECT id, coder_id FROM annotations ORDER BY coder_id, start_frame, id",
+                )?;
+                let rows = statement
+                    .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(rows)
+            })
+            .unwrap()
+    }
+
+    #[test]
+    fn a_timeline_is_placed_through_the_data_and_replaces_the_earlier_import() {
+        let fixture = fixture();
+        let timeline = write_timeline(&fixture.dir, (0..30).map(|step| 10_000 + step * 15_000));
+        let (project_id, result) = import_blocking(
+            &fixture.duck,
+            &fixture.sqlite,
+            &fixture.dir.to_string_lossy(),
+            &timeline,
+            &options(vec![
+                FifaRowKind::Phase,
+                FifaRowKind::Player,
+                FifaRowKind::Event,
+            ]),
+        )
+        .unwrap();
+        assert_eq!(project_id, PROJECT);
+        assert_eq!((result.matched_labels, result.player_labels), (60, 60));
+        assert_eq!((result.matched_players, result.player_rows), (2, 2));
+        assert!(!result.frame_index);
+        assert_eq!(result.created.len(), 62);
+        assert_eq!(result.replaced.len(), 1);
+        assert_eq!(result.replaced[0].id, "earlier");
+
+        // The first action: event at 10 s of data time, the action it marks
+        // 1.04 s earlier, the video 20.01 s behind the data: 28.97 s, frame 724.
+        let first = result
+            .created
+            .iter()
+            .find(|annotation| annotation.category == "XA_10 Ana Lopez")
+            .unwrap();
+        assert_eq!((first.start_frame, first.end_frame), (724, None));
+        assert_eq!(first.label, "XA_10 Ana Lopez");
+        assert_eq!(first.subcategory, None);
+        assert_eq!(
+            (first.coder_id.as_str(), first.scheme_version.as_str()),
+            ("FIFA", "FIFA-timeline-v1")
+        );
+        assert_eq!(first.qualifiers.len(), 2);
+        assert_eq!(first.qualifiers[1].text, "2");
+        // The phase lost 2 s at each end: 302 s and 318 s on its clock, 30.97 s
+        // and 46.97 s of video.
+        let phase = result
+            .created
+            .iter()
+            .find(|annotation| annotation.category == "XA_PRESS")
+            .unwrap();
+        assert_eq!((phase.start_frame, phase.end_frame), (774, Some(1_174)));
+
+        let after = stored(&fixture);
+        assert_eq!(after.len(), 63);
+        assert!(after.contains(&("mine".into(), "user".into())));
+        assert!(!after.iter().any(|(id, _)| id == "earlier"));
+    }
+
+    #[test]
+    fn a_timeline_that_does_not_match_the_events_leaves_the_project_unchanged() {
+        let fixture = fixture();
+        let before = stored(&fixture);
+        // The home player's labels mark nothing: half of all labels match.
+        let timeline = write_timeline(&fixture.dir, (0..30).map(|step| 7_777 + step * 15_331));
+        let error = import_blocking(
+            &fixture.duck,
+            &fixture.sqlite,
+            &fixture.dir.to_string_lossy(),
+            &timeline,
+            &options(vec![FifaRowKind::Player]),
+        )
+        .unwrap_err();
+        assert!(matches!(error, AppError::Validation(message) if message.contains("90 %")));
+        assert_eq!(stored(&fixture), before);
+    }
+}

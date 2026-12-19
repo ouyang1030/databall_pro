@@ -395,6 +395,9 @@ pub struct ProviderBundlePreflight {
     /// origin (e.g. `"databallpy"`) so the UI can display a more specific label
     /// without changing the import pipeline.
     pub csv_source_hint: Option<String>,
+    /// Coded timelines found among a FIFA bundle's files. They are not part of
+    /// the dataset: chosen rows become annotations after its import.
+    pub timelines: Vec<super::FifaTimelineSummary>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]

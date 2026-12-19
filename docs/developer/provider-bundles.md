@@ -69,6 +69,7 @@ its own stays exactly that bundle.
 | FIFA events     | content: a `.json` file whose first line is an object with `match_run_time_in_ms`, `event_type` and `category` |
 | FIFA metadata   | content: a `.json` object of at most 8 MB with `match_id`, `home_team_players` and `away_team_players`         |
 | FIFA tracking   | a `.zip` that holds `.enriched` documents                                                                      |
+| FIFA timeline   | content: a `.json` object of at most 8 MB whose `rows` each hold `clips`; listed, never bundled                |
 
 The Match XML probe reads only `.xml` files: it reads a whole file once its
 first 4 KB look like UTF-16, and a delivery's match video can look like that.
@@ -268,6 +269,68 @@ alike, so `7.0` from a float column is the id `7`. An event without
 
 `provenance_json` on each canonical row says which fields were provided and
 which were derived.
+
+## FIFA Coded Timelines
+
+A FIFA delivery's events folder can also hold the Sportscode-style timelines
+FIFA coded the match video with, a full and a lite export that differ only in
+how many label attributes they keep. While it looks for the three FIFA files,
+the detection lists each timeline in `ProviderBundlePreflight.timelines`: its
+path, size, rows, clips, attributes, team codes, and how many annotations each
+kind of row of each team would become. A timeline is not part of the dataset:
+it is not in `files`, not archived and not hashed, so it changes neither the
+manifest nor the reuse of an archive. Only a FIFA bundle lists timelines.
+
+The import dialog shows `FifaTimelineSelection` when there are any: the
+timeline (the one with the most attributes; none while the project's video
+synchronization offset is 0), the kinds of row and the team codes. When the
+provider import ends imported or unchanged, `annotationStore.importFifaTimeline`
+calls `import_fifa_timeline`; when it fails, no timeline is imported. The
+import is one undo step: undo and redo swap the created and the replaced
+annotations through `replace_annotations`, one transaction each way.
+
+`parsers/fifa_timeline.rs` holds the format and the placement as pure
+functions; `commands/fifa_timeline.rs` reads the inputs and writes.
+
+- **Rows.** `<team>_<phase>` with one of the ten phases is a phase row,
+  `<team>_<number> <name>` a player row, anything else an event row; a name
+  without `_` (`KICK OFF`) has no team code and follows the event rows. A row
+  becomes annotations whose category and label are its name, without a
+  subcategory; a name with `;` refuses the import.
+- **Labels.** Each label is a qualifier `category: name`, each of its
+  attributes one more (`2.0` is written `2`); a `;` or `|` becomes `/` and is
+  counted.
+- **Padding.** A player clip runs from 3 s before its first label to 3 s after
+  its last, a phase clip from 2 s before the phase to 2 s after it. Each
+  distinct label time of a player or event clip becomes a point annotation
+  with that moment's labels; an event clip without label times stays whole; a
+  phase loses 2 s at each end, or keeps its whole clip when that leaves no
+  frame.
+- **Placement.** Timeline times are on the clock of the video FIFA coded,
+  which need not be the project's video (in the sample delivery it started
+  4 min 49 s later), so they go through the data:
+  1. the most common difference, in 0.1 s bins smoothed over their neighbours,
+     between each player label and the events of the same player
+     (`provider_raw_events`, on the data clock: period time plus the period's
+     start, a frame's timestamp minus its period time) gives the timeline's
+     clock on the event clock, refined to the median of the labels within
+     0.2 s of an event. Player rows meet the roster by a vote of shirt number
+     and name for each team code, then by number. Fewer than 90 % matching, or
+     two periods' own estimates more than 0.5 s apart, refuse the import;
+  2. the period's event latency — the median `sync_offset_ms` of its
+     `fifa_latency_v1` events — moves that to the frame that shows the action;
+  3. video time = (data time − sync offset) ÷ drift rate, with the project's
+     current synchronization, and the frame is the one the player shows then
+     (`VideoClock::frame_at_seconds`, the player's `frameOfTime`), from the
+     cached frame index or else the player's frame rate. A point outside the
+     video is left out and counted; a range is cut at the video's ends.
+
+  The annotations do not follow a later change of the synchronization:
+  importing the bundle again places them anew.
+
+- **Coder.** Annotations carry the coder `FIFA` and the scheme
+  `FIFA-timeline-v1`; one transaction replaces the project's earlier `FIFA`
+  annotations and leaves every other coder's alone.
 
 ## Quality Gate
 
