@@ -24,6 +24,8 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         // Code Window
         code_window::save_code_window_layout,
         code_window::load_code_window_layout,
+        code_window::save_code_window_backup,
+        code_window::load_code_window_backup,
         // Annotations
         annotation::create_annotation,
         annotation::get_project_annotations,

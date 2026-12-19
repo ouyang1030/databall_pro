@@ -138,6 +138,28 @@ async loadCodeWindowLayout(projectPath: string) : Promise<Result<CodeWindowLayou
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Keep the project's own layout aside before a FIFA template replaces it.
+ */
+async saveCodeWindowBackup(projectPath: string, layout: CodeWindowLayout) : Promise<Result<null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("save_code_window_backup", { projectPath, layout }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The layout `save_code_window_backup` kept, if any.
+ */
+async loadCodeWindowBackup(projectPath: string) : Promise<Result<CodeWindowLayout | null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("load_code_window_backup", { projectPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async createAnnotation(projectPath: string, input: CreateAnnotation) : Promise<Result<Annotation, AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("create_annotation", { projectPath, input }) };

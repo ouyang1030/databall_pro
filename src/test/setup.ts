@@ -131,6 +131,15 @@ vi.mock('@/lib/tauri-bindings', () => ({
       },
     }),
     replaceAnnotations: vi.fn().mockResolvedValue({ status: 'ok', data: null }),
+    getProjectAnnotations: vi
+      .fn()
+      .mockResolvedValue({ status: 'ok', data: [] }),
+    saveCodeWindowBackup: vi
+      .fn()
+      .mockResolvedValue({ status: 'ok', data: null }),
+    loadCodeWindowBackup: vi
+      .fn()
+      .mockResolvedValue({ status: 'ok', data: null }),
     // Infallible command: returns the struct directly, not a Result.
     pitchAnimationLimits: vi
       .fn()

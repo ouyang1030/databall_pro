@@ -42,10 +42,18 @@ import { openCodeWindow } from '@/lib/code-window'
 import { useAsyncListener } from '@/hooks/useAsyncListener'
 import { DEFAULT_CODE_WINDOW_LAYOUT } from '../defaultLayout'
 import { TACTICAL_PHASES_LAYOUT } from '../tacticalPhasesLayout'
+import { buildFifaLayout, isFifaLayout } from '../fifaLayouts'
+import {
+  FIFA_CODER_ID,
+  fifaRowKind,
+} from '@/features/annotation/utils/fifaRows'
+import { commands } from '@/lib/tauri-bindings'
+import type { Annotation, CodeWindowLayout, FifaRowKind } from '@/lib/bindings'
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 
@@ -92,6 +100,9 @@ export function CodeWindowPanel({
   } | null>(null)
 
   const projectDir = currentProject?.projectDir
+  // The project's FIFA annotations, read when the template menu opens: the
+  // independent window holds no annotations of its own.
+  const [fifaAnnotations, setFifaAnnotations] = useState<Annotation[]>([])
 
   const handleTogglePin = async () => {
     try {
@@ -330,18 +341,77 @@ export function CodeWindowPanel({
     useCodeWindowStore.getState().addButton(newButton)
   }
 
-  const handleLoadTemplate = async (type: 'default' | 'tactical') => {
+  const refreshFifaAnnotations = async () => {
+    const project = useProjectStore.getState().currentProject
+    if (!project) return
+    const result = await commands.getProjectAnnotations(
+      project.projectDir,
+      project.id
+    )
+    if (result.status === 'error') {
+      logger.warn('FIFA annotations unavailable for templates', {
+        error: result.error,
+      })
+      return
+    }
+    setFifaAnnotations(result.data.filter(a => a.coderId === FIFA_CODER_ID))
+  }
+
+  const replaceLayout = async (target: CodeWindowLayout) => {
     if (!projectDir) return
     const store = useCodeWindowStore.getState()
-    const targetLayout =
-      type === 'tactical' ? TACTICAL_PHASES_LAYOUT : DEFAULT_CODE_WINDOW_LAYOUT
-    store.setLayout(targetLayout)
+    store.setLayout(target)
     try {
       await store.saveLayout(projectDir)
       emitLayoutChanged({ projectDir })
     } catch (error) {
       logger.error('Failed to save layout template', { error })
     }
+  }
+
+  /** Replace the layout with a FIFA template, keeping the user's own aside. */
+  const handleLoadFifaTemplate = async (kind: FifaRowKind) => {
+    if (!projectDir) return
+    const current = useCodeWindowStore.getState().layout
+    if (current && !isFifaLayout(current)) {
+      const kept = await commands.saveCodeWindowBackup(projectDir, current)
+      if (kept.status === 'error') {
+        toast.error(t('codeWindow.fifa.backupFailed'), {
+          description: kept.error.message,
+        })
+        return
+      }
+    }
+    await replaceLayout(
+      buildFifaLayout(kind, fifaAnnotations, {
+        inPossession: t('codeWindow.fifa.inPossession'),
+        outOfPossession: t('codeWindow.fifa.outOfPossession'),
+        events: t('codeWindow.fifa.eventHeader'),
+        home: t('codeWindow.fifa.home'),
+        away: t('codeWindow.fifa.away'),
+        ungrouped: t('qualifiers.ungrouped'),
+      })
+    )
+  }
+
+  const handleRestoreOwnLayout = async () => {
+    if (!projectDir) return
+    const kept = await commands.loadCodeWindowBackup(projectDir)
+    if (kept.status === 'error') {
+      toast.error(kept.error.message)
+      return
+    }
+    if (!kept.data) {
+      toast.info(t('codeWindow.fifa.noBackup'))
+      return
+    }
+    await replaceLayout(kept.data)
+  }
+
+  const handleLoadTemplate = async (type: 'default' | 'tactical') => {
+    await replaceLayout(
+      type === 'tactical' ? TACTICAL_PHASES_LAYOUT : DEFAULT_CODE_WINDOW_LAYOUT
+    )
   }
 
   const handleToggleButton = (buttonId: string) => {
@@ -791,7 +861,11 @@ export function CodeWindowPanel({
           </span>
         )}
         {isEditMode && (
-          <DropdownMenu>
+          <DropdownMenu
+            onOpenChange={open => {
+              if (open) void refreshFifaAnnotations()
+            }}
+          >
             <DropdownMenuTrigger asChild>
               <Button
                 variant="ghost"
@@ -826,6 +900,33 @@ export function CodeWindowPanel({
                   })}
                 </span>
               </DropdownMenuItem>
+              {(fifaAnnotations.length > 0 || isFifaLayout(layout)) && (
+                <DropdownMenuSeparator />
+              )}
+              {fifaAnnotations.length > 0 &&
+                (['phase', 'event', 'player'] as const).map(kind => (
+                  <DropdownMenuItem
+                    key={kind}
+                    disabled={
+                      kind === 'event' &&
+                      !fifaAnnotations.some(
+                        a => fifaRowKind(a.category) === 'event'
+                      )
+                    }
+                    onClick={() => void handleLoadFifaTemplate(kind)}
+                    className="focus:bg-panel-hover focus:text-foreground cursor-pointer"
+                  >
+                    <span>{t(`codeWindow.fifa.${kind}Template`)}</span>
+                  </DropdownMenuItem>
+                ))}
+              {isFifaLayout(layout) && (
+                <DropdownMenuItem
+                  onClick={() => void handleRestoreOwnLayout()}
+                  className="focus:bg-panel-hover focus:text-foreground cursor-pointer"
+                >
+                  <span>{t('codeWindow.fifa.restore')}</span>
+                </DropdownMenuItem>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
         )}

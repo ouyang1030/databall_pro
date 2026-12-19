@@ -31,15 +31,16 @@ does not mutate annotations or persist a separate hierarchy:
   grouping header blank;
 - when the project holds annotations of coder `FIFA`, the header is a filter
   of their rows instead (`useFifaRowFilter`, `FifaRowFilter`), and rows stay
-  grouped by Category. It chooses a kind of row — phases (the default),
-  events or players, by the row name as the import classified it
-  (`fifaRowKind`, in step with `parsers/fifa_timeline.rs`) — and a team: home,
-  away or both. A team code is home or away by the active dataset's roster,
-  matched to the player rows as the import matches them (`fifaTeamSides`); a
-  code the roster does not place is listed as itself. A row without a team
-  code (`KICK OFF`) shows for either team. The choice is remembered for each
-  project (`uiStore.timelineFifaFilters`). Other coders' annotations always
-  show.
+  grouped by Category. A segmented switch chooses the kind of row — phases
+  (the default), events or players, by the row name as the import classified
+  it (`fifaRowKind`, in step with `parsers/fifa_timeline.rs`); a kind without
+  rows is disabled. A select chooses the team: home and away by name, or both.
+  A team code is home or away by the active dataset's roster, matched to the
+  player rows as the import matches them (`fifaTeamSides`), and takes that
+  team's name; a code the roster does not place is listed as itself. A row
+  without a team code (`KICK OFF`) shows for either team. The choice is
+  remembered for each project (`uiStore.timelineFifaFilters`). Other coders'
+  annotations always show.
 
 Rows are ordered by name, numbers within a name by value (`AAA_2 …` before
 `AAA_10 …`).
@@ -230,6 +231,27 @@ When the Code Window modifies the layout:
 3. Main window calls `codeWindowStore.loadLayout()` → `mapShortcuts()` to update shortcuts
 
 ## Default Layouts & Templates
+
+The Edit-mode **Template** menu replaces the layout with one of the schemes
+below, as one undo step. When the project holds FIFA annotations, it also
+offers three templates of FIFA's scheme (`fifaLayouts.ts`), built from them
+when chosen — the independent window reads the annotations when the menu
+opens:
+
+- **FIFA phases**: the ten phases, with the ball and without it;
+- **FIFA events**: each event type once;
+- **FIFA players**: `home1` … `home12` and `away1` … `away12`.
+
+None of them is split by team. Their tag buttons record their own name as
+category and label. Below them are qualifier buttons for the qualifiers FIFA
+gave that kind of row, one header per group; for players only the labels'
+groups, recognised as the groups an annotation's qualifiers open with (the
+import writes each label before its attributes), since FIFA's player
+attributes would need some two hundred buttons. A generated template's
+`version` is `fifa-<kind>` (`isFifaLayout`). Before the first FIFA template
+replaces a layout of the user's own, `save_code_window_backup` keeps that
+layout in `code-window.backup.json`; switching between FIFA templates keeps
+it, and **Restore my layout** (`load_code_window_backup`) brings it back.
 
 The application supports loading default schemes when a project does not have a customized button layout. These schemes are defined in the frontend:
 

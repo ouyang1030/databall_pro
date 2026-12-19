@@ -148,6 +148,8 @@ vi.mock('../tacticalPhasesLayout', () => ({
 }))
 
 import { CodeWindowPanel } from './CodeWindowPanel'
+import userEvent from '@testing-library/user-event'
+import { commands } from '@/lib/tauri-bindings'
 import { useAnnotationEditing } from '@/features/annotation/hooks/useAnnotationEditing'
 import { useUIStore } from '@/shared/stores/uiStore'
 
@@ -447,5 +449,71 @@ describe('CodeWindowPanel edit mode alignments', () => {
     fireEvent.keyDown(window, { key: 'ArrowRight', code: 'ArrowRight' })
     expect(codeWindowState.nudgeSelectedButtons).not.toHaveBeenCalled()
     expect(mockEmitStepFrame).toHaveBeenCalledWith('forward')
+  })
+})
+
+describe('CodeWindowPanel FIFA templates', () => {
+  const fifa = (category: string) =>
+    ({
+      id: category,
+      projectId: 'p1',
+      category,
+      label: category,
+      subcategory: null,
+      coderId: 'FIFA',
+      qualifiers: [{ group: 'PRESS LOCATION', text: 'High' }],
+    }) as any
+  const mine = { version: '1.0', buttons: [] }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    projectState.currentProject = {
+      id: 'p1',
+      name: 'Test',
+      projectDir: '/proj',
+      videoPath: '/v.mp4',
+    } as any
+    codeWindowState.isEditMode = true
+    codeWindowState.selectedButtonIds = []
+    codeWindowState.layout = mine
+    vi.mocked(commands.getProjectAnnotations).mockResolvedValue({
+      status: 'ok',
+      data: [fifa('XA_PRESS'), fifa('XA_THROW IN')],
+    })
+  })
+
+  it('keeps the user’s layout aside and loads a FIFA template', async () => {
+    const user = userEvent.setup()
+    render(<CodeWindowPanel />)
+    await user.click(screen.getByText('Template'))
+    await user.click(await screen.findByText('codeWindow.fifa.phaseTemplate'))
+
+    await waitFor(() => expect(codeWindowState.setLayout).toHaveBeenCalled())
+    expect(commands.saveCodeWindowBackup).toHaveBeenCalledWith('/proj', mine)
+    expect(codeWindowState.setLayout.mock.calls[0][0].version).toBe(
+      'fifa-phase'
+    )
+    expect(codeWindowState.saveLayout).toHaveBeenCalledWith('/proj')
+  })
+
+  it('restores the kept layout, and switching templates keeps it', async () => {
+    codeWindowState.layout = { version: 'fifa-event', buttons: [] }
+    vi.mocked(commands.loadCodeWindowBackup).mockResolvedValue({
+      status: 'ok',
+      data: mine,
+    })
+    const user = userEvent.setup()
+    render(<CodeWindowPanel />)
+    await user.click(screen.getByText('Template'))
+    await user.click(await screen.findByText('codeWindow.fifa.playerTemplate'))
+    await waitFor(() => expect(codeWindowState.setLayout).toHaveBeenCalled())
+    // Already a FIFA template: the kept layout is not overwritten.
+    expect(commands.saveCodeWindowBackup).not.toHaveBeenCalled()
+
+    await user.click(screen.getByText('Template'))
+    await user.click(await screen.findByText('codeWindow.fifa.restore'))
+    await waitFor(() =>
+      expect(codeWindowState.setLayout).toHaveBeenLastCalledWith(mine)
+    )
   })
 })

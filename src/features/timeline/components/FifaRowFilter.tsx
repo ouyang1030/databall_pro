@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next'
-import type { FifaRowKind } from '@/lib/bindings'
 import type { TimelineFifaFilter } from '@/shared/stores/uiStore'
+import { cn } from '@/lib/utils'
 import {
   ALL_TEAMS,
   FIFA_ROW_KINDS,
@@ -12,37 +12,47 @@ interface FifaRowFilterProps {
   onChange: (change: Partial<TimelineFifaFilter>) => void
 }
 
-const selectClass =
-  'h-6 min-w-0 flex-1 rounded border border-input bg-background px-1 text-xs text-foreground'
-
-/** The Timeline header's choice of FIFA rows: a kind of row and a team. */
+/**
+ * The Timeline header's choice of FIFA rows: the kind of row as a segmented
+ * switch, one click each, and the team, whose names can be long, as a select.
+ */
 export function FifaRowFilter({ view, onChange }: FifaRowFilterProps) {
   const { t } = useTranslation()
   return (
-    <div className="flex w-full min-w-0 gap-1">
-      <select
-        className={selectClass}
+    <div className="flex w-full min-w-0 items-center gap-1.5">
+      <div
+        role="group"
         aria-label={t('timeline.fifaFilter.label')}
-        value={view.kind}
-        onChange={event =>
-          onChange({ kind: event.target.value as FifaRowKind })
-        }
+        className="flex shrink-0 items-center rounded-md bg-muted p-0.5"
       >
         {FIFA_ROW_KINDS.map(kind => (
-          <option key={kind} value={kind} disabled={view.rows[kind] === 0}>
-            {t(`timeline.fifaFilter.${kind}`)} · {view.rows[kind]}
-          </option>
+          <button
+            key={kind}
+            type="button"
+            aria-pressed={view.kind === kind}
+            disabled={view.rows[kind] === 0}
+            onClick={() => onChange({ kind })}
+            className={cn(
+              'h-5 rounded px-1.5 text-[11px] font-medium leading-none text-muted-foreground transition-colors',
+              'hover:text-foreground disabled:pointer-events-none disabled:opacity-40',
+              view.kind === kind && 'bg-background text-foreground shadow-sm'
+            )}
+          >
+            {t(`timeline.fifaFilter.${kind}`)}
+          </button>
         ))}
-      </select>
+      </div>
       <select
-        className={selectClass}
+        className="h-6 min-w-0 flex-1 truncate rounded-md border border-input bg-background px-1 text-[11px] text-foreground"
         aria-label={t('timeline.fifaFilter.team')}
         value={view.team}
         onChange={event => onChange({ team: event.target.value })}
       >
-        {view.teams.map(({ code, side }) => (
+        {view.teams.map(({ code, side, name }) => (
           <option key={code} value={code}>
-            {side ? t(`timeline.fifaFilter.${side}`, { code }) : code}
+            {side
+              ? t(`timeline.fifaFilter.${side}`, { name: name ?? code })
+              : code}
           </option>
         ))}
         <option value={ALL_TEAMS}>{t('timeline.fifaFilter.allTeams')}</option>

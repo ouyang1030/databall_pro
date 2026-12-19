@@ -46,6 +46,8 @@ commands.allow = [
   "update_project_metadata",
   "save_code_window_layout",
   "load_code_window_layout",
+  "save_code_window_backup",
+  "load_code_window_backup",
   "create_annotation",
   "get_project_annotations",
   "update_annotation",

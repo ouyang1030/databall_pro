@@ -46,8 +46,11 @@ export interface FifaRowFilterView {
   team: string
   /** How many rows of each kind show under `team`. */
   rows: Record<FifaRowKind, number>
-  /** The rows' team codes: home first, then away, then codes of no known side. */
-  teams: { code: string; side: TeamSide | null }[]
+  /**
+   * The rows' team codes: home first, then away, then codes of no known side,
+   * with the name of the team on that side.
+   */
+  teams: { code: string; side: TeamSide | null; name: string | null }[]
 }
 
 /**
@@ -58,6 +61,7 @@ export interface FifaRowFilterView {
 export function resolveFifaRowFilter(
   rowNames: string[],
   sides: Map<string, TeamSide>,
+  teamNames: Partial<Record<TeamSide, string>>,
   stored: TimelineFifaFilter | undefined
 ): FifaRowFilterView {
   const names = [...new Set(rowNames.map(name => name.trim()))]
@@ -85,6 +89,9 @@ export function resolveFifaRowFilter(
     kind,
     team,
     rows,
-    teams: codes.map(code => ({ code, side: sides.get(code) ?? null })),
+    teams: codes.map(code => {
+      const side = sides.get(code) ?? null
+      return { code, side, name: (side && teamNames[side]) || null }
+    }),
   }
 }

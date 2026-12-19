@@ -6,6 +6,8 @@ use std::fs;
 use std::io::Write;
 
 const LAYOUT_FILE: &str = "code-window.json";
+/// The project's own layout, kept while a FIFA template replaces it.
+const BACKUP_FILE: &str = "code-window.backup.json";
 
 /// Tag buttons create annotations from their label, category and subcategory,
 /// so those must not contain the export separator. A qualifier button's label
@@ -45,16 +47,13 @@ pub async fn save_code_window_layout(
     layout: CodeWindowLayout,
 ) -> AppResult<()> {
     crate::commands::blocking::run(app, move |_| {
-        save_code_window_layout_blocking(project_path, layout)
+        save_layout_file(&project_path, layout, LAYOUT_FILE)
     })
     .await
 }
 
-fn save_code_window_layout_blocking(
-    project_path: String,
-    layout: CodeWindowLayout,
-) -> AppResult<()> {
-    let project_dir = validate_path(&project_path)?;
+fn save_layout_file(project_path: &str, layout: CodeWindowLayout, file: &str) -> AppResult<()> {
+    let project_dir = validate_path(project_path)?;
     validate_layout_tags(&layout)?;
 
     let json = serde_json::to_string_pretty(&layout)
@@ -62,18 +61,16 @@ fn save_code_window_layout_blocking(
 
     // Two windows may save at once; each writes its own temporary and the
     // rename is atomic, so the file is always one complete layout.
-    let dest = project_dir.join(LAYOUT_FILE);
+    let dest = project_dir.join(file);
     crate::utils::fs::write_atomically(&dest, |writer| Ok(writer.write_all(json.as_bytes())?))?;
 
     log::info!("Code window layout saved to {}", dest.display());
     Ok(())
 }
 
-#[tauri::command]
-#[specta]
-pub async fn load_code_window_layout(project_path: String) -> AppResult<Option<CodeWindowLayout>> {
-    let project_dir = validate_path(&project_path)?;
-    let layout_path = project_dir.join(LAYOUT_FILE);
+fn load_layout_file(project_path: &str, file: &str) -> AppResult<Option<CodeWindowLayout>> {
+    let project_dir = validate_path(project_path)?;
+    let layout_path = project_dir.join(file);
 
     if !layout_path.exists() {
         return Ok(None);
@@ -86,6 +83,33 @@ pub async fn load_code_window_layout(project_path: String) -> AppResult<Option<C
         .map_err(|e| AppError::InvalidFormat(format!("Invalid code window layout: {e}")))?;
 
     Ok(Some(layout))
+}
+
+#[tauri::command]
+#[specta]
+pub async fn load_code_window_layout(project_path: String) -> AppResult<Option<CodeWindowLayout>> {
+    load_layout_file(&project_path, LAYOUT_FILE)
+}
+
+/// Keep the project's own layout aside before a FIFA template replaces it.
+#[tauri::command]
+#[specta]
+pub async fn save_code_window_backup(
+    app: tauri::AppHandle,
+    project_path: String,
+    layout: CodeWindowLayout,
+) -> AppResult<()> {
+    crate::commands::blocking::run(app, move |_| {
+        save_layout_file(&project_path, layout, BACKUP_FILE)
+    })
+    .await
+}
+
+/// The layout `save_code_window_backup` kept, if any.
+#[tauri::command]
+#[specta]
+pub async fn load_code_window_backup(project_path: String) -> AppResult<Option<CodeWindowLayout>> {
+    load_layout_file(&project_path, BACKUP_FILE)
 }
 
 #[cfg(test)]
@@ -121,8 +145,7 @@ mod tests {
             qualifier_groups: None,
         };
         let error =
-            save_code_window_layout_blocking(dir.path().to_string_lossy().into_owned(), layout)
-                .unwrap_err();
+            save_layout_file(&dir.path().to_string_lossy(), layout, LAYOUT_FILE).unwrap_err();
         assert!(matches!(error, AppError::Validation(_)));
         assert!(!dir.path().join(LAYOUT_FILE).exists());
     }
@@ -255,11 +278,11 @@ mod tests {
             qualifier_groups: None,
         };
 
-        save_code_window_layout_blocking(directory.path().to_string_lossy().into_owned(), first)
-            .unwrap();
-        save_code_window_layout_blocking(
-            directory.path().to_string_lossy().into_owned(),
+        save_layout_file(&directory.path().to_string_lossy(), first, LAYOUT_FILE).unwrap();
+        save_layout_file(
+            &directory.path().to_string_lossy(),
             second.clone(),
+            LAYOUT_FILE,
         )
         .unwrap();
 
@@ -273,5 +296,22 @@ mod tests {
             .filter(|entry| entry.file_name().to_string_lossy().starts_with('.'))
             .count();
         assert_eq!(staging_files, 0);
+    }
+
+    #[test]
+    fn a_backup_is_kept_beside_the_layout_and_read_back() {
+        let directory = tempfile::tempdir().unwrap();
+        let project = directory.path().to_string_lossy().into_owned();
+        assert!(load_layout_file(&project, BACKUP_FILE).unwrap().is_none());
+        let mine = CodeWindowLayout {
+            version: "1.0".into(),
+            buttons: vec![button("Press", Some("tag"))],
+            qualifier_groups: None,
+        };
+        save_layout_file(&project, mine, BACKUP_FILE).unwrap();
+        let kept = load_layout_file(&project, BACKUP_FILE).unwrap().unwrap();
+        assert_eq!(kept.buttons[0].label, "Press");
+        // The layout itself is another file.
+        assert!(load_layout_file(&project, LAYOUT_FILE).unwrap().is_none());
     }
 }

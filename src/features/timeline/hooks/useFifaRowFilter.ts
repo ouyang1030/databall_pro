@@ -1,3 +1,4 @@
+import type { TeamSide } from '@/lib/bindings'
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
 import { useTrackingStore } from '@/shared/stores/trackingStore'
 import { useUIStore, type TimelineFifaFilter } from '@/shared/stores/uiStore'
@@ -13,8 +14,8 @@ import {
 /**
  * The Timeline's filter of a project's FIFA rows — the kind of row and the
  * team it shows, remembered for each project — and how to change it; `view` is
- * null for a project without FIFA annotations. The home and away sides come
- * from the active dataset's roster.
+ * null for a project without FIFA annotations. The home and away sides, and
+ * the teams' names, come from the active dataset.
  */
 export function useFifaRowFilter(projectId: string | null): {
   view: FifaRowFilterView | null
@@ -24,7 +25,7 @@ export function useFifaRowFilter(projectId: string | null): {
   const stored = useUIStore(state =>
     projectId ? state.timelineFifaFilters[projectId] : undefined
   )
-  const players = useTrackingStore(state => state.providerAnalysis?.players)
+  const analysis = useTrackingStore(state => state.providerAnalysis)
   const rowNames = [
     ...new Set(
       annotations
@@ -32,11 +33,18 @@ export function useFifaRowFilter(projectId: string | null): {
         .map(a => a.category.trim())
     ),
   ]
+  const teamNames: Partial<Record<TeamSide, string>> = {}
+  for (const team of analysis?.teams ?? []) {
+    const side = team.side.toLowerCase()
+    if ((side === 'home' || side === 'away') && team.name)
+      teamNames[side] = team.name
+  }
   const view =
     rowNames.length > 0
       ? resolveFifaRowFilter(
           rowNames,
-          fifaTeamSides(rowNames, players ?? []),
+          fifaTeamSides(rowNames, analysis?.players ?? []),
+          teamNames,
           stored
         )
       : null

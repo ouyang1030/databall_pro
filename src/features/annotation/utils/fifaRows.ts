@@ -7,32 +7,32 @@ import type {
 /** The coder of the annotations a FIFA coded timeline was imported as. */
 export const FIFA_CODER_ID = 'FIFA'
 
-/** The phases a FIFA phase row names after its team code. */
-const PHASES = [
+/** FIFA's phases with the ball, then without it. */
+export const FIFA_PHASES_IN_POSSESSION = [
   'BUILD UP',
   'PROGRESSION',
   'FINAL THIRD',
   'COUNTER ATTACK',
   'ATTACKING TRANSITION',
+]
+export const FIFA_PHASES_OUT_OF_POSSESSION = [
   'PRESS',
   'BLOCK',
   'COUNTER PRESS',
   'DEFENSIVE TRANSITION',
   'RECOVERY',
 ]
+/** The phases a FIFA phase row names after its team code. */
+const PHASES = [...FIFA_PHASES_IN_POSSESSION, ...FIFA_PHASES_OUT_OF_POSSESSION]
 
 /** A row name's team code and the rest of it, words single-spaced. */
 function splitRowName(rowName: string): { team: string | null; rest: string } {
+  const words = (text: string) => text.split(/\s+/).filter(Boolean).join(' ')
   const name = rowName.trim()
   const split = name.indexOf('_')
-  if (split < 0) return { team: null, rest: name }
+  if (split < 0) return { team: null, rest: words(name) }
   const team = name.slice(0, split).trim()
-  const rest = name
-    .slice(split + 1)
-    .split(/\s+/)
-    .filter(Boolean)
-    .join(' ')
-  return { team: team || null, rest }
+  return { team: team || null, rest: words(name.slice(split + 1)) }
 }
 
 /** A player row's team code, shirt number and name; null for other rows. */
@@ -63,6 +63,14 @@ export function fifaRowKind(rowName: string): FifaRowKind {
 /** A row's team code; null for a row without one, such as `KICK OFF`. */
 export function fifaRowTeam(rowName: string): string | null {
   return splitRowName(rowName).team
+}
+
+/**
+ * What a row is about, without its team code: `AAA_THROW IN` is `THROW IN`, and
+ * `KICK OFF`, which has none, is itself.
+ */
+export function fifaRowType(rowName: string): string {
+  return splitRowName(rowName).rest
 }
 
 const nameWords = (name: string) =>

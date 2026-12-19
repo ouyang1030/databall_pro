@@ -29,22 +29,29 @@ describe('FIFA row filter', () => {
   })
 
   it('starts with the phases of both teams, the home team listed first', () => {
-    expect(resolveFifaRowFilter(rows, sides, undefined)).toEqual({
+    expect(
+      resolveFifaRowFilter(rows, sides, { home: 'Home FC' }, undefined)
+    ).toEqual({
       kind: 'phase',
       team: ALL_TEAMS,
       rows: { phase: 3, event: 2, player: 2 },
       teams: [
-        { code: 'XB', side: 'home' },
-        { code: 'XA', side: 'away' },
+        { code: 'XB', side: 'home', name: 'Home FC' },
+        { code: 'XA', side: 'away', name: null },
       ],
     })
   })
 
   it('keeps a stored choice while the rows still fit it', () => {
-    const view = resolveFifaRowFilter(rows, sides, {
-      kind: 'player',
-      team: 'XA',
-    })
+    const view = resolveFifaRowFilter(
+      rows,
+      sides,
+      {},
+      {
+        kind: 'player',
+        team: 'XA',
+      }
+    )
     expect([view.kind, view.team, view.rows]).toEqual([
       'player',
       'XA',
@@ -53,11 +60,14 @@ describe('FIFA row filter', () => {
   })
 
   it('falls back to a kind with rows and both teams', () => {
-    const view = resolveFifaRowFilter(['XA_THROW IN', 'KICK OFF'], new Map(), {
-      kind: 'phase',
-      team: 'ZZ',
-    })
+    const view = resolveFifaRowFilter(
+      ['XA_THROW IN', 'KICK OFF'],
+      new Map(),
+      { home: 'Home FC' },
+      { kind: 'phase', team: 'ZZ' }
+    )
     expect([view.kind, view.team]).toEqual(['event', ALL_TEAMS])
-    expect(view.teams).toEqual([{ code: 'XA', side: null }])
+    // A code of no known side is listed as itself, without a team name.
+    expect(view.teams).toEqual([{ code: 'XA', side: null, name: null }])
   })
 })

@@ -245,7 +245,7 @@ describe('TimelinePanel', () => {
     // The roster puts the player of AAA's row in the home team.
     useTrackingStore.setState({
       providerAnalysis: {
-        teams: [],
+        teams: [{ teamId: 'home', side: 'Home', name: 'Home FC' }],
         players: [
           {
             playerId: 'h10',
@@ -299,29 +299,23 @@ describe('TimelinePanel', () => {
         'KICK OFF',
         'Own phase',
       ].filter(name => screen.queryAllByText(name).length > 0)
-    const kind = screen.getByRole('combobox', { name: 'Show FIFA rows' })
     const team = screen.getByRole('combobox', { name: 'Team' })
+    const kind = (name: string) => screen.getByRole('button', { name })
 
     expect(screen.queryByRole('button', { name: 'Group tracks by' })).toBeNull()
     // Phases of both teams to begin with; other coders' rows always show.
     expect(tracks()).toEqual(['AAA_BUILD UP', 'BBB_PRESS', 'Own phase'])
+    expect(kind('Phases')).toHaveAttribute('aria-pressed', 'true')
     expect(
       screen.getAllByRole('option').map(option => option.textContent)
-    ).toEqual([
-      'Phases · 2',
-      'Events · 1',
-      'Players · 1',
-      'Home · AAA',
-      'BBB',
-      'Both teams',
-    ])
+    ).toEqual(['Home (Home FC)', 'BBB', 'Both teams'])
 
     await user.selectOptions(team, 'AAA')
     expect(tracks()).toEqual(['AAA_BUILD UP', 'Own phase'])
-    await user.selectOptions(kind, 'player')
+    await user.click(kind('Players'))
     expect(tracks()).toEqual(['AAA_10 Ana', 'Own phase'])
     // A row without a team code shows whichever team is chosen.
-    await user.selectOptions(kind, 'event')
+    await user.click(kind('Events'))
     expect(tracks()).toEqual(['KICK OFF', 'Own phase'])
     expect(useUIStore.getState().timelineFifaFilters['project-1']).toEqual({
       kind: 'event',
