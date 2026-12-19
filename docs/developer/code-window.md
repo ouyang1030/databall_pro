@@ -30,10 +30,16 @@ does not mutate annotations or persist a separate hierarchy:
   `category + label`, the Timeline remains grouped by Category and leaves its
   grouping header blank;
 - when the project holds annotations of coder `FIFA`, the header is a filter
-  of their rows instead — all, phases, events or players, by the row name as
-  the import classified it (`fifaRowKind`, in step with
-  `parsers/fifa_timeline.rs`) — and rows stay grouped by Category. Other
-  coders' annotations always show.
+  of their rows instead (`useFifaRowFilter`, `FifaRowFilter`), and rows stay
+  grouped by Category. It chooses a kind of row — phases (the default),
+  events or players, by the row name as the import classified it
+  (`fifaRowKind`, in step with `parsers/fifa_timeline.rs`) — and a team: home,
+  away or both. A team code is home or away by the active dataset's roster,
+  matched to the player rows as the import matches them (`fifaTeamSides`); a
+  code the roster does not place is listed as itself. A row without a team
+  code (`KICK OFF`) shows for either team. The choice is remembered for each
+  project (`uiStore.timelineFifaFilters`). Other coders' annotations always
+  show.
 
 Rows are ordered by name, numbers within a name by value (`AAA_2 …` before
 `AAA_10 …`).

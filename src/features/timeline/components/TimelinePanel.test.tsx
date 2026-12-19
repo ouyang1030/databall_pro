@@ -6,6 +6,8 @@ import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
 import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
 import { useProjectStore } from '@/shared/stores/projectStore'
+import { useTrackingStore } from '@/shared/stores/trackingStore'
+import { useUIStore } from '@/shared/stores/uiStore'
 
 describe('TimelinePanel', () => {
   beforeEach(() => {
@@ -222,7 +224,7 @@ describe('TimelinePanel', () => {
     expect(screen.getByText('Test Clip')).toBeInTheDocument()
   })
 
-  it('filters FIFA rows by kind in place of the grouping selector', async () => {
+  it('filters FIFA rows by kind and team in place of the grouping selector', async () => {
     const user = userEvent.setup()
     const annotation = (id: string, category: string, coderId: string) =>
       ({
@@ -239,9 +241,27 @@ describe('TimelinePanel', () => {
     useProjectStore.setState({
       currentProject: { id: 'project-1' } as any,
     })
+    useUIStore.setState({ timelineFifaFilters: {} })
+    // The roster puts the player of AAA's row in the home team.
+    useTrackingStore.setState({
+      providerAnalysis: {
+        teams: [],
+        players: [
+          {
+            playerId: 'h10',
+            teamId: 'home',
+            side: 'Home',
+            name: 'Ana Lopez',
+            jersey: 10,
+          },
+        ],
+        events: [],
+      },
+    })
     useAnnotationStore.setState({
       annotations: [
-        annotation('phase', 'AAA_BUILD UP', 'FIFA'),
+        annotation('phase-a', 'AAA_BUILD UP', 'FIFA'),
+        annotation('phase-b', 'BBB_PRESS', 'FIFA'),
         annotation('player', 'AAA_10 Ana', 'FIFA'),
         annotation('event', 'KICK OFF', 'FIFA'),
         annotation('mine', 'Own phase', 'user'),
@@ -272,26 +292,43 @@ describe('TimelinePanel', () => {
 
     render(<TimelinePanel />)
     const tracks = () =>
-      ['AAA_BUILD UP', 'AAA_10 Ana', 'KICK OFF', 'Own phase'].filter(
-        name => screen.queryAllByText(name).length > 0
-      )
+      [
+        'AAA_BUILD UP',
+        'BBB_PRESS',
+        'AAA_10 Ana',
+        'KICK OFF',
+        'Own phase',
+      ].filter(name => screen.queryAllByText(name).length > 0)
+    const kind = screen.getByRole('combobox', { name: 'Show FIFA rows' })
+    const team = screen.getByRole('combobox', { name: 'Team' })
 
     expect(screen.queryByRole('button', { name: 'Group tracks by' })).toBeNull()
-    expect(tracks()).toEqual([
-      'AAA_BUILD UP',
-      'AAA_10 Ana',
-      'KICK OFF',
-      'Own phase',
+    // Phases of both teams to begin with; other coders' rows always show.
+    expect(tracks()).toEqual(['AAA_BUILD UP', 'BBB_PRESS', 'Own phase'])
+    expect(
+      screen.getAllByRole('option').map(option => option.textContent)
+    ).toEqual([
+      'Phases · 2',
+      'Events · 1',
+      'Players · 1',
+      'Home · AAA',
+      'BBB',
+      'Both teams',
     ])
 
-    const filter = screen.getByRole('combobox', { name: 'Show FIFA rows' })
-    await user.selectOptions(filter, 'phase')
+    await user.selectOptions(team, 'AAA')
     expect(tracks()).toEqual(['AAA_BUILD UP', 'Own phase'])
-    await user.selectOptions(filter, 'player')
+    await user.selectOptions(kind, 'player')
     expect(tracks()).toEqual(['AAA_10 Ana', 'Own phase'])
-    await user.selectOptions(filter, 'event')
+    // A row without a team code shows whichever team is chosen.
+    await user.selectOptions(kind, 'event')
     expect(tracks()).toEqual(['KICK OFF', 'Own phase'])
+    expect(useUIStore.getState().timelineFifaFilters['project-1']).toEqual({
+      kind: 'event',
+      team: 'AAA',
+    })
 
     useProjectStore.setState({ currentProject: null })
+    useTrackingStore.setState({ providerAnalysis: null })
   })
 })

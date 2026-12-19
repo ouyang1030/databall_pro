@@ -79,12 +79,29 @@ describe('UIStore', () => {
     })
 
     it('persists only embedding choice when temporary UI state changes', () => {
+      useUIStore.setState({ timelineFifaFilters: {} })
       useUIStore.getState().setCodeWindowEmbedded(true)
       useUIStore.getState().setCodeWindowOpen(true)
       useUIStore.getState().setCommandPaletteOpen(true)
       useUIStore.getState().setPreferencesOpen(true)
       expect(JSON.parse(localStorage.getItem('ui-store')!).state).toEqual({
         codeWindowEmbedded: true,
+        timelineFifaFilters: {},
+      })
+    })
+
+    it('remembers each project’s Timeline FIFA filter and drops malformed ones', async () => {
+      useUIStore.setState({ timelineFifaFilters: {} })
+      useUIStore
+        .getState()
+        .setTimelineFifaFilter('project-1', { kind: 'player', team: 'XA' })
+      const saved = JSON.parse(localStorage.getItem('ui-store')!)
+      saved.state.timelineFifaFilters['project-2'] = { kind: 'all', team: 'XA' }
+      useUIStore.setState({ timelineFifaFilters: {} })
+      localStorage.setItem('ui-store', JSON.stringify(saved))
+      await useUIStore.persist.rehydrate()
+      expect(useUIStore.getState().timelineFifaFilters).toEqual({
+        'project-1': { kind: 'player', team: 'XA' },
       })
     })
 

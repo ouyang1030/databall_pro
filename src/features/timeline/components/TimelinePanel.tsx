@@ -35,11 +35,10 @@ import { Button } from '@/components/ui/button'
 
 import { ClipPreviewDialog } from '@/features/annotation/components/ClipPreviewDialog'
 import { GapLayer } from './GapLayer'
-import type { Annotation, FifaRowKind } from '@/lib/bindings'
-import {
-  FIFA_CODER_ID,
-  fifaRowKind,
-} from '@/features/annotation/utils/fifaRows'
+import type { Annotation } from '@/lib/bindings'
+import { ALL_TEAMS, isAnnotationShown } from '../utils/fifaRowFilter'
+import { FifaRowFilter } from './FifaRowFilter'
+import { useFifaRowFilter } from '../hooks/useFifaRowFilter'
 import { commands } from '@/lib/tauri-bindings'
 import { logger } from '@/lib/logger'
 import { toast } from 'sonner'
@@ -100,11 +99,16 @@ export function TimelinePanel() {
     projectId: string | null
     mode: TimelineGroupingMode
   }>({ projectId: null, mode: 'category' })
-  const [fifaSelection, setFifaSelection] = useState<{
-    projectId: string | null
-    kind: FifaRowKind | 'all'
-  }>({ projectId: null, kind: 'all' })
   const activeProjectId = currentProject?.id ?? null
+  // An imported FIFA timeline's rows are shown by kind and team, chosen where
+  // the grouping selector otherwise is and remembered for each project; other
+  // coders' annotations always show. Called before the filtering below, and
+  // reduced to two strings, so the compiler memoizes that filtering, and the
+  // overlap detection with it, apart from the grouping.
+  const fifaFilter = useFifaRowFilter(activeProjectId)
+  const hasFifaRows = fifaFilter.view !== null
+  const fifaKind = fifaFilter.view?.kind ?? null
+  const fifaTeam = fifaFilter.view?.team ?? ALL_TEAMS
   const [overlapState, setOverlapState] = useState({
     projectId: activeProjectId,
     enabled: false,
@@ -119,18 +123,9 @@ export function TimelinePanel() {
   const projectAnnotations = annotations.filter(
     a => a.projectId === activeProjectId
   )
-  // An imported FIFA timeline's rows are shown by kind, chosen where the
-  // grouping selector otherwise is; other coders' annotations always show.
-  const hasFifaRows = projectAnnotations.some(a => a.coderId === FIFA_CODER_ID)
-  const fifaKind =
-    hasFifaRows && fifaSelection.projectId === activeProjectId
-      ? fifaSelection.kind
-      : 'all'
-  const isShown = (a: Annotation) =>
-    fifaKind === 'all' ||
-    a.coderId !== FIFA_CODER_ID ||
-    fifaRowKind(a.category) === fifaKind
-  const shownProjectAnnotations = projectAnnotations.filter(isShown)
+  const shownProjectAnnotations = projectAnnotations.filter(a =>
+    isAnnotationShown(a, fifaKind, fifaTeam)
+  )
   const overlapRanges = overlapsEnabled
     ? detectAnnotationOverlaps(shownProjectAnnotations)
     : []
@@ -141,7 +136,7 @@ export function TimelinePanel() {
   const groupingMode =
     canGroupBySubcategory && !hasFifaRows ? requestedGroupingMode : 'category'
   const trackGroups = groupAnnotations(
-    annotations.filter(isShown),
+    annotations.filter(a => isAnnotationShown(a, fifaKind, fifaTeam)),
     groupingMode
   )
 
@@ -424,29 +419,11 @@ export function TimelinePanel() {
           >
             {/* Grouping selector (aligns with ruler) */}
             <div className="h-8 border-b border-border shrink-0 bg-panel/50 flex items-center px-3">
-              {hasFifaRows ? (
-                <select
-                  className="h-6 w-full min-w-0 rounded border border-input bg-background px-1 text-xs text-foreground"
-                  aria-label={t('timeline.fifaFilter.label')}
-                  value={fifaKind}
-                  onChange={event =>
-                    setFifaSelection({
-                      projectId: activeProjectId,
-                      kind: event.target.value as FifaRowKind | 'all',
-                    })
-                  }
-                >
-                  <option value="all">{t('timeline.fifaFilter.all')}</option>
-                  <option value="phase">
-                    {t('timeline.fifaFilter.phase')}
-                  </option>
-                  <option value="event">
-                    {t('timeline.fifaFilter.event')}
-                  </option>
-                  <option value="player">
-                    {t('timeline.fifaFilter.player')}
-                  </option>
-                </select>
+              {fifaFilter.view ? (
+                <FifaRowFilter
+                  view={fifaFilter.view}
+                  onChange={fifaFilter.change}
+                />
               ) : (
                 canGroupBySubcategory && (
                   <button

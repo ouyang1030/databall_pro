@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { createJSONStorage, devtools, persist } from 'zustand/middleware'
 import { getCurrentWindow } from '@tauri-apps/api/window'
+import type { FifaRowKind } from '@/lib/bindings'
 
 function canPersistUIState(): boolean {
   try {
@@ -10,6 +11,24 @@ function canPersistUIState(): boolean {
     // Browser previews do not have Tauri window metadata.
   }
   return !new URLSearchParams(window.location.search).has('window')
+}
+
+/** Which FIFA rows the Timeline shows: a kind of row, and a team code or all. */
+export interface TimelineFifaFilter {
+  kind: FifaRowKind
+  team: string
+}
+
+const FIFA_ROW_KINDS: FifaRowKind[] = ['phase', 'event', 'player']
+
+function isTimelineFifaFilter(value: unknown): value is TimelineFifaFilter {
+  const filter = value as Partial<TimelineFifaFilter> | null
+  return (
+    typeof filter === 'object' &&
+    filter !== null &&
+    FIFA_ROW_KINDS.includes(filter.kind as FifaRowKind) &&
+    typeof filter.team === 'string'
+  )
 }
 
 interface UIState {
@@ -25,6 +44,8 @@ interface UIState {
    *  shortcuts and the command palette act on. */
   pitchPanelCollapsed: boolean
   detailsPanelCollapsed: boolean
+  /** Each project's last FIFA row filter on the Timeline, by project id. */
+  timelineFifaFilters: Record<string, TimelineFifaFilter>
 
   toggleCommandPalette: () => void
   setCommandPaletteOpen: (open: boolean) => void
@@ -41,6 +62,7 @@ interface UIState {
   setPitchPanelCollapsed: (collapsed: boolean) => void
   toggleDetailsPanel: () => void
   setDetailsPanelCollapsed: (collapsed: boolean) => void
+  setTimelineFifaFilter: (projectId: string, filter: TimelineFifaFilter) => void
 }
 
 export const useUIStore = create<UIState>()(
@@ -56,6 +78,7 @@ export const useUIStore = create<UIState>()(
         dataQualityOpen: false,
         pitchPanelCollapsed: false,
         detailsPanelCollapsed: false,
+        timelineFifaFilters: {},
 
         toggleCommandPalette: () =>
           set(
@@ -135,6 +158,18 @@ export const useUIStore = create<UIState>()(
             'toggleDetailsPanel'
           ),
 
+        setTimelineFifaFilter: (projectId, filter) =>
+          set(
+            state => ({
+              timelineFifaFilters: {
+                ...state.timelineFifaFilters,
+                [projectId]: filter,
+              },
+            }),
+            undefined,
+            'setTimelineFifaFilter'
+          ),
+
         setDetailsPanelCollapsed: collapsed =>
           set(
             { detailsPanelCollapsed: collapsed },
@@ -155,16 +190,25 @@ export const useUIStore = create<UIState>()(
             if (canPersistUIState()) localStorage.removeItem(name)
           },
         })),
-        partialize: state => ({ codeWindowEmbedded: state.codeWindowEmbedded }),
+        partialize: state => ({
+          codeWindowEmbedded: state.codeWindowEmbedded,
+          timelineFifaFilters: state.timelineFifaFilters,
+        }),
         merge: (persisted, current) => {
-          const embedded = (persisted as Partial<UIState> | undefined)
-            ?.codeWindowEmbedded
+          const stored = persisted as Partial<UIState> | undefined
+          const embedded = stored?.codeWindowEmbedded
+          const filters = Object.fromEntries(
+            Object.entries(stored?.timelineFifaFilters ?? {}).filter(
+              ([, filter]) => isTimelineFifaFilter(filter)
+            )
+          )
           return {
             ...current,
             codeWindowEmbedded:
               typeof embedded === 'boolean'
                 ? embedded
                 : current.codeWindowEmbedded,
+            timelineFifaFilters: filters,
           }
         },
       }
