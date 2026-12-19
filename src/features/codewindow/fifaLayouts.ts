@@ -12,7 +12,7 @@ import {
   fifaRowType,
 } from '@/features/annotation/utils/fifaRows'
 
-/** A generated FIFA template's `version` is this prefix and its kind. */
+/** A FIFA template's `version`: this prefix and its kind. */
 const VERSION_PREFIX = 'fifa-'
 /** Player buttons per team: `home1` … `home12`, `away1` … `away12`. */
 export const FIFA_PLAYERS_PER_TEAM = 12
@@ -39,12 +39,12 @@ const QUALIFIER_COLORS = [
   '#A855F7',
 ]
 
-/** Whether a layout is a generated FIFA template rather than the user's own. */
+/** Whether a layout is a generated FIFA template. */
 export function isFifaLayout(layout: CodeWindowLayout | null): boolean {
   return layout?.version.startsWith(VERSION_PREFIX) ?? false
 }
 
-/** The section and row headers a template is written with, in the UI language. */
+/** Localized section and row headers. */
 export interface FifaTemplateHeaders {
   events: string
   home: string
@@ -61,10 +61,9 @@ const byName = (a: string, b: string) =>
   a.localeCompare(b, undefined, { numeric: true })
 
 /**
- * The qualifier groups of `annotations` and their values, by name. With
- * `openingOnly`, only the groups an annotation's qualifiers open with: the
- * import writes each FIFA label before its attributes, so these are the
- * labels' groups.
+ * Qualifier groups and values, by name. `openingOnly` keeps the groups that
+ * open an annotation's qualifiers: the labels', since the import writes each
+ * label before its attributes.
  */
 function qualifierGroups(
   annotations: Annotation[],
@@ -96,7 +95,7 @@ interface Block {
 
 const rounded = (value: number) => Math.round(value * 100) / 100
 
-/** A button of a generated template, its geometry rounded. */
+/** A template button with rounded geometry. */
 function templateButton(
   id: string,
   fields: Pick<CodeButton, 'label' | 'color' | 'x' | 'y' | 'width' | 'height'>,
@@ -123,11 +122,9 @@ const groupOrder = (a: QualifierGroupValues, b: QualifierGroupValues) =>
   a.group === null ? 1 : b.group === null ? -1 : byName(a.group, b.group)
 
 /**
- * FIFA's phases: IP, the phases with the ball, in the left column and OP,
- * without it, in the right, each phase beside the qualifier groups FIFA gave
- * it, a group going with the phase it occurs on most. A phase records IP or OP
- * as category and itself as subcategory and label, as the import files FIFA's
- * phase rows.
+ * Phases in two columns, IP and OP, each beside its qualifier groups (a group
+ * goes with the phase it occurs on most). Tags are filed as the import files
+ * phases: IP/OP, then the phase.
  */
 function phaseLayoutButtons(
   phaseAnnotations: Annotation[],
@@ -281,9 +278,8 @@ function phaseLayoutButtons(
 }
 
 /**
- * Buttons for `blocks`, each a header beside its buttons in rows of its
- * `perRow`, stacked top to bottom in `columns` columns between `top` and
- * `bottom`, and where they end.
+ * Lays out `blocks` (a header beside rows of buttons) in `columns` columns
+ * between `top` and `bottom`; returns the buttons and where they end.
  */
 function placeBlocks(
   blocks: Block[],
@@ -299,7 +295,7 @@ function placeBlocks(
   const rowsOf = (block: Block) =>
     Math.max(1, Math.ceil(block.labels.length / block.perRow))
   const totalRows = blocks.reduce((sum, block) => sum + rowsOf(block), 0)
-  // Contiguous columns of about equal rows, so the blocks read in order.
+  // Balanced contiguous columns keep the reading order.
   const columns: Block[][] = [[]]
   let rowsSoFar = 0
   for (const block of blocks) {
@@ -386,14 +382,9 @@ function placeBlocks(
 }
 
 /**
- * A Code Window template of FIFA's scheme for one kind of row, built from the
- * project's FIFA annotations, whose labels are FIFA's row names: the ten
- * phases under IP and OP (`phaseLayoutButtons`), the event types, or players
- * `home1` … `home12` and `away1` … `away12` — none of them split by team —
- * with qualifier buttons for the qualifiers FIFA gave that kind of row. Event
- * and player buttons record their own name as category and label. For players
- * only the labels' groups become buttons; their attributes stay on the
- * imported annotations.
+ * A FIFA template for one kind of row, from the project's FIFA annotations:
+ * phases (IP/OP), event types, or players `home1`…`away12`, none split by
+ * team, with their qualifier buttons (players: label groups only).
  */
 export function buildFifaLayout(
   kind: FifaRowKind,

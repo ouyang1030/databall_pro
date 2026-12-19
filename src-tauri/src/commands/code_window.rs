@@ -6,7 +6,7 @@ use std::fs;
 use std::io::Write;
 
 const LAYOUT_FILE: &str = "code-window.json";
-/// The project's own layout, kept while a FIFA template replaces it.
+/// The user's layout, kept while a FIFA template replaces it.
 const BACKUP_FILE: &str = "code-window.backup.json";
 
 /// Tag buttons create annotations from their label, category and subcategory,
@@ -91,7 +91,7 @@ pub async fn load_code_window_layout(project_path: String) -> AppResult<Option<C
     load_layout_file(&project_path, LAYOUT_FILE)
 }
 
-/// Keep the project's own layout aside before a FIFA template replaces it.
+/// Keeps the user's layout before a FIFA template replaces it.
 #[tauri::command]
 #[specta]
 pub async fn save_code_window_backup(

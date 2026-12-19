@@ -1,6 +1,5 @@
-//! FIFA coded timelines: what a bundle preflight lists, what an import is
-//! asked for and what it returns. The format and the placement are described
-//! in `parsers::fifa_timeline`.
+//! FIFA coded timelines: preflight summary and import options and result
+//! (`parsers::fifa_timeline`).
 
 use super::Annotation;
 use serde::{Deserialize, Serialize};
@@ -41,7 +40,7 @@ pub struct FifaTimelineSummary {
     pub size_bytes: u64,
     pub row_count: u32,
     pub clip_count: u32,
-    /// Label attributes over all clips: a lite export keeps fewer.
+    /// Label attributes in all; a lite export has fewer.
     pub attribute_count: u32,
     /// Team codes in the order their rows first appear.
     pub teams: Vec<String>,
@@ -54,7 +53,7 @@ pub struct FifaTimelineSummary {
 pub struct FifaTimelineOptions {
     pub kinds: Vec<FifaRowKind>,
     pub teams: Vec<String>,
-    /// The rate the player numbers frames at when no frame index is cached.
+    /// The player's frame rate, used without a cached frame index.
     pub video_fps: f64,
     /// The video's length; 0 when unknown.
     pub video_duration_s: f64,
@@ -67,8 +66,7 @@ pub struct FifaTimelineImport {
     pub created: Vec<Annotation>,
     /// The earlier `FIFA` annotations this import replaced, as they were.
     pub replaced: Vec<Annotation>,
-    /// Player label times that lie within 0.2 s of an event of the same
-    /// player at the estimated clock difference.
+    /// Player label times within 0.2 s of an event of the same player.
     pub matched_labels: u32,
     pub player_labels: u32,
     pub matched_players: u32,
@@ -77,7 +75,6 @@ pub struct FifaTimelineImport {
     pub outside_video: u32,
     /// Qualifier texts whose `;` or `|` became `/`.
     pub replaced_separators: u32,
-    /// Whether frames come from the player's frame index; otherwise from the
-    /// frame rate.
+    /// Whether frames come from the frame index rather than the frame rate.
     pub frame_index: bool,
 }

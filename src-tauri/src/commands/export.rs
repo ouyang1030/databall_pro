@@ -115,17 +115,14 @@ impl VideoClock {
         self.fps().is_finite() && self.fps() > 0.0
     }
 
-    /// The video frame the player shows at `seconds`, the frame a tag made at
-    /// that moment is recorded on (`frameOfTime` in `frameNav.ts`); keep the
-    /// two in step. A time before 0 is frame 0.
+    /// The frame the player shows at `seconds`, as `frameOfTime` in
+    /// `frameNav.ts`; keep the two in step.
     pub fn frame_at_seconds(&self, seconds: f64) -> i64 {
         let seconds = seconds.max(0.0);
         match self {
             Self::Linear { fps } => (seconds * fps).floor() as i64,
             Self::Pts { pts_ms, .. } => {
-                // The last frame whose timestamp is not after it, with the
-                // player's half-millisecond allowance for timestamps stored in
-                // whole milliseconds.
+                // Last frame not after it; 0.5 ms allows for whole-ms PTS.
                 let target_ms = seconds * 1000.0 + 0.5;
                 pts_ms
                     .partition_point(|pts| (*pts as f64) <= target_ms)
@@ -3129,8 +3126,7 @@ mod tests {
         assert!((clock.seconds_of_frame(6.0) - (0.1 + 3.0 / 30.0)).abs() < 1e-9);
     }
 
-    /// `frameOfTime` in `frameNav.ts`: the frame on screen at a time, as a tag
-    /// made then records it.
+    /// Same expectations as `frameOfTime` in `frameNav.ts`.
     #[test]
     fn frame_at_seconds_is_the_frame_the_player_shows() {
         let clock = VideoClock::resolve(Some(frame_index(30.0, vec![0, 33, 70, 100])), 30.0);

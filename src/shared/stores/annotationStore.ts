@@ -67,9 +67,8 @@ interface AnnotationActions {
     options?: { skipUndo?: boolean; expected?: Qualifier[] }
   ) => Promise<Annotation | null>
   /**
-   * Import a FIFA coded timeline's chosen rows as annotations of coder FIFA,
-   * replacing the project's earlier FIFA annotations, as one undo step.
-   * Throws the backend's reason when the timeline cannot be placed.
+   * Imports a FIFA timeline as coder FIFA, replacing earlier FIFA annotations,
+   * as one undo step; throws the backend's reason on failure.
    */
   importFifaTimeline: (
     projectPath: string,
@@ -504,8 +503,7 @@ export const useAnnotationStore = create<AnnotationState & AnnotationActions>()(
         const { created, replaced } = result.data
         const projectId = created[0]?.projectId ?? replaced[0]?.projectId
         if (!isCurrent() || !projectId) return result.data
-        // Both directions of the step: the backend in one transaction, then
-        // the store.
+        // One transaction in the backend, then the store.
         const swap = (remove: Annotation[], add: Annotation[]) => {
           const removed = new Set(remove.map(a => a.id))
           mutationRevision++

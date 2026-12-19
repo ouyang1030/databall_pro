@@ -1,26 +1,11 @@
-//! FIFA coded timelines, as annotations.
+//! FIFA coded timelines (Sportscode-style rows of labelled clips) as
+//! annotations.
 //!
-//! A FIFA delivery's events folder can hold, beside the event file, the
-//! Sportscode-style timelines FIFA coded the match video with: `rows`, each
-//! with `clips`, each with labels (`qualifiers.qualifiers_array`) that carry a
-//! category, a name, the moment they mark (`time`) and attributes. A full and a
-//! lite export differ only in how many attributes they keep. There are three
-//! kinds of row: a team's phases (`AAA_BUILD UP`), a player's actions
-//! (`AAA_10 Name`) and events (`AAA_THROW IN`, or `KICK OFF` with no team).
-//!
-//! A row becomes annotations under its own name, and its labels and their
-//! attributes become qualifiers. Clips are cut with padding around what they
-//! mark: a player clip runs from 3 s before its first label to 3 s after its
-//! last, a phase clip from 2 s before the phase to 2 s after it. So each label
-//! time of a player or event row becomes a point, and a phase is trimmed by
-//! 2 s at each end.
-//!
-//! The times are on the clock of the video FIFA coded, which need not be the
-//! project's video: in the sample delivery it started 4 min 49 s later. They
-//! are placed through the data instead. The most common difference between a
-//! player's label times and that player's event times puts the timeline on
-//! the event clock; the bundle's event latency moves it to the tracking; the
-//! project's synchronization takes it to the video ([`Placement`]).
+//! Rows are phases (`AAA_BUILD UP`), players (`AAA_10 Name`) or events
+//! (`AAA_THROW IN`, `KICK OFF`). Labels become qualifiers; each player or event
+//! label time becomes a point and a phase loses its 2 s padding at each end.
+//! Times are on the coded video's clock, so they are placed through the data
+//! ([`Placement`]).
 
 use crate::error::{AppError, AppResult};
 use crate::models::{
@@ -37,8 +22,7 @@ pub type PlayerEvents = HashMap<String, Vec<(i32, i64)>>;
 pub const CODER_ID: &str = "FIFA";
 pub const SCHEME_VERSION: &str = "FIFA-timeline-v1";
 
-/// The phases a phase row names after its team code: with the ball, the
-/// category `IP`, and without it, `OP`.
+/// Phases with the ball (category `IP`) and without it (`OP`).
 const IN_POSSESSION: [&str; 5] = [
     "BUILD UP",
     "PROGRESSION",
@@ -57,15 +41,14 @@ const OUT_OF_POSSESSION: [&str; 5] = [
 const PHASE_PADDING_MS: i64 = 2_000;
 /// Width of the bins the clock difference is counted in.
 const BIN_MS: i64 = 100;
-/// How close a label must lie to an event, at the clock difference, to match.
+/// Largest label-to-event distance that counts as a match.
 const MATCH_TOLERANCE_MS: i64 = 200;
 const MIN_MATCHED_SHARE: f64 = 0.9;
 /// Fewest player labels the clock difference is estimated from.
 const MIN_PLAYER_LABELS: usize = 20;
 /// How far the clock differences of two periods may lie apart.
 const MAX_PERIOD_DISAGREEMENT_MS: i64 = 500;
-/// A period's own estimate counts only with this many pairs in its bin;
-/// below it the bin is noise.
+/// Pairs a period's own estimate needs to count.
 const MIN_PERIOD_BIN_PAIRS: u32 = 20;
 
 #[derive(Debug, Deserialize)]
@@ -100,7 +83,7 @@ struct Label {
     category: Value,
     #[serde(default)]
     name: Value,
-    /// Seconds; anything but a number marks no moment.
+    /// Seconds; anything else marks no moment.
     #[serde(default)]
     time: Value,
     #[serde(default)]
@@ -148,14 +131,12 @@ pub struct RowClass {
     pub team: Option<String>,
     /// A player row's shirt number and name.
     pub player: Option<(i32, String)>,
-    /// A phase row's phase as FIFA writes it, and whether it is played with
-    /// the ball.
+    /// A phase row's phase, and whether it is played with the ball.
     pub phase: Option<(&'static str, bool)>,
 }
 
-/// A row's kind and team code, from its name: `<team>_<phase>` is a phase
-/// row, `<team>_<number> <name>` a player row, anything else an event row; a
-/// name without `_` has no team code.
+/// Classifies a row by name: `<team>_<phase>`, `<team>_<number> <name>`, or
+/// an event row; a name without `_` has no team.
 pub fn classify_row(name: &str) -> RowClass {
     let name = name.trim();
     let Some((code, rest)) = name.split_once('_') else {
@@ -198,9 +179,8 @@ pub fn classify_row(name: &str) -> RowClass {
     }
 }
 
-/// The tag a row's annotations take: a phase row's category is `IP` or `OP`
-/// and its subcategory the phase, with the row's name as label; any other row
-/// is its name as category and label.
+/// The label is the row name; a phase is filed under `IP`/`OP` with the phase
+/// as subcategory, any other row under its name.
 fn row_tag(row_name: &str, class: &RowClass) -> AnnotationTag {
     match class.phase {
         Some((phase, with_ball)) => AnnotationTag {
@@ -232,9 +212,8 @@ fn label_times(clip: &Clip) -> Vec<i64> {
     times
 }
 
-/// How many annotations a row of `kind` becomes: a phase one per clip, a
-/// player or event row one per distinct label time and one per clip without
-/// label times.
+/// Annotations a row becomes: one per phase clip, else one per distinct label
+/// time and per clip without times.
 fn row_annotations(kind: FifaRowKind, row: &Row) -> usize {
     if kind == FifaRowKind::Phase {
         return row.clips.len();
@@ -318,8 +297,7 @@ pub struct Plan {
     pub replaced_separators: u32,
 }
 
-/// A label or attribute value as text: a string trimmed, a number without
-/// trailing zeros (`2.0` is `2`).
+/// A value as text; numbers lose trailing zeros (`2.0` is `2`).
 fn value_text(value: &Value) -> Option<String> {
     let text = match value {
         Value::String(text) => text.trim().to_string(),
@@ -339,7 +317,7 @@ struct QualifierBuilder<'a> {
 }
 
 impl QualifierBuilder<'_> {
-    /// The export separators would split a qualifier, so they become `/`.
+    /// `;` and `|` would split exported qualifiers, so they become `/`.
     fn clean(&mut self, text: String) -> String {
         if text.contains([';', '|']) {
             *self.replaced += 1;
@@ -349,8 +327,7 @@ impl QualifierBuilder<'_> {
         }
     }
 
-    /// A qualifier of `category` and `name`; a value without a name is an
-    /// ungrouped qualifier of its category.
+    /// A value without a name is an ungrouped qualifier of its category.
     fn push(&mut self, category: &Value, name: &Value) {
         let (group, text) = match (value_text(category), value_text(name)) {
             (group, Some(text)) => (group, text),
@@ -388,8 +365,7 @@ fn qualifiers_of<'a>(
     builder.qualifiers
 }
 
-/// Whether a row of `class` is chosen: its kind and team code are, or, for a
-/// row without a team code, event rows are.
+/// Chosen by kind and team; a row without a team follows the event rows.
 fn is_chosen(class: &RowClass, kinds: &[FifaRowKind], teams: &[String]) -> bool {
     match &class.team {
         Some(team) => kinds.contains(&class.kind) && teams.contains(team),
@@ -397,12 +373,9 @@ fn is_chosen(class: &RowClass, kinds: &[FifaRowKind], teams: &[String]) -> bool 
     }
 }
 
-/// The annotations the chosen rows become, on the timeline's clock.
-///
-/// A phase clip loses its 2 s of padding at each end. Each distinct label time
-/// of a player or event row becomes a point with the labels of that moment
-/// and the labels without a time of the clips that hold it; a clip without
-/// label times stays whole. A row name containing `;` refuses the import.
+/// The chosen rows' annotations, on the timeline's clock. A point carries its
+/// moment's labels and its clip's untimed ones; a row name with `;` refuses
+/// the import.
 pub fn plan_annotations(
     timeline: &Timeline,
     kinds: &[FifaRowKind],
@@ -429,7 +402,7 @@ pub fn plan_annotations(
             untrimmed,
             qualifiers,
         };
-        // A moment that two clips of the row both hold is one point.
+        // Overlapping clips can share a moment: one point.
         let mut moments = BTreeMap::<i64, Vec<&Label>>::new();
         for clip in &row.clips {
             let start = seconds_to_ms(clip.time_start);
@@ -488,8 +461,7 @@ pub struct PlayerRow {
     pub times_ms: Vec<i64>,
 }
 
-/// Every player row, whatever the import chose: the clock is estimated from
-/// all of them.
+/// Every player row: the clock is estimated from all of them.
 pub fn player_rows(timeline: &Timeline) -> Vec<PlayerRow> {
     timeline
         .rows
@@ -535,13 +507,8 @@ fn name_words(name: &str) -> HashSet<String> {
         .collect()
 }
 
-/// Each player row's player id, `None` when it has no match.
-///
-/// Rows name a team by a code the roster does not hold, so each code is first
-/// given the team whose players share a shirt number and a name word with most
-/// of its rows; a row then takes the player of that team with its number. A
-/// name spelt differently in the two files still matches by number, as long as
-/// most of its team's names agree.
+/// Each player row's player id. A team code takes the team most of its rows
+/// match by number and a name word; rows then match within it by number.
 pub fn match_players(rows: &[PlayerRow], roster: &[RosterPlayer]) -> Vec<Option<String>> {
     let mut votes = HashMap::<(&str, &str), u32>::new();
     for row in rows {
@@ -594,9 +561,8 @@ fn median(values: &mut [i64]) -> i64 {
     values[(values.len() - 1) / 2]
 }
 
-/// The bin whose pairs, with its two neighbours', are the most, and that
-/// count: a difference near a bin edge splits its pairs over two bins. Of equal
-/// bins, the one nearest zero.
+/// The bin with the most pairs counting its neighbours (a peak can straddle a
+/// bin edge); ties go to the one nearest zero.
 fn mode_bin(histogram: &HashMap<i64, u32>) -> Option<(i64, u32)> {
     let count = |bin: i64| histogram.get(&bin).copied().unwrap_or(0);
     histogram
@@ -616,16 +582,10 @@ fn bin_of(difference: i64) -> i64 {
     difference.div_euclid(BIN_MS) + i64::from(difference.rem_euclid(BIN_MS) * 2 >= BIN_MS)
 }
 
-/// The clock difference: the most common difference, in 0.1 s bins, between
-/// each player label and the events of the same player, refined to the median
-/// difference of the labels that match an event within 0.2 s.
-///
-/// `labels` holds (player id, label time); `events` each player's
-/// (period, event data time) in time order. Refused when fewer than
-/// `MIN_PLAYER_LABELS` labels have a player, when fewer than 90 % of them
-/// match, or when two periods' own estimates lie more than 0.5 s apart. A
-/// period's own estimate pairs the labels whose nearest event is in it with
-/// that period's events only.
+/// The timeline-to-event clock difference: the most common difference between
+/// a player's labels and events (0.1 s bins), refined to the median of the
+/// labels within 0.2 s. Refused with too few labels, under 90 % matched, or
+/// periods more than 0.5 s apart.
 pub fn estimate_clock(labels: &[(String, i64)], events: &PlayerEvents) -> AppResult<ClockEstimate> {
     if labels.len() < MIN_PLAYER_LABELS {
         return Err(AppError::Validation(format!(
@@ -702,15 +662,13 @@ pub fn estimate_clock(labels: &[(String, i64)], events: &PlayerEvents) -> AppRes
     })
 }
 
-/// A period of the tracking: the data times of its frames and its event
-/// latency.
+/// A tracking period: its frames' data times and its event latency.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PeriodSpan {
     pub period_id: i32,
     pub first_ms: i64,
     pub last_ms: i64,
-    /// What moves an event's time to the frame of its action: negative, as
-    /// events trail the tracking.
+    /// Added to an event time to reach its frame (negative).
     pub latency_ms: i64,
 }
 
@@ -737,8 +695,7 @@ impl Placement {
         })
     }
 
-    /// The data time, in s, of the tracking that shows what a timeline time
-    /// marks.
+    /// Tracking data time (s) of a timeline moment.
     pub fn data_seconds(&self, timeline_ms: i64) -> f64 {
         let event_ms = timeline_ms - self.clock_offset_ms;
         let latency_ms = self
@@ -747,7 +704,7 @@ impl Placement {
         (event_ms + latency_ms) as f64 / 1000.0
     }
 
-    /// The time, in s, of the project's video that shows it.
+    /// Project video time (s) of a timeline moment.
     pub fn video_seconds(&self, timeline_ms: i64) -> f64 {
         (self.data_seconds(timeline_ms) - self.sync_offset_s) / self.drift_rate
     }
@@ -762,9 +719,8 @@ pub struct PlacedAnnotation {
     pub qualifiers: Vec<Qualifier>,
 }
 
-/// The planned annotations on the project's video, and how many fall outside
-/// it. `frame_at` gives the frame the player shows at a video time; a range
-/// reaching past either end of the video is cut at it.
+/// Places the annotations on the video and counts those outside it; ranges
+/// past either end are cut.
 pub fn place_annotations(
     planned: &[PlannedAnnotation],
     placement: &Placement,
@@ -1225,8 +1181,7 @@ mod tests {
         );
     }
 
-    /// `count` labels of two players `offset` after their events, the second
-    /// period from label `second_period`, and `strays` labels that mark nothing.
+    /// Labels of two players `offset` after their events, plus `strays`.
     fn clock_fixture(
         count: usize,
         offset: i64,
@@ -1237,8 +1192,7 @@ mod tests {
         let mut events = PlayerEvents::new();
         for index in 0..count {
             let player = if index % 2 == 0 { "p1" } else { "p2" };
-            // Irregular, as play is: evenly spaced events would make every
-            // pairing of a label with a neighbouring event a peak of its own.
+            // Irregular: evenly spaced events make false peaks.
             let event_time = 10_000 + index as i64 * 7_919 + (index as i64 * 7_331) % 4_001;
             let period = if index < second_period { 1 } else { 2 };
             events
@@ -1283,8 +1237,7 @@ mod tests {
 
     #[test]
     fn periods_whose_clocks_disagree_are_refused() {
-        // A short second period whose video lost a second: its labels come
-        // 1 s early. Few enough to pass the 90 %, enough for its own estimate.
+        // A short second period 1 s off: under 10 % of labels, but its own peak.
         let (mut labels, events) = clock_fixture(400, 5_000, 0, 370);
         for (_, time) in labels.iter_mut().skip(370) {
             *time -= 1_000;

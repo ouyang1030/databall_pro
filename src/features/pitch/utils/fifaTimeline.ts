@@ -1,6 +1,6 @@
 import type { FifaRowKind, FifaTimelineSummary } from '@/lib/bindings'
 
-/** What the import dialog imports of a FIFA bundle's coded timelines. */
+/** The import dialog's choice of FIFA timeline rows. */
 export interface FifaTimelineChoice {
   /** The chosen timeline; null imports none. */
   path: string | null
@@ -18,9 +18,8 @@ export interface FifaTimelineRequest {
 export const FIFA_ROW_KINDS: FifaRowKind[] = ['phase', 'player', 'event']
 
 /**
- * Every row of the timeline with the most label attributes (a full export
- * over a lite one), or none while the video is not synchronized: the import
- * places annotations through the synchronization.
+ * All rows of the timeline with the most attributes (full over lite); none
+ * while the video is unsynchronized, since placement goes through the sync.
  */
 export function defaultTimelineChoice(
   timelines: FifaTimelineSummary[],
@@ -39,10 +38,7 @@ export function defaultTimelineChoice(
   }
 }
 
-/**
- * Annotations a choice imports, by kind. A row without a team code follows the
- * event rows whatever teams are chosen.
- */
+/** Annotations imported by kind; rows without a team code always count. */
 export function choiceCounts(
   timeline: FifaTimelineSummary,
   teams: string[]

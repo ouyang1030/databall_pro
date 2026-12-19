@@ -100,8 +100,7 @@ export function CodeWindowPanel({
   } | null>(null)
 
   const projectDir = currentProject?.projectDir
-  // The project's FIFA annotations, read when the template menu opens: the
-  // independent window holds no annotations of its own.
+  // Read on menu open: the independent window has no annotations.
   const [fifaAnnotations, setFifaAnnotations] = useState<Annotation[]>([])
 
   const handleTogglePin = async () => {
@@ -369,7 +368,7 @@ export function CodeWindowPanel({
     }
   }
 
-  /** Replace the layout with a FIFA template, keeping the user's own aside. */
+  /** Loads a FIFA template, keeping the user's layout as a backup. */
   const handleLoadFifaTemplate = async (kind: FifaRowKind) => {
     if (!projectDir) return
     const current = useCodeWindowStore.getState().layout

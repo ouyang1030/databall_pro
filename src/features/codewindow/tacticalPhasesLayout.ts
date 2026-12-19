@@ -1,13 +1,10 @@
 import type { CodeWindowLayout } from '@/lib/bindings'
 
 /**
- * The tactical phases scheme: four main phases (Attacking, Defensive
- * Transition, Defending, Offensive Transition), their subphases as headers,
- * and the team shapes of each subphase as tags, Other and Unclear last. Taken
- * from the Game4 project's Code Window, with each subphase's shapes in numeric
- * order and every button on the grid. Progression fills its twelve places
- * with eleven shapes and Other, so it has no Unclear. The formation templates
- * in `formation.ts` cover every shape it holds.
+ * The tactical phases scheme, from the Game4 project's Code Window: main
+ * phases, subphase headers and formation tags in numeric order, Other and
+ * Unclear last (Progression has no Unclear). `FORMATION_TEMPLATES` covers every
+ * formation here.
  */
 export const TACTICAL_PHASES_LAYOUT: CodeWindowLayout = {
   version: '1.0',

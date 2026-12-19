@@ -47,7 +47,7 @@ export function groupAnnotations(
     groups[key].push(a)
   })
 
-  // Numbers in order: a player row `AAA_2 …` before `AAA_10 …`.
+  // Numbers by value: `AAA_2 …` before `AAA_10 …`.
   return Object.entries(groups)
     .sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true }))
     .map(([label, items]) => ({ key: label, label, items }))

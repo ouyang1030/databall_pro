@@ -100,11 +100,9 @@ export function TimelinePanel() {
     mode: TimelineGroupingMode
   }>({ projectId: null, mode: 'category' })
   const activeProjectId = currentProject?.id ?? null
-  // An imported FIFA timeline's rows are shown by kind and team, chosen where
-  // the grouping selector otherwise is and remembered for each project; other
-  // coders' annotations always show. Called before the filtering below, and
-  // reduced to two strings, so the compiler memoizes that filtering, and the
-  // overlap detection with it, apart from the grouping.
+  // FIFA rows show by kind and team. Called before the filtering below and
+  // reduced to strings so the compiler memoizes the overlaps apart from the
+  // grouping.
   const fifaFilter = useFifaRowFilter(activeProjectId)
   const hasFifaRows = fifaFilter.view !== null
   const fifaKind = fifaFilter.view?.kind ?? null

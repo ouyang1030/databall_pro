@@ -13,7 +13,7 @@ function canPersistUIState(): boolean {
   return !new URLSearchParams(window.location.search).has('window')
 }
 
-/** Which FIFA rows the Timeline shows: a kind of row, and a team code or all. */
+/** The Timeline's FIFA row filter: a kind, and a team code or `all`. */
 export interface TimelineFifaFilter {
   kind: FifaRowKind
   team: string
@@ -44,7 +44,7 @@ interface UIState {
    *  shortcuts and the command palette act on. */
   pitchPanelCollapsed: boolean
   detailsPanelCollapsed: boolean
-  /** Each project's last FIFA row filter on the Timeline, by project id. */
+  /** Last FIFA row filter by project id. */
   timelineFifaFilters: Record<string, TimelineFifaFilter>
 
   toggleCommandPalette: () => void

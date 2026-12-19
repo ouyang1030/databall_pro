@@ -4,7 +4,7 @@ import type {
   TeamSide,
 } from '@/lib/bindings'
 
-/** The coder of the annotations a FIFA coded timeline was imported as. */
+/** The coder of imported FIFA timeline annotations. */
 export const FIFA_CODER_ID = 'FIFA'
 
 /** FIFA's phases with the ball, then without it. */
@@ -25,7 +25,7 @@ export const FIFA_PHASES_OUT_OF_POSSESSION = [
 /** The phases a FIFA phase row names after its team code. */
 const PHASES = [...FIFA_PHASES_IN_POSSESSION, ...FIFA_PHASES_OUT_OF_POSSESSION]
 
-/** A row name's team code and the rest of it, words single-spaced. */
+/** A row name's team code and the rest, single-spaced. */
 function splitRowName(rowName: string): { team: string | null; rest: string } {
   const words = (text: string) => text.split(/\s+/).filter(Boolean).join(' ')
   const name = rowName.trim()
@@ -35,7 +35,7 @@ function splitRowName(rowName: string): { team: string | null; rest: string } {
   return { team: team || null, rest: words(name.slice(split + 1)) }
 }
 
-/** A player row's team code, shirt number and name; null for other rows. */
+/** A player row's team code, shirt number and name. */
 function playerRow(
   rowName: string
 ): { team: string; number: number; name: string } | null {
@@ -46,12 +46,7 @@ function playerRow(
   return team ? { team, number: Number(number), name: name.join(' ') } : null
 }
 
-/**
- * The kind of timeline row a FIFA annotation came from, by its category, which
- * is the row's name: `<team>_<phase>` is a phase row, `<team>_<number> <name>`
- * a player row, anything else an event row. Keep in step with `classify_row`
- * in `parsers/fifa_timeline.rs`.
- */
+/** A row's kind by its name; keep in step with `classify_row` in Rust. */
 export function fifaRowKind(rowName: string): FifaRowKind {
   if (!rowName.includes('_')) return 'event'
   const { rest } = splitRowName(rowName)
@@ -60,15 +55,12 @@ export function fifaRowKind(rowName: string): FifaRowKind {
   return /^[+-]?\d+$/.test(number) && name.length > 0 ? 'player' : 'event'
 }
 
-/** A row's team code; null for a row without one, such as `KICK OFF`. */
+/** A row's team code; null without one (`KICK OFF`). */
 export function fifaRowTeam(rowName: string): string | null {
   return splitRowName(rowName).team
 }
 
-/**
- * What a row is about, without its team code: `AAA_THROW IN` is `THROW IN`, and
- * `KICK OFF`, which has none, is itself.
- */
+/** A row name without its team code: `AAA_THROW IN` is `THROW IN`. */
 export function fifaRowType(rowName: string): string {
   return splitRowName(rowName).rest
 }
@@ -82,10 +74,8 @@ const nameWords = (name: string) =>
   )
 
 /**
- * Which side each team code of the player rows plays for: the side whose
- * players share a shirt number and a name word with most of the code's rows,
- * as the import matches them (`match_players` in `parsers/fifa_timeline.rs`).
- * A code whose rows match no player, or both sides equally, has no side.
+ * Each team code's side: the side most of its player rows match by shirt
+ * number and a name word, as `match_players` in Rust; undecided codes get none.
  */
 export function fifaTeamSides(
   rowNames: string[],

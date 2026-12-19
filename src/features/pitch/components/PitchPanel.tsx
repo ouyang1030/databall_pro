@@ -217,7 +217,7 @@ export function PitchPanel() {
   const updatePreferences = useUpdatePreferences()
 
   const currentProjectId = useProjectStore(state => state.currentProject?.id)
-  // A FIFA timeline is placed on the video through this synchronization.
+  // FIFA timelines are placed through the synchronization.
   const videoSynchronized = useProjectStore(
     state => (state.currentProject?.syncOffsetMs ?? 0) !== 0
   )
@@ -336,7 +336,7 @@ export function PitchPanel() {
     } else {
       toast.error(t('pitch.import.failed'))
     }
-    // The timeline is placed through the imported events and frames.
+    // Placement needs the imported events and frames.
     if (!timeline) return
     if (outcome === 'failed') {
       toast.error(t('pitch.fifaTimeline.skipped'))

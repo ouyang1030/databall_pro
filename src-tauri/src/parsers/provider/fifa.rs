@@ -300,8 +300,8 @@ fn only_one<T>(found: Vec<(PathBuf, T)>, what: &str) -> AppResult<(PathBuf, T)> 
 
 /// Which FIFA file `path` is, reading no more than a JSON file's first line,
 /// a JSON file of at most `METADATA_MAX_BYTES`, or the head of a zip's first
-/// tracking document. A JSON file of that size can also be a coded timeline
-/// (`parsers::fifa_timeline`), which is no file of the bundle itself.
+/// tracking document. Such a JSON file can also be a coded timeline, listed
+/// but not bundled.
 fn probe(path: &Path) -> AppResult<Option<Found>> {
     let extension = path
         .extension()

@@ -1,10 +1,6 @@
-//! Importing a FIFA coded timeline as annotations; the format and the
-//! placement are in `parsers::fifa_timeline`.
-//!
-//! The import runs after the bundle's provider import, whose events, roster,
-//! frames and event latency place the timeline's times. Its annotations carry
-//! the coder `FIFA`, and one transaction replaces the project's earlier ones,
-//! so importing the bundle again replaces rather than adds.
+//! Imports a FIFA coded timeline (`parsers::fifa_timeline`) as annotations of
+//! coder `FIFA`, after the bundle's provider import, replacing the earlier
+//! ones in one transaction.
 
 use crate::commands::annotation::{
     annotation_from_row, broadcast_annotation_changed, project_database, restore_annotation_at,
@@ -49,8 +45,8 @@ pub async fn import_fifa_timeline(
     .await
 }
 
-/// Remove the annotations `remove` names and restore `restore` as they were,
-/// in one transaction: the undo and redo of a timeline import.
+/// Removes `remove` and restores `restore` in one transaction: the undo and
+/// redo of a timeline import.
 #[tauri::command]
 #[specta]
 pub async fn replace_annotations(
@@ -72,8 +68,7 @@ pub async fn replace_annotations(
                     )?;
                 }
                 for annotation in &restore {
-                    // The window holds the clip's absolute path; the row keeps
-                    // the form clip paths are stored in.
+                    // Clip paths are stored relative to the project.
                     let stored = Annotation {
                         clip_path: annotation
                             .clip_path
@@ -105,8 +100,7 @@ fn fifa_annotations(conn: &rusqlite::Connection, project_id: &str) -> AppResult<
     Ok(annotations)
 }
 
-/// The clock the player numbers the project video's frames by, and whether it
-/// comes from the frame index the player cached.
+/// The player's video clock, and whether it comes from its cached frame index.
 fn video_clock(
     project_root: &std::path::Path,
     video_path: &str,
@@ -276,10 +270,9 @@ mod tests {
         sqlite: SqliteDb,
     }
 
-    /// A project synchronized 20.01 s behind its data (off the 25 fps frame
-    /// boundaries, so frames do not hang on rounding), with an earlier `FIFA`
-    /// annotation and one of coder `user`; an active FIFA dataset of two
-    /// periods whose events trail the tracking by 1,040 ms.
+    /// A project 20.01 s behind its data (off frame boundaries) with an earlier
+    /// `FIFA` and a `user` annotation; a FIFA dataset of two periods whose
+    /// events trail the tracking by 1,040 ms.
     fn fixture() -> Fixture {
         let temp = tempdir().unwrap();
         let dir = temp.path().canonicalize().unwrap();
@@ -358,8 +351,7 @@ mod tests {
                     ],
                 )
                 .map_err(|error| AppError::Database(error.to_string()))?;
-                // The frame that shows the action, 1,040 ms before the event,
-                // which the synchronization linked the event to.
+                // The linked frame, 1,040 ms before the event.
                 let frame_id = 1_000 + ordinal as i64;
                 let period_start_ms = if period == 1 { 0 } else { 3_000_000 };
                 conn.execute(
@@ -406,8 +398,7 @@ mod tests {
         }
     }
 
-    /// The label clips of a player row: one action per event, at the event's
-    /// data time plus the timeline's clock difference, in clips of two.
+    /// One labelled clip per event, at its data time plus `CLOCK_MS`.
     fn player_clips(data_times_ms: impl Iterator<Item = i64>) -> Vec<serde_json::Value> {
         data_times_ms
             .map(|data_ms| {
@@ -493,8 +484,7 @@ mod tests {
         assert_eq!(result.replaced.len(), 1);
         assert_eq!(result.replaced[0].id, "earlier");
 
-        // The first action: event at 10 s of data time, the action it marks
-        // 1.04 s earlier, the video 20.01 s behind the data: 28.97 s, frame 724.
+        // Event at 10 s, action 1.04 s earlier, video 20.01 s behind: frame 724.
         let first = result
             .created
             .iter()
@@ -509,15 +499,14 @@ mod tests {
         );
         assert_eq!(first.qualifiers.len(), 2);
         assert_eq!(first.qualifiers[1].text, "2");
-        // The phase lost 2 s at each end: 302 s and 318 s on its clock, 30.97 s
-        // and 46.97 s of video.
+        // Trimmed by 2 s at each end: 30.97 s to 46.97 s of video.
         let phase = result
             .created
             .iter()
             .find(|annotation| annotation.label == "XA_PRESS")
             .unwrap();
         assert_eq!((phase.start_frame, phase.end_frame), (774, Some(1_174)));
-        // A phase without the ball: category OP, the phase as subcategory.
+        // Filed under OP, the phase as subcategory.
         assert_eq!(
             (phase.category.as_str(), phase.subcategory.as_deref()),
             ("OP", Some("PRESS"))
@@ -547,7 +536,7 @@ mod tests {
         assert_eq!(stored(&fixture), before);
     }
 
-    /// The variant of an error, never its message, which can name a row.
+    /// An error's variant only: its message can name a row.
     fn error_kind(error: &AppError) -> &'static str {
         match error {
             AppError::Database(_) => "database",
@@ -561,10 +550,8 @@ mod tests {
         }
     }
 
-    /// Figures of an import that name nothing: what a real delivery is
-    /// checked by (`real_delivery_check`). Each player label matched to an
-    /// event is also placed against the frame the synchronization linked that
-    /// event to, through the same video clock.
+    /// An import's figures, naming nothing (`real_delivery_check`), including
+    /// how close matched labels land to their events' linked frames.
     fn check_report(
         duck: &DuckDb,
         sqlite: &SqliteDb,
@@ -740,8 +727,7 @@ mod tests {
         lines
     }
 
-    /// The check prints figures only: no row, player, team or path of the
-    /// timeline or the project reaches its lines.
+    /// The check's lines name no row, player, team or path.
     #[test]
     fn the_check_report_names_nothing() {
         let fixture = fixture();
@@ -773,10 +759,8 @@ mod tests {
         }
     }
 
-    /// The check on a real delivery, local only: `FIFA_CHECK_PROJECT` a copy of
-    /// the project folder, `FIFA_CHECK_DELIVERY` the delivery folder,
-    /// `FIFA_CHECK_VIDEO_FPS` and `FIFA_CHECK_VIDEO_SECONDS` what the player
-    /// reports. Prints `check_report` and nothing else.
+    /// Local check of a real delivery: `FIFA_CHECK_PROJECT` (a project copy),
+    /// `FIFA_CHECK_DELIVERY`, `FIFA_CHECK_VIDEO_FPS`, `FIFA_CHECK_VIDEO_SECONDS`.
     #[test]
     #[ignore]
     fn real_delivery_check() {

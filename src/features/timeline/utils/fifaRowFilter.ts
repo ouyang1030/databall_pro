@@ -11,10 +11,7 @@ export const ALL_TEAMS = 'all'
 /** The kinds of FIFA row, in the order the Timeline offers them. */
 export const FIFA_ROW_KINDS: FifaRowKind[] = ['phase', 'event', 'player']
 
-/**
- * Whether a FIFA row shows under a kind and a team. A row without a team code,
- * such as `KICK OFF`, belongs to the match and shows for either team.
- */
+/** A row without a team code (`KICK OFF`) shows for either team. */
 export function isFifaRowShown(
   rowName: string,
   kind: FifaRowKind,
@@ -25,10 +22,7 @@ export function isFifaRowShown(
   return team === ALL_TEAMS || rowTeam === null || rowTeam === team
 }
 
-/**
- * Whether the Timeline shows an annotation: every other coder's, and a FIFA
- * one of the chosen kind and team; with no kind chosen, all.
- */
+/** Other coders' annotations always show; FIFA ones by kind and team. */
 export function isAnnotationShown(
   annotation: Annotation,
   kind: FifaRowKind | null,
@@ -46,17 +40,13 @@ export interface FifaRowFilterView {
   team: string
   /** How many rows of each kind show under `team`. */
   rows: Record<FifaRowKind, number>
-  /**
-   * The rows' team codes: home first, then away, then codes of no known side,
-   * with the name of the team on that side.
-   */
+  /** Team codes, home first, with their team's name. */
   teams: { code: string; side: TeamSide | null; name: string | null }[]
 }
 
 /**
- * The FIFA row filter to apply to `rowNames`: the stored one while it fits
- * them — a team code they hold, a kind with rows — and otherwise phases, or
- * the first kind with rows, of both teams.
+ * The stored filter while it still fits the rows, else the first kind with
+ * rows (phases first) of both teams.
  */
 export function resolveFifaRowFilter(
   rowNames: string[],

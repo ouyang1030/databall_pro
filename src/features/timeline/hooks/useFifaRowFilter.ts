@@ -12,11 +12,9 @@ import {
 } from '../utils/fifaRowFilter'
 
 /**
- * The Timeline's filter of a project's FIFA rows — the kind of row and the
- * team it shows, remembered for each project — and how to change it; `view` is
- * null for a project without FIFA annotations. A FIFA annotation's label is
- * its timeline row's name; a phase's category is IP or OP. The home and away
- * sides, and the teams' names, come from the active dataset.
+ * The Timeline's FIFA row filter, remembered per project; `view` is null
+ * without FIFA annotations. Rows are read from labels (a phase's category is
+ * IP/OP); sides and team names come from the active dataset.
  */
 export function useFifaRowFilter(projectId: string | null): {
   view: FifaRowFilterView | null

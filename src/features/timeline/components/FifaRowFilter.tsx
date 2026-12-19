@@ -12,10 +12,7 @@ interface FifaRowFilterProps {
   onChange: (change: Partial<TimelineFifaFilter>) => void
 }
 
-/**
- * The Timeline header's choice of FIFA rows: the kind of row as a segmented
- * switch, one click each, and the team, whose names can be long, as a select.
- */
+/** The Timeline header's FIFA row filter: kind (segmented) and team. */
 export function FifaRowFilter({ view, onChange }: FifaRowFilterProps) {
   const { t } = useTranslation()
   return (

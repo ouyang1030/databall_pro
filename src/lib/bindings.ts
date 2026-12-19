@@ -139,7 +139,7 @@ async loadCodeWindowLayout(projectPath: string) : Promise<Result<CodeWindowLayou
 }
 },
 /**
- * Keep the project's own layout aside before a FIFA template replaces it.
+ * Keeps the user's layout before a FIFA template replaces it.
  */
 async saveCodeWindowBackup(projectPath: string, layout: CodeWindowLayout) : Promise<Result<null, AppError>> {
     try {
@@ -225,8 +225,8 @@ async importFifaTimeline(projectPath: string, timelinePath: string, options: Fif
 }
 },
 /**
- * Remove the annotations `remove` names and restore `restore` as they were,
- * in one transaction: the undo and redo of a timeline import.
+ * Removes `remove` and restores `restore` in one transaction: the undo and
+ * redo of a timeline import.
  */
 async replaceAnnotations(projectPath: string, projectId: string, remove: string[], restore: Annotation[]) : Promise<Result<null, AppError>> {
     try {
@@ -1185,8 +1185,7 @@ export type FifaTimelineImport = { created: Annotation[];
  */
 replaced: Annotation[]; 
 /**
- * Player label times that lie within 0.2 s of an event of the same
- * player at the estimated clock difference.
+ * Player label times within 0.2 s of an event of the same player.
  */
 matchedLabels: number; playerLabels: number; matchedPlayers: number; playerRows: number; 
 /**
@@ -1198,8 +1197,7 @@ outsideVideo: number;
  */
 replacedSeparators: number; 
 /**
- * Whether frames come from the player's frame index; otherwise from the
- * frame rate.
+ * Whether frames come from the frame index rather than the frame rate.
  */
 frameIndex: boolean }
 /**
@@ -1207,7 +1205,7 @@ frameIndex: boolean }
  */
 export type FifaTimelineOptions = { kinds: FifaRowKind[]; teams: string[]; 
 /**
- * The rate the player numbers frames at when no frame index is cached.
+ * The player's frame rate, used without a cached frame index.
  */
 videoFps: number; 
 /**
@@ -1219,7 +1217,7 @@ videoDurationS: number }
  */
 export type FifaTimelineSummary = { path: string; name: string; sizeBytes: number; rowCount: number; clipCount: number; 
 /**
- * Label attributes over all clips: a lite export keeps fewer.
+ * Label attributes in all; a lite export has fewer.
  */
 attributeCount: number; 
 /**

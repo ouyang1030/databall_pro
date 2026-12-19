@@ -470,15 +470,10 @@ impl DuckDb {
         })
     }
 
-    /// What placing a FIFA timeline reads from the project's active FIFA
-    /// dataset: the roster, each player's events on the data clock, and each
-    /// period's frames with the latency `fifa_latency_v1` corrected its events
-    /// by.
-    ///
-    /// An event's data time is its period time plus its period's start on the
-    /// data clock, which every frame of the period gives as its timestamp
-    /// minus its period time. A period's latency is the median offset of its
-    /// linked events from their frames: each lies within half a frame of it.
+    /// The active FIFA dataset's roster, each player's events on the data clock
+    /// (period time plus the period's start, a frame's timestamp minus its
+    /// period time) and each period's frames with its event latency (the
+    /// median offset of its linked events).
     pub fn fifa_timeline_data(&self, project_id: &str) -> AppResult<BundleData> {
         self.with_conn(|conn| {
             let dataset_id = conn
