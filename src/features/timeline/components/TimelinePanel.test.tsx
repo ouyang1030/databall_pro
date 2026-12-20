@@ -112,7 +112,7 @@ describe('TimelinePanel', () => {
     expect(parseFloat(left)).toBeCloseTo(3.6)
   })
 
-  it('keeps the grouping header blank for category + label schemes', () => {
+  it('names the Category grouping without a switch for category + label schemes', () => {
     useCodeWindowStore.setState({
       layout: {
         version: '1.0',
@@ -138,6 +138,8 @@ describe('TimelinePanel', () => {
     render(<TimelinePanel />)
 
     expect(screen.queryByRole('combobox')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Group tracks by' })).toBeNull()
+    expect(screen.getByText('Category')).toBeInTheDocument()
     expect(screen.getByText('Phase A')).toBeInTheDocument()
   })
 
@@ -168,6 +170,7 @@ describe('TimelinePanel', () => {
     render(<TimelinePanel />)
 
     expect(screen.queryByRole('combobox')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Group tracks by' })).toBeNull()
   })
 
   it('switches only the rendered track dimension for a three-level scheme', async () => {

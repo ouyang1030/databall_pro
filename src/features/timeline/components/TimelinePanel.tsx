@@ -437,23 +437,27 @@ export function TimelinePanel() {
                   view={fifaFilter.view}
                   onChange={fifaFilter.change}
                 />
+              ) : canGroupBySubcategory ? (
+                <button
+                  type="button"
+                  className="w-full text-start text-xs font-medium text-muted-foreground truncate hover:text-foreground transition-colors cursor-pointer select-none"
+                  aria-label={t('timeline.grouping.label')}
+                  onClick={() =>
+                    handleGroupingChange(
+                      groupingMode === 'category' ? 'subcategory' : 'category'
+                    )
+                  }
+                >
+                  {groupingMode === 'category'
+                    ? t('timeline.grouping.category')
+                    : t('timeline.grouping.subcategory')}
+                </button>
               ) : (
-                canGroupBySubcategory && (
-                  <button
-                    type="button"
-                    className="w-full text-start text-xs font-medium text-muted-foreground truncate hover:text-foreground transition-colors cursor-pointer select-none"
-                    aria-label={t('timeline.grouping.label')}
-                    onClick={() =>
-                      handleGroupingChange(
-                        groupingMode === 'category' ? 'subcategory' : 'category'
-                      )
-                    }
-                  >
-                    {groupingMode === 'category'
-                      ? t('timeline.grouping.category')
-                      : t('timeline.grouping.subcategory')}
-                  </button>
-                )
+                // One level only: the header names the grouping, with nothing
+                // to switch to.
+                <span className="w-full text-start text-xs font-medium text-muted-foreground truncate select-none">
+                  {t('timeline.grouping.category')}
+                </span>
               )}
             </div>
 

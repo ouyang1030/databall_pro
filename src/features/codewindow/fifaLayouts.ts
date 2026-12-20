@@ -6,7 +6,6 @@ import type {
 } from '@/lib/bindings'
 import {
   FIFA_CODER_ID,
-  FIFA_EVENT_TYPES,
   FIFA_IN_POSSESSION,
   FIFA_OUT_OF_POSSESSION,
   FIFA_PHASES_IN_POSSESSION,
@@ -15,6 +14,11 @@ import {
   fifaRowKind,
   fifaRowType,
 } from '@/features/annotation/utils/fifaRows'
+import {
+  FIFA_EVENT_TYPES,
+  FIFA_QUALIFIERS,
+  type QualifierGroupValues,
+} from './fifaBuiltins'
 
 /** A FIFA template's `version`: this prefix and its kind. */
 const VERSION_PREFIX = 'fifa-'
@@ -52,11 +56,6 @@ export interface FifaTemplateHeaders {
   home: string
   away: string
   ungrouped: string
-}
-
-interface QualifierGroupValues {
-  group: string | null
-  values: string[]
 }
 
 const byName = (a: string, b: string) =>
@@ -123,15 +122,10 @@ function templateButton(
 const groupOrder = (a: QualifierGroupValues, b: QualifierGroupValues) =>
   a.group === null ? 1 : b.group === null ? -1 : byName(a.group, b.group)
 
-/**
- * Phases in two columns, In and Out of Possession, each beside its qualifier
- * groups (a group goes with the phase it occurs on most). Tags are filed as
- * the import files phases: possession, then the phase.
- */
-function phaseLayoutButtons(
-  phaseAnnotations: Annotation[],
-  ungrouped: string
-): CodeButton[] {
+/** Each phase's qualifier groups: a group goes with the phase it occurs on most. */
+function phaseQualifierGroups(
+  phaseAnnotations: Annotation[]
+): Map<string, QualifierGroupValues[]> {
   const occurrences = new Map<string | null, Map<string, number>>()
   const values = new Map<string | null, Set<string>>()
   for (const annotation of phaseAnnotations) {
@@ -154,7 +148,24 @@ function phaseLayoutButtons(
     groups.push({ group, values: [...(values.get(group) ?? [])].sort(byName) })
     groupsOf.set(phase, groups.sort(groupOrder))
   }
+  return groupsOf
+}
 
+/** FIFA's groups, in the order the annotations' groups take. */
+const ordered = (groups: QualifierGroupValues[]) =>
+  groups
+    .map(({ group, values }) => ({ group, values: [...values].sort(byName) }))
+    .sort(groupOrder)
+
+/**
+ * Phases in two columns, In and Out of Possession, each beside its qualifier
+ * groups. Tags are filed as the import files phases: possession, then the
+ * phase.
+ */
+function phaseLayoutButtons(
+  groupsOf: Map<string, QualifierGroupValues[]>,
+  ungrouped: string
+): CodeButton[] {
   const perRow = 5
   const headerHeight = 5
   const phaseGap = 1.2
@@ -387,7 +398,8 @@ function placeBlocks(
  * A FIFA template for one kind of row, from the project's FIFA annotations:
  * phases by possession, event types (FIFA's, and any other the annotations
  * hold), or players `home1`…`away12`, none split by team, with their qualifier
- * buttons (players: label groups only).
+ * buttons (players: label groups only). Without annotations of the kind, the
+ * qualifiers are FIFA's (`FIFA_QUALIFIERS`).
  */
 export function buildFifaLayout(
   kind: FifaRowKind,
@@ -400,7 +412,17 @@ export function buildFifaLayout(
   if (kind === 'phase')
     return {
       version: `${VERSION_PREFIX}${kind}`,
-      buttons: phaseLayoutButtons(ofKind, headers.ungrouped),
+      buttons: phaseLayoutButtons(
+        ofKind.length > 0
+          ? phaseQualifierGroups(ofKind)
+          : new Map(
+              Object.entries(FIFA_QUALIFIERS.phase).map(([phase, groups]) => [
+                phase,
+                ordered(groups),
+              ])
+            ),
+        headers.ungrouped
+      ),
     }
   const players = (side: 'home' | 'away') =>
     Array.from({ length: FIFA_PLAYERS_PER_TEAM }, (_, n) => `${side}${n + 1}`)
@@ -441,7 +463,10 @@ export function buildFifaLayout(
     maxRowHeight: 8,
     idPrefix: `fifa-${kind}-code`,
   })
-  const groups = qualifierGroups(ofKind, kind === 'player')
+  const groups =
+    ofKind.length > 0
+      ? qualifierGroups(ofKind, kind === 'player')
+      : ordered(FIFA_QUALIFIERS[kind])
   const twoColumns = groups.length > 6
   const qualifiers = groups.length
     ? placeBlocks(

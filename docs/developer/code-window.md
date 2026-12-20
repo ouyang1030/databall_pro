@@ -34,7 +34,8 @@ project's data came from:
   choice is remembered for each project (`uiStore.timelineGroupingModes`);
 - without either — no `code-window.json` or real buttons that use
   `category + label`, and no annotation with a subcategory — the Timeline
-  remains grouped by Category and leaves its grouping header blank;
+  remains grouped by Category and its header names Category, with nothing to
+  switch to;
 - when the project holds annotations of coder `FIFA` — a FIFA bundle's coded
   timeline, whose row names carry their kind and team code — the header is a
   filter of their rows instead (`useFifaRowFilter`, `FifaRowFilter`). A
@@ -255,14 +256,16 @@ below, as one undo step. In every project it also offers three templates of
 FIFA's scheme (`fifaLayouts.ts`). They are built from the project's FIFA
 annotations, read when the menu opens (the independent window holds none),
 and kept on this machine (`fifaTemplateStore`, local storage) for projects
-without them; before any FIFA import, they come without qualifiers:
+without them. Before any FIFA import, their qualifiers are FIFA's as a
+delivery's coded timelines give them (`FIFA_QUALIFIERS` in `fifaBuiltins.ts`),
+less the groups whose values name the match's players:
 
 - **FIFA phases**: the ten phases in two columns, `In Possession` and `Out of
 Possession`, each beside the qualifier groups FIFA gave it (a group goes
   with the phase it occurs on most); a phase button records the possession as
   category and the phase as subcategory and label, as the import files them;
 - **FIFA events**: each event type once: the fourteen FIFA's timelines name
-  (`FIFA_EVENT_TYPES`, taken from a delivery's timelines), and any other event
+  (`FIFA_EVENT_TYPES` in `fifaBuiltins.ts`), and any other event
   row of the project's FIFA annotations;
 - **FIFA players**: `home1` … `home12` and `away1` … `away12`.
 

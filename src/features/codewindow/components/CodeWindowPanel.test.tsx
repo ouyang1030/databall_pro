@@ -151,7 +151,7 @@ import { CodeWindowPanel } from './CodeWindowPanel'
 import userEvent from '@testing-library/user-event'
 import { commands } from '@/lib/tauri-bindings'
 import { useFifaTemplateStore } from '../stores/fifaTemplateStore'
-import { FIFA_EVENT_TYPES } from '@/features/annotation/utils/fifaRows'
+import { FIFA_EVENT_TYPES, FIFA_QUALIFIERS } from '../fifaBuiltins'
 import { useAnnotationEditing } from '@/features/annotation/hooks/useAnnotationEditing'
 import { useUIStore } from '@/shared/stores/uiStore'
 
@@ -519,7 +519,7 @@ describe('CodeWindowPanel FIFA templates', () => {
       phases.buttons.filter((b: any) => b.buttonType === 'tag')
     ).toHaveLength(10)
 
-    // Nothing kept yet: the events are FIFA's list, without qualifiers.
+    // Nothing kept yet: the events and their qualifiers are FIFA's.
     await user.click(screen.getByText('Template'))
     await user.click(await screen.findByText('codeWindow.fifa.eventTemplate'))
     await waitFor(() =>
@@ -532,8 +532,10 @@ describe('CodeWindowPanel FIFA templates', () => {
         .filter((b: any) => b.buttonType === 'tag')
         .map((b: any) => b.label)
     ).toEqual(FIFA_EVENT_TYPES)
-    expect(events.buttons.some((b: any) => b.buttonType === 'qualifier')).toBe(
-      false
+    expect(
+      events.buttons.filter((b: any) => b.buttonType === 'qualifier')
+    ).toHaveLength(
+      FIFA_QUALIFIERS.event.reduce((sum, g) => sum + g.values.length, 0)
     )
   })
 

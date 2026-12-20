@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Annotation, CodeButton, Qualifier } from '@/lib/bindings'
-import { FIFA_EVENT_TYPES } from '@/features/annotation/utils/fifaRows'
+import { FIFA_EVENT_TYPES, FIFA_QUALIFIERS } from './fifaBuiltins'
 import { buildFifaLayout, isFifaLayout } from './fifaLayouts'
 
 const headers = {
@@ -29,6 +29,18 @@ const fifa = (
 
 const labelsOf = (buttons: CodeButton[], type: string) =>
   buttons.filter(b => b.buttonType === type).map(b => b.label)
+
+/** A layout's qualifier buttons as `group: value`, in any order. */
+const qualifiersOf = (buttons: CodeButton[]) =>
+  new Set(
+    buttons
+      .filter(b => b.buttonType === 'qualifier')
+      .map(b => `${b.qualifierGroup}: ${b.label}`)
+  )
+
+/** FIFA's built-in groups as `group: value`. */
+const builtIn = (groups: { group: string | null; values: string[] }[]) =>
+  new Set(groups.flatMap(g => g.values.map(value => `${g.group}: ${value}`)))
 
 describe('FIFA Code Window templates', () => {
   const annotations = [
@@ -117,10 +129,31 @@ describe('FIFA Code Window templates', () => {
     expect(labelsOf(layout.buttons, 'qualifier')).toEqual(['Long', 'Short'])
   })
 
-  it('offers FIFA’s event types without qualifiers before any import', () => {
+  it('offers FIFA’s event types and qualifiers before any import', () => {
     const layout = buildFifaLayout('event', [], headers)
     expect(labelsOf(layout.buttons, 'tag')).toEqual(FIFA_EVENT_TYPES)
-    expect(labelsOf(layout.buttons, 'qualifier')).toEqual([])
+    expect(qualifiersOf(layout.buttons)).toEqual(builtIn(FIFA_QUALIFIERS.event))
+  })
+
+  it('files FIFA’s phase qualifiers beside their phases before any import', () => {
+    const layout = buildFifaLayout('phase', [], headers)
+    expect(labelsOf(layout.buttons, 'tag')).toHaveLength(10)
+    expect(qualifiersOf(layout.buttons)).toEqual(
+      builtIn(Object.values(FIFA_QUALIFIERS.phase).flat())
+    )
+    // A group's header sits level with its phase, as the annotations' do.
+    const press = layout.buttons.find(b => b.label === 'PRESS')!
+    const location = layout.buttons.find(b => b.label === 'PRESS - LOCATION')!
+    expect(location.y).toBe(press.y)
+    expect(location.x).toBeGreaterThan(press.x)
+  })
+
+  it('offers FIFA’s player label qualifiers before any import', () => {
+    const layout = buildFifaLayout('player', [], headers)
+    expect(labelsOf(layout.buttons, 'tag')).toHaveLength(24)
+    expect(qualifiersOf(layout.buttons)).toEqual(
+      builtIn(FIFA_QUALIFIERS.player)
+    )
   })
 
   it('offers twelve players a team and the qualifiers of their labels', () => {
@@ -168,8 +201,16 @@ describe('FIFA Code Window templates', () => {
         'Out of Possession'
       ),
     ]
-    for (const kind of ['phase', 'event', 'player'] as const) {
-      const { buttons } = buildFifaLayout(kind, [...many, ...phases], headers)
+    // FIFA's own qualifiers too, as a project without FIFA annotations has.
+    for (const [kind, source] of [
+      ['phase', [...many, ...phases]],
+      ['event', [...many, ...phases]],
+      ['player', [...many, ...phases]],
+      ['phase', []],
+      ['event', []],
+      ['player', []],
+    ] as const) {
+      const { buttons } = buildFifaLayout(kind, [...source], headers)
       for (const b of buttons) {
         expect(b.x).toBeGreaterThanOrEqual(0)
         expect(b.y).toBeGreaterThanOrEqual(0)
