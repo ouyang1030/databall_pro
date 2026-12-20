@@ -1,18 +1,21 @@
 ---
 title: 'The Timeline'
-description: 'Change annotation tags, snap frame boundaries, and inspect overlapping labels across all rows.'
+description: 'Group rows, filter FIFA rows, change annotation tags, snap frame boundaries, and inspect overlapping labels across all rows.'
 ---
 
 ## Timeline Features
 
 - **Playhead**: A red vertical line indicating the current frame position
 - **Annotation tracks**: Annotation clips are grouped by category by default.
-  For a Code Window scheme containing real Tag buttons with Category,
-  Subcategory, and Label values, use the selector above the left track list to
-  switch between Category and Subcategory rows. Text-only layout headings do
-  not enable the selector, and Category + Label schemes keep the normal
-  Category view. Switching rows does not alter the annotation label or frame
-  range.
+  The header above the left track list names the grouping. Click it to switch
+  between Category and Subcategory rows when your scheme has subcategories:
+  when the Code Window has tag buttons with a Category and a Subcategory, or
+  when annotations of the project already have a subcategory, for example
+  after loading a layout with one level only. Each project remembers its
+  choice. With one level only, the header shows **Category** and does not
+  switch. Switching rows does not alter the annotation label or frame range.
+  A project with an imported FIFA timeline shows [FIFA's filter](#fifa-rows)
+  there instead.
 - **Ruler**: Frame number/time scale display
 - **Zoom**: Adjust the timeline zoom level
 - **Gap layer**: Displays gaps in tracking data (yellow markers)
@@ -28,6 +31,34 @@ The clip names are hidden in this screenshot:
 - Click on the timeline to jump to a specific frame
 - Drag annotation clips to adjust their time range
 - Click an annotation clip to select it and view it in the Details Panel
+
+## FIFA rows
+
+When the project holds an imported
+[FIFA timeline](/DataballPro/tracking/importing/), the header above the track
+list filters FIFA's rows:
+
+- **Phases**, **Events** or **Players** shows one kind of FIFA row at a time. A
+  kind without rows is greyed out.
+- The team list shows one team's rows, by the team names of the tracking data,
+  or **Both teams**. A row without a team code, such as a kick-off, shows for
+  either team.
+
+Each project remembers the choice. Your own annotations always show, by
+category, in rows before FIFA's. FIFA's phases have a row each, in FIFA's
+order: the five with the ball (BUILD UP, PROGRESSION, FINAL THIRD, COUNTER
+ATTACK, ATTACKING TRANSITION), then the five without (PRESS, BLOCK, COUNTER
+PRESS, DEFENSIVE TRANSITION, RECOVERY). With both teams shown, a FIFA clip takes
+its team's colour, red for home and blue for away, as on the Pitch.
+
+### Why one team's phases overlap
+
+One team's phases can overlap across rows, because FIFA codes them that way.
+After losing the ball, a team is often in DEFENSIVE TRANSITION and COUNTER
+PRESS at once, and one phase can hand over to the next over a few seconds, for
+example from PROGRESSION to FINAL THIRD. FIFA also leaves two seconds before
+and after each phase, which the import takes off; the overlaps that remain are
+FIFA's coding and are kept as delivered. **Overlap detection** finds them.
 
 ## Snap an edge to the playhead
 

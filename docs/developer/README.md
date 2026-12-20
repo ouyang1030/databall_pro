@@ -24,15 +24,15 @@ Technical documentation for building and extending Databallpro — a Tauri-based
 
 ## Feature Systems
 
-| Document                                      | Description                                                                  |
-| --------------------------------------------- | ---------------------------------------------------------------------------- |
-| [Code Window](./code-window.md)               | Annotation buttons, timeline tag replacement, placement and closing          |
-| [Export System](./export-system.md)           | Fused data export, annotations-only export, CSV/JSON                         |
-| [Telestration VFX](./telestration-vfx.md)     | Effect system: tool descriptors, drawers, follow, schema                     |
-| [Telestration Holds](./telestration-holds.md) | Freeze-frame inserts: two-clock model, hold-aware export                     |
-| [FFmpeg Runtime](./ffmpeg-runtime.md)         | Runtime ownership, capabilities, encoder fallback                            |
-| [Tracking Data](./tracking-data.md)           | Provider import, Pitch projection/labels, sync, DuckDB                       |
-| [Provider Bundles](./provider-bundles.md)     | F24/F7 + TRACAB, Match XML + TGV and FIFA EFI side by side: import to export |
+| Document                                      | Description                                                                                                                    |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| [Code Window](./code-window.md)               | Annotation and qualifier buttons, linked codes, templates (FIFA), timeline grouping and tag replacement, placement and closing |
+| [Export System](./export-system.md)           | Fused data export, annotations-only export, CSV/JSON                                                                           |
+| [Telestration VFX](./telestration-vfx.md)     | Effect system: tool descriptors, drawers, follow, schema                                                                       |
+| [Telestration Holds](./telestration-holds.md) | Freeze-frame inserts: two-clock model, hold-aware export                                                                       |
+| [FFmpeg Runtime](./ffmpeg-runtime.md)         | Runtime ownership, capabilities, encoder fallback                                                                              |
+| [Tracking Data](./tracking-data.md)           | Provider import, Pitch projection/labels, sync, DuckDB                                                                         |
+| [Provider Bundles](./provider-bundles.md)     | F24/F7 + TRACAB, Match XML + TGV and FIFA EFI side by side: import to export                                                   |
 
 ## UI & UX
 

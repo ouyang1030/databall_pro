@@ -9,11 +9,12 @@ description: 'Unterstützte Anbieter-Datenpakete, der Importablauf und wie die T
 
 Der Importer akzeptiert folgende Anbieter-Datensätze:
 
-| Datensatz            | Gemeinsam auswählen                                                             | Tracking-Frequenz   |
-| -------------------- | ------------------------------------------------------------------------------- | ------------------- |
-| Canonical CSV        | Eine aufbereitete `.csv`                                                        | Aus der CSV gelesen |
-| Opta F24/F7 + TRACAB | F24-Ereignis-XML, F7-Kader-XML, TRACAB-Metadaten-XML und TRACAB-`.dat`-Tracking | 25 Hz               |
-| Opta Match XML + TGV | Match-XML und die zugehörige TGV-`.txt`-Trackingdatei                           | 10 Hz oder 25 Hz    |
+| Datensatz            | Gemeinsam auswählen                                                                                                              | Tracking-Frequenz   |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
+| Canonical CSV        | Eine aufbereitete `.csv`                                                                                                         | Aus der CSV gelesen |
+| Opta F24/F7 + TRACAB | F24-Ereignis-XML, F7-Kader-XML, TRACAB-Metadaten-XML und TRACAB-`.dat`-Tracking                                                  | 25 Hz               |
+| Opta Match XML + TGV | Match-XML und die zugehörige TGV-`.txt`-Trackingdatei                                                                            | 10 Hz oder 25 Hz    |
+| FIFA EFI             | Die Ereignisdatei, die Metadatendatei und das Zip der Tracking-Dokumente, oder der Lieferordner, der sie in Unterordnern enthält | 50 Hz               |
 
 So importierst du:
 
@@ -28,6 +29,51 @@ Bei Match XML + TGV wird die Frequenz aus den Tracking-Zeitstempeln gemessen und
 Sind bereits Tracking-Daten geladen, fragt Pitch vor dem Ersetzen nach Bestätigung. Verhindern Vorprüfung, Validierung, Import oder ein Abbruch die Aktivierung, bleibt der bestehende Anbieter-Datensatz weiterhin verfügbar. Video-KI-Tracking und Telestration-Effekte werden nicht ersetzt. Prüfe nach der Aktivierung den Sync-Offset, falls das neue Anbieterpaket eine andere Zeitbasis verwendet.
 
 Ist dieselbe canonical CSV (identifiziert per SHA-256-Hash) bereits geladen und bestehen die gespeicherten Daten die Integritätsprüfung, wird der erneute Import übersprungen, um doppelte Arbeit zu vermeiden.
+
+## FIFA-Kodierzeitleisten
+
+Eine FIFA-Lieferung kann auch die Zeitleisten enthalten, mit denen die FIFA das
+Spielvideo kodiert hat: Spielphasen, Spieleraktionen und Ereignisse mit ihren
+Labels. Findet der Importdialog sie, wählst du im Abschnitt **FIFA-Zeitleiste →
+Annotationen**:
+
+- die Zeitleiste: Die FIFA liefert eine vollständige und eine reduzierte, die
+  sich nur darin unterscheiden, wie viele Label-Attribute sie behalten; die mit
+  den meisten ist vorausgewählt;
+- die **Zeilen**: **Phasen**, **Spieleraktionen** und **Ereignisse**. Zeilen ohne
+  Teamkürzel, etwa Anstöße, folgen den Ereignissen;
+- die **Teams**.
+
+Die Zeitleiste wird nach den Tracking-Daten importiert, als Annotationen des
+Codierers `FIFA`:
+
+- jede Zeile behält ihren Namen, etwa `AAA_BUILD UP`, und eine Phase wird unter
+  In Possession oder Out of Possession abgelegt;
+- die Labels der FIFA und ihre Attribute werden zu
+  [Zusatzmerkmalen](/DataballPro/de/annotation/annotating/);
+- jeder Moment, den die FIFA in einer Spieler- oder Ereigniszeile gelabelt hat,
+  wird eine Punktannotation;
+- die FIFA lässt vor und nach jeder Phase zwei Sekunden Puffer, und der Import
+  entfernt sie.
+
+Die Zeiten der FIFA folgen der Uhr des Videos, das die FIFA kodiert hat, und
+das muss nicht dein Video sein. Der Import platziert sie über die Daten: Er
+ordnet die Spielerlabels den Ereignissen der Spieler zu und folgt dann deiner
+Video-Synchronisierung. Importiere also zuerst die Tracking-Daten und
+[richte das Video aus](/DataballPro/de/tracking/importing/); bis dahin wählt der
+Dialog **Nicht importieren** vor und sagt warum. Lege das Paket danach erneut
+ab, um die Zeitleiste zu importieren. Die Annotationen folgen einer späteren
+Änderung der Synchronisierung nicht: Importiere das Paket erneut, um sie neu zu
+platzieren.
+
+Eine Meldung nennt dann, wie viele Annotationen importiert wurden, wie viele
+Spielerlabels zu einem Ereignis passten und wie viele Momente außerhalb des
+Videos lagen. Passen weniger als 90 % der Spielerlabels zu einem Ereignis, wird
+der Import abgelehnt. Ein erneuter Import ersetzt die früheren
+FIFA-Annotationen und lässt die aller anderen Codierer unberührt; ein einziges
+Rückgängig entfernt den Import. In der
+[Zeitleiste](/DataballPro/de/annotation/timeline/) erscheinen die FIFA-Zeilen
+nach Art und Team.
 
 ## Datennormalisierung
 

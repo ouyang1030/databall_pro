@@ -1,6 +1,6 @@
 ---
 title: 'Das Code Window'
-description: 'Annotationen und Tags ändern, Layouts bearbeiten und die Einbettung des Code-Fensters speichern.'
+description: 'Annotationen und Tags ändern, Zusatzmerkmale vergeben, Layouts bearbeiten und Vorlagen laden, und die Einbettung des Code-Fensters speichern.'
 ---
 
 <!-- TODO(screenshot): Code Window in Edit mode with buttons being arranged -->
@@ -40,10 +40,14 @@ Tag-Änderung wird die ungespeicherte Auswahl verworfen.
 Dient zum Erstellen und Konfigurieren von Schaltflächenlayouts:
 
 - **Schaltfläche hinzufügen**: Klicke in der Symbolleiste auf `Add`, um eine neue Schaltfläche zu erstellen
-- **Vorlage laden**: Klicke auf `Template`, um ein Standardlayout zu laden. Es stehen zwei Standardlayouts zur Verfügung:
-  - **Tactical Phase Layout**: Ein strukturiertes dreistufiges Fußball-Layout, das zentrale Spielphasen auf Unterphasen und detaillierte Optionen abbildet (z. B. Build up, Progression, Creation, Counterpressing, Low Block, Mid Block, High Block usw.).
-  - **Event Template**: Ein flaches Layout mit Fokus auf allgemeine Spielereignisse (z. B. Pass, Shot, Dribble, Tackle) mit vordefinierten Tastenkürzeln (früher „Classic Layout“).
+- **Zusatzmerkmal hinzufügen**: Klicke auf **Zusatzmerkmal hinzufügen**, siehe
+  „Zusatzmerkmal-Schaltflächen“ unten
+- **Vorlage laden**: Klicke auf `Template` (Vorlage), um das Layout durch ein fertiges zu ersetzen:
+  - **Taktische Phasen-Layout**: ein dreistufiges Fußball-Layout von der Kernphase über die Unterphase bis zur Formation (z. B. Build up, Progression, Counterpressing, Low Block, Mid Block, High Block).
+  - **Ereignisvorlage**: allgemeine Spielereignisse (z. B. Short Pass, Dribble, Tackle, Corner Kick) mit vordefinierten Tastenkürzeln, jedes einer Phase als Kategorie und Unterkategorie zugeordnet.
+  - **FIFA-Phasen**, **FIFA-Ereignisse** und **FIFA-Spieler**: das Kodierschema der FIFA mit seinen Zusatzmerkmalen, siehe „FIFA-Vorlagen“ unten.
 - **Schaltflächeneigenschaften bearbeiten**: Wähle eine Schaltfläche aus, um sie im Eigenschaftenbereich zu bearbeiten:
+  - **Schaltflächentyp**: **Tag** zeichnet eine Annotation auf, **Textüberschrift** ist eine Überschrift, **Zusatzmerkmal** fügt einer Annotation ein Zusatzmerkmal hinzu
   - **Label**: Anzeigetext (entspricht auch dem `label` der Annotation)
   - **Category**: Klassifikation (entspricht der `category` der Annotation, z. B. „Attack“, „Defense“)
   - **Subcategory**: Unterklassifikation (optional)
@@ -90,6 +94,92 @@ Zeitleistenzeilen. Eine Tag-Änderung aktualisiert den Pfad in der Liste, ohne
 den Überlappungsbereich zu ändern. Einschränkungen beim Ersetzen und das
 Auswählen verdeckter Labels erläutert der
 [Zeitleisten-Leitfaden](/DataballPro/de/annotation/timeline/).
+
+## Zusatzmerkmal-Schaltflächen
+
+Ein Zusatzmerkmal beschreibt eine Annotation genauer, etwa ihr Ergebnis, den
+beteiligten Spieler oder die Zone, ohne ihren Tag zu ändern. Eine Annotation
+kann beliebig viele Zusatzmerkmale tragen, jedes ein Text mit optionaler Gruppe,
+etwa `Ergebnis: Gewonnen`.
+
+Klicke im Bearbeitungsmodus auf **Zusatzmerkmal hinzufügen** oder setze den
+**Schaltflächentyp** einer Schaltfläche auf **Zusatzmerkmal**. Ihr Label ist der
+Text des Zusatzmerkmals, **Gruppe** nennt seine Gruppe, falls es eine hat. Setze
+**Einfachauswahl in dieser Gruppe**, wenn eine Annotation nur einen Wert der
+Gruppe behalten soll: Ein neuer Wert ersetzt dann den alten. Das ist eine
+Einstellung der Gruppe und gilt für alle ihre Schaltflächen.
+
+Im Verwendungsmodus wirkt eine Zusatzmerkmal-Schaltfläche auf die erste
+vorhandene dieser Annotationen:
+
+1. die gerade aufgezeichnete Annotation;
+2. die in der Zeitleiste ausgewählte Annotation;
+3. die zuletzt mit einer Tag-Schaltfläche aufgezeichnete Annotation.
+
+Ein Druck auf die Schaltfläche oder ihr Tastenkürzel fügt das Zusatzmerkmal
+hinzu, ein weiterer entfernt es. Die Schaltfläche ist hervorgehoben, solange
+diese Annotation ihr Zusatzmerkmal hat. Gibt es keine solche Annotation, ändert
+sich nichts, und eine Meldung sagt es. Zusatzmerkmal-Schaltflächen starten oder
+beenden nie eine Aufzeichnung und wirken weder im Bearbeitungsmodus noch während
+einer Tag-Änderung. Jede Änderung lässt sich rückgängig machen.
+
+### Zusatzmerkmale nur bei bestimmten Codes zeigen
+
+Eine Zusatzmerkmal-Schaltfläche und die Textüberschrift, die ihre Gruppe
+benennt, können nur bei bestimmten Codes erscheinen. Wähle sie im
+Bearbeitungsmodus aus und füge unter **Nur bei diesen Codes zeigen** Codes hinzu:
+Wähle einen Code des Layouts aus der Liste oder tippe einen ein und drücke Enter.
+Ein Klick auf × entfernt einen Code; ist die Liste leer, erscheint die
+Schaltfläche immer. Mehrere ausgewählte Schaltflächen änderst du zusammen in
+einem Rückgängig-Schritt.
+
+- Im Verwendungsmodus erscheint die Schaltfläche nur, solange die Annotation,
+  auf die sie wirkt, einen dieser Codes als Kategorie, Unterkategorie oder Label
+  hat. Solange sie verborgen ist, bewirkt ihr Tastenkürzel nichts.
+- Im Bearbeitungsmodus wählst du eine Tag-Schaltfläche aus, um die für sie
+  gezeigten Zusatzmerkmal-Schaltflächen zu sehen und zu bearbeiten.
+- Der Detailbereich bietet der ausgewählten Annotation nur die
+  Zusatzmerkmal-Schaltflächen an, die für sie erscheinen.
+
+Verknüpfe zum Beispiel die `GOALSCORER`-Schaltflächen und ihre Überschrift mit
+`GOAL`: Sie erscheinen, während du ein Tor aufzeichnest oder auswählst, und
+überlassen den Platz sonst anderen Gruppen.
+
+## FIFA-Vorlagen
+
+`Template` (Vorlage) bietet in jedem Projekt drei Vorlagen des FIFA-Kodierschemas.
+Die erste, die du lädst, legt dein eigenes Layout beiseite; **Mein Layout
+wiederherstellen** im selben Menü holt es zurück.
+
+- **FIFA-Phasen**: die zehn Phasen in zwei Spalten, In Possession und Out of
+  Possession, jede neben ihren Zusatzmerkmalen. Eine Phasen-Schaltfläche
+  zeichnet den Ballbesitz als Kategorie und die Phase als Unterkategorie auf,
+  wie eine importierte FIFA-Zeitleiste.
+- **FIFA-Ereignisse**: die Ereignisarten der FIFA, etwa THROW IN, CORNER oder
+  GOAL. Die Zusatzmerkmale eines Ereignisses erscheinen nur bei ihm: Zeichne ein
+  Tor auf oder wähle eines aus, um `GOALSCORER` und die anderen Gruppen eines
+  Tores zu sehen.
+- **FIFA-Spieler**: die eingesetzten Spieler des Spiels, nach Rückennummer unter
+  dem Namen ihres Teams. Eine Spieler-Schaltfläche zeichnet das Team als
+  Kategorie und Nummer und Namen als Unterkategorie auf. Die
+  Zusatzmerkmal-Gruppen der Torhüter erscheinen nur bei den Torhütern.
+
+Die Spieler stammen aus den Tracking-Daten des Projekts: Wer Tracking-Daten hat,
+hat gespielt. Die Ereignisgruppen, die einen Spieler nennen, etwa `GOALSCORER`,
+führen dieselben Spieler auf, jedes Team in eigenen Zeilen. Ohne Tracking-Daten
+hat die Spielervorlage stattdessen die Plätze `home1` bis `away12`, und die
+Ereignisgruppen, die einen Spieler nennen, fehlen.
+
+Enthält das Projekt eine importierte
+[FIFA-Zeitleiste](/DataballPro/de/tracking/importing/), nehmen die Vorlagen
+ihre Ereignisse und Zusatzmerkmale aus ihr und behalten die FIFA-Schreibweise
+der Spielernamen; sonst verwenden sie das Schema der FIFA selbst. Eine geladene
+Vorlage ist eine Kopie des Layouts: Lade sie nach dem Import einer anderen
+Zeitleiste oder anderer Tracking-Daten erneut.
+
+Die FIFA erfasst Pässe in den Spielerzeilen statt als Ereignisse: Ein Pass ist
+eine Spieleraktion mit dem Zusatzmerkmal `DISTRIBUTION - TYPE: Pass`. Deshalb hat
+die Ereignisvorlage keine PASS-Schaltfläche.
 
 ## Tastatursteuerung im Code Window
 

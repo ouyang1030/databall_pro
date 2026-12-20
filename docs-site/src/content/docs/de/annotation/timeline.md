@@ -1,19 +1,22 @@
 ---
 title: 'Die Zeitleiste'
-description: 'Tags ändern, Bildgrenzen am Playhead einrasten und überlappende Labels in allen Zeilen prüfen.'
+description: 'Zeilen gruppieren, FIFA-Zeilen filtern, Tags ändern, Bildgrenzen am Playhead einrasten und überlappende Labels in allen Zeilen prüfen.'
 ---
 
 ## Funktionen der Zeitleiste
 
 - **Playhead**: Eine rote vertikale Linie, die die aktuelle Bildposition anzeigt
-- **Annotationsspuren**: Annotationsclips werden standardmäßig nach Category gruppiert.
-  Für ein Code-Window-Schema mit echten Tag-Schaltflächen, die Category-,
-  Subcategory- und Label-Werte besitzen, kann über den Umschalter oberhalb der
-  linken Spurliste zwischen Category- und Subcategory-Zeilen gewechselt werden.
-  Reine Text-Layout-Überschriften aktivieren diesen Umschalter nicht, und
-  Category + Label-Schemata behalten die normale Category-Ansicht bei. Das
-  Wechseln der Zeilenansicht ändert weder das Annotationslabel noch den
-  Bildbereich.
+- **Annotationsspuren**: Annotationsclips werden standardmäßig nach Kategorie
+  gruppiert. Die Überschrift über der linken Spurliste nennt die Gruppierung.
+  Ein Klick wechselt zwischen Kategorie- und Unterkategorie-Zeilen, wenn dein
+  Schema Unterkategorien hat: wenn das Code-Fenster Tag-Schaltflächen mit
+  Kategorie und Unterkategorie hat oder Annotationen des Projekts schon eine
+  Unterkategorie haben, etwa nachdem ein Layout mit nur einer Ebene geladen
+  wurde. Jedes Projekt merkt sich seine Wahl. Mit nur einer Ebene zeigt die
+  Überschrift **Kategorie** und wechselt nicht. Das Wechseln der Zeilenansicht
+  ändert weder das Annotationslabel noch den Bildbereich. Ein Projekt mit einer
+  importierten FIFA-Zeitleiste zeigt dort stattdessen den FIFA-Filter (siehe
+  „FIFA-Zeilen“ unten).
 - **Lineal**: Anzeige der Bildnummer-/Zeitskala
 - **Zoom**: Anpassung der Zoomstufe der Zeitleiste
 - **Lückenebene**: Zeigt Lücken in den Tracking-Daten an (gelbe Markierungen)
@@ -29,6 +32,36 @@ Die Clip-Namen sind in diesem Screenshot ausgeblendet:
 - Klick auf die Zeitleiste, um zu einem bestimmten Bild zu springen
 - Annotationsclips per Drag & Drop ziehen, um ihren Zeitbereich anzupassen
 - Klick auf einen Annotationsclip, um ihn auszuwählen und im Details Panel anzuzeigen
+
+## FIFA-Zeilen
+
+Enthält das Projekt eine importierte
+[FIFA-Zeitleiste](/DataballPro/de/tracking/importing/), filtert die Überschrift
+über der Spurliste die FIFA-Zeilen:
+
+- **Phasen**, **Ereignisse** oder **Spieler** zeigt jeweils eine Art von
+  FIFA-Zeilen. Eine Art ohne Zeilen ist ausgegraut.
+- Die Teamliste zeigt die Zeilen eines Teams, benannt nach den Teams der
+  Tracking-Daten, oder **Beide Teams**. Eine Zeile ohne Teamkürzel, etwa ein
+  Anstoß, erscheint bei beiden Teams.
+
+Jedes Projekt merkt sich die Wahl. Deine eigenen Annotationen erscheinen immer,
+nach Kategorie, in Zeilen vor denen der FIFA. Die Phasen der FIFA haben je eine
+Zeile in der Reihenfolge der FIFA: zuerst die fünf mit Ball (BUILD UP,
+PROGRESSION, FINAL THIRD, COUNTER ATTACK, ATTACKING TRANSITION), dann die fünf
+ohne Ball (PRESS, BLOCK, COUNTER PRESS, DEFENSIVE TRANSITION, RECOVERY). Werden
+beide Teams gezeigt, nimmt ein FIFA-Clip die Farbe seines Teams an, Rot für Heim
+und Blau für Auswärts, wie auf dem Spielfeld.
+
+### Warum sich die Phasen eines Teams überlappen
+
+Die Phasen eines Teams können sich über Zeilen hinweg überlappen, weil die FIFA
+sie so kodiert. Nach einem Ballverlust ist ein Team oft zugleich in DEFENSIVE
+TRANSITION und COUNTER PRESS, und eine Phase kann über einige Sekunden in die
+nächste übergehen, etwa von PROGRESSION zu FINAL THIRD. Außerdem lässt die FIFA
+vor und nach jeder Phase zwei Sekunden Puffer, die der Import entfernt; die
+verbleibenden Überlappungen sind die Kodierung der FIFA und bleiben wie
+geliefert. Die **Überlappungserkennung** findet sie.
 
 ## Eine Kante am Playhead einrasten lassen
 

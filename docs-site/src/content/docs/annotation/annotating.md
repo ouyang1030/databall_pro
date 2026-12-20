@@ -24,7 +24,7 @@ Each annotation contains:
 | Coder ID       | Coder identifier                                     |
 | Scheme Version | Coding scheme version                                |
 | Notes          | Notes (optional)                                     |
-| Tags           | Tag list (optional)                                  |
+| Qualifiers     | Qualifiers, each a text with an optional group       |
 
 ## Annotation Workflow
 
@@ -40,6 +40,19 @@ In the Details Panel you can:
 - Edit notes
 - Delete annotations
 - Generate video clips
+
+### Qualifiers
+
+The Details panel lists the selected annotation's qualifiers, one line per
+group, qualifiers without a group last. Click × on one to remove it. The Code
+Window's qualifier buttons the annotation does not have yet appear in their
+group's line as dashed chips: click one to add it, as its button would. A
+single-choice group is marked **single**. **Add** opens a form for any other
+qualifier: type its text and, if it has one, its group, which stays filled in
+for the next one. Each change is one undo step. To add qualifiers while coding,
+use [qualifier buttons](/DataballPro/annotation/code-window/).
+
+### Tags, timing and frames
 
 To change a completed annotation's category, subcategory or label, select it in
 the timeline and use **Change tag**, then choose a Code Window tag. The timeline

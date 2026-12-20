@@ -1,6 +1,6 @@
 ---
 title: 'The Code Window'
-description: 'Annotate and change tags, edit layouts, and remember Code Window placement.'
+description: 'Annotate and change tags, add qualifiers, edit layouts and load templates, and remember Code Window placement.'
 ---
 
 <!-- TODO(screenshot): Code Window in Edit mode with buttons being arranged -->
@@ -37,10 +37,20 @@ Closing during a tag change cancels the unsaved choice.
 Used to create and configure button layouts:
 
 - **Add button**: Click `Add` in the toolbar to create a new button
-- **Load template**: Click `Template` to load a default layout. Two default layouts are available:
-  - **Tactical Phase Layout**: A structured 3-level football layout mapping core match phases to subphases and detailed choices (e.g. Build up, Progression, Creation, Counterpressing, Low Block, Mid Block, High Block, etc.).
-  - **Event Template**: A flat layout focusing on general match events (e.g. Pass, Shot, Dribble, Tackle) with predefined shortcuts (formerly "Classic Layout").
+- **Add qualifier**: Click `Add Qualifier` to create a
+  [qualifier button](#qualifier-buttons)
+- **Load template**: Click `Template` to replace the layout with a ready-made one:
+  - **Tactical Phases Layout**: a three-level football layout, from core phase
+    to subphase to formation (e.g. Build up, Progression, Counterpressing, Low
+    Block, Mid Block, High Block).
+  - **Event Template**: general match events (e.g. Short Pass, Dribble, Tackle,
+    Corner Kick) with predefined shortcuts, each filed under a phase as
+    category and subcategory.
+  - **FIFA phases**, **FIFA events** and **FIFA players**: FIFA's coding
+    scheme with its qualifiers. See [FIFA templates](#fifa-templates).
 - **Edit button properties**: Select a button to modify in the properties panel:
+  - **Button Type**: **Tag** records an annotation, **Text Header** is a
+    heading, **Qualifier** adds a qualifier to an annotation
   - **Label**: Display text (also the annotation `label`)
   - **Category**: Classification (maps to annotation `category`, e.g., "Attack", "Defense")
   - **Subcategory**: Sub-classification (optional)
@@ -86,6 +96,85 @@ timeline rows. Changing a tag updates its path in the overlap list without
 changing the overlap interval. See the
 [Timeline guide](/DataballPro/annotation/timeline/) for replacement restrictions,
 overlap inspection and selecting a label hidden behind another clip.
+
+## Qualifier buttons
+
+A qualifier describes an annotation further, such as its outcome, the player
+involved or the area, without changing its tag. An annotation can carry any
+number of qualifiers, each a text with an optional group, such as
+`Outcome: Won`.
+
+Click **Add Qualifier** in Edit mode, or set a button's **Button Type** to
+**Qualifier**. Its label is the qualifier's text, and **Group** names its group
+if it has one. Tick **Single choice in this group** when an annotation should
+keep one value of the group: a new value then replaces the old one. This is a
+setting of the group, so it applies to all of its buttons.
+
+In Use mode, a qualifier button acts on the first of these:
+
+1. the annotation being recorded;
+2. the annotation selected on the timeline;
+3. the annotation you last recorded with a tag button.
+
+Pressing the button or its shortcut adds the qualifier, and pressing it again
+removes it. The button is highlighted while that annotation has its qualifier.
+With no annotation to act on, nothing changes and a message says so. Qualifier
+buttons never start or end a recording, and do nothing in Edit mode or while
+you change a tag. Every change can be undone.
+
+### Show qualifiers only for some codes
+
+A qualifier button, or the text header naming its group, can show only for
+some codes. Select it in Edit mode and add codes under **Show only for codes**:
+pick one of the layout's codes from the list or type one, then press Enter.
+Click × on a code to remove it. Leave the list empty to show the button always.
+Select several buttons to change them together in one undo step.
+
+- In Use mode, the button shows only while the annotation it would act on has
+  one of these codes as its category, subcategory or label. While it is
+  hidden, its shortcut does nothing.
+- In Edit mode, select a tag button to see the qualifier buttons shown for it,
+  and edit them.
+- The Details panel offers the selected annotation only the qualifier buttons
+  shown for it.
+
+For example, link the `GOALSCORER` buttons and their header to `GOAL`: they
+appear while you record or select a goal, and leave the space to other groups
+the rest of the time.
+
+## FIFA templates
+
+**Template** offers three templates of FIFA's coding scheme in every project.
+The first one you load sets your own layout aside, and **Restore my layout** in
+the same menu brings it back.
+
+- **FIFA phases**: the ten phases in two columns, In Possession and Out of
+  Possession, each beside its qualifiers. A phase button records the
+  possession as category and the phase as subcategory, as an imported FIFA
+  timeline does.
+- **FIFA events**: FIFA's event types, such as THROW IN, CORNER or GOAL. Each
+  event's qualifiers show only for it: record or select a goal to see
+  `GOALSCORER` and the other groups of a goal.
+- **FIFA players**: the match's players who appeared, by shirt number under
+  their team's name. A player button records the team as category and the
+  number and name as subcategory. The goalkeepers' qualifier groups show only
+  for the goalkeepers.
+
+The players come from the project's tracking data: everyone with tracking
+samples played. The event groups that name a player, such as `GOALSCORER`,
+list the same players, each team on rows of its own. Without tracking data, the
+players template has the places `home1` to `away12` instead, and the event
+groups naming a player are left out.
+
+When the project holds an imported
+[FIFA timeline](/DataballPro/tracking/importing/), the templates take their
+events and qualifiers from it, keeping FIFA's spelling of player names;
+otherwise they use FIFA's own scheme. A loaded template is a copy of the
+layout: load it again after importing another timeline or other tracking data.
+
+FIFA codes passes on the player rows rather than as events: a pass is a player
+action with the qualifier `DISTRIBUTION - TYPE: Pass`. That is why the events
+template has no PASS button.
 
 ## Code Window Keyboard Controls
 

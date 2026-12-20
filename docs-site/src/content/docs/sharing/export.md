@@ -33,12 +33,20 @@ Merges tracking data and annotation data into a single file. Each row represents
 | {Player}\_X, {Player}\_Y            | Player coordinates                                |
 | {Attribute}                         | Custom attributes                                 |
 | Category, Subcategory, Label, Notes | Annotations active at this frame                  |
+| Qualifier\_{Group}, Qualifier       | Their qualifiers (see below)                      |
 
 **Annotation matching logic:**
 
 1. Convert the tracking frame's timestamp to a video frame number using the sync formula
 2. Check which annotations' `[startFrame, endFrame]` range includes that video frame number
 3. Output the matching annotation information
+
+**Qualifier columns** come last, in this export and in Annotations Only: one
+`Qualifier_{Group}` column for each group used in the project, in order of
+group name, then `Qualifier` for qualifiers without a group. A project without
+qualifiers has none. Like the other annotation columns, a cell holds one part
+per annotation active on the frame, separated by `; `; each part lists that
+annotation's qualifiers of the group, separated by `|`.
 
 If some annotations lie outside the time covered by the tracking data, they
 cannot be attached to any row. The export still completes and tells you how

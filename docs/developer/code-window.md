@@ -52,9 +52,11 @@ project's data came from:
   Other coders' annotations always show, grouped by Category, in rows before
   FIFA's (`fifaTrackGroups`). FIFA phases are grouped by their subcategory, the
   phase (`isFifaPhase`), in FIFA's order — the five with the ball, then the
-  five without — and FIFA's other rows by Category. While both teams show, a FIFA clip takes its team's color, home
-  red and away blue as on the Pitch (`fifaTeamColor`), where the roster places
-  its team code.
+  five without — and FIFA's other rows by Category. While both teams show, a
+  FIFA clip takes its team's color, home red and away blue as on the Pitch
+  (`fifaTeamColor`), where the roster places its team code. A team's phases can
+  overlap across rows as FIFA coded them (see
+  [provider-bundles.md](./provider-bundles.md#fifa-coded-timelines)).
 
 Annotations coded with a FIFA template carry no team code, so the Timeline
 treats them as any other coder's: in a project of other data they follow the
@@ -63,8 +65,7 @@ Category/Subcategory grouping of a three-level scheme.
 Rows are otherwise ordered by name, numbers within a name by value (`AAA_2 …`
 before `AAA_10 …`).
 
-Changing the grouping selector only moves existing clips between displayed
-rows. Clip labels, start/end frames, annotation records, and the Code Window
+Switching the grouping only moves existing clips between displayed rows. Clip labels, start/end frames, annotation records, and the Code Window
 layout are unchanged. In Category mode, a clip tooltip shows its subcategory
 and frame range; in Subcategory mode it shows its category and frame range.
 The label remains visible inside the clip and is not repeated in the tooltip.

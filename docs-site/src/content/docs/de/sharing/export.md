@@ -30,6 +30,15 @@ Führt Tracking-Daten und Annotationsdaten in einer einzigen Datei zusammen. Jed
 | {Player}\_X, {Player}\_Y            | Spielerkoordinaten                                                |
 | {Attribute}                         | Benutzerdefinierte Attribute                                      |
 | Category, Subcategory, Label, Notes | Für dieses Bild aktive Annotationen                               |
+| Qualifier\_{Gruppe}, Qualifier      | Ihre Zusatzmerkmale (siehe unten)                                 |
+
+**Zusatzmerkmal-Spalten** stehen am Ende, hier und bei „Nur Annotationen“: eine
+Spalte `Qualifier_{Gruppe}` je im Projekt verwendeter Gruppe, nach Gruppenname
+sortiert, dann `Qualifier` für Zusatzmerkmale ohne Gruppe. Ein Projekt ohne
+Zusatzmerkmale hat keine solchen Spalten. Wie bei den anderen Annotationsspalten
+enthält eine Zelle je auf dem Bild aktiver Annotation einen Teil, getrennt durch
+`; `; jeder Teil listet die Zusatzmerkmale dieser Annotation in der Gruppe,
+getrennt durch `|`.
 
 **Logik der Annotationszuordnung:**
 

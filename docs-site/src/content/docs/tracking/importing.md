@@ -1,6 +1,6 @@
 ---
 title: 'Importing Tracking Data'
-description: 'Supported provider bundles, the import flow, and how tracking time is synced to video time.'
+description: 'Supported provider bundles, the import flow, FIFA coded timelines, and how tracking time is synced to video time.'
 ---
 
 <!-- TODO(screenshot): Import dialog showing a detected provider bundle and its teams -->
@@ -9,11 +9,12 @@ description: 'Supported provider bundles, the import flow, and how tracking time
 
 The importer accepts these provider datasets:
 
-| Dataset              | Select together                                                               | Tracking cadence  |
-| -------------------- | ----------------------------------------------------------------------------- | ----------------- |
-| Canonical CSV        | One processed `.csv`                                                          | Read from the CSV |
-| Opta F24/F7 + TRACAB | F24 event XML, F7 roster XML, TRACAB metadata XML, and TRACAB `.dat` tracking | 25 Hz             |
-| Opta Match XML + TGV | Match XML and the corresponding TGV `.txt` tracking file                      | 10 Hz or 25 Hz    |
+| Dataset              | Select together                                                                                                            | Tracking cadence  |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------- | ----------------- |
+| Canonical CSV        | One processed `.csv`                                                                                                       | Read from the CSV |
+| Opta F24/F7 + TRACAB | F24 event XML, F7 roster XML, TRACAB metadata XML, and TRACAB `.dat` tracking                                              | 25 Hz             |
+| Opta Match XML + TGV | Match XML and the corresponding TGV `.txt` tracking file                                                                   | 10 Hz or 25 Hz    |
+| FIFA EFI             | The events file, the metadata file and the zip of tracking documents, or the delivery folder that holds them in subfolders | 50 Hz             |
 
 To import:
 
@@ -45,6 +46,46 @@ if the new provider bundle uses a different timeline.
 If the same canonical CSV (identified by SHA-256 hash) is already loaded and its
 stored data passes integrity checks, re-import is skipped to avoid duplicate
 work.
+
+## FIFA coded timelines
+
+A FIFA delivery can also hold the timelines FIFA coded the match video with:
+phases of play, player actions and events, with their labels. When the import
+dialog finds them, its **FIFA timeline → annotations** section lets you choose:
+
+- the timeline: FIFA delivers a full and a lite one, which differ only in how
+  many label attributes they keep, and the one with the most is preselected;
+- the **Rows**: **Phases**, **Player actions** and **Events**. Rows without a
+  team code, such as kick-offs, follow the events;
+- the **Teams**.
+
+The timeline is imported after the tracking data, as annotations of the coder
+`FIFA`:
+
+- each row keeps its name, such as `AAA_BUILD UP`, and a phase is filed under
+  In Possession or Out of Possession;
+- FIFA's labels and their attributes become
+  [qualifiers](/DataballPro/annotation/annotating/);
+- each moment FIFA labelled in a player or event row becomes one point
+  annotation;
+- FIFA leaves two seconds before and after each phase, and the import takes
+  them off.
+
+FIFA's times are on the clock of the video FIFA coded, which need not be your
+video. The import places them through the data: it matches the player labels
+to the players' events, then follows your video synchronization. So import the
+tracking data and [align the video](#alignment) first; until then the dialog
+preselects **Do not import** and says why. Then drop the bundle again to
+import the timeline. The annotations do not follow a later change of the
+synchronization: import the bundle again to place them anew.
+
+A message then reports how many annotations came in, how many player labels
+matched an event, and how many moments fell outside the video. The import is
+refused when fewer than 90% of the player labels match an event. Importing
+again replaces the earlier FIFA annotations and leaves every other coder's
+alone, and one undo removes the import. On the
+[timeline](/DataballPro/annotation/timeline/), FIFA's rows show by kind and
+team.
 
 ## Data Normalization
 

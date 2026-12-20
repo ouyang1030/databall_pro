@@ -24,7 +24,7 @@ Jede Annotation enthält:
 | Coder ID       | Kennung des Annotierenden                                    |
 | Scheme Version | Version des Kodierschemas                                    |
 | Notes          | Notizen (optional)                                           |
-| Tags           | Tag-Liste (optional)                                         |
+| Zusatzmerkmale | Zusatzmerkmale, jedes ein Text mit optionaler Gruppe         |
 
 ## Annotations-Ablauf
 
@@ -40,6 +40,21 @@ Im Details Panel kannst du:
 - Notizen bearbeiten
 - Annotationen löschen
 - Videoclips erzeugen
+
+### Zusatzmerkmale
+
+Der Detailbereich listet die Zusatzmerkmale der ausgewählten Annotation auf, eine
+Zeile je Gruppe, Zusatzmerkmale ohne Gruppe zuletzt. Ein Klick auf × entfernt
+eines. Die Zusatzmerkmal-Schaltflächen des Code-Fensters, die die Annotation noch
+nicht hat, erscheinen gestrichelt in der Zeile ihrer Gruppe: Ein Klick fügt eines
+hinzu, wie seine Schaltfläche. Eine Gruppe mit Einfachauswahl ist mit **einfach**
+markiert. **Hinzufügen** öffnet ein Formular für jedes andere Zusatzmerkmal: Text
+und gegebenenfalls Gruppe eintippen; die Gruppe bleibt für das nächste stehen.
+Jede Änderung ist ein Rückgängig-Schritt. Beim Kodieren vergibst du
+Zusatzmerkmale mit
+[Zusatzmerkmal-Schaltflächen](/DataballPro/de/annotation/code-window/).
+
+### Tags, Zeiten und Bilder
 
 Um Kategorie, Unterkategorie oder Label einer abgeschlossenen Annotation zu
 ändern, diese in der Zeitleiste auswählen, **Tag ändern** aktivieren und einen

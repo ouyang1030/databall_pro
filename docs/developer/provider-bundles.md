@@ -310,7 +310,10 @@ Possession` for the phases with the ball (BUILD UP, PROGRESSION, FINAL
   distinct label time of a player or event clip becomes a point annotation
   with that moment's labels; an event clip without label times stays whole; a
   phase loses 2 s at each end, or keeps its whole clip when that leaves no
-  frame.
+  frame. A team's phases may still overlap across rows: FIFA codes a defensive
+  transition alongside a counter-press, and lets one phase hand over to the
+  next over a few seconds. In the sample about 120 pairs a team remain, none
+  from a clip too short to trim; they are kept as delivered.
 - **Placement.** Timeline times are on the clock of the video FIFA coded,
   which need not be the project's video (in the sample delivery it started
   4 min 49 s later), so they go through the data:
