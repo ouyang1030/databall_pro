@@ -33,16 +33,20 @@ export function supportsSubcategoryGrouping(
   )
 }
 
+/** `bySubcategory` picks annotations grouped by subcategory in either mode. */
 export function groupAnnotations(
   annotations: Annotation[],
-  mode: TimelineGroupingMode = 'category'
+  mode: TimelineGroupingMode = 'category',
+  bySubcategory?: (annotation: Annotation) => boolean
 ): TrackGroup[] {
   const groups: Record<string, Annotation[]> = {}
 
   annotations.forEach(a => {
     const category = trimmed(a.category) || UNCATEGORIZED
     const key =
-      mode === 'subcategory' ? trimmed(a.subcategory) || category : category
+      mode === 'subcategory' || bySubcategory?.(a)
+        ? trimmed(a.subcategory) || category
+        : category
     if (!groups[key]) groups[key] = []
     groups[key].push(a)
   })

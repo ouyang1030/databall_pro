@@ -295,10 +295,11 @@ functions; `commands/fifa_timeline.rs` reads the inputs and writes.
 - **Rows.** `<team>_<phase>` with one of the ten phases is a phase row,
   `<team>_<number> <name>` a player row, anything else an event row; a name
   without `_` (`KICK OFF`) has no team code and follows the event rows. A row
-  becomes annotations labelled with its name. A phase row's category is `IP`
-  for the phases with the ball (BUILD UP, PROGRESSION, FINAL THIRD, COUNTER
-  ATTACK, ATTACKING TRANSITION) and `OP` for those without it (PRESS, BLOCK,
-  COUNTER PRESS, DEFENSIVE TRANSITION, RECOVERY), from the row's team's side,
+  becomes annotations labelled with its name. A phase row's category is `In
+Possession` for the phases with the ball (BUILD UP, PROGRESSION, FINAL
+  THIRD, COUNTER ATTACK, ATTACKING TRANSITION) and `Out of Possession` for
+  those without it (PRESS, BLOCK, COUNTER PRESS, DEFENSIVE TRANSITION,
+  RECOVERY), from the row's team's side,
   and its subcategory the phase; any other row's category is its name, without
   a subcategory. A name with `;` refuses the import.
 - **Labels.** Each label is a qualifier `category: name`, each of its

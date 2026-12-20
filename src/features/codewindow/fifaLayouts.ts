@@ -6,6 +6,8 @@ import type {
 } from '@/lib/bindings'
 import {
   FIFA_CODER_ID,
+  FIFA_IN_POSSESSION,
+  FIFA_OUT_OF_POSSESSION,
   FIFA_PHASES_IN_POSSESSION,
   FIFA_PHASES_OUT_OF_POSSESSION,
   fifaRowKind,
@@ -122,9 +124,9 @@ const groupOrder = (a: QualifierGroupValues, b: QualifierGroupValues) =>
   a.group === null ? 1 : b.group === null ? -1 : byName(a.group, b.group)
 
 /**
- * Phases in two columns, IP and OP, each beside its qualifier groups (a group
- * goes with the phase it occurs on most). Tags are filed as the import files
- * phases: IP/OP, then the phase.
+ * Phases in two columns, In and Out of Possession, each beside its qualifier
+ * groups (a group goes with the phase it occurs on most). Tags are filed as
+ * the import files phases: possession, then the phase.
  */
 function phaseLayoutButtons(
   phaseAnnotations: Annotation[],
@@ -174,12 +176,12 @@ function phaseLayoutButtons(
     )
   const columns = [
     {
-      category: 'IP',
+      category: FIFA_IN_POSSESSION,
       phases: FIFA_PHASES_IN_POSSESSION,
       color: COLORS.inPossession,
     },
     {
-      category: 'OP',
+      category: FIFA_OUT_OF_POSSESSION,
       phases: FIFA_PHASES_OUT_OF_POSSESSION,
       color: COLORS.outOfPossession,
     },
@@ -383,7 +385,7 @@ function placeBlocks(
 
 /**
  * A FIFA template for one kind of row, from the project's FIFA annotations:
- * phases (IP/OP), event types, or players `home1`…`away12`, none split by
+ * phases by possession, event types, or players `home1`…`away12`, none split by
  * team, with their qualifier buttons (players: label groups only).
  */
 export function buildFifaLayout(

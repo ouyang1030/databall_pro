@@ -226,13 +226,14 @@ describe('TimelinePanel', () => {
 
   it('filters FIFA rows by kind and team in place of the grouping selector', async () => {
     const user = userEvent.setup()
-    // A FIFA annotation's label is its row's name; a phase is filed under IP
-    // or OP, any other row under its name.
+    // A FIFA annotation's label is its row's name; a phase is filed under its
+    // possession with the phase as subcategory, any other row under its name.
     const annotation = (
       id: string,
       label: string,
       coderId: string,
-      category = label
+      category = label,
+      subcategory: string | null = null
     ) =>
       ({
         id,
@@ -241,7 +242,7 @@ describe('TimelinePanel', () => {
         endFrame: 60,
         label,
         category,
-        subcategory: null,
+        subcategory,
         coderId,
         qualifiers: [],
       }) as any
@@ -267,8 +268,20 @@ describe('TimelinePanel', () => {
     })
     useAnnotationStore.setState({
       annotations: [
-        annotation('phase-a', 'AAA_BUILD UP', 'FIFA', 'IP'),
-        annotation('phase-b', 'BBB_PRESS', 'FIFA', 'OP'),
+        annotation(
+          'phase-a',
+          'AAA_BUILD UP',
+          'FIFA',
+          'In Possession',
+          'BUILD UP'
+        ),
+        annotation(
+          'phase-b',
+          'BBB_PRESS',
+          'FIFA',
+          'Out of Possession',
+          'PRESS'
+        ),
         annotation('player', 'AAA_10 Ana', 'FIFA'),
         annotation('event', 'KICK OFF', 'FIFA'),
         annotation('mine', 'Own phase', 'user'),
@@ -310,11 +323,12 @@ describe('TimelinePanel', () => {
     const kind = (name: string) => screen.getByRole('button', { name })
 
     expect(screen.queryByRole('button', { name: 'Group tracks by' })).toBeNull()
-    // Phases of both teams to begin with, in rows IP and OP; other coders'
-    // rows always show.
+    // Phases of both teams to begin with, a row for each phase; other
+    // coders' rows always show.
     expect(tracks()).toEqual(['AAA_BUILD UP', 'BBB_PRESS', 'Own phase'])
-    expect(screen.getByText('IP')).toBeInTheDocument()
-    expect(screen.getByText('OP')).toBeInTheDocument()
+    expect(screen.getByText('BUILD UP')).toBeInTheDocument()
+    expect(screen.getByText('PRESS')).toBeInTheDocument()
+    expect(screen.queryByText('In Possession')).toBeNull()
     expect(kind('Phases')).toHaveAttribute('aria-pressed', 'true')
     expect(
       screen.getAllByRole('option').map(option => option.textContent)

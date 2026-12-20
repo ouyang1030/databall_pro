@@ -22,6 +22,14 @@ export function isFifaRowShown(
   return team === ALL_TEAMS || rowTeam === null || rowTeam === team
 }
 
+/** A FIFA phase: shown in the Timeline by its subcategory, the phase. */
+export function isFifaPhase(annotation: Annotation): boolean {
+  return (
+    annotation.coderId === FIFA_CODER_ID &&
+    fifaRowKind(annotation.label) === 'phase'
+  )
+}
+
 /** Other coders' annotations always show; FIFA ones by kind and team. */
 export function isAnnotationShown(
   annotation: Annotation,

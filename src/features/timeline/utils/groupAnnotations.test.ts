@@ -136,3 +136,17 @@ describe('Timeline track order', () => {
     ])
   })
 })
+
+describe('Timeline rows by subcategory for some annotations', () => {
+  it('groups the picked annotations by subcategory in category mode', () => {
+    const groups = groupAnnotations(
+      [
+        annotation('phase', 'In Possession', 'BUILD UP'),
+        annotation('own', 'Attacking', 'Build up'),
+      ],
+      'category',
+      a => a.id === 'phase'
+    )
+    expect(groups.map(group => group.label)).toEqual(['Attacking', 'BUILD UP'])
+  })
+})

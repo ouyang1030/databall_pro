@@ -36,7 +36,11 @@ import { Button } from '@/components/ui/button'
 import { ClipPreviewDialog } from '@/features/annotation/components/ClipPreviewDialog'
 import { GapLayer } from './GapLayer'
 import type { Annotation } from '@/lib/bindings'
-import { ALL_TEAMS, isAnnotationShown } from '../utils/fifaRowFilter'
+import {
+  ALL_TEAMS,
+  isAnnotationShown,
+  isFifaPhase,
+} from '../utils/fifaRowFilter'
 import { FifaRowFilter } from './FifaRowFilter'
 import { useFifaRowFilter } from '../hooks/useFifaRowFilter'
 import { commands } from '@/lib/tauri-bindings'
@@ -135,7 +139,8 @@ export function TimelinePanel() {
     canGroupBySubcategory && !hasFifaRows ? requestedGroupingMode : 'category'
   const trackGroups = groupAnnotations(
     annotations.filter(a => isAnnotationShown(a, fifaKind, fifaTeam)),
-    groupingMode
+    groupingMode,
+    hasFifaRows ? isFifaPhase : undefined
   )
 
   const [clipPreviewOpen, setClipPreviewOpen] = useState(false)

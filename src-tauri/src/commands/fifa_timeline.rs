@@ -506,10 +506,10 @@ mod tests {
             .find(|annotation| annotation.label == "XA_PRESS")
             .unwrap();
         assert_eq!((phase.start_frame, phase.end_frame), (774, Some(1_174)));
-        // Filed under OP, the phase as subcategory.
+        // Filed under Out of Possession, the phase as subcategory.
         assert_eq!(
             (phase.category.as_str(), phase.subcategory.as_deref()),
-            ("OP", Some("PRESS"))
+            ("Out of Possession", Some("PRESS"))
         );
 
         let after = stored(&fixture);

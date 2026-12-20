@@ -44,6 +44,10 @@ import { DEFAULT_CODE_WINDOW_LAYOUT } from '../defaultLayout'
 import { TACTICAL_PHASES_LAYOUT } from '../tacticalPhasesLayout'
 import { buildFifaLayout, isFifaLayout } from '../fifaLayouts'
 import {
+  useFifaTemplateStore,
+  type FifaTemplates,
+} from '../stores/fifaTemplateStore'
+import {
   FIFA_CODER_ID,
   fifaRowKind,
 } from '@/features/annotation/utils/fifaRows'
@@ -102,6 +106,8 @@ export function CodeWindowPanel({
   const projectDir = currentProject?.projectDir
   // Read on menu open: the independent window has no annotations.
   const [fifaAnnotations, setFifaAnnotations] = useState<Annotation[]>([])
+  // Kept from the last project with FIFA annotations, for every project.
+  const storedFifaTemplates = useFifaTemplateStore(state => state.templates)
 
   const handleTogglePin = async () => {
     try {
@@ -353,8 +359,36 @@ export function CodeWindowPanel({
       })
       return
     }
-    setFifaAnnotations(result.data.filter(a => a.coderId === FIFA_CODER_ID))
+    const fifa = result.data.filter(a => a.coderId === FIFA_CODER_ID)
+    setFifaAnnotations(fifa)
+    if (fifa.length === 0) return
+    const templates: FifaTemplates = {}
+    for (const kind of ['phase', 'event', 'player'] as const) {
+      if (kind !== 'event' || fifa.some(a => fifaRowKind(a.label) === kind))
+        templates[kind] = buildFifaLayout(kind, fifa, fifaHeaders())
+    }
+    useFifaTemplateStore.getState().remember(templates)
   }
+
+  const fifaHeaders = () => ({
+    events: t('codeWindow.fifa.eventHeader'),
+    home: t('codeWindow.fifa.home'),
+    away: t('codeWindow.fifa.away'),
+    ungrouped: t('qualifiers.ungrouped'),
+  })
+
+  /**
+   * A FIFA template from this project's FIFA annotations, else the one kept
+   * from another project; phases and players without qualifiers at worst.
+   */
+  const fifaTemplate = (kind: FifaRowKind): CodeWindowLayout | null =>
+    fifaAnnotations.length > 0
+      ? buildFifaLayout(kind, fifaAnnotations, fifaHeaders())
+      : (storedFifaTemplates[kind] ??
+        (kind === 'event' ? null : buildFifaLayout(kind, [], fifaHeaders())))
+  const hasFifaEvents =
+    fifaAnnotations.some(a => fifaRowKind(a.label) === 'event') ||
+    (fifaAnnotations.length === 0 && Boolean(storedFifaTemplates.event))
 
   const replaceLayout = async (target: CodeWindowLayout) => {
     if (!projectDir) return
@@ -370,7 +404,8 @@ export function CodeWindowPanel({
 
   /** Loads a FIFA template, keeping the user's layout as a backup. */
   const handleLoadFifaTemplate = async (kind: FifaRowKind) => {
-    if (!projectDir) return
+    const template = fifaTemplate(kind)
+    if (!projectDir || !template) return
     const current = useCodeWindowStore.getState().layout
     if (current && !isFifaLayout(current)) {
       const kept = await commands.saveCodeWindowBackup(projectDir, current)
@@ -381,14 +416,7 @@ export function CodeWindowPanel({
         return
       }
     }
-    await replaceLayout(
-      buildFifaLayout(kind, fifaAnnotations, {
-        events: t('codeWindow.fifa.eventHeader'),
-        home: t('codeWindow.fifa.home'),
-        away: t('codeWindow.fifa.away'),
-        ungrouped: t('qualifiers.ungrouped'),
-      })
-    )
+    await replaceLayout(template)
   }
 
   const handleRestoreOwnLayout = async () => {
@@ -897,25 +925,17 @@ export function CodeWindowPanel({
                   })}
                 </span>
               </DropdownMenuItem>
-              {(fifaAnnotations.length > 0 || isFifaLayout(layout)) && (
-                <DropdownMenuSeparator />
-              )}
-              {fifaAnnotations.length > 0 &&
-                (['phase', 'event', 'player'] as const).map(kind => (
-                  <DropdownMenuItem
-                    key={kind}
-                    disabled={
-                      kind === 'event' &&
-                      !fifaAnnotations.some(
-                        a => fifaRowKind(a.label) === 'event'
-                      )
-                    }
-                    onClick={() => void handleLoadFifaTemplate(kind)}
-                    className="focus:bg-panel-hover focus:text-foreground cursor-pointer"
-                  >
-                    <span>{t(`codeWindow.fifa.${kind}Template`)}</span>
-                  </DropdownMenuItem>
-                ))}
+              <DropdownMenuSeparator />
+              {(['phase', 'event', 'player'] as const).map(kind => (
+                <DropdownMenuItem
+                  key={kind}
+                  disabled={kind === 'event' && !hasFifaEvents}
+                  onClick={() => void handleLoadFifaTemplate(kind)}
+                  className="focus:bg-panel-hover focus:text-foreground cursor-pointer"
+                >
+                  <span>{t(`codeWindow.fifa.${kind}Template`)}</span>
+                </DropdownMenuItem>
+              ))}
               {isFifaLayout(layout) && (
                 <DropdownMenuItem
                   onClick={() => void handleRestoreOwnLayout()}

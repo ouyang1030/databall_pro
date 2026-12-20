@@ -7,6 +7,10 @@ import type {
 /** The coder of imported FIFA timeline annotations. */
 export const FIFA_CODER_ID = 'FIFA'
 
+/** The categories the import files FIFA phases under. */
+export const FIFA_IN_POSSESSION = 'In Possession'
+export const FIFA_OUT_OF_POSSESSION = 'Out of Possession'
+
 /** FIFA's phases with the ball, then without it. */
 export const FIFA_PHASES_IN_POSSESSION = [
   'BUILD UP',

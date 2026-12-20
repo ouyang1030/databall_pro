@@ -22,7 +22,8 @@ pub type PlayerEvents = HashMap<String, Vec<(i32, i64)>>;
 pub const CODER_ID: &str = "FIFA";
 pub const SCHEME_VERSION: &str = "FIFA-timeline-v1";
 
-/// Phases with the ball (category `IP`) and without it (`OP`).
+/// Phases with the ball (category `In Possession`) and without it
+/// (`Out of Possession`).
 const IN_POSSESSION: [&str; 5] = [
     "BUILD UP",
     "PROGRESSION",
@@ -179,12 +180,17 @@ pub fn classify_row(name: &str) -> RowClass {
     }
 }
 
-/// The label is the row name; a phase is filed under `IP`/`OP` with the phase
+/// The label is the row name; a phase is filed under its possession with the phase
 /// as subcategory, any other row under its name.
 fn row_tag(row_name: &str, class: &RowClass) -> AnnotationTag {
     match class.phase {
         Some((phase, with_ball)) => AnnotationTag {
-            category: if with_ball { "IP" } else { "OP" }.to_string(),
+            category: if with_ball {
+                "In Possession"
+            } else {
+                "Out of Possession"
+            }
+            .to_string(),
             subcategory: Some(phase.to_string()),
             label: row_name.to_string(),
         },
@@ -893,8 +899,12 @@ mod tests {
         assert_eq!(
             tags,
             vec![
-                tag("IP", Some("BUILD UP"), "A_ build  up"),
-                tag("OP", Some("COUNTER PRESS"), "B_COUNTER PRESS"),
+                tag("In Possession", Some("BUILD UP"), "A_ build  up"),
+                tag(
+                    "Out of Possession",
+                    Some("COUNTER PRESS"),
+                    "B_COUNTER PRESS"
+                ),
                 tag("A_THROW IN", None, "A_THROW IN"),
                 tag("A_10 Player", None, "A_10 Player"),
             ]
@@ -1295,7 +1305,7 @@ mod tests {
         };
         let planned = |start_ms, end_ms, untrimmed| PlannedAnnotation {
             tag: AnnotationTag {
-                category: "OP".into(),
+                category: "Out of Possession".into(),
                 subcategory: Some("PRESS".into()),
                 label: "A_PRESS".into(),
             },

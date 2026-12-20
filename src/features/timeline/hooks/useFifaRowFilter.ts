@@ -14,7 +14,7 @@ import {
 /**
  * The Timeline's FIFA row filter, remembered per project; `view` is null
  * without FIFA annotations. Rows are read from labels (a phase's category is
- * IP/OP); sides and team names come from the active dataset.
+ * its possession); sides and team names come from the active dataset.
  */
 export function useFifaRowFilter(projectId: string | null): {
   view: FifaRowFilterView | null

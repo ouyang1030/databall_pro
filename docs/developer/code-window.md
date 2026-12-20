@@ -30,8 +30,10 @@ does not mutate annotations or persist a separate hierarchy:
   `category + label`, the Timeline remains grouped by Category and leaves its
   grouping header blank;
 - when the project holds annotations of coder `FIFA`, the header is a filter
-  of their rows instead (`useFifaRowFilter`, `FifaRowFilter`), and rows stay
-  grouped by Category. A segmented switch chooses the kind of row — phases
+  of their rows instead (`useFifaRowFilter`, `FifaRowFilter`); rows stay
+  grouped by Category, except FIFA phases, which are grouped by their
+  subcategory, the phase (`isFifaPhase`). A segmented switch chooses the kind
+  of row — phases
   (the default), events or players, by the row name as the import classified
   it (`fifaRowKind`, in step with `parsers/fifa_timeline.rs`); a kind without
   rows is disabled. A select chooses the team: home and away by name, or both.
@@ -212,8 +214,8 @@ Annotations of coder `FIFA` (scheme `FIFA-timeline-v1`) come from a FIFA
 bundle's coded timeline, imported with the bundle from the Pitch panel
 ([provider-bundles.md](./provider-bundles.md#fifa-coded-timelines)). Their
 label is the timeline's row name — the category too, except that a phase's
-category is `IP` or `OP` and its subcategory the phase — and FIFA's labels and
-attributes are their qualifiers. The FIFA row filter reads the label. The Timeline shows them by kind of row (see
+category is `In Possession` or `Out of Possession` and its subcategory the
+phase — and FIFA's labels and attributes are their qualifiers. The FIFA row filter reads the label. The Timeline shows them by kind of row (see
 [Timeline hierarchy consumption](#timeline-hierarchy-consumption)). Importing
 the bundle again replaces them;
 annotations of other coders stay. Exports and the reliability tools read every
@@ -234,14 +236,16 @@ When the Code Window modifies the layout:
 ## Default Layouts & Templates
 
 The Edit-mode **Template** menu replaces the layout with one of the schemes
-below, as one undo step. When the project holds FIFA annotations, it also
-offers three templates of FIFA's scheme (`fifaLayouts.ts`), built from them
-when chosen — the independent window reads the annotations when the menu
-opens:
+below, as one undo step. In every project it also offers three templates of
+FIFA's scheme (`fifaLayouts.ts`). They are built from the project's FIFA
+annotations, read when the menu opens (the independent window holds none),
+and kept on this machine (`fifaTemplateStore`, local storage) for projects
+without them; before any FIFA import, phases and players come without
+qualifiers and events are unavailable:
 
-- **FIFA phases**: the ten phases in two columns, `IP` with the ball and `OP`
-  without it, each beside the qualifier groups FIFA gave it (a group goes
-  with the phase it occurs on most); a phase button records `IP` or `OP` as
+- **FIFA phases**: the ten phases in two columns, `In Possession` and `Out of
+Possession`, each beside the qualifier groups FIFA gave it (a group goes
+  with the phase it occurs on most); a phase button records the possession as
   category and the phase as subcategory and label, as the import files them;
 - **FIFA events**: each event type once;
 - **FIFA players**: `home1` … `home12` and `away1` … `away12`.

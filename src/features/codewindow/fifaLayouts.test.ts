@@ -9,7 +9,7 @@ const headers = {
   ungrouped: 'No group',
 }
 
-/** A FIFA annotation of a row: phases are filed under IP or OP, the rest under their row name. */
+/** A FIFA annotation: phases are filed under their possession, other rows under their name. */
 const fifa = (
   label: string,
   qualifiers: [string | null, string][],
@@ -31,8 +31,8 @@ const labelsOf = (buttons: CodeButton[], type: string) =>
 
 describe('FIFA Code Window templates', () => {
   const annotations = [
-    fifa('XA_BUILD UP', [['BUILD UP', 'Opposed']], 'FIFA', 'IP'),
-    fifa('XB_PRESS', [['PRESS LOCATION', 'High']], 'FIFA', 'OP'),
+    fifa('XA_BUILD UP', [['BUILD UP', 'Opposed']], 'FIFA', 'In Possession'),
+    fifa('XB_PRESS', [['PRESS LOCATION', 'High']], 'FIFA', 'Out of Possession'),
     fifa(
       'XA_PRESS',
       [
@@ -40,7 +40,7 @@ describe('FIFA Code Window templates', () => {
         ['PRESS TRIGGER', 'Back pass'],
       ],
       'FIFA',
-      'OP'
+      'Out of Possession'
     ),
     fifa('XA_THROW IN', [['THROW IN', 'Long']]),
     fifa('XB_THROW IN', [['THROW IN', 'Short']]),
@@ -55,27 +55,27 @@ describe('FIFA Code Window templates', () => {
     fifa('XA_OWN', [['MINE', 'x']], 'user'),
   ]
 
-  it('files the ten phases under IP and OP, each beside its qualifiers', () => {
+  it('files the ten phases by possession, each beside its qualifiers', () => {
     const layout = buildFifaLayout('phase', annotations, headers)
     expect(isFifaLayout(layout)).toBe(true)
     const tags = layout.buttons.filter(b => b.buttonType === 'tag')
     expect(tags.map(b => [b.category, b.label])).toEqual([
-      ['IP', 'BUILD UP'],
-      ['IP', 'PROGRESSION'],
-      ['IP', 'FINAL THIRD'],
-      ['IP', 'COUNTER ATTACK'],
-      ['IP', 'ATTACKING TRANSITION'],
-      ['OP', 'PRESS'],
-      ['OP', 'BLOCK'],
-      ['OP', 'COUNTER PRESS'],
-      ['OP', 'DEFENSIVE TRANSITION'],
-      ['OP', 'RECOVERY'],
+      ['In Possession', 'BUILD UP'],
+      ['In Possession', 'PROGRESSION'],
+      ['In Possession', 'FINAL THIRD'],
+      ['In Possession', 'COUNTER ATTACK'],
+      ['In Possession', 'ATTACKING TRANSITION'],
+      ['Out of Possession', 'PRESS'],
+      ['Out of Possession', 'BLOCK'],
+      ['Out of Possession', 'COUNTER PRESS'],
+      ['Out of Possession', 'DEFENSIVE TRANSITION'],
+      ['Out of Possession', 'RECOVERY'],
     ])
     expect(tags.every(b => b.subcategory === b.label)).toBe(true)
     expect(labelsOf(layout.buttons, 'text')).toEqual([
-      'IP',
+      'In Possession',
       'BUILD UP',
-      'OP',
+      'Out of Possession',
       'PRESS LOCATION',
       'PRESS TRIGGER',
     ])
@@ -95,7 +95,7 @@ describe('FIFA Code Window templates', () => {
       expect(b.y).toBeGreaterThanOrEqual(press.y)
       expect(b.y + b.height).toBeLessThanOrEqual(press.y + press.height + 1e-6)
     }
-    // OP is the right-hand column.
+    // Out of Possession is the right-hand column.
     const ip = tags.find(b => b.label === 'BUILD UP') as CodeButton
     expect(press.x).toBeGreaterThan(ip.x + ip.width)
   })
@@ -142,9 +142,14 @@ describe('FIFA Code Window templates', () => {
           `p${n}`,
         ]),
         'FIFA',
-        'OP'
+        'Out of Possession'
       ),
-      fifa('XA_BLOCK', [['BLOCK LOCATION', 'Low']], 'FIFA', 'OP'),
+      fifa(
+        'XA_BLOCK',
+        [['BLOCK LOCATION', 'Low']],
+        'FIFA',
+        'Out of Possession'
+      ),
     ]
     for (const kind of ['phase', 'event', 'player'] as const) {
       const { buttons } = buildFifaLayout(kind, [...many, ...phases], headers)
