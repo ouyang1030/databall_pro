@@ -4,13 +4,11 @@ export interface TrackGroup {
   key: string
   label: string
   items: Annotation[]
-  /** A heading shown above the row: a FIFA phase's possession. */
-  heading?: string
 }
 
 export type TimelineGroupingMode = 'category' | 'subcategory'
 
-/** The grouping modes, in the order the Timeline offers them. */
+/** The grouping modes, one of which a remembered choice must be. */
 export const TIMELINE_GROUPING_MODES: TimelineGroupingMode[] = [
   'category',
   'subcategory',

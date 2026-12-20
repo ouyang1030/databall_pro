@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Annotation, CodeButton, Qualifier } from '@/lib/bindings'
+import { FIFA_EVENT_TYPES } from '@/features/annotation/utils/fifaRows'
 import { buildFifaLayout, isFifaLayout } from './fifaLayouts'
 
 const headers = {
@@ -100,10 +101,26 @@ describe('FIFA Code Window templates', () => {
     expect(press.x).toBeGreaterThan(ip.x + ip.width)
   })
 
-  it('offers each event type once, whatever team the rows were of', () => {
-    const layout = buildFifaLayout('event', annotations, headers)
-    expect(labelsOf(layout.buttons, 'tag')).toEqual(['KICK OFF', 'THROW IN'])
+  it('offers FIFA’s event types and the rows’ others, once whatever the team', () => {
+    const layout = buildFifaLayout(
+      'event',
+      [...annotations, fifa('XA_PENALTY', [])],
+      headers
+    )
+    const events = labelsOf(layout.buttons, 'tag')
+    expect(events.filter(event => event === 'THROW IN')).toHaveLength(1)
+    expect(events).toEqual([
+      ...FIFA_EVENT_TYPES.slice(0, FIFA_EVENT_TYPES.indexOf('OFFSIDE') + 1),
+      'PENALTY',
+      'THROW IN',
+    ])
     expect(labelsOf(layout.buttons, 'qualifier')).toEqual(['Long', 'Short'])
+  })
+
+  it('offers FIFA’s event types without qualifiers before any import', () => {
+    const layout = buildFifaLayout('event', [], headers)
+    expect(labelsOf(layout.buttons, 'tag')).toEqual(FIFA_EVENT_TYPES)
+    expect(labelsOf(layout.buttons, 'qualifier')).toEqual([])
   })
 
   it('offers twelve players a team and the qualifiers of their labels', () => {

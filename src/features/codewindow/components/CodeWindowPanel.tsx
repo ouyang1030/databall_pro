@@ -47,10 +47,7 @@ import {
   useFifaTemplateStore,
   type FifaTemplates,
 } from '../stores/fifaTemplateStore'
-import {
-  FIFA_CODER_ID,
-  fifaRowKind,
-} from '@/features/annotation/utils/fifaRows'
+import { FIFA_CODER_ID } from '@/features/annotation/utils/fifaRows'
 import { commands } from '@/lib/tauri-bindings'
 import type { Annotation, CodeWindowLayout, FifaRowKind } from '@/lib/bindings'
 import {
@@ -363,10 +360,8 @@ export function CodeWindowPanel({
     setFifaAnnotations(fifa)
     if (fifa.length === 0) return
     const templates: FifaTemplates = {}
-    for (const kind of ['phase', 'event', 'player'] as const) {
-      if (kind !== 'event' || fifa.some(a => fifaRowKind(a.label) === kind))
-        templates[kind] = buildFifaLayout(kind, fifa, fifaHeaders())
-    }
+    for (const kind of ['phase', 'event', 'player'] as const)
+      templates[kind] = buildFifaLayout(kind, fifa, fifaHeaders())
     useFifaTemplateStore.getState().remember(templates)
   }
 
@@ -379,16 +374,12 @@ export function CodeWindowPanel({
 
   /**
    * A FIFA template from this project's FIFA annotations, else the one kept
-   * from another project; phases and players without qualifiers at worst.
+   * from another project; at worst without qualifiers, events by FIFA's list.
    */
-  const fifaTemplate = (kind: FifaRowKind): CodeWindowLayout | null =>
+  const fifaTemplate = (kind: FifaRowKind): CodeWindowLayout =>
     fifaAnnotations.length > 0
       ? buildFifaLayout(kind, fifaAnnotations, fifaHeaders())
-      : (storedFifaTemplates[kind] ??
-        (kind === 'event' ? null : buildFifaLayout(kind, [], fifaHeaders())))
-  const hasFifaEvents =
-    fifaAnnotations.some(a => fifaRowKind(a.label) === 'event') ||
-    (fifaAnnotations.length === 0 && Boolean(storedFifaTemplates.event))
+      : (storedFifaTemplates[kind] ?? buildFifaLayout(kind, [], fifaHeaders()))
 
   const replaceLayout = async (target: CodeWindowLayout) => {
     if (!projectDir) return
@@ -405,7 +396,7 @@ export function CodeWindowPanel({
   /** Loads a FIFA template, keeping the user's layout as a backup. */
   const handleLoadFifaTemplate = async (kind: FifaRowKind) => {
     const template = fifaTemplate(kind)
-    if (!projectDir || !template) return
+    if (!projectDir) return
     const current = useCodeWindowStore.getState().layout
     if (current && !isFifaLayout(current)) {
       const kept = await commands.saveCodeWindowBackup(projectDir, current)
@@ -929,7 +920,6 @@ export function CodeWindowPanel({
               {(['phase', 'event', 'player'] as const).map(kind => (
                 <DropdownMenuItem
                   key={kind}
-                  disabled={kind === 'event' && !hasFifaEvents}
                   onClick={() => void handleLoadFifaTemplate(kind)}
                   className="focus:bg-panel-hover focus:text-foreground cursor-pointer"
                 >

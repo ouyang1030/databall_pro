@@ -32,6 +32,26 @@ export const FIFA_PHASES_OUT_OF_POSSESSION = [
   'DEFENSIVE TRANSITION',
   'RECOVERY',
 ]
+/**
+ * The event rows of FIFA's coded timelines, without team code, as a delivery's
+ * timelines name them: the FIFA events template offers them before any import.
+ */
+export const FIFA_EVENT_TYPES = [
+  'ASSIST',
+  'ATTEMPT AT GOAL',
+  'BALL PROGRESSION',
+  'CORNER',
+  'CROSS',
+  'FOUL AGAINST',
+  'FOUL FOR',
+  'FREE KICK',
+  'GOAL',
+  'GOAL KICK',
+  'KICK OFF',
+  'LONG BALL',
+  'OFFSIDE',
+  'THROW IN',
+]
 /** The phases a FIFA phase row names after its team code. */
 const PHASES = [...FIFA_PHASES_IN_POSSESSION, ...FIFA_PHASES_OUT_OF_POSSESSION]
 

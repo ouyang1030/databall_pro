@@ -6,6 +6,7 @@ import type {
 } from '@/lib/bindings'
 import {
   FIFA_CODER_ID,
+  FIFA_EVENT_TYPES,
   FIFA_IN_POSSESSION,
   FIFA_OUT_OF_POSSESSION,
   FIFA_PHASES_IN_POSSESSION,
@@ -384,8 +385,9 @@ function placeBlocks(
 
 /**
  * A FIFA template for one kind of row, from the project's FIFA annotations:
- * phases by possession, event types, or players `home1`…`away12`, none split by
- * team, with their qualifier buttons (players: label groups only).
+ * phases by possession, event types (FIFA's, and any other the annotations
+ * hold), or players `home1`…`away12`, none split by team, with their qualifier
+ * buttons (players: label groups only).
  */
 export function buildFifaLayout(
   kind: FifaRowKind,
@@ -408,9 +410,12 @@ export function buildFifaLayout(
           {
             header: headers.events,
             color: COLORS.event,
-            labels: [...new Set(ofKind.map(a => fifaRowType(a.label)))].sort(
-              byName
-            ),
+            labels: [
+              ...new Set([
+                ...FIFA_EVENT_TYPES,
+                ...ofKind.map(a => fifaRowType(a.label)),
+              ]),
+            ].sort(byName),
             perRow: 7,
           },
         ]

@@ -320,7 +320,7 @@ describe('Timeline overlap inspection', () => {
     for (let frame = 1; frame <= 10; frame++) {
       act(() => usePlaybackStore.setState({ currentFrame: frame }))
     }
-    fireEvent.click(screen.getByRole('button', { name: 'Subcategory' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Group tracks by' }))
     expect(detect).toHaveBeenCalledTimes(count)
     expect(markers(container)).toHaveLength(1)
     openMarker()

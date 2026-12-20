@@ -37,10 +37,6 @@ export function TimelineTracks({
     <div className="w-full relative min-h-[100px]">
       {groups.map(group => (
         <div key={group.key} className="relative">
-          {/* Keeps the row level with its heading in TrackLabels. */}
-          {group.heading && (
-            <div className="h-6 border-b border-border/50 bg-panel/50" />
-          )}
           <TimelineTrack
             label={group.label}
             annotations={group.items}

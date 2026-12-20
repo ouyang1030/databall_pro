@@ -28,10 +28,10 @@ project's data came from:
   buttons;
 - when at least one real button has non-empty `category` and `subcategory`
   values, or an annotation of the project has a subcategory
-  (`hasSubcategories`), the Timeline offers Category/Subcategory row grouping
-  as a segmented switch (`SegmentedButtons`), so that changing to a flat layout
-  keeps the grouping of annotations already filed by subcategory. The choice
-  is remembered for each project (`uiStore.timelineGroupingModes`);
+  (`hasSubcategories`), the Timeline offers Category/Subcategory row grouping:
+  the header names the grouping and a click switches it. Changing to a flat
+  layout keeps the grouping of annotations already filed by subcategory. The
+  choice is remembered for each project (`uiStore.timelineGroupingModes`);
 - without either — no `code-window.json` or real buttons that use
   `category + label`, and no annotation with a subcategory — the Timeline
   remains grouped by Category and leaves its grouping header blank;
@@ -51,9 +51,7 @@ project's data came from:
   Other coders' annotations always show, grouped by Category, in rows before
   FIFA's (`fifaTrackGroups`). FIFA phases are grouped by their subcategory, the
   phase (`isFifaPhase`), in FIFA's order — the five with the ball, then the
-  five without — each possession under a heading of its full name,
-  `In Possession` and `Out of Possession`; FIFA's other rows are grouped by
-  Category. While both teams show, a FIFA clip takes its team's color, home
+  five without — and FIFA's other rows by Category. While both teams show, a FIFA clip takes its team's color, home
   red and away blue as on the Pitch (`fifaTeamColor`), where the roster places
   its team code.
 
@@ -257,14 +255,15 @@ below, as one undo step. In every project it also offers three templates of
 FIFA's scheme (`fifaLayouts.ts`). They are built from the project's FIFA
 annotations, read when the menu opens (the independent window holds none),
 and kept on this machine (`fifaTemplateStore`, local storage) for projects
-without them; before any FIFA import, phases and players come without
-qualifiers and events are unavailable:
+without them; before any FIFA import, they come without qualifiers:
 
 - **FIFA phases**: the ten phases in two columns, `In Possession` and `Out of
 Possession`, each beside the qualifier groups FIFA gave it (a group goes
   with the phase it occurs on most); a phase button records the possession as
   category and the phase as subcategory and label, as the import files them;
-- **FIFA events**: each event type once;
+- **FIFA events**: each event type once: the fourteen FIFA's timelines name
+  (`FIFA_EVENT_TYPES`, taken from a delivery's timelines), and any other event
+  row of the project's FIFA annotations;
 - **FIFA players**: `home1` … `home12` and `away1` … `away12`.
 
 None of them is split by team. Event and player buttons record their own
@@ -282,7 +281,7 @@ it, and **Restore my layout** (`load_code_window_backup`) brings it back.
 The application supports loading default schemes when a project does not have a customized button layout. These schemes are defined in the frontend:
 
 - **Tactical Phase Layout** (`src/features/codewindow/tacticalPhasesLayout.ts`): Exports the `TACTICAL_PHASES_LAYOUT` constant, a 3-level football layout (Core Phase $\rightarrow$ Subphase $\rightarrow$ Formation) of 122 buttons taken from the Game4 project's Code Window: four columns (Attacking, Defensive Transition, Defending, Offensive Transition), each subphase a text header over its formations in numeric order with Other and Unclear last (Progression's twelve places hold eleven formations and Other, without Unclear). Counterpressing and Delay & Recovery belong to **Defensive Transition**; Counterattack and Delayed Attack belong to **Offensive Transition**, for both text headers and formation tags. Every formation it holds has a template in `FORMATION_TEMPLATES` (`formation.ts`), so formation detection can return any of them.
-- **Event Template** (`src/features/codewindow/defaultLayout.ts`): Exports the `DEFAULT_CODE_WINDOW_LAYOUT` constant, representing a flat layout focusing on general match events (e.g. Pass, Shot, Dribble, Tackle) with bound shortcuts.
+- **Event Template** (`src/features/codewindow/defaultLayout.ts`): Exports the `DEFAULT_CODE_WINDOW_LAYOUT` constant, eleven general match events (e.g. Short Pass, Dribble, Tackle, Corner Kick) with bound shortcuts, each filed under a phase as category and subcategory (`In-Possession` / `Build Up`), so the Timeline offers Category/Subcategory grouping for it.
 
 These templates are managed by the template dropdown in `CodeWindowPanel.tsx` and can be selected to overwrite the current button configuration.
 

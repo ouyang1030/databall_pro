@@ -211,17 +211,17 @@ describe('TimelinePanel', () => {
     })
 
     render(<TimelinePanel />)
-    const mode = (name: string) => screen.getByRole('button', { name })
 
     expect(
-      screen.getByRole('group', { name: 'Group tracks by' })
-    ).toBeInTheDocument()
-    expect(mode('Category')).toHaveAttribute('aria-pressed', 'true')
+      screen.getByRole('button', { name: 'Group tracks by' })
+    ).toHaveTextContent('Category')
     expect(screen.getByText('Phase A')).toBeInTheDocument()
 
-    await user.click(mode('Subcategory'))
+    await user.click(screen.getByRole('button', { name: 'Group tracks by' }))
 
-    expect(mode('Subcategory')).toHaveAttribute('aria-pressed', 'true')
+    expect(
+      screen.getByRole('button', { name: 'Group tracks by' })
+    ).toHaveTextContent('Subcategory')
     expect(screen.getByText('Build up')).toBeInTheDocument()
     expect(screen.queryByText('Phase A')).toBeNull()
     expect(screen.getByText('Test Clip')).toBeInTheDocument()
@@ -270,7 +270,7 @@ describe('TimelinePanel', () => {
     })
 
     const { unmount } = render(<TimelinePanel />)
-    await user.click(screen.getByRole('button', { name: 'Subcategory' }))
+    await user.click(screen.getByRole('button', { name: 'Group tracks by' }))
     expect(screen.getByText('Build up')).toBeInTheDocument()
     expect(useUIStore.getState().timelineGroupingModes).toEqual({
       p1: 'subcategory',
@@ -279,10 +279,9 @@ describe('TimelinePanel', () => {
 
     // The project keeps its choice when the Timeline is shown again.
     render(<TimelinePanel />)
-    expect(screen.getByRole('button', { name: 'Subcategory' })).toHaveAttribute(
-      'aria-pressed',
-      'true'
-    )
+    expect(
+      screen.getByRole('button', { name: 'Group tracks by' })
+    ).toHaveTextContent('Subcategory')
     expect(screen.queryByText('Phase A')).toBeNull()
     useProjectStore.setState({ currentProject: null })
   })
@@ -385,23 +384,16 @@ describe('TimelinePanel', () => {
     const team = screen.getByRole('combobox', { name: 'Team' })
     const kind = (name: string) => screen.getByRole('button', { name })
 
-    expect(screen.queryByRole('group', { name: 'Group tracks by' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Group tracks by' })).toBeNull()
     // Phases of both teams to begin with, a row for each phase; other
     // coders' rows always show.
     expect(tracks()).toEqual(['AAA_BUILD UP', 'BBB_PRESS', 'Own phase'])
-    // Other coders' rows first, then the phases in FIFA order, each possession
-    // under its full name.
+    // Other coders' rows first, then the phases in FIFA order.
     const rowNames = () =>
       [...screen.getByText('BUILD UP').parentElement!.children].map(
         row => row.textContent
       )
-    expect(rowNames()).toEqual([
-      'Own phase',
-      'In Possession',
-      'BUILD UP',
-      'Out of Possession',
-      'PRESS',
-    ])
+    expect(rowNames()).toEqual(['Own phase', 'BUILD UP', 'PRESS'])
     expect(kind('Phases')).toHaveAttribute('aria-pressed', 'true')
     // With both teams shown, a FIFA clip takes its team's color where the
     // roster places the team code.

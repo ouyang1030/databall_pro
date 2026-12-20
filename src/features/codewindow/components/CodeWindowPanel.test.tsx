@@ -151,6 +151,7 @@ import { CodeWindowPanel } from './CodeWindowPanel'
 import userEvent from '@testing-library/user-event'
 import { commands } from '@/lib/tauri-bindings'
 import { useFifaTemplateStore } from '../stores/fifaTemplateStore'
+import { FIFA_EVENT_TYPES } from '@/features/annotation/utils/fifaRows'
 import { useAnnotationEditing } from '@/features/annotation/hooks/useAnnotationEditing'
 import { useUIStore } from '@/shared/stores/uiStore'
 
@@ -510,19 +511,30 @@ describe('CodeWindowPanel FIFA templates', () => {
     const user = userEvent.setup()
     render(<CodeWindowPanel />)
     await user.click(screen.getByText('Template'))
-    // Nothing kept yet: no event types to offer.
-    expect(
-      (await screen.findByText('codeWindow.fifa.eventTemplate')).closest(
-        '[role="menuitem"]'
-      )
-    ).toHaveAttribute('data-disabled')
-    await user.click(screen.getByText('codeWindow.fifa.phaseTemplate'))
+    await user.click(await screen.findByText('codeWindow.fifa.phaseTemplate'))
     await waitFor(() => expect(codeWindowState.setLayout).toHaveBeenCalled())
     const phases = codeWindowState.setLayout.mock.calls[0][0]
     expect(phases.version).toBe('fifa-phase')
     expect(
       phases.buttons.filter((b: any) => b.buttonType === 'tag')
     ).toHaveLength(10)
+
+    // Nothing kept yet: the events are FIFA's list, without qualifiers.
+    await user.click(screen.getByText('Template'))
+    await user.click(await screen.findByText('codeWindow.fifa.eventTemplate'))
+    await waitFor(() =>
+      expect(codeWindowState.setLayout).toHaveBeenCalledTimes(2)
+    )
+    const events = codeWindowState.setLayout.mock.calls[1][0]
+    expect(events.version).toBe('fifa-event')
+    expect(
+      events.buttons
+        .filter((b: any) => b.buttonType === 'tag')
+        .map((b: any) => b.label)
+    ).toEqual(FIFA_EVENT_TYPES)
+    expect(events.buttons.some((b: any) => b.buttonType === 'qualifier')).toBe(
+      false
+    )
   })
 
   it('uses the FIFA templates kept from another project', async () => {

@@ -104,7 +104,7 @@ describe('FIFA rows on the Timeline', () => {
   const phase = (id: string, team: string, possession: string, name: string) =>
     annotation(id, `${team}_${name}`, 'FIFA', possession, name)
 
-  it('lists other coders first, then the phases in FIFA order under their possession', () => {
+  it('lists other coders first, then the phases in FIFA order', () => {
     const groups = fifaTrackGroups([
       phase('press', 'XA', 'Out of Possession', 'PRESS'),
       phase('final', 'XB', 'In Possession', 'FINAL THIRD'),
@@ -114,17 +114,13 @@ describe('FIFA rows on the Timeline', () => {
       annotation('mine', 'Build up', 'user', 'Attacking', 'Build up'),
     ])
     expect(
-      groups.map(group => [
-        group.heading ?? null,
-        group.label,
-        group.items.map(item => item.id),
-      ])
+      groups.map(group => [group.label, group.items.map(item => item.id)])
     ).toEqual([
-      [null, 'Attacking', ['mine']],
-      ['In Possession', 'BUILD UP', ['build-a', 'build-b']],
-      [null, 'FINAL THIRD', ['final']],
-      ['Out of Possession', 'PRESS', ['press']],
-      [null, 'BLOCK', ['block']],
+      ['Attacking', ['mine']],
+      ['BUILD UP', ['build-a', 'build-b']],
+      ['FINAL THIRD', ['final']],
+      ['PRESS', ['press']],
+      ['BLOCK', ['block']],
     ])
   })
 
@@ -134,12 +130,10 @@ describe('FIFA rows on the Timeline', () => {
       annotation('kick', 'KICK OFF'),
       annotation('mine', 'KICK OFF', 'user'),
     ])
-    expect(
-      groups.map(group => [group.key, group.label, group.heading])
-    ).toEqual([
-      ['KICK OFF', 'KICK OFF', undefined],
-      ['FIFA:KICK OFF', 'KICK OFF', undefined],
-      ['FIFA:XA_THROW IN', 'XA_THROW IN', undefined],
+    expect(groups.map(group => [group.key, group.label])).toEqual([
+      ['KICK OFF', 'KICK OFF'],
+      ['FIFA:KICK OFF', 'KICK OFF'],
+      ['FIFA:XA_THROW IN', 'XA_THROW IN'],
     ])
   })
 

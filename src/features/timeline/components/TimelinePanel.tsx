@@ -25,7 +25,6 @@ import {
   groupAnnotations,
   hasSubcategories,
   supportsSubcategoryGrouping,
-  TIMELINE_GROUPING_MODES,
   type TimelineGroupingMode,
 } from '../utils/groupAnnotations'
 import {
@@ -46,7 +45,6 @@ import {
   isAnnotationShown,
 } from '../utils/fifaRowFilter'
 import { FifaRowFilter } from './FifaRowFilter'
-import { SegmentedButtons } from './SegmentedButtons'
 import { useFifaRowFilter } from '../hooks/useFifaRowFilter'
 import { commands } from '@/lib/tauri-bindings'
 import { logger } from '@/lib/logger'
@@ -441,15 +439,20 @@ export function TimelinePanel() {
                 />
               ) : (
                 canGroupBySubcategory && (
-                  <SegmentedButtons
-                    label={t('timeline.grouping.label')}
-                    options={TIMELINE_GROUPING_MODES.map(mode => ({
-                      value: mode,
-                      label: t(`timeline.grouping.${mode}`),
-                    }))}
-                    value={groupingMode}
-                    onChange={handleGroupingChange}
-                  />
+                  <button
+                    type="button"
+                    className="w-full text-start text-xs font-medium text-muted-foreground truncate hover:text-foreground transition-colors cursor-pointer select-none"
+                    aria-label={t('timeline.grouping.label')}
+                    onClick={() =>
+                      handleGroupingChange(
+                        groupingMode === 'category' ? 'subcategory' : 'category'
+                      )
+                    }
+                  >
+                    {groupingMode === 'category'
+                      ? t('timeline.grouping.category')
+                      : t('timeline.grouping.subcategory')}
+                  </button>
                 )
               )}
             </div>

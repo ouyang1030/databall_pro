@@ -44,25 +44,6 @@ describe('TrackLabels', () => {
     expect(screen.getByText('未分类')).toBeInTheDocument()
   })
 
-  it('renders a heading above its row', () => {
-    const { container } = render(
-      <TrackLabels
-        groups={[
-          {
-            key: 'FIFA:BUILD UP',
-            label: 'BUILD UP',
-            heading: 'In Possession',
-            items: [],
-          },
-          { key: 'FIFA:PROGRESSION', label: 'PROGRESSION', items: [] },
-        ]}
-      />
-    )
-    expect(
-      [...container.firstElementChild!.children].map(row => row.textContent)
-    ).toEqual(['In Possession', 'BUILD UP', 'PROGRESSION'])
-  })
-
   it('renders normal group label unchanged', () => {
     render(
       <TrackLabels

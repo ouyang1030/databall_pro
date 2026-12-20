@@ -1,8 +1,6 @@
 import type { Annotation, FifaRowKind, TeamSide } from '@/lib/bindings'
 import {
   FIFA_CODER_ID,
-  FIFA_IN_POSSESSION,
-  FIFA_OUT_OF_POSSESSION,
   FIFA_PHASES_IN_POSSESSION,
   FIFA_PHASES_OUT_OF_POSSESSION,
   FIFA_TEAM_COLORS,
@@ -57,8 +55,7 @@ const PHASE_ORDER = [
 
 /**
  * The rows of a project holding FIFA annotations: other coders' rows first, by
- * category, then FIFA's. FIFA phases follow FIFA's order, each possession
- * under a heading of its full name; FIFA's other rows go by name.
+ * category, then FIFA's: phases in FIFA's order, the other rows by name.
  */
 export function fifaTrackGroups(annotations: Annotation[]): TrackGroup[] {
   const own = groupAnnotations(
@@ -73,21 +70,10 @@ export function fifaTrackGroups(annotations: Annotation[]): TrackGroup[] {
     annotations.filter(annotation => annotation.coderId === FIFA_CODER_ID),
     'category',
     isFifaPhase
-  ).sort((a, b) => phaseRank(a) - phaseRank(b))
-  let possession: string | null = null
-  const fifaRows = fifa.map(group => {
-    const row = { ...group, key: `${FIFA_CODER_ID}:${group.key}` }
-    if (!group.items.some(isFifaPhase)) return row
-    const heading = FIFA_PHASES_IN_POSSESSION.includes(
-      group.label.toUpperCase()
-    )
-      ? FIFA_IN_POSSESSION
-      : FIFA_OUT_OF_POSSESSION
-    if (heading === possession) return row
-    possession = heading
-    return { ...row, heading }
-  })
-  return [...own, ...fifaRows]
+  )
+    .sort((a, b) => phaseRank(a) - phaseRank(b))
+    .map(group => ({ ...group, key: `${FIFA_CODER_ID}:${group.key}` }))
+  return [...own, ...fifa]
 }
 
 /**
