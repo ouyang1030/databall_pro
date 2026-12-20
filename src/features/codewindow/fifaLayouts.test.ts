@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import type { Annotation, CodeButton, Qualifier } from '@/lib/bindings'
-import { FIFA_EVENT_TYPES, FIFA_QUALIFIERS } from './fifaBuiltins'
-import { buildFifaLayout, isFifaLayout } from './fifaLayouts'
+import {
+  FIFA_EVENT_TYPES,
+  FIFA_PLAYER_GROUPS,
+  FIFA_QUALIFIERS,
+} from './fifaBuiltins'
+import {
+  buildFifaLayout,
+  fifaMatchPlayers,
+  isFifaLayout,
+  type FifaMatchPlayers,
+} from './fifaLayouts'
 
 const headers = {
   events: 'Events',
@@ -37,6 +46,36 @@ const qualifiersOf = (buttons: CodeButton[]) =>
       .filter(b => b.buttonType === 'qualifier')
       .map(b => `${b.qualifierGroup}: ${b.label}`)
   )
+
+/** Two players who appeared for the home team and one for the away team. */
+const match: FifaMatchPlayers = {
+  home: {
+    team: 'Home FC',
+    players: [
+      { jersey: 7, name: 'Ana López' },
+      { jersey: 10, name: 'Bea Kim' },
+    ],
+  },
+  away: { team: 'Away FC', players: [{ jersey: 9, name: 'Eve Ruiz' }] },
+}
+
+/** A full match: sixteen players a team. */
+const fullMatch: FifaMatchPlayers = {
+  home: {
+    team: 'Home FC',
+    players: Array.from({ length: 16 }, (_, n) => ({
+      jersey: n + 1,
+      name: `Home Player ${n + 1}`,
+    })),
+  },
+  away: {
+    team: 'Away FC',
+    players: Array.from({ length: 16 }, (_, n) => ({
+      jersey: n + 1,
+      name: `Away Player ${n + 1}`,
+    })),
+  },
+}
 
 /** FIFA's built-in groups as `group: value`. */
 const builtIn = (groups: { group: string | null; values: string[] }[]) =>
@@ -148,6 +187,52 @@ describe('FIFA Code Window templates', () => {
     expect(location.x).toBeGreaterThan(press.x)
   })
 
+  it('files the match’s players under their team, in place of the slots', () => {
+    const layout = buildFifaLayout('player', [], headers, match)
+    expect(
+      layout.buttons
+        .filter(b => b.buttonType === 'tag')
+        .map(b => [b.category, b.subcategory, b.label])
+    ).toEqual([
+      ['Home FC', '7 Ana López', '7 Ana López'],
+      ['Home FC', '10 Bea Kim', '10 Bea Kim'],
+      ['Away FC', '9 Eve Ruiz', '9 Eve Ruiz'],
+    ])
+    expect(labelsOf(layout.buttons, 'text').slice(0, 2)).toEqual([
+      'Home FC',
+      'Away FC',
+    ])
+  })
+
+  it('fills the groups naming a player, home on one row and away on the next', () => {
+    // FIFA spells a name it holds its own way: the button keeps that spelling.
+    const layout = buildFifaLayout(
+      'event',
+      [fifa('XA_GOAL', [['GOALSCORER', 'ana lopez']])],
+      headers,
+      match
+    )
+    for (const group of FIFA_PLAYER_GROUPS) {
+      const row = layout.buttons.filter(b => b.qualifierGroup === group)
+      expect(row.map(b => b.label)).toEqual([
+        group === 'GOALSCORER' ? 'ana lopez' : 'Ana López',
+        'Bea Kim',
+        'Eve Ruiz',
+      ])
+      const [ana, bea, eve] = row as [CodeButton, CodeButton, CodeButton]
+      expect(bea.y).toBe(ana.y)
+      expect(eve.y).toBeGreaterThan(ana.y)
+      expect(eve.x).toBe(ana.x)
+    }
+    // Without the match's players, no group naming a player is offered.
+    const without = buildFifaLayout('event', [], headers)
+    expect(
+      without.buttons.some(b =>
+        FIFA_PLAYER_GROUPS.includes(b.qualifierGroup ?? '')
+      )
+    ).toBe(false)
+  })
+
   it('offers FIFA’s player label qualifiers before any import', () => {
     const layout = buildFifaLayout('player', [], headers)
     expect(labelsOf(layout.buttons, 'tag')).toHaveLength(24)
@@ -210,31 +295,77 @@ describe('FIFA Code Window templates', () => {
       ['event', []],
       ['player', []],
     ] as const) {
-      const { buttons } = buildFifaLayout(kind, [...source], headers)
-      for (const b of buttons) {
-        expect(b.x).toBeGreaterThanOrEqual(0)
-        expect(b.y).toBeGreaterThanOrEqual(0)
-        expect(b.x + b.width).toBeLessThanOrEqual(100)
-        expect(b.y + b.height).toBeLessThanOrEqual(100)
-        expect(b.width).toBeGreaterThan(0)
-        expect(b.height).toBeGreaterThan(0)
-      }
-      for (const [i, a] of buttons.entries()) {
-        for (const b of buttons.slice(i + 1)) {
-          const apart =
-            a.x + a.width <= b.x + 1e-6 ||
-            b.x + b.width <= a.x + 1e-6 ||
-            a.y + a.height <= b.y + 1e-6 ||
-            b.y + b.height <= a.y + 1e-6
-          expect(apart, `${a.label} overlaps ${b.label}`).toBe(true)
+      // And with the match's players: a full match's thirty-two.
+      for (const players of [null, fullMatch]) {
+        const { buttons } = buildFifaLayout(kind, [...source], headers, players)
+        for (const b of buttons) {
+          expect(b.x).toBeGreaterThanOrEqual(0)
+          expect(b.y).toBeGreaterThanOrEqual(0)
+          expect(b.x + b.width).toBeLessThanOrEqual(100)
+          expect(b.y + b.height).toBeLessThanOrEqual(100)
+          expect(b.width).toBeGreaterThan(0)
+          expect(b.height).toBeGreaterThan(0)
         }
+        for (const [i, a] of buttons.entries()) {
+          for (const b of buttons.slice(i + 1)) {
+            const apart =
+              a.x + a.width <= b.x + 1e-6 ||
+              b.x + b.width <= a.x + 1e-6 ||
+              a.y + a.height <= b.y + 1e-6 ||
+              b.y + b.height <= a.y + 1e-6
+            expect(apart, `${a.label} overlaps ${b.label}`).toBe(true)
+          }
+        }
+        expect(new Set(buttons.map(b => b.id)).size).toBe(buttons.length)
       }
-      expect(new Set(buttons.map(b => b.id)).size).toBe(buttons.length)
     }
   })
 
   it('tells a generated template from a layout of the user’s own', () => {
     expect(isFifaLayout({ version: '1.0', buttons: [] })).toBe(false)
     expect(isFifaLayout(null)).toBe(false)
+  })
+})
+
+describe('The match’s players', () => {
+  it('keeps the players with tracking samples, by team and shirt number', () => {
+    const player = (
+      playerId: string,
+      side: string,
+      name: string | null,
+      jersey: number | null
+    ) => ({ playerId, teamId: side, side, name, jersey })
+    const analysis = {
+      teams: [
+        { teamId: 'Home', side: 'Home', name: 'Home FC' },
+        { teamId: 'Away', side: 'Away', name: null },
+      ],
+      players: [
+        player('h10', 'Home', 'Bea Kim', 10),
+        player('h7', 'Home', ' Ana López ', 7),
+        // On the bench all match: no tracking samples.
+        player('h20', 'Home', 'Cy Bench', 20),
+        player('a9', 'Away', null, null),
+      ],
+      events: [],
+    }
+    const tracked = ['h10', 'h7', 'a9'].map(playerId => ({
+      playerId,
+      teamId: 'x',
+      side: null,
+    }))
+    expect(fifaMatchPlayers(analysis, tracked)).toEqual({
+      home: {
+        team: 'Home FC',
+        players: [
+          { jersey: 7, name: 'Ana López' },
+          { jersey: 10, name: 'Bea Kim' },
+        ],
+      },
+      // A team without a name goes by its side, a player by their id.
+      away: { team: 'Away', players: [{ jersey: null, name: 'a9' }] },
+    })
+    expect(fifaMatchPlayers(analysis, [])).toBeNull()
+    expect(fifaMatchPlayers(null, tracked)).toBeNull()
   })
 })

@@ -253,33 +253,44 @@ When the Code Window modifies the layout:
 
 The Edit-mode **Template** menu replaces the layout with one of the schemes
 below, as one undo step. In every project it also offers three templates of
-FIFA's scheme (`fifaLayouts.ts`). They are built from the project's FIFA
-annotations, read when the menu opens (the independent window holds none),
-and kept on this machine (`fifaTemplateStore`, local storage) for projects
-without them. Before any FIFA import, their qualifiers are FIFA's as a
-delivery's coded timelines give them (`FIFA_QUALIFIERS` in `fifaBuiltins.ts`),
-less the groups whose values name the match's players:
+FIFA's scheme (`fifaLayouts.ts`). When the menu opens it reads the project's
+FIFA annotations and the match's players who appeared — the active dataset's
+players with tracking samples (`loadActiveProviderAnalysisData`,
+`loadTrackedPlayers`, `fifaMatchPlayers`) — since the independent window
+holds neither. Without FIFA annotations of a kind, the qualifiers are FIFA's
+as a delivery's coded timelines give them (`FIFA_QUALIFIERS` in
+`fifaBuiltins.ts`), the same on every machine:
 
 - **FIFA phases**: the ten phases in two columns, `In Possession` and `Out of
 Possession`, each beside the qualifier groups FIFA gave it (a group goes
   with the phase it occurs on most); a phase button records the possession as
   category and the phase as subcategory and label, as the import files them;
 - **FIFA events**: each event type once: the fourteen FIFA's timelines name
-  (`FIFA_EVENT_TYPES` in `fifaBuiltins.ts`), and any other event
-  row of the project's FIFA annotations;
-- **FIFA players**: `home1` … `home12` and `away1` … `away12`.
+  (`FIFA_EVENT_TYPES` in `fifaBuiltins.ts`), and any other event row of the
+  project's FIFA annotations. An event button records its name as category
+  and label;
+- **FIFA players**: the match's players who appeared, each team's by shirt
+  number under the team's name; a player button records the team as category
+  and the number and name as subcategory. Without a dataset, `home1` …
+  `home12` and `away1` … `away12`, which record their own name as category
+  and label.
 
-None of them is split by team. Event and player buttons record their own
-name as category and label. Below them are qualifier buttons for the
-qualifiers FIFA gave that kind of row, one header per group; for players only
-the labels'
-groups, recognised as the groups an annotation's qualifiers open with (the
-import writes each label before its attributes), since FIFA's player
-attributes would need some two hundred buttons. A generated template's
-`version` is `fifa-<kind>` (`isFifaLayout`). Before the first FIFA template
-replaces a layout of the user's own, `save_code_window_backup` keeps that
-layout in `code-window.backup.json`; switching between FIFA templates keeps
-it, and **Restore my layout** (`load_code_window_backup`) brings it back.
+Below them are qualifier buttons for the qualifiers FIFA gave that kind of
+row, one header per group; for players only the labels' groups, recognised
+as the groups an annotation's qualifiers open with (the import writes each
+label before its attributes), since FIFA's player attributes would need some
+two hundred buttons. The event groups naming a player (`FIFA_PLAYER_GROUPS`:
+`ASSIST - PLAYER`, `ATTEMPT AT GOAL - ASSIST PLAYER`,
+`ATTEMPT AT GOAL - PLAYER`, `GOALSCORER`) hold the match's players, home on
+one row and away on the next, in a single column of groups. A name FIFA's
+annotations already hold keeps FIFA's spelling, which differs from the
+roster's in case and accents only, so that those annotations light their
+buttons. Without a dataset these groups hold what the FIFA annotations give,
+or are left out. A generated template's `version` is `fifa-<kind>`
+(`isFifaLayout`). Before the first FIFA template replaces a layout of the
+user's own, `save_code_window_backup` keeps that layout in
+`code-window.backup.json`; switching between FIFA templates keeps it, and
+**Restore my layout** (`load_code_window_backup`) brings it back.
 
 The application supports loading default schemes when a project does not have a customized button layout. These schemes are defined in the frontend:
 

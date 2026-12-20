@@ -3,6 +3,9 @@ import type {
   CodeButton,
   CodeWindowLayout,
   FifaRowKind,
+  ProviderAnalysisData,
+  TeamSide,
+  TrackedPlayer,
 } from '@/lib/bindings'
 import {
   FIFA_CODER_ID,
@@ -16,6 +19,7 @@ import {
 } from '@/features/annotation/utils/fifaRows'
 import {
   FIFA_EVENT_TYPES,
+  FIFA_PLAYER_GROUPS,
   FIFA_QUALIFIERS,
   type QualifierGroupValues,
 } from './fifaBuiltins'
@@ -24,6 +28,9 @@ import {
 const VERSION_PREFIX = 'fifa-'
 /** Player buttons per team: `home1` … `home12`, `away1` … `away12`. */
 export const FIFA_PLAYERS_PER_TEAM = 12
+/** A row of the match's players. */
+const PLAYERS_PER_ROW = 8
+const SIDES: TeamSide[] = ['home', 'away']
 
 const MARGIN = 1.5
 const GAP = 0.6
@@ -61,6 +68,55 @@ export interface FifaTemplateHeaders {
 const byName = (a: string, b: string) =>
   a.localeCompare(b, undefined, { numeric: true })
 
+/** A team of the match and its players who appeared, by shirt number. */
+export interface FifaTeamPlayers {
+  team: string
+  players: { jersey: number | null; name: string }[]
+}
+
+/** The match's players who appeared, by side. */
+export type FifaMatchPlayers = Record<TeamSide, FifaTeamPlayers>
+
+/**
+ * The active dataset's players who appeared, those with tracking samples, by
+ * side and shirt number under their team's name; null without any.
+ */
+export function fifaMatchPlayers(
+  analysis: ProviderAnalysisData | null,
+  tracked: TrackedPlayer[]
+): FifaMatchPlayers | null {
+  if (!analysis) return null
+  const appeared = new Set(tracked.map(player => player.playerId))
+  const last = Number.MAX_SAFE_INTEGER
+  const team = (side: TeamSide): FifaTeamPlayers => ({
+    team:
+      analysis.teams
+        .find(team => team.side.toLowerCase() === side)
+        ?.name?.trim() || (side === 'home' ? 'Home' : 'Away'),
+    players: analysis.players
+      .filter(
+        player =>
+          player.side.toLowerCase() === side && appeared.has(player.playerId)
+      )
+      .map(player => ({
+        jersey: player.jersey,
+        name: player.name?.trim() || player.playerId,
+      }))
+      .sort((a, b) => (a.jersey ?? last) - (b.jersey ?? last)),
+  })
+  const players = { home: team('home'), away: team('away') }
+  return players.home.players.length + players.away.players.length > 0
+    ? players
+    : null
+}
+
+const playerLabel = ({ jersey, name }: FifaTeamPlayers['players'][number]) =>
+  jersey === null ? name : `${jersey} ${name}`
+
+/** A name without case or accents: FIFA's spelling differs from the roster's. */
+const fold = (text: string) =>
+  text.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
+
 /**
  * Qualifier groups and values, by name. `openingOnly` keeps the groups that
  * open an annotation's qualifiers: the labels', since the import writes each
@@ -88,7 +144,10 @@ function qualifierGroups(
 interface Block {
   header: string
   color: string
-  labels: string[]
+  /** A null keeps its place empty, so a row can end early. */
+  labels: (string | null)[]
+  /** Code buttons file their label under it as subcategory. */
+  category?: string
   /** Qualifier buttons of this group; absent for code buttons. */
   qualifierGroup?: string | null
   perRow: number
@@ -338,7 +397,9 @@ function placeBlocks(
   let end = options.top
   const button = (
     fields: Parameters<typeof templateButton>[1],
-    kind: Pick<CodeButton, 'category' | 'buttonType' | 'qualifierGroup'>
+    kind: Pick<CodeButton, 'category' | 'buttonType' | 'qualifierGroup'> & {
+      subcategory?: string
+    }
   ) =>
     buttons.push(
       templateButton(`${options.idPrefix}-${buttons.length + 1}`, fields, {
@@ -367,6 +428,7 @@ function placeBlocks(
         (columnWidth - headerWidth - GAP - (block.perRow - 1) * GAP) /
         block.perRow
       block.labels.forEach((label, index) => {
+        if (label === null) return
         const row = Math.floor(index / block.perRow)
         const position = index % block.perRow
         button(
@@ -378,13 +440,19 @@ function placeBlocks(
             width: itemWidth,
             height: rowHeight,
           },
-          block.qualifierGroup === undefined
-            ? { category: label, buttonType: 'tag' }
-            : {
+          block.qualifierGroup !== undefined
+            ? {
                 category: '',
                 buttonType: 'qualifier',
                 qualifierGroup: block.qualifierGroup,
               }
+            : block.category === undefined
+              ? { category: label, buttonType: 'tag' }
+              : {
+                  category: block.category,
+                  subcategory: label,
+                  buttonType: 'tag',
+                }
         )
       })
       y += rows * (rowHeight + GAP)
@@ -397,14 +465,17 @@ function placeBlocks(
 /**
  * A FIFA template for one kind of row, from the project's FIFA annotations:
  * phases by possession, event types (FIFA's, and any other the annotations
- * hold), or players `home1`…`away12`, none split by team, with their qualifier
- * buttons (players: label groups only). Without annotations of the kind, the
- * qualifiers are FIFA's (`FIFA_QUALIFIERS`).
+ * hold), or players, with their qualifier buttons (players: label groups only).
+ * Without annotations of the kind, the qualifiers are FIFA's
+ * (`FIFA_QUALIFIERS`). With the match's `players`, the players are they, each
+ * filed under the team, and the event groups naming a player hold them, home
+ * on one row and away on the next; without them, players are `home1`…`away12`.
  */
 export function buildFifaLayout(
   kind: FifaRowKind,
   annotations: Annotation[],
-  headers: FifaTemplateHeaders
+  headers: FifaTemplateHeaders,
+  players: FifaMatchPlayers | null = null
 ): CodeWindowLayout {
   const ofKind = annotations.filter(
     a => a.coderId === FIFA_CODER_ID && fifaRowKind(a.label) === kind
@@ -424,7 +495,7 @@ export function buildFifaLayout(
         headers.ungrouped
       ),
     }
-  const players = (side: 'home' | 'away') =>
+  const slots = (side: TeamSide) =>
     Array.from({ length: FIFA_PLAYERS_PER_TEAM }, (_, n) => `${side}${n + 1}`)
   const codeBlocks: Block[] =
     kind === 'event'
@@ -441,20 +512,22 @@ export function buildFifaLayout(
             perRow: 7,
           },
         ]
-      : [
-          {
-            header: headers.home,
-            color: COLORS.home,
-            labels: players('home'),
-            perRow: FIFA_PLAYERS_PER_TEAM,
-          },
-          {
-            header: headers.away,
-            color: COLORS.away,
-            labels: players('away'),
-            perRow: FIFA_PLAYERS_PER_TEAM,
-          },
-        ]
+      : SIDES.map(side =>
+          players
+            ? {
+                header: players[side].team,
+                color: COLORS[side],
+                labels: players[side].players.map(playerLabel),
+                category: players[side].team,
+                perRow: PLAYERS_PER_ROW,
+              }
+            : {
+                header: headers[side],
+                color: COLORS[side],
+                labels: slots(side),
+                perRow: FIFA_PLAYERS_PER_TEAM,
+              }
+        )
   const codes = placeBlocks(codeBlocks, {
     top: MARGIN,
     bottom: 100 - MARGIN,
@@ -463,20 +536,53 @@ export function buildFifaLayout(
     maxRowHeight: 8,
     idPrefix: `fifa-${kind}-code`,
   })
-  const groups =
+  const found =
     ofKind.length > 0
       ? qualifierGroups(ofKind, kind === 'player')
       : ordered(FIFA_QUALIFIERS[kind])
-  const twoColumns = groups.length > 6
+  // The event groups naming a player hold the match's players.
+  const named = kind === 'event' ? players : null
+  const groups = named
+    ? ordered([
+        ...found,
+        ...FIFA_PLAYER_GROUPS.filter(
+          group => !found.some(found => found.group === group)
+        ).map(group => ({ group, values: [] })),
+      ])
+    : found
+  const twoColumns = !named && groups.length > 6
   const qualifiers = groups.length
     ? placeBlocks(
-        groups.map((group, index) => ({
-          header: group.group ?? headers.ungrouped,
-          color: QUALIFIER_COLORS[index % QUALIFIER_COLORS.length] as string,
-          labels: group.values,
-          qualifierGroup: group.group,
-          perRow: twoColumns ? 4 : 8,
-        })),
+        groups.map((group, index): Block => {
+          const block = {
+            header: group.group ?? headers.ungrouped,
+            color: QUALIFIER_COLORS[index % QUALIFIER_COLORS.length] as string,
+            qualifierGroup: group.group,
+          }
+          if (!named || !FIFA_PLAYER_GROUPS.includes(group.group ?? ''))
+            return {
+              ...block,
+              labels: group.values,
+              perRow: twoColumns ? 4 : 8,
+            }
+          // As FIFA spells a name it holds, so its annotations light them.
+          const spelled = new Map(group.values.map(name => [fold(name), name]))
+          const [home = [], away = []] = SIDES.map(side =>
+            named[side].players.map(
+              ({ name }) => spelled.get(fold(name)) ?? name
+            )
+          )
+          const perRow = Math.max(1, home.length, away.length)
+          return {
+            ...block,
+            labels: [
+              ...home,
+              ...Array<null>(perRow - home.length).fill(null),
+              ...away,
+            ],
+            perRow,
+          }
+        }),
         {
           top: codes.bottom + 3 * GAP,
           bottom: 100 - MARGIN,

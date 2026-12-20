@@ -28,9 +28,19 @@ export const FIFA_EVENT_TYPES = [
 ]
 
 /**
+ * The event groups whose values name a player: a template holds the match's
+ * players in them, from the project's dataset.
+ */
+export const FIFA_PLAYER_GROUPS = [
+  'ASSIST - PLAYER',
+  'ATTEMPT AT GOAL - ASSIST PLAYER',
+  'ATTEMPT AT GOAL - PLAYER',
+  'GOALSCORER',
+]
+
+/**
  * FIFA's qualifiers: each phase's groups, the groups of the event rows, and
- * the groups of the player rows' labels. The groups whose values name the
- * match's players are left out.
+ * the groups of the player rows' labels, less the groups naming a player.
  */
 export const FIFA_QUALIFIERS: {
   phase: Record<string, QualifierGroupValues[]>

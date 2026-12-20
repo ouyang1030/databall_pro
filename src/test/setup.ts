@@ -90,6 +90,7 @@ vi.mock('@/lib/tauri-bindings', () => ({
     loadActiveProviderAnalysisData: vi
       .fn()
       .mockResolvedValue({ status: 'ok', data: null }),
+    loadTrackedPlayers: vi.fn().mockResolvedValue({ status: 'ok', data: [] }),
     preflightProviderBundle: vi.fn().mockImplementation((paths: string[]) => ({
       status: 'ok',
       data: {

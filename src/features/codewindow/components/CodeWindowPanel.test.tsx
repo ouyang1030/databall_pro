@@ -150,7 +150,6 @@ vi.mock('../tacticalPhasesLayout', () => ({
 import { CodeWindowPanel } from './CodeWindowPanel'
 import userEvent from '@testing-library/user-event'
 import { commands } from '@/lib/tauri-bindings'
-import { useFifaTemplateStore } from '../stores/fifaTemplateStore'
 import { FIFA_EVENT_TYPES, FIFA_QUALIFIERS } from '../fifaBuiltins'
 import { useAnnotationEditing } from '@/features/annotation/hooks/useAnnotationEditing'
 import { useUIStore } from '@/shared/stores/uiStore'
@@ -478,7 +477,6 @@ describe('CodeWindowPanel FIFA templates', () => {
     codeWindowState.isEditMode = true
     codeWindowState.selectedButtonIds = []
     codeWindowState.layout = mine
-    useFifaTemplateStore.setState({ templates: {} })
     vi.mocked(commands.getProjectAnnotations).mockResolvedValue({
       status: 'ok',
       data: [fifa('XA_PRESS'), fifa('XA_THROW IN')],
@@ -497,10 +495,6 @@ describe('CodeWindowPanel FIFA templates', () => {
       'fifa-phase'
     )
     expect(codeWindowState.saveLayout).toHaveBeenCalledWith('/proj')
-    // Kept for projects without FIFA annotations.
-    expect(
-      Object.keys(useFifaTemplateStore.getState().templates).sort()
-    ).toEqual(['event', 'phase', 'player'])
   })
 
   it('offers FIFA templates in a project without FIFA annotations', async () => {
@@ -519,7 +513,7 @@ describe('CodeWindowPanel FIFA templates', () => {
       phases.buttons.filter((b: any) => b.buttonType === 'tag')
     ).toHaveLength(10)
 
-    // Nothing kept yet: the events and their qualifiers are FIFA's.
+    // Without FIFA annotations, the events and their qualifiers are FIFA's.
     await user.click(screen.getByText('Template'))
     await user.click(await screen.findByText('codeWindow.fifa.eventTemplate'))
     await waitFor(() =>
@@ -539,20 +533,56 @@ describe('CodeWindowPanel FIFA templates', () => {
     )
   })
 
-  it('uses the FIFA templates kept from another project', async () => {
+  it('fills the players template with the dataset’s players who appeared', async () => {
     vi.mocked(commands.getProjectAnnotations).mockResolvedValue({
       status: 'ok',
       data: [],
     })
-    const kept = { version: 'fifa-event', buttons: [] }
-    useFifaTemplateStore.setState({ templates: { event: kept } })
+    const player = (playerId: string, side: string, jersey: number) => ({
+      playerId,
+      teamId: side,
+      side,
+      name: `Player ${playerId}`,
+      jersey,
+    })
+    vi.mocked(commands.loadActiveProviderAnalysisData).mockResolvedValueOnce({
+      status: 'ok',
+      data: {
+        teams: [
+          { teamId: 'home', side: 'Home', name: 'Home FC' },
+          { teamId: 'away', side: 'Away', name: 'Away FC' },
+        ],
+        players: [
+          player('h10', 'Home', 10),
+          player('h7', 'Home', 7),
+          // On the bench all match: no tracking samples.
+          player('h20', 'Home', 20),
+          player('a9', 'Away', 9),
+        ],
+        events: [],
+      },
+    })
+    vi.mocked(commands.loadTrackedPlayers).mockResolvedValueOnce({
+      status: 'ok',
+      data: ['h10', 'h7', 'a9'].map(playerId => ({
+        playerId,
+        teamId: playerId[0] === 'h' ? 'home' : 'away',
+        side: playerId[0] === 'h' ? 'home' : 'away',
+      })),
+    })
     const user = userEvent.setup()
     render(<CodeWindowPanel />)
     await user.click(screen.getByText('Template'))
-    await user.click(await screen.findByText('codeWindow.fifa.eventTemplate'))
-    await waitFor(() =>
-      expect(codeWindowState.setLayout).toHaveBeenCalledWith(kept)
-    )
+    await user.click(await screen.findByText('codeWindow.fifa.playerTemplate'))
+    await waitFor(() => expect(codeWindowState.setLayout).toHaveBeenCalled())
+    const players = codeWindowState.setLayout.mock.calls[0][0].buttons
+      .filter((b: any) => b.buttonType === 'tag')
+      .map((b: any) => [b.category, b.subcategory])
+    expect(players).toEqual([
+      ['Home FC', '7 Player h7'],
+      ['Home FC', '10 Player h10'],
+      ['Away FC', '9 Player a9'],
+    ])
   })
 
   it('restores the kept layout, and switching templates keeps it', async () => {

@@ -42,11 +42,12 @@ import { openCodeWindow } from '@/lib/code-window'
 import { useAsyncListener } from '@/hooks/useAsyncListener'
 import { DEFAULT_CODE_WINDOW_LAYOUT } from '../defaultLayout'
 import { TACTICAL_PHASES_LAYOUT } from '../tacticalPhasesLayout'
-import { buildFifaLayout, isFifaLayout } from '../fifaLayouts'
 import {
-  useFifaTemplateStore,
-  type FifaTemplates,
-} from '../stores/fifaTemplateStore'
+  buildFifaLayout,
+  fifaMatchPlayers,
+  isFifaLayout,
+  type FifaMatchPlayers,
+} from '../fifaLayouts'
 import { FIFA_CODER_ID } from '@/features/annotation/utils/fifaRows'
 import { commands } from '@/lib/tauri-bindings'
 import type { Annotation, CodeWindowLayout, FifaRowKind } from '@/lib/bindings'
@@ -101,10 +102,11 @@ export function CodeWindowPanel({
   } | null>(null)
 
   const projectDir = currentProject?.projectDir
-  // Read on menu open: the independent window has no annotations.
+  // Read on menu open: the independent window has no annotations or dataset.
   const [fifaAnnotations, setFifaAnnotations] = useState<Annotation[]>([])
-  // Kept from the last project with FIFA annotations, for every project.
-  const storedFifaTemplates = useFifaTemplateStore(state => state.templates)
+  const [matchPlayers, setMatchPlayers] = useState<FifaMatchPlayers | null>(
+    null
+  )
 
   const handleTogglePin = async () => {
     try {
@@ -343,26 +345,33 @@ export function CodeWindowPanel({
     useCodeWindowStore.getState().addButton(newButton)
   }
 
-  const refreshFifaAnnotations = async () => {
+  /** The project's FIFA annotations and the match's players who appeared. */
+  const refreshFifaSources = async () => {
     const project = useProjectStore.getState().currentProject
     if (!project) return
-    const result = await commands.getProjectAnnotations(
-      project.projectDir,
-      project.id
-    )
-    if (result.status === 'error') {
+    const [annotations, analysis, tracked] = await Promise.all([
+      commands.getProjectAnnotations(project.projectDir, project.id),
+      commands.loadActiveProviderAnalysisData(project.id),
+      commands.loadTrackedPlayers(project.id),
+    ])
+    if (annotations.status === 'error')
       logger.warn('FIFA annotations unavailable for templates', {
-        error: result.error,
+        error: annotations.error,
       })
-      return
-    }
-    const fifa = result.data.filter(a => a.coderId === FIFA_CODER_ID)
-    setFifaAnnotations(fifa)
-    if (fifa.length === 0) return
-    const templates: FifaTemplates = {}
-    for (const kind of ['phase', 'event', 'player'] as const)
-      templates[kind] = buildFifaLayout(kind, fifa, fifaHeaders())
-    useFifaTemplateStore.getState().remember(templates)
+    else
+      setFifaAnnotations(
+        annotations.data.filter(a => a.coderId === FIFA_CODER_ID)
+      )
+    for (const result of [analysis, tracked])
+      if (result.status === 'error') {
+        logger.warn('Match players unavailable for templates', {
+          error: result.error,
+        })
+        setMatchPlayers(null)
+        return
+      }
+    if (analysis.status === 'ok' && tracked.status === 'ok')
+      setMatchPlayers(fifaMatchPlayers(analysis.data, tracked.data))
   }
 
   const fifaHeaders = () => ({
@@ -372,14 +381,9 @@ export function CodeWindowPanel({
     ungrouped: t('qualifiers.ungrouped'),
   })
 
-  /**
-   * A FIFA template from this project's FIFA annotations, else the one kept
-   * from another project; at worst without qualifiers, events by FIFA's list.
-   */
+  /** A FIFA template from this project's FIFA annotations, else FIFA's own. */
   const fifaTemplate = (kind: FifaRowKind): CodeWindowLayout =>
-    fifaAnnotations.length > 0
-      ? buildFifaLayout(kind, fifaAnnotations, fifaHeaders())
-      : (storedFifaTemplates[kind] ?? buildFifaLayout(kind, [], fifaHeaders()))
+    buildFifaLayout(kind, fifaAnnotations, fifaHeaders(), matchPlayers)
 
   const replaceLayout = async (target: CodeWindowLayout) => {
     if (!projectDir) return
@@ -879,7 +883,7 @@ export function CodeWindowPanel({
         {isEditMode && (
           <DropdownMenu
             onOpenChange={open => {
-              if (open) void refreshFifaAnnotations()
+              if (open) void refreshFifaSources()
             }}
           >
             <DropdownMenuTrigger asChild>
