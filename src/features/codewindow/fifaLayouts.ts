@@ -10,6 +10,7 @@ import {
   FIFA_OUT_OF_POSSESSION,
   FIFA_PHASES_IN_POSSESSION,
   FIFA_PHASES_OUT_OF_POSSESSION,
+  FIFA_TEAM_COLORS,
   fifaRowKind,
   fifaRowType,
 } from '@/features/annotation/utils/fifaRows'
@@ -26,9 +27,7 @@ const COLORS = {
   inPossession: '#10B981',
   outOfPossession: '#F43F5E',
   event: '#6366F1',
-  // The Pitch's team colors.
-  home: '#EF4444',
-  away: '#3B82F6',
+  ...FIFA_TEAM_COLORS,
 }
 const QUALIFIER_COLORS = [
   '#8B5CF6',

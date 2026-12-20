@@ -9,6 +9,7 @@ import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import { useProjectStore } from '@/shared/stores/projectStore'
 import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
 import { useAnnotationRetagStore } from '@/shared/stores/annotationRetagStore'
+import { useUIStore } from '@/shared/stores/uiStore'
 import * as overlapUtils from '../utils/detectAnnotationOverlaps'
 
 function annotation(
@@ -72,6 +73,7 @@ describe('Timeline overlap inspection', () => {
       error: null,
     })
     useCodeWindowStore.setState({ layout: null, isEditMode: false })
+    useUIStore.setState({ timelineGroupingModes: {} })
   })
 
   it('starts off, detects across rows, seeks once and selects an annotation', () => {
@@ -318,7 +320,7 @@ describe('Timeline overlap inspection', () => {
     for (let frame = 1; frame <= 10; frame++) {
       act(() => usePlaybackStore.setState({ currentFrame: frame }))
     }
-    fireEvent.click(screen.getByRole('button', { name: 'Group tracks by' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Subcategory' }))
     expect(detect).toHaveBeenCalledTimes(count)
     expect(markers(container)).toHaveLength(1)
     openMarker()

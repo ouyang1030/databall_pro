@@ -12,6 +12,8 @@ interface TimelineTracksProps {
   duration: number
   groups: TrackGroup[]
   groupingMode: TimelineGroupingMode
+  /** A clip's color in place of its tag's, or null to keep the tag's. */
+  clipColor?: (annotation: Annotation) => string | null
   onClipDoubleClick?: (annotation: Annotation) => void
 }
 
@@ -20,6 +22,7 @@ export function TimelineTracks({
   viewportRef,
   groups,
   groupingMode,
+  clipColor,
   onClipDoubleClick,
 }: TimelineTracksProps) {
   if (groups.length === 0) {
@@ -34,12 +37,17 @@ export function TimelineTracks({
     <div className="w-full relative min-h-[100px]">
       {groups.map(group => (
         <div key={group.key} className="relative">
+          {/* Keeps the row level with its heading in TrackLabels. */}
+          {group.heading && (
+            <div className="h-6 border-b border-border/50 bg-panel/50" />
+          )}
           <TimelineTrack
             label={group.label}
             annotations={group.items}
             zoomLevel={zoomLevel}
             viewportRef={viewportRef}
             groupingMode={groupingMode}
+            clipColor={clipColor}
             onClipDoubleClick={onClipDoubleClick}
           />
         </div>

@@ -1,10 +1,16 @@
 import type { Annotation, FifaRowKind, TeamSide } from '@/lib/bindings'
 import {
   FIFA_CODER_ID,
+  FIFA_IN_POSSESSION,
+  FIFA_OUT_OF_POSSESSION,
+  FIFA_PHASES_IN_POSSESSION,
+  FIFA_PHASES_OUT_OF_POSSESSION,
+  FIFA_TEAM_COLORS,
   fifaRowKind,
   fifaRowTeam,
 } from '@/features/annotation/utils/fifaRows'
 import type { TimelineFifaFilter } from '@/shared/stores/uiStore'
+import { groupAnnotations, type TrackGroup } from './groupAnnotations'
 
 /** The team filter value that shows both teams. */
 export const ALL_TEAMS = 'all'
@@ -41,6 +47,62 @@ export function isAnnotationShown(
     annotation.coderId !== FIFA_CODER_ID ||
     isFifaRowShown(annotation.label, kind, team)
   )
+}
+
+/** FIFA's phases in its order: with the ball, then without it. */
+const PHASE_ORDER = [
+  ...FIFA_PHASES_IN_POSSESSION,
+  ...FIFA_PHASES_OUT_OF_POSSESSION,
+]
+
+/**
+ * The rows of a project holding FIFA annotations: other coders' rows first, by
+ * category, then FIFA's. FIFA phases follow FIFA's order, each possession
+ * under a heading of its full name; FIFA's other rows go by name.
+ */
+export function fifaTrackGroups(annotations: Annotation[]): TrackGroup[] {
+  const own = groupAnnotations(
+    annotations.filter(annotation => annotation.coderId !== FIFA_CODER_ID)
+  )
+  const phaseRank = (group: TrackGroup) =>
+    group.items.some(isFifaPhase)
+      ? PHASE_ORDER.indexOf(group.label.toUpperCase())
+      : PHASE_ORDER.length
+  // A stable sort keeps the other rows in their order by name.
+  const fifa = groupAnnotations(
+    annotations.filter(annotation => annotation.coderId === FIFA_CODER_ID),
+    'category',
+    isFifaPhase
+  ).sort((a, b) => phaseRank(a) - phaseRank(b))
+  let possession: string | null = null
+  const fifaRows = fifa.map(group => {
+    const row = { ...group, key: `${FIFA_CODER_ID}:${group.key}` }
+    if (!group.items.some(isFifaPhase)) return row
+    const heading = FIFA_PHASES_IN_POSSESSION.includes(
+      group.label.toUpperCase()
+    )
+      ? FIFA_IN_POSSESSION
+      : FIFA_OUT_OF_POSSESSION
+    if (heading === possession) return row
+    possession = heading
+    return { ...row, heading }
+  })
+  return [...own, ...fifaRows]
+}
+
+/**
+ * A FIFA clip's team color while both teams show, by the side the roster
+ * gives its team code; null for any other clip.
+ */
+export function fifaTeamColor(
+  annotation: Annotation,
+  view: FifaRowFilterView | null
+): string | null {
+  if (view?.team !== ALL_TEAMS || annotation.coderId !== FIFA_CODER_ID)
+    return null
+  const code = fifaRowTeam(annotation.label)
+  const side = view.teams.find(team => team.code === code)?.side
+  return side ? FIFA_TEAM_COLORS[side] : null
 }
 
 export interface FifaRowFilterView {

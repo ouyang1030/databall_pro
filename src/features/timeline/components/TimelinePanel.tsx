@@ -16,13 +16,16 @@ import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import { useProjectStore } from '@/shared/stores/projectStore'
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
 import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
+import { useUIStore } from '@/shared/stores/uiStore'
 import { TimelineRuler } from './TimelineRuler'
 import { Playhead } from './Playhead'
 import { TimelineTracks } from './TimelineTracks'
 import { TrackLabels } from './TrackLabels'
 import {
   groupAnnotations,
+  hasSubcategories,
   supportsSubcategoryGrouping,
+  TIMELINE_GROUPING_MODES,
   type TimelineGroupingMode,
 } from '../utils/groupAnnotations'
 import {
@@ -38,10 +41,12 @@ import { GapLayer } from './GapLayer'
 import type { Annotation } from '@/lib/bindings'
 import {
   ALL_TEAMS,
+  fifaTeamColor,
+  fifaTrackGroups,
   isAnnotationShown,
-  isFifaPhase,
 } from '../utils/fifaRowFilter'
 import { FifaRowFilter } from './FifaRowFilter'
+import { SegmentedButtons } from './SegmentedButtons'
 import { useFifaRowFilter } from '../hooks/useFifaRowFilter'
 import { commands } from '@/lib/tauri-bindings'
 import { logger } from '@/lib/logger'
@@ -98,12 +103,10 @@ export function TimelinePanel() {
   // Data for tracks
   const annotations = useAnnotationStore(state => state.annotations)
   const codeWindowLayout = useCodeWindowStore(state => state.layout)
-  const canGroupBySubcategory = supportsSubcategoryGrouping(codeWindowLayout)
-  const [groupingSelection, setGroupingSelection] = useState<{
-    projectId: string | null
-    mode: TimelineGroupingMode
-  }>({ projectId: null, mode: 'category' })
   const activeProjectId = currentProject?.id ?? null
+  const storedGroupingMode = useUIStore(state =>
+    activeProjectId ? state.timelineGroupingModes[activeProjectId] : undefined
+  )
   // FIFA rows show by kind and team. Called before the filtering below and
   // reduced to strings so the compiler memoizes the overlaps apart from the
   // grouping.
@@ -125,23 +128,32 @@ export function TimelinePanel() {
   const projectAnnotations = annotations.filter(
     a => a.projectId === activeProjectId
   )
+  // By the active layout, or by the annotations, so that changing to a flat
+  // layout keeps the grouping of annotations already filed by subcategory.
+  const canGroupBySubcategory =
+    supportsSubcategoryGrouping(codeWindowLayout) ||
+    hasSubcategories(projectAnnotations)
   const shownProjectAnnotations = projectAnnotations.filter(a =>
     isAnnotationShown(a, fifaKind, fifaTeam)
   )
   const overlapRanges = overlapsEnabled
     ? detectAnnotationOverlaps(shownProjectAnnotations)
     : []
-  const requestedGroupingMode =
-    groupingSelection.projectId === activeProjectId
-      ? groupingSelection.mode
-      : 'category'
   const groupingMode =
-    canGroupBySubcategory && !hasFifaRows ? requestedGroupingMode : 'category'
-  const trackGroups = groupAnnotations(
-    annotations.filter(a => isAnnotationShown(a, fifaKind, fifaTeam)),
-    groupingMode,
-    hasFifaRows ? isFifaPhase : undefined
+    canGroupBySubcategory && !hasFifaRows
+      ? (storedGroupingMode ?? 'category')
+      : 'category'
+  // Beside FIFA rows, other coders' rows keep the Category grouping.
+  const shownAnnotations = annotations.filter(a =>
+    isAnnotationShown(a, fifaKind, fifaTeam)
   )
+  const trackGroups = hasFifaRows
+    ? fifaTrackGroups(shownAnnotations)
+    : groupAnnotations(shownAnnotations, groupingMode)
+  const handleGroupingChange = (mode: TimelineGroupingMode) => {
+    if (activeProjectId)
+      useUIStore.getState().setTimelineGroupingMode(activeProjectId, mode)
+  }
 
   const [clipPreviewOpen, setClipPreviewOpen] = useState(false)
   const [selectedClipAnnotation, setSelectedClipAnnotation] =
@@ -429,23 +441,15 @@ export function TimelinePanel() {
                 />
               ) : (
                 canGroupBySubcategory && (
-                  <button
-                    type="button"
-                    className="w-full text-start text-xs font-medium text-muted-foreground truncate hover:text-foreground transition-colors cursor-pointer select-none"
-                    aria-label={t('timeline.grouping.label')}
-                    onClick={() => {
-                      const nextMode: TimelineGroupingMode =
-                        groupingMode === 'category' ? 'subcategory' : 'category'
-                      setGroupingSelection({
-                        projectId: activeProjectId,
-                        mode: nextMode,
-                      })
-                    }}
-                  >
-                    {groupingMode === 'category'
-                      ? t('timeline.grouping.category')
-                      : t('timeline.grouping.subcategory')}
-                  </button>
+                  <SegmentedButtons
+                    label={t('timeline.grouping.label')}
+                    options={TIMELINE_GROUPING_MODES.map(mode => ({
+                      value: mode,
+                      label: t(`timeline.grouping.${mode}`),
+                    }))}
+                    value={groupingMode}
+                    onChange={handleGroupingChange}
+                  />
                 )
               )}
             </div>
@@ -523,6 +527,9 @@ export function TimelinePanel() {
                     duration={effectiveDuration}
                     groups={trackGroups}
                     groupingMode={groupingMode}
+                    clipColor={annotation =>
+                      fifaTeamColor(annotation, fifaFilter.view)
+                    }
                     onClipDoubleClick={handleClipDoubleClick}
                   />
 

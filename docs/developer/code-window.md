@@ -18,34 +18,51 @@ Previously, annotations used two separate systems (Coding Scheme hierarchy + Cod
 
 ### Timeline hierarchy consumption
 
-The Timeline reads the active `CodeWindowLayout` as presentation metadata. It
-does not mutate annotations or persist a separate hierarchy:
+The Timeline reads the active `CodeWindowLayout` and the project's annotations
+as presentation metadata. It does not mutate annotations or persist a separate
+hierarchy. Its row header follows what the annotations carry, not where the
+project's data came from:
 
 - buttons with `buttonType: "text"` are layout headings and are excluded;
 - buttons with `buttonType: "tag"` or no `buttonType` are real annotation
   buttons;
 - when at least one real button has non-empty `category` and `subcategory`
-  values, the Timeline offers Category/Subcategory row grouping;
-- without `code-window.json`, or when real buttons use
-  `category + label`, the Timeline remains grouped by Category and leaves its
-  grouping header blank;
-- when the project holds annotations of coder `FIFA`, the header is a filter
-  of their rows instead (`useFifaRowFilter`, `FifaRowFilter`); rows stay
-  grouped by Category, except FIFA phases, which are grouped by their
-  subcategory, the phase (`isFifaPhase`). A segmented switch chooses the kind
-  of row — phases
-  (the default), events or players, by the row name as the import classified
-  it (`fifaRowKind`, in step with `parsers/fifa_timeline.rs`); a kind without
-  rows is disabled. A select chooses the team: home and away by name, or both.
-  A team code is home or away by the active dataset's roster, matched to the
-  player rows as the import matches them (`fifaTeamSides`), and takes that
-  team's name; a code the roster does not place is listed as itself. A row
-  without a team code (`KICK OFF`) shows for either team. The choice is
-  remembered for each project (`uiStore.timelineFifaFilters`). Other coders'
-  annotations always show.
+  values, or an annotation of the project has a subcategory
+  (`hasSubcategories`), the Timeline offers Category/Subcategory row grouping
+  as a segmented switch (`SegmentedButtons`), so that changing to a flat layout
+  keeps the grouping of annotations already filed by subcategory. The choice
+  is remembered for each project (`uiStore.timelineGroupingModes`);
+- without either — no `code-window.json` or real buttons that use
+  `category + label`, and no annotation with a subcategory — the Timeline
+  remains grouped by Category and leaves its grouping header blank;
+- when the project holds annotations of coder `FIFA` — a FIFA bundle's coded
+  timeline, whose row names carry their kind and team code — the header is a
+  filter of their rows instead (`useFifaRowFilter`, `FifaRowFilter`). A
+  segmented switch chooses the kind of row — phases (the default), events or
+  players, by the row name as the import classified it (`fifaRowKind`, in step
+  with `parsers/fifa_timeline.rs`); a kind without rows is disabled. A select
+  chooses the team: home and away by name, or both. A team code is home or
+  away by the active dataset's roster, matched to the player rows as the import
+  matches them (`fifaTeamSides`), and takes that team's name; a code the roster
+  does not place is listed as itself. A row without a team code (`KICK OFF`)
+  shows for either team. The choice is remembered for each project
+  (`uiStore.timelineFifaFilters`).
 
-Rows are ordered by name, numbers within a name by value (`AAA_2 …` before
-`AAA_10 …`).
+  Other coders' annotations always show, grouped by Category, in rows before
+  FIFA's (`fifaTrackGroups`). FIFA phases are grouped by their subcategory, the
+  phase (`isFifaPhase`), in FIFA's order — the five with the ball, then the
+  five without — each possession under a heading of its full name,
+  `In Possession` and `Out of Possession`; FIFA's other rows are grouped by
+  Category. While both teams show, a FIFA clip takes its team's color, home
+  red and away blue as on the Pitch (`fifaTeamColor`), where the roster places
+  its team code.
+
+Annotations coded with a FIFA template carry no team code, so the Timeline
+treats them as any other coder's: in a project of other data they follow the
+Category/Subcategory grouping of a three-level scheme.
+
+Rows are otherwise ordered by name, numbers within a name by value (`AAA_2 …`
+before `AAA_10 …`).
 
 Changing the grouping selector only moves existing clips between displayed
 rows. Clip labels, start/end frames, annotation records, and the Code Window

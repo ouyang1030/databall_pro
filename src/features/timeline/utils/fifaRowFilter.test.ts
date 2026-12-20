@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import type { TeamSide } from '@/lib/bindings'
+import type { Annotation, TeamSide } from '@/lib/bindings'
 import {
   ALL_TEAMS,
+  fifaTeamColor,
+  fifaTrackGroups,
   isFifaRowShown,
   resolveFifaRowFilter,
 } from './fifaRowFilter'
@@ -69,5 +71,95 @@ describe('FIFA row filter', () => {
     expect([view.kind, view.team]).toEqual(['event', ALL_TEAMS])
     // A code of no known side is listed as itself, without a team name.
     expect(view.teams).toEqual([{ code: 'XA', side: null, name: null }])
+  })
+})
+
+/** A FIFA row's annotation, filed as the import files it, or another coder's. */
+function annotation(
+  id: string,
+  label: string,
+  coderId = 'FIFA',
+  category = label,
+  subcategory: string | null = null
+): Annotation {
+  return {
+    id,
+    projectId: 'project-1',
+    category,
+    subcategory,
+    label,
+    startFrame: 0,
+    endFrame: 60,
+    coderId,
+    schemeVersion: 'FIFA-timeline-v1',
+    notes: null,
+    qualifiers: [],
+    clipPath: null,
+    createdAt: '',
+    updatedAt: '',
+  }
+}
+
+describe('FIFA rows on the Timeline', () => {
+  const phase = (id: string, team: string, possession: string, name: string) =>
+    annotation(id, `${team}_${name}`, 'FIFA', possession, name)
+
+  it('lists other coders first, then the phases in FIFA order under their possession', () => {
+    const groups = fifaTrackGroups([
+      phase('press', 'XA', 'Out of Possession', 'PRESS'),
+      phase('final', 'XB', 'In Possession', 'FINAL THIRD'),
+      phase('build-a', 'XA', 'In Possession', 'BUILD UP'),
+      phase('build-b', 'XB', 'In Possession', 'BUILD UP'),
+      phase('block', 'XB', 'Out of Possession', 'BLOCK'),
+      annotation('mine', 'Build up', 'user', 'Attacking', 'Build up'),
+    ])
+    expect(
+      groups.map(group => [
+        group.heading ?? null,
+        group.label,
+        group.items.map(item => item.id),
+      ])
+    ).toEqual([
+      [null, 'Attacking', ['mine']],
+      ['In Possession', 'BUILD UP', ['build-a', 'build-b']],
+      [null, 'FINAL THIRD', ['final']],
+      ['Out of Possession', 'PRESS', ['press']],
+      [null, 'BLOCK', ['block']],
+    ])
+  })
+
+  it('keeps FIFA’s other rows by name, apart from a row of the same name', () => {
+    const groups = fifaTrackGroups([
+      annotation('throw', 'XA_THROW IN'),
+      annotation('kick', 'KICK OFF'),
+      annotation('mine', 'KICK OFF', 'user'),
+    ])
+    expect(
+      groups.map(group => [group.key, group.label, group.heading])
+    ).toEqual([
+      ['KICK OFF', 'KICK OFF', undefined],
+      ['FIFA:KICK OFF', 'KICK OFF', undefined],
+      ['FIFA:XA_THROW IN', 'XA_THROW IN', undefined],
+    ])
+  })
+
+  it('colors FIFA clips by their team only while both teams show', () => {
+    const view = resolveFifaRowFilter(rows, sides, {}, undefined)
+    expect(fifaTeamColor(annotation('home', 'XB_BUILD UP'), view)).toBe(
+      '#EF4444'
+    )
+    expect(fifaTeamColor(annotation('away', 'XA_PRESS'), view)).toBe('#3B82F6')
+    // A row without a team code, another coder's clip, one team chosen, a code
+    // the roster does not place, and a project without FIFA rows.
+    expect(fifaTeamColor(annotation('kick', 'KICK OFF'), view)).toBeNull()
+    expect(
+      fifaTeamColor(annotation('mine', 'XA_PRESS', 'user'), view)
+    ).toBeNull()
+    expect(
+      fifaTeamColor(annotation('away', 'XA_PRESS'), { ...view, team: 'XA' })
+    ).toBeNull()
+    const unplaced = resolveFifaRowFilter(rows, new Map(), {}, undefined)
+    expect(fifaTeamColor(annotation('away', 'XA_PRESS'), unplaced)).toBeNull()
+    expect(fifaTeamColor(annotation('away', 'XA_PRESS'), null)).toBeNull()
   })
 })

@@ -11,6 +11,12 @@ export const FIFA_CODER_ID = 'FIFA'
 export const FIFA_IN_POSSESSION = 'In Possession'
 export const FIFA_OUT_OF_POSSESSION = 'Out of Possession'
 
+/** The Pitch's team colors, which FIFA player buttons and clips take. */
+export const FIFA_TEAM_COLORS: Record<TeamSide, string> = {
+  home: '#EF4444',
+  away: '#3B82F6',
+}
+
 /** FIFA's phases with the ball, then without it. */
 export const FIFA_PHASES_IN_POSSESSION = [
   'BUILD UP',

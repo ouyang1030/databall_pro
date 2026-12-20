@@ -23,6 +23,8 @@ interface TimelineClipProps {
   zoomLevel: number
   viewportRef?: RefObject<HTMLDivElement | null>
   groupingMode?: TimelineGroupingMode
+  /** A color in place of the tag's: a FIFA clip's team while both show. */
+  color?: string | null
   onDoubleClick?: (annotation: Annotation) => void
 }
 
@@ -34,6 +36,7 @@ export function TimelineClip({
   zoomLevel,
   viewportRef,
   groupingMode = 'category',
+  color: colorOverride,
   onDoubleClick,
 }: TimelineClipProps) {
   const { t } = useTranslation()
@@ -60,7 +63,7 @@ export function TimelineClip({
   const [hoverMode, setHoverMode] = useState<ClipDragMode | null>(null)
 
   const buttons = useCodeWindowStore(state => state.layout?.buttons)
-  const color = tagColor(shownTag, buttons)
+  const color = colorOverride ?? tagColor(shownTag, buttons)
 
   // Display frames track the drag preview while dragging, otherwise the
   // committed annotation. This lets the clip visually follow the pointer

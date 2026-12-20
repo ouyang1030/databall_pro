@@ -2,6 +2,10 @@ import { create } from 'zustand'
 import { createJSONStorage, devtools, persist } from 'zustand/middleware'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import type { FifaRowKind } from '@/lib/bindings'
+import {
+  TIMELINE_GROUPING_MODES,
+  type TimelineGroupingMode,
+} from '@/features/timeline/utils/groupAnnotations'
 
 function canPersistUIState(): boolean {
   try {
@@ -46,6 +50,8 @@ interface UIState {
   detailsPanelCollapsed: boolean
   /** Last FIFA row filter by project id. */
   timelineFifaFilters: Record<string, TimelineFifaFilter>
+  /** Last Category/Subcategory grouping of the Timeline by project id. */
+  timelineGroupingModes: Record<string, TimelineGroupingMode>
 
   toggleCommandPalette: () => void
   setCommandPaletteOpen: (open: boolean) => void
@@ -63,6 +69,10 @@ interface UIState {
   toggleDetailsPanel: () => void
   setDetailsPanelCollapsed: (collapsed: boolean) => void
   setTimelineFifaFilter: (projectId: string, filter: TimelineFifaFilter) => void
+  setTimelineGroupingMode: (
+    projectId: string,
+    mode: TimelineGroupingMode
+  ) => void
 }
 
 export const useUIStore = create<UIState>()(
@@ -79,6 +89,7 @@ export const useUIStore = create<UIState>()(
         pitchPanelCollapsed: false,
         detailsPanelCollapsed: false,
         timelineFifaFilters: {},
+        timelineGroupingModes: {},
 
         toggleCommandPalette: () =>
           set(
@@ -170,6 +181,18 @@ export const useUIStore = create<UIState>()(
             'setTimelineFifaFilter'
           ),
 
+        setTimelineGroupingMode: (projectId, mode) =>
+          set(
+            state => ({
+              timelineGroupingModes: {
+                ...state.timelineGroupingModes,
+                [projectId]: mode,
+              },
+            }),
+            undefined,
+            'setTimelineGroupingMode'
+          ),
+
         setDetailsPanelCollapsed: collapsed =>
           set(
             { detailsPanelCollapsed: collapsed },
@@ -193,6 +216,7 @@ export const useUIStore = create<UIState>()(
         partialize: state => ({
           codeWindowEmbedded: state.codeWindowEmbedded,
           timelineFifaFilters: state.timelineFifaFilters,
+          timelineGroupingModes: state.timelineGroupingModes,
         }),
         merge: (persisted, current) => {
           const stored = persisted as Partial<UIState> | undefined
@@ -202,6 +226,11 @@ export const useUIStore = create<UIState>()(
               ([, filter]) => isTimelineFifaFilter(filter)
             )
           )
+          const modes = Object.fromEntries(
+            Object.entries(stored?.timelineGroupingModes ?? {}).filter(
+              ([, mode]) => TIMELINE_GROUPING_MODES.includes(mode)
+            )
+          )
           return {
             ...current,
             codeWindowEmbedded:
@@ -209,6 +238,7 @@ export const useUIStore = create<UIState>()(
                 ? embedded
                 : current.codeWindowEmbedded,
             timelineFifaFilters: filters,
+            timelineGroupingModes: modes,
           }
         },
       }

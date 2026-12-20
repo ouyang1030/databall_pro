@@ -79,7 +79,10 @@ describe('UIStore', () => {
     })
 
     it('persists only embedding choice when temporary UI state changes', () => {
-      useUIStore.setState({ timelineFifaFilters: {} })
+      useUIStore.setState({
+        timelineFifaFilters: {},
+        timelineGroupingModes: {},
+      })
       useUIStore.getState().setCodeWindowEmbedded(true)
       useUIStore.getState().setCodeWindowOpen(true)
       useUIStore.getState().setCommandPaletteOpen(true)
@@ -87,6 +90,20 @@ describe('UIStore', () => {
       expect(JSON.parse(localStorage.getItem('ui-store')!).state).toEqual({
         codeWindowEmbedded: true,
         timelineFifaFilters: {},
+        timelineGroupingModes: {},
+      })
+    })
+
+    it('remembers each project’s Timeline grouping and drops malformed ones', async () => {
+      useUIStore.setState({ timelineGroupingModes: {} })
+      useUIStore.getState().setTimelineGroupingMode('project-1', 'subcategory')
+      const saved = JSON.parse(localStorage.getItem('ui-store')!)
+      saved.state.timelineGroupingModes['project-2'] = 'label'
+      useUIStore.setState({ timelineGroupingModes: {} })
+      localStorage.setItem('ui-store', JSON.stringify(saved))
+      await useUIStore.persist.rehydrate()
+      expect(useUIStore.getState().timelineGroupingModes).toEqual({
+        'project-1': 'subcategory',
       })
     })
 

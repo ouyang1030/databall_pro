@@ -164,16 +164,19 @@ This app uses React Compiler which automatically handles memoization. You do **n
 
 Global UI visibility state — dialogs, panels, modes.
 
-| State                | Type      | Purpose                                  |
-| -------------------- | --------- | ---------------------------------------- |
-| `commandPaletteOpen` | `boolean` | Command palette visibility               |
-| `preferencesOpen`    | `boolean` | Preferences dialog visibility            |
-| `aboutOpen`          | `boolean` | About dialog visibility                  |
-| `codeWindowOpen`     | `boolean` | Code Window open state                   |
-| `codeWindowEmbedded` | `boolean` | Code Window embedded in Pitch; persisted |
+| State                   | Type                                   | Purpose                                                |
+| ----------------------- | -------------------------------------- | ------------------------------------------------------ |
+| `commandPaletteOpen`    | `boolean`                              | Command palette visibility                             |
+| `preferencesOpen`       | `boolean`                              | Preferences dialog visibility                          |
+| `aboutOpen`             | `boolean`                              | About dialog visibility                                |
+| `codeWindowOpen`        | `boolean`                              | Code Window open state                                 |
+| `codeWindowEmbedded`    | `boolean`                              | Code Window embedded in Pitch; persisted               |
+| `timelineFifaFilters`   | `Record<string, TimelineFifaFilter>`   | Timeline FIFA row filter by project id; persisted      |
+| `timelineGroupingModes` | `Record<string, TimelineGroupingMode>` | Timeline Category/Subcategory by project id; persisted |
 
-Persisted (`partialize`): `codeWindowEmbedded` only. Rehydration accepts only a
-boolean placement flag and keeps temporary UI state at its startup defaults.
+Persisted (`partialize`): `codeWindowEmbedded` and the two Timeline choices by
+project. Rehydration accepts only a boolean placement flag and well-formed
+Timeline choices, and keeps temporary UI state at its startup defaults.
 Only the main window writes this storage; auxiliary windows can read it but
 their temporary UI changes cannot overwrite the main window's saved choice.
 The flag is app-wide, stored under `ui-store`, and synchronously hydrated before

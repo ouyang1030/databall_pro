@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Annotation, CodeButton, CodeWindowLayout } from '@/lib/bindings'
 import {
   groupAnnotations,
+  hasSubcategories,
   supportsSubcategoryGrouping,
 } from './groupAnnotations'
 
@@ -76,6 +77,22 @@ describe('Timeline grouping hierarchy', () => {
           button({ id: 'legacy-tag', buttonType: undefined }),
         ])
       )
+    ).toBe(true)
+  })
+
+  it('finds annotations filed by subcategory, whatever the layout', () => {
+    expect(hasSubcategories([])).toBe(false)
+    expect(
+      hasSubcategories([
+        annotation('flat', 'Attacking', null),
+        annotation('blank', 'Attacking', '  '),
+      ])
+    ).toBe(false)
+    expect(
+      hasSubcategories([
+        annotation('flat', 'Attacking', null),
+        annotation('filed', 'Attacking', 'Build up'),
+      ])
     ).toBe(true)
   })
 

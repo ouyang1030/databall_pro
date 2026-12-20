@@ -172,10 +172,13 @@ describe('TimelinePanel', () => {
 
   it('switches only the rendered track dimension for a three-level scheme', async () => {
     const user = userEvent.setup()
+    useProjectStore.setState({ currentProject: { id: 'p1' } as any })
+    useUIStore.setState({ timelineGroupingModes: {} })
     useAnnotationStore.setState({
       annotations: [
         {
           id: '1',
+          projectId: 'p1',
           startFrame: 0,
           endFrame: 60,
           label: 'Test Clip',
@@ -208,20 +211,80 @@ describe('TimelinePanel', () => {
     })
 
     render(<TimelinePanel />)
+    const mode = (name: string) => screen.getByRole('button', { name })
 
     expect(
-      screen.getByRole('button', { name: 'Group tracks by' })
-    ).toHaveTextContent('Category')
+      screen.getByRole('group', { name: 'Group tracks by' })
+    ).toBeInTheDocument()
+    expect(mode('Category')).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByText('Phase A')).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: 'Group tracks by' }))
+    await user.click(mode('Subcategory'))
 
-    expect(
-      screen.getByRole('button', { name: 'Group tracks by' })
-    ).toHaveTextContent('Subcategory')
+    expect(mode('Subcategory')).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByText('Build up')).toBeInTheDocument()
     expect(screen.queryByText('Phase A')).toBeNull()
     expect(screen.getByText('Test Clip')).toBeInTheDocument()
+    useProjectStore.setState({ currentProject: null })
+  })
+
+  it('keeps the grouping of annotations filed by subcategory under a flat layout, per project', async () => {
+    const user = userEvent.setup()
+    useProjectStore.setState({ currentProject: { id: 'p1' } as any })
+    useUIStore.setState({ timelineGroupingModes: {} })
+    useAnnotationStore.setState({
+      annotations: [
+        {
+          id: '1',
+          projectId: 'p1',
+          startFrame: 0,
+          endFrame: 60,
+          label: 'Test Clip',
+          category: 'Phase A',
+          subcategory: 'Build up',
+          qualifiers: [],
+        } as any,
+      ],
+    })
+    // A flat layout, loaded after the annotations were coded with another.
+    useCodeWindowStore.setState({
+      layout: {
+        version: '1.0',
+        buttons: [
+          {
+            id: 'flat-tag',
+            label: 'Pass',
+            color: '#123456',
+            x: 0,
+            y: 0,
+            width: 10,
+            height: 10,
+            category: 'Pass',
+            subcategory: null,
+            parentId: null,
+            shortcut: null,
+            zIndex: 0,
+          },
+        ],
+      },
+    })
+
+    const { unmount } = render(<TimelinePanel />)
+    await user.click(screen.getByRole('button', { name: 'Subcategory' }))
+    expect(screen.getByText('Build up')).toBeInTheDocument()
+    expect(useUIStore.getState().timelineGroupingModes).toEqual({
+      p1: 'subcategory',
+    })
+    unmount()
+
+    // The project keeps its choice when the Timeline is shown again.
+    render(<TimelinePanel />)
+    expect(screen.getByRole('button', { name: 'Subcategory' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+    expect(screen.queryByText('Phase A')).toBeNull()
+    useProjectStore.setState({ currentProject: null })
   })
 
   it('filters FIFA rows by kind and team in place of the grouping selector', async () => {
@@ -310,7 +373,7 @@ describe('TimelinePanel', () => {
       },
     })
 
-    render(<TimelinePanel />)
+    const { container } = render(<TimelinePanel />)
     const tracks = () =>
       [
         'AAA_BUILD UP',
@@ -322,20 +385,37 @@ describe('TimelinePanel', () => {
     const team = screen.getByRole('combobox', { name: 'Team' })
     const kind = (name: string) => screen.getByRole('button', { name })
 
-    expect(screen.queryByRole('button', { name: 'Group tracks by' })).toBeNull()
+    expect(screen.queryByRole('group', { name: 'Group tracks by' })).toBeNull()
     // Phases of both teams to begin with, a row for each phase; other
     // coders' rows always show.
     expect(tracks()).toEqual(['AAA_BUILD UP', 'BBB_PRESS', 'Own phase'])
-    expect(screen.getByText('BUILD UP')).toBeInTheDocument()
-    expect(screen.getByText('PRESS')).toBeInTheDocument()
-    expect(screen.queryByText('In Possession')).toBeNull()
+    // Other coders' rows first, then the phases in FIFA order, each possession
+    // under its full name.
+    const rowNames = () =>
+      [...screen.getByText('BUILD UP').parentElement!.children].map(
+        row => row.textContent
+      )
+    expect(rowNames()).toEqual([
+      'Own phase',
+      'In Possession',
+      'BUILD UP',
+      'Out of Possession',
+      'PRESS',
+    ])
     expect(kind('Phases')).toHaveAttribute('aria-pressed', 'true')
+    // With both teams shown, a FIFA clip takes its team's color where the
+    // roster places the team code.
+    const clip = (id: string) =>
+      container.querySelector(`[data-annotation-id="${id}"]`)
+    expect(clip('phase-a')).toHaveStyle({ backgroundColor: '#EF4444' })
+    expect(clip('phase-b')).not.toHaveStyle({ backgroundColor: '#3B82F6' })
     expect(
       screen.getAllByRole('option').map(option => option.textContent)
     ).toEqual(['Home (Home FC)', 'BBB', 'Both teams'])
 
     await user.selectOptions(team, 'AAA')
     expect(tracks()).toEqual(['AAA_BUILD UP', 'Own phase'])
+    expect(clip('phase-a')).not.toHaveStyle({ backgroundColor: '#EF4444' })
     await user.click(kind('Players'))
     expect(tracks()).toEqual(['AAA_10 Ana', 'Own phase'])
     // A row without a team code shows whichever team is chosen.

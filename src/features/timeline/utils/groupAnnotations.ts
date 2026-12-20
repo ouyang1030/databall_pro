@@ -4,9 +4,17 @@ export interface TrackGroup {
   key: string
   label: string
   items: Annotation[]
+  /** A heading shown above the row: a FIFA phase's possession. */
+  heading?: string
 }
 
 export type TimelineGroupingMode = 'category' | 'subcategory'
+
+/** The grouping modes, in the order the Timeline offers them. */
+export const TIMELINE_GROUPING_MODES: TimelineGroupingMode[] = [
+  'category',
+  'subcategory',
+]
 
 const UNCATEGORIZED = 'Uncategorized'
 
@@ -31,6 +39,14 @@ export function supportsSubcategoryGrouping(
         trimmed(button.subcategory) !== ''
     )
   )
+}
+
+/**
+ * Whether annotations are already filed by subcategory, so that they keep the
+ * Subcategory grouping after the layout changes to a flat one.
+ */
+export function hasSubcategories(annotations: Annotation[]): boolean {
+  return annotations.some(annotation => trimmed(annotation.subcategory) !== '')
 }
 
 /** `bySubcategory` picks annotations grouped by subcategory in either mode. */
