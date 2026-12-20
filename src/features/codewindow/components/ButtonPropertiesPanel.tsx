@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { useCurrentLanguage } from '@/hooks/use-language'
 import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
 import type { CodeButton } from '@/lib/bindings'
+import { codesOf, isLinkable } from '../utils/linkedQualifiers'
 import {
   containsQualifierSeparator,
   containsTagSeparator,
@@ -51,6 +52,8 @@ export function ButtonPropertiesPanel() {
 
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null)
   const [rejectedField, setRejectedField] = useState<TagField | null>(null)
+  const [linkDraft, setLinkDraft] = useState('')
+  const [linkRejected, setLinkRejected] = useState(false)
   const dragRef = useRef<{
     startX: number
     startY: number
@@ -138,6 +141,8 @@ export function ButtonPropertiesPanel() {
   )
   const qualifies = selectedButtons.some(isQualifierButton)
   const allQualifiers = selectedButtons.every(isQualifierButton)
+  // Qualifier buttons and text headers can show only for some codes.
+  const allLinkable = selectedButtons.every(isLinkable)
   const isQualifierField = (field: TagField) =>
     field === 'label' || field === 'group'
   const rejects = (field: TagField, value: string | null | undefined) =>
@@ -209,6 +214,39 @@ export function ButtonPropertiesPanel() {
           b.shortcut?.toLowerCase() === key
       )
       .map(b => b.label)
+  }
+
+  // Codes a qualifier button can show for: those of the layout's code buttons.
+  const layoutCodes = [
+    ...new Set(
+      (layout?.buttons ?? []).filter(b => !isLinkable(b)).flatMap(codesOf)
+    ),
+  ].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+  const linkedCodes = [
+    ...new Set(selectedButtons.flatMap(b => b.linkedCodes ?? [])),
+  ]
+  /** A change to every selected button's links is one undo step. */
+  const changeLinks = (change: (links: string[]) => string[]) => {
+    const store = useCodeWindowStore.getState()
+    store.beginGesture()
+    for (const b of selectedButtons) {
+      const links = change(b.linkedCodes ?? [])
+      store.updateButton(b.id, {
+        linkedCodes: links.length > 0 ? links : null,
+      })
+    }
+    store.commitGesture()
+  }
+  const addLink = () => {
+    const code = linkDraft.trim()
+    if (!code) return
+    // A link is matched against code text, so it follows its rule.
+    if (containsTagSeparator(code)) {
+      setLinkRejected(true)
+      return
+    }
+    changeLinks(links => (links.includes(code) ? links : [...links, code]))
+    setLinkDraft('')
   }
 
   const bulkUpdate = (updates: Partial<CodeButton>) => {
@@ -430,6 +468,67 @@ export function ButtonPropertiesPanel() {
             <span>{t('codeWindow.singleChoice')}</span>
           </label>
         </>
+      )}
+
+      {/* Linked codes: none shows the buttons always. */}
+      {allLinkable && (
+        <div title={t('codeWindow.linkedCodesHint')}>
+          <label className="text-[10px] text-foreground-subtle block mb-0.5">
+            {t('codeWindow.linkedCodes')}
+          </label>
+          {linkedCodes.length > 0 && (
+            <div className="flex flex-wrap gap-1 mb-1">
+              {linkedCodes.map(code => (
+                <span
+                  key={code}
+                  className="inline-flex items-center gap-0.5 rounded border border-divider-strong bg-panel-raised px-1 text-[10px] text-foreground"
+                >
+                  {code}
+                  <button
+                    type="button"
+                    aria-label={t('codeWindow.removeLinkedCode', { code })}
+                    onClick={() =>
+                      changeLinks(links => links.filter(c => c !== code))
+                    }
+                    className="text-foreground-subtle hover:text-foreground"
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+          <input
+            type="text"
+            list="code-window-linked-codes"
+            aria-label={t('codeWindow.linkedCodes')}
+            value={linkDraft}
+            placeholder={t('codeWindow.linkedCodesPlaceholder')}
+            onChange={e => {
+              setLinkDraft(e.target.value)
+              setLinkRejected(false)
+            }}
+            onKeyDown={e => {
+              if (e.key !== 'Enter') return
+              e.preventDefault()
+              addLink()
+            }}
+            className="w-full h-7 px-2 text-xs bg-panel-raised border border-divider-strong rounded text-foreground focus:outline-none focus:border-blue-500 cursor-text"
+          />
+          <datalist id="code-window-linked-codes">
+            {layoutCodes.map(code => (
+              <option key={code} value={code} />
+            ))}
+          </datalist>
+          {linkRejected && (
+            <p role="alert" className="text-[10px] text-destructive mt-0.5">
+              {t('codeWindow.tagSeparator', {
+                defaultValue:
+                  '";" is not allowed: exports use it to separate simultaneous annotations',
+              })}
+            </p>
+          )}
+        </div>
       )}
 
       {!allQualifiers && (

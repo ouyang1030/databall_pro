@@ -142,7 +142,9 @@ project ID, client instance ID, and a typed tag/edit/commit/cancel/snapshot/read
 `cross:code-window-state` carries authority start time, mode revision, snapshot
 sequence, connected client instance ID, project ID/directory, session draft/error, edit mode, pending IDs, and
 `targetQualifiers` — the qualifiers of the annotation a qualifier button would act on, which the standalone
-window mirrors to light the same qualifier buttons.
+window mirrors to light the same qualifier buttons — and `targetCodes`, that
+annotation's category, subcategory and label, by which it shows the same linked
+qualifier buttons and headers (see [Code Window](./code-window.md#linked-codes)).
 `useCodeWindowAuthority` mounts in MainWindow, including when the workspace is
 closed; `useCodeWindowMirror` mounts only in the standalone Code Window.
 

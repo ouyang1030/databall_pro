@@ -39,12 +39,25 @@ export const FIFA_PLAYER_GROUPS = [
 ]
 
 /**
- * FIFA's qualifiers: each phase's groups, the groups of the event rows, and
- * the groups of the player rows' labels, less the groups naming a player.
+ * The players' label groups only a goalkeeper's rows hold: a template shows
+ * them for the goalkeepers.
+ */
+export const FIFA_GOALKEEPER_GROUPS = [
+  'DEFENSIVE LINE SUPPORT - INTERVENTION',
+  'GK - INTERVENTION OUTCOME',
+  'GK IN POSSESSION - ACTION',
+  'GK OUT OF POSSESSION ACTION - TYPE',
+  'GOAL PREVENTION - INTERVENTION',
+]
+
+/**
+ * FIFA's qualifiers: each phase's groups, each event type's groups, and the
+ * groups of the player rows' labels. The groups naming a player hold no
+ * values: a template fills them with the match's players.
  */
 export const FIFA_QUALIFIERS: {
   phase: Record<string, QualifierGroupValues[]>
-  event: QualifierGroupValues[]
+  event: Record<string, QualifierGroupValues[]>
   player: QualifierGroupValues[]
 } = {
   phase: {
@@ -73,44 +86,64 @@ export const FIFA_QUALIFIERS: {
     PRESS: [{ group: 'PRESS - LOCATION', values: ['High', 'Low', 'Mid'] }],
     BLOCK: [{ group: 'BLOCK - LOCATION', values: ['High', 'Low', 'Mid'] }],
   },
-  event: [
-    { group: 'ASSIST - RECEIVED FROM', values: ['Loose Ball', 'Pass'] },
-    {
-      group: 'ATTEMPT AT GOAL - ASSIST RECEIVED FROM',
-      values: ['Freekick', 'Loose Ball', 'Pass'],
-    },
-    { group: 'ATTEMPT AT GOAL - OUTCOME', values: ['Incomplete'] },
-    {
-      group: 'ATTEMPT AT GOAL - RECEIVED FROM',
-      values: ['Freekick', 'Loose Ball', 'Pass', 'Rebound'],
-    },
-    {
-      group: 'BALL PROGRESSION - PRESSURE',
-      values: ['Direct Pressure', 'Indirect Pressure', 'No Pressure'],
-    },
-    {
-      group: 'BALL PROGRESSION - STYLE',
-      values: [
-        'Step in Opposed',
-        'Step in Unopposed',
-        'Take On 1v1',
-        'Take On 1v2',
-      ],
-    },
-    {
-      group: 'CROSS - COMPLETION',
-      values: ['Possession Complete', 'Possession Incomplete'],
-    },
-    { group: 'DISTRIBUTION - TYPE', values: ['Ball Progression'] },
-    { group: 'GAME TIME', values: ['First Half', 'Second Half'] },
-    { group: 'GOAL KICK – TYPE', values: ['Around', 'Onto'] },
-    { group: 'GOALSCORER - RECEIVED FROM', values: ['Pass', 'Rebound'] },
-    { group: 'SET PLAY - TYPE', values: ['Freekick'] },
-    {
-      group: 'THROW IN - COMPLETION',
-      values: ['Possession Complete', 'Possession Incomplete'],
-    },
-  ],
+  event: {
+    ASSIST: [
+      { group: 'ASSIST - PLAYER', values: [] },
+      { group: 'ASSIST - RECEIVED FROM', values: ['Loose Ball', 'Pass'] },
+    ],
+    'ATTEMPT AT GOAL': [
+      { group: 'ATTEMPT AT GOAL - ASSIST PLAYER', values: [] },
+      {
+        group: 'ATTEMPT AT GOAL - ASSIST RECEIVED FROM',
+        values: ['Freekick', 'Loose Ball', 'Pass'],
+      },
+      { group: 'ATTEMPT AT GOAL - PLAYER', values: [] },
+      {
+        group: 'ATTEMPT AT GOAL - RECEIVED FROM',
+        values: ['Freekick', 'Loose Ball', 'Pass', 'Rebound'],
+      },
+    ],
+    'BALL PROGRESSION': [
+      {
+        group: 'BALL PROGRESSION - PRESSURE',
+        values: ['Direct Pressure', 'Indirect Pressure', 'No Pressure'],
+      },
+      {
+        group: 'BALL PROGRESSION - STYLE',
+        values: [
+          'Step in Opposed',
+          'Step in Unopposed',
+          'Take On 1v1',
+          'Take On 1v2',
+        ],
+      },
+      { group: 'DISTRIBUTION - TYPE', values: ['Ball Progression'] },
+    ],
+    CROSS: [
+      {
+        group: 'CROSS - COMPLETION',
+        values: ['Possession Complete', 'Possession Incomplete'],
+      },
+    ],
+    'FREE KICK': [
+      { group: 'ATTEMPT AT GOAL - OUTCOME', values: ['Incomplete'] },
+      { group: 'SET PLAY - TYPE', values: ['Freekick'] },
+    ],
+    GOAL: [
+      { group: 'ASSIST - PLAYER', values: [] },
+      { group: 'ASSIST - RECEIVED FROM', values: ['Loose Ball', 'Pass'] },
+      { group: 'GOALSCORER', values: [] },
+      { group: 'GOALSCORER - RECEIVED FROM', values: ['Pass', 'Rebound'] },
+    ],
+    'GOAL KICK': [{ group: 'GOAL KICK – TYPE', values: ['Around', 'Onto'] }],
+    'KICK OFF': [{ group: 'GAME TIME', values: ['First Half', 'Second Half'] }],
+    'THROW IN': [
+      {
+        group: 'THROW IN - COMPLETION',
+        values: ['Possession Complete', 'Possession Incomplete'],
+      },
+    ],
+  },
   player: [
     {
       group: 'BALL PROGRESSION - TAKE ON OPPOSITION TOUCH',

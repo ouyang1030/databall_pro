@@ -49,6 +49,7 @@ import {
   type FifaMatchPlayers,
 } from '../fifaLayouts'
 import { FIFA_CODER_ID } from '@/features/annotation/utils/fifaRows'
+import { isButtonShown } from '../utils/linkedQualifiers'
 import { commands } from '@/lib/tauri-bindings'
 import type { Annotation, CodeWindowLayout, FifaRowKind } from '@/lib/bindings'
 import {
@@ -82,6 +83,7 @@ export function CodeWindowPanel({
   const bridgeReady = useCodeWindowBridgeStore(state => state.ready)
   const currentProject = useProjectStore(state => state.currentProject)
   const layout = useCodeWindowStore(state => state.layout)
+  const targetCodes = useCodeWindowStore(state => state.targetCodes)
   const isEditMode = useCodeWindowStore(state => state.isEditMode)
   const pendingButtonId = useCodeWindowStore(state => state.pendingButtonId)
   const isLoading = useCodeWindowStore(state => state.isLoading)
@@ -345,14 +347,16 @@ export function CodeWindowPanel({
     useCodeWindowStore.getState().addButton(newButton)
   }
 
-  /** The project's FIFA annotations and the match's players who appeared. */
+  /** The project's FIFA annotations and the match's players who appeared,
+   *  with its goalkeepers. */
   const refreshFifaSources = async () => {
     const project = useProjectStore.getState().currentProject
     if (!project) return
-    const [annotations, analysis, tracked] = await Promise.all([
+    const [annotations, analysis, tracked, keepers] = await Promise.all([
       commands.getProjectAnnotations(project.projectDir, project.id),
       commands.loadActiveProviderAnalysisData(project.id),
       commands.loadTrackedPlayers(project.id),
+      commands.loadTrackedGoalkeepers(project.id),
     ])
     if (annotations.status === 'error')
       logger.warn('FIFA annotations unavailable for templates', {
@@ -362,7 +366,7 @@ export function CodeWindowPanel({
       setFifaAnnotations(
         annotations.data.filter(a => a.coderId === FIFA_CODER_ID)
       )
-    for (const result of [analysis, tracked])
+    for (const result of [analysis, tracked, keepers])
       if (result.status === 'error') {
         logger.warn('Match players unavailable for templates', {
           error: result.error,
@@ -370,8 +374,14 @@ export function CodeWindowPanel({
         setMatchPlayers(null)
         return
       }
-    if (analysis.status === 'ok' && tracked.status === 'ok')
-      setMatchPlayers(fifaMatchPlayers(analysis.data, tracked.data))
+    if (
+      analysis.status === 'ok' &&
+      tracked.status === 'ok' &&
+      keepers.status === 'ok'
+    )
+      setMatchPlayers(
+        fifaMatchPlayers(analysis.data, tracked.data, keepers.data)
+      )
   }
 
   const fifaHeaders = () => ({
@@ -1024,14 +1034,26 @@ export function CodeWindowPanel({
           className={embedded ? 'relative w-[85%]' : 'absolute inset-0'}
           style={embedded ? { aspectRatio: '700 / 518' } : undefined}
         >
-          {layout?.buttons.map(button => (
-            <CodeButton
-              key={button.id}
-              button={button}
-              isRecording={pendingButtonId === button.id}
-              onToggle={handleToggleButton}
-            />
-          ))}
+          {/* Linked qualifier buttons show for their codes: the target's in
+              Use mode, the selected code buttons' in Edit mode. */}
+          {layout?.buttons
+            .filter(button =>
+              isButtonShown(button, {
+                isEditMode,
+                targetCodes,
+                selectedButtons: layout.buttons.filter(b =>
+                  selectedButtonIds.includes(b.id)
+                ),
+              })
+            )
+            .map(button => (
+              <CodeButton
+                key={button.id}
+                button={button}
+                isRecording={pendingButtonId === button.id}
+                onToggle={handleToggleButton}
+              />
+            ))}
 
           {marquee && marquee.active && (
             <div

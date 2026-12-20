@@ -57,6 +57,7 @@ export const useCodeWindowBridgeStore = create<BridgeState>((set, get) => ({
       code.setPending(snapshot.pendingButtonId, snapshot.pendingAnnotationId)
     else code.clearPending()
     code.setTargetQualifiers(snapshot.targetQualifiers ?? null)
+    code.setTargetCodes(snapshot.targetCodes ?? null)
     return true
   },
   reset: () => {

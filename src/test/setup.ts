@@ -91,6 +91,10 @@ vi.mock('@/lib/tauri-bindings', () => ({
       .fn()
       .mockResolvedValue({ status: 'ok', data: null }),
     loadTrackedPlayers: vi.fn().mockResolvedValue({ status: 'ok', data: [] }),
+    loadTrackedGoalkeepers: vi.fn().mockResolvedValue({
+      status: 'ok',
+      data: { homePlayerId: null, awayPlayerId: null },
+    }),
     preflightProviderBundle: vi.fn().mockImplementation((paths: string[]) => ({
       status: 'ok',
       data: {

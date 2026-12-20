@@ -15,6 +15,14 @@ const BACKUP_FILE: &str = "code-window.backup.json";
 /// separator. Text headers create nothing and are free-form.
 fn validate_layout_tags(layout: &CodeWindowLayout) -> AppResult<()> {
     use crate::commands::annotation::{validate_qualifier_text, validate_tag_text};
+    // A linked code is matched against code text, so it follows its rules.
+    for code in layout
+        .buttons
+        .iter()
+        .flat_map(|button| button.linked_codes.iter().flatten())
+    {
+        validate_tag_text("Linked code", code)?;
+    }
     for button in layout
         .buttons
         .iter()
@@ -133,6 +141,7 @@ mod tests {
             z_index: 0,
             button_type: button_type.map(str::to_string),
             qualifier_group: None,
+            linked_codes: None,
         }
     }
 
@@ -186,15 +195,27 @@ mod tests {
         let mut piped = qualifier.clone();
         piped.label = "10 | 7".to_string();
         assert!(validate_layout_tags(&layout(piped)).is_err());
-        let mut grouped = qualifier;
+        let mut grouped = qualifier.clone();
         grouped.qualifier_group = Some("Out;come".to_string());
         assert!(validate_layout_tags(&layout(grouped)).is_err());
+        let mut linked = qualifier;
+        linked.linked_codes = Some(vec!["GOAL".to_string()]);
+        assert!(validate_layout_tags(&layout(linked.clone())).is_ok());
+        linked.linked_codes = Some(vec!["GOAL; KICK".to_string()]);
+        assert!(validate_layout_tags(&layout(linked)).is_err());
+        // A text header is free-form, but its links name codes.
+        let mut header = button("GOALSCORER; who", Some("text"));
+        header.linked_codes = Some(vec!["GOAL".to_string()]);
+        assert!(validate_layout_tags(&layout(header.clone())).is_ok());
+        header.linked_codes = Some(vec!["GOAL; KICK".to_string()]);
+        assert!(validate_layout_tags(&layout(header)).is_err());
     }
 
     #[test]
     fn qualifier_groups_round_trip_and_older_layouts_still_load() {
         let mut qualifier = button("Won", Some("qualifier"));
         qualifier.qualifier_group = Some("Outcome".to_string());
+        qualifier.linked_codes = Some(vec!["GOAL".to_string(), "AAA_GOAL".to_string()]);
         let layout = CodeWindowLayout {
             version: "1.0".to_string(),
             buttons: vec![qualifier],
@@ -209,12 +230,17 @@ mod tests {
             parsed.buttons[0].qualifier_group.as_deref(),
             Some("Outcome")
         );
+        assert_eq!(
+            parsed.buttons[0].linked_codes,
+            Some(vec!["GOAL".to_string(), "AAA_GOAL".to_string()])
+        );
         assert_eq!(parsed.qualifier_groups, layout.qualifier_groups);
         let older = r##"{"version":"1.0","buttons":[{"id":"a","label":"Press","color":"#fff",
             "x":0,"y":0,"width":1,"height":1,"category":"Phase","subcategory":null,
             "parentId":null,"shortcut":null,"zIndex":0}]}"##;
         let parsed: CodeWindowLayout = serde_json::from_str(older).unwrap();
         assert_eq!(parsed.buttons[0].qualifier_group, None);
+        assert_eq!(parsed.buttons[0].linked_codes, None);
         assert_eq!(parsed.qualifier_groups, None);
     }
 
@@ -251,6 +277,7 @@ mod tests {
                 z_index: 0,
                 button_type: None,
                 qualifier_group: None,
+                linked_codes: None,
             }],
             qualifier_groups: None,
         };
@@ -258,6 +285,7 @@ mod tests {
         let json = serde_json::to_string(&layout).unwrap();
         // A layout without qualifiers carries no qualifier fields.
         assert!(!json.contains("qualifierGroup"));
+        assert!(!json.contains("linkedCodes"));
         let parsed: CodeWindowLayout = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed.buttons.len(), 1);
         assert_eq!(parsed.buttons[0].label, "Test");

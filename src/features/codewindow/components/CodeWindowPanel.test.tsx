@@ -36,6 +36,7 @@ const {
     clearPending: vi.fn(),
     selectedButtonId: null,
     selectedButtonIds: [],
+    targetCodes: null,
     duplicateShortcuts: [],
     shortcuts: {},
     deleteSelectedButtons: vi.fn(),
@@ -453,6 +454,77 @@ describe('CodeWindowPanel edit mode alignments', () => {
   })
 })
 
+describe('CodeWindowPanel linked qualifier buttons', () => {
+  const button = (id: string, label: string, extra: object = {}) => ({
+    id,
+    label,
+    color: '#123456',
+    x: 0,
+    y: 0,
+    width: 10,
+    height: 10,
+    category: label,
+    subcategory: null,
+    parentId: null,
+    shortcut: null,
+    zIndex: 0,
+    ...extra,
+  })
+  const linked = (id: string, label: string, codes: string[] | null) =>
+    button(id, label, {
+      category: '',
+      buttonType: 'qualifier',
+      qualifierGroup: 'Group',
+      linkedCodes: codes,
+    })
+
+  beforeEach(() => {
+    codeWindowState.layout = {
+      version: '1.0',
+      buttons: [
+        button('goal', 'GOAL'),
+        button('throw', 'THROW IN'),
+        linked('scorer', 'Ana', ['GOAL']),
+        linked('completion', 'Complete', ['THROW IN']),
+        linked('free', 'Free', null),
+      ],
+    }
+  })
+  afterEach(() => {
+    codeWindowState.layout = { version: '1.0', buttons: [] }
+    codeWindowState.isEditMode = false
+    codeWindowState.selectedButtonIds = []
+    codeWindowState.targetCodes = null
+  })
+  const shown = () =>
+    ['GOAL', 'THROW IN', 'Ana', 'Complete', 'Free'].filter(
+      label => screen.queryByText(label) !== null
+    )
+
+  it('shows them for the target’s codes in Use mode', () => {
+    codeWindowState.isEditMode = false
+    codeWindowState.targetCodes = ['GOAL']
+    const { rerender } = render(<CodeWindowPanel />)
+    expect(shown()).toEqual(['GOAL', 'THROW IN', 'Ana', 'Free'])
+    codeWindowState.targetCodes = ['THROW IN']
+    rerender(<CodeWindowPanel />)
+    expect(shown()).toEqual(['GOAL', 'THROW IN', 'Complete', 'Free'])
+    codeWindowState.targetCodes = null
+    rerender(<CodeWindowPanel />)
+    expect(shown()).toEqual(['GOAL', 'THROW IN', 'Free'])
+  })
+
+  it('shows them for the selected code button in Edit mode', () => {
+    codeWindowState.isEditMode = true
+    codeWindowState.selectedButtonIds = ['goal']
+    const { rerender } = render(<CodeWindowPanel />)
+    expect(shown()).toEqual(['GOAL', 'THROW IN', 'Ana', 'Free'])
+    codeWindowState.selectedButtonIds = []
+    rerender(<CodeWindowPanel />)
+    expect(shown()).toEqual(['GOAL', 'THROW IN', 'Free'])
+  })
+})
+
 describe('CodeWindowPanel FIFA templates', () => {
   const fifa = (category: string) =>
     ({
@@ -529,7 +601,10 @@ describe('CodeWindowPanel FIFA templates', () => {
     expect(
       events.buttons.filter((b: any) => b.buttonType === 'qualifier')
     ).toHaveLength(
-      FIFA_QUALIFIERS.event.reduce((sum, g) => sum + g.values.length, 0)
+      // Each event type has its own buttons; the player groups stay empty.
+      Object.values(FIFA_QUALIFIERS.event)
+        .flat()
+        .reduce((sum, g) => sum + g.values.length, 0)
     )
   })
 

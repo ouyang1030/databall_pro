@@ -223,6 +223,9 @@ export interface CodeWindowSnapshot {
   /** The qualifiers of the annotation a qualifier button would act on, so
    *  the independent window highlights the same qualifier buttons. */
   targetQualifiers: Qualifier[] | null
+  /** That annotation's codes, so the independent window shows the same
+   *  linked qualifier buttons. */
+  targetCodes: string[] | null
 }
 
 export type CodeWindowRequest = {

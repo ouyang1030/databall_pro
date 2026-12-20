@@ -6,6 +6,7 @@ import type { CodeWindowRequest } from '@/lib/cross-window-sync'
 import { createCodeWindowAuthority } from './codeWindowAuthority'
 import {
   qualifierTarget,
+  refreshQualifierTarget,
   triggerButton,
   triggerQualifierButton,
 } from './triggerCodeButton'
@@ -109,6 +110,7 @@ beforeEach(() => {
     pendingAnnotationId: null,
     lastRecordedAnnotationId: null,
     targetQualifiers: null,
+    targetCodes: null,
   })
   retag.setState({ session: null, error: null, lastSaved: null })
   bridge.setState({ snapshot: null, ready: false, busy: false })
@@ -233,6 +235,31 @@ describe('a qualifier button press', () => {
     expect(stored('x').qualifiers).toEqual([won, ten])
   })
 
+  it('changes nothing for a linked button the target hides', async () => {
+    const scorer = {
+      ...qualifier('scorer', 'Ana', 'GOALSCORER'),
+      linkedCodes: ['GOAL'],
+    }
+    code.setState({
+      layout: { version: 'v1', buttons: [press, wonButton, scorer] },
+    })
+    // The selected annotation is an `Attacking` one.
+    expect(await triggerQualifierButton(scorer.id)).toBeNull()
+    annotations.setState({ selectedAnnotationId: null })
+    expect(await triggerQualifierButton(scorer.id)).toBeNull()
+    expect(toast.info).not.toHaveBeenCalled()
+    expect(commands.setAnnotationQualifiers).not.toHaveBeenCalled()
+    // A goal shows it, and the press qualifies the goal.
+    annotations.setState({
+      annotations: [{ ...annotation('goal'), category: 'GOAL' }],
+      selectedAnnotationId: 'goal',
+    })
+    expect(await triggerQualifierButton(scorer.id)).toBe('added')
+    expect(stored('goal').qualifiers).toEqual([
+      { group: 'GOALSCORER', text: 'Ana' },
+    ])
+  })
+
   it('reports a failed save without changing the target', async () => {
     vi.mocked(commands.setAnnotationQualifiers).mockResolvedValueOnce({
       status: 'error',
@@ -274,9 +301,28 @@ describe('the independent window', () => {
     annotations.setState({ selectedAnnotationId: 'y' })
     await authority.handle(request('tag', wonButton.id))
     expect(stored('y').qualifiers).toEqual([won])
-    code.getState().setTargetQualifiers(qualifierTarget()?.qualifiers ?? null)
+    refreshQualifierTarget()
     authority.broadcast()
     expect(states.at(-1)?.targetQualifiers).toEqual([won])
+    // And its codes, for the linked qualifier buttons.
+    expect((states.at(-1) as { targetCodes?: string[] })?.targetCodes).toEqual([
+      'Attacking',
+      'y',
+    ])
+  })
+
+  it('keeps the target codes beside its qualifiers, notifying changes only', () => {
+    annotations.setState({ selectedAnnotationId: 'x' })
+    refreshQualifierTarget()
+    expect(code.getState().targetCodes).toEqual(['Attacking', 'x'])
+    const changes = vi.fn()
+    const unsubscribe = code.subscribe(changes)
+    refreshQualifierTarget()
+    expect(changes).not.toHaveBeenCalled()
+    annotations.setState({ selectedAnnotationId: null })
+    refreshQualifierTarget()
+    expect(code.getState().targetCodes).toBeNull()
+    unsubscribe()
   })
 
   it('takes the target qualifiers from the snapshot it receives', () => {
@@ -295,8 +341,10 @@ describe('the independent window', () => {
       pendingButtonId: null,
       pendingAnnotationId: null,
       targetQualifiers: [lost],
+      targetCodes: ['GOAL'],
     }
     expect(bridge.getState().receive(snapshot, 'client')).toBe(true)
     expect(code.getState().targetQualifiers).toEqual([lost])
+    expect(code.getState().targetCodes).toEqual(['GOAL'])
   })
 })

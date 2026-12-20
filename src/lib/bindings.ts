@@ -1137,7 +1137,13 @@ export type CodeButton = { id: string; label: string; color: string; x: number; 
 /**
  * The group of the qualifier a `qualifier` button attaches.
  */
-qualifierGroup?: string | null }
+qualifierGroup?: string | null; 
+/**
+ * The codes a `qualifier` button or `text` header shows for: the target
+ * annotation's category, subcategory or label must be one of them. None
+ * shows it always.
+ */
+linkedCodes?: string[] | null }
 export type CodeWindowLayout = { version: string; buttons: CodeButton[]; 
 /**
  * Single-choice qualifier groups; absent from layouts that set none.

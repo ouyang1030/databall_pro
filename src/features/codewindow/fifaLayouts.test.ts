@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Annotation, CodeButton, Qualifier } from '@/lib/bindings'
 import {
   FIFA_EVENT_TYPES,
+  FIFA_GOALKEEPER_GROUPS,
   FIFA_PLAYER_GROUPS,
   FIFA_QUALIFIERS,
 } from './fifaBuiltins'
@@ -171,7 +172,39 @@ describe('FIFA Code Window templates', () => {
   it('offers FIFA’s event types and qualifiers before any import', () => {
     const layout = buildFifaLayout('event', [], headers)
     expect(labelsOf(layout.buttons, 'tag')).toEqual(FIFA_EVENT_TYPES)
-    expect(qualifiersOf(layout.buttons)).toEqual(builtIn(FIFA_QUALIFIERS.event))
+    expect(qualifiersOf(layout.buttons)).toEqual(
+      builtIn(Object.values(FIFA_QUALIFIERS.event).flat())
+    )
+    // Each event type's qualifiers show for it: a group of two event types,
+    // as ASSIST - RECEIVED FROM is, has buttons of its own for each.
+    const linksOf = (group: string) =>
+      layout.buttons
+        .filter(b => b.qualifierGroup === group)
+        .map(b => b.linkedCodes)
+    expect(linksOf('THROW IN - COMPLETION')).toEqual([
+      ['THROW IN'],
+      ['THROW IN'],
+    ])
+    expect(linksOf('ASSIST - RECEIVED FROM')).toEqual([
+      ['ASSIST'],
+      ['ASSIST'],
+      ['GOAL'],
+      ['GOAL'],
+    ])
+  })
+
+  it('shares one area among event types, spaced for a full match', () => {
+    const layout = buildFifaLayout('event', [], headers, fullMatch)
+    const top = (code: string) =>
+      Math.min(
+        ...layout.buttons
+          .filter(b => b.linkedCodes?.includes(code))
+          .map(b => b.y)
+      )
+    expect(top('GOAL')).toBe(top('THROW IN'))
+    // Two groups of sixteen players a team still leave room to read a name.
+    const scorer = layout.buttons.find(b => b.qualifierGroup === 'GOALSCORER')!
+    expect([scorer.width, scorer.height]).toEqual([9.59, 6])
   })
 
   it('files FIFA’s phase qualifiers beside their phases before any import', () => {
@@ -204,31 +237,95 @@ describe('FIFA Code Window templates', () => {
     ])
   })
 
-  it('fills the groups naming a player, home on one row and away on the next', () => {
-    // FIFA spells a name it holds its own way: the button keeps that spelling.
-    const layout = buildFifaLayout(
+  it('fills the groups naming a player under their event types, home rows first', () => {
+    const layout = buildFifaLayout('event', [], headers, match)
+    for (const group of FIFA_PLAYER_GROUPS) {
+      const buttons = layout.buttons.filter(b => b.qualifierGroup === group)
+      const codes = [...new Set(buttons.map(b => b.linkedCodes?.join()))]
+      expect(codes).toEqual(
+        group === 'ASSIST - PLAYER'
+          ? ['ASSIST', 'GOAL']
+          : [group === 'GOALSCORER' ? 'GOAL' : 'ATTEMPT AT GOAL']
+      )
+      const [ana, bea, eve] = buttons as [CodeButton, CodeButton, CodeButton]
+      expect([ana, bea, eve].map(b => b.label)).toEqual([
+        'Ana López',
+        'Bea Kim',
+        'Eve Ruiz',
+      ])
+      expect(bea.y).toBe(ana.y)
+      expect(eve.y).toBeGreaterThan(ana.y)
+      expect(eve.x).toBe(ana.x)
+    }
+    // In a FIFA project: the project's groups, FIFA's spelling of a name it
+    // holds, so its annotations light them, and its rows among the links.
+    const fifaProject = buildFifaLayout(
       'event',
       [fifa('XA_GOAL', [['GOALSCORER', 'ana lopez']])],
       headers,
       match
     )
-    for (const group of FIFA_PLAYER_GROUPS) {
-      const row = layout.buttons.filter(b => b.qualifierGroup === group)
-      expect(row.map(b => b.label)).toEqual([
-        group === 'GOALSCORER' ? 'ana lopez' : 'Ana López',
-        'Bea Kim',
-        'Eve Ruiz',
-      ])
-      const [ana, bea, eve] = row as [CodeButton, CodeButton, CodeButton]
-      expect(bea.y).toBe(ana.y)
-      expect(eve.y).toBeGreaterThan(ana.y)
-      expect(eve.x).toBe(ana.x)
-    }
+    const scorers = fifaProject.buttons.filter(
+      b => b.qualifierGroup === 'GOALSCORER'
+    )
+    expect(scorers.map(b => b.label)).toEqual([
+      'ana lopez',
+      'Bea Kim',
+      'Eve Ruiz',
+    ])
+    expect(scorers[0]?.linkedCodes).toEqual(['GOAL', 'XA_GOAL'])
+    expect(
+      fifaProject.buttons.some(b => b.qualifierGroup === 'ASSIST - PLAYER')
+    ).toBe(false)
     // Without the match's players, no group naming a player is offered.
     const without = buildFifaLayout('event', [], headers)
     expect(
       without.buttons.some(b =>
         FIFA_PLAYER_GROUPS.includes(b.qualifierGroup ?? '')
+      )
+    ).toBe(false)
+  })
+
+  it('shows the keepers’ groups for the keepers, below the others', () => {
+    const keeper = { jersey: 1, name: 'Gil Pan', goalkeeper: true }
+    const withKeeper: FifaMatchPlayers = {
+      ...match,
+      home: { ...match.home, players: [keeper, ...match.home.players] },
+    }
+    const groupOf = (b: CodeButton) => b.qualifierGroup ?? ''
+    const layout = buildFifaLayout('player', [], headers, withKeeper)
+    const qualifiers = layout.buttons.filter(b => b.buttonType === 'qualifier')
+    const kept = qualifiers.filter(b =>
+      FIFA_GOALKEEPER_GROUPS.includes(groupOf(b))
+    )
+    const always = qualifiers.filter(b => !kept.includes(b))
+    expect(kept.length).toBeGreaterThan(0)
+    expect(new Set(kept.map(b => b.linkedCodes?.join()))).toEqual(
+      new Set(['1 Gil Pan'])
+    )
+    expect(always.every(b => b.linkedCodes === undefined)).toBe(true)
+    expect(Math.min(...kept.map(b => b.y))).toBeGreaterThan(
+      Math.max(...always.map(b => b.y + b.height))
+    )
+    // In a FIFA project, the keeper's row is among the links.
+    const fifaProject = buildFifaLayout(
+      'player',
+      [
+        fifa('XA_1 Gil Pan', [['GK - INTERVENTION OUTCOME', 'Complete']]),
+        fifa('XA_7 Ana López', [['POSSESSION - OUTCOME', 'Possession Won']]),
+      ],
+      headers,
+      withKeeper
+    )
+    expect(
+      fifaProject.buttons.find(
+        b => b.qualifierGroup === 'GK - INTERVENTION OUTCOME'
+      )?.linkedCodes
+    ).toEqual(['1 Gil Pan', 'XA_1 Gil Pan'])
+    // Without known keepers, their groups always show.
+    expect(
+      buildFifaLayout('player', [], headers, match).buttons.some(
+        b => b.linkedCodes
       )
     ).toBe(false)
   })
@@ -306,8 +403,14 @@ describe('FIFA Code Window templates', () => {
           expect(b.width).toBeGreaterThan(0)
           expect(b.height).toBeGreaterThan(0)
         }
+        // Buttons that never show together may share a place.
+        const together = (a: CodeButton, b: CodeButton) =>
+          !a.linkedCodes ||
+          !b.linkedCodes ||
+          a.linkedCodes.some(code => b.linkedCodes?.includes(code))
         for (const [i, a] of buttons.entries()) {
           for (const b of buttons.slice(i + 1)) {
+            if (!together(a, b)) continue
             const apart =
               a.x + a.width <= b.x + 1e-6 ||
               b.x + b.width <= a.x + 1e-6 ||
@@ -354,16 +457,24 @@ describe('The match’s players', () => {
       teamId: 'x',
       side: null,
     }))
-    expect(fifaMatchPlayers(analysis, tracked)).toEqual({
+    expect(
+      fifaMatchPlayers(analysis, tracked, {
+        homePlayerId: 'h7',
+        awayPlayerId: null,
+      })
+    ).toEqual({
       home: {
         team: 'Home FC',
         players: [
-          { jersey: 7, name: 'Ana López' },
-          { jersey: 10, name: 'Bea Kim' },
+          { jersey: 7, name: 'Ana López', goalkeeper: true },
+          { jersey: 10, name: 'Bea Kim', goalkeeper: false },
         ],
       },
       // A team without a name goes by its side, a player by their id.
-      away: { team: 'Away', players: [{ jersey: null, name: 'a9' }] },
+      away: {
+        team: 'Away',
+        players: [{ jersey: null, name: 'a9', goalkeeper: false }],
+      },
     })
     expect(fifaMatchPlayers(analysis, [])).toBeNull()
     expect(fifaMatchPlayers(null, tracked)).toBeNull()

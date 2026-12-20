@@ -86,6 +86,9 @@ interface CodeWindowState {
    *  or null without one. Kept by the main window and mirrored into the
    *  independent window, so both highlight the same qualifier buttons. */
   targetQualifiers: Qualifier[] | null
+  /** That annotation's category, subcategory and label, or null without
+   *  one: linked qualifier buttons show by them. Kept like targetQualifiers. */
+  targetCodes: string[] | null
   isLoading: boolean
   isDirty: boolean
   /** Keyboard shortcut → button mapping (built from layout.buttons) */
@@ -129,6 +132,7 @@ interface CodeWindowActions {
   clearPending: () => void
   setLastRecorded: (annotationId: string | null) => void
   setTargetQualifiers: (qualifiers: Qualifier[] | null) => void
+  setTargetCodes: (codes: string[] | null) => void
   /** Make a named qualifier group single or multiple choice, for all of its
    *  buttons at once. One layout undo step. */
   setQualifierGroupSingle: (name: string, single: boolean) => void
@@ -156,6 +160,7 @@ const initialState: CodeWindowState = {
   pendingAnnotationId: null,
   lastRecordedAnnotationId: null,
   targetQualifiers: null,
+  targetCodes: null,
   isLoading: false,
   isDirty: false,
   shortcuts: {},
@@ -509,6 +514,11 @@ export const useCodeWindowStore = create<CodeWindowState & CodeWindowActions>()(
         )
           return
         set({ targetQualifiers: qualifiers })
+      },
+
+      setTargetCodes: codes => {
+        if (JSON.stringify(codes) === JSON.stringify(get().targetCodes)) return
+        set({ targetCodes: codes })
       },
 
       markDirty: () => {

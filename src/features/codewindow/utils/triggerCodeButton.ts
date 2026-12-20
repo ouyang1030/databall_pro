@@ -16,6 +16,7 @@ import {
   toggledQualifiers,
 } from '@/features/annotation/utils/qualifiers'
 import { emitAnnotationChanged } from '@/lib/cross-window-sync'
+import { codesOf, isButtonShown } from './linkedQualifiers'
 import { logger } from '@/lib/logger'
 import i18n from '@/i18n/config'
 import { toast } from 'sonner'
@@ -135,6 +136,18 @@ export type QualifierOutcome =
   | null
 
 /**
+ * Main window: keeps the store's view of the qualifier target current, its
+ * qualifiers lighting qualifier buttons and its codes showing linked ones.
+ * Unchanged values do not notify.
+ */
+export function refreshQualifierTarget(): void {
+  const target = qualifierTarget()
+  const code = useCodeWindowStore.getState()
+  code.setTargetQualifiers(target?.qualifiers ?? null)
+  code.setTargetCodes(target ? codesOf(target) : null)
+}
+
+/**
  * The annotation a qualifier button acts on: the one being recorded, else the
  * one selected on the Timeline, else the one a code button last started or
  * ended since the project was opened.
@@ -182,6 +195,13 @@ export function triggerQualifierButton(
       )
         return null
       const target = qualifierTarget()
+      // A linked button the target hides changes nothing, by shortcut too.
+      const shown = isButtonShown(button, {
+        isEditMode: false,
+        targetCodes: target ? codesOf(target) : null,
+        selectedButtons: [],
+      })
+      if (!shown) return null
       if (!target) {
         toast.info(i18n.t('qualifiers.noTarget'))
         return 'no-target'

@@ -71,6 +71,7 @@ const base: CodeWindowSnapshot = {
   pendingButtonId: null,
   pendingAnnotationId: null,
   targetQualifiers: null,
+  targetCodes: null,
 }
 let receive: (snapshot: CodeWindowSnapshot) => void
 const localClientId = () =>

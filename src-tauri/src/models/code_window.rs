@@ -21,6 +21,11 @@ pub struct CodeButton {
     /// The group of the qualifier a `qualifier` button attaches.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub qualifier_group: Option<String>,
+    /// The codes a `qualifier` button or `text` header shows for: the target
+    /// annotation's category, subcategory or label must be one of them. None
+    /// shows it always.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linked_codes: Option<Vec<String>>,
 }
 
 /// A qualifier group set to single choice: an annotation keeps one qualifier

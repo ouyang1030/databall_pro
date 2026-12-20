@@ -224,6 +224,32 @@ value (`addedQualifier`). Other qualifiers are typed in an add form that keeps t
 group for the next entry. One change is in flight at a time, since a second
 one would be compared against a stale list.
 
+### Linked codes
+
+A qualifier button, or a text header such as the one naming its group, can be
+linked to codes (`linkedCodes`): it then shows only for them, by one rule
+(`isButtonShown` in `utils/linkedQualifiers.ts`); a button without links
+always shows, and code buttons never hide.
+
+- **Use mode**: a linked button shows while the category, subcategory or label
+  of the qualifier target (above) equals one of its links, and hides without a
+  target. `triggerQualifierButton` applies the same rule, so the shortcut of a
+  hidden button changes nothing and says nothing.
+- **Edit mode**: a linked button shows while it is selected, or while a
+  selected code button's category, subcategory or label equals one of its
+  links: selecting a code shows its qualifiers to edit.
+- **Details panel**: `QualifierEditor` offers a linked button only for an
+  annotation that has one of its codes.
+
+The main window keeps the target's codes in `codeWindowStore.targetCodes`
+beside `targetQualifiers` (`refreshQualifierTarget`) and sends them in the
+snapshot, so the independent window shows the same buttons. The properties
+panel edits the links of selected qualifier buttons and text headers: chips
+that remove one, and an input that offers the layout's codes and adds one on
+Enter, either a single undo step across the selection. The layout save checks
+each link as code text (`validate_tag_text`); a layout without links shows
+everything, as before.
+
 ## Imported FIFA annotations
 
 Annotations of coder `FIFA` (scheme `FIFA-timeline-v1`) come from a FIFA
@@ -254,10 +280,10 @@ When the Code Window modifies the layout:
 The Edit-mode **Template** menu replaces the layout with one of the schemes
 below, as one undo step. In every project it also offers three templates of
 FIFA's scheme (`fifaLayouts.ts`). When the menu opens it reads the project's
-FIFA annotations and the match's players who appeared — the active dataset's
+FIFA annotations, the match's players who appeared — the active dataset's
 players with tracking samples (`loadActiveProviderAnalysisData`,
-`loadTrackedPlayers`, `fifaMatchPlayers`) — since the independent window
-holds neither. Without FIFA annotations of a kind, the qualifiers are FIFA's
+`loadTrackedPlayers`, `fifaMatchPlayers`) — and the goalkeepers it names
+(`loadTrackedGoalkeepers`), since the independent window holds none of them. Without FIFA annotations of a kind, the qualifiers are FIFA's
 as a delivery's coded timelines give them (`FIFA_QUALIFIERS` in
 `fifaBuiltins.ts`), the same on every machine:
 
@@ -279,18 +305,29 @@ Below them are qualifier buttons for the qualifiers FIFA gave that kind of
 row, one header per group; for players only the labels' groups, recognised
 as the groups an annotation's qualifiers open with (the import writes each
 label before its attributes), since FIFA's player attributes would need some
-two hundred buttons. The event groups naming a player (`FIFA_PLAYER_GROUPS`:
-`ASSIST - PLAYER`, `ATTEMPT AT GOAL - ASSIST PLAYER`,
-`ATTEMPT AT GOAL - PLAYER`, `GOALSCORER`) hold the match's players, home on
-one row and away on the next, in a single column of groups. A name FIFA's
-annotations already hold keeps FIFA's spelling, which differs from the
-roster's in case and accents only, so that those annotations light their
-buttons. Without a dataset these groups hold what the FIFA annotations give,
-or are left out. A generated template's `version` is `fifa-<kind>`
-(`isFifaLayout`). Before the first FIFA template replaces a layout of the
-user's own, `save_code_window_backup` keeps that layout in
-`code-window.backup.json`; switching between FIFA templates keeps it, and
-**Restore my layout** (`load_code_window_backup`) brings it back.
+two hundred buttons. Groups and their headers carry [linked codes](#linked-codes):
+
+- **Events**: each event type's groups — the project's FIFA annotations of the
+  type, or else `FIFA_QUALIFIERS.event`, FIFA's per event type — are linked to
+  the type and to its FIFA rows in the project (`AAA_GOAL`); a group of two
+  event types has buttons of its own for each. All event types share one area
+  below the event buttons, a column of groups at eight values a row, so only
+  the target's show. The groups naming a player (`FIFA_PLAYER_GROUPS`:
+  `ASSIST - PLAYER`, `ATTEMPT AT GOAL - ASSIST PLAYER`,
+  `ATTEMPT AT GOAL - PLAYER`, `GOALSCORER`) hold the match's players, each
+  team on rows of its own, home first: a full match's are 9.59% × 6% of the
+  canvas. A name FIFA's annotations already hold keeps FIFA's spelling, which
+  differs from the roster's in case and accents only, so that those
+  annotations light their buttons. Without a dataset these groups hold what
+  the FIFA annotations give, or are left out.
+- **Players**: with the goalkeepers known, the keepers' label groups
+  (`FIFA_GOALKEEPER_GROUPS`, the groups only keepers' rows hold) are linked to
+  the keepers' buttons (`1 Name`) and their FIFA rows, and laid out below the
+  others, which always show. Without them, all groups always show. A generated template's `version` is `fifa-<kind>`
+  (`isFifaLayout`). Before the first FIFA template replaces a layout of the
+  user's own, `save_code_window_backup` keeps that layout in
+  `code-window.backup.json`; switching between FIFA templates keeps it, and
+  **Restore my layout** (`load_code_window_backup`) brings it back.
 
 The application supports loading default schemes when a project does not have a customized button layout. These schemes are defined in the frontend:
 

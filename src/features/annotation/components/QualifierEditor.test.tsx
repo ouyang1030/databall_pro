@@ -136,6 +136,29 @@ describe('QualifierEditor', () => {
     ])
   })
 
+  it('offers a linked qualifier button only for its codes', () => {
+    useCodeWindowStore.setState({
+      layout: {
+        version: '1',
+        buttons: [
+          {
+            ...qualifierButton('lost', 'Lost', 'Outcome'),
+            linkedCodes: ['Attacking'],
+          },
+          {
+            ...qualifierButton('throw', 'Long', 'Throw'),
+            linkedCodes: ['THROW IN'],
+          },
+        ],
+      },
+    })
+    render(<QualifierEditor annotation={annotation} />)
+    expect(
+      screen.getByRole('button', { name: 'Add Outcome: Lost' })
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Add Throw: Long' })).toBeNull()
+  })
+
   it('replaces the value of a single-choice group when one is typed', async () => {
     useCodeWindowStore.setState({
       layout: {

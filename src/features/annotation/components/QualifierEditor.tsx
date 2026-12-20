@@ -9,6 +9,10 @@ import type { Annotation, CodeButton, Qualifier } from '@/lib/bindings'
 import { containsQualifierSeparator } from '@/lib/tag-separator'
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
 import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
+import {
+  codesOf,
+  isButtonShown,
+} from '@/features/codewindow/utils/linkedQualifiers'
 import { useProjectStore } from '@/shared/stores/projectStore'
 import {
   addedQualifier,
@@ -50,6 +54,15 @@ export function QualifierEditor({ annotation }: { annotation: Annotation }) {
   const qualifierButtons = (buttons ?? []).filter(
     button => isQualifierButton(button) && buttonQualifier(button).text !== ''
   )
+  // Offered as the Code Window shows them: a linked button for its codes.
+  const codes = codesOf(annotation)
+  const offeredButtons = qualifierButtons.filter(button =>
+    isButtonShown(button, {
+      isEditMode: false,
+      targetCodes: codes,
+      selectedButtons: [],
+    })
+  )
   const rows: GroupRow[] = []
   const rowOf = (name: string | null) => {
     let row = rows.find(r => r.group === name)
@@ -61,7 +74,7 @@ export function QualifierEditor({ annotation }: { annotation: Annotation }) {
   }
   for (const qualifier of annotation.qualifiers)
     rowOf(qualifier.group ?? null).applied.push(qualifier)
-  for (const button of qualifierButtons) {
+  for (const button of offeredButtons) {
     const qualifier = buttonQualifier(button)
     if (annotation.qualifiers.some(q => sameQualifier(q, qualifier))) continue
     const row = rowOf(qualifier.group)
