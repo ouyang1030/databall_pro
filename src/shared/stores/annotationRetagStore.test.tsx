@@ -276,13 +276,17 @@ describe('replacement session', () => {
     }
   )
   it.each([
-    ['zh', 'Database', '更换 tag 保存失败'],
+    ['zh', 'Database', '更换标注按钮保存失败'],
     [
       'ja',
       'Validation',
-      'ラベルのタグが変更されました。キャンセルしてラベルを選択し直してください。',
+      'アノテーションのタグが変更されました。キャンセルしてアノテーションを選択し直してください。',
     ],
-    ['ar', 'NotFound', 'لم تعد التسمية متاحة. ألغِ العملية وحدد تسمية أخرى.'],
+    [
+      'ar',
+      'NotFound',
+      'لم يعد التوضيح موجودًا. ألغِ العملية وحدد توضيحًا آخر.',
+    ],
   ] as const)(
     'localizes %s %s failure, retains the draft and permits a single retry',
     async (language, type, message) => {

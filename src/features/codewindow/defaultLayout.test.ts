@@ -30,6 +30,15 @@ describe('DEFAULT_CODE_WINDOW_LAYOUT', () => {
     expect(corner!.x).toBeLessThan(goal!.x)
   })
 
+  it('spells possession as FIFA does', () => {
+    expect(buttons.some(b => b.category === 'In-Possession')).toBe(false)
+    expect(findByLabel('Short Pass')).toMatchObject({
+      category: 'In Possession',
+      subcategory: 'Build Up',
+    })
+    expect(buttons.filter(b => b.category === 'In Possession')).toHaveLength(4)
+  })
+
   it('assigns Long Ball to Offensive Transition', () => {
     const longBall = findByLabel('Long Ball')
     expect(longBall).toBeDefined()

@@ -27,6 +27,8 @@ import type { TimelineGroupingMode } from '../utils/groupAnnotations'
 interface TimelineOverlapMarkersProps {
   ranges: OverlapRange[]
   annotations: Annotation[]
+  /** The name of the row an annotation shows in. */
+  rowOf?: (annotation: Annotation) => string | undefined
   zoomLevel: number
   groupingMode: TimelineGroupingMode
   onSelect: (annotation: Annotation) => void
@@ -42,6 +44,7 @@ export function TimelineOverlapMarkers(props: TimelineOverlapMarkersProps) {
       frameIndex={frameIndex}
       annotations={props.annotations}
       groupingMode={props.groupingMode}
+      rowOf={props.rowOf}
       onSelect={props.onSelect}
     />
   ))
@@ -60,12 +63,14 @@ function OverlapMarkerButton({
   frameIndex,
   annotations,
   groupingMode,
+  rowOf,
   onSelect,
 }: {
   group: OverlapMarkerGroup
   frameIndex: FrameIndex | null
   annotations: Annotation[]
   groupingMode: TimelineGroupingMode
+  rowOf?: (annotation: Annotation) => string | undefined
   onSelect: (annotation: Annotation) => void
 }) {
   const { t } = useTranslation()
@@ -114,7 +119,7 @@ function OverlapMarkerButton({
             >
               {group.markers.map(marker => (
                 <span
-                  key={marker.startFrame}
+                  key={`${marker.source}:${marker.startFrame}`}
                   data-overlap-start={marker.startFrame}
                   data-overlap-end={marker.endFrame}
                   className="absolute top-0 h-1 rounded-sm bg-timeline-overlap pointer-events-none"
@@ -133,7 +138,7 @@ function OverlapMarkerButton({
             onMouseDown={e => e.stopPropagation()}
           >
             {details.map(({ range, participants }) => (
-              <div key={range.startFrame}>
+              <div key={`${range.source}:${range.startFrame}`}>
                 <div>{describe(range)}</div>
                 <div>{participants.map(tagPath).join(' · ')}</div>
               </div>
@@ -156,7 +161,7 @@ function OverlapMarkerButton({
           </p>
         )}
         {details.map(({ range, participants }) => (
-          <div key={range.startFrame}>
+          <div key={`${range.source}:${range.startFrame}`}>
             <Button
               variant="ghost"
               className="h-auto w-full whitespace-normal text-start justify-start text-xs"
@@ -179,10 +184,11 @@ function OverlapMarkerButton({
                 <span className="text-muted-foreground">
                   {t('timeline.overlap.row', {
                     row:
-                      (groupingMode === 'subcategory' &&
+                      rowOf?.(annotation) ??
+                      ((groupingMode === 'subcategory' &&
                         annotation.subcategory?.trim()) ||
-                      annotation.category.trim() ||
-                      t('timeline.uncategorized'),
+                        annotation.category.trim() ||
+                        t('timeline.uncategorized')),
                   })}
                 </span>
               </Button>

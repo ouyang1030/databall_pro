@@ -314,7 +314,7 @@ describe('TimelinePanel', () => {
     useProjectStore.setState({
       currentProject: { id: 'project-1' } as any,
     })
-    useUIStore.setState({ timelineFifaFilters: {} })
+    useUIStore.setState({ timelineFifaFilters: {}, timelineGroupingModes: {} })
     // The roster puts the player of AAA's row in the home team.
     useTrackingStore.setState({
       providerAnalysis: {
@@ -350,7 +350,9 @@ describe('TimelinePanel', () => {
         ),
         annotation('player', 'AAA_10 Ana', 'FIFA'),
         annotation('event', 'KICK OFF', 'FIFA'),
-        annotation('mine', 'Own phase', 'user'),
+        annotation('throw-a', 'AAA_THROW IN', 'FIFA'),
+        annotation('throw-b', 'BBB_THROW IN', 'FIFA'),
+        annotation('mine', 'Own phase', 'user', 'Own phase', 'Build up'),
       ],
     })
     // A three-level scheme, whose grouping selector the filter replaces.
@@ -405,6 +407,10 @@ describe('TimelinePanel', () => {
       container.querySelector(`[data-annotation-id="${id}"]`)
     expect(clip('phase-a')).toHaveStyle({ backgroundColor: '#EF4444' })
     expect(clip('phase-b')).not.toHaveStyle({ backgroundColor: '#3B82F6' })
+    // A FIFA row holds both teams: a clip's tooltip names its team, as the
+    // team list does.
+    expect(clip('phase-a')?.getAttribute('title')).toMatch(/^Home \(Home FC\) /)
+    expect(clip('phase-b')?.getAttribute('title')).toMatch(/^BBB /)
     expect(
       screen.getAllByRole('option').map(option => option.textContent)
     ).toEqual(['Home (Home FC)', 'BBB', 'Both teams'])
@@ -421,6 +427,25 @@ describe('TimelinePanel', () => {
       kind: 'event',
       team: 'AAA',
     })
+
+    // Both teams' events of a type share a row named without the team code.
+    const rowLabels = (anyRow: string) =>
+      [...screen.getByTitle(anyRow).parentElement!.children].map(
+        row => row.textContent
+      )
+    await user.selectOptions(team, 'all')
+    expect(rowLabels('KICK OFF')).toEqual(['Own phase', 'KICK OFF', 'THROW IN'])
+    // Beside FIFA's rows, a switch groups my rows by subcategory, per project.
+    const ownSwitch = screen.getByRole('button', {
+      name: 'Group my annotations by subcategory',
+    })
+    expect(ownSwitch).toHaveAttribute('aria-pressed', 'false')
+    await user.click(ownSwitch)
+    expect(ownSwitch).toHaveAttribute('aria-pressed', 'true')
+    expect(rowLabels('KICK OFF')).toEqual(['Build up', 'KICK OFF', 'THROW IN'])
+    expect(useUIStore.getState().timelineGroupingModes['project-1']).toBe(
+      'subcategory'
+    )
 
     useProjectStore.setState({ currentProject: null })
     useTrackingStore.setState({ providerAnalysis: null })

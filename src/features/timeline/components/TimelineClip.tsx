@@ -25,6 +25,8 @@ interface TimelineClipProps {
   groupingMode?: TimelineGroupingMode
   /** A color in place of the tag's: a FIFA clip's team while both show. */
   color?: string | null
+  /** What the tooltip names before the frames, in place of the other level. */
+  context?: string | null
   onDoubleClick?: (annotation: Annotation) => void
 }
 
@@ -37,6 +39,7 @@ export function TimelineClip({
   viewportRef,
   groupingMode = 'category',
   color: colorOverride,
+  context,
   onDoubleClick,
 }: TimelineClipProps) {
   const { t } = useTranslation()
@@ -143,9 +146,10 @@ export function TimelineClip({
         ? 'grab'
         : 'ew-resize'
   const tooltipContext =
-    groupingMode === 'category'
+    context ??
+    (groupingMode === 'category'
       ? annotation.subcategory?.trim()
-      : annotation.category.trim()
+      : annotation.category.trim())
   const frameRange = `${displayStart}${displayEnd != null ? `–${displayEnd}` : ''}`
   const qualifiers = qualifierSummary(annotation.qualifiers)
   const tooltip = `${tooltipContext ? `${tooltipContext} ` : ''}(${frameRange})${

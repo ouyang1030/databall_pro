@@ -5,7 +5,9 @@ import { Button } from '@/components/ui/button'
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
@@ -33,18 +35,30 @@ interface ViewProps {
   onJump: () => void
 }
 type Option = [string, string]
+export interface OptionGroup {
+  label: string
+  options: Option[]
+}
 
 export function StatsSelect({
   label,
   value,
   onChange,
-  options,
+  options = [],
+  groups,
 }: {
   label: string
   value: string
-  options: Option[]
+  options?: Option[]
+  /** Headed groups, listed instead of `options`. */
+  groups?: OptionGroup[]
   onChange: (value: string) => void
 }) {
+  const item = ([id, text]: Option) => (
+    <SelectItem key={id} value={id}>
+      {text}
+    </SelectItem>
+  )
   return (
     <div className="min-w-0 space-y-1">
       <Label className="text-xs text-muted-foreground">{label}</Label>
@@ -56,11 +70,14 @@ export function StatsSelect({
           <SelectValue />
         </SelectTrigger>
         <SelectContent className="max-w-[min(26rem,85vw)]">
-          {options.map(([id, text]) => (
-            <SelectItem key={id} value={id}>
-              {text}
-            </SelectItem>
-          ))}
+          {groups
+            ? groups.map(group => (
+                <SelectGroup key={group.label}>
+                  <SelectLabel>{group.label}</SelectLabel>
+                  {group.options.map(item)}
+                </SelectGroup>
+              ))
+            : options.map(item)}
         </SelectContent>
       </Select>
     </div>

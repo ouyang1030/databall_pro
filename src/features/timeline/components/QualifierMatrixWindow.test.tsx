@@ -186,6 +186,36 @@ describe('QualifierMatrixWindow', () => {
     })
   })
 
+  it('groups my rows beside FIFA’s rows through the main window', async () => {
+    const user = userEvent.setup()
+    await renderWindow()
+    receive(
+      snapshot({
+        rows: {
+          kind: 'fifa',
+          view: {
+            kind: 'phase',
+            team: 'all',
+            rows: { phase: 2, event: 0, player: 0 },
+            teams: [],
+          },
+          mode: 'category',
+          canSwitch: true,
+        },
+      })
+    )
+    const ownSwitch = screen.getByRole('button', {
+      name: 'Group my annotations by subcategory',
+    })
+    expect(ownSwitch).toHaveAttribute('aria-pressed', 'false')
+    await user.click(ownSwitch)
+    expect(bridge.requests).toContainEqual({
+      kind: 'grouping',
+      projectId: 'p1',
+      mode: 'subcategory',
+    })
+  })
+
   it('hides a group through the main window', async () => {
     const user = userEvent.setup()
     await renderWindow()

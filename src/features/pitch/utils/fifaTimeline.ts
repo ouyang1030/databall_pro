@@ -15,7 +15,8 @@ export interface FifaTimelineRequest {
   teams: string[]
 }
 
-export const FIFA_ROW_KINDS: FifaRowKind[] = ['phase', 'player', 'event']
+// In the Timeline filter's order.
+export const FIFA_ROW_KINDS: FifaRowKind[] = ['phase', 'event', 'player']
 
 /**
  * All rows of the timeline with the most attributes (full over lite); none

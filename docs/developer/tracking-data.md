@@ -930,12 +930,15 @@ matching intervals. With no filter, `null` ranges include the entire match.
 The analysis read includes timed canonical events even when they have no
 position. Event Distribution skips those rows. Descriptive Statistics uses
 their type, subtype, outcome and player identities when available. It keeps
-these events separate from imported FIFA phases, player actions, timeline
-events and custom annotations. Each source supplies its own dimensions from
+this event data separate from the timeline's annotations: the user's own and
+the imported FIFA phases, events and players. Each source supplies its own dimensions from
 populated fields. Multiple values in one qualifier group form a single
 combination so that one record contributes only once to a sunburst level.
 
-`statSources.ts` builds one set of rows per source. The dialog filters the
+`statSources.ts` builds one set of rows per source. `SOURCE_GROUPS` lists them
+under two headings, the timeline's annotations (`annotations`, `phase`,
+`event`, `player`) and the bundle's data (`match`); the dialog shows a heading
+only when the project has one of its sources. The dialog filters the
 selected source by team and time independently of the timeline filters.
 The media clock for events is `(timestamp - syncOffset) / driftRate`.
 Annotations already refer to video frames. The analysis query returns

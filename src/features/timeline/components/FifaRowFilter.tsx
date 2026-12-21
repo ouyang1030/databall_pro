@@ -1,4 +1,5 @@
 import { useTranslation } from 'react-i18next'
+import { ListTree } from 'lucide-react'
 import type { TimelineFifaFilter } from '@/shared/stores/uiStore'
 import { cn } from '@/lib/utils'
 import {
@@ -6,14 +7,26 @@ import {
   FIFA_ROW_KINDS,
   type FifaRowFilterView,
 } from '../utils/fifaRowFilter'
+import type { TimelineGroupingMode } from '../utils/groupAnnotations'
 
 interface FifaRowFilterProps {
   view: FifaRowFilterView
   onChange: (change: Partial<TimelineFifaFilter>) => void
+  /** How the other coders' rows group; null when they cannot switch. */
+  ownMode: TimelineGroupingMode | null
+  onOwnModeChange: (mode: TimelineGroupingMode) => void
 }
 
-/** The Timeline header's FIFA row filter: kind (segmented) and team. */
-export function FifaRowFilter({ view, onChange }: FifaRowFilterProps) {
+/**
+ * The Timeline header's FIFA row filter: kind (segmented) and team, then the
+ * switch that groups the other coders' rows by subcategory.
+ */
+export function FifaRowFilter({
+  view,
+  onChange,
+  ownMode,
+  onOwnModeChange,
+}: FifaRowFilterProps) {
   const { t } = useTranslation()
   return (
     <div className="flex w-full min-w-0 items-center gap-1.5">
@@ -54,6 +67,25 @@ export function FifaRowFilter({ view, onChange }: FifaRowFilterProps) {
         ))}
         <option value={ALL_TEAMS}>{t('timeline.fifaFilter.allTeams')}</option>
       </select>
+      {ownMode && (
+        <button
+          type="button"
+          aria-pressed={ownMode === 'subcategory'}
+          aria-label={t('timeline.grouping.ownBySubcategory')}
+          title={t('timeline.grouping.ownBySubcategory')}
+          onClick={() =>
+            onOwnModeChange(
+              ownMode === 'subcategory' ? 'category' : 'subcategory'
+            )
+          }
+          className={cn(
+            'flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground',
+            ownMode === 'subcategory' && 'bg-muted text-foreground'
+          )}
+        >
+          <ListTree className="size-3.5" />
+        </button>
+      )}
     </div>
   )
 }

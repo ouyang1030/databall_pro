@@ -10,6 +10,7 @@ interface TimelineTrackProps {
   viewportRef?: RefObject<HTMLDivElement | null>
   groupingMode: TimelineGroupingMode
   clipColor?: (annotation: Annotation) => string | null
+  clipContext?: (annotation: Annotation) => string | null
   onClipDoubleClick?: (annotation: Annotation) => void
 }
 
@@ -19,6 +20,7 @@ export function TimelineTrack({
   viewportRef,
   groupingMode,
   clipColor,
+  clipContext,
   onClipDoubleClick,
 }: TimelineTrackProps) {
   return (
@@ -34,6 +36,7 @@ export function TimelineTrack({
           viewportRef={viewportRef}
           groupingMode={groupingMode}
           color={clipColor?.(a)}
+          context={clipContext?.(a)}
           onDoubleClick={onClipDoubleClick}
         />
       ))}

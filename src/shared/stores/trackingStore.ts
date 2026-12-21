@@ -30,6 +30,10 @@ import {
   matchesAiTrackingEventScope,
   type AiTrackingEventScope,
 } from '@/features/tracking-ai/utils/aiTrackingEvent'
+import { FIFA_CODER_ID } from '@/features/annotation/utils/fifaRows'
+import { useAnnotationStore } from './annotationStore'
+import i18n from '@/i18n/config'
+import { toast } from 'sonner'
 import { logger } from '@/lib/logger'
 
 // Module-level listener handles so live job subscriptions survive hot reloads.
@@ -516,6 +520,16 @@ export const useTrackingStore = create<TrackingState>()(
           }
           useProjectStore.getState().setCurrentProject(result.data)
           logger.info('Saved sync params', { offsetMs, driftRate })
+          // FIFA's timeline stays where its import placed it.
+          const changed =
+            project.syncOffsetMs !== offsetMs || project.driftRate !== driftRate
+          const hasFifa = useAnnotationStore
+            .getState()
+            .annotations.some(
+              a => a.projectId === project.id && a.coderId === FIFA_CODER_ID
+            )
+          if (changed && hasFifa)
+            toast.info(i18n.t('sync.fifaReminder'), { duration: 10_000 })
         } catch (error) {
           logger.error('Failed to save sync params', { error })
           set({ error: String(error) })

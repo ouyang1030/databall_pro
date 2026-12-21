@@ -199,7 +199,7 @@ describe('qualifier matrix authority', () => {
     })
   })
 
-  it('keeps the FIFA choice it does not change', () => {
+  const showFifaRows = (canSwitch: boolean) =>
     useQualifierMatrixStore.setState(state => ({
       source: state.source && {
         ...state.source,
@@ -211,9 +211,25 @@ describe('qualifier matrix authority', () => {
             rows: { phase: 2, event: 1, player: 0 },
             teams: [],
           },
+          mode: 'category',
+          canSwitch,
         },
       },
     }))
+
+  it('groups the other coders’ rows beside FIFA’s only when they can switch', () => {
+    showFifaRows(false)
+    authority.handle({ kind: 'grouping', projectId: 'p1', mode: 'subcategory' })
+    expect(useUIStore.getState().timelineGroupingModes).toEqual({})
+    showFifaRows(true)
+    authority.handle({ kind: 'grouping', projectId: 'p1', mode: 'subcategory' })
+    expect(useUIStore.getState().timelineGroupingModes).toEqual({
+      p1: 'subcategory',
+    })
+  })
+
+  it('keeps the FIFA choice it does not change', () => {
+    showFifaRows(false)
     authority.handle({
       kind: 'fifa',
       projectId: 'p1',

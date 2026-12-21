@@ -16,7 +16,9 @@ import { useProjectStore } from '@/shared/stores/projectStore'
 import {
   inScope,
   scopes,
+  SOURCE_GROUPS,
   statSources,
+  type SourceKind,
   type TimeScope,
 } from '../utils/statSources'
 import { StatsSelect, DistributionView, FlowView } from './StatsCharts'
@@ -94,13 +96,19 @@ function Statistics({
         {t('analysis.descriptiveStats.noData')}
       </p>
     )
-  const names = {
-    phase: t('codeWindow.fifa.phaseTemplate'),
-    player: t('analysis.stats.playerActions'),
-    event: t('analysis.stats.timelineEvents'),
-    match: t('analysis.stats.matchEvents'),
-    annotations: t('analysis.stats.annotations'),
+  const names: Record<SourceKind, string> = {
+    annotations: t('analysis.stats.myAnnotations'),
+    phase: t('analysis.stats.fifaPhases'),
+    event: t('analysis.stats.fifaEvents'),
+    player: t('analysis.stats.fifaPlayers'),
+    match: t('analysis.stats.eventData'),
   }
+  const sourceGroups = SOURCE_GROUPS.map(({ group, kinds }) => ({
+    label: t(`analysis.stats.group.${group}`),
+    options: kinds
+      .filter(kind => sources.some(s => s.kind === kind))
+      .map((kind): [string, string] => [kind, names[kind]]),
+  })).filter(group => group.options.length > 0)
   const timeLabels = {
     all: t('analysis.descriptiveStats.timeFilters.fullMatch'),
     fh: t('analysis.descriptiveStats.timeFilters.firstHalf'),
@@ -120,7 +128,7 @@ function Statistics({
         <StatsSelect
           label={t('analysis.stats.source')}
           value={source.kind}
-          options={sources.map(s => [s.kind, names[s.kind]])}
+          groups={sourceGroups}
           onChange={v => {
             setKind(v)
             setTeam('*')

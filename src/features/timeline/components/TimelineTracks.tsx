@@ -14,6 +14,8 @@ interface TimelineTracksProps {
   groupingMode: TimelineGroupingMode
   /** A clip's color in place of its tag's, or null to keep the tag's. */
   clipColor?: (annotation: Annotation) => string | null
+  /** The tooltip's context of a clip, in place of the other level. */
+  clipContext?: (annotation: Annotation) => string | null
   onClipDoubleClick?: (annotation: Annotation) => void
 }
 
@@ -23,6 +25,7 @@ export function TimelineTracks({
   groups,
   groupingMode,
   clipColor,
+  clipContext,
   onClipDoubleClick,
 }: TimelineTracksProps) {
   if (groups.length === 0) {
@@ -44,6 +47,7 @@ export function TimelineTracks({
             viewportRef={viewportRef}
             groupingMode={groupingMode}
             clipColor={clipColor}
+            clipContext={clipContext}
             onClipDoubleClick={onClipDoubleClick}
           />
         </div>

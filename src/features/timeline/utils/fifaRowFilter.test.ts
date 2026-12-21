@@ -3,6 +3,7 @@ import type { Annotation, TeamSide } from '@/lib/bindings'
 import {
   ALL_TEAMS,
   fifaTeamColor,
+  fifaTeamOf,
   fifaTrackGroups,
   isFifaRowShown,
   resolveFifaRowFilter,
@@ -133,7 +134,50 @@ describe('FIFA rows on the Timeline', () => {
     expect(groups.map(group => [group.key, group.label])).toEqual([
       ['KICK OFF', 'KICK OFF'],
       ['FIFA:KICK OFF', 'KICK OFF'],
-      ['FIFA:XA_THROW IN', 'XA_THROW IN'],
+      ['FIFA:THROW IN', 'THROW IN'],
+    ])
+  })
+
+  it('holds both teams’ events of a type in one row', () => {
+    const groups = fifaTrackGroups([
+      annotation('a', 'XA_THROW IN'),
+      annotation('b', 'XB_THROW IN'),
+      annotation('c', 'XB_CORNER'),
+    ])
+    expect(
+      groups.map(group => [group.label, group.items.map(item => item.id)])
+    ).toEqual([
+      ['CORNER', ['c']],
+      ['THROW IN', ['a', 'b']],
+    ])
+  })
+
+  it('names players without their team code, home first by shirt number', () => {
+    const names = ['XA_10 Ana', 'XB_7 Eve', 'XB_2 Cai', 'XC_5 Zed']
+    const { teams } = resolveFifaRowFilter(names, sides, {}, undefined)
+    const groups = fifaTrackGroups(
+      names.map(name => annotation(name, name)),
+      { teams }
+    )
+    expect(groups.map(group => [group.key, group.label])).toEqual([
+      ['FIFA:XB_2 Cai', '2 Cai'],
+      ['FIFA:XB_7 Eve', '7 Eve'],
+      ['FIFA:XA_10 Ana', '10 Ana'],
+      ['FIFA:XC_5 Zed', '5 Zed'],
+    ])
+  })
+
+  it('groups the other coders’ rows as the switch says, FIFA’s as before', () => {
+    const groups = fifaTrackGroups(
+      [
+        annotation('mine', 'BUILD UP', 'user', 'In Possession', 'BUILD UP'),
+        phase('fifa', 'XA', 'In Possession', 'BUILD UP'),
+      ],
+      { ownMode: 'subcategory' }
+    )
+    expect(groups.map(group => [group.key, group.label])).toEqual([
+      ['BUILD UP', 'BUILD UP'],
+      ['FIFA:BUILD UP', 'BUILD UP'],
     ])
   })
 
@@ -155,5 +199,25 @@ describe('FIFA rows on the Timeline', () => {
     const unplaced = resolveFifaRowFilter(rows, new Map(), {}, undefined)
     expect(fifaTeamColor(annotation('away', 'XA_PRESS'), unplaced)).toBeNull()
     expect(fifaTeamColor(annotation('away', 'XA_PRESS'), null)).toBeNull()
+  })
+})
+
+describe('the team a FIFA clip names', () => {
+  it('lists the team as the row filter does', () => {
+    const view = resolveFifaRowFilter(rows, sides, { home: 'Reds' }, undefined)
+    expect(fifaTeamOf(annotation('h', 'XB_BUILD UP'), view)).toEqual({
+      code: 'XB',
+      side: 'home',
+      name: 'Reds',
+    })
+    // A code the roster does not place is named by itself.
+    expect(fifaTeamOf(annotation('x', 'XC_CORNER'), view)).toEqual({
+      code: 'XC',
+      side: null,
+      name: null,
+    })
+    expect(fifaTeamOf(annotation('k', 'KICK OFF'), view)).toBeNull()
+    expect(fifaTeamOf(annotation('m', 'XA_PRESS', 'user'), view)).toBeNull()
+    expect(fifaTeamOf(annotation('h', 'XB_BUILD UP'), null)).toBeNull()
   })
 })

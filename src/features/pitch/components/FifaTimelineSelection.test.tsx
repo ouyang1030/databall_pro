@@ -36,7 +36,7 @@ describe('FIFA timeline choice', () => {
   it('defaults to every row of the timeline with the most attributes', () => {
     expect(defaultTimelineChoice([lite, full], true)).toEqual({
       path: full.path,
-      kinds: ['phase', 'player', 'event'],
+      kinds: ['phase', 'event', 'player'],
       teams: ['AAA', 'BBB'],
     })
     expect(defaultTimelineChoice([], true)).toBeNull()
@@ -94,7 +94,7 @@ describe('FifaTimelineSelection', () => {
     expect(
       screen.getByText('13 annotations of coder FIFA', { exact: false })
     ).toBeInTheDocument()
-    fireEvent.click(screen.getByLabelText(/Player actions/))
+    fireEvent.click(screen.getByLabelText(/Players/))
     expect(onChange).toHaveBeenLastCalledWith({
       ...choice,
       kinds: ['phase', 'event'],

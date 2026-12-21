@@ -21,7 +21,14 @@ export function TimelineRowControl({
 }: TimelineRowControlProps) {
   const { t } = useTranslation()
   if (rows.kind === 'fifa')
-    return <FifaRowFilter view={rows.view} onChange={onFifaChange} />
+    return (
+      <FifaRowFilter
+        view={rows.view}
+        onChange={onFifaChange}
+        ownMode={rows.canSwitch ? rows.mode : null}
+        onOwnModeChange={onGroupingChange}
+      />
+    )
   const name =
     rows.mode === 'category'
       ? t('timeline.grouping.category')

@@ -334,11 +334,21 @@ Possession` for the phases with the ball (BUILD UP, PROGRESSION, FINAL
      video is left out and counted; a range is cut at the video's ends.
 
   The annotations do not follow a later change of the synchronization:
-  importing the bundle again places them anew.
+  importing the bundle again places them anew. Saving a changed
+  synchronization in a project with `FIFA` annotations says so
+  (`sync.fifaReminder`, from `trackingStore.saveSyncParams`, which the Save,
+  Reset and align buttons all go through).
 
 - **Coder.** Annotations carry the coder `FIFA` and the scheme
   `FIFA-timeline-v1`; one transaction replaces the project's earlier `FIFA`
   annotations and leaves every other coder's alone.
+- **On the Timeline.** A row holds one phase, event type or player for both
+  teams, named without the team code; overlaps are compared within one team.
+  See [Timeline hierarchy consumption](./code-window.md#timeline-hierarchy-consumption).
+- **Names.** The interface calls these annotations FIFA phases, FIFA events
+  and FIFA players, and the bundle's canonical events Event data
+  (`analysis.stats.*`, `export.providerEvents`): the same action can appear in
+  both, and nothing pairs them.
 
 ## Quality Gate
 

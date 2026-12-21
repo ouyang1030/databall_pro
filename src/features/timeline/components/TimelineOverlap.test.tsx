@@ -291,7 +291,7 @@ describe('Timeline overlap inspection', () => {
   })
 
   it('keeps grouping presentation-only and does not sort again during playback', () => {
-    const detect = vi.spyOn(overlapUtils, 'detectAnnotationOverlaps')
+    const detect = vi.spyOn(overlapUtils, 'detectSourceOverlaps')
     useCodeWindowStore.setState({
       layout: {
         version: '1',

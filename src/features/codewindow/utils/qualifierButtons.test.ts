@@ -225,7 +225,7 @@ describe('a qualifier button press', () => {
     expect(stored('x').qualifiers).toEqual([ten, lost])
   })
 
-  it('does nothing in edit mode or while a label is being replaced', async () => {
+  it('does nothing in edit mode or while a tag is being changed', async () => {
     code.setState({ isEditMode: true })
     expect(await triggerQualifierButton(wonButton.id)).toBeNull()
     code.setState({ isEditMode: false })

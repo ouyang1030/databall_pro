@@ -71,7 +71,7 @@ describe('openCodeWindow', () => {
     expect((opts as { title: string }).title).toBe('Code Window — Match A')
   })
 
-  it('uses localized title based on current language', async () => {
+  it('titles the window with its name in every language and the project', async () => {
     getByLabel.mockResolvedValue(null)
     useProjectStore.setState({
       currentProject: {
@@ -85,7 +85,7 @@ describe('openCodeWindow', () => {
     await openCodeWindow()
 
     const [, opts] = (webviewCtor.mock.calls[0] as any[]) || []
-    expect((opts as { title: string }).title).toBe('代码窗口 — Match A')
+    expect((opts as { title: string }).title).toBe('Code Window — Match A')
 
     await i18n.changeLanguage('en')
   })

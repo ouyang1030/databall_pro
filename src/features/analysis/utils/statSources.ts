@@ -15,6 +15,18 @@ import { providerPlayerLabel, providerTeamLabel } from './providerLabels'
 
 export type SourceKind = 'phase' | 'match' | 'player' | 'event' | 'annotations'
 
+/**
+ * How the source list groups the sources: the Timeline's annotations, in the
+ * order of its FIFA rows, then the data bundle's data.
+ */
+export const SOURCE_GROUPS: {
+  group: 'annotations' | 'data'
+  kinds: SourceKind[]
+}[] = [
+  { group: 'annotations', kinds: ['annotations', 'phase', 'event', 'player'] },
+  { group: 'data', kinds: ['match'] },
+]
+
 export interface StatRow {
   /** Original media seconds, including any pre-roll in the recording. */
   start: number

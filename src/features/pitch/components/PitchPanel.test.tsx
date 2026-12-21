@@ -543,7 +543,7 @@ describe('PitchPanel provider CSV replacement', () => {
           '/project',
           timeline.path,
           expect.objectContaining({
-            kinds: ['phase', 'player', 'event'],
+            kinds: ['phase', 'event', 'player'],
             teams: ['AAA'],
           })
         )

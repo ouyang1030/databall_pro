@@ -49,25 +49,38 @@ project's data came from:
   shows for either team. The choice is remembered for each project
   (`uiStore.timelineFifaFilters`).
 
-  Other coders' annotations always show, grouped by Category, in rows before
-  FIFA's (`fifaTrackGroups`). FIFA phases are grouped by their subcategory, the
-  phase (`isFifaPhase`), in FIFA's order — the five with the ball, then the
-  five without — and FIFA's other rows by Category. While both teams show, a
-  FIFA clip takes its team's color, home red and away blue as on the Pitch
-  (`fifaTeamColor`), where the roster places its team code. A team's phases can
-  overlap across rows as FIFA coded them (see
+  Other coders' annotations always show, in rows before FIFA's
+  (`fifaTrackGroups`), grouped by Category, or by Subcategory once the switch
+  after the team select is pressed (`timeline.grouping.ownBySubcategory`). The
+  switch shows when the layout or other coders' annotations have
+  subcategories — FIFA's phases do not count — and sets the same per-project
+  mode as the grouping header (`uiStore.timelineGroupingModes`);
+  `TimelineRows` of kind `fifa` carries that mode and whether it can switch.
+
+  A FIFA row holds one type for both teams, named without the team code
+  (`fifaRowType`): a phase by its subcategory, in FIFA's order — the five with
+  the ball, then the five without; an event by its type (`AAA_THROW IN` and
+  `BBB_THROW IN` share `THROW IN`); a player as `<number> <name>`, keyed with
+  the team code so two teams' players never share a row — the home team's
+  first by shirt number, then the away team's, then codes the roster does not
+  place (the filter's `teams` order). While both teams show, a FIFA clip takes
+  its team's color, home red and away blue as on the Pitch (`fifaTeamColor`),
+  where the roster places its team code; its tooltip names the team as the
+  select does (`fifaTeamOf`, passed as `clipContext`), since the row no longer
+  does. A team's phases can overlap across rows as FIFA coded them (see
   [provider-bundles.md](./provider-bundles.md#fifa-coded-timelines)).
 
 Annotations coded with a FIFA template carry no team code, so the Timeline
 treats them as any other coder's: in a project of other data they follow the
 Category/Subcategory grouping of a three-level scheme.
 
-Rows are otherwise ordered by name, numbers within a name by value (`AAA_2 …`
-before `AAA_10 …`).
+Other rows are ordered by name, numbers within a name by value (`Player 2`
+before `Player 10`).
 
 Switching the grouping only moves existing clips between displayed rows. Clip labels, start/end frames, annotation records, and the Code Window
 layout are unchanged. In Category mode, a clip tooltip shows its subcategory
-and frame range; in Subcategory mode it shows its category and frame range.
+and frame range; in Subcategory mode it shows its category and frame range. A
+FIFA clip with a team code shows its team in their place.
 The label remains visible inside the clip and is not repeated in the tooltip.
 
 The header's control is `TimelineRowControl`, fed a `TimelineRows` value
@@ -396,7 +409,7 @@ two hundred buttons. Groups and their headers carry [linked codes](#linked-codes
 The application supports loading default schemes when a project does not have a customized button layout. These schemes are defined in the frontend:
 
 - **Tactical Phase Layout** (`src/features/codewindow/tacticalPhasesLayout.ts`): Exports the `TACTICAL_PHASES_LAYOUT` constant, a 3-level football layout (Core Phase $\rightarrow$ Subphase $\rightarrow$ Formation) of 122 buttons taken from the Game4 project's Code Window: four columns (Attacking, Defensive Transition, Defending, Offensive Transition), each subphase a text header over its formations in numeric order with Other and Unclear last (Progression's twelve places hold eleven formations and Other, without Unclear). Counterpressing and Delay & Recovery belong to **Defensive Transition**; Counterattack and Delayed Attack belong to **Offensive Transition**, for both text headers and formation tags. Every formation it holds has a template in `FORMATION_TEMPLATES` (`formation.ts`), so formation detection can return any of them.
-- **Event Template** (`src/features/codewindow/defaultLayout.ts`): Exports the `DEFAULT_CODE_WINDOW_LAYOUT` constant, eleven general match events (e.g. Short Pass, Dribble, Tackle, Corner Kick) with bound shortcuts, each filed under a phase as category and subcategory (`In-Possession` / `Build Up`), so the Timeline offers Category/Subcategory grouping for it.
+- **Event Template** (`src/features/codewindow/defaultLayout.ts`): Exports the `DEFAULT_CODE_WINDOW_LAYOUT` constant, eleven general match events (e.g. Short Pass, Dribble, Tackle, Corner Kick) with bound shortcuts, each filed under a phase as category and subcategory (`In Possession` / `Build Up`, possession spelled as FIFA spells it), so the Timeline offers Category/Subcategory grouping for it. Annotations recorded before the spelling changed keep `In-Possession`; nothing migrates them.
 
 These templates are managed by the template dropdown in `CodeWindowPanel.tsx` and can be selected to overwrite the current button configuration.
 
@@ -417,7 +430,12 @@ reason. The overlap toggle is a sibling rendered immediately after it, before
 the zoom controls, and is hidden while the project has no annotations.
 
 Overlap detection reads committed annotations passing the FIFA and qualifier
-filters across all rows. Retagging changes
+filters across all rows, and compares them within one source
+(`detectSourceOverlaps`): one coder, and for coder `FIFA` one team code
+(`overlapSource`). Two coders, or two teams, coding the same moment is not an
+overlap to review. Each range carries its source, which also keys its marker,
+and lists participants of that source only; the list names each one's row as
+the Timeline shows it (`rowOf`). Retagging changes
 the participant paths and row reveal targets after saving, but cannot create or
 remove a temporal overlap because it preserves frame boundaries. Its participant
 list must honor the same selection lock as clicking a timeline clip. See

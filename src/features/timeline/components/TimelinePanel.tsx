@@ -2,7 +2,7 @@ import { TimelineRetagControl } from './TimelineRetagControl'
 import { TimelineSeekControl } from './TimelineSeekControl'
 import { TimelineOverlapControl } from './TimelineOverlapControl'
 import { TimelineOverlapMarkers } from './TimelineOverlapMarkers'
-import { detectAnnotationOverlaps } from '../utils/detectAnnotationOverlaps'
+import { detectSourceOverlaps } from '../utils/detectAnnotationOverlaps'
 import { useAnnotationRetagStore } from '@/shared/stores/annotationRetagStore'
 /**
  * TimelinePanel Component
@@ -25,8 +25,10 @@ import {
   groupAnnotations,
   hasSubcategories,
   supportsSubcategoryGrouping,
+  trackGroupLabel,
   type TimelineGroupingMode,
 } from '../utils/groupAnnotations'
+import { FIFA_CODER_ID } from '@/features/annotation/utils/fifaRows'
 import {
   ResizableHandle,
   ResizablePanel,
@@ -46,6 +48,7 @@ import type { Annotation } from '@/lib/bindings'
 import {
   ALL_TEAMS,
   fifaTeamColor,
+  fifaTeamOf,
   fifaTrackGroups,
   isAnnotationShown,
 } from '../utils/fifaRowFilter'
@@ -180,9 +183,12 @@ export function TimelinePanel() {
   )
   // By the active layout, or by the annotations, so that changing to a flat
   // layout keeps the grouping of annotations already filed by subcategory.
+  // FIFA's phases have subcategories of their own: they do not count.
   const canGroupBySubcategory =
     supportsSubcategoryGrouping(codeWindowLayout) ||
-    hasSubcategories(projectAnnotations)
+    hasSubcategories(
+      projectAnnotations.filter(a => a.coderId !== FIFA_CODER_ID)
+    )
   // FIFA's rows first, then the qualifier filter: the annotations it passes
   // are counted (overlaps, matrix); the one being recorded and the selected
   // one are drawn too, so that a clip does not vanish while it is worked on.
@@ -200,13 +206,12 @@ export function TimelinePanel() {
     qualifierOrder(codeWindowLayout)
   )
   const overlapRanges = overlapsEnabled
-    ? detectAnnotationOverlaps(shownProjectAnnotations)
+    ? detectSourceOverlaps(shownProjectAnnotations)
     : []
-  const groupingMode =
-    canGroupBySubcategory && !hasFifaRows
-      ? (storedGroupingMode ?? 'category')
-      : 'category'
-  // Beside FIFA rows, other coders' rows keep the Category grouping.
+  // Beside FIFA rows it groups the other coders' rows only.
+  const groupingMode = canGroupBySubcategory
+    ? (storedGroupingMode ?? 'category')
+    : 'category'
   const fifaShownAnnotations = annotations.filter(a =>
     isAnnotationShown(a, fifaKind, fifaTeam)
   )
@@ -219,9 +224,25 @@ export function TimelinePanel() {
           a.id === pendingAnnotationId
       )
     : fifaShownAnnotations
+  const fifaTeams = fifaFilter.view?.teams
   const groupRows = (items: Annotation[]) =>
-    hasFifaRows ? fifaTrackGroups(items) : groupAnnotations(items, groupingMode)
+    hasFifaRows
+      ? fifaTrackGroups(items, { ownMode: groupingMode, teams: fifaTeams })
+      : groupAnnotations(items, groupingMode)
   const trackGroups = groupRows(shownAnnotations)
+  // Each shown annotation's row, which the overlap details name.
+  const rowNames = new Map<string, string>()
+  for (const group of trackGroups)
+    for (const item of group.items)
+      rowNames.set(item.id, trackGroupLabel(group.label, t))
+  // A FIFA row holds both teams: its clips' tooltips name theirs.
+  const fifaTeamText = (annotation: Annotation) => {
+    const team = fifaTeamOf(annotation, fifaFilter.view)
+    if (!team) return null
+    return team.side
+      ? t(`timeline.fifaFilter.${team.side}`, { name: team.name ?? team.code })
+      : team.code
+  }
   // The matrix counts what the filter passes, in the Timeline's rows.
   const matrixGroups = filtering
     ? groupRows(
@@ -659,6 +680,7 @@ export function TimelinePanel() {
                         annotations={shownProjectAnnotations}
                         zoomLevel={zoomLevel}
                         groupingMode={groupingMode}
+                        rowOf={annotation => rowNames.get(annotation.id)}
                         onSelect={handleOverlapSelect}
                       />
                     )}
@@ -699,6 +721,7 @@ export function TimelinePanel() {
                     clipColor={annotation =>
                       fifaTeamColor(annotation, fifaFilter.view)
                     }
+                    clipContext={fifaTeamText}
                     onClipDoubleClick={handleClipDoubleClick}
                   />
 

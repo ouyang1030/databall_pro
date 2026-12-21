@@ -2,7 +2,12 @@ import { act, renderHook } from '@testing-library/react'
 import { TRACKING_WINDOW_SEC, useTrackingStore } from './trackingStore'
 import { vi, describe, it, expect, beforeEach } from 'vitest'
 import { commands, type TrackingFrame } from '@/shared/types'
-import type { TrackingFrame as BindingTrackingFrame } from '@/lib/bindings'
+import type {
+  Annotation,
+  TrackingFrame as BindingTrackingFrame,
+} from '@/lib/bindings'
+import { toast } from 'sonner'
+import { useAnnotationStore } from './annotationStore'
 
 const savedProject = vi.hoisted(() => ({
   id: 'test-project',
@@ -82,6 +87,7 @@ const mockProject = vi.hoisted(() => ({
       id: 'test-project',
       projectDir: '/tmp/test',
       syncOffsetMs: 0,
+      driftRate: 1,
     },
     pitchFlippedByProject: {} as Record<string, boolean>,
     setProjectPitchFlipped: vi.fn((dir: string, flipped: boolean) => {
@@ -559,6 +565,50 @@ describe('TrackingStore command errors', () => {
     await useTrackingStore.getState().saveSyncParams()
 
     expect(useTrackingStore.getState().error).toContain('sync write failed')
+  })
+})
+
+describe('TrackingStore sync reminder for FIFA annotations', () => {
+  const annotation = (projectId: string, coderId: string) =>
+    ({ id: `${projectId}-${coderId}`, projectId, coderId }) as Annotation
+
+  beforeEach(() => {
+    mockProject.state.currentProject.id = 'test-project'
+    useTrackingStore.setState({ syncOffset: 0, driftRate: 1 })
+    useAnnotationStore.setState({
+      annotations: [annotation('test-project', 'FIFA')],
+    })
+  })
+
+  it('reminds that FIFA annotations stay where they were imported', async () => {
+    const info = vi.spyOn(toast, 'info').mockImplementation(() => 0)
+    // The sync saved as it was: nothing moved.
+    await useTrackingStore.getState().saveSyncParams()
+    expect(info).not.toHaveBeenCalled()
+
+    useTrackingStore.setState({ syncOffset: 1.5 })
+    await useTrackingStore.getState().saveSyncParams()
+    expect(info).toHaveBeenCalledTimes(1)
+    expect(info.mock.calls[0]![0]).toMatch(/^Synchronization saved\./)
+
+    useTrackingStore.setState({ syncOffset: 0, driftRate: 1.0001 })
+    await useTrackingStore.getState().saveSyncParams()
+    expect(info).toHaveBeenCalledTimes(2)
+    info.mockRestore()
+  })
+
+  it('says nothing without FIFA annotations in the project', async () => {
+    const info = vi.spyOn(toast, 'info').mockImplementation(() => 0)
+    useAnnotationStore.setState({
+      annotations: [
+        annotation('test-project', 'user'),
+        annotation('other-project', 'FIFA'),
+      ],
+    })
+    useTrackingStore.setState({ syncOffset: 1.5 })
+    await useTrackingStore.getState().saveSyncParams()
+    expect(info).not.toHaveBeenCalled()
+    info.mockRestore()
   })
 })
 

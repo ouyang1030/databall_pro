@@ -153,7 +153,8 @@ drops older sequences of the same authority and takes any from a new one
 `cross:matrix-request` kinds: `snapshot` (sent on mount, retried at 0.5, 1.5
 and 3 s until a snapshot arrives), `play` (a row key or null, a qualifier or
 null), `playlist` (previous, next, close), `grouping` and `fifa` (the row
-control, applied to the main window's `uiStore`) and `hiddenGroups`. Every kind
+control, applied to the main window's `uiStore`; `grouping` wherever the rows
+can switch, beside FIFA's rows too) and `hiddenGroups`. Every kind
 but `snapshot` names the project and is ignored for another one; `play` does
 nothing without a video or during a tag change, which the snapshot's `blocked`
 also reports. Only the main window writes `uiStore`.

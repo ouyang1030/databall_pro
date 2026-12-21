@@ -132,7 +132,8 @@ export function createQualifierMatrixAuthority({
           playlist.step(request.action === 'next' ? 1 : -1)
         break
       case 'grouping':
-        if (source.rows.kind === 'grouping' && source.rows.canSwitch)
+        // Beside FIFA's rows too, where it groups the other coders' rows.
+        if (source.rows.canSwitch)
           useUIStore
             .getState()
             .setTimelineGroupingMode(source.projectId, request.mode)

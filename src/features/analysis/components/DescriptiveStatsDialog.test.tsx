@@ -98,8 +98,17 @@ describe('Descriptive Statistics', () => {
     ).toBeInTheDocument()
     await user.click(screen.getByRole('combobox', { name: 'Data source' }))
     expect(screen.getAllByRole('option')).toHaveLength(2)
-    await user.click(screen.getByRole('option', { name: 'Match events' }))
+    expect(
+      screen.getByRole('group', { name: 'Timeline annotations' })
+    ).toHaveTextContent('FIFA phases')
+    expect(
+      screen.getByRole('group', { name: 'Bundle data' })
+    ).toHaveTextContent('Event data')
+    await user.click(screen.getByRole('option', { name: 'Event data' }))
     expect(screen.queryByRole('combobox', { name: 'Metric' })).toBeNull()
+    expect(screen.getByRole('combobox', { name: 'Team' })).toHaveTextContent(
+      'Both teams'
+    )
     await choose('Level 1', 'Team')
     expect(screen.getByLabelText('Reds')).toHaveAttribute('fill', '#EF4444')
     expect(screen.getByLabelText('Blues')).toHaveAttribute('fill', '#3B82F6')
@@ -296,5 +305,18 @@ describe('Descriptive Statistics', () => {
     ).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Go to timeline' }))
     expect(usePlaybackStore.getState().seekTrigger?.frame).toBe(125)
+  })
+  it('lists only the groups that hold a source', async () => {
+    useTrackingStore.setState({ providerAnalysis: null })
+    useAnnotationStore.setState({
+      annotations: [{ ...mockAnnotation, coderId: 'user' }],
+    })
+    const user = userEvent.setup()
+    render(<DescriptiveStatsDialog open onOpenChange={vi.fn()} />)
+    await user.click(screen.getByRole('combobox', { name: 'Data source' }))
+    expect(
+      screen.getByRole('group', { name: 'Timeline annotations' })
+    ).toHaveTextContent('My annotations')
+    expect(screen.queryByRole('group', { name: 'Bundle data' })).toBeNull()
   })
 })

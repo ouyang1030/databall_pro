@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   detectAnnotationOverlaps,
+  detectSourceOverlaps,
   overlapParticipants,
   groupOverlapMarkers,
 } from './detectAnnotationOverlaps'
@@ -92,5 +93,57 @@ describe('annotation overlaps across all rows', () => {
     expect(groups[0]!.markers).toHaveLength(2)
     expect(groups[0]!.markers[0]!.width).toBe(3)
     expect(groups[0]!.markers[1]!.startFrame).toBe(2)
+  })
+})
+
+describe('overlaps within one source', () => {
+  const clip = (
+    coderId: string,
+    label: string,
+    startFrame: number,
+    endFrame: number
+  ) => ({ coderId, label, startFrame, endFrame })
+
+  it('compares annotations of one coder only', () => {
+    const mine = clip('user', 'Attacking', 100, 200)
+    const fifa = clip('FIFA', 'AAA_BUILD UP', 150, 250)
+    expect(detectSourceOverlaps([mine, fifa])).toEqual([])
+    expect(
+      detectSourceOverlaps([mine, clip('user', 'Defending', 150, 250)])
+    ).toEqual([{ startFrame: 150, endFrame: 200, source: 'user' }])
+  })
+
+  it("compares FIFA's annotations of one team only", () => {
+    const buildUp = clip('FIFA', 'AAA_BUILD UP', 100, 200)
+    const press = clip('FIFA', 'BBB_PRESS', 120, 180)
+    const progression = clip('FIFA', 'AAA_PROGRESSION', 190, 250)
+    const all = [buildUp, press, progression]
+    const ranges = detectSourceOverlaps(all)
+    expect(ranges).toEqual([
+      { startFrame: 190, endFrame: 200, source: 'FIFA:AAA' },
+    ])
+    expect(overlapParticipants(all, ranges[0]!)).toEqual([buildUp, progression])
+  })
+
+  it("keeps two sources' overlaps apart at the same time", () => {
+    const all = [
+      clip('user', 'Attacking', 100, 200),
+      clip('user', 'Defending', 150, 250),
+      clip('FIFA', 'AAA_BUILD UP', 120, 210),
+      clip('FIFA', 'AAA_PRESS', 160, 300),
+    ]
+    const ranges = detectSourceOverlaps(all)
+    expect(ranges).toEqual([
+      { startFrame: 150, endFrame: 200, source: 'user' },
+      { startFrame: 160, endFrame: 210, source: 'FIFA:AAA' },
+    ])
+    expect(overlapParticipants(all, ranges[0]!).map(a => a.label)).toEqual([
+      'Attacking',
+      'Defending',
+    ])
+    expect(overlapParticipants(all, ranges[1]!).map(a => a.label)).toEqual([
+      'AAA_BUILD UP',
+      'AAA_PRESS',
+    ])
   })
 })
