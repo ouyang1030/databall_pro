@@ -18,6 +18,7 @@ import { logger } from '@/lib/logger'
 import { getPlatform } from '@/hooks/use-platform'
 import { openCodeWindow } from '@/lib/code-window'
 import { openTelestrationWindow } from '@/lib/telestration'
+import { openMatrixWindow } from '@/lib/matrix-window'
 import { HELP_URLS, helpCenterUrl, openHelpUrl } from '@/lib/help-urls'
 import { pickAndOpenProject, closeCurrentProject } from '@/lib/project-actions'
 
@@ -177,6 +178,14 @@ export async function buildAppMenu(): Promise<Menu> {
           id: 'code-window',
           text: t('menu.codeWindow', { defaultValue: 'Open Code Window' }),
           action: () => openCodeWindow(),
+        }),
+        await MenuItem.new({
+          id: 'qualifier-matrix',
+          text: t('matrix.open', { defaultValue: 'Open Matrix' }),
+          action: () =>
+            void openMatrixWindow().catch(error =>
+              logger.error('Failed to open the Matrix window', { error })
+            ),
         }),
       ],
     })

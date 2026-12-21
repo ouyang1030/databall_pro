@@ -20,6 +20,7 @@ import { ThemeProvider } from './components/ThemeProvider'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { CodeWindowPanel } from './features/codewindow/components/CodeWindowPanel'
 import { TelestrationPanel } from './features/telestration/components/TelestrationPanel'
+import { QualifierMatrixWindow } from './features/timeline/components/QualifierMatrixWindow'
 import { useProjectStore } from './shared/stores/projectStore'
 import { useCodeWindowStore } from './shared/stores/codeWindowStore'
 import { Menu } from '@tauri-apps/api/menu'
@@ -33,6 +34,32 @@ const isCodeWindow =
 const isTelestration =
   new URLSearchParams(window.location.search).get('window') === 'telestration'
 
+/** Check if this webview is the qualifier Matrix window (?window=matrix) */
+const isMatrixWindow =
+  new URLSearchParams(window.location.search).get('window') === 'matrix'
+
+/**
+ * What a bare utility window needs: the language, and on Windows no menu
+ * bar. Windows gives every new window the app-wide menu set by the main
+ * window via Menu.setAsAppMenu(); the macOS menu is app-wide, not per window.
+ */
+async function initUtilityWindow(name: string): Promise<void> {
+  try {
+    const prefs = await queryClient.fetchQuery(preferencesQueryOptions)
+    await initializeLanguage(prefs.language)
+    if (getPlatform() === 'windows') {
+      try {
+        const empty = await Menu.new({ items: [] })
+        await empty.setAsWindowMenu(getCurrentWindow())
+      } catch (err) {
+        logger.warn(`Failed to clear window menu for ${name}`, { error: err })
+      }
+    }
+  } catch (error) {
+    logger.warn(`Failed to initialize the ${name} window`, { error })
+  }
+}
+
 // The two window flags are what this line is actually for. The full `href`
 // used to be logged with it, and the Code Window's carries
 // `?projectDir=<absolute path>` — i.e. the user's home directory — into the
@@ -40,6 +67,7 @@ const isTelestration =
 logger.info('[App] module loaded', {
   isCodeWindow,
   isTelestration,
+  isMatrixWindow,
   pathname: window.location.pathname,
   userAgent: navigator.userAgent,
 })
@@ -214,30 +242,16 @@ function App() {
 
     if (isTelestration) {
       logger.info('[App] Telestration branch entered')
-      const initTelestration = async () => {
-        try {
-          const prefs = await queryClient.fetchQuery(preferencesQueryOptions)
-          await initializeLanguage(prefs.language)
-
-          // Windows inherits the app-wide menu on new windows; clear it so
-          // Telestration appears as a bare utility window. macOS menu is
-          // app-wide and not per-window so no action needed.
-          if (getPlatform() === 'windows') {
-            try {
-              const empty = await Menu.new({ items: [] })
-              await empty.setAsWindowMenu(getCurrentWindow())
-            } catch (err) {
-              logger.warn('Failed to clear window menu for Telestration', {
-                error: err,
-              })
-            }
-          }
-        } catch (error) {
-          logger.warn('Failed to initialize telestration window', { error })
-        }
-      }
-      initTelestration()
+      void initUtilityWindow('Telestration')
       return
+    }
+
+    if (isMatrixWindow) {
+      logger.info('[App] Matrix window branch entered')
+      void initUtilityWindow('Matrix')
+      return () => {
+        langUnlisten?.()
+      }
     }
 
     initializeCommandSystem()
@@ -292,6 +306,18 @@ function App() {
         <ThemeProvider>
           <div className="h-screen w-screen overflow-hidden">
             <TelestrationPanel />
+          </div>
+        </ThemeProvider>
+      </ErrorBoundary>
+    )
+  }
+
+  if (isMatrixWindow) {
+    return (
+      <ErrorBoundary>
+        <ThemeProvider>
+          <div className="h-screen w-screen overflow-hidden">
+            <QualifierMatrixWindow />
           </div>
         </ThemeProvider>
       </ErrorBoundary>

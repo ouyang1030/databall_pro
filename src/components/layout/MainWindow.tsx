@@ -1,4 +1,5 @@
 import { useCodeWindowAuthority } from '@/features/codewindow/hooks/useCodeWindowAuthority'
+import { useQualifierMatrixAuthority } from '@/features/timeline/hooks/useQualifierMatrixAuthority'
 import { CommandPalette } from '@/components/command-palette/CommandPalette'
 import { AboutDialog } from '@/components/AboutDialog'
 import { PerfHud } from '@/shared/components/PerfHud'
@@ -38,6 +39,7 @@ import { logger } from '@/lib/logger'
  */
 export function MainWindow() {
   useCodeWindowAuthority()
+  useQualifierMatrixAuthority()
   const { theme } = useTheme()
   const currentProject = useProjectStore(state => state.currentProject)
   const dataQualityOpen = useUIStore(state => state.dataQualityOpen)

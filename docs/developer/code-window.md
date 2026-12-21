@@ -70,6 +70,65 @@ layout are unchanged. In Category mode, a clip tooltip shows its subcategory
 and frame range; in Subcategory mode it shows its category and frame range.
 The label remains visible inside the clip and is not repeated in the tooltip.
 
+The header's control is `TimelineRowControl`, fed a `TimelineRows` value
+(`timelineRowsOf`): the FIFA row filter, or the grouping and whether it can
+switch. The Matrix window shows the same control (below).
+
+### Qualifier filter
+
+The toolbar's filter (`QualifierFilterMenu`) lists the qualifiers of the
+annotations the FIFA row filter leaves, plus any chosen one no annotation
+carries any more, and a "(None)" per group. Groups and texts follow the Code
+Window's qualifier buttons, top to bottom then left to right, then their names
+with numbers by value; qualifiers without a group come last
+(`qualifierOrder`). Choices of one group combine with OR, groups with AND; a
+group's "(None)" passes annotations without a qualifier of that group
+(`matchesQualifierFilter`). The filter is `TimelinePanel` state, cleared when
+another project opens.
+
+Order of the pipeline: FIFA row filter, then the qualifier filter. What passes
+is counted: overlap detection and the matrix use it. The Timeline draws it
+plus the annotation being recorded (`pendingAnnotationId`) and the selected
+one, so that a clip does not vanish while it is worked on. When nothing is
+drawn under a filter, the row header says so and offers to clear it.
+
+Compute anything derived from the annotations before the component's later
+hooks: a call in the markup that takes one of these arrays keeps the React
+Compiler from memoizing the overlaps (see `filterOptions`).
+
+### Qualifier matrix window
+
+`openMatrixWindow()` (`src/lib/matrix-window.ts`) opens, or focuses, the
+`qualifier-matrix` window (`/?window=matrix`, capability
+`src-tauri/capabilities/matrix-window.json`), from the Timeline toolbar and the
+Code menu. The main window computes everything; the Matrix window only shows
+snapshots and sends requests (see
+[cross-window-sync.md](./cross-window-sync.md#qualifier-matrix-window)):
+
+- `TimelinePanel` hands its rows of the filtered annotations, its
+  `TimelineRows` and the filter to `qualifierMatrixStore` (`source`), null
+  without a project.
+- `buildQualifierMatrix` makes a row per Timeline row and a column per
+  qualifier those rows' annotations carry, in `qualifierOrder`; a cell counts
+  the row's annotations carrying the qualifier, the total column the row's
+  annotations, the total row the sums. Hidden groups
+  (`uiStore.timelineMatrixHiddenGroups`, per project, `null` for no group) drop
+  their columns. `matrixTsv` writes the copied text.
+- A number plays what it counts (`matrixAnnotations`, ordered by
+  `playlistOrder`) through `clipPlaylistStore`: each annotation is selected —
+  so the details and the qualifier buttons follow it — and played from its
+  start to its end frame, or 3 s either side without an end frame
+  (`playRange`). `useClipPlaylist`, mounted by the Timeline, follows the
+  playhead (`playlistStep`): the next annotation at the end of one, a pause
+  after the last; the list ends when the playhead moves more than a second
+  away, a tag change starts, another project opens or the video goes. Pausing
+  keeps it. The list's bar (`ClipPlaylistBar`) shows in the Timeline toolbar
+  and in the Matrix window.
+- Playing goes through `playbackStore.requestPlayback`, which `VideoPanel`
+  carries out once per request. While a seek is in flight the player does not
+  publish older presented frames, so a list's own jumps are not taken for the
+  user moving away.
+
 ### Descriptive statistics colors
 
 The Sunburst chart resolves colors from real Tag buttons by the full

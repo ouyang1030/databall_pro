@@ -36,7 +36,7 @@ export function TimelineTracks({
   return (
     <div className="w-full relative min-h-[100px]">
       {groups.map(group => (
-        <div key={group.key} className="relative">
+        <div key={group.key} className="relative" data-track-key={group.key}>
           <TimelineTrack
             label={group.label}
             annotations={group.items}

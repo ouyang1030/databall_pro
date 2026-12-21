@@ -1,17 +1,20 @@
+import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { TrackGroup } from '../utils/groupAnnotations'
+import { trackGroupLabel, type TrackGroup } from '../utils/groupAnnotations'
 
 interface TrackLabelsProps {
   groups: TrackGroup[]
+  /** Shown in place of the rows when there are none. */
+  empty?: ReactNode
 }
 
-export function TrackLabels({ groups }: TrackLabelsProps) {
+export function TrackLabels({ groups, empty }: TrackLabelsProps) {
   const { t } = useTranslation()
 
   if (groups.length === 0) {
     return (
-      <div className="h-24 flex items-center justify-center text-foreground-subtle text-[10px] italic px-2 text-center">
-        {t('timeline.noTracks', { defaultValue: 'No tracks' })}
+      <div className="h-24 flex flex-col items-center justify-center gap-1 text-foreground-subtle text-[10px] italic px-2 text-center">
+        {empty ?? t('timeline.noTracks', { defaultValue: 'No tracks' })}
       </div>
     )
   }
@@ -19,10 +22,7 @@ export function TrackLabels({ groups }: TrackLabelsProps) {
   return (
     <div className="w-full flex flex-col min-h-[100px] bg-panel">
       {groups.map(group => {
-        const displayLabel =
-          group.label === 'Uncategorized'
-            ? t('timeline.uncategorized', { defaultValue: 'Uncategorized' })
-            : group.label
+        const displayLabel = trackGroupLabel(group.label, t)
 
         return (
           <div

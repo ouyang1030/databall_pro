@@ -7,7 +7,15 @@
 import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { logger } from './logger'
 import type { RetagSession } from '@/shared/stores/annotationRetagStore'
+import type { TimelineFifaFilter } from '@/shared/stores/uiStore'
 import type { Qualifier } from '@/lib/bindings'
+import type { TimelineGroupingMode } from '@/features/timeline/utils/groupAnnotations'
+import type { QualifierChoice } from '@/features/timeline/utils/qualifierFilter'
+import type {
+  MatrixColumn,
+  QualifierMatrix,
+} from '@/features/timeline/utils/qualifierMatrix'
+import type { TimelineRows } from '@/features/timeline/utils/timelineRows'
 
 const PLAYBACK_SYNC_EVENT = 'cross:playback-sync'
 const TOGGLE_PLAYBACK_EVENT = 'cross:toggle-playback'
@@ -267,6 +275,82 @@ export function onCodeWindowRequest(
   callback: (payload: CodeWindowRequest) => void
 ): Promise<UnlistenFn> {
   return listen<CodeWindowRequest>('cross:code-window-request', event =>
+    callback(event.payload)
+  )
+}
+
+/** The list of clips a matrix number plays, as the Matrix window shows it. */
+export interface MatrixPlaylistView {
+  row: { key: string; label: string } | null
+  column: MatrixColumn | null
+  index: number
+  count: number
+}
+
+/**
+ * Main window → Matrix window: everything the Matrix window shows. It computes
+ * nothing itself; the main window sends a new snapshot whenever it changes.
+ */
+export interface MatrixWindowSnapshot {
+  /** Changes when the main window reloads; `sequence` orders within one. */
+  authorityId: string
+  sequence: number
+  project: { id: string; name: string } | null
+  rows: TimelineRows | null
+  /** The Timeline's qualifier filter. */
+  choices: QualifierChoice[]
+  matrix: QualifierMatrix | null
+  hiddenGroups: (string | null)[]
+  playlist: MatrixPlaylistView | null
+  /** Why a number cannot start a list now. */
+  blocked: 'noVideo' | 'retag' | null
+}
+
+/** Matrix window → main window. */
+export type MatrixWindowRequest =
+  | { kind: 'snapshot' }
+  | {
+      kind: 'play'
+      projectId: string
+      /** A row's key, or null for all rows. */
+      row: string | null
+      /** A qualifier, or null for all the annotations. */
+      column: MatrixColumn | null
+    }
+  | {
+      kind: 'playlist'
+      projectId: string
+      action: 'previous' | 'next' | 'close'
+    }
+  | { kind: 'grouping'; projectId: string; mode: TimelineGroupingMode }
+  | { kind: 'fifa'; projectId: string; change: Partial<TimelineFifaFilter> }
+  | { kind: 'hiddenGroups'; projectId: string; groups: (string | null)[] }
+
+const MATRIX_STATE_EVENT = 'cross:matrix-state'
+const MATRIX_REQUEST_EVENT = 'cross:matrix-request'
+
+export function emitMatrixSnapshot(
+  payload: MatrixWindowSnapshot
+): Promise<void> {
+  return emit(MATRIX_STATE_EVENT, payload)
+}
+
+export function onMatrixSnapshot(
+  callback: (payload: MatrixWindowSnapshot) => void
+): Promise<UnlistenFn> {
+  return listen<MatrixWindowSnapshot>(MATRIX_STATE_EVENT, event =>
+    callback(event.payload)
+  )
+}
+
+export function emitMatrixRequest(payload: MatrixWindowRequest): Promise<void> {
+  return emit(MATRIX_REQUEST_EVENT, payload)
+}
+
+export function onMatrixRequest(
+  callback: (payload: MatrixWindowRequest) => void
+): Promise<UnlistenFn> {
+  return listen<MatrixWindowRequest>(MATRIX_REQUEST_EVENT, event =>
     callback(event.payload)
   )
 }

@@ -24,6 +24,8 @@ Tauri windows run in separate JavaScript contexts — they cannot share React st
 | `cross:project-cleared`         | Main → auxiliary windows   | (none)                                   | Clear project state                           |
 | `cross:request-current-project` | Auxiliary windows → Main   | (none)                                   | Request active project fallback               |
 | `cross:language-changed`        | Any window → other windows | `{ language }`                           | Keep translated UI in sync                    |
+| `cross:matrix-state`            | Main → Matrix window       | `MatrixWindowSnapshot`                   | Everything the Matrix window shows            |
+| `cross:matrix-request`          | Matrix window → Main       | `MatrixWindowRequest`                    | Play a number, steer the list, change rows    |
 
 One cross-window event predates this module and still uses bare `emit`/`listen`
 rather than going through `cross-window-sync.ts`. It is listed here so the
@@ -134,6 +136,27 @@ rollback when creation or focusing fails.
 5. Wire up emitter in the sending window's component
 6. Subscribe in the receiving window's component with `useAsyncListener`
 7. Add tests in `src/lib/cross-window-sync.test.ts`
+
+## Qualifier matrix window
+
+The Matrix window (`QualifierMatrixWindow`) computes nothing and reads or
+writes no project data. `useQualifierMatrixAuthority` mounts in MainWindow and
+builds `cross:matrix-state` snapshots from the Timeline's `qualifierMatrixStore`
+source, the clip list, the hidden groups and the Code Window layout (for the
+order of qualifiers). It sends only while the Matrix window is open — set by
+`openMatrixWindow`, by any request, or on mount by finding the window after the
+main window reloaded — and only when the snapshot changed; it does not follow
+the playhead. A snapshot carries `authorityId` and `sequence`: the Matrix window
+drops older sequences of the same authority and takes any from a new one
+(`newerSnapshot`).
+
+`cross:matrix-request` kinds: `snapshot` (sent on mount, retried at 0.5, 1.5
+and 3 s until a snapshot arrives), `play` (a row key or null, a qualifier or
+null), `playlist` (previous, next, close), `grouping` and `fifa` (the row
+control, applied to the main window's `uiStore`) and `hiddenGroups`. Every kind
+but `snapshot` names the project and is ignored for another one; `play` does
+nothing without a video or during a tag change, which the snapshot's `blocked`
+also reports. Only the main window writes `uiStore`.
 
 ## Authoritative Code Window routing
 

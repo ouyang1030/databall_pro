@@ -82,6 +82,7 @@ describe('UIStore', () => {
       useUIStore.setState({
         timelineFifaFilters: {},
         timelineGroupingModes: {},
+        timelineMatrixHiddenGroups: {},
       })
       useUIStore.getState().setCodeWindowEmbedded(true)
       useUIStore.getState().setCodeWindowOpen(true)
@@ -91,6 +92,23 @@ describe('UIStore', () => {
         codeWindowEmbedded: true,
         timelineFifaFilters: {},
         timelineGroupingModes: {},
+        timelineMatrixHiddenGroups: {},
+      })
+    })
+
+    it('remembers each project’s hidden matrix groups and drops malformed ones', async () => {
+      useUIStore.setState({ timelineMatrixHiddenGroups: {} })
+      useUIStore
+        .getState()
+        .setTimelineMatrixHiddenGroups('project-1', ['Player', null])
+      const saved = JSON.parse(localStorage.getItem('ui-store')!)
+      saved.state.timelineMatrixHiddenGroups['project-2'] = 'Player'
+      saved.state.timelineMatrixHiddenGroups['project-3'] = [7]
+      useUIStore.setState({ timelineMatrixHiddenGroups: {} })
+      localStorage.setItem('ui-store', JSON.stringify(saved))
+      await useUIStore.persist.rehydrate()
+      expect(useUIStore.getState().timelineMatrixHiddenGroups).toEqual({
+        'project-1': ['Player', null],
       })
     })
 

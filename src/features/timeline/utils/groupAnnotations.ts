@@ -1,3 +1,4 @@
+import type { TFunction } from 'i18next'
 import type { Annotation, CodeWindowLayout } from '@/lib/bindings'
 
 export interface TrackGroup {
@@ -15,6 +16,13 @@ export const TIMELINE_GROUPING_MODES: TimelineGroupingMode[] = [
 ]
 
 const UNCATEGORIZED = 'Uncategorized'
+
+/** A row's name as shown: the row without a category in the UI's language. */
+export function trackGroupLabel(label: string, t: TFunction): string {
+  return label === UNCATEGORIZED
+    ? t('timeline.uncategorized', { defaultValue: 'Uncategorized' })
+    : label
+}
 
 function trimmed(value: string | null | undefined): string {
   return value?.trim() ?? ''

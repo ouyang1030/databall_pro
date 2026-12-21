@@ -28,6 +28,11 @@ import {
   onEmbedCodeWindow,
   emitLanguageChanged,
   onLanguageChanged,
+  emitMatrixSnapshot,
+  onMatrixSnapshot,
+  emitMatrixRequest,
+  onMatrixRequest,
+  type MatrixWindowSnapshot,
 } from './cross-window-sync'
 
 describe('cross-window-sync', () => {
@@ -185,6 +190,44 @@ describe('cross-window-sync', () => {
       handler({ payload: { language: 'zh' } })
 
       expect(cb).toHaveBeenCalledWith('zh')
+    })
+  })
+
+  describe('matrix window', () => {
+    const snapshot: MatrixWindowSnapshot = {
+      authorityId: 'main',
+      sequence: 1,
+      project: null,
+      rows: null,
+      choices: [],
+      matrix: null,
+      hiddenGroups: [],
+      playlist: null,
+      blocked: null,
+    }
+
+    it('sends snapshots to the Matrix window', async () => {
+      await emitMatrixSnapshot(snapshot)
+      expect(mockEmit).toHaveBeenCalledWith('cross:matrix-state', snapshot)
+      const cb = vi.fn()
+      await onMatrixSnapshot(cb)
+      listeners.get('cross:matrix-state')!({ payload: snapshot })
+      expect(cb).toHaveBeenCalledWith(snapshot)
+    })
+
+    it('sends requests to the main window', async () => {
+      const request = {
+        kind: 'play' as const,
+        projectId: 'p1',
+        row: 'Build up',
+        column: { group: 'Outcome', text: 'Won' },
+      }
+      await emitMatrixRequest(request)
+      expect(mockEmit).toHaveBeenCalledWith('cross:matrix-request', request)
+      const cb = vi.fn()
+      await onMatrixRequest(cb)
+      listeners.get('cross:matrix-request')!({ payload: request })
+      expect(cb).toHaveBeenCalledWith(request)
     })
   })
 })

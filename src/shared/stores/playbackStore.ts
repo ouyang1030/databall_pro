@@ -27,6 +27,8 @@ interface PlaybackState {
 
   // Navigation
   seekTrigger: { frame: number; timestamp: number } | null
+  /** A request to play or pause, carried out once by the video player. */
+  playRequest: { playing: boolean; timestamp: number } | null
   videoRevision: number
 }
 
@@ -45,6 +47,8 @@ interface PlaybackActions {
   /** Update total duration while a live DVR recording is in progress */
   updateLiveDuration: (duration: number) => void
   seekToFrame: (frame: number) => void
+  /** Ask the video player to play or to pause. */
+  requestPlayback: (playing: boolean) => void
   stepForward: () => void
   stepBackward: () => void
   refreshVideoSource: () => void
@@ -63,6 +67,7 @@ const initialState: PlaybackState = {
   isVideoLoaded: false,
   isLoading: false,
   seekTrigger: null,
+  playRequest: null,
   videoRevision: 0,
 }
 
@@ -138,6 +143,13 @@ export const usePlaybackStore = create<PlaybackState & PlaybackActions>()(
           },
           undefined,
           'seekToFrame'
+        ),
+
+      requestPlayback: playing =>
+        set(
+          { playRequest: { playing, timestamp: Date.now() } },
+          undefined,
+          'requestPlayback'
         ),
 
       stepForward: () =>

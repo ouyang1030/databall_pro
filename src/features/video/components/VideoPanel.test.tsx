@@ -173,6 +173,43 @@ describe('VideoPanel', () => {
     }
   })
 
+  it('plays and pauses on request, each request once', async () => {
+    const play = vi
+      .spyOn(HTMLMediaElement.prototype, 'play')
+      .mockResolvedValue(undefined)
+    const pause = vi
+      .spyOn(HTMLMediaElement.prototype, 'pause')
+      .mockImplementation(() => {})
+    const store = mockPlaybackStore as typeof mockPlaybackStore & {
+      playRequest: { playing: boolean; timestamp: number } | null
+    }
+    try {
+      const { rerender } = render(<VideoPanel />)
+      await act(async () => {})
+      const video = screen.getByTestId<HTMLVideoElement>('video-player-file')
+      store.playRequest = { playing: true, timestamp: 1 }
+      rerender(<VideoPanel />)
+      rerender(<VideoPanel />)
+      expect(play).toHaveBeenCalledTimes(1)
+
+      Object.defineProperty(video, 'paused', {
+        configurable: true,
+        value: false,
+      })
+      store.playRequest = { playing: false, timestamp: 2 }
+      rerender(<VideoPanel />)
+      expect(pause).toHaveBeenCalledTimes(1)
+      // Already playing: a request to play changes nothing.
+      store.playRequest = { playing: true, timestamp: 3 }
+      rerender(<VideoPanel />)
+      expect(play).toHaveBeenCalledTimes(1)
+    } finally {
+      store.playRequest = null
+      play.mockRestore()
+      pause.mockRestore()
+    }
+  })
+
   it('reports an unknown length for a video with no duration metadata', async () => {
     await renderAndFlush()
     const video = screen.getByTestId('video-player-file')

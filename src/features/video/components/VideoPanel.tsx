@@ -83,6 +83,7 @@ export function VideoPanel() {
 
   const seekTrigger = usePlaybackStore(state => state.seekTrigger)
   const seekToFrame = usePlaybackStore(state => state.seekToFrame)
+  const playRequest = usePlaybackStore(state => state.playRequest)
 
   const fps = usePlaybackStore(state => state.fps)
   const currentFrame = usePlaybackStore(state => state.currentFrame)
@@ -110,6 +111,8 @@ export function VideoPanel() {
   const [videoSrc, setVideoSrc] = useState<string | null>(null)
   const [isLoading, setIsLoading] = useState(!!videoPath)
   const isRepaintingRef = useRef(false)
+  /** Play once the paused-seek repaint below has paused the video again. */
+  const resumeAfterRepaintRef = useRef(false)
   const pendingSeekTimeRef = useRef<number | null>(null)
 
   // Convert file path to local media server URL asynchronously
@@ -191,6 +194,28 @@ export function VideoPanel() {
     }
   }, [seekTrigger, frameIndex])
 
+  // Play or pause on request (a list of clips), each request once.
+  const handledPlayRef = useRef<typeof playRequest>(null)
+  useEffect(() => {
+    if (!playRequest || handledPlayRef.current === playRequest) return
+    handledPlayRef.current = playRequest
+    const video = videoRef.current
+    if (!video) return
+    if (isRepaintingRef.current) {
+      resumeAfterRepaintRef.current = playRequest.playing
+      return
+    }
+    if (playRequest.playing && video.paused) {
+      video.play().catch(err => {
+        if (err.name !== 'AbortError') {
+          logger.error('Failed to play video', { error: err })
+        }
+      })
+    } else if (!playRequest.playing && !video.paused) {
+      video.pause()
+    }
+  }, [playRequest])
+
   // These callbacks also feed global shortcut effects further down. Keeping a
   // stable identity avoids tearing down those listeners on every playhead
   // render while React's exhaustive-deps rule remains compiler-unaware.
@@ -251,9 +276,8 @@ export function VideoPanel() {
     const video = videoRef.current
     if (!video) return
 
-    setCurrentFrame(frameOfTime(frameIndex, video.currentTime))
-
-    // Check if there is a pending seek queued up
+    // Check if there is a pending seek queued up. The position reached on
+    // the way is not published: the playhead stays on the latest target.
     if (pendingSeekTimeRef.current !== null) {
       const nextTarget = pendingSeekTimeRef.current
       pendingSeekTimeRef.current = null
@@ -261,20 +285,33 @@ export function VideoPanel() {
       return
     }
 
+    setCurrentFrame(frameOfTime(frameIndex, video.currentTime))
+
     // Workaround for Safari/WebKit/Tauri to force frame repaint on seek while paused
     if (video.paused) {
       isRepaintingRef.current = true
+      const resumeIfRequested = () => {
+        if (!resumeAfterRepaintRef.current) return
+        resumeAfterRepaintRef.current = false
+        video.play().catch(err => {
+          if (err.name !== 'AbortError') {
+            logger.error('Failed to play video', { error: err })
+          }
+        })
+      }
       video
         .play()
         .then(() => {
           video.pause()
           isRepaintingRef.current = false
+          resumeIfRequested()
         })
         .catch(err => {
           isRepaintingRef.current = false
           if (err.name !== 'AbortError') {
             logger.error('Seeked force repaint play failed', { error: err })
           }
+          resumeIfRequested()
         })
     }
   }, [frameIndex, setCurrentFrame])
@@ -364,7 +401,9 @@ export function VideoPanel() {
     if (typeof video.requestVideoFrameCallback === 'function') {
       let callbackId = 0
       const onFrame: VideoFrameRequestCallback = (_now, metadata) => {
-        updateFrame(metadata.mediaTime)
+        // A frame presented before a seek must not pull the playhead back
+        // from the seek's target.
+        if (!video.seeking) updateFrame(metadata.mediaTime)
         callbackId = video.requestVideoFrameCallback(onFrame)
       }
       callbackId = video.requestVideoFrameCallback(onFrame)

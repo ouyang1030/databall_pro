@@ -32,8 +32,13 @@ import {
   ResizablePanel,
   ResizablePanelGroup,
 } from '@/components/ui/resizable'
-import { ZoomIn, ZoomOut } from 'lucide-react'
+import { Grid3x3, ZoomIn, ZoomOut } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip'
 
 import { ClipPreviewDialog } from '@/features/annotation/components/ClipPreviewDialog'
 import { GapLayer } from './GapLayer'
@@ -44,8 +49,21 @@ import {
   fifaTrackGroups,
   isAnnotationShown,
 } from '../utils/fifaRowFilter'
-import { FifaRowFilter } from './FifaRowFilter'
 import { useFifaRowFilter } from '../hooks/useFifaRowFilter'
+import { TimelineRowControl } from './TimelineRowControl'
+import { ClipPlaylistBar } from './ClipPlaylistBar'
+import { useClipPlaylist } from '../hooks/useClipPlaylist'
+import { useClipPlaylistStore } from '../stores/clipPlaylistStore'
+import { useQualifierMatrixStore } from '../stores/qualifierMatrixStore'
+import { timelineRowsOf } from '../utils/timelineRows'
+import { openMatrixWindow } from '@/lib/matrix-window'
+import { QualifierFilterMenu } from './QualifierFilterMenu'
+import {
+  matchesQualifierFilter,
+  qualifierOptions,
+  type QualifierChoice,
+} from '../utils/qualifierFilter'
+import { qualifierOrder } from '../utils/qualifierOrder'
 import { commands } from '@/lib/tauri-bindings'
 import { logger } from '@/lib/logger'
 import { toast } from 'sonner'
@@ -77,18 +95,32 @@ function isZoomWheel(event: WheelEvent): boolean {
   return true
 }
 
+/** Scroll the tracks viewport vertically until `element` is visible. */
+function revealElement(container: HTMLElement, element: HTMLElement) {
+  const bounds = container.getBoundingClientRect()
+  const target = element.getBoundingClientRect()
+  if (target.top < bounds.top) container.scrollTop -= bounds.top - target.top
+  else if (target.bottom > bounds.bottom)
+    container.scrollTop += target.bottom - bounds.bottom
+}
+
 /** Scroll the tracks viewport vertically until the annotation's clip is visible. */
 function revealClip(container: HTMLElement, annotationId: string) {
   const clip = [
     ...container.querySelectorAll<HTMLElement>('[data-annotation-id]'),
   ].find(element => element.dataset.annotationId === annotationId)
-  if (!clip) return
-  const bounds = container.getBoundingClientRect()
-  const target = clip.getBoundingClientRect()
-  if (target.top < bounds.top) container.scrollTop -= bounds.top - target.top
-  else if (target.bottom > bounds.bottom)
-    container.scrollTop += target.bottom - bounds.bottom
+  if (clip) revealElement(container, clip)
 }
+
+/** Scroll the tracks viewport vertically until the row is visible. */
+function revealTrack(container: HTMLElement, key: string) {
+  const row = [
+    ...container.querySelectorAll<HTMLElement>('[data-track-key]'),
+  ].find(element => element.dataset.trackKey === key)
+  if (row) revealElement(container, row)
+}
+
+const NO_CHOICES: QualifierChoice[] = []
 
 export function TimelinePanel() {
   useRenderCounter('TimelinePanel')
@@ -123,6 +155,26 @@ export function TimelinePanel() {
     !!activeProjectId &&
     overlapState.projectId === activeProjectId &&
     overlapState.enabled
+  // The qualifier filter lasts while the project stays open.
+  const [qualifierFilter, setQualifierFilter] = useState<{
+    projectId: string | null
+    choices: QualifierChoice[]
+  }>({ projectId: activeProjectId, choices: [] })
+  if (qualifierFilter.projectId !== activeProjectId) {
+    setQualifierFilter({ projectId: activeProjectId, choices: [] })
+  }
+  const qualifierChoices =
+    qualifierFilter.projectId === activeProjectId
+      ? qualifierFilter.choices
+      : NO_CHOICES
+  const setQualifierChoices = (choices: QualifierChoice[]) =>
+    setQualifierFilter({ projectId: activeProjectId, choices })
+  const selectedAnnotationId = useAnnotationStore(
+    state => state.selectedAnnotationId
+  )
+  const pendingAnnotationId = useCodeWindowStore(
+    state => state.pendingAnnotationId
+  )
   const projectAnnotations = annotations.filter(
     a => a.projectId === activeProjectId
   )
@@ -131,8 +183,21 @@ export function TimelinePanel() {
   const canGroupBySubcategory =
     supportsSubcategoryGrouping(codeWindowLayout) ||
     hasSubcategories(projectAnnotations)
-  const shownProjectAnnotations = projectAnnotations.filter(a =>
+  // FIFA's rows first, then the qualifier filter: the annotations it passes
+  // are counted (overlaps, matrix); the one being recorded and the selected
+  // one are drawn too, so that a clip does not vanish while it is worked on.
+  const fifaShownProjectAnnotations = projectAnnotations.filter(a =>
     isAnnotationShown(a, fifaKind, fifaTeam)
+  )
+  const shownProjectAnnotations = fifaShownProjectAnnotations.filter(a =>
+    matchesQualifierFilter(a, qualifierChoices)
+  )
+  // Here, not in the markup: a call there would keep the compiler from
+  // memoizing the overlaps apart from every render.
+  const filterOptions = qualifierOptions(
+    fifaShownProjectAnnotations,
+    qualifierChoices,
+    qualifierOrder(codeWindowLayout)
   )
   const overlapRanges = overlapsEnabled
     ? detectAnnotationOverlaps(shownProjectAnnotations)
@@ -142,12 +207,53 @@ export function TimelinePanel() {
       ? (storedGroupingMode ?? 'category')
       : 'category'
   // Beside FIFA rows, other coders' rows keep the Category grouping.
-  const shownAnnotations = annotations.filter(a =>
+  const fifaShownAnnotations = annotations.filter(a =>
     isAnnotationShown(a, fifaKind, fifaTeam)
   )
-  const trackGroups = hasFifaRows
-    ? fifaTrackGroups(shownAnnotations)
-    : groupAnnotations(shownAnnotations, groupingMode)
+  const filtering = qualifierChoices.length > 0
+  const shownAnnotations = filtering
+    ? fifaShownAnnotations.filter(
+        a =>
+          matchesQualifierFilter(a, qualifierChoices) ||
+          a.id === selectedAnnotationId ||
+          a.id === pendingAnnotationId
+      )
+    : fifaShownAnnotations
+  const groupRows = (items: Annotation[]) =>
+    hasFifaRows ? fifaTrackGroups(items) : groupAnnotations(items, groupingMode)
+  const trackGroups = groupRows(shownAnnotations)
+  // The matrix counts what the filter passes, in the Timeline's rows.
+  const matrixGroups = filtering
+    ? groupRows(
+        fifaShownAnnotations.filter(a =>
+          matchesQualifierFilter(a, qualifierChoices)
+        )
+      )
+    : trackGroups
+  const fifaView = fifaFilter.view
+  const projectName = currentProject?.name ?? ''
+  useEffect(() => {
+    useQualifierMatrixStore.getState().setSource(
+      activeProjectId
+        ? {
+            projectId: activeProjectId,
+            projectName,
+            groups: matrixGroups,
+            rows: timelineRowsOf(fifaView, groupingMode, canGroupBySubcategory),
+            choices: qualifierChoices,
+          }
+        : null
+    )
+  }, [
+    activeProjectId,
+    projectName,
+    matrixGroups,
+    fifaView,
+    groupingMode,
+    canGroupBySubcategory,
+    qualifierChoices,
+  ])
+  useEffect(() => () => useQualifierMatrixStore.getState().setSource(null), [])
   const handleGroupingChange = (mode: TimelineGroupingMode) => {
     if (activeProjectId)
       useUIStore.getState().setTimelineGroupingMode(activeProjectId, mode)
@@ -167,6 +273,25 @@ export function TimelinePanel() {
     if (!lastRetag || !tracksRef.current) return
     revealClip(tracksRef.current, lastRetag.annotationId)
   }, [lastRetag])
+
+  // A list of clips from the matrix: its row comes into view as it plays.
+  useClipPlaylist()
+  const playlist = useClipPlaylistStore(state => state.playlist)
+  const playingId = playlist ? (playlist.ids[playlist.index] ?? null) : null
+  const revealedRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (!playingId) {
+      revealedRef.current = null
+      return
+    }
+    if (revealedRef.current === playingId || !tracksRef.current) return
+    const row = trackGroups.find(group =>
+      group.items.some(item => item.id === playingId)
+    )
+    if (!row) return
+    revealedRef.current = playingId
+    revealTrack(tracksRef.current, row.key)
+  }, [playingId, trackGroups])
 
   const handleZoomIn = () => setZoomLevel(prev => Math.min(prev * 1.5, 200))
   const handleZoomOut = () => setZoomLevel(prev => Math.max(prev / 1.5, 5))
@@ -381,6 +506,44 @@ export function TimelinePanel() {
           )}
         </span>
         <div className="flex items-center gap-1 min-w-0">
+          {playlist && playlist.projectId === activeProjectId && (
+            <ClipPlaylistBar
+              source={playlist.source}
+              index={playlist.index}
+              count={playlist.ids.length}
+              onPrevious={() => useClipPlaylistStore.getState().step(-1)}
+              onNext={() => useClipPlaylistStore.getState().step(1)}
+              onClose={() => useClipPlaylistStore.getState().end()}
+            />
+          )}
+          {(projectAnnotations.length > 0 || qualifierChoices.length > 0) && (
+            <QualifierFilterMenu
+              options={filterOptions}
+              choices={qualifierChoices}
+              onChange={setQualifierChoices}
+            />
+          )}
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-6 w-6"
+                aria-label={t('matrix.open')}
+                onClick={() =>
+                  void openMatrixWindow().catch(error =>
+                    logger.error('Failed to open the Matrix window', { error })
+                  )
+                }
+                onKeyDown={e => {
+                  if (e.key === 'Enter' || e.key === ' ') e.stopPropagation()
+                }}
+              >
+                <Grid3x3 className="h-3 w-3" aria-hidden="true" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>{t('matrix.open')}</TooltipContent>
+          </Tooltip>
           <TimelineSeekControl />
           <TimelineRetagControl />
           {projectAnnotations.length > 0 && (
@@ -432,33 +595,15 @@ export function TimelinePanel() {
           >
             {/* Grouping selector (aligns with ruler) */}
             <div className="h-8 border-b border-border shrink-0 bg-panel/50 flex items-center px-3">
-              {fifaFilter.view ? (
-                <FifaRowFilter
-                  view={fifaFilter.view}
-                  onChange={fifaFilter.change}
-                />
-              ) : canGroupBySubcategory ? (
-                <button
-                  type="button"
-                  className="w-full text-start text-xs font-medium text-muted-foreground truncate hover:text-foreground transition-colors cursor-pointer select-none"
-                  aria-label={t('timeline.grouping.label')}
-                  onClick={() =>
-                    handleGroupingChange(
-                      groupingMode === 'category' ? 'subcategory' : 'category'
-                    )
-                  }
-                >
-                  {groupingMode === 'category'
-                    ? t('timeline.grouping.category')
-                    : t('timeline.grouping.subcategory')}
-                </button>
-              ) : (
-                // One level only: the header names the grouping, with nothing
-                // to switch to.
-                <span className="w-full text-start text-xs font-medium text-muted-foreground truncate select-none">
-                  {t('timeline.grouping.category')}
-                </span>
-              )}
+              <TimelineRowControl
+                rows={timelineRowsOf(
+                  fifaView,
+                  groupingMode,
+                  canGroupBySubcategory
+                )}
+                onGroupingChange={handleGroupingChange}
+                onFifaChange={fifaFilter.change}
+              />
             </div>
 
             {/* Track Labels Scroller (Hidden Scrollbar) */}
@@ -466,7 +611,24 @@ export function TimelinePanel() {
               ref={sidebarRef}
               className="flex-1 overflow-hidden border-r border-border"
             >
-              <TrackLabels groups={trackGroups} />
+              <TrackLabels
+                groups={trackGroups}
+                empty={
+                  filtering ? (
+                    <>
+                      <span>{t('timeline.qualifierFilter.noMatch')}</span>
+                      <Button
+                        variant="link"
+                        size="sm"
+                        className="h-5 px-1 text-[10px] not-italic"
+                        onClick={() => setQualifierChoices([])}
+                      >
+                        {t('timeline.qualifierFilter.clear')}
+                      </Button>
+                    </>
+                  ) : undefined
+                }
+              />
             </div>
           </ResizablePanel>
 

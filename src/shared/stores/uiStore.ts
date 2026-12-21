@@ -52,6 +52,8 @@ interface UIState {
   timelineFifaFilters: Record<string, TimelineFifaFilter>
   /** Last Category/Subcategory grouping of the Timeline by project id. */
   timelineGroupingModes: Record<string, TimelineGroupingMode>
+  /** Qualifier groups the matrix hides, by project id; null is no group. */
+  timelineMatrixHiddenGroups: Record<string, (string | null)[]>
 
   toggleCommandPalette: () => void
   setCommandPaletteOpen: (open: boolean) => void
@@ -73,6 +75,10 @@ interface UIState {
     projectId: string,
     mode: TimelineGroupingMode
   ) => void
+  setTimelineMatrixHiddenGroups: (
+    projectId: string,
+    groups: (string | null)[]
+  ) => void
 }
 
 export const useUIStore = create<UIState>()(
@@ -90,6 +96,7 @@ export const useUIStore = create<UIState>()(
         detailsPanelCollapsed: false,
         timelineFifaFilters: {},
         timelineGroupingModes: {},
+        timelineMatrixHiddenGroups: {},
 
         toggleCommandPalette: () =>
           set(
@@ -193,6 +200,18 @@ export const useUIStore = create<UIState>()(
             'setTimelineGroupingMode'
           ),
 
+        setTimelineMatrixHiddenGroups: (projectId, groups) =>
+          set(
+            state => ({
+              timelineMatrixHiddenGroups: {
+                ...state.timelineMatrixHiddenGroups,
+                [projectId]: groups,
+              },
+            }),
+            undefined,
+            'setTimelineMatrixHiddenGroups'
+          ),
+
         setDetailsPanelCollapsed: collapsed =>
           set(
             { detailsPanelCollapsed: collapsed },
@@ -217,6 +236,7 @@ export const useUIStore = create<UIState>()(
           codeWindowEmbedded: state.codeWindowEmbedded,
           timelineFifaFilters: state.timelineFifaFilters,
           timelineGroupingModes: state.timelineGroupingModes,
+          timelineMatrixHiddenGroups: state.timelineMatrixHiddenGroups,
         }),
         merge: (persisted, current) => {
           const stored = persisted as Partial<UIState> | undefined
@@ -231,6 +251,15 @@ export const useUIStore = create<UIState>()(
               ([, mode]) => TIMELINE_GROUPING_MODES.includes(mode)
             )
           )
+          const hiddenGroups = Object.fromEntries(
+            Object.entries(stored?.timelineMatrixHiddenGroups ?? {}).filter(
+              ([, groups]) =>
+                Array.isArray(groups) &&
+                groups.every(
+                  group => group === null || typeof group === 'string'
+                )
+            )
+          )
           return {
             ...current,
             codeWindowEmbedded:
@@ -239,6 +268,7 @@ export const useUIStore = create<UIState>()(
                 : current.codeWindowEmbedded,
             timelineFifaFilters: filters,
             timelineGroupingModes: modes,
+            timelineMatrixHiddenGroups: hiddenGroups,
           }
         },
       }
