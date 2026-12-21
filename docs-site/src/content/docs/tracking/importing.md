@@ -50,13 +50,13 @@ work.
 ## FIFA coded timelines
 
 A FIFA delivery can also hold the timelines FIFA coded the match video with:
-phases of play, player actions and events, with their labels. When the import
+phases of play, events and a row for each player, with their labels. When the import
 dialog finds them, its **FIFA timeline → annotations** section lets you choose:
 
 - the timeline: FIFA delivers a full and a lite one, which differ only in how
   many label attributes they keep, and the one with the most is preselected;
-- the **Rows**: **Phases**, **Player actions** and **Events**. Rows without a
-  team code, such as kick-offs, follow the events;
+- the **Rows**: **Phases**, **Events** and **Players**. Rows without a team
+  code, such as kick-offs, count as events;
 - the **Teams**.
 
 The timeline is imported after the tracking data, as annotations of the coder
@@ -77,7 +77,8 @@ to the players' events, then follows your video synchronization. So import the
 tracking data and [align the video](#alignment) first; until then the dialog
 preselects **Do not import** and says why. Then drop the bundle again to
 import the timeline. The annotations do not follow a later change of the
-synchronization: import the bundle again to place them anew.
+synchronization: import the bundle again to place them anew. When you save a
+changed synchronization, a message reminds you of this.
 
 A message then reports how many annotations came in, how many player labels
 matched an event, and how many moments fell outside the video. The import is
@@ -86,6 +87,23 @@ again replaces the earlier FIFA annotations and leaves every other coder's
 alone, and one undo removes the import. On the
 [timeline](/DataballPro/annotation/timeline/), FIFA's rows show by kind and
 team.
+
+### FIFA events and event data
+
+The delivery records the match twice, and the software keeps the two apart:
+
+|                  | FIFA events                                                                                                   | Event data                                                                                               |
+| ---------------- | ------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| Source           | the coded timeline                                                                                            | the event file of the tracking data                                                                      |
+| What it holds    | FIFA's coding of its video: rows of phases, event types and players, with labels                              | one record per action, such as a pass, shot or tackle, with team, player, receiver, position and outcome |
+| In the software  | annotations of the coder `FIFA`, which you can edit like your own                                             | read-only data of the dataset                                                                            |
+| Clock            | placed once, at import, through the synchronization                                                           | follows the synchronization as you change it                                                             |
+| Where it appears | the Timeline, the Matrix, and Descriptive Statistics as **FIFA phases**, **FIFA events** and **FIFA players** | the Pitch, Event Distribution, Descriptive Statistics as **Event data**, and the **Event Data** export   |
+
+The import uses the event data only to place FIFA's times on your video. The
+same action can appear in both, for example a pass in the event data and the
+passer's label on FIFA's player row. The software does not pair them, so
+count them separately.
 
 ## Data Normalization
 

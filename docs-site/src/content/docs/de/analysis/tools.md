@@ -24,7 +24,12 @@ Erweitere **Multiple raters — Fleiss' κ** und verwende **Choose CSV files**, 
 
 ## Deskriptive Statistik
 
-Bietet umfassende visuelle Zusammenfassungen der Spielereignisse:
+Fasst die Annotationen der Zeitleiste oder die Ereignisdaten des Pakets
+zusammen. Wähle eine **Datenquelle**: **Meine Annotationen**, **FIFA-Phasen**,
+**FIFA-Ereignisse** oder **FIFA-Spieler** unter **Annotationen der Zeitleiste**,
+oder **Ereignisdaten** unter **Daten aus dem Paket**. Den Unterschied erklärt
+„FIFA-Ereignisse und Ereignisdaten“ unter
+[Tracking-Daten importieren](/DataballPro/de/tracking/importing/).
 
 - **Sunburst Chart**: Visualisiert die hierarchische Verteilung deiner Annotationen (z. B. Category → Subcategory → Label) mit interaktiven Tooltips und Anteilsaufschlüsselungen.
 - **Sankey Diagram**: Verfolgt chronologische Zustandsübergänge und Ereignisabläufe über das gesamte Spiel hinweg, um taktische Muster und sequenzielle Abhängigkeiten zu erkennen.

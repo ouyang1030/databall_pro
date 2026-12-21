@@ -62,8 +62,9 @@ The saved change is one undo step.
 
 To adjust timing, drag the clip or either edge in the timeline. To check for
 simultaneous annotations, enable **Overlap detection** immediately right of
-**Change tag**. It includes both same-row and cross-row overlaps, such as
-Attack and Defence. Blue bars let you inspect and select the involved labels.
+**Change tag**. It compares annotations of one coder, in the same row or
+across rows, such as Attack and Defence. Blue bars let you inspect and select
+the involved annotations.
 See the [Timeline guide](/DataballPro/annotation/timeline/) for the full workflows.
 
 To enter exact frame numbers, double-click the annotation in the timeline and

@@ -45,7 +45,7 @@ Im Details Panel kannst du:
 
 Der Detailbereich listet die Zusatzmerkmale der ausgewählten Annotation auf, eine
 Zeile je Gruppe, Zusatzmerkmale ohne Gruppe zuletzt. Ein Klick auf × entfernt
-eines. Die Zusatzmerkmal-Schaltflächen des Code-Fensters, die die Annotation noch
+eines. Die Zusatzmerkmal-Schaltflächen des Code Windows, die die Annotation noch
 nicht hat, erscheinen gestrichelt in der Zeile ihrer Gruppe: Ein Klick fügt eines
 hinzu, wie seine Schaltfläche. Eine Gruppe mit Einfachauswahl ist mit **einfach**
 markiert. **Hinzufügen** öffnet ein Formular für jedes andere Zusatzmerkmal: Text
@@ -65,9 +65,9 @@ ab. Bildbereich, Notizen und Clip-Zuordnung bleiben erhalten. Die gespeicherte
 
 Den Clip oder seine Kanten in der Zeitleiste ziehen, um den Bildbereich zu
 ändern. **Überlappungserkennung** direkt rechts von **Tag ändern** zeigt
-gleichzeitige Annotationen innerhalb einer Zeile und zeilenübergreifend,
-etwa Angriff und Verteidigung. Über die blauen Balken lassen sich beteiligte
-Labels prüfen und auswählen. Details stehen im
+gleichzeitige Annotationen eines Codierers innerhalb einer Zeile und
+zeilenübergreifend, etwa Angriff und Verteidigung. Über die blauen Balken
+lassen sich beteiligte Annotationen prüfen und auswählen. Details stehen im
 [Zeitleisten-Leitfaden](/DataballPro/de/annotation/timeline/).
 
 Um genaue Bildnummern einzugeben, doppelklicke in der Zeitleiste auf die

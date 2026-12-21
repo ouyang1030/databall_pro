@@ -33,15 +33,15 @@ Ist dieselbe canonical CSV (identifiziert per SHA-256-Hash) bereits geladen und 
 ## FIFA-Kodierzeitleisten
 
 Eine FIFA-Lieferung kann auch die Zeitleisten enthalten, mit denen die FIFA das
-Spielvideo kodiert hat: Spielphasen, Spieleraktionen und Ereignisse mit ihren
-Labels. Findet der Importdialog sie, wählst du im Abschnitt **FIFA-Zeitleiste →
+Spielvideo kodiert hat: Spielphasen, Ereignisse und eine Zeile je Spieler, mit
+ihren Labels. Findet der Importdialog sie, wählst du im Abschnitt **FIFA-Zeitleiste →
 Annotationen**:
 
 - die Zeitleiste: Die FIFA liefert eine vollständige und eine reduzierte, die
   sich nur darin unterscheiden, wie viele Label-Attribute sie behalten; die mit
   den meisten ist vorausgewählt;
-- die **Zeilen**: **Phasen**, **Spieleraktionen** und **Ereignisse**. Zeilen ohne
-  Teamkürzel, etwa Anstöße, folgen den Ereignissen;
+- die **Zeilen**: **Phasen**, **Ereignisse** und **Spieler**. Zeilen ohne
+  Teamkürzel, etwa Anstöße, zählen zu den Ereignissen;
 - die **Teams**.
 
 Die Zeitleiste wird nach den Tracking-Daten importiert, als Annotationen des
@@ -64,7 +64,8 @@ Video-Synchronisierung. Importiere also zuerst die Tracking-Daten und
 Dialog **Nicht importieren** vor und sagt warum. Lege das Paket danach erneut
 ab, um die Zeitleiste zu importieren. Die Annotationen folgen einer späteren
 Änderung der Synchronisierung nicht: Importiere das Paket erneut, um sie neu zu
-platzieren.
+platzieren. Speicherst du eine geänderte Synchronisierung, erinnert eine
+Meldung daran.
 
 Eine Meldung nennt dann, wie viele Annotationen importiert wurden, wie viele
 Spielerlabels zu einem Ereignis passten und wie viele Momente außerhalb des
@@ -74,6 +75,24 @@ FIFA-Annotationen und lässt die aller anderen Codierer unberührt; ein einziges
 Rückgängig entfernt den Import. In der
 [Zeitleiste](/DataballPro/de/annotation/timeline/) erscheinen die FIFA-Zeilen
 nach Art und Team.
+
+### FIFA-Ereignisse und Ereignisdaten
+
+Die Lieferung hält das Spiel zweimal fest, und die Software hält beides
+getrennt:
+
+|                 | FIFA-Ereignisse                                                                                            | Ereignisdaten                                                                                               |
+| --------------- | ---------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Quelle          | die Kodierzeitleiste                                                                                       | die Ereignisdatei der Tracking-Daten                                                                        |
+| Inhalt          | die Kodierung der FIFA an ihrem Video: Zeilen für Phasen, Ereignistypen und Spieler, mit Labels            | ein Eintrag je Aktion, etwa Pass, Schuss oder Tackling, mit Team, Spieler, Empfänger, Position und Ergebnis |
+| In der Software | Annotationen des Codierers `FIFA`, die du wie deine eigenen bearbeiten kannst                              | schreibgeschützte Daten des Datensatzes                                                                     |
+| Uhr             | einmal beim Import über die Synchronisierung platziert                                                     | folgt der Synchronisierung, wenn du sie änderst                                                             |
+| Zu sehen in     | Zeitleiste, Matrix und Deskriptive Statistik als **FIFA-Phasen**, **FIFA-Ereignisse** und **FIFA-Spieler** | Pitch-Panel, Ereignisverteilung, Deskriptive Statistik als **Ereignisdaten** und Export **Ereignisdaten**   |
+
+Der Import nutzt die Ereignisdaten nur, um die Zeiten der FIFA auf dein Video
+zu legen. Dieselbe Aktion kann in beiden vorkommen, etwa ein Pass in den
+Ereignisdaten und das Label des Passgebers in seiner FIFA-Spielerzeile. Die
+Software ordnet sie einander nicht zu; zähle sie deshalb getrennt.
 
 ## Datennormalisierung
 

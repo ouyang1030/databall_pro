@@ -45,7 +45,9 @@ Used to create and configure button layouts:
     Block, Mid Block, High Block).
   - **Event Template**: general match events (e.g. Short Pass, Dribble, Tackle,
     Corner Kick) with predefined shortcuts, each filed under a phase as
-    category and subcategory.
+    category and subcategory. Possession is spelled as FIFA spells it: In
+    Possession and Out of Possession. Annotations recorded with an earlier
+    version keep the spelling In-Possession, in a row of their own.
   - **FIFA phases**, **FIFA events** and **FIFA players**: FIFA's coding
     scheme with its qualifiers. See [FIFA templates](#fifa-templates).
 - **Edit button properties**: Select a button to modify in the properties panel:
@@ -66,7 +68,7 @@ The lower part of the properties panel, below **Label**:
 ![The button properties panel with the button type, color, category, subcategory and shortcut, and the Duplicate and Delete buttons](../../../assets/button_properties.png)
 
 `Delete` or `Backspace` removes the selected tag buttons or group headers in Edit
-mode. A label that remains selected in the timeline is preserved. Undo/Redo
+mode. An annotation that remains selected in the timeline is preserved. Undo/Redo
 operates on the layout in this mode. When a text field has focus, keyboard input
 edits that field. Switch back to **Use** mode to resume annotation shortcuts.
 
@@ -79,23 +81,23 @@ Used for annotation operations:
 - **Click a different button** to automatically end the current annotation and start a new one
 - Annotations automatically notify the main window to update the timeline
 
-### Change an existing label's tag
+### Change an existing annotation's tag
 
-Select a completed timeline label, then click **Change tag** (the swap icon left
+Select a completed annotation on the timeline, then click **Change tag** (the swap icon left
 of the timeline zoom controls). Code Window tag clicks or shortcuts now choose
 a replacement. You can change your choice repeatedly; the timeline previews the
 latest tag without saving. Click the swap icon again or press **Enter** to save,
-or press **Esc** to cancel. The label's frame range and notes stay the same, and
+or press **Esc** to cancel. The annotation's frame range and notes stay the same, and
 the saved replacement can be undone in one step.
 
 If the independent window shows **Connecting to the main window…**, wait for
 connection or click **Retry** before choosing a tag.
 
-The neighbouring **Overlap detection** control checks saved ranges across all
-timeline rows. Changing a tag updates its path in the overlap list without
+The neighbouring **Overlap detection** control checks where saved annotations
+of one coder overlap, across all timeline rows. Changing a tag updates its path in the overlap list without
 changing the overlap interval. See the
 [Timeline guide](/DataballPro/annotation/timeline/) for replacement restrictions,
-overlap inspection and selecting a label hidden behind another clip.
+overlap inspection and selecting an annotation hidden behind another clip.
 
 ## Qualifier buttons
 
@@ -177,9 +179,9 @@ events and qualifiers from it, keeping FIFA's spelling of player names;
 otherwise they use FIFA's own scheme. A loaded template is a copy of the
 layout: load it again after importing another timeline or other tracking data.
 
-FIFA codes passes on the player rows rather than as events: a pass is a player
-action with the qualifier `DISTRIBUTION - TYPE: Pass`. That is why the events
-template has no PASS button.
+FIFA codes passes on the player rows rather than as events: a pass is a moment
+on the passer's row with the qualifier `DISTRIBUTION - TYPE: Pass`. That is
+why the **FIFA events** template has no PASS button.
 
 ## Code Window Keyboard Controls
 

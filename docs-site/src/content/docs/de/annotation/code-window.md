@@ -1,13 +1,13 @@
 ---
 title: 'Das Code Window'
-description: 'Annotationen und Tags ändern, Zusatzmerkmale vergeben, Layouts bearbeiten und Vorlagen laden, und die Einbettung des Code-Fensters speichern.'
+description: 'Annotationen und Tags ändern, Zusatzmerkmale vergeben, Layouts bearbeiten und Vorlagen laden, und die Einbettung des Code Windows speichern.'
 ---
 
 <!-- TODO(screenshot): Code Window in Edit mode with buttons being arranged -->
 <!-- TODO(screenshot): Code Window in Coding mode during playback -->
 <!-- TODO(screenshot): Coding scheme import dialog -->
 
-Das Code-Fenster bietet eine schaltflächenbasierte Annotationsoberfläche als
+Das Code Window bietet eine schaltflächenbasierte Annotationsoberfläche als
 **eigenständiges Fenster** oder eingebettet im **Pitch-Panel**. Seine Schaltflächen
 definieren Kategorien, Unterkategorien, Beschriftungen und Tastenkürzel für Annotationen.
 
@@ -16,20 +16,20 @@ definieren Kategorien, Unterkategorien, Beschriftungen und Tastenkürzel für An
 Klicke auf die Schaltfläche **Code Window** in der App-Kopfzeile, um das eigenständige Fenster zu öffnen.
 
 Wähle im Modus **Verwenden (Use)** das Symbol **In Pitch-Panel einbetten**
-(Embed into Pitch Panel), um das Code-Fenster in den
+(Embed into Pitch Panel), um das Code Window in den
 Arbeitsbereich einzubetten. Die App merkt sich diese Auswahl und stellt sie
 beim Öffnen eines Projekts in der nächsten Sitzung wieder her.
 **In separates Fenster lösen** (Detach to Separate Window) öffnet wieder das eigenständige Fenster und
 aktualisiert die gespeicherte Auswahl.
 
 Die Auswahl gilt projektübergreifend. Nach dem Neustart öffnest du ein Projekt,
-um das eingebettete Code-Fenster weiterzuverwenden. Ein eigenständiges Fenster
+um das eingebettete Code Window weiterzuverwenden. Ein eigenständiges Fenster
 öffnest du bei Bedarf über die App-Kopfzeile.
 
 ### Das eigenständige Fenster schließen
 
-Klicke auf die Schließen-Schaltfläche des Betriebssystems, um das Code-Fenster
-zu schließen. Das Hauptprojekt und gespeicherte Labels bleiben geöffnet.
+Klicke auf die Schließen-Schaltfläche des Betriebssystems, um das Code Window
+zu schließen. Das Hauptprojekt und gespeicherte Annotationen bleiben geöffnet.
 Über die App-Kopfzeile öffnest du es erneut. Beim Schließen während einer
 Tag-Änderung wird die ungespeicherte Auswahl verworfen.
 
@@ -42,9 +42,9 @@ Dient zum Erstellen und Konfigurieren von Schaltflächenlayouts:
 - **Schaltfläche hinzufügen**: Klicke in der Symbolleiste auf `Add`, um eine neue Schaltfläche zu erstellen
 - **Zusatzmerkmal hinzufügen**: Klicke auf **Zusatzmerkmal hinzufügen**, siehe
   „Zusatzmerkmal-Schaltflächen“ unten
-- **Vorlage laden**: Klicke auf `Template` (Vorlage), um das Layout durch ein fertiges zu ersetzen:
+- **Vorlage laden**: Klicke auf **Vorlage**, um das Layout durch ein fertiges zu ersetzen:
   - **Taktische Phasen-Layout**: ein dreistufiges Fußball-Layout von der Kernphase über die Unterphase bis zur Formation (z. B. Build up, Progression, Counterpressing, Low Block, Mid Block, High Block).
-  - **Ereignisvorlage**: allgemeine Spielereignisse (z. B. Short Pass, Dribble, Tackle, Corner Kick) mit vordefinierten Tastenkürzeln, jedes einer Phase als Kategorie und Unterkategorie zugeordnet.
+  - **Ereignisvorlage**: allgemeine Spielereignisse (z. B. Short Pass, Dribble, Tackle, Corner Kick) mit vordefinierten Tastenkürzeln, jedes einer Phase als Kategorie und Unterkategorie zugeordnet. Der Ballbesitz ist wie bei der FIFA geschrieben: In Possession und Out of Possession. Annotationen aus einer früheren Version behalten die Schreibweise In-Possession, in einer eigenen Zeile.
   - **FIFA-Phasen**, **FIFA-Ereignisse** und **FIFA-Spieler**: das Kodierschema der FIFA mit seinen Zusatzmerkmalen, siehe „FIFA-Vorlagen“ unten.
 - **Schaltflächeneigenschaften bearbeiten**: Wähle eine Schaltfläche aus, um sie im Eigenschaftenbereich zu bearbeiten:
   - **Schaltflächentyp**: **Tag** zeichnet eine Annotation auf, **Textüberschrift** ist eine Überschrift, **Zusatzmerkmal** fügt einer Annotation ein Zusatzmerkmal hinzu
@@ -63,8 +63,8 @@ Der untere Teil des Eigenschaftenbereichs, unterhalb von **Label**:
 ![Der Eigenschaftenbereich mit Schaltflächentyp, Farbe, Kategorie, Unterkategorie und Tastenkürzel sowie den Schaltflächen Duplicate und Delete](../../../../assets/button_properties.png)
 
 Im Modus **Bearbeiten (Edit)** löschen `Delete` oder `Backspace` nur ausgewählte
-Tag-Schaltflächen oder Gruppenüberschriften. Ein weiterhin ausgewähltes Label
-in der Zeitleiste bleibt erhalten. Rückgängig/Wiederholen betrifft in diesem
+Tag-Schaltflächen oder Gruppenüberschriften. Eine weiterhin ausgewählte
+Annotation in der Zeitleiste bleibt erhalten. Rückgängig/Wiederholen betrifft in diesem
 Modus das Layout. Hat ein Textfeld den Fokus, bearbeiten die Tasten dessen Text.
 Wechsle zurück zu **Verwenden (Use)**, um Annotationskürzel wieder zu verwenden.
 
@@ -77,11 +77,11 @@ Dient zur Durchführung von Annotationsvorgängen:
 - **Klicke auf eine andere Schaltfläche**, um die aktuelle Annotation automatisch zu beenden und eine neue zu starten
 - Annotationen benachrichtigen automatisch das Hauptfenster, um die Zeitleiste zu aktualisieren
 
-### Den Tag eines vorhandenen Labels ändern
+### Den Tag einer vorhandenen Annotation ändern
 
-Wähle ein abgeschlossenes Label in der Zeitleiste und klicke auf **Tag ändern**
+Wähle eine abgeschlossene Annotation in der Zeitleiste und klicke auf **Tag ändern**
 (das Tauschsymbol links neben den Zoomtasten). Tag-Klicks oder Tastenkürzel im
-Code-Fenster wählen nun einen Ersatz. Du kannst mehrfach auswählen; die letzte
+Code Window wählen nun einen Ersatz. Du kannst mehrfach auswählen; die letzte
 Auswahl erscheint als ungespeicherte Vorschau. Klicke erneut auf das Tauschsymbol
 oder drücke **Enter** zum Speichern; **Esc** bricht ab. Bildbereich und Notizen
 bleiben erhalten. Die gespeicherte Änderung lässt sich in einem Schritt rückgängig machen.
@@ -89,10 +89,10 @@ bleiben erhalten. Die gespeicherte Änderung lässt sich in einem Schritt rückg
 Zeigt das eigenständige Fenster **Verbindung zum Hauptfenster wird hergestellt…**,
 warte auf die Verbindung oder klicke auf **Erneut versuchen**, bevor du einen Tag wählst.
 
-Die benachbarte **Überlappungserkennung** prüft gespeicherte Bereiche aller
-Zeitleistenzeilen. Eine Tag-Änderung aktualisiert den Pfad in der Liste, ohne
+Die benachbarte **Überlappungserkennung** prüft, wo sich gespeicherte
+Annotationen eines Codierers in den Zeitleistenzeilen überlappen. Eine Tag-Änderung aktualisiert den Pfad in der Liste, ohne
 den Überlappungsbereich zu ändern. Einschränkungen beim Ersetzen und das
-Auswählen verdeckter Labels erläutert der
+Auswählen verdeckter Annotationen erläutert der
 [Zeitleisten-Leitfaden](/DataballPro/de/annotation/timeline/).
 
 ## Zusatzmerkmal-Schaltflächen
@@ -153,7 +153,7 @@ Verknüpfe zum Beispiel die `GOALSCORER`-Schaltflächen und ihre Überschrift mi
 
 ## FIFA-Vorlagen
 
-`Template` (Vorlage) bietet in jedem Projekt drei Vorlagen des FIFA-Kodierschemas.
+**Vorlage** bietet in jedem Projekt drei Vorlagen des FIFA-Kodierschemas.
 Die erste, die du lädst, legt dein eigenes Layout beiseite; **Mein Layout
 wiederherstellen** im selben Menü holt es zurück.
 
@@ -183,9 +183,9 @@ der Spielernamen; sonst verwenden sie das Schema der FIFA selbst. Eine geladene
 Vorlage ist eine Kopie des Layouts: Lade sie nach dem Import einer anderen
 Zeitleiste oder anderer Tracking-Daten erneut.
 
-Die FIFA erfasst Pässe in den Spielerzeilen statt als Ereignisse: Ein Pass ist
-eine Spieleraktion mit dem Zusatzmerkmal `DISTRIBUTION - TYPE: Pass`. Deshalb hat
-die Ereignisvorlage keine PASS-Schaltfläche.
+Die FIFA erfasst Pässe in den Spielerzeilen statt als Ereignisse: Ein Pass steht
+in der Zeile des Passgebers, mit dem Zusatzmerkmal `DISTRIBUTION - TYPE: Pass`.
+Deshalb hat die Vorlage **FIFA-Ereignisse** keine PASS-Schaltfläche.
 
 ## Tastatursteuerung im Code Window
 

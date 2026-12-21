@@ -15,12 +15,12 @@ description: 'Filter FIFA rows and qualifiers, play clips from the matrix or a c
   choice. With one level only, the header shows **Category** and does not
   switch. Switching rows does not alter the annotation label or frame range.
   A project with an imported FIFA timeline shows [FIFA's filter](#fifa-rows)
-  there instead.
+  there instead, followed by a switch for your own rows.
 - **Ruler**: Frame number/time scale display
 - **Zoom**: Adjust the timeline zoom level
 - **Gap layer**: Displays gaps in tracking data (yellow markers)
 - **Overlap detection**: Optional blue bars above the time scale identify
-  overlapping annotations in the same or different rows.
+  overlapping annotations of one coder, in the same or different rows.
 - **Qualifier filter**: Shows only the annotations with the qualifiers you
   choose. See [Filter by qualifiers](#filter-by-qualifiers).
 - **Matrix**: Counts the qualifiers of each row in a window of its own and
@@ -49,12 +49,24 @@ list filters FIFA's rows:
   or **Both teams**. A row without a team code, such as a kick-off, shows for
   either team.
 
-Each project remembers the choice. The FIFA filter leaves your own annotations
-in category rows above FIFA's. FIFA's phases have a row each, in FIFA's
-order: the five with the ball (BUILD UP, PROGRESSION, FINAL THIRD, COUNTER
-ATTACK, ATTACKING TRANSITION), then the five without (PRESS, BLOCK, COUNTER
-PRESS, DEFENSIVE TRANSITION, RECOVERY). With both teams shown, a FIFA clip takes
-its team's colour, red for home and blue for away, as on the Pitch.
+Each project remembers the choice. A FIFA row holds one type for both teams,
+and its name leaves out the team code:
+
+- each phase has a row, in FIFA's order: the five with the ball (BUILD UP,
+  PROGRESSION, FINAL THIRD, COUNTER ATTACK, ATTACKING TRANSITION), then the
+  five without (PRESS, BLOCK, COUNTER PRESS, DEFENSIVE TRANSITION, RECOVERY);
+- each event type has a row, such as THROW IN;
+- each player has a row, named by shirt number and name, such as `10 Ana`: the
+  home team's players come first, by number, then the away team's.
+
+With both teams shown, a FIFA clip takes its team's colour, red for home and
+blue for away, as on the Pitch. Hover over a clip to see its team.
+
+Your own annotations stay in rows above FIFA's, by category. When they have
+subcategories, the list icon after the team list (**Group my annotations by
+subcategory**) groups them by subcategory instead; FIFA's rows stay as they
+are. Each project remembers this too, and the Matrix window has the same
+switch.
 
 ### Why one team's phases overlap
 
@@ -63,7 +75,9 @@ After losing the ball, a team is often in DEFENSIVE TRANSITION and COUNTER
 PRESS at once, and one phase can hand over to the next over a few seconds, for
 example from PROGRESSION to FINAL THIRD. FIFA also leaves two seconds before
 and after each phase, which the import takes off; the overlaps that remain are
-FIFA's coding and are kept as delivered. **Overlap detection** finds them.
+FIFA's coding and are kept as delivered. **Overlap detection** finds them: it
+compares one team's phases with each other, not with the other team's or with
+your own annotations.
 
 ## Filter by qualifiers
 
@@ -121,8 +135,12 @@ video is loaded and finish any tag change in progress.
 
 Open **Settings & Tools → Descriptive Stats**. The charts have their own
 filters. Choose one **Data source** and set the team and time range as
-needed. **Match events** and **FIFA timeline events** can describe the same
-play, so keep their counts separate.
+needed. The list groups the sources: **Timeline annotations** holds **My
+annotations**, **FIFA phases**, **FIFA events** and **FIFA players**, and
+**Bundle data** holds **Event data**. Only the sources the project has are
+listed. **Event data** and **FIFA events** can describe the same play, so keep
+their counts separate; see
+[FIFA events and event data](/DataballPro/tracking/importing/#fifa-events-and-event-data).
 
 - In **Sunburst Chart**, choose up to three levels. For example, set
   **Outcome → Player → Event type** and click a player's successful
@@ -161,31 +179,31 @@ continues without snapping. Start another drag to use the new paused frame.
 Horizontal scrolling is supported while dragging; changing zoom cancels the
 unsaved adjustment.
 
-## Change a label's tag
+## Change an annotation's tag
 
 Use **Change tag** to correct an existing annotation's Category, Subcategory and
 Label together, using the actual tags in the [Code Window](/DataballPro/annotation/code-window/).
-The swap icon appears after selecting a label. It is disabled for an unfinished
-label, in Edit mode, or when no usable tag is available.
+The swap icon appears after selecting an annotation. It is disabled for an
+unfinished annotation, in Edit mode, or when no usable tag is available.
 
-1. Select a completed timeline label in Code Window **Use** mode.
+1. Select a completed annotation on the timeline in Code Window **Use** mode.
 2. Click the swap icon left of the zoom controls. Hover or focus it
    to see **Change tag**. If needed, the Code Window opens in the workspace.
 3. Click a Code Window tag or press its shortcut. You can choose repeatedly;
-   the label previews the last choice with an unsaved indicator.
+   the annotation previews the last choice with an unsaved indicator.
 4. Click the same swap icon again or press **Enter** to save. Press **Esc** to cancel instead.
 
-The label keeps its ID, frame range, notes and clip. Its track changes after
-saving, with the selection retained. The saved change is one Undo step. Choosing
+The annotation keeps its ID, frame range, notes and clip. Its track changes
+after saving, with the selection retained. The saved change is one Undo step. Choosing
 the original tag, or saving without a choice, closes the mode without a change.
-While choosing, finish or cancel before selecting another label; dragging,
+While choosing, finish or cancel before selecting another annotation; dragging,
 resizing, deletion and annotation Undo are suspended. Entering layout Edit mode
 or closing Code Window cancels an unsaved choice. Recording resumes afterwards.
 The standalone Code Window supports the same clicks and shortcuts; if it shows
 **Connecting to the main window**, wait for connection or click **Retry**.
 
 If saving fails, the unsaved choice remains available. Follow the displayed
-message to retry, choose a tag again, or cancel and reselect the label. Text
+message to retry, choose a tag again, or cancel and reselect the annotation. Text
 fields, dialogs and the
 command palette keep their keyboard controls; use plain Enter outside these
 controls to save the replacement.
@@ -193,9 +211,12 @@ controls to save the replacement.
 ## Find overlapping annotations
 
 Enable **Overlap detection** with the layers icon between **Change tag** and the
-zoom controls; it appears once the project has at least one label. Blue bars at the top of the
-ruler show overlapping saved ranges across the filtered rows, including Attack and
-Defence. Changing Category/Subcategory grouping does not change the results.
+zoom controls; it appears once the project has at least one annotation. Blue
+bars at the top of the ruler show where saved annotations of one coder overlap,
+across the filtered rows, including Attack and Defence. Your annotations are
+not compared with FIFA's, and FIFA's are compared within one team; when two
+coders' overlaps fall at the same time, each has its own bar. Changing
+Category/Subcategory grouping does not change the results.
 Touching endpoints, point annotations and unfinished recordings do not count.
 While detection is on, a badge at the icon's top-right corner shows the number of
 overlap regions (`0` when none are found). Click the badge to jump to the next
@@ -212,8 +233,9 @@ update. Unsaved drag and tag previews do not change them. Detection is off by
 default and resets when another project is opened. It only highlights overlaps;
 it does not change annotations or prevent saving.
 
-For example, an Attack label from 12–26 seconds and a Defence label from
-23–37 seconds produce a blue bar from 23–26 seconds. The list shows each label's
-full path and current row. A tag replacement can move a label to another row,
+For example, an Attack annotation from 12–26 seconds and a Defence annotation
+from 23–37 seconds produce a blue bar from 23–26 seconds. The list shows each
+annotation's full path and current row. A tag replacement can move an
+annotation to another row,
 but the overlap interval stays the same because its frame range is unchanged.
 The bars flag simultaneous annotations for review; they do not declare them errors.

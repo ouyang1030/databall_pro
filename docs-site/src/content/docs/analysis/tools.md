@@ -52,7 +52,11 @@ figures on the clipboard.
 
 ## Descriptive Statistics
 
-Provides comprehensive visual summaries of match events:
+Summarises the timeline's annotations or the bundle's event data. Choose a
+**Data source**: **My annotations**, **FIFA phases**, **FIFA events** or **FIFA
+players** under **Timeline annotations**, or **Event data** under **Bundle
+data**. See
+[FIFA events and event data](/DataballPro/tracking/importing/#fifa-events-and-event-data).
 
 - **Sunburst Chart**: Visualizes the hierarchical distribution of your annotations (e.g., Category → Subcategory → Label) with interactive tooltips and proportion breakdowns.
 - **Sankey Diagram**: Traces chronological state transitions and event flows throughout the match to identify tactical patterns and sequential dependencies.
