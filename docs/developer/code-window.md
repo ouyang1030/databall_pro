@@ -36,56 +36,64 @@ project's data came from:
   `category + label`, and no annotation with a subcategory — the Timeline
   remains grouped by Category and its header names Category, with nothing to
   switch to;
-- when the project holds annotations of coder `FIFA` — a FIFA bundle's coded
-  timeline, whose row names carry their kind and team code — the header is a
-  filter of their rows instead (`useFifaRowFilter`, `FifaRowFilter`). A
-  segmented switch chooses the kind of row — phases (the default), events or
-  players, by the row name as the import classified it (`fifaRowKind`, in step
-  with `parsers/fifa_timeline.rs`); a kind without rows is disabled. A select
-  chooses the team: home and away by name, or both. A team code is home or
-  away by the active dataset's roster, matched to the player rows as the import
-  matches them (`fifaTeamSides`), and takes that team's name; a code the roster
-  does not place is listed as itself. A row without a team code (`KICK OFF`)
-  shows for either team. The choice is remembered for each project
-  (`uiStore.timelineFifaFilters`).
+- when the project holds FIFA annotations of the current import format — a
+  FIFA bundle's coded timeline, whose kind is its scheme version
+  (`fifaKindOf`: `FIFA-phase-v2`, `FIFA-event-v2`, `FIFA-player-v2`, coder
+  `FIFA`) — the header is a filter of their rows instead (`useFifaRowFilter`,
+  `FifaRowFilter`). A segmented switch chooses the kind of row: phases (the
+  default), events or players; a kind without rows is disabled.
 
   Other coders' annotations always show, in rows before FIFA's
   (`fifaTrackGroups`), grouped by Category, or by Subcategory once the switch
   after the team select is pressed (`timeline.grouping.ownBySubcategory`). The
   switch shows when the layout or other coders' annotations have
   subcategories — FIFA's phases do not count — and sets the same per-project
-  mode as the grouping header (`uiStore.timelineGroupingModes`);
-  `TimelineRows` of kind `fifa` carries that mode and whether it can switch.
+  mode as the grouping header (`uiStore.timelineGroupingModes`).
 
-  A FIFA row holds one type for both teams, named without the team code
-  (`fifaRowType`): a phase by its subcategory, in FIFA's order — the five with
-  the ball, then the five without; an event by its type (`AAA_THROW IN` and
-  `BBB_THROW IN` share `THROW IN`); a player as `<number> <name>`, keyed with
-  the team code so two teams' players never share a row — the home team's
-  first by shirt number, then the away team's, then codes the roster does not
-  place (the filter's `teams` order). While both teams show, a FIFA clip takes
-  its team's color, home red and away blue as on the Pitch (`fifaTeamColor`),
-  where the roster places its team code; its tooltip names the team as the
-  select does (`fifaTeamOf`, passed as `clipContext`), since the row no longer
-  does. A team's phases can overlap across rows as FIFA coded them (see
+  A FIFA row holds one type for both teams, read from the fields the import
+  wrote: a phase by its subcategory, in FIFA's order — the five with the ball,
+  then the five without; an event by its category, the type; a player by its
+  subcategory, keyed with the team so two teams' players never share a row —
+  the home team's first by shirt number, then the away team's. A team's phases
+  can overlap across rows as FIFA coded them (see
   [provider-bundles.md](./provider-bundles.md#fifa-coded-timelines)).
 
-Annotations coded with a FIFA template carry no team code, so the Timeline
-treats them as any other coder's: in a project of other data they follow the
-Category/Subcategory grouping of a three-level scheme.
+The team select (`TeamChoiceSelect`) chooses the team of every annotation that
+has one, FIFA's and yours alike: home and away by the active dataset's team
+names (`teamLabel`), or both. An annotation without a team (`KICK OFF`, or one
+of yours coded without a team) shows for either team. The select shows while
+any annotation of the project has a team: inside the FIFA filter, or beside
+the grouping header without FIFA rows. The kind and team are remembered for
+each project (`uiStore.timelineFifaFilters`); a team code remembered by an
+earlier version reads as both teams.
+
+While both teams show, a clip with a team takes its team's color, home red and
+away blue as on the Pitch (`teamColor`); one without keeps its tag's. A row may
+hold both teams' clips, so a clip's tooltip names its team first, as the select
+does (`clipContext`).
+
+FIFA annotations of the first import format (`FIFA-timeline-v1`, kind and team
+code in the row name) are not read for kind or team: they show as plain rows,
+grouped as other coders' are, and the header shows a hint to import the
+timeline again (`LegacyFifaHint`), which replaces them.
+
+Annotations coded with a FIFA template are yours, not FIFA's: they follow the
+Category/Subcategory grouping, and the team select by the team their button
+recorded or a team button set.
 
 Other rows are ordered by name, numbers within a name by value (`Player 2`
 before `Player 10`).
 
 Switching the grouping only moves existing clips between displayed rows. Clip labels, start/end frames, annotation records, and the Code Window
 layout are unchanged. In Category mode, a clip tooltip shows its subcategory
-and frame range; in Subcategory mode it shows its category and frame range. A
-FIFA clip with a team code shows its team in their place.
+and frame range; in Subcategory mode it shows its category and frame range,
+after the team of a clip that has one.
 The label remains visible inside the clip and is not repeated in the tooltip.
 
 The header's control is `TimelineRowControl`, fed a `TimelineRows` value
-(`timelineRowsOf`): the FIFA row filter, or the grouping and whether it can
-switch. The Matrix window shows the same control (below).
+(`timelineRowsOf`): the FIFA row filter, the team choice and the old-format
+hint (`TimelineFilterView`), with the grouping and whether it can switch. The
+Matrix window shows the same control (below).
 
 ### Qualifier filter
 
@@ -327,18 +335,54 @@ Enter, either a single undo step across the selection. The layout save checks
 each link as code text (`validate_tag_text`); a layout without links shows
 everything, as before.
 
+## Teams
+
+An annotation's team is its side, `home`, `away` or none (`Annotation.team`,
+see [tracking-data.md](./tracking-data.md#an-annotations-team-is-three-state-too)).
+Three things set it, and the Timeline, the statistics, the analysis dialogs and
+the exports read it.
+
+- **A tag button's team.** A tag button may fix a team (`CodeButton.team`,
+  the properties panel's Team row): every annotation it records has that team,
+  and the button carries a dot of the team's color. Without one it records no
+  team. Replacing an annotation's tag with a button that fixes a team gives it
+  that team; a button without one keeps the annotation's
+  (`annotationRetagStore`'s `draftTeam`).
+- **Team buttons.** A team button (`buttonType: "team"`, `team` its side) sets
+  a team instead of recording: **Add Team Buttons** adds a Home and an Away
+  one (`handleAddTeamButtons`). `triggerButton` sends it to
+  `triggerTeamButton`, which works as a qualifier button does: the same queue
+  and target, the same [links](#linked-codes), no-op in Edit mode and during a
+  retag session. A press gives the target the button's team, or clears it
+  when the target has that team already (`toggledTeam`). The main window keeps
+  the target's team in `codeWindowStore.targetTeam` and sends it in the
+  snapshot, so both windows light the button of the target's team. Its
+  `category` is unused, and `codeButtonTag` returns null for it.
+- **The details panel.** `TeamSelect` sets the selected annotation's team,
+  none included.
+
+Each change goes through `annotationStore.setTeam` and the
+`set_annotation_team` command, which writes only while the stored team is
+still the one expected, and is one undo step. The interface names a side by
+the active dataset's team name, `Home (Ajax)`, or plainly Home and Away
+without one (`teamLabel`); the layout and the annotations hold only the side.
+
 ## Imported FIFA annotations
 
-Annotations of coder `FIFA` (scheme `FIFA-timeline-v1`) come from a FIFA
-bundle's coded timeline, imported with the bundle from the Pitch panel
-([provider-bundles.md](./provider-bundles.md#fifa-coded-timelines)). Their
-label is the timeline's row name — the category too, except that a phase's
-category is `In Possession` or `Out of Possession` and its subcategory the
-phase — and FIFA's labels and attributes are their qualifiers. The FIFA row filter reads the label. The Timeline shows them by kind of row (see
+Annotations of coder `FIFA` come from a FIFA bundle's coded timeline,
+imported with the bundle from the Pitch panel
+([provider-bundles.md](./provider-bundles.md#fifa-coded-timelines)). They
+have the shape a FIFA template's button records — the same category,
+subcategory and label — with their row's side as their team and their kind as
+their scheme (`FIFA-phase-v2`, `FIFA-event-v2`, `FIFA-player-v2`;
+`fifaKindOf`). FIFA's labels and attributes are their qualifiers. So a
+template's links and tag replacement treat an imported annotation as one its
+buttons recorded. The Timeline shows them by kind of row (see
 [Timeline hierarchy consumption](#timeline-hierarchy-consumption)). Importing
-the bundle again replaces them;
-annotations of other coders stay. Exports and the reliability tools read every
-annotation of the project, whatever its coder.
+the bundle again replaces them, those of the first format
+(`FIFA-timeline-v1`) included; annotations of other coders stay. Exports and
+the reliability tools read every annotation of the project, whatever its
+coder.
 
 ## Button Positioning
 
@@ -364,19 +408,21 @@ players with tracking samples (`loadActiveProviderAnalysisData`,
 as a delivery's coded timelines give them (`FIFA_QUALIFIERS` in
 `fifaBuiltins.ts`), the same on every machine:
 
-- **FIFA phases**: the ten phases in two columns, `In Possession` and `Out of
-Possession`, each beside the qualifier groups FIFA gave it (a group goes
-  with the phase it occurs on most); a phase button records the possession as
-  category and the phase as subcategory and label, as the import files them;
+- **FIFA phases**: the ten phases in two columns, `In Possession` and
+  `Out of Possession`, each beside the qualifier groups FIFA gave it (a group
+  goes with the phase it occurs on most); a phase button records the
+  possession as category and the phase as subcategory, with an empty label as
+  the subcategory repeats it (`codeButtonTag`), as the import files them.
+  Below the taller column, a Team header and a Home and an Away team button;
 - **FIFA events**: each event type once: the fourteen FIFA's timelines name
-  (`FIFA_EVENT_TYPES` in `fifaBuiltins.ts`), and any other event row of the
+  (`FIFA_EVENT_TYPES` in `fifaBuiltins.ts`), and any other event type of the
   project's FIFA annotations. An event button records its name as category
-  and label;
+  and label. A Team header and a Home and an Away team button follow them;
 - **FIFA players**: the match's players who appeared, each team's by shirt
-  number under the team's name; a player button records the team as category
-  and the number and name as subcategory. Without a dataset, `home1` …
-  `home12` and `away1` … `away12`, which record their own name as category
-  and label.
+  number under the team's name; a player button records the team's name as
+  category, the number and name as subcategory, and the team's side as its
+  team. Without a dataset, `home1` … `home12` and `away1` … `away12`, which
+  record their own name as category and label, and their side.
 
 Below them are qualifier buttons for the qualifiers FIFA gave that kind of
 row, one header per group; for players only the labels' groups, recognised
@@ -386,7 +432,7 @@ two hundred buttons. Groups and their headers carry [linked codes](#linked-codes
 
 - **Events**: each event type's groups — the project's FIFA annotations of the
   type, or else `FIFA_QUALIFIERS.event`, FIFA's per event type — are linked to
-  the type and to its FIFA rows in the project (`AAA_GOAL`); a group of two
+  the type, which an imported FIFA event's category also is; a group of two
   event types has buttons of its own for each. All event types share one area
   below the event buttons, a column of groups at eight values a row, so only
   the target's show. The groups naming a player (`FIFA_PLAYER_GROUPS`:
@@ -399,8 +445,8 @@ two hundred buttons. Groups and their headers carry [linked codes](#linked-codes
   the FIFA annotations give, or are left out.
 - **Players**: with the goalkeepers known, the keepers' label groups
   (`FIFA_GOALKEEPER_GROUPS`, the groups only keepers' rows hold) are linked to
-  the keepers' buttons (`1 Name`) and their FIFA rows, and laid out below the
-  others, which always show. Without them, all groups always show. A generated template's `version` is `fifa-<kind>`
+  the keepers' buttons (`1 Name`), the subcategory an imported keeper's
+  annotation shares, and laid out below the others, which always show. Without them, all groups always show. A generated template's `version` is `fifa-<kind>`
   (`isFifaLayout`). Before the first FIFA template replaces a layout of the
   user's own, `save_code_window_backup` keeps that layout in
   `code-window.backup.json`; switching between FIFA templates keeps it, and
@@ -429,11 +475,11 @@ is selected; an ineligible selected label leaves the action disabled with a
 reason. The overlap toggle is a sibling rendered immediately after it, before
 the zoom controls, and is hidden while the project has no annotations.
 
-Overlap detection reads committed annotations passing the FIFA and qualifier
-filters across all rows, and compares them within one source
-(`detectSourceOverlaps`): one coder, and for coder `FIFA` one team code
-(`overlapSource`). Two coders, or two teams, coding the same moment is not an
-overlap to review. Each range carries its source, which also keys its marker,
+Overlap detection reads committed annotations passing the FIFA, team and
+qualifier filters across all rows, and compares them within one source
+(`detectSourceOverlaps`): one coder and one team (`overlapSource`), an
+annotation without a team its coder's own source. Two coders, or two teams,
+coding the same moment is not an overlap to review. Each range carries its source, which also keys its marker,
 and lists participants of that source only; the list names each one's row as
 the Timeline shows it (`rowOf`). Retagging changes
 the participant paths and row reveal targets after saving, but cannot create or

@@ -217,6 +217,13 @@ NULL, as older rows hold, reads as none. v23 turned every string of the
 never-used `tags` column (v6) into a qualifier without group; `tags` stays in
 the table and is no longer read or written.
 
+`annotations.team` (v24) is the team an annotation belongs to, as its side:
+`home`, `away`, or NULL for none; a `CHECK` refuses anything else. Older rows
+read as none. Which club a side is comes from the active tracking dataset's
+team names, so the column never holds a name. `set_annotation_team` changes it
+alone, on the terms of `set_annotation_qualifiers`: it writes only while the
+stored team is still the one the caller expects.
+
 ### DuckDB schema changes
 
 `init_schema` in `src-tauri/src/db/duckdb.rs` does three things on every open,

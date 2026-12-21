@@ -33,6 +33,7 @@ Merges tracking data and annotation data into a single file. Each row represents
 | {Player}\_X, {Player}\_Y            | Player coordinates                                |
 | {Attribute}                         | Custom attributes                                 |
 | Category, Subcategory, Label, Notes | Annotations active at this frame                  |
+| Team                                | Their teams: `home`, `away`, or empty             |
 | Qualifier\_{Group}, Qualifier       | Their qualifiers (see below)                      |
 
 **Annotation matching logic:**
@@ -47,6 +48,11 @@ group name, then `Qualifier` for qualifiers without a group. A project without
 qualifiers has none. Like the other annotation columns, a cell holds one part
 per annotation active on the frame, separated by `; `; each part lists that
 annotation's qualifiers of the group, separated by `|`.
+
+The **Team** column (`Annotation_Team`) follows Notes, in this export and in
+Annotations Only. Each annotation's part is `home`, `away`, or empty when it
+has no team; which club is home comes from the tracking data. For example, a
+frame with a home team's annotation and one without a team reads `home; `.
 
 If some annotations lie outside the time covered by the tracking data, they
 cannot be attached to any row. The export still completes and tells you how

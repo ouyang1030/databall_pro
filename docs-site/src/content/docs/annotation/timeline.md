@@ -1,6 +1,6 @@
 ---
 title: 'The Timeline'
-description: 'Filter FIFA rows and qualifiers, play clips from the matrix or a chart, edit tags and check overlaps.'
+description: 'Filter FIFA rows, teams and qualifiers, play clips from the matrix or a chart, edit tags and check overlaps.'
 ---
 
 ## Timeline Features
@@ -16,6 +16,8 @@ description: 'Filter FIFA rows and qualifiers, play clips from the matrix or a c
   switch. Switching rows does not alter the annotation label or frame range.
   A project with an imported FIFA timeline shows [FIFA's filter](#fifa-rows)
   there instead, followed by a switch for your own rows.
+- **Team**: When annotations have a team, a list next to the header shows one
+  team's annotations or both. See [Teams](#teams).
 - **Ruler**: Frame number/time scale display
 - **Zoom**: Adjust the timeline zoom level
 - **Gap layer**: Displays gaps in tracking data (yellow markers)
@@ -45,12 +47,9 @@ list filters FIFA's rows:
 
 - **Phases**, **Events** or **Players** shows one kind of FIFA row at a time. A
   kind without rows is greyed out.
-- The team list shows one team's rows, by the team names of the tracking data,
-  or **Both teams**. A row without a team code, such as a kick-off, shows for
-  either team.
+- The team list shows one team's annotations or both; see [Teams](#teams).
 
-Each project remembers the choice. A FIFA row holds one type for both teams,
-and its name leaves out the team code:
+Each project remembers the choice. A FIFA row holds one type for both teams:
 
 - each phase has a row, in FIFA's order: the five with the ball (BUILD UP,
   PROGRESSION, FINAL THIRD, COUNTER ATTACK, ATTACKING TRANSITION), then the
@@ -58,9 +57,6 @@ and its name leaves out the team code:
 - each event type has a row, such as THROW IN;
 - each player has a row, named by shirt number and name, such as `10 Ana`: the
   home team's players come first, by number, then the away team's.
-
-With both teams shown, a FIFA clip takes its team's colour, red for home and
-blue for away, as on the Pitch. Hover over a clip to see its team.
 
 Your own annotations stay in rows above FIFA's, by category. When they have
 subcategories, the list icon after the team list (**Group my annotations by
@@ -79,10 +75,40 @@ FIFA's coding and are kept as delivered. **Overlap detection** finds them: it
 compares one team's phases with each other, not with the other team's or with
 your own annotations.
 
+### FIFA annotations in the old format
+
+FIFA annotations imported by an earlier version of Databallpro keep their team
+code in the row name, such as `AAA_BUILD UP`. They show as ordinary rows, and an amber **i**
+next to the header says so. Import the tracking data with the FIFA timeline
+again: the new import replaces them, and they show by kind and team.
+
+## Teams
+
+An annotation can belong to the home team, the away team, or neither. FIFA's
+annotations get their team when you import them. Your own get one from a Code
+Window button that records a team, from a team button, or in the Details Panel;
+see [Teams in the Code Window](/DataballPro/annotation/code-window/#teams).
+
+When an annotation of the project has a team, the timeline header has a
+**Team** list:
+
+- choose a team to see its annotations, named by the team names of the
+  tracking data, such as **Home (Ajax)**, or choose **Both teams**;
+- an annotation without a team, such as FIFA's kick-off or one of yours
+  recorded without a team, shows for either team.
+
+With FIFA rows the list is part of FIFA's filter; without them it sits next to
+the grouping header. Each project remembers the choice.
+
+With both teams shown, a clip with a team takes its team's colour, red for
+home and blue for away, as on the Pitch; a clip without one keeps its tag's
+colour. One row can hold both teams' clips, so hover over a clip to see its
+team.
+
 ## Filter by qualifiers
 
 Choose **Filter by qualifiers** in the timeline toolbar. If you have FIFA
-rows, choose the row type and team first. The menu lists qualifiers on the
+rows or teams, choose the row type and team first. The menu lists qualifiers on the
 remaining annotations, in the order of the Code Window's qualifier buttons.
 You can search for a value or select **(None)** to find annotations with no
 value in that group. While the filter is on, a badge on its icon shows how
@@ -214,8 +240,9 @@ Enable **Overlap detection** with the layers icon between **Change tag** and the
 zoom controls; it appears once the project has at least one annotation. Blue
 bars at the top of the ruler show where saved annotations of one coder overlap,
 across the filtered rows, including Attack and Defence. Your annotations are
-not compared with FIFA's, and FIFA's are compared within one team; when two
-coders' overlaps fall at the same time, each has its own bar. Changing
+not compared with FIFA's, and one team's annotations are not compared with the
+other team's; when two coders' overlaps fall at the same time, each has its
+own bar. Changing
 Category/Subcategory grouping does not change the results.
 Touching endpoints, point annotations and unfinished recordings do not count.
 While detection is on, a badge at the icon's top-right corner shows the number of

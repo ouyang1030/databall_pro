@@ -39,6 +39,8 @@ Used to create and configure button layouts:
 - **Add button**: Click `Add` in the toolbar to create a new button
 - **Add qualifier**: Click `Add Qualifier` to create a
   [qualifier button](#qualifier-buttons)
+- **Add team buttons**: Click `Add Team Buttons` for a Home and an Away
+  [team button](#teams)
 - **Load template**: Click `Template` to replace the layout with a ready-made one:
   - **Tactical Phases Layout**: a three-level football layout, from core phase
     to subphase to formation (e.g. Build up, Progression, Counterpressing, Low
@@ -52,12 +54,15 @@ Used to create and configure button layouts:
     scheme with its qualifiers. See [FIFA templates](#fifa-templates).
 - **Edit button properties**: Select a button to modify in the properties panel:
   - **Button Type**: **Tag** records an annotation, **Text Header** is a
-    heading, **Qualifier** adds a qualifier to an annotation
+    heading, **Qualifier** adds a qualifier to an annotation, **Team** gives an
+    annotation a team
   - **Label**: Display text (also the annotation `label`)
   - **Category**: Classification (maps to annotation `category`, e.g., "Attack", "Defense")
   - **Subcategory**: Sub-classification (optional)
   - **Color**: Button color
   - **Shortcut**: Keyboard shortcut (single letter or number)
+  - **Team**: The team a tag button's annotations belong to (optional), or the
+    team a team button gives. See [Teams](#teams)
   - **Size & Position**: Button dimensions and position (percentage-based, resolution-independent)
 - **Delete/Duplicate buttons**
 - **Drag to move buttons**, or select them and use the arrow keys to nudge
@@ -149,6 +154,37 @@ For example, link the `GOALSCORER` buttons and their header to `GOAL`: they
 appear while you record or select a goal, and leave the space to other groups
 the rest of the time.
 
+## Teams
+
+An annotation can belong to the home team, the away team or neither. Which
+club is home comes from the project's tracking data: buttons and lists name a
+team by it, such as **Home (Ajax)**, or plainly Home and Away without tracking
+data. There are three ways to give an annotation a team:
+
+- **A tag button that records a team.** Select a tag button in Edit mode and
+  choose **Home** or **Away** under **Team**. Every annotation it records then
+  belongs to that team, and the button shows a dot of the team's colour, red
+  for home and blue for away. Choose **None** to record without a team.
+- **Team buttons.** Click **Add Team Buttons** in Edit mode for a Home and an
+  Away button. In Use mode, a team button gives its team to the annotation a
+  qualifier button would act on: the one being recorded, else the one selected
+  on the timeline, else the one you last recorded. Press it again to take the
+  team off. The button is highlighted while that annotation has its team.
+  Like qualifier buttons, team buttons never start or end a recording, can
+  [show only for some codes](#show-qualifiers-only-for-some-codes), and do
+  nothing in Edit mode or while you change a tag.
+- **The Details Panel.** Select an annotation and choose its team under
+  **Team**, or **None**.
+
+Every change can be undone. When you
+[change an annotation's tag](#change-an-existing-annotations-tag) to a button
+that records a team, the annotation takes that team; a button without one
+keeps the annotation's team.
+
+On the timeline, the **Team** list shows one team's annotations or both; see
+[Teams on the Timeline](/DataballPro/annotation/timeline/#teams). Exports
+write the team in the `Annotation_Team` column.
+
 ## FIFA templates
 
 **Template** offers three templates of FIFA's coding scheme in every project.
@@ -158,14 +194,16 @@ the same menu brings it back.
 - **FIFA phases**: the ten phases in two columns, In Possession and Out of
   Possession, each beside its qualifiers. A phase button records the
   possession as category and the phase as subcategory, as an imported FIFA
-  timeline does.
-- **FIFA events**: FIFA's event types, such as THROW IN, CORNER or GOAL. Each
-  event's qualifiers show only for it: record or select a goal to see
-  `GOALSCORER` and the other groups of a goal.
+  timeline does. Below them, a Home and an Away [team button](#teams) give a
+  phase its team.
+- **FIFA events**: FIFA's event types, such as THROW IN, CORNER or GOAL,
+  followed by a Home and an Away team button. Each event's qualifiers show
+  only for it: record or select a goal to see `GOALSCORER` and the other
+  groups of a goal.
 - **FIFA players**: the match's players who appeared, by shirt number under
-  their team's name. A player button records the team as category and the
-  number and name as subcategory. The goalkeepers' qualifier groups show only
-  for the goalkeepers.
+  their team's name. A player button records the team's name as category, the
+  number and name as subcategory, and the team. The goalkeepers' qualifier
+  groups show only for the goalkeepers.
 
 The players come from the project's tracking data: everyone with tracking
 samples played. The event groups that name a player, such as `GOALSCORER`,
@@ -176,8 +214,11 @@ groups naming a player are left out.
 When the project holds an imported
 [FIFA timeline](/DataballPro/tracking/importing/), the templates take their
 events and qualifiers from it, keeping FIFA's spelling of player names;
-otherwise they use FIFA's own scheme. A loaded template is a copy of the
-layout: load it again after importing another timeline or other tracking data.
+otherwise they use FIFA's own scheme. An imported FIFA annotation has the
+category, subcategory, label and team its template button records, so the
+qualifier buttons and **Change tag** treat it as one you recorded. A loaded
+template is a copy of the layout: load it again after importing another
+timeline or other tracking data.
 
 FIFA codes passes on the player rows rather than as events: a pass is a moment
 on the passer's row with the qualifier `DISTRIBUTION - TYPE: Pass`. That is

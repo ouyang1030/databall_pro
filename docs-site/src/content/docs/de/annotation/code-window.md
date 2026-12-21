@@ -42,17 +42,21 @@ Dient zum Erstellen und Konfigurieren von Schaltflächenlayouts:
 - **Schaltfläche hinzufügen**: Klicke in der Symbolleiste auf `Add`, um eine neue Schaltfläche zu erstellen
 - **Zusatzmerkmal hinzufügen**: Klicke auf **Zusatzmerkmal hinzufügen**, siehe
   „Zusatzmerkmal-Schaltflächen“ unten
+- **Team-Schaltflächen hinzufügen**: Klicke auf **Team-Schaltflächen
+  hinzufügen** für eine Heim- und eine Auswärts-Schaltfläche, siehe „Teams“
+  unten
 - **Vorlage laden**: Klicke auf **Vorlage**, um das Layout durch ein fertiges zu ersetzen:
   - **Taktische Phasen-Layout**: ein dreistufiges Fußball-Layout von der Kernphase über die Unterphase bis zur Formation (z. B. Build up, Progression, Counterpressing, Low Block, Mid Block, High Block).
   - **Ereignisvorlage**: allgemeine Spielereignisse (z. B. Short Pass, Dribble, Tackle, Corner Kick) mit vordefinierten Tastenkürzeln, jedes einer Phase als Kategorie und Unterkategorie zugeordnet. Der Ballbesitz ist wie bei der FIFA geschrieben: In Possession und Out of Possession. Annotationen aus einer früheren Version behalten die Schreibweise In-Possession, in einer eigenen Zeile.
   - **FIFA-Phasen**, **FIFA-Ereignisse** und **FIFA-Spieler**: das Kodierschema der FIFA mit seinen Zusatzmerkmalen, siehe „FIFA-Vorlagen“ unten.
 - **Schaltflächeneigenschaften bearbeiten**: Wähle eine Schaltfläche aus, um sie im Eigenschaftenbereich zu bearbeiten:
-  - **Schaltflächentyp**: **Tag** zeichnet eine Annotation auf, **Textüberschrift** ist eine Überschrift, **Zusatzmerkmal** fügt einer Annotation ein Zusatzmerkmal hinzu
+  - **Schaltflächentyp**: **Tag** zeichnet eine Annotation auf, **Textüberschrift** ist eine Überschrift, **Zusatzmerkmal** fügt einer Annotation ein Zusatzmerkmal hinzu, **Team** gibt einer Annotation ein Team
   - **Label**: Anzeigetext (entspricht auch dem `label` der Annotation)
   - **Category**: Klassifikation (entspricht der `category` der Annotation, z. B. „Attack“, „Defense“)
   - **Subcategory**: Unterklassifikation (optional)
   - **Color**: Schaltflächenfarbe
   - **Shortcut**: Tastenkürzel (einzelner Buchstabe oder Ziffer)
+  - **Team**: Das Team, zu dem die Annotationen einer Tag-Schaltfläche gehören (optional), oder das Team, das eine Team-Schaltfläche vergibt; siehe „Teams“ unten
   - **Size & Position**: Größe und Position der Schaltfläche (prozentual, auflösungsunabhängig)
 - **Schaltflächen löschen/duplizieren**
 - **Schaltflächen per Drag & Drop verschieben** oder auswählen und mit den
@@ -151,6 +155,42 @@ Verknüpfe zum Beispiel die `GOALSCORER`-Schaltflächen und ihre Überschrift mi
 `GOAL`: Sie erscheinen, während du ein Tor aufzeichnest oder auswählst, und
 überlassen den Platz sonst anderen Gruppen.
 
+## Teams
+
+Eine Annotation kann zum Heimteam, zum Auswärtsteam oder zu keinem Team
+gehören. Welcher Verein Heim ist, bestimmen die Tracking-Daten des Projekts:
+Schaltflächen und Listen nennen ein Team nach ihnen, etwa **Heim (Ajax)**, ohne
+Tracking-Daten einfach Heim und Auswärts. Es gibt drei Wege, einer Annotation
+ein Team zu geben:
+
+- **Eine Tag-Schaltfläche, die ein Team aufzeichnet.** Wähle im
+  Bearbeitungsmodus eine Tag-Schaltfläche aus und wähle unter **Team** die
+  Option **Heim** oder **Auswärts**. Jede Annotation, die sie aufzeichnet,
+  gehört dann zu diesem Team, und die Schaltfläche zeigt einen Punkt in der
+  Farbe des Teams, Rot für Heim und Blau für Auswärts. **Kein Team** zeichnet
+  ohne Team auf.
+- **Team-Schaltflächen.** Klicke im Bearbeitungsmodus auf
+  **Team-Schaltflächen hinzufügen** für eine Heim- und eine
+  Auswärts-Schaltfläche. Im Verwendungsmodus gibt eine Team-Schaltfläche ihr
+  Team der Annotation, auf die eine Zusatzmerkmal-Schaltfläche wirken würde:
+  der gerade aufgezeichneten, sonst der in der Zeitleiste ausgewählten, sonst
+  der zuletzt aufgezeichneten. Ein weiterer Druck entfernt das Team wieder. Die
+  Schaltfläche ist hervorgehoben, solange diese Annotation ihr Team hat. Wie
+  Zusatzmerkmal-Schaltflächen starten oder beenden Team-Schaltflächen nie eine
+  Aufzeichnung, können nur bei bestimmten Codes erscheinen und wirken weder im
+  Bearbeitungsmodus noch während einer Tag-Änderung.
+- **Der Detailbereich.** Wähle eine Annotation aus und unter **Team** ihr Team
+  oder **Kein Team**.
+
+Jede Änderung lässt sich rückgängig machen. Änderst du den Tag einer Annotation
+auf eine Schaltfläche, die ein Team aufzeichnet, übernimmt die Annotation dieses
+Team; eine Schaltfläche ohne Team lässt das Team der Annotation unverändert.
+
+In der Zeitleiste zeigt die **Team**-Liste die Annotationen eines Teams oder
+beider; siehe „Teams“ im
+[Zeitleisten-Leitfaden](/DataballPro/de/annotation/timeline/). Exporte
+schreiben das Team in die Spalte `Annotation_Team`.
+
 ## FIFA-Vorlagen
 
 **Vorlage** bietet in jedem Projekt drei Vorlagen des FIFA-Kodierschemas.
@@ -160,14 +200,16 @@ wiederherstellen** im selben Menü holt es zurück.
 - **FIFA-Phasen**: die zehn Phasen in zwei Spalten, In Possession und Out of
   Possession, jede neben ihren Zusatzmerkmalen. Eine Phasen-Schaltfläche
   zeichnet den Ballbesitz als Kategorie und die Phase als Unterkategorie auf,
-  wie eine importierte FIFA-Zeitleiste.
+  wie eine importierte FIFA-Zeitleiste. Darunter geben eine Heim- und eine
+  Auswärts-Schaltfläche einer Phase ihr Team.
 - **FIFA-Ereignisse**: die Ereignisarten der FIFA, etwa THROW IN, CORNER oder
-  GOAL. Die Zusatzmerkmale eines Ereignisses erscheinen nur bei ihm: Zeichne ein
-  Tor auf oder wähle eines aus, um `GOALSCORER` und die anderen Gruppen eines
-  Tores zu sehen.
+  GOAL, gefolgt von einer Heim- und einer Auswärts-Schaltfläche. Die
+  Zusatzmerkmale eines Ereignisses erscheinen nur bei ihm: Zeichne ein Tor auf
+  oder wähle eines aus, um `GOALSCORER` und die anderen Gruppen eines Tores zu
+  sehen.
 - **FIFA-Spieler**: die eingesetzten Spieler des Spiels, nach Rückennummer unter
-  dem Namen ihres Teams. Eine Spieler-Schaltfläche zeichnet das Team als
-  Kategorie und Nummer und Namen als Unterkategorie auf. Die
+  dem Namen ihres Teams. Eine Spieler-Schaltfläche zeichnet den Teamnamen als
+  Kategorie, Nummer und Namen als Unterkategorie und das Team auf. Die
   Zusatzmerkmal-Gruppen der Torhüter erscheinen nur bei den Torhütern.
 
 Die Spieler stammen aus den Tracking-Daten des Projekts: Wer Tracking-Daten hat,
@@ -179,9 +221,12 @@ Ereignisgruppen, die einen Spieler nennen, fehlen.
 Enthält das Projekt eine importierte
 [FIFA-Zeitleiste](/DataballPro/de/tracking/importing/), nehmen die Vorlagen
 ihre Ereignisse und Zusatzmerkmale aus ihr und behalten die FIFA-Schreibweise
-der Spielernamen; sonst verwenden sie das Schema der FIFA selbst. Eine geladene
-Vorlage ist eine Kopie des Layouts: Lade sie nach dem Import einer anderen
-Zeitleiste oder anderer Tracking-Daten erneut.
+der Spielernamen; sonst verwenden sie das Schema der FIFA selbst. Eine
+importierte FIFA-Annotation hat dieselbe Kategorie, Unterkategorie, dasselbe
+Label und Team, die ihre Vorlagen-Schaltfläche aufzeichnet; die
+Zusatzmerkmal-Schaltflächen und **Tag ändern** behandeln sie also wie eine
+eigene. Eine geladene Vorlage ist eine Kopie des Layouts: Lade sie nach dem
+Import einer anderen Zeitleiste oder anderer Tracking-Daten erneut.
 
 Die FIFA erfasst Pässe in den Spielerzeilen statt als Ereignisse: Ein Pass steht
 in der Zeile des Passgebers, mit dem Zusatzmerkmal `DISTRIBUTION - TYPE: Pass`.

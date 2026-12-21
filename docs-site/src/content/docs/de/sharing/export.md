@@ -30,6 +30,7 @@ Führt Tracking-Daten und Annotationsdaten in einer einzigen Datei zusammen. Jed
 | {Player}\_X, {Player}\_Y            | Spielerkoordinaten                                                |
 | {Attribute}                         | Benutzerdefinierte Attribute                                      |
 | Category, Subcategory, Label, Notes | Für dieses Bild aktive Annotationen                               |
+| Team                                | Ihre Teams: `home`, `away` oder leer                              |
 | Qualifier\_{Gruppe}, Qualifier      | Ihre Zusatzmerkmale (siehe unten)                                 |
 
 **Zusatzmerkmal-Spalten** stehen am Ende, hier und bei „Nur Annotationen“: eine
@@ -39,6 +40,12 @@ Zusatzmerkmale hat keine solchen Spalten. Wie bei den anderen Annotationsspalten
 enthält eine Zelle je auf dem Bild aktiver Annotation einen Teil, getrennt durch
 `; `; jeder Teil listet die Zusatzmerkmale dieser Annotation in der Gruppe,
 getrennt durch `|`.
+
+Die **Team-Spalte** (`Annotation_Team`) folgt auf Notes, hier und bei „Nur
+Annotationen“. Der Teil jeder Annotation ist `home`, `away` oder leer, wenn sie
+kein Team hat; welcher Verein Heim ist, bestimmen die Tracking-Daten. Ein Bild
+mit einer Annotation des Heimteams und einer ohne Team ergibt zum Beispiel
+`home; `.
 
 **Logik der Annotationszuordnung:**
 

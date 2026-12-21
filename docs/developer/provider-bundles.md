@@ -276,32 +276,51 @@ A FIFA delivery's events folder can also hold the Sportscode-style timelines
 FIFA coded the match video with, a full and a lite export that differ only in
 how many label attributes they keep. While it looks for the three FIFA files,
 the detection lists each timeline in `ProviderBundlePreflight.timelines`: its
-path, size, rows, clips, attributes, team codes, and how many annotations each
-kind of row of each team would become. A timeline is not part of the dataset:
-it is not in `files`, not archived and not hashed, so it changes neither the
-manifest nor the reuse of an archive. Only a FIFA bundle lists timelines.
+path, size, rows, clips, attributes, team codes with the side each one takes,
+and how many annotations each kind of row of each team would become. A
+timeline is not part of the dataset: it is not in `files`, not archived and not
+hashed, so it changes neither the manifest nor the reuse of an archive. Only a
+FIFA bundle lists timelines.
 
 The import dialog shows `FifaTimelineSelection` when there are any: the
 timeline (the one with the most attributes; none while the project's video
-synchronization offset is 0), the kinds of row and the team codes. When the
-provider import ends imported or unchanged, `annotationStore.importFifaTimeline`
-calls `import_fifa_timeline`; when it fails, no timeline is imported. The
+synchronization offset is 0), the kinds of row and the team codes, each with
+its side. When the provider import ends imported or unchanged,
+`annotationStore.importFifaTimeline` calls `import_fifa_timeline`; when it
+fails, no timeline is imported. The
 import is one undo step: undo and redo swap the created and the replaced
 annotations through `replace_annotations`, one transaction each way.
 
 `parsers/fifa_timeline.rs` holds the format and the placement as pure
 functions; `commands/fifa_timeline.rs` reads the inputs and writes.
 
+- **Sides.** Each team code is home or away. The detection decides it from
+  the bundle's metadata (`with_sides`, `code_sides`): the side of the team
+  most of the code's player rows match by shirt number and a name word, else
+  that of a team whose id or name is the code. The dialog shows each code's
+  side by the team's name, and the user can change it; two codes cannot take
+  the same side, and a chosen code without a side keeps the import disabled
+  (`undecidedTeams`). `FifaTimelineOptions.teams` carries each chosen code with
+  its side. The team names edited in the dialog are applied before the
+  metadata is parsed, so a player row's category is the name the user sees.
 - **Rows.** `<team>_<phase>` with one of the ten phases is a phase row,
   `<team>_<number> <name>` a player row, anything else an event row; a name
   without `_` (`KICK OFF`) has no team code and follows the event rows. A row
-  becomes annotations labelled with its name. A phase row's category is `In
-Possession` for the phases with the ball (BUILD UP, PROGRESSION, FINAL
-  THIRD, COUNTER ATTACK, ATTACKING TRANSITION) and `Out of Possession` for
-  those without it (PRESS, BLOCK, COUNTER PRESS, DEFENSIVE TRANSITION,
-  RECOVERY), from the row's team's side,
-  and its subcategory the phase; any other row's category is its name, without
-  a subcategory. A name with `;` refuses the import.
+  becomes annotations in the shape of the FIFA template's buttons, with the
+  row's side as their `team` (`row_tag`):
+  - a phase: category `In Possession` for the phases with the ball (BUILD UP,
+    PROGRESSION, FINAL THIRD, COUNTER ATTACK, ATTACKING TRANSITION) and
+    `Out of Possession` for those without it (PRESS, BLOCK, COUNTER PRESS,
+    DEFENSIVE TRANSITION, RECOVERY), from the row's team's side, subcategory
+    the phase, and an empty label;
+  - a player: category the team's name in the dataset (else the code),
+    subcategory the player as the roster spells them, `<number> <name>` (else
+    as FIFA does), and an empty label;
+  - an event: category and label the type, the name without the team code, and
+    no team for a name without one.
+
+  A name with `;` refuses the import.
+
 - **Labels.** Each label is a qualifier `category: name`, each of its
   attributes one more (`2.0` is written `2`); a `;` or `|` becomes `/` and is
   counted.
@@ -339,11 +358,15 @@ Possession` for the phases with the ball (BUILD UP, PROGRESSION, FINAL
   (`sync.fifaReminder`, from `trackingStore.saveSyncParams`, which the Save,
   Reset and align buttons all go through).
 
-- **Coder.** Annotations carry the coder `FIFA` and the scheme
-  `FIFA-timeline-v1`; one transaction replaces the project's earlier `FIFA`
-  annotations and leaves every other coder's alone.
+- **Coder.** Annotations carry the coder `FIFA` and, as their kind, the
+  scheme `FIFA-phase-v2`, `FIFA-event-v2` or `FIFA-player-v2`
+  (`fifaKindOf`); one transaction replaces the project's earlier `FIFA`
+  annotations, those of the first format (`FIFA-timeline-v1`, kind and team
+  code in the label) included, and leaves every other coder's alone. Nothing
+  reads a FIFA annotation's label for its kind or team.
 - **On the Timeline.** A row holds one phase, event type or player for both
-  teams, named without the team code; overlaps are compared within one team.
+  teams, read from these fields; overlaps are compared within one coder and
+  team.
   See [Timeline hierarchy consumption](./code-window.md#timeline-hierarchy-consumption).
 - **Names.** The interface calls these annotations FIFA phases, FIFA events
   and FIFA players, and the bundle's canonical events Event data

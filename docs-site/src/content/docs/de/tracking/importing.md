@@ -42,13 +42,23 @@ Annotationen**:
   den meisten ist vorausgewählt;
 - die **Zeilen**: **Phasen**, **Ereignisse** und **Spieler**. Zeilen ohne
   Teamkürzel, etwa Anstöße, zählen zu den Ereignissen;
-- die **Teams**.
+- die **Teams**: jedes Teamkürzel der FIFA mit seiner Seite, Heim oder
+  Auswärts, benannt nach den Teams der Tracking-Daten, etwa **Heim (Ajax)**. Der
+  Dialog setzt jede Seite nach den Spielern, die die Zeilen des Kürzels nennen;
+  prüfe sie und ändere sie bei Bedarf. Zwei Kürzel können nicht dieselbe Seite
+  haben, und solange ein angehaktes Kürzel keine hat, ist kein Import möglich.
 
 Die Zeitleiste wird nach den Tracking-Daten importiert, als Annotationen des
-Codierers `FIFA`:
+Codierers `FIFA`. Jede hat ihr Team und sieht aus, als hätte eine Schaltfläche
+einer [FIFA-Vorlage](/DataballPro/de/annotation/code-window/) sie
+aufgezeichnet:
 
-- jede Zeile behält ihren Namen, etwa `AAA_BUILD UP`, und eine Phase wird unter
-  In Possession oder Out of Possession abgelegt;
+- eine Phase wird unter In Possession oder Out of Possession abgelegt, mit der
+  Phase, etwa BUILD UP, als Unterkategorie;
+- ein Ereignis wird unter seiner Art abgelegt, etwa THROW IN; eines ohne
+  Teamkürzel, etwa ein Anstoß, hat kein Team;
+- ein Spieler wird unter dem Teamnamen abgelegt, mit Rückennummer und Namen in
+  der Schreibweise der Tracking-Daten, etwa `10 Ana Lopez`;
 - die Labels der FIFA und ihre Attribute werden zu
   [Zusatzmerkmalen](/DataballPro/de/annotation/annotating/);
 - jeder Moment, den die FIFA in einer Spieler- oder Ereigniszeile gelabelt hat,
@@ -71,7 +81,8 @@ Eine Meldung nennt dann, wie viele Annotationen importiert wurden, wie viele
 Spielerlabels zu einem Ereignis passten und wie viele Momente außerhalb des
 Videos lagen. Passen weniger als 90 % der Spielerlabels zu einem Ereignis, wird
 der Import abgelehnt. Ein erneuter Import ersetzt die früheren
-FIFA-Annotationen und lässt die aller anderen Codierer unberührt; ein einziges
+FIFA-Annotationen, auch die einer früheren Version von Databallpro, und lässt
+die aller anderen Codierer unberührt; ein einziges
 Rückgängig entfernt den Import. In der
 [Zeitleiste](/DataballPro/de/annotation/timeline/) erscheinen die FIFA-Zeilen
 nach Art und Team.

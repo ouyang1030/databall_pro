@@ -21,21 +21,26 @@ description: '将数据导出为 CSV 或 JSON，或把标注剪辑成视频，�
 
 **列结构：**
 
-| 列                                  | 说明                              |
-| ----------------------------------- | --------------------------------- |
-| Frame                               | 帧编号                            |
-| Timestamp_Absolute                  | 该帧的 UTC 时刻（数据源有记录时） |
-| Timestamp                           | 存储的相对时间戳                  |
-| Ball_X, Ball_Y, Ball_Z              | 球的坐标                          |
-| {Player}\_X, {Player}\_Y            | 球员坐标                          |
-| {Attribute}                         | 自定义属性                        |
-| Category, Subcategory, Label, Notes | 该帧生效的标注信息                |
-| Qualifier\_{分组}, Qualifier        | 这些标注的附加标签（见下文）      |
+| 列                                  | 说明                                |
+| ----------------------------------- | ----------------------------------- |
+| Frame                               | 帧编号                              |
+| Timestamp_Absolute                  | 该帧的 UTC 时刻（数据源有记录时）   |
+| Timestamp                           | 存储的相对时间戳                    |
+| Ball_X, Ball_Y, Ball_Z              | 球的坐标                            |
+| {Player}\_X, {Player}\_Y            | 球员坐标                            |
+| {Attribute}                         | 自定义属性                          |
+| Category, Subcategory, Label, Notes | 该帧生效的标注信息                  |
+| Team                                | 这些标注的球队：`home`、`away` 或空 |
+| Qualifier\_{分组}, Qualifier        | 这些标注的附加标签（见下文）        |
 
 **附加标签列**排在最后，这里和「仅标注数据」都一样：项目里用到的每个分组一列
 `Qualifier_{分组}`，按组名排序，最后是 `Qualifier`，放没有分组的附加标签。项目里没有
 附加标签时没有这些列。和其他标注列一样，一个单元格里该帧的每条标注各占一段，用 `; `
 分开；每段列出那条标注在这个组里的附加标签，用 `|` 分开。
+
+**球队列**（`Annotation_Team`）紧跟在 Notes 后面，这里和「仅标注数据」都一样。每条标注
+一段：`home`、`away`，没有球队时为空；哪个队是主队由追踪数据决定。例如某帧有一条主队的
+标注和一条不带球队的标注，这一格就是 `home; `。
 
 **标注匹配逻辑：**
 

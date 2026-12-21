@@ -232,6 +232,7 @@ Columns appear in this order:
 | `Annotation_Subcategory`                  | matched annotations                             | Annotation subcategory                                               |
 | `Annotation_Label`                        | matched annotations                             | Annotation label                                                     |
 | `Annotation_Notes`                        | matched annotations                             | Annotation notes                                                     |
+| `Annotation_Team`                         | matched annotations                             | `home`, `away`, or empty for an annotation without a team            |
 | `Qualifier_{group}`, `Qualifier`          | matched annotations' qualifiers                 | One column per qualifier group, then one for ungrouped qualifiers    |
 
 The ball-motion and synchronized-event columns are present whenever the active
@@ -251,6 +252,13 @@ annotation on the frame, joined by `"; "`; an annotation's part is its
 qualifiers of that group joined by `" | "`, or empty. Reliability and the
 annotation compare page read columns by name, so the extra columns change
 nothing for them.
+
+`Annotation_Team` (schema v24) follows `Annotation_Notes` in both exports, so
+the four columns before it keep their places. It holds the side, never a club's
+name: which club is home comes from the tracking dataset's team names. Its
+entries are in the order of the other annotation columns, an empty one for an
+annotation without a team (`home; ` for a home annotation, then one of no
+team). In Annotations Only, `ball_status` follows it.
 
 ### Timestamp Columns
 
@@ -328,7 +336,7 @@ frame index when one exists.
 | --------------------- | ---------------------------------------------------- |
 | `Frame`               | Video frame number                                   |
 | `Timestamp`           | The frame's video time (`VideoClock`), four decimals |
-| `Annotation_*` (four) | `"; "`-joined, as in Fused Data                      |
+| `Annotation_*` (five) | `"; "`-joined, as in Fused Data                      |
 | `ball_status`         | `alive`, `dead` or empty when unknown                |
 
 A range annotation is active on `[start, end)`, a point annotation on its start

@@ -1,6 +1,6 @@
 ---
 title: 'Die Zeitleiste'
-description: 'FIFA-Zeilen und Zusatzmerkmale filtern, Clips aus der Matrix oder einem Diagramm abspielen, Tags ändern und Überlappungen prüfen.'
+description: 'FIFA-Zeilen, Teams und Zusatzmerkmale filtern, Clips aus der Matrix oder einem Diagramm abspielen, Tags ändern und Überlappungen prüfen.'
 ---
 
 ## Funktionen der Zeitleiste
@@ -17,6 +17,8 @@ description: 'FIFA-Zeilen und Zusatzmerkmale filtern, Clips aus der Matrix oder 
   ändert weder das Annotationslabel noch den Bildbereich. Ein Projekt mit einer
   importierten FIFA-Zeitleiste zeigt dort stattdessen den FIFA-Filter, gefolgt
   von einem Schalter für deine eigenen Zeilen (siehe „FIFA-Zeilen“ unten).
+- **Team**: Haben Annotationen ein Team, zeigt eine Liste neben der
+  Überschrift die Annotationen eines Teams oder beider (siehe „Teams“ unten).
 - **Lineal**: Anzeige der Bildnummer-/Zeitskala
 - **Zoom**: Anpassung der Zoomstufe der Zeitleiste
 - **Lückenebene**: Zeigt Lücken in den Tracking-Daten an (gelbe Markierungen)
@@ -47,12 +49,11 @@ Enthält das Projekt eine importierte
 
 - **Phasen**, **Ereignisse** oder **Spieler** zeigt jeweils eine Art von
   FIFA-Zeilen. Eine Art ohne Zeilen ist ausgegraut.
-- Die Teamliste zeigt die Zeilen eines Teams, benannt nach den Teams der
-  Tracking-Daten, oder **Beide Teams**. Eine Zeile ohne Teamkürzel, etwa ein
-  Anstoß, erscheint bei beiden Teams.
+- Die Teamliste zeigt die Annotationen eines Teams oder beider (siehe „Teams“
+  unten).
 
 Jedes Projekt merkt sich die Wahl. Eine FIFA-Zeile enthält eine Art für beide
-Teams, und ihr Name lässt das Teamkürzel weg:
+Teams:
 
 - jede Phase hat eine Zeile, in der Reihenfolge der FIFA: zuerst die fünf mit
   Ball (BUILD UP, PROGRESSION, FINAL THIRD, COUNTER ATTACK, ATTACKING
@@ -62,10 +63,6 @@ Teams, und ihr Name lässt das Teamkürzel weg:
 - jeder Spieler hat eine Zeile, benannt nach Rückennummer und Name, etwa
   `10 Ana`: zuerst die Spieler des Heimteams nach Nummer, dann die des
   Auswärtsteams.
-
-Werden beide Teams gezeigt, nimmt ein FIFA-Clip die Farbe seines Teams an, Rot
-für Heim und Blau für Auswärts, wie auf dem Spielfeld. Fahre über einen Clip,
-um sein Team zu sehen.
 
 Deine eigenen Annotationen stehen nach Kategorie in Zeilen über den
 FIFA-Zeilen. Haben sie Unterkategorien, gruppiert sie das Listensymbol nach der
@@ -85,10 +82,43 @@ geliefert. Die **Überlappungserkennung** findet sie: Sie vergleicht die Phasen
 eines Teams miteinander, nicht mit denen des anderen Teams oder mit deinen
 eigenen Annotationen.
 
+### FIFA-Annotationen im alten Format
+
+FIFA-Annotationen, die mit einer früheren Version von Databallpro importiert
+wurden, tragen das Teamkürzel im Zeilennamen, etwa `AAA_BUILD UP`. Sie
+erscheinen als gewöhnliche Zeilen, und ein bernsteinfarbenes **i** neben der
+Überschrift weist darauf hin. Importiere die Tracking-Daten mit der
+FIFA-Zeitleiste erneut: Der neue Import ersetzt sie, danach erscheinen sie nach
+Art und Team.
+
+## Teams
+
+Eine Annotation kann zum Heimteam, zum Auswärtsteam oder zu keinem Team
+gehören. FIFA-Annotationen erhalten ihr Team beim Import. Deine eigenen
+erhalten es über eine Code-Window-Schaltfläche, die ein Team aufzeichnet, über
+eine Team-Schaltfläche oder im Details Panel (siehe „Teams“ auf der Seite
+[Code Window](/DataballPro/de/annotation/code-window/)).
+
+Hat eine Annotation des Projekts ein Team, zeigt die Überschrift der Zeitleiste
+eine **Team**-Liste:
+
+- wähle ein Team, um seine Annotationen zu sehen, benannt nach den Teams der
+  Tracking-Daten, etwa **Heim (Ajax)**, oder wähle **Beide Teams**;
+- eine Annotation ohne Team, etwa der Anstoß der FIFA oder eine eigene, die
+  ohne Team aufgezeichnet wurde, erscheint bei beiden Teams.
+
+Mit FIFA-Zeilen gehört die Liste zum FIFA-Filter; ohne sie steht sie neben der
+Gruppierungsüberschrift. Jedes Projekt merkt sich die Wahl.
+
+Werden beide Teams gezeigt, nimmt ein Clip mit Team die Farbe seines Teams an,
+Rot für Heim und Blau für Auswärts, wie auf dem Spielfeld; ein Clip ohne Team
+behält die Farbe seines Tags. Eine Zeile kann Clips beider Teams enthalten;
+fahre über einen Clip, um sein Team zu sehen.
+
 ## Nach Zusatzmerkmalen filtern
 
 Klicke in der Werkzeugleiste der Zeitleiste auf **Nach Zusatzmerkmalen filtern**.
-Bei FIFA-Zeilen wählst du zuerst die Zeilenart und das Team. Das Menü zeigt
+Bei FIFA-Zeilen oder Teams wählst du zuerst die Zeilenart und das Team. Das Menü zeigt
 die Zusatzmerkmale der verbleibenden Annotationen, in der Reihenfolge der
 Zusatzmerkmal-Schaltflächen im Code Window. Suche nach einem Wert oder
 wähle **(Keine)**, um Annotationen ohne Eintrag in dieser Gruppe zu finden.
@@ -239,7 +269,7 @@ Zoom einschalten; es erscheint, sobald das Projekt mindestens eine Annotation
 enthält. Blaue Balken oben am Lineal zeigen, wo sich gespeicherte Annotationen
 eines Codierers in den gefilterten Zeilen überlappen, auch zwischen Angriff und
 Verteidigung. Deine Annotationen werden nicht mit denen der FIFA verglichen,
-und die der FIFA nur innerhalb eines Teams; fallen Überlappungen zweier
+und die eines Teams nicht mit denen des anderen; fallen Überlappungen zweier
 Codierer in dieselbe Zeit, hat jede ihren eigenen Balken. Kategorie oder
 Unterkategorie ändert nur die Darstellung.
 Sich berührende Endpunkte, Punktannotationen und laufende Aufnahmen zählen nicht.

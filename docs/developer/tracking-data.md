@@ -417,6 +417,24 @@ The `no-side-boolean-collapse` ast-grep rule
 (`.ast-grep/rules/tracking/no-side-boolean-collapse.yml`) fails the build on the
 binding shapes that reintroduce the collapse.
 
+#### An annotation's `team` is three-state too
+
+`Annotation.team` (SQLite v24) is `'home' | 'away' | null` on the same terms:
+`null` is an annotation of no team — a FIFA `KICK OFF`, or one of yours coded
+without one — never a third team, and never filed with either side. Which club
+a side is comes from the active dataset's team names (`teamNamesOf`,
+`teamLabel`); without names the sides read Home and Away. Each consumer keeps
+the third state:
+
+| Consumer                               | Treatment of `team === null`                                  |
+| -------------------------------------- | ------------------------------------------------------------- |
+| Timeline team choice (`isTeamShown`)   | shows for either team                                         |
+| Timeline colors (`teamColor`)          | keeps the tag's color while both teams show                   |
+| Overlap detection (`overlapSource`)    | its coder's own source, apart from that coder's home and away |
+| Analysis time ranges (`teamRanges`)    | counts toward both teams' time                                |
+| Descriptive statistics (`statSources`) | no team choice for that annotation                            |
+| Export (`Annotation_Team`)             | an empty entry                                                |
+
 ### Pitch player jersey labels
 
 Pitch resolves jersey labels separately from the per-frame coordinate read.
@@ -918,12 +936,14 @@ options intact. Without imported phases, only tag buttons with nonblank
 values supply options. Radix reserves an empty select value for clearing.
 
 `analysisRanges.ts` converts completed clips to tracking seconds using
-`presentationTimeOfFrame(index, frame) * driftRate + syncOffset`. It merges
-overlaps separately for each side, so a player in two simultaneous phases
-contributes each sample only once. The dialogs use the event's or player's
-own side even when showing both teams. An unresolved team code can be
-assigned in the dialog. With a phase selected, an unknown side has no
-matching intervals. With no filter, `null` ranges include the entire match.
+`presentationTimeOfFrame(index, frame) * driftRate + syncOffset`. It sorts them
+by the annotation's `team` — home, away or none — and merges overlaps within
+each, so a player in two simultaneous phases contributes each sample only once.
+A team's time is its own annotations' and those without a team (`teamRanges`):
+a home phase never filters the away team, and an annotation of yours without a
+team filters both. The dialogs use the event's or player's own side even when
+showing both teams; an event of no side meets only annotations without a team.
+With no filter, `null` ranges include the entire match.
 
 ## Descriptive Statistics
 

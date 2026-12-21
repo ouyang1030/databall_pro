@@ -57,13 +57,23 @@ dialog finds them, its **FIFA timeline → annotations** section lets you choose
   many label attributes they keep, and the one with the most is preselected;
 - the **Rows**: **Phases**, **Events** and **Players**. Rows without a team
   code, such as kick-offs, count as events;
-- the **Teams**.
+- the **Teams**: each team code FIFA uses, with its side, home or away, named
+  by the tracking data's teams, such as **Home (Ajax)**. The dialog sets each
+  side from the players the code's rows name; check it and change it if
+  needed. Two codes cannot have the same side, and you cannot import while a
+  ticked code has none.
 
 The timeline is imported after the tracking data, as annotations of the coder
-`FIFA`:
+`FIFA`. Each one has its team, and looks as if a
+[FIFA template](/DataballPro/annotation/code-window/#fifa-templates) button had
+recorded it:
 
-- each row keeps its name, such as `AAA_BUILD UP`, and a phase is filed under
-  In Possession or Out of Possession;
+- a phase is filed under In Possession or Out of Possession, with the phase,
+  such as BUILD UP, as subcategory;
+- an event is filed under its type, such as THROW IN; one without a team code,
+  such as a kick-off, has no team;
+- a player is filed under the team's name, with the shirt number and name as
+  the tracking data spells them, such as `10 Ana Lopez`;
 - FIFA's labels and their attributes become
   [qualifiers](/DataballPro/annotation/annotating/);
 - each moment FIFA labelled in a player or event row becomes one point
@@ -83,10 +93,10 @@ changed synchronization, a message reminds you of this.
 A message then reports how many annotations came in, how many player labels
 matched an event, and how many moments fell outside the video. The import is
 refused when fewer than 90% of the player labels match an event. Importing
-again replaces the earlier FIFA annotations and leaves every other coder's
-alone, and one undo removes the import. On the
-[timeline](/DataballPro/annotation/timeline/), FIFA's rows show by kind and
-team.
+again replaces the earlier FIFA annotations, those of an earlier version of
+Databallpro included, and leaves every other coder's alone, and one undo
+removes the import. On the [timeline](/DataballPro/annotation/timeline/),
+FIFA's rows show by kind and team.
 
 ### FIFA events and event data
 
