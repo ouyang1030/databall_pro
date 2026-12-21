@@ -123,6 +123,12 @@ sich nichts, und eine Meldung sagt es. Zusatzmerkmal-Schaltflächen starten oder
 beenden nie eine Aufzeichnung und wirken weder im Bearbeitungsmodus noch während
 einer Tag-Änderung. Jede Änderung lässt sich rückgängig machen.
 
+Um nur Annotationen mit bestimmten Zusatzmerkmalen zu sehen, filterst du die
+Zeitleiste nach ihnen. Um sie Zeile für Zeile zu zählen und das Gezählte
+abzuspielen, öffnest du die Matrix. Siehe „Nach Zusatzmerkmalen filtern“ und
+„Clips aus der Matrix abspielen“ im
+[Zeitleisten-Leitfaden](/DataballPro/de/annotation/timeline/).
+
 ### Zusatzmerkmale nur bei bestimmten Codes zeigen
 
 Eine Zusatzmerkmal-Schaltfläche und die Textüberschrift, die ihre Gruppe

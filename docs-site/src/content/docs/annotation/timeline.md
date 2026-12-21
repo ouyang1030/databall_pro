@@ -21,6 +21,11 @@ description: 'Filter FIFA rows and qualifiers, play clips from the matrix or a c
 - **Gap layer**: Displays gaps in tracking data (yellow markers)
 - **Overlap detection**: Optional blue bars above the time scale identify
   overlapping annotations in the same or different rows.
+- **Qualifier filter**: Shows only the annotations with the qualifiers you
+  choose. See [Filter by qualifiers](#filter-by-qualifiers).
+- **Matrix**: Counts the qualifiers of each row in a window of its own and
+  plays the annotations behind a number. See
+  [Play clips from the matrix](#play-clips-from-the-matrix).
 
 The clip names are hidden in this screenshot:
 
@@ -64,8 +69,10 @@ FIFA's coding and are kept as delivered. **Overlap detection** finds them.
 
 Choose **Filter by qualifiers** in the timeline toolbar. If you have FIFA
 rows, choose the row type and team first. The menu lists qualifiers on the
-remaining annotations. You can search for a value or select **(None)** to
-find annotations with no value in that group.
+remaining annotations, in the order of the Code Window's qualifier buttons.
+You can search for a value or select **(None)** to find annotations with no
+value in that group. While the filter is on, a badge on its icon shows how
+many values you chose.
 
 For example, select **Left** and **Right** under **Side**, then **Successful**
 under **Outcome**. You get successful actions on either side. Values within
@@ -73,22 +80,42 @@ a group match any of your choices. Each selected group must match.
 
 The matrix and overlap markers use the filtered results. A selected clip or
 one you are recording can stay visible even when it fails the qualifier
-filter. Choose **Clear filter** to see all clips in the current rows.
+filter. Rows without a matching clip are hidden, and when no clip matches,
+the track list says so. Choose **Clear filter** to see all clips in the
+current rows. The filter is not saved: opening another project clears it.
 
 ## Play clips from the matrix
 
-1. Click **Open Matrix** on the timeline toolbar or choose **Code → Open Matrix**.
-   The matrix shares the timeline's row controls and filters.
-2. Read across a row to see how many annotations carry each qualifier.
-   One clip can count in several columns, but it counts only once in the
-   row's **Total**. **Groups** hides or restores columns. **Copy** puts the
-   visible table on the clipboard for pasting into a spreadsheet.
-3. Click a number to play the clips it counts in time order in the main
-   player. Click a row total to review the whole row. The playlist bar in
-   either window lets you move back, move forward or close the list.
+<!-- TODO(screenshot): Matrix window with a filter, a highlighted number and the playlist bar -->
 
-Playback pauses after the last clip. If a number is disabled, check that
-the video is loaded and finish any tag change in progress.
+1. Click the grid icon (**Open Matrix**) on the timeline toolbar or choose
+   **Code → Open Matrix**. The matrix opens in a window of its own, which you
+   can keep on a second screen. It shares the timeline's row controls and
+   filters: switching the rows in its top-left corner switches the
+   timeline's too.
+2. Read across a row to see how many annotations carry each qualifier.
+   Columns stand under their group, in the Code Window's order, and an empty
+   cell means none. One clip can count in several columns, but it counts
+   only once in the row's **Total**; the bottom row adds up each column.
+   **Groups** hides or restores columns, and each project remembers the
+   choice. **Copy** puts the visible table on the clipboard for pasting into
+   a spreadsheet. The matrix updates as you annotate.
+3. Click a number to play the clips it counts in time order in the main
+   player; the number playing is highlighted. Click a row total to review
+   the whole row, or a number in the bottom row to review a qualifier across
+   all rows. The playlist bar in either window shows where you are, such as
+   2 / 7; its arrows move back and forward, and × closes the list.
+
+Each clip plays from its start to its end. An annotation without an end
+plays from three seconds before it to three seconds after. The clip playing
+is selected, so the Details Panel shows it and the qualifier buttons act on
+it: you can correct its qualifiers while you watch. The list keeps the clips
+it started with; the numbers update.
+
+Playback pauses after the last clip. Pausing keeps the list. Moving the
+playhead more than a second away from the clip, starting a tag change or
+opening another project ends it. If a number is disabled, check that the
+video is loaded and finish any tag change in progress.
 
 ## Jump from a chart to the timeline
 

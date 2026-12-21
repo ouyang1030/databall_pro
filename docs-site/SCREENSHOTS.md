@@ -45,6 +45,7 @@ as the desktop or other apps' icons, and remove image metadata.
 ### `annotation/timeline.md` — The Timeline
 
 - [x] Timeline with several annotation tracks and a selected clip (clip names hidden)
+- [ ] Matrix window with a filter, a highlighted number and the playlist bar
 
 ### `telestration/effects.md` — The Effect Library
 

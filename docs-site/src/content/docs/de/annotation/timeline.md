@@ -22,6 +22,11 @@ description: 'FIFA-Zeilen und Zusatzmerkmale filtern, Clips aus der Matrix oder 
 - **Lückenebene**: Zeigt Lücken in den Tracking-Daten an (gelbe Markierungen)
 - **Überlappungserkennung**: Optionale blaue Balken markieren zeitliche
   Überlappungen innerhalb einer Zeile und zwischen verschiedenen Zeilen.
+- **Zusatzmerkmal-Filter**: Zeigt nur die Annotationen mit den gewählten
+  Zusatzmerkmalen (siehe „Nach Zusatzmerkmalen filtern“ unten).
+- **Matrix**: Zählt die Zusatzmerkmale jeder Zeile in einem eigenen Fenster
+  und spielt die Annotationen hinter einer Zahl ab (siehe „Clips aus der
+  Matrix abspielen“ unten).
 
 Die Clip-Namen sind in diesem Screenshot ausgeblendet:
 
@@ -67,8 +72,11 @@ geliefert. Die **Überlappungserkennung** findet sie.
 
 Klicke in der Werkzeugleiste der Zeitleiste auf **Nach Zusatzmerkmalen filtern**.
 Bei FIFA-Zeilen wählst du zuerst die Zeilenart und das Team. Das Menü zeigt
-die Zusatzmerkmale der verbleibenden Annotationen. Suche nach einem Wert oder
+die Zusatzmerkmale der verbleibenden Annotationen, in der Reihenfolge der
+Zusatzmerkmal-Schaltflächen im Code Window. Suche nach einem Wert oder
 wähle **(Keine)**, um Annotationen ohne Eintrag in dieser Gruppe zu finden.
+Solange der Filter aktiv ist, zeigt ein Zähler am Symbol, wie viele Werte du
+gewählt hast.
 
 Wähle zum Beispiel in der Gruppe **Seite** die Werte **Links** und **Rechts**
 und unter **Ergebnis** den Wert **Erfolgreich**. So findest du erfolgreiche
@@ -77,25 +85,48 @@ Jede ausgewählte Gruppe muss mindestens einen Treffer liefern.
 
 Die Matrix und die Überlappungserkennung berücksichtigen nur passende
 Annotationen. Ein ausgewählter Clip oder eine laufende Aufnahme kann trotz
-des Filters sichtbar bleiben. **Filter zurücksetzen** zeigt wieder alle
-Clips in den aktuellen Zeilen.
+des Filters sichtbar bleiben. Zeilen ohne passenden Clip werden ausgeblendet;
+passt kein Clip, sagt es die Spurliste. **Filter zurücksetzen** zeigt wieder
+alle Clips in den aktuellen Zeilen. Der Filter wird nicht gespeichert: Beim
+Öffnen eines anderen Projekts wird er zurückgesetzt.
 
 ## Clips aus der Matrix abspielen
 
-1. Klicke in der Zeitleiste auf **Matrix öffnen** oder wähle **Code → Matrix öffnen**.
-   Die Matrix übernimmt die Zeileneinstellungen und Filter der Zeitleiste.
-2. Lies in einer Zeile ab, wie viele Annotationen das jeweilige Zusatzmerkmal
-   tragen. Ein Clip kann in mehreren Spalten vorkommen. Unter **Gesamt** zählt
-   er in seiner Zeile nur einmal. Unter **Gruppen** blendest du Spalten ein
-   oder aus. Mit **Kopieren** übernimmst du die sichtbare Tabelle in die
-   Zwischenablage, etwa für eine Tabellenkalkulation.
-3. Klicke auf eine Zahl, um die zugehörigen Clips im Hauptfenster in zeitlicher
-   Reihenfolge abzuspielen. Die Zeilensumme spielt die ganze Zeile ab. In
-   beiden Fenstern kannst du über die Wiedergabeliste zum vorherigen oder
-   nächsten Clip wechseln oder die Liste schließen.
+<!-- TODO(screenshot): Matrix window with a filter, a highlighted number and the playlist bar -->
 
-Nach dem letzten Clip pausiert das Video. Ist eine Zahl ausgegraut, prüfe, ob
-das Video geladen ist, und schließe eine laufende Tag-Änderung ab.
+1. Klicke in der Werkzeugleiste der Zeitleiste auf das Rastersymbol
+   (**Matrix öffnen**) oder wähle **Code → Matrix öffnen**. Die Matrix öffnet
+   sich in einem eigenen Fenster, das du auf einen zweiten Bildschirm legen
+   kannst. Sie übernimmt die Zeileneinstellungen und Filter der Zeitleiste:
+   Wechselst du oben links in der Matrix die Zeilen, wechselt auch die
+   Zeitleiste.
+2. Lies in einer Zeile ab, wie viele Annotationen das jeweilige Zusatzmerkmal
+   tragen. Die Spalten stehen unter ihrer Gruppe, in der Reihenfolge im Code
+   Window; eine leere Zelle bedeutet null. Ein Clip kann in mehreren Spalten
+   vorkommen. Unter **Gesamt** zählt er in seiner Zeile nur einmal; die
+   unterste Zeile summiert jede Spalte. Unter **Gruppen** blendest du Spalten
+   ein oder aus; jedes Projekt merkt sich die Wahl. Mit **Kopieren** übernimmst
+   du die sichtbare Tabelle in die Zwischenablage, etwa für eine
+   Tabellenkalkulation. Die Matrix aktualisiert sich, während du annotierst.
+3. Klicke auf eine Zahl, um die zugehörigen Clips im Hauptfenster in zeitlicher
+   Reihenfolge abzuspielen; die laufende Zahl ist hervorgehoben. Die
+   Zeilensumme spielt die ganze Zeile ab, eine Zahl der untersten Zeile ein
+   Zusatzmerkmal über alle Zeilen. In beiden Fenstern zeigt die Leiste der
+   Wiedergabeliste, wo du bist, etwa 2 / 7; ihre Pfeile wechseln zum vorherigen
+   oder nächsten Clip, × beendet die Liste.
+
+Jeder Clip läuft von seinem Anfang bis zu seinem Ende. Eine Annotation ohne
+Ende läuft von drei Sekunden davor bis drei Sekunden danach. Der laufende Clip
+ist ausgewählt: Das Details Panel zeigt ihn, und die
+Zusatzmerkmal-Schaltflächen wirken auf ihn. So korrigierst du seine
+Zusatzmerkmale beim Ansehen. Die Liste behält die Clips, mit denen sie
+begonnen hat; die Zahlen aktualisieren sich.
+
+Nach dem letzten Clip pausiert das Video. Pausieren beendet die Liste nicht.
+Sie endet, wenn du den Playhead mehr als eine Sekunde vom Clip wegbewegst,
+eine Tag-Änderung beginnst oder ein anderes Projekt öffnest. Ist eine Zahl
+ausgegraut, prüfe, ob das Video geladen ist, und schließe eine laufende
+Tag-Änderung ab.
 
 ## Vom Diagramm zur Zeitleiste springen
 
