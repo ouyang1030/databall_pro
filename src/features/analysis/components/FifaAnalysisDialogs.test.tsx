@@ -18,6 +18,7 @@ vi.mock('@/lib/tauri-bindings', () => import('@/lib/bindings'))
 
 const layout = buildFifaLayout('phase', [], {
   events: 'Events',
+  team: 'Team',
   home: 'Home',
   away: 'Away',
   ungrouped: 'No group',
@@ -61,15 +62,36 @@ const players = [
   { playerId: '2', teamId: '10', side: 'away', name: 'Eve', jersey: 9 },
 ] as const
 
-function phase(label: string, startFrame: number, endFrame: number) {
+/** An imported FIFA phase of a team. */
+function phase(
+  team: TeamSide,
+  name: string,
+  startFrame: number,
+  endFrame: number
+) {
   return {
     ...mockAnnotation,
     coderId: 'FIFA',
-    label,
+    schemeVersion: 'FIFA-phase-v2',
+    team,
+    label: '',
     startFrame,
     endFrame,
-    category: label.endsWith('PRESS') ? 'Out of Possession' : 'In Possession',
-    subcategory: label.split('_')[1]!,
+    category: name.endsWith('PRESS') ? 'Out of Possession' : 'In Possession',
+    subcategory: name,
+  }
+}
+
+/** An imported FIFA player annotation of a team. */
+function player(team: TeamSide, name: string) {
+  return {
+    ...mockAnnotation,
+    coderId: 'FIFA',
+    schemeVersion: 'FIFA-player-v2',
+    team,
+    label: '',
+    category: team === 'home' ? 'Reds' : 'Blues',
+    subcategory: name,
   }
 }
 
@@ -104,14 +126,15 @@ describe('imported phases without a code window', () => {
     useCodeWindowStore.setState({ layout: null })
     useAnnotationStore.setState({
       annotations: [
-        { ...mockAnnotation, coderId: 'FIFA', label: 'XA_10 Ana' },
-        { ...mockAnnotation, coderId: 'FIFA', label: 'XB_9 Eve' },
-        phase('XA_BUILD UP', 25, 75),
-        phase('XA_PROGRESSION', 50, 100),
-        phase('XB_PRESS', 25, 75),
-        phase('XB_BUILD UP', 125, 150),
-        { ...phase('XA_BUILD UP', 125, 150), coderId: 'user' },
-        { ...phase('XB_BUILD UP', 25, 75), projectId: 'other' },
+        player('home', '10 Ana'),
+        player('away', '9 Eve'),
+        phase('home', 'BUILD UP', 25, 75),
+        phase('home', 'PROGRESSION', 50, 100),
+        phase('away', 'PRESS', 25, 75),
+        phase('away', 'BUILD UP', 125, 150),
+        // Not FIFA's: the imported phases alone mark the time.
+        { ...phase('home', 'BUILD UP', 125, 150), coderId: 'user' },
+        { ...phase('away', 'BUILD UP', 25, 75), projectId: 'other' },
       ],
     })
     useTrackingStore.setState({
@@ -159,20 +182,56 @@ describe('imported phases without a code window', () => {
     expect(dots()).toEqual([['-5', '#C084FC']])
   })
 
-  it('can assign an unresolved phase-only code without guessing its team', async () => {
+  it('gives your annotations with a team that team’s time, those without both teams’', async () => {
+    useCodeWindowStore.setState({
+      layout: {
+        version: '1.0',
+        buttons: [
+          {
+            id: 'attack',
+            label: 'Attack',
+            category: 'Attack',
+            subcategory: null,
+            color: '#000000',
+            x: 0,
+            y: 0,
+            width: 10,
+            height: 10,
+            parentId: null,
+            shortcut: null,
+            zIndex: 0,
+            buttonType: 'tag',
+          },
+        ],
+      },
+    })
+    const attack = (
+      team: TeamSide | null,
+      startFrame: number,
+      endFrame: number
+    ) => ({
+      ...mockAnnotation,
+      id: `${team}-${startFrame}`,
+      category: 'Attack',
+      subcategory: null,
+      label: 'Attack',
+      team,
+      startFrame,
+      endFrame,
+    })
     useAnnotationStore.setState({
-      annotations: [
-        phase('XA_BUILD UP', 25, 75),
-        phase('XB_BUILD UP', 125, 150),
-      ],
+      // 3–7 s of data for the home team, 11–13 s for both.
+      annotations: [attack('home', 25, 75), attack(null, 125, 150)],
     })
     render(<EventDistributionDialog open onOpenChange={vi.fn()} />)
-    await select(1, 'In Possession')
-    expect(document.querySelectorAll('circle[cy="-1"]')).toHaveLength(0)
-    await select(3, 'Home')
-    expect(document.querySelectorAll('circle[cy="-1"]')).toHaveLength(1)
-    await select(4, 'Away')
-    expect(document.querySelectorAll('circle[cy="-1"]')).toHaveLength(2)
+    // No imported phases: the labels can be chosen too.
+    expect(screen.getAllByRole('combobox')).toHaveLength(4)
+    await select(1, 'Attack')
+    const dots = [...document.querySelectorAll('circle[cx][cy="-1"]')].map(
+      dot => dot.getAttribute('cx')
+    )
+    // The away pass at 5 s and the pass of no team at 5 s are out.
+    expect(dots).toEqual(['5', '12', '-12'])
   })
 
   it('offers the ten FIFA phases across both categories after switching templates', async () => {
@@ -183,6 +242,7 @@ describe('imported phases without a code window', () => {
       useCodeWindowStore.setState({
         layout: buildFifaLayout('event', [], {
           events: 'Events',
+          team: 'Team',
           home: 'Home',
           away: 'Away',
           ungrouped: 'Other',

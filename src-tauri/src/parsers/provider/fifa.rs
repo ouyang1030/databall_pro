@@ -13,7 +13,7 @@
 //! (`DuckDb::synchronize_fifa_events_by_latency`).
 
 use super::*;
-use crate::models::FifaTimelineSummary;
+use crate::models::{FifaTimelineSummary, TeamSide};
 use crate::parsers::fifa_timeline;
 use serde::Deserialize;
 use std::collections::HashSet;
@@ -204,7 +204,8 @@ enum Found {
     Events(Option<String>),
     Metadata(Box<MatchMetadata>),
     Tracking(Option<String>),
-    Timeline(Box<FifaTimelineSummary>),
+    /// A coded timeline, and its player rows to place its team codes by.
+    Timeline(Box<(FifaTimelineSummary, Vec<fifa_timeline::PlayerRow>)>),
 }
 
 /// The FIFA bundle among `files`: `Ok(None)` when no file is a FIFA file, an
@@ -219,7 +220,7 @@ pub(super) fn detect_fifa(files: &[PathBuf]) -> AppResult<Option<DetectedProvide
             Some(Found::Events(match_id)) => events.push((path.clone(), match_id)),
             Some(Found::Metadata(found)) => metadata.push((path.clone(), found)),
             Some(Found::Tracking(match_id)) => tracking.push((path.clone(), match_id)),
-            Some(Found::Timeline(summary)) => timelines.push(*summary),
+            Some(Found::Timeline(found)) => timelines.push(*found),
             None => {}
         }
     }
@@ -228,6 +229,10 @@ pub(super) fn detect_fifa(files: &[PathBuf]) -> AppResult<Option<DetectedProvide
     }
     let (events_path, events_match) = only_one(events, "event JSON Lines file")?;
     let (metadata_path, metadata) = only_one(metadata, "metadata JSON file")?;
+    let timelines = timelines
+        .into_iter()
+        .map(|(summary, rows)| with_sides(summary, &rows, &metadata))
+        .collect();
     let (tracking_path, tracking_match) = only_one(tracking, "tracking zip")?;
     let named = [
         ("events", events_match),
@@ -285,6 +290,52 @@ pub(super) fn detect_fifa(files: &[PathBuf]) -> AppResult<Option<DetectedProvide
     }))
 }
 
+/// The timeline's team codes, each on the side the bundle's roster places it
+/// (`fifa_timeline::code_sides`).
+fn with_sides(
+    mut summary: FifaTimelineSummary,
+    rows: &[fifa_timeline::PlayerRow],
+    metadata: &MatchMetadata,
+) -> FifaTimelineSummary {
+    let roster = metadata
+        .players
+        .iter()
+        .map(|player| fifa_timeline::RosterPlayer {
+            player_id: player.player_id.clone(),
+            team_id: player.team_id.clone(),
+            jersey: player.jersey,
+            name: player.name.clone(),
+        })
+        .collect::<Vec<_>>();
+    let teams = [
+        (
+            &metadata.home_team_id,
+            TeamSide::Home,
+            &metadata.home_team_name,
+        ),
+        (
+            &metadata.away_team_id,
+            TeamSide::Away,
+            &metadata.away_team_name,
+        ),
+    ]
+    .map(|(team_id, side, name)| fifa_timeline::RosterTeam {
+        team_id: team_id.clone(),
+        side,
+        name: name.clone(),
+    });
+    let codes = summary
+        .teams
+        .iter()
+        .map(|team| team.code.clone())
+        .collect::<Vec<_>>();
+    let sides = fifa_timeline::code_sides(&codes, rows, &roster, &teams);
+    for (team, side) in summary.teams.iter_mut().zip(sides) {
+        team.side = side;
+    }
+    summary
+}
+
 fn only_one<T>(found: Vec<(PathBuf, T)>, what: &str) -> AppResult<(PathBuf, T)> {
     let count = found.len();
     match (count, found.into_iter().next()) {
@@ -333,7 +384,7 @@ fn probe(path: &Path) -> AppResult<Option<Found>> {
                 return Ok(Some(Found::Metadata(Box::new(metadata))));
             }
             Ok(fifa_timeline::parse_timeline(&bytes).map(|timeline| {
-                Found::Timeline(Box::new(fifa_timeline::summarize_timeline(
+                let summary = fifa_timeline::summarize_timeline(
                     path.to_string_lossy().into_owned(),
                     path.file_name()
                         .unwrap_or_default()
@@ -341,7 +392,8 @@ fn probe(path: &Path) -> AppResult<Option<Found>> {
                         .into_owned(),
                     size,
                     &timeline,
-                )))
+                );
+                Found::Timeline(Box::new((summary, fifa_timeline::player_rows(&timeline))))
             }))
         }
         Some("zip") => {
@@ -1841,7 +1893,8 @@ mod tests {
                 .collect::<Vec<_>>();
             json!({ "row_count": 2, "rows": [
                 { "row_name": "AAA_PRESS", "clips": [{ "time_start": 1.0, "time_end": 9.0 }] },
-                { "row_name": "AAA_10 Ana", "clips": [{ "time_start": 1.0, "time_end": 9.0,
+                // Number and a name word of the home roster: AAA is the home team.
+                { "row_name": "AAA_7 H. Runner", "clips": [{ "time_start": 1.0, "time_end": 9.0,
                     "qualifiers": { "qualifiers_array": [
                         { "category": "PASS", "name": "Done", "time": 4.0,
                           "qualifier_attributes": attributes }
@@ -1877,7 +1930,13 @@ mod tests {
             timelines,
             vec![("full timeline.json", 5, 2), ("lite timeline.json", 1, 2)]
         );
-        assert_eq!(bundle.preflight.timelines[0].teams, vec!["AAA".to_string()]);
+        assert_eq!(
+            bundle.preflight.timelines[0].teams,
+            vec![crate::models::FifaTimelineTeam {
+                code: "AAA".into(),
+                side: Some(TeamSide::Home),
+            }]
+        );
     }
 
     #[test]

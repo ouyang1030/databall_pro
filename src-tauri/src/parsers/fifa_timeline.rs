@@ -2,14 +2,17 @@
 //! annotations.
 //!
 //! Rows are phases (`AAA_BUILD UP`), players (`AAA_10 Name`) or events
-//! (`AAA_THROW IN`, `KICK OFF`). Labels become qualifiers; each player or event
-//! label time becomes a point and a phase loses its 2 s padding at each end.
-//! Times are on the coded video's clock, so they are placed through the data
+//! (`AAA_THROW IN`, `KICK OFF`). Each becomes annotations tagged as the FIFA
+//! template button of it records them, with its team code's side as team
+//! ([`Filing`]). Labels become qualifiers; each player or event label time
+//! becomes a point and a phase loses its 2 s padding at each end. Times are on
+//! the coded video's clock, so they are placed through the data
 //! ([`Placement`]).
 
 use crate::error::{AppError, AppResult};
 use crate::models::{
-    AnnotationTag, FifaRowKind, FifaTimelineCount, FifaTimelineSummary, Qualifier,
+    AnnotationTag, FifaRowKind, FifaTeamSide, FifaTimelineCount, FifaTimelineSummary,
+    FifaTimelineTeam, Qualifier, TeamSide,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -18,9 +21,18 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 /// Each player's events as (period, event data time in ms), in time order.
 pub type PlayerEvents = HashMap<String, Vec<(i32, i64)>>;
 
-/// The coder and scheme of every imported annotation.
+/// The coder of every imported annotation.
 pub const CODER_ID: &str = "FIFA";
-pub const SCHEME_VERSION: &str = "FIFA-timeline-v1";
+
+/// The scheme of an imported annotation, which says its kind: the three FIFA
+/// templates are three coding schemes.
+pub fn scheme_version(kind: FifaRowKind) -> &'static str {
+    match kind {
+        FifaRowKind::Phase => "FIFA-phase-v2",
+        FifaRowKind::Event => "FIFA-event-v2",
+        FifaRowKind::Player => "FIFA-player-v2",
+    }
+}
 
 /// Phases with the ball (category `In Possession`) and without it
 /// (`Out of Possession`).
@@ -130,6 +142,8 @@ pub fn parse_timeline(bytes: &[u8]) -> Option<Timeline> {
 pub struct RowClass {
     pub kind: FifaRowKind,
     pub team: Option<String>,
+    /// The name without its team code, spaces collapsed: `THROW IN`.
+    pub name: String,
     /// A player row's shirt number and name.
     pub player: Option<(i32, String)>,
     /// A phase row's phase, and whether it is played with the ball.
@@ -144,6 +158,7 @@ pub fn classify_row(name: &str) -> RowClass {
         return RowClass {
             kind: FifaRowKind::Event,
             team: None,
+            name: name.to_string(),
             player: None,
             phase: None,
         };
@@ -160,6 +175,7 @@ pub fn classify_row(name: &str) -> RowClass {
         return RowClass {
             kind: FifaRowKind::Phase,
             team,
+            name: rest,
             player: None,
             phase,
         };
@@ -175,16 +191,37 @@ pub fn classify_row(name: &str) -> RowClass {
             FifaRowKind::Event
         },
         team,
+        name: rest,
         player,
         phase: None,
     }
 }
 
-/// The label is the row name; a phase is filed under its possession with the phase
-/// as subcategory, any other row under its name.
-fn row_tag(row_name: &str, class: &RowClass) -> AnnotationTag {
-    match class.phase {
-        Some((phase, with_ball)) => AnnotationTag {
+/// How chosen rows are filed: each chosen team code's side and team, and each
+/// player row the roster matches as the roster writes the player.
+#[derive(Debug, Default)]
+pub struct Filing {
+    pub teams: HashMap<String, FiledTeam>,
+    /// Row name → `10 Ana da Silva`.
+    pub players: HashMap<String, String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct FiledTeam {
+    pub side: TeamSide,
+    /// The dataset's name of the side's team, else the code.
+    pub name: String,
+}
+
+/// The tag the FIFA template button of the row records, and the row's team:
+/// a phase under its possession with an empty label, a player under the
+/// team's name with an empty label, any other row under its name without its
+/// team code. A label equal to the subcategory is empty, as `codeButtonTag`
+/// records it.
+fn row_tag(row_name: &str, class: &RowClass, filing: &Filing) -> (AnnotationTag, Option<TeamSide>) {
+    let team = class.team.as_ref().and_then(|code| filing.teams.get(code));
+    let tag = match (class.phase, &class.player, team) {
+        (Some((phase, with_ball)), _, _) => AnnotationTag {
             category: if with_ball {
                 "In Possession"
             } else {
@@ -192,14 +229,26 @@ fn row_tag(row_name: &str, class: &RowClass) -> AnnotationTag {
             }
             .to_string(),
             subcategory: Some(phase.to_string()),
-            label: row_name.to_string(),
+            label: String::new(),
         },
-        None => AnnotationTag {
-            category: row_name.to_string(),
+        (None, Some((number, name)), Some(team)) => AnnotationTag {
+            category: team.name.clone(),
+            subcategory: Some(
+                filing
+                    .players
+                    .get(row_name)
+                    .cloned()
+                    .unwrap_or_else(|| format!("{number} {name}")),
+            ),
+            label: String::new(),
+        },
+        _ => AnnotationTag {
+            category: class.name.clone(),
             subcategory: None,
-            label: row_name.to_string(),
+            label: class.name.clone(),
         },
-    }
+    };
+    (tag, team.map(|team| team.side))
 }
 
 fn seconds_to_ms(seconds: f64) -> i64 {
@@ -243,13 +292,20 @@ pub fn summarize_timeline(
     size_bytes: u64,
     timeline: &Timeline,
 ) -> FifaTimelineSummary {
-    let mut teams = Vec::<String>::new();
+    let mut teams = Vec::<FifaTimelineTeam>::new();
     let mut counts = BTreeMap::<(FifaRowKind, Option<String>), FifaTimelineCount>::new();
     let mut attribute_count = 0;
     for row in &timeline.rows {
         let class = classify_row(&row.row_name);
-        if let Some(team) = class.team.as_ref().filter(|team| !teams.contains(team)) {
-            teams.push(team.clone());
+        if let Some(code) = class
+            .team
+            .as_ref()
+            .filter(|code| !teams.iter().any(|team| &team.code == *code))
+        {
+            teams.push(FifaTimelineTeam {
+                code: code.clone(),
+                side: None,
+            });
         }
         let count = counts
             .entry((class.kind, class.team.clone()))
@@ -288,6 +344,7 @@ pub fn summarize_timeline(
 pub struct PlannedAnnotation {
     pub tag: AnnotationTag,
     pub kind: FifaRowKind,
+    pub team: Option<TeamSide>,
     pub start_ms: i64,
     /// `None` for a point.
     pub end_ms: Option<i64>,
@@ -371,38 +428,47 @@ fn qualifiers_of<'a>(
     builder.qualifiers
 }
 
-/// Chosen by kind and team; a row without a team follows the event rows.
-fn is_chosen(class: &RowClass, kinds: &[FifaRowKind], teams: &[String]) -> bool {
+/// Chosen by kind and team code; a row without a team code follows the event
+/// rows.
+fn is_chosen(class: &RowClass, kinds: &[FifaRowKind], filing: &Filing) -> bool {
     match &class.team {
-        Some(team) => kinds.contains(&class.kind) && teams.contains(team),
+        Some(code) => kinds.contains(&class.kind) && filing.teams.contains_key(code),
         None => kinds.contains(&FifaRowKind::Event),
     }
 }
 
 /// The chosen rows' annotations, on the timeline's clock. A point carries its
 /// moment's labels and its clip's untimed ones; a row name with `;` refuses
-/// the import.
+/// the import, as does a team or player name with it.
 pub fn plan_annotations(
     timeline: &Timeline,
     kinds: &[FifaRowKind],
-    teams: &[String],
+    filing: &Filing,
 ) -> AppResult<Plan> {
+    use crate::commands::annotation::validate_tag_text;
     let mut plan = Plan::default();
     for row in &timeline.rows {
         let class = classify_row(&row.row_name);
-        if !is_chosen(&class, kinds, teams) {
+        if !is_chosen(&class, kinds, filing) {
             continue;
         }
         let row_name = row.row_name.trim().to_string();
-        crate::commands::annotation::validate_tag_text("Row name", &row_name)?;
+        validate_tag_text("Row name", &row_name)?;
         if row_name.is_empty() {
             return Err(AppError::InvalidFormat(
                 "The timeline has a row without a name".into(),
             ));
         }
+        let (tag, team) = row_tag(&row_name, &class, filing);
+        validate_tag_text("Category", &tag.category)?;
+        validate_tag_text(
+            "Subcategory",
+            tag.subcategory.as_deref().unwrap_or_default(),
+        )?;
         let annotation = |start_ms, end_ms, untrimmed, qualifiers| PlannedAnnotation {
-            tag: row_tag(&row_name, &class),
+            tag: tag.clone(),
             kind: class.kind,
+            team,
             start_ms,
             end_ms,
             untrimmed,
@@ -461,6 +527,8 @@ pub fn plan_annotations(
 /// A player row's distinct label times.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlayerRow {
+    /// The row's name, trimmed.
+    pub row: String,
     pub team: String,
     pub number: i32,
     pub name: String,
@@ -479,6 +547,7 @@ pub fn player_rows(timeline: &Timeline) -> Vec<PlayerRow> {
             times_ms.sort_unstable();
             times_ms.dedup();
             Some(PlayerRow {
+                row: row.row_name.trim().to_string(),
                 team: class.team?,
                 number,
                 name,
@@ -492,6 +561,7 @@ pub fn player_rows(timeline: &Timeline) -> Vec<PlayerRow> {
 #[derive(Debug, Default)]
 pub struct BundleData {
     pub roster: Vec<RosterPlayer>,
+    pub teams: Vec<RosterTeam>,
     pub events: PlayerEvents,
     /// Periods with a measured event latency, in order.
     pub periods: Vec<PeriodSpan>,
@@ -506,6 +576,14 @@ pub struct RosterPlayer {
     pub name: Option<String>,
 }
 
+/// A team of the bundle's roster and its side.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RosterTeam {
+    pub team_id: String,
+    pub side: TeamSide,
+    pub name: Option<String>,
+}
+
 fn name_words(name: &str) -> HashSet<String> {
     name.split(|character: char| !character.is_alphabetic())
         .filter(|word| !word.is_empty())
@@ -513,9 +591,9 @@ fn name_words(name: &str) -> HashSet<String> {
         .collect()
 }
 
-/// Each player row's player id. A team code takes the team most of its rows
-/// match by number and a name word; rows then match within it by number.
-pub fn match_players(rows: &[PlayerRow], roster: &[RosterPlayer]) -> Vec<Option<String>> {
+/// The team each code's player rows mostly match by shirt number and a name
+/// word: code → team id.
+fn code_teams<'a>(rows: &'a [PlayerRow], roster: &'a [RosterPlayer]) -> HashMap<&'a str, &'a str> {
     let mut votes = HashMap::<(&str, &str), u32>::new();
     for row in rows {
         let words = name_words(&row.name);
@@ -541,15 +619,120 @@ pub fn match_players(rows: &[PlayerRow], roster: &[RosterPlayer]) -> Vec<Option<
             *best = (team_id, count);
         }
     }
+    team_of
+        .into_iter()
+        .map(|(code, (team_id, _))| (code, team_id))
+        .collect()
+}
+
+/// Each player row's player id. A team code takes the team most of its rows
+/// match by number and a name word; rows then match within it by number.
+pub fn match_players(rows: &[PlayerRow], roster: &[RosterPlayer]) -> Vec<Option<String>> {
+    let team_of = code_teams(rows, roster);
     rows.iter()
         .map(|row| {
-            let (team_id, _) = team_of.get(row.team.as_str())?;
+            let team_id = team_of.get(row.team.as_str())?;
             roster
                 .iter()
                 .find(|player| player.team_id == *team_id && player.jersey == Some(row.number))
                 .map(|player| player.player_id.clone())
         })
         .collect()
+}
+
+/// Each code's side: that of the team most of its player rows match by shirt
+/// number and a name word, else that of a team whose id or name is the code.
+/// `None` when neither decides, or when another code takes the same side.
+pub fn code_sides(
+    codes: &[String],
+    rows: &[PlayerRow],
+    roster: &[RosterPlayer],
+    teams: &[RosterTeam],
+) -> Vec<Option<TeamSide>> {
+    let voted = code_teams(rows, roster);
+    let same = |text: &str, code: &str| text.trim().eq_ignore_ascii_case(code.trim());
+    let sides = codes
+        .iter()
+        .map(|code| {
+            voted
+                .get(code.as_str())
+                .and_then(|team_id| teams.iter().find(|team| team.team_id == *team_id))
+                .or_else(|| {
+                    teams.iter().find(|team| {
+                        same(&team.team_id, code)
+                            || team.name.as_deref().is_some_and(|name| same(name, code))
+                    })
+                })
+                .map(|team| team.side)
+        })
+        .collect::<Vec<_>>();
+    sides
+        .iter()
+        .map(|side| {
+            side.filter(|side| sides.iter().filter(|other| **other == Some(*side)).count() == 1)
+        })
+        .collect()
+}
+
+/// How the chosen codes' rows are filed: each code on its side under the
+/// dataset's name of that side's team, else the code, and each player row
+/// matched to `players` (`match_players`) as the roster writes the player:
+/// shirt number and name, as the FIFA players template labels them. Two codes
+/// cannot share a side.
+pub fn filing(
+    choices: &[FifaTeamSide],
+    teams: &[RosterTeam],
+    rows: &[PlayerRow],
+    players: &[Option<String>],
+    roster: &[RosterPlayer],
+) -> AppResult<Filing> {
+    let mut filing = Filing::default();
+    for choice in choices {
+        let shared = choices
+            .iter()
+            .filter(|other| other.side == choice.side || other.code == choice.code)
+            .count();
+        if shared > 1 {
+            return Err(AppError::Validation(
+                "Two team codes cannot be imported for the same side".into(),
+            ));
+        }
+        let name = teams
+            .iter()
+            .find(|team| team.side == choice.side)
+            .and_then(|team| team.name.as_deref())
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .unwrap_or(&choice.code)
+            .to_string();
+        filing.teams.insert(
+            choice.code.clone(),
+            FiledTeam {
+                side: choice.side,
+                name,
+            },
+        );
+    }
+    for (row, player_id) in rows.iter().zip(players) {
+        let Some(player) = player_id
+            .as_deref()
+            .and_then(|id| roster.iter().find(|player| player.player_id == id))
+        else {
+            continue;
+        };
+        let name = player
+            .name
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .unwrap_or(&player.player_id);
+        let spelled = match player.jersey {
+            Some(jersey) => format!("{jersey} {name}"),
+            None => name.to_string(),
+        };
+        filing.players.insert(row.row.clone(), spelled);
+    }
+    Ok(filing)
 }
 
 /// The difference between the timeline's clock and the event clock.
@@ -720,6 +903,8 @@ impl Placement {
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlacedAnnotation {
     pub tag: AnnotationTag,
+    pub kind: FifaRowKind,
+    pub team: Option<TeamSide>,
     pub start_frame: i32,
     pub end_frame: Option<i32>,
     pub qualifiers: Vec<Qualifier>,
@@ -774,6 +959,8 @@ pub fn place_annotations(
         match frames {
             Some((start_frame, end_frame)) => placed.push(PlacedAnnotation {
                 tag: annotation.tag.clone(),
+                kind: annotation.kind,
+                team: annotation.team,
                 start_frame,
                 end_frame,
                 qualifiers: annotation.qualifiers.clone(),
@@ -836,8 +1023,24 @@ mod tests {
         vec![FifaRowKind::Phase, FifaRowKind::Player, FifaRowKind::Event]
     }
 
-    fn teams(codes: &[&str]) -> Vec<String> {
-        codes.iter().map(|code| code.to_string()).collect()
+    /// The first code at home and the second away, each under `Team <code>`.
+    fn filed(codes: &[&str]) -> Filing {
+        Filing {
+            teams: codes
+                .iter()
+                .zip([TeamSide::Home, TeamSide::Away])
+                .map(|(code, side)| {
+                    (
+                        code.to_string(),
+                        FiledTeam {
+                            side,
+                            name: format!("Team {code}"),
+                        },
+                    )
+                })
+                .collect(),
+            players: HashMap::new(),
+        }
     }
 
     #[test]
@@ -860,18 +1063,21 @@ mod tests {
         let class = classify_row("AAA_10 Some Player");
         assert_eq!(class.kind, FifaRowKind::Player);
         assert_eq!(class.player, Some((10, "Some Player".to_string())));
-        let class = classify_row("AAA_THROW IN");
+        let class = classify_row("AAA_THROW  IN");
         assert_eq!(
-            (class.kind, class.team.as_deref()),
-            (FifaRowKind::Event, Some("AAA"))
+            (class.kind, class.team.as_deref(), class.name.as_str()),
+            (FifaRowKind::Event, Some("AAA"), "THROW IN")
         );
         assert_eq!(classify_row("AAA_10").kind, FifaRowKind::Event);
-        let class = classify_row("KICK OFF");
-        assert_eq!((class.kind, class.team), (FifaRowKind::Event, None));
+        let class = classify_row(" KICK OFF ");
+        assert_eq!(
+            (class.kind, class.team, class.name.as_str()),
+            (FifaRowKind::Event, None, "KICK OFF")
+        );
     }
 
     #[test]
-    fn phases_are_ip_or_op_and_other_rows_keep_their_names() {
+    fn rows_take_the_shape_of_the_fifa_template_buttons() {
         let timeline = timeline(vec![
             ("A_ build  up", vec![clip(10.0, 30.0, vec![])]),
             ("B_COUNTER PRESS", vec![clip(10.0, 30.0, vec![])]),
@@ -884,31 +1090,52 @@ mod tests {
                     vec![label("PASS", json!("Done"), Some(3.0), json!([]))],
                 )],
             ),
+            (
+                "B_7 Eve Park",
+                vec![clip(
+                    0.0,
+                    9.0,
+                    vec![label("PASS", json!("Done"), Some(4.0), json!([]))],
+                )],
+            ),
+            ("KICK OFF", vec![clip(0.0, 6.0, vec![])]),
         ]);
-        let tags = plan_annotations(&timeline, &all_kinds(), &teams(&["A", "B"]))
+        let mut filing = filed(&["A", "B"]);
+        filing
+            .players
+            .insert("B_7 Eve Park".into(), "7 Eve Park-Lee".into());
+        let tags = plan_annotations(&timeline, &all_kinds(), &filing)
             .unwrap()
             .annotations
             .into_iter()
-            .map(|annotation| annotation.tag)
+            .map(|annotation| (annotation.tag, annotation.team))
             .collect::<Vec<_>>();
         let tag = |category: &str, subcategory: Option<&str>, label: &str| AnnotationTag {
             category: category.into(),
             subcategory: subcategory.map(str::to_string),
             label: label.into(),
         };
+        let (home, away) = (Some(TeamSide::Home), Some(TeamSide::Away));
         assert_eq!(
             tags,
             vec![
-                tag("In Possession", Some("BUILD UP"), "A_ build  up"),
-                tag(
-                    "Out of Possession",
-                    Some("COUNTER PRESS"),
-                    "B_COUNTER PRESS"
-                ),
-                tag("A_THROW IN", None, "A_THROW IN"),
-                tag("A_10 Player", None, "A_10 Player"),
+                (tag("In Possession", Some("BUILD UP"), ""), home),
+                (tag("Out of Possession", Some("COUNTER PRESS"), ""), away),
+                (tag("THROW IN", None, "THROW IN"), home),
+                // Unmatched: as the row writes the player.
+                (tag("Team A", Some("10 Player"), ""), home),
+                // Matched: as the roster writes the player.
+                (tag("Team B", Some("7 Eve Park-Lee"), ""), away),
+                (tag("KICK OFF", None, "KICK OFF"), None),
             ]
         );
+    }
+
+    #[test]
+    fn the_kind_is_the_scheme_version() {
+        assert_eq!(scheme_version(FifaRowKind::Phase), "FIFA-phase-v2");
+        assert_eq!(scheme_version(FifaRowKind::Event), "FIFA-event-v2");
+        assert_eq!(scheme_version(FifaRowKind::Player), "FIFA-player-v2");
     }
 
     #[test]
@@ -938,7 +1165,12 @@ mod tests {
         assert_eq!(summary.row_count, 4);
         assert_eq!(summary.clip_count, 5);
         assert_eq!(summary.attribute_count, 2);
-        assert_eq!(summary.teams, teams(&["A", "B"]));
+        let codes = summary
+            .teams
+            .iter()
+            .map(|team| (team.code.as_str(), team.side))
+            .collect::<Vec<_>>();
+        assert_eq!(codes, vec![("A", None), ("B", None)]);
         let count = |kind, team: Option<&str>| {
             summary
                 .counts
@@ -969,25 +1201,25 @@ mod tests {
             ("B_BLOCK", vec![clip(10.0, 30.0, vec![])]),
             ("KICK OFF", vec![clip(0.0, 6.0, vec![])]),
         ]);
+        // The subcategory, else the category.
         let names = |kinds: &[FifaRowKind], codes: &[&str]| {
-            plan_annotations(&timeline, kinds, &teams(codes))
+            plan_annotations(&timeline, kinds, &filed(codes))
                 .unwrap()
                 .annotations
                 .into_iter()
-                .map(|annotation| annotation.tag.label)
+                .map(|annotation| {
+                    annotation
+                        .tag
+                        .subcategory
+                        .unwrap_or(annotation.tag.category)
+                })
                 .collect::<Vec<_>>()
         };
-        assert_eq!(names(&[FifaRowKind::Phase], &["A"]), vec!["A_BUILD UP"]);
+        assert_eq!(names(&[FifaRowKind::Phase], &["A"]), vec!["BUILD UP"]);
         assert_eq!(names(&[FifaRowKind::Event], &["B"]), vec!["KICK OFF"]);
         assert_eq!(
             names(&all_kinds(), &["A", "B"]),
-            vec![
-                "A_BUILD UP",
-                "A_10 Player",
-                "A_THROW IN",
-                "B_BLOCK",
-                "KICK OFF"
-            ]
+            vec!["BUILD UP", "10 Player", "THROW IN", "BLOCK", "KICK OFF"]
         );
         assert!(names(&[], &["A", "B"]).is_empty());
     }
@@ -996,11 +1228,11 @@ mod tests {
     fn a_row_name_with_the_export_separator_refuses_the_import() {
         let timeline = timeline(vec![("A_SET; PLAY", vec![clip(0.0, 6.0, vec![])])]);
         assert!(matches!(
-            plan_annotations(&timeline, &all_kinds(), &teams(&["A"])),
+            plan_annotations(&timeline, &all_kinds(), &filed(&["A"])),
             Err(AppError::Validation(_))
         ));
         // Not chosen, not refused.
-        assert!(plan_annotations(&timeline, &[FifaRowKind::Phase], &teams(&["A"])).is_ok());
+        assert!(plan_annotations(&timeline, &[FifaRowKind::Phase], &filed(&["A"])).is_ok());
     }
 
     #[test]
@@ -1025,7 +1257,7 @@ mod tests {
                 )],
             )],
         )]);
-        let plan = plan_annotations(&timeline, &all_kinds(), &teams(&["A"])).unwrap();
+        let plan = plan_annotations(&timeline, &all_kinds(), &filed(&["A"])).unwrap();
         assert_eq!(
             plan.annotations[0].qualifiers,
             vec![
@@ -1060,7 +1292,7 @@ mod tests {
                 ),
             ],
         )]);
-        let plan = plan_annotations(&timeline, &all_kinds(), &teams(&["A"])).unwrap();
+        let plan = plan_annotations(&timeline, &all_kinds(), &filed(&["A"])).unwrap();
         let points = plan
             .annotations
             .iter()
@@ -1101,7 +1333,7 @@ mod tests {
             ),
             ("A_THROW IN", vec![clip(300.0, 306.0, vec![])]),
         ]);
-        let plan = plan_annotations(&timeline, &all_kinds(), &teams(&["A"])).unwrap();
+        let plan = plan_annotations(&timeline, &all_kinds(), &filed(&["A"])).unwrap();
         let spans = plan
             .annotations
             .iter()
@@ -1149,6 +1381,7 @@ mod tests {
 
     fn player_row(team: &str, number: i32, name: &str) -> PlayerRow {
         PlayerRow {
+            row: format!("{team}_{number} {name}"),
             team: team.into(),
             number,
             name: name.into(),
@@ -1189,6 +1422,126 @@ mod tests {
             match_players(&[player_row("XC", 10, "Zed")], &roster),
             vec![None]
         );
+    }
+
+    fn roster_team(team_id: &str, side: TeamSide, name: Option<&str>) -> RosterTeam {
+        RosterTeam {
+            team_id: team_id.into(),
+            side,
+            name: name.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn a_code_takes_the_side_its_players_match_else_a_team_it_names() {
+        let roster = vec![
+            roster_player("h10", "home", 10, "Ana Lopez"),
+            roster_player("a7", "away", 7, "Eve Park"),
+        ];
+        let teams = [
+            roster_team("home", TeamSide::Home, Some("Ajax")),
+            roster_team("away", TeamSide::Away, Some("PSV")),
+        ];
+        let codes = |codes: &[&str]| {
+            codes
+                .iter()
+                .map(|code| code.to_string())
+                .collect::<Vec<_>>()
+        };
+        let rows = vec![
+            player_row("XA", 10, "Ana Lopez"),
+            player_row("XB", 7, "Eve Park"),
+        ];
+        assert_eq!(
+            code_sides(&codes(&["XA", "XB"]), &rows, &roster, &teams),
+            vec![Some(TeamSide::Home), Some(TeamSide::Away)]
+        );
+        // No player rows: a code equal to a team's id or name, case aside.
+        assert_eq!(
+            code_sides(&codes(&["psv", "HOME", "XC"]), &[], &roster, &teams),
+            vec![Some(TeamSide::Away), Some(TeamSide::Home), None]
+        );
+        // Two codes on one side: the user decides both.
+        let both_home = vec![
+            player_row("XA", 10, "Ana Lopez"),
+            player_row("XB", 10, "Ana Lopez"),
+        ];
+        assert_eq!(
+            code_sides(&codes(&["XA", "XB"]), &both_home, &roster, &teams),
+            vec![None, None]
+        );
+    }
+
+    #[test]
+    fn the_filing_names_teams_and_spells_players_as_the_roster_does() {
+        let roster = vec![
+            roster_player("h10", "home", 10, " Ana da Silva "),
+            RosterPlayer {
+                player_id: "a7".into(),
+                team_id: "away".into(),
+                jersey: None,
+                name: None,
+            },
+        ];
+        let teams = [
+            roster_team("home", TeamSide::Home, Some(" Ajax ")),
+            roster_team("away", TeamSide::Away, None),
+        ];
+        let choices = [
+            FifaTeamSide {
+                code: "XA".into(),
+                side: TeamSide::Home,
+            },
+            FifaTeamSide {
+                code: "XB".into(),
+                side: TeamSide::Away,
+            },
+        ];
+        let rows = vec![
+            player_row("XA", 10, "Ana Silva"),
+            player_row("XB", 7, "Eve Park"),
+            player_row("XB", 9, "Nobody"),
+        ];
+        let players = vec![Some("h10".to_string()), Some("a7".to_string()), None];
+        let filing = filing(&choices, &teams, &rows, &players, &roster).unwrap();
+        assert_eq!(
+            filing.teams.get("XA"),
+            Some(&FiledTeam {
+                side: TeamSide::Home,
+                name: "Ajax".into()
+            })
+        );
+        // No team name: the code.
+        assert_eq!(
+            filing.teams.get("XB").map(|team| team.name.as_str()),
+            Some("XB")
+        );
+        assert_eq!(
+            filing.players.get("XA_10 Ana Silva").map(String::as_str),
+            Some("10 Ana da Silva")
+        );
+        // Neither number nor name in the roster: its id, as the template has it.
+        assert_eq!(
+            filing.players.get("XB_7 Eve Park").map(String::as_str),
+            Some("a7")
+        );
+        assert!(!filing.players.contains_key("XB_9 Nobody"));
+
+        let same_side = [
+            choices[0].clone(),
+            FifaTeamSide {
+                code: "XB".into(),
+                side: TeamSide::Home,
+            },
+        ];
+        assert!(matches!(
+            filing_of(&same_side, &teams),
+            Err(AppError::Validation(_))
+        ));
+    }
+
+    fn filing_of(choices: &[FifaTeamSide], teams: &[RosterTeam]) -> AppResult<Filing> {
+        filing(choices, teams, &[], &[], &[])
     }
 
     /// Labels of two players `offset` after their events, plus `strays`.
@@ -1307,9 +1660,10 @@ mod tests {
             tag: AnnotationTag {
                 category: "Out of Possession".into(),
                 subcategory: Some("PRESS".into()),
-                label: "A_PRESS".into(),
+                label: String::new(),
             },
             kind: FifaRowKind::Phase,
+            team: Some(TeamSide::Home),
             start_ms,
             end_ms,
             untrimmed,

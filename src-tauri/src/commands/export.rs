@@ -1,7 +1,7 @@
 use crate::commands::project::require_target_project_id;
 use crate::db::{BallStatusSample, DuckDb, SqliteDb};
 use crate::error::{AppError, AppResult};
-use crate::models::{Annotation, ProviderExportFile, ProviderExportKind};
+use crate::models::{Annotation, ProviderExportFile, ProviderExportKind, TeamSide};
 use crate::provider_export::{export_active_provider_data, is_databallpy_type, joined_event_ids};
 use crate::utils::fs::write_atomically;
 use crate::utils::path::{from_project_relative, validate_parent_path, validate_path};
@@ -475,31 +475,13 @@ fn load_project_annotations(
     sqlite_conn: &Connection,
     project_id: &str,
 ) -> AppResult<Vec<Annotation>> {
-    let mut stmt = sqlite_conn.prepare(
-        "SELECT id, project_id, category, subcategory, label, start_frame, end_frame,
-         coder_id, scheme_version, notes, qualifiers, clip_path, created_at, updated_at
-         FROM annotations WHERE project_id = ?
+    let mut stmt = sqlite_conn.prepare(&format!(
+        "SELECT {} FROM annotations WHERE project_id = ?
          ORDER BY start_frame, COALESCE(end_frame, start_frame), id",
-    )?;
+        super::annotation::ANNOTATION_COLUMNS
+    ))?;
 
-    let annotations_iter = stmt.query_map([project_id], |row| {
-        Ok(Annotation {
-            id: row.get(0)?,
-            project_id: row.get(1)?,
-            category: row.get(2)?,
-            subcategory: row.get(3)?,
-            label: row.get(4)?,
-            start_frame: row.get(5)?,
-            end_frame: row.get(6)?,
-            coder_id: row.get(7)?,
-            scheme_version: row.get(8)?,
-            notes: row.get(9)?,
-            qualifiers: super::annotation::parse_annotation_qualifiers(row.get(10)?, 10)?,
-            clip_path: row.get(11)?,
-            created_at: row.get(12)?,
-            updated_at: row.get(13)?,
-        })
-    })?;
+    let annotations_iter = stmt.query_map([project_id], super::annotation::annotation_from_row)?;
 
     let mut annotations = Vec::new();
     for ann in annotations_iter {
@@ -700,6 +682,7 @@ fn write_fused_export_windowed(
             "Annotation_Subcategory",
             "Annotation_Label",
             "Annotation_Notes",
+            "Annotation_Team",
         ]
         .map(str::to_string),
     );
@@ -762,6 +745,7 @@ fn write_fused_export_windowed(
                     cells.subcategories,
                     cells.labels,
                     cells.notes,
+                    cells.teams,
                 ]
                 .map(Cell::Text),
             );
@@ -917,13 +901,15 @@ impl QualifierColumns {
     }
 }
 
-/// The `"; "`-joined annotation columns of one export row: the four tag and
-/// notes columns, then one per qualifier column.
+/// The `"; "`-joined annotation columns of one export row: the tag, notes and
+/// team columns, then one per qualifier column.
 struct AnnotationCells {
     categories: String,
     subcategories: String,
     labels: String,
     notes: String,
+    /// `home`, `away`, or empty for an annotation without a team.
+    teams: String,
     qualifiers: Vec<String>,
 }
 
@@ -937,17 +923,20 @@ impl AnnotationCells {
         let mut subcategories = Vec::new();
         let mut labels = Vec::new();
         let mut notes = Vec::new();
+        let mut teams = Vec::new();
         for annotation in &annotations {
             categories.push(annotation.category.as_str());
             subcategories.push(annotation.subcategory.as_deref().unwrap_or_default());
             labels.push(annotation.label.as_str());
             notes.push(annotation.notes.as_deref().unwrap_or_default());
+            teams.push(annotation.team.map(TeamSide::as_str).unwrap_or_default());
         }
         Self {
             categories: categories.join("; "),
             subcategories: subcategories.join("; "),
             labels: labels.join("; "),
             notes: notes.join("; "),
+            teams: teams.join("; "),
             qualifiers: qualifier_columns.cells(&annotations),
         }
     }
@@ -1246,7 +1235,8 @@ pub fn write_annotations_only(
                     "Annotation_Category": cells.categories,
                     "Annotation_Subcategory": cells.subcategories,
                     "Annotation_Label": cells.labels,
-                    "Annotation_Notes": cells.notes
+                    "Annotation_Notes": cells.notes,
+                    "Annotation_Team": cells.teams
                 });
                 if let Some(timeline) = ball_status {
                     row[BALL_STATUS_COLUMN] = json!(status_at(timeline, timestamp));
@@ -1271,6 +1261,7 @@ pub fn write_annotations_only(
                 "Annotation_Subcategory",
                 "Annotation_Label",
                 "Annotation_Notes",
+                "Annotation_Team",
             ];
             header.extend(ball_status.map(|_| BALL_STATUS_COLUMN));
             header.extend(qualifier_headers.iter().map(String::as_str));
@@ -1286,6 +1277,7 @@ pub fn write_annotations_only(
                     cells.subcategories,
                     cells.labels,
                     cells.notes,
+                    cells.teams,
                 ];
                 row.extend(ball_status.map(|timeline| {
                     status_at(timeline, timestamp)
@@ -1979,6 +1971,73 @@ mod tests {
     }
 
     #[test]
+    fn fused_export_names_each_annotation_team_in_label_order() {
+        let dir = tempdir().unwrap();
+        let csv_path = dir.path().join("output.csv");
+        let project_id = "test_p1";
+        let sqlite = setup_sqlite(&dir.path().join("project.sqlite"));
+        let duck = DuckDb::new();
+        duck.connect(":memory:").unwrap();
+        duck.init_schema().unwrap();
+        sqlite
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO projects (id, name, video_path) VALUES (?, ?, ?)",
+                    [project_id, "Test Project", "/tmp/vid.mp4"],
+                )?;
+                // One of the home team, then one without a team.
+                for (id, label, team) in [("a1", "Attack", Some("home")), ("a2", "Press", None)] {
+                    conn.execute(
+                        "INSERT INTO annotations (id, project_id, category, label, start_frame,
+                             end_frame, coder_id, scheme_version, team)
+                         VALUES (?, ?, 'Phase', ?, 0, 10, 'me', 'v1', ?)",
+                        rusqlite::params![id, project_id, label, team],
+                    )?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        // A dataset needs a player to be active.
+        let frame = TrackingFrame {
+            frame_id: 5,
+            timestamp: 0.2,
+            players: vec![PlayerPosition {
+                player_id: "p1".into(),
+                team_id: "Home".into(),
+                side: Some(TeamSide::Home),
+                x: 10.0,
+                y: 20.0,
+            }],
+            ball: None,
+            attributes: HashMap::new(),
+        };
+        stage_csv_import(&duck, project_id, &[frame]);
+        sqlite
+            .with_conn(|conn| {
+                execute_export(
+                    &duck,
+                    conn,
+                    &csv_path,
+                    project_id,
+                    &ExportSyncParams {
+                        sync_offset_ms: 0.0,
+                        drift_rate: 1.0,
+                        clock: VideoClock::linear(25.0),
+                    },
+                )
+            })
+            .expect("Export failed");
+
+        let mut reader = csv::Reader::from_path(&csv_path).unwrap();
+        let headers = reader.headers().unwrap().clone();
+        let column = |name: &str| headers.iter().position(|h| h == name).unwrap();
+        assert_eq!(column("Annotation_Team"), column("Annotation_Notes") + 1);
+        let record = reader.records().next().unwrap().unwrap();
+        assert_eq!(&record[column("Annotation_Label")], "Attack; Press");
+        assert_eq!(&record[column("Annotation_Team")], "home; ");
+    }
+
+    #[test]
     fn canonical_csv_fused_export_contains_databallpy_events_and_source_csv() {
         let dir = tempdir().unwrap();
         let sqlite_path = dir.path().join("project.sqlite");
@@ -2420,6 +2479,7 @@ mod tests {
             scheme_version: "v1".into(),
             notes: None,
             qualifiers: Vec::new(),
+            team: None,
             clip_path: None,
             created_at: String::new(),
             updated_at: String::new(),
@@ -2749,7 +2809,7 @@ mod tests {
             .map(str::to_string)
             .collect();
         assert_eq!(
-            header[6..],
+            header[7..],
             [
                 "Qualifier_BLOCK - LOCATION",
                 "Qualifier_Outcome",
@@ -2762,9 +2822,9 @@ mod tests {
             .map(|record| record.unwrap().iter().map(str::to_string).collect())
             .collect();
         // Frame 0: only the first annotation; frame 1: both, in label order.
-        assert_eq!(rows[0][6..], ["", "Won", "10 | 7", ""]);
+        assert_eq!(rows[0][7..], ["", "Won", "10 | 7", ""]);
         assert_eq!(rows[1][2], "Phase; Phase");
-        assert_eq!(rows[1][6..], ["; Mid", "Won; ", "10 | 7; ", "; Review"]);
+        assert_eq!(rows[1][7..], ["; Mid", "Won; ", "10 | 7; ", "; Review"]);
     }
 
     #[test]
@@ -2789,9 +2849,38 @@ mod tests {
                 "Annotation_Category",
                 "Annotation_Subcategory",
                 "Annotation_Label",
-                "Annotation_Notes"
+                "Annotation_Notes",
+                "Annotation_Team"
             ]
         );
+    }
+
+    #[test]
+    fn annotations_only_names_the_team_of_each_annotation() {
+        let dir = tempdir().unwrap();
+        let away = Annotation {
+            team: Some(TeamSide::Away),
+            ..range_annotation("r", 0, 2)
+        };
+        let csv_path = dir.path().join("annotations.csv");
+        write_annotations_only(
+            std::slice::from_ref(&away),
+            &csv_path,
+            2,
+            &VideoClock::linear(25.0),
+            None,
+        )
+        .unwrap();
+        let mut reader = csv::Reader::from_path(&csv_path).unwrap();
+        assert_eq!(&reader.headers().unwrap()[6], "Annotation_Team");
+        let record = reader.records().next().unwrap().unwrap();
+        assert_eq!(&record[6], "away");
+
+        let json_path = dir.path().join("annotations.json");
+        write_annotations_only(&[away], &json_path, 2, &VideoClock::linear(25.0), None).unwrap();
+        let rows: Vec<Value> =
+            serde_json::from_str(&std::fs::read_to_string(&json_path).unwrap()).unwrap();
+        assert_eq!(rows[0]["Annotation_Team"], "away");
     }
 
     #[test]
@@ -2911,10 +3000,10 @@ mod tests {
         let mut reader = csv::Reader::from_path(&csv_path).unwrap();
         let header = reader.headers().unwrap().clone();
         assert_eq!(&header[4], "Annotation_Label", "earlier columns stay put");
-        assert_eq!(&header[6], "ball_status");
+        assert_eq!(&header[7], "ball_status");
         let statuses: Vec<String> = reader
             .records()
-            .map(|record| record.unwrap()[6].to_string())
+            .map(|record| record.unwrap()[7].to_string())
             .collect();
         assert_eq!(statuses, ["alive", "dead", "", "dead"]);
 
@@ -2936,7 +3025,7 @@ mod tests {
         // Without a ball status the file is what it always was.
         write_annotations_only(&annotations, &csv_path, 4, &clock, None).unwrap();
         let mut reader = csv::Reader::from_path(&csv_path).unwrap();
-        assert_eq!(reader.headers().unwrap().len(), 6);
+        assert_eq!(reader.headers().unwrap().len(), 7);
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! FIFA coded timelines: preflight summary and import options and result
 //! (`parsers::fifa_timeline`).
 
-use super::Annotation;
+use super::{Annotation, TeamSide};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
@@ -43,8 +43,25 @@ pub struct FifaTimelineSummary {
     /// Label attributes in all; a lite export has fewer.
     pub attribute_count: u32,
     /// Team codes in the order their rows first appear.
-    pub teams: Vec<String>,
+    pub teams: Vec<FifaTimelineTeam>,
     pub counts: Vec<FifaTimelineCount>,
+}
+
+/// A team code of a timeline and the side the roster places it on.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FifaTimelineTeam {
+    pub code: String,
+    /// `None` when the roster does not decide: the user chooses.
+    pub side: Option<TeamSide>,
+}
+
+/// A chosen team code and the side its rows are imported for.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FifaTeamSide {
+    pub code: String,
+    pub side: TeamSide,
 }
 
 /// What a timeline import is asked for.
@@ -52,7 +69,8 @@ pub struct FifaTimelineSummary {
 #[serde(rename_all = "camelCase")]
 pub struct FifaTimelineOptions {
     pub kinds: Vec<FifaRowKind>,
-    pub teams: Vec<String>,
+    /// The chosen team codes, each on its own side.
+    pub teams: Vec<FifaTeamSide>,
     /// The player's frame rate, used without a cached frame index.
     pub video_fps: f64,
     /// The video's length; 0 when unknown.

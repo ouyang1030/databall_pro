@@ -1,40 +1,17 @@
-import type { Annotation, ProviderAnalysisData, TeamSide } from '@/lib/bindings'
-import {
-  FIFA_CODER_ID,
-  fifaRowKind,
-  fifaRowTeam,
-  fifaTeamSides,
-} from '@/features/annotation/utils/fifaRows'
+import type { Annotation, TeamSide } from '@/lib/bindings'
+import { fifaKindOf } from '@/features/annotation/utils/fifaRows'
 
 export type TimeRange = [number, number]
 
-/** A phase-only import can lack the player rows used to resolve team codes. */
+/** A project's imported FIFA phases; null without any. */
 export function importedPhases(
   annotations: Annotation[],
-  projectId: string | undefined,
-  analysis: ProviderAnalysisData | null
-) {
-  const rows = annotations.filter(
-    a => a.projectId === projectId && a.coderId === FIFA_CODER_ID
+  projectId: string | undefined
+): Annotation[] | null {
+  const phases = annotations.filter(
+    a => a.projectId === projectId && fifaKindOf(a) === 'phase'
   )
-  const phases = rows.filter(a => fifaRowKind(a.label) === 'phase')
-  if (!phases.length) return null
-
-  const names = [...new Set(rows.map(a => a.label.trim()))]
-  const sides = fifaTeamSides(names, analysis?.players ?? [])
-  const codes = new Set(phases.map(a => fifaRowTeam(a.label)))
-  const unresolved: string[] = []
-  for (const code of codes) {
-    if (!code || sides.has(code)) continue
-    const team = analysis?.teams.find(
-      t =>
-        t.teamId === code || t.name?.trim().toLowerCase() === code.toLowerCase()
-    )
-    const side = (team?.side ?? code).toLowerCase()
-    if (side === 'home' || side === 'away') sides.set(code, side)
-    else unresolved.push(code)
-  }
-  return { phases, sides, unresolved }
+  return phases.length ? phases : null
 }
 
 /** FIFA clips overlap, including counter-press and defensive transition. */
@@ -66,37 +43,48 @@ export function inTimeRanges(
   return false
 }
 
+/** The ranges of each team's annotations, and of those without a team. */
+export type AnalysisRanges = Record<TeamSide | 'shared', TimeRange[]>
+
+/**
+ * The ranges of the annotations the filters pick: the imported FIFA phases
+ * if there are any, else the other annotations. Null while no category is
+ * chosen.
+ */
 export function analysisRanges(
   annotations: Annotation[],
-  imported: ReturnType<typeof importedPhases>,
-  assignments: Map<string, TeamSide>,
+  phases: Annotation[] | null,
   categoryFilter: string,
   subcategoryFilter: string,
   labelFilter: string,
   at: (frame: number) => number
-) {
+): AnalysisRanges | null {
   if (categoryFilter === 'all') return null
-  const home: TimeRange[] = []
-  const away: TimeRange[] = []
-  const shared: TimeRange[] = []
-  for (const a of imported?.phases ?? annotations) {
+  const ranges: AnalysisRanges = { home: [], away: [], shared: [] }
+  for (const a of phases ?? annotations) {
     if (a.endFrame === null || a.category !== categoryFilter) continue
     if (subcategoryFilter !== 'all' && a.subcategory !== subcategoryFilter)
       continue
-    const range: TimeRange = [at(a.startFrame), at(a.endFrame)]
-    if (imported) {
-      const code = fifaRowTeam(a.label)
-      if (!code) continue
-      const side = imported.sides.get(code) ?? assignments.get(code)
-      if (side === 'home') home.push(range)
-      if (side === 'away') away.push(range)
-    } else if (labelFilter === 'all' || a.label === labelFilter) {
-      shared.push(range)
-    }
+    if (!phases && labelFilter !== 'all' && a.label !== labelFilter) continue
+    ranges[a.team ?? 'shared'].push([at(a.startFrame), at(a.endFrame)])
   }
   return {
-    home: mergedRanges(home),
-    away: mergedRanges(away),
-    shared: mergedRanges(shared),
+    home: mergedRanges(ranges.home),
+    away: mergedRanges(ranges.away),
+    shared: mergedRanges(ranges.shared),
   }
+}
+
+/**
+ * A team's time: its own annotations' and those without a team. Without a
+ * side (an event of no team), only those without a team.
+ */
+export function teamRanges(
+  ranges: AnalysisRanges | null,
+  side: TeamSide | null
+): TimeRange[] | null {
+  if (!ranges) return null
+  return side
+    ? mergedRanges([...ranges[side], ...ranges.shared])
+    : ranges.shared
 }

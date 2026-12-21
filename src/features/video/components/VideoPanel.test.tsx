@@ -303,6 +303,8 @@ describe('VideoPanel', () => {
               originalTag: { category: 'A', subcategory: null, label: 'A' },
               draftButtonId: null,
               draftTag: null,
+              originalTeam: null,
+              draftTeam: null,
               phase: 'choosing',
             },
           })

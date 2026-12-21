@@ -136,6 +136,11 @@ vi.mock('@/lib/tauri-bindings', () => ({
       },
     }),
     replaceAnnotations: vi.fn().mockResolvedValue({ status: 'ok', data: null }),
+    // Saving a team fails unless a test mocks it: the store then reports it.
+    setAnnotationTeam: vi.fn().mockResolvedValue({
+      status: 'error',
+      error: { type: 'NotFound', message: 'Annotation not found' },
+    }),
     getProjectAnnotations: vi
       .fn()
       .mockResolvedValue({ status: 'ok', data: [] }),

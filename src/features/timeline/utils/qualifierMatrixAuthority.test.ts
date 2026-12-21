@@ -27,6 +27,7 @@ function annotation(
     schemeVersion: 'codewindow-1.0',
     notes: null,
     qualifiers,
+    team: null,
     clipPath: null,
     createdAt: '',
     updatedAt: '',
@@ -82,7 +83,13 @@ beforeEach(() => {
       groups: [
         { key: 'Build up', label: 'Build up', items: [late, early, other] },
       ],
-      rows: { kind: 'grouping', mode: 'category', canSwitch: true },
+      rows: {
+        fifa: null,
+        teams: null,
+        legacyFifa: false,
+        mode: 'category',
+        canSwitch: true,
+      },
       choices: [],
     },
   })
@@ -204,13 +211,9 @@ describe('qualifier matrix authority', () => {
       source: state.source && {
         ...state.source,
         rows: {
-          kind: 'fifa',
-          view: {
-            kind: 'phase',
-            team: 'XA',
-            rows: { phase: 2, event: 1, player: 0 },
-            teams: [],
-          },
+          fifa: { kind: 'phase', rows: { phase: 2, event: 1, player: 0 } },
+          teams: { team: 'away', names: {} },
+          legacyFifa: false,
           mode: 'category',
           canSwitch,
         },
@@ -231,13 +234,38 @@ describe('qualifier matrix authority', () => {
   it('keeps the FIFA choice it does not change', () => {
     showFifaRows(false)
     authority.handle({
-      kind: 'fifa',
+      kind: 'filter',
       projectId: 'p1',
       change: { kind: 'event' },
     })
     expect(useUIStore.getState().timelineFifaFilters.p1).toEqual({
       kind: 'event',
-      team: 'XA',
+      team: 'away',
+    })
+  })
+
+  it('changes the team without FIFA rows, and nothing without a team choice', () => {
+    useUIStore.setState({ timelineFifaFilters: {} })
+    authority.handle({
+      kind: 'filter',
+      projectId: 'p1',
+      change: { team: 'home' },
+    })
+    expect(useUIStore.getState().timelineFifaFilters.p1).toBeUndefined()
+    useQualifierMatrixStore.setState(state => ({
+      source: state.source && {
+        ...state.source,
+        rows: { ...state.source.rows, teams: { team: 'all', names: {} } },
+      },
+    }))
+    authority.handle({
+      kind: 'filter',
+      projectId: 'p1',
+      change: { team: 'home' },
+    })
+    expect(useUIStore.getState().timelineFifaFilters.p1).toEqual({
+      kind: 'phase',
+      team: 'home',
     })
   })
 

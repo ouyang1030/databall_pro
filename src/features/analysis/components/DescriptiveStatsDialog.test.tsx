@@ -79,7 +79,9 @@ describe('Descriptive Statistics', () => {
         {
           ...mockAnnotation,
           coderId: 'FIFA',
-          label: 'XA_BUILD UP',
+          schemeVersion: 'FIFA-phase-v2',
+          team: 'home',
+          label: '',
           category: 'In Possession',
           subcategory: 'BUILD UP',
           qualifiers: [{ group: 'Pressure', text: 'Low' }],

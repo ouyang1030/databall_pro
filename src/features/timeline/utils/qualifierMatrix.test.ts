@@ -21,6 +21,7 @@ function annotation(id: string, qualifiers: Qualifier[]): Annotation {
     schemeVersion: 'codewindow-1.0',
     notes: null,
     qualifiers,
+    team: null,
     clipPath: null,
     createdAt: '',
     updatedAt: '',

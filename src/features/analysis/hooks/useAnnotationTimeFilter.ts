@@ -6,6 +6,7 @@ import { useTrackingStore } from '@/shared/stores/trackingStore'
 import { presentationTimeOfFrame } from '@/features/vfx/lib/frameNav'
 import { useProjectStore } from '@/shared/stores/projectStore'
 import type { TeamSide } from '@/lib/bindings'
+import { isTagButton } from '@/features/annotation/utils/annotationTag'
 import {
   FIFA_IN_POSSESSION,
   FIFA_OUT_OF_POSSESSION,
@@ -15,15 +16,16 @@ import {
 import {
   importedPhases,
   analysisRanges,
+  teamRanges,
   type TimeRange,
 } from '../utils/analysisRanges'
 
 export interface AnnotationTimeFilter {
+  /** The ranges come from imported FIFA phases. */
   fifa: boolean
-  unresolvedCodes: string[]
-  assignments: Map<string, TeamSide>
-  sideInUse: (code: string, side: TeamSide) => boolean
-  assignSide: (code: string, side: TeamSide | null) => void
+  /** Some of the annotations the ranges come from have a team: each team's
+   *  ranges differ. */
+  teamed: boolean
   categoryFilter: string
   subcategoryFilter: string
   labelFilter: string
@@ -37,8 +39,9 @@ export interface AnnotationTimeFilter {
   /** Labels for the selected subcategory */
   labels: string[]
   /**
-   * Compute time ranges (in seconds, data time) for matching annotations.
-   * Returns null if no annotation filter is active (all = "all").
+   * Compute time ranges (in seconds, data time) for matching annotations:
+   * a side's own and those without a team. Returns null if no annotation
+   * filter is active (all = "all").
    */
   computeTimeRanges: (side?: TeamSide | null) => TimeRange[] | null
   /** Reset all filters to 'all' */
@@ -54,13 +57,13 @@ function filterOptions(values: (string | null)[]): string[] {
 export function useAnnotationTimeFilter(): AnnotationTimeFilter {
   const annotations = useAnnotationStore(state => state.annotations)
   const projectId = useProjectStore(state => state.currentProject?.id)
-  const analysis = useTrackingStore(state => state.providerAnalysis)
   // The metrics fetch effect depends on stable ranges across loading updates.
   const imported = useMemo(
-    () => importedPhases(annotations, projectId, analysis),
-    [annotations, projectId, analysis]
+    () => importedPhases(annotations, projectId),
+    [annotations, projectId]
   )
   const fifa = imported !== null
+  const teamed = (imported ?? annotations).some(a => a.team !== null)
   const buttons = useCodeWindowStore(state =>
     fifa ? undefined : state.layout?.buttons
   )
@@ -73,23 +76,8 @@ export function useAnnotationTimeFilter(): AnnotationTimeFilter {
   const [subcategoryFilter, setSubcategoryFilter] = useState<string>('all')
   const [labelFilter, setLabelFilter] = useState<string>('all')
 
-  const [assignments, setAssignments] = useState(new Map<string, TeamSide>())
-  const sideInUse = (code: string, side: TeamSide) =>
-    [...(imported?.sides ?? []), ...assignments].some(
-      ([other, chosen]) => other !== code && chosen === side
-    )
-  const assignSide = (code: string, side: TeamSide | null) => {
-    const next = new Map(assignments)
-    if (side) next.set(code, side)
-    else next.delete(code)
-    setAssignments(next)
-  }
-
   // Only tags create annotations. Legacy tags have no buttonType.
-  const tags =
-    buttons?.filter(
-      b => b.buttonType !== 'text' && b.buttonType !== 'qualifier'
-    ) ?? []
+  const tags = buttons?.filter(isTagButton) ?? []
   const categories = fifa
     ? [FIFA_IN_POSSESSION, FIFA_OUT_OF_POSSESSION]
     : filterOptions(tags.map(b => b.category))
@@ -112,14 +100,13 @@ export function useAnnotationTimeFilter(): AnnotationTimeFilter {
     return filterOptions(filtered.map(b => b.label))
   })()
 
-  // Only imported phase clips are team-specific. All keeps the full match,
-  // including events and players without a resolved side.
+  // Annotations with a team mark their team's time only. All keeps the full
+  // match.
   const ranges = useMemo(() => {
     const index = frameIndex ?? { fps, count: 0, ptsMs: [] }
     return analysisRanges(
       annotations,
       imported,
-      assignments,
       categoryFilter,
       subcategoryFilter,
       labelFilter,
@@ -128,7 +115,6 @@ export function useAnnotationTimeFilter(): AnnotationTimeFilter {
   }, [
     annotations,
     imported,
-    assignments,
     categoryFilter,
     subcategoryFilter,
     labelFilter,
@@ -138,13 +124,10 @@ export function useAnnotationTimeFilter(): AnnotationTimeFilter {
     syncOffset,
   ])
 
-  const computeTimeRanges = (side: TeamSide | null = null) => {
-    if (!ranges) return null
-    return fifa && side ? ranges[side] : ranges.shared
-  }
+  const computeTimeRanges = (side: TeamSide | null = null) =>
+    teamRanges(ranges, side)
 
   const resetFilters = () => {
-    setAssignments(current => (current.size ? new Map() : current))
     setCategoryFilter('all')
     setSubcategoryFilter('all')
     setLabelFilter('all')
@@ -152,10 +135,7 @@ export function useAnnotationTimeFilter(): AnnotationTimeFilter {
 
   return {
     fifa,
-    unresolvedCodes: imported?.unresolved ?? [],
-    assignments,
-    sideInUse,
-    assignSide,
+    teamed,
     categoryFilter,
     subcategoryFilter,
     labelFilter,

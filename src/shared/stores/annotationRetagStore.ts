@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { AnnotationTag } from '@/lib/bindings'
+import type { AnnotationTag, TeamSide } from '@/lib/bindings'
 import { useAnnotationStore } from './annotationStore'
 import { useProjectStore } from './projectStore'
 import { useCodeWindowStore } from './codeWindowStore'
@@ -20,8 +20,12 @@ export interface RetagSession {
   projectDir: string
   annotationId: string
   originalTag: AnnotationTag
+  /** The annotation's team when the session began. */
+  originalTeam: TeamSide | null
   draftButtonId: string | null
   draftTag: AnnotationTag | null
+  /** The team the draft gives: the chosen button's, else the original. */
+  draftTeam: TeamSide | null
   phase: 'choosing' | 'saving'
 }
 
@@ -74,8 +78,10 @@ export const useAnnotationRetagStore = create<RetagState>((set, get) => ({
         projectDir: project.projectDir,
         annotationId: annotation.id,
         originalTag: annotationTag(annotation),
+        originalTeam: annotation.team,
         draftButtonId: null,
         draftTag: null,
+        draftTeam: null,
         phase: 'choosing',
       },
       error: null,
@@ -90,7 +96,12 @@ export const useAnnotationRetagStore = create<RetagState>((set, get) => ({
     const tag = button && codeButtonTag(button)
     if (tag)
       set({
-        session: { ...session, draftButtonId: buttonId, draftTag: tag },
+        session: {
+          ...session,
+          draftButtonId: buttonId,
+          draftTag: tag,
+          draftTeam: button.team ?? session.originalTeam,
+        },
         error: null,
       })
   },
@@ -119,6 +130,7 @@ export const useAnnotationRetagStore = create<RetagState>((set, get) => ({
     if (
       !annotation ||
       !sameTag(annotation, session.originalTag) ||
+      annotation.team !== session.originalTeam ||
       code.isEditMode
     ) {
       set({ session: null, error: null })
@@ -129,9 +141,19 @@ export const useAnnotationRetagStore = create<RetagState>((set, get) => ({
         b => b.id === session.draftButtonId
       )
       const tag = button && codeButtonTag(button)
-      if (!tag || !session.draftTag || !sameTag(tag, session.draftTag)) {
+      if (
+        !tag ||
+        !session.draftTag ||
+        !sameTag(tag, session.draftTag) ||
+        (button.team ?? session.originalTeam) !== session.draftTeam
+      ) {
         set({
-          session: { ...session, draftButtonId: null, draftTag: null },
+          session: {
+            ...session,
+            draftButtonId: null,
+            draftTag: null,
+            draftTeam: null,
+          },
           error: i18n.t('timeline.retag.candidateChanged'),
         })
       }
@@ -141,7 +163,11 @@ export const useAnnotationRetagStore = create<RetagState>((set, get) => ({
     get().validate()
     const session = get().session
     if (!session || session.phase === 'saving') return
-    if (!session.draftTag || sameTag(session.originalTag, session.draftTag)) {
+    if (
+      !session.draftTag ||
+      (sameTag(session.originalTag, session.draftTag) &&
+        session.draftTeam === session.originalTeam)
+    ) {
       set({ session: null, error: null })
       return
     }
@@ -154,6 +180,8 @@ export const useAnnotationRetagStore = create<RetagState>((set, get) => ({
           projectId: session.projectId,
           expectedTag: session.originalTag,
           tag: session.draftTag,
+          expectedTeam: session.originalTeam,
+          team: session.draftTeam,
         })
       if (get().session?.id !== session.id) return
       set({

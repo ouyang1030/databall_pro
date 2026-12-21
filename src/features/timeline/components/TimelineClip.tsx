@@ -23,9 +23,9 @@ interface TimelineClipProps {
   zoomLevel: number
   viewportRef?: RefObject<HTMLDivElement | null>
   groupingMode?: TimelineGroupingMode
-  /** A color in place of the tag's: a FIFA clip's team while both show. */
+  /** A color in place of the tag's: the clip's team while both show. */
   color?: string | null
-  /** What the tooltip names before the frames, in place of the other level. */
+  /** What the tooltip names first: the clip's team. */
   context?: string | null
   onDoubleClick?: (annotation: Annotation) => void
 }
@@ -145,11 +145,16 @@ export function TimelineClip({
       : activeMode === 'move'
         ? 'grab'
         : 'ew-resize'
-  const tooltipContext =
-    context ??
-    (groupingMode === 'category'
+  // The team first, when the row holds both teams' clips, then the level of
+  // the tag the row does not name.
+  const tooltipContext = [
+    context,
+    groupingMode === 'category'
       ? annotation.subcategory?.trim()
-      : annotation.category.trim())
+      : annotation.category.trim(),
+  ]
+    .filter(Boolean)
+    .join(' · ')
   const frameRange = `${displayStart}${displayEnd != null ? `–${displayEnd}` : ''}`
   const qualifiers = qualifierSummary(annotation.qualifiers)
   const tooltip = `${tooltipContext ? `${tooltipContext} ` : ''}(${frameRange})${

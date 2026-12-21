@@ -8,7 +8,7 @@ import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { logger } from './logger'
 import type { RetagSession } from '@/shared/stores/annotationRetagStore'
 import type { TimelineFifaFilter } from '@/shared/stores/uiStore'
-import type { Qualifier } from '@/lib/bindings'
+import type { Qualifier, TeamSide } from '@/lib/bindings'
 import type { TimelineGroupingMode } from '@/features/timeline/utils/groupAnnotations'
 import type { QualifierChoice } from '@/features/timeline/utils/qualifierFilter'
 import type {
@@ -231,6 +231,9 @@ export interface CodeWindowSnapshot {
   /** The qualifiers of the annotation a qualifier button would act on, so
    *  the independent window highlights the same qualifier buttons. */
   targetQualifiers: Qualifier[] | null
+  /** That annotation's team, so the independent window lights the same
+   *  team button. Absent from a main window older than teams. */
+  targetTeam?: TeamSide | null
   /** That annotation's codes, so the independent window shows the same
    *  linked qualifier buttons. */
   targetCodes: string[] | null
@@ -323,7 +326,7 @@ export type MatrixWindowRequest =
       action: 'previous' | 'next' | 'close'
     }
   | { kind: 'grouping'; projectId: string; mode: TimelineGroupingMode }
-  | { kind: 'fifa'; projectId: string; change: Partial<TimelineFifaFilter> }
+  | { kind: 'filter'; projectId: string; change: Partial<TimelineFifaFilter> }
   | { kind: 'hiddenGroups'; projectId: string; groups: (string | null)[] }
 
 const MATRIX_STATE_EVENT = 'cross:matrix-state'

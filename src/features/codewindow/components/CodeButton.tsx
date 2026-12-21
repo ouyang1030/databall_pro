@@ -10,6 +10,12 @@ import {
   qualifierLabel,
   sameQualifier,
 } from '@/features/annotation/utils/qualifiers'
+import {
+  buttonTeam,
+  isTeamButton,
+  TEAM_COLORS,
+} from '@/features/annotation/utils/annotationTeam'
+import { isTagButton } from '@/features/annotation/utils/annotationTag'
 
 interface CodeButtonProps {
   button: CodeButtonType
@@ -31,6 +37,10 @@ export function CodeButton({ button, isRecording, onToggle }: CodeButtonProps) {
       !!state.targetQualifiers?.some(q =>
         sameQualifier(q, buttonQualifier(button))
       )
+  )
+  // A team button is lit while that annotation has its team.
+  const hasTeam = useCodeWindowStore(
+    state => isTeamButton(button) && state.targetTeam === buttonTeam(button)
   )
   const duplicateShortcuts = useCodeWindowStore(
     state => state.duplicateShortcuts
@@ -216,6 +226,11 @@ export function CodeButton({ button, isRecording, onToggle }: CodeButtonProps) {
 
   const isText = button.buttonType === 'text'
   const isQualifier = isQualifierButton(button)
+  const isTeam = isTeamButton(button)
+  // Lit like a qualifier button: the target has what the button adds.
+  const isActive = hasQualifier || hasTeam
+  // A tag button's fixed team, marked in a corner.
+  const fixedTeam = isTagButton(button) ? (button.team ?? null) : null
 
   const handleClick = (e: React.MouseEvent) => {
     e.stopPropagation()
@@ -232,8 +247,9 @@ export function CodeButton({ button, isRecording, onToggle }: CodeButtonProps) {
 
   return (
     <button
-      aria-pressed={isDraft || isRecording || hasQualifier}
+      aria-pressed={isDraft || isRecording || isActive}
       data-qualifier-active={hasQualifier || undefined}
+      data-team-active={hasTeam || undefined}
       data-retag-draft={isDraft || undefined}
       onClick={handleClick}
       onKeyDown={e => {
@@ -254,7 +270,7 @@ export function CodeButton({ button, isRecording, onToggle }: CodeButtonProps) {
       className={`absolute flex items-center justify-center text-xs font-semibold shadow-md select-none overflow-hidden transition-shadow ${
         isText
           ? 'rounded-none tracking-wide font-bold'
-          : isQualifier
+          : isQualifier || isTeam
             ? 'rounded-full border border-dashed border-white/40'
             : 'rounded-md'
       } ${
@@ -263,7 +279,7 @@ export function CodeButton({ button, isRecording, onToggle }: CodeButtonProps) {
           : isText
             ? 'cursor-default opacity-95'
             : `cursor-pointer hover:brightness-110 active:scale-[0.97] ${isSelected ? 'ring-2 ring-white' : ''}`
-      } ${isDraft ? 'outline outline-2 outline-cyan-300 outline-offset-2' : ''} ${isRecording && !isDraft ? 'animate-pulse ring-2 ring-red-500' : ''} ${hasQualifier && !isEditMode ? 'ring-2 ring-white border-solid brightness-110' : ''}`}
+      } ${isDraft ? 'outline outline-2 outline-cyan-300 outline-offset-2' : ''} ${isRecording && !isDraft ? 'animate-pulse ring-2 ring-red-500' : ''} ${isActive && !isEditMode ? 'ring-2 ring-white border-solid brightness-110' : ''}`}
       style={{
         left: `${button.x}%`,
         top: `${button.y}%`,
@@ -284,7 +300,9 @@ export function CodeButton({ button, isRecording, onToggle }: CodeButtonProps) {
               })
             : isQualifier
               ? qualifierLabel(buttonQualifier(button))
-              : button.label
+              : fixedTeam
+                ? `${button.label} · ${t(`annotation.team.${fixedTeam}`)}`
+                : button.label
       }
     >
       {isQualifier && buttonQualifier(button).group ? (
@@ -294,8 +312,25 @@ export function CodeButton({ button, isRecording, onToggle }: CodeButtonProps) {
           </span>
           {button.label}
         </span>
+      ) : isTeam ? (
+        <span className="flex min-w-0 items-center gap-1 px-1">
+          <span
+            aria-hidden
+            className="size-2 shrink-0 rounded-full ring-1 ring-white/70"
+            style={{ backgroundColor: TEAM_COLORS[buttonTeam(button)] }}
+          />
+          <span className="truncate">{button.label}</span>
+        </span>
       ) : (
         <span className="truncate px-1">{button.label}</span>
+      )}
+      {fixedTeam && (
+        <span
+          data-team-mark={fixedTeam}
+          aria-hidden
+          className="absolute top-0.5 start-0.5 size-2 rounded-full ring-1 ring-white/70"
+          style={{ backgroundColor: TEAM_COLORS[fixedTeam] }}
+        />
       )}
       {button.shortcut && !isText && (
         <span

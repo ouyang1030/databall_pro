@@ -39,7 +39,13 @@ function snapshot(
     authorityId: 'main',
     sequence: 1,
     project: { id: 'p1', name: 'Match' },
-    rows: { kind: 'grouping', mode: 'category', canSwitch: true },
+    rows: {
+      fifa: null,
+      teams: null,
+      legacyFifa: false,
+      mode: 'category',
+      canSwitch: true,
+    },
     choices: [],
     matrix: {
       groups: ['Outcome', 'Player'],
@@ -192,13 +198,9 @@ describe('QualifierMatrixWindow', () => {
     receive(
       snapshot({
         rows: {
-          kind: 'fifa',
-          view: {
-            kind: 'phase',
-            team: 'all',
-            rows: { phase: 2, event: 0, player: 0 },
-            teams: [],
-          },
+          fifa: { kind: 'phase', rows: { phase: 2, event: 0, player: 0 } },
+          teams: null,
+          legacyFifa: false,
           mode: 'category',
           canSwitch: true,
         },
@@ -213,6 +215,30 @@ describe('QualifierMatrixWindow', () => {
       kind: 'grouping',
       projectId: 'p1',
       mode: 'subcategory',
+    })
+  })
+
+  it('chooses the team through the main window, without FIFA rows too', async () => {
+    const user = userEvent.setup()
+    await renderWindow()
+    receive(
+      snapshot({
+        rows: {
+          fifa: null,
+          teams: { team: 'all', names: { home: 'Reds' } },
+          legacyFifa: false,
+          mode: 'category',
+          canSwitch: true,
+        },
+      })
+    )
+    const team = screen.getByRole('combobox', { name: 'Team' })
+    expect(team).toHaveValue('all')
+    await user.selectOptions(team, 'Home (Reds)')
+    expect(bridge.requests).toContainEqual({
+      kind: 'filter',
+      projectId: 'p1',
+      change: { team: 'home' },
     })
   })
 

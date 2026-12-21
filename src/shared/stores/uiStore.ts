@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { createJSONStorage, devtools, persist } from 'zustand/middleware'
 import { getCurrentWindow } from '@tauri-apps/api/window'
-import type { FifaRowKind } from '@/lib/bindings'
+import type { FifaRowKind, TeamSide } from '@/lib/bindings'
 import {
   TIMELINE_GROUPING_MODES,
   type TimelineGroupingMode,
@@ -17,22 +17,35 @@ function canPersistUIState(): boolean {
   return !new URLSearchParams(window.location.search).has('window')
 }
 
-/** The Timeline's FIFA row filter: a kind, and a team code or `all`. */
+/** The team choice that shows both teams. */
+export const ALL_TEAMS = 'all'
+export type TimelineTeamChoice = typeof ALL_TEAMS | TeamSide
+
+/**
+ * The Timeline's row filter: FIFA's kind, and the team, which applies to
+ * every annotation with one.
+ */
 export interface TimelineFifaFilter {
   kind: FifaRowKind
-  team: string
+  team: TimelineTeamChoice
 }
 
 const FIFA_ROW_KINDS: FifaRowKind[] = ['phase', 'event', 'player']
 
-function isTimelineFifaFilter(value: unknown): value is TimelineFifaFilter {
-  const filter = value as Partial<TimelineFifaFilter> | null
-  return (
-    typeof filter === 'object' &&
-    filter !== null &&
-    FIFA_ROW_KINDS.includes(filter.kind as FifaRowKind) &&
-    typeof filter.team === 'string'
+/** A stored filter; one remembering a FIFA team code shows both teams. */
+function storedFifaFilter(value: unknown): TimelineFifaFilter | null {
+  const filter = value as Partial<Record<keyof TimelineFifaFilter, unknown>>
+  if (
+    typeof filter !== 'object' ||
+    filter === null ||
+    !FIFA_ROW_KINDS.includes(filter.kind as FifaRowKind)
   )
+    return null
+  const team = filter.team === 'home' || filter.team === 'away'
+  return {
+    kind: filter.kind as FifaRowKind,
+    team: team ? (filter.team as TeamSide) : ALL_TEAMS,
+  }
 }
 
 interface UIState {
@@ -242,8 +255,11 @@ export const useUIStore = create<UIState>()(
           const stored = persisted as Partial<UIState> | undefined
           const embedded = stored?.codeWindowEmbedded
           const filters = Object.fromEntries(
-            Object.entries(stored?.timelineFifaFilters ?? {}).filter(
-              ([, filter]) => isTimelineFifaFilter(filter)
+            Object.entries(stored?.timelineFifaFilters ?? {}).flatMap(
+              ([projectId, value]) => {
+                const filter = storedFifaFilter(value)
+                return filter ? [[projectId, filter]] : []
+              }
             )
           )
           const modes = Object.fromEntries(

@@ -1,5 +1,6 @@
 import type { TFunction } from 'i18next'
 import type { Annotation, CodeWindowLayout } from '@/lib/bindings'
+import { isTagButton } from '@/features/annotation/utils/annotationTag'
 
 export interface TrackGroup {
   key: string
@@ -39,8 +40,7 @@ export function supportsSubcategoryGrouping(
   return Boolean(
     layout?.buttons.some(
       button =>
-        button.buttonType !== 'text' &&
-        button.buttonType !== 'qualifier' &&
+        isTagButton(button) &&
         trimmed(button.category) !== '' &&
         trimmed(button.subcategory) !== ''
     )

@@ -25,6 +25,7 @@ function annotation(
     schemeVersion: 'codewindow-1.0',
     notes: null,
     qualifiers: [],
+    team: null,
     clipPath: null,
     createdAt: '',
     updatedAt: '',

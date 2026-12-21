@@ -9,15 +9,13 @@ import type {
   TrackedPlayer,
 } from '@/lib/bindings'
 import {
-  FIFA_CODER_ID,
   FIFA_IN_POSSESSION,
   FIFA_OUT_OF_POSSESSION,
   FIFA_PHASES_IN_POSSESSION,
   FIFA_PHASES_OUT_OF_POSSESSION,
-  FIFA_TEAM_COLORS,
-  fifaRowKind,
-  fifaRowType,
+  fifaKindOf,
 } from '@/features/annotation/utils/fifaRows'
+import { TEAM_COLORS } from '@/features/annotation/utils/annotationTeam'
 import {
   FIFA_EVENT_TYPES,
   FIFA_GOALKEEPER_GROUPS,
@@ -41,7 +39,8 @@ const COLORS = {
   inPossession: '#10B981',
   outOfPossession: '#F43F5E',
   event: '#6366F1',
-  ...FIFA_TEAM_COLORS,
+  team: '#607D8B',
+  ...TEAM_COLORS,
 }
 const QUALIFIER_COLORS = [
   '#8B5CF6',
@@ -62,6 +61,8 @@ export function isFifaLayout(layout: CodeWindowLayout | null): boolean {
 /** Localized section and row headers. */
 export interface FifaTemplateHeaders {
   events: string
+  /** The team buttons' header. */
+  team: string
   home: string
   away: string
   ungrouped: string
@@ -154,6 +155,10 @@ interface Block {
   labels: (string | null)[]
   /** Code buttons file their label under it as subcategory. */
   category?: string
+  /** Code buttons record this team. */
+  team?: TeamSide
+  /** Team buttons instead, each setting the side at its place. */
+  teamButtons?: TeamSide[]
   /** Qualifier buttons of this group; absent for code buttons. */
   qualifierGroup?: string | null
   /** The codes its qualifier buttons show for; absent shows them always. */
@@ -167,10 +172,8 @@ const rounded = (value: number) => Math.round(value * 100) / 100
 function templateButton(
   id: string,
   fields: Pick<CodeButton, 'label' | 'color' | 'x' | 'y' | 'width' | 'height'>,
-  kind: Pick<
-    CodeButton,
-    'category' | 'subcategory' | 'buttonType' | 'qualifierGroup' | 'linkedCodes'
-  >
+  kind: Pick<CodeButton, 'category' | 'subcategory' | 'buttonType'> &
+    Partial<Pick<CodeButton, 'qualifierGroup' | 'linkedCodes' | 'team'>>
 ): CodeButton {
   return {
     id,
@@ -196,7 +199,7 @@ function phaseQualifierGroups(
   const occurrences = new Map<string | null, Map<string, number>>()
   const values = new Map<string | null, Set<string>>()
   for (const annotation of phaseAnnotations) {
-    const phase = fifaRowType(annotation.label).toUpperCase()
+    const phase = (annotation.subcategory ?? annotation.category).toUpperCase()
     for (const { group, text } of annotation.qualifiers) {
       const byPhase = occurrences.get(group) ?? new Map<string, number>()
       byPhase.set(phase, (byPhase.get(phase) ?? 0) + 1)
@@ -226,15 +229,17 @@ const ordered = (groups: QualifierGroupValues[]) =>
 
 /**
  * Phases in two columns, In and Out of Possession, each beside its qualifier
- * groups. Tags are filed as the import files phases: possession, then the
- * phase.
+ * groups, then the team buttons. Tags are filed as the import files phases:
+ * possession, then the phase.
  */
 function phaseLayoutButtons(
   groupsOf: Map<string, QualifierGroupValues[]>,
-  ungrouped: string
+  headers: FifaTemplateHeaders
 ): CodeButton[] {
   const perRow = 5
   const headerHeight = 5
+  // The team buttons' row, below the phases.
+  const teamHeight = 6
   const phaseGap = 1.2
   const columnWidth = (100 - 2 * MARGIN - 2 * GAP) / 2
   const phaseWidth = columnWidth * 0.3
@@ -271,7 +276,10 @@ function phaseLayoutButtons(
     )
   )
   const gaps =
-    (maxRows - 1) * GAP + (FIFA_PHASES_IN_POSSESSION.length - 1) * phaseGap
+    (maxRows - 1) * GAP +
+    (FIFA_PHASES_IN_POSSESSION.length - 1) * phaseGap +
+    phaseGap +
+    teamHeight
   const rowHeight = Math.min(8, (100 - MARGIN - top - gaps) / maxRows)
   const buttons: CodeButton[] = []
   const add = (
@@ -282,6 +290,7 @@ function phaseLayoutButtons(
       templateButton(`fifa-phase-${buttons.length + 1}`, fields, kind)
     )
   let colorIndex = 0
+  let end = top
   columns.forEach((column, columnIndex) => {
     const x = MARGIN + columnIndex * (columnWidth + 2 * GAP)
     add(
@@ -315,7 +324,7 @@ function phaseLayoutButtons(
         const groupX = x + phaseWidth + GAP
         add(
           {
-            label: group.group ?? ungrouped,
+            label: group.group ?? headers.ungrouped,
             color: HEADER_COLOR,
             x: groupX,
             y: rowY,
@@ -353,7 +362,32 @@ function phaseLayoutButtons(
       }
       y += rows * (rowHeight + GAP) + phaseGap
     }
+    end = Math.max(end, y)
   })
+  add(
+    {
+      label: headers.team,
+      color: HEADER_COLOR,
+      x: MARGIN,
+      y: end,
+      width: phaseWidth,
+      height: teamHeight,
+    },
+    { category: '', subcategory: null, buttonType: 'text' }
+  )
+  SIDES.forEach((side, index) =>
+    add(
+      {
+        label: headers[side],
+        color: COLORS.team,
+        x: MARGIN + (index + 1) * (phaseWidth + GAP),
+        y: end,
+        width: phaseWidth,
+        height: teamHeight,
+      },
+      { category: '', subcategory: null, buttonType: 'team', team: side }
+    )
+  )
   return buttons
 }
 
@@ -415,12 +449,10 @@ function placeBlocks(
   let end = options.top
   const button = (
     fields: Parameters<typeof templateButton>[1],
-    kind: Pick<
-      CodeButton,
-      'category' | 'buttonType' | 'qualifierGroup' | 'linkedCodes'
-    > & {
-      subcategory?: string
-    }
+    kind: Pick<CodeButton, 'category' | 'buttonType'> &
+      Partial<Pick<CodeButton, 'qualifierGroup' | 'linkedCodes' | 'team'>> & {
+        subcategory?: string
+      }
   ) =>
     buttons.push(
       templateButton(`${options.idPrefix}-${buttons.length + 1}`, fields, {
@@ -466,19 +498,25 @@ function placeBlocks(
             width: itemWidth,
             height: rowHeight,
           },
-          block.qualifierGroup !== undefined
+          block.teamButtons
             ? {
                 category: '',
-                buttonType: 'qualifier',
-                qualifierGroup: block.qualifierGroup,
-                ...(block.linkedCodes && { linkedCodes: block.linkedCodes }),
+                buttonType: 'team',
+                team: block.teamButtons[index],
               }
-            : block.category === undefined
-              ? { category: label, buttonType: 'tag' }
+            : block.qualifierGroup !== undefined
+              ? {
+                  category: '',
+                  buttonType: 'qualifier',
+                  qualifierGroup: block.qualifierGroup,
+                  ...(block.linkedCodes && { linkedCodes: block.linkedCodes }),
+                }
               : {
-                  category: block.category,
-                  subcategory: label,
+                  ...(block.category === undefined
+                    ? { category: label }
+                    : { category: block.category, subcategory: label }),
                   buttonType: 'tag',
+                  ...(block.team && { team: block.team }),
                 }
         )
       })
@@ -510,9 +548,9 @@ function playerRows(
 
 /**
  * Each event type's qualifier groups, linked to it, and laid out in one area
- * all event types share: only the target's are shown. The links name the
- * type and the FIFA rows of it the project holds (`AAA_GOAL`). The groups
- * naming a player hold the match's players, as FIFA spells a name it holds.
+ * all event types share: only the target's are shown. The import files an
+ * event under its type, as the type's button does. The groups naming a
+ * player hold the match's players, as FIFA spells a name it holds.
  */
 function eventQualifierButtons(
   eventTypes: string[],
@@ -522,12 +560,12 @@ function eventQualifierButtons(
   area: Area
 ): CodeButton[] {
   return eventTypes.flatMap((type, eventIndex) => {
-    const rows = ofKind.filter(a => fifaRowType(a.label) === type)
+    const rows = ofKind.filter(a => a.category === type)
     const groups =
       ofKind.length > 0
         ? qualifierGroups(rows, false)
         : ordered(FIFA_QUALIFIERS.event[type] ?? [])
-    const linkedCodes = [...new Set([type, ...rows.map(a => a.label.trim())])]
+    const linkedCodes = [type]
     const blocks = groups.flatMap((group, index): Block[] => {
       const block = {
         header: group.group ?? headers.ungrouped,
@@ -577,20 +615,13 @@ function playerQualifierButtons(
     ofKind.length > 0
       ? qualifierGroups(ofKind, true)
       : ordered(FIFA_QUALIFIERS.player)
-  const keepers = players
+  // The import files a matched player as the player's button does: the
+  // keeper's label is the subcategory of the keeper's annotations too.
+  const linkedCodes = players
     ? SIDES.flatMap(side => players[side].players)
         .filter(player => player.goalkeeper)
         .map(playerLabel)
     : []
-  // Their FIFA rows too: `AAA_1 Ana` names the keeper `1 Ana`.
-  const linkedCodes = [
-    ...keepers,
-    ...new Set(
-      ofKind
-        .filter(a => keepers.includes(fifaRowType(a.label)))
-        .map(a => a.label.trim())
-    ),
-  ]
   const twoColumns = groups.length > 6
   const block = (group: QualifierGroupValues, index: number): Block => ({
     header: group.group ?? headers.ungrouped,
@@ -600,7 +631,7 @@ function playerQualifierButtons(
     perRow: twoColumns ? 4 : 8,
   })
   const blocks = groups.map(block)
-  const linked = keepers.length > 0
+  const linked = linkedCodes.length > 0
   const always = blocks.filter(
     b => !linked || !FIFA_GOALKEEPER_GROUPS.includes(b.qualifierGroup ?? '')
   )
@@ -639,8 +670,10 @@ function playerQualifierButtons(
  * Without annotations of the kind, the qualifiers are FIFA's
  * (`FIFA_QUALIFIERS`). With the match's `players`, the players are they, each
  * filed under the team, and the event groups naming a player hold them;
- * without them, players are `home1`…`away12`. Event qualifiers show for their
- * event type, the keepers' for the keepers.
+ * without them, players are `home1`…`away12`. A player's button records the
+ * player's team; the phase and event templates have a Home and an Away team
+ * button. Event qualifiers show for their event type, the keepers' for the
+ * keepers.
  */
 export function buildFifaLayout(
   kind: FifaRowKind,
@@ -648,9 +681,7 @@ export function buildFifaLayout(
   headers: FifaTemplateHeaders,
   players: FifaMatchPlayers | null = null
 ): CodeWindowLayout {
-  const ofKind = annotations.filter(
-    a => a.coderId === FIFA_CODER_ID && fifaRowKind(a.label) === kind
-  )
+  const ofKind = annotations.filter(a => fifaKindOf(a) === kind)
   if (kind === 'phase')
     return {
       version: `${VERSION_PREFIX}${kind}`,
@@ -663,13 +694,13 @@ export function buildFifaLayout(
                 ordered(groups),
               ])
             ),
-        headers.ungrouped
+        headers
       ),
     }
   const slots = (side: TeamSide) =>
     Array.from({ length: FIFA_PLAYERS_PER_TEAM }, (_, n) => `${side}${n + 1}`)
   const eventTypes = [
-    ...new Set([...FIFA_EVENT_TYPES, ...ofKind.map(a => fifaRowType(a.label))]),
+    ...new Set([...FIFA_EVENT_TYPES, ...ofKind.map(a => a.category)]),
   ].sort(byName)
   const codeBlocks: Block[] =
     kind === 'event'
@@ -680,6 +711,13 @@ export function buildFifaLayout(
             labels: eventTypes,
             perRow: 7,
           },
+          {
+            header: headers.team,
+            color: COLORS.team,
+            labels: SIDES.map(side => headers[side]),
+            teamButtons: SIDES,
+            perRow: 7,
+          },
         ]
       : SIDES.map(side =>
           players
@@ -688,12 +726,14 @@ export function buildFifaLayout(
                 color: COLORS[side],
                 labels: players[side].players.map(playerLabel),
                 category: players[side].team,
+                team: side,
                 perRow: PLAYERS_PER_ROW,
               }
             : {
                 header: headers[side],
                 color: COLORS[side],
                 labels: slots(side),
+                team: side,
                 perRow: FIFA_PLAYERS_PER_TEAM,
               }
         )

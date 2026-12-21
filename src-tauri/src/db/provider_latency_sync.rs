@@ -10,7 +10,10 @@
 
 use super::DuckDb;
 use crate::error::{AppError, AppResult};
-use crate::parsers::fifa_timeline::{BundleData, PeriodSpan, PlayerEvents, RosterPlayer};
+use crate::models::TeamSide;
+use crate::parsers::fifa_timeline::{
+    BundleData, PeriodSpan, PlayerEvents, RosterPlayer, RosterTeam,
+};
 use duckdb::{Connection, OptionalExt};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -510,6 +513,34 @@ impl DuckDb {
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(database)?;
 
+            // A team of neither side is left out: nothing is filed under it.
+            let mut statement = conn
+                .prepare(
+                    "SELECT team_id, side, name FROM provider_teams
+                      WHERE project_id = ? AND dataset_id = ?",
+                )
+                .map_err(database)?;
+            let teams = statement
+                .query_map(params, |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                    ))
+                })
+                .map_err(database)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(database)?
+                .into_iter()
+                .filter_map(|(team_id, side, name)| {
+                    Some(RosterTeam {
+                        team_id,
+                        side: TeamSide::from_roster(&side)?,
+                        name,
+                    })
+                })
+                .collect();
+
             let mut statement = conn
                 .prepare(
                     "SELECT event.player_id, event.period_id,
@@ -581,6 +612,7 @@ impl DuckDb {
             }
             Ok(BundleData {
                 roster,
+                teams,
                 events,
                 periods,
             })

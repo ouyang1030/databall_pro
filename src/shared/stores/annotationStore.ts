@@ -10,6 +10,7 @@ import type {
   UpdateAnnotation,
   RetagAnnotation,
   RetagAnnotationResult,
+  TeamSide,
 } from '@/lib/bindings'
 import { logger } from '@/lib/logger'
 import { containsTagSeparator } from '@/lib/tag-separator'
@@ -65,6 +66,17 @@ interface AnnotationActions {
     annotationId: string,
     qualifiers: Qualifier[],
     options?: { skipUndo?: boolean; expected?: Qualifier[] }
+  ) => Promise<Annotation | null>
+  /**
+   * Set or clear an annotation's team, on the same terms as setQualifiers:
+   * written only while the stored team is still `expected` (by default the
+   * store's copy). One undo step unless `skipUndo`; null when the save fails.
+   */
+  setTeam: (
+    projectPath: string,
+    annotationId: string,
+    team: TeamSide | null,
+    options?: { skipUndo?: boolean; expected?: TeamSide | null }
   ) => Promise<Annotation | null>
   /**
    * Imports a FIFA timeline as coder FIFA, replacing earlier FIFA annotations,
@@ -381,7 +393,7 @@ export const useAnnotationStore = create<AnnotationState & AnnotationActions>()(
         }
         if (!isCurrent())
           throw new Error(i18n.t('timeline.retag.projectChanged'))
-        const { annotation, previousTag, changed } = result.data
+        const { annotation, previousTag, previousTeam, changed } = result.data
         if (changed) mutationRevision++
         set(state => ({
           annotations: state.annotations.map(a =>
@@ -395,6 +407,7 @@ export const useAnnotationStore = create<AnnotationState & AnnotationActions>()(
           if (!isCurrent())
             throw new Error(i18n.t('timeline.retag.projectChanged'))
           const nextTag = annotationTag(annotation)
+          const nextTeam = annotation.team
           commandId = `retag-${annotation.id}-${crypto.randomUUID()}`
           useUndoStore.getState().pushCommand({
             id: commandId,
@@ -404,14 +417,26 @@ export const useAnnotationStore = create<AnnotationState & AnnotationActions>()(
             undo: async () => {
               await get().retagAnnotation(
                 projectPath,
-                { ...input, expectedTag: nextTag, tag: previousTag },
+                {
+                  ...input,
+                  expectedTag: nextTag,
+                  tag: previousTag,
+                  expectedTeam: nextTeam,
+                  team: previousTeam,
+                },
                 true
               )
             },
             execute: async () => {
               await get().retagAnnotation(
                 projectPath,
-                { ...input, expectedTag: previousTag, tag: nextTag },
+                {
+                  ...input,
+                  expectedTag: previousTag,
+                  tag: nextTag,
+                  expectedTeam: previousTeam,
+                  team: nextTeam,
+                },
                 true
               )
             },
@@ -482,6 +507,78 @@ export const useAnnotationStore = create<AnnotationState & AnnotationActions>()(
         } catch (e) {
           if (!isCurrent()) return null
           logger.error('Unexpected error setting annotation qualifiers', {
+            error: e,
+          })
+          return null
+        }
+      },
+
+      setTeam: async (projectPath, annotationId, team, options) => {
+        const isCurrent = captureProjectGuard()
+        const annotation = get().annotations.find(a => a.id === annotationId)
+        if (!annotation) return null
+        const expected =
+          options && 'expected' in options
+            ? (options.expected ?? null)
+            : annotation.team
+        try {
+          const result = await commands.setAnnotationTeam(projectPath, {
+            id: annotation.id,
+            projectId: annotation.projectId,
+            expected,
+            team,
+          })
+          if (!isCurrent()) return null
+          if (result.status === 'error') {
+            logger.error('Failed to set annotation team', {
+              error: result.error,
+            })
+            set({ error: result.error.message })
+            return null
+          }
+          const { annotation: updated, previous, changed } = result.data
+          if (changed) mutationRevision++
+          set(state => ({
+            annotations: state.annotations.map(a =>
+              a.id === updated.id ? updated : a
+            ),
+            error: null,
+          }))
+          if (changed && !options?.skipUndo) {
+            const { useUndoStore } = await import('./undoStore')
+            if (!isCurrent()) return updated
+            const next = updated.team
+            // Like qualifiers: each step expects what it wrote, so an undo
+            // after another window changed the team fails instead.
+            useUndoStore.getState().pushCommand({
+              id: `team-${updated.id}-${crypto.randomUUID()}`,
+              description: i18n.t('annotation.team.undoDescription', {
+                label: updated.label || updated.subcategory || updated.category,
+              }),
+              undo: async () => {
+                const undone = await get().setTeam(
+                  projectPath,
+                  updated.id,
+                  previous,
+                  { skipUndo: true, expected: next }
+                )
+                if (!undone) throw new Error('Team undo failed')
+              },
+              execute: async () => {
+                const redone = await get().setTeam(
+                  projectPath,
+                  updated.id,
+                  next,
+                  { skipUndo: true, expected: previous }
+                )
+                if (!redone) throw new Error('Team redo failed')
+              },
+            })
+          }
+          return updated
+        } catch (e) {
+          if (!isCurrent()) return null
+          logger.error('Unexpected error setting annotation team', {
             error: e,
           })
           return null

@@ -1,5 +1,6 @@
 import type { CodeButton } from '@/lib/bindings'
 import { isQualifierButton } from '@/features/annotation/utils/qualifiers'
+import { isTeamButton } from '@/features/annotation/utils/annotationTeam'
 
 interface Tagged {
   category: string
@@ -14,10 +15,14 @@ export function codesOf(tag: Tagged): string[] {
     .filter(Boolean)
 }
 
-/** Qualifier buttons, and the text headers that name their groups, can be
- *  linked to codes; code buttons always show. */
+/** Qualifier and team buttons, and the text headers that name their
+ *  groups, can be linked to codes; code buttons always show. */
 export function isLinkable(button: CodeButton): boolean {
-  return isQualifierButton(button) || button.buttonType === 'text'
+  return (
+    isQualifierButton(button) ||
+    isTeamButton(button) ||
+    button.buttonType === 'text'
+  )
 }
 
 /** A linkable button's linked codes; none means it always shows. */

@@ -12,7 +12,7 @@ const BACKUP_FILE: &str = "code-window.backup.json";
 /// Tag buttons create annotations from their label, category and subcategory,
 /// so those must not contain the export separator. A qualifier button's label
 /// and group become a qualifier, which must not contain either export
-/// separator. Text headers create nothing and are free-form.
+/// separator. Text headers and team buttons create nothing and are free-form.
 fn validate_layout_tags(layout: &CodeWindowLayout) -> AppResult<()> {
     use crate::commands::annotation::{validate_qualifier_text, validate_tag_text};
     // A linked code is matched against code text, so it follows its rules.
@@ -26,7 +26,7 @@ fn validate_layout_tags(layout: &CodeWindowLayout) -> AppResult<()> {
     for button in layout
         .buttons
         .iter()
-        .filter(|button| button.button_type.as_deref() != Some("text"))
+        .filter(|button| !matches!(button.button_type.as_deref(), Some("text" | "team")))
     {
         if button.button_type.as_deref() == Some("qualifier") {
             validate_qualifier_text("text", &button.label)?;
@@ -142,6 +142,7 @@ mod tests {
             button_type: button_type.map(str::to_string),
             qualifier_group: None,
             linked_codes: None,
+            team: None,
         }
     }
 
@@ -165,6 +166,7 @@ mod tests {
             version: "1.0".to_string(),
             buttons: vec![
                 button("Phase; notes", Some("text")),
+                button("Home; side", Some("team")),
                 button("Press", Some("tag")),
             ],
             qualifier_groups: None,
@@ -241,7 +243,20 @@ mod tests {
         let parsed: CodeWindowLayout = serde_json::from_str(older).unwrap();
         assert_eq!(parsed.buttons[0].qualifier_group, None);
         assert_eq!(parsed.buttons[0].linked_codes, None);
+        assert_eq!(parsed.buttons[0].team, None);
         assert_eq!(parsed.qualifier_groups, None);
+    }
+
+    #[test]
+    fn a_button_team_round_trips_and_is_left_out_when_none() {
+        let mut away = button("Press", Some("tag"));
+        away.team = Some(crate::models::TeamSide::Away);
+        let json = serde_json::to_string(&away).unwrap();
+        assert!(json.contains(r#""team":"away""#));
+        let parsed: CodeButton = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed.team, Some(crate::models::TeamSide::Away));
+        let none = serde_json::to_string(&button("Press", None)).unwrap();
+        assert!(!none.contains("team"));
     }
 
     #[test]
@@ -278,6 +293,7 @@ mod tests {
                 button_type: None,
                 qualifier_group: None,
                 linked_codes: None,
+                team: None,
             }],
             qualifier_groups: None,
         };

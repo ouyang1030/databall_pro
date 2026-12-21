@@ -1,3 +1,4 @@
+use super::TeamSide;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
@@ -26,6 +27,9 @@ pub struct CodeButton {
     /// shows it always.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub linked_codes: Option<Vec<String>>,
+    /// The team a tag button records, or the team a `team` button sets.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<TeamSide>,
 }
 
 /// A qualifier group set to single choice: an annotation keeps one qualifier

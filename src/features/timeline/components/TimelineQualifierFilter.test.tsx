@@ -28,6 +28,7 @@ function annotation(
     schemeVersion: 'codewindow-1.0',
     notes: null,
     qualifiers,
+    team: null,
     clipPath: null,
     createdAt: '',
     updatedAt: '',
@@ -144,7 +145,13 @@ describe('Timeline qualifier filter', () => {
     expect(useQualifierMatrixStore.getState().source).toMatchObject({
       projectId: 'p1',
       projectName: 'Match',
-      rows: { kind: 'grouping', mode: 'category', canSwitch: false },
+      rows: {
+        fifa: null,
+        teams: null,
+        legacyFifa: false,
+        mode: 'category',
+        canSwitch: false,
+      },
       choices: [],
     })
     expect(

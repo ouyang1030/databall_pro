@@ -57,6 +57,7 @@ export function createCodeWindowAuthority(
       pendingButtonId: code.pendingButtonId,
       pendingAnnotationId: code.pendingAnnotationId,
       targetQualifiers: code.targetQualifiers,
+      targetTeam: code.targetTeam,
       targetCodes: code.targetCodes,
     }
     publish(snapshot)

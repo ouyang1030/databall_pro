@@ -157,6 +157,8 @@ describe('standalone routing', () => {
       } as Annotation,
       draftButtonId: 'b',
       draftTag: { category: 'Defense', subcategory: null, label: 'Press' },
+      originalTeam: null,
+      draftTeam: null,
       phase: 'choosing' as const,
     }
     act(() =>

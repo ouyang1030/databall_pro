@@ -24,6 +24,8 @@ describe('annotationStore retag tag separator', () => {
         projectId: 'p',
         expectedTag: { category: 'Attack', subcategory: null, label: 'Pass' },
         tag: { category: 'Attack', subcategory: null, label: 'Pass; long' },
+        expectedTeam: null,
+        team: null,
       })
     ).rejects.toThrow('"Pass; long" contains ";"')
     expect(commands.retagAnnotation).not.toHaveBeenCalled()

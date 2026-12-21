@@ -28,7 +28,11 @@ import {
   trackGroupLabel,
   type TimelineGroupingMode,
 } from '../utils/groupAnnotations'
-import { FIFA_CODER_ID } from '@/features/annotation/utils/fifaRows'
+import { fifaKindOf } from '@/features/annotation/utils/fifaRows'
+import {
+  teamLabel,
+  type TeamNames,
+} from '@/features/annotation/utils/annotationTeam'
 import {
   ResizableHandle,
   ResizablePanel,
@@ -47,10 +51,9 @@ import { GapLayer } from './GapLayer'
 import type { Annotation } from '@/lib/bindings'
 import {
   ALL_TEAMS,
-  fifaTeamColor,
-  fifaTeamOf,
   fifaTrackGroups,
   isAnnotationShown,
+  teamColor,
 } from '../utils/fifaRowFilter'
 import { useFifaRowFilter } from '../hooks/useFifaRowFilter'
 import { TimelineRowControl } from './TimelineRowControl'
@@ -124,6 +127,7 @@ function revealTrack(container: HTMLElement, key: string) {
 }
 
 const NO_CHOICES: QualifierChoice[] = []
+const NO_TEAM_NAMES: TeamNames = {}
 
 export function TimelinePanel() {
   useRenderCounter('TimelinePanel')
@@ -140,13 +144,13 @@ export function TimelinePanel() {
   const storedGroupingMode = useUIStore(state =>
     activeProjectId ? state.timelineGroupingModes[activeProjectId] : undefined
   )
-  // FIFA rows show by kind and team. Called before the filtering below and
-  // reduced to strings so the compiler memoizes the overlaps apart from the
-  // grouping.
+  // FIFA rows show by kind, annotations with a team by team. Called before
+  // the filtering below and reduced to strings so the compiler memoizes the
+  // overlaps apart from the grouping.
   const fifaFilter = useFifaRowFilter(activeProjectId)
-  const hasFifaRows = fifaFilter.view !== null
-  const fifaKind = fifaFilter.view?.kind ?? null
-  const fifaTeam = fifaFilter.view?.team ?? ALL_TEAMS
+  const hasFifaRows = fifaFilter.view.fifa !== null
+  const fifaKind = fifaFilter.view.fifa?.kind ?? null
+  const fifaTeam = fifaFilter.view.teams?.team ?? ALL_TEAMS
   const [overlapState, setOverlapState] = useState({
     projectId: activeProjectId,
     enabled: false,
@@ -183,12 +187,10 @@ export function TimelinePanel() {
   )
   // By the active layout, or by the annotations, so that changing to a flat
   // layout keeps the grouping of annotations already filed by subcategory.
-  // FIFA's phases have subcategories of their own: they do not count.
+  // FIFA's rows have subcategories of their own: they do not count.
   const canGroupBySubcategory =
     supportsSubcategoryGrouping(codeWindowLayout) ||
-    hasSubcategories(
-      projectAnnotations.filter(a => a.coderId !== FIFA_CODER_ID)
-    )
+    hasSubcategories(projectAnnotations.filter(a => fifaKindOf(a) === null))
   // FIFA's rows first, then the qualifier filter: the annotations it passes
   // are counted (overlaps, matrix); the one being recorded and the selected
   // one are drawn too, so that a clip does not vanish while it is worked on.
@@ -224,10 +226,9 @@ export function TimelinePanel() {
           a.id === pendingAnnotationId
       )
     : fifaShownAnnotations
-  const fifaTeams = fifaFilter.view?.teams
   const groupRows = (items: Annotation[]) =>
     hasFifaRows
-      ? fifaTrackGroups(items, { ownMode: groupingMode, teams: fifaTeams })
+      ? fifaTrackGroups(items, groupingMode)
       : groupAnnotations(items, groupingMode)
   const trackGroups = groupRows(shownAnnotations)
   // Each shown annotation's row, which the overlap details name.
@@ -235,14 +236,10 @@ export function TimelinePanel() {
   for (const group of trackGroups)
     for (const item of group.items)
       rowNames.set(item.id, trackGroupLabel(group.label, t))
-  // A FIFA row holds both teams: its clips' tooltips name theirs.
-  const fifaTeamText = (annotation: Annotation) => {
-    const team = fifaTeamOf(annotation, fifaFilter.view)
-    if (!team) return null
-    return team.side
-      ? t(`timeline.fifaFilter.${team.side}`, { name: team.name ?? team.code })
-      : team.code
-  }
+  // A row may hold both teams: the tooltips name a clip's.
+  const teamNames = fifaFilter.view.teams?.names ?? NO_TEAM_NAMES
+  const teamText = (annotation: Annotation) =>
+    annotation.team ? teamLabel(t, annotation.team, teamNames) : null
   // The matrix counts what the filter passes, in the Timeline's rows.
   const matrixGroups = filtering
     ? groupRows(
@@ -623,7 +620,7 @@ export function TimelinePanel() {
                   canGroupBySubcategory
                 )}
                 onGroupingChange={handleGroupingChange}
-                onFifaChange={fifaFilter.change}
+                onFilterChange={fifaFilter.change}
               />
             </div>
 
@@ -719,9 +716,9 @@ export function TimelinePanel() {
                     groups={trackGroups}
                     groupingMode={groupingMode}
                     clipColor={annotation =>
-                      fifaTeamColor(annotation, fifaFilter.view)
+                      teamColor(annotation, fifaFilter.view.teams)
                     }
-                    clipContext={fifaTeamText}
+                    clipContext={teamText}
                     onClipDoubleClick={handleClipDoubleClick}
                   />
 

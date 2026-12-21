@@ -289,152 +289,161 @@ describe('TimelinePanel', () => {
     useProjectStore.setState({ currentProject: null })
   })
 
-  it('filters FIFA rows by kind and team in place of the grouping selector', async () => {
+  // An annotation of a coder, of a team or none; FIFA's as the import files
+  // them: the kind is the scheme version.
+  const teamAnnotation = (id: string, fields: Record<string, unknown>) =>
+    ({
+      id,
+      projectId: 'project-1',
+      startFrame: 0,
+      endFrame: 60,
+      subcategory: null,
+      coderId: 'user',
+      schemeVersion: 'v1',
+      team: null,
+      qualifiers: [],
+      ...fields,
+      label: fields.label ?? fields.category,
+    }) as any
+  const fifaAnnotation = (
+    id: string,
+    kind: 'phase' | 'event' | 'player',
+    team: 'home' | 'away' | null,
+    category: string,
+    subcategory: string | null = null
+  ) =>
+    teamAnnotation(id, {
+      category,
+      subcategory,
+      label: kind === 'event' ? category : '',
+      coderId: 'FIFA',
+      schemeVersion: `FIFA-${kind}-v2`,
+      team,
+    })
+  const ownLayout = {
+    version: '1.0',
+    buttons: [
+      {
+        id: 'tag',
+        label: 'Own phase',
+        color: '#123456',
+        x: 0,
+        y: 0,
+        width: 10,
+        height: 10,
+        category: 'Own phase',
+        subcategory: 'Build up',
+        parentId: null,
+        shortcut: null,
+        zIndex: 0,
+      },
+    ],
+  }
+
+  it('filters FIFA rows by kind and every annotation by team in place of the grouping selector', async () => {
     const user = userEvent.setup()
-    // A FIFA annotation's label is its row's name; a phase is filed under its
-    // possession with the phase as subcategory, any other row under its name.
-    const annotation = (
-      id: string,
-      label: string,
-      coderId: string,
-      category = label,
-      subcategory: string | null = null
-    ) =>
-      ({
-        id,
-        projectId: 'project-1',
-        startFrame: 0,
-        endFrame: 60,
-        label,
-        category,
-        subcategory,
-        coderId,
-        qualifiers: [],
-      }) as any
     useProjectStore.setState({
       currentProject: { id: 'project-1' } as any,
     })
     useUIStore.setState({ timelineFifaFilters: {}, timelineGroupingModes: {} })
-    // The roster puts the player of AAA's row in the home team.
     useTrackingStore.setState({
       providerAnalysis: {
         teams: [{ teamId: 'home', side: 'Home', name: 'Home FC' }],
-        players: [
-          {
-            playerId: 'h10',
-            teamId: 'home',
-            side: 'Home',
-            name: 'Ana Lopez',
-            jersey: 10,
-          },
-        ],
+        players: [],
         periodStarts: [],
         events: [],
       },
     })
     useAnnotationStore.setState({
       annotations: [
-        annotation(
-          'phase-a',
-          'AAA_BUILD UP',
-          'FIFA',
-          'In Possession',
-          'BUILD UP'
-        ),
-        annotation(
+        fifaAnnotation('phase-a', 'phase', 'home', 'In Possession', 'BUILD UP'),
+        fifaAnnotation(
           'phase-b',
-          'BBB_PRESS',
-          'FIFA',
+          'phase',
+          'away',
           'Out of Possession',
           'PRESS'
         ),
-        annotation('player', 'AAA_10 Ana', 'FIFA'),
-        annotation('event', 'KICK OFF', 'FIFA'),
-        annotation('throw-a', 'AAA_THROW IN', 'FIFA'),
-        annotation('throw-b', 'BBB_THROW IN', 'FIFA'),
-        annotation('mine', 'Own phase', 'user', 'Own phase', 'Build up'),
+        fifaAnnotation('player', 'player', 'home', 'Home FC', '10 Ana Lopez'),
+        fifaAnnotation('event', 'event', null, 'KICK OFF'),
+        fifaAnnotation('throw-a', 'event', 'home', 'THROW IN'),
+        fifaAnnotation('throw-b', 'event', 'away', 'THROW IN'),
+        // Yours: one of the away team, one of no team.
+        teamAnnotation('mine', {
+          category: 'Own phase',
+          subcategory: 'Build up',
+          team: 'away',
+        }),
+        teamAnnotation('free', {
+          category: 'Own phase',
+          subcategory: 'Build up',
+        }),
       ],
     })
     // A three-level scheme, whose grouping selector the filter replaces.
-    useCodeWindowStore.setState({
-      layout: {
-        version: '1.0',
-        buttons: [
-          {
-            id: 'tag',
-            label: 'Own phase',
-            color: '#123456',
-            x: 0,
-            y: 0,
-            width: 10,
-            height: 10,
-            category: 'Own phase',
-            subcategory: 'Build up',
-            parentId: null,
-            shortcut: null,
-            zIndex: 0,
-          },
-        ],
-      },
-    })
+    useCodeWindowStore.setState({ layout: ownLayout as any })
 
     const { container } = render(<TimelinePanel />)
-    const tracks = () =>
+    const clip = (id: string) =>
+      container.querySelector<HTMLElement>(`[data-annotation-id="${id}"]`)
+    const shown = () =>
       [
-        'AAA_BUILD UP',
-        'BBB_PRESS',
-        'AAA_10 Ana',
-        'KICK OFF',
-        'Own phase',
-      ].filter(name => screen.queryAllByText(name).length > 0)
+        'phase-a',
+        'phase-b',
+        'player',
+        'event',
+        'throw-a',
+        'throw-b',
+        'mine',
+        'free',
+      ].filter(id => clip(id))
     const team = screen.getByRole('combobox', { name: 'Team' })
     const kind = (name: string) => screen.getByRole('button', { name })
-
-    expect(screen.queryByRole('button', { name: 'Group tracks by' })).toBeNull()
-    // Phases of both teams to begin with, a row for each phase; other
-    // coders' rows always show.
-    expect(tracks()).toEqual(['AAA_BUILD UP', 'BBB_PRESS', 'Own phase'])
-    // Other coders' rows first, then the phases in FIFA order.
-    const rowNames = () =>
-      [...screen.getByText('BUILD UP').parentElement!.children].map(
-        row => row.textContent
-      )
-    expect(rowNames()).toEqual(['Own phase', 'BUILD UP', 'PRESS'])
-    expect(kind('Phases')).toHaveAttribute('aria-pressed', 'true')
-    // With both teams shown, a FIFA clip takes its team's color where the
-    // roster places the team code.
-    const clip = (id: string) =>
-      container.querySelector(`[data-annotation-id="${id}"]`)
-    expect(clip('phase-a')).toHaveStyle({ backgroundColor: '#EF4444' })
-    expect(clip('phase-b')).not.toHaveStyle({ backgroundColor: '#3B82F6' })
-    // A FIFA row holds both teams: a clip's tooltip names its team, as the
-    // team list does.
-    expect(clip('phase-a')?.getAttribute('title')).toMatch(/^Home \(Home FC\) /)
-    expect(clip('phase-b')?.getAttribute('title')).toMatch(/^BBB /)
-    expect(
-      screen.getAllByRole('option').map(option => option.textContent)
-    ).toEqual(['Home (Home FC)', 'BBB', 'Both teams'])
-
-    await user.selectOptions(team, 'AAA')
-    expect(tracks()).toEqual(['AAA_BUILD UP', 'Own phase'])
-    expect(clip('phase-a')).not.toHaveStyle({ backgroundColor: '#EF4444' })
-    await user.click(kind('Players'))
-    expect(tracks()).toEqual(['AAA_10 Ana', 'Own phase'])
-    // A row without a team code shows whichever team is chosen.
-    await user.click(kind('Events'))
-    expect(tracks()).toEqual(['KICK OFF', 'Own phase'])
-    expect(useUIStore.getState().timelineFifaFilters['project-1']).toEqual({
-      kind: 'event',
-      team: 'AAA',
-    })
-
-    // Both teams' events of a type share a row named without the team code.
     const rowLabels = (anyRow: string) =>
       [...screen.getByTitle(anyRow).parentElement!.children].map(
         row => row.textContent
       )
+
+    expect(screen.queryByRole('button', { name: 'Group tracks by' })).toBeNull()
+    // Phases of both teams to begin with, a row for each phase; the other
+    // annotations always show by kind.
+    expect(shown()).toEqual(['phase-a', 'phase-b', 'mine', 'free'])
+    // The other rows first, then the phases in FIFA order.
+    expect(rowLabels('BUILD UP')).toEqual(['Own phase', 'BUILD UP', 'PRESS'])
+    expect(kind('Phases')).toHaveAttribute('aria-pressed', 'true')
+    // With both teams shown, a clip with a team takes its team's color,
+    // yours too; one without keeps its tag's.
+    expect(clip('phase-a')).toHaveStyle({ backgroundColor: '#EF4444' })
+    expect(clip('phase-b')).toHaveStyle({ backgroundColor: '#3B82F6' })
+    expect(clip('mine')).toHaveStyle({ backgroundColor: '#3B82F6' })
+    expect(clip('free')).not.toHaveStyle({ backgroundColor: '#3B82F6' })
+    // A row may hold both teams: a clip's tooltip names its team first, by
+    // the dataset's name when it has one.
+    expect(clip('phase-a')?.title).toMatch(/^Home \(Home FC\) · BUILD UP \(/)
+    expect(clip('phase-b')?.title).toMatch(/^Away · PRESS \(/)
+    expect(clip('free')?.title).toMatch(/^Build up \(/)
+    expect(
+      screen.getAllByRole('option').map(option => option.textContent)
+    ).toEqual(['Home (Home FC)', 'Away', 'Both teams'])
+
+    await user.selectOptions(team, 'home')
+    // Yours of the away team go too; those without a team stay.
+    expect(shown()).toEqual(['phase-a', 'free'])
+    expect(clip('phase-a')).not.toHaveStyle({ backgroundColor: '#EF4444' })
+    await user.click(kind('Players'))
+    expect(shown()).toEqual(['player', 'free'])
+    // An event without a team shows whichever team is chosen.
+    await user.click(kind('Events'))
+    expect(shown()).toEqual(['event', 'throw-a', 'free'])
+    expect(useUIStore.getState().timelineFifaFilters['project-1']).toEqual({
+      kind: 'event',
+      team: 'home',
+    })
+
+    // Both teams' events of a type share a row.
     await user.selectOptions(team, 'all')
     expect(rowLabels('KICK OFF')).toEqual(['Own phase', 'KICK OFF', 'THROW IN'])
+    expect(clip('throw-b')).toBeInTheDocument()
     // Beside FIFA's rows, a switch groups my rows by subcategory, per project.
     const ownSwitch = screen.getByRole('button', {
       name: 'Group my annotations by subcategory',
@@ -449,5 +458,61 @@ describe('TimelinePanel', () => {
 
     useProjectStore.setState({ currentProject: null })
     useTrackingStore.setState({ providerAnalysis: null })
+  })
+
+  it('offers the team choice beside the grouping when your annotations have teams', async () => {
+    const user = userEvent.setup()
+    useProjectStore.setState({
+      currentProject: { id: 'project-1' } as any,
+    })
+    useUIStore.setState({ timelineFifaFilters: {}, timelineGroupingModes: {} })
+    useCodeWindowStore.setState({ layout: ownLayout as any })
+    useAnnotationStore.setState({
+      annotations: [
+        teamAnnotation('home', { category: 'Own phase', team: 'home' }),
+        teamAnnotation('away', { category: 'Own phase', team: 'away' }),
+      ],
+    })
+    const { container } = render(<TimelinePanel />)
+    expect(
+      screen.getByRole('button', { name: 'Group tracks by' })
+    ).toBeInTheDocument()
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: 'Team' }),
+      'away'
+    )
+    expect(container.querySelector('[data-annotation-id="home"]')).toBeNull()
+    expect(
+      container.querySelector('[data-annotation-id="away"]')
+    ).toBeInTheDocument()
+    expect(useUIStore.getState().timelineFifaFilters['project-1']).toEqual({
+      kind: 'phase',
+      team: 'away',
+    })
+    useProjectStore.setState({ currentProject: null })
+  })
+
+  it('shows FIFA annotations of the old format as plain rows, with a hint', () => {
+    useProjectStore.setState({
+      currentProject: { id: 'project-1' } as any,
+    })
+    useUIStore.setState({ timelineFifaFilters: {}, timelineGroupingModes: {} })
+    useCodeWindowStore.setState({ layout: null })
+    useAnnotationStore.setState({
+      annotations: [
+        teamAnnotation('old', {
+          category: 'XA_THROW IN',
+          coderId: 'FIFA',
+          schemeVersion: 'FIFA-timeline-v1',
+        }),
+      ],
+    })
+    render(<TimelinePanel />)
+    expect(screen.getByTitle('XA_THROW IN')).toBeInTheDocument()
+    expect(
+      screen.getByRole('img', { name: /old import format/ })
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('combobox', { name: 'Team' })).toBeNull()
+    useProjectStore.setState({ currentProject: null })
   })
 })

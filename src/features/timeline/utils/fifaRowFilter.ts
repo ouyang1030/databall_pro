@@ -3,45 +3,49 @@ import {
   FIFA_CODER_ID,
   FIFA_PHASES_IN_POSSESSION,
   FIFA_PHASES_OUT_OF_POSSESSION,
-  FIFA_TEAM_COLORS,
-  fifaRowKind,
-  fifaRowTeam,
-  fifaRowType,
+  fifaKindOf,
+  isLegacyFifa,
 } from '@/features/annotation/utils/fifaRows'
-import type { TimelineFifaFilter } from '@/shared/stores/uiStore'
+import {
+  TEAM_COLORS,
+  type TeamNames,
+} from '@/features/annotation/utils/annotationTeam'
+import {
+  ALL_TEAMS,
+  type TimelineFifaFilter,
+  type TimelineTeamChoice,
+} from '@/shared/stores/uiStore'
 import {
   groupAnnotations,
   type TimelineGroupingMode,
   type TrackGroup,
 } from './groupAnnotations'
 
-/** The team filter value that shows both teams. */
-export const ALL_TEAMS = 'all'
+export { ALL_TEAMS }
 /** The kinds of FIFA row, in the order the Timeline offers them. */
 export const FIFA_ROW_KINDS: FifaRowKind[] = ['phase', 'event', 'player']
 
-/** A row without a team code (`KICK OFF`) shows for either team. */
-export function isFifaRowShown(
-  rowName: string,
-  kind: FifaRowKind,
-  team: string
+/** An annotation without a team (`KICK OFF`) shows for either team. */
+export function isTeamShown(
+  annotation: Pick<Annotation, 'team'>,
+  team: TimelineTeamChoice
 ): boolean {
-  if (fifaRowKind(rowName) !== kind) return false
-  const rowTeam = fifaRowTeam(rowName)
-  return team === ALL_TEAMS || rowTeam === null || rowTeam === team
+  return (
+    team === ALL_TEAMS || annotation.team === null || annotation.team === team
+  )
 }
 
-/** Other coders' annotations always show; FIFA ones by kind and team. */
+/**
+ * FIFA's annotations show one kind at a time; every annotation with a team,
+ * whoever coded it, by the team choice.
+ */
 export function isAnnotationShown(
   annotation: Annotation,
   kind: FifaRowKind | null,
-  team: string
+  team: TimelineTeamChoice
 ): boolean {
-  return (
-    !kind ||
-    annotation.coderId !== FIFA_CODER_ID ||
-    isFifaRowShown(annotation.label, kind, team)
-  )
+  const own = fifaKindOf(annotation)
+  return (!kind || !own || own === kind) && isTeamShown(annotation, team)
 }
 
 /** FIFA's phases in its order: with the ball, then without it. */
@@ -49,73 +53,64 @@ const PHASE_ORDER = [
   ...FIFA_PHASES_IN_POSSESSION,
   ...FIFA_PHASES_OUT_OF_POSSESSION,
 ]
-const KIND_ORDER: FifaRowKind[] = ['phase', 'event', 'player']
+/** Home's players, then away's, then any without a team. */
+const TEAM_ORDER: (TeamSide | null)[] = ['home', 'away', null]
 
 interface FifaRow {
   key: string
   label: string
-  /** Sorts the rows: kind, then place within the kind, then name. */
-  order: [number, number, number]
+  /** Sorts the rows: kind, then place within the kind; then by label. */
+  order: [number, number]
 }
 
 /**
- * A FIFA annotation's row, which holds one type for both teams: a phase, an
- * event type or a player. The name leaves out the team code; a player's row
- * keeps it in its key, so two teams' players never share a row.
+ * A FIFA annotation's row, which holds one type for both teams: a phase (its
+ * subcategory), an event type (its category) or a player (its subcategory;
+ * the team is in the key, so two teams' players never share a row).
  */
-function fifaRow(annotation: Annotation, teamCodes: string[]): FifaRow {
-  const kind = fifaRowKind(annotation.label)
-  const type = fifaRowType(annotation.label)
-  const kindRank = KIND_ORDER.indexOf(kind)
+function fifaRow(annotation: Annotation, kind: FifaRowKind): FifaRow {
+  const kindRank = FIFA_ROW_KINDS.indexOf(kind)
+  const name = annotation.subcategory ?? annotation.category
   if (kind === 'phase') {
-    const phase = annotation.subcategory?.trim() || type
-    const rank = PHASE_ORDER.indexOf(phase.toUpperCase())
+    const rank = PHASE_ORDER.indexOf(name.toUpperCase())
     return {
-      key: phase,
-      label: phase,
-      order: [kindRank, rank < 0 ? PHASE_ORDER.length : rank, 0],
+      key: `phase:${name}`,
+      label: name,
+      order: [kindRank, rank < 0 ? PHASE_ORDER.length : rank],
     }
   }
   if (kind === 'event')
-    return { key: type, label: type, order: [kindRank, 0, 0] }
-  // Home's players, then away's, then codes the roster does not place.
-  const team = teamCodes.indexOf(fifaRowTeam(annotation.label) ?? '')
+    return {
+      key: `event:${annotation.category}`,
+      label: annotation.category,
+      order: [kindRank, 0],
+    }
   return {
-    key: annotation.label.trim(),
-    label: type,
-    order: [
-      kindRank,
-      team < 0 ? teamCodes.length : team,
-      Number.parseInt(type, 10) || 0,
-    ],
+    key: `player:${annotation.team ?? ''}:${name}`,
+    label: name,
+    order: [kindRank, TEAM_ORDER.indexOf(annotation.team)],
   }
 }
 
-export interface FifaTrackOptions {
-  /** How the other coders' rows group. */
-  ownMode?: TimelineGroupingMode
-  /** The team codes, home first, as the row filter lists them. */
-  teams?: FifaRowFilterView['teams']
-}
-
 /**
- * The rows of a project holding FIFA annotations: other coders' rows first,
- * grouped by `ownMode`, then FIFA's, one type a row for both teams: phases in
- * FIFA's order, events by name, players by team and shirt number.
+ * The rows of a project holding FIFA annotations: the other annotations'
+ * rows first, grouped by `ownMode` (FIFA's of the first import format among
+ * them), then FIFA's, one type a row for both teams: phases in FIFA's order,
+ * events by name, players by team and shirt number.
  */
 export function fifaTrackGroups(
   annotations: Annotation[],
-  { ownMode = 'category', teams = [] }: FifaTrackOptions = {}
+  ownMode: TimelineGroupingMode = 'category'
 ): TrackGroup[] {
   const own = groupAnnotations(
-    annotations.filter(annotation => annotation.coderId !== FIFA_CODER_ID),
+    annotations.filter(annotation => fifaKindOf(annotation) === null),
     ownMode
   )
-  const teamCodes = teams.map(team => team.code)
   const rows = new Map<string, FifaRow & { items: Annotation[] }>()
   for (const annotation of annotations) {
-    if (annotation.coderId !== FIFA_CODER_ID) continue
-    const row = fifaRow(annotation, teamCodes)
+    const kind = fifaKindOf(annotation)
+    if (!kind) continue
+    const row = fifaRow(annotation, kind)
     const entry = rows.get(row.key) ?? { ...row, items: [] }
     entry.items.push(annotation)
     rows.set(row.key, entry)
@@ -125,7 +120,6 @@ export function fifaTrackGroups(
       (a, b) =>
         a.order[0] - b.order[0] ||
         a.order[1] - b.order[1] ||
-        a.order[2] - b.order[2] ||
         a.label.localeCompare(b.label, undefined, { numeric: true }) ||
         a.key.localeCompare(b.key)
     )
@@ -137,88 +131,89 @@ export function fifaTrackGroups(
   return [...own, ...fifa]
 }
 
-/**
- * The team of a FIFA clip, as the row filter lists it; null for other clips
- * and for rows without a team code.
- */
-export function fifaTeamOf(
-  annotation: Annotation,
-  view: FifaRowFilterView | null
-): FifaRowFilterView['teams'][number] | null {
-  if (!view || annotation.coderId !== FIFA_CODER_ID) return null
-  const code = fifaRowTeam(annotation.label)
-  if (code === null) return null
-  return (
-    view.teams.find(team => team.code === code) ?? {
-      code,
-      side: null,
-      name: null,
-    }
-  )
-}
-
-/**
- * A FIFA clip's team color while both teams show, by the side the roster
- * gives its team code; null for any other clip.
- */
-export function fifaTeamColor(
-  annotation: Annotation,
-  view: FifaRowFilterView | null
+/** A clip's team color while both teams show; null for any other clip. */
+export function teamColor(
+  annotation: Pick<Annotation, 'team'>,
+  teams: TeamFilterView | null
 ): string | null {
-  if (view?.team !== ALL_TEAMS || annotation.coderId !== FIFA_CODER_ID)
-    return null
-  const code = fifaRowTeam(annotation.label)
-  const side = view.teams.find(team => team.code === code)?.side
-  return side ? FIFA_TEAM_COLORS[side] : null
+  return teams?.team === ALL_TEAMS && annotation.team
+    ? TEAM_COLORS[annotation.team]
+    : null
 }
 
 export interface FifaRowFilterView {
   kind: FifaRowKind
-  team: string
-  /** How many rows of each kind show under `team`. */
+  /** How many rows of each kind show under the team choice. */
   rows: Record<FifaRowKind, number>
-  /** Team codes, home first, with their team's name. */
-  teams: { code: string; side: TeamSide | null; name: string | null }[]
+}
+
+export interface TeamFilterView {
+  team: TimelineTeamChoice
+  /** The dataset's team names, which the choice's options show. */
+  names: TeamNames
+}
+
+/** What the Timeline filters its rows by. */
+export interface TimelineFilterView {
+  /** FIFA's rows; null without imported FIFA annotations. */
+  fifa: FifaRowFilterView | null
+  /** The team choice; null while no annotation has a team. */
+  teams: TeamFilterView | null
+  /** FIFA annotations of the first import format, shown as plain rows. */
+  legacyFifa: boolean
 }
 
 /**
- * The stored filter while it still fits the rows, else the first kind with
- * rows (phases first) of both teams.
+ * The stored filter while it still fits the annotations: else both teams,
+ * and the first kind with rows, phases first.
  */
-export function resolveFifaRowFilter(
-  rowNames: string[],
-  sides: Map<string, TeamSide>,
-  teamNames: Partial<Record<TeamSide, string>>,
+export function resolveTimelineFilter(
+  annotations: Annotation[],
+  names: TeamNames,
   stored: TimelineFifaFilter | undefined
-): FifaRowFilterView {
-  const names = [...new Set(rowNames.map(name => name.trim()))]
-  const rank = (code: string) => {
-    const side = sides.get(code)
-    return side === 'home' ? 0 : side === 'away' ? 1 : 2
-  }
-  const codes = [
-    ...new Set(
-      names.map(fifaRowTeam).filter((code): code is string => code !== null)
-    ),
-  ].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))
+): TimelineFilterView {
   const team =
-    stored && (stored.team === ALL_TEAMS || codes.includes(stored.team))
+    stored && annotations.some(annotation => annotation.team === stored.team)
       ? stored.team
       : ALL_TEAMS
-  const rows = {} as Record<FifaRowKind, number>
-  for (const kind of FIFA_ROW_KINDS)
-    rows[kind] = names.filter(name => isFifaRowShown(name, kind, team)).length
+  const keys: Record<FifaRowKind, Set<string>> = {
+    phase: new Set(),
+    event: new Set(),
+    player: new Set(),
+  }
+  for (const annotation of annotations) {
+    const kind = fifaKindOf(annotation)
+    if (kind && isTeamShown(annotation, team))
+      keys[kind].add(fifaRow(annotation, kind).key)
+  }
+  const rows = {
+    phase: keys.phase.size,
+    event: keys.event.size,
+    player: keys.player.size,
+  }
   const kind =
     stored && rows[stored.kind] > 0
       ? stored.kind
       : (FIFA_ROW_KINDS.find(candidate => rows[candidate] > 0) ?? 'phase')
   return {
-    kind,
-    team,
-    rows,
-    teams: codes.map(code => {
-      const side = sides.get(code) ?? null
-      return { code, side, name: (side && teamNames[side]) || null }
-    }),
+    fifa: annotations.some(annotation => fifaKindOf(annotation))
+      ? { kind, rows }
+      : null,
+    teams: annotations.some(annotation => annotation.team)
+      ? { team, names }
+      : null,
+    legacyFifa: annotations.some(isLegacyFifa),
+  }
+}
+
+/** The filter to remember after a change to what the Timeline shows. */
+export function changedFilter(
+  view: Pick<TimelineFilterView, 'fifa' | 'teams'>,
+  change: Partial<TimelineFifaFilter>
+): TimelineFifaFilter {
+  return {
+    kind: view.fifa?.kind ?? 'phase',
+    team: view.teams?.team ?? ALL_TEAMS,
+    ...change,
   }
 }

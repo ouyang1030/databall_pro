@@ -6,6 +6,7 @@ import {
   choiceCounts,
   defaultTimelineChoice,
   timelineRequest,
+  undecidedTeams,
   type FifaTimelineChoice,
 } from '../utils/fifaTimeline'
 
@@ -19,7 +20,11 @@ const summary = (
   rowCount: 5,
   clipCount: 9,
   attributeCount,
-  teams: ['AAA', 'BBB'],
+  // The roster places AAA at home and leaves BBB to the user.
+  teams: [
+    { code: 'AAA', side: 'home' },
+    { code: 'BBB', side: null },
+  ],
   counts: [
     { kind: 'phase', team: 'AAA', rows: 1, clips: 3, annotations: 3 },
     { kind: 'phase', team: 'BBB', rows: 1, clips: 2, annotations: 2 },
@@ -38,6 +43,7 @@ describe('FIFA timeline choice', () => {
       path: full.path,
       kinds: ['phase', 'event', 'player'],
       teams: ['AAA', 'BBB'],
+      sides: { AAA: 'home', BBB: null },
     })
     expect(defaultTimelineChoice([], true)).toBeNull()
   })
@@ -60,12 +66,29 @@ describe('FIFA timeline choice', () => {
       path: full.path,
       kinds: ['phase'],
       teams: [],
+      sides: { AAA: 'home', BBB: 'away' },
     }
     expect(timelineRequest([lite, full], choice)).toBeNull()
     expect(timelineRequest([lite, full], { ...choice, path: null })).toBeNull()
     expect(
       timelineRequest([lite, full], { ...choice, teams: ['BBB'] })
-    ).toEqual({ path: full.path, kinds: ['phase'], teams: ['BBB'] })
+    ).toEqual({
+      path: full.path,
+      kinds: ['phase'],
+      teams: [{ code: 'BBB', side: 'away' }],
+    })
+  })
+
+  it('waits while a chosen team code has no side', () => {
+    const choice = defaultTimelineChoice([lite, full], true)!
+    expect(undecidedTeams([lite, full], choice)).toEqual(['BBB'])
+    expect(timelineRequest([lite, full], choice)).toBeNull()
+    // Not imported, not asked for.
+    const aaaOnly = { ...choice, teams: ['AAA'] }
+    expect(undecidedTeams([lite, full], aaaOnly)).toEqual([])
+    expect(timelineRequest([lite, full], aaaOnly)?.teams).toEqual([
+      { code: 'AAA', side: 'home' },
+    ])
   })
 })
 
@@ -82,6 +105,7 @@ describe('FifaTimelineSelection', () => {
         onChange={onChange}
         synchronized={overrides.synchronized ?? true}
         otherAnnotations={overrides.otherAnnotations ?? 0}
+        teamNames={{ home: 'Ajax', away: 'PSV' }}
       />
     )
     return onChange
@@ -101,15 +125,37 @@ describe('FifaTimelineSelection', () => {
     })
     fireEvent.click(screen.getByLabelText('BBB'))
     expect(onChange).toHaveBeenLastCalledWith({ ...choice, teams: ['AAA'] })
-    fireEvent.change(screen.getByRole('combobox'), {
+    fireEvent.change(screen.getByRole('combobox', { name: /FIFA timeline/ }), {
       target: { value: '' },
     })
     expect(onChange).toHaveBeenLastCalledWith({ ...choice, path: null })
   })
 
+  it('shows each code on its side, offers the other side only, and asks for a missing one', () => {
+    const choice = defaultTimelineChoice([lite, full], true)!
+    const onChange = renderSelection(choice)
+    const aaa = screen.getByRole('combobox', { name: 'Side of AAA' })
+    expect(aaa).toHaveValue('home')
+    expect(
+      screen.getByRole('option', { name: 'Home (Ajax)', selected: true })
+    ).toBeInTheDocument()
+    const bbb = screen.getByRole('combobox', { name: 'Side of BBB' })
+    expect(bbb).toHaveValue('')
+    const bbbHome = [...bbb.querySelectorAll('option')].find(
+      option => option.value === 'home'
+    )
+    expect(bbbHome).toBeDisabled()
+    expect(screen.getByRole('alert')).toHaveTextContent('BBB')
+    fireEvent.change(bbb, { target: { value: 'away' } })
+    expect(onChange).toHaveBeenLastCalledWith({
+      ...choice,
+      sides: { AAA: 'home', BBB: 'away' },
+    })
+  })
+
   it('warns when the video is not synchronized or other coders annotated', () => {
     renderSelection(
-      { path: null, kinds: ['phase'], teams: ['AAA'] },
+      { path: null, kinds: ['phase'], teams: ['AAA'], sides: {} },
       { synchronized: false, otherAnnotations: 20 }
     )
     expect(

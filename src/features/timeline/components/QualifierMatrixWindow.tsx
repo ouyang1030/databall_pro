@@ -227,7 +227,9 @@ export function QualifierMatrixWindow() {
               onGroupingChange={mode =>
                 send({ kind: 'grouping', projectId, mode })
               }
-              onFifaChange={change => send({ kind: 'fifa', projectId, change })}
+              onFilterChange={change =>
+                send({ kind: 'filter', projectId, change })
+              }
             />
           }
           playlist={playlist}

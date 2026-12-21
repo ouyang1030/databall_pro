@@ -468,7 +468,7 @@ describe('PitchPanel provider CSV replacement', () => {
       rowCount: 2,
       clipCount: 4,
       attributeCount: 70,
-      teams: ['AAA'],
+      teams: [{ code: 'AAA', side: 'home' }],
       counts: [
         { kind: 'phase', team: 'AAA', rows: 1, clips: 2, annotations: 2 },
         { kind: 'player', team: 'AAA', rows: 1, clips: 2, annotations: 3 },
@@ -544,7 +544,7 @@ describe('PitchPanel provider CSV replacement', () => {
           timeline.path,
           expect.objectContaining({
             kinds: ['phase', 'event', 'player'],
-            teams: ['AAA'],
+            teams: [{ code: 'AAA', side: 'home' }],
           })
         )
       })

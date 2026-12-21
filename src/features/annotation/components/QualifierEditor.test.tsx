@@ -24,6 +24,7 @@ const annotation: Annotation = {
     { group: 'Outcome', text: 'Won' },
     { group: 'Player', text: '10' },
   ],
+  team: null,
   clipPath: null,
   createdAt: '',
   updatedAt: '',

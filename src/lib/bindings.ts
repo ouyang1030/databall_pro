@@ -208,6 +208,14 @@ async setAnnotationQualifiers(projectPath: string, input: SetAnnotationQualifier
     else return { status: "error", error: e  as any };
 }
 },
+async setAnnotationTeam(projectPath: string, input: SetAnnotationTeam) : Promise<Result<SetAnnotationTeamResult, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_annotation_team", { projectPath, input }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async deleteAnnotation(projectPath: string, annotationId: string) : Promise<Result<null, AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("delete_annotation", { projectPath, annotationId }) };
@@ -1034,7 +1042,11 @@ async reportDetectedStream(url: string, headers: Partial<{ [key in string]: stri
 /**
  * A single annotation
  */
-export type Annotation = { id: string; projectId: string; category: string; subcategory: string | null; label: string; startFrame: number; endFrame: number | null; coderId: string; schemeVersion: string; notes: string | null; qualifiers: Qualifier[]; clipPath: string | null; createdAt: string; updatedAt: string }
+export type Annotation = { id: string; projectId: string; category: string; subcategory: string | null; label: string; startFrame: number; endFrame: number | null; coderId: string; schemeVersion: string; notes: string | null; qualifiers: Qualifier[]; 
+/**
+ * The team the annotation belongs to; none for an annotation of no team.
+ */
+team: TeamSide | null; clipPath: string | null; createdAt: string; updatedAt: string }
 /**
  * The complete persisted identity of a tag (null clears the subcategory).
  */
@@ -1143,13 +1155,17 @@ qualifierGroup?: string | null;
  * annotation's category, subcategory or label must be one of them. None
  * shows it always.
  */
-linkedCodes?: string[] | null }
+linkedCodes?: string[] | null; 
+/**
+ * The team a tag button records, or the team a `team` button sets.
+ */
+team?: TeamSide | null }
 export type CodeWindowLayout = { version: string; buttons: CodeButton[]; 
 /**
  * Single-choice qualifier groups; absent from layouts that set none.
  */
 qualifierGroups?: QualifierGroup[] | null }
-export type CreateAnnotation = { id: string | null; projectId: string; startFrame: number; endFrame: number | null; category: string; subcategory: string | null; label: string; coderId: string; schemeVersion: string; notes: string | null; qualifiers: Qualifier[] | null }
+export type CreateAnnotation = { id: string | null; projectId: string; startFrame: number; endFrame: number | null; category: string; subcategory: string | null; label: string; coderId: string; schemeVersion: string; notes: string | null; qualifiers: Qualifier[] | null; team: TeamSide | null }
 export type CreateProjectInput = { name: string; videoPath: string; schemePath: string | null; projectDir: string }
 export type FieldCalibration = { id: string; projectId: string; videoId: string; segmentIdx: number; pointsPixel: [([number, number]), ([number, number]), ([number, number]), ([number, number])]; homography: [number, number, number, number, number, number, number, number, number]; inverseHomography: [number, number, number, number, number, number, number, number, number]; fieldCorners: [([number, number]), ([number, number]), ([number, number]), ([number, number])]; 
 /**
@@ -1174,6 +1190,10 @@ export type FifaRowKind =
  * Everything else: `AAA_THROW IN`, or `KICK OFF` without a team code.
  */
 "event"
+/**
+ * A chosen team code and the side its rows are imported for.
+ */
+export type FifaTeamSide = { code: string; side: TeamSide }
 /**
  * The rows of one kind and team code, and the annotations they would become.
  */
@@ -1209,7 +1229,11 @@ frameIndex: boolean }
 /**
  * What a timeline import is asked for.
  */
-export type FifaTimelineOptions = { kinds: FifaRowKind[]; teams: string[]; 
+export type FifaTimelineOptions = { kinds: FifaRowKind[]; 
+/**
+ * The chosen team codes, each on its own side.
+ */
+teams: FifaTeamSide[]; 
 /**
  * The player's frame rate, used without a cached frame index.
  */
@@ -1229,7 +1253,15 @@ attributeCount: number;
 /**
  * Team codes in the order their rows first appear.
  */
-teams: string[]; counts: FifaTimelineCount[] }
+teams: FifaTimelineTeam[]; counts: FifaTimelineCount[] }
+/**
+ * A team code of a timeline and the side the roster places it on.
+ */
+export type FifaTimelineTeam = { code: string; 
+/**
+ * `None` when the roster does not decide: the user chooses.
+ */
+side: TeamSide | null }
 export type FrameIndex = { 
 /**
  * Nominal frames-per-second from the container (fallback when `pts_ms` is
@@ -1434,8 +1466,16 @@ export type Qualifier = { group: string | null; text: string }
  */
 export type QualifierGroup = { name: string; single: boolean }
 export type QueuedJob = { jobId: string; projectId: string; videoId: string; videoPath: string; databasePath: string; calibrationId: string; frameSkip: number; windowLabel: string; queuedAt: string; status: JobStatus }
-export type RetagAnnotation = { id: string; projectId: string; expectedTag: AnnotationTag; tag: AnnotationTag }
-export type RetagAnnotationResult = { annotation: Annotation; previousTag: AnnotationTag; changed: boolean }
+export type RetagAnnotation = { id: string; projectId: string; expectedTag: AnnotationTag; tag: AnnotationTag; 
+/**
+ * The team the annotation has now; the retag fails when it has another.
+ */
+expectedTeam: TeamSide | null; 
+/**
+ * The team the annotation takes: the new button's, or its own kept.
+ */
+team: TeamSide | null }
+export type RetagAnnotationResult = { annotation: Annotation; previousTag: AnnotationTag; previousTeam: TeamSide | null; changed: boolean }
 /**
  * What makes a span worth a look, worst first.
  */
@@ -1471,6 +1511,11 @@ worstScore: number }
  */
 export type SetAnnotationQualifiers = { id: string; projectId: string; expected: Qualifier[]; qualifiers: Qualifier[] }
 export type SetAnnotationQualifiersResult = { annotation: Annotation; previous: Qualifier[]; changed: boolean }
+/**
+ * Replace an annotation's team, provided it is still `expected`.
+ */
+export type SetAnnotationTeam = { id: string; projectId: string; expected: TeamSide | null; team: TeamSide | null }
+export type SetAnnotationTeamResult = { annotation: Annotation; previous: TeamSide | null; changed: boolean }
 export type StartAITrackingRequest = { jobId: string; projectId: string; projectPath: string; videoId: string; videoPath: string; calibrationId: string; frameSkip: number }
 export type StoredVfxEffect = { id: string; 
 /**

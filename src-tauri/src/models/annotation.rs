@@ -1,5 +1,6 @@
 //! Annotation model
 
+use super::TeamSide;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
@@ -28,6 +29,8 @@ pub struct Annotation {
     pub scheme_version: String,
     pub notes: Option<String>,
     pub qualifiers: Vec<Qualifier>,
+    /// The team the annotation belongs to; none for an annotation of no team.
+    pub team: Option<TeamSide>,
     // The auto-clipped video segment. An absolute path wherever the window
     // sees it; stored relative to the project folder (see
     // `commands::annotation::clip_location`).
@@ -50,6 +53,7 @@ pub struct CreateAnnotation {
     pub scheme_version: String,
     pub notes: Option<String>,
     pub qualifiers: Option<Vec<Qualifier>>,
+    pub team: Option<TeamSide>,
 }
 
 /// Input for updating an existing annotation
@@ -90,6 +94,10 @@ pub struct RetagAnnotation {
     pub project_id: String,
     pub expected_tag: AnnotationTag,
     pub tag: AnnotationTag,
+    /// The team the annotation has now; the retag fails when it has another.
+    pub expected_team: Option<TeamSide>,
+    /// The team the annotation takes: the new button's, or its own kept.
+    pub team: Option<TeamSide>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -97,6 +105,7 @@ pub struct RetagAnnotation {
 pub struct RetagAnnotationResult {
     pub annotation: Annotation,
     pub previous_tag: AnnotationTag,
+    pub previous_team: Option<TeamSide>,
     pub changed: bool,
 }
 
@@ -115,5 +124,23 @@ pub struct SetAnnotationQualifiers {
 pub struct SetAnnotationQualifiersResult {
     pub annotation: Annotation,
     pub previous: Vec<Qualifier>,
+    pub changed: bool,
+}
+
+/// Replace an annotation's team, provided it is still `expected`.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SetAnnotationTeam {
+    pub id: String,
+    pub project_id: String,
+    pub expected: Option<TeamSide>,
+    pub team: Option<TeamSide>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SetAnnotationTeamResult {
+    pub annotation: Annotation,
+    pub previous: Option<TeamSide>,
     pub changed: bool,
 }

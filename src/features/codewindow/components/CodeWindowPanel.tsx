@@ -347,6 +347,32 @@ export function CodeWindowPanel({
     useCodeWindowStore.getState().addButton(newButton)
   }
 
+  /** A home and an away team button side by side, one undo step. */
+  const handleAddTeamButtons = () => {
+    const store = useCodeWindowStore.getState()
+    const x = 10 + Math.random() * 30
+    const y = 10 + Math.random() * 30
+    store.beginGesture()
+    for (const [index, team] of (['home', 'away'] as const).entries())
+      store.addButton({
+        id: crypto.randomUUID(),
+        label: t(`annotation.team.${team}`),
+        color: '#607D8B',
+        x: x + index * 17,
+        y,
+        width: 16,
+        height: 6,
+        category: '',
+        subcategory: null,
+        parentId: null,
+        shortcut: null,
+        zIndex: 0,
+        buttonType: 'team',
+        team,
+      })
+    store.commitGesture()
+  }
+
   /** The project's FIFA annotations and the match's players who appeared,
    *  with its goalkeepers. */
   const refreshFifaSources = async () => {
@@ -386,8 +412,9 @@ export function CodeWindowPanel({
 
   const fifaHeaders = () => ({
     events: t('codeWindow.fifa.eventHeader'),
-    home: t('codeWindow.fifa.home'),
-    away: t('codeWindow.fifa.away'),
+    team: t('annotation.team.label'),
+    home: t('annotation.team.home'),
+    away: t('annotation.team.away'),
     ungrouped: t('qualifiers.ungrouped'),
   })
 
@@ -773,6 +800,12 @@ export function CodeWindowPanel({
                   {t('codeWindow.addQualifierButton', {
                     defaultValue: 'Add Qualifier',
                   })}
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={handleAddTeamButtons}
+                  className="text-xs cursor-pointer focus:bg-panel-hover"
+                >
+                  {t('codeWindow.addTeamButtons')}
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   onClick={() => handleAddButton('text')}

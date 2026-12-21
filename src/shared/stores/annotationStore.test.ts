@@ -213,7 +213,7 @@ describe('annotationStore', () => {
   describe('FIFA timeline import', () => {
     const options: FifaTimelineOptions = {
       kinds: ['phase', 'player'],
-      teams: ['A'],
+      teams: [{ code: 'A', side: 'home' }],
       videoFps: 25,
       videoDurationS: 5400,
     }

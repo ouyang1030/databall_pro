@@ -30,6 +30,7 @@ function annotation(
     schemeVersion: '1',
     notes: null,
     qualifiers: [],
+    team: null,
     clipPath: null,
     createdAt: '',
     updatedAt: '',
@@ -350,6 +351,8 @@ describe('Timeline overlap inspection', () => {
         originalTag,
         draftTag,
         draftButtonId: 'new',
+        originalTeam: null,
+        draftTeam: null,
         phase: 'choosing',
       },
     })

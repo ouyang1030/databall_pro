@@ -12,8 +12,8 @@ use crate::commands::frame_index::cached_frame_index;
 use crate::commands::project::require_target_project_id;
 use crate::db::{DuckDb, SqliteDb};
 use crate::error::{AppError, AppResult};
-use crate::models::{Annotation, FifaTimelineImport, FifaTimelineOptions};
-use crate::parsers::fifa_timeline::{self, Placement, CODER_ID, SCHEME_VERSION};
+use crate::models::{Annotation, FifaTimelineImport, FifaTimelineOptions, TeamSide};
+use crate::parsers::fifa_timeline::{self, Placement, CODER_ID};
 use crate::utils::path::{from_project_relative, validate_path};
 use rusqlite::params;
 use specta::specta;
@@ -163,10 +163,11 @@ fn import_blocking(
         ));
     }
 
-    let plan = fifa_timeline::plan_annotations(&timeline, &options.kinds, &options.teams)?;
     let data = duck.fifa_timeline_data(&project_id)?;
     let rows = fifa_timeline::player_rows(&timeline);
     let players = fifa_timeline::match_players(&rows, &data.roster);
+    let filing = fifa_timeline::filing(&options.teams, &data.teams, &rows, &players, &data.roster)?;
+    let plan = fifa_timeline::plan_annotations(&timeline, &options.kinds, &filing)?;
     let labels = rows
         .iter()
         .zip(&players)
@@ -206,8 +207,8 @@ fn import_blocking(
             let mut insert = transaction.prepare(
                 "INSERT INTO annotations (
                     id, project_id, category, subcategory, label, start_frame, end_frame,
-                    coder_id, scheme_version, notes, qualifiers, clip_path
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, NULL, ?10, NULL)",
+                    coder_id, scheme_version, notes, qualifiers, clip_path, team
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, NULL, ?10, NULL, ?11)",
             )?;
             for annotation in &placed {
                 insert.execute(params![
@@ -219,8 +220,9 @@ fn import_blocking(
                     annotation.start_frame,
                     annotation.end_frame,
                     CODER_ID,
-                    SCHEME_VERSION,
+                    fifa_timeline::scheme_version(annotation.kind),
                     serde_json::to_string(&annotation.qualifiers)?,
+                    annotation.team.map(TeamSide::as_str),
                 ])?;
             }
         }
@@ -254,7 +256,7 @@ fn import_blocking(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::FifaRowKind;
+    use crate::models::{FifaRowKind, FifaTeamSide};
     use serde_json::json;
     use std::path::Path;
     use tempfile::tempdir;
@@ -286,12 +288,17 @@ mod tests {
                      VALUES (?1, 'p', '/missing/video.mp4', -20010, 1.0)",
                     [PROJECT],
                 )?;
-                for (id, coder) in [("earlier", "FIFA"), ("mine", "user")] {
+                // An import of the first format, which the next import
+                // replaces, and an annotation of another coder.
+                for (id, coder, scheme) in [
+                    ("earlier", "FIFA", "FIFA-timeline-v1"),
+                    ("mine", "user", "v"),
+                ] {
                     conn.execute(
                         "INSERT INTO annotations (id, project_id, category, label, start_frame,
                              end_frame, coder_id, scheme_version)
-                         VALUES (?1, ?2, 'Old', 'Old', 5, NULL, ?3, 'v')",
-                        params![id, PROJECT, coder],
+                         VALUES (?1, ?2, 'Old', 'Old', 5, NULL, ?3, ?4)",
+                        params![id, PROJECT, coder, scheme],
                     )?;
                 }
                 Ok(())
@@ -309,7 +316,10 @@ mod tests {
                  VALUES ('{PROJECT}', 'd', 'fifa', 'fifa', 50, '{{}}', 'active', TRUE);
                  INSERT INTO provider_players VALUES
                      ('{PROJECT}', 'd', 'h10', 'home', 'Home', 'Ana Lopez', 10, FALSE),
-                     ('{PROJECT}', 'd', 'a7', 'away', 'Away', 'Eve Park', 7, FALSE);"
+                     ('{PROJECT}', 'd', 'a7', 'away', 'Away', 'Eve Park', 7, FALSE);
+                 INSERT INTO provider_teams VALUES
+                     ('{PROJECT}', 'd', 'home', 'home', 'Ajax'),
+                     ('{PROJECT}', 'd', 'away', 'away', NULL);"
             ))
             .map_err(|error| AppError::Database(error.to_string()))?;
             // Period 1 starts the data clock; period 2 starts at 3,000 s.
@@ -439,7 +449,16 @@ mod tests {
     fn options(kinds: Vec<FifaRowKind>) -> FifaTimelineOptions {
         FifaTimelineOptions {
             kinds,
-            teams: vec!["XA".into(), "XB".into()],
+            teams: vec![
+                FifaTeamSide {
+                    code: "XA".into(),
+                    side: TeamSide::Home,
+                },
+                FifaTeamSide {
+                    code: "XB".into(),
+                    side: TeamSide::Away,
+                },
+            ],
             video_fps: 25.0,
             video_duration_s: 4_000.0,
         }
@@ -485,31 +504,65 @@ mod tests {
         assert_eq!(result.replaced[0].id, "earlier");
 
         // Event at 10 s, action 1.04 s earlier, video 20.01 s behind: frame 724.
+        // Filed as the FIFA players template records the player: under the
+        // team's name, as the roster writes the player.
         let first = result
             .created
             .iter()
-            .find(|annotation| annotation.category == "XA_10 Ana Lopez")
+            .find(|annotation| annotation.subcategory.as_deref() == Some("10 Ana Lopez"))
             .unwrap();
         assert_eq!((first.start_frame, first.end_frame), (724, None));
-        assert_eq!(first.label, "XA_10 Ana Lopez");
-        assert_eq!(first.subcategory, None);
+        assert_eq!(
+            (first.category.as_str(), first.label.as_str()),
+            ("Ajax", "")
+        );
+        assert_eq!(first.team, Some(TeamSide::Home));
         assert_eq!(
             (first.coder_id.as_str(), first.scheme_version.as_str()),
-            ("FIFA", "FIFA-timeline-v1")
+            ("FIFA", "FIFA-player-v2")
         );
         assert_eq!(first.qualifiers.len(), 2);
         assert_eq!(first.qualifiers[1].text, "2");
+        // The away team has no name in the dataset: its code.
+        let away = result
+            .created
+            .iter()
+            .find(|annotation| annotation.subcategory.as_deref() == Some("7 Eve Park"))
+            .unwrap();
+        assert_eq!(
+            (away.category.as_str(), away.team),
+            ("XB", Some(TeamSide::Away))
+        );
         // Trimmed by 2 s at each end: 30.97 s to 46.97 s of video.
         let phase = result
             .created
             .iter()
-            .find(|annotation| annotation.label == "XA_PRESS")
+            .find(|annotation| annotation.subcategory.as_deref() == Some("PRESS"))
             .unwrap();
         assert_eq!((phase.start_frame, phase.end_frame), (774, Some(1_174)));
         // Filed under Out of Possession, the phase as subcategory.
         assert_eq!(
-            (phase.category.as_str(), phase.subcategory.as_deref()),
-            ("Out of Possession", Some("PRESS"))
+            (
+                phase.category.as_str(),
+                phase.label.as_str(),
+                phase.scheme_version.as_str(),
+                phase.team
+            ),
+            (
+                "Out of Possession",
+                "",
+                "FIFA-phase-v2",
+                Some(TeamSide::Home)
+            )
+        );
+        let kick_off = result
+            .created
+            .iter()
+            .find(|annotation| annotation.category == "KICK OFF")
+            .unwrap();
+        assert_eq!(
+            (kick_off.scheme_version.as_str(), kick_off.team),
+            ("FIFA-event-v2", None)
         );
 
         let after = stored(&fixture);
@@ -614,6 +667,26 @@ mod tests {
                 "frames from the frame index: {}",
                 if result.frame_index { "yes" } else { "no" }
             ));
+            // The import's annotations by kind and team.
+            let filed = sqlite.with_conn_at(project_database(project_dir), |conn| {
+                let mut statement = conn.prepare(
+                    "SELECT scheme_version, COALESCE(team, 'none'), COUNT(*) FROM annotations
+                      WHERE project_id = ?1 AND coder_id = ?2
+                      GROUP BY 1, 2 ORDER BY 1, 2",
+                )?;
+                let rows = statement
+                    .query_map(params![project_id, CODER_ID], |row| {
+                        Ok(format!(
+                            "{}, {}: {}",
+                            row.get::<_, String>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, i64>(2)?
+                        ))
+                    })?
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(rows)
+            })?;
+            lines.extend(filed);
 
             // Each matched label against its event's linked frame.
             let data = duck.fifa_timeline_data(&project_id)?;
@@ -748,31 +821,43 @@ mod tests {
             "{lines:?}"
         );
         assert!(lines.last().unwrap().contains("100.0 % on it"), "{lines:?}");
+        // The import's counts by kind and team hold fixed words and a number
+        // only; the fixture's team ids are the side words, so these lines are
+        // checked word by word instead.
+        let is_count = |line: &str| {
+            line.split_once(", ")
+                .and_then(|(scheme, rest)| Some((scheme, rest.split_once(": ")?)))
+                .is_some_and(|(scheme, (side, count))| {
+                    ["FIFA-phase-v2", "FIFA-event-v2", "FIFA-player-v2"].contains(&scheme)
+                        && ["home", "away", "none"].contains(&side)
+                        && count.parse::<usize>().is_ok()
+                })
+        };
+        assert!(lines.iter().any(|line| is_count(line)), "{lines:?}");
         let names = [
             "Ana", "Lopez", "Eve", "Park", "XA", "XB", "h10", "a7", "PASS", "PRESS", "KICK",
             "UNITS", PROJECT, "home", "away", "/",
         ];
-        for line in &lines {
+        for line in lines.iter().filter(|line| !is_count(line)) {
             for name in names {
                 assert!(!line.contains(name), "{line} names {name}");
             }
         }
     }
 
-    /// Local check of a real delivery: `FIFA_CHECK_PROJECT` (a project copy),
-    /// `FIFA_CHECK_DELIVERY`, `FIFA_CHECK_VIDEO_FPS`, `FIFA_CHECK_VIDEO_SECONDS`.
+    /// Local check of a real delivery: `FIFA_CHECK_DELIVERY`; to import it,
+    /// `FIFA_CHECK_PROJECT` (a project copy), `FIFA_CHECK_VIDEO_FPS`,
+    /// `FIFA_CHECK_VIDEO_SECONDS`. Prints counts only.
     #[test]
     #[ignore]
     fn real_delivery_check() {
         let variable = |name: &str| std::env::var(name).ok();
-        let (Some(project), Some(delivery)) = (
-            variable("FIFA_CHECK_PROJECT"),
-            variable("FIFA_CHECK_DELIVERY"),
-        ) else {
+        let Some(delivery) = variable("FIFA_CHECK_DELIVERY") else {
             return;
         };
         let number = |name: &str| variable(name).and_then(|text| text.parse::<f64>().ok());
-        let lines = (|| -> AppResult<Vec<String>> {
+        let mut lines = Vec::new();
+        let outcome = (|| -> AppResult<()> {
             let bundle =
                 crate::parsers::provider::detect_provider_bundle(&[std::path::PathBuf::from(
                     &delivery,
@@ -785,6 +870,25 @@ mod tests {
                 .ok_or_else(|| AppError::NotFound(String::new()))?
                 .path
                 .clone();
+            for summary in &bundle.preflight.timelines {
+                let on = |side: Option<TeamSide>| {
+                    summary
+                        .teams
+                        .iter()
+                        .filter(|team| team.side == side)
+                        .count()
+                };
+                lines.push(format!(
+                    "timeline team codes: {}, home {}, away {}, undecided {}",
+                    summary.teams.len(),
+                    on(Some(TeamSide::Home)),
+                    on(Some(TeamSide::Away)),
+                    on(None)
+                ));
+            }
+            let Some(project) = variable("FIFA_CHECK_PROJECT") else {
+                return Ok(());
+            };
             let project = std::path::PathBuf::from(&project).canonicalize()?;
             let duck = DuckDb::new();
             duck.connect(project.join("project-tracking.duckdb"))?;
@@ -794,19 +898,34 @@ mod tests {
             sqlite.init_schema()?;
             let options = FifaTimelineOptions {
                 kinds: vec![FifaRowKind::Phase, FifaRowKind::Player, FifaRowKind::Event],
+                // The sides the roster decides.
                 teams: bundle
                     .preflight
                     .timelines
                     .iter()
                     .find(|summary| summary.path == timeline)
-                    .map(|summary| summary.teams.clone())
+                    .map(|summary| {
+                        summary
+                            .teams
+                            .iter()
+                            .filter_map(|team| {
+                                Some(FifaTeamSide {
+                                    code: team.code.clone(),
+                                    side: team.side?,
+                                })
+                            })
+                            .collect()
+                    })
                     .unwrap_or_default(),
                 video_fps: number("FIFA_CHECK_VIDEO_FPS").unwrap_or(25.0),
                 video_duration_s: number("FIFA_CHECK_VIDEO_SECONDS").unwrap_or(0.0),
             };
-            Ok(check_report(&duck, &sqlite, &project, &timeline, &options))
-        })()
-        .unwrap_or_else(|error| vec![format!("stopped: {}", error_kind(&error))]);
+            lines.extend(check_report(&duck, &sqlite, &project, &timeline, &options));
+            Ok(())
+        })();
+        if let Err(error) = outcome {
+            lines.push(format!("stopped: {}", error_kind(&error)));
+        }
         for line in lines {
             println!("{line}");
         }

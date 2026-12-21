@@ -1,9 +1,11 @@
 import { useAnnotationRetagStore } from '@/shared/stores/annotationRetagStore'
 import { codeButtonTag } from '../utils/annotationTag'
 import { isQualifierButton } from '../utils/qualifiers'
+import { isTeamButton } from '../utils/annotationTeam'
 import {
   triggerCodeButton,
   triggerQualifierButton,
+  triggerTeamButton,
 } from '@/features/codewindow/utils/triggerCodeButton'
 import { useEffect } from 'react'
 import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
@@ -66,6 +68,12 @@ export function useAnnotationShortcuts() {
         e.preventDefault()
         // Feedback comes from the button highlight, or a toast without a target.
         await triggerQualifierButton(button.id)
+        return
+      }
+
+      if (button && isTeamButton(button)) {
+        e.preventDefault()
+        await triggerTeamButton(button.id)
         return
       }
 

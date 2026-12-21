@@ -50,6 +50,7 @@ import { FifaTimelineSelection } from './FifaTimelineSelection'
 import {
   defaultTimelineChoice,
   timelineRequest,
+  undecidedTeams,
   type FifaTimelineChoice,
   type FifaTimelineRequest,
 } from '../utils/fifaTimeline'
@@ -1539,6 +1540,10 @@ export function PitchPanel() {
                     onChange={setTimelineChoice}
                     synchronized={videoSynchronized}
                     otherAnnotations={otherCoderAnnotations}
+                    teamNames={{
+                      home: editableHomeTeam,
+                      away: editableAwayTeam,
+                    }}
                   />
                 )}
             </div>
@@ -1548,6 +1553,14 @@ export function PitchPanel() {
           <AlertDialogCancel>{t('pitch.replace.cancel')}</AlertDialogCancel>
           <AlertDialogAction
             className="bg-blue-600 text-white hover:bg-blue-500"
+            // A chosen team code without a side would import nothing for it.
+            disabled={
+              !!pendingSelection &&
+              undecidedTeams(
+                pendingSelection.preflight.timelines,
+                timelineChoice
+              ).length > 0
+            }
             onClick={() => {
               const selection = pendingSelection
               setPendingSelection(null)

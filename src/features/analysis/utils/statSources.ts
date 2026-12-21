@@ -2,14 +2,10 @@ import type {
   Annotation,
   FrameIndex,
   ProviderAnalysisData,
+  TeamSide,
 } from '@/lib/bindings'
-import {
-  FIFA_CODER_ID,
-  fifaRowKind,
-  fifaRowType,
-  fifaRowTeam,
-  fifaTeamSides,
-} from '@/features/annotation/utils/fifaRows'
+import { fifaKindOf } from '@/features/annotation/utils/fifaRows'
+import { teamNamesOf } from '@/features/annotation/utils/annotationTeam'
 import { presentationTimeOfFrame } from '@/features/vfx/lib/frameNav'
 import { providerPlayerLabel, providerTeamLabel } from './providerLabels'
 
@@ -56,6 +52,8 @@ interface StatsInput {
   driftRate: number
   success: string
   failure: string
+  /** `Home` and `Away`, for teams the dataset does not name. */
+  sides: Record<TeamSide, string>
 }
 
 const defaults: Record<SourceKind, string[]> = {
@@ -100,6 +98,7 @@ export function statSources({
   driftRate,
   success,
   failure,
+  sides,
 }: StatsInput): StatsSource[] {
   const groups: Record<SourceKind, StatRow[]> = {
     phase: [],
@@ -127,20 +126,13 @@ export function statSources({
     }
   }
 
-  const fifaNames = [
-    ...new Set(
-      annotations
-        .filter(a => a.coderId === FIFA_CODER_ID)
-        .map(a => a.label.trim())
-    ),
-  ]
-  const sides = fifaTeamSides(fifaNames, analysis?.players ?? [])
+  const teamNames = teamNamesOf(analysis)
   for (const a of annotations) {
-    const kind =
-      a.coderId === FIFA_CODER_ID ? fifaRowKind(a.label) : 'annotations'
-    const team = kind === 'annotations' ? null : fifaRowTeam(a.label)
+    // FIFA's of the first import format count as plain annotations.
+    const kind = fifaKindOf(a) ?? 'annotations'
+    const team = a.team
     const fields: Record<string, string> = {}
-    if (team) fields.team = providerTeamLabel(analysis, sides.get(team) ?? team)
+    if (team) fields.team = teamNames[team] ?? sides[team]
     if (kind === 'annotations') {
       if (a.category) fields.category = a.category
       if (a.subcategory) fields.subcategory = a.subcategory
@@ -148,11 +140,11 @@ export function statSources({
       if (a.label) fields.label = a.label
     } else if (kind === 'phase') {
       fields.possession = a.category
-      fields.phase = a.subcategory || fifaRowType(a.label)
+      if (a.subcategory) fields.phase = a.subcategory
     } else if (kind === 'event') {
-      fields.eventType = fifaRowType(a.label)
+      fields.eventType = a.category
     } else {
-      fields.player = fifaRowType(a.label)
+      fields.player = a.subcategory ?? a.category
       const action = a.qualifiers[0]
       if (action) fields.action = action.group || action.text
     }
@@ -172,7 +164,10 @@ export function statSources({
       end,
       team,
       startFrame: a.startFrame,
-      caption: fields.action ? a.label + ' · ' + fields.action : a.label,
+      caption: [fields.team, a.label || a.subcategory || a.category]
+        .concat(fields.action ?? [])
+        .filter(Boolean)
+        .join(' · '),
       ...matchTime(start * driftRate + syncOffset),
       fields,
     })

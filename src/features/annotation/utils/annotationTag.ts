@@ -1,10 +1,19 @@
 import type { AnnotationTag, CodeButton } from '@/lib/bindings'
 
+/** A button that records an annotation. Text headers create nothing;
+ *  qualifier and team buttons change an annotation, never record one. A
+ *  missing type is the legacy form of a tag button. */
+export function isTagButton(button: CodeButton): boolean {
+  return (
+    button.buttonType !== 'text' &&
+    button.buttonType !== 'qualifier' &&
+    button.buttonType !== 'team'
+  )
+}
+
 /** Shared by recording, replacement and timeline presentation. */
 export function codeButtonTag(button: CodeButton): AnnotationTag | null {
-  // Text headers create nothing; qualifier buttons qualify, never record.
-  if (button.buttonType === 'text' || button.buttonType === 'qualifier')
-    return null
+  if (!isTagButton(button)) return null
   const normalize = (value: string) =>
     value.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
   const label = normalize(button.label)

@@ -59,6 +59,7 @@ const original: Annotation = {
   schemeVersion: 'v7',
   notes: 'keep',
   qualifiers: [{ group: null, text: 'aux' }],
+  team: null,
   clipPath: 'clip.mp4',
   createdAt: 'created',
   updatedAt: 'updated',
@@ -133,17 +134,28 @@ beforeEach(() => {
   })
   vi.mocked(commands.retagAnnotation).mockImplementation(
     async (_path, input) => {
-      if (!sameTag(persisted, input.expectedTag))
+      if (
+        !sameTag(persisted, input.expectedTag) ||
+        persisted.team !== input.expectedTeam
+      )
         return {
           status: 'error',
           error: { type: 'Validation', message: 'Conflict' },
         }
       const previousTag = annotationTag(persisted)
-      const changed = !sameTag(previousTag, input.tag)
-      if (changed) persisted = { ...persisted, ...input.tag, updatedAt: 'new' }
+      const previousTeam = persisted.team
+      const changed =
+        !sameTag(previousTag, input.tag) || previousTeam !== input.team
+      if (changed)
+        persisted = {
+          ...persisted,
+          ...input.tag,
+          team: input.team,
+          updatedAt: 'new',
+        }
       return {
         status: 'ok',
-        data: { annotation: persisted, previousTag, changed },
+        data: { annotation: persisted, previousTag, previousTeam, changed },
       }
     }
   )
@@ -192,6 +204,55 @@ describe('complete tag mapping', () => {
     expect(
       tagName({ category: 'Attack', subcategory: 'Set play', label: '' })
     ).toBe('Set play')
+  })
+})
+
+describe('the team of a replacement', () => {
+  const awayButton = { ...c, id: 'c-away', team: 'away' as const }
+
+  it("takes the new button's team, and Undo restores the old one", async () => {
+    code.setState({
+      layout: { version: 'v7', buttons: [a, b, c, awayButton] },
+    })
+    choose(awayButton.id)
+    expect(retag.getState().session?.draftTeam).toBe('away')
+    await retag.getState().commit()
+    expect(persisted.team).toBe('away')
+    expect(annotationTag(persisted)).toEqual(codeButtonTag(c))
+    await history.getState().undo()
+    expect(persisted.team).toBeNull()
+    expect(annotationTag(persisted)).toEqual(annotationTag(original))
+    await history.getState().redo()
+    expect(persisted.team).toBe('away')
+  })
+
+  it('keeps the annotation team when the new button has none', async () => {
+    persisted = { ...original, team: 'home' }
+    annotations.setState({ annotations: [persisted] })
+    choose(c.id)
+    expect(retag.getState().session?.draftTeam).toBe('home')
+    await retag.getState().commit()
+    expect(persisted.team).toBe('home')
+    expect(annotationTag(persisted)).toEqual(codeButtonTag(c))
+  })
+
+  it('is a change on its own: the same code with another team saves', async () => {
+    const sameCodeAway = { ...a, id: 'a-away', team: 'away' as const }
+    code.setState({
+      layout: { version: 'v7', buttons: [a, b, c, sameCodeAway] },
+    })
+    choose(sameCodeAway.id)
+    await retag.getState().commit()
+    expect(commands.retagAnnotation).toHaveBeenCalledTimes(1)
+    expect(persisted.team).toBe('away')
+    expect(annotationTag(persisted)).toEqual(annotationTag(original))
+  })
+
+  it('ends the session when the annotation team changes meanwhile', () => {
+    choose(c.id)
+    annotations.setState({ annotations: [{ ...original, team: 'home' }] })
+    retag.getState().validate()
+    expect(retag.getState().session).toBeNull()
   })
 })
 
@@ -330,6 +391,7 @@ describe('replacement session', () => {
               data: {
                 annotation: { ...original, ...codeButtonTag(b)! },
                 previousTag: annotationTag(original),
+                previousTeam: null,
                 changed: true,
               },
             })
@@ -357,6 +419,7 @@ describe('replacement session', () => {
               data: {
                 annotation: { ...original, ...codeButtonTag(b)! },
                 previousTag: annotationTag(original),
+                previousTeam: null,
                 changed: true,
               },
             })

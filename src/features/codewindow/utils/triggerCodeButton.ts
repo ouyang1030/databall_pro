@@ -15,6 +15,11 @@ import {
   sameQualifier,
   toggledQualifiers,
 } from '@/features/annotation/utils/qualifiers'
+import {
+  buttonTeam,
+  isTeamButton,
+  toggledTeam,
+} from '@/features/annotation/utils/annotationTeam'
 import { emitAnnotationChanged } from '@/lib/cross-window-sync'
 import { codesOf, isButtonShown } from './linkedQualifiers'
 import { logger } from '@/lib/logger'
@@ -102,6 +107,7 @@ export function triggerCodeButton(buttonId: string): Promise<RecordingOutcome> {
           schemeVersion: 'codewindow-1.0',
           notes: null,
           qualifiers: null,
+          team: button.team ?? null,
         },
         false
       )
@@ -137,13 +143,14 @@ export type QualifierOutcome =
 
 /**
  * Main window: keeps the store's view of the qualifier target current, its
- * qualifiers lighting qualifier buttons and its codes showing linked ones.
- * Unchanged values do not notify.
+ * qualifiers lighting qualifier buttons, its team lighting team buttons and
+ * its codes showing linked ones. Unchanged values do not notify.
  */
 export function refreshQualifierTarget(): void {
   const target = qualifierTarget()
   const code = useCodeWindowStore.getState()
   code.setTargetQualifiers(target?.qualifiers ?? null)
+  code.setTargetTeam(target?.team ?? null)
   code.setTargetCodes(target ? codesOf(target) : null)
 }
 
@@ -232,15 +239,79 @@ export function triggerQualifierButton(
   return outcome
 }
 
+/** What a team button press did: `null` when it did nothing at all. */
+export type TeamOutcome = 'set' | 'cleared' | 'no-target' | 'failed' | null
+
+/**
+ * Main window only. Gives the qualifier target the button's team, or clears
+ * it when the target has that team already. Queued behind recording toggles
+ * like qualifier buttons, so it reaches an annotation a code button starts.
+ */
+export function triggerTeamButton(buttonId: string): Promise<TeamOutcome> {
+  const project = useProjectStore.getState().currentProject
+  const inProject = captureProjectGuard()
+  const code = useCodeWindowStore.getState()
+  const button = code.layout?.buttons.find(b => b.id === buttonId)
+  if (!project || !button || !isTeamButton(button) || code.isEditMode)
+    return Promise.resolve(null)
+  if (useAnnotationRetagStore.getState().session) {
+    toast.info(i18n.t('annotation.team.retagSession'))
+    return Promise.resolve(null)
+  }
+  const team = buttonTeam(button)
+  useCodeWindowBridgeStore.getState().startWrite()
+  const outcome = recordingQueue
+    .then(async (): Promise<TeamOutcome> => {
+      if (
+        !inProject() ||
+        useAnnotationRetagStore.getState().session ||
+        useCodeWindowStore.getState().isEditMode
+      )
+        return null
+      const target = qualifierTarget()
+      const shown = isButtonShown(button, {
+        isEditMode: false,
+        targetCodes: target ? codesOf(target) : null,
+        selectedButtons: [],
+      })
+      if (!shown) return null
+      if (!target) {
+        toast.info(i18n.t('annotation.team.noTarget'))
+        return 'no-target'
+      }
+      const next = toggledTeam(target.team, team)
+      const updated = await useAnnotationStore
+        .getState()
+        .setTeam(project.projectDir, target.id, next)
+      if (!inProject()) return null
+      if (!updated) {
+        toast.error(i18n.t('annotation.team.saveFailed'))
+        return 'failed'
+      }
+      return next ? 'set' : 'cleared'
+    })
+    .catch((error): TeamOutcome => {
+      logger.error('Team button failed', { error })
+      return 'failed'
+    })
+    .finally(() => {
+      useCodeWindowBridgeStore.getState().endWrite()
+    })
+  recordingQueue = outcome
+  return outcome
+}
+
 /** The one entry for clicks, shortcuts and the independent window's
- *  requests: a qualifier button qualifies, any other button records. */
+ *  requests: a qualifier button qualifies, a team button sets the team, any
+ *  other button records. */
 export function triggerButton(
   buttonId: string
-): Promise<RecordingOutcome | QualifierOutcome> {
+): Promise<RecordingOutcome | QualifierOutcome | TeamOutcome> {
   const button = useCodeWindowStore
     .getState()
     .layout?.buttons.find(b => b.id === buttonId)
-  return button && isQualifierButton(button)
-    ? triggerQualifierButton(buttonId)
-    : triggerCodeButton(buttonId)
+  if (button && isQualifierButton(button))
+    return triggerQualifierButton(buttonId)
+  if (button && isTeamButton(button)) return triggerTeamButton(buttonId)
+  return triggerCodeButton(buttonId)
 }

@@ -1,65 +1,23 @@
 import { describe, expect, it } from 'vitest'
-import type { ProviderAnalysisPlayer } from '@/lib/bindings'
-import { fifaRowKind, fifaRowTeam, fifaTeamSides } from './fifaRows'
+import { fifaKindOf, isLegacyFifa } from './fifaRows'
 
-// The cases of `rows_are_classified_by_their_names` in
-// `parsers/fifa_timeline.rs`: the import and the Timeline must agree.
-describe('fifaRowKind', () => {
-  it('reads a row kind from its name as the import does', () => {
-    expect(fifaRowKind(' AAA_ build  up ')).toBe('phase')
-    expect(fifaRowKind('AAA_10 Some Player')).toBe('player')
-    expect(fifaRowKind('AAA_THROW IN')).toBe('event')
-    expect(fifaRowKind('AAA_10')).toBe('event')
-    expect(fifaRowKind('KICK OFF')).toBe('event')
-  })
-
-  it('reads the team code before the underscore', () => {
-    expect(fifaRowTeam(' AAA_ build  up ')).toBe('AAA')
-    expect(fifaRowTeam('KICK OFF')).toBeNull()
-    expect(fifaRowTeam('_PRESS')).toBeNull()
-  })
+const row = (coderId: string, schemeVersion: string) => ({
+  coderId,
+  schemeVersion,
 })
 
-describe('fifaTeamSides', () => {
-  const player = (
-    side: string,
-    jersey: number,
-    name: string
-  ): ProviderAnalysisPlayer => ({
-    playerId: `${side}${jersey}`,
-    teamId: side,
-    side,
-    name,
-    jersey,
-  })
-  const roster = [
-    player('Home', 10, 'Ana Lopez'),
-    player('Home', 4, 'Cleo Díaz'),
-    player('Away', 10, 'Dana Kim'),
-    player('Away', 7, 'Eve Park'),
-  ]
-
-  it('gives each code the side most of its player rows match', () => {
-    const sides = fifaTeamSides(
-      [
-        'XA_10 Ana Lopez',
-        // No word in common: no vote, the code's other rows decide.
-        'XA_4 Cléo Diaz',
-        'XA_PRESS',
-        'XB_10 Dana Kim',
-        'XB_7 E. Park',
-        'KICK OFF',
-      ],
-      roster
-    )
-    expect([...sides]).toEqual([
-      ['XA', 'home'],
-      ['XB', 'away'],
-    ])
+describe('fifaKindOf', () => {
+  it('reads the kind from the scheme version the import writes', () => {
+    expect(fifaKindOf(row('FIFA', 'FIFA-phase-v2'))).toBe('phase')
+    expect(fifaKindOf(row('FIFA', 'FIFA-event-v2'))).toBe('event')
+    expect(fifaKindOf(row('FIFA', 'FIFA-player-v2'))).toBe('player')
   })
 
-  it('leaves a code without matching players sideless', () => {
-    expect(fifaTeamSides(['XC_99 Nobody'], roster).size).toBe(0)
-    expect(fifaTeamSides(['XA_10 Ana Lopez'], []).size).toBe(0)
+  it('gives no kind to the first import format or to other coders', () => {
+    expect(fifaKindOf(row('FIFA', 'FIFA-timeline-v1'))).toBeNull()
+    expect(fifaKindOf(row('user', 'FIFA-phase-v2'))).toBeNull()
+    expect(isLegacyFifa(row('FIFA', 'FIFA-timeline-v1'))).toBe(true)
+    expect(isLegacyFifa(row('FIFA', 'FIFA-phase-v2'))).toBe(false)
+    expect(isLegacyFifa(row('user', 'v1'))).toBe(false)
   })
 })

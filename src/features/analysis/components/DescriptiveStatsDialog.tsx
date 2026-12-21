@@ -88,6 +88,7 @@ function Statistics({
     driftRate,
     success: t('analysis.stats.success'),
     failure: t('analysis.stats.failure'),
+    sides: { home: t('annotation.team.home'), away: t('annotation.team.away') },
   })
   const source = sources.find(s => s.kind === kind) ?? sources[0]
   if (!source)

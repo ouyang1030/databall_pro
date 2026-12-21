@@ -9,6 +9,7 @@ import { useUIStore } from '@/shared/stores/uiStore'
 import { useClipPlaylistStore } from '../stores/clipPlaylistStore'
 import { useQualifierMatrixStore } from '../stores/qualifierMatrixStore'
 import { playlistOrder } from './clipPlaylist'
+import { changedFilter } from './fifaRowFilter'
 import { buildQualifierMatrix, matrixAnnotations } from './qualifierMatrix'
 import { qualifierOrder } from './qualifierOrder'
 
@@ -138,13 +139,15 @@ export function createQualifierMatrixAuthority({
             .getState()
             .setTimelineGroupingMode(source.projectId, request.mode)
         break
-      case 'fifa':
-        if (source.rows.kind === 'fifa')
-          useUIStore.getState().setTimelineFifaFilter(source.projectId, {
-            kind: source.rows.view.kind,
-            team: source.rows.view.team,
-            ...request.change,
-          })
+      case 'filter':
+        // The team choice shows without FIFA's rows too.
+        if (source.rows.fifa || source.rows.teams)
+          useUIStore
+            .getState()
+            .setTimelineFifaFilter(
+              source.projectId,
+              changedFilter(source.rows, request.change)
+            )
         break
       case 'hiddenGroups':
         useUIStore

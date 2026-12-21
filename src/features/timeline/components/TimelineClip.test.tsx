@@ -40,6 +40,7 @@ const baseAnnotation: Annotation = {
   schemeVersion: 'v1',
   notes: null,
   qualifiers: [],
+  team: null,
   clipPath: null,
   createdAt: '',
   updatedAt: '',
@@ -724,6 +725,8 @@ describe('TimelineClip drag interactions', () => {
                   },
                   draftButtonId: null,
                   draftTag: null,
+                  originalTeam: null,
+                  draftTeam: null,
                   phase: 'choosing',
                 },
               })

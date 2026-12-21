@@ -32,5 +32,6 @@ export const mockAnnotation: Annotation = {
   coderId: 'test-coder',
   schemeVersion: '1.0.0',
   qualifiers: [],
+  team: null,
   clipPath: null,
 }

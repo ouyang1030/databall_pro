@@ -99,51 +99,65 @@ describe('annotation overlaps across all rows', () => {
 describe('overlaps within one source', () => {
   const clip = (
     coderId: string,
+    team: 'home' | 'away' | null,
     label: string,
     startFrame: number,
     endFrame: number
-  ) => ({ coderId, label, startFrame, endFrame })
+  ) => ({ coderId, team, label, startFrame, endFrame })
 
   it('compares annotations of one coder only', () => {
-    const mine = clip('user', 'Attacking', 100, 200)
-    const fifa = clip('FIFA', 'AAA_BUILD UP', 150, 250)
+    const mine = clip('user', null, 'Attacking', 100, 200)
+    const fifa = clip('FIFA', null, 'KICK OFF', 150, 250)
     expect(detectSourceOverlaps([mine, fifa])).toEqual([])
     expect(
-      detectSourceOverlaps([mine, clip('user', 'Defending', 150, 250)])
-    ).toEqual([{ startFrame: 150, endFrame: 200, source: 'user' }])
+      detectSourceOverlaps([mine, clip('user', null, 'Defending', 150, 250)])
+    ).toEqual([{ startFrame: 150, endFrame: 200, source: 'user:' }])
   })
 
-  it("compares FIFA's annotations of one team only", () => {
-    const buildUp = clip('FIFA', 'AAA_BUILD UP', 100, 200)
-    const press = clip('FIFA', 'BBB_PRESS', 120, 180)
-    const progression = clip('FIFA', 'AAA_PROGRESSION', 190, 250)
-    const all = [buildUp, press, progression]
-    const ranges = detectSourceOverlaps(all)
-    expect(ranges).toEqual([
-      { startFrame: 190, endFrame: 200, source: 'FIFA:AAA' },
-    ])
-    expect(overlapParticipants(all, ranges[0]!)).toEqual([buildUp, progression])
+  it("compares a coder's annotations of one team only, yours as FIFA's", () => {
+    for (const coder of ['FIFA', 'user']) {
+      const buildUp = clip(coder, 'home', 'BUILD UP', 100, 200)
+      const press = clip(coder, 'away', 'PRESS', 120, 180)
+      const progression = clip(coder, 'home', 'PROGRESSION', 190, 250)
+      const all = [buildUp, press, progression]
+      const ranges = detectSourceOverlaps(all)
+      expect(ranges).toEqual([
+        { startFrame: 190, endFrame: 200, source: `${coder}:home` },
+      ])
+      expect(overlapParticipants(all, ranges[0]!)).toEqual([
+        buildUp,
+        progression,
+      ])
+    }
+  })
+
+  it('keeps annotations without a team apart from those with one', () => {
+    const all = [
+      clip('user', null, 'Attacking', 100, 200),
+      clip('user', 'home', 'Defending', 150, 250),
+    ]
+    expect(detectSourceOverlaps(all)).toEqual([])
   })
 
   it("keeps two sources' overlaps apart at the same time", () => {
     const all = [
-      clip('user', 'Attacking', 100, 200),
-      clip('user', 'Defending', 150, 250),
-      clip('FIFA', 'AAA_BUILD UP', 120, 210),
-      clip('FIFA', 'AAA_PRESS', 160, 300),
+      clip('user', null, 'Attacking', 100, 200),
+      clip('user', null, 'Defending', 150, 250),
+      clip('FIFA', 'home', 'BUILD UP', 120, 210),
+      clip('FIFA', 'home', 'PRESS', 160, 300),
     ]
     const ranges = detectSourceOverlaps(all)
     expect(ranges).toEqual([
-      { startFrame: 150, endFrame: 200, source: 'user' },
-      { startFrame: 160, endFrame: 210, source: 'FIFA:AAA' },
+      { startFrame: 150, endFrame: 200, source: 'user:' },
+      { startFrame: 160, endFrame: 210, source: 'FIFA:home' },
     ])
     expect(overlapParticipants(all, ranges[0]!).map(a => a.label)).toEqual([
       'Attacking',
       'Defending',
     ])
     expect(overlapParticipants(all, ranges[1]!).map(a => a.label)).toEqual([
-      'AAA_BUILD UP',
-      'AAA_PRESS',
+      'BUILD UP',
+      'PRESS',
     ])
   })
 })

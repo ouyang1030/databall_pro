@@ -9,27 +9,38 @@ const input = {
   driftRate: 1,
   success: 'Yes',
   failure: 'No',
+  sides: { home: 'Home', away: 'Away' },
   annotations: [],
   analysis: null,
 }
 
 test('offers only imported dimensions, with each qualifier combination counted once', () => {
-  const fifa = { ...mockAnnotation, coderId: 'FIFA' }
+  const fifa = { ...mockAnnotation, coderId: 'FIFA', team: 'home' as const }
   const sources = statSources({
     ...input,
     annotations: [
       {
         ...fifa,
-        label: 'XA_10 Ana',
+        schemeVersion: 'FIFA-player-v2',
+        category: 'XA',
+        subcategory: '10 Ana',
+        label: '',
         qualifiers: [
           { group: 'PASS', text: 'Done' },
           { group: 'UNITS', text: '2' },
         ],
       },
-      { ...fifa, label: 'XA_THROW IN' },
       {
         ...fifa,
-        label: 'XA_PRESS',
+        schemeVersion: 'FIFA-event-v2',
+        category: 'THROW IN',
+        subcategory: null,
+        label: 'THROW IN',
+      },
+      {
+        ...fifa,
+        schemeVersion: 'FIFA-phase-v2',
+        label: '',
         category: 'Out of Possession',
         subcategory: 'PRESS',
         qualifiers: [
@@ -38,7 +49,8 @@ test('offers only imported dimensions, with each qualifier combination counted o
           { group: 'Direction', text: 'Right' },
         ],
       },
-      { ...mockAnnotation, label: 'XA_PRESS' },
+      // The first import format: a plain annotation.
+      { ...mockAnnotation, coderId: 'FIFA', label: 'XA_PRESS' },
     ],
   })
   expect(sources.map(s => s.kind)).toEqual([
@@ -59,17 +71,45 @@ test('offers only imported dimensions, with each qualifier combination counted o
   expect(tree.children).toMatchObject([
     { name: 'Left · Right', value: 1, children: [{ name: 'PRESS', value: 1 }] },
   ])
+  // No team names in the dataset: the side's word.
   expect(player!.rows[0]!.fields).toMatchObject({
-    team: 'XA',
+    team: 'Home',
     player: '10 Ana',
     action: 'PASS',
     'q:PASS': 'Done',
     'q:UNITS': '2',
   })
+  expect(player!.rows[0]!.caption).toBe('Home · 10 Ana · PASS')
   expect(event!.dimensions).toEqual(['eventType', 'team'])
   expect(manual!.defaults).toEqual(['category', 'label'])
   expect(manual!.rows).toHaveLength(1)
   expect(statSources(input)).toEqual([])
+})
+
+test('gives your annotations with a team a team choice, named by the dataset', () => {
+  const [manual] = statSources({
+    ...input,
+    analysis: {
+      teams: [
+        { teamId: 't1', side: 'Home', name: 'Ajax' },
+        { teamId: 't2', side: 'Away', name: null },
+      ],
+      players: [],
+      periodStarts: [],
+      events: [],
+    },
+    annotations: [
+      { ...mockAnnotation, id: 'a', team: 'home' },
+      { ...mockAnnotation, id: 'b', team: 'away' },
+      { ...mockAnnotation, id: 'c', team: null },
+    ],
+  })
+  expect(manual!.kind).toBe('annotations')
+  expect([...manual!.teams]).toEqual([
+    ['home', 'Ajax'],
+    ['away', 'Away'],
+  ])
+  expect(manual!.rows.map(row => row.team)).toEqual(['home', 'away', null])
 })
 
 test('applies sync once, keeps stoppage time within the correct half and preserves VFR clip duration', () => {

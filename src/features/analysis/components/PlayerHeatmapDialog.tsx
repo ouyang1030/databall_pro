@@ -40,7 +40,7 @@ import { computeKDE } from '../utils/kde'
 import { toast } from 'sonner'
 import { logger } from '@/lib/logger'
 import { useProjectStore } from '@/shared/stores/projectStore'
-import { FIFA_TEAM_COLORS } from '@/features/annotation/utils/fifaRows'
+import { TEAM_COLORS } from '@/features/annotation/utils/annotationTeam'
 import { inTimeRanges } from '../utils/analysisRanges'
 import { useAnnotationTimeFilter } from '../hooks/useAnnotationTimeFilter'
 import { AnnotationFilterSelects } from './AnnotationFilterSelects'
@@ -586,7 +586,7 @@ export function PlayerHeatmapDialog({
                                   className="w-2 h-2 rounded-full"
                                   style={{
                                     background: p.side
-                                      ? FIFA_TEAM_COLORS[p.side]
+                                      ? TEAM_COLORS[p.side]
                                       : '#71717A',
                                   }}
                                 />

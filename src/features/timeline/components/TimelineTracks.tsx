@@ -14,7 +14,7 @@ interface TimelineTracksProps {
   groupingMode: TimelineGroupingMode
   /** A clip's color in place of its tag's, or null to keep the tag's. */
   clipColor?: (annotation: Annotation) => string | null
-  /** The tooltip's context of a clip, in place of the other level. */
+  /** What a clip's tooltip names first: its team. */
   clipContext?: (annotation: Annotation) => string | null
   onClipDoubleClick?: (annotation: Annotation) => void
 }

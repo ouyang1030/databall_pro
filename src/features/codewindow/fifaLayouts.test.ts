@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import type { Annotation, CodeButton, Qualifier } from '@/lib/bindings'
+import type {
+  Annotation,
+  CodeButton,
+  FifaRowKind,
+  Qualifier,
+  TeamSide,
+} from '@/lib/bindings'
 import {
   FIFA_EVENT_TYPES,
   FIFA_GOALKEEPER_GROUPS,
@@ -15,25 +21,34 @@ import {
 
 const headers = {
   events: 'Events',
+  team: 'Team',
   home: 'Home',
   away: 'Away',
   ungrouped: 'No group',
 }
 
-/** A FIFA annotation: phases are filed under their possession, other rows under their name. */
+/**
+ * A FIFA annotation as the import files it, as its template button records
+ * it: a phase under its possession, an event under its type, a player under
+ * the team's name.
+ */
 const fifa = (
-  label: string,
+  kind: FifaRowKind,
+  team: TeamSide | null,
+  category: string,
+  subcategory: string | null,
   qualifiers: [string | null, string][],
-  coderId = 'FIFA',
-  category = label
+  coderId = 'FIFA'
 ): Annotation =>
   ({
     id: crypto.randomUUID(),
     projectId: 'p',
     category,
-    label,
-    subcategory: null,
+    subcategory,
+    label: kind === 'event' ? category : '',
+    team,
     coderId,
+    schemeVersion: `FIFA-${kind}-v2`,
     qualifiers: qualifiers.map(([group, text]): Qualifier => ({ group, text })),
   }) as Annotation
 
@@ -84,28 +99,27 @@ const builtIn = (groups: { group: string | null; values: string[] }[]) =>
 
 describe('FIFA Code Window templates', () => {
   const annotations = [
-    fifa('XA_BUILD UP', [['BUILD UP', 'Opposed']], 'FIFA', 'In Possession'),
-    fifa('XB_PRESS', [['PRESS LOCATION', 'High']], 'FIFA', 'Out of Possession'),
-    fifa(
-      'XA_PRESS',
-      [
-        ['PRESS LOCATION', 'Mid'],
-        ['PRESS TRIGGER', 'Back pass'],
-      ],
-      'FIFA',
-      'Out of Possession'
-    ),
-    fifa('XA_THROW IN', [['THROW IN', 'Long']]),
-    fifa('XB_THROW IN', [['THROW IN', 'Short']]),
-    fifa('KICK OFF', []),
+    fifa('phase', 'home', 'In Possession', 'BUILD UP', [
+      ['BUILD UP', 'Opposed'],
+    ]),
+    fifa('phase', 'away', 'Out of Possession', 'PRESS', [
+      ['PRESS LOCATION', 'High'],
+    ]),
+    fifa('phase', 'home', 'Out of Possession', 'PRESS', [
+      ['PRESS LOCATION', 'Mid'],
+      ['PRESS TRIGGER', 'Back pass'],
+    ]),
+    fifa('event', 'home', 'THROW IN', null, [['THROW IN', 'Long']]),
+    fifa('event', 'away', 'THROW IN', null, [['THROW IN', 'Short']]),
+    fifa('event', null, 'KICK OFF', null, []),
     // A label, then its attributes: only the label's group is offered.
-    fifa('XA_10 Ana', [
+    fifa('player', 'home', 'Home FC', '10 Ana', [
       ['PASS', 'Done'],
       ['BODY PART', 'Left foot'],
     ]),
-    fifa('XB_7 Eve', [['RECEPTION', 'Yes']]),
+    fifa('player', 'away', 'Away FC', '7 Eve', [['RECEPTION', 'Yes']]),
     // Another coder's annotation is no part of FIFA's scheme.
-    fifa('XA_OWN', [['MINE', 'x']], 'user'),
+    fifa('event', 'home', 'OWN', null, [['MINE', 'x']], 'user'),
   ]
 
   it('files the ten phases by possession, each beside its qualifiers', () => {
@@ -131,7 +145,16 @@ describe('FIFA Code Window templates', () => {
       'Out of Possession',
       'PRESS LOCATION',
       'PRESS TRIGGER',
+      'Team',
     ])
+    // A Home and an Away team button, below the phases.
+    const teams = layout.buttons.filter(b => b.buttonType === 'team')
+    expect(teams.map(b => [b.label, b.team, b.linkedCodes])).toEqual([
+      ['Home', 'home', undefined],
+      ['Away', 'away', undefined],
+    ])
+    const lowest = Math.max(...tags.map(b => b.y + b.height))
+    expect(teams.every(b => b.y > lowest)).toBe(true)
     // A phase's qualifiers sit to its right, within its height.
     const press = tags.find(b => b.label === 'PRESS') as CodeButton
     const pressQualifiers = layout.buttons.filter(
@@ -156,7 +179,7 @@ describe('FIFA Code Window templates', () => {
   it('offers FIFA’s event types and the rows’ others, once whatever the team', () => {
     const layout = buildFifaLayout(
       'event',
-      [...annotations, fifa('XA_PENALTY', [])],
+      [...annotations, fifa('event', 'home', 'PENALTY', null, [])],
       headers
     )
     const events = labelsOf(layout.buttons, 'tag')
@@ -165,6 +188,18 @@ describe('FIFA Code Window templates', () => {
       ...FIFA_EVENT_TYPES.slice(0, FIFA_EVENT_TYPES.indexOf('OFFSIDE') + 1),
       'PENALTY',
       'THROW IN',
+    ])
+    // Events record no team of their own: the team buttons give one.
+    expect(
+      layout.buttons.filter(b => b.buttonType === 'tag').some(b => b.team)
+    ).toBe(false)
+    expect(
+      layout.buttons
+        .filter(b => b.buttonType === 'team')
+        .map(b => [b.label, b.team])
+    ).toEqual([
+      ['Home', 'home'],
+      ['Away', 'away'],
     ])
     expect(labelsOf(layout.buttons, 'qualifier')).toEqual(['Long', 'Short'])
   })
@@ -225,12 +260,13 @@ describe('FIFA Code Window templates', () => {
     expect(
       layout.buttons
         .filter(b => b.buttonType === 'tag')
-        .map(b => [b.category, b.subcategory, b.label])
+        .map(b => [b.category, b.subcategory, b.label, b.team])
     ).toEqual([
-      ['Home FC', '7 Ana López', '7 Ana López'],
-      ['Home FC', '10 Bea Kim', '10 Bea Kim'],
-      ['Away FC', '9 Eve Ruiz', '9 Eve Ruiz'],
+      ['Home FC', '7 Ana López', '7 Ana López', 'home'],
+      ['Home FC', '10 Bea Kim', '10 Bea Kim', 'home'],
+      ['Away FC', '9 Eve Ruiz', '9 Eve Ruiz', 'away'],
     ])
+    expect(layout.buttons.some(b => b.buttonType === 'team')).toBe(false)
     expect(labelsOf(layout.buttons, 'text').slice(0, 2)).toEqual([
       'Home FC',
       'Away FC',
@@ -257,11 +293,11 @@ describe('FIFA Code Window templates', () => {
       expect(eve.y).toBeGreaterThan(ana.y)
       expect(eve.x).toBe(ana.x)
     }
-    // In a FIFA project: the project's groups, FIFA's spelling of a name it
-    // holds, so its annotations light them, and its rows among the links.
+    // In a FIFA project: the project's groups, and FIFA's spelling of a name
+    // it holds, so its annotations light them.
     const fifaProject = buildFifaLayout(
       'event',
-      [fifa('XA_GOAL', [['GOALSCORER', 'ana lopez']])],
+      [fifa('event', 'home', 'GOAL', null, [['GOALSCORER', 'ana lopez']])],
       headers,
       match
     )
@@ -273,7 +309,8 @@ describe('FIFA Code Window templates', () => {
       'Bea Kim',
       'Eve Ruiz',
     ])
-    expect(scorers[0]?.linkedCodes).toEqual(['GOAL', 'XA_GOAL'])
+    // The import files the goal under its type: the type is the only link.
+    expect(scorers[0]?.linkedCodes).toEqual(['GOAL'])
     expect(
       fifaProject.buttons.some(b => b.qualifierGroup === 'ASSIST - PLAYER')
     ).toBe(false)
@@ -307,12 +344,17 @@ describe('FIFA Code Window templates', () => {
     expect(Math.min(...kept.map(b => b.y))).toBeGreaterThan(
       Math.max(...always.map(b => b.y + b.height))
     )
-    // In a FIFA project, the keeper's row is among the links.
+    // In a FIFA project, the keeper's annotations have the keeper's label
+    // as subcategory, which the link names.
     const fifaProject = buildFifaLayout(
       'player',
       [
-        fifa('XA_1 Gil Pan', [['GK - INTERVENTION OUTCOME', 'Complete']]),
-        fifa('XA_7 Ana López', [['POSSESSION - OUTCOME', 'Possession Won']]),
+        fifa('player', 'home', 'Home FC', '1 Gil Pan', [
+          ['GK - INTERVENTION OUTCOME', 'Complete'],
+        ]),
+        fifa('player', 'home', 'Home FC', '7 Ana López', [
+          ['POSSESSION - OUTCOME', 'Possession Won'],
+        ]),
       ],
       headers,
       withKeeper
@@ -321,7 +363,7 @@ describe('FIFA Code Window templates', () => {
       fifaProject.buttons.find(
         b => b.qualifierGroup === 'GK - INTERVENTION OUTCOME'
       )?.linkedCodes
-    ).toEqual(['1 Gil Pan', 'XA_1 Gil Pan'])
+    ).toEqual(['1 Gil Pan'])
     // Without known keepers, their groups always show.
     expect(
       buildFifaLayout('player', [], headers, match).buttons.some(
@@ -344,6 +386,14 @@ describe('FIFA Code Window templates', () => {
     expect(players).toHaveLength(24)
     expect(players.slice(0, 3)).toEqual(['home1', 'home2', 'home3'])
     expect(players.slice(-2)).toEqual(['away11', 'away12'])
+    // Each slot records its side.
+    const teams = layout.buttons
+      .filter(b => b.buttonType === 'tag')
+      .map(b => b.team)
+    expect(teams).toEqual([
+      ...Array(12).fill('home'),
+      ...Array(12).fill('away'),
+    ])
     expect(
       layout.buttons
         .filter(b => b.buttonType === 'qualifier')
@@ -358,7 +408,10 @@ describe('FIFA Code Window templates', () => {
     // Many groups, as FIFA's player labels have: two columns of groups.
     const many = Array.from({ length: 20 }, (_, group) =>
       fifa(
-        `XA_${group} Player`,
+        'player',
+        'home',
+        'Home FC',
+        `${group} Player`,
         Array.from(
           { length: (group % 6) + 1 },
           (_, value): [string, string] => [`GROUP ${group}`, `v${value}`]
@@ -368,20 +421,18 @@ describe('FIFA Code Window templates', () => {
     // And a phase with groups of many values, which wrap.
     const phases = [
       fifa(
-        'XA_PRESS',
+        'phase',
+        'home',
+        'Out of Possession',
+        'PRESS',
         Array.from({ length: 7 }, (_, n): [string, string] => [
           'PRESS LOCATION',
           `p${n}`,
-        ]),
-        'FIFA',
-        'Out of Possession'
+        ])
       ),
-      fifa(
-        'XA_BLOCK',
-        [['BLOCK LOCATION', 'Low']],
-        'FIFA',
-        'Out of Possession'
-      ),
+      fifa('phase', 'home', 'Out of Possession', 'BLOCK', [
+        ['BLOCK LOCATION', 'Low'],
+      ]),
     ]
     // FIFA's own qualifiers too, as a project without FIFA annotations has.
     for (const [kind, source] of [

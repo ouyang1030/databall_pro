@@ -1,13 +1,9 @@
 import type { Annotation, FrameIndex } from '@/lib/bindings'
 import { presentationTimeOfFrame } from '@/features/vfx/lib/frameNav'
-import {
-  FIFA_CODER_ID,
-  fifaRowTeam,
-} from '@/features/annotation/utils/fifaRows'
 
 type AnnotationRange = Pick<Annotation, 'startFrame' | 'endFrame'>
 type SourcedRange = AnnotationRange &
-  Partial<Pick<Annotation, 'coderId' | 'label'>>
+  Partial<Pick<Annotation, 'coderId' | 'team'>>
 export interface OverlapRange {
   startFrame: number
   endFrame: number
@@ -16,14 +12,12 @@ export interface OverlapRange {
 }
 
 /**
- * The annotations an annotation is compared with: its coder's, and of FIFA's
- * only its team's, since the two teams' phases run at the same time.
+ * The annotations an annotation is compared with: its coder's of its team,
+ * since the two teams' phases run at the same time; those without a team
+ * are a group of their own.
  */
 export function overlapSource(annotation: SourcedRange): string {
-  const coder = annotation.coderId ?? ''
-  return coder === FIFA_CODER_ID
-    ? `${coder}:${fifaRowTeam(annotation.label ?? '') ?? ''}`
-    : coder
+  return `${annotation.coderId ?? ''}:${annotation.team ?? ''}`
 }
 
 /** Each source's overlaps on their own, all of them by start. */

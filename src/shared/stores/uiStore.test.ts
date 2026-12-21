@@ -129,14 +129,20 @@ describe('UIStore', () => {
       useUIStore.setState({ timelineFifaFilters: {} })
       useUIStore
         .getState()
-        .setTimelineFifaFilter('project-1', { kind: 'player', team: 'XA' })
+        .setTimelineFifaFilter('project-1', { kind: 'player', team: 'away' })
       const saved = JSON.parse(localStorage.getItem('ui-store')!)
       saved.state.timelineFifaFilters['project-2'] = { kind: 'all', team: 'XA' }
+      // Remembered before teams were home or away: a FIFA team code.
+      saved.state.timelineFifaFilters['project-3'] = {
+        kind: 'event',
+        team: 'XA',
+      }
       useUIStore.setState({ timelineFifaFilters: {} })
       localStorage.setItem('ui-store', JSON.stringify(saved))
       await useUIStore.persist.rehydrate()
       expect(useUIStore.getState().timelineFifaFilters).toEqual({
-        'project-1': { kind: 'player', team: 'XA' },
+        'project-1': { kind: 'player', team: 'away' },
+        'project-3': { kind: 'event', team: 'all' },
       })
     })
 

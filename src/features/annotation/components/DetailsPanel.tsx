@@ -9,6 +9,7 @@ import { Trash2, Film, Play, Loader2 } from 'lucide-react'
 import { ImportSchemeDialog } from './ImportSchemeDialog'
 import { ClipPreviewDialog } from './ClipPreviewDialog'
 import { QualifierEditor } from './QualifierEditor'
+import { TeamSelect } from './TeamSelect'
 import { toast } from 'sonner'
 import { useTranslation } from 'react-i18next'
 
@@ -196,6 +197,8 @@ export function DetailsPanel() {
                 </div>
               </div>
             </div>
+
+            <TeamSelect annotation={annotation} />
 
             <QualifierEditor annotation={annotation} />
 

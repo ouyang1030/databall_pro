@@ -11,7 +11,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { FIFA_TEAM_COLORS } from '@/features/annotation/utils/fifaRows'
+import { TEAM_COLORS } from '@/features/annotation/utils/annotationTeam'
 import { useTrackingStore } from '@/shared/stores/trackingStore'
 import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
 import {
@@ -123,7 +123,7 @@ function useStatsColors(source: StatsSource, levels: string[] = []) {
         t => t.name?.trim() === name || t.teamId === name
       )
       const side = (team?.side ?? name).toLowerCase()
-      if (side === 'home' || side === 'away') return FIFA_TEAM_COLORS[side]
+      if (side === 'home' || side === 'away') return TEAM_COLORS[side]
     }
     return tags.forPath(source.kind === 'annotations' ? path : [name])
   }

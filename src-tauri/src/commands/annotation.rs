@@ -2,7 +2,8 @@ use crate::commands::blocking;
 use crate::db::SqliteDb;
 use crate::error::{AppError, AppResult};
 use crate::models::{
-    Annotation, CreateAnnotation, Qualifier, SetAnnotationQualifiers, SetAnnotationQualifiersResult,
+    Annotation, CreateAnnotation, Qualifier, SetAnnotationQualifiers,
+    SetAnnotationQualifiersResult, SetAnnotationTeam, SetAnnotationTeamResult, TeamSide,
 };
 use crate::utils::path::{
     absolute_path_file_name, from_project_relative, to_project_relative, validate_path,
@@ -91,7 +92,8 @@ pub(crate) fn normalize_qualifiers(qualifiers: Vec<Qualifier>) -> AppResult<Vec<
 /// The columns `annotation_from_row` reads, in its order.
 pub(crate) const ANNOTATION_COLUMNS: &str =
     "id, project_id, category, subcategory, label, start_frame, \
-     end_frame, coder_id, scheme_version, notes, qualifiers, clip_path, created_at, updated_at";
+     end_frame, coder_id, scheme_version, notes, qualifiers, clip_path, created_at, updated_at, \
+     team";
 
 pub(crate) fn annotation_from_row(row: &rusqlite::Row) -> rusqlite::Result<Annotation> {
     Ok(Annotation {
@@ -109,7 +111,13 @@ pub(crate) fn annotation_from_row(row: &rusqlite::Row) -> rusqlite::Result<Annot
         clip_path: row.get(11)?,
         created_at: row.get(12)?,
         updated_at: row.get(13)?,
+        team: team_from_row(row.get(14)?),
     })
+}
+
+/// A stored team: `home`, `away`, or none.
+pub(crate) fn team_from_row(team: Option<String>) -> Option<TeamSide> {
+    team.as_deref().and_then(TeamSide::from_roster)
 }
 
 /// One stored annotation, as it is in the database.
@@ -227,8 +235,9 @@ pub async fn create_annotation(
             conn.execute(
                 "INSERT INTO annotations (
                     id, project_id, category, subcategory, label,
-                    start_frame, end_frame, coder_id, scheme_version, notes, qualifiers, clip_path
-                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                    start_frame, end_frame, coder_id, scheme_version, notes, qualifiers, clip_path,
+                    team
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
                 params![
                     id,
                     input.project_id,
@@ -241,7 +250,8 @@ pub async fn create_annotation(
                     input.scheme_version,
                     input.notes,
                     qualifiers_json,
-                    Option::<String>::None // clip_path is None on create, set later via auto_clip
+                    Option::<String>::None, // clip_path is None on create, set later via auto_clip
+                    input.team.map(TeamSide::as_str),
                 ],
             )
             .map_err(|e| AppError::Database(format!("Failed to insert annotation: {}", e)))?;
@@ -260,6 +270,7 @@ pub async fn create_annotation(
             scheme_version: input.scheme_version,
             notes: input.notes,
             qualifiers,
+            team: input.team,
             clip_path: None,
             created_at: chrono::Local::now().to_rfc3339(),
             updated_at: chrono::Local::now().to_rfc3339(),
@@ -318,58 +329,37 @@ pub async fn update_annotation(
 
         sqlite.with_conn_at(project_database(&project_root), |conn| {
             let transaction = conn.unchecked_transaction()?;
-            let mut existing: Annotation = transaction
-                .query_row(
-                    "SELECT category, subcategory, label, start_frame, end_frame, coder_id, scheme_version, notes, qualifiers, clip_path, created_at
-                     FROM annotations WHERE id = ?1 AND project_id = ?2",
-                    params![input.id, input.project_id],
-                    |row| {
-                        Ok(Annotation {
-                            id: input.id.clone(),
-                            project_id: input.project_id.clone(),
-                            category: row.get(0)?,
-                            subcategory: row.get(1)?,
-                            label: row.get(2)?,
-                            start_frame: row.get(3)?,
-                            end_frame: row.get(4)?,
-                            coder_id: row.get(5)?,
-                            scheme_version: row.get(6)?,
-                            notes: row.get(7)?,
-                            qualifiers: parse_annotation_qualifiers(row.get(8)?, 8)?,
-                            clip_path: row.get(9)?,
-                            created_at: row.get(10)?,
-                            updated_at: String::new(),
-                        })
-                    },
-                )
-                .map_err(|e| AppError::Database(format!("Annotation not found: {e}")))?;
+            let mut existing = read_annotation(&transaction, &input.id, &input.project_id)?;
             existing.start_frame = input.start_frame.unwrap_or(existing.start_frame);
             existing.end_frame = input.end_frame.or(existing.end_frame);
             existing.label = input.label.unwrap_or(existing.label);
             existing.notes = input.notes.or(existing.notes);
             existing.updated_at = chrono::Local::now().to_rfc3339();
 
-            let affected = transaction.execute(
-                "UPDATE annotations SET
+            let affected = transaction
+                .execute(
+                    "UPDATE annotations SET
                     start_frame = ?1,
                     end_frame = ?2,
                     label = ?3,
                     notes = ?4,
                     updated_at = ?5
                  WHERE id = ?6 AND project_id = ?7",
-                params![
-                    existing.start_frame,
-                    existing.end_frame,
-                    existing.label,
-                    existing.notes,
-                    existing.updated_at,
-                    existing.id,
-                    existing.project_id
-                ],
-            )
-            .map_err(|e| AppError::Database(format!("Failed to update annotation: {e}")))?;
+                    params![
+                        existing.start_frame,
+                        existing.end_frame,
+                        existing.label,
+                        existing.notes,
+                        existing.updated_at,
+                        existing.id,
+                        existing.project_id
+                    ],
+                )
+                .map_err(|e| AppError::Database(format!("Failed to update annotation: {e}")))?;
             if affected != 1 {
-                return Err(AppError::NotFound("Annotation disappeared during update".into()));
+                return Err(AppError::NotFound(
+                    "Annotation disappeared during update".into(),
+                ));
             }
             transaction.commit()?;
             Ok(with_clip_location(&project_root, existing))
@@ -412,8 +402,8 @@ pub(crate) fn restore_annotation_at(
         "INSERT INTO annotations (
                     id, project_id, category, subcategory, label,
                     start_frame, end_frame, coder_id, scheme_version,
-                    notes, qualifiers, clip_path, created_at, updated_at
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+                    notes, qualifiers, clip_path, created_at, updated_at, team
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
                  ON CONFLICT(id) DO UPDATE SET
                     project_id = excluded.project_id,
                     category = excluded.category,
@@ -427,7 +417,8 @@ pub(crate) fn restore_annotation_at(
                     qualifiers = excluded.qualifiers,
                     clip_path = excluded.clip_path,
                     created_at = excluded.created_at,
-                    updated_at = excluded.updated_at",
+                    updated_at = excluded.updated_at,
+                    team = excluded.team",
         params![
             annotation.id,
             annotation.project_id,
@@ -443,6 +434,7 @@ pub(crate) fn restore_annotation_at(
             annotation.clip_path,
             annotation.created_at,
             annotation.updated_at,
+            annotation.team.map(TeamSide::as_str),
         ],
     )?;
     Ok(())
@@ -457,21 +449,24 @@ fn retag_at(
     let transaction = conn.unchecked_transaction()?;
     let mut annotation = read_annotation(&transaction, &input.id, &input.project_id)?;
     let previous_tag = crate::models::AnnotationTag::from(&annotation);
-    if previous_tag != input.expected_tag {
+    let previous_team = annotation.team;
+    if previous_tag != input.expected_tag || previous_team != input.expected_team {
         return Err(AppError::Validation(
             "Annotation tag changed; select the label again".into(),
         ));
     }
-    let changed = previous_tag != input.tag;
+    let changed = previous_tag != input.tag || previous_team != input.team;
     if changed {
         annotation.updated_at = chrono::Local::now().to_rfc3339();
         transaction.execute(
-            "UPDATE annotations SET category = ?1, subcategory = ?2, label = ?3, updated_at = ?4
-             WHERE id = ?5 AND project_id = ?6",
+            "UPDATE annotations SET category = ?1, subcategory = ?2, label = ?3, team = ?4,
+                updated_at = ?5
+             WHERE id = ?6 AND project_id = ?7",
             params![
                 input.tag.category,
                 input.tag.subcategory,
                 input.tag.label,
+                input.team.map(TeamSide::as_str),
                 annotation.updated_at,
                 input.id,
                 input.project_id
@@ -480,11 +475,13 @@ fn retag_at(
         annotation.category = input.tag.category;
         annotation.subcategory = input.tag.subcategory;
         annotation.label = input.tag.label;
+        annotation.team = input.team;
     }
     transaction.commit()?;
     Ok(crate::models::RetagAnnotationResult {
         annotation,
         previous_tag,
+        previous_team,
         changed,
     })
 }
@@ -561,6 +558,65 @@ pub async fn set_annotation_qualifiers(
         let project_root = validate_path(&project_path)?;
         let mut result = sqlite.with_conn_at(project_database(&project_root), |conn| {
             set_qualifiers_at(conn, input)
+        })?;
+        result.annotation = with_clip_location(&project_root, result.annotation);
+        if result.changed {
+            broadcast_annotation_changed(&events, &project_path, &result.annotation.project_id);
+        }
+        Ok(result)
+    })
+    .await
+}
+
+/// Read, compare and replace an annotation's team in one transaction.
+/// Nothing but the team and the update time changes.
+fn set_team_at(
+    conn: &rusqlite::Connection,
+    input: SetAnnotationTeam,
+) -> AppResult<SetAnnotationTeamResult> {
+    let transaction = conn.unchecked_transaction()?;
+    let mut annotation = read_annotation(&transaction, &input.id, &input.project_id)?;
+    let previous = annotation.team;
+    if previous != input.expected {
+        return Err(AppError::Validation(
+            "Annotation team changed; try again".into(),
+        ));
+    }
+    let changed = previous != input.team;
+    if changed {
+        annotation.updated_at = chrono::Local::now().to_rfc3339();
+        transaction.execute(
+            "UPDATE annotations SET team = ?1, updated_at = ?2
+             WHERE id = ?3 AND project_id = ?4",
+            params![
+                input.team.map(TeamSide::as_str),
+                annotation.updated_at,
+                input.id,
+                input.project_id
+            ],
+        )?;
+        annotation.team = input.team;
+    }
+    transaction.commit()?;
+    Ok(SetAnnotationTeamResult {
+        annotation,
+        previous,
+        changed,
+    })
+}
+
+#[tauri::command]
+#[specta]
+pub async fn set_annotation_team(
+    app: AppHandle,
+    project_path: String,
+    input: SetAnnotationTeam,
+) -> AppResult<SetAnnotationTeamResult> {
+    let events = app.clone();
+    blocking::with(app, move |sqlite: &SqliteDb| {
+        let project_root = validate_path(&project_path)?;
+        let mut result = sqlite.with_conn_at(project_database(&project_root), |conn| {
+            set_team_at(conn, input)
         })?;
         result.annotation = with_clip_location(&project_root, result.annotation);
         if result.changed {
@@ -694,9 +750,10 @@ mod tests {
 
 #[cfg(test)]
 mod retag_tests {
-    use super::{restore_annotation_at, retag_at, set_qualifiers_at};
+    use super::{restore_annotation_at, retag_at, set_qualifiers_at, set_team_at};
     use crate::models::{
         Annotation, AnnotationTag, Qualifier, RetagAnnotation, SetAnnotationQualifiers,
+        SetAnnotationTeam, TeamSide,
     };
     use rusqlite::Connection;
 
@@ -714,10 +771,10 @@ mod retag_tests {
             id TEXT PRIMARY KEY, project_id TEXT, category TEXT, subcategory TEXT, label TEXT,
             start_frame INTEGER, end_frame INTEGER, coder_id TEXT, scheme_version TEXT,
             notes TEXT, tags TEXT, clip_path TEXT, created_at TEXT, updated_at TEXT,
-            qualifiers TEXT
+            qualifiers TEXT, team TEXT
         ); INSERT INTO annotations VALUES ('a','p','Attack','Set play','Corner',100,200,
             'coder','v7','keep notes',NULL,'clip.mp4','created','updated',
-            '[{\"group\":\"Outcome\",\"text\":\"Won\"}]');",
+            '[{\"group\":\"Outcome\",\"text\":\"Won\"}]',NULL);",
         )
         .unwrap();
         conn
@@ -736,6 +793,8 @@ mod retag_tests {
             project_id: "p".into(),
             expected_tag: original(),
             tag,
+            expected_team: None,
+            team: None,
         }
     }
 
@@ -821,7 +880,7 @@ mod retag_tests {
         let conn = database();
         conn.execute(
             "INSERT INTO annotations VALUES ('next','p','Attack',NULL,'Next',300,NULL,
-                'coder','v7',NULL,NULL,NULL,'next-created','next-updated','[]')",
+                'coder','v7',NULL,NULL,NULL,'next-created','next-updated','[]',NULL)",
             [],
         )
         .unwrap();
@@ -837,6 +896,7 @@ mod retag_tests {
             scheme_version: "v7".into(),
             notes: None,
             qualifiers: vec![won()],
+            team: None,
             clip_path: Some("clip.mp4".into()),
             created_at: "original-created".into(),
             updated_at: "original-updated".into(),
@@ -900,6 +960,8 @@ mod retag_tests {
                 project_id: "p".into(),
                 expected_tag: tag.clone(),
                 tag: result.previous_tag,
+                expected_team: result.previous_team,
+                team: result.previous_team,
             },
         )
         .unwrap();
@@ -1004,6 +1066,107 @@ mod retag_tests {
         )
         .unwrap();
         assert_eq!(result.annotation.qualifiers, vec![won()]);
+    }
+
+    fn team(expected: Option<TeamSide>, team: Option<TeamSide>) -> SetAnnotationTeam {
+        SetAnnotationTeam {
+            id: "a".into(),
+            project_id: "p".into(),
+            expected,
+            team,
+        }
+    }
+
+    fn stored_team(conn: &Connection) -> Option<String> {
+        conn.query_row("SELECT team FROM annotations WHERE id = 'a'", [], |row| {
+            row.get(0)
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn the_team_changes_alone_and_undoes() {
+        let conn = database();
+        let set = set_team_at(&conn, team(None, Some(TeamSide::Away))).unwrap();
+        assert!(set.changed);
+        assert_eq!(set.previous, None);
+        let a = &set.annotation;
+        assert_eq!(a.team, Some(TeamSide::Away));
+        assert_eq!(AnnotationTag::from(a), original());
+        assert_eq!(a.qualifiers, vec![won()]);
+        assert_eq!(a.notes.as_deref(), Some("keep notes"));
+        assert_ne!(a.updated_at, "updated");
+        assert_eq!(stored_team(&conn).as_deref(), Some("away"));
+
+        let undone = set_team_at(&conn, team(Some(TeamSide::Away), set.previous)).unwrap();
+        assert_eq!(undone.annotation.team, None);
+        assert_eq!(stored_team(&conn), None);
+    }
+
+    #[test]
+    fn a_stale_team_is_refused_without_writing() {
+        let conn = database();
+        assert!(set_team_at(&conn, team(Some(TeamSide::Home), Some(TeamSide::Away))).is_err());
+        assert_eq!(stored_team(&conn), None);
+        let unchanged = set_team_at(&conn, team(None, None)).unwrap();
+        assert!(!unchanged.changed);
+        assert_eq!(unchanged.annotation.updated_at, "updated");
+    }
+
+    #[test]
+    fn a_retag_takes_the_buttons_team_and_undoes_it() {
+        let conn = database();
+        let tag = AnnotationTag {
+            category: "Defense".into(),
+            subcategory: None,
+            label: "Press".into(),
+        };
+        let result = retag_at(
+            &conn,
+            RetagAnnotation {
+                team: Some(TeamSide::Home),
+                ..input(tag.clone())
+            },
+        )
+        .unwrap();
+        assert!(result.changed);
+        assert_eq!(result.previous_team, None);
+        assert_eq!(result.annotation.team, Some(TeamSide::Home));
+        assert_eq!(stored_team(&conn).as_deref(), Some("home"));
+
+        let undone = retag_at(
+            &conn,
+            RetagAnnotation {
+                id: "a".into(),
+                project_id: "p".into(),
+                expected_tag: tag,
+                tag: result.previous_tag,
+                expected_team: Some(TeamSide::Home),
+                team: result.previous_team,
+            },
+        )
+        .unwrap();
+        assert_eq!(AnnotationTag::from(&undone.annotation), original());
+        assert_eq!(undone.annotation.team, None);
+    }
+
+    #[test]
+    fn a_team_alone_is_a_retag_and_a_stale_team_refuses_it() {
+        let conn = database();
+        let same_tag = retag_at(
+            &conn,
+            RetagAnnotation {
+                team: Some(TeamSide::Away),
+                ..input(original())
+            },
+        )
+        .unwrap();
+        assert!(same_tag.changed);
+        assert_eq!(same_tag.annotation.team, Some(TeamSide::Away));
+
+        // The window still believes the annotation has no team.
+        assert!(retag_at(&conn, input(original())).is_err());
+        assert_eq!(stored_team(&conn).as_deref(), Some("away"));
     }
 }
 
@@ -1113,7 +1276,7 @@ mod clip_path_tests {
                 id TEXT PRIMARY KEY, project_id TEXT, category TEXT, subcategory TEXT,
                 label TEXT, start_frame INTEGER, end_frame INTEGER, coder_id TEXT,
                 scheme_version TEXT, notes TEXT, tags TEXT, clip_path TEXT,
-                created_at TEXT, updated_at TEXT, qualifiers TEXT
+                created_at TEXT, updated_at TEXT, qualifiers TEXT, team TEXT
             );",
         )
         .unwrap();
@@ -1130,6 +1293,7 @@ mod clip_path_tests {
             scheme_version: "v7".into(),
             notes: None,
             qualifiers: Vec::new(),
+            team: None,
             clip_path: Some(clip.clone()),
             created_at: "created".into(),
             updated_at: "updated".into(),

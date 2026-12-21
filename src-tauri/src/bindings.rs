@@ -33,6 +33,7 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         annotation::restore_annotation,
         annotation::retag_annotation,
         annotation::set_annotation_qualifiers,
+        annotation::set_annotation_team,
         annotation::delete_annotation,
         fifa_timeline::import_fifa_timeline,
         fifa_timeline::replace_annotations,

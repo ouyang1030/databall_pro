@@ -17,7 +17,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { useTrackingStore } from '@/shared/stores/trackingStore'
-import { FIFA_TEAM_COLORS } from '@/features/annotation/utils/fifaRows'
+import { TEAM_COLORS } from '@/features/annotation/utils/annotationTeam'
 import { inTimeRanges } from '../utils/analysisRanges'
 import { useAnnotationTimeFilter } from '../hooks/useAnnotationTimeFilter'
 import { AnnotationFilterSelects } from './AnnotationFilterSelects'
@@ -293,7 +293,7 @@ export function EventDistributionDialog({
                       <span className="flex items-center gap-1.5">
                         <span
                           className="w-2 h-2 rounded-full"
-                          style={{ background: FIFA_TEAM_COLORS.home }}
+                          style={{ background: TEAM_COLORS.home }}
                         />
                         {homeTeamName}
                       </span>
@@ -302,7 +302,7 @@ export function EventDistributionDialog({
                       <span className="flex items-center gap-1.5">
                         <span
                           className="w-2 h-2 rounded-full"
-                          style={{ background: FIFA_TEAM_COLORS.away }}
+                          style={{ background: TEAM_COLORS.away }}
                         />
                         {awayTeamName}
                       </span>

@@ -80,6 +80,7 @@ const annotation = (id: string, qualifiers: Qualifier[] = []): Annotation => ({
   schemeVersion: 'v1',
   notes: null,
   qualifiers,
+  team: null,
   clipPath: null,
   createdAt: '',
   updatedAt: '',

@@ -286,6 +286,7 @@ const LEGACY_COLUMN_CHECKS: &[(i32, &[(&str, &str)])] = &[
     (19, &[("video_calibrations", "source")]),
     (21, &[("projects", "tracking_import_version")]),
     (23, &[("annotations", "qualifiers")]),
+    (24, &[("annotations", "team")]),
 ];
 
 /// Returns true if migration `version` is an ALTER-style migration whose
@@ -609,6 +610,12 @@ const MIGRATIONS: &[(i32, &str)] = &[
         WHERE json_valid(tags) AND json_type(tags) = 'array';
         "#,
     ),
+    // v24 — the team an annotation belongs to, as its side: `home`, `away`,
+    // or NULL for none. Never a team name; names come from the dataset.
+    (
+        24,
+        "ALTER TABLE annotations ADD COLUMN team TEXT CHECK (team IN ('home', 'away'));",
+    ),
 ];
 
 #[cfg(test)]
@@ -894,13 +901,14 @@ mod tests {
     fn v23_turns_legacy_tags_into_ungrouped_qualifiers() {
         let dir = tempdir().unwrap();
         let db = setup_sqlite(&dir.path().join("tags.sqlite"));
-        // Back to v22: no qualifiers column, and rows whose tags hold strings,
-        // nothing, NULL or something that is not JSON.
+        // Back to v22: no qualifiers column (nor v24's team), and rows whose
+        // tags hold strings, nothing, NULL or something that is not JSON.
         db.with_conn(|conn| {
             conn.execute_batch(
                 r#"
+                ALTER TABLE annotations DROP COLUMN team;
                 ALTER TABLE annotations DROP COLUMN qualifiers;
-                DELETE FROM schema_version WHERE version = 23;
+                DELETE FROM schema_version WHERE version >= 23;
                 INSERT INTO projects (id, name, video_path) VALUES ('p', 'Match', 'match.mp4');
                 INSERT INTO annotations
                     (id, project_id, category, label, start_frame, coder_id, scheme_version, tags)
@@ -944,6 +952,51 @@ mod tests {
                 ("broken".to_string(), None),
             ]
         );
+    }
+
+    #[test]
+    fn v24_adds_a_team_that_is_home_away_or_none() {
+        let dir = tempdir().unwrap();
+        let db = setup_sqlite(&dir.path().join("team.sqlite"));
+        // Back to v23: an annotation from before teams existed.
+        db.with_conn(|conn| {
+            conn.execute_batch(
+                r#"
+                ALTER TABLE annotations DROP COLUMN team;
+                DELETE FROM schema_version WHERE version = 24;
+                INSERT INTO projects (id, name, video_path) VALUES ('p', 'Match', 'match.mp4');
+                INSERT INTO annotations
+                    (id, project_id, category, label, start_frame, coder_id, scheme_version)
+                VALUES ('old', 'p', 'Attack', 'Pass', 1, 'user', 'v');
+                "#,
+            )
+            .map_err(|e| AppError::Database(e.to_string()))
+        })
+        .unwrap();
+
+        db.init_schema().unwrap();
+
+        db.with_conn(|conn| {
+            let old: Option<String> = conn
+                .query_row("SELECT team FROM annotations WHERE id = 'old'", [], |row| {
+                    row.get(0)
+                })
+                .map_err(|e| AppError::Database(e.to_string()))?;
+            assert_eq!(old, None);
+            let insert = |id: &str, team: &str| {
+                conn.execute(
+                    "INSERT INTO annotations
+                        (id, project_id, category, label, start_frame, coder_id, scheme_version, team)
+                     VALUES (?1, 'p', 'Attack', 'Pass', 1, 'user', 'v', ?2)",
+                    rusqlite::params![id, team],
+                )
+            };
+            assert!(insert("home", "home").is_ok());
+            assert!(insert("away", "away").is_ok());
+            assert!(insert("name", "Ajax").is_err());
+            Ok(())
+        })
+        .unwrap();
     }
 
     #[test]

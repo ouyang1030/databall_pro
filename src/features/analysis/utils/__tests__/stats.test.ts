@@ -15,6 +15,7 @@ function rows(annotations: Annotation[], fps = 1) {
     driftRate: 1,
     success: 'Yes',
     failure: 'No',
+    sides: { home: 'Home', away: 'Away' },
   })[0]!.rows
 }
 function histogram(
@@ -57,6 +58,7 @@ describe('stats.ts - buildSunburstData', () => {
     schemeVersion: '1.0',
     notes: null,
     qualifiers: [],
+    team: null,
     clipPath: null,
     createdAt: '',
     updatedAt: '',
@@ -124,6 +126,7 @@ describe('stats.ts - buildSankeyData', () => {
     schemeVersion: '1.0',
     notes: null,
     qualifiers: [],
+    team: null,
     clipPath: null,
     createdAt: '',
     updatedAt: '',

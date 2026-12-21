@@ -1,9 +1,15 @@
 import { create } from 'zustand'
 import { devtools } from 'zustand/middleware'
 import { commands } from '@/lib/bindings'
-import type { CodeButton, CodeWindowLayout, Qualifier } from '@/lib/bindings'
+import type {
+  CodeButton,
+  CodeWindowLayout,
+  Qualifier,
+  TeamSide,
+} from '@/lib/bindings'
 import i18n from '@/i18n/config'
 import { logger } from '@/lib/logger'
+import { isTagButton } from '@/features/annotation/utils/annotationTag'
 import {
   containsQualifierSeparator,
   containsTagSeparator,
@@ -86,6 +92,9 @@ interface CodeWindowState {
    *  or null without one. Kept by the main window and mirrored into the
    *  independent window, so both highlight the same qualifier buttons. */
   targetQualifiers: Qualifier[] | null
+  /** That annotation's team, or null when it has none or there is no
+   *  target: the team button of that team is lit. Kept like targetQualifiers. */
+  targetTeam: TeamSide | null
   /** That annotation's category, subcategory and label, or null without
    *  one: linked qualifier buttons show by them. Kept like targetQualifiers. */
   targetCodes: string[] | null
@@ -132,6 +141,7 @@ interface CodeWindowActions {
   clearPending: () => void
   setLastRecorded: (annotationId: string | null) => void
   setTargetQualifiers: (qualifiers: Qualifier[] | null) => void
+  setTargetTeam: (team: TeamSide | null) => void
   setTargetCodes: (codes: string[] | null) => void
   /** Make a named qualifier group single or multiple choice, for all of its
    *  buttons at once. One layout undo step. */
@@ -160,6 +170,7 @@ const initialState: CodeWindowState = {
   pendingAnnotationId: null,
   lastRecordedAnnotationId: null,
   targetQualifiers: null,
+  targetTeam: null,
   targetCodes: null,
   isLoading: false,
   isDirty: false,
@@ -212,7 +223,7 @@ export const useCodeWindowStore = create<CodeWindowState & CodeWindowActions>()(
         const invalid = layout.buttons.find(b =>
           b.buttonType === 'qualifier'
             ? [b.label, b.qualifierGroup].some(containsQualifierSeparator)
-            : b.buttonType !== 'text' &&
+            : isTagButton(b) &&
               [b.label, b.category, b.subcategory].some(containsTagSeparator)
         )
         if (invalid) {
@@ -285,6 +296,7 @@ export const useCodeWindowStore = create<CodeWindowState & CodeWindowActions>()(
         set({
           ...historyForMutation(get()),
           layout: {
+            ...layout,
             version: layout?.version ?? '1.0',
             buttons: [...buttons, button],
           },
@@ -514,6 +526,10 @@ export const useCodeWindowStore = create<CodeWindowState & CodeWindowActions>()(
         )
           return
         set({ targetQualifiers: qualifiers })
+      },
+
+      setTargetTeam: team => {
+        if (team !== get().targetTeam) set({ targetTeam: team })
       },
 
       setTargetCodes: codes => {

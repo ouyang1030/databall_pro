@@ -2,7 +2,7 @@ import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useCurrentLanguage } from '@/hooks/use-language'
 import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
-import type { CodeButton } from '@/lib/bindings'
+import type { CodeButton, TeamSide } from '@/lib/bindings'
 import { codesOf, isLinkable } from '../utils/linkedQualifiers'
 import {
   containsQualifierSeparator,
@@ -12,6 +12,13 @@ import {
   isQualifierButton,
   isSingleGroup,
 } from '@/features/annotation/utils/qualifiers'
+import { isTagButton } from '@/features/annotation/utils/annotationTag'
+import {
+  buttonTeam,
+  isTeamButton,
+  TEAM_COLORS,
+  TEAM_SIDES,
+} from '@/features/annotation/utils/annotationTeam'
 
 type TagField = 'label' | 'category' | 'subcategory' | 'group'
 
@@ -135,12 +142,21 @@ export function ButtonPropertiesPanel() {
   // Tag buttons turn label/category/subcategory into annotation tags, which
   // may not contain the export separator. A qualifier button's label and
   // group become a qualifier, which may contain neither export separator.
-  // Text headers are free-form.
-  const createsAnnotations = selectedButtons.some(
-    b => b.buttonType !== 'text' && !isQualifierButton(b)
-  )
+  // Text headers and team buttons are free-form.
+  const createsAnnotations = selectedButtons.some(isTagButton)
   const qualifies = selectedButtons.some(isQualifierButton)
   const allQualifiers = selectedButtons.every(isQualifierButton)
+  const allTags = selectedButtons.every(isTagButton)
+  const allTeams = selectedButtons.every(isTeamButton)
+  /** A tag button's fixed team, or the team a team button sets. */
+  const teamOf = (b: CodeButton): TeamSide | null =>
+    isTeamButton(b) ? buttonTeam(b) : (b.team ?? null)
+  // Undefined while the selection holds different teams.
+  const first = selectedButtons[0]
+  const sharedTeam =
+    first && selectedButtons.every(b => teamOf(b) === teamOf(first))
+      ? teamOf(first)
+      : undefined
   // Qualifier buttons and text headers can show only for some codes.
   const allLinkable = selectedButtons.every(isLinkable)
   const isQualifierField = (field: TagField) =>
@@ -257,6 +273,16 @@ export function ButtonPropertiesPanel() {
     }
     store.commitGesture()
   }
+  /** Turn the selection into team buttons, one undo step; each keeps the
+   *  team it had and a button without one sets the home team. */
+  const makeTeamButtons = () => {
+    const store = useCodeWindowStore.getState()
+    store.beginGesture()
+    for (const b of selectedButtons) {
+      store.updateButton(b.id, { buttonType: 'team', team: b.team ?? 'home' })
+    }
+    store.commitGesture()
+  }
 
   const isSingle = selectedButtonIds.length === 1
   const button = isSingle ? selectedButtons[0] : null
@@ -320,9 +346,10 @@ export function ButtonPropertiesPanel() {
         <label className="text-[10px] text-foreground-subtle block mb-0.5">
           {t('codeWindow.buttonType', { defaultValue: 'Button Type' })}
         </label>
-        {/* Three options in a narrow panel: long labels wrap onto two lines,
-            so the buttons grow with tight leading and stretch to one height. */}
-        <div className="grid grid-cols-3 gap-1">
+        {/* Four options in two rows of a narrow panel: long labels wrap onto
+            two lines, so the buttons grow with tight leading and stretch to
+            one height. */}
+        <div className="grid grid-cols-2 gap-1">
           <button
             type="button"
             onClick={() =>
@@ -333,9 +360,7 @@ export function ButtonPropertiesPanel() {
                 : bulkUpdate({ buttonType: 'tag' })
             }
             className={`min-h-7 px-1 py-1 text-[10px] leading-tight text-center break-words hyphens-auto rounded border font-medium cursor-pointer transition-colors flex items-center justify-center ${
-              selectedButtons.every(
-                b => b.buttonType !== 'text' && !isQualifierButton(b)
-              )
+              allTags
                 ? 'bg-blue-600 border-blue-500 text-white'
                 : 'bg-panel-raised border-divider-strong text-muted-foreground hover:text-foreground'
             }`}
@@ -346,10 +371,11 @@ export function ButtonPropertiesPanel() {
             type="button"
             onClick={() =>
               isSingle && button
-                ? useCodeWindowStore
-                    .getState()
-                    .updateButton(button.id, { buttonType: 'qualifier' })
-                : bulkUpdate({ buttonType: 'qualifier' })
+                ? useCodeWindowStore.getState().updateButton(button.id, {
+                    buttonType: 'qualifier',
+                    team: null,
+                  })
+                : bulkUpdate({ buttonType: 'qualifier', team: null })
             }
             className={`min-h-7 px-1 py-1 text-[10px] leading-tight text-center break-words hyphens-auto rounded border font-medium cursor-pointer transition-colors flex items-center justify-center ${
               allQualifiers
@@ -361,12 +387,23 @@ export function ButtonPropertiesPanel() {
           </button>
           <button
             type="button"
+            onClick={makeTeamButtons}
+            className={`min-h-7 px-1 py-1 text-[10px] leading-tight text-center break-words hyphens-auto rounded border font-medium cursor-pointer transition-colors flex items-center justify-center ${
+              allTeams
+                ? 'bg-blue-600 border-blue-500 text-white'
+                : 'bg-panel-raised border-divider-strong text-muted-foreground hover:text-foreground'
+            }`}
+          >
+            {t('codeWindow.typeTeam')}
+          </button>
+          <button
+            type="button"
             onClick={() =>
               isSingle && button
                 ? useCodeWindowStore
                     .getState()
-                    .updateButton(button.id, { buttonType: 'text' })
-                : bulkUpdate({ buttonType: 'text' })
+                    .updateButton(button.id, { buttonType: 'text', team: null })
+                : bulkUpdate({ buttonType: 'text', team: null })
             }
             className={`min-h-7 px-1 py-1 text-[10px] leading-tight text-center break-words hyphens-auto rounded border font-medium cursor-pointer transition-colors flex items-center justify-center ${
               (
@@ -470,6 +507,49 @@ export function ButtonPropertiesPanel() {
         </>
       )}
 
+      {/* Team: what a tag button records, or what a team button sets. */}
+      {(allTags || allTeams) && (
+        <div
+          title={
+            allTeams
+              ? t('codeWindow.teamButtonHint')
+              : t('codeWindow.tagTeamHint')
+          }
+        >
+          <label className="text-[10px] text-foreground-subtle block mb-0.5">
+            {t('annotation.team.label')}
+          </label>
+          <div
+            className={`grid gap-1 ${allTeams ? 'grid-cols-2' : 'grid-cols-3'}`}
+          >
+            {(allTeams ? TEAM_SIDES : [null, ...TEAM_SIDES]).map(side => (
+              <button
+                key={side ?? 'none'}
+                type="button"
+                aria-pressed={sharedTeam === side}
+                onClick={() => bulkUpdate({ team: side })}
+                className={`min-h-7 px-1 py-1 text-[10px] leading-tight text-center rounded border font-medium cursor-pointer transition-colors flex items-center justify-center gap-1 ${
+                  sharedTeam === side
+                    ? 'bg-blue-600 border-blue-500 text-white'
+                    : 'bg-panel-raised border-divider-strong text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                {side && (
+                  <span
+                    aria-hidden
+                    className="inline-block size-2 shrink-0 rounded-full"
+                    style={{ backgroundColor: TEAM_COLORS[side] }}
+                  />
+                )}
+                {side
+                  ? t(`annotation.team.${side}`)
+                  : t('annotation.team.none')}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Linked codes: none shows the buttons always. */}
       {allLinkable && (
         <div title={t('codeWindow.linkedCodesHint')}>
@@ -531,7 +611,7 @@ export function ButtonPropertiesPanel() {
         </div>
       )}
 
-      {!allQualifiers && (
+      {!allQualifiers && !allTeams && (
         <>
           {/* Category (Single or Bulk) */}
           <div>

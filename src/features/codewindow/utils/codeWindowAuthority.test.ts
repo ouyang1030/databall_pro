@@ -57,6 +57,7 @@ const annotation: Annotation = {
   schemeVersion: 'v1',
   notes: null,
   qualifiers: [],
+  team: null,
   clipPath: null,
   createdAt: '',
   updatedAt: '',
@@ -189,6 +190,7 @@ describe('main authority and mode fences', () => {
           subcategory: null,
           label: annotation.label,
         },
+        previousTeam: null,
         changed: true,
       },
     })

@@ -54,6 +54,7 @@ commands.allow = [
   "restore_annotation",
   "retag_annotation",
   "set_annotation_qualifiers",
+  "set_annotation_team",
   "delete_annotation",
   "import_fifa_timeline",
   "replace_annotations",

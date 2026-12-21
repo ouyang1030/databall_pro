@@ -42,7 +42,7 @@ import {
   ArrowUpDown,
   Loader2,
 } from 'lucide-react'
-import { FIFA_TEAM_COLORS } from '@/features/annotation/utils/fifaRows'
+import { TEAM_COLORS as SIDE_COLORS } from '@/features/annotation/utils/annotationTeam'
 import { useAnnotationTimeFilter } from '../hooks/useAnnotationTimeFilter'
 import { AnnotationFilterSelects } from './AnnotationFilterSelects'
 import { providerPlayerLabel, providerTeamLabel } from '../utils/providerLabels'
@@ -72,7 +72,7 @@ interface SortState {
 }
 
 const TEAM_COLORS = {
-  ...FIFA_TEAM_COLORS,
+  ...SIDE_COLORS,
   unknown: '#71717A',
 } as const
 
@@ -160,8 +160,9 @@ export function PhysicalMetricsDialog({
   const annotationFilter = useAnnotationTimeFilter()
   const { computeTimeRanges, resetFilters } = annotationFilter
 
+  // Annotations with a team give each team its own time.
   const filterPhases =
-    annotationFilter.fifa && annotationFilter.categoryFilter !== 'all'
+    annotationFilter.teamed && annotationFilter.categoryFilter !== 'all'
   const homeTeam =
     providerAnalysis?.teams.find(t => t.side.toLowerCase() === 'home')
       ?.teamId ?? metrics.find(m => m.side === 'home')?.teamId

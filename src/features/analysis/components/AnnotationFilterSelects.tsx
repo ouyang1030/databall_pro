@@ -49,10 +49,6 @@ function FilterSelect({
 
 export function AnnotationFilterSelects({
   fifa,
-  unresolvedCodes,
-  assignments,
-  sideInUse,
-  assignSide,
   categoryFilter,
   subcategoryFilter,
   labelFilter,
@@ -91,35 +87,8 @@ export function AnnotationFilterSelects({
         allLabel={allLabel}
         disabled={categoryFilter === 'all'}
       />
-      {fifa ? (
-        categoryFilter !== 'all' &&
-        unresolvedCodes.map(code => (
-          <div key={code} className="min-w-0 space-y-1">
-            <Label className="text-xs text-foreground-subtle">{code}</Label>
-            <Select
-              value={assignments.get(code) ?? 'unknown'}
-              onValueChange={v =>
-                assignSide(code, v === 'home' || v === 'away' ? v : null)
-              }
-            >
-              <SelectTrigger aria-label={code} className="h-8 text-xs">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="unknown">
-                  {t('analysis.metrics.unknownTeam')}
-                </SelectItem>
-                <SelectItem value="home" disabled={sideInUse(code, 'home')}>
-                  {t('codeWindow.fifa.home')}
-                </SelectItem>
-                <SelectItem value="away" disabled={sideInUse(code, 'away')}>
-                  {t('codeWindow.fifa.away')}
-                </SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-        ))
-      ) : (
+      {/* FIFA's phases have no labels. */}
+      {!fifa && (
         <FilterSelect
           label={t('analysis.filter.label')}
           value={labelFilter}

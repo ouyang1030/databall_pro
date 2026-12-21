@@ -33,6 +33,14 @@ impl TeamSide {
     pub fn is_home(self) -> bool {
         matches!(self, TeamSide::Home)
     }
+
+    /// The side as stored: `home` or `away`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TeamSide::Home => "home",
+            TeamSide::Away => "away",
+        }
+    }
 }
 
 /// A single player position at a frame
