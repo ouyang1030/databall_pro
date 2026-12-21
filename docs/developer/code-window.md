@@ -95,27 +95,41 @@ The header's control is `TimelineRowControl`, fed a `TimelineRows` value
 hint (`TimelineFilterView`), with the grouping and whether it can switch. The
 Matrix window shows the same control (below).
 
-### Qualifier filter
+### Find and filter
 
-The toolbar's filter (`QualifierFilterMenu`) lists the qualifiers of the
-annotations the FIFA row filter leaves, plus any chosen one no annotation
-carries any more, and a "(None)" per group. Groups and texts follow the Code
-Window's qualifier buttons, top to bottom then left to right, then their names
-with numbers by value; qualifiers without a group come last
-(`qualifierOrder`). Choices of one group combine with OR, groups with AND; a
-group's "(None)" passes annotations without a qualifier of that group
-(`matchesQualifierFilter`). The filter is `TimelinePanel` state, cleared when
-another project opens.
+One toolbar control (`TimelineFilterMenu`) goes to a frame and filters the
+annotations. A typed whole number offers that frame first, so number and Enter
+go there; the same text also searches the lists below it. Its filter
+(`TimelineFilter`, `utils/timelineFilter.ts`) has four parts, which must all
+pass (`matchesTimelineFilter`):
 
-Order of the pipeline: FIFA row filter, then the qualifier filter. What passes
-is counted: overlap detection and the matrix use it. The Timeline draws it
-plus the annotation being recorded (`pendingAnnotationId`) and the selected
-one, so that a clip does not vanish while it is worked on. When nothing is
-drawn under a filter, the row header says so and offers to clear it.
+- `codes`: paths from the category down (`[category, subcategory | null,
+label]`), any of which passes; a shorter path stands for all below it. Each
+  names its source, so FIFA's `In Possession` is not the user's. `codeOptions`
+  builds the trees from the annotations, never from the layout, and
+  `toggledCode` keeps a parent's other children when one of them goes;
+- `qualifiers`: choices of one group combine with OR, groups with AND; a
+  group's "(None)" passes annotations without a qualifier of that group. The
+  list holds the qualifiers of the annotations the other parts leave, in
+  `qualifierOrder`: the Code Window's buttons top to bottom then left to right,
+  then names with numbers by value, those without a group last;
+- `hasNotes` and `openEnded` (no end frame).
+
+A choice no annotation carries any more stays listed, so that it can be undone.
+`uiStore.timelineFilters` remembers the filter for each project.
+`useTimelineFilter` drops the codes of FIFA kinds not shown, which would hide
+every row. `TimelineFilterBar` names the parts above the rows, each removable.
+
+Order of the pipeline: FIFA row filter, then this filter. What passes is
+counted: overlap detection and the matrix use it. The Timeline draws it plus the
+annotation being recorded (`pendingAnnotationId`) and the selected one, so that
+a clip does not vanish while it is worked on. When nothing is drawn under a
+filter, the row header says so and offers to clear it.
 
 Compute anything derived from the annotations before the component's later
 hooks: a call in the markup that takes one of these arrays keeps the React
-Compiler from memoizing the overlaps (see `filterOptions`).
+Compiler from memoizing the overlaps (see `filterCodes`), and so does an object
+made by a call before them, which is why the filter comes from a hook.
 
 ### Qualifier matrix window
 
@@ -475,8 +489,8 @@ is selected; an ineligible selected label leaves the action disabled with a
 reason. The overlap toggle is a sibling rendered immediately after it, before
 the zoom controls, and is hidden while the project has no annotations.
 
-Overlap detection reads committed annotations passing the FIFA, team and
-qualifier filters across all rows, and compares them within one source
+Overlap detection reads committed annotations passing the FIFA and team
+filters and the Timeline filter across all rows, and compares them within one source
 (`detectSourceOverlaps`): one coder and one team (`overlapSource`), an
 annotation without a team its coder's own source. Two coders, or two teams,
 coding the same moment is not an overlap to review. Each range carries its source, which also keys its marker,

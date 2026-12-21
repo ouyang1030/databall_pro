@@ -12,6 +12,7 @@ import { playlistOrder } from './clipPlaylist'
 import { changedFilter } from './fifaRowFilter'
 import { buildQualifierMatrix, matrixAnnotations } from './qualifierMatrix'
 import { qualifierOrder } from './qualifierOrder'
+import { NO_FILTER } from './timelineFilter'
 
 type SnapshotBody = Omit<MatrixWindowSnapshot, 'authorityId' | 'sequence'>
 
@@ -28,7 +29,7 @@ function snapshotBody(): SnapshotBody {
     return {
       project: null,
       rows: null,
-      choices: [],
+      filter: NO_FILTER,
       matrix: null,
       hiddenGroups: [],
       playlist: null,
@@ -40,7 +41,7 @@ function snapshotBody(): SnapshotBody {
   return {
     project: { id: source.projectId, name: source.projectName },
     rows: source.rows,
-    choices: source.choices,
+    filter: source.filter,
     matrix: buildQualifierMatrix(
       source.groups,
       hiddenGroups,

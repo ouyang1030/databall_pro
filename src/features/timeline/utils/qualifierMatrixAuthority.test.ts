@@ -9,6 +9,7 @@ import { useUIStore } from '@/shared/stores/uiStore'
 import { useClipPlaylistStore } from '../stores/clipPlaylistStore'
 import { useQualifierMatrixStore } from '../stores/qualifierMatrixStore'
 import { createQualifierMatrixAuthority } from './qualifierMatrixAuthority'
+import { NO_FILTER } from './timelineFilter'
 
 function annotation(
   id: string,
@@ -90,7 +91,7 @@ beforeEach(() => {
         mode: 'category',
         canSwitch: true,
       },
-      choices: [],
+      filter: NO_FILTER,
     },
   })
   useClipPlaylistStore.setState({ playlist: null })

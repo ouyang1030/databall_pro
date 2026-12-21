@@ -1,5 +1,4 @@
 import { TimelineRetagControl } from './TimelineRetagControl'
-import { TimelineSeekControl } from './TimelineSeekControl'
 import { TimelineOverlapControl } from './TimelineOverlapControl'
 import { TimelineOverlapMarkers } from './TimelineOverlapMarkers'
 import { detectSourceOverlaps } from '../utils/detectAnnotationOverlaps'
@@ -56,6 +55,7 @@ import {
   teamColor,
 } from '../utils/fifaRowFilter'
 import { useFifaRowFilter } from '../hooks/useFifaRowFilter'
+import { useTimelineFilter } from '../hooks/useTimelineFilter'
 import { TimelineRowControl } from './TimelineRowControl'
 import { ClipPlaylistBar } from './ClipPlaylistBar'
 import { useClipPlaylist } from '../hooks/useClipPlaylist'
@@ -63,12 +63,15 @@ import { useClipPlaylistStore } from '../stores/clipPlaylistStore'
 import { useQualifierMatrixStore } from '../stores/qualifierMatrixStore'
 import { timelineRowsOf } from '../utils/timelineRows'
 import { openMatrixWindow } from '@/lib/matrix-window'
-import { QualifierFilterMenu } from './QualifierFilterMenu'
+import { TimelineFilterBar } from './TimelineFilterBar'
+import { TimelineFilterMenu } from './TimelineFilterMenu'
+import { qualifierOptions } from '../utils/qualifierFilter'
 import {
-  matchesQualifierFilter,
-  qualifierOptions,
-  type QualifierChoice,
-} from '../utils/qualifierFilter'
+  codeOptions,
+  filterCount,
+  matchesTimelineFilter,
+  NO_FILTER,
+} from '../utils/timelineFilter'
 import { qualifierOrder } from '../utils/qualifierOrder'
 import { commands } from '@/lib/tauri-bindings'
 import { logger } from '@/lib/logger'
@@ -126,7 +129,6 @@ function revealTrack(container: HTMLElement, key: string) {
   if (row) revealElement(container, row)
 }
 
-const NO_CHOICES: QualifierChoice[] = []
 const NO_TEAM_NAMES: TeamNames = {}
 
 export function TimelinePanel() {
@@ -162,20 +164,11 @@ export function TimelinePanel() {
     !!activeProjectId &&
     overlapState.projectId === activeProjectId &&
     overlapState.enabled
-  // The qualifier filter lasts while the project stays open.
-  const [qualifierFilter, setQualifierFilter] = useState<{
-    projectId: string | null
-    choices: QualifierChoice[]
-  }>({ projectId: activeProjectId, choices: [] })
-  if (qualifierFilter.projectId !== activeProjectId) {
-    setQualifierFilter({ projectId: activeProjectId, choices: [] })
-  }
-  const qualifierChoices =
-    qualifierFilter.projectId === activeProjectId
-      ? qualifierFilter.choices
-      : NO_CHOICES
-  const setQualifierChoices = (choices: QualifierChoice[]) =>
-    setQualifierFilter({ projectId: activeProjectId, choices })
+  // A hook, like the FIFA filter's, for the same reason.
+  const { filter, change: setFilter } = useTimelineFilter(
+    activeProjectId,
+    fifaKind
+  )
   const selectedAnnotationId = useAnnotationStore(
     state => state.selectedAnnotationId
   )
@@ -191,20 +184,23 @@ export function TimelinePanel() {
   const canGroupBySubcategory =
     supportsSubcategoryGrouping(codeWindowLayout) ||
     hasSubcategories(projectAnnotations.filter(a => fifaKindOf(a) === null))
-  // FIFA's rows first, then the qualifier filter: the annotations it passes
+  // FIFA's rows first, then the filter: the annotations it passes
   // are counted (overlaps, matrix); the one being recorded and the selected
   // one are drawn too, so that a clip does not vanish while it is worked on.
   const fifaShownProjectAnnotations = projectAnnotations.filter(a =>
     isAnnotationShown(a, fifaKind, fifaTeam)
   )
   const shownProjectAnnotations = fifaShownProjectAnnotations.filter(a =>
-    matchesQualifierFilter(a, qualifierChoices)
+    matchesTimelineFilter(a, filter)
   )
   // Here, not in the markup: a call there would keep the compiler from
   // memoizing the overlaps apart from every render.
-  const filterOptions = qualifierOptions(
-    fifaShownProjectAnnotations,
-    qualifierChoices,
+  const filterCodes = codeOptions(fifaShownProjectAnnotations, filter.codes)
+  const filterQualifiers = qualifierOptions(
+    fifaShownProjectAnnotations.filter(a =>
+      matchesTimelineFilter(a, { ...filter, qualifiers: [] })
+    ),
+    filter.qualifiers,
     qualifierOrder(codeWindowLayout)
   )
   const overlapRanges = overlapsEnabled
@@ -217,11 +213,11 @@ export function TimelinePanel() {
   const fifaShownAnnotations = annotations.filter(a =>
     isAnnotationShown(a, fifaKind, fifaTeam)
   )
-  const filtering = qualifierChoices.length > 0
+  const filtering = filterCount(filter) > 0
   const shownAnnotations = filtering
     ? fifaShownAnnotations.filter(
         a =>
-          matchesQualifierFilter(a, qualifierChoices) ||
+          matchesTimelineFilter(a, filter) ||
           a.id === selectedAnnotationId ||
           a.id === pendingAnnotationId
       )
@@ -243,9 +239,7 @@ export function TimelinePanel() {
   // The matrix counts what the filter passes, in the Timeline's rows.
   const matrixGroups = filtering
     ? groupRows(
-        fifaShownAnnotations.filter(a =>
-          matchesQualifierFilter(a, qualifierChoices)
-        )
+        fifaShownAnnotations.filter(a => matchesTimelineFilter(a, filter))
       )
     : trackGroups
   const fifaView = fifaFilter.view
@@ -258,7 +252,7 @@ export function TimelinePanel() {
             projectName,
             groups: matrixGroups,
             rows: timelineRowsOf(fifaView, groupingMode, canGroupBySubcategory),
-            choices: qualifierChoices,
+            filter,
           }
         : null
     )
@@ -269,7 +263,7 @@ export function TimelinePanel() {
     fifaView,
     groupingMode,
     canGroupBySubcategory,
-    qualifierChoices,
+    filter,
   ])
   useEffect(() => () => useQualifierMatrixStore.getState().setSource(null), [])
   const handleGroupingChange = (mode: TimelineGroupingMode) => {
@@ -534,13 +528,14 @@ export function TimelinePanel() {
               onClose={() => useClipPlaylistStore.getState().end()}
             />
           )}
-          {(projectAnnotations.length > 0 || qualifierChoices.length > 0) && (
-            <QualifierFilterMenu
-              options={filterOptions}
-              choices={qualifierChoices}
-              onChange={setQualifierChoices}
-            />
-          )}
+          <TimelineFilterMenu
+            codes={filterCodes}
+            qualifiers={filterQualifiers}
+            filter={filter}
+            shown={shownProjectAnnotations.length}
+            total={fifaShownProjectAnnotations.length}
+            onChange={setFilter}
+          />
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
@@ -562,7 +557,6 @@ export function TimelinePanel() {
             </TooltipTrigger>
             <TooltipContent>{t('matrix.open')}</TooltipContent>
           </Tooltip>
-          <TimelineSeekControl />
           <TimelineRetagControl />
           {projectAnnotations.length > 0 && (
             <TimelineOverlapControl
@@ -601,6 +595,8 @@ export function TimelinePanel() {
         </div>
       </div>
 
+      <TimelineFilterBar filter={filter} onChange={setFilter} />
+
       {/* Main Content Area - Split View (Resizable) */}
       <div className="flex flex-1 overflow-hidden">
         <ResizablePanelGroup direction="horizontal">
@@ -634,14 +630,14 @@ export function TimelinePanel() {
                 empty={
                   filtering ? (
                     <>
-                      <span>{t('timeline.qualifierFilter.noMatch')}</span>
+                      <span>{t('timeline.filter.noMatch')}</span>
                       <Button
                         variant="link"
                         size="sm"
                         className="h-5 px-1 text-[10px] not-italic"
-                        onClick={() => setQualifierChoices([])}
+                        onClick={() => setFilter(NO_FILTER)}
                       >
-                        {t('timeline.qualifierFilter.clear')}
+                        {t('timeline.filter.clear')}
                       </Button>
                     </>
                   ) : undefined

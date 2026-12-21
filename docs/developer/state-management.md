@@ -172,9 +172,10 @@ Global UI visibility state — dialogs, panels, modes.
 | `codeWindowOpen`        | `boolean`                              | Code Window open state                                 |
 | `codeWindowEmbedded`    | `boolean`                              | Code Window embedded in Pitch; persisted               |
 | `timelineFifaFilters`   | `Record<string, TimelineFifaFilter>`   | Timeline FIFA row filter by project id; persisted      |
+| `timelineFilters`       | `Record<string, TimelineFilter>`       | What narrows the Timeline by project id; persisted     |
 | `timelineGroupingModes` | `Record<string, TimelineGroupingMode>` | Timeline Category/Subcategory by project id; persisted |
 
-Persisted (`partialize`): `codeWindowEmbedded` and the two Timeline choices by
+Persisted (`partialize`): `codeWindowEmbedded` and the Timeline choices by
 project. Rehydration accepts only a boolean placement flag and well-formed
 Timeline choices, and keeps temporary UI state at its startup defaults.
 Only the main window writes this storage; auxiliary windows can read it but

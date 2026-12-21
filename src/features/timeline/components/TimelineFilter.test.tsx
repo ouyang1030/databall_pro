@@ -6,8 +6,10 @@ import { useAnnotationStore } from '@/shared/stores/annotationStore'
 import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import { useProjectStore } from '@/shared/stores/projectStore'
+import { useUIStore } from '@/shared/stores/uiStore'
 import { useClipPlaylistStore } from '../stores/clipPlaylistStore'
 import { useQualifierMatrixStore } from '../stores/qualifierMatrixStore'
+import { NO_FILTER } from '../utils/timelineFilter'
 import { TimelinePanel } from './TimelinePanel'
 
 function annotation(
@@ -38,6 +40,7 @@ function annotation(
 const won = { group: 'Outcome', text: 'Won' }
 
 beforeEach(() => {
+  useUIStore.setState({ timelineFilters: {} })
   usePlaybackStore.setState({
     duration: 100,
     isVideoLoaded: true,
@@ -62,7 +65,7 @@ beforeEach(() => {
 
 async function choose(name: string) {
   const user = userEvent.setup()
-  await user.click(screen.getByRole('button', { name: /Filter by qualifiers/ }))
+  await user.click(screen.getByRole('button', { name: /Find and filter/ }))
   await user.click(await screen.findByRole('option', { name }))
   await user.keyboard('{Escape}')
 }
@@ -76,7 +79,7 @@ const matrixIds = () =>
     .getState()
     .source?.groups.flatMap(group => group.items.map(item => item.id))
 
-describe('Timeline qualifier filter', () => {
+describe('Timeline filter', () => {
   it('shows only the annotations carrying a chosen qualifier', async () => {
     render(<TimelinePanel />)
     expect(shownClips()).toEqual(['a', 'b', 'c'])
@@ -84,7 +87,7 @@ describe('Timeline qualifier filter', () => {
     expect(shownClips()).toEqual(['a'])
     expect(screen.queryByText('Press')).toBeNull()
     expect(
-      screen.getByRole('button', { name: 'Filter by qualifiers · 1 chosen' })
+      screen.getByRole('button', { name: 'Find and filter · 1 chosen' })
     ).toBeVisible()
     expect(matrixIds()).toEqual(['a'])
   })
@@ -117,7 +120,7 @@ describe('Timeline qualifier filter', () => {
     expect(shownClips()).toEqual(['c'])
   })
 
-  it('forgets the filter when another project opens', async () => {
+  it('keeps the filter with its project', async () => {
     render(<TimelinePanel />)
     await choose('Won')
     act(() => {
@@ -136,8 +139,43 @@ describe('Timeline qualifier filter', () => {
     })
     expect(shownClips()).toEqual(['d'])
     expect(
-      screen.getByRole('button', { name: 'Filter by qualifiers' })
+      screen.getByRole('button', { name: 'Find and filter' })
     ).toBeVisible()
+    expect(useUIStore.getState().timelineFilters.p1?.qualifiers).toEqual([won])
+  })
+
+  it('shows only the annotations of a chosen code', async () => {
+    render(<TimelinePanel />)
+    await choose('Clip b')
+    expect(shownClips()).toEqual(['b'])
+    expect(matrixIds()).toEqual(['b'])
+    await choose('Press')
+    expect(shownClips()).toEqual(['b', 'c'])
+  })
+
+  it('offers only the qualifiers of the chosen codes', async () => {
+    const user = userEvent.setup()
+    render(<TimelinePanel />)
+    await user.click(screen.getByRole('button', { name: 'Find and filter' }))
+    await user.click(await screen.findByRole('option', { name: 'Clip a' }))
+    expect(screen.getByRole('option', { name: 'Won' })).toBeVisible()
+    expect(screen.queryByRole('option', { name: 'Lost' })).toBeNull()
+    expect(screen.getByText('1 of 3 shown')).toBeVisible()
+  })
+
+  it('names the filter above the rows and undoes it part by part', async () => {
+    const user = userEvent.setup()
+    render(<TimelinePanel />)
+    expect(screen.queryByRole('group', { name: 'Filtered:' })).toBeNull()
+    await choose('Build up')
+    await choose('Won')
+    expect(shownClips()).toEqual(['a'])
+    await user.click(
+      screen.getByRole('button', { name: 'Remove Outcome: Won' })
+    )
+    expect(shownClips()).toEqual(['a', 'b'])
+    await user.click(screen.getByRole('button', { name: 'Clear all' }))
+    expect(shownClips()).toEqual(['a', 'b', 'c'])
   })
 
   it('hands the matrix its rows and row control', () => {
@@ -152,7 +190,7 @@ describe('Timeline qualifier filter', () => {
         mode: 'category',
         canSwitch: false,
       },
-      choices: [],
+      filter: NO_FILTER,
     })
     expect(
       useQualifierMatrixStore.getState().source?.groups.map(group => group.key)

@@ -10,7 +10,7 @@ import type { RetagSession } from '@/shared/stores/annotationRetagStore'
 import type { TimelineFifaFilter } from '@/shared/stores/uiStore'
 import type { Qualifier, TeamSide } from '@/lib/bindings'
 import type { TimelineGroupingMode } from '@/features/timeline/utils/groupAnnotations'
-import type { QualifierChoice } from '@/features/timeline/utils/qualifierFilter'
+import type { TimelineFilter } from '@/features/timeline/utils/timelineFilter'
 import type {
   MatrixColumn,
   QualifierMatrix,
@@ -300,8 +300,8 @@ export interface MatrixWindowSnapshot {
   sequence: number
   project: { id: string; name: string } | null
   rows: TimelineRows | null
-  /** The Timeline's qualifier filter. */
-  choices: QualifierChoice[]
+  /** The Timeline's filter. */
+  filter: TimelineFilter
   matrix: QualifierMatrix | null
   hiddenGroups: (string | null)[]
   playlist: MatrixPlaylistView | null

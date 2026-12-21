@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MatrixWindowSnapshot } from '@/lib/cross-window-sync'
 import { QualifierMatrixWindow } from './QualifierMatrixWindow'
+import { NO_FILTER } from '../utils/timelineFilter'
 
 const bridge = vi.hoisted(() => ({
   handler: null as ((snapshot: unknown) => void) | null,
@@ -46,7 +47,7 @@ function snapshot(
       mode: 'category',
       canSwitch: true,
     },
-    choices: [],
+    filter: NO_FILTER,
     matrix: {
       groups: ['Outcome', 'Player'],
       columns: [won, lost, seven],
@@ -172,7 +173,9 @@ describe('QualifierMatrixWindow', () => {
 
   it('ignores an older snapshot of the same main window', async () => {
     await renderWindow()
-    receive(snapshot({ sequence: 3, choices: [won] }))
+    receive(
+      snapshot({ sequence: 3, filter: { ...NO_FILTER, qualifiers: [won] } })
+    )
     receive(snapshot({ sequence: 2 }))
     expect(screen.getByText('Filter: Outcome: Won')).toBeVisible()
     // A main window that reloaded starts again.

@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { devtools } from 'zustand/middleware'
 import type { TrackGroup } from '../utils/groupAnnotations'
-import type { QualifierChoice } from '../utils/qualifierFilter'
+import type { TimelineFilter } from '../utils/timelineFilter'
 import type { TimelineRows } from '../utils/timelineRows'
 
 /** What the main window's Timeline hands to the matrix. */
@@ -11,7 +11,7 @@ export interface QualifierMatrixSource {
   /** The Timeline's rows, holding only the annotations the filter passes. */
   groups: TrackGroup[]
   rows: TimelineRows
-  choices: QualifierChoice[]
+  filter: TimelineFilter
 }
 
 interface QualifierMatrixState {

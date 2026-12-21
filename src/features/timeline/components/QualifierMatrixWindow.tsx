@@ -25,7 +25,8 @@ import { ClipPlaylistBar } from './ClipPlaylistBar'
 import { QualifierMatrixTable } from './QualifierMatrixTable'
 import { TimelineRowControl } from './TimelineRowControl'
 import { trackGroupLabel } from '../utils/groupAnnotations'
-import { filterSummary, newerSnapshot } from '../utils/matrixWindow'
+import { filterSummary } from '../utils/filterText'
+import { newerSnapshot } from '../utils/matrixWindow'
 import { matrixTsv } from '../utils/qualifierMatrix'
 
 /** Requests sent until the main window answers, as the Code Window does. */
@@ -103,7 +104,7 @@ export function QualifierMatrixWindow() {
       : snapshot.blocked === 'retag'
         ? t('matrix.blockedRetag')
         : null
-  const summary = filterSummary(snapshot.choices, t)
+  const summary = filterSummary(snapshot.filter, t)
 
   const copy = async () => {
     try {
@@ -240,9 +241,7 @@ export function QualifierMatrixWindow() {
         />
         {matrix.rows.length === 0 && (
           <p className="p-4 text-xs italic text-muted-foreground">
-            {snapshot.choices.length > 0
-              ? t('timeline.qualifierFilter.noMatch')
-              : t('matrix.empty')}
+            {summary ? t('timeline.filter.noMatch') : t('matrix.empty')}
           </p>
         )}
       </div>

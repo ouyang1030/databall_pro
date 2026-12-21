@@ -468,10 +468,10 @@ mocked IPC. No new persistent state or backend command is needed.
 ### Timeline overlap indicators
 
 `TimelinePanel` passes the project's saved annotations through the FIFA row
-and qualifier filters before calling `detectSourceOverlaps`, which runs
+and Timeline filters before calling `detectSourceOverlaps`, which runs
 `detectAnnotationOverlaps` once per source — a coder, and for coder `FIFA` a
 team code — and tags each range with it. A selected or pending clip kept
-visible despite the qualifier filter is excluded from the count. The sweep
+visible despite the filter is excluded from the count. The sweep
 spans all matching rows of a source. Equal-frame events are aggregated
 before counting, so boundary contact is not an overlap. Null-ended and
 non-positive ranges are excluded. Continuous overlap regions are merged without

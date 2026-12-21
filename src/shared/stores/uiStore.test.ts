@@ -81,6 +81,7 @@ describe('UIStore', () => {
     it('persists only embedding choice when temporary UI state changes', () => {
       useUIStore.setState({
         timelineFifaFilters: {},
+        timelineFilters: {},
         timelineGroupingModes: {},
         timelineMatrixHiddenGroups: {},
       })
@@ -91,8 +92,42 @@ describe('UIStore', () => {
       expect(JSON.parse(localStorage.getItem('ui-store')!).state).toEqual({
         codeWindowEmbedded: true,
         timelineFifaFilters: {},
+        timelineFilters: {},
         timelineGroupingModes: {},
         timelineMatrixHiddenGroups: {},
+      })
+    })
+
+    it('remembers each project’s Timeline filter and drops malformed parts', async () => {
+      const filter = {
+        codes: [{ source: null, path: ['Build up', null, 'Short'] }],
+        qualifiers: [{ group: null, text: 'Won' }],
+        hasNotes: true,
+        openEnded: false,
+      }
+      useUIStore.setState({ timelineFilters: {} })
+      useUIStore.getState().setTimelineFilter('project-1', filter)
+      const saved = JSON.parse(localStorage.getItem('ui-store')!)
+      saved.state.timelineFilters['project-2'] = 'Build up'
+      saved.state.timelineFilters['project-3'] = {
+        codes: [
+          { source: 'other', path: ['A'] },
+          { source: null, path: [] },
+        ],
+        qualifiers: [null, { group: 3, text: 'Won' }],
+        openEnded: true,
+      }
+      useUIStore.setState({ timelineFilters: {} })
+      localStorage.setItem('ui-store', JSON.stringify(saved))
+      await useUIStore.persist.rehydrate()
+      expect(useUIStore.getState().timelineFilters).toEqual({
+        'project-1': filter,
+        'project-3': {
+          codes: [],
+          qualifiers: [],
+          hasNotes: false,
+          openEnded: true,
+        },
       })
     })
 

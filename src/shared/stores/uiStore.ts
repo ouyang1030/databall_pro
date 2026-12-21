@@ -6,6 +6,10 @@ import {
   TIMELINE_GROUPING_MODES,
   type TimelineGroupingMode,
 } from '@/features/timeline/utils/groupAnnotations'
+import {
+  storedTimelineFilter,
+  type TimelineFilter,
+} from '@/features/timeline/utils/timelineFilter'
 
 function canPersistUIState(): boolean {
   try {
@@ -63,6 +67,8 @@ interface UIState {
   detailsPanelCollapsed: boolean
   /** Last FIFA row filter by project id. */
   timelineFifaFilters: Record<string, TimelineFifaFilter>
+  /** What narrows the Timeline's annotations, by project id. */
+  timelineFilters: Record<string, TimelineFilter>
   /** Last Category/Subcategory grouping of the Timeline by project id. */
   timelineGroupingModes: Record<string, TimelineGroupingMode>
   /** Qualifier groups the matrix hides, by project id; null is no group. */
@@ -84,6 +90,7 @@ interface UIState {
   toggleDetailsPanel: () => void
   setDetailsPanelCollapsed: (collapsed: boolean) => void
   setTimelineFifaFilter: (projectId: string, filter: TimelineFifaFilter) => void
+  setTimelineFilter: (projectId: string, filter: TimelineFilter) => void
   setTimelineGroupingMode: (
     projectId: string,
     mode: TimelineGroupingMode
@@ -108,6 +115,7 @@ export const useUIStore = create<UIState>()(
         pitchPanelCollapsed: false,
         detailsPanelCollapsed: false,
         timelineFifaFilters: {},
+        timelineFilters: {},
         timelineGroupingModes: {},
         timelineMatrixHiddenGroups: {},
 
@@ -201,6 +209,18 @@ export const useUIStore = create<UIState>()(
             'setTimelineFifaFilter'
           ),
 
+        setTimelineFilter: (projectId, filter) =>
+          set(
+            state => ({
+              timelineFilters: {
+                ...state.timelineFilters,
+                [projectId]: filter,
+              },
+            }),
+            undefined,
+            'setTimelineFilter'
+          ),
+
         setTimelineGroupingMode: (projectId, mode) =>
           set(
             state => ({
@@ -248,6 +268,7 @@ export const useUIStore = create<UIState>()(
         partialize: state => ({
           codeWindowEmbedded: state.codeWindowEmbedded,
           timelineFifaFilters: state.timelineFifaFilters,
+          timelineFilters: state.timelineFilters,
           timelineGroupingModes: state.timelineGroupingModes,
           timelineMatrixHiddenGroups: state.timelineMatrixHiddenGroups,
         }),
@@ -258,6 +279,14 @@ export const useUIStore = create<UIState>()(
             Object.entries(stored?.timelineFifaFilters ?? {}).flatMap(
               ([projectId, value]) => {
                 const filter = storedFifaFilter(value)
+                return filter ? [[projectId, filter]] : []
+              }
+            )
+          )
+          const timelineFilters = Object.fromEntries(
+            Object.entries(stored?.timelineFilters ?? {}).flatMap(
+              ([projectId, value]) => {
+                const filter = storedTimelineFilter(value)
                 return filter ? [[projectId, filter]] : []
               }
             )
@@ -283,6 +312,7 @@ export const useUIStore = create<UIState>()(
                 ? embedded
                 : current.codeWindowEmbedded,
             timelineFifaFilters: filters,
+            timelineFilters,
             timelineGroupingModes: modes,
             timelineMatrixHiddenGroups: hiddenGroups,
           }

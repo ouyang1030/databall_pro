@@ -199,7 +199,12 @@ describe('cross-window-sync', () => {
       sequence: 1,
       project: null,
       rows: null,
-      choices: [],
+      filter: {
+        codes: [],
+        qualifiers: [],
+        hasNotes: false,
+        openEnded: false,
+      },
       matrix: null,
       hiddenGroups: [],
       playlist: null,
