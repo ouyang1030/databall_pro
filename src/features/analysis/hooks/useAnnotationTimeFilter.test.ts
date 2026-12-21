@@ -33,6 +33,12 @@ vi.mock('@/shared/stores/codeWindowStore', () => ({
         buttons: [
           { category: 'Attack', subcategory: 'Pass', label: 'Long' },
           { category: 'Defend', subcategory: 'Press', label: 'High' },
+          { category: 'Header', buttonType: 'text' },
+          { category: 'Outcome', buttonType: 'qualifier' },
+          { category: '', subcategory: null, label: 'Unfiled' },
+          { category: 'Attack', subcategory: '', label: 'Shot' },
+          { category: 'Attack', subcategory: 'Pass', label: ' ' },
+          { category: 'Attack', subcategory: 'Pass', label: 'Long' },
         ],
       },
     }),
@@ -47,6 +53,15 @@ vi.mock('@/shared/stores/trackingStore', () => ({
 }))
 
 describe('annotation time filter', () => {
+  it('only offers distinct, nonblank tag values at each level', () => {
+    const { result } = renderHook(() => useAnnotationTimeFilter())
+    expect(result.current.categories).toEqual(['Attack', 'Defend'])
+    act(() => result.current.setCategoryFilter('Attack'))
+    expect(result.current.subcategories).toEqual(['Pass'])
+    act(() => result.current.setSubcategoryFilter('Pass'))
+    expect(result.current.labels).toEqual(['Long'])
+  })
+
   it('converts video frames to data seconds and excludes unfinished annotations', () => {
     const { result } = renderHook(() => useAnnotationTimeFilter())
     expect(result.current.computeTimeRanges()).toBeNull()

@@ -450,6 +450,7 @@ describe('The match’s players', () => {
         player('h20', 'Home', 'Cy Bench', 20),
         player('a9', 'Away', null, null),
       ],
+      periodStarts: [],
       events: [],
     }
     const tracked = ['h10', 'h7', 'a9'].map(playerId => ({

@@ -9,6 +9,8 @@ import { useTranslation } from 'react-i18next'
 import type { SankeyData } from '../utils/stats'
 
 interface TransitionSankeyProps {
+  onSelect: (index: number) => void
+  selected: number | null
   data: SankeyData
   width: number | string
   height: number
@@ -16,7 +18,7 @@ interface TransitionSankeyProps {
 }
 
 /** Maximum characters shown inline next to a node before truncation */
-const MAX_LABEL_CHARS = 24
+const MAX_LABEL_CHARS = 18
 
 function truncateLabel(name: string): string {
   return name.length > MAX_LABEL_CHARS
@@ -112,7 +114,9 @@ interface CustomLinkProps {
   targetControlX?: number
   linkWidth?: number | null
   index?: number
-  source?: { name?: string }
+  payload?: { source: { name: string }; target: { name: string } }
+  onSelect: (index: number) => void
+  selected: number | null
 }
 
 const CustomLink = (props: CustomLinkProps) => {
@@ -125,7 +129,9 @@ const CustomLink = (props: CustomLinkProps) => {
     targetControlX = 0,
     linkWidth,
     index = 0,
-    source,
+    payload,
+    onSelect,
+    selected,
     colorMap,
   } = props
 
@@ -141,23 +147,29 @@ const CustomLink = (props: CustomLinkProps) => {
     return null
   }
 
-  const cleanName = cleanNodeName(source?.name ?? '')
+  const cleanName = cleanNodeName(payload?.source.name ?? '')
   const color = colorMap[cleanName] || `hsl(${(index * 137.5) % 360}, 65%, 55%)`
 
   return (
     <path
-      className="transition-opacity duration-200 hover:opacity-60"
+      className="cursor-pointer transition-opacity hover:opacity-100"
+      onClick={() => onSelect(index)}
+      aria-label={cleanName + ' → ' + cleanNodeName(payload?.target.name ?? '')}
       d={`M${sourceX},${sourceY}C${sourceControlX},${sourceY} ${targetControlX},${targetY} ${targetX},${targetY}`}
       stroke={color}
       strokeWidth={linkWidth}
       fill="none"
-      strokeOpacity={0.3}
+      strokeOpacity={
+        selected === index ? 0.88 : selected === null ? 0.45 : 0.15
+      }
     />
   )
 }
 
 export function TransitionSankey({
   data,
+  onSelect,
+  selected,
   width = '100%',
   height = 500,
   colorMap = {},
@@ -184,7 +196,13 @@ export function TransitionSankey({
         <Sankey
           data={data}
           node={<CustomNode colorMap={colorMap} />}
-          link={<CustomLink colorMap={colorMap} />}
+          link={
+            <CustomLink
+              colorMap={colorMap}
+              onSelect={onSelect}
+              selected={selected}
+            />
+          }
           margin={{
             left: 140,
             right: 150,

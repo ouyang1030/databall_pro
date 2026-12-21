@@ -8,7 +8,7 @@ function analysis(
     { teamId: 'provider-home', side: 'Home', name: 'Home Team' },
   ]
 ): ProviderAnalysisData {
-  return { players, teams, events: [] }
+  return { players, teams, periodStarts: [], events: [] }
 }
 
 describe('Pitch player jersey labels', () => {

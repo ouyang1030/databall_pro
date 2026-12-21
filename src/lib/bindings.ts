@@ -1350,12 +1350,12 @@ keywords: string | null;
  * Add this back to get original absolute timestamps (e.g., for export).
  */
 trackingEpoch: number }
-export type ProviderAnalysisData = { teams: ProviderAnalysisTeam[]; players: ProviderAnalysisPlayer[]; events: ProviderAnalysisEvent[] }
+export type ProviderAnalysisData = { teams: ProviderAnalysisTeam[]; players: ProviderAnalysisPlayer[]; events: ProviderAnalysisEvent[]; periodStarts: ([number, number])[] }
 export type ProviderAnalysisEvent = { 
 /**
  * `provider_events.event_id`, as text because the dialogs use it as a key.
  */
-eventId: string; eventType: string; frameId: number | null; timestamp: number; x: number; y: number; teamId: string | null; teamSide: string | null; playerId: string | null }
+eventId: string; eventType: string; frameId: number | null; timestamp: number; periodId: number; subtype: string | null; receiverId: string | null; outcome: boolean | null; x: number | null; y: number | null; teamId: string | null; teamSide: string | null; playerId: string | null }
 export type ProviderAnalysisPlayer = { playerId: string; teamId: string; side: string; name: string | null; jersey: number | null }
 export type ProviderAnalysisTeam = { teamId: string; side: string; name: string | null }
 export type ProviderBundleKind = "canonical_csv" | "opta_f24_tracab_25" | "opta_match_tgv_10" | "opta_match_tgv_25" | "fifa"

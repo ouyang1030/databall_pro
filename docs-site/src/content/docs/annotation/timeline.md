@@ -1,6 +1,6 @@
 ---
 title: 'The Timeline'
-description: 'Group rows, filter FIFA rows, change annotation tags, snap frame boundaries, and inspect overlapping labels across all rows.'
+description: 'Filter FIFA rows and qualifiers, play clips from the matrix or a chart, edit tags and check overlaps.'
 ---
 
 ## Timeline Features
@@ -44,8 +44,8 @@ list filters FIFA's rows:
   or **Both teams**. A row without a team code, such as a kick-off, shows for
   either team.
 
-Each project remembers the choice. Your own annotations always show, by
-category, in rows before FIFA's. FIFA's phases have a row each, in FIFA's
+Each project remembers the choice. The FIFA filter leaves your own annotations
+in category rows above FIFA's. FIFA's phases have a row each, in FIFA's
 order: the five with the ball (BUILD UP, PROGRESSION, FINAL THIRD, COUNTER
 ATTACK, ATTACKING TRANSITION), then the five without (PRESS, BLOCK, COUNTER
 PRESS, DEFENSIVE TRANSITION, RECOVERY). With both teams shown, a FIFA clip takes
@@ -59,6 +59,56 @@ PRESS at once, and one phase can hand over to the next over a few seconds, for
 example from PROGRESSION to FINAL THIRD. FIFA also leaves two seconds before
 and after each phase, which the import takes off; the overlaps that remain are
 FIFA's coding and are kept as delivered. **Overlap detection** finds them.
+
+## Filter by qualifiers
+
+Choose **Filter by qualifiers** in the timeline toolbar. If you have FIFA
+rows, choose the row type and team first. The menu lists qualifiers on the
+remaining annotations. You can search for a value or select **(None)** to
+find annotations with no value in that group.
+
+For example, select **Left** and **Right** under **Side**, then **Successful**
+under **Outcome**. You get successful actions on either side. Values within
+a group match any of your choices. Each selected group must match.
+
+The matrix and overlap markers use the filtered results. A selected clip or
+one you are recording can stay visible even when it fails the qualifier
+filter. Choose **Clear filter** to see all clips in the current rows.
+
+## Play clips from the matrix
+
+1. Click **Open Matrix** on the timeline toolbar or choose **Code → Open Matrix**.
+   The matrix shares the timeline's row controls and filters.
+2. Read across a row to see how many annotations carry each qualifier.
+   One clip can count in several columns, but it counts only once in the
+   row's **Total**. **Groups** hides or restores columns. **Copy** puts the
+   visible table on the clipboard for pasting into a spreadsheet.
+3. Click a number to play the clips it counts in time order in the main
+   player. Click a row total to review the whole row. The playlist bar in
+   either window lets you move back, move forward or close the list.
+
+Playback pauses after the last clip. If a number is disabled, check that
+the video is loaded and finish any tag change in progress.
+
+## Jump from a chart to the timeline
+
+Open **Settings & Tools → Descriptive Stats**. The charts have their own
+filters. Choose one **Data source** and set the team and time range as
+needed. **Match events** and **FIFA timeline events** can describe the same
+play, so keep their counts separate.
+
+- In **Sunburst Chart**, choose up to three levels. For example, set
+  **Outcome → Player → Event type** and click a player's successful
+  clearances to list just those clips.
+- In **Transition Sankey**, choose a transition dimension and click a link.
+  Each clip covers one occurrence of the transition, from the first action
+  through the second.
+
+Click a clip to preview it. Turn on **Play continuously** to advance through
+the list. Point events include up to three seconds on each side. **Go to
+timeline** closes the chart and pauses the main video at the event itself,
+the start of the annotation or the first action of the transition. This
+also ends any matrix playlist.
 
 ## Snap an edge to the playhead
 
@@ -117,7 +167,7 @@ controls to save the replacement.
 
 Enable **Overlap detection** with the layers icon between **Change tag** and the
 zoom controls; it appears once the project has at least one label. Blue bars at the top of the
-ruler show overlapping saved ranges across all rows, including Attack and
+ruler show overlapping saved ranges across the filtered rows, including Attack and
 Defence. Changing Category/Subcategory grouping does not change the results.
 Touching endpoints, point annotations and unfinished recordings do not count.
 While detection is on, a badge at the icon's top-right corner shows the number of

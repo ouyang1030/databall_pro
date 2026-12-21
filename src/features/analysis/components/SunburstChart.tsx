@@ -1,4 +1,3 @@
-import { useState } from 'react'
 import type { SunburstNode } from '../utils/stats'
 import {
   Tooltip,
@@ -14,7 +13,8 @@ interface SunburstChartProps {
   width: number
   height: number
   metric: 'frequency' | 'duration'
-  fps: number
+  path: string[]
+  onSelect: (path: string[]) => void
 }
 
 /** Empty inner circle radius as a fraction of `baseRadius` (= min(width,height)/2).
@@ -31,7 +31,7 @@ interface Slice {
   innerRadius: number
   outerRadius: number
   color: string
-  level: number
+  path: string[]
   node: SunburstNode
 }
 
@@ -108,22 +108,11 @@ export function SunburstChart({
   width,
   height,
   metric,
-  fps,
+  path,
+  onSelect,
 }: SunburstChartProps) {
   const { t } = useTranslation()
-  // Center Zoom: maintain a history of nodes we drilled into
-  const [zoomPath, setZoomPath] = useState<SunburstNode[]>([data])
-  // Track the upstream dataset identity so we can reset the drill-down stack
-  // when it changes (metric / time-scope switch). Done as render-phase setState
-  // — React aborts the in-flight render and re-runs with fresh state, no effect
-  // round-trip required.
-  const [prevData, setPrevData] = useState(data)
-  if (prevData !== data) {
-    setPrevData(data)
-    setZoomPath([data])
-  }
-
-  const activeNode = zoomPath[zoomPath.length - 1] ?? data
+  const isZoomed = path.length > 0
 
   const slices = (() => {
     const list: Slice[] = []
@@ -132,7 +121,12 @@ export function SunburstChart({
 
     // We visually adjust layer thickness so everything fits nicely.
     // If zoom level is deep, we might only have 1 or 2 levels below it
-    const maxDepth = 3 // (Cat -> Sub -> Label)
+    const depth = (node: SunburstNode): number =>
+      node.children?.length
+        ? 1 +
+          node.children.reduce((max, child) => Math.max(max, depth(child)), 0)
+        : 0
+    const maxDepth = Math.max(1, depth(data))
     const layerThickness = (baseRadius - centerRadius) / maxDepth
 
     // Recursive fn to flatmap tree
@@ -173,7 +167,7 @@ export function SunburstChart({
           innerRadius: innerR,
           outerRadius: outerR,
           color,
-          level: level + 1,
+          path: childPath,
           node: child,
         })
 
@@ -185,35 +179,14 @@ export function SunburstChart({
       })
     }
 
-    traverse(
-      activeNode,
-      0,
-      Math.PI * 2,
-      0,
-      zoomPath.slice(1).map(node => node.name)
-    )
+    traverse(data, 0, Math.PI * 2, 0, path)
     return list
   })()
-
-  const handleSliceClick = (slice: Slice) => {
-    // Only drill down if it has children
-    if (slice.node.children && slice.node.children.length > 0) {
-      setZoomPath([...zoomPath, slice.node])
-    }
-  }
-
-  const handleCenterClick = () => {
-    if (zoomPath.length > 1) {
-      setZoomPath(zoomPath.slice(0, -1)) // go up
-    }
-  }
 
   // Draw SVG
   const cx = width / 2
   const cy = height / 2
   const innerCircleRadius = (Math.min(width, height) / 2) * INNER_RADIUS_RATIO
-
-  const isZoomed = zoomPath.length > 1
 
   return (
     <div
@@ -239,7 +212,7 @@ export function SunburstChart({
                 ? 'fill-panel cursor-pointer transition-colors hover:fill-panel-hover'
                 : 'fill-panel'
             }
-            onClick={handleCenterClick}
+            onClick={() => onSelect(path.slice(0, -1))}
           />
           {isZoomed ? (
             <text
@@ -285,17 +258,16 @@ export function SunburstChart({
                     stroke="var(--panel)"
                     strokeWidth={1.5}
                     className="hover:opacity-80 transition-opacity cursor-pointer duration-200"
-                    onClick={() => handleSliceClick(slice)}
+                    aria-label={slice.path.join(' / ')}
+                    onClick={() => onSelect(slice.path)}
                   />
                 </TooltipTrigger>
                 <TooltipContent className="bg-panel border-divider-strong text-foreground p-2 shadow-xl z-50">
                   <div className="text-sm font-medium">{slice.name}</div>
                   <div className="text-xs text-muted-foreground mt-0.5">
                     {metric === 'duration'
-                      ? t('analysis.descriptiveStats.sunburst.duration', {
-                          sec: (slice.value / fps).toFixed(2),
-                          frames: slice.value,
-                          defaultValue: `Duration: ${(slice.value / fps).toFixed(2)}s (${slice.value} frames)`,
+                      ? t('analysis.descriptiveStats.seconds', {
+                          value: slice.value.toFixed(2),
                         })
                       : t('analysis.descriptiveStats.sunburst.count', {
                           value: slice.value,

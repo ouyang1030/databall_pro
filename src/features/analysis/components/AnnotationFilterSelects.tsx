@@ -1,8 +1,3 @@
-/**
- * Shared annotation filter UI (Category -> Subcategory -> Label dropdowns).
- *
- * Used by PhysicalMetricsDialog and PlayerHeatmapDialog.
- */
 import { useTranslation } from 'react-i18next'
 import { Label } from '@/components/ui/label'
 import {
@@ -13,19 +8,6 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import type { AnnotationTimeFilter } from '../hooks/useAnnotationTimeFilter'
-
-type FilterProps = Pick<
-  AnnotationTimeFilter,
-  | 'categoryFilter'
-  | 'subcategoryFilter'
-  | 'labelFilter'
-  | 'setCategoryFilter'
-  | 'setSubcategoryFilter'
-  | 'setLabelFilter'
-  | 'categories'
-  | 'subcategories'
-  | 'labels'
->
 
 interface FilterSelectProps {
   label: string
@@ -49,7 +31,7 @@ function FilterSelect({
     <div className="min-w-0 space-y-1">
       <Label className="text-xs text-foreground-subtle">{label}</Label>
       <Select value={value} onValueChange={onValueChange} disabled={disabled}>
-        <SelectTrigger className="h-8 text-xs">
+        <SelectTrigger aria-label={label} className="h-8 text-xs">
           <SelectValue />
         </SelectTrigger>
         <SelectContent className="bg-panel border-border text-foreground">
@@ -66,6 +48,11 @@ function FilterSelect({
 }
 
 export function AnnotationFilterSelects({
+  fifa,
+  unresolvedCodes,
+  assignments,
+  sideInUse,
+  assignSide,
   categoryFilter,
   subcategoryFilter,
   labelFilter,
@@ -75,7 +62,7 @@ export function AnnotationFilterSelects({
   categories,
   subcategories,
   labels,
-}: FilterProps) {
+}: AnnotationTimeFilter) {
   const { t } = useTranslation()
   const allLabel = t('analysis.filter.all')
 
@@ -104,14 +91,44 @@ export function AnnotationFilterSelects({
         allLabel={allLabel}
         disabled={categoryFilter === 'all'}
       />
-      <FilterSelect
-        label={t('analysis.filter.label')}
-        value={labelFilter}
-        onValueChange={setLabelFilter}
-        options={labels}
-        allLabel={allLabel}
-        disabled={subcategoryFilter === 'all'}
-      />
+      {fifa ? (
+        categoryFilter !== 'all' &&
+        unresolvedCodes.map(code => (
+          <div key={code} className="min-w-0 space-y-1">
+            <Label className="text-xs text-foreground-subtle">{code}</Label>
+            <Select
+              value={assignments.get(code) ?? 'unknown'}
+              onValueChange={v =>
+                assignSide(code, v === 'home' || v === 'away' ? v : null)
+              }
+            >
+              <SelectTrigger aria-label={code} className="h-8 text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="unknown">
+                  {t('analysis.metrics.unknownTeam')}
+                </SelectItem>
+                <SelectItem value="home" disabled={sideInUse(code, 'home')}>
+                  {t('codeWindow.fifa.home')}
+                </SelectItem>
+                <SelectItem value="away" disabled={sideInUse(code, 'away')}>
+                  {t('codeWindow.fifa.away')}
+                </SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+        ))
+      ) : (
+        <FilterSelect
+          label={t('analysis.filter.label')}
+          value={labelFilter}
+          onValueChange={setLabelFilter}
+          options={labels}
+          allLabel={allLabel}
+          disabled={subcategoryFilter === 'all'}
+        />
+      )}
     </>
   )
 }

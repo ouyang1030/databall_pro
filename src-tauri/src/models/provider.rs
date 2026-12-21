@@ -319,8 +319,12 @@ pub struct ProviderAnalysisEvent {
     pub event_type: String,
     pub frame_id: Option<i64>,
     pub timestamp: f64,
-    pub x: f64,
-    pub y: f64,
+    pub period_id: i32,
+    pub subtype: Option<String>,
+    pub receiver_id: Option<String>,
+    pub outcome: Option<bool>,
+    pub x: Option<f64>,
+    pub y: Option<f64>,
     pub team_id: Option<String>,
     pub team_side: Option<String>,
     pub player_id: Option<String>,
@@ -332,6 +336,8 @@ pub struct ProviderAnalysisData {
     pub teams: Vec<ProviderAnalysisTeam>,
     pub players: Vec<ProviderAnalysisPlayer>,
     pub events: Vec<ProviderAnalysisEvent>,
+    // Playing period number and first observed data time in seconds.
+    pub period_starts: Vec<(i32, f64)>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]

@@ -1,6 +1,42 @@
 import { expect, test, describe } from 'vitest'
-import { buildSunburstData, buildSankeyData } from '../stats'
+import { buildSunburstData, buildSankeyData, transitions } from '../stats'
+import { statSources } from '../statSources'
 import type { Annotation } from '@/lib/bindings'
+
+function rows(annotations: Annotation[], fps = 1) {
+  return statSources({
+    annotations: annotations.map(a => ({
+      ...a,
+      qualifiers: a.qualifiers ?? [],
+    })),
+    analysis: null,
+    index: { fps, ptsMs: [], count: 0 },
+    syncOffset: 0,
+    driftRate: 1,
+    success: 'Yes',
+    failure: 'No',
+  })[0]!.rows
+}
+function histogram(
+  annotations: Annotation[],
+  metric: 'frequency' | 'duration'
+) {
+  return buildSunburstData(
+    rows(annotations),
+    ['category', 'subcategory', 'label'],
+    metric,
+    'Uncategorized'
+  )
+}
+function graph(
+  annotations: Annotation[],
+  gap: number,
+  fps: number,
+  level: string,
+  merge: boolean
+) {
+  return buildSankeyData(transitions(rows(annotations, fps), level, gap, merge))
+}
 
 describe('stats.ts - buildSunburstData', () => {
   const getMockAnnotation = (
@@ -34,9 +70,9 @@ describe('stats.ts - buildSunburstData', () => {
       getMockAnnotation('Def', null, 'Tackle', 600, 700),
     ]
 
-    const root = buildSunburstData(annotations, 'frequency')
+    const root = histogram(annotations, 'frequency')
 
-    expect(root.name).toBe('Total')
+    expect(root.children).toHaveLength(2)
     expect(root.value).toBe(4)
 
     const attNode = root.children!.find(c => c.name === 'Att')!
@@ -58,11 +94,11 @@ describe('stats.ts - buildSunburstData', () => {
     const annotations = [
       getMockAnnotation('Att', 'Pass', 'Short', 0, 10), // duration: 10
       getMockAnnotation('Att', 'Pass', 'Short', 200, 220), // duration: 20
-      getMockAnnotation('Def', null, 'Tackle', 600, null), // duration: 1 (fallback)
+      getMockAnnotation('Def', null, 'Tackle', 600, null), // point without duration
     ]
 
-    const root = buildSunburstData(annotations, 'duration')
-    expect(root.value).toBe(10 + 20 + 1)
+    const root = histogram(annotations, 'duration')
+    expect(root.value).toBe(10 + 20)
 
     const attNode = root.children!.find(c => c.name === 'Att')!
     expect(attNode.value).toBe(30)
@@ -100,7 +136,7 @@ describe('stats.ts - buildSankeyData', () => {
       getMockAnnotation('In Possession', 'Build Up', 'C', 300, 400),
     ]
 
-    const data = buildSankeyData(annotations, 5, 50, 'category', false)
+    const data = graph(annotations, 5, 50, 'category', false)
     expect(data.nodes.map(n => n.name)).toContain('In Possession (From)')
     expect(data.nodes.map(n => n.name)).toContain('Defensive Transition (To)')
 
@@ -121,7 +157,7 @@ describe('stats.ts - buildSankeyData', () => {
       getMockAnnotation('B', null, 'L', 15000, 15100), // Huge gap
     ]
 
-    const data = buildSankeyData(annotations, 10, 25, 'category', false)
+    const data = graph(annotations, 10, 25, 'category', false)
     expect(data.links).toHaveLength(0)
   })
 
@@ -132,10 +168,10 @@ describe('stats.ts - buildSankeyData', () => {
       getMockAnnotation('B', null, 'L', 300, 400),
     ]
 
-    const dataNoMerge = buildSankeyData(annotations, 10, 25, 'category', false)
+    const dataNoMerge = graph(annotations, 10, 25, 'category', false)
     expect(dataNoMerge.links.reduce((acc, l) => acc + l.value, 0)).toBe(2)
 
-    const dataMerge = buildSankeyData(annotations, 10, 25, 'category', true)
+    const dataMerge = graph(annotations, 10, 25, 'category', true)
     expect(dataMerge.links.reduce((acc, l) => acc + l.value, 0)).toBe(1)
 
     const link1 = dataMerge.links[0]
@@ -160,7 +196,7 @@ describe('Free-text grouping keys', () => {
     }) as Annotation
 
   test('keeps categories separate when their paths contain pipes', () => {
-    const result = buildSunburstData(
+    const result = histogram(
       [annotation('A|B', 'C', 0), annotation('A', 'B|C', 10)],
       'frequency'
     )
@@ -178,7 +214,7 @@ describe('Free-text grouping keys', () => {
   })
 
   test('keeps delimiter-like names intact in transitions', () => {
-    const result = buildSankeyData(
+    const result = graph(
       [annotation('A|->|B', '', 0), annotation('C', '', 10)],
       1,
       25,

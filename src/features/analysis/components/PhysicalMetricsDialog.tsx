@@ -42,6 +42,7 @@ import {
   ArrowUpDown,
   Loader2,
 } from 'lucide-react'
+import { FIFA_TEAM_COLORS } from '@/features/annotation/utils/fifaRows'
 import { useAnnotationTimeFilter } from '../hooks/useAnnotationTimeFilter'
 import { AnnotationFilterSelects } from './AnnotationFilterSelects'
 import { providerPlayerLabel, providerTeamLabel } from '../utils/providerLabels'
@@ -71,8 +72,7 @@ interface SortState {
 }
 
 const TEAM_COLORS = {
-  home: '#3B82F6',
-  away: '#EF4444',
+  ...FIFA_TEAM_COLORS,
   unknown: '#71717A',
 } as const
 
@@ -160,8 +160,14 @@ export function PhysicalMetricsDialog({
   const annotationFilter = useAnnotationTimeFilter()
   const { computeTimeRanges, resetFilters } = annotationFilter
 
-  const homeTeam = metrics.find(m => m.side === 'home')?.teamId
-  const awayTeam = metrics.find(m => m.side === 'away')?.teamId
+  const filterPhases =
+    annotationFilter.fifa && annotationFilter.categoryFilter !== 'all'
+  const homeTeam =
+    providerAnalysis?.teams.find(t => t.side.toLowerCase() === 'home')
+      ?.teamId ?? metrics.find(m => m.side === 'home')?.teamId
+  const awayTeam =
+    providerAnalysis?.teams.find(t => t.side.toLowerCase() === 'away')
+      ?.teamId ?? metrics.find(m => m.side === 'away')?.teamId
   const homeTeamName = homeTeam
     ? providerTeamLabel(providerAnalysis, homeTeam)
     : t('analysis.heatmap.homePlayer')
@@ -180,22 +186,32 @@ export function PhysicalMetricsDialog({
       setMetrics([])
       setTimeline([])
       try {
-        // Hook returns seconds; Rust command expects milliseconds
-        const rangesSec = computeTimeRanges()
-        const timeRanges =
-          rangesSec?.map(
-            ([s, e]) => [s * 1000, e * 1000] as [number, number]
-          ) ?? null
-        const [metricsResult, timelineResult] = await Promise.all([
-          commands.computePhysicalMetrics(currentProject.id, timeRanges),
+        // Rust takes milliseconds and returns all players for each query.
+        const loadMetrics = async (side: 'home' | 'away' | null) => {
+          const ranges = computeTimeRanges(side)
+          if (ranges?.length === 0) return []
+          const result = await commands.computePhysicalMetrics(
+            currentProject.id,
+            ranges?.map(([start, end]) => [start * 1000, end * 1000]) ?? null
+          )
+          if (result.status === 'error') throw new Error(result.error.message)
+          return side ? result.data.filter(m => m.side === side) : result.data
+        }
+        if (filterPhases) {
+          // The minute timeline is full-match only. Show the scoped zone chart.
+          const [home, away] = await Promise.all([
+            loadMetrics('home'),
+            loadMetrics('away'),
+          ])
+          if (!cancelled) setMetrics([...home, ...away])
+          return
+        }
+        const [players, timelineResult] = await Promise.all([
+          loadMetrics(null),
           commands.computeTeamDistanceTimeline(currentProject.id),
         ])
         if (cancelled) return
-        if (metricsResult.status === 'ok') {
-          setMetrics(metricsResult.data)
-        } else {
-          setError(metricsResult.error.message)
-        }
+        setMetrics(players)
         if (timelineResult.status === 'ok') {
           setTimeline(timelineResult.data)
         } else {
@@ -212,7 +228,7 @@ export function PhysicalMetricsDialog({
     return () => {
       cancelled = true
     }
-  }, [open, currentProject, hasData, computeTimeRanges])
+  }, [open, currentProject, hasData, computeTimeRanges, filterPhases])
 
   // Reset filters when dialog closes
   useEffect(() => {
@@ -452,6 +468,7 @@ export function PhysicalMetricsDialog({
             {!isLoading &&
               !error &&
               teamFilter === 'all' &&
+              !filterPhases &&
               timeline.length > 0 && (
                 <div className="bg-panel/50 p-3 rounded-lg border border-border">
                   <div className="text-xs text-muted-foreground mb-2 font-medium">
@@ -519,7 +536,7 @@ export function PhysicalMetricsDialog({
             {/* ===== HOME/AWAY: Stacked bar chart (distance by speed zone) ===== */}
             {!isLoading &&
               !error &&
-              teamFilter !== 'all' &&
+              (teamFilter !== 'all' || filterPhases) &&
               filteredMetrics.length > 0 && (
                 <div className="bg-panel/50 p-3 rounded-lg border border-border">
                   <div className="text-xs text-muted-foreground mb-2 font-medium">
@@ -686,7 +703,7 @@ export function PhysicalMetricsDialog({
             {!isLoading &&
               !error &&
               filteredMetrics.length === 0 &&
-              metrics.length > 0 && (
+              (filterPhases || metrics.length > 0) && (
                 <div className="text-foreground-subtle text-center py-4 text-sm">
                   {t('analysis.metrics.noMatch')}
                 </div>

@@ -763,6 +763,9 @@ fn reconciled_period_bounds_keep_unsynchronized_events_in_the_analysis_read() {
     unsynchronized.period_id = 2;
     unsynchronized.period_time_ms = 200;
     unsynchronized.frame_id = None;
+    unsynchronized.start_x = None;
+    unsynchronized.receiver_id = Some("target".into());
+    unsynchronized.subtype = Some("cross".into());
     db.insert_provider_events("project", "dataset", &[], &[unsynchronized])
         .unwrap();
     db.activate_provider_dataset(
@@ -781,6 +784,13 @@ fn reconciled_period_bounds_keep_unsynchronized_events_in_the_analysis_read() {
         .unwrap()
         .expect("active dataset");
     assert_eq!(analysis.events.len(), 1);
+    let row = &analysis.events[0];
+    assert_eq!((row.x, row.y), (None, None));
+    assert_eq!(row.period_id, 2);
+    assert_eq!(row.outcome, Some(true));
+    assert_eq!(row.receiver_id.as_deref(), Some("target"));
+    assert_eq!(row.subtype.as_deref(), Some("cross"));
+    assert!(analysis.period_starts.contains(&(2, 0.0)));
     // Period 2 starts at canonical frame 2, whose timestamp is 0 ms, so an
     // event 200 ms into the period lands at 0.2 s.
     assert!((analysis.events[0].timestamp - 0.2).abs() < 1e-9);
@@ -1456,8 +1466,8 @@ fn pitch_reads_standard_projection_without_mutating_physical_provider_rows() {
     assert_eq!(analysis.events[0].player_id.as_deref(), Some("centre"));
     assert_eq!(analysis.events[0].frame_id, None);
     assert!((analysis.events[0].timestamp - 0.12).abs() < 1e-9);
-    assert!((analysis.events[0].x - 52.5).abs() < 1e-9);
-    assert!((analysis.events[0].y - 34.0).abs() < 1e-9);
+    assert!((analysis.events[0].x.unwrap() - 52.5).abs() < 1e-9);
+    assert!((analysis.events[0].y.unwrap() - 34.0).abs() < 1e-9);
 
     db.with_conn(|conn| {
         let stored: (String, f64, f64) = conn

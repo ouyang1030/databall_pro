@@ -8,7 +8,7 @@
  *  - Fixed-DPI canvas for crisp PNG export (right-click → copy / save)
  *  - Direction arrow indicating attack direction
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   Dialog,
@@ -40,6 +40,8 @@ import { computeKDE } from '../utils/kde'
 import { toast } from 'sonner'
 import { logger } from '@/lib/logger'
 import { useProjectStore } from '@/shared/stores/projectStore'
+import { FIFA_TEAM_COLORS } from '@/features/annotation/utils/fifaRows'
+import { inTimeRanges } from '../utils/analysisRanges'
 import { useAnnotationTimeFilter } from '../hooks/useAnnotationTimeFilter'
 import { AnnotationFilterSelects } from './AnnotationFilterSelects'
 import { Image } from '@tauri-apps/api/image'
@@ -187,25 +189,17 @@ export function PlayerHeatmapDialog({
     () => [...new Set(playerList.map(p => p.teamId))].sort(),
     [playerList]
   )
-  const teamSide = useCallback(
-    (teamId: string): TeamSide | null =>
-      playerList.find(p => p.teamId === teamId)?.side ?? null,
-    [playerList]
-  )
+  const side =
+    playerList.find(p => `${p.teamId}__${p.playerId}` === selectedPlayer)
+      ?.side ?? null
 
   // ── Collect player points ─────────────────────────────────────────────────
 
   const playerPoints = (() => {
     if (selectedPlayer === 'none') return [] as { x: number; y: number }[]
-    const timeRanges = computeTimeRanges()
+    const timeRanges = computeTimeRanges(side)
     return playerTrack
-      .filter(
-        point =>
-          !timeRanges ||
-          timeRanges.some(
-            ([start, end]) => point.timestamp >= start && point.timestamp <= end
-          )
-      )
+      .filter(point => inTimeRanges(timeRanges, point.timestamp))
       .map(point => ({ x: point.x, y: point.y }))
   })()
 
@@ -311,8 +305,6 @@ export function PlayerHeatmapDialog({
       // ── Draw KDE heatmap ─────────────────────────────────────────────────────
 
       if (selectedPlayer !== 'none' && playerPoints.length > 0) {
-        const teamId = selectedPlayer.split('__')[0] ?? ''
-        const side = teamSide(teamId)
         const kde = computeKDE(
           playerPoints,
           PITCH_W,
@@ -442,7 +434,7 @@ export function PlayerHeatmapDialog({
       }
     }) // end requestAnimationFrame
     return () => cancelAnimationFrame(raf)
-  }, [open, selectedPlayer, playerPoints, renderBandwidth, teamSide, t])
+  }, [open, selectedPlayer, playerPoints, renderBandwidth, side, t])
 
   // ── Export helpers ─────────────────────────────────────────────────────────
 
@@ -593,12 +585,9 @@ export function PlayerHeatmapDialog({
                                 <span
                                   className="w-2 h-2 rounded-full"
                                   style={{
-                                    background:
-                                      p.side === 'home'
-                                        ? '#EF4444'
-                                        : p.side === 'away'
-                                          ? '#3B82F6'
-                                          : '#71717A',
+                                    background: p.side
+                                      ? FIFA_TEAM_COLORS[p.side]
+                                      : '#71717A',
                                   }}
                                 />
                                 {p.displayName}

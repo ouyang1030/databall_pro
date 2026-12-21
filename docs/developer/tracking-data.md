@@ -495,8 +495,8 @@ reception, recovery, and clearance.
 For native provider datasets, the manual Data Export dialog exposes Event Data
 in both CSV and JSON alongside Fused Data and Annotations Only. The dialog
 gates Event Data on the dataset actually carrying canonical events
-(`providerAnalysis.events`), so a CSV import — an active provider dataset with
-no events — is offered only Fused Data and Annotations Only. Standalone provider
+(`providerAnalysis.events`), so a CSV import without inline events is offered
+only Fused Data and Annotations Only. Standalone provider
 tracking remains automatically materialized as `tracking_data.csv` instead of
 appearing as a fourth manual format. Both provider serializers consume the same
 projection: CSV nulls are empty cells, while JSON nulls and numbers retain
@@ -907,6 +907,67 @@ coexist on the same Konva layer:
 - Net order, bottom to top: every-frame overlays (Formation / Voronoi / Convex
   Hulls / Team Dimensions / Area Text) $\rightarrow$ create-once overlays (Player
   Trails, Marking) $\rightarrow$ Players and Ball (topmost).
+
+## Phase filters in the analysis dialogs
+
+Event Distribution, Physical Metrics and Player Heatmap share
+`useAnnotationTimeFilter`. When the project contains imported FIFA phase
+annotations, the hook uses the two possession categories and their ten
+phases from `fifaRows.ts`. Changing Code Window templates leaves these
+options intact. Without imported phases, only tag buttons with nonblank
+values supply options. Radix reserves an empty select value for clearing.
+
+`analysisRanges.ts` converts completed clips to tracking seconds using
+`presentationTimeOfFrame(index, frame) * driftRate + syncOffset`. It merges
+overlaps separately for each side, so a player in two simultaneous phases
+contributes each sample only once. The dialogs use the event's or player's
+own side even when showing both teams. An unresolved team code can be
+assigned in the dialog. With a phase selected, an unknown side has no
+matching intervals. With no filter, `null` ranges include the entire match.
+
+## Descriptive Statistics
+
+The analysis read includes timed canonical events even when they have no
+position. Event Distribution skips those rows. Descriptive Statistics uses
+their type, subtype, outcome and player identities when available. It keeps
+these events separate from imported FIFA phases, player actions, timeline
+events and custom annotations. Each source supplies its own dimensions from
+populated fields. Multiple values in one qualifier group form a single
+combination so that one record contributes only once to a sunburst level.
+
+`statSources.ts` builds one set of rows per source. The dialog filters the
+selected source by team and time independently of the timeline filters.
+The media clock for events is `(timestamp - syncOffset) / driftRate`.
+Annotations already refer to video frames. The analysis query returns
+`periodStarts` as ordered pairs of period ID and first observed tracking
+time in seconds for periods 1–5. Events carry their own period ID. For an
+annotation the dialog finds the latest period start at or before its
+converted start time. The last 15-minute bucket of each half includes
+stoppage time. Without multiple periods the dialog uses a continuous clock
+split at 45 minutes.
+
+Sankey transitions use consecutive records within each team, period and
+coder. The gap runs from the preceding end to the next start. Overlapping
+or simultaneous records do not form a link. The share of a link uses all
+outgoing transitions at its origin, including those outside the displayed
+top results.
+
+### Video review and timeline jumps
+
+`buildSunburstData` retains each record at every node on its selected path.
+`transitions` retains one interval per occurrence, from the preceding
+action's start to the next action's end. Both charts pass those moments to
+`StatsReview`. The preview adds three seconds of context at point endpoints
+and clips the range to the video. Continuous playback skips unavailable
+ranges and stops after the last clip.
+
+Starting a preview pauses the main player. Changing the selection stops the
+old preview. **Go to timeline** ends the matrix playlist, requests a pause
+and seeks to the selected moment's original start frame. For timed events,
+`frameOfTime` resolves the unpadded media time using the frame index or the
+video rate while the index loads. The dialog closes after requesting the
+seek. See [Qualifier matrix window](./code-window.md#qualifier-matrix-window)
+for the separate playlist that drives the main player.
 
 ## Event Attribution (Event Distribution)
 

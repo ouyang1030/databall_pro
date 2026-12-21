@@ -467,8 +467,10 @@ mocked IPC. No new persistent state or backend command is needed.
 
 ### Timeline overlap indicators
 
-`detectAnnotationOverlaps` sweeps saved frame boundaries across all project
-annotations, regardless of presentation row. Equal-frame events are aggregated
+`TimelinePanel` passes the project's saved annotations through the FIFA row
+and qualifier filters before calling `detectAnnotationOverlaps`. A selected
+or pending clip kept visible despite the qualifier filter is excluded from
+the count. The sweep spans all matching rows. Equal-frame events are aggregated
 before counting, so boundary contact is not an overlap. Null-ended and
 non-positive ranges are excluded. Continuous overlap regions are merged without
 enumerating annotation pairs (`O(n log n)`); participant details are computed

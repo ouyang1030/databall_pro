@@ -328,6 +328,7 @@ describe('TimelinePanel', () => {
             jersey: 10,
           },
         ],
+        periodStarts: [],
         events: [],
       },
     })

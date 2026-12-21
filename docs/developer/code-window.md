@@ -131,12 +131,16 @@ snapshots and sends requests (see
 
 ### Descriptive statistics colors
 
-The Sunburst chart resolves colors from real Tag buttons by the full
-Category/Subcategory/Label path. Each parent ring uses the first matching Tag
-in layout order; a label ring uses its exact Tag color. Missing paths inherit
-the nearest parent color, or a stable category color when no Tag is configured.
-Text buttons do not participate in Sunburst colors. The Transition Sankey keeps
-its own name-based color mapping and link coloring.
+For custom annotations the Sunburst chart looks up the selected path in
+the Code Window's Category/Subcategory/Label hierarchy. The first matching
+Tag in layout order supplies each color. Missing paths inherit the nearest
+parent color or a stable color derived from the first level. Text and
+qualifier buttons do not supply colors.
+
+Imported sources use value names independently of the active layout.
+Resolved team sectors use red for home and blue for away. Sankey links use
+the origin's color. See [Descriptive Statistics](./tracking-data.md#descriptive-statistics)
+for the source and video selection rules.
 
 ## Architecture
 
@@ -412,7 +416,8 @@ is selected; an ineligible selected label leaves the action disabled with a
 reason. The overlap toggle is a sibling rendered immediately after it, before
 the zoom controls, and is hidden while the project has no annotations.
 
-Overlap detection reads committed annotations across all rows. Retagging changes
+Overlap detection reads committed annotations passing the FIFA and qualifier
+filters across all rows. Retagging changes
 the participant paths and row reveal targets after saving, but cannot create or
 remove a temporal overlap because it preserves frame boundaries. Its participant
 list must honor the same selection lock as clicking a timeline clip. See

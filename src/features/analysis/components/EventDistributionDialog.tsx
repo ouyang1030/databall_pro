@@ -17,6 +17,8 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { useTrackingStore } from '@/shared/stores/trackingStore'
+import { FIFA_TEAM_COLORS } from '@/features/annotation/utils/fifaRows'
+import { inTimeRanges } from '../utils/analysisRanges'
 import { useAnnotationTimeFilter } from '../hooks/useAnnotationTimeFilter'
 import { AnnotationFilterSelects } from './AnnotationFilterSelects'
 import type { ProviderAnalysisData } from '@/shared/types'
@@ -32,8 +34,8 @@ interface EventDistributionDialogProps {
 type EventType = 'pass' | 'shot' | 'dribble' | 'tackle'
 
 const EVENT_COLORS: Record<EventType, string> = {
-  pass: '#3B82F6', // Blue 500
-  shot: '#EF4444', // Red 500
+  pass: '#C084FC', // Purple 400
+  shot: '#F97316', // Orange 500
   dribble: '#EAB308', // Yellow 500
   tackle: '#22C55E', // Green 500
 }
@@ -45,9 +47,7 @@ interface ParsedEvent {
   type: EventType
   x: number
   y: number
-  teamId: string
-  rawTeamId?: string
-  teamSide?: string
+  side: TeamSide | null
   teamName: string
   playerId?: string
   playerName?: string
@@ -84,10 +84,10 @@ function formatTimecode(seconds: number): string {
  * report every event as the away team's and zero for home.
  */
 function eventSide(
-  e: ParsedEvent,
+  e: ProviderAnalysisData['events'][number],
   analysis: ProviderAnalysisData | null
 ): TeamSide | null {
-  for (const candidate of [e.teamSide, e.rawTeamId]) {
+  for (const candidate of [e.teamSide, e.teamId]) {
     if (!candidate) continue
     const roster = analysis?.teams.find(
       team =>
@@ -132,37 +132,15 @@ export function EventDistributionDialog({
     y: number
   } | null>(null)
 
-  // Derive unique team IDs from the dataset roster rather than resident frames.
-  const teamIds = useMemo(
-    () => [...new Set(trackedPlayers.map(player => player.teamId))].sort(),
-    [trackedPlayers]
-  )
-
-  // Only used to label the two filter options; classification goes through
-  // `eventSide`, which reads each event's own team. The side comes resolved
-  // from the roster, so a dataset that never attributed one falls back to
-  // ordering rather than to guessing from the id.
-  const teamIdForSide = useMemo(() => {
-    const bySide = new Map<TeamSide, string>()
-    for (const player of trackedPlayers) {
-      if (player.side && !bySide.has(player.side)) {
-        bySide.set(player.side, player.teamId)
-      }
-    }
-    return bySide
-  }, [trackedPlayers])
-
-  const homeTeam = useMemo(
-    () => teamIdForSide.get('home') ?? teamIds[0] ?? 'Home',
-    [teamIdForSide, teamIds]
-  )
-
-  const awayTeam = useMemo(
-    () => teamIdForSide.get('away') ?? teamIds[1] ?? 'Away',
-    [teamIdForSide, teamIds]
-  )
-  const homeTeamName = providerTeamLabel(providerAnalysis, homeTeam)
-  const awayTeamName = providerTeamLabel(providerAnalysis, awayTeam)
+  const teamName = (side: TeamSide) => {
+    const teamId = trackedPlayers.find(player => player.side === side)?.teamId
+    return providerTeamLabel(
+      providerAnalysis,
+      teamId ?? (side === 'home' ? 'Home' : 'Away')
+    )
+  }
+  const homeTeamName = teamName('home')
+  const awayTeamName = teamName('away')
 
   // Reset filters and local state when dialog closes
   useEffect(() => {
@@ -180,25 +158,15 @@ export function EventDistributionDialog({
     }
   }, [open, resetFilters])
 
-  // Canonical provider events within scope. CSV import produces no canonical
-  // events, so its dataset yields an empty plot rather than a guessed one.
+  // Descriptive statistics also receives events without a pitch location.
   const events = useMemo(() => {
     if (!hasData || !providerAnalysis) return []
-    const timeRanges = computeTimeRanges()
 
     return providerAnalysis.events.flatMap(event => {
       const type = displayedEventType(event.eventType)
-      if (!type) return []
-      if (
-        timeRanges &&
-        !timeRanges.some(
-          ([start, end]) => event.timestamp >= start && event.timestamp <= end
-        )
-      ) {
-        return []
-      }
-      const rawTeamId = event.teamId ?? undefined
-      const teamSide = event.teamSide ?? undefined
+      if (!type || event.x === null || event.y === null) return []
+      const side = eventSide(event, providerAnalysis)
+      if (!inTimeRanges(computeTimeRanges(side), event.timestamp)) return []
       const teamId = event.teamSide ?? event.teamId ?? 'Unknown'
       return [
         {
@@ -208,9 +176,7 @@ export function EventDistributionDialog({
           type,
           x: event.x,
           y: event.y,
-          teamId,
-          rawTeamId,
-          teamSide,
+          side,
           teamName: providerTeamLabel(providerAnalysis, teamId),
           playerId: event.playerId ?? undefined,
           playerName: event.playerId
@@ -223,8 +189,8 @@ export function EventDistributionDialog({
 
   const filteredEvents = useMemo(() => {
     if (teamFilter === 'all') return events
-    return events.filter(e => eventSide(e, providerAnalysis) === teamFilter)
-  }, [events, teamFilter, providerAnalysis])
+    return events.filter(e => e.side === teamFilter)
+  }, [events, teamFilter])
 
   // Calculate event frequencies
   const counts = useMemo(() => {
@@ -323,8 +289,24 @@ export function EventDistributionDialog({
                     <SelectItem value="all">
                       {t('analysis.eventDistribution.allTeams', 'All Teams')}
                     </SelectItem>
-                    <SelectItem value="home">{homeTeamName}</SelectItem>
-                    <SelectItem value="away">{awayTeamName}</SelectItem>
+                    <SelectItem value="home">
+                      <span className="flex items-center gap-1.5">
+                        <span
+                          className="w-2 h-2 rounded-full"
+                          style={{ background: FIFA_TEAM_COLORS.home }}
+                        />
+                        {homeTeamName}
+                      </span>
+                    </SelectItem>
+                    <SelectItem value="away">
+                      <span className="flex items-center gap-1.5">
+                        <span
+                          className="w-2 h-2 rounded-full"
+                          style={{ background: FIFA_TEAM_COLORS.away }}
+                        />
+                        {awayTeamName}
+                      </span>
+                    </SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -500,8 +482,6 @@ export function EventDistributionDialog({
                         cy={-e.y} // Invert Y coordinate
                         r={isHovered ? 1.6 : 0.95}
                         fill={EVENT_COLORS[e.type]}
-                        stroke="#ffffff"
-                        strokeWidth={isHovered ? 0.35 : 0.15}
                         className="transition-all duration-150 cursor-pointer"
                         onMouseEnter={evt => handleMouseEnter(e, evt)}
                         onMouseLeave={handleMouseLeave}

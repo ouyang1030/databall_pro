@@ -1,6 +1,6 @@
 ---
 title: 'Die Zeitleiste'
-description: 'Zeilen gruppieren, FIFA-Zeilen filtern, Tags ändern, Bildgrenzen am Playhead einrasten und überlappende Labels in allen Zeilen prüfen.'
+description: 'FIFA-Zeilen und Zusatzmerkmale filtern, Clips aus der Matrix oder einem Diagramm abspielen, Tags ändern und Überlappungen prüfen.'
 ---
 
 ## Funktionen der Zeitleiste
@@ -45,8 +45,8 @@ Enthält das Projekt eine importierte
   Tracking-Daten, oder **Beide Teams**. Eine Zeile ohne Teamkürzel, etwa ein
   Anstoß, erscheint bei beiden Teams.
 
-Jedes Projekt merkt sich die Wahl. Deine eigenen Annotationen erscheinen immer,
-nach Kategorie, in Zeilen vor denen der FIFA. Die Phasen der FIFA haben je eine
+Jedes Projekt merkt sich die Wahl. Der FIFA-Filter lässt deine eigenen
+Annotationen in den Kategoriezeilen über den FIFA-Zeilen stehen. Die Phasen der FIFA haben je eine
 Zeile in der Reihenfolge der FIFA: zuerst die fünf mit Ball (BUILD UP,
 PROGRESSION, FINAL THIRD, COUNTER ATTACK, ATTACKING TRANSITION), dann die fünf
 ohne Ball (PRESS, BLOCK, COUNTER PRESS, DEFENSIVE TRANSITION, RECOVERY). Werden
@@ -62,6 +62,61 @@ nächste übergehen, etwa von PROGRESSION zu FINAL THIRD. Außerdem lässt die F
 vor und nach jeder Phase zwei Sekunden Puffer, die der Import entfernt; die
 verbleibenden Überlappungen sind die Kodierung der FIFA und bleiben wie
 geliefert. Die **Überlappungserkennung** findet sie.
+
+## Nach Zusatzmerkmalen filtern
+
+Klicke in der Werkzeugleiste der Zeitleiste auf **Nach Zusatzmerkmalen filtern**.
+Bei FIFA-Zeilen wählst du zuerst die Zeilenart und das Team. Das Menü zeigt
+die Zusatzmerkmale der verbleibenden Annotationen. Suche nach einem Wert oder
+wähle **(Keine)**, um Annotationen ohne Eintrag in dieser Gruppe zu finden.
+
+Wähle zum Beispiel in der Gruppe **Seite** die Werte **Links** und **Rechts**
+und unter **Ergebnis** den Wert **Erfolgreich**. So findest du erfolgreiche
+Aktionen auf beiden Seiten. Innerhalb einer Gruppe genügt ein Treffer.
+Jede ausgewählte Gruppe muss mindestens einen Treffer liefern.
+
+Die Matrix und die Überlappungserkennung berücksichtigen nur passende
+Annotationen. Ein ausgewählter Clip oder eine laufende Aufnahme kann trotz
+des Filters sichtbar bleiben. **Filter zurücksetzen** zeigt wieder alle
+Clips in den aktuellen Zeilen.
+
+## Clips aus der Matrix abspielen
+
+1. Klicke in der Zeitleiste auf **Matrix öffnen** oder wähle **Code → Matrix öffnen**.
+   Die Matrix übernimmt die Zeileneinstellungen und Filter der Zeitleiste.
+2. Lies in einer Zeile ab, wie viele Annotationen das jeweilige Zusatzmerkmal
+   tragen. Ein Clip kann in mehreren Spalten vorkommen. Unter **Gesamt** zählt
+   er in seiner Zeile nur einmal. Unter **Gruppen** blendest du Spalten ein
+   oder aus. Mit **Kopieren** übernimmst du die sichtbare Tabelle in die
+   Zwischenablage, etwa für eine Tabellenkalkulation.
+3. Klicke auf eine Zahl, um die zugehörigen Clips im Hauptfenster in zeitlicher
+   Reihenfolge abzuspielen. Die Zeilensumme spielt die ganze Zeile ab. In
+   beiden Fenstern kannst du über die Wiedergabeliste zum vorherigen oder
+   nächsten Clip wechseln oder die Liste schließen.
+
+Nach dem letzten Clip pausiert das Video. Ist eine Zahl ausgegraut, prüfe, ob
+das Video geladen ist, und schließe eine laufende Tag-Änderung ab.
+
+## Vom Diagramm zur Zeitleiste springen
+
+Öffne **Einstellungen & Werkzeuge → Deskriptive Statistik**. Die Diagramme
+haben eigene Filter. Wähle eine **Datenquelle** und bei Bedarf Team und
+Zeitraum. **Spielereignisse** und **FIFA-Zeitleistenereignisse** können dieselbe
+Aktion beschreiben. Werte die Zahlen deshalb getrennt aus.
+
+- Im **Sunburst-Diagramm** kannst du bis zu drei Ebenen wählen. Stelle zum
+  Beispiel **Ergebnis → Spieler → Ereignistyp** ein. Klicke unter den
+  erfolgreichen Aktionen eines Spielers auf den Sektor für Klärungsaktionen,
+  um genau diese Clips zu sehen.
+- Wähle im **Sankey-Diagramm** unter **Übergang nach** ein Merkmal und klicke
+  auf eine Verbindung. Jeder Clip zeigt einen Übergang von der ersten bis
+  zur zweiten Aktion.
+
+Klicke für die Vorschau auf einen Clip. Mit **Fortlaufend abspielen** läuft die
+Liste der Reihe nach durch. Bei Punktereignissen siehst du bis zu drei Sekunden
+vor und nach dem Ereignis. **Zur Zeitleiste** schließt das Diagramm und hält
+das Hauptvideo beim Ereignis, am Anfang der Annotation oder bei der ersten
+Aktion des Übergangs an. Eine laufende Wiedergabeliste der Matrix endet dabei.
 
 ## Eine Kante am Playhead einrasten lassen
 
@@ -126,7 +181,7 @@ außerhalb dieser Elemente speichert Enter ohne Zusatztasten die Änderung.
 
 **Überlappungserkennung** über das Ebenensymbol zwischen **Tag ändern** und dem
 Zoom einschalten; es erscheint, sobald das Projekt mindestens ein Label enthält. Blaue Balken oben am
-Lineal zeigen überlappende gespeicherte Bereiche in allen Zeilen, auch zwischen
+Lineal zeigen überlappende gespeicherte Bereiche in den gefilterten Zeilen, auch zwischen
 Angriff und Verteidigung. Category/Subcategory ändert nur die Darstellung.
 Sich berührende Endpunkte, Punktannotationen und laufende Aufnahmen zählen nicht.
 Solange die Erkennung aktiv ist, zeigt ein Zähler oben rechts am Symbol die Anzahl

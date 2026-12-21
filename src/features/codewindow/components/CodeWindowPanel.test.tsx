@@ -634,6 +634,7 @@ describe('CodeWindowPanel FIFA templates', () => {
           player('h20', 'Home', 20),
           player('a9', 'Away', 9),
         ],
+        periodStarts: [],
         events: [],
       },
     })

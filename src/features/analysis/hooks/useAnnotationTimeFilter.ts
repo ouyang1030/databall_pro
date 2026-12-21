@@ -1,26 +1,36 @@
-/**
- * Shared hook for annotation-based time range filtering.
- *
- * Used by PhysicalMetricsDialog and PlayerHeatmapDialog to filter analysis
- * by code window button annotations (Category → Subcategory → Label).
- *
- * Returns time ranges in **seconds** (data time, after sync transform).
- */
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
 import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import { useTrackingStore } from '@/shared/stores/trackingStore'
 import { presentationTimeOfFrame } from '@/features/vfx/lib/frameNav'
+import { useProjectStore } from '@/shared/stores/projectStore'
+import type { TeamSide } from '@/lib/bindings'
+import {
+  FIFA_IN_POSSESSION,
+  FIFA_OUT_OF_POSSESSION,
+  FIFA_PHASES_IN_POSSESSION,
+  FIFA_PHASES_OUT_OF_POSSESSION,
+} from '@/features/annotation/utils/fifaRows'
+import {
+  importedPhases,
+  analysisRanges,
+  type TimeRange,
+} from '../utils/analysisRanges'
 
 export interface AnnotationTimeFilter {
+  fifa: boolean
+  unresolvedCodes: string[]
+  assignments: Map<string, TeamSide>
+  sideInUse: (code: string, side: TeamSide) => boolean
+  assignSide: (code: string, side: TeamSide | null) => void
   categoryFilter: string
   subcategoryFilter: string
   labelFilter: string
   setCategoryFilter: (v: string) => void
   setSubcategoryFilter: (v: string) => void
   setLabelFilter: (v: string) => void
-  /** Available category names from the code window buttons */
+  /** Imported FIFA possessions or the current code window's categories */
   categories: string[]
   /** Subcategories for the selected category */
   subcategories: string[]
@@ -30,15 +40,32 @@ export interface AnnotationTimeFilter {
    * Compute time ranges (in seconds, data time) for matching annotations.
    * Returns null if no annotation filter is active (all = "all").
    */
-  computeTimeRanges: () => [number, number][] | null
+  computeTimeRanges: (side?: TeamSide | null) => TimeRange[] | null
   /** Reset all filters to 'all' */
   resetFilters: () => void
 }
 
+// Radix reserves the empty value for clearing a selection. Keep the original
+// spelling of nonblank values for exact matches against stored annotations.
+function filterOptions(values: (string | null)[]): string[] {
+  return [...new Set(values.filter((v): v is string => !!v?.trim()))]
+}
+
 export function useAnnotationTimeFilter(): AnnotationTimeFilter {
   const annotations = useAnnotationStore(state => state.annotations)
-  const buttons = useCodeWindowStore(state => state.layout?.buttons)
+  const projectId = useProjectStore(state => state.currentProject?.id)
+  const analysis = useTrackingStore(state => state.providerAnalysis)
+  // The metrics fetch effect depends on stable ranges across loading updates.
+  const imported = useMemo(
+    () => importedPhases(annotations, projectId, analysis),
+    [annotations, projectId, analysis]
+  )
+  const fifa = imported !== null
+  const buttons = useCodeWindowStore(state =>
+    fifa ? undefined : state.layout?.buttons
+  )
   const frameIndex = usePlaybackStore(state => state.frameIndex)
+  const fps = usePlaybackStore(state => state.fps)
   const syncOffset = useTrackingStore(state => state.syncOffset)
   const driftRate = useTrackingStore(state => state.driftRate)
 
@@ -46,69 +73,89 @@ export function useAnnotationTimeFilter(): AnnotationTimeFilter {
   const [subcategoryFilter, setSubcategoryFilter] = useState<string>('all')
   const [labelFilter, setLabelFilter] = useState<string>('all')
 
-  // Derive filter options from code window buttons
-  const categories = (() => {
-    if (!buttons) return []
-    const unique = new Set(buttons.map(b => b.category))
-    return [...unique]
-  })()
+  const [assignments, setAssignments] = useState(new Map<string, TeamSide>())
+  const sideInUse = (code: string, side: TeamSide) =>
+    [...(imported?.sides ?? []), ...assignments].some(
+      ([other, chosen]) => other !== code && chosen === side
+    )
+  const assignSide = (code: string, side: TeamSide | null) => {
+    const next = new Map(assignments)
+    if (side) next.set(code, side)
+    else next.delete(code)
+    setAssignments(next)
+  }
+
+  // Only tags create annotations. Legacy tags have no buttonType.
+  const tags =
+    buttons?.filter(
+      b => b.buttonType !== 'text' && b.buttonType !== 'qualifier'
+    ) ?? []
+  const categories = fifa
+    ? [FIFA_IN_POSSESSION, FIFA_OUT_OF_POSSESSION]
+    : filterOptions(tags.map(b => b.category))
 
   const subcategories = (() => {
-    if (!buttons || categoryFilter === 'all') return []
-    const filtered = buttons.filter(b => b.category === categoryFilter)
-    const unique = new Set(
-      filtered.map(b => b.subcategory).filter((s): s is string => s !== null)
-    )
-    return [...unique]
+    if (categoryFilter === 'all') return []
+    if (fifa)
+      return categoryFilter === FIFA_IN_POSSESSION
+        ? FIFA_PHASES_IN_POSSESSION
+        : FIFA_PHASES_OUT_OF_POSSESSION
+    const filtered = tags.filter(b => b.category === categoryFilter)
+    return filterOptions(filtered.map(b => b.subcategory))
   })()
 
   const labels = (() => {
-    if (!buttons || subcategoryFilter === 'all') return []
-    const filtered = buttons.filter(
+    if (subcategoryFilter === 'all') return []
+    const filtered = tags.filter(
       b => b.category === categoryFilter && b.subcategory === subcategoryFilter
     )
-    return filtered.map(b => b.label)
+    return filterOptions(filtered.map(b => b.label))
   })()
 
-  const computeTimeRanges = (): [number, number][] | null => {
-    if (
-      categoryFilter === 'all' &&
-      subcategoryFilter === 'all' &&
-      labelFilter === 'all'
-    ) {
-      return null
-    }
+  // Only imported phase clips are team-specific. All keeps the full match,
+  // including events and players without a resolved side.
+  const ranges = useMemo(() => {
+    const index = frameIndex ?? { fps, count: 0, ptsMs: [] }
+    return analysisRanges(
+      annotations,
+      imported,
+      assignments,
+      categoryFilter,
+      subcategoryFilter,
+      labelFilter,
+      frame => presentationTimeOfFrame(index, frame) * driftRate + syncOffset
+    )
+  }, [
+    annotations,
+    imported,
+    assignments,
+    categoryFilter,
+    subcategoryFilter,
+    labelFilter,
+    frameIndex,
+    fps,
+    driftRate,
+    syncOffset,
+  ])
 
-    const filtered = annotations.filter(a => {
-      if (categoryFilter !== 'all' && a.category !== categoryFilter)
-        return false
-      if (subcategoryFilter !== 'all' && a.subcategory !== subcategoryFilter)
-        return false
-      if (labelFilter !== 'all' && a.label !== labelFilter) return false
-      return true
-    })
-
-    return filtered
-      .filter(a => a.endFrame !== null)
-      .map(a => {
-        const startSec = presentationTimeOfFrame(frameIndex, a.startFrame)
-        const endSec = presentationTimeOfFrame(
-          frameIndex,
-          a.endFrame ?? a.startFrame
-        )
-        const startData = startSec * driftRate + syncOffset
-        const endData = endSec * driftRate + syncOffset
-        return [startData, endData] as [number, number]
-      })
+  const computeTimeRanges = (side: TeamSide | null = null) => {
+    if (!ranges) return null
+    return fifa && side ? ranges[side] : ranges.shared
   }
 
   const resetFilters = () => {
+    setAssignments(current => (current.size ? new Map() : current))
     setCategoryFilter('all')
     setSubcategoryFilter('all')
     setLabelFilter('all')
   }
 
   return {
+    fifa,
+    unresolvedCodes: imported?.unresolved ?? [],
+    assignments,
+    sideInUse,
+    assignSide,
     categoryFilter,
     subcategoryFilter,
     labelFilter,

@@ -19,6 +19,7 @@ const analysis: ProviderAnalysisData = {
       jersey: 9,
     },
   ],
+  periodStarts: [],
   events: [],
 }
 
@@ -40,6 +41,7 @@ describe('provider analysis labels', () => {
         { teamId: 'Away', side: 'away', name: 'PSV' },
       ],
       players: [],
+      periodStarts: [],
       events: [],
     }
 
@@ -56,6 +58,7 @@ describe('provider analysis labels', () => {
         { teamId: 'Away', side: 'away', name: '' },
       ],
       players: [],
+      periodStarts: [],
       events: [],
     }
 

@@ -1,155 +1,149 @@
-import type { Annotation } from '@/lib/bindings'
+import type { StatRow } from './statSources'
+
+export interface Moment {
+  start: number
+  startFrame?: number
+  end: number
+  caption: string
+  fromPoint?: boolean
+  toPoint?: boolean
+}
 
 export interface SunburstNode {
   name: string
   value: number
   children?: SunburstNode[]
+  moments?: Moment[]
 }
 
-/**
- * Build hierarchical data for Sunburst Chart
- * Root -> Category -> Subcategory -> Label
- */
 export function buildSunburstData(
-  annotations: Annotation[],
-  metric: 'frequency' | 'duration'
+  rows: StatRow[],
+  levels: string[],
+  metric: 'frequency' | 'duration',
+  missing: string
 ): SunburstNode {
-  // Internal builder type: branches always have a children array, so we can
-  // push without optional-chaining or `!` assertions throughout the loop.
-  type Branch = SunburstNode & { children: SunburstNode[] }
-
-  const root: Branch = { name: 'Total', value: 0, children: [] }
-  const catMap = new Map<string, Branch>()
-  const subMap = new Map<string, Branch>() // key: cat|sub
-
-  // Compute duration safely, default to 1 frame minimum if no endFrame
-  const getValue = (ann: Annotation) => {
-    if (metric === 'frequency') return 1
-    if (ann.endFrame && ann.endFrame > ann.startFrame) {
-      return ann.endFrame - ann.startFrame
+  const root: SunburstNode = { name: '', value: 0, children: [] }
+  const paths = new Map<string, SunburstNode>()
+  for (const row of rows) {
+    const value = metric === 'frequency' ? 1 : row.end - row.start
+    if (value <= 0) continue
+    root.value += value
+    let parent = root
+    const path: string[] = []
+    for (const level of levels) {
+      const name = row.fields[level] || missing
+      path.push(name)
+      const key = JSON.stringify(path)
+      let node = paths.get(key)
+      if (!node) {
+        node = { name, value: 0, moments: [] }
+        paths.set(key, node)
+        parent.children ??= []
+        parent.children.push(node)
+      }
+      node.value += value
+      node.moments?.push(row)
+      parent = node
     }
-    return 1 // Minimal duration
   }
-
-  for (const ann of annotations) {
-    const val = getValue(ann)
-    root.value += val
-
-    // 1. Category
-    let catNode = catMap.get(ann.category)
-    if (!catNode) {
-      catNode = { name: ann.category, value: 0, children: [] }
-      catMap.set(ann.category, catNode)
-      root.children.push(catNode)
-    }
-    catNode.value += val
-
-    // 2. Subcategory (fallback to empty string if missing to maintain 3 levels)
-    const subName = ann.subcategory || 'Uncategorized'
-    const subKey = JSON.stringify([ann.category, subName])
-    let subNode = subMap.get(subKey)
-    if (!subNode) {
-      subNode = { name: subName, value: 0, children: [] }
-      subMap.set(subKey, subNode)
-      catNode.children.push(subNode)
-    }
-    subNode.value += val
-
-    // 3. Label
-    let labelNode = subNode.children.find(c => c.name === ann.label)
-    if (!labelNode) {
-      labelNode = { name: ann.label, value: 0 }
-      subNode.children.push(labelNode)
-    }
-    labelNode.value += val
-  }
-
   return root
 }
 
+export interface Flow {
+  from: string
+  to: string
+  moments: Moment[]
+  share: number
+}
 export interface SankeyData {
   nodes: { name: string }[]
   links: { source: number; target: number; value: number }[]
 }
 
-/**
- * Build transition data for Recharts <Sankey>
- */
-export function buildSankeyData(
-  annotations: Annotation[],
-  maxGapSeconds: number,
-  fps: number,
-  level: 'category' | 'subcategory' | 'label',
-  mergeSelfLoops: boolean
-): SankeyData {
-  const sorted = [...annotations].sort((a, b) => a.startFrame - b.startFrame)
-
-  const linkMap = new Map<string, number>()
-  // Guard against zero/negative fps — would otherwise collapse the gap threshold
-  // to 0 frames and silently drop every transition.
-  const safeFps = fps > 0 ? fps : 25
-  const maxGapFrames = Math.max(0, maxGapSeconds * safeFps)
-
-  const getNodeName = (ann: Annotation): string => {
-    if (level === 'category') return ann.category
-    if (level === 'subcategory')
-      return ann.subcategory || `${ann.category} (Misc)`
-    return ann.label
-  }
-
-  // Generate sequence of items, optionally merging contiguous identical ones
-  const flow: { name: string; start: number; end: number }[] = []
-
-  for (const ann of sorted) {
-    const name = getNodeName(ann)
-    const end = ann.endFrame ?? ann.startFrame
-
-    const prev =
-      mergeSelfLoops && flow.length > 0 ? flow[flow.length - 1] : undefined
-    if (prev) {
-      const gap = ann.startFrame - prev.end
-      if (prev.name === name && gap <= maxGapFrames) {
-        prev.end = Math.max(prev.end, end)
-        continue
-      }
+/** Separate streams prevent an opponent's simultaneous action or a new half
+ * from becoming the next action. Repeated and overlapping clips are distinct. */
+export function transitions(
+  rows: StatRow[],
+  level: string,
+  maxGap: number,
+  merge: boolean
+): Flow[] {
+  const last = new Map<string, Moment & { name: string }>()
+  const pairs = new Map<string, Flow>()
+  const totals = new Map<string, number>()
+  for (const row of rows) {
+    const stream = JSON.stringify([row.team, row.period, row.fields.coder])
+    const name = row.fields[level]
+    const prev = last.get(stream)
+    if (!name) {
+      last.delete(stream)
+      continue
     }
-    flow.push({ name, start: ann.startFrame, end })
-  }
-
-  // Count transitions
-  for (let i = 0; i < flow.length - 1; i++) {
-    const current = flow[i]
-    const next = flow[i + 1]
-    if (!current || !next) continue
-
-    const gapFrames = next.start - current.end
-    if (gapFrames <= maxGapFrames) {
-      const key = JSON.stringify([current.name, next.name])
-      linkMap.set(key, (linkMap.get(key) || 0) + 1)
+    const current = {
+      name,
+      start: row.start,
+      startFrame: row.startFrame,
+      end: row.end,
+      caption: row.caption,
     }
+    last.set(stream, current)
+    if (!prev || row.start - prev.end > maxGap) continue
+    if (merge && prev.name === name) {
+      current.end = Math.max(row.end, prev.end)
+      continue
+    }
+    if (row.start < prev.end || row.start === prev.start) continue
+    const key = JSON.stringify([prev.name, name])
+    const flow = pairs.get(key) ?? {
+      from: prev.name,
+      to: name,
+      share: 0,
+      moments: [] as Moment[],
+    }
+    flow.moments.push({
+      start: prev.start,
+      startFrame: prev.startFrame,
+      end: row.end,
+      fromPoint: prev.start === prev.end,
+      toPoint: row.start === row.end,
+      caption: prev.caption + ' → ' + row.caption,
+    })
+    pairs.set(key, flow)
+    totals.set(prev.name, (totals.get(prev.name) ?? 0) + 1)
   }
+  const flows = [...pairs.values()]
+  for (const flow of flows)
+    flow.share = flow.moments.length / (totals.get(flow.from) ?? 1)
+  return flows.sort((a, b) => b.moments.length - a.moments.length)
+}
 
-  // Build unique nodes
-  const nodeNames = new Set<string>()
-  for (const [key] of linkMap.entries()) {
-    const [source, target] = JSON.parse(key) as [string, string]
-    nodeNames.add(source + ' (From)')
-    nodeNames.add(target + ' (To)')
+/** Recharts needs separate left/right nodes even for a self transition. */
+export function buildSankeyData(flows: Flow[]): SankeyData {
+  const nodes: { name: string }[] = []
+  const ids = new Map<string, number>()
+  const id = (name: string) => {
+    const existing = ids.get(name)
+    if (existing !== undefined) return existing
+    const index = nodes.length
+    nodes.push({ name })
+    ids.set(name, index)
+    return index
   }
-
-  const nodes = Array.from(nodeNames).map(name => ({ name }))
-  const nameToIndex = new Map(nodes.map((n, i) => [n.name, i]))
-
-  const links: { source: number; target: number; value: number }[] = []
-  for (const [key, value] of linkMap.entries()) {
-    const [sourceName, targetName] = JSON.parse(key) as [string, string]
-    const source = nameToIndex.get(sourceName + ' (From)')
-    const target = nameToIndex.get(targetName + ' (To)')
-    // Both ends were inserted into nameToIndex when we built `nodes` from the
-    // same key set, so this guard is purely defensive — never expected to fire.
-    if (source === undefined || target === undefined) continue
-    links.push({ source, target, value })
-  }
-
+  const links = flows.map(flow => ({
+    source: id(flow.from + ' (From)'),
+    target: id(flow.to + ' (To)'),
+    value: flow.moments.length,
+  }))
   return { nodes, links }
+}
+
+export function previewRange(moment: Moment, duration: number) {
+  if (moment.end < 0 || (duration > 0 && moment.start >= duration)) return null
+  const point = moment.start === moment.end
+  const start = Math.max(0, moment.start - (point || moment.fromPoint ? 3 : 0))
+  const end = Math.min(
+    moment.end + (point || moment.toPoint ? 3 : 0),
+    duration > 0 ? duration : Infinity
+  )
+  return end > start ? { start, end } : null
 }

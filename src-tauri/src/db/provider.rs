@@ -119,7 +119,11 @@ impl DuckDb {
                             event.start_y,
                             event.team_id,
                             NULLIF(team.side, '') AS team_side,
-                            event.player_id
+                            event.player_id,
+                            event.period_id,
+                            event.subtype,
+                            event.receiver_id,
+                            event.outcome
                        FROM provider_events AS event
                        LEFT JOIN provider_frame_metadata AS frame
                          ON frame.project_id = event.project_id
@@ -138,27 +142,30 @@ impl DuckDb {
                         AND team.dataset_id = event.dataset_id
                         AND team.team_id = event.team_id
                       WHERE event.project_id = ? AND event.dataset_id = ?
-                        AND event.start_x IS NOT NULL
-                        AND event.start_y IS NOT NULL
                         AND COALESCE(frame.timestamp_ms, period_frame.timestamp_ms) IS NOT NULL
                       ORDER BY timestamp_ms, event.event_id",
                 )
                 .map_err(|error| AppError::Database(error.to_string()))?;
             let events = event_stmt
                 .query_map(duckdb::params![project_id, dataset_id], |row| {
-                    let (x, y) = super::frames::project_tactical_coordinate(
-                        row.get(4)?,
-                        row.get(5)?,
-                        tactical_scale,
-                    );
+                    let position = row
+                        .get::<_, Option<f64>>(4)?
+                        .zip(row.get::<_, Option<f64>>(5)?)
+                        .map(|(x, y)| {
+                            super::frames::project_tactical_coordinate(x, y, tactical_scale)
+                        });
                     let timestamp_ms: i64 = row.get(3)?;
                     Ok(ProviderAnalysisEvent {
                         event_id: row.get(0)?,
                         event_type: row.get(1)?,
                         frame_id: row.get(2)?,
                         timestamp: timestamp_ms as f64 / 1000.0,
-                        x,
-                        y,
+                        x: position.map(|p| p.0),
+                        y: position.map(|p| p.1),
+                        period_id: row.get(9)?,
+                        subtype: row.get(10)?,
+                        receiver_id: row.get(11)?,
+                        outcome: row.get(12)?,
                         team_id: row.get(6)?,
                         team_side: row.get(7)?,
                         player_id: row.get(8)?,
@@ -168,7 +175,23 @@ impl DuckDb {
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|error| AppError::Database(error.to_string()))?;
 
+            let period_starts = conn
+                .prepare(
+                    "SELECT period_id, MIN(timestamp_ms) / 1000.0 AS start_time
+                       FROM provider_frame_metadata
+                      WHERE project_id = ? AND dataset_id = ? AND period_id BETWEEN 1 AND 5
+                      GROUP BY period_id ORDER BY start_time",
+                )
+                .map_err(|error| AppError::Database(error.to_string()))?
+                .query_map(duckdb::params![project_id, dataset_id], |row| {
+                    Ok((row.get(0)?, row.get(1)?))
+                })
+                .map_err(|error| AppError::Database(error.to_string()))?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|error| AppError::Database(error.to_string()))?;
+
             Ok(Some(ProviderAnalysisData {
+                period_starts,
                 teams,
                 players,
                 events,
