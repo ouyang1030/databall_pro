@@ -305,6 +305,52 @@ describe('PitchPanel provider CSV replacement', () => {
     })
   }
 
+  // Tauri sends the paths with drag-enter only: drag-over carries the
+  // position alone. The panel's rect is empty here, so only (0, 0) is over it.
+  it('shows the drop hint for a drag that enters the window elsewhere and moves over the pitch', async () => {
+    render(<PitchPanel />)
+    await waitFor(() => {
+      expect(vi.mocked(listen)).toHaveBeenCalledWith(
+        'tauri://drag-over',
+        expect.any(Function)
+      )
+    })
+    const handler = (name: string) =>
+      vi
+        .mocked(listen)
+        .mock.calls.find(([eventName]) => eventName === name)?.[1] as (event: {
+        payload: unknown
+      }) => void
+    const over = (x: number) =>
+      act(async () => {
+        handler('tauri://drag-over')({ payload: { position: { x, y: x } } })
+      })
+
+    await act(async () => {
+      handler('tauri://drag-enter')({
+        payload: { paths: ['/matches/delivery'], position: { x: 40, y: 40 } },
+      })
+    })
+    expect(
+      screen.queryByText('Drop CSV to replace provider tracking')
+    ).not.toBeInTheDocument()
+
+    await over(0)
+    expect(
+      screen.getByText('Drop CSV to replace provider tracking')
+    ).toBeInTheDocument()
+
+    await over(40)
+    expect(
+      screen.queryByText('Drop CSV to replace provider tracking')
+    ).not.toBeInTheDocument()
+
+    await over(0)
+    expect(
+      screen.getByText('Drop CSV to replace provider tracking')
+    ).toBeInTheDocument()
+  })
+
   it('requires confirmation before replacing loaded provider data', async () => {
     const importTrackingData = vi.fn().mockResolvedValue('imported')
     useTrackingStore.setState({ importTrackingData })

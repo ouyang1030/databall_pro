@@ -403,10 +403,17 @@ export function PitchPanel() {
 
   // ── Tauri drag-drop event listeners
   useEffect(() => {
-    interface DragPayload {
-      paths: string[]
+    // Tauri sends the paths with drag-enter and drag-drop only: drag-over
+    // carries the position alone.
+    interface DragPosition {
       position: { x: number; y: number }
     }
+    interface DragPayload extends DragPosition {
+      paths: string[]
+    }
+    // What the drag holds, from its drag-enter, which may come over
+    // another panel before the drag moves over this one.
+    let dragHint: DragState = 'reject'
 
     // Check whether the drag position is over this panel element
     const isOverPanel = (pos: { x: number; y: number }) => {
@@ -432,29 +439,25 @@ export function PitchPanel() {
     }
 
     listen<DragPayload>('tauri://drag-enter', event => {
+      dragHint = event.payload.paths.some(isProviderPath) ? 'accept' : 'reject'
       if (!isOverPanel(event.payload.position)) return
       dragDepth.current += 1
-      const hasProviderData = event.payload.paths.some(isProviderPath)
-      setDragState(hasProviderData ? 'accept' : 'reject')
+      setDragState(dragHint)
     }).then(registerUnlistener)
 
-    listen<DragPayload>('tauri://drag-over', event => {
+    listen<DragPosition>('tauri://drag-over', event => {
       if (!isOverPanel(event.payload.position)) {
-        // Cursor moved outside panel — reset
-        if (dragDepth.current > 0) {
-          dragDepth.current = 0
-          setDragState('idle')
-        }
+        // Cursor moved outside panel — reset, whether or not the drag
+        // entered over it
+        dragDepth.current = 0
+        setDragState('idle')
         return
       }
       // Functional setState reads the latest value without forcing the effect
       // to re-subscribe whenever `dragState` changes (which would tear down
       // and rebuild every Tauri listener on each drag transition).
-      setDragState(prev => {
-        if (prev !== 'idle') return prev
-        const hasProviderData = event.payload.paths.some(isProviderPath)
-        return hasProviderData ? 'accept' : 'reject'
-      })
+      const hint = dragHint
+      setDragState(prev => (prev === 'idle' ? hint : prev))
     }).then(registerUnlistener)
 
     listen<DragPayload>('tauri://drag-drop', event => {
