@@ -23,8 +23,8 @@ description: 'Filter FIFA rows, teams and qualifiers, play clips from the matrix
 - **Gap layer**: Displays gaps in tracking data (yellow markers)
 - **Overlap detection**: Optional blue bars above the time scale identify
   overlapping annotations of one coder, in the same or different rows.
-- **Qualifier filter**: Shows only the annotations with the qualifiers you
-  choose. See [Filter by qualifiers](#filter-by-qualifiers).
+- **Find and filter**: Goes to a frame by its number, and shows only the
+  annotations you choose. See [Find and filter](#find-and-filter).
 - **Matrix**: Counts the qualifiers of each row in a window of its own and
   plays the annotations behind a number. See
   [Play clips from the matrix](#play-clips-from-the-matrix).
@@ -35,7 +35,8 @@ The clip names are hidden in this screenshot:
 
 ## Interactions
 
-- Click on the timeline to jump to a specific frame
+- Click on the timeline to jump to a specific frame, or type its number in
+  **Find and filter**
 - Drag annotation clips to adjust their time range
 - Click an annotation clip to select it and view it in the Details Panel
 
@@ -105,24 +106,38 @@ home and blue for away, as on the Pitch; a clip without one keeps its tag's
 colour. One row can hold both teams' clips, so hover over a clip to see its
 team.
 
-## Filter by qualifiers
+## Find and filter
 
-Choose **Filter by qualifiers** in the timeline toolbar. If you have FIFA
-rows or teams, choose the row type and team first. The menu lists qualifiers on the
-remaining annotations, in the order of the Code Window's qualifier buttons.
-You can search for a value or select **(None)** to find annotations with no
-value in that group. While the filter is on, a badge on its icon shows how
-many values you chose.
+Choose **Find and filter** in the timeline toolbar.
 
-For example, select **Left** and **Right** under **Side**, then **Successful**
-under **Outcome**. You get successful actions on either side. Values within
-a group match any of your choices. Each selected group must match.
+**Go to a frame**: type its number and press **Enter**. This needs a loaded
+video.
+
+**Filter annotations**: type to search the list, or choose from it directly. If
+you have FIFA rows or teams, choose the row type and team first; the list covers
+the remaining annotations.
+
+- **Annotations** lists the categories, subcategories and labels in use.
+  Choosing a category or subcategory includes everything below it. With FIFA
+  rows, your annotations and FIFA's have separate lists.
+- **Qualifiers** follow the order of the Code Window's qualifier buttons.
+  Select **(None)** to find annotations with no value in that group.
+- **With notes** and **Without an end frame** find annotations you commented on
+  or did not close.
+
+An annotation needs to match only one of the chosen categories, subcategories
+and labels, and one value in each qualifier group you chose from. Everything
+else must match together. For example, select **Build up**, then **Left** and
+**Right** under **Side** and **Successful** under **Outcome**: you get the
+successful build-ups on either side.
+
+While a filter is on, a badge on the icon shows how many choices you made, and a
+line above the rows names them. Remove one with its ×, or choose **Clear all**.
 
 The matrix and overlap markers use the filtered results. A selected clip or
-one you are recording can stay visible even when it fails the qualifier
-filter. Rows without a matching clip are hidden, and when no clip matches,
-the track list says so. Choose **Clear filter** to see all clips in the
-current rows. The filter is not saved: opening another project clears it.
+one you are recording can stay visible even when it fails the filter. Rows
+without a matching clip are hidden, and when no clip matches, the track list
+says so. Each project remembers its filter.
 
 ## Play clips from the matrix
 

@@ -130,7 +130,7 @@ buttons never start or end a recording, and do nothing in Edit mode or while
 you change a tag. Every change can be undone.
 
 To see only the annotations with some qualifiers,
-[filter the Timeline by them](/DataballPro/annotation/timeline/#filter-by-qualifiers).
+[filter the Timeline by them](/DataballPro/annotation/timeline/#find-and-filter).
 To count them row by row and play what you counted,
 [open the Matrix](/DataballPro/annotation/timeline/#play-clips-from-the-matrix).
 

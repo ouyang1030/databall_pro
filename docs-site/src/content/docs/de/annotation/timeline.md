@@ -25,8 +25,8 @@ description: 'FIFA-Zeilen, Teams und Zusatzmerkmale filtern, Clips aus der Matri
 - **Überlappungserkennung**: Optionale blaue Balken markieren zeitliche
   Überlappungen der Annotationen eines Codierers, innerhalb einer Zeile und
   zwischen verschiedenen Zeilen.
-- **Zusatzmerkmal-Filter**: Zeigt nur die Annotationen mit den gewählten
-  Zusatzmerkmalen (siehe „Nach Zusatzmerkmalen filtern“ unten).
+- **Suchen und filtern**: Springt zu einer Bildnummer und zeigt nur die
+  gewählten Annotationen (siehe „Suchen und filtern“ unten).
 - **Matrix**: Zählt die Zusatzmerkmale jeder Zeile in einem eigenen Fenster
   und spielt die Annotationen hinter einer Zahl ab (siehe „Clips aus der
   Matrix abspielen“ unten).
@@ -37,7 +37,8 @@ Die Clip-Namen sind in diesem Screenshot ausgeblendet:
 
 ## Interaktionen
 
-- Klick auf die Zeitleiste, um zu einem bestimmten Bild zu springen
+- Klick auf die Zeitleiste, um zu einem bestimmten Bild zu springen, oder gib
+  die Bildnummer unter **Suchen und filtern** ein
 - Annotationsclips per Drag & Drop ziehen, um ihren Zeitbereich anzupassen
 - Klick auf einen Annotationsclip, um ihn auszuwählen und im Details Panel anzuzeigen
 
@@ -115,27 +116,39 @@ Rot für Heim und Blau für Auswärts, wie auf dem Spielfeld; ein Clip ohne Team
 behält die Farbe seines Tags. Eine Zeile kann Clips beider Teams enthalten;
 fahre über einen Clip, um sein Team zu sehen.
 
-## Nach Zusatzmerkmalen filtern
+## Suchen und filtern
 
-Klicke in der Werkzeugleiste der Zeitleiste auf **Nach Zusatzmerkmalen filtern**.
-Bei FIFA-Zeilen oder Teams wählst du zuerst die Zeilenart und das Team. Das Menü zeigt
-die Zusatzmerkmale der verbleibenden Annotationen, in der Reihenfolge der
-Zusatzmerkmal-Schaltflächen im Code Window. Suche nach einem Wert oder
-wähle **(Keine)**, um Annotationen ohne Eintrag in dieser Gruppe zu finden.
-Solange der Filter aktiv ist, zeigt ein Zähler am Symbol, wie viele Werte du
-gewählt hast.
+Klicke in der Werkzeugleiste der Zeitleiste auf **Suchen und filtern**.
 
-Wähle zum Beispiel in der Gruppe **Seite** die Werte **Links** und **Rechts**
-und unter **Ergebnis** den Wert **Erfolgreich**. So findest du erfolgreiche
-Aktionen auf beiden Seiten. Innerhalb einer Gruppe genügt ein Treffer.
-Jede ausgewählte Gruppe muss mindestens einen Treffer liefern.
+**Zu einem Bild springen**: Gib die Bildnummer ein und drücke **Enter**. Dafür
+muss ein Video geladen sein.
+
+**Annotationen filtern**: Durchsuche die Liste per Texteingabe oder wähle direkt
+daraus. Bei FIFA-Zeilen oder Teams wählst du zuerst die Zeilenart und das Team;
+die Liste enthält die verbleibenden Annotationen.
+
+- **Annotationen** zeigt die verwendeten Kategorien, Unterkategorien und Labels.
+  Eine Kategorie oder Unterkategorie schließt alles darunter ein. Mit
+  FIFA-Zeilen haben deine Annotationen und die der FIFA getrennte Listen.
+- **Zusatzmerkmale** folgen der Reihenfolge der Zusatzmerkmal-Schaltflächen im
+  Code Window. **(Keine)** findet Annotationen ohne Eintrag in dieser Gruppe.
+- **Mit Notizen** und **Ohne Endframe** finden Annotationen, die du kommentiert
+  oder nicht abgeschlossen hast.
+
+Von den gewählten Kategorien, Unterkategorien und Labels genügt ein Treffer,
+ebenso innerhalb einer Zusatzmerkmal-Gruppe. Alles andere muss gemeinsam
+zutreffen. Wähle zum Beispiel **Spielaufbau**, in der Gruppe **Seite** die Werte
+**Links** und **Rechts** und unter **Ergebnis** den Wert **Erfolgreich**: So
+findest du den erfolgreichen Spielaufbau auf beiden Seiten.
+
+Solange ein Filter aktiv ist, zeigt ein Zähler am Symbol, wie viele Einträge du
+gewählt hast, und eine Zeile über den Spuren nennt sie. Mit × entfernst du einen
+einzelnen Eintrag, mit **Alle entfernen** den ganzen Filter.
 
 Die Matrix und die Überlappungserkennung berücksichtigen nur passende
 Annotationen. Ein ausgewählter Clip oder eine laufende Aufnahme kann trotz
 des Filters sichtbar bleiben. Zeilen ohne passenden Clip werden ausgeblendet;
-passt kein Clip, sagt es die Spurliste. **Filter zurücksetzen** zeigt wieder
-alle Clips in den aktuellen Zeilen. Der Filter wird nicht gespeichert: Beim
-Öffnen eines anderen Projekts wird er zurückgesetzt.
+passt kein Clip, sagt es die Spurliste. Jedes Projekt merkt sich seinen Filter.
 
 ## Clips aus der Matrix abspielen
 
