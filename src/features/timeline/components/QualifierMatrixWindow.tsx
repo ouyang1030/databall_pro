@@ -9,7 +9,6 @@ import {
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
@@ -171,10 +170,6 @@ export function QualifierMatrixWindow() {
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="max-h-80 w-56">
-                <DropdownMenuLabel className="text-xs">
-                  {t('matrix.groupsHint')}
-                </DropdownMenuLabel>
-                <DropdownMenuSeparator />
                 {matrix.groups.map(group => (
                   <DropdownMenuCheckboxItem
                     key={JSON.stringify(group)}

@@ -536,9 +536,6 @@ export function TimelinePanel() {
           >
             <ZoomOut className="h-3 w-3" />
           </Button>
-          <span className="text-[10px] text-foreground-subtle w-8 text-center">
-            {Math.round(zoomLevel)}px/s
-          </span>
           <Button
             variant="ghost"
             size="icon"

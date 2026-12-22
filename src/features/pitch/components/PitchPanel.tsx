@@ -1355,9 +1355,6 @@ export function PitchPanel() {
                   : 'pitch.empty.import'
               )}
             </Button>
-            <p className="mt-3 text-xs text-foreground-subtle">
-              {t('pitch.empty.hint')}
-            </p>
           </>
         )}
         {error && (

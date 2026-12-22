@@ -107,7 +107,6 @@ export function RelinkVideoDialog({
             <p className="rounded bg-panel-raised px-2 py-1 font-mono text-xs text-muted-foreground break-all">
               {missingVideoPath}
             </p>
-            <p>{t('relink.hint')}</p>
           </DialogDescription>
         </DialogHeader>
 

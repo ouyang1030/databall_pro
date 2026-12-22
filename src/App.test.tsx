@@ -29,7 +29,6 @@ describe('App', () => {
     it('renders welcome screen', async () => {
       await renderApp()
       expect(screen.getByText('DataballPro')).toBeInTheDocument()
-      expect(screen.getByText(/video analysis/i)).toBeInTheDocument()
     })
 
     it('shows new project button', async () => {

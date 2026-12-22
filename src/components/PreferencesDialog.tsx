@@ -41,16 +41,8 @@ export function PreferencesDialog() {
 
         <div className="grid gap-5 py-4">
           <div className="flex items-center justify-between">
-            <Label
-              htmlFor="pref-theme"
-              className="flex flex-col items-start text-left gap-1 cursor-pointer"
-            >
-              <span>{t('menu.theme', { defaultValue: 'Theme' })}</span>
-              <span className="text-xs text-muted-foreground font-normal">
-                {t('preferences.themeHint', {
-                  defaultValue: 'Choose application color mode',
-                })}
-              </span>
+            <Label htmlFor="pref-theme" className="cursor-pointer">
+              {t('menu.theme', { defaultValue: 'Theme' })}
             </Label>
             <Select value={theme} onValueChange={handleThemeChange}>
               <SelectTrigger id="pref-theme" className="w-[160px]">
@@ -71,16 +63,8 @@ export function PreferencesDialog() {
           </div>
 
           <div className="flex items-center justify-between">
-            <Label
-              htmlFor="pref-lang"
-              className="flex flex-col items-start text-left gap-1 cursor-pointer"
-            >
-              <span>{t('menu.language', { defaultValue: 'Language' })}</span>
-              <span className="text-xs text-muted-foreground font-normal">
-                {t('preferences.languageHint', {
-                  defaultValue: 'Interface language',
-                })}
-              </span>
+            <Label htmlFor="pref-lang" className="cursor-pointer">
+              {t('menu.language', { defaultValue: 'Language' })}
             </Label>
             <Select value={language.slice(0, 2)} onValueChange={setLanguage}>
               <SelectTrigger id="pref-lang" className="w-[160px]">

@@ -51,7 +51,6 @@ vi.mock('react-i18next', () => ({
     t: (key: string, options?: { column?: string }) => {
       const map: Record<string, string> = {
         'analysis.metrics.title': 'Physical Metrics',
-        'analysis.metrics.description': 'Player physical performance metrics',
         'analysis.metrics.noData':
           'Import tracking data to compute physical metrics.',
         'analysis.metrics.team': 'Team',

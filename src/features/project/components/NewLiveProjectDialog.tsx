@@ -5,7 +5,6 @@ import { listen } from '@tauri-apps/api/event'
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -29,7 +28,7 @@ import { logger } from '@/lib/logger'
 
 type SourceTab = 'web' | 'network' | 'device'
 
-/** Shared preview toggle + video feed + hint text used by both network and device tabs. */
+/** Shared preview toggle + video feed used by both network and device tabs. */
 function PreviewSection({
   switchId,
   enabled,
@@ -38,7 +37,6 @@ function PreviewSection({
   loading,
   error,
   videoRef,
-  hintKey,
 }: {
   switchId: string
   enabled: boolean
@@ -47,7 +45,6 @@ function PreviewSection({
   loading: boolean
   error: string | null
   videoRef: React.RefObject<HTMLVideoElement | null>
-  hintKey: string
 }) {
   const { t } = useTranslation()
   return (
@@ -86,12 +83,6 @@ function PreviewSection({
             />
           )}
         </div>
-      )}
-
-      {enabled && !error && (
-        <p className="text-[11px] text-foreground-subtle leading-relaxed text-center">
-          {t(hintKey)}
-        </p>
       )}
     </>
   )
@@ -381,12 +372,9 @@ export function NewLiveProjectDialog() {
       open={newLiveProjectDialogOpen}
       onOpenChange={setNewLiveProjectDialogOpen}
     >
-      <DialogContent className="sm:max-w-[500px]">
+      <DialogContent className="sm:max-w-[500px]" aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>{t('newLiveProject.title')}</DialogTitle>
-          <DialogDescription>
-            {t('newLiveProject.description')}
-          </DialogDescription>
         </DialogHeader>
 
         <div className="grid gap-4 py-4">
@@ -495,13 +483,6 @@ export function NewLiveProjectDialog() {
                   <p className="mt-1 break-all font-mono text-[11px] text-emerald-200/90">
                     {resolvedStream.url}
                   </p>
-                  {Object.keys(resolvedStream.headers).length > 0 && (
-                    <p className="mt-1 text-[11px] text-muted-foreground">
-                      {t('newLiveProject.webPlayer.headersAttached', {
-                        count: Object.keys(resolvedStream.headers).length,
-                      })}
-                    </p>
-                  )}
                 </div>
               )}
             </div>
@@ -514,12 +495,10 @@ export function NewLiveProjectDialog() {
                 value={networkUrl}
                 onChange={e => setNetworkUrl(e.target.value)}
                 placeholder={t('newLiveProject.placeholder.streamUrl')}
+                title={t('newLiveProject.supportedProtocols')}
                 disabled={isWorking}
                 autoFocus
               />
-              <span className="text-xs text-foreground-subtle">
-                {t('newLiveProject.supportedProtocols')}
-              </span>
 
               <PreviewSection
                 switchId="network-preview"
@@ -529,7 +508,6 @@ export function NewLiveProjectDialog() {
                 loading={isPreviewLoading}
                 error={previewError}
                 videoRef={videoRef}
-                hintKey="newLiveProject.connectingHint"
               />
             </div>
           )}
@@ -579,7 +557,6 @@ export function NewLiveProjectDialog() {
                 loading={isPreviewLoading}
                 error={previewError}
                 videoRef={videoRef}
-                hintKey="newLiveProject.cameraPermission"
               />
             </div>
           )}

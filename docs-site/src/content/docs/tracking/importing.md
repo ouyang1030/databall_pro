@@ -1,9 +1,9 @@
 ---
 title: 'Importing Tracking Data'
-description: 'Supported provider bundles, the import flow, FIFA coded timelines, and how tracking time is synced to video time.'
+description: 'Supported provider data, the import flow, FIFA coded timelines, and how tracking time is synced to video time.'
 ---
 
-<!-- TODO(screenshot): Import dialog showing a detected provider bundle and its teams -->
+<!-- TODO(screenshot): Import dialog showing detected provider data and its teams -->
 
 ## Importing Tracking Data
 
@@ -21,10 +21,10 @@ To import:
 1. In **Settings**, select **Import Tracking Data**, or use the button in an
    empty Pitch Panel.
 2. Select every file belonging to the match in the same file-picker operation.
-   You can instead drag all bundle files, or their containing folder, directly
+   You can instead drag all of these files, or their containing folder, directly
    onto the **Pitch Panel**.
 3. Review the detected format, teams, cadence, and file count before confirming.
-   Do not mix files from different matches; incomplete or mismatched bundles are
+   Do not mix files from different matches; incomplete or mismatched files are
    rejected.
 4. For F24/F7 + TRACAB, review any player-identity choices. High-confidence ID
    matches are accepted automatically; for each remaining F7 player, choose the
@@ -41,7 +41,7 @@ When tracking data is already loaded, Pitch asks for confirmation before
 replacing it. The existing provider dataset remains available if preflight,
 validation, import, or cancellation prevents activation. Video AI tracking and
 telestration effects are not replaced. After activation, review the sync offset
-if the new provider bundle uses a different timeline.
+if the new provider data uses a different timeline.
 
 If the same canonical CSV (identified by SHA-256 hash) is already loaded and its
 stored data passes integrity checks, re-import is skipped to avoid duplicate
@@ -85,9 +85,9 @@ FIFA's times are on the clock of the video FIFA coded, which need not be your
 video. The import places them through the data: it matches the player labels
 to the players' events, then follows your video synchronization. So import the
 tracking data and [align the video](#alignment) first; until then the dialog
-preselects **Do not import** and says why. Then drop the bundle again to
+preselects **Do not import** and says why. Then drop the provider files again to
 import the timeline. The annotations do not follow a later change of the
-synchronization: import the bundle again to place them anew. When you save a
+synchronization: import the files again to place them anew. When you save a
 changed synchronization, a message reminds you of this.
 
 A message then reports how many annotations came in, how many player labels

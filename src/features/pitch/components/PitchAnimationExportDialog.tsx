@@ -101,7 +101,10 @@ export function PitchAnimationExportDialog({
         if (!isExporting) onOpenChange(nextOpen)
       }}
     >
-      <DialogContent className="sm:max-w-md bg-panel border-border text-foreground">
+      <DialogContent
+        className="sm:max-w-md bg-panel border-border text-foreground"
+        aria-describedby={undefined}
+      >
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-base font-semibold">
             <Film className="h-4 w-4 text-primary" />
@@ -165,40 +168,24 @@ export function PitchAnimationExportDialog({
             </span>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1.5">
-              <Label className="text-xs text-muted-foreground">
-                {t('pitch.exportDialog.outputFormat')}
-              </Label>
-              <div className="flex h-8 items-center rounded-md border border-input bg-muted/30 px-3 text-xs">
-                H.264 MP4
-              </div>
-            </div>
-            <div className="space-y-1.5">
-              <Label className="text-xs text-muted-foreground">
-                {t('pitch.exportDialog.fps')}
-              </Label>
-              <Select
-                value={String(fps)}
-                onValueChange={handleFpsChange}
-                disabled={isExporting}
-              >
-                <SelectTrigger className="h-8">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="15">
-                    15 FPS ({t('pitch.exportDialog.fps15')})
-                  </SelectItem>
-                  <SelectItem value="20">
-                    20 FPS ({t('pitch.exportDialog.fps20')})
-                  </SelectItem>
-                  <SelectItem value="30">
-                    30 FPS ({t('pitch.exportDialog.fps30')})
-                  </SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
+          <div className="space-y-1.5">
+            <Label className="text-xs text-muted-foreground">
+              {t('pitch.exportDialog.fps')}
+            </Label>
+            <Select
+              value={String(fps)}
+              onValueChange={handleFpsChange}
+              disabled={isExporting}
+            >
+              <SelectTrigger className="h-8">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="15">15</SelectItem>
+                <SelectItem value="20">20</SelectItem>
+                <SelectItem value="30">30</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
 
           {isExporting && (

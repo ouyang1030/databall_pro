@@ -7,7 +7,6 @@ import { Button } from '@/components/ui/button'
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -271,20 +270,17 @@ export function NPointCalibrationDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="!w-[min(1120px,96vw)] !max-w-none">
+      <DialogContent
+        className="!w-[min(1120px,96vw)] !max-w-none"
+        aria-describedby={undefined}
+      >
         <DialogHeader>
           <DialogTitle>{t('calibration.npoint.title')}</DialogTitle>
-          <DialogDescription>
-            {t('calibration.npoint.instructions')}
-          </DialogDescription>
         </DialogHeader>
 
         <div className="flex flex-row gap-4">
           {/* ── Schematic panel ──────────────────────────────────────── */}
           <div className="flex flex-col gap-2">
-            <span className="text-xs font-medium text-muted-foreground">
-              {t('calibration.npoint.schematicTitle')}
-            </span>
             <div className="rounded-md border bg-emerald-950/40">
               <PitchSchematic
                 width={SCHEMATIC_W}
@@ -304,11 +300,6 @@ export function NPointCalibrationDialog({
 
           {/* ── Video panel ──────────────────────────────────────────── */}
           <div className="flex flex-1 flex-col gap-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-muted-foreground">
-                {t('calibration.npoint.videoTitle')}
-              </span>
-            </div>
             <div className="overflow-hidden rounded-md border bg-black">
               <VideoCanvas
                 frameImage={frameImage}

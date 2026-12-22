@@ -180,7 +180,7 @@ describe('RightPanel Basic tool properties', () => {
     render(<RightPanel />)
 
     fireEvent.click(screen.getByTitle('Halo'))
-    expect(screen.getByText('Show the previous 3 seconds')).toBeInTheDocument()
+    expect(screen.getByTitle('Show the previous 3 seconds')).toBeInTheDocument()
     expect(
       screen.queryByRole('button', { name: '#27272a' })
     ).not.toBeInTheDocument()

@@ -7,7 +7,6 @@ import { useState, useEffect, useRef } from 'react'
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogHeader,
   DialogTitle,
   DialogFooter,
@@ -366,13 +365,12 @@ export function VideoTrimDialog({ open, onOpenChange }: VideoTrimDialogProps) {
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-2xl">
+      <DialogContent className="max-w-2xl" aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Scissors className="h-5 w-5" />
             {t('video.trim.title')}
           </DialogTitle>
-          <DialogDescription>{t('video.trim.description')}</DialogDescription>
         </DialogHeader>
 
         <div className="space-y-4">
@@ -504,7 +502,11 @@ export function VideoTrimDialog({ open, onOpenChange }: VideoTrimDialogProps) {
           </div>
 
           {/* Overwrite option */}
-          <div className="space-y-1">
+          <div
+            title={
+              canOverwrite ? undefined : t('video.trim.overwriteUnavailable')
+            }
+          >
             <div className="flex items-center space-x-2">
               <Checkbox
                 id="overwrite"
@@ -525,10 +527,7 @@ export function VideoTrimDialog({ open, onOpenChange }: VideoTrimDialogProps) {
               </Label>
             </div>
             {!canOverwrite && (
-              <p
-                id="overwrite-unavailable"
-                className="text-xs text-muted-foreground"
-              >
+              <p id="overwrite-unavailable" className="sr-only">
                 {t('video.trim.overwriteUnavailable')}
               </p>
             )}

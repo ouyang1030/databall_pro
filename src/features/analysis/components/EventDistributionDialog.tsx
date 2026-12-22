@@ -1,12 +1,7 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Target, AlertCircle, Loader2 } from 'lucide-react'
-import {
-  Dialog,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
+import { Dialog, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { AdaptiveDialogContent } from '@/shared/components/AdaptiveDialog'
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
@@ -57,6 +52,7 @@ export function EventDistributionDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <AdaptiveDialogContent
         preferredWidth={850}
+        aria-describedby={undefined}
         className="bg-workspace border-border text-foreground"
         header={
           <DialogHeader>
@@ -64,9 +60,6 @@ export function EventDistributionDialog({
               <Target className="h-5 w-5 text-muted-foreground" />
               {t('analysis.eventDistribution.title')}
             </DialogTitle>
-            <DialogDescription className="text-muted-foreground text-xs mt-1">
-              {t('analysis.eventDistribution.description')}
-            </DialogDescription>
           </DialogHeader>
         }
       >

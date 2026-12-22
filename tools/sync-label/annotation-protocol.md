@@ -71,6 +71,6 @@ source_event_id,endpoint,frame_id,frame_id_max,actor_id,note
 
 ## 工具
 
-用 `tools/sync-label/`：`export_label_bundle.py` 从项目导出每个样本前后 12 秒的轨迹窗口，`sync-label.html` 逐帧显示球员与球、读出 provider 帧号并导出上面格式的 CSV。查看器只显示供应商数据，不含任何同步结果。用法见该目录的 README。
+用 `tools/sync-label/`：`export_label_bundle.py` 从项目导出每个样本前后 12 秒的轨迹窗口，`sync-label.html` 逐帧显示球员与球、读出 provider 帧号并导出上面格式的 CSV。查看器只显示提供商数据，不含任何同步结果。用法见该目录的 README。
 
 事件时钟只用来把初始位置放到大致时刻，实际触球可能在其前后数秒，窗口内要前后找。

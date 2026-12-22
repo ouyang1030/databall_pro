@@ -13,9 +13,9 @@ describe('StatusBar', () => {
     expect(screen.getByText(/00:00:00\.000/)).toBeInTheDocument()
   })
 
-  it('renders state placeholder', () => {
+  it('says when there is no video', () => {
     render(<StatusBar />)
-    expect(screen.getByText(/state:/i)).toBeInTheDocument()
+    expect(screen.getByText('No Video')).toBeInTheDocument()
   })
 
   it('renders playback speed', () => {
@@ -26,10 +26,5 @@ describe('StatusBar', () => {
   it('renders annotation count', () => {
     render(<StatusBar />)
     expect(screen.getByText(/annotations: 0/i)).toBeInTheDocument()
-  })
-
-  it('renders auto-save indicator', () => {
-    render(<StatusBar />)
-    expect(screen.getByText(/Auto-saved/i)).toBeInTheDocument()
   })
 })

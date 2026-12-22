@@ -4,7 +4,6 @@ import { Film, FileJson, Loader2 } from 'lucide-react'
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -99,10 +98,9 @@ export function NewProjectDialog() {
 
   return (
     <Dialog open={newProjectDialogOpen} onOpenChange={setNewProjectDialogOpen}>
-      <DialogContent className="sm:max-w-[500px]">
+      <DialogContent className="sm:max-w-[500px]" aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>{t('newProject.title')}</DialogTitle>
-          <DialogDescription>{t('newProject.description')}</DialogDescription>
         </DialogHeader>
 
         <div className="grid gap-4 py-4">

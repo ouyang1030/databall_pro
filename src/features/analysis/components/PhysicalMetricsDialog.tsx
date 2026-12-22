@@ -1,11 +1,6 @@
 import { Fragment, useState, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
-import {
-  Dialog,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
+import { Dialog, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { AdaptiveDialogContent } from '@/shared/components/AdaptiveDialog'
 import { Label } from '@/components/ui/label'
 import {
@@ -390,15 +385,13 @@ export function PhysicalMetricsDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <AdaptiveDialogContent
         preferredWidth={900}
+        aria-describedby={undefined}
         header={
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Activity className="h-5 w-5" />
               {t('analysis.metrics.title')}
             </DialogTitle>
-            <DialogDescription>
-              {t('analysis.metrics.description')}
-            </DialogDescription>
           </DialogHeader>
         }
       >

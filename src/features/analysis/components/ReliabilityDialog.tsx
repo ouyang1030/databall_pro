@@ -1,11 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import {
-  Dialog,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
+import { Dialog, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { AdaptiveDialogContent } from '@/shared/components/AdaptiveDialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -417,12 +412,10 @@ export function ReliabilityDialog({
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <AdaptiveDialogContent
         preferredWidth={600}
+        aria-describedby={undefined}
         header={
           <DialogHeader>
             <DialogTitle>{t('analysis.reliability.title')}</DialogTitle>
-            <DialogDescription className="w-full !max-w-none">
-              {t('analysis.reliability.description')}
-            </DialogDescription>
           </DialogHeader>
         }
       >
@@ -582,17 +575,17 @@ export function ReliabilityDialog({
               {/* Event detection: PABAK / Prevalence / Bias indices */}
               {binary && (
                 <div className="mt-2 border-t border-border pt-3">
-                  <Label className="mb-1 block text-foreground">
+                  <Label
+                    className="mb-2 block text-foreground"
+                    title={t('analysis.reliability.detectionHint', {
+                      defaultValue:
+                        'Diagnoses the kappa paradox: high Prevalence = background dominates; high Bias = one rater over-marks.',
+                    })}
+                  >
                     {t('analysis.reliability.detection', {
                       defaultValue: 'Event detection (present vs none)',
                     })}
                   </Label>
-                  <p className="text-xs text-foreground-subtle mb-2">
-                    {t('analysis.reliability.detectionHint', {
-                      defaultValue:
-                        'Diagnoses the kappa paradox: high Prevalence = background dominates; high Bias = one rater over-marks.',
-                    })}
-                  </p>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-sm">
                     <div className="bg-panel-raised p-2 rounded">
                       <span className="block text-foreground-subtle text-xs">

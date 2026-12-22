@@ -778,7 +778,7 @@ fn bin_of(difference: i64) -> i64 {
 pub fn estimate_clock(labels: &[(String, i64)], events: &PlayerEvents) -> AppResult<ClockEstimate> {
     if labels.len() < MIN_PLAYER_LABELS {
         return Err(AppError::Validation(format!(
-            "Only {} of the timeline's player labels name a player of this bundle's roster; \
+            "Only {} of the timeline's player labels name a player in the provider files' roster; \
              at least {MIN_PLAYER_LABELS} are needed to place the timeline",
             labels.len()
         )));
@@ -792,7 +792,7 @@ pub fn estimate_clock(labels: &[(String, i64)], events: &PlayerEvents) -> AppRes
     }
     let Some((bin, _)) = mode_bin(&histogram) else {
         return Err(AppError::Validation(
-            "No event of this bundle belongs to a player of the timeline".into(),
+            "No event in the provider files belongs to a player of the timeline".into(),
         ));
     };
     let coarse = bin * BIN_MS;
@@ -825,7 +825,7 @@ pub fn estimate_clock(labels: &[(String, i64)], events: &PlayerEvents) -> AppRes
     if share < MIN_MATCHED_SHARE {
         return Err(AppError::Validation(format!(
             "Only {:.0} % of the timeline's player labels lie within 0.2 s of an event of the \
-             same player; at least 90 % must for the timeline to be placed by this bundle's events",
+             same player; at least 90 % must for the timeline to be placed by the provider files' events",
             share * 100.0
         )));
     }

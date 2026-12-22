@@ -20,7 +20,6 @@ vi.mock('react-i18next', () => ({
     t: (key: string, options?: any) => {
       const map: Record<string, string> = {
         'analysis.heatmap.title': 'Player Heatmap',
-        'analysis.heatmap.description': 'Visualize player positioning density',
         'analysis.heatmap.noData': 'Import tracking data to generate heatmaps',
         'analysis.heatmap.player': 'Player',
         'analysis.heatmap.selectPlayer': 'Select player',

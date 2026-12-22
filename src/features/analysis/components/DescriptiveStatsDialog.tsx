@@ -5,12 +5,7 @@ import { useTimelineFilter } from '@/features/timeline/hooks/useTimelineFilter'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { PieChart, GitMerge } from 'lucide-react'
-import {
-  Dialog,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
+import { Dialog, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { AdaptiveDialogContent } from '@/shared/components/AdaptiveDialog'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
@@ -40,15 +35,13 @@ export function DescriptiveStatsDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <AdaptiveDialogContent
         preferredWidth={1060}
+        aria-describedby={undefined}
         header={
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <PieChart className="size-5" />
               {t('analysis.descriptiveStats.title')}
             </DialogTitle>
-            <DialogDescription>
-              {t('analysis.descriptiveStats.description')}
-            </DialogDescription>
           </DialogHeader>
         }
       >

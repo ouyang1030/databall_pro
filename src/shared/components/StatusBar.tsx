@@ -40,10 +40,7 @@ export function StatusBar() {
           {isVideoLoaded ? formatTimestamp(currentTime) : '00:00:00.000'}
         </span>
         <span className="font-mono text-foreground-subtle">
-          {t('statusBar.state')}{' '}
-          {isVideoLoaded
-            ? t('statusBar.loaded', { fps })
-            : t('statusBar.noVideo')}
+          {isVideoLoaded ? `${fps} fps` : t('statusBar.noVideo')}
         </span>
         <span className="font-mono text-foreground-subtle">
           {t('statusBar.speed')} {playbackSpeed}x
@@ -51,14 +48,9 @@ export function StatusBar() {
       </div>
 
       {/* Right side - project info */}
-      <div className="flex items-center gap-4">
-        <span className="text-muted-foreground">
-          {t('statusBar.annotations')} {annotationCount}
-        </span>
-        <span className="text-foreground-subtle">
-          {t('statusBar.autoSaved')}
-        </span>
-      </div>
+      <span className="text-muted-foreground">
+        {t('statusBar.annotations')} {annotationCount}
+      </span>
     </div>
   )
 }

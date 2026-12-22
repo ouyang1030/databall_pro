@@ -341,7 +341,7 @@ fn only_one<T>(found: Vec<(PathBuf, T)>, what: &str) -> AppResult<(PathBuf, T)> 
     match (count, found.into_iter().next()) {
         (1, Some(only)) => Ok(only),
         (0, _) => Err(AppError::InvalidFormat(format!(
-            "FIFA bundle is missing its {what}"
+            "The FIFA files are missing the {what}"
         ))),
         _ => Err(AppError::InvalidFormat(format!(
             "Selection holds {count} FIFA {what}s; select one match"
@@ -569,7 +569,7 @@ fn fifa_files(bundle: &DetectedProviderBundle) -> AppResult<&FifaFiles> {
     bundle
         .fifa
         .as_ref()
-        .ok_or_else(|| AppError::InvalidFormat("FIFA bundle files are missing".to_string()))
+        .ok_or_else(|| AppError::InvalidFormat("The FIFA files are missing".to_string()))
 }
 
 fn sample_clock(sample: &Sample) -> Option<(i64, i32)> {
@@ -1953,7 +1953,7 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(
-            error.contains("missing its event JSON Lines file"),
+            error.contains("missing the event JSON Lines file"),
             "{error}"
         );
     }

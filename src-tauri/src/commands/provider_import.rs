@@ -255,7 +255,7 @@ fn import_provider_bundle_blocking(
             "discover",
             1,
             Some(1),
-            "Provider bundle detected",
+            "Provider data detected",
         );
         cancellation.check(&dataset_id)?;
         emit_progress(

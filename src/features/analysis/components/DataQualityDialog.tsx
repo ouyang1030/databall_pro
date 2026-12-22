@@ -1,11 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
-import {
-  Dialog,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
+import { Dialog, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { AdaptiveDialogContent } from '@/shared/components/AdaptiveDialog'
 import { commands } from '@/lib/bindings'
 import type { TrackingQcReport } from '@/lib/bindings'
@@ -114,18 +109,13 @@ export function DataQualityDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <AdaptiveDialogContent
         preferredWidth={820}
+        aria-describedby={undefined}
         header={
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <ClipboardCheck className="h-5 w-5" />
               {tt('title', 'Import Data Quality')}
             </DialogTitle>
-            <DialogDescription>
-              {tt(
-                'description',
-                'Sanity-check tracking data before trusting derived metrics.'
-              )}
-            </DialogDescription>
           </DialogHeader>
         }
       >
@@ -359,12 +349,14 @@ export function DataQualityDialog({
                     X [{fmt(report.minX)}, {fmt(report.maxX)}] &nbsp; Y [
                     {fmt(report.minY)}, {fmt(report.maxY)}] m
                   </div>
-                  <div className="text-foreground-subtle mt-1">
-                    {tt(
-                      'coordHint',
-                      'Expected ≈ X [-52.5, 52.5], Y [-34, 34] for a centre-origin metric pitch.'
-                    )}
-                  </div>
+                  {rangeLooksSuspicious(report) && (
+                    <div className="mt-1">
+                      {tt(
+                        'coordHint',
+                        'Expected ≈ X [-52.5, 52.5], Y [-34, 34] for a centre-origin metric pitch.'
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {/* Per-player table */}

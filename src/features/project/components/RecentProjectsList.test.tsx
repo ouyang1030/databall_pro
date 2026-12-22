@@ -26,9 +26,6 @@ describe('RecentProjectsList', () => {
   it('renders empty state when no recent projects', () => {
     render(<RecentProjectsList />)
     expect(screen.getByText('No recent projects')).toBeInTheDocument()
-    expect(
-      screen.getByText('Create a new project to get started')
-    ).toBeInTheDocument()
   })
 
   it('renders recent projects list', () => {

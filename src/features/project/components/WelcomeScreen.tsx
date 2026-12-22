@@ -17,14 +17,9 @@ export function WelcomeScreen() {
   return (
     <div className="relative flex h-full w-full items-center justify-center bg-workspace">
       <div className="w-full max-w-lg px-6">
-        <div className="text-center mb-8">
-          <h1 className="text-3xl font-bold tracking-tight text-foreground">
-            {t('welcome.title')}
-          </h1>
-          <p className="text-sm text-foreground-subtle mt-1">
-            {t('welcome.subtitle')}
-          </p>
-        </div>
+        <h1 className="mb-8 text-center text-3xl font-bold tracking-tight text-foreground">
+          {t('welcome.title')}
+        </h1>
 
         <div className="flex gap-3 mb-8">
           <Button

@@ -668,6 +668,9 @@ function SpotlightSettingsTile({ preset }: { preset: Preset }) {
             }
           />
           <div
+            title={t('telestration.vfx.trailHint', {
+              seconds: DEFAULT_SPOTLIGHT_TRAIL_DURATION_MS / 1000,
+            })}
             className={cn(
               'flex items-center justify-between gap-3 rounded border px-2.5 py-2 transition-colors',
               trailEnabled
@@ -675,26 +678,14 @@ function SpotlightSettingsTile({ preset }: { preset: Preset }) {
                 : 'border-border bg-workspace/40 hover:border-divider-strong'
             )}
           >
-            <div className="min-w-0">
-              <Label
-                className={cn(
-                  'text-xs transition-colors',
-                  trailEnabled ? 'text-sky-300' : 'text-foreground'
-                )}
-              >
-                {t('telestration.vfx.trail')}
-              </Label>
-              <p
-                className={cn(
-                  'mt-0.5 text-[10px] leading-tight transition-colors',
-                  trailEnabled ? 'text-sky-400/70' : 'text-foreground-subtle'
-                )}
-              >
-                {t('telestration.vfx.trailHint', {
-                  seconds: DEFAULT_SPOTLIGHT_TRAIL_DURATION_MS / 1000,
-                })}
-              </p>
-            </div>
+            <Label
+              className={cn(
+                'min-w-0 text-xs transition-colors',
+                trailEnabled ? 'text-sky-300' : 'text-foreground'
+              )}
+            >
+              {t('telestration.vfx.trail')}
+            </Label>
             <Switch
               className="data-[state=checked]:bg-sky-500 focus-visible:ring-sky-500/35"
               size="sm"
@@ -799,14 +790,13 @@ function MagnifierZoomPresetRow({ zoom }: { zoom: number }) {
             aria-label={`${t(preset.i18nKey)} ${preset.value}×`}
             aria-pressed={selected === preset.value}
             className={cn(
-              'flex h-11 flex-col items-center justify-center rounded border text-[10px] transition-colors',
+              'flex h-7 items-center justify-center rounded border text-[11px] tabular-nums transition-colors',
               selected === preset.value
                 ? 'border-sky-500/60 bg-sky-500/10 text-sky-300'
                 : 'border-divider-strong text-muted-foreground hover:text-foreground'
             )}
           >
-            <span>{t(preset.i18nKey)}</span>
-            <span className="text-[9px] opacity-75">{preset.value}×</span>
+            {preset.value}×
           </button>
         ))}
       </div>
@@ -1798,6 +1788,7 @@ function AiTrackingBody({
             type="button"
             onClick={() => void handleStartAnyway()}
             disabled={starting}
+            title={t('telestration.panel.ai.startAnywayHint')}
             className="inline-flex w-full items-center justify-center gap-1 rounded-md bg-panel-raised px-2 py-1.5 text-[11px] font-medium text-foreground transition hover:bg-panel-hover disabled:cursor-not-allowed disabled:text-foreground-subtle"
           >
             {starting ? (
@@ -1807,9 +1798,6 @@ function AiTrackingBody({
             )}
             {t('telestration.panel.ai.startAnyway')}
           </button>
-          <p className="text-[10px] leading-tight text-foreground-subtle">
-            {t('telestration.panel.ai.startAnywayHint')}
-          </p>
         </div>
       )
     }
@@ -1954,7 +1942,6 @@ function CalibrationBody({ videoPath }: { videoPath: string | null }) {
   const { t } = useTranslation()
   const status = useCalibrationStore(s => s.status)
   const confidence = useCalibrationStore(s => s.confidence)
-  const method = useCalibrationStore(s => s.method)
   const error = useCalibrationStore(s => s.error)
   const videoId = useCalibrationStore(s => s.videoId)
   const requestManualOpen = useCalibrationStore(s => s.requestManualOpen)
@@ -2315,57 +2302,27 @@ function CalibrationBody({ videoPath }: { videoPath: string | null }) {
 
   // ── presentation ────────────────────────────────────────────────────
   const isBusy = trackProgress !== null || status === 'auto-running'
-  const showAlreadyTracked =
-    (status === 'auto' || status === 'manual') && method === 'cached'
 
   return (
     <div className="space-y-2">
-      <div className="space-y-1 text-xs">
-        {status === 'idle' && (
-          <p className="text-foreground-subtle">
-            {t('telestration.panel.calibration.idle')}
-          </p>
-        )}
-        {showAlreadyTracked && (
-          <p className="text-muted-foreground">
-            {t('telestration.panel.calibration.cached')}
-          </p>
-        )}
-        {status === 'auto' && !showAlreadyTracked && (
-          <p className="text-muted-foreground">
-            {t('telestration.panel.calibration.autoDone', {
-              confidence: Math.round(confidence * 100),
-              method: method || 'cv',
-            })}
-          </p>
-        )}
-        {status === 'manual' && (
-          <p className="text-muted-foreground">
-            {t('telestration.panel.calibration.manualDone')}
-          </p>
-        )}
-        {status === 'awaiting-manual' && (
-          <p className="text-amber-300/90">
-            {t('telestration.panel.calibration.awaitingManual', {
-              confidence: Math.round(confidence * 100),
-            })}
-          </p>
-        )}
-        {status === 'failed' && error && (
-          <p className="leading-snug text-red-300">
-            <span className="font-medium">
-              {t('telestration.panel.calibration.failed')}
-            </span>
-            <br />
-            <span className="text-red-200/80">{error}</span>
-          </p>
-        )}
-        {status === 'auto-running' && (
-          <p className="text-sky-300">
-            {t('telestration.panel.calibration.running')}
-          </p>
-        )}
-      </div>
+      {/* The section header's pill carries the state; only one that asks for
+          something is written out. */}
+      {status === 'awaiting-manual' && (
+        <p className="text-xs text-amber-300/90">
+          {t('telestration.panel.calibration.awaitingManual', {
+            confidence: Math.round(confidence * 100),
+          })}
+        </p>
+      )}
+      {status === 'failed' && error && (
+        <p className="text-xs leading-snug text-red-300">
+          <span className="font-medium">
+            {t('telestration.panel.calibration.failed')}
+          </span>
+          <br />
+          <span className="text-red-200/80">{error}</span>
+        </p>
+      )}
 
       <label className="flex cursor-pointer items-center justify-between rounded-md bg-panel/60 px-2 py-1.5 text-[11px] text-foreground hover:bg-panel-hover">
         <span>{t('telestration.panel.calibration.showOverlay')}</span>
@@ -2480,7 +2437,11 @@ function CalibrationBody({ videoPath }: { videoPath: string | null }) {
             </button>
           </div>
         </div>
-        <div ref={schematicRef} className="overflow-hidden rounded">
+        <div
+          ref={schematicRef}
+          className="overflow-hidden rounded"
+          title={t('telestration.panel.calibration.pickerHint')}
+        >
           {schematicWidth > 0 && (
             <PitchSchematic
               width={schematicWidth}
@@ -2490,20 +2451,23 @@ function CalibrationBody({ videoPath }: { videoPath: string | null }) {
             />
           )}
         </div>
-        <p className="text-[10px] leading-tight text-foreground-subtle">
-          {editing
-            ? armedRefId
+        {(!editing || armedRefId) && (
+          <p className="text-[10px] leading-tight text-foreground-subtle">
+            {editing && armedRefId
               ? t('telestration.panel.calibration.pickerArmedHint', {
                   point: shortReferenceLabel(armedRefId),
                 })
-              : t('telestration.panel.calibration.pickerHint')
-            : t('telestration.panel.calibration.pickerPausedHint')}
-        </p>
+              : t('telestration.panel.calibration.pickerPausedHint')}
+          </p>
+        )}
       </div>
 
       {(keyframes.length > 0 || review.spans.length > 0) && (
         <div className="mt-2 space-y-1">
-          <div className="text-[10px] font-medium uppercase tracking-wide text-foreground-subtle">
+          <div
+            className="text-[10px] font-medium uppercase tracking-wide text-foreground-subtle"
+            title={t('telestration.panel.calibration.keyframesHint')}
+          >
             {t('telestration.panel.calibration.keyframes') ??
               'Camera keyframes'}{' '}
             ({keyframes.length})
@@ -2551,8 +2515,6 @@ function CalibrationBody({ videoPath }: { videoPath: string | null }) {
                       )}
                     </div>
                     <div className="text-[9px] leading-tight text-amber-400/90">
-                      {t('telestration.panel.calibration.kfReview')}
-                      {' · '}
                       {t(REVIEW_KIND_KEYS[span.kind])}
                     </div>
                   </div>
@@ -2566,11 +2528,6 @@ function CalibrationBody({ videoPath }: { videoPath: string | null }) {
               const conf = kf.confidence
               const isAuto = conf != null
               const lowConf = isAuto && conf < 0.55
-              const label = lowConf
-                ? t('telestration.panel.calibration.kfReview')
-                : isAuto
-                  ? t('telestration.panel.calibration.kfAutomatic')
-                  : t('telestration.panel.calibration.kfManual')
               return (
                 <div
                   key={kf.id}
@@ -2627,18 +2584,11 @@ function CalibrationBody({ videoPath }: { videoPath: string | null }) {
                       </button>
                     </div>
                   </div>
-                  <div
-                    className={cn(
-                      'text-[9px] leading-tight',
-                      lowConf
-                        ? 'text-amber-400/90'
-                        : isAuto
-                          ? 'text-emerald-400/80'
-                          : 'text-foreground-subtle'
-                    )}
-                  >
-                    {label}
-                  </div>
+                  {lowConf && (
+                    <div className="text-[9px] leading-tight text-amber-400/90">
+                      {t('telestration.panel.calibration.kfReview')}
+                    </div>
+                  )}
                 </div>
               )
             })}
@@ -2649,9 +2599,6 @@ function CalibrationBody({ videoPath }: { videoPath: string | null }) {
               })}
             </p>
           )}
-          <p className="text-[10px] leading-tight text-foreground-subtle">
-            {t('telestration.panel.calibration.keyframesHint')}
-          </p>
         </div>
       )}
     </div>

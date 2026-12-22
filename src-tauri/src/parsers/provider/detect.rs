@@ -166,7 +166,9 @@ fn detect_in_files(files: &[PathBuf]) -> AppResult<DetectedProviderBundle> {
                         .into_owned(),
                     size_bytes: size,
                 }],
-                warnings: vec!["CSV import has no byte-complete upstream event bundle".to_string()],
+                warnings: vec![
+                    "A CSV does not include the provider's original event files".to_string()
+                ],
                 automatic_identity_matches: 0,
                 identity_candidates: Vec::new(),
                 csv_source_hint: probe.source_hint,
@@ -312,7 +314,7 @@ fn detect_in_files(files: &[PathBuf]) -> AppResult<DetectedProviderBundle> {
     }
 
     Err(AppError::InvalidFormat(
-        "Selection is not a complete supported provider bundle".to_string(),
+        "The selected files are not a complete set of supported provider data".to_string(),
     ))
 }
 

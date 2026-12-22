@@ -10,12 +10,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import {
-  Dialog,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
+import { Dialog, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { AdaptiveDialogContent } from '@/shared/components/AdaptiveDialog'
 import { Label } from '@/components/ui/label'
 import { Slider } from '@/components/ui/slider'
@@ -513,6 +508,7 @@ export function PlayerHeatmapDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <AdaptiveDialogContent
         preferredWidth={960}
+        aria-describedby={undefined}
         header={
           <DialogHeader>
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -538,9 +534,6 @@ export function PlayerHeatmapDialog({
                 </div>
               )}
             </div>
-            <DialogDescription>
-              {t('analysis.heatmap.description')}
-            </DialogDescription>
           </DialogHeader>
         }
       >
@@ -637,21 +630,21 @@ export function PlayerHeatmapDialog({
               </div>
             )}
             {selectedPlayer !== 'none' && !isTrackLoading && (
-              <div className="text-xs text-foreground-subtle text-center">
+              <div
+                className="text-xs text-foreground-subtle text-center"
+                title={[
+                  t('analysis.heatmap.infoGrid', {
+                    w: KDE_GRID_W,
+                    h: KDE_GRID_H,
+                  }),
+                  t('analysis.heatmap.infoExport', {
+                    w: CANVAS_W * (window.devicePixelRatio || DEFAULT_DPR),
+                    h: CANVAS_H * (window.devicePixelRatio || DEFAULT_DPR),
+                  }),
+                ].join(', ')}
+              >
                 {t('analysis.heatmap.infoPts', {
                   pts: playerPoints.length.toLocaleString(),
-                })}{' '}
-                {/* The caption describes the drawn image, so it follows the
-                    debounced value rather than the slider's live one. */}
-                · σ = {renderBandwidth.toFixed(1)}m ·{' '}
-                {t('analysis.heatmap.infoGrid', {
-                  w: KDE_GRID_W,
-                  h: KDE_GRID_H,
-                })}{' '}
-                ·{' '}
-                {t('analysis.heatmap.infoExport', {
-                  w: CANVAS_W * (window.devicePixelRatio || DEFAULT_DPR),
-                  h: CANVAS_H * (window.devicePixelRatio || DEFAULT_DPR),
                 })}
               </div>
             )}

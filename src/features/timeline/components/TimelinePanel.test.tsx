@@ -92,15 +92,17 @@ describe('TimelinePanel', () => {
   })
 
   it('adjusts zoom level', () => {
+    usePlaybackStore.setState({ currentFrame: 30 })
     render(<TimelinePanel />)
+    const left = () => parseFloat(screen.getByTestId('playhead').style.left)
 
-    // Initial zoom 20px/s
-    expect(screen.getByText('20px/s')).toBeDefined()
+    // One second in, at 20 px/s.
+    expect(left()).toBeCloseTo(20)
 
     fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
 
     // 20 * 1.5 = 30
-    expect(screen.getByText('30px/s')).toBeDefined()
+    expect(left()).toBeCloseTo(30)
   })
 
   it('places the playhead at the presentation time of a VFR frame', () => {

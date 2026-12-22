@@ -39,7 +39,6 @@ export function RecentProjectsList() {
     return (
       <div className="text-center py-8 text-foreground-subtle">
         <p className="text-sm">{t('recent.empty')}</p>
-        <p className="text-xs mt-1">{t('recent.emptyHint')}</p>
       </div>
     )
   }

@@ -2,7 +2,6 @@ import { useState, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   Dialog,
-  DialogDescription,
   DialogHeader,
   DialogTitle,
   DialogFooter,
@@ -76,12 +75,10 @@ export function ProjectSettingsDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <AdaptiveDialogContent
         preferredWidth={500}
+        aria-describedby={undefined}
         header={
           <DialogHeader>
             <DialogTitle>{t('projectSettings.title')}</DialogTitle>
-            <DialogDescription>
-              {t('projectSettings.description')}
-            </DialogDescription>
           </DialogHeader>
         }
         footer={

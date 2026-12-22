@@ -309,9 +309,6 @@ export function VfxTimeline({
             >
               <ZoomOut className="h-3.5 w-3.5" />
             </button>
-            <span className="w-11 text-center text-[10px] text-foreground-subtle">
-              {t('telestration.timeline.zoomLevel', { value: zoomPxPerSec })}
-            </span>
             <button
               type="button"
               onClick={() =>

@@ -157,9 +157,6 @@ export function DetailsPanel() {
         {!annotation ? (
           <div className="absolute inset-0 flex flex-col items-center justify-center p-4 text-sm text-foreground-subtle text-center">
             <p>{t('details.empty')}</p>
-            <p className="text-xs mt-2 text-foreground-subtle">
-              {t('details.emptyHint')}
-            </p>
           </div>
         ) : (
           <div className="p-4 space-y-4">
