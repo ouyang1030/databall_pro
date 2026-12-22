@@ -57,7 +57,6 @@ export function usePlayerScope() {
   const project = useProjectStore(s => s.currentProject?.id ?? null)
   const shared = useTimelineFilter(project, true)
   const range = useAnnotated(shared.filter)
-  const comparison = useComparison<PlayerConditions>()
   const [crop, setCrop] = useState<TimeRange | null>(null)
   // CSV files carry no unit; the answer holds for the next player too.
   const [confirmCsv, setConfirmCsv] = useState(false)
@@ -71,7 +70,6 @@ export function usePlayerScope() {
     project,
     shared,
     range,
-    comparison,
     live,
     setCrop,
     confirmCsv,

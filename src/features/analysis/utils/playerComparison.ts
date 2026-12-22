@@ -1,0 +1,228 @@
+import type { TFunction } from 'i18next'
+import {
+  teamLabel,
+  teamNamesOf,
+} from '@/features/annotation/utils/annotationTeam'
+import { filterParts, sourceName } from '@/features/timeline/utils/filterText'
+import { timeLabel, type TimeScope } from '@/features/timeline/utils/matchTime'
+import type {
+  ProviderAnalysisData,
+  TeamSide,
+  TrackedPlayer,
+} from '@/lib/bindings'
+import type { PlayerConditions } from './playerScopes'
+import { providerPlayerLabel, providerTeamLabel } from './providerLabels'
+
+/** Either way there are two sides, the second minus the first. */
+export type Comparison =
+  /** One player in these conditions, as they were, and in the live ones. */
+  | { kind: 'periods'; first: PlayerConditions }
+  /** The player shown and this one, by key, in the live conditions. */
+  | { kind: 'players'; peer: string }
+
+export interface Player {
+  /** Team and player: a number, a name or an ID alone may occur twice. */
+  key: string
+  playerId: string
+  teamId: string
+  side: TeamSide | null
+  /** With the ID, where a team-mate has the same name and number. */
+  name: string
+  jersey: number | null
+  /** The other team has this ID too, and the analysis goes by the ID alone. */
+  isAmbiguous: boolean
+}
+
+/** Team by team, home first, in the order of the shirts, then of the names. */
+export function playerList(
+  tracked: TrackedPlayer[],
+  analysis: ProviderAnalysisData | null,
+  language?: string
+): Player[] {
+  const rank = (side: TeamSide | null) =>
+    side === 'home' ? 0 : side === 'away' ? 1 : 2
+  const players = tracked.map(({ playerId, teamId, side }) => ({
+    key: `${teamId}__${playerId}`,
+    playerId,
+    teamId,
+    side,
+    name: providerPlayerLabel(analysis, playerId),
+    jersey:
+      analysis?.players.find(p => p.playerId === playerId)?.jersey ?? null,
+    isAmbiguous: tracked.some(
+      of => of.playerId === playerId && of.teamId !== teamId
+    ),
+  }))
+  const isTwin = (a: Player, b: Player) =>
+    a !== b &&
+    a.teamId === b.teamId &&
+    a.name === b.name &&
+    a.jersey === b.jersey
+  return players
+    .map(p =>
+      players.some(of => isTwin(p, of))
+        ? { ...p, name: `${p.name} (${p.playerId})` }
+        : p
+    )
+    .sort(
+      (a, b) =>
+        rank(a.side) - rank(b.side) ||
+        a.teamId.localeCompare(b.teamId) ||
+        (a.jersey ?? Infinity) - (b.jersey ?? Infinity) ||
+        a.name.localeCompare(b.name, language, { numeric: true })
+    )
+}
+
+const plain = (text: string) =>
+  text
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .toLowerCase()
+
+/** Every word typed begins the number or is in the name, accents aside. */
+export function matchesPlayer(
+  { jersey, name }: Pick<Player, 'jersey' | 'name'>,
+  query: string
+): boolean {
+  return plain(query)
+    .split(/\s+/)
+    .every(
+      word =>
+        plain(name).includes(word) || String(jersey ?? '').startsWith(word)
+    )
+}
+
+export const numberedName = ({ jersey, name }: Player) =>
+  jersey === null ? name : `${jersey} ${name}`
+
+export function playerTeam(
+  { side, teamId }: Pick<Player, 'side' | 'teamId'>,
+  analysis: ProviderAnalysisData | null,
+  t: TFunction
+): string {
+  return side
+    ? teamLabel(t, side, teamNamesOf(analysis))
+    : providerTeamLabel(analysis, teamId) || t('analysis.metrics.unknownTeam')
+}
+
+/** Two players' names, with the number and the team where they need them. */
+export function playerNames(
+  a: Player,
+  b: Player,
+  teamOf: (player: Player) => string
+): [string, string] {
+  const full = (of: Player) => `${teamOf(of)} ${numberedName(of)}`
+  const short = [(of: Player) => of.name, numberedName].find(
+    form => form(a) !== form(b)
+  )
+  return [(short ?? full)(a), (short ?? full)(b)]
+}
+
+/** Second − first, where both were measured. */
+export function difference(
+  first: number | null | undefined,
+  second: number | null | undefined
+): number | null {
+  return typeof first === 'number' && typeof second === 'number'
+    ? second - first
+    : null
+}
+
+function timeText(time: TimeScope = 'all', t: TFunction) {
+  if (time === 'fh') return t('analysis.compare.firstHalf')
+  if (time === 'sh') return t('analysis.compare.secondHalf')
+  return timeLabel(time, t)
+}
+
+/** The conditions in words, as far as they limit a player's data. */
+function conditionParts(
+  { filter, sources, annotated, crop }: PlayerConditions,
+  side: TeamSide | null,
+  analysis: ProviderAnalysisData | null,
+  t: TFunction
+) {
+  const { team, time, codes } = filter
+  const tags = annotated
+    ? filterParts(
+        { ...filter, sources: undefined, team: undefined, time: undefined },
+        t
+      )
+    : []
+  return {
+    // The own team limits nothing.
+    team: {
+      key: team && team !== side ? team : '',
+      text: team
+        ? teamLabel(t, team, teamNamesOf(analysis))
+        : t('annotation.team.both'),
+    },
+    time: { key: time ?? 'all', text: timeText(time, t) },
+    tags: {
+      key: JSON.stringify(tags.map(({ key }) => key).sort()),
+      text: tags.map(({ text }) => text).join(', '),
+    },
+    // A code counts, and is named, with its own source; others add nothing.
+    sources: {
+      key: JSON.stringify(
+        sources
+          .filter(of => !codes.length || codes.some(c => c.source === of))
+          .sort()
+      ),
+      text: codes.length
+        ? ''
+        : sources.map(source => sourceName(source, t)).join(', '),
+    },
+    frames: {
+      key: String(crop),
+      text: crop ? `${t('analysis.player.frames')} ${crop.join('–')}` : '',
+    },
+  }
+}
+
+/** One line for all the conditions; both teams go without saying. */
+export function conditionText(
+  conditions: PlayerConditions,
+  analysis: ProviderAnalysisData | null,
+  t: TFunction
+): string {
+  const { team, time, tags, sources, frames } = conditionParts(
+    conditions,
+    null,
+    analysis,
+    t
+  )
+  return [
+    conditions.filter.team && team.text,
+    time.text,
+    tags.text,
+    conditions.annotated && conditions.filter.sources && sources.text,
+    frames.text,
+  ]
+    .filter(Boolean)
+    .join(', ')
+}
+
+/**
+ * Whether two sets of conditions give a player different data, and what to
+ * call each: only what sets it apart, the time where nothing else does.
+ */
+export function compareConditions(
+  first: PlayerConditions,
+  second: PlayerConditions,
+  side: TeamSide | null,
+  analysis: ProviderAnalysisData | null,
+  t: TFunction
+): { isSame: boolean; names: [string, string] } {
+  const a = conditionParts(first, side, analysis, t)
+  const b = conditionParts(second, side, analysis, t)
+  const apart = (['team', 'time', 'tags', 'sources', 'frames'] as const)
+    .filter(part => a[part].key !== b[part].key)
+    // Where only one goes by annotations, naming them says it.
+    .filter(part => part !== 'sources' || (first.annotated && second.annotated))
+  const nameOf = (of: typeof a) =>
+    apart
+      .map(part => of[part].text)
+      .filter(Boolean)
+      .join(', ') || of.time.text
+  return { isSame: apart.length === 0, names: [nameOf(a), nameOf(b)] }
+}

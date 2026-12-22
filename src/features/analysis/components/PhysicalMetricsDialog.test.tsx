@@ -209,6 +209,20 @@ describe('the table of all players', () => {
     expect(screen.getByText('No data matches the filter.')).toBeInTheDocument()
   })
 
+  it('opens a player whose team only the tracking names', async () => {
+    const player = { playerId: '1', teamId: 'Home', side: 'home' as const }
+    useTrackingStore.setState({ trackedPlayers: [player] })
+    vi.mocked(commands.computePhysicalMetrics).mockResolvedValue({
+      status: 'ok',
+      data: [row({ ...player, side: null }, 1)],
+    })
+    const user = open()
+    await user.click(await screen.findByRole('button', { name: 'Ana' }))
+    expect(screen.getByRole('combobox', { name: 'Player' })).toHaveDisplayValue(
+      '10 Ana'
+    )
+  })
+
   it('drops an answer from before the last opening', async () => {
     let answer!: (value: {
       status: 'ok'
@@ -364,16 +378,16 @@ describe('one player', () => {
     const picker = screen.getByRole('combobox', { name: 'Player' })
     const choices = () =>
       [...picker.querySelectorAll('option')].map(of => of.textContent)
-    expect(choices()).toEqual(['Ana', 'Eve'])
-    await user.selectOptions(picker, 'Eve')
+    expect(choices()).toEqual(['10 Ana', '9 Eve'])
+    await user.selectOptions(picker, '9 Eve')
     await vi.waitFor(() =>
       expect(analyzed.mock.calls.at(-1)?.[1].playerId).toBe('2')
     )
     setFilter({ team: 'away' })
-    expect(choices()).toEqual(['Eve'])
+    expect(choices()).toEqual(['9 Eve'])
     setFilter({ team: 'home' })
-    expect(choices()).toEqual(['Ana', 'Eve'])
-    expect(picker).toHaveValue('2')
+    expect(choices()).toEqual(['10 Ana', '9 Eve'])
+    expect(picker).toHaveDisplayValue('9 Eve')
     // A dataset without this player leaves the summary, not an empty view.
     act(() => useTrackingStore.setState({ trackedPlayers: [] }))
     expect(screen.queryByRole('combobox', { name: 'Player' })).toBeNull()

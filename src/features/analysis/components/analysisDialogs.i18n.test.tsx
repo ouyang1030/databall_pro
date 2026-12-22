@@ -1,4 +1,5 @@
 import { act, cleanup, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import i18n, { availableLanguages } from '@/i18n/config'
 import { NO_FILTER } from '@/features/timeline/utils/timelineFilter'
@@ -16,6 +17,7 @@ import { PlayerHeatmapDialog } from './PlayerHeatmapDialog'
 vi.mock('@/lib/tauri-bindings', () => import('@/lib/bindings'))
 
 const player = { playerId: '1', teamId: '20', side: 'home' } as const
+const peer = { ...player, playerId: '2' }
 
 beforeEach(() => {
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
@@ -43,10 +45,19 @@ beforeEach(() => {
   useAnnotationStore.setState({ annotations: [mockAnnotation] })
   useTrackingStore.setState({
     hasData: true,
-    trackedPlayers: [player],
+    trackedPlayers: [player, peer],
+    extent: { startTimestamp: 0, endTimestamp: 6000, frameCount: 60000 },
     providerAnalysis: {
       ...mockAnalysis,
-      players: [{ ...player, name: 'Ana', jersey: 1 }],
+      periodStarts: [
+        [1, 0],
+        [2, 3000],
+      ],
+      periodEnds: [3000, 6000],
+      players: [
+        { ...player, name: 'Ana', jersey: 1 },
+        { ...peer, name: 'Bea', jersey: 2 },
+      ],
     },
   })
   useUIStore.getState().setTimelineFilter(mockProject.id, {
@@ -72,6 +83,14 @@ const dialogs = {
   PlayerHeatmapDialog,
 }
 
+/** Also what a dialog has opened, which is beside it. */
+const expectStrings = () => {
+  const html = document.body.outerHTML
+  expect(html).not.toMatch(/\b(analysis|timeline|annotation)\.\w|\{\{/)
+  // Parts of a line are not joined by a dot.
+  expect(html).not.toContain('·')
+}
+
 it.each(availableLanguages)(
   'has every string, in names alone, in %s',
   async language => {
@@ -79,10 +98,71 @@ it.each(availableLanguages)(
     for (const Dialog of Object.values(dialogs)) {
       render(<Dialog open onOpenChange={vi.fn()} />)
       await act(async () => {})
-      const html = screen.getByRole('dialog').outerHTML
-      expect(html).not.toMatch(/\b(analysis|timeline|annotation)\.\w|\{\{/)
-      // Parts of a line are not joined by a dot.
-      expect(html).not.toContain('·')
+      expect(screen.getByRole('dialog')).toBeVisible()
+      expectStrings()
+      cleanup()
+    }
+  }
+)
+
+it.each(availableLanguages)(
+  'has every string of both comparisons in %s',
+  async language => {
+    vi.spyOn(commands, 'analyzePlayer').mockImplementation(
+      async (_, request) => ({
+        status: 'ok',
+        data: {
+          datasetId: 'd',
+          hz: 25,
+          needsConfirmation: false,
+          rejectedPeriods: [2],
+          rows: request.scopes.map(() => ({
+            seconds: 60,
+            metres: 100,
+            fastMetres: 10,
+            accelerationSeconds: 60,
+            turnSeconds: 0,
+            rejectedSeconds: 1,
+            actions: [],
+            clips: [],
+            grid: Array<number>(210 * 136).fill(60 / (210 * 136)),
+            regionSeconds: 30,
+            eachRegionSeconds: [30],
+            outsideSeconds: 1,
+          })),
+        },
+      })
+    )
+    await i18n.changeLanguage(language)
+    const startsWith = (key: string) => (name: string) =>
+      name.startsWith(i18n.t(key))
+    const press = async (role: string, key: string) =>
+      user.click(await screen.findByRole(role, { name: startsWith(key) }))
+    const user = userEvent.setup({ pointerEventsCheck: 0 })
+    for (const Dialog of [PhysicalMetricsDialog, PlayerHeatmapDialog]) {
+      render(<Dialog open onOpenChange={vi.fn()} />)
+      await act(async () => {})
+      if (Dialog === PhysicalMetricsDialog)
+        await user.click(screen.getByRole('button', { name: 'Ana' }))
+
+      await press('button', 'analysis.compare.players')
+      expectStrings()
+      await user.click(screen.getByRole('option', { name: /Bea/ }))
+      await act(async () => {})
+      expectStrings()
+
+      await press('button', 'analysis.compare.periods')
+      expect(screen.getByRole('menu')).toHaveAttribute('dir', i18n.dir())
+      expectStrings()
+      await press('menuitem', 'analysis.compare.halves')
+      await act(async () => {})
+      expectStrings()
+      await press('button', 'analysis.compare.with')
+      expectStrings()
+      await user.keyboard('{Escape}')
+      // With the common conditions first.
+      await press('button', 'analysis.compare.players')
+      expectStrings()
       cleanup()
     }
   }

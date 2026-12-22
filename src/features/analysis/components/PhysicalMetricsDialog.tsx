@@ -35,9 +35,21 @@ import {
   usePhysicalMetrics,
   useTeamDistances,
 } from '../hooks/usePhysicalMetrics'
+import {
+  NOT_COMPARED,
+  usePlayerComparison,
+  type ComparisonState,
+} from '../hooks/usePlayerComparison'
+import { usePlayers } from '../hooks/usePlayers'
 import { useDatasetVersion, usePlayerScope } from '../hooks/useScope'
+import {
+  numberedName,
+  playerTeam,
+  type Player,
+} from '../utils/playerComparison'
 import { providerPlayerLabel, providerTeamLabel } from '../utils/providerLabels'
 import { PlayerAnalysisPanel } from './PlayerAnalysisPanel'
+import { CompareActions } from './PlayerComparison'
 import { ScopeBar } from './ScopeBar'
 import { TeamDistances } from './TeamDistances'
 
@@ -75,45 +87,37 @@ interface PhysicalMetricsDialogProps {
 
 /** The players of the shared filter's team, or of both. */
 function PlayerSelect({
+  players,
   value,
   onChange,
 }: {
-  value: string
-  onChange: (playerId: string) => void
+  players: Player[]
+  value: Player
+  onChange: (key: string) => void
 }) {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const projectId = useProjectStore(state => state.currentProject?.id)
   const analysis = useTrackingStore(state => state.providerAnalysis)
-  const players = useTrackingStore(state => state.trackedPlayers)
   const { team } = useTimelineFilter(projectId ?? null, true).filter
-  const choices = players
-    .filter(p => !team || p.side === team || p.playerId === value)
-    .map(p => ({ ...p, name: providerPlayerLabel(analysis, p.playerId) }))
-    .sort((a, b) =>
-      a.name.localeCompare(b.name, i18n.resolvedLanguage, { numeric: true })
-    )
+  const choices = players.filter(p => !team || p.side === team || p === value)
   return (
     <select
       className="h-8 max-w-60 rounded-md border bg-background px-1.5 text-sm font-normal"
       aria-label={t('analysis.metrics.table.player')}
-      value={value}
+      value={value.key}
       onChange={e => onChange(e.target.value)}
     >
-      {[...new Set(players.map(p => p.teamId))]
-        .map(teamId => ({
-          teamId,
-          members: choices.filter(p => p.teamId === teamId),
-        }))
-        .filter(({ members }) => members.length > 0)
-        .map(({ teamId, members }) => (
-          <optgroup key={teamId} label={providerTeamLabel(analysis, teamId)}>
-            {members.map(p => (
-              <option key={p.playerId} value={p.playerId}>
-                {p.name}
+      {[...new Set(choices.map(p => p.teamId))].map(teamId => (
+        <optgroup key={teamId} label={providerTeamLabel(analysis, teamId)}>
+          {choices
+            .filter(p => p.teamId === teamId)
+            .map(p => (
+              <option key={p.key} value={p.key}>
+                {numberedName(p)}
               </option>
             ))}
-          </optgroup>
-        ))}
+        </optgroup>
+      ))}
     </select>
   )
 }
@@ -124,13 +128,25 @@ export function PhysicalMetricsDialog({
 }: PhysicalMetricsDialogProps) {
   const { t } = useTranslation()
   const hasData = useTrackingStore(state => state.hasData)
-  const trackedPlayers = useTrackingStore(state => state.trackedPlayers)
+  const analysis = useTrackingStore(state => state.providerAnalysis)
+  const players = usePlayers()
   const version = useDatasetVersion()
-  const [playerId, setPlayerId] = useState<string | null>(null)
+  const [selected, setSelected] = useState<string | null>(null)
+  const [comparison, setComparison] = useState(NOT_COMPARED)
+  // Another player or dataset is another question: the comparison ends.
+  const show = (key: string | null) => {
+    setSelected(key)
+    setComparison(NOT_COMPARED)
+  }
+  const [compared, setCompared] = useState(version)
+  if (compared !== version) {
+    setCompared(version)
+    setComparison(NOT_COMPARED)
+  }
   // A player the active dataset does not hold falls back to the summary.
-  const player = trackedPlayers.find(p => p.playerId === playerId)
+  const player = players.find(p => p.key === selected)
   const change = (next: boolean) => {
-    if (!next) setPlayerId(null)
+    if (!next) show(null)
     onOpenChange(next)
   }
 
@@ -147,7 +163,7 @@ export function PhysicalMetricsDialog({
                   <button
                     type="button"
                     className="hover:underline"
-                    onClick={() => setPlayerId(null)}
+                    onClick={() => show(null)}
                   >
                     <span
                       aria-hidden="true"
@@ -165,7 +181,20 @@ export function PhysicalMetricsDialog({
                 )}
               </DialogTitle>
               {player && (
-                <PlayerSelect value={player.playerId} onChange={setPlayerId} />
+                <div className="flex min-w-0 items-center gap-2 text-sm">
+                  <span className="text-muted-foreground">
+                    {playerTeam(player, analysis, t)}
+                  </span>
+                  {comparison.active ? (
+                    <span className="font-medium">{numberedName(player)}</span>
+                  ) : (
+                    <PlayerSelect
+                      players={players}
+                      value={player}
+                      onChange={show}
+                    />
+                  )}
+                </div>
               )}
             </div>
           </DialogHeader>
@@ -175,7 +204,19 @@ export function PhysicalMetricsDialog({
           <Metrics
             key={version}
             player={player}
-            onPlayer={setPlayerId}
+            players={players}
+            comparison={comparison}
+            onComparison={setComparison}
+            // The list has a team by its side, or by its ID without a roster.
+            onPlayer={({ playerId, teamId, side }) =>
+              show(
+                players.find(
+                  p =>
+                    p.playerId === playerId &&
+                    (p.side === side || p.teamId === teamId)
+                )?.key ?? null
+              )
+            }
             onJump={() => change(false)}
           />
         ) : (
@@ -191,17 +232,30 @@ export function PhysicalMetricsDialog({
 
 function Metrics({
   player,
+  players,
+  comparison,
+  onComparison,
   onPlayer,
   onJump,
 }: {
-  player: { playerId: string; side: PlayerPhysicalMetrics['side'] } | undefined
-  onPlayer: (playerId: string) => void
+  player: Player | undefined
+  players: Player[]
+  comparison: ComparisonState
+  onComparison: (next: ComparisonState) => void
+  onPlayer: (player: PlayerPhysicalMetrics) => void
   onJump: () => void
 }) {
   const { t, i18n } = useTranslation()
   const analysis = useTrackingStore(state => state.providerAnalysis)
   const isMapped = !!useDataClock().toVideo
   const scope = usePlayerScope()
+  const compared = usePlayerComparison(
+    scope,
+    player,
+    players,
+    comparison,
+    onComparison
+  )
   const { filter } = scope.live
   const [view, setView] = useState<'players' | 'zones' | 'timeline'>('players')
   const [sort, setSort] = useState<Sort>({
@@ -209,12 +263,6 @@ function Metrics({
     isAscending: false,
   })
   const scrollRef = useRef(0)
-  // Another player is another question: the comparison ends.
-  const [compared, setCompared] = useState(player?.playerId)
-  if (compared !== player?.playerId) {
-    setCompared(player?.playerId)
-    scope.comparison.end()
-  }
 
   const answer = usePhysicalMetrics(scope)
   const isWhole =
@@ -294,18 +342,18 @@ function Metrics({
     <div className="grid min-w-0 gap-4">
       <ScopeBar
         shared={scope.shared}
-        range={scope.range}
+        range={compared.range}
         isUnmapped={!isMapped}
-        comparison={scope.comparison}
-        isPinHidden={!player}
-        live={scope.live}
+        panel={compared.panel('filter')}
+        isExplicit={!!compared.kind}
+        hint={compared.hint}
+        actions={player && <CompareActions comparison={compared} />}
       />
       {player ? (
         <PlayerAnalysisPanel
-          key={player.playerId}
-          playerId={player.playerId}
-          side={player.side}
-          scope={scope}
+          key={player.key}
+          player={player}
+          comparison={compared}
           onJump={onJump}
         />
       ) : (
@@ -348,7 +396,7 @@ function PlayerTable({
   /** Where the list stood when it was last left. */
   scrollRef: RefObject<number>
   onScroll: (top: number) => void
-  onPlayer: (playerId: string) => void
+  onPlayer: (player: PlayerPhysicalMetrics) => void
 }) {
   const { t } = useTranslation()
   const analysis = useTrackingStore(state => state.providerAnalysis)
@@ -457,7 +505,7 @@ function PlayerTable({
                 <button
                   type="button"
                   className="text-start underline underline-offset-2"
-                  onClick={() => onPlayer(m.playerId)}
+                  onClick={() => onPlayer(m)}
                 >
                   {providerPlayerLabel(analysis, m.playerId)}
                 </button>

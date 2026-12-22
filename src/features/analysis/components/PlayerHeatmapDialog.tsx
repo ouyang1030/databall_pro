@@ -24,8 +24,9 @@ import { Segments } from '@/shared/components/Segments'
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
 import { useProjectStore } from '@/shared/stores/projectStore'
 import { useTrackingStore } from '@/shared/stores/trackingStore'
-import type { TeamSide } from '@/shared/types/tracking'
 import { useDataClock } from '../hooks/useDataClock'
+import { NOT_COMPARED, usePlayerComparison } from '../hooks/usePlayerComparison'
+import { usePlayers } from '../hooks/usePlayers'
 import { usePlayerTrack } from '../hooks/usePlayerTrack'
 import {
   useDatasetVersion,
@@ -40,8 +41,14 @@ import {
   HEATMAP_SIZE,
   heatmapScale,
 } from '../utils/heatmapCanvas'
+import {
+  numberedName,
+  playerTeam,
+  type Player,
+} from '../utils/playerComparison'
 import { playerRanges } from '../utils/playerScopes'
-import { providerPlayerLabel, providerTeamLabel } from '../utils/providerLabels'
+import { providerTeamLabel } from '../utils/providerLabels'
+import { CompareActions } from './PlayerComparison'
 import { ScopeBar } from './ScopeBar'
 import { SpatialMaps, type Areas } from './SpatialMaps'
 
@@ -51,15 +58,6 @@ const SMOOTHING_DEBOUNCE_MS = 80
 interface PlayerHeatmapDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
-}
-
-interface Player {
-  key: string
-  playerId: string
-  teamId: string
-  side: TeamSide | null
-  name: string
-  jersey: number | null
 }
 
 export function PlayerHeatmapDialog({
@@ -96,39 +94,18 @@ export function PlayerHeatmapDialog({
   )
 }
 
-/** Team by team, home first, in the order of the shirts. */
-function usePlayers(): Player[] {
-  const { i18n } = useTranslation()
-  const players = useTrackingStore(state => state.trackedPlayers)
-  const analysis = useTrackingStore(state => state.providerAnalysis)
-  const rank = (side: TeamSide | null) =>
-    side === 'home' ? 0 : side === 'away' ? 1 : 2
-  return players
-    .map(({ playerId, teamId, side }) => ({
-      key: `${teamId}__${playerId}`,
-      playerId,
-      teamId,
-      side,
-      name: providerPlayerLabel(analysis, playerId),
-      jersey:
-        analysis?.players.find(p => p.playerId === playerId)?.jersey ?? null,
-    }))
-    .sort(
-      (a, b) =>
-        rank(a.side) - rank(b.side) ||
-        a.teamId.localeCompare(b.teamId) ||
-        (a.jersey ?? Infinity) - (b.jersey ?? Infinity) ||
-        a.name.localeCompare(b.name, i18n.resolvedLanguage, { numeric: true })
-    )
-}
-
 function Heatmaps({ onJump }: { onJump: () => void }) {
   const { t } = useTranslation()
+  const analysis = useTrackingStore(state => state.providerAnalysis)
   const scope = usePlayerScope()
   const isMapped = !!useDataClock().toVideo
   const players = usePlayers()
   const [view, setView] = useState<'heat' | 'area'>('heat')
   const [selected, setSelected] = useState<string>()
+  const [comparison, setComparison] = useState(NOT_COMPARED)
+  // The player compared stays even where the filter leaves them out, also
+  // after the end, until listed again or another one is chosen.
+  const [isKept, setIsKept] = useState(false)
   const [areas, setAreas] = useState<Areas | null>(null)
   const [bandwidth, setBandwidth] = useState(3)
   // A drag emits a value a pointer move, more than a redraw should follow.
@@ -141,14 +118,26 @@ function Heatmaps({ onJump }: { onJump: () => void }) {
     return () => clearTimeout(timer)
   }, [bandwidth])
 
-  const { comparison, live } = scope
-  const { team } = live.filter
+  const { team } = scope.live.filter
   const listed = players.filter(p => !team || p.side === team)
-  const isCompared = view === 'area' && !!comparison.pin
-  // The player compared stays, even where B asks for the other team.
+  const isListed = listed.some(p => p.key === selected)
+  if (isKept && comparison === NOT_COMPARED && isListed) setIsKept(false)
   const player =
-    (comparison.pin ? players : listed).find(p => p.key === selected) ??
-    listed[0]
+    (isKept ? players : listed).find(p => p.key === selected) ?? listed[0]
+  const compared = usePlayerComparison(
+    scope,
+    player,
+    players,
+    comparison,
+    next => {
+      setComparison(next)
+      setSelected(player?.key)
+      setIsKept(true)
+    }
+  )
+  const frames = compared.panel('frames')
+  // Compared by the time in an area, from the heatmap too.
+  const isArea = view === 'area' || !!compared.sides || frames.forceOpen
 
   const smoothing = (
     <label className="flex items-center gap-2 whitespace-nowrap">
@@ -170,66 +159,74 @@ function Heatmaps({ onJump }: { onJump: () => void }) {
     <div className="grid min-w-0 gap-4 text-xs">
       <ScopeBar
         shared={scope.shared}
-        range={scope.range}
+        range={compared.range}
         isUnmapped={!isMapped}
-        comparison={comparison}
-        isPinHidden={view !== 'area'}
-        live={live}
-        describe={({ crop }) =>
-          crop ? `${t('analysis.player.frames')} ${crop.join('–')}` : undefined
+        panel={compared.panel('filter')}
+        isExplicit={!!compared.kind}
+        hint={compared.hint}
+        actions={
+          player && <CompareActions comparison={compared} hasFrames={isArea} />
         }
       />
       {player ? (
         <div
           className={cn(
             'grid min-w-0 items-start gap-4',
-            !isCompared && 'grid-cols-[11rem_minmax(0,1fr)]'
+            !compared.sides && 'grid-cols-[11rem_minmax(0,1fr)]'
           )}
         >
-          {!isCompared && (
+          {!compared.sides && (
             <PlayerList
               players={listed}
               selected={player}
               onSelect={key => {
                 setSelected(key)
-                comparison.end()
+                setIsKept(false)
+                setComparison(NOT_COMPARED)
               }}
             />
           )}
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-3">
-            <Segments
-              name="heatmap-view"
-              label={t('analysis.view')}
-              value={view}
-              onChange={next => {
-                // The compared player is the one shown on.
-                setSelected(player.key)
-                setView(next)
-              }}
-              options={[
-                { value: 'heat', label: t('analysis.heatmap.map') },
-                { value: 'area', label: t('analysis.heatmap.area') },
-              ]}
-            />
-            {view === 'heat' ? (
+            {compared.sides ? (
+              // Two players head their own sides.
+              compared.kind === 'periods' && (
+                <p className="basis-full text-sm">
+                  <span className="text-muted-foreground">
+                    {playerTeam(player, analysis, t)}
+                  </span>{' '}
+                  <span className="font-medium">{numberedName(player)}</span>
+                </p>
+              )
+            ) : (
+              <Segments
+                name="heatmap-view"
+                label={t('analysis.view')}
+                value={view}
+                onChange={setView}
+                options={[
+                  { value: 'heat', label: t('analysis.heatmap.map') },
+                  { value: 'area', label: t('analysis.heatmap.area') },
+                ]}
+              />
+            )}
+            {isArea ? (
+              <SpatialMaps
+                key={player.key}
+                player={player}
+                comparison={compared}
+                areas={areas}
+                onAreas={setAreas}
+                bandwidth={drawnBandwidth}
+                smoothing={smoothing}
+                onJump={onJump}
+              />
+            ) : (
               <Heatmap
                 key={player.key}
                 player={player}
                 scope={scope}
                 bandwidth={drawnBandwidth}
                 smoothing={smoothing}
-              />
-            ) : (
-              <SpatialMaps
-                key={player.key}
-                playerId={player.playerId}
-                side={player.side}
-                scope={scope}
-                areas={areas}
-                onAreas={setAreas}
-                bandwidth={drawnBandwidth}
-                smoothing={smoothing}
-                onJump={onJump}
               />
             )}
           </div>
@@ -278,7 +275,7 @@ function PlayerList({
                   type="radio"
                   name="heatmap-player"
                   className="sr-only"
-                  checked={p === selected}
+                  checked={p.key === selected.key}
                   onChange={() => onSelect(p.key)}
                 />
                 {p.jersey !== null && (
@@ -387,9 +384,14 @@ function Heatmap({
   }
 
   const isEmpty = points.length === 0
+  const { team } = live.filter
+  const reason =
+    team && team !== side
+      ? t('analysis.scope.notInTeam')
+      : t('analysis.scope.empty')
   const message = !track
     ? t('analysis.heatmap.loadingTrack')
-    : (track.error ?? (isEmpty ? t('analysis.scope.empty') : undefined))
+    : (track.error ?? (isEmpty ? reason : undefined))
   const scale = window.devicePixelRatio || 2
   return (
     <>

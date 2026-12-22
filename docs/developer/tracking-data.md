@@ -955,12 +955,28 @@ For the two player views, `playerScopes.ts` applies non-time filters first,
 then clips completed spans to the requested half-open interval. A clip from
 14:58 to 15:08 contributes 2 s and 8 s to consecutive quarter hours.
 The total uses the union, even if several phase rows contain the same action.
-An empty selection contributes no exposure. **Compare** freezes the conditions
-as A and opens the filter, which stays B; edits and sync changes still recompute
-both sides. Ending keeps the conditions of B. A new player keeps the
-range and the CSV confirmation but clears A. A new dataset or project clears
-all three. Clearing the filter's last row or qualifier returns to the whole
-match with a notice, and choosing another does not narrow the range by itself.
+An empty selection contributes no exposure. A new player keeps the range and the
+CSV confirmation. A new dataset or project clears both. Clearing the filter's
+last row or qualifier returns to the whole match with a notice, and choosing
+another does not narrow the range by itself.
+
+Both player views compare through `usePlayerComparison`, whose state the dialog
+holds and drops with the player, the dataset or itself. The second side is always
+the live one, so there is no second copy of the project filter:
+
+- **Compare periods** keeps the conditions of the first side, not their result,
+  so edits and sync changes recompute both. The halves shortcut keeps them with
+  the first half and sets the project time to the second. Annotations chosen
+  while they do not limit the time wait as `next`, and a comparison already shown
+  stays until they do.
+- **Compare players** keeps only the second player's team and ID. Both have the
+  live conditions, each with the annotations of the own team and those without.
+
+One player's two sides are one `analyzePlayer` request, two players' are one each,
+compared only when both answers carry the same `datasetId`. A query goes by player
+ID alone, so an ID that two teams share cannot be compared. The difference is the
+second minus the first of the unrounded values, and only where both were measured.
+The pass comparison in the Event Explorer keeps its own A and B (`useComparison`).
 
 The heatmap and the areas both show the attack towards the right
 (`attackingRight` in `heatmapCanvas.ts` turns an away player's positions by
@@ -991,8 +1007,10 @@ midpoint before assigning time to the five channels at y = ±9.16 and
 midpoints from the denominator. `regions` holds the chosen channels and
 rectangles: `regionSeconds` and the clips are of their union, and
 `eachRegionSeconds` is of each. Until the user chooses, `SpatialMaps` takes the
-channel that holds most of the returned grid, in a comparison that of A. The region share uses raw time. Display
-smoothing corrects truncated kernels before convolution.
+channel that holds most of the returned grid, in a comparison that of the first
+side. Two players share an area only when both sides are known, since each has to
+attack to the right. The region share uses raw time. Display smoothing corrects
+truncated kernels before convolution.
 
 Experimental ACC/DEC v1.1 and COD v1.1 use a period-aligned 10 Hz grid. Each period requires
 at least 10 Hz nominal cadence and a median interval within 10% of nominal.

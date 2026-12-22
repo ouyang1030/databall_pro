@@ -18,8 +18,10 @@ import { commands } from '@/lib/tauri-bindings'
 import type { PlayerAnalysis, PlayerScope } from '@/lib/bindings'
 import { NO_FILTER } from '@/features/timeline/utils/timelineFilter'
 import i18n from '@/i18n/config'
-import { useDatasetVersion, usePlayerScope } from '../hooks/useScope'
 import { useDataClock } from '../hooks/useDataClock'
+import { NOT_COMPARED, usePlayerComparison } from '../hooks/usePlayerComparison'
+import { usePlayers } from '../hooks/usePlayers'
+import { useDatasetVersion, usePlayerScope } from '../hooks/useScope'
 import { PlayerAnalysisPanel } from './PlayerAnalysisPanel'
 import { ScopeBar } from './ScopeBar'
 
@@ -57,20 +59,25 @@ const answer = (
 /** The panel below the conditions, as in the dialog. */
 function Panel({ playerId }: { playerId: string }) {
   const scope = usePlayerScope()
+  const players = usePlayers()
+  const player = players.find(p => p.playerId === playerId)!
   return (
     <>
       <ScopeBar
         shared={scope.shared}
         range={scope.range}
         isUnmapped={!useDataClock().toVideo}
-        comparison={scope.comparison}
-        live={scope.live}
       />
       <PlayerAnalysisPanel
         key={playerId}
-        playerId={playerId}
-        side="home"
-        scope={scope}
+        player={player}
+        comparison={usePlayerComparison(
+          scope,
+          player,
+          players,
+          NOT_COMPARED,
+          vi.fn()
+        )}
         onJump={vi.fn()}
       />
     </>
@@ -80,6 +87,19 @@ function Versioned({ playerId }: { playerId: string }) {
   return <Panel key={useDatasetVersion()} playerId={playerId} />
 }
 const panel = (playerId = '9') => <Versioned playerId={playerId} />
+/** Limits the time to two phases, whose rows follow that of both. */
+async function showPhases() {
+  const [press] = useAnnotationStore.getState().annotations
+  const build = { ...press!, id: 'b', category: 'Build', startFrame: 0 }
+  useAnnotationStore.setState({ annotations: [press!, build] })
+  useUIStore.getState().setTimelineFilter(mockProject.id, {
+    ...NO_FILTER,
+    codes: ['Press', 'Build'].map(name => ({ source: null, path: [name] })),
+  })
+  render(panel())
+  fireEvent.click(screen.getByRole('checkbox'))
+  await waitFor(() => expect(screen.getAllByRole('row')).toHaveLength(5))
+}
 /** The cells of each row, its name first, without the two header rows. */
 const cells = () =>
   screen
@@ -94,6 +114,11 @@ beforeEach(() => {
     extent: { startTimestamp: 0, endTimestamp: 5900, frameCount: 59000 },
     driftRate: 1,
     syncOffset: 0,
+    trackedPlayers: ['9', '10'].map(playerId => ({
+      playerId,
+      teamId: 'home',
+      side: 'home',
+    })),
     providerAnalysis: {
       ...mockAnalysis,
       periodStarts: [
@@ -139,7 +164,7 @@ afterEach(() => {
   useAnnotationStore.setState(useAnnotationStore.getInitialState())
   usePlaybackStore.setState(usePlaybackStore.getInitialState())
 })
-it('pins conditions, clips both groups after sync updates, never broadens a lost code', async () => {
+it('clips the annotations to the chosen minutes, also after a sync, and never broadens a lost code', async () => {
   render(panel())
   const last = () =>
     vi.mocked(commands.analyzePlayer).mock.calls.at(-1)?.[1].scopes
@@ -149,28 +174,12 @@ it('pins conditions, clips both groups after sync updates, never broadens a lost
   await waitFor(() =>
     expect(last()).toEqual([[[898000, 900000]], [[898000, 900000]]])
   )
-  // The filter opens for side B.
-  fireEvent.click(screen.getByText('Compare'))
-  fireEvent.change(screen.getByLabelText('Time Filter'), {
-    target: { value: '15-30' },
-  })
-  await waitFor(() =>
-    expect(last()).toEqual([
-      [[898000, 900000]],
-      [[900000, 908000]],
-      [[900000, 908000]],
-    ])
-  )
   act(() => useTrackingStore.setState({ syncOffset: 1 }))
   await waitFor(() =>
-    expect(last()).toEqual([
-      [[899000, 900000]],
-      [[900000, 909000]],
-      [[900000, 909000]],
-    ])
+    expect(last()).toEqual([[[899000, 900000]], [[899000, 900000]]])
   )
   act(() => useAnnotationStore.setState({ annotations: [] }))
-  await waitFor(() => expect(last()).toEqual([[], []]))
+  await waitFor(() => expect(last()).toEqual([[]]))
 })
 it('counts the time of every chosen source', async () => {
   const fifa = (kind: string, startFrame: number) => ({
@@ -217,7 +226,7 @@ it('counts the time of every chosen source', async () => {
     ])
   )
 })
-it('sets A, B and their difference one below the other', async () => {
+it('says so when the filter leaves the player out', async () => {
   useTrackingStore.setState(s => ({
     providerAnalysis: {
       ...s.providerAnalysis!,
@@ -227,28 +236,16 @@ it('sets A, B and their difference one below the other', async () => {
       ],
     },
   }))
-  vi.mocked(commands.analyzePlayer).mockImplementation(async (_, r) =>
-    answer(
-      r.scopes.map((_, i) =>
-        i ? row({ metres: 20, turnSeconds: 0 }) : row({ metres: 50 })
-      )
-    )
+  vi.mocked(commands.analyzePlayer).mockResolvedValue(
+    answer([row({ seconds: 0, turnSeconds: 0 })])
   )
   render(panel())
-  fireEvent.click(await screen.findByText('Compare'))
-  fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
-  await waitFor(() => expect(texts()).toHaveLength(3))
-  expect(texts().map(r => r[0])).toEqual(['A', 'B', 'B − A'])
-  expect(texts().map(r => r[2])).toEqual(['300.0', '120.0', '−180.0'])
-  // Without a search on one side there is no difference.
-  expect(texts().map(r => r[6])).toEqual(['0', '— Too short to detect', '—'])
-  expect(texts().map(r => r[4])).toEqual(['0', '0', '0'])
   act(() =>
     useUIStore
       .getState()
       .setTimelineFilter(mockProject.id, { ...NO_FILTER, team: 'away' })
   )
-  await waitFor(() => expect(texts()[1]?.[6]).toBe('— Not in the chosen team'))
+  await waitFor(() => expect(texts()[0]?.[6]).toBe('— Not in the chosen team'))
 })
 
 it('divides by valid time, switching distances but never the counts', async () => {
@@ -261,8 +258,8 @@ it('divides by valid time, switching distances but never the counts', async () =
       row({ seconds: 120, metres: 340, fastMetres: 60 }),
     ])
   )
-  render(panel())
-  await screen.findByText('138.0')
+  await showPhases()
+  const asked = vi.mocked(commands.analyzePlayer).mock.calls.length
   const column = (i: number) => texts().map(r => r[i])
   expect(column(1)).toEqual(['10:00.0', '8:00.0', '2:00.0'])
   expect(column(2)).toEqual(['138.0', '130.0', '170.0'])
@@ -272,7 +269,7 @@ it('divides by valid time, switching distances but never the counts', async () =
   expect(column(2)).toEqual(['1380.0', '1040.0', '340.0'])
   expect(column(3)).toEqual(['180.0', '120.0', '60.0'])
   expect(column(5)).toEqual(counts)
-  expect(commands.analyzePlayer).toHaveBeenCalledTimes(1)
+  expect(commands.analyzePlayer).toHaveBeenCalledTimes(asked)
 })
 it('tells a count of zero from a search that could not run', async () => {
   const none = { accelerationSeconds: 0, turnSeconds: 0 }
@@ -283,8 +280,7 @@ it('tells a count of zero from a search that could not run', async () => {
       row({ ...none, seconds: 0, metres: 0, fastMetres: 0 }),
     ])
   )
-  render(panel())
-  await screen.findByRole('table')
+  await showPhases()
   expect(texts().map(r => r.slice(2))).toEqual([
     ['300.0', '30.0', '0', '0', '— Too short to detect'],
     ['300.0', '30.0', ...Array<string>(3).fill('— Cadence too low or uneven')],

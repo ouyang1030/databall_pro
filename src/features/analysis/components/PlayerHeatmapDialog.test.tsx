@@ -247,22 +247,35 @@ describe('the areas', () => {
     eachRegionSeconds: Array<number>(regions).fill(regionSeconds / regions),
     outsideSeconds: 1.5,
   })
+  /** The row of a range that holds none of the player's time. */
+  const nowhere = (playerId: string, regions: number): PlayerScope => ({
+    ...answer(playerId, 0, regions),
+    seconds: 0,
+    outsideSeconds: 0,
+    clips: [],
+    grid: Array<number>(210 * 136).fill(0),
+  })
   const asked = () => vi.mocked(commands.analyzePlayer).mock.calls.at(-1)?.[1]
-  const openAreas = async () => {
-    vi.spyOn(commands, 'analyzePlayer').mockImplementation(
-      async (_, request) => ({
+  const analyze = () =>
+    vi
+      .spyOn(commands, 'analyzePlayer')
+      .mockImplementation(async (_, request) => ({
         status: 'ok',
         data: {
           datasetId: 'd',
           hz: 25,
           needsConfirmation: false,
           rejectedPeriods: [],
-          rows: request.scopes.map((_, i) =>
-            answer(request.playerId, i ? 60 : 50, request.regions?.length ?? 0)
-          ),
+          rows: request.scopes.map((ranges, i) => {
+            const n = request.regions?.length ?? 0
+            return ranges?.length
+              ? answer(request.playerId, i ? 60 : 50, n)
+              : nowhere(request.playerId, n)
+          }),
         },
-      })
-    )
+      }))
+  const openAreas = async () => {
+    analyze()
     const user = open()
     await user.click(radio('Areas'))
     await screen.findByText('25.0%')
@@ -348,21 +361,50 @@ describe('the areas', () => {
     await waitFor(() => expect(asked()?.regions).toEqual([WHOLE]))
   })
 
+  /** The table by rows. */
+  const rows = () =>
+    screen
+      .getAllByRole('row')
+      .map(row =>
+        [...row.children].map(cell =>
+          cell.textContent.replace(/\s+/g, ' ').trim()
+        )
+      )
+  const second = () => button(/^Compared with/)
+  const choose = async (
+    user: ReturnType<typeof userEvent.setup>,
+    entry: string | RegExp,
+    choice: RegExp
+  ) => {
+    await user.click(button(entry))
+    await user.click(
+      await screen.findByRole(
+        /players/.test(String(entry)) ? 'option' : 'menuitem',
+        {
+          name: choice,
+        }
+      )
+    )
+  }
+
   it('compares every area between two times', async () => {
     const user = await openAreas()
     await user.click(button('Left wing'))
-    await user.click(button('Compare'))
-    await user.keyboard('{Escape}')
-    const rows = () =>
-      screen.getAllByRole('row').map(of => of.textContent.replace(/\s+/g, ' '))
+    await choose(user, 'Compare periods', /^First half vs/)
     await waitFor(() => expect(rows()).toHaveLength(4))
-    await waitFor(() => expect(rows()[1]).toContain('+5.0 pp'))
-    expect(rows()[2]).toContain('12.5%15.0%+2.5 pp')
+    await waitFor(() => expect(rows()[1]?.[3]).toBe('+5.0 pp'))
+    expect(rows()[0]).toEqual([
+      'Share of time in the area',
+      'First half',
+      'Second half',
+      'Second half − First half',
+    ])
+    expect(rows()[2]?.slice(1)).toEqual(['12.5%', '15.0%', '+2.5 pp'])
   })
 
   it('compares two times side by side, or by their difference', async () => {
     const user = await openAreas()
-    await user.click(button('Compare'))
+    await choose(user, 'Compare periods', /^Another time/)
     await user.selectOptions(
       screen.getByRole('combobox', { name: 'Time Filter' }),
       'sh'
@@ -373,25 +415,366 @@ describe('the areas', () => {
     )
     expect(await screen.findByText('30.0%')).toBeInTheDocument()
     expect(screen.getByText('+5.0')).toBeInTheDocument()
+    // One player, named once.
+    expect(screen.getByText('10 Ana')).toBeInTheDocument()
+    expect(screen.queryByRole('radiogroup', { name: 'Player' })).toBeNull()
+    expect(screen.queryByRole('radio', { name: 'Heatmap' })).toBeNull()
     await user.click(radio('Difference'))
-    expect(screen.getByText('More in A')).toBeInTheDocument()
-    expect(screen.getByText('More in B')).toBeInTheDocument()
-    // The heatmap shows one time only, and the comparison waits.
-    await user.click(radio('Heatmap'))
-    expect(screen.queryByRole('button', { name: 'End comparison' })).toBeNull()
-    await user.click(radio('Areas'))
-    expect(button('End comparison')).toBeInTheDocument()
-    // Ending keeps the conditions of B.
+    expect(
+      screen.getByRole('img', { name: 'Second half − Full Match' })
+    ).toBeInTheDocument()
+    expect(screen.getByText('More: Full Match')).toBeInTheDocument()
+    expect(screen.getByText('More: Second half')).toBeInTheDocument()
+    // Ending keeps the conditions of the second.
     await user.click(button('End comparison'))
+    expect(radio('Areas')).toBeChecked()
     await waitFor(() => expect(asked()?.scopes).toEqual([[[3600000, 5000000]]]))
-    await user.click(button('Compare'))
-    await user.keyboard('{Escape}')
-    // Another player is another question.
-    await user.click(radio('Heatmap'))
     await user.click(radio(/Bea/))
+    await waitFor(() => expect(asked()?.playerId).toBe('3'))
+    expect(asked()?.scopes).toHaveLength(1)
+  })
+
+  it('compares two players in the same area, and opens the stays of either', async () => {
+    const shares: Record<string, [number, number]> = {
+      '1': [480, 2400],
+      '2': [540, 1800],
+    }
+    vi.spyOn(commands, 'analyzePlayer').mockImplementation(
+      async (_, request) => {
+        const [regionSeconds, seconds] = shares[request.playerId]!
+        return {
+          status: 'ok',
+          data: {
+            datasetId: 'd',
+            hz: 25,
+            needsConfirmation: false,
+            rejectedPeriods: [],
+            rows: request.scopes.map(() => ({
+              ...answer(request.playerId, regionSeconds, 1),
+              seconds,
+              outsideSeconds: 0,
+            })),
+          },
+        }
+      }
+    )
+    const user = open()
     await user.click(radio('Areas'))
-    await waitFor(() => expect(asked()?.scopes).toHaveLength(1))
-    expect(asked()?.playerId).toBe('3')
+    await user.click(
+      await screen.findByRole('button', { name: 'Right half-space' })
+    )
+    await user.click(button('Left half-space'))
+    await choose(user, 'Compare players', /Eve/)
+    await waitFor(() => expect(second()).toHaveFocus())
+    await waitFor(() =>
+      expect(rows()).toEqual([
+        [
+          'Share of time in the area',
+          'Home (Reds) 10 Ana',
+          'Away (Blues) 9 Eve',
+          'Eve − Ana',
+        ],
+        [
+          'Right half-space ×',
+          '20.0% (480 / 2400 s)',
+          '30.0% (540 / 1800 s)',
+          '+10.0 pp',
+        ],
+      ])
+    )
+    expect(asked()).toMatchObject({ playerId: '2', regions: [{ channel: -1 }] })
+    const calls = vi.mocked(commands.analyzePlayer).mock.calls.length
+    fireEvent.change(screen.getByRole('slider', { name: /Smoothing/ }), {
+      target: { value: '10' },
+    })
+    await user.click(radio('Difference'))
+    expect(screen.getByRole('img', { name: 'Eve − Ana' })).toBeInTheDocument()
+    expect(screen.getByText('More: Ana')).toBeInTheDocument()
+    expect(rows()[1]?.[3]).toBe('+10.0 pp')
+    expect(commands.analyzePlayer).toHaveBeenCalledTimes(calls)
+
+    await user.click(button('30.0%'))
+    const review = () => screen.queryByRole('region', { name: 'Video review' })
+    expect(review()).toHaveTextContent('Eve, Right half-space')
+    await user.click(button('Centre'))
+    await waitFor(() => expect(review()).toBeNull())
+  })
+
+  it('comes from the heatmap and leads back to it', async () => {
+    analyze()
+    const user = open()
+    await waitFor(() => expect(button('Copy')).toBeEnabled())
+    // Looking for a player leaves the heatmap in place.
+    await user.click(button('Compare players'))
+    expect(screen.getByRole('img', { name: 'Ana', hidden: true })).toBeVisible()
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(button('Compare players')).toHaveFocus())
+    expect(commands.analyzePlayer).not.toHaveBeenCalled()
+
+    await choose(user, 'Compare players', /Bea/)
+    expect(await screen.findByText('Share of time in the area')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Copy' })).toBeNull()
+    expect(screen.queryByRole('radiogroup', { name: 'Player' })).toBeNull()
+    // The area where the first player is most holds for both.
+    await waitFor(() => expect(asked()?.regions).toEqual([{ channel: 1 }]))
+    await user.click(button('End comparison'))
+    expect(button('Compare players')).toHaveFocus()
+    expect(radio('Heatmap')).toBeChecked()
+    expect(radio(/Ana/)).toBeChecked()
+    await waitFor(() => expect(button('Copy')).toBeEnabled())
+  })
+
+  it('names both sides of a CSV before its pitch is confirmed', async () => {
+    const answerNow = analyze().getMockImplementation()!
+    vi.mocked(commands.analyzePlayer).mockImplementation(
+      async (project, request) => {
+        const answer = await answerNow(project, request)
+        return request.confirmCsv || answer.status === 'error'
+          ? answer
+          : {
+              status: 'ok',
+              data: { ...answer.data, needsConfirmation: true, rows: [] },
+            }
+      }
+    )
+    const user = open()
+    await choose(user, 'Compare players', /Bea/)
+    await waitFor(() => expect(second()).toHaveFocus())
+    const confirm = await screen.findByRole('button', { name: /^Confirm/ })
+    expect(rows().at(-1)).toEqual(['Whole pitch', '—', '—', '—'])
+    expect(rows()[0]?.slice(1)).toEqual([
+      'Home (Reds) 10 Ana',
+      'Home (Reds) 11 Bea',
+      'Bea − Ana',
+    ])
+    await user.click(confirm)
+    await waitFor(() =>
+      expect(rows().at(-1)?.slice(1)).toEqual([
+        expect.stringMatching(/^25\.0%/),
+        expect.stringMatching(/^25\.0%/),
+        '0.0 pp',
+      ])
+    )
+    expect(rows().at(-1)?.[0]).toMatch(/^Left half-space/)
+  })
+
+  it('ends a comparison with the dataset', async () => {
+    const user = await openAreas()
+    await choose(user, 'Compare players', /Bea/)
+    await screen.findByText('Share of time in the area')
+    act(() =>
+      useTrackingStore.setState(s => ({
+        providerAnalysis: { ...s.providerAnalysis! },
+      }))
+    )
+    expect(screen.queryByRole('button', { name: 'End comparison' })).toBeNull()
+    expect(radio(/Ana/)).toBeChecked()
+  })
+
+  it('takes the area from the first player, however late the answer', async () => {
+    const answerNow = analyze().getMockImplementation()!
+    let answerFirst = () => {}
+    vi.mocked(commands.analyzePlayer).mockImplementation(
+      async (project, request) => {
+        if (request.playerId === '1')
+          await new Promise<void>(resolve => {
+            answerFirst = resolve
+          })
+        return answerNow(project, request)
+      }
+    )
+    const user = open()
+    await choose(user, 'Compare players', /Bea/)
+    // The second is known, and is most on the right wing.
+    expect(await screen.findByText('25.0%')).toBeVisible()
+    await act(async () => answerFirst())
+    await waitFor(() => expect(button('Left half-space')).toBePressed())
+    await act(async () => answerFirst())
+    const areas = vi
+      .mocked(commands.analyzePlayer)
+      .mock.calls.map(([, { regions }]) => JSON.stringify(regions))
+    expect(new Set(areas)).toEqual(
+      new Set([[WHOLE], [{ channel: 1 }]].map(of => JSON.stringify(of)))
+    )
+  })
+
+  it('keeps the difference while one player waits for another area', async () => {
+    const answerNow = analyze().getMockImplementation()!
+    const user = open()
+    await choose(user, 'Compare players', /Bea/)
+    await waitFor(() => expect(radio('Difference')).toBeEnabled())
+    await user.click(radio('Difference'))
+    const map = () => screen.queryByRole('img', { name: 'Bea − Ana' })
+    expect(map()).toBeInTheDocument()
+    let answerSecond = () => {}
+    vi.mocked(commands.analyzePlayer).mockImplementation(
+      async (project, request) => {
+        if (request.playerId === '3')
+          await new Promise<void>(resolve => {
+            answerSecond = resolve
+          })
+        return answerNow(project, request)
+      }
+    )
+    await user.click(button('Centre'))
+    // Ana has answered: the pictures are the same in any area.
+    await waitFor(() => expect(rows().at(-1)?.[1]).toBe('12.5%'))
+    expect(rows().at(-1)?.slice(2)).toEqual(['', ''])
+    expect(map()).toBeInTheDocument()
+    await act(async () => answerSecond())
+    expect(rows().at(-1)?.slice(2)).toEqual(['12.5%', '0.0 pp'])
+  })
+
+  it('stays with the first player, whom the filter may leave out', async () => {
+    analyze()
+    const user = open()
+    await choose(user, 'Compare periods', /^Another time/)
+    // Even before anything is compared nobody else takes the place.
+    setFilter({ team: 'away' })
+    await user.keyboard('{Escape}')
+    await screen.findByText('Not in the chosen team')
+    expect(rows()[0]?.slice(1, 3)).toEqual(['Both teams', 'Away (Blues)'])
+    expect(radio('Difference')).toBeDisabled()
+    expect(radio('Difference')).toHaveAccessibleDescription(
+      'Not in the chosen team'
+    )
+    await user.click(button('End comparison'))
+    expect(listed()).toEqual(['9Eve'])
+    expect(radio(/Eve/)).not.toBeChecked()
+    expect(screen.getByRole('img', { name: 'Ana' })).toBeInTheDocument()
+    expect(await screen.findByText('Not in the chosen team')).toBeVisible()
+    // Listed again, the player follows the filter as before.
+    setFilter({})
+    expect(radio(/Ana/)).toBeChecked()
+    setFilter({ team: 'away' })
+    expect(radio(/Eve/)).toBeChecked()
+  })
+
+  it('compares two ranges of video frames, which rule out the halves', async () => {
+    const user = await openAreas()
+    await choose(user, 'Compare periods', /^Video frames/)
+    const [from, to] = [1, 2].map(i =>
+      screen.getByLabelText(`Video frames ${i}`)
+    )
+    expect(from).toHaveFocus()
+    await user.type(from!, '100')
+    await user.type(to!, '200')
+    await user.click(screen.getAllByRole('button', { name: 'Apply' }).at(-1)!)
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(second()).toHaveFocus())
+    // Data time is 2 × video time + 1.
+    await waitFor(() => expect(asked()?.scopes[1]).toEqual([[9000, 17000]]))
+    expect(rows()[0]?.slice(1, 3)).toEqual([
+      'Full Match',
+      'Video frames 100–200',
+    ])
+    await user.click(second())
+    await user.click(
+      await screen.findByRole('menuitem', { name: /^Video frames/ })
+    )
+    expect(screen.getByLabelText('Video frames 1')).toHaveValue(100)
+    await user.keyboard('{Escape}')
+    await user.click(second())
+    const halves = await screen.findByRole('menuitem', { name: /^First half/ })
+    expect(halves).toHaveTextContent('Clear the video frames first')
+    await user.click(halves)
+    expect(
+      useUIStore.getState().timelineFilters[mockProject.id]
+    ).toBeUndefined()
+    await user.keyboard('{Escape}')
+
+    // The panel stays, with the focus, while the maps make room for others.
+    await user.click(button(/^Exact range/))
+    const frames = () => screen.getByLabelText('Video frames 1')
+    const panel = frames().closest('[role="dialog"]')
+    await user.click(button('Clear'))
+    await screen.findByText('Choose another time or annotation')
+    expect(frames()).toHaveValue(null)
+    expect(panel).toContainElement(frames())
+    expect(panel).toHaveFocus()
+    await user.type(frames(), '100')
+    await user.type(screen.getByLabelText('Video frames 2'), '200{Enter}')
+    // What is behind the panel is hidden from everybody else.
+    await screen.findByRole('button', { name: /^Compared with/, hidden: true })
+    expect(panel).toContainElement(frames())
+    expect(panel).toHaveFocus()
+  })
+
+  it('aligns two players only when both attack to the right', async () => {
+    useTrackingStore.setState({
+      trackedPlayers: [
+        players[2],
+        { playerId: '4', teamId: 'x', side: null },
+        { playerId: '5', teamId: 'x', side: null },
+      ],
+    })
+    const user = await openAreas()
+    await choose(user, 'Compare players', /^4/)
+    expect(
+      await screen.findByText(/^Attacking direction unknown/, {
+        selector: '[role="status"]',
+      })
+    ).toBeVisible()
+    await waitFor(() => expect(asked()?.playerId).toBe('4'))
+    expect(asked()?.regions).toEqual([WHOLE])
+    expect(screen.queryByRole('group', { name: 'Channels' })).toBeNull()
+    expect(rows().some(of => of[1]?.includes('%'))).toBe(false)
+    expect(screen.getByRole('img', { name: 'Ana' })).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: '4' })).toBeInTheDocument()
+    expect(screen.getAllByText(/^Attacking direction →/)).toHaveLength(1)
+    expect(radio('Difference')).toBeDisabled()
+    expect(radio('Difference')).toHaveAccessibleDescription(
+      /^Attacking direction unknown/
+    )
+    // Only the picture is left to look at: a drag marks no area.
+    expect(document.querySelector('svg.cursor-crosshair')).toBeNull()
+    // The areas chosen before come back with the single player.
+    await user.click(button('End comparison'))
+    await waitFor(() => expect(asked()?.regions).toEqual([{ channel: 1 }]))
+  })
+
+  it('compares rectangles of one player whose direction is unknown', async () => {
+    useTrackingStore.setState({
+      trackedPlayers: [{ playerId: '1', teamId: '20', side: null }],
+    })
+    const user = await openAreas()
+    await choose(user, 'Compare periods', /^First half vs/)
+    await waitFor(() => expect(rows()[1]?.[3]).toBe('+5.0 pp'))
+    point([0.5, 0.5], [0.8, 0.75])
+    await waitFor(() =>
+      expect(asked()?.regions).toEqual([{ rectangle: [0, -17, 31.5, 0] }])
+    )
+    await waitFor(() => expect(radio('Difference')).toBeEnabled())
+  })
+
+  it('has no difference where one side was never on the pitch', async () => {
+    vi.spyOn(commands, 'analyzePlayer').mockImplementation(
+      async (_, request) => ({
+        status: 'ok',
+        data: {
+          datasetId: 'd',
+          hz: 25,
+          needsConfirmation: false,
+          rejectedPeriods: [],
+          rows: request.scopes.map(() =>
+            request.playerId === '3' ? nowhere('3', 1) : answer('1', 0, 1)
+          ),
+        },
+      })
+    )
+    const user = open()
+    await user.click(radio('Areas'))
+    await choose(user, 'Compare players', /Bea/)
+    // Never in the area is a share of zero; never on the pitch is none.
+    await waitFor(() =>
+      expect(rows().at(-1)?.slice(1)).toEqual([
+        '0.0% (0 / 200 s)Off the pitch: 1.5 s',
+        '—',
+        '—',
+      ])
+    )
+    expect(screen.getByText('No valid tracking')).toBeVisible()
+    expect(radio('Difference')).toBeDisabled()
   })
 
   it('has no channels without a direction of attack', async () => {
@@ -427,6 +810,7 @@ describe('the areas', () => {
     // The next line is for another area, and the first stays to be changed.
     expect(screen.getByLabelText('2 x1')).toHaveValue(null)
     const x1 = screen.getByLabelText('1 x1')
+    expect(x1.closest('[role="dialog"]')).toHaveFocus()
     await user.clear(x1)
     await user.type(x1, '12')
     await user.click(screen.getAllByRole('button', { name: 'Apply' })[0]!)
