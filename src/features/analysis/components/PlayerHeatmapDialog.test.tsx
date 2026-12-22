@@ -221,7 +221,19 @@ describe('the heatmap', () => {
 })
 
 describe('the areas', () => {
-  const answer = (regionSeconds: number, regions: number): PlayerScope => ({
+  /** Ana is mostly in the left half-space, everybody else on the right wing. */
+  const grid = (playerId: string) =>
+    Array.from({ length: 210 * 136 }, (_, i) => {
+      const y = 34 - (Math.floor(i / 210) + 0.5) / 2
+      return (playerId === '1' ? y > 9.16 && y < 20.16 : y < -20.16)
+        ? 0.1
+        : 0.01
+    })
+  const answer = (
+    playerId: string,
+    regionSeconds: number,
+    regions: number
+  ): PlayerScope => ({
     seconds: 200,
     metres: 0,
     fastMetres: 0,
@@ -230,7 +242,7 @@ describe('the areas', () => {
     rejectedSeconds: 0,
     actions: [],
     clips: [{ startMs: 9000, endMs: 12000, metres: 4, fastMetres: 0 }],
-    grid: Array<number>(210 * 136).fill(0.01),
+    grid: grid(playerId),
     regionSeconds,
     eachRegionSeconds: Array<number>(regions).fill(regionSeconds / regions),
     outsideSeconds: 1.5,
@@ -246,7 +258,7 @@ describe('the areas', () => {
           needsConfirmation: false,
           rejectedPeriods: [],
           rows: request.scopes.map((_, i) =>
-            answer(i ? 60 : 50, request.regions?.length ?? 0)
+            answer(request.playerId, i ? 60 : 50, request.regions?.length ?? 0)
           ),
         },
       })
@@ -274,9 +286,25 @@ describe('the areas', () => {
     fireEvent.pointerUp(map, at(to))
   }
 
+  it('opens on the channel where the player is most, until one is chosen', async () => {
+    const user = await openAreas()
+    expect(asked()?.regions).toEqual([{ channel: 1 }])
+    expect(button('Left half-space')).toHaveAttribute('aria-pressed', 'true')
+    await user.click(radio(/Bea/))
+    await waitFor(() => expect(asked()?.playerId).toBe('3'))
+    await waitFor(() => expect(asked()?.regions).toEqual([{ channel: -2 }]))
+    // None at all is a choice too, which the next player keeps.
+    await user.click(button('Right wing'))
+    await waitFor(() => expect(asked()?.regions).toEqual([WHOLE]))
+    await user.click(radio(/Ana/))
+    await waitFor(() => expect(asked()?.playerId).toBe('1'))
+    expect(await screen.findByText('25.0%')).toBeInTheDocument()
+    expect(asked()?.regions).toEqual([WHOLE])
+  })
+
   it('gives the share of a channel, what it is of, and the stays behind it', async () => {
     const user = await openAreas()
-    expect(asked()?.regions).toEqual([WHOLE])
+    await user.click(button('Left half-space'))
     await user.click(button('Right half-space'))
     await waitFor(() => expect(asked()?.regions).toEqual([{ channel: -1 }]))
     expect(await screen.findByText('(50 / 200 s)')).toBeInTheDocument()
@@ -288,6 +316,7 @@ describe('the areas', () => {
 
   it('takes several areas together and gives the share of each', async () => {
     const user = await openAreas()
+    await user.click(button('Clear: Left half-space'))
     await user.click(button('Left wing'))
     // A click on the pitch chooses the channel there.
     point([0.5, 0.5])
@@ -322,7 +351,6 @@ describe('the areas', () => {
   it('compares every area between two times', async () => {
     const user = await openAreas()
     await user.click(button('Left wing'))
-    await user.click(button('Centre'))
     await user.click(button('Compare'))
     await user.keyboard('{Escape}')
     const rows = () =>
@@ -391,7 +419,10 @@ describe('the areas', () => {
     }
     await user.click(screen.getAllByRole('button', { name: 'Apply' })[0]!)
     await waitFor(() =>
-      expect(asked()?.regions).toEqual([{ rectangle: [10, -5, 20, 5] }])
+      expect(asked()?.regions).toEqual([
+        { channel: 1 },
+        { rectangle: [10, -5, 20, 5] },
+      ])
     )
     // The next line is for another area, and the first stays to be changed.
     expect(screen.getByLabelText('2 x1')).toHaveValue(null)
@@ -400,7 +431,7 @@ describe('the areas', () => {
     await user.type(x1, '12')
     await user.click(screen.getAllByRole('button', { name: 'Apply' })[0]!)
     await waitFor(() =>
-      expect(asked()?.regions).toEqual([{ rectangle: [12, -5, 20, 5] }])
+      expect(asked()?.regions?.[1]).toEqual({ rectangle: [12, -5, 20, 5] })
     )
   })
 })

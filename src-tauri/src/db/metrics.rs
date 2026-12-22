@@ -19,12 +19,22 @@
 //!
 //! A per-frame displacement is only counted when the previous sample
 //! for that player is `dt_ms` in `(0, 500]` **and** the implied speed
-//! is `<= 13 m/s` (≈ 46.8 km/h, above elite human sprint speed). The
+//! is `<= 12.42 m/s` (44.72 km/h, the fastest a human has run). The
 //! speed bound rejects tracking artifacts (identity swaps, camera-cut
 //! teleports) that would otherwise be integrated into the distance
 //! total. Applying it to the distance sum — not just the speed columns
 //! — keeps `total_distance` equal to the sum of the speed-zone
 //! distances and stops noise from systematically inflating totals.
+//!
+//! ## Maximum speed
+//!
+//! The highest speed held for half a second: the distance between two samples
+//! half a second apart, over a stretch in which every step passes the gate. A
+//! single step is no measure of it. Optical suppliers correct a position by
+//! some decimetres from one frame to the next, and 0.5 m in 40 ms reads as
+//! 45 km/h for a player who stands still. Against the supplier's own speeds in
+//! four TRACAB matches (122 players), the fastest single step was 6.1 km/h too
+//! high on average and up to 19.7; half a second is off by 0.3.
 //!
 //! ## Coordinate space
 //!
@@ -78,7 +88,7 @@ pub(super) const MOTION: &str = r#"
     ), motion AS (
         SELECT *, CASE WHEN dt_ms BETWEEN 1 AND 500 AND frame_id = prev_frame + 1
             AND period_id = prev_period AND NOT filled AND NOT prev_filled
-            AND metres <= 0.013 * dt_ms
+            AND metres <= 0.0124222 * dt_ms
             THEN metres / (dt_ms / 1000.0) END AS speed_ms
         FROM steps
     )
@@ -120,10 +130,10 @@ impl DuckDb {
                 if ranges.is_empty() { return Ok(Vec::new()); }
                 let values = ranges.iter().map(|(a,b)| format!("({a}::DOUBLE,{b}::DOUBLE)")).collect::<Vec<_>>().join(",");
                 format!("SELECT *, least(timestamp_ms, hi) - greatest(prev_ts, lo) AS elapsed
-                    FROM motion JOIN (VALUES {values}) AS scopes(lo,hi)
+                    FROM held JOIN (VALUES {values}) AS scopes(lo,hi)
                     ON prev_ts < hi AND timestamp_ms > lo WHERE speed_ms IS NOT NULL")
             } else {
-                "SELECT *, dt_ms AS elapsed FROM motion".to_owned()
+                "SELECT *, dt_ms AS elapsed FROM held".to_owned()
             };
 
             // Speed zone thresholds (m/s, converted from km/h):
@@ -132,10 +142,23 @@ impl DuckDb {
             //   Run:    3.889 - 5.556  (14 - 20 km/h)
             //   HSR:    5.556 - 6.944  (20 - 25 km/h)
             //   Sprint: > 6.944        (> 25 km/h)
-            // Data quality: max dt 500ms, speed cap 13.0 m/s
+            //
+            // `held` looks half a second back from every sample. The step into its
+            // first sample lies outside, and a stretch is whole when one more
+            // step would not have fitted.
             let sql = format!(
                 r#"
-                {MOTION}, scoped AS ({scope}), with_speed AS (
+                {MOTION}, held AS (
+                    SELECT *, CASE WHEN COUNT(*) OVER half - COUNT(speed_ms) OVER half
+                            = (FIRST_VALUE(speed_ms) OVER half IS NULL)::INT
+                        AND timestamp_ms - FIRST_VALUE(timestamp_ms) OVER half + dt_ms >= 500
+                        THEN SQRT(POW(x - FIRST_VALUE(x) OVER half, 2) + POW(y - FIRST_VALUE(y) OVER half, 2))
+                            * 1000 / NULLIF(timestamp_ms - FIRST_VALUE(timestamp_ms) OVER half, 0)
+                        END AS held_ms
+                    FROM motion
+                    WINDOW half AS (PARTITION BY player_id, team_id, period_id
+                        ORDER BY timestamp_ms RANGE BETWEEN 500 PRECEDING AND CURRENT ROW)
+                ), scoped AS ({scope}), with_speed AS (
                     SELECT *, COALESCE(speed_ms * elapsed / 1000.0, 0) AS dist_m
                     FROM scoped
                 )
@@ -148,8 +171,8 @@ impl DuckDb {
                     COALESCE(SUM(CASE WHEN speed_ms > 1.944 AND speed_ms <= 3.889 THEN dist_m ELSE 0 END) / 1000.0, 0) AS jog_distance_km,
                     COALESCE(SUM(CASE WHEN speed_ms > 3.889 AND speed_ms <= 5.556 THEN dist_m ELSE 0 END) / 1000.0, 0) AS run_distance_km,
                     COALESCE(SUM(CASE WHEN speed_ms > 5.556 AND speed_ms <= 6.944 THEN dist_m ELSE 0 END) / 1000.0, 0) AS hsr_distance_km,
-                    COALESCE(SUM(CASE WHEN speed_ms > 6.944 AND speed_ms <= 13.0 THEN dist_m ELSE 0 END) / 1000.0, 0) AS sprint_distance_km,
-                    COALESCE(MAX(CASE WHEN speed_ms <= 13.0 THEN speed_ms ELSE NULL END), 0) AS max_speed,
+                    COALESCE(SUM(CASE WHEN speed_ms > 6.944 THEN dist_m ELSE 0 END) / 1000.0, 0) AS sprint_distance_km,
+                    COALESCE(MAX(held_ms), 0) AS max_speed,
                     COALESCE(SUM(dist_m) * 1000 / NULLIF(SUM(elapsed) FILTER (WHERE speed_ms IS NOT NULL), 0), 0) AS avg_speed
                 FROM with_speed
                 GROUP BY player_id, team_id
@@ -426,11 +449,53 @@ mod tests {
             + m.hsr_distance_km
             + m.sprint_distance_km;
         assert_close(zones, m.total_distance_km, "zones must sum to the total");
-        assert!(
-            m.max_speed <= 13.0,
-            "the implausible speed must not surface as max_speed, got {}",
-            m.max_speed
-        );
+        assert_close(m.max_speed, 2.0, "max speed");
+    }
+
+    #[test]
+    fn a_corrected_position_is_no_maximum_speed() {
+        // 25 Hz: still for 2 s, a correction of 0.48 m in one frame (12 m/s,
+        // within the limit), still again, then 1 s at 8 m/s.
+        let mut path = straight_line(51, 40, 0.0);
+        let mut x = 0.48;
+        for index in 51..151 {
+            if index > 125 {
+                x += 0.32;
+            }
+            path.push(Step {
+                at_ms: index * 40,
+                x,
+                y: 0.0,
+            });
+        }
+        let m = &dataset_from(&path)
+            .compute_physical_metrics("project", None)
+            .unwrap()[0];
+        assert_close(m.max_speed, 8.0, "the sprint, not the correction");
+
+        // Without the sprint, the correction is 0.48 m in 12 frames.
+        let m = &dataset_from(&path[..120])
+            .compute_physical_metrics("project", None)
+            .unwrap()[0];
+        assert_close(m.max_speed, 1.0, "max speed");
+    }
+
+    #[test]
+    fn a_maximum_speed_is_held_for_half_a_second() {
+        // Fast for 0.3 s only, between missing samples: too short to say.
+        let mut path = straight_line(20, 100, 0.1);
+        let x = path.last().unwrap().x;
+        for index in 0..4 {
+            path.push(Step {
+                at_ms: 3_000 + index * 100,
+                x: x + index as f64 * 0.9,
+                y: 0.0,
+            });
+        }
+        let m = &dataset_from(&path)
+            .compute_physical_metrics("project", None)
+            .unwrap()[0];
+        assert_close(m.max_speed, 1.0, "max speed");
     }
 
     #[test]

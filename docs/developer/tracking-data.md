@@ -971,11 +971,15 @@ the zones.
 
 `db/metrics.rs` computes consecutive raw displacements before clipping.
 A valid step needs two unfilled adjacent frames in one period, a positive
-interval up to 500 ms and speed at most 13 m/s. Native bundles count periods
+interval up to 500 ms and speed at most 44.72 km/h (12.42 m/s), the fastest a
+human has run. Native bundles count periods
 above 0 only, so movement at half-time and before kick-off is left out. A
 canonical CSV keeps its single period 0 or 1. Prorate distance by overlap
 and use the original speed zone. Average speed is distance divided by valid
-time. `compute_team_distance_timeline` splits steps at minute boundaries and
+time. Maximum speed is the highest one held for half a second: suppliers correct
+positions by some decimetres in a single frame, which reads as 40 km/h and more.
+Against the speeds in four TRACAB files, single steps gave a maximum 6.1 km/h too
+high on average, half a second is off by 0.3. `compute_team_distance_timeline` splits steps at minute boundaries and
 counts the minutes of every period from its own first frame, so a team that is
 tracked later still lines up. `teamDistances.ts` puts the periods one after the
 other and gives the home team's lead up to every minute and in every five.
@@ -986,7 +990,8 @@ midpoint before assigning time to the five channels at y = ±9.16 and
 ±20.16 m. Rotate away positions by 180 degrees. Exclude out-of-pitch
 midpoints from the denominator. `regions` holds the chosen channels and
 rectangles: `regionSeconds` and the clips are of their union, and
-`eachRegionSeconds` is of each. The region share uses raw time. Display
+`eachRegionSeconds` is of each. Until the user chooses, `SpatialMaps` takes the
+channel that holds most of the returned grid, in a comparison that of A. The region share uses raw time. Display
 smoothing corrects truncated kernels before convolution.
 
 Experimental ACC/DEC v1.1 and COD v1.1 use a period-aligned 10 Hz grid. Each period requires

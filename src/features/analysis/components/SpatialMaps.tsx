@@ -11,6 +11,7 @@ import { cn } from '@/lib/utils'
 import { Segments } from '@/shared/components/Segments'
 import { clipMoments, usePlayerAnalysis } from '../hooks/usePlayerAnalysis'
 import type { PlayerScopeState } from '../hooks/useScope'
+import { HEATMAP_GRID } from '../utils/heatmapCanvas'
 import { spatialDensity } from '../utils/kde'
 import { boxText, normalizedBox, type Box, type Zone } from '../utils/passes'
 import { MINUS, signed } from '../utils/stats'
@@ -28,10 +29,24 @@ const CHANNELS: { channel: number; zone: Zone; from: number; to: number }[] = [
 ]
 const WHOLE: Box = [-52.5, -34, 52.5, 34]
 
-/** What is asked about, together; the whole pitch while there is none. */
+/** What is asked about, together; the whole pitch where there is none. */
 export interface Areas {
   channels: number[]
   boxes: Box[]
+}
+
+/** The channel that holds most of a position map, whose rows go from the left. */
+function fullestChannel(grid: number[]): number | undefined {
+  const { width, height } = HEATMAP_GRID
+  const seconds = new Map<number, number>()
+  for (let j = 0; j < height; j++) {
+    const y = 34 - (68 * (j + 0.5)) / height
+    const at = CHANNELS.find(({ to }) => y >= to)?.channel ?? 0
+    for (let i = 0; i < width; i++)
+      seconds.set(at, (seconds.get(at) ?? 0) + (grid[j * width + i] ?? 0))
+  }
+  const [first] = [...seconds].sort(([, a], [, b]) => b - a)
+  return first && first[1] > 0 ? first[0] : undefined
 }
 
 /** A pointer that moves less than this many metres has clicked. */
@@ -289,7 +304,8 @@ export function SpatialMaps({
   playerId: string
   side: TeamSide | null
   scope: PlayerScopeState
-  areas: Areas
+  /** Until the user chooses, the channel where the player is most. */
+  areas: Areas | null
   onAreas: (areas: Areas) => void
   bandwidth: number
   smoothing: ReactNode
@@ -298,9 +314,12 @@ export function SpatialMaps({
   const { t, i18n } = useTranslation()
   const [mode, setMode] = useState<'both' | 'difference'>('both')
   const [reviewing, setReviewing] = useState<{ key: string; i: number }>()
-  const { boxes } = areas
+  const [fullest, setFullest] = useState<number>()
+  const boxes = areas?.boxes ?? []
   // Channels need a direction of attack.
-  const channels = side ? areas.channels : []
+  const channels = !side
+    ? []
+    : (areas?.channels ?? (fullest === undefined ? [] : [fullest]))
   const toggle = (channel: number) =>
     onAreas({
       boxes,
@@ -352,6 +371,10 @@ export function SpatialMaps({
       ? chosen.map(({ region }) => region)
       : [{ rectangle: WHOLE }]
   )
+  // Compared times share the areas, so those of A decide.
+  const known = !areas && side ? cells.map(fullestChannel) : []
+  const next = known.find(channel => channel !== undefined)
+  if (next !== undefined && next !== fullest) setFullest(next)
   const { pin } = scope.comparison
   const toolbar = (
     <div className="ms-auto flex flex-wrap items-center gap-2">
@@ -528,15 +551,21 @@ export function SpatialMaps({
     return (
       <>
         {toolbar}
-        <div className="grid min-w-0 basis-full grid-cols-[minmax(0,1fr)_minmax(13rem,25%)] items-start gap-4">
-          <div className="min-w-0 space-y-2">
+        <div className="grid min-w-0 basis-full grid-cols-[minmax(0,1fr)_minmax(13rem,25%)] gap-4">
+          <div className="min-w-0">
             {map(pitch(a ?? null, names || t('analysis.player.pitch')))}
-            <div className="flex justify-end">{smoothing}</div>
           </div>
-          <div className="min-w-0 space-y-3">
+          <div
+            className={cn(
+              'flex min-w-0 flex-col gap-3',
+              // The smoothing ends with the pitch, above its caption.
+              side && 'pb-5'
+            )}
+          >
             <div>
               <p className="font-medium">
-                {names || t('analysis.player.pitch')}{' '}
+                {/* Which channel it is, is known with the first answer. */}
+                {names || (data && t('analysis.player.pitch'))}{' '}
                 {chosen.length === 1 && chosen.map(removal)}
               </p>
               {data ? (
@@ -564,6 +593,7 @@ export function SpatialMaps({
             )}
             {overlap}
             {review}
+            <div className="mt-auto">{smoothing}</div>
           </div>
         </div>
       </>

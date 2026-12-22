@@ -102,7 +102,7 @@ The number after each choice says how many annotations it takes. With an opponen
 Switch to **Passes** to see where passes start, where they end, or their routes. Both teams attack to the right.
 
 1. The **From** and **To** buttons state their current condition. Open them to choose a third, a channel or a penalty area, to type coordinates, or to draw an area on the pitch. **Outside** reverses the choice. The buttons below hold common questions, such as passes into the attacking third; they set From and To, and a second click takes them back.
-2. The table counts completed, failed and unknown passes. **Completion** is the completed share of the passes with a known outcome. Offside passes count as failed here; Descriptive Statistics and the exports keep the provider's own value. With fewer than 10 known outcomes the completion is dimmed. **Time covered** is the playing time of the chosen range without half-time, and **Passes per minute** divides by it. Both are missing when the data does not say when the halves begin and end.
+2. The table counts completed, failed and unknown passes. **Completion** is the completed share of the passes with a known outcome. Offside passes count as failed here; Descriptive Statistics and the exports keep the provider's own value. With fewer than 10 known outcomes the completion is dimmed. **Time covered** is the playing time of the chosen range without half-time, and **Passes per minute** divides all passes by it, those of both teams while no team is chosen. Both are missing when the data does not say when the halves begin and end.
 3. Click a number to show only those passes on the map, in the list and in the review. The counts stay the same.
 4. Click a pass in the list or on the map to watch it with up to 3 seconds before and after. **Gain towards goal** is how many metres it brought the ball closer to the opponent's goal line; a minus is a pass back.
 
@@ -124,7 +124,7 @@ A CSV names no team for a pass. The team comes from **possession** for passes an
 
 ## Physical Metrics
 
-Calculates player physical performance metrics (distance covered, speed, etc.) based on tracking data. **Players** gives each player's total distance, the distance in five speed zones, and the top and average speed in km/h. It starts with the longest total distance; click a header to sort by it. **Speed zones** compares the zones in a chart, and **Distance difference** shows which team ran more and by how much, over the match and in every 5 minutes. It needs both teams and the full match.
+Calculates player physical performance metrics (distance covered, speed, etc.) based on tracking data. **Players** gives each player's total distance, the distance in five speed zones, and the top and average speed in km/h. The top speed is the highest one held for half a second, so that a position corrected from one frame to the next does not count as a sprint. It starts with the longest total distance; click a header to sort by it. **Speed zones** compares the zones in a chart, and **Distance difference** shows which team ran more and by how much, over the match and in every 5 minutes. It needs both teams and the full match.
 Only match time counts: half-time and the time before and after the match are left out where the provider data marks them. No distance is filled in where the data has a gap.
 
 ### One player by match context
@@ -154,6 +154,6 @@ CSV files carry no unit, so each time you open this view you first confirm that 
 
 The players are listed by team on the left. Click one to see their heatmap, or use the up and down arrows. Both teams attack to the right. **Smoothing** sets how fine the map is, and **Copy** and **Save** export the picture.
 
-**Areas** measures how long a player stays in an area: click channels beside or on the pitch, and drag to add areas of your own. The large share is of the player's valid time in all of them together, and time in two overlapping areas counts once. Below it is the share of each. Click the large share to watch each stay; × takes an area away. Type coordinates and video frames under **Exact range**. After **Compare**, see both maps side by side or their difference.
+**Areas** measures how long a player stays in an area. It opens on the channel where the player spends most time. Click channels beside or on the pitch, and drag to add areas of your own; without any, it is the whole pitch. The large share is of the player's valid time in all of them together, and time in two overlapping areas counts once. Below it is the share of each. Click the large share to watch each stay; × takes an area away. Type coordinates and video frames under **Exact range**. After **Compare**, see both maps side by side or their difference.
 
 ![A player heatmap, with the Bandwidth slider at the top right](../../../assets/player_heatmap.png)

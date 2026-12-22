@@ -701,7 +701,12 @@ function PassTable({
             (side, value) => slice(side, null, value),
             whole
           )}
-          {RESULTS.map(of =>
+          {RESULTS.filter(
+            of =>
+              of !== 'unknown' ||
+              result === of ||
+              sides.some(({ stats }) => stats.unknown > 0)
+          ).map(of =>
             row(
               resultName(of),
               side => (known || of === 'unknown' ? side.stats[of] : null),
@@ -767,7 +772,8 @@ function PassTable({
                 t('analysis.explorer.perMinute'),
                 side => side.stats.perMinute,
                 (_, value) => value.toFixed(2),
-                value => signed(value, 2)
+                value => signed(value, 2),
+                t('analysis.explorer.perMinuteHint')
               )}
             </>
           )}

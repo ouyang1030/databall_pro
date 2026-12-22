@@ -305,6 +305,8 @@ describe('the passes', () => {
     expect(
       screen.getByText(/Completed 0, Failed 1, Unknown 0/)
     ).toBeInTheDocument()
+    // None of these passes is unknown.
+    expect(screen.queryByRole('rowheader', { name: 'Unknown' })).toBeNull()
     // The same button again takes it back.
     await user.click(button('Into the attacking third'))
     expect(button(/^To/)).toHaveTextContent('Anywhere')

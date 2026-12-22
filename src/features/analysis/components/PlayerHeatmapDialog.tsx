@@ -129,7 +129,7 @@ function Heatmaps({ onJump }: { onJump: () => void }) {
   const players = usePlayers()
   const [view, setView] = useState<'heat' | 'area'>('heat')
   const [selected, setSelected] = useState<string>()
-  const [areas, setAreas] = useState<Areas>({ channels: [], boxes: [] })
+  const [areas, setAreas] = useState<Areas | null>(null)
   const [bandwidth, setBandwidth] = useState(3)
   // A drag emits a value a pointer move, more than a redraw should follow.
   const [drawnBandwidth, setDrawnBandwidth] = useState(3)
@@ -151,10 +151,11 @@ function Heatmaps({ onJump }: { onJump: () => void }) {
     listed[0]
 
   const smoothing = (
-    <label className="flex items-center gap-2">
+    <label className="flex items-center gap-2 whitespace-nowrap">
       {t('analysis.heatmap.smoothing')}
       <input
         type="range"
+        className="min-w-0"
         min={1}
         max={10}
         step={0.5}

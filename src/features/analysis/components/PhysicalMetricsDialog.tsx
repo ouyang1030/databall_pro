@@ -376,7 +376,12 @@ function PlayerTable({
       >
         <button
           type="button"
-          title={t('analysis.metrics.sortBy', { column: label })}
+          title={[
+            t('analysis.metrics.sortBy', { column: label }),
+            key === 'maxSpeed' && t('analysis.metrics.maxHint'),
+          ]
+            .filter(Boolean)
+            .join('\n')}
           className={cn(
             'w-full px-2.5 py-1.5 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset',
             isText ? 'text-start' : 'text-end',
