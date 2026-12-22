@@ -164,14 +164,16 @@ passt kein Clip, sagt es die Spurliste. Jedes Projekt merkt sich seinen Filter.
    tragen. Die Spalten stehen unter ihrer Gruppe, in der Reihenfolge im Code
    Window; eine leere Zelle bedeutet null. Ein Clip kann in mehreren Spalten
    vorkommen. Unter **Gesamt** zählt er in seiner Zeile nur einmal; die
-   unterste Zeile summiert jede Spalte. Unter **Gruppen** blendest du Spalten
+   unterste Zeile summiert jede Spalte. Stehen FIFA-Zeilen neben deinen,
+   erhalten deine Annotationen und die der FIFA je eine eigene, nach ihnen
+   benannte Summenzeile und werden nie zusammengezählt. Unter **Gruppen** blendest du Spalten
    ein oder aus; jedes Projekt merkt sich die Wahl. Mit **Kopieren** übernimmst
    du die sichtbare Tabelle in die Zwischenablage, etwa für eine
    Tabellenkalkulation. Die Matrix aktualisiert sich, während du annotierst.
 3. Klicke auf eine Zahl, um die zugehörigen Clips im Hauptfenster in zeitlicher
    Reihenfolge abzuspielen; die laufende Zahl ist hervorgehoben. Die
-   Zeilensumme spielt die ganze Zeile ab, eine Zahl der untersten Zeile ein
-   Zusatzmerkmal über alle Zeilen. In beiden Fenstern zeigt die Leiste der
+   Zeilensumme spielt die ganze Zeile ab, eine Zahl einer Summenzeile ein
+   Zusatzmerkmal über die summierten Zeilen. In beiden Fenstern zeigt die Leiste der
    Wiedergabeliste, wo du bist, etwa 2 / 7; ihre Pfeile wechseln zum vorherigen
    oder nächsten Clip, × beendet die Liste.
 

@@ -151,14 +151,16 @@ says so. Each project remembers its filter.
 2. Read across a row to see how many annotations carry each qualifier.
    Columns stand under their group, in the Code Window's order, and an empty
    cell means none. One clip can count in several columns, but it counts
-   only once in the row's **Total**; the bottom row adds up each column.
+   only once in the row's **Total**; the bottom row adds up each column. With
+   FIFA rows beside yours, your annotations and FIFA's each end in a total row
+   of their own, named after them, and are never added together.
    **Groups** hides or restores columns, and each project remembers the
    choice. **Copy** puts the visible table on the clipboard for pasting into
    a spreadsheet. The matrix updates as you annotate.
 3. Click a number to play the clips it counts in time order in the main
    player; the number playing is highlighted. Click a row total to review
-   the whole row, or a number in the bottom row to review a qualifier across
-   all rows. The playlist bar in either window shows where you are, such as
+   the whole row, or a number in a total row to review a qualifier across
+   the rows it adds up. The playlist bar in either window shows where you are, such as
    2 / 7; its arrows move back and forward, and × closes the list.
 
 Each clip plays from its start to its end. An annotation without an end
