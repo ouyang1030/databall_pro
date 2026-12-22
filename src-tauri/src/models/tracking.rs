@@ -146,12 +146,14 @@ pub struct PlayerPhysicalMetrics {
     pub avg_speed: f64,
 }
 
-/// Team cumulative distance per minute for time-series visualization
+/// A team's distance in one minute of one period.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct TeamDistanceTimeSeries {
     pub team_id: String,
     pub side: Option<TeamSide>,
+    pub period: i32,
+    /// From the period's first frame.
     pub minute: i32,
     pub distance_km: f64,
 }

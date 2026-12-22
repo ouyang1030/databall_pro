@@ -411,8 +411,8 @@ describe('the passes', () => {
     setFilter({ team: 'home' })
     expect(cells('Passes')).toEqual(['6', '5', `−1`])
     expect(screen.getByText('Passes in both A and B: 5')).toBeInTheDocument()
-    // Both teams share no time.
-    expect(cells('Passes per minute')).toEqual(['—', '0.06', '—'])
+    expect(cells('Time covered')).toEqual(['90:00', '90:00', '+0:00'])
+    expect(cells('Passes per minute')).toEqual(['0.07', '0.06', '−0.01'])
   })
 
   it('starts anew with another dataset', async () => {

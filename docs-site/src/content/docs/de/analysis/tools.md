@@ -3,7 +3,7 @@ title: 'Analysewerkzeuge'
 description: 'Reliabilitätsanalyse, deskriptive Statistik, Ereignis-Explorer, physische Kennzahlen und Heatmaps.'
 ---
 
-Deskriptive Statistik, Ereignis-Explorer, Physische Metriken und Spieler-Heatmap stehen im Menü **Analyse** der Titelleiste. Die Reliabilitätsanalyse steht unter **Einstellungen & Werkzeuge**.
+Deskriptive Statistik, Ereignis-Explorer, Physische Metriken, Spieler-Heatmap und Reliabilitätsanalyse stehen in der Titelleiste unter **Einstellungen & Werkzeuge**.
 
 <!-- TODO(screenshot): Reliability analysis result with the confusion matrix -->
 
@@ -75,9 +75,9 @@ Die Zahl hinter jeder Auswahl sagt, wie viele Annotationen sie umfasst. Mit eine
 Wechsle zu **Pässe**, um Startpunkte, Endpunkte oder Wege zu sehen. Beide Teams greifen nach rechts an.
 
 1. Die Schaltflächen **Von** und **Nach** nennen ihre aktuelle Bedingung. Dort wählst du ein Drittel, einen Kanal oder einen Strafraum, gibst Koordinaten ein oder zeichnest einen Bereich auf den Platz. **Außerhalb** kehrt die Auswahl um. Die Schaltflächen darunter enthalten häufige Fragen, etwa Pässe ins Angriffsdrittel; sie setzen Von und Nach, ein zweiter Klick nimmt das zurück.
-2. Die Tabelle zählt angekommene, fehlgeschlagene und unbekannte Pässe. Die **Passquote** ist der Anteil der angekommenen an den Pässen mit bekanntem Ausgang. Abseitspässe zählen hier als fehlgeschlagen; die Deskriptive Statistik und die Exporte behalten den Wert des Anbieters. Bei weniger als 10 bekannten Ausgängen ist die Passquote blasser.
+2. Die Tabelle zählt angekommene, fehlgeschlagene und unbekannte Pässe. Die **Passquote** ist der Anteil der angekommenen an den Pässen mit bekanntem Ausgang. Abseitspässe zählen hier als fehlgeschlagen; die Deskriptive Statistik und die Exporte behalten den Wert des Anbieters. Bei weniger als 10 bekannten Ausgängen ist die Passquote blasser. **Abgedeckte Zeit** ist die Spielzeit des gewählten Bereichs ohne Halbzeitpause; **Pässe pro Minute** teilt durch sie. Beide fehlen, wenn die Daten Beginn und Ende der Halbzeiten nicht nennen.
 3. Klicke auf eine Zahl, um nur diese Pässe auf der Karte, in der Liste und im Video zu sehen. Die Zahlen bleiben gleich.
-4. Klicke auf einen Pass in der Liste oder auf der Karte, um ihn mit bis zu 3 Sekunden davor und danach anzusehen.
+4. Klicke auf einen Pass in der Liste oder auf der Karte, um ihn mit bis zu 3 Sekunden davor und danach anzusehen. **Raumgewinn nach vorn** gibt an, um wie viele Meter der Ball der gegnerischen Torlinie näher kam; ein Minus ist ein Rückpass.
 
 ### Vergleichen
 
@@ -97,7 +97,7 @@ Eine CSV nennt kein Team für einen Pass. Das Team ergibt sich bei Pässen und D
 
 ## Physische Kennzahlen
 
-Berechnet physische Leistungskennzahlen der Spieler (zurückgelegte Distanz, Geschwindigkeit usw.) auf Basis der Tracking-Daten. **Spieler** zeigt für jeden Spieler die Gesamtdistanz, die Distanz in fünf Geschwindigkeitszonen sowie die höchste und die mittlere Geschwindigkeit in km/h. Die größte Gesamtdistanz steht zuerst; ein Klick auf eine Überschrift sortiert danach. **Geschwindigkeitszonen** vergleicht die Zonen im Diagramm, **Kumulierte Distanz** die Teams, nur für beide Teams und das ganze Spiel.
+Berechnet physische Leistungskennzahlen der Spieler (zurückgelegte Distanz, Geschwindigkeit usw.) auf Basis der Tracking-Daten. **Spieler** zeigt für jeden Spieler die Gesamtdistanz, die Distanz in fünf Geschwindigkeitszonen sowie die höchste und die mittlere Geschwindigkeit in km/h. Die größte Gesamtdistanz steht zuerst; ein Klick auf eine Überschrift sortiert danach. **Geschwindigkeitszonen** vergleicht die Zonen im Diagramm, **Distanzdifferenz** zeigt, welches Team mehr gelaufen ist und um wie viel, über das Spiel und alle 5 Minuten. Dafür braucht es beide Teams und das ganze Spiel.
 Es zählt nur die Spielzeit: Halbzeitpause sowie die Zeit vor und nach dem Spiel bleiben außen vor, sofern die Anbieter-Daten sie kennzeichnen. In Datenlücken wird keine Distanz ergänzt.
 
 ### Ein Spieler nach Spielsituation
@@ -127,6 +127,6 @@ CSV-Dateien enthalten keine Einheit. Nach jedem Öffnen dieser Ansicht bestätig
 
 Links stehen die Spieler nach Team. Klicke auf einen, um die Heatmap zu sehen, oder wechsle mit den Pfeiltasten nach oben und unten. Beide Teams greifen nach rechts an. **Glättung** bestimmt, wie fein die Karte ist, **Kopieren** und **Speichern** exportieren das Bild.
 
-**Bereiche** misst, wie lange sich ein Spieler in einem Bereich aufhält: Klicke auf einen Kanal links vom Platz oder zeichne einen Bereich darauf. Der Anteil rechts bezieht sich auf die gültige Zeit; ein Klick darauf zeigt jeden Aufenthalt. Koordinaten und Videobilder gibst du unter **Genauer Bereich** ein. Nach **Vergleichen** siehst du beide Karten nebeneinander oder ihre Differenz.
+**Bereiche** misst, wie lange sich ein Spieler in einem Bereich aufhält: Klicke auf Kanäle neben oder auf dem Platz und ziehe eigene Bereiche auf. Der große Anteil gilt für alle Bereiche zusammen und bezieht sich auf die gültige Zeit; Zeit in zwei überlappenden Bereichen zählt einmal. Darunter steht der Anteil jedes Bereichs. Ein Klick auf den großen Anteil zeigt jeden Aufenthalt, × entfernt einen Bereich. Koordinaten und Videobilder gibst du unter **Genauer Bereich** ein. Nach **Vergleichen** siehst du beide Karten nebeneinander oder ihre Differenz.
 
 ![Eine Spieler-Heatmap mit dem Schieberegler Bandwidth oben rechts](../../../../assets/player_heatmap.png)

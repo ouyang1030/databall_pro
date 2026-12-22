@@ -22,27 +22,21 @@ afterEach(() => {
 const items = () => screen.getAllByRole('menuitem').map(of => of.textContent)
 
 it.each(['macos', 'windows'])(
-  'keeps the analysis apart from the settings on %s',
+  'opens the analysis tools from Settings & Tools on %s',
   async name => {
     platform.current = name
     const user = userEvent.setup()
     render(<AppHeader />)
-    await user.click(screen.getByRole('button', { name: 'Analysis' }))
-    expect(items()).toEqual([
-      'Descriptive Statistics',
-      'Event Explorer',
-      'Physical Metrics',
-      'Player Heatmap',
-    ])
-    await user.keyboard('{Escape}')
     await user.click(screen.getByRole('button', { name: 'Settings & Tools' }))
     expect(items()).toEqual([
       'Project Settings',
       // Its icon is the letter.
       'κReliability Analysis',
+      'Descriptive Statistics',
+      'Event Explorer',
+      'Physical Metrics',
+      'Player Heatmap',
     ])
-    await user.keyboard('{Escape}')
-    await user.click(screen.getByRole('button', { name: 'Analysis' }))
     await user.click(screen.getByRole('menuitem', { name: 'Player Heatmap' }))
     expect(
       screen.getByRole('dialog', { name: 'Player Heatmap' })

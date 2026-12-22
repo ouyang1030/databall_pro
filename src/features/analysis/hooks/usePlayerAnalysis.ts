@@ -16,13 +16,13 @@ import type { PlayerScopeState } from './useScope'
 
 /**
  * One player's analysis under the live conditions and, first, those compared
- * with. Without a region the rows of the live side's phases follow.
+ * with. Without regions the rows of the live side's phases follow.
  */
 export function usePlayerAnalysis(
   { project, live, comparison: { pin }, confirmCsv }: PlayerScopeState,
   playerId: string,
   side: TeamSide | null,
-  region: Region | null
+  regions: Region[] | null
 ) {
   const annotations = useAnnotationStore(s => s.annotations).filter(
     a => a.projectId === project
@@ -31,6 +31,8 @@ export function usePlayerAnalysis(
   const clock = useDataClock()
   const [answer, setAnswer] = useState<{
     key: string
+    /** What the position maps are of. */
+    maps?: string
     data?: PlayerAnalysis
     error?: string
   }>()
@@ -49,11 +51,11 @@ export function usePlayerAnalysis(
       ),
     })
   )
-  const phases = region ? [] : (sides.at(-1)?.rows ?? [])
+  const phases = regions ? [] : (sides.at(-1)?.rows ?? [])
   const request: PlayerAnalysisRequest = {
     playerId,
     confirmCsv,
-    region,
+    regions,
     scopes: [
       ...sides.map(({ union }) => union),
       ...phases.map(p => p.ranges),
@@ -62,6 +64,7 @@ export function usePlayerAnalysis(
   // Only what the query needs triggers it. Units, review and smoothing are
   // the view's own.
   const key = JSON.stringify(request)
+  const maps = JSON.stringify([project, { ...request, regions: null }])
   useEffect(() => {
     if (!project) return
     let active = true
@@ -71,7 +74,7 @@ export function usePlayerAnalysis(
         if (active)
           setAnswer(
             result.status === 'ok'
-              ? { key, data: result.data }
+              ? { key, maps, data: result.data }
               : { key, error: result.error.message }
           )
       })
@@ -81,13 +84,18 @@ export function usePlayerAnalysis(
     return () => {
       active = false
     }
-  }, [key, project])
+  }, [key, maps, project])
 
   const result = answer?.key === key ? answer : undefined
   return {
     /** Changes with every question asked. */
     key,
     data: result?.data,
+    /** Where the player was. Other regions leave it as it is. */
+    grids:
+      answer?.maps === maps
+        ? (answer.data?.rows.map(({ grid }) => grid) ?? [])
+        : [],
     error: result?.error,
     sides,
     phases,

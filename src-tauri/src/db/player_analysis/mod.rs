@@ -22,7 +22,9 @@ type Range = (f64, f64);
 pub struct PlayerAnalysisRequest {
     pub player_id: String,
     pub scopes: Vec<Option<Vec<Range>>>,
-    pub region: Option<Region>,
+    /// Areas of the pitch, for the time spent in any of them; without a list
+    /// the actions are looked for instead.
+    pub regions: Option<Vec<Region>>,
     pub confirm_csv: bool,
 }
 
@@ -57,7 +59,9 @@ pub struct PlayerScope {
     actions: Vec<Action>,
     clips: Vec<ExposureClip>,
     grid: Vec<f64>,
+    /// In any of the regions, and in each of them.
     region_seconds: f64,
+    each_region_seconds: Vec<f64>,
     outside_seconds: f64,
 }
 
@@ -162,12 +166,12 @@ impl DuckDb {
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(database)?;
             let mut scale = (1., 1.);
-            if request.region.is_some() && team.is_some() {
+            if let (Some(regions), true) = (&request.regions, team.is_some()) {
                 scale = frames::active_provider_tactical_scale(conn, project, id)?;
                 let sides = frames::roster_sides(conn, project, id)?;
                 match team.and_then(|key| sides.get(&key).copied()) {
                     Some(TeamSide::Away) => scale = (-scale.0, -scale.1),
-                    None if matches!(request.region, Some(Region::Channel(_))) => {
+                    None if regions.iter().any(|r| matches!(r, Region::Channel(_))) => {
                         return Err(AppError::Validation(
                             "Channels require an attacking direction".into(),
                         ));
@@ -180,7 +184,7 @@ impl DuckDb {
         if output.needs_confirmation {
             return Ok(output);
         }
-        let detected = if request.region.is_none() {
+        let detected = if request.regions.is_none() {
             motion::detect(&samples, output.hz)
         } else {
             Detection::default()
@@ -194,7 +198,7 @@ impl DuckDb {
                 &samples,
                 &ranges,
                 &detected,
-                request.region.as_ref(),
+                request.regions.as_deref(),
                 scale,
             ));
         }
@@ -207,7 +211,7 @@ fn aggregate(
     samples: &[Sample],
     ranges: &[Range],
     detected: &Detection,
-    region: Option<&Region>,
+    regions: Option<&[Region]>,
     scale: (f64, f64),
 ) -> PlayerScope {
     let contains = |time: f64| {
@@ -225,11 +229,8 @@ fn aggregate(
             .collect(),
         acceleration_seconds: coverage(&detected.acceleration),
         turn_seconds: coverage(&detected.turns),
-        grid: if region.is_some() {
-            vec![0.; 210 * 136]
-        } else {
-            Vec::new()
-        },
+        grid: vec![0.; if regions.is_some() { 210 * 136 } else { 0 }],
+        each_region_seconds: vec![0.; regions.map_or(0, <[_]>::len)],
         ..Default::default()
     };
     let mut continuous = false;
@@ -243,7 +244,7 @@ fn aggregate(
         for &(lo, hi) in ranges[first..].iter().take_while(|r| r.0 < s.t) {
             let (a, b) = (prev.max(lo), s.t.min(hi));
             let seconds = (b - a) / 1000.;
-            if let Some(area) = region {
+            if let Some(regions) = regions {
                 let (x, y) = s.at((a + b) * 0.5);
                 let (x, y) = (x * scale.0, y * scale.1);
                 if x.abs() > 52.5 || y.abs() > 34. {
@@ -252,7 +253,14 @@ fn aggregate(
                 }
                 spatial::deposit(&mut row.grid, x, y, seconds);
                 row.seconds += seconds;
-                if !area.contains(x, y) {
+                let mut is_inside = false;
+                for (region, own) in regions.iter().zip(&mut row.each_region_seconds) {
+                    if region.contains(x, y) {
+                        *own += seconds;
+                        is_inside = true;
+                    }
+                }
+                if !is_inside {
                     continue;
                 }
                 row.region_seconds += seconds;
@@ -628,13 +636,39 @@ mod tests {
     }
 
     #[test]
+    fn several_regions_count_shared_time_once_and_keep_their_own() {
+        // Along y at 5 m/s: 0 to 30 m in 6 s.
+        let samples = path(10, |t| (0., 5. * t));
+        let of = |regions: &[Region]| {
+            let none = Detection::default();
+            aggregate(&samples, &[(0., 6000.)], &none, Some(regions), (1., 1.))
+        };
+        let close = |a: f64, b: f64| assert!((a - b).abs() < 1e-9, "{a} is not {b}");
+        let r = of(&[
+            Region::Rectangle([-5., 0., 5., 10.]),
+            Region::Rectangle([-5., 5., 5., 15.]),
+            Region::Rectangle([-5., 20., 5., 25.]),
+        ]);
+        for (own, seconds) in r.each_region_seconds.iter().zip([2., 2., 1.]) {
+            close(*own, seconds);
+        }
+        close(r.region_seconds, 4.);
+        // One stay through the two that overlap, one in the third.
+        assert_eq!(r.clips.len(), 2);
+        close(r.clips[0].end_ms - r.clips[0].start_ms, 3000.);
+        let r = of(&[]);
+        assert_eq!((r.region_seconds, r.clips.len()), (0., 0));
+        close(r.seconds, 6.);
+    }
+
+    #[test]
     fn region_and_grid_preserve_clipped_time() {
         let samples = path(10, |_| (52.5, 34.));
         let r = aggregate(
             &samples,
             &[(105., 275.)],
             &Detection::default(),
-            Some(&Region::Channel(-2)),
+            Some(&[Region::Channel(-2)]),
             (-1., -1.),
         );
         assert!((r.grid.iter().sum::<f64>() - 0.17).abs() < 1e-10);

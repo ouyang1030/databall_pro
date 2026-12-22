@@ -111,8 +111,8 @@ label]`), any of which passes; a shorter path stands for all below it. Each
 
 A choice no annotation carries any more stays listed, so that it can be undone.
 `uiStore.timelineFilters` remembers the filter for each project.
-It is the one filter of the project: the Matrix window and the four dialogs of
-the Analysis menu read and change the same one. The FIFA kind and team remembered by earlier versions
+It is the one filter of the project: the Matrix window and the four analysis
+dialogs read and change the same one. The FIFA kind and team remembered by earlier versions
 (`timelineFifaFilters`) become its sources and team when the store loads.
 
 Read it with `useTimelineFilter(projectId)`, never from the store: `resolveFilter`

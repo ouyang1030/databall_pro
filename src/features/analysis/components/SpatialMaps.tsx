@@ -28,11 +28,14 @@ const CHANNELS: { channel: number; zone: Zone; from: number; to: number }[] = [
 ]
 const WHOLE: Box = [-52.5, -34, 52.5, 34]
 
-/** What is asked about: a channel, unless an area is drawn. */
-export interface Area {
-  channel: number
-  rectangle: Box | null
+/** What is asked about, together; the whole pitch while there is none. */
+export interface Areas {
+  channels: number[]
+  boxes: Box[]
 }
+
+/** A pointer that moves less than this many metres has clicked. */
+const CLICK_M = 1
 
 function pitchPoint(event: PointerEvent<SVGSVGElement>): [number, number] {
   const rect = event.currentTarget.getBoundingClientRect()
@@ -52,15 +55,19 @@ function Pitch({
   label,
   grid,
   max,
-  box,
+  boxes,
   onDraw,
+  onPick,
   isDifference = false,
 }: {
   label: string
   grid: Float64Array | null
   max: number
-  box: Box
+  /** The chosen areas; those with a number carry it. */
+  boxes: { box: Box; number?: number }[]
   onDraw: (box: Box) => void
+  /** A click at this distance from the middle, the left wing first. */
+  onPick: (y: number) => void
   isDifference?: boolean
 }) {
   const ref = useRef<HTMLCanvasElement>(null)
@@ -82,7 +89,6 @@ function Pitch({
     })
     ctx.putImageData(image, 0, 0)
   }, [grid, max, isDifference])
-  const [x, y, u, v] = drag ?? box
   return (
     <div className="relative aspect-[105/68] min-w-0 overflow-hidden rounded bg-[#102e32]">
       <canvas className="size-full" width={210} height={136} ref={ref} />
@@ -104,24 +110,41 @@ function Pitch({
         }}
         onPointerCancel={() => setDrag(null)}
         onPointerUp={event => {
-          const drawn =
-            drag && normalizedBox([drag[0], drag[1], ...pitchPoint(event)])
+          if (!drag) return
+          const [x, y] = pitchPoint(event)
           setDrag(null)
+          if (Math.hypot(x - drag[0], y - drag[1]) < CLICK_M) return onPick(y)
+          const drawn = normalizedBox([drag[0], drag[1], x, y])
           if (drawn) onDraw(drawn)
         }}
       >
         <rect x="-52.5" y="-34" width="105" height="68" />
         <path d="M0 -34V34 M-52.5 -20.16H-36V20.16H-52.5 M52.5 -20.16H36V20.16H52.5 M-52.5 -9.16H-47V9.16H-52.5 M52.5 -9.16H47V9.16H52.5" />
         <circle r="9.15" />
-        <rect
-          stroke="white"
-          fill="#ffffff15"
-          strokeWidth=".55"
-          x={Math.min(x, u)}
-          y={-Math.max(y, v)}
-          width={Math.abs(x - u)}
-          height={Math.abs(y - v)}
-        />
+        {[...boxes, ...(drag ? [{ box: drag, number: undefined }] : [])].map(
+          ({ box: [x, y, u, v], number }, i) => (
+            <g key={i} stroke="white" strokeWidth=".55">
+              <rect
+                fill="#ffffff20"
+                x={Math.min(x, u)}
+                y={-Math.max(y, v)}
+                width={Math.abs(x - u)}
+                height={Math.abs(y - v)}
+              />
+              {number && (
+                <text
+                  stroke="none"
+                  fill="white"
+                  fontSize="3"
+                  x={Math.min(x, u) + 1}
+                  y={3.2 - Math.max(y, v)}
+                >
+                  {number}
+                </text>
+              )}
+            </g>
+          )
+        )}
       </svg>
     </div>
   )
@@ -130,70 +153,80 @@ function Pitch({
 const input = 'h-7 w-13 rounded border border-border bg-background px-1'
 const small = 'h-7 rounded-md border border-border px-2 hover:bg-muted'
 
-/** The area and the time in numbers. */
+/** The drawn areas and the time in numbers. */
 function ExactRange({
-  rectangle,
+  boxes,
   crop,
   isMapped,
-  onRectangle,
+  onBoxes,
   onCrop,
 }: {
-  rectangle: Box | null
+  boxes: Box[]
   crop: [number, number] | null
   isMapped: boolean
-  onRectangle: (box: Box | null) => void
+  onBoxes: (boxes: Box[]) => void
   onCrop: (crop: [number, number] | null) => void
 }) {
   const { t } = useTranslation()
-  const text = [
-    rectangle && boxText(rectangle),
-    crop && `${t('analysis.player.frames')} ${crop.join('–')}`,
-  ]
-    .filter(Boolean)
-    .join('; ')
   return (
-    <Choices label={t('analysis.player.exact')} text={text || undefined}>
-      <form
-        key={JSON.stringify(rectangle)}
-        className="space-y-1"
-        onSubmit={event => {
-          event.preventDefault()
-          const data = new FormData(event.currentTarget)
-          const box = normalizedBox(
-            ['x1', 'y1', 'x2', 'y2'].map(key => Number(data.get(key))) as Box
-          )
-          if (box) onRectangle(box)
-        }}
-      >
+    <Choices
+      isWide
+      label={t('analysis.player.exact')}
+      text={
+        crop ? `${t('analysis.player.frames')} ${crop.join('–')}` : undefined
+      }
+    >
+      <div className="space-y-1">
         <p className="text-muted-foreground">{t('analysis.player.area')}</p>
-        <div className="flex flex-wrap items-center gap-1">
-          {['x1', 'y1', 'x2', 'y2'].map((key, i) => (
-            <input
-              key={key}
-              required
-              className={input}
-              type="number"
-              step="any"
-              min={i % 2 ? -34 : -52.5}
-              max={i % 2 ? 34 : 52.5}
-              name={key}
-              aria-label={key}
-              placeholder={key}
-              defaultValue={rectangle?.[i]?.toFixed(1)}
-            />
-          ))}
-          <button className={small}>{t('analysis.explorer.apply')}</button>
-          {rectangle && (
-            <button
-              type="button"
-              className={small}
-              onClick={() => onRectangle(null)}
-            >
-              {t('analysis.player.clear')}
-            </button>
-          )}
-        </div>
-      </form>
+        {/* One line for each area, and an empty one for the next. */}
+        {[...boxes, null].map((box, i) => (
+          <form
+            key={`${i} ${box}`}
+            className="flex items-center gap-1"
+            onSubmit={event => {
+              event.preventDefault()
+              const data = new FormData(event.currentTarget)
+              const next = normalizedBox(
+                ['x1', 'y1', 'x2', 'y2'].map(key =>
+                  Number(data.get(key))
+                ) as Box
+              )
+              if (next)
+                onBoxes([...boxes.slice(0, i), next, ...boxes.slice(i + 1)])
+            }}
+          >
+            {/* As on the pitch. */}
+            {boxes.length > 1 && (
+              <span className="w-3 tabular-nums">{box && i + 1}</span>
+            )}
+            {['x1', 'y1', 'x2', 'y2'].map((key, k) => (
+              <input
+                key={key}
+                required
+                className={input}
+                type="number"
+                step="any"
+                min={k % 2 ? -34 : -52.5}
+                max={k % 2 ? 34 : 52.5}
+                name={key}
+                aria-label={boxes.length > 0 ? `${i + 1} ${key}` : key}
+                placeholder={key}
+                defaultValue={box?.[k]?.toFixed(1)}
+              />
+            ))}
+            <button className={small}>{t('analysis.explorer.apply')}</button>
+            {box && (
+              <button
+                type="button"
+                className={small}
+                onClick={() => onBoxes(boxes.filter((_, k) => k !== i))}
+              >
+                {t('analysis.player.clear')}
+              </button>
+            )}
+          </form>
+        ))}
+      </div>
       <form
         key={JSON.stringify(crop)}
         className="space-y-1"
@@ -240,16 +273,15 @@ function ExactRange({
   )
 }
 
-const percent = (row: PlayerScope) => (100 * row.regionSeconds) / row.seconds
 const seconds = (value: number) => String(Number(value.toFixed(1)))
 
-/** How long one player spends in an area, and the stays behind the share. */
+/** How long one player spends in some areas, and the stays behind the share. */
 export function SpatialMaps({
   playerId,
   side,
   scope,
-  area,
-  onArea,
+  areas,
+  onAreas,
   bandwidth,
   smoothing,
   onJump,
@@ -257,41 +289,77 @@ export function SpatialMaps({
   playerId: string
   side: TeamSide | null
   scope: PlayerScopeState
-  area: Area
-  onArea: (area: Area) => void
+  areas: Areas
+  onAreas: (areas: Areas) => void
   bandwidth: number
   smoothing: ReactNode
   onJump: () => void
 }) {
   const { t, i18n } = useTranslation()
   const [mode, setMode] = useState<'both' | 'difference'>('both')
-  const [chosen, setChosen] = useState<{ key: string; i: number }>()
+  const [reviewing, setReviewing] = useState<{ key: string; i: number }>()
+  const { boxes } = areas
   // Channels need a direction of attack.
-  const channel = side
-    ? CHANNELS.find(of => of.channel === area.channel)
-    : undefined
-  const { rectangle } = area
-  const region: Region =
-    rectangle || !channel
-      ? { rectangle: rectangle ?? WHOLE }
-      : { channel: channel.channel }
-  const box: Box =
-    rectangle ?? (channel ? [-52.5, channel.from, 52.5, channel.to] : WHOLE)
-  const { key, data, error, sides, clock } = usePlayerAnalysis(
+  const channels = side ? areas.channels : []
+  const toggle = (channel: number) =>
+    onAreas({
+      boxes,
+      channels: channels.includes(channel)
+        ? channels.filter(of => of !== channel)
+        : [...channels, channel],
+    })
+  const chosen: {
+    name: string
+    title?: string
+    region: Region
+    box: Box
+    number?: number
+    remove: () => void
+  }[] = [
+    ...CHANNELS.filter(({ channel }) => channels.includes(channel)).map(
+      ({ channel, zone, from, to }) => ({
+        name: t(`analysis.explorer.zone.${zone}`),
+        region: { channel },
+        box: [-52.5, to, 52.5, from] as Box,
+        remove: () => toggle(channel),
+      })
+    ),
+    ...boxes.map((box, i) => {
+      const number = boxes.length > 1 ? i + 1 : undefined
+      return {
+        name: [t('analysis.explorer.drawn'), number].filter(Boolean).join(' '),
+        title: boxText(box),
+        region: { rectangle: box },
+        box,
+        number,
+        remove: () =>
+          onAreas({ channels, boxes: boxes.filter((_, k) => k !== i) }),
+      }
+    }),
+  ]
+  const {
+    key,
+    data,
+    grids: cells,
+    error,
+    sides,
+    clock,
+  } = usePlayerAnalysis(
     scope,
     playerId,
     side,
-    region
+    chosen.length > 0
+      ? chosen.map(({ region }) => region)
+      : [{ rectangle: WHOLE }]
   )
   const { pin } = scope.comparison
-  const draw = (next: Box | null) => onArea({ ...area, rectangle: next })
   const toolbar = (
     <div className="ms-auto flex flex-wrap items-center gap-2">
       <ExactRange
-        rectangle={rectangle}
+        boxes={boxes}
         crop={scope.live.crop}
         isMapped={!!clock.toVideo}
-        onRectangle={draw}
+        onBoxes={next => onAreas({ channels, boxes: next })}
         onCrop={scope.setCrop}
       />
       <CompareButton comparison={scope.comparison} live={scope.live} />
@@ -304,13 +372,7 @@ export function SpatialMaps({
     </>
   )
   if (error) return wide(<p role="alert">{error}</p>)
-  if (!data)
-    return wide(
-      <p className="py-12 text-center text-sm text-muted-foreground">
-        {t('analysis.metrics.loading')}
-      </p>
-    )
-  if (data.needsConfirmation)
+  if (data?.needsConfirmation)
     return wide(
       <button
         type="button"
@@ -321,21 +383,32 @@ export function SpatialMaps({
       </button>
     )
 
-  const rows = data.rows
-  const grids = rows.map(row => spatialDensity(row.grid, bandwidth))
+  const rows = data?.rows ?? []
+  const grids = cells.map(grid => spatialDensity(grid, bandwidth))
   const [a, b] = grids
   const most = (grid: Float64Array | null | undefined) =>
     grid?.reduce((max, value) => Math.max(max, Math.abs(value)), 0) ?? 0
   const max = Math.max(...grids.map(most))
   const difference = pin && a && b ? b.map((v, i) => v - (a[i] ?? 0)) : null
-  const detail = chosen?.key === key ? chosen : undefined
+  const detail = reviewing?.key === key ? reviewing : undefined
   const reviewed = detail && rows[detail.i]
-  const name = rectangle
-    ? t('analysis.explorer.drawn')
-    : channel
-      ? t(`analysis.explorer.zone.${channel.zone}`)
-      : t('analysis.player.pitch')
 
+  const names = chosen.map(({ name }) => name).join(' + ')
+  const removal = ({ name, remove }: (typeof chosen)[number]) => (
+    <button
+      type="button"
+      className="rounded px-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+      aria-label={`${t('analysis.player.clear')}: ${name}`}
+      onClick={remove}
+    >
+      ×
+    </button>
+  )
+  /** A row's share of the player's time, of one area or of them together. */
+  const portion = (row: PlayerScope, i?: number) =>
+    (100 *
+      (i === undefined ? row.regionSeconds : (row.eachRegionSeconds[i] ?? 0))) /
+    row.seconds
   /** The share, which opens the stays, and what it is a share of. */
   const share = (i: number, isLarge: boolean) => {
     const row = rows[i]
@@ -358,9 +431,9 @@ export function SpatialMaps({
             'rounded tabular-nums underline-offset-4 enabled:underline enabled:hover:bg-muted aria-pressed:bg-primary/20',
             isLarge ? 'text-3xl font-semibold' : 'px-1 font-semibold'
           )}
-          onClick={() => setChosen({ key, i })}
+          onClick={() => setReviewing({ key, i })}
         >
-          {percent(row).toFixed(1)}%
+          {portion(row).toFixed(1)}%
         </button>{' '}
         <bdi className="tabular-nums">
           ({seconds(row.regionSeconds)} / {seconds(row.seconds)} s)
@@ -375,6 +448,13 @@ export function SpatialMaps({
       </>
     )
   }
+  const overlap = rows.some(
+    row =>
+      row.eachRegionSeconds.reduce((sum, own) => sum + own, 0) >
+      row.regionSeconds + 0.05
+  ) && (
+    <p className="text-muted-foreground">{t('analysis.player.overlapAreas')}</p>
+  )
   const review = reviewed && (
     <StatsReview
       key={JSON.stringify(detail)}
@@ -391,35 +471,14 @@ export function SpatialMaps({
       label={label}
       grid={grid}
       max={isDiff ? most(grid) : max}
-      box={box}
-      onDraw={draw}
+      boxes={chosen}
+      onDraw={box => onAreas({ channels, boxes: [...boxes, box] })}
+      onPick={y => {
+        const at = CHANNELS.find(({ to }) => y >= to)
+        if (side && at) toggle(at.channel)
+      }}
       isDifference={isDiff}
     />
-  )
-  /** The channels' buttons, level with them on the pitch. */
-  const channels = side && (
-    <div
-      role="group"
-      aria-label={t('analysis.explorer.channels')}
-      className="grid gap-px"
-      style={{
-        gridTemplateRows: CHANNELS.map(({ from, to }) => `${from - to}fr`).join(
-          ' '
-        ),
-      }}
-    >
-      {CHANNELS.map(of => (
-        <button
-          key={of.channel}
-          type="button"
-          aria-pressed={!rectangle && of === channel}
-          className="min-h-0 rounded-s border border-border px-2 text-end hover:bg-muted aria-pressed:border-primary/40 aria-pressed:bg-primary/15"
-          onClick={() => onArea({ channel: of.channel, rectangle: null })}
-        >
-          {t(`analysis.explorer.zone.${of.zone}`)}
-        </button>
-      ))}
-    </div>
   )
   const map = (content: ReactNode, heading?: ReactNode) => (
     // The pitch and the attack keep their direction in every language.
@@ -431,7 +490,31 @@ export function SpatialMaps({
       )}
     >
       {heading && <div className={cn(side && 'col-start-2')}>{heading}</div>}
-      {channels}
+      {side && (
+        // Level with the channels on the pitch.
+        <div
+          role="group"
+          aria-label={t('analysis.explorer.channels')}
+          className="grid gap-px"
+          style={{
+            gridTemplateRows: CHANNELS.map(
+              ({ from, to }) => `${from - to}fr`
+            ).join(' '),
+          }}
+        >
+          {CHANNELS.map(({ channel, zone }) => (
+            <button
+              key={channel}
+              type="button"
+              aria-pressed={channels.includes(channel)}
+              className="min-h-0 rounded-s border border-border px-2 text-end hover:bg-muted aria-pressed:border-primary/40 aria-pressed:bg-primary/15"
+              onClick={() => toggle(channel)}
+            >
+              {t(`analysis.explorer.zone.${zone}`)}
+            </button>
+          ))}
+        </div>
+      )}
       {content}
       {side && (
         <p className="col-start-2 text-center text-[11px] text-muted-foreground">
@@ -445,16 +528,41 @@ export function SpatialMaps({
     return (
       <>
         {toolbar}
-        <div className="grid min-w-0 basis-full grid-cols-[minmax(0,1.9fr)_minmax(0,1fr)] items-start gap-4">
+        <div className="grid min-w-0 basis-full grid-cols-[minmax(0,1fr)_minmax(13rem,25%)] items-start gap-4">
           <div className="min-w-0 space-y-2">
-            {map(pitch(a ?? null, name))}
+            {map(pitch(a ?? null, names || t('analysis.player.pitch')))}
             <div className="flex justify-end">{smoothing}</div>
           </div>
           <div className="min-w-0 space-y-3">
             <div>
-              <p className="font-medium">{name}</p>
-              {share(0, true)}
+              <p className="font-medium">
+                {names || t('analysis.player.pitch')}{' '}
+                {chosen.length === 1 && chosen.map(removal)}
+              </p>
+              {data ? (
+                share(0, true)
+              ) : (
+                <span className="text-muted-foreground">
+                  {t('analysis.metrics.loading')}
+                </span>
+              )}
             </div>
+            {chosen.length > 1 && (
+              <ul className="grid grid-cols-[1fr_auto_auto] items-center gap-x-2">
+                {chosen.map((of, i) => (
+                  <li key={of.name} className="contents">
+                    <span title={of.title}>{of.name}</span>{' '}
+                    <span className="text-end tabular-nums">
+                      {rows[0] &&
+                        grids[0] &&
+                        `${portion(rows[0], i).toFixed(1)}%`}
+                    </span>
+                    {removal(of)}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {overlap}
             {review}
           </div>
         </div>
@@ -462,45 +570,75 @@ export function SpatialMaps({
     )
 
   const [first, second] = rows
+  const change = (i?: number) =>
+    difference &&
+    first &&
+    second && (
+      <>
+        <bdi>{signed(portion(second, i) - portion(first, i), 1)}</bdi>{' '}
+        {t('analysis.explorer.points')}
+      </>
+    )
   return (
     <>
       {toolbar}
       <div className="min-w-0 basis-full space-y-3">
-        <div className="flex flex-wrap items-start gap-x-6 gap-y-2">
-          <p className="font-medium">{name}</p>
-          {['A', 'B'].map((of, i) => (
-            <div key={of}>
-              <span className="font-semibold">{of}</span> {share(i, false)}
-            </div>
-          ))}
-          {difference && first && second && (
-            <p>
-              <bdi className="font-semibold">B {MINUS} A</bdi>{' '}
-              <bdi className="tabular-nums">
-                {signed(percent(second) - percent(first), 1)}
-              </bdi>{' '}
-              {t('analysis.explorer.points')}
-            </p>
-          )}
-          <div className="ms-auto">
-            <Segments
-              name="area-mode"
-              label={t('analysis.explorer.map')}
-              value={mode}
-              onChange={setMode}
-              options={[
-                { value: 'both', label: t('analysis.compare.both') },
-                {
-                  value: 'difference',
-                  label: t('analysis.compare.difference'),
-                  unavailable: difference
-                    ? undefined
-                    : t('analysis.scope.empty'),
-                },
-              ]}
-            />
-          </div>
+        <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2">
+          <table className="tabular-nums [&_td]:py-0.5 [&_td]:pe-6 [&_td]:align-top [&_th]:pe-6 [&_th]:text-start [&_th]:align-top">
+            <thead>
+              <tr>
+                <td />
+                {['A', 'B', `B ${MINUS} A`].map(of => (
+                  <th key={of} scope="col" className="font-semibold">
+                    <bdi>{of}</bdi>
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row" className="font-medium">
+                  {names || t('analysis.player.pitch')}{' '}
+                  {chosen.length === 1 && chosen.map(removal)}
+                </th>
+                <td>{share(0, false)}</td>
+                <td>{share(1, false)}</td>
+                <td>{change()}</td>
+              </tr>
+              {chosen.length > 1 &&
+                chosen.map((of, i) => (
+                  <tr key={of.name}>
+                    <th scope="row" className="font-normal" title={of.title}>
+                      {of.name} {removal(of)}
+                    </th>
+                    {[0, 1].map(k => (
+                      <td key={k} className="ps-1">
+                        {rows[k] &&
+                          grids[k] &&
+                          `${portion(rows[k], i).toFixed(1)}%`}
+                      </td>
+                    ))}
+                    <td>{change(i)}</td>
+                  </tr>
+                ))}
+            </tbody>
+          </table>
+          <Segments
+            name="area-mode"
+            label={t('analysis.explorer.map')}
+            value={mode}
+            onChange={setMode}
+            options={[
+              { value: 'both', label: t('analysis.compare.both') },
+              {
+                value: 'difference',
+                label: t('analysis.compare.difference'),
+                unavailable: difference ? undefined : t('analysis.scope.empty'),
+              },
+            ]}
+          />
         </div>
+        {overlap}
         {mode === 'difference' && difference ? (
           <div className="mx-auto max-w-[calc((100dvh-20rem)*1.7)] space-y-2">
             {map(pitch(difference, `B ${MINUS} A`, true))}

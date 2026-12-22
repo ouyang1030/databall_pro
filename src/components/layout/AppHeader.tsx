@@ -1,5 +1,4 @@
 import {
-  ChevronDown,
   Share,
   FileJson,
   Video,
@@ -43,14 +42,40 @@ interface SettingsMenuProps {
   align: MenuAlign
   onProjectSettings: () => void
   onReliability: () => void
+  onDescriptiveStats: () => void
+  onEventDistribution: () => void
+  onPhysicalMetrics: () => void
+  onHeatmap: () => void
 }
 
 function SettingsMenu({
   align,
   onProjectSettings,
   onReliability,
+  onDescriptiveStats,
+  onEventDistribution,
+  onPhysicalMetrics,
+  onHeatmap,
 }: SettingsMenuProps) {
   const { t } = useTranslation()
+  const tools = [
+    {
+      Icon: PieChart,
+      name: t('analysis.descriptiveStats.title'),
+      open: onDescriptiveStats,
+    },
+    {
+      Icon: Target,
+      name: t('analysis.eventDistribution.title'),
+      open: onEventDistribution,
+    },
+    {
+      Icon: Activity,
+      name: t('analysis.metrics.title'),
+      open: onPhysicalMetrics,
+    },
+    { Icon: Flame, name: t('analysis.heatmap.title'), open: onHeatmap },
+  ]
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -87,68 +112,14 @@ function SettingsMenu({
           </span>
           <span>{t('header.reliabilityAnalysis')}</span>
         </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  )
-}
 
-interface AnalysisMenuProps {
-  align: MenuAlign
-  onDescriptiveStats: () => void
-  onEventDistribution: () => void
-  onPhysicalMetrics: () => void
-  onHeatmap: () => void
-}
-
-function AnalysisMenu({
-  align,
-  onDescriptiveStats,
-  onEventDistribution,
-  onPhysicalMetrics,
-  onHeatmap,
-}: AnalysisMenuProps) {
-  const { t } = useTranslation()
-  const tools = [
-    {
-      Icon: PieChart,
-      name: t('analysis.descriptiveStats.title'),
-      open: onDescriptiveStats,
-    },
-    {
-      Icon: Target,
-      name: t('analysis.eventDistribution.title'),
-      open: onEventDistribution,
-    },
-    {
-      Icon: Activity,
-      name: t('analysis.metrics.title'),
-      open: onPhysicalMetrics,
-    },
-    { Icon: Flame, name: t('analysis.heatmap.title'), open: onHeatmap },
-  ]
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="h-8 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
-        >
-          {t('header.analysis')}
-          <ChevronDown className="size-3" />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent
-        align={align}
-        className="w-52 bg-panel border-border text-foreground"
-      >
         {tools.map(({ Icon, name, open }) => (
           <DropdownMenuItem
             key={name}
             onClick={open}
             className="focus:bg-panel-hover focus:text-foreground cursor-pointer"
           >
-            <Icon className="me-2 h-4 w-4" />
+            <Icon className="mr-2 h-4 w-4" />
             <span>{name}</span>
           </DropdownMenuItem>
         ))}
@@ -223,12 +194,6 @@ export function AppHeader() {
       align={menuAlign}
       onProjectSettings={() => setProjectSettingsOpen(true)}
       onReliability={() => setReliabilityOpen(true)}
-    />
-  )
-
-  const analysisMenu = (
-    <AnalysisMenu
-      align={menuAlign}
       onDescriptiveStats={() => setDescriptiveStatsOpen(true)}
       onEventDistribution={() => setEventDistributionOpen(true)}
       onPhysicalMetrics={() => setPhysicalMetricsOpen(true)}
@@ -257,10 +222,9 @@ export function AppHeader() {
             click events for the native traffic light buttons. */}
         {platform === 'macos' && <div className="w-[72px] shrink-0 no-drag" />}
 
-        {/* Windows/Linux: Analysis, Settings & Export on left */}
+        {/* Windows/Linux: Settings & Export on left */}
         {platform !== 'macos' && (
           <div className="flex items-center gap-1 me-2">
-            {analysisMenu}
             {settingsMenu}
             {exportMenu}
             <Button
@@ -300,7 +264,6 @@ export function AppHeader() {
       <div className="flex items-center gap-1">
         {platform === 'macos' && (
           <div className="flex items-center gap-1 me-2">
-            {analysisMenu}
             {settingsMenu}
             {exportMenu}
           </div>

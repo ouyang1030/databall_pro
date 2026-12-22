@@ -141,9 +141,13 @@ export function eventScope(
   const playing = starts.map(
     ([, start], i): TimeRange => [start, ends[i] ?? start]
   )
-  const covered = filter.team
-    ? seconds(ranges.get(filter.team) ?? [], playing)
-    : 0
+  // Of both teams, the time that counts for either.
+  const covered = seconds(
+    annotated
+      ? mergedRanges([...ranges.values()].flat().map(range => [...range]))
+      : [window],
+    playing
+  )
 
   return {
     includes: (side: TeamSide | null, time: number) =>
@@ -164,12 +168,13 @@ export function eventScope(
     ) as Record<Relation, number>,
     /** Points and unfinished annotations, which cover no time. */
     skipped,
-    /** The playing time covered; null for both teams or an unknown clock. */
+    /** The playing time covered; null when the data names no periods. */
     seconds: covered > 0 ? covered : null,
   }
 }
 
-const PERIODS = [
+/** First minute and length of every period. */
+export const PERIODS = [
   [0, 45],
   [45, 45],
   [90, 15],

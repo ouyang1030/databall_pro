@@ -36,6 +36,7 @@ const row = (values: Partial<PlayerScope>): PlayerScope => ({
   clips: [],
   grid: [],
   regionSeconds: 0,
+  eachRegionSeconds: [],
   outsideSeconds: 0,
   ...values,
 })

@@ -928,7 +928,7 @@ coexist on the same Konva layer:
 
 ## The project filter in the analysis dialogs
 
-The **Analysis** menu of the title bar opens Descriptive Statistics, Event
+**Settings & Tools** in the title bar opens Descriptive Statistics, Event
 Explorer, Physical Metrics and Player Heatmap. All four read the timeline's
 filter and none has a team, category or label choice of its own. `ScopeBar`
 shows its conditions in one row below the title. Team and time always apply.
@@ -975,13 +975,18 @@ interval up to 500 ms and speed at most 13 m/s. Native bundles count periods
 above 0 only, so movement at half-time and before kick-off is left out. A
 canonical CSV keeps its single period 0 or 1. Prorate distance by overlap
 and use the original speed zone. Average speed is distance divided by valid
-time. The cumulative chart splits steps at minute boundaries.
+time. `compute_team_distance_timeline` splits steps at minute boundaries and
+counts the minutes of every period from its own first frame, so a team that is
+tracked later still lines up. `teamDistances.ts` puts the periods one after the
+other and gives the home team's lead up to every minute and in every five.
 
 `analyze_player` returns aggregates, review intervals and either action
 details or a 210 × 136 grid. Spatial comparison projects the clipped
 midpoint before assigning time to the five channels at y = ±9.16 and
 ±20.16 m. Rotate away positions by 180 degrees. Exclude out-of-pitch
-midpoints from the denominator. The region share uses raw time. Display
+midpoints from the denominator. `regions` holds the chosen channels and
+rectangles: `regionSeconds` and the clips are of their union, and
+`eachRegionSeconds` is of each. The region share uses raw time. Display
 smoothing corrects truncated kernels before convolution.
 
 Experimental ACC/DEC v1.1 and COD v1.1 use a period-aligned 10 Hz grid. Each period requires
@@ -1080,8 +1085,9 @@ time and are counted as left out. `anyTeam` keeps the opponent's rows in the
 filter panel and in the scope. The Timeline itself still hides them, so a
 filter naming only the opponent's rows shows nothing there.
 
-`seconds` is the playing time covered, given for a single team only. It is cut
-to `periodStarts` and `periodEnds`, so half-time never counts.
+`seconds` is the playing time covered, for both teams that of either. It is cut
+to `periodStarts` and `periodEnds`, so half-time never counts, and is `null`
+without them.
 
 ### Passes: `passes.ts`
 

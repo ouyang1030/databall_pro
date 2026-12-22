@@ -3,7 +3,7 @@ import { DialogContent } from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
 
 /** One width for the analysis dialogs, whatever view they show. */
-export const ANALYSIS_WIDTH = 1080
+export const ANALYSIS_WIDTH = 1200
 
 interface AdaptiveDialogContentProps extends ComponentProps<
   typeof DialogContent

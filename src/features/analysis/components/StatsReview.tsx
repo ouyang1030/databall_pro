@@ -148,7 +148,7 @@ export function StatsReview({
     >
       <div
         ref={list}
-        className="max-h-56 divide-y divide-border overflow-y-auto rounded border border-border"
+        className="max-h-[min(14rem,20vh)] divide-y divide-border overflow-y-auto rounded border border-border"
       >
         {moments.map(({ start, clock, caption, tag }, i) => (
           <button

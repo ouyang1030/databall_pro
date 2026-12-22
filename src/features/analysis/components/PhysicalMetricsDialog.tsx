@@ -11,8 +11,6 @@ import {
 import {
   BarChart,
   Bar,
-  LineChart,
-  Line,
   XAxis,
   YAxis,
   CartesianGrid,
@@ -24,10 +22,7 @@ import { Dialog, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { TEAM_COLORS } from '@/features/annotation/utils/annotationTeam'
 import { useTimelineFilter } from '@/features/timeline/hooks/useTimelineFilter'
 import { cn } from '@/lib/utils'
-import type {
-  PlayerPhysicalMetrics,
-  TeamDistanceTimeSeries,
-} from '@/lib/bindings'
+import type { PlayerPhysicalMetrics } from '@/lib/bindings'
 import {
   AdaptiveDialogContent,
   ANALYSIS_WIDTH,
@@ -44,6 +39,7 @@ import { useDatasetVersion, usePlayerScope } from '../hooks/useScope'
 import { providerPlayerLabel, providerTeamLabel } from '../utils/providerLabels'
 import { PlayerAnalysisPanel } from './PlayerAnalysisPanel'
 import { ScopeBar } from './ScopeBar'
+import { TeamDistances } from './TeamDistances'
 
 /** The five speed zones, slowest first: the columns and the stacked bars. */
 const ZONES = [
@@ -324,7 +320,7 @@ function Metrics({
               { value: 'zones', label: t('analysis.metrics.zones') },
               {
                 value: 'timeline',
-                label: t('analysis.metrics.cumulative'),
+                label: t('analysis.metrics.difference'),
                 unavailable: wholeOnly,
               },
             ]}
@@ -552,69 +548,6 @@ function ZoneDistances({ rows }: { rows: PlayerPhysicalMetrics[] }) {
             />
           ))}
         </BarChart>
-      </ResponsiveContainer>
-    </div>
-  )
-}
-
-/** What each team has run up to every minute. */
-function TeamDistances({ points }: { points: TeamDistanceTimeSeries[] }) {
-  const { t } = useTranslation()
-  const analysis = useTrackingStore(state => state.providerAnalysis)
-  const minutes = new Map<number, { home: number; away: number }>()
-  for (const { side, minute, distanceKm } of points) {
-    if (side === null) continue
-    const sum = minutes.get(minute) ?? { home: 0, away: 0 }
-    sum[side] += distanceKm
-    minutes.set(minute, sum)
-  }
-  const total = { home: 0, away: 0 }
-  const data = [...minutes]
-    .sort(([a], [b]) => a - b)
-    .map(([minute, { home, away }]) => {
-      total.home += home
-      total.away += away
-      return {
-        minute,
-        home: Number(total.home.toFixed(2)),
-        away: Number(total.away.toFixed(2)),
-      }
-    })
-  const nameOf = (side: 'home' | 'away') => {
-    const name = providerTeamLabel(analysis, side)
-    return name === side ? t(`annotation.team.${side}`) : name
-  }
-  return (
-    <div dir="ltr">
-      <ResponsiveContainer width="100%" height={400}>
-        <LineChart
-          data={data}
-          margin={{ top: 5, right: 20, left: 10, bottom: 5 }}
-        >
-          <CartesianGrid strokeDasharray="3 3" stroke="var(--divider-strong)" />
-          <XAxis dataKey="minute" tick={AXIS} unit="′" />
-          <YAxis tick={AXIS} unit=" km" width={60} />
-          <Tooltip
-            {...TOOLTIP}
-            labelFormatter={value =>
-              t('analysis.metrics.minuteValue', { value })
-            }
-          />
-          <Legend verticalAlign="top" wrapperStyle={{ fontSize: 11 }} />
-          {(['home', 'away'] as const).map(side => (
-            <Line
-              key={side}
-              type="monotone"
-              dataKey={side}
-              name={nameOf(side)}
-              stroke={TEAM_COLORS[side]}
-              strokeWidth={2}
-              dot={false}
-              unit=" km"
-              isAnimationActive={false}
-            />
-          ))}
-        </LineChart>
       </ResponsiveContainer>
     </div>
   )

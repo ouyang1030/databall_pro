@@ -192,7 +192,7 @@ Tag-Änderung ab.
 
 ## Vom Diagramm zur Zeitleiste springen
 
-Öffne **Analyse → Deskriptive Statistik**. Die Diagramme
+Öffne **Einstellungen & Werkzeuge → Deskriptive Statistik**. Die Diagramme
 folgen dem Filter der Zeitleiste; **Filter ändern** öffnet dieselbe Auswahl.
 Wähle eine **Datenquelle**. Die Liste gruppiert sie: **Annotationen der
 Zeitleiste** enthält die im Filter gewählten Quellen, etwa **Meine

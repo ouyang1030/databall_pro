@@ -159,11 +159,19 @@ describe('eventScope', () => {
     ) => eventScope(of, annotations, clock).seconds
     expect(seconds([clip('home', 10, 20), clip('home', 15, 30)])).toBe(20)
     expect(seconds([clip('home', 2690, 3610)])).toBe(20)
-    // Two teams have no common time, and no time no frequency.
-    expect(seconds(clips, conditions('own'))).toBeNull()
+    // Of both teams, the time of either. No time has no frequency.
+    expect(seconds(clips, conditions('own'))).toBe(30)
+    expect(
+      seconds([clip('home', 10, 20), clip('away', 15, 30)], conditions('own'))
+    ).toBe(20)
     expect(seconds([])).toBeNull()
     const whole = { ...conditions('own', 'home'), annotated: false }
     expect(seconds([], whole)).toBe(5400)
+    expect(seconds([], { ...conditions('own'), annotated: false })).toBe(5400)
+    // Without periods nothing says how long was played.
+    expect(
+      eventScope(whole, [], { ...clock, starts: [], ends: [] }).seconds
+    ).toBeNull()
     whole.filter.time = 'sh'
     expect(seconds([], whole)).toBe(2700)
   })

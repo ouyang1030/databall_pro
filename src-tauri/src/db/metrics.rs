@@ -6,8 +6,8 @@
 //!     time range (for annotation-derived metrics). (No acceleration
 //!     or metabolic-power model is computed — kept as descriptive
 //!     distance/speed measures only.)
-//!   - `compute_team_distance_timeline` — per-team cumulative distance
-//!     bucketed per minute, for time-series visualization.
+//!   - `compute_team_distance_timeline` — per-team distance in every
+//!     minute of every period, for time-series visualization.
 //!
 //! ## Scope: active provider dataset
 //!
@@ -191,7 +191,7 @@ impl DuckDb {
         })
     }
 
-    /// Compute cumulative team distance per minute for time-series chart
+    /// Each team's distance in every minute, counted from its period's start.
     pub fn compute_team_distance_timeline(
         &self,
         project_id: &str,
@@ -203,21 +203,25 @@ impl DuckDb {
             // A valid step spans at most one minute boundary. Split it once.
             let sql = format!(r#"
                 {MOTION}, relative AS (
-                    SELECT *, MIN(timestamp_ms) OVER () AS origin FROM motion
+                    -- A step without a speed may come from an earlier period.
+                    SELECT *, MIN(timestamp_ms) OVER (PARTITION BY period_id) AS origin,
+                        CASE WHEN speed_ms IS NULL THEN timestamp_ms ELSE prev_ts END AS since
+                    FROM motion
                 ), buckets AS (
-                    SELECT *, CAST(FLOOR((COALESCE(prev_ts,timestamp_ms)-origin)/60000.0) AS INTEGER) AS bucket
+                    SELECT *, CAST(FLOOR((since-origin)/60000.0) AS INTEGER) AS bucket
                     FROM relative
                 ), parts AS (
                     SELECT *, timestamp_ms - (origin + (bucket+1)*60000) AS tail_ms
                     FROM buckets
                 ), distances AS (
-                    SELECT team_id, bucket AS minute, COALESCE(speed_ms * (dt_ms - greatest(0,tail_ms)),0) AS mm FROM parts
+                    SELECT team_id, period_id, bucket AS minute, COALESCE(speed_ms * (dt_ms - greatest(0,tail_ms)),0) AS mm FROM parts
                     UNION ALL
-                    SELECT team_id, bucket+1, speed_ms * tail_ms FROM parts
+                    SELECT team_id, period_id, bucket+1, speed_ms * tail_ms FROM parts
                     WHERE tail_ms > 0 AND speed_ms IS NOT NULL
                 )
-                SELECT COALESCE(team_id,'Unknown'), minute, SUM(mm)/1000000.0
-                FROM distances GROUP BY team_id, minute ORDER BY team_id, minute
+                SELECT COALESCE(team_id,'Unknown'), period_id, minute, SUM(mm)/1000000.0
+                FROM distances GROUP BY team_id, period_id, minute
+                ORDER BY team_id, period_id, minute
             "#);
             let mut stmt = conn.prepare(&sql).map_err(|e| AppError::Database(e.to_string()))?;
 
@@ -231,8 +235,9 @@ impl DuckDb {
                     Ok(crate::models::TeamDistanceTimeSeries {
                         side: sides.get(&team_id).copied(),
                         team_id,
-                        minute: row.get(1)?,
-                        distance_km: row.get(2)?,
+                        period: row.get(1)?,
+                        minute: row.get(2)?,
+                        distance_km: row.get(3)?,
                     })
                 })
                 .map_err(|e| AppError::Database(e.to_string()))?
@@ -521,7 +526,7 @@ mod tests {
                 crate::db::player_analysis::PlayerAnalysisRequest {
                     player_id: "player-1".into(),
                     scopes: vec![ranges, Some(vec![])],
-                    region: None,
+                    regions: None,
                     confirm_csv: true,
                 },
             )
@@ -641,6 +646,25 @@ mod tests {
             0.1800,
             "timeline total",
         );
+    }
+
+    #[test]
+    fn the_team_timeline_counts_every_period_from_its_own_start() {
+        let db = dataset_from(&straight_line(901, 100, 0.2));
+        db.with_conn(|conn| {
+            conn.execute_batch("UPDATE provider_frame_metadata SET period_id=2 WHERE frame_id>=750")
+                .map_err(|e| crate::error::AppError::Database(e.to_string()))
+        })
+        .unwrap();
+        let timeline = db.compute_team_distance_timeline("project").unwrap();
+
+        let rows: Vec<_> = timeline
+            .iter()
+            .map(|row| (row.period, row.minute))
+            .collect();
+        assert_eq!(rows, [(1, 0), (1, 1), (2, 0)]);
+        assert_close(timeline[1].distance_km, 0.0298, "149 steps to the break");
+        assert_close(timeline[2].distance_km, 0.030, "150 steps after it");
     }
 
     #[test]

@@ -33,9 +33,10 @@ vi.mock('recharts', () => {
   return {
     ResponsiveContainer: chart('container'),
     BarChart: chart('bar-chart'),
-    LineChart: chart('line-chart'),
+    AreaChart: chart('area-chart'),
     Bar: ({ name }: { name: string }) => <p>{name}</p>,
-    Line: ({ name }: { name: string }) => <p>{name}</p>,
+    Area: Nothing,
+    ReferenceLine: Nothing,
     XAxis: Nothing,
     YAxis: Nothing,
     CartesianGrid: Nothing,
@@ -114,7 +115,10 @@ beforeEach(() => {
   })
   vi.spyOn(commands, 'computeTeamDistanceTimeline').mockResolvedValue({
     status: 'ok',
-    data: [{ teamId: '20', side: 'home', minute: 0, distanceKm: 1 }],
+    data: [
+      { teamId: '20', side: 'home', period: 1, minute: 0, distanceKm: 1 },
+      { teamId: '10', side: 'away', period: 1, minute: 0, distanceKm: 1.25 },
+    ],
   })
 })
 afterEach(() => {
@@ -292,17 +296,21 @@ describe('the other pages', () => {
     )
   })
 
-  it('loads the cumulative distance when wanted, for both teams and all the match', async () => {
+  it('loads the distance difference when wanted, for both teams and all the match', async () => {
     const user = open()
     await screen.findByRole('table')
     expect(commands.computeTeamDistanceTimeline).not.toHaveBeenCalled()
-    const page = screen.getByRole('radio', { name: 'Cumulative distance' })
+    const page = screen.getByRole('radio', { name: 'Distance difference' })
     await user.click(page)
-    expect(await screen.findByTestId('line-chart')).toHaveTextContent(
-      'RedsBlues'
+    // Over the match, and in every five minutes.
+    expect(await screen.findAllByTestId('area-chart')).toHaveLength(2)
+    expect(screen.getByText('1.25 km')).toBeInTheDocument()
+    expect(screen.getByText('+0.25 km').parentElement).toHaveTextContent(
+      'Blues +0.25 km'
     )
+    expect(screen.getByText('Reds ran more')).toBeInTheDocument()
     setFilter({ team: 'home' })
-    expect(screen.queryByTestId('line-chart')).toBeNull()
+    expect(screen.queryByTestId('area-chart')).toBeNull()
     // The page shown can be left, not come back to.
     await user.click(screen.getByRole('radio', { name: 'Players' }))
     expect(screen.getByRole('radio', { name: 'Speed zones' })).toBeEnabled()
@@ -313,13 +321,13 @@ describe('the other pages', () => {
     expect(commands.computeTeamDistanceTimeline).toHaveBeenCalledTimes(1)
   })
 
-  it('reports that the cumulative distance failed', async () => {
+  it('reports that the distances failed', async () => {
     vi.mocked(commands.computeTeamDistanceTimeline).mockResolvedValue({
       status: 'error',
       error: { type: 'Database', message: 'Timeline unavailable' },
     })
     const user = open()
-    await user.click(screen.getByRole('radio', { name: 'Cumulative distance' }))
+    await user.click(screen.getByRole('radio', { name: 'Distance difference' }))
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Timeline unavailable'
     )

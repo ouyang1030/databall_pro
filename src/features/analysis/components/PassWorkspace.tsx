@@ -565,10 +565,11 @@ function PassDetails({
     [t('analysis.explorer.end'), to],
     [
       t('analysis.explorer.length'),
-      pass.length !== null
-        ? `${pass.length.toFixed(1)} m` +
-          (pass.gain !== null ? ` (${signed(pass.gain, 1)} m)` : '')
-        : null,
+      pass.length !== null ? `${pass.length.toFixed(1)} m` : null,
+    ],
+    [
+      t('analysis.explorer.gain'),
+      pass.gain !== null ? `${signed(pass.gain, 1)} m` : null,
     ],
     [
       t('timeline.filter.codes'),
@@ -744,27 +745,31 @@ function PassTable({
               ({ stats }, value) => (
                 <>
                   {of === 'gain' ? signed(value, 1) : value.toFixed(1)} m
-                  {sample(stats[of].n)}
+                  {stats[of].n !== stats.count && sample(stats[of].n)}
                 </>
               ),
               value => `${signed(value, 1)} m`,
               t('analysis.explorer.meanHint')
             )
           )}
-          {row(
-            t('analysis.explorer.time'),
-            side => side.seconds,
-            (_, value) => clockLabel(Math.round(value)),
-            value =>
-              (value < 0 ? MINUS : '+') +
-              clockLabel(Math.round(Math.abs(value))),
-            t('analysis.explorer.timeHint')
-          )}
-          {row(
-            t('analysis.explorer.perMinute'),
-            side => side.stats.perMinute,
-            (_, value) => value.toFixed(2),
-            value => signed(value, 2)
+          {sides.some(side => side.seconds !== null) && (
+            <>
+              {row(
+                t('analysis.explorer.time'),
+                side => side.seconds,
+                (_, value) => clockLabel(Math.round(value)),
+                value =>
+                  (value < 0 ? MINUS : '+') +
+                  clockLabel(Math.round(Math.abs(value))),
+                t('analysis.explorer.timeHint')
+              )}
+              {row(
+                t('analysis.explorer.perMinute'),
+                side => side.stats.perMinute,
+                (_, value) => value.toFixed(2),
+                value => signed(value, 2)
+              )}
+            </>
           )}
         </tbody>
       </table>

@@ -221,7 +221,7 @@ describe('the heatmap', () => {
 })
 
 describe('the areas', () => {
-  const answer = (regionSeconds: number): PlayerScope => ({
+  const answer = (regionSeconds: number, regions: number): PlayerScope => ({
     seconds: 200,
     metres: 0,
     fastMetres: 0,
@@ -232,6 +232,7 @@ describe('the areas', () => {
     clips: [{ startMs: 9000, endMs: 12000, metres: 4, fastMetres: 0 }],
     grid: Array<number>(210 * 136).fill(0.01),
     regionSeconds,
+    eachRegionSeconds: Array<number>(regions).fill(regionSeconds / regions),
     outsideSeconds: 1.5,
   })
   const asked = () => vi.mocked(commands.analyzePlayer).mock.calls.at(-1)?.[1]
@@ -244,7 +245,9 @@ describe('the areas', () => {
           hz: 25,
           needsConfirmation: false,
           rejectedPeriods: [],
-          rows: request.scopes.map((_, i) => answer(i ? 60 : 50)),
+          rows: request.scopes.map((_, i) =>
+            answer(i ? 60 : 50, request.regions?.length ?? 0)
+          ),
         },
       })
     )
@@ -254,16 +257,79 @@ describe('the areas', () => {
     return user
   }
 
+  const WHOLE = { rectangle: [-52.5, -34, 52.5, 34] }
+  /** A drag, or a click, between shares of the pitch. */
+  const point = (from: [number, number], to = from) => {
+    const map = document.querySelector('svg.cursor-crosshair')!
+    map.setPointerCapture = () => undefined
+    map.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, width: 105, height: 68 }) as DOMRect
+    const at = ([x, y]: [number, number]) => ({
+      clientX: 105 * x,
+      clientY: 68 * y,
+      pointerId: 1,
+    })
+    fireEvent.pointerDown(map, at(from))
+    fireEvent.pointerMove(map, at(to))
+    fireEvent.pointerUp(map, at(to))
+  }
+
   it('gives the share of a channel, what it is of, and the stays behind it', async () => {
     const user = await openAreas()
-    expect(asked()?.region).toEqual({ channel: 0 })
-    expect(screen.getByText('(50 / 200 s)')).toBeInTheDocument()
-    expect(screen.getByText('Off the pitch: 1.5 s')).toBeInTheDocument()
+    expect(asked()?.regions).toEqual([WHOLE])
     await user.click(button('Right half-space'))
-    await waitFor(() => expect(asked()?.region).toEqual({ channel: -1 }))
+    await waitFor(() => expect(asked()?.regions).toEqual([{ channel: -1 }]))
+    expect(await screen.findByText('(50 / 200 s)')).toBeInTheDocument()
+    expect(screen.getByText('Off the pitch: 1.5 s')).toBeInTheDocument()
     await user.click(await screen.findByRole('button', { name: '25.0%' }))
     // Data 9 s is (9 - 1) / 2 = 4 s of the video.
     expect(button('0:04.0 3.0 s, 4.0 m')).toBeInTheDocument()
+  })
+
+  it('takes several areas together and gives the share of each', async () => {
+    const user = await openAreas()
+    await user.click(button('Left wing'))
+    // A click on the pitch chooses the channel there.
+    point([0.5, 0.5])
+    await waitFor(() =>
+      expect(asked()?.regions).toEqual([{ channel: 2 }, { channel: 0 }])
+    )
+    expect(await screen.findByText('Left wing + Centre')).toBeInTheDocument()
+    expect(screen.getAllByText('12.5%')).toHaveLength(2)
+
+    // Every drag adds an area.
+    point([0.5, 0.5], [0.8, 0.75])
+    point([0.6, 0.25], [0.9, 0.5])
+    await waitFor(() => expect(asked()?.regions).toHaveLength(4))
+    expect(asked()?.regions?.[2]).toEqual({ rectangle: [0, -17, 31.5, 0] })
+    expect(
+      await screen.findByText(
+        'Left wing + Centre + Drawn area 1 + Drawn area 2'
+      )
+    ).toBeInTheDocument()
+
+    await user.click(button('Clear: Drawn area 1'))
+    await user.click(button('Clear: Left wing'))
+    point([0.5, 0.5])
+    await waitFor(() => expect(asked()?.regions).toHaveLength(1))
+    expect(asked()?.regions?.[0]).toEqual({ rectangle: [10.5, 0, 42, 17] })
+    await user.click(
+      await screen.findByRole('button', { name: 'Clear: Drawn area' })
+    )
+    await waitFor(() => expect(asked()?.regions).toEqual([WHOLE]))
+  })
+
+  it('compares every area between two times', async () => {
+    const user = await openAreas()
+    await user.click(button('Left wing'))
+    await user.click(button('Centre'))
+    await user.click(button('Compare'))
+    await user.keyboard('{Escape}')
+    const rows = () =>
+      screen.getAllByRole('row').map(of => of.textContent.replace(/\s+/g, ' '))
+    await waitFor(() => expect(rows()).toHaveLength(4))
+    await waitFor(() => expect(rows()[1]).toContain('+5.0 pp'))
+    expect(rows()[2]).toContain('12.5%15.0%+2.5 pp')
   })
 
   it('compares two times side by side, or by their difference', async () => {
@@ -305,7 +371,7 @@ describe('the areas', () => {
       trackedPlayers: [{ playerId: '1', teamId: '20', side: null }],
     })
     await openAreas()
-    expect(asked()?.region).toEqual({ rectangle: [-52.5, -34, 52.5, 34] })
+    expect(asked()?.regions).toEqual([WHOLE])
     expect(screen.queryByRole('group', { name: 'Channels' })).toBeNull()
     expect(screen.queryByText(/^Attack/)).toBeNull()
   })
@@ -325,7 +391,16 @@ describe('the areas', () => {
     }
     await user.click(screen.getAllByRole('button', { name: 'Apply' })[0]!)
     await waitFor(() =>
-      expect(asked()?.region).toEqual({ rectangle: [10, -5, 20, 5] })
+      expect(asked()?.regions).toEqual([{ rectangle: [10, -5, 20, 5] }])
+    )
+    // The next line is for another area, and the first stays to be changed.
+    expect(screen.getByLabelText('2 x1')).toHaveValue(null)
+    const x1 = screen.getByLabelText('1 x1')
+    await user.clear(x1)
+    await user.type(x1, '12')
+    await user.click(screen.getAllByRole('button', { name: 'Apply' })[0]!)
+    await waitFor(() =>
+      expect(asked()?.regions).toEqual([{ rectangle: [12, -5, 20, 5] }])
     )
   })
 })

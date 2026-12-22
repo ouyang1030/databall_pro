@@ -1346,7 +1346,12 @@ export type PassOutcomes =
  */
 export type PitchAnimationLimits = { maxFrames: number; minFps: number; maxFps: number }
 export type PlayerAnalysis = { datasetId: string; hz: number; needsConfirmation: boolean; rejectedPeriods: number[]; rows: PlayerScope[] }
-export type PlayerAnalysisRequest = { playerId: string; scopes: (([number, number])[] | null)[]; region: Region | null; confirmCsv: boolean }
+export type PlayerAnalysisRequest = { playerId: string; scopes: (([number, number])[] | null)[]; 
+/**
+ * Areas of the pitch, for the time spent in any of them; without a list
+ * the actions are looked for instead.
+ */
+regions: Region[] | null; confirmCsv: boolean }
 /**
  * Physical metrics computed per player from tracking data
  * Speed zones (km/h): Walk 0-7, Jog 7-14, Run 14-20, HSR 20-25, Sprint >25
@@ -1385,7 +1390,11 @@ export type PlayerScope = { seconds: number; metres: number; fastMetres: number;
 /**
  * Valid time in periods whose cadence rules out action detection.
  */
-rejectedSeconds: number; actions: Action[]; clips: ExposureClip[]; grid: number[]; regionSeconds: number; outsideSeconds: number }
+rejectedSeconds: number; actions: Action[]; clips: ExposureClip[]; grid: number[]; 
+/**
+ * In any of the regions, and in each of them.
+ */
+regionSeconds: number; eachRegionSeconds: number[]; outsideSeconds: number }
 /**
  * A research project
  */
@@ -1583,9 +1592,13 @@ kind: string;
  */
 payloadJson: string }
 /**
- * Team cumulative distance per minute for time-series visualization
+ * A team's distance in one minute of one period.
  */
-export type TeamDistanceTimeSeries = { teamId: string; side: TeamSide | null; minute: number; distanceKm: number }
+export type TeamDistanceTimeSeries = { teamId: string; side: TeamSide | null; period: number; 
+/**
+ * From the period's first frame.
+ */
+minute: number; distanceKm: number }
 /**
  * Which side of the match a team is playing.
  * 

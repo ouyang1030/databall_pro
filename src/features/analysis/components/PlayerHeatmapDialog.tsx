@@ -43,7 +43,7 @@ import {
 import { playerRanges } from '../utils/playerScopes'
 import { providerPlayerLabel, providerTeamLabel } from '../utils/providerLabels'
 import { ScopeBar } from './ScopeBar'
-import { SpatialMaps, type Area } from './SpatialMaps'
+import { SpatialMaps, type Areas } from './SpatialMaps'
 
 /** How long the slider must rest before the maps are drawn anew. */
 const SMOOTHING_DEBOUNCE_MS = 80
@@ -129,7 +129,7 @@ function Heatmaps({ onJump }: { onJump: () => void }) {
   const players = usePlayers()
   const [view, setView] = useState<'heat' | 'area'>('heat')
   const [selected, setSelected] = useState<string>()
-  const [area, setArea] = useState<Area>({ channel: 0, rectangle: null })
+  const [areas, setAreas] = useState<Areas>({ channels: [], boxes: [] })
   const [bandwidth, setBandwidth] = useState(3)
   // A drag emits a value a pointer move, more than a redraw should follow.
   const [drawnBandwidth, setDrawnBandwidth] = useState(3)
@@ -224,8 +224,8 @@ function Heatmaps({ onJump }: { onJump: () => void }) {
                 playerId={player.playerId}
                 side={player.side}
                 scope={scope}
-                area={area}
-                onArea={setArea}
+                areas={areas}
+                onAreas={setAreas}
                 bandwidth={drawnBandwidth}
                 smoothing={smoothing}
                 onJump={onJump}

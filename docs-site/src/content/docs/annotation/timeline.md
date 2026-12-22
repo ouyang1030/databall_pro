@@ -176,7 +176,7 @@ video is loaded and finish any tag change in progress.
 
 ## Jump from a chart to the timeline
 
-Open **Analysis → Descriptive Statistics**. The charts follow the
+Open **Settings & Tools → Descriptive Statistics**. The charts follow the
 timeline's filter, and **Change filter** opens the same choices. Choose one
 **Data source**. The list groups them: **Timeline annotations** holds the
 sources chosen in the filter, such as **My annotations** or **FIFA phases**, and

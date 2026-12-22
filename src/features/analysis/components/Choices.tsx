@@ -6,6 +6,7 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover'
 import { Button } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
 
 interface ChoicesProps {
   label: string
@@ -13,6 +14,8 @@ interface ChoicesProps {
   text?: string
   /** The label stands before the choice, which does not say what it is of. */
   isLabelled?: boolean
+  /** As wide as the content needs. */
+  isWide?: boolean
   disabled?: boolean
   title?: string
   open?: boolean
@@ -25,6 +28,7 @@ export function Choices({
   label,
   text,
   isLabelled = false,
+  isWide = false,
   disabled,
   title,
   open,
@@ -49,7 +53,11 @@ export function Choices({
           <ChevronDown className="size-3 opacity-60" aria-hidden="true" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-64 space-y-3 p-3 text-xs">
+      <PopoverContent
+        align="start"
+        collisionPadding={8}
+        className={cn('space-y-3 p-3 text-xs', isWide ? 'w-fit' : 'w-64')}
+      >
         {children}
       </PopoverContent>
     </Popover>
