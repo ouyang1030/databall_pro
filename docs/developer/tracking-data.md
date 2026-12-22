@@ -928,7 +928,7 @@ coexist on the same Konva layer:
 
 ## Phase filters in the analysis dialogs
 
-Event Distribution, Physical Metrics and Player Heatmap share
+Physical Metrics and Player Heatmap share
 `useAnnotationTimeFilter`. When the project contains imported FIFA phase
 annotations, the hook uses the two possession categories and their ten
 phases from `fifaRows.ts`. Changing Code Window templates leaves these
@@ -948,7 +948,7 @@ With no filter, `null` ranges include the entire match.
 ## Descriptive Statistics
 
 The analysis read includes timed canonical events even when they have no
-position. Event Distribution skips those rows. Descriptive Statistics uses
+position. The Event Explorer's map skips those rows. Descriptive Statistics uses
 their type, subtype, outcome and player identities when available. It keeps
 this event data separate from the timeline's annotations: the user's own and
 the imported FIFA phases, events and players. Each source supplies its own dimensions from
@@ -992,10 +992,71 @@ video rate while the index loads. The dialog closes after requesting the
 seek. See [Qualifier matrix window](./code-window.md#qualifier-matrix-window)
 for the separate playlist that drives the main player.
 
-## Event Attribution (Event Distribution)
+## Event Explorer
 
-The **Event Distribution** dialog plots primary events (`pass`, `shot`,
-`dribble`, `tackle`) on a schematic pitch. For an active native provider
+The **Event Explorer** (`EventDistributionDialog`, once named Event
+Distribution) opens on an overview of the primary events (`pass`, `shot`,
+`dribble`, `tackle`) on a schematic pitch; **Analyse passes** leads to
+`PassWorkspace`. Both use the project's timeline filter
+(`useTimelineFilter(projectId, true, true)`): the filter's team is the team of
+the events, and its codes and qualifiers matter only while **Matching
+annotations only** is ticked.
+
+### Scope: `eventScope.ts`
+
+`eventScope(conditions, annotations, clock)` decides which events pass. The
+relation says whose annotations count for an event: those of its own team (and
+those without a team), those of its opponent (only annotations with a team), or
+anyone's. An event of no team meets only annotations without a team, and never
+an opponent's. Intervals are half-open. Points and unfinished clips cover no
+time and are counted as left out. `anyTeam` keeps the opponent's rows in the
+filter panel and in the scope. The Timeline itself still hides them, so a
+filter naming only the opponent's rows shows nothing there.
+
+`seconds` is the playing time covered, given for a single team only. It is cut
+to `periodStarts` and `periodEnds`, so half-time never counts.
+
+### Passes: `passes.ts`
+
+`passesOf` turns every pass to attack right when `homeAttacksRight` is set; an
+away pass is rotated by 180°. Zones are given for that direction on the
+105 × 68 pitch: thirds at x = ±17.5, channels at y = ±9.16 and ±20.16, penalty
+areas from |x| = 36. Each point lies in one third and one channel. A point up
+to 1 m beyond a line counts as on it, because feeds put throw-ins and balls
+played out there; one further out has no usable position. Lengths and gains use
+`displacement`, in real metres, never the projected points.
+
+A route is a start place and an end place, each inside or outside an area, or
+anywhere. A pass without that point fails any place but anywhere, so the
+workspace says how many passes have no end, by result.
+
+`passOutcomes` says what a dataset records:
+
+| Value      | Formats            | Shown                                              |
+| ---------- | ------------------ | -------------------------------------------------- |
+| `recorded` | Opta F24, FIFA     | completed, failed, unknown and the completion rate |
+| `received` | Match XML with TGV | received, failed (blocked) and unknown; no rate    |
+| `missing`  | CSV                | unknown only                                       |
+
+A TGV reception proves a pass arrived, but most lost passes stay unknown: a
+rate over the known ones would read 95% and more. F24 stores an offside pass
+as type 2 with a successful outcome. The explorer counts it as failed; the
+stored outcome, Descriptive Statistics and the exports keep the provider's
+value. A CSV's direction of attack is unconfirmed (`homeAttacksRight` is
+false), so its passes keep the field's direction and only drawn areas apply.
+
+Choosing a result narrows the maps, the list and the review, never the counts
+or the rate. **Pin current scope as A** copies the conditions; annotations, clock, passer and
+areas are shared, so both sides follow edits and sync changes. Differences are
+B − A, in percentage points for the rate, and a dash if either side has no
+value. Another project or dataset, or closing the dialog, starts anew.
+
+`StatsReview` takes `selected` and `onSelect` from the pass list. `bounds` keep
+the three seconds of context inside the pass's own period.
+
+### Where the events come from
+
+For an active native provider
 dataset, the dialog reads coordinate-bearing rows from `provider_events`,
 projects their physical coordinates into the same 105 × 68 tactical space as
 Pitch, and resolves team/player labels from `provider_teams` and
@@ -1011,8 +1072,8 @@ being discarded. Missing `event_id` and `sync_certainty` values receive a
 stable import ordinal and direct-sync confidence; their raw payload retains the
 original row attributes. The event team comes from explicit
 `team_possession`/legacy `ball_possession` and records that derivation in
-provenance. CSVs without inline event columns continue to expose no Event
-Distribution or Event Data rows; the importer never invents events from ball
+provenance. CSVs without inline event columns continue to expose no
+Event Explorer or Event Data rows; the importer never invents events from ball
 position.
 
 ## Frontend Store: `useTrackingStore`

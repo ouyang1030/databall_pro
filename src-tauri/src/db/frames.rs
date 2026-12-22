@@ -36,7 +36,7 @@ pub struct BallStatusSample {
 /// size the previous in-webview heuristic used.
 const GOALKEEPER_SAMPLE_FRAMES: i64 = 500;
 
-fn provider_dataset_format(
+pub(super) fn provider_dataset_format(
     conn: &Connection,
     project_id: &str,
     dataset_id: &str,

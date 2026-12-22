@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { mockAnalysis } from '@/test/mocks'
 import type {
   Annotation,
   CodeButton,
@@ -490,6 +491,7 @@ describe('The match’s players', () => {
       jersey: number | null
     ) => ({ playerId, teamId: side, side, name, jersey })
     const analysis = {
+      ...mockAnalysis,
       teams: [
         { teamId: 'Home', side: 'Home', name: 'Home FC' },
         { teamId: 'Away', side: 'Away', name: null },

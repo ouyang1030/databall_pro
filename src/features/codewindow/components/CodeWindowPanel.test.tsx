@@ -154,6 +154,7 @@ import { commands } from '@/lib/tauri-bindings'
 import { FIFA_EVENT_TYPES, FIFA_QUALIFIERS } from '../fifaBuiltins'
 import { useAnnotationEditing } from '@/features/annotation/hooks/useAnnotationEditing'
 import { useUIStore } from '@/shared/stores/uiStore'
+import { mockAnalysis } from '@/test/mocks'
 
 describe('CodeWindowPanel keyboard controls', () => {
   beforeEach(() => {
@@ -623,6 +624,7 @@ describe('CodeWindowPanel FIFA templates', () => {
     vi.mocked(commands.loadActiveProviderAnalysisData).mockResolvedValueOnce({
       status: 'ok',
       data: {
+        ...mockAnalysis,
         teams: [
           { teamId: 'home', side: 'Home', name: 'Home FC' },
           { teamId: 'away', side: 'Away', name: 'Away FC' },

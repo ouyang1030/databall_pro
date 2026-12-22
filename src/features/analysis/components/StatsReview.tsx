@@ -23,9 +23,18 @@ interface Props {
   title: string
   moments: Moment[]
   onJump: () => void
+  /** The moment shown, for a caller with a list of its own. */
+  selected?: number
+  onSelect?: (index: number) => void
 }
 
-export function StatsReview({ title, moments, onJump }: Props) {
+export function StatsReview({
+  title,
+  moments,
+  onJump,
+  selected,
+  onSelect,
+}: Props) {
   const { t } = useTranslation()
   const path = useProjectStore(s => s.currentProject?.videoPath)
   const revision = usePlaybackStore(s => s.videoRevision)
@@ -35,7 +44,10 @@ export function StatsReview({ title, moments, onJump }: Props) {
   const [failed, setFailed] = useState(false)
   const video = useRef<HTMLVideoElement>(null)
   const pendingPlay = useRef<number | null>(null)
-  const [current, setCurrent] = useState(0)
+  const [own, setOwn] = useState(0)
+  const current = selected ?? own
+  const setCurrent = onSelect ?? setOwn
+  const shown = useRef(selected)
   const [continuous, setContinuous] = useState(false)
   const [length, setLength] = useState(duration)
   const clips = moments.map(m => previewRange(m, length))
@@ -76,7 +88,11 @@ export function StatsReview({ title, moments, onJump }: Props) {
   const play = (i: number) => {
     const el = video.current
     const clip = clips[i]
-    if (!clip) return
+    shown.current = i
+    if (!clip) {
+      el?.pause()
+      return
+    }
     setCurrent(i)
     if (!el || el.readyState < 1) {
       pendingPlay.current = i
@@ -88,6 +104,10 @@ export function StatsReview({ title, moments, onJump }: Props) {
       if (error.name !== 'AbortError') setContinuous(false)
     })
   }
+  // A choice in the caller's list or map plays like one in the list here.
+  useEffect(() => {
+    if (selected !== undefined && selected !== shown.current) play(selected)
+  })
   const finish = (el: HTMLVideoElement) => {
     if (!active || el.seeking || el.currentTime < active.end - 0.01) return
     const next = continuous
@@ -138,11 +158,11 @@ export function StatsReview({ title, moments, onJump }: Props) {
             const el = e.currentTarget
             if (Number.isFinite(el.duration)) setLength(el.duration)
             const first =
-              moment && previewRange(moment, el.duration)
+              onSelect || (moment && previewRange(moment, el.duration))
                 ? current
                 : moments.findIndex(m => previewRange(m, el.duration) !== null)
             const item = moments[first]
-            if (item) {
+            if (item && previewRange(item, el.duration)) {
               setCurrent(first)
               if (pendingPlay.current === first) play(first)
               else el.currentTime = previewRange(item, el.duration)?.start ?? 0
@@ -173,7 +193,7 @@ export function StatsReview({ title, moments, onJump }: Props) {
           {t('video.panel.failedToLoad')}
         </p>
       )}
-      {(!path || !clips.some(Boolean)) && (
+      {(!path || !(onSelect ? active : clips.some(Boolean))) && (
         <p className="text-xs text-muted-foreground">
           {t('analysis.stats.noVideo')}
         </p>
@@ -199,25 +219,27 @@ export function StatsReview({ title, moments, onJump }: Props) {
           {t('analysis.stats.jump')}
         </Button>
       </div>
-      <div className="max-h-44 overflow-y-auto divide-y divide-border">
-        {moments.map((m, i) => (
-          <button
-            type="button"
-            key={i}
-            disabled={!clips[i] || !path}
-            aria-current={current === i}
-            onClick={() => play(i)}
-            className="flex w-full items-baseline gap-2 rounded-sm py-2 px-1 text-start text-xs hover:bg-panel-hover aria-current:bg-panel-raised disabled:opacity-60"
-          >
-            <span className="font-mono tabular-nums text-muted-foreground">
-              {timeLabel(m.start)}
-            </span>
-            <span className="min-w-0 flex-1 truncate" title={m.caption}>
-              {m.caption}
-            </span>
-          </button>
-        ))}
-      </div>
+      {!onSelect && (
+        <div className="max-h-44 overflow-y-auto divide-y divide-border">
+          {moments.map((m, i) => (
+            <button
+              type="button"
+              key={i}
+              disabled={!clips[i] || !path}
+              aria-current={current === i}
+              onClick={() => play(i)}
+              className="flex w-full items-baseline gap-2 rounded-sm py-2 px-1 text-start text-xs hover:bg-panel-hover aria-current:bg-panel-raised disabled:opacity-60"
+            >
+              <span className="font-mono tabular-nums text-muted-foreground">
+                {timeLabel(m.start)}
+              </span>
+              <span className="min-w-0 flex-1 truncate" title={m.caption}>
+                {m.caption}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
     </section>
   )
 }

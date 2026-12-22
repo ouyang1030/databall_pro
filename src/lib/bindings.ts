@@ -1309,6 +1309,23 @@ recording_path: string }
  */
 export type NetworkPreviewSession = { hlsUrl: string }
 /**
+ * Where the outcomes of a dataset's passes come from.
+ */
+export type PassOutcomes = 
+/**
+ * The feed states each pass's outcome and end.
+ */
+"recorded" | 
+/**
+ * Read from the reception that follows: a pass without one, lost or not,
+ * has neither an outcome nor an end, unless the feed marks it blocked.
+ */
+"received" | 
+/**
+ * The file has none.
+ */
+"missing"
+/**
  * The bounds the frontend has to respect *before* it starts rendering.
  * 
  * Rendering a pitch animation writes one PNG per frame to app data, which for
@@ -1382,12 +1399,32 @@ keywords: string | null;
  * Add this back to get original absolute timestamps (e.g., for export).
  */
 trackingEpoch: number }
-export type ProviderAnalysisData = { teams: ProviderAnalysisTeam[]; players: ProviderAnalysisPlayer[]; events: ProviderAnalysisEvent[]; periodStarts: ([number, number])[] }
+export type ProviderAnalysisData = { teams: ProviderAnalysisTeam[]; players: ProviderAnalysisPlayer[]; events: ProviderAnalysisEvent[]; periodStarts: ([number, number])[]; 
+/**
+ * The last observed data time of each of those periods, in their order.
+ */
+periodEnds: number[]; passOutcomes: PassOutcomes; 
+/**
+ * Whether the home team is known to attack towards positive x throughout.
+ */
+homeAttacksRight: boolean }
 export type ProviderAnalysisEvent = { 
 /**
  * `provider_events.event_id`, as text because the dialogs use it as a key.
  */
-eventId: string; eventType: string; frameId: number | null; timestamp: number; periodId: number; subtype: string | null; receiverId: string | null; outcome: boolean | null; x: number | null; y: number | null; teamId: string | null; teamSide: string | null; playerId: string | null }
+eventId: string; eventType: string; frameId: number | null; timestamp: number; periodId: number; subtype: string | null; receiverId: string | null; outcome: boolean | null; x: number | null; y: number | null; 
+/**
+ * Where the event ends, projected like `x` and `y`.
+ */
+end: [number, number] | null; 
+/**
+ * Start to end in real metres, in the same directions as `x` and `y`.
+ */
+displacement: [number, number] | null; 
+/**
+ * An F24 offside pass, which the feed records as successful.
+ */
+offside: boolean; teamId: string | null; teamSide: string | null; playerId: string | null }
 export type ProviderAnalysisPlayer = { playerId: string; teamId: string; side: string; name: string | null; jersey: number | null }
 export type ProviderAnalysisTeam = { teamId: string; side: string; name: string | null }
 export type ProviderBundleKind = "canonical_csv" | "opta_f24_tracab_25" | "opta_match_tgv_10" | "opta_match_tgv_25" | "fifa"

@@ -47,11 +47,14 @@ export interface FilterOptions {
 /**
  * The project's one filter, as it applies now, with what its panel offers and
  * the annotations that pass. `dataTeams` offers the teams of the tracking data
- * too, for a view of that data.
+ * too, for a view of that data. `anyTeam` offers and passes the annotations of
+ * both teams whatever team is chosen, for a view that pairs a team's data with
+ * its opponent's annotations.
  */
 export function useTimelineFilter(
   projectId: string | null,
-  dataTeams = false
+  dataTeams = false,
+  anyTeam = false
 ): {
   filter: TimelineFilter
   options: FilterOptions
@@ -92,7 +95,9 @@ export function useTimelineFilter(
       syncOffset
     return time >= window[0] && time < window[1]
   }
-  const offered = annotations.filter(a => isOffered(a, sources, filter.team))
+  const offered = annotations.filter(a =>
+    isOffered(a, sources, anyTeam ? undefined : filter.team)
+  )
   const inTime = offered.filter(isInTime)
   const passing = inTime.filter(a => matchesTimelineFilter(a, filter))
   const options: FilterOptions = {

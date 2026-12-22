@@ -7,8 +7,10 @@ import {
   providerTeamLabel,
   providerWarningLabel,
 } from './providerLabels'
+import { mockAnalysis } from '@/test/mocks'
 
 const analysis: ProviderAnalysisData = {
+  ...mockAnalysis,
   teams: [{ teamId: 'opaque-home', side: 'Home', name: 'Ajax' }],
   players: [
     {
@@ -36,6 +38,7 @@ describe('provider analysis labels', () => {
 
   it('replaces home_10 / away_7 with TeamName_10 when team names are set', () => {
     const csvAnalysis: ProviderAnalysisData = {
+      ...mockAnalysis,
       teams: [
         { teamId: 'Home', side: 'home', name: 'Ajax' },
         { teamId: 'Away', side: 'away', name: 'PSV' },
@@ -53,6 +56,7 @@ describe('provider analysis labels', () => {
 
   it('keeps original home_10 if user did not input team names', () => {
     const noTeamAnalysis: ProviderAnalysisData = {
+      ...mockAnalysis,
       teams: [
         { teamId: 'Home', side: 'home', name: '' },
         { teamId: 'Away', side: 'away', name: '' },

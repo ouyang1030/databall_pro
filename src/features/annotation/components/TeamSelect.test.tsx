@@ -5,7 +5,7 @@ import { TeamSelect } from './TeamSelect'
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
 import { useProjectStore } from '@/shared/stores/projectStore'
 import { useTrackingStore } from '@/shared/stores/trackingStore'
-import { mockAnnotation } from '@/test/mocks'
+import { mockAnalysis, mockAnnotation } from '@/test/mocks'
 import type { Annotation, Project } from '@/lib/bindings'
 
 vi.mock('sonner', () => ({ toast: { error: vi.fn() } }))
@@ -25,6 +25,7 @@ beforeEach(() => {
   })
   useTrackingStore.setState({
     providerAnalysis: {
+      ...mockAnalysis,
       teams: [{ teamId: 't1', side: 'Home', name: 'Reds' }],
       players: [],
       periodStarts: [],

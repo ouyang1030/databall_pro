@@ -797,6 +797,120 @@ fn reconciled_period_bounds_keep_unsynchronized_events_in_the_analysis_read() {
 }
 
 #[test]
+fn analysis_reads_pass_ends_real_distance_and_offside_from_the_active_dataset() {
+    let db = DuckDb::new();
+    db.connect(":memory:").unwrap();
+    db.init_schema().unwrap();
+    // The dataset imported last is the active one.
+    for (dataset, end_x) in [("old", -40.0), ("new", 8.0)] {
+        db.begin_provider_dataset(NewProviderDataset {
+            project_id: "project",
+            dataset_id: dataset,
+            kind: ProviderBundleKind::OptaF24Tracab25,
+            match_id: Some("match"),
+            frame_rate: 25.0,
+            archive_path: "archive.zip",
+            manifest_json: "{}",
+        })
+        .unwrap();
+        db.insert_provider_game_structure(
+            "project",
+            dataset,
+            &[],
+            &[],
+            &[],
+            &[ProviderCoordinateTransform {
+                transform_id: "tracking-pitch".to_string(),
+                domain: "tracking".to_string(),
+                period_id: Some(1),
+                source_system: "tracab".to_string(),
+                source_units: "centimetres".to_string(),
+                source_origin: "pitch_centre".to_string(),
+                target_origin: "pitch_centre".to_string(),
+                pitch_length_m: 100.0,
+                pitch_width_m: 64.0,
+                source_to_canonical_json: "{}".to_string(),
+                canonical_to_source_json: "{}".to_string(),
+                orientation_policy: "home_attacks_left_to_right".to_string(),
+                normalization_version: PROVIDER_NORMALIZATION_VERSION.to_string(),
+                provenance_json: "{}".to_string(),
+            }],
+        )
+        .unwrap();
+        let mut second_half = frame(3, 100_000);
+        second_half.period_id = 2;
+        db.append_provider_frames(
+            "project",
+            dataset,
+            &[frame(1, 0), frame(2, 40_000), second_half],
+        )
+        .unwrap();
+
+        let pass = |event_id: i64, original_type: &str, end_y: Option<f64>| {
+            let source_event_id = format!("raw-{event_id}");
+            let raw = RawProviderEvent {
+                source_event_id: source_event_id.clone(),
+                ordinal: event_id,
+                period_id: 1,
+                period_time_ms: 0,
+                original_type: original_type.to_string(),
+                team_id: None,
+                player_id: None,
+                raw_payload: "{}".to_string(),
+            };
+            let mut canonical = event();
+            canonical.event_id = event_id;
+            canonical.source_event_id = source_event_id;
+            canonical.frame_id = Some(2);
+            canonical.start_x = Some(20.0);
+            canonical.start_y = Some(5.0);
+            canonical.end_x = Some(end_x);
+            canonical.end_y = end_y;
+            (raw, canonical)
+        };
+        let (raw, canonical): (Vec<_>, Vec<_>) = [
+            pass(1, "pass", Some(0.0)),
+            pass(2, "offside pass", Some(0.0)),
+            pass(3, "pass", None),
+        ]
+        .into_iter()
+        .unzip();
+        db.insert_provider_events("project", dataset, &raw, &canonical)
+            .unwrap();
+        db.activate_provider_dataset(
+            "project",
+            dataset,
+            ProviderBundleKind::OptaF24Tracab25,
+            Vec::new(),
+            Vec::new(),
+        )
+        .unwrap();
+    }
+
+    let analysis = db
+        .active_provider_analysis_data("project")
+        .unwrap()
+        .expect("active dataset");
+    assert_eq!(analysis.pass_outcomes, PassOutcomes::Recorded);
+    assert!(analysis.home_attacks_right);
+    assert_eq!(analysis.period_starts, [(1, 0.0), (2, 100.0)]);
+    assert_eq!(analysis.period_ends, [40.0, 100.0]);
+    let [pass, offside, half_an_end] = &analysis.events[..] else {
+        panic!("three passes, once each");
+    };
+    // Projected to 105 by 68, while the displacement keeps the real metres.
+    let (x, y) = pass.end.unwrap();
+    assert!((x - 8.4).abs() < 1e-9 && y.abs() < 1e-9);
+    assert_eq!(pass.displacement, Some((-12.0, -5.0)));
+    // The stored outcome stays what the feed says.
+    assert_eq!(
+        (pass.offside, offside.offside, offside.outcome),
+        (false, true, Some(true))
+    );
+    assert_eq!((half_an_end.end, half_an_end.displacement), (None, None));
+}
+
+#[test]
 fn drifted_period_bounds_silently_drop_unsynchronized_events() {
     let db = dataset_with_drifted_period_bounds();
     db.insert_provider_metadata(
@@ -871,10 +985,13 @@ fn csv_import_datasets_stay_readable_without_recorded_pitch_dimensions() {
     let ball = frames[0].ball.as_ref().expect("CSV import ball position");
     assert_eq!((ball.x, ball.y), (1.5, 2.5));
     assert!(db.get_frame_at_timestamp("project", 0.0).unwrap().is_some());
-    assert!(db
+    let analysis = db
         .active_provider_analysis_data("project")
         .unwrap()
-        .is_some());
+        .expect("active dataset");
+    // The adapter writes every outcome as true and reads coordinates as is.
+    assert_eq!(analysis.pass_outcomes, PassOutcomes::Missing);
+    assert!(!analysis.home_attacks_right);
 
     // CSV import is served by the same windowed path as native datasets.
     let window = db.get_tracking_window("project", 0.0, 60.0).unwrap();

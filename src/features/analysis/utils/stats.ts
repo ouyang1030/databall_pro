@@ -7,6 +7,8 @@ export interface Moment {
   caption: string
   fromPoint?: boolean
   toPoint?: boolean
+  /** The preview around a point stays inside these, its period's ends. */
+  bounds?: [number, number]
 }
 
 export interface SunburstNode {
@@ -140,9 +142,15 @@ export function buildSankeyData(flows: Flow[]): SankeyData {
 export function previewRange(moment: Moment, duration: number) {
   if (moment.end < 0 || (duration > 0 && moment.start >= duration)) return null
   const point = moment.start === moment.end
-  const start = Math.max(0, moment.start - (point || moment.fromPoint ? 3 : 0))
+  const [from, to] = moment.bounds ?? [0, Infinity]
+  const start = Math.max(
+    0,
+    from,
+    moment.start - (point || moment.fromPoint ? 3 : 0)
+  )
   const end = Math.min(
     moment.end + (point || moment.toPoint ? 3 : 0),
+    to,
     duration > 0 ? duration : Infinity
   )
   return end > start ? { start, end } : null

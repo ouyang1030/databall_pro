@@ -42,7 +42,7 @@ This application is designed to bridge the gap between qualitative video analysi
   - **Sunburst Chart**: Visualize the hierarchical distribution of match labels (e.g., Category → Subcategory → Label) with interactive tooltips and proportion breakdowns.
   - **Sankey Diagram**: Trace chronological state transitions and event flows throughout the match to identify tactical patterns and sequential dependencies.
   - Interactive nodes and links with high-resolution export (PNG/SVG) capabilities.
-- **Event Distribution**: Plot primary events (`pass`, `shot`, `dribble`, `tackle`) on a schematic pitch, colored by type with per-type frequencies. Events are attributed to the correct team via possession (passes/dribbles) or attacking direction (shots), with Team/Category/Subcategory/Label filters and an interactive legend.
+- **Event Explorer**: Plot primary events (`pass`, `shot`, `dribble`, `tackle`) on a schematic pitch, colored by type with per-type frequencies. Analyse passes by where they start and end, within a team's own or its opponent's annotations, compare two sets of conditions side by side, and review each pass on video.
 - **Reliability Analysis**: **Cohen's κ** for two raters and **Fleiss' κ** for multiple raters, with bootstrap confidence intervals, confusion matrix, observed agreement, PABAK/prevalence/bias diagnostics, and temporal IoU.
 - **Data Export**: Export fused datasets (Video Events + Derived annotations + Tracking data) to CSV/JSON for external analysis (Python/R).
 

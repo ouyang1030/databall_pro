@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ProviderAnalysisData } from '@/shared/types'
 import { buildPitchJerseyLookup, resolvePitchJerseyLabel } from './playerJersey'
+import { mockAnalysis } from '@/test/mocks'
 
 function analysis(
   players: ProviderAnalysisData['players'],
@@ -8,7 +9,7 @@ function analysis(
     { teamId: 'provider-home', side: 'Home', name: 'Home Team' },
   ]
 ): ProviderAnalysisData {
-  return { players, teams, periodStarts: [], events: [] }
+  return { ...mockAnalysis, players, teams }
 }
 
 describe('Pitch player jersey labels', () => {

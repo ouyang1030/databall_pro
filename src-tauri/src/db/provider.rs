@@ -1,8 +1,8 @@
 use crate::error::{AppError, AppResult};
 use crate::models::{
-    CanonicalProviderEvent, ProviderAnalysisData, ProviderAnalysisEvent, ProviderAnalysisPlayer,
-    ProviderAnalysisTeam, ProviderBundleKind, ProviderCoordinateTransform, ProviderFrameSample,
-    ProviderIdentityLink, ProviderImportDiagnostics, ProviderPeriodMetadata,
+    CanonicalProviderEvent, PassOutcomes, ProviderAnalysisData, ProviderAnalysisEvent,
+    ProviderAnalysisPlayer, ProviderAnalysisTeam, ProviderBundleKind, ProviderCoordinateTransform,
+    ProviderFrameSample, ProviderIdentityLink, ProviderImportDiagnostics, ProviderPeriodMetadata,
     ProviderPlayerMetadata, ProviderRosterEntry, ProviderTeamMetadata, RawProviderEvent,
     DATABALLPRO_PROFILE, PROVIDER_NORMALIZATION_VERSION,
 };
@@ -123,8 +123,15 @@ impl DuckDb {
                             event.period_id,
                             event.subtype,
                             event.receiver_id,
-                            event.outcome
+                            event.outcome,
+                            event.end_x,
+                            event.end_y,
+                            COALESCE(raw.original_type = 'offside pass', FALSE)
                        FROM provider_events AS event
+                       LEFT JOIN provider_raw_events AS raw
+                         ON raw.project_id = event.project_id
+                        AND raw.dataset_id = event.dataset_id
+                        AND raw.source_event_id = event.source_event_id
                        LEFT JOIN provider_frame_metadata AS frame
                          ON frame.project_id = event.project_id
                         AND frame.dataset_id = event.dataset_id
@@ -148,12 +155,15 @@ impl DuckDb {
                 .map_err(|error| AppError::Database(error.to_string()))?;
             let events = event_stmt
                 .query_map(duckdb::params![project_id, dataset_id], |row| {
-                    let position = row
+                    let project =
+                        |(x, y)| super::frames::project_tactical_coordinate(x, y, tactical_scale);
+                    let start = row
                         .get::<_, Option<f64>>(4)?
-                        .zip(row.get::<_, Option<f64>>(5)?)
-                        .map(|(x, y)| {
-                            super::frames::project_tactical_coordinate(x, y, tactical_scale)
-                        });
+                        .zip(row.get::<_, Option<f64>>(5)?);
+                    let end = row
+                        .get::<_, Option<f64>>(13)?
+                        .zip(row.get::<_, Option<f64>>(14)?);
+                    let position = start.map(project);
                     let timestamp_ms: i64 = row.get(3)?;
                     Ok(ProviderAnalysisEvent {
                         event_id: row.get(0)?,
@@ -162,6 +172,9 @@ impl DuckDb {
                         timestamp: timestamp_ms as f64 / 1000.0,
                         x: position.map(|p| p.0),
                         y: position.map(|p| p.1),
+                        end: end.map(project),
+                        displacement: start.zip(end).map(|(a, b)| (b.0 - a.0, b.1 - a.1)),
+                        offside: row.get(15)?,
                         period_id: row.get(9)?,
                         subtype: row.get(10)?,
                         receiver_id: row.get(11)?,
@@ -175,23 +188,44 @@ impl DuckDb {
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|error| AppError::Database(error.to_string()))?;
 
-            let period_starts = conn
+            let (period_starts, period_ends) = conn
                 .prepare(
-                    "SELECT period_id, MIN(timestamp_ms) / 1000.0 AS start_time
+                    "SELECT period_id, MIN(timestamp_ms) / 1000.0 AS start_time,
+                            MAX(timestamp_ms) / 1000.0
                        FROM provider_frame_metadata
                       WHERE project_id = ? AND dataset_id = ? AND period_id BETWEEN 1 AND 5
                       GROUP BY period_id ORDER BY start_time",
                 )
                 .map_err(|error| AppError::Database(error.to_string()))?
                 .query_map(duckdb::params![project_id, dataset_id], |row| {
-                    Ok((row.get(0)?, row.get(1)?))
+                    Ok(((row.get(0)?, row.get(1)?), row.get::<_, f64>(2)?))
                 })
                 .map_err(|error| AppError::Database(error.to_string()))?
-                .collect::<Result<Vec<_>, _>>()
+                .collect::<Result<(Vec<(i32, f64)>, Vec<f64>), _>>()
                 .map_err(|error| AppError::Database(error.to_string()))?;
+
+            let format = super::frames::provider_dataset_format(conn, project_id, &dataset_id)?;
+            let format = format.as_deref();
+            let csv = format == Some(ProviderBundleKind::CanonicalCsv.as_str());
+            let received = [
+                ProviderBundleKind::OptaMatchTgv10,
+                ProviderBundleKind::OptaMatchTgv25,
+            ]
+            .iter()
+            .any(|kind| format == Some(kind.as_str()));
 
             Ok(Some(ProviderAnalysisData {
                 period_starts,
+                period_ends,
+                pass_outcomes: if csv {
+                    PassOutcomes::Missing
+                } else if received {
+                    PassOutcomes::Received
+                } else {
+                    PassOutcomes::Recorded
+                },
+                // Every native adapter normalizes the periods; a CSV is read as is.
+                home_attacks_right: !csv,
                 teams,
                 players,
                 events,

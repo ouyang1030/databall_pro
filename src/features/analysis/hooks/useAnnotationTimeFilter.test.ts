@@ -23,6 +23,19 @@ vi.mock('@/shared/stores/annotationStore', () => ({
           startFrame: 100,
           endFrame: null,
         },
+        {
+          ...mockAnnotation,
+          category: 'Defend',
+          team: 'home',
+          startFrame: 0,
+          endFrame: 25,
+        },
+        {
+          ...mockAnnotation,
+          category: 'Defend',
+          startFrame: 50,
+          endFrame: 75,
+        },
       ],
     }),
 }))
@@ -76,5 +89,16 @@ describe('annotation time filter', () => {
     expect(result.current.computeTimeRanges()).toBeNull()
     expect(result.current.subcategoryFilter).toBe('all')
     expect(result.current.labelFilter).toBe('all')
+  })
+
+  it('gives annotations with a team that team’s time, those without both teams’', () => {
+    const { result } = renderHook(() => useAnnotationTimeFilter())
+    act(() => result.current.setCategoryFilter('Defend'))
+    expect(result.current.computeTimeRanges('home')).toEqual([
+      [4, 5.2],
+      [6.4, 7.6],
+    ])
+    expect(result.current.computeTimeRanges('away')).toEqual([[6.4, 7.6]])
+    expect(result.current.computeTimeRanges(null)).toEqual([[6.4, 7.6]])
   })
 })

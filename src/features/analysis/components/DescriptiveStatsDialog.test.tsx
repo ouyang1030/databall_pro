@@ -5,7 +5,12 @@ import { useTrackingStore } from '@/shared/stores/trackingStore'
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
 import { useProjectStore } from '@/shared/stores/projectStore'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
-import { mockProject, mockAnnotation } from '@/test/mocks'
+import {
+  mockAnalysis,
+  mockAnnotation,
+  mockEvent,
+  mockProject,
+} from '@/test/mocks'
 import { useUIStore } from '@/shared/stores/uiStore'
 import { NO_FILTER } from '@/features/timeline/utils/timelineFilter'
 import { useClipPlaylistStore } from '@/features/timeline/stores/clipPlaylistStore'
@@ -13,6 +18,7 @@ import { DescriptiveStatsDialog } from './DescriptiveStatsDialog'
 
 function event(timestamp: number, eventType: string, teamId = 'h') {
   return {
+    ...mockEvent,
     eventId: String(timestamp),
     timestamp,
     eventType,
@@ -41,6 +47,7 @@ beforeEach(() => {
   })
   useTrackingStore.setState({
     providerAnalysis: {
+      ...mockAnalysis,
       teams: [
         { teamId: 'h', side: 'Home', name: 'Reds' },
         { teamId: 'a', side: 'Away', name: 'Blues' },

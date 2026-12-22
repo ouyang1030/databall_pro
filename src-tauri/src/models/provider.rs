@@ -325,9 +325,28 @@ pub struct ProviderAnalysisEvent {
     pub outcome: Option<bool>,
     pub x: Option<f64>,
     pub y: Option<f64>,
+    /// Where the event ends, projected like `x` and `y`.
+    pub end: Option<(f64, f64)>,
+    /// Start to end in real metres, in the same directions as `x` and `y`.
+    pub displacement: Option<(f64, f64)>,
+    /// An F24 offside pass, which the feed records as successful.
+    pub offside: bool,
     pub team_id: Option<String>,
     pub team_side: Option<String>,
     pub player_id: Option<String>,
+}
+
+/// Where the outcomes of a dataset's passes come from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum PassOutcomes {
+    /// The feed states each pass's outcome and end.
+    Recorded,
+    /// Read from the reception that follows: a pass without one, lost or not,
+    /// has neither an outcome nor an end, unless the feed marks it blocked.
+    Received,
+    /// The file has none.
+    Missing,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -338,6 +357,11 @@ pub struct ProviderAnalysisData {
     pub events: Vec<ProviderAnalysisEvent>,
     // Playing period number and first observed data time in seconds.
     pub period_starts: Vec<(i32, f64)>,
+    /// The last observed data time of each of those periods, in their order.
+    pub period_ends: Vec<f64>,
+    pub pass_outcomes: PassOutcomes,
+    /// Whether the home team is known to attack towards positive x throughout.
+    pub home_attacks_right: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]

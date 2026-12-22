@@ -1,4 +1,9 @@
-import type { Annotation, Project } from '@/lib/bindings'
+import type {
+  Annotation,
+  Project,
+  ProviderAnalysisData,
+  ProviderAnalysisEvent,
+} from '@/lib/bindings'
 
 export const mockProject: Project = {
   id: 'test-project-id',
@@ -34,4 +39,34 @@ export const mockAnnotation: Annotation = {
   qualifiers: [],
   team: null,
   clipPath: null,
+}
+
+/** An active dataset without teams, players or events. */
+export const mockAnalysis: ProviderAnalysisData = {
+  teams: [],
+  players: [],
+  events: [],
+  periodStarts: [],
+  periodEnds: [],
+  passOutcomes: 'recorded',
+  homeAttacksRight: true,
+}
+
+export const mockEvent: ProviderAnalysisEvent = {
+  eventId: '1',
+  eventType: 'pass',
+  frameId: null,
+  timestamp: 0,
+  periodId: 1,
+  subtype: null,
+  receiverId: null,
+  outcome: null,
+  x: null,
+  y: null,
+  end: null,
+  displacement: null,
+  offside: false,
+  teamId: null,
+  teamSide: null,
+  playerId: null,
 }

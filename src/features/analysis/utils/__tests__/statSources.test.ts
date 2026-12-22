@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { mockAnnotation } from '@/test/mocks'
+import { mockAnalysis, mockAnnotation, mockEvent } from '@/test/mocks'
 import { inScope, statSources, type StatRow } from '../statSources'
 import { buildSunburstData, transitions, previewRange } from '../stats'
 
@@ -90,6 +90,7 @@ test('gives your annotations with a team a team choice, named by the dataset', (
   const [manual] = statSources({
     ...input,
     analysis: {
+      ...mockAnalysis,
       teams: [
         { teamId: 't1', side: 'Home', name: 'Ajax' },
         { teamId: 't2', side: 'Away', name: null },
@@ -120,14 +121,14 @@ test('applies sync once, keeps stoppage time within the correct half and preserv
     syncOffset: 10,
     driftRate: 2,
     analysis: {
-      teams: [],
-      players: [],
+      ...mockAnalysis,
       periodStarts: [
         [1, 10],
         [2, 3010],
       ],
       events: [
         {
+          ...mockEvent,
           eventId: '1',
           timestamp: 3010,
           periodId: 2,

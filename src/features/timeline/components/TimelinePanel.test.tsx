@@ -8,6 +8,7 @@ import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
 import { useProjectStore } from '@/shared/stores/projectStore'
 import { useTrackingStore } from '@/shared/stores/trackingStore'
 import { useUIStore } from '@/shared/stores/uiStore'
+import { mockAnalysis } from '@/test/mocks'
 
 describe('TimelinePanel', () => {
   beforeEach(() => {
@@ -350,6 +351,7 @@ describe('TimelinePanel', () => {
     useUIStore.setState({ timelineFilters: {}, timelineGroupingModes: {} })
     useTrackingStore.setState({
       providerAnalysis: {
+        ...mockAnalysis,
         teams: [{ teamId: 'home', side: 'Home', name: 'Home FC' }],
         players: [],
         periodStarts: [],
