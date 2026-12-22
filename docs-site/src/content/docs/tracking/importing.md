@@ -108,7 +108,7 @@ The delivery records the match twice, and the software keeps the two apart:
 | What it holds    | FIFA's coding of its video: rows of phases, event types and players, with labels                              | one record per action, such as a pass, shot or tackle, with team, player, receiver, position and outcome |
 | In the software  | annotations of the coder `FIFA`, which you can edit like your own                                             | read-only data of the dataset                                                                            |
 | Clock            | placed once, at import, through the synchronization                                                           | follows the synchronization as you change it                                                             |
-| Where it appears | the Timeline, the Matrix, and Descriptive Statistics as **FIFA phases**, **FIFA events** and **FIFA players** | the Pitch, Event Distribution, Descriptive Statistics as **Event data**, and the **Event Data** export   |
+| Where it appears | the Timeline, the Matrix, and Descriptive Statistics as **FIFA phases**, **FIFA events** and **FIFA players** | the Pitch, the Event Explorer, Descriptive Statistics as **Event data**, and the **Event Data** export   |
 
 The import uses the event data only to place FIFA's times on your video. The
 same action can appear in both, for example a pass in the event data and the

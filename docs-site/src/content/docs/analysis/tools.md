@@ -1,6 +1,6 @@
 ---
 title: 'Analysis Tools'
-description: 'Reliability analysis, descriptive statistics, event distribution, physical metrics and heatmaps.'
+description: 'Reliability analysis, descriptive statistics, event explorer, physical metrics and heatmaps.'
 ---
 
 <!-- TODO(screenshot): Reliability analysis result with the confusion matrix -->
@@ -66,18 +66,46 @@ data**. See
 
 ![A Sankey diagram of the transitions between the four match phases](../../../assets/transition_sankey.png)
 
-## Event Distribution
+## Event Explorer
 
-Visualizes the spatial distribution of primary tracking events (`pass`, `shot`, `dribble`, `tackle`) from `databallpy_event` fields:
+Shows where passes, shots, dribbles and tackles happen, and lets you ask which passes reach their target. It uses the events of your tracking data.
 
-- **Schematic Pitch Mapping**: Draws a horizontal schematic pitch showing scatter points of events, colored by event type.
-- **Frequencies**: Displays the frequency count of each of the four primary event types.
-- **Interactive Tooltip**: Hovering over event points shows the event type, team, player, and time (`MM:SS`).
-- **Interactive Legend**: Clicking on an event type in the legend toggles its visibility on the pitch map, dimming disabled labels.
-- **Filters**: Filter events by Team, Category, Subcategory, and Label to narrow down the analysis.
-- **Team attribution**: When the data names the player involved, the event is placed at and credited to that player. Otherwise it is placed at the ball and attributed to the most likely team — by **possession** for passes and dribbles, and by **attacking direction (pitch side)** for shots — then to the closest player on that team. This avoids mis-crediting an event to the nearer opponent during contested moments.
+The first view draws the four types in their own colours with their counts. Hover over a point for its team, player and match time, and click a type in the legend to hide it. Events without a position are counted below the numbers.
 
 ![Event Distribution with passes, shots, dribbles and tackles on the pitch, and their counts above](../../../assets/event_distribution.png)
+
+**Change filter** chooses the team, the time, annotations or qualifiers. This is the project's one filter, so the timeline changes with it.
+
+### Whose annotations count
+
+Tick **Matching annotations only** to keep the events that happen during those annotations. It stays disabled until the filter names an annotation or a qualifier. Then choose whose annotations count:
+
+- **Own team**: the annotations of the team that plays the ball, and those without a team.
+- **Opponent**: only the other team's annotations. For example, choose the home team and the opponent's block to see how the home team passes against it.
+- **Either team**: all of them.
+
+The number after each choice says how many annotations it takes. With an opponent's annotation in the filter, the timeline can say that nothing matches, because it shows only the chosen team's.
+
+### Analyse passes
+
+Click **Analyse passes** to see where passes start, where they end, or their routes. Both teams attack to the right.
+
+1. **From** and **To** take a third, a channel, a penalty area, or an area you draw on the pitch. **Outside** reverses the choice. The buttons below hold common questions, such as passes into the attacking third.
+2. The table counts completed, failed and unknown passes. **Completion** is the completed share of the passes with a known outcome. Offside passes count as failed here; Descriptive Statistics and the exports keep the provider's own value.
+3. Click a number to show only those passes on the map, in the list and in the review. The counts stay the same.
+4. Click a pass in the list or on the map to watch it with up to 3 seconds before and after.
+
+To compare, click **Pin current scope as A** and change the filter. A keeps its conditions and B follows the filter. The passer and the areas apply to both, and the last column shows B − A.
+
+### What your data can answer
+
+| Data               | Outcomes                                   | Ends                            |
+| ------------------ | ------------------------------------------ | ------------------------------- |
+| Opta F24, FIFA     | completed, failed, unknown                 | yes, where recorded             |
+| Match XML with TGV | received or blocked only, so no completion | received passes only            |
+| CSV                | none                                       | none; only start areas you draw |
+
+A CSV names no team for a pass. The team comes from **possession** for passes and dribbles and from the **attacking direction** for shots.
 
 ## Physical Metrics
 

@@ -1,6 +1,6 @@
 ---
 title: 'Analysewerkzeuge'
-description: 'Reliabilitätsanalyse, deskriptive Statistik, Ereignisverteilung, physische Kennzahlen und Heatmaps.'
+description: 'Reliabilitätsanalyse, deskriptive Statistik, Ereignis-Explorer, physische Kennzahlen und Heatmaps.'
 ---
 
 <!-- TODO(screenshot): Reliability analysis result with the confusion matrix -->
@@ -39,18 +39,46 @@ oder **Ereignisdaten** unter **Daten aus dem Paket**. Den Unterschied erklärt
 
 ![Ein Sankey-Diagramm der Übergänge zwischen den vier Spielphasen](../../../../assets/transition_sankey.png)
 
-## Ereignisverteilung
+## Ereignis-Explorer
 
-Visualisiert die räumliche Verteilung der primären Tracking-Ereignisse (`pass`, `shot`, `dribble`, `tackle`) aus den `databallpy_event`-Feldern:
+Zeigt, wo Pässe, Schüsse, Dribblings und Tacklings stattfinden, und welche Pässe ihr Ziel erreichen. Grundlage sind die Ereignisse deiner Tracking-Daten.
 
-- **Schematische Platzabbildung**: Zeichnet einen horizontalen schematischen Platz mit Streupunkten der Ereignisse, farblich nach Ereignistyp codiert.
-- **Häufigkeiten**: Zeigt die Häufigkeit jedes der vier primären Ereignistypen an.
-- **Interaktiver Tooltip**: Beim Überfahren eines Ereignispunkts werden Ereignistyp, Mannschaft, Spieler und Zeit (`MM:SS`) angezeigt.
-- **Interaktive Legende**: Ein Klick auf einen Ereignistyp in der Legende schaltet dessen Sichtbarkeit auf der Platzabbildung um, deaktivierte Beschriftungen werden abgedunkelt.
-- **Filter**: Ereignisse nach Team, Category, Subcategory und Label filtern, um die Analyse einzugrenzen.
-- **Team-Zuordnung**: Wenn die Daten den beteiligten Spieler benennen, wird das Ereignis an dessen Position platziert und ihm zugeschrieben. Andernfalls wird es am Ball platziert und der wahrscheinlichsten Mannschaft zugeschrieben — bei Pässen und Dribblings anhand des **Ballbesitzes**, bei Torschüssen anhand der **Angriffsrichtung (Spielfeldseite)** — und anschließend dem nächstgelegenen Spieler dieser Mannschaft. So wird vermieden, dass ein Ereignis in umkämpften Momenten fälschlich dem näheren Gegenspieler zugeschrieben wird.
+Die erste Ansicht zeichnet die vier Typen in eigenen Farben mit ihrer Anzahl. Fahre über einen Punkt, um Team, Spieler und Spielzeit zu sehen, und klicke in der Legende auf einen Typ, um ihn auszublenden. Ereignisse ohne Position werden unter den Zahlen gezählt.
 
 ![Die Ereignisverteilung mit Pässen, Schüssen, Dribblings und Tacklings auf dem Platz und ihrer Anzahl darüber](../../../../assets/event_distribution.png)
+
+Über **Filter ändern** wählst du Team, Zeit, Annotationen oder Zusatzlabels. Es ist der eine Filter des Projekts, die Zeitleiste ändert sich also mit.
+
+### Wessen Annotationen zählen
+
+Mit **Nur passende Annotationen** bleiben die Ereignisse, die während dieser Annotationen stattfinden. Die Option ist gesperrt, bis der Filter eine Annotation oder ein Zusatzlabel nennt. Wähle dann, wessen Annotationen zählen:
+
+- **Eigenes Team**: die Annotationen des Teams am Ball und die ohne Team.
+- **Gegner**: nur die Annotationen des anderen Teams. Wähle zum Beispiel das Heimteam und den Block des Gegners, um zu sehen, wie das Heimteam dagegen passt.
+- **Beide Teams**: alle.
+
+Die Zahl hinter jeder Auswahl sagt, wie viele Annotationen sie umfasst. Mit einer Annotation des Gegners im Filter kann die Zeitleiste melden, dass nichts passt, weil sie nur das gewählte Team zeigt.
+
+### Pässe analysieren
+
+Klicke auf **Pässe analysieren**, um Startpunkte, Endpunkte oder Wege zu sehen. Beide Teams greifen nach rechts an.
+
+1. **Von** und **Nach** nehmen ein Drittel, einen Kanal, einen Strafraum oder einen auf dem Platz gezeichneten Bereich. **Außerhalb** kehrt die Auswahl um. Die Schaltflächen darunter enthalten häufige Fragen, etwa Pässe ins Angriffsdrittel.
+2. Die Tabelle zählt angekommene, fehlgeschlagene und unbekannte Pässe. Die **Passquote** ist der Anteil der angekommenen an den Pässen mit bekanntem Ausgang. Abseitspässe zählen hier als fehlgeschlagen; die Deskriptive Statistik und die Exporte behalten den Wert des Anbieters.
+3. Klicke auf eine Zahl, um nur diese Pässe auf der Karte, in der Liste und im Video zu sehen. Die Zahlen bleiben gleich.
+4. Klicke auf einen Pass in der Liste oder auf der Karte, um ihn mit bis zu 3 Sekunden davor und danach anzusehen.
+
+Zum Vergleichen klicke auf **Auswahl als A fixieren** und ändere den Filter. A behält seine Bedingungen, B folgt dem Filter. Passgeber und Bereiche gelten für beide, und die letzte Spalte zeigt B − A.
+
+### Was deine Daten beantworten können
+
+| Daten             | Ausgang                                             | Endpunkte                            |
+| ----------------- | --------------------------------------------------- | ------------------------------------ |
+| Opta F24, FIFA    | angekommen, fehlgeschlagen, unbekannt               | ja, soweit erfasst                   |
+| Match-XML mit TGV | nur angenommen oder geblockt, daher keine Passquote | nur bei angenommenen Pässen          |
+| CSV               | keiner                                              | keine; nur gezeichnete Startbereiche |
+
+Eine CSV nennt kein Team für einen Pass. Das Team ergibt sich bei Pässen und Dribblings aus dem **Ballbesitz** und bei Schüssen aus der **Angriffsrichtung**.
 
 ## Physische Kennzahlen
 

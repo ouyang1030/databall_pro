@@ -98,7 +98,7 @@ getrennt:
 | Inhalt          | die Kodierung der FIFA an ihrem Video: Zeilen für Phasen, Ereignistypen und Spieler, mit Labels            | ein Eintrag je Aktion, etwa Pass, Schuss oder Tackling, mit Team, Spieler, Empfänger, Position und Ergebnis |
 | In der Software | Annotationen des Codierers `FIFA`, die du wie deine eigenen bearbeiten kannst                              | schreibgeschützte Daten des Datensatzes                                                                     |
 | Uhr             | einmal beim Import über die Synchronisierung platziert                                                     | folgt der Synchronisierung, wenn du sie änderst                                                             |
-| Zu sehen in     | Zeitleiste, Matrix und Deskriptive Statistik als **FIFA-Phasen**, **FIFA-Ereignisse** und **FIFA-Spieler** | Pitch-Panel, Ereignisverteilung, Deskriptive Statistik als **Ereignisdaten** und Export **Ereignisdaten**   |
+| Zu sehen in     | Zeitleiste, Matrix und Deskriptive Statistik als **FIFA-Phasen**, **FIFA-Ereignisse** und **FIFA-Spieler** | Pitch-Panel, Ereignis-Explorer, Deskriptive Statistik als **Ereignisdaten** und Export **Ereignisdaten**    |
 
 Der Import nutzt die Ereignisdaten nur, um die Zeiten der FIFA auf dein Video
 zu legen. Dieselbe Aktion kann in beiden vorkommen, etwa ein Pass in den
