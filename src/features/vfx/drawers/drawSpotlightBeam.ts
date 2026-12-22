@@ -1,5 +1,7 @@
+import type { VideoOverlayDimensions } from '../components/VideoOverlay'
 import { colorWithAlpha, withAlpha } from '../lib/hexColor'
-import { easeOutCubic } from '../lib/trackedPlayerRing'
+import { easeOutCubic, phaseProgress } from '../lib/trackedPlayerRing'
+import { setShadow } from './shadow'
 
 export interface SpotlightBeamGeometry {
   apexY: number
@@ -27,10 +29,26 @@ export function spotlightBeamGeometry(
   }
 }
 
+/** Alpha at the foot of the finished beam, rising evenly from 0 at its apex. */
+const SETTLED_BASE_ALPHA = 0.22
+
+/** The growing beam's alpha at three depths: light gathers just behind the
+ *  moving front, and nothing shows past it. */
+const MOVING_FRONT_STOPS = [
+  [0.72, 0.12],
+  [0.9, 0.28],
+  [1, 0],
+] as const
+
+/** Entrance fraction from which the moving front fades into the settled beam. */
+const SETTLE_START = 0.5
+
 /**
  * Spotlight column that grows from its overhead apex down to the player.
  * While moving, a soft colour front makes the reveal read as light rather
- * than a hard-clipped triangle; the front disappears at the completed state.
+ * than a hard-clipped triangle; over the second half of the entrance the front
+ * fades and the gradient turns into the settled beam's, so nothing changes
+ * brightness in one step when it finishes.
  */
 export function drawSpotlightBeam(
   ctx: CanvasRenderingContext2D,
@@ -41,7 +59,8 @@ export function drawSpotlightBeam(
     beamHeight: number
     color: string
     entranceProgress: number
-  }
+  },
+  dims: VideoOverlayDimensions
 ): void {
   const geometry = spotlightBeamGeometry(
     options.cy,
@@ -52,6 +71,7 @@ export function drawSpotlightBeam(
   if (!geometry) return
 
   const { apexY, frontY, halfWidth, progress } = geometry
+  const settled = phaseProgress(options.entranceProgress, SETTLE_START, 1)
   const gradient = ctx.createLinearGradient(
     options.cx,
     apexY,
@@ -59,13 +79,15 @@ export function drawSpotlightBeam(
     frontY
   )
   gradient.addColorStop(0, withAlpha(options.color, 0))
-  if (progress >= 0.999) {
-    // Preserve the settled beam's existing transparent-top / soft-base look.
-    gradient.addColorStop(1, colorWithAlpha(options.color, 0.22))
-  } else {
-    gradient.addColorStop(0.72, colorWithAlpha(options.color, 0.12))
-    gradient.addColorStop(0.9, colorWithAlpha(options.color, 0.28))
-    gradient.addColorStop(1, withAlpha(options.color, 0))
+  for (const [depth, movingAlpha] of MOVING_FRONT_STOPS) {
+    const settledAlpha = SETTLED_BASE_ALPHA * depth
+    gradient.addColorStop(
+      depth,
+      withAlpha(
+        options.color,
+        movingAlpha + (settledAlpha - movingAlpha) * settled
+      )
+    )
   }
 
   ctx.save()
@@ -78,7 +100,7 @@ export function drawSpotlightBeam(
   ctx.fill()
   ctx.restore()
 
-  if (progress < 0.999 && halfWidth > 0.5) {
+  if (settled < 1 && halfWidth > 0.5) {
     const frontFade = 1 - progress
     const frontGradient = ctx.createRadialGradient(
       options.cx,
@@ -95,6 +117,7 @@ export function drawSpotlightBeam(
     frontGradient.addColorStop(1, withAlpha(options.color, 0))
 
     ctx.save()
+    ctx.globalAlpha *= 1 - settled
     ctx.beginPath()
     ctx.ellipse(
       options.cx,
@@ -106,8 +129,10 @@ export function drawSpotlightBeam(
       Math.PI * 2
     )
     ctx.fillStyle = frontGradient
-    ctx.shadowColor = colorWithAlpha(options.color, 0.25 * frontFade)
-    ctx.shadowBlur = 6
+    setShadow(ctx, dims, {
+      color: colorWithAlpha(options.color, 0.25 * frontFade),
+      blur: 6,
+    })
     ctx.fill()
     ctx.restore()
   }

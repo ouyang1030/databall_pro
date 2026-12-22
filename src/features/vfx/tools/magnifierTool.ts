@@ -27,7 +27,7 @@ export const magnifierTool: VfxToolDescriptor<MagnifierEffect> = {
     const [cx, cy] = toPixel(effect.center, dims)
     const [px, py] = toPixel(point, dims)
     const radiusPx = effect.radius * Math.min(dims.width, dims.height)
-    return Math.hypot(px - cx, py - cy) <= radiusPx + opts.hitToleranceCSS
+    return Math.hypot(px - cx, py - cy) <= radiusPx + opts.tolerance
   },
 
   drawSelection(ctx, effect, dctx) {

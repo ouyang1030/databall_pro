@@ -22,7 +22,7 @@ export const formationAreaTool: VfxToolDescriptor<FormationAreaEffect> = {
     if (nodes.length >= 3 && pointInPolygon(toPixel(point, dims), nodes)) {
       return true
     }
-    return nodeChainHitTest(effect.nodes, point, dims, opts.hitToleranceCSS)
+    return nodeChainHitTest(effect.nodes, point, dims, opts.tolerance)
   },
 
   drawSelection(ctx, effect, dctx) {

@@ -28,7 +28,7 @@ export const terrainLineTool: VfxToolDescriptor<TerrainLineEffect> = {
         toPixel(effect.a, dims),
         toPixel(effect.b, dims)
       ) <
-      opts.hitToleranceCSS + effect.width / 2
+      opts.tolerance + effect.width / 2
     )
   },
 

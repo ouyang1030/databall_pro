@@ -150,7 +150,6 @@ export const drawMovePlayer: EffectDrawer<MovePlayerEffect> = (
   // Preserve the original source-pixel edges. The backing canvas is already
   // DPR-scaled, so another smoothing pass only makes distant players softer.
   ctx.imageSmoothingEnabled = false
-  ctx.filter = 'contrast(1.12) saturate(1.06)'
   ctx.drawImage(image, rect.x, rect.y, rect.w, rect.h)
   ctx.restore()
 }

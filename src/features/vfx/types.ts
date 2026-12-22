@@ -214,7 +214,7 @@ export interface ArrowEffect extends VfxEffectBase {
   end: Vec2Norm
   /** CSS colour string. */
   color: string
-  /** Stroke width in CSS pixels. */
+  /** Stroke width in design units (`lib/designSpace.ts`). */
   width: number
   /** Legacy visual variant — see {@link ArrowStyle}. */
   style?: ArrowStyle
@@ -252,7 +252,7 @@ export interface TextEffect extends VfxEffectBase {
   pos: Vec2Norm
   text: string
   color: string
-  /** Font size in CSS pixels. */
+  /** Font size in design units (`lib/designSpace.ts`). */
   fontSize: number
 }
 
@@ -484,7 +484,7 @@ export interface TerrainLineEffect extends VfxEffectBase {
   aField?: readonly [number, number]
   bField?: readonly [number, number]
   color: string
-  /** Stroke width in CSS pixels. */
+  /** Stroke width in design units (`lib/designSpace.ts`). */
   width: number
 }
 
@@ -500,7 +500,7 @@ export interface FreeFormEffect extends VfxEffectBase {
   /** Ordered normalized samples captured while the pointer is held down. */
   points: readonly Vec2Norm[]
   color: string
-  /** Stroke width in CSS pixels. */
+  /** Stroke width in design units (`lib/designSpace.ts`). */
   width: number
 }
 

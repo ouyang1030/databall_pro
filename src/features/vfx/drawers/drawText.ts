@@ -6,7 +6,8 @@ const TEXT_PAD_X = 6
 const TEXT_PAD_Y = 4
 const TEXT_FONT_FAMILY = 'ui-sans-serif, system-ui, sans-serif'
 
-/** Pixel-space bounding box of a rendered text effect (CSS pixels). */
+/** Bounding box of a rendered text effect, in the units of the `dims` it was
+ *  measured with. */
 export interface TextBbox {
   x: number
   y: number

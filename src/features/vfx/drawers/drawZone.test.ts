@@ -133,6 +133,7 @@ describe('Zone fill styles', () => {
       moveTo: vi.fn(),
       lineTo: vi.fn(),
       closePath: vi.fn(),
+      clip: vi.fn(),
       fill: vi.fn(),
       stroke: vi.fn(),
     } as unknown as CanvasRenderingContext2D
@@ -149,9 +150,12 @@ describe('Zone fill styles', () => {
       dims
     )
 
-    expect(vi.mocked(ctx.moveTo).mock.calls[0]?.[0]).toBeCloseTo(50)
-    expect(vi.mocked(ctx.moveTo).mock.calls[0]?.[1]).toBeCloseTo(20)
-    expect(vi.mocked(ctx.moveTo).mock.calls[1]).toEqual([10, 10])
+    // Outline (clip), collapsed fill, then the complete border.
+    expect(ctx.clip).toHaveBeenCalledOnce()
+    expect(vi.mocked(ctx.moveTo).mock.calls[0]).toEqual([10, 10])
+    expect(vi.mocked(ctx.moveTo).mock.calls[1]?.[0]).toBeCloseTo(50)
+    expect(vi.mocked(ctx.moveTo).mock.calls[1]?.[1]).toBeCloseTo(20)
+    expect(vi.mocked(ctx.moveTo).mock.calls[2]).toEqual([10, 10])
     expect(vi.mocked(ctx.lineTo).mock.calls.slice(-2)).toEqual([
       [90, 10],
       [50, 40],

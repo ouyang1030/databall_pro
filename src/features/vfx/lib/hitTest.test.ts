@@ -489,3 +489,22 @@ describe('hitTestEffects — arrows along their drawn path', () => {
     ).toBeNull()
   })
 })
+
+describe('hitTestEffects at other canvas sizes', () => {
+  it('reaches as far as the stroke is drawn at that size', () => {
+    // Stored width 40 is 20 px on a half-size canvas: 10 px either side of the
+    // line, plus the 8 px tolerance, which stays in screen pixels.
+    const small: VideoOverlayDimensions = { width: 480, height: 270, dpr: 2 }
+    const wide = { ...arrow('a', [0.1, 0.5], [0.9, 0.5]), width: 40 }
+    const below = (px: number) =>
+      hitTestEffects(
+        [wide],
+        [0.5, 0.5 + px / small.height],
+        small,
+        emptyTextBboxes,
+        8
+      )
+    expect(below(17)?.id).toBe('a')
+    expect(below(20)).toBeNull()
+  })
+})

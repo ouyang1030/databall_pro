@@ -38,7 +38,7 @@ export const movePlayerTool: VfxToolDescriptor<MovePlayerEffect> = {
         [px, py],
         toPixel(effect.source, dims),
         toPixel(effect.target, dims)
-      ) < opts.hitToleranceCSS
+      ) < opts.tolerance
     )
   },
 

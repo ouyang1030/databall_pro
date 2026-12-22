@@ -14,6 +14,7 @@ import {
   drawSegmentDistanceLabels,
 } from './drawSegmentDistanceLabels'
 import { DYNAMIC_METRIC_LABEL_SCALE } from './drawDistanceLabel'
+import { setShadow } from './shadow'
 
 /**
  * Resolve each node's on-screen anchor this frame. Static nodes stay at their
@@ -119,8 +120,7 @@ export function strokeRingChain(
       ctx.lineWidth = 3
       ctx.lineJoin = 'round'
       ctx.lineCap = 'round'
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.55)'
-      ctx.shadowBlur = 3
+      setShadow(ctx, dims, { color: 'rgba(0, 0, 0, 0.55)', blur: 3 })
       ctx.beginPath()
       ctx.moveTo(a[0], a[1])
       ctx.lineTo(b[0], b[1])

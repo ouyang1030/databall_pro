@@ -16,6 +16,7 @@
  * fraction. `reveal >= 1` means fully drawn.
  */
 
+import { pointInPolygon, zoneInteriorLabelPoint } from '../lib/zoneArea'
 import type { Vec2Norm } from '../types'
 
 /** Total duration of the grow animation, in wall-clock ms. */
@@ -58,9 +59,13 @@ export function anyRevealInProgress(
 }
 
 /**
- * Expand a polygon from its arithmetic screen-space centre. The function
+ * Expand a polygon from its arithmetic screen-space centre — or, for a concave
+ * shape whose centre lies outside it, from a point inside. The function
  * stays in normalized coordinates so the same intermediate geometry can feed
  * Zone and Formation Area drawers before their canvas projection.
+ *
+ * A concave outline scaled towards one point still crosses itself on the way
+ * out; the drawers clip the growing fill to the finished outline.
  */
 export function revealPolygonFromCenter(
   points: readonly Vec2Norm[],
@@ -69,12 +74,14 @@ export function revealPolygonFromCenter(
   if (points.length === 0) return points
   const t = Math.min(Math.max(progress, 0), 1)
   if (t >= 1) return points
-  const center = points.reduce(
-    (sum, point) => [sum[0] + point[0], sum[1] + point[1]] as const,
+  const sum = points.reduce(
+    (total, point) => [total[0] + point[0], total[1] + point[1]] as const,
     [0, 0] as const
   )
-  const cx = center[0] / points.length
-  const cy = center[1] / points.length
+  const mean: Vec2Norm = [sum[0] / points.length, sum[1] / points.length]
+  const [cx, cy] = pointInPolygon(mean, points)
+    ? mean
+    : (zoneInteriorLabelPoint(points) ?? mean)
   return points.map(
     point => [cx + (point[0] - cx) * t, cy + (point[1] - cy) * t] as const
   )

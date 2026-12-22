@@ -3,7 +3,8 @@ import { detectionFeet } from './fieldPosition'
 import { hitTestVisiblePlayerAt } from './trackAnchor'
 
 const CUTOUT_CACHE_LIMIT = 64
-const cutoutCache = new Map<string, CanvasImageSource>()
+type CutoutSource = HTMLImageElement | HTMLCanvasElement
+const cutoutCache = new Map<string, CutoutSource>()
 const pendingLoads = new Map<string, Promise<void>>()
 
 export interface PlayerCutoutCapture {
@@ -294,7 +295,52 @@ export function sharpenPlayerForeground(
   }
 }
 
-function rememberCutout(dataUrl: string, source: CanvasImageSource): void {
+const CUTOUT_CONTRAST = 1.12
+const CUTOUT_SATURATION = 1.06
+
+/**
+ * Lift a pasted player off the grass: a little more contrast, then a little
+ * more saturation. Works on the pixels because `ctx.filter`, which would do
+ * the same while drawing, is not supported by the macOS webview — it is
+ * ignored there without an error, so the two platforms looked different.
+ */
+export function liftCutoutColours(pixels: Uint8ClampedArray): void {
+  for (let i = 0; i + 3 < pixels.length; i += 4) {
+    if (!pixels[i + 3]) continue
+    const [r, g, b] = [pixels[i], pixels[i + 1], pixels[i + 2]].map(value =>
+      Math.min(
+        255,
+        Math.max(0, ((value ?? 0) - 127.5) * CUTOUT_CONTRAST + 127.5)
+      )
+    ) as [number, number, number]
+    const luma = 0.213 * r + 0.715 * g + 0.072 * b
+    pixels[i] = luma + (r - luma) * CUTOUT_SATURATION
+    pixels[i + 1] = luma + (g - luma) * CUTOUT_SATURATION
+    pixels[i + 2] = luma + (b - luma) * CUTOUT_SATURATION
+  }
+}
+
+/** The lifted copy of each decoded cutout, dropped with it. */
+const liftedCutouts = new WeakMap<object, CanvasImageSource>()
+
+function liftedCutout(source: CutoutSource): CanvasImageSource {
+  const known = liftedCutouts.get(source)
+  if (known) return known
+  const lifted = document.createElement('canvas')
+  lifted.width = 'naturalWidth' in source ? source.naturalWidth : source.width
+  lifted.height =
+    'naturalHeight' in source ? source.naturalHeight : source.height
+  const ctx = lifted.getContext('2d', { willReadFrequently: true })
+  if (!ctx || lifted.width === 0 || lifted.height === 0) return source
+  ctx.drawImage(source, 0, 0)
+  const image = ctx.getImageData(0, 0, lifted.width, lifted.height)
+  liftCutoutColours(image.data)
+  ctx.putImageData(image, 0, 0)
+  liftedCutouts.set(source, lifted)
+  return lifted
+}
+
+function rememberCutout(dataUrl: string, source: CutoutSource): void {
   cutoutCache.delete(dataUrl)
   cutoutCache.set(dataUrl, source)
   while (cutoutCache.size > CUTOUT_CACHE_LIMIT) {
@@ -415,7 +461,7 @@ export function createMovePlayerDraft(
   }
 }
 
-function imageReady(source: CanvasImageSource): boolean {
+function imageReady(source: CutoutSource): boolean {
   return !(
     typeof HTMLImageElement !== 'undefined' &&
     source instanceof HTMLImageElement &&
@@ -423,23 +469,24 @@ function imageReady(source: CanvasImageSource): boolean {
   )
 }
 
-/** Synchronous lookup used by the canvas drawer. Starts decoding on a miss. */
+/** Synchronous lookup used by the canvas drawer: the cutout with its colours
+ *  lifted, ready to paint. Starts decoding on a miss. */
 export function getPlayerCutoutImage(
   dataUrl: string
 ): CanvasImageSource | null {
   const cached = cutoutCache.get(dataUrl)
-  if (cached) return imageReady(cached) ? cached : null
+  if (cached) return imageReady(cached) ? liftedCutout(cached) : null
   if (typeof Image === 'undefined') return null
   const image = new Image()
   image.decoding = 'async'
   image.src = dataUrl
   rememberCutout(dataUrl, image)
-  return imageReady(image) ? image : null
+  return imageReady(image) ? liftedCutout(image) : null
 }
 
 /** An image whose decode has already failed: `load` / `error` will not fire
  *  again for it. */
-function imageFailed(source: CanvasImageSource): boolean {
+function imageFailed(source: CutoutSource): boolean {
   return (
     typeof HTMLImageElement !== 'undefined' &&
     source instanceof HTMLImageElement &&

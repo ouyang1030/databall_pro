@@ -153,7 +153,8 @@ export const drawManMark: EffectDrawer<ManMarkEffect> = (ctx, effect, dctx) => {
     t => [dx + (ax - dx) * t, dy + (ay - dy) * t],
     shinePhase(dctx.animationMs ?? performance.now()),
     LINK_SHINE,
-    2
+    2,
+    dims
   )
 
   roleRing(

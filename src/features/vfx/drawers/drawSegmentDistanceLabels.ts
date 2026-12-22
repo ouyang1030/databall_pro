@@ -7,6 +7,7 @@ import {
   measureDistanceLabel,
   type DistanceLabelLayout,
 } from './drawDistanceLabel'
+import { paintAboveOccluders } from './effectLayers'
 import { sourceDims, type DrawContext } from './types'
 
 export interface DistanceSegment {
@@ -245,16 +246,18 @@ export function drawSegmentDistanceLabels(
     placedAnchors.push(anchor)
     placedLayouts.push(layout)
 
-    ctx.save()
-    ctx.globalAlpha *= opacity
-    drawDistanceLabel(
-      ctx,
-      label,
-      anchor,
-      dctx.dims,
-      dctx.animationMs ?? performance.now(),
-      labelOptions
-    )
-    ctx.restore()
+    paintAboveOccluders(ctx, dctx, () => {
+      ctx.save()
+      ctx.globalAlpha *= opacity
+      drawDistanceLabel(
+        ctx,
+        label,
+        anchor,
+        dctx.dims,
+        dctx.animationMs ?? performance.now(),
+        labelOptions
+      )
+      ctx.restore()
+    })
   }
 }

@@ -36,8 +36,7 @@ function hitRolePair(
   const defenderPx = toPixel(defender.feet, dims)
   const attackerPx = toPixel(attacker.feet, dims)
   if (
-    pointToSegmentDistance(cursorPx, defenderPx, attackerPx) <=
-    opts.hitToleranceCSS
+    pointToSegmentDistance(cursorPx, defenderPx, attackerPx) <= opts.tolerance
   ) {
     return true
   }
@@ -47,7 +46,7 @@ function hitRolePair(
     const ringRadius = Math.max(bboxWNorm * dims.width * 0.7, 12)
     return (
       Math.hypot(cursorPx[0] - centerPx[0], cursorPx[1] - centerPx[1]) <=
-      ringRadius + opts.hitToleranceCSS
+      ringRadius + opts.tolerance
     )
   }
 

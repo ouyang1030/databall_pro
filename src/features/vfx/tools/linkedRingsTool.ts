@@ -15,7 +15,7 @@ export const linkedRingsTool: VfxToolDescriptor<LinkedRingsEffect> = {
   draw: drawLinkedRings,
 
   hitTest(effect, point, dims, opts) {
-    return nodeChainHitTest(effect.nodes, point, dims, opts.hitToleranceCSS)
+    return nodeChainHitTest(effect.nodes, point, dims, opts.tolerance)
   },
 
   drawSelection(ctx, effect, dctx) {

@@ -1,6 +1,11 @@
 import type { Arc3dEffect } from '../types'
 import { strokeArrow } from './drawArrow'
-import { fillTaperedRibbon } from './ribbon'
+import {
+  fillTaperedRibbon,
+  polylinePointAt,
+  polylineStart,
+  trimPolylineEnd,
+} from './ribbon'
 import { drawDistanceLabel, formatDistanceLabel } from './drawDistanceLabel'
 import { drawShineTrail, shinePhase } from './drawShine'
 import { sourceDims, type EffectDrawer, type GeometryContext } from './types'
@@ -10,7 +15,7 @@ import {
   normToFieldM,
   type Homography,
 } from '../lib/projection'
-import { colorWithAlpha, darkenHex, withAlpha } from '../lib/hexColor'
+import { darkenHex, withAlpha } from '../lib/hexColor'
 
 /** Ground-line samples along the arc (more = smoother curve). */
 const SAMPLES = 32
@@ -50,15 +55,13 @@ export const drawArc3d: EffectDrawer<Arc3dEffect> = (ctx, effect, dctx) => {
     fallback()
     return
   }
-  const { apex, ground, startM, endM, nearScale } = samples
+  const { startM, endM, nearScale } = samples
 
   // Progressive draw-in: keep only the first `reveal` fraction of the arc so
   // the ribbon grows along its trajectory, the arrowhead leading the tip.
-  if (reveal < 1) {
-    const keep = Math.max(2, Math.ceil((apex.length - 1) * reveal) + 1)
-    apex.length = Math.min(apex.length, keep)
-    ground.length = Math.min(ground.length, keep)
-  }
+  const apex = polylineStart(samples.apex, reveal)
+  const ground = polylineStart(samples.ground, reveal)
+  if (apex.length < 2) return
 
   ctx.save()
   ctx.lineJoin = 'round'
@@ -66,7 +69,7 @@ export const drawArc3d: EffectDrawer<Arc3dEffect> = (ctx, effect, dctx) => {
 
   // Ground shadow: the flat trajectory beneath the arc. Solid dark line for a
   // solid lob, dashed for a dashed one — the depth cue in the Hawk-Eye look.
-  ctx.strokeStyle = colorWithAlpha(darkenHex(effect.color), 0.5)
+  ctx.strokeStyle = withAlpha(darkenHex(effect.color), 0.5)
   ctx.lineWidth = 2
   if (effect.dashed) ctx.setLineDash([10, 8])
   ctx.beginPath()
@@ -82,9 +85,17 @@ export const drawArc3d: EffectDrawer<Arc3dEffect> = (ctx, effect, dctx) => {
     Math.max(effect.shaftWidthM * nearScale * 0.6, 4),
     Math.max(dims.height * 0.03, 10)
   )
-  const headLen = Math.max(shaftW * 2.6, 16)
-  // Stop the shaft short of the tip so the arrowhead reads as a clean point.
-  const prev = apex[apex.length - 2] ?? first
+  // Capped by the arc drawn so far, so the head grows with it at first.
+  const drawnLen = apex.reduce((sum, p, i) => {
+    const from = apex[i - 1] ?? p
+    return sum + Math.hypot(p[0] - from[0], p[1] - from[1])
+  }, 0)
+  const headLen = Math.min(Math.max(shaftW * 2.6, 16), drawnLen * 0.55)
+  // The head points along the last sample interval behind the tip.
+  const prev = polylinePointAt(
+    samples.apex,
+    reveal - 1 / (samples.apex.length - 1)
+  )
   const dxh = last[0] - prev[0]
   const dyh = last[1] - prev[1]
   const dl = Math.hypot(dxh, dyh) || 1
@@ -98,8 +109,7 @@ export const drawArc3d: EffectDrawer<Arc3dEffect> = (ctx, effect, dctx) => {
   if (effect.dashed) {
     // Dashed ribbon: a thick dashed stroke (round caps read as the rounded
     // dashes in the reference), gradient-lit, stopping short of the head.
-    const shaft = apex.slice(0, -1)
-    shaft.push([last[0] - ux * headLen * 0.9, last[1] - uy * headLen * 0.9])
+    const shaft = trimPolylineEnd(apex, headLen * 0.9)
     ctx.strokeStyle = grad
     ctx.lineWidth = shaftW
     ctx.setLineDash([shaftW * 1.7, shaftW * 1.2])
@@ -111,8 +121,7 @@ export const drawArc3d: EffectDrawer<Arc3dEffect> = (ctx, effect, dctx) => {
     ctx.setLineDash([])
   } else {
     // Solid ribbon: a tapered blade, thin at launch → full near landing.
-    const shaft = apex.slice(0, -1)
-    shaft.push([last[0] - ux * headLen * 0.8, last[1] - uy * headLen * 0.8])
+    const shaft = trimPolylineEnd(apex, headLen * 0.8)
     fillTaperedRibbon(ctx, shaft, shaftW * 0.4, shaftW, grad)
   }
 
@@ -131,36 +140,19 @@ export const drawArc3d: EffectDrawer<Arc3dEffect> = (ctx, effect, dctx) => {
   ctx.fill()
 
   // Shine rides the 3D arc in playback, paused editing and export.
-  if (effect.shine && apex.length >= 2 && reveal >= 1) {
-    const at = (progress: number): readonly [number, number] => {
-      const fi = progress * (apex.length - 1)
-      const i0 = Math.floor(fi)
-      const i1 = Math.min(i0 + 1, apex.length - 1)
-      const f = fi - i0
-      const p0 = apex[i0] ?? first
-      const p1 = apex[i1] ?? p0
-      return [p0[0] + (p1[0] - p0[0]) * f, p0[1] + (p1[1] - p0[1]) * f]
-    }
+  if (effect.shine && reveal >= 1) {
     drawShineTrail(
       ctx,
-      at,
+      progress => polylinePointAt(apex, progress),
       shinePhase(dctx.animationMs ?? performance.now()),
       effect.shine,
-      shaftW
+      shaftW,
+      dims
     )
   }
 
-  if (effect.showDistance && apex.length >= 2 && reveal >= 1) {
-    const fi = (apex.length - 1) * 0.5
-    const i0 = Math.floor(fi)
-    const i1 = Math.min(i0 + 1, apex.length - 1)
-    const f = fi - i0
-    const p0 = apex[i0] ?? first
-    const p1 = apex[i1] ?? p0
-    const anchor: [number, number] = [
-      p0[0] + (p1[0] - p0[0]) * f,
-      p0[1] + (p1[1] - p0[1]) * f,
-    ]
+  if (effect.showDistance && reveal >= 1) {
+    const anchor = polylinePointAt(apex, 0.5)
     const meters = Math.hypot(endM[0] - startM[0], endM[1] - startM[1])
     drawDistanceLabel(
       ctx,

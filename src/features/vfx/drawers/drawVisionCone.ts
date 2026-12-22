@@ -1,7 +1,14 @@
 import type { VisionConeEffect } from '../types'
 import { colorWithAlpha } from '../lib/hexColor'
-import { shinePhase } from './drawShine'
+import { shineEndpointFade, shinePhase } from './drawShine'
+import { setShadow } from './shadow'
 import type { EffectDrawer } from './types'
+
+/** Fill opacity of the resting veil at the player and at the far edge, and of
+ *  the band sweeping over it. */
+const VEIL_APEX_ALPHA = 0.05
+const VEIL_FAR_ALPHA = 0.14
+const BAND_ALPHA = 0.5
 
 /**
  * Player vision cone — a wedge from the apex (player) out to two far edge
@@ -42,15 +49,18 @@ export const drawVisionCone: EffectDrawer<VisionConeEffect> = (
 
   // Shine fill: a bright band sweeping apex → far along the gradient axis, over
   // a faint base veil. `t` (eased loop) is the band's position; clamped off the
-  // exact ends so the three colour stops stay strictly ascending.
+  // exact ends so the three colour stops stay strictly ascending. The band
+  // sinks into the veil at both ends, so the loop restarts without a jump.
   const t = Math.min(
     0.999,
     Math.max(0.001, shinePhase(dctx.animationMs ?? performance.now()))
   )
+  const veil = VEIL_APEX_ALPHA + (VEIL_FAR_ALPHA - VEIL_APEX_ALPHA) * t
+  const band = veil + (BAND_ALPHA - veil) * shineEndpointFade(t)
   const grad = ctx.createLinearGradient(ax, ay, fx, fy)
-  grad.addColorStop(0, colorWithAlpha(effect.color, 0.05))
-  grad.addColorStop(t, colorWithAlpha(effect.color, 0.5))
-  grad.addColorStop(1, colorWithAlpha(effect.color, 0.14))
+  grad.addColorStop(0, colorWithAlpha(effect.color, VEIL_APEX_ALPHA))
+  grad.addColorStop(t, colorWithAlpha(effect.color, band))
+  grad.addColorStop(1, colorWithAlpha(effect.color, VEIL_FAR_ALPHA))
   ctx.beginPath()
   ctx.moveTo(ax, ay)
   ctx.lineTo(lx, ly)
@@ -65,8 +75,7 @@ export const drawVisionCone: EffectDrawer<VisionConeEffect> = (
   // any grass.
   ctx.lineCap = 'round'
   ctx.lineJoin = 'round'
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.5)'
-  ctx.shadowBlur = 3
+  setShadow(ctx, dims, { color: 'rgba(0, 0, 0, 0.5)', blur: 3 })
   const edges: [number, number][] = [
     [lx, ly],
     [rx, ry],

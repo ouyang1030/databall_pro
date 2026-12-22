@@ -37,7 +37,7 @@ export const spotlightTool: VfxToolDescriptor<SpotlightEffect> = {
       source: opts.source ?? null,
       video: opts.video ?? null,
     })
-    return Math.hypot(px - cx, py - cy) <= r + opts.hitToleranceCSS
+    return Math.hypot(px - cx, py - cy) <= r + opts.tolerance
   },
 
   drawSelection(ctx, effect, dctx) {

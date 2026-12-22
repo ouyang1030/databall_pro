@@ -33,11 +33,11 @@ export interface SelectionExtras {
   readonly textBboxes: ReadonlyMap<string, TextBbox>
 }
 
-/** Click-forgiveness in CSS pixels for line / segment / circle hits.
- *  Passed straight through to `hitTest` so each tool decides whether
- *  the tolerance applies to its geometry. */
+/** Click-forgiveness for line / segment / circle hits, in the units of the
+ *  `dims` the test gets. Passed straight through to `hitTest` so each tool
+ *  decides whether the tolerance applies to its geometry. */
 export interface HitTestOptions {
-  readonly hitToleranceCSS: number
+  readonly tolerance: number
   /** Current-frame geometry for effects whose selectable pose is resolved from
    * tracking rather than stored directly on the effect. */
   readonly detections?: DrawContext['detections']

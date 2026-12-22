@@ -72,7 +72,7 @@ export function strokeGroundRing(
   ctx.restore()
 }
 
-/** Smallest calibrated ring drawn, in CSS pixels — still visibly a ring. */
+/** Smallest calibrated ring drawn, in design units — still visibly a ring. */
 const MIN_RING_RADIUS_PX = 4
 
 /** Largest ring drawn: a quarter of the frame's shorter side. */

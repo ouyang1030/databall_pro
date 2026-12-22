@@ -43,7 +43,7 @@ export const freeFormTool: VfxToolDescriptor<FreeFormEffect> = {
           target,
           toPixel(previous, dims),
           toPixel(current, dims)
-        ) < opts.hitToleranceCSS
+        ) < opts.tolerance
       ) {
         return true
       }

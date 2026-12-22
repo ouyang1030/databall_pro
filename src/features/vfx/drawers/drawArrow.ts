@@ -5,6 +5,8 @@ import { fieldMeterDistance } from '../lib/fieldDistance'
 import { withAlpha } from '../lib/hexColor'
 import { drawDistanceLabel, formatDistanceLabel } from './drawDistanceLabel'
 import { drawShineTrail, shinePhase } from './drawShine'
+import { paintAboveOccluders } from './effectLayers'
+import { clearShadow, setShadow, type CanvasShadow } from './shadow'
 import { sourceDims, type EffectDrawer } from './types'
 
 /** Linear blend of two normalized points at fraction `t`. */
@@ -152,7 +154,12 @@ function makeWavyShaft(
   width: number,
   headLen: number,
   hasEndHead: boolean
-): { cycles: number; at: (t: number) => [number, number] } {
+): {
+  cycles: number
+  at: (t: number) => [number, number]
+  /** How far the arrowhead's tip lies beyond the end of the shaft. */
+  headReach: number
+} {
   const dx = x2 - x1
   const dy = y2 - y1
   const len = Math.hypot(dx, dy)
@@ -179,6 +186,7 @@ function makeWavyShaft(
   const cycles = Math.max(1, Math.round(waveLen / wavelength))
   return {
     cycles,
+    headReach: len - pathLen,
     at: (t: number) => {
       const along = t * pathLen
       if (along >= waveLen) {
@@ -308,7 +316,7 @@ export const drawArrow: EffectDrawer<ArrowEffect> = (ctx, effect, dctx) => {
     } else {
       at = progress => [x1 + (x2 - x1) * progress, y1 + (y2 - y1) * progress]
     }
-    drawShineTrail(ctx, at, t, effect.shine, shineWidth)
+    drawShineTrail(ctx, at, t, effect.shine, shineWidth, dims)
   }
 
   // Optional calibrated distance label. Draw last so its dark pill and white
@@ -336,12 +344,14 @@ export const drawArrow: EffectDrawer<ArrowEffect> = (ctx, effect, dctx) => {
       0.5
     )
     if (meters != null && anchor) {
-      drawDistanceLabel(
-        ctx,
-        formatDistanceLabel(meters),
-        anchor,
-        dctx.dims,
-        dctx.animationMs ?? performance.now()
+      paintAboveOccluders(ctx, dctx, () =>
+        drawDistanceLabel(
+          ctx,
+          formatDistanceLabel(meters),
+          anchor,
+          dctx.dims,
+          dctx.animationMs ?? performance.now()
+        )
       )
     }
   }
@@ -354,7 +364,8 @@ export const drawArrow: EffectDrawer<ArrowEffect> = (ctx, effect, dctx) => {
 function strokePolishedPath(
   ctx: CanvasRenderingContext2D,
   width: number,
-  foreground: string | CanvasGradient
+  foreground: string | CanvasGradient,
+  dims: VideoOverlayDimensions
 ): void {
   ctx.save()
   ctx.lineCap = 'round'
@@ -364,15 +375,14 @@ function strokePolishedPath(
   //    as sitting just above the grass rather than pasted flat (贴合 / 自然).
   ctx.strokeStyle = 'rgba(0, 0, 0, 0.28)'
   ctx.lineWidth = width
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.4)'
-  ctx.shadowBlur = Math.max(3, width * 0.9)
-  ctx.shadowOffsetX = Math.max(0.5, width * 0.1)
-  ctx.shadowOffsetY = Math.max(2, width * 0.4)
+  setShadow(ctx, dims, {
+    color: 'rgba(0, 0, 0, 0.4)',
+    blur: Math.max(3, width * 0.9),
+    offsetX: Math.max(0.5, width * 0.1),
+    offsetY: Math.max(2, width * 0.4),
+  })
   ctx.stroke()
-  ctx.shadowColor = 'transparent'
-  ctx.shadowBlur = 0
-  ctx.shadowOffsetX = 0
-  ctx.shadowOffsetY = 0
+  clearShadow(ctx)
 
   // 2. Base colour (no dark rim — the arrows read as clean solid strokes).
   //    No white body-light or specular core: the shaft stays a flat gradient
@@ -472,19 +482,27 @@ export function strokeArrow(
       if (i === 0) ctx.moveTo(bx, by)
       else ctx.lineTo(bx, by)
     }
-    strokePolishedPath(ctx, wWidth, grad)
+    strokePolishedPath(ctx, wWidth, grad, dims)
     ctx.setLineDash([])
     if (hasEndHead) {
       // Dribble uses a clean flat (triangular) head — the straight lead-out of
-      // the shaft runs into its flat base ("引出的直线连着箭头").
-      if (p >= 1) {
-        drawFlatArrowHead(ctx, x2, y2, angle, wHeadLen, solidCol, wWidth)
-      } else {
-        // Head rides the growing tip but always points forward along the chord
-        // (not the local ripple tangent), so it doesn't wobble as it grows.
-        const [tx, ty] = shaft.at(p)
-        drawFlatArrowHead(ctx, tx, ty, angle, wHeadLen, solidCol, wWidth)
-      }
+      // the shaft runs into its flat base ("引出的直线连着箭头"). While the
+      // wave grows, the head keeps the lead over the shaft it has when
+      // finished, so it glides onto the end point, and it points along the
+      // chord rather than the local ripple tangent, so it doesn't wobble.
+      const tipLen = wavyHeadLen(wWidth, len * p)
+      const reach = shaft.headReach * (tipLen / wHeadLen)
+      const [sx, sy] = shaft.at(p)
+      drawFlatArrowHead(
+        ctx,
+        sx + Math.cos(angle) * reach,
+        sy + Math.sin(angle) * reach,
+        angle,
+        tipLen,
+        solidCol,
+        wWidth,
+        dims
+      )
     }
   } else {
     // Every straight/curved arrow strokes at a constant width (no taper), so
@@ -509,14 +527,31 @@ export function strokeArrow(
     ctx.moveTo(sx, sy)
     if (look.mid) ctx.quadraticCurveTo(cx, cy, ex, ey)
     else ctx.lineTo(ex, ey)
-    strokePolishedPath(ctx, arrow.width, grad)
+    strokePolishedPath(ctx, arrow.width, grad, dims)
     ctx.setLineDash([])
     if (hasEndHead)
-      drawArrowHead(ctx, x2, y2, endAngle, headLen, solidCol, arrow.width)
+      drawArrowHead(ctx, x2, y2, endAngle, headLen, solidCol, arrow.width, dims)
     if (hasStartHead)
-      drawArrowHead(ctx, x1, y1, startAngle, headLen, solidCol, arrow.width)
+      drawArrowHead(
+        ctx,
+        x1,
+        y1,
+        startAngle,
+        headLen,
+        solidCol,
+        arrow.width,
+        dims
+      )
   }
   ctx.restore()
+}
+
+function headShadow(shaftWidth: number): CanvasShadow {
+  return {
+    color: 'rgba(0, 0, 0, 0.45)',
+    blur: Math.max(2, shaftWidth * 0.5),
+    offsetY: Math.max(1, shaftWidth * 0.14),
+  }
 }
 
 /**
@@ -531,7 +566,8 @@ function drawFlatArrowHead(
   angle: number,
   headLen: number,
   fillStyle: string | CanvasGradient,
-  shaftWidth: number
+  shaftWidth: number,
+  dims: VideoOverlayDimensions
 ) {
   const bx = x - headLen * Math.cos(angle)
   const by = y - headLen * Math.sin(angle)
@@ -547,9 +583,7 @@ function drawFlatArrowHead(
   ctx.lineTo(bx - nx * half, by - ny * half)
   ctx.closePath()
   // Soft ground shadow lifts the head off the pitch, matching the shaft.
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.45)'
-  ctx.shadowBlur = Math.max(2, shaftWidth * 0.5)
-  ctx.shadowOffsetY = Math.max(1, shaftWidth * 0.14)
+  setShadow(ctx, dims, headShadow(shaftWidth))
   ctx.fillStyle = fillStyle
   ctx.fill()
   ctx.restore()
@@ -562,7 +596,8 @@ function drawArrowHead(
   angle: number,
   headLen: number,
   fillStyle: string | CanvasGradient,
-  shaftWidth: number
+  shaftWidth: number,
+  dims: VideoOverlayDimensions
 ) {
   // Swept-back barbed head: tip → left barb → concave notch → right barb.
   const lx = x - headLen * Math.cos(angle - ARROW_HEAD_ANGLE)
@@ -582,14 +617,10 @@ function drawArrowHead(
   ctx.lineTo(rx, ry)
   ctx.closePath()
   // Soft ground shadow lifts the head off the pitch.
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.45)'
-  ctx.shadowBlur = Math.max(2, shaftWidth * 0.5)
-  ctx.shadowOffsetY = Math.max(1, shaftWidth * 0.14)
+  setShadow(ctx, dims, headShadow(shaftWidth))
   ctx.fillStyle = fillStyle
   ctx.fill()
-  ctx.shadowColor = 'transparent'
-  ctx.shadowBlur = 0
-  ctx.shadowOffsetY = 0
+  clearShadow(ctx)
 
   // Specular highlight along the upper leading edge (tip → left barb).
   ctx.globalCompositeOperation = 'screen'

@@ -4,6 +4,7 @@ import type { Detection } from '../types'
 import {
   createMovePlayerDraft,
   keyPitchPixels,
+  liftCutoutColours,
   pitchKeyAlpha,
   playerCaptureRect,
   sharpenPlayerForeground,
@@ -125,6 +126,22 @@ describe('sharpenPlayerForeground', () => {
     expect(pixels[center + 2]).toBeGreaterThan(130)
     expect(pixels[center + 3]).toBe(alphaBefore)
     expect(pixels[3]).toBe(0)
+  })
+})
+
+describe('liftCutoutColours', () => {
+  it('matches the contrast and saturation the canvas filter used to add', () => {
+    // contrast(1.12) saturate(1.06), as WebKit and Chromium define them.
+    const pixels = new Uint8ClampedArray([200, 60, 60, 255, 128, 128, 128, 255])
+    liftCutoutColours(pixels)
+    expect([...pixels.slice(0, 4)]).toEqual([216, 50, 50, 255])
+    expect([...pixels.slice(4)]).toEqual([128, 128, 128, 255])
+  })
+
+  it('leaves the keyed-out grass alone', () => {
+    const pixels = new Uint8ClampedArray([40, 120, 40, 0])
+    liftCutoutColours(pixels)
+    expect([...pixels]).toEqual([40, 120, 40, 0])
   })
 })
 

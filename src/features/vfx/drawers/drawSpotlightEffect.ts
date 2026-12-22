@@ -53,14 +53,18 @@ export const drawSpotlightEffect: EffectDrawer<SpotlightEffect> = (
   // the player reads as "lit from above". Drawn first, under the ring.
   if (effect.variant === 'beam') {
     const beamH = Math.min(rx * 4.5, dims.height * 0.5)
-    drawSpotlightBeam(ctx, {
-      cx,
-      cy,
-      rx,
-      beamHeight: beamH,
-      color: effect.color,
-      entranceProgress,
-    })
+    drawSpotlightBeam(
+      ctx,
+      {
+        cx,
+        cy,
+        rx,
+        beamHeight: beamH,
+        color: effect.color,
+        entranceProgress,
+      },
+      dims
+    )
   }
 
   drawTrackedPlayerRing(

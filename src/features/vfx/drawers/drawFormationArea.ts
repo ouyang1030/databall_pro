@@ -9,6 +9,7 @@ import {
 import { DYNAMIC_METRIC_LABEL_SCALE } from './drawDistanceLabel'
 import { colorWithAlpha } from '../lib/hexColor'
 import { TACTICAL_AREA_FILL_ALPHA } from '../lib/tacticalAreaStyle'
+import { traceZonePath } from './drawZone'
 import { revealPolygonFromCenter } from './reveal'
 
 /**
@@ -32,20 +33,15 @@ export const drawFormationArea: EffectDrawer<FormationAreaEffect> = (
 
   const resolvedOpacity = Math.min(...nodes.map(node => node.opacity))
   if (nodes.length >= 3 && resolvedOpacity > 0) {
-    const fillPoints = revealPolygonFromCenter(
-      nodes.map(node => node.center),
-      dctx.reveal ?? 1
-    )
+    const outline = nodes.map(node => node.center)
+    const fillPoints = revealPolygonFromCenter(outline, dctx.reveal ?? 1)
     ctx.save()
     ctx.globalAlpha *= resolvedOpacity
-    ctx.beginPath()
-    fillPoints.forEach((point, i) => {
-      const x = point[0] * dims.width
-      const y = point[1] * dims.height
-      if (i === 0) ctx.moveTo(x, y)
-      else ctx.lineTo(x, y)
-    })
-    ctx.closePath()
+    if (fillPoints !== outline) {
+      traceZonePath(ctx, outline, dims, true)
+      ctx.clip()
+    }
+    traceZonePath(ctx, fillPoints, dims, true)
     ctx.fillStyle = colorWithAlpha(effect.color, TACTICAL_AREA_FILL_ALPHA)
     ctx.fill()
     ctx.restore()

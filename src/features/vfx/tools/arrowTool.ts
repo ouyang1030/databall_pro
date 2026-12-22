@@ -53,10 +53,10 @@ export const arrowTool: VfxToolDescriptor<ArrowEffect> = {
     // wave — sampled finely enough that no stretch of it is out of reach.
     // A keyframed arrow arrives already at its pose for this frame
     // (`resolveDrawnGeometry`). Distance is in CSS pixels so
-    // `hitToleranceCSS` is honoured equally in both axes. The chord and the
+    // `tolerance` is honoured equally in both axes. The chord and the
     // control point alone missed the middle of a strongly bent curve.
     const p = toPixel(point, dims)
-    const reach = opts.hitToleranceCSS + effect.width / 2
+    const reach = opts.tolerance + effect.width / 2
     let previous = arrowPathPointPx(effect, dims, 0)
     if (!previous) {
       // A sub-pixel arrow has no path; treat it as a point.

@@ -22,8 +22,8 @@ export const visionConeTool: VfxToolDescriptor<VisionConeEffect> = {
     const right = toPixel(effect.right, dims)
     if (pointInPolygon(p, [apex, left, right])) return true
     return (
-      pointToSegmentDistance(p, apex, left) < opts.hitToleranceCSS ||
-      pointToSegmentDistance(p, apex, right) < opts.hitToleranceCSS
+      pointToSegmentDistance(p, apex, left) < opts.tolerance ||
+      pointToSegmentDistance(p, apex, right) < opts.tolerance
     )
   },
 

@@ -71,7 +71,8 @@ narrowing.
 `DrawContext` bundles every per-frame input a drawer might need, so the drawer
 signature stays stable as new needs appear. Key fields:
 
-- `dims` — canvas size + DPR.
+- `dims` — frame size in **design units**, plus the backing-store pixels per
+  unit (see [Design space](#design-space-one-size-for-preview-and-export)).
 - `currentMs` — playback position; drives keyframe interpolation and per-effect
   visibility gating.
 - `animationMs` — the **visual-animation clock**: source time during live
@@ -89,6 +90,9 @@ signature stays stable as new needs appear. Key fields:
 - `trackTrailAt` — resolves a bounded past trajectory for a followed Spotlight
   into current-canvas pixels. The panel owns sampling and calibration history;
   the drawer only paints the returned segments.
+- `aboveOccluders` — queue for what a ground effect paints above the players,
+  used through `paintAboveOccluders` (see
+  [Layers](#layers-ground-players-labels-floating)).
 - `reveal` — transient progressive draw-in fraction `[0,1]` for effects on
   their hidden→visible edge (`drawers/reveal.ts`, currently 450 ms). Vision Cone
   fans apex→far edge; Terrain Line grows A→B before its veil expands along the
@@ -97,6 +101,38 @@ signature stays stable as new needs appear. Key fields:
   `reveal = 1` and paints the complete static effect immediately. An explicit
   `enter` drives `reveal` from the presentation clock in export as well (see
   [Telestration Holds](./telestration-holds.md#entrance-animations-the-third-clock-consumer)).
+
+### Design space: one size for preview and export
+
+Stored widths and font sizes, and every pixel constant in a drawer, are **design
+units**: pixels of a 960 × 540 reference frame. `designSpace(canvas)`
+(`lib/designSpace.ts`) gives the scale from there to the canvas, and `drawFrame`
+scales the context once. A 24-unit text therefore covers the same share of the
+picture in a small editor window, a 1080p export and a 4K export. Drawing in
+canvas pixels instead made everything half as large in a 1080p export as in the
+preview it was designed in, and a quarter in 4K.
+
+- Shadows are the exception: `shadowBlur` and `shadowOffset` ignore the context
+  transform. Set them with `setShadow(ctx, dims, …)` (`drawers/shadow.ts`),
+  never directly.
+- Editor controls (calibration handles, selection outlines, lock dots) are not
+  exported and keep their size on screen: the panel paints them in canvas pixels
+  through `inCanvasPixels`.
+- `hitTestEffects` takes canvas pixels and converts, so descriptors' `hitTest`
+  gets the same `dims` as `draw`.
+
+### Layers: ground, players, labels, floating
+
+`paintEffectLayers` (`drawers/effectLayers.ts`) paints a frame's effects as
+
+1. ground effects (`GROUND_EFFECT_KINDS` in `lib/effectLayer.ts`),
+2. the players and the ball, by erasing the ground effects where they stand,
+3. what those ground effects belong to but must stay readable: distance and area
+   labels,
+4. floating effects.
+
+A ground effect's drawer hands a label to `paintAboveOccluders`. Painted
+directly, it would be erased wherever a player stands behind it.
 
 ## Categories and the preset library
 

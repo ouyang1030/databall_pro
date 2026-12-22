@@ -1,6 +1,11 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
-import { arrowPathPointPx, legacyCurveMid, resolveArrowLook } from './drawArrow'
+import {
+  arrowPathPointPx,
+  legacyCurveMid,
+  resolveArrowLook,
+  strokeArrow,
+} from './drawArrow'
 import {
   ARROW_WIDTH_PRESETS,
   nearestWidthKey,
@@ -115,5 +120,45 @@ describe('arrow width presets', () => {
     expect(widthToShaftM(thin)).toBeLessThan(widthToShaftM(thick))
     expect(widthToShaftM(thin)).toBeGreaterThanOrEqual(0.3)
     expect(widthToShaftM(100)).toBeLessThanOrEqual(1.1)
+  })
+})
+
+describe('growing dribble arrow', () => {
+  /** Where the arrowhead's tip is when `reveal` of the arrow is drawn. */
+  function tipAt(reveal: number): [number, number] {
+    const moveTo = vi.fn<(x: number, y: number) => void>()
+    const ctx = {
+      save: vi.fn(),
+      restore: vi.fn(),
+      beginPath: vi.fn(),
+      closePath: vi.fn(),
+      moveTo,
+      lineTo: vi.fn(),
+      stroke: vi.fn(),
+      fill: vi.fn(),
+      setLineDash: vi.fn(),
+      createLinearGradient: () => ({ addColorStop: vi.fn() }),
+    } as unknown as CanvasRenderingContext2D
+    strokeArrow(
+      ctx,
+      {
+        start: [0.1, 0.5],
+        end: [0.6, 0.5],
+        color: '#facc15',
+        width: 5,
+        wavy: true,
+      },
+      { width: 960, height: 540, dpr: 1 },
+      reveal
+    )
+    // The shaft's path starts first, the head's second.
+    return moveTo.mock.calls[1] ?? [NaN, NaN]
+  }
+
+  it('glides onto the end point instead of jumping there', () => {
+    expect(tipAt(1)[0]).toBeCloseTo(576)
+    expect(tipAt(1)[1]).toBeCloseTo(270)
+    expect(576 - tipAt(0.999)[0]).toBeLessThan(1)
+    expect(576 - tipAt(0.99)[0]).toBeLessThan(6)
   })
 })

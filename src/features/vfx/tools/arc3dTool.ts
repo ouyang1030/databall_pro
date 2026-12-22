@@ -69,12 +69,12 @@ export const arc3dTool: VfxToolDescriptor<Arc3dEffect> = {
           p,
           toPixel(effect.start, dims),
           toPixel(effect.end, dims)
-        ) < opts.hitToleranceCSS
+        ) < opts.tolerance
       )
     }
     // The ribbon tapers up to a wide landing; a few pixels on top of the
     // tolerance covers its width without reaching past it.
-    const reach = opts.hitToleranceCSS + LOB_RIBBON_HALF_WIDTH_PX
+    const reach = opts.tolerance + LOB_RIBBON_HALF_WIDTH_PX
     const near = (line: readonly [number, number][]) =>
       line.some(
         (point, i) =>

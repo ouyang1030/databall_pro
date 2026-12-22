@@ -9,6 +9,7 @@ function drawingContext(): CanvasRenderingContext2D {
     restore: vi.fn(),
     beginPath: vi.fn(),
     closePath: vi.fn(),
+    clip: vi.fn(),
     moveTo: vi.fn(),
     lineTo: vi.fn(),
     ellipse: vi.fn(),
@@ -55,9 +56,11 @@ describe('drawFormationArea fill generation', () => {
 
     drawFormationArea(ctx, effect, { ...baseContext, reveal: 0 })
 
-    expect(vi.mocked(ctx.moveTo).mock.calls[0]).toEqual([50, 60])
-    expect(vi.mocked(ctx.lineTo).mock.calls[0]).toEqual([50, 60])
-    expect(vi.mocked(ctx.lineTo).mock.calls[1]).toEqual([50, 60])
+    // The first path is the finished outline the growing fill is clipped to.
+    expect(ctx.clip).toHaveBeenCalledOnce()
+    expect(vi.mocked(ctx.moveTo).mock.calls[1]).toEqual([50, 60])
+    expect(vi.mocked(ctx.lineTo).mock.calls[2]).toEqual([50, 60])
+    expect(vi.mocked(ctx.lineTo).mock.calls[3]).toEqual([50, 60])
   })
 
   it('expands the fill halfway while leaving the final rings above it', () => {
@@ -65,9 +68,9 @@ describe('drawFormationArea fill generation', () => {
 
     drawFormationArea(ctx, effect, { ...baseContext, reveal: 0.5 })
 
-    expect(vi.mocked(ctx.moveTo).mock.calls[0]).toEqual([35, 70])
-    expect(vi.mocked(ctx.lineTo).mock.calls[0]).toEqual([50, 40])
-    expect(vi.mocked(ctx.lineTo).mock.calls[1]).toEqual([65, 70])
+    expect(vi.mocked(ctx.moveTo).mock.calls[1]).toEqual([35, 70])
+    expect(vi.mocked(ctx.lineTo).mock.calls[2]).toEqual([50, 40])
+    expect(vi.mocked(ctx.lineTo).mock.calls[3]).toEqual([65, 70])
     expect(ctx.fill).toHaveBeenCalled()
     expect(ctx.ellipse).toHaveBeenCalled()
   })

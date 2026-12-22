@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 
 import {
   SHINE_PERIOD_MS,
+  shineBeadCount,
+  shineEndpointFade,
   shineMarkerRadius,
   shinePhase,
   shineTrailSamples,
@@ -53,5 +55,19 @@ describe('shine animation', () => {
     expect(shineTrailSamples(1).every(sample => sample.intensity === 0)).toBe(
       true
     )
+    expect(shineEndpointFade(0)).toBe(0)
+    expect(shineEndpointFade(0.5)).toBe(1)
+    expect(shineEndpointFade(1)).toBe(0)
+  })
+
+  it('adds beads on a long path so the tail stays one streak', () => {
+    const along = (length: number) => (t: number) => [t * length, 0] as const
+    const radius = 3
+    expect(shineBeadCount(along(150), 0.5, radius)).toBe(9)
+    for (const length of [400, 700, 1000]) {
+      const beads = shineBeadCount(along(length), 0.5, radius)
+      const gap = (length * 0.1) / (beads - 1)
+      expect(gap).toBeLessThan(radius * 2)
+    }
   })
 })

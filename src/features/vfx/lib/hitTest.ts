@@ -3,6 +3,7 @@ import type { VideoOverlayDimensions } from '../components/VideoOverlay'
 import type { TextBbox } from '../drawers/drawText'
 import type { GeometryContext } from '../drawers/types'
 import { toolFor } from '../tools'
+import { designSpace } from './designSpace'
 import { resolveDrawnGeometry } from './drawnGeometry'
 import { effectsInPaintOrder } from './effectLayer'
 
@@ -88,9 +89,12 @@ export function hitTestEffects(
   // px below the same segment.  Pixel-space distance compares apples
   // to apples.
   const [px, py] = toPixel(point, dims)
-  const opts = { hitToleranceCSS, ...runtime }
+  // Descriptors work in the design space, like the drawers: a stroke's stored
+  // width is as wide on screen as the design scale makes it.
+  const design = designSpace(dims)
+  const opts = { tolerance: hitToleranceCSS / design.scale, ...runtime }
   const geometry: GeometryContext = {
-    dims,
+    dims: design.dims,
     detections: runtime?.detections ?? [],
     trackAnchorAt: runtime?.trackAnchorAt,
     calibration: runtime?.calibration ?? null,
@@ -122,7 +126,7 @@ export function hitTestEffects(
       }
       continue
     }
-    if (toolFor(effect).hitTest(effect, point, dims, opts)) {
+    if (toolFor(effect).hitTest(effect, point, design.dims, opts)) {
       return stored
     }
   }

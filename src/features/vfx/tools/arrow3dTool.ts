@@ -24,7 +24,7 @@ export const arrow3dTool: VfxToolDescriptor<Arrow3dEffect> = {
         toPixel(point, dims),
         toPixel(effect.start, dims),
         toPixel(effect.end, dims)
-      ) < opts.hitToleranceCSS
+      ) < opts.tolerance
     )
   },
 

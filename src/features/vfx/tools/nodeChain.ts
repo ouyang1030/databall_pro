@@ -33,14 +33,14 @@ export function nodeChainHitTest(
   nodes: readonly { center: Vec2Norm }[],
   point: Vec2Norm,
   dims: VideoOverlayDimensions,
-  hitToleranceCSS: number
+  tolerance: number
 ): boolean {
   const p = toPixel(point, dims)
   const centers = nodes.map(n => toPixel(n.center, dims))
   for (const c of centers) {
     if (
       Math.hypot(p[0] - c[0], p[1] - c[1]) <=
-      NODE_GRAB_RADIUS_PX + hitToleranceCSS
+      NODE_GRAB_RADIUS_PX + tolerance
     ) {
       return true
     }
@@ -48,7 +48,7 @@ export function nodeChainHitTest(
   for (let i = 1; i < centers.length; i++) {
     const a = centers[i - 1]
     const b = centers[i]
-    if (a && b && pointToSegmentDistance(p, a, b) < hitToleranceCSS) {
+    if (a && b && pointToSegmentDistance(p, a, b) < tolerance) {
       return true
     }
   }

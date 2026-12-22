@@ -31,7 +31,9 @@ export interface DrawSourceFrame {
 }
 
 export interface DrawContext {
-  /** Canvas dimensions + DPR. */
+  /** The frame in design units (`lib/designSpace.ts`), which the context is
+   *  already scaled by. `dpr` is backing-store pixels per unit: only shadows,
+   *  which ignore the transform, need it (`shadow.ts`). */
   dims: VideoOverlayDimensions
   /** Current playback position in ms — drives keyframe interpolation
    *  on Arrow, and is what callers use to gate per-effect visibility. */
@@ -107,6 +109,9 @@ export interface DrawContext {
    * preview for an effect with an explicit `enter` — so an entrance advances
    * inside a freeze hold even though `currentMs` remains frozen. */
   revealElapsedFromPresentation?: boolean
+  /** Label paints waiting for the players to be cut out of the ground effects.
+   *  Set by `paintEffectLayers`; drawers go through `paintAboveOccluders`. */
+  aboveOccluders?: (() => void)[]
 }
 
 /**

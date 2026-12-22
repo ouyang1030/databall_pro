@@ -33,7 +33,6 @@ import {
   useVfxStore,
 } from '@/shared/stores/vfxStore'
 import { interpolateArrowAt } from '@/features/vfx/lib/interpolation'
-import { GROUND_EFFECT_KINDS } from '@/features/vfx/lib/effectLayer'
 import { arrowMidHandle } from '@/features/vfx/tools/arrowTool'
 import { widthToShaftM } from '@/features/vfx/lib/arrowStyle'
 import {
@@ -92,7 +91,7 @@ import {
   enterRenderState,
   enterWindowMs,
 } from '@/features/vfx/lib/enterAnimation'
-import { punchOutOccluders } from '@/features/vfx/drawers/occlusion'
+import { paintEffectLayers } from '@/features/vfx/drawers/effectLayers'
 import { toolFor } from '@/features/vfx/tools'
 import { drawSelectionOutline } from '@/features/vfx/drawers/drawSelectionOutline'
 import {
@@ -115,6 +114,8 @@ import {
   groundRingRadiusPx,
   strokeGroundRing,
 } from '@/features/vfx/drawers/groundRing'
+import { designSpace } from '@/features/vfx/lib/designSpace'
+import { holdExitAlpha } from '@/features/vfx/lib/holdExit'
 import { hitTestEffects } from '@/features/vfx/lib/hitTest'
 import { hitTestVisionConeControlPoint } from '@/features/vfx/lib/visionConeControlPoints'
 import { ADJUSTMENT_HANDLE_HIT_RADIUS_PX } from '@/features/vfx/tools/selectionStyle'
@@ -1420,7 +1421,7 @@ export function TelestrationPanel() {
     (
       ctx: CanvasRenderingContext2D,
       timeSec: number,
-      dims: VideoOverlayDimensions,
+      canvasDims: VideoOverlayDimensions,
       /** Export-only: explicit presentation context (active hold), computed
        *  by the burn-in wrapper from presToSource. Absent in live playback,
        *  where the hold machine + paused-frame match derive it. */
@@ -1510,6 +1511,20 @@ export function TelestrationPanel() {
       }
       if (!presCtx) lastDrawnCalibrationRef.current = frameCalib
 
+      // Everything that also appears in an export is drawn in the shared
+      // design space, so both show the same picture (`lib/designSpace.ts`).
+      const { scale, dims } = designSpace(canvasDims)
+      ctx.save()
+      ctx.scale(scale, scale)
+      // Editor controls are drawn in canvas pixels instead: a handle keeps its
+      // size on screen however small the video is.
+      const inCanvasPixels = (paint: () => void) => {
+        ctx.save()
+        ctx.scale(1 / scale, 1 / scale)
+        paint()
+        ctx.restore()
+      }
+
       // Calibration overlay sits BENEATH the player visualizations so
       // halos/boxes paint on top of the pitch lines — same visual stack
       // a broadcast graphics package would use. Routed through
@@ -1539,13 +1554,15 @@ export function TelestrationPanel() {
           // The dragged handle stays "hovered" (highlighted + labelled) for the
           // duration of the drag; otherwise it's whatever the cursor is over.
           const hoveredId = calibDragRef.current?.id ?? calibHoverRef.current
-          drawCalibrationHandles(
-            ctx,
-            handles,
-            calibState.armedRefId,
-            sourceVideoSize,
-            dims,
-            hoveredId
+          inCanvasPixels(() =>
+            drawCalibrationHandles(
+              ctx,
+              handles,
+              calibState.armedRefId,
+              sourceVideoSize,
+              canvasDims,
+              hoveredId
+            )
           )
         } else {
           if (frameCalib)
@@ -1652,20 +1669,20 @@ export function TelestrationPanel() {
       // built-in reveal window.
       let maxEnterWindowMs = 0
 
-      // User-drawn VFX effects (E2-β/γ). Drawn in two passes so tracked
-      // players/ball can occlude on-grass marks (arrows/lines/zones) yet float
-      // UNDER the floating annotations (text/magnifier/man-mark/lob):
-      //   1. ground effects, 2. occlusion punch, 3. floating effects.
-      // Filtered by per-effect time window (E3-α) and hold scope. Text bboxes
-      // Text/timer bboxes are snapshotted so the 'select' tool can hit-test
-      // without re-measuring.
+      // User-drawn VFX effects (E2-β/γ), called once per effect by
+      // `paintEffectLayers`, which puts tracked players in front of the ground
+      // effects. Works in export too: the erased (transparent) regions let the
+      // source video's players show through when FFmpeg composites this overlay.
+      // Filtered by per-effect time window (E3-α) and hold scope. Text/timer
+      // bboxes are snapshotted so the 'select' tool can hit-test without
+      // re-measuring.
       const drawUserEffect = (effect: VfxEffect) => {
         if (!isEffectVisibleInPresentation(effect, currentMs, activeHoldId))
           return
         const positionsSelectedToolbar =
           !presCtx && effect.id === selectedEffectId
         if (positionsSelectedToolbar) {
-          applyEffectToolbarPosition(effectToolbarRef.current, null, dims)
+          applyEffectToolbarPosition(effectToolbarRef.current, null, canvasDims)
         }
         // Track-anchored effects follow their bound player: translate the
         // effect so its primary point sits at the player's feet this frame.
@@ -1744,47 +1761,47 @@ export function TelestrationPanel() {
           dctx.reveal = revealProgress(liveElapsedMs)
         }
         revealByEffect.set(effect.id, dctx.reveal)
+        // Leaving with the freeze: only while its clock runs (a playing hold or
+        // the export), never while the frame is paused for editing.
+        const exitAlpha =
+          hold && hold.id === activeHoldId && presentationNowMs !== null
+            ? holdExitAlpha(
+                effect,
+                hold,
+                presentationNowMs - sourceToPres(hold.sourceMs, holds)
+              )
+            : 1
         ctx.save()
-        ctx.globalAlpha *= trackOpacity * enterAlpha
+        ctx.globalAlpha *= trackOpacity * enterAlpha * exitAlpha
         toolFor(drawEffect).draw(ctx, drawEffect, dctx)
         ctx.restore()
-        if (drawEffect.kind === 'text') {
-          textBboxRef.current.set(
-            drawEffect.id,
-            measureTextEffectBbox(ctx, drawEffect, dims)
-          )
-        } else if (drawEffect.kind === 'timer') {
-          textBboxRef.current.set(
-            drawEffect.id,
-            measureTimerEffectBbox(ctx, drawEffect, dims, currentMs)
-          )
+        // Kept in canvas pixels, where clicks and the toolbar are measured.
+        const textBbox =
+          drawEffect.kind === 'text'
+            ? measureTextEffectBbox(ctx, drawEffect, dims)
+            : drawEffect.kind === 'timer'
+              ? measureTimerEffectBbox(ctx, drawEffect, dims, currentMs)
+              : null
+        if (textBbox) {
+          textBboxRef.current.set(drawEffect.id, {
+            x: textBbox.x * scale,
+            y: textBbox.y * scale,
+            w: textBbox.w * scale,
+            h: textBbox.h * scale,
+          })
         }
         if (positionsSelectedToolbar) {
           applyEffectToolbarPosition(
             effectToolbarRef.current,
             resolveEffectForToolbar(drawEffect, dctx),
-            dims,
+            canvasDims,
             textBboxRef.current.get(effect.id)
           )
         }
       }
 
       textBboxRef.current.clear()
-      // Pass 1: ground effects (occludable by players / ball).
-      for (const effect of effects) {
-        if (GROUND_EFFECT_KINDS.has(effect.kind)) drawUserEffect(effect)
-      }
-      // Pass 2: occlusion — erase the ground effects where players/ball are so
-      // the video beneath shows them in front. Works in export too: the
-      // erased (transparent) regions let the source video's players show
-      // through when FFmpeg composites this overlay, matching the preview.
-      if (frame) {
-        punchOutOccluders(ctx, frame.detections, dims)
-      }
-      // Pass 3: floating annotations, always on top of players.
-      for (const effect of effects) {
-        if (!GROUND_EFFECT_KINDS.has(effect.kind)) drawUserEffect(effect)
-      }
+      paintEffectLayers(ctx, effects, dctx, drawUserEffect)
 
       // Commit this frame's visibility for next frame's edge detection, and
       // drop clocks for effects that went away so their next appearance replays
@@ -1926,7 +1943,14 @@ export function TelestrationPanel() {
           ) ||
             (revealByEffect.get(selected.id) ?? 1) >= 1)
         ) {
-          drawSelectionOutline(ctx, selected, dctx, textBboxRef.current)
+          inCanvasPixels(() =>
+            drawSelectionOutline(
+              ctx,
+              selected,
+              { ...dctx, dims: canvasDims },
+              textBboxRef.current
+            )
+          )
         }
       }
 
@@ -1940,7 +1964,14 @@ export function TelestrationPanel() {
         revealVisible.has(selectedEffectId)
       ) {
         const selected = effects.find(effect => effect.id === selectedEffectId)
-        if (selected) drawTrackLockIndicators(ctx, selected, dctx)
+        if (selected) {
+          inCanvasPixels(() =>
+            drawTrackLockIndicators(ctx, selected, {
+              ...dctx,
+              dims: canvasDims,
+            })
+          )
+        }
       }
 
       // Zone draft preview — lower-opacity fill, vertex dots, dashed tail
@@ -2118,9 +2149,14 @@ export function TelestrationPanel() {
         }
       }
 
+      ctx.restore()
       if (presCtx) return false
       const vfx = useVfxStore.getState()
       return (
+        // A freeze plays on its own clock, slower than wall time at a reduced
+        // playback rate. Timed by the wall clock below, redrawing stopped
+        // before the entrances were done and froze them half-drawn.
+        activeHoldClock != null ||
         hasContinuousPausedEffectAnimation(effects, revealVisible) ||
         hasContinuousPausedDraftAnimation({
           hasDraft: linkedRingsDraft != null,

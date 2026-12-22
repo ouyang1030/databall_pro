@@ -50,6 +50,62 @@ export function fillTaperedRibbon(
   ctx.fill()
 }
 
+/** The point `fraction` of the way along a polyline, counted in samples. */
+export function polylinePointAt(
+  points: readonly (readonly [number, number])[],
+  fraction: number
+): [number, number] {
+  const position = Math.min(Math.max(fraction, 0), 1) * (points.length - 1)
+  const index = Math.floor(position)
+  const from = points[index] ?? points[0] ?? [0, 0]
+  const to = points[index + 1] ?? from
+  const rest = position - index
+  return [
+    from[0] + (to[0] - from[0]) * rest,
+    from[1] + (to[1] - from[1]) * rest,
+  ]
+}
+
+/** The first `fraction` of a polyline, ending between two samples if it falls
+ *  there — a growing line's tip moves every frame, not once per sample. */
+export function polylineStart(
+  points: readonly (readonly [number, number])[],
+  fraction: number
+): [number, number][] {
+  const position = Math.min(Math.max(fraction, 0), 1) * (points.length - 1)
+  const whole = points
+    .slice(0, Math.floor(position) + 1)
+    .map((p): [number, number] => [p[0], p[1]])
+  if (position > Math.floor(position)) {
+    whole.push(polylinePointAt(points, fraction))
+  }
+  return whole
+}
+
+/** A polyline without its last `distance` pixels, following its own bend. */
+export function trimPolylineEnd(
+  points: readonly (readonly [number, number])[],
+  distance: number
+): [number, number][] {
+  const kept = points.map((p): [number, number] => [p[0], p[1]])
+  let left = distance
+  while (kept.length > 1 && left > 0) {
+    const end = kept[kept.length - 1] as [number, number]
+    const before = kept[kept.length - 2] as [number, number]
+    const length = Math.hypot(end[0] - before[0], end[1] - before[1])
+    kept.pop()
+    if (length > left) {
+      const t = left / length
+      kept.push([
+        end[0] + (before[0] - end[0]) * t,
+        end[1] + (before[1] - end[1]) * t,
+      ])
+    }
+    left -= length
+  }
+  return kept
+}
+
 /** Sample a quadratic bézier (start, control, end) into `n + 1` pixel points. */
 export function sampleQuadratic(
   x1: number,

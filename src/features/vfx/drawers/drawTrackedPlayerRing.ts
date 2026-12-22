@@ -1,3 +1,4 @@
+import type { VideoOverlayDimensions } from '../components/VideoOverlay'
 import { withAlpha } from '../lib/hexColor'
 import {
   easeOutCubic,
@@ -6,6 +7,7 @@ import {
 } from '../lib/trackedPlayerRing'
 import type { TrackedPlayerRingStyle, Vec2Norm } from '../types'
 import { groundRingRadiusPx, RING_FORESHORTEN } from './groundRing'
+import { setShadow } from './shadow'
 import type { DrawContext } from './types'
 
 const RING_VERTICAL_EXPANSION = 1.4
@@ -43,7 +45,7 @@ export function drawTrackedPlayerRing(
 
   switch (options.style) {
     case 'rise-shadow':
-      drawRiseShadowRing(ctx, cx, cy, rx, options.color, progress)
+      drawRiseShadowRing(ctx, cx, cy, rx, options.color, progress, dctx.dims)
       return
     case 'radar-orbit':
       drawRadarOrbitRing(
@@ -53,7 +55,8 @@ export function drawTrackedPlayerRing(
         rx,
         options.color,
         progress,
-        options.motionMs ?? 0
+        options.motionMs ?? 0,
+        dctx.dims
       )
       return
   }
@@ -71,7 +74,8 @@ function drawRiseShadowRing(
   cy: number,
   rx: number,
   color: string,
-  progress: number
+  progress: number,
+  dims: VideoOverlayDimensions
 ): void {
   const shadowProgress = easeOutCubic(phaseProgress(progress, 0, 0.42))
   const contourProgress = easeOutCubic(phaseProgress(progress, 0.08, 0.78))
@@ -102,8 +106,10 @@ function drawRiseShadowRing(
 
     ctx.save()
     ctx.lineCap = 'round'
-    ctx.shadowColor = withAlpha(color, 0.5 * contourProgress)
-    ctx.shadowBlur = 3 + 5 * contourProgress
+    setShadow(ctx, dims, {
+      color: withAlpha(color, 0.5 * contourProgress),
+      blur: 3 + 5 * contourProgress,
+    })
 
     // Rear half: thinner and dimmer so the ellipse reads as lying on grass.
     ctx.beginPath()
@@ -158,7 +164,8 @@ function drawRadarOrbitRing(
   rx: number,
   color: string,
   progress: number,
-  motionMs: number
+  motionMs: number,
+  dims: VideoOverlayDimensions
 ): void {
   const reveal = easeOutCubic(progress)
   if (reveal <= 0) return
@@ -188,8 +195,10 @@ function drawRadarOrbitRing(
   ctx.ellipse(cx, cy, coreRx, coreRy, 0, coreStart, coreEnd)
   ctx.closePath()
   ctx.fillStyle = coreGradient
-  ctx.shadowColor = `rgba(255, 255, 255, ${0.28 * reveal})`
-  ctx.shadowBlur = 5
+  setShadow(ctx, dims, {
+    color: `rgba(255, 255, 255, ${0.28 * reveal})`,
+    blur: 5,
+  })
   ctx.fill()
   ctx.restore()
 
@@ -199,8 +208,10 @@ function drawRadarOrbitRing(
   ctx.lineCap = 'round'
   ctx.lineWidth = Math.max(3, rx * 0.13)
   ctx.strokeStyle = withAlpha(color, 0.98 * reveal)
-  ctx.shadowColor = withAlpha(color, 0.58 * reveal)
-  ctx.shadowBlur = 4 + 5 * reveal
+  setShadow(ctx, dims, {
+    color: withAlpha(color, 0.58 * reveal),
+    blur: 4 + 5 * reveal,
+  })
   for (let index = 0; index < RADAR_SEGMENT_COUNT; index++) {
     const start = angles.rim + index * slot
     ctx.beginPath()

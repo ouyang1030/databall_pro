@@ -121,6 +121,15 @@ that receive a default (`auto` at the kind's native duration, delayed by
 Formation Area, Vision Cone, a Man Marking snapshot) — so the sequence is the
 default behaviour of the freeze workflow without any UI step.
 
+## Leaving with the freeze
+
+A drawing that exists only during its freeze fades over the freeze's last 250 ms
+(at most a quarter of it) instead of vanishing on the frame the video moves
+again. `holdExitAlpha` (`lib/holdExit.ts`) is evaluated on the same presentation
+clock as the entrances, in preview and export. A drawing that stays visible after
+the freeze is not faded, and neither is anything while the frame is paused for
+editing.
+
 ## Playback source handover
 
 `useProxySource` resolves a clip's playback source, but it deliberately does
@@ -201,9 +210,11 @@ user-initiated `play` cancel the hold; **Space during a hold cancels the
 auto-resume and stays paused** for editing.
 
 Paused visual animation is demand-driven by `VideoOverlay`: an `onFrame` return
-value requests another rAF only while a reveal or wall-clock Shine is active.
-A completed static frame therefore stops scheduling work, while a paused seek
-can start a finite reveal burst again.
+value requests another rAF only while a reveal, a wall-clock Shine or a playing
+hold is active. A completed static frame therefore stops scheduling work, while a
+paused seek can start a finite reveal burst again. A playing hold redraws until
+it ends because its clock runs at the playback rate: at half speed an entrance
+takes twice its wall time, and stopping earlier left it half-drawn.
 A hold at source time 0 is armed only by a genuine user playback start at the
 beginning of the clip. Initial metadata/seek callbacks and the hold's own
 auto-resume do not retrigger it.

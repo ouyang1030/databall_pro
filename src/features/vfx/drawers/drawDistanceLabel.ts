@@ -2,6 +2,7 @@ import i18n from '@/i18n/config'
 
 import type { VideoOverlayDimensions } from '../components/VideoOverlay'
 import { formatMeters } from '../lib/fieldDistance'
+import { clearShadow, setShadow } from './shadow'
 
 /** One complete left-to-right pill sweep. Kept brisk but not distracting. */
 export const DISTANCE_LABEL_SHINE_PERIOD_MS = 1800
@@ -124,16 +125,16 @@ export function drawDistanceLabel(
   const layout = measureDistanceLabel(ctx, label, anchor, dims, options)
 
   // Dark pill and soft lift from the grass.
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.55)'
-  ctx.shadowBlur = Math.max(3, fontPx * 0.32)
-  ctx.shadowOffsetY = Math.max(1, fontPx * 0.12)
+  setShadow(ctx, dims, {
+    color: 'rgba(0, 0, 0, 0.55)',
+    blur: Math.max(3, fontPx * 0.32),
+    offsetY: Math.max(1, fontPx * 0.12),
+  })
   ctx.fillStyle = 'rgba(10, 10, 12, 0.92)'
   ctx.beginPath()
   ctx.roundRect(layout.x, layout.y, layout.width, layout.height, layout.radius)
   ctx.fill()
-  ctx.shadowColor = 'transparent'
-  ctx.shadowBlur = 0
-  ctx.shadowOffsetY = 0
+  clearShadow(ctx)
 
   // Clip the diagonal highlight to the rounded pill. The centre travels beyond
   // both edges so the sweep enters and exits cleanly rather than popping.

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import type { VisionConeEffect } from '../types'
+import { SHINE_PERIOD_MS } from './drawShine'
 import { drawVisionCone } from './drawVisionCone'
 
 function drawingContext() {
@@ -77,5 +78,22 @@ describe('drawVisionCone reveal', () => {
     expect(lineTo.mock.calls[0]).toEqual([50, 60])
     expect(lineTo.mock.calls[1]).toEqual([90, 60])
     expect(ctx.lineWidth).toBe(2)
+  })
+})
+
+describe('drawVisionCone sweep', () => {
+  /** Opacity of the sweeping band's gradient stop at `animationMs`. */
+  function bandAlpha(animationMs: number): number {
+    const { ctx, gradient } = drawingContext()
+    drawVisionCone(ctx, effect, { ...baseContext, animationMs })
+    const color = String(vi.mocked(gradient.addColorStop).mock.calls[1]?.[1])
+    return Number(/([\d.]+)\)$/.exec(color)?.[1])
+  }
+
+  it('is bright midway and gone where the loop restarts', () => {
+    expect(bandAlpha(SHINE_PERIOD_MS / 2)).toBeCloseTo(0.5)
+    // At both ends the stop has the opacity of the resting veil there.
+    expect(bandAlpha(SHINE_PERIOD_MS - 1)).toBeCloseTo(0.14, 2)
+    expect(bandAlpha(0)).toBeCloseTo(0.05, 2)
   })
 })

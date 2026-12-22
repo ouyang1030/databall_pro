@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import { pointInPolygon } from '../lib/zoneArea'
 import {
   MAX_REVEAL_DURATION_MS,
   REVEAL_DURATION_MS,
@@ -97,5 +98,18 @@ describe('revealPolygonFromCenter', () => {
     expect(halfway[2]?.[0]).toBeCloseTo(0.5)
     expect(halfway[2]?.[1]).toBeCloseTo(0.6)
     expect(revealPolygonFromCenter(triangle, 1)).toBe(triangle)
+  })
+
+  it('grows a concave shape from a point inside it', () => {
+    const corner = [
+      [0.2, 0.2],
+      [0.8, 0.2],
+      [0.8, 0.3],
+      [0.3, 0.3],
+      [0.3, 0.8],
+      [0.2, 0.8],
+    ] as const
+    const start = revealPolygonFromCenter(corner, 0)[0]
+    expect(start && pointInPolygon(start, corner)).toBe(true)
   })
 })

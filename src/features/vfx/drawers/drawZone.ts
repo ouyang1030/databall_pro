@@ -9,6 +9,7 @@ import {
   drawSegmentDistanceLabels,
 } from './drawSegmentDistanceLabels'
 import { drawShineTrail, shinePhase } from './drawShine'
+import { paintAboveOccluders } from './effectLayers'
 import { sourceDims, type EffectDrawer, type GeometryContext } from './types'
 import { feetOfTrack } from '../lib/trackAnchor'
 import {
@@ -172,7 +173,8 @@ export const drawZone: EffectDrawer<ZoneEffect> = (ctx, effect, dctx) => {
           color: effect.shineColor ?? '#ffffff',
           scale: 0.75,
         },
-        effect.strokeWidth
+        effect.strokeWidth,
+        dctx.dims
       )
     }
     const areaM2 = effect.showArea
@@ -213,13 +215,15 @@ export const drawZone: EffectDrawer<ZoneEffect> = (ctx, effect, dctx) => {
       )
     }
     if (areaLabel && areaAnchor) {
-      drawDistanceLabel(
-        ctx,
-        areaLabel,
-        areaAnchor,
-        dctx.dims,
-        dctx.animationMs ?? performance.now(),
-        areaLabelOptions
+      paintAboveOccluders(ctx, dctx, () =>
+        drawDistanceLabel(
+          ctx,
+          areaLabel,
+          areaAnchor,
+          dctx.dims,
+          dctx.animationMs ?? performance.now(),
+          areaLabelOptions
+        )
       )
     }
   }
@@ -277,18 +281,22 @@ export function strokeZone(
   ctx.save()
   const fillPoints = zone.fillPoints ?? zone.points
   if (fillPoints.length >= 3) {
+    ctx.save()
+    if (fillPoints !== zone.points) {
+      traceZonePath(ctx, zone.points, dims, true)
+      ctx.clip()
+    }
     traceZonePath(ctx, fillPoints, dims, true)
     ctx.fillStyle = zone.fill
     if ((zone.fillStyle ?? 'solid') === 'striped') {
-      ctx.save()
       ctx.clip()
       for (const rect of zoneStripeRects(fillPoints, dims)) {
         ctx.fillRect(rect.x, rect.y, rect.width, rect.height)
       }
-      ctx.restore()
     } else {
       ctx.fill()
     }
+    ctx.restore()
   }
 
   traceZonePath(ctx, zone.points, dims, zone.points.length >= 3)
@@ -299,7 +307,8 @@ export function strokeZone(
   ctx.restore()
 }
 
-function traceZonePath(
+/** Trace a normalized polygon as the current canvas path. */
+export function traceZonePath(
   ctx: CanvasRenderingContext2D,
   points: readonly Vec2Norm[],
   dims: VideoOverlayDimensions,
