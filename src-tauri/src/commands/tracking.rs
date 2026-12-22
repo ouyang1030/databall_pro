@@ -198,6 +198,19 @@ fn log_tracking_data_summary(project_db: &DuckDb, project_id: &str, dataset_fram
 
 #[tauri::command]
 #[specta::specta]
+pub async fn analyze_player(
+    app: AppHandle,
+    project_id: String,
+    request: crate::db::player_analysis::PlayerAnalysisRequest,
+) -> AppResult<crate::db::player_analysis::PlayerAnalysis> {
+    blocking::with(app, move |db: &DuckDb| {
+        db.analyze_player(&project_id, request)
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn compute_physical_metrics(
     app: AppHandle,
     project_id: String,

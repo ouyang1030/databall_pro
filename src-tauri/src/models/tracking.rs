@@ -12,7 +12,7 @@ use specta::Type;
 /// `is_home` closure in `db/frames.rs`), and they classified by substring, so
 /// a club whose id contains "Home" while playing away was drawn, grouped and
 /// measured as the home team.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
 #[serde(rename_all = "lowercase")]
 pub enum TeamSide {
     Home,

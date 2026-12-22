@@ -2,6 +2,9 @@ import type { ComponentProps, CSSProperties, ReactNode } from 'react'
 import { DialogContent } from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
 
+/** One width for the analysis dialogs, whatever view they show. */
+export const ANALYSIS_WIDTH = 1080
+
 interface AdaptiveDialogContentProps extends ComponentProps<
   typeof DialogContent
 > {
@@ -39,7 +42,8 @@ export function AdaptiveDialogContent({
       </div>
       <div
         data-slot="adaptive-dialog-body"
-        className="min-h-0 min-w-0 overflow-x-hidden overflow-y-auto overscroll-contain [overflow-wrap:anywhere]"
+        // Room for focus rings and badges at the edge, which scrolling would cut.
+        className="-m-2 min-h-0 min-w-0 overflow-x-hidden overflow-y-auto p-2 overscroll-contain [overflow-wrap:anywhere]"
       >
         {children}
       </div>

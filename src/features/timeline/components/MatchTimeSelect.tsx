@@ -1,22 +1,10 @@
 import { useTranslation } from 'react-i18next'
-import { useTrackingStore } from '@/shared/stores/trackingStore'
-import {
-  hasHalves,
-  scopes,
-  timeLabel,
-  type TimeScope,
-} from '../utils/matchTime'
+import { scopes, timeLabel, type TimeScope } from '../utils/matchTime'
 import type { TimelineFilter } from '../utils/timelineFilter'
 
 interface TimeSelectProps {
   filter: TimelineFilter
   onChange: (filter: TimelineFilter) => void
-}
-
-/** The time choice where the dataset gives the halves. */
-export function MatchTimeSelect(props: TimeSelectProps) {
-  const starts = useTrackingStore(s => s.providerAnalysis?.periodStarts)
-  return starts && hasHalves(starts) ? <TimeSelect {...props} /> : null
 }
 
 export function TimeSelect({ filter, onChange }: TimeSelectProps) {

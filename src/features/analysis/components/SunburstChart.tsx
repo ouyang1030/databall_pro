@@ -12,20 +12,22 @@ interface SunburstChartProps {
   colorForPath: (path: string[]) => string
   width: number
   height: number
-  metric: 'frequency' | 'duration'
+  /** The value of a node in words. */
+  label: (node: SunburstNode) => string
   path: string[]
   onSelect: (path: string[]) => void
 }
 
 /** Empty inner circle radius as a fraction of `baseRadius` (= min(width,height)/2).
- *  Used both by the slice layout (where rings start) and by the "Back" hotspot
- *  drawn at the center — they must agree, or the hotspot misaligns with rings. */
-const INNER_RADIUS_RATIO = 0.2
+ *  Used both by the slice layout (where rings start) and by the circle in the
+ *  centre that leads back — they must agree, or it misaligns with the rings. */
+const INNER_RADIUS_RATIO = 0.24
+/** What fits in the centre. */
+const MAX_NAME = 14
 
 interface Slice {
   id: string
   name: string
-  value: number
   startAngle: number
   endAngle: number
   innerRadius: number
@@ -107,12 +109,13 @@ export function SunburstChart({
   colorForPath,
   width,
   height,
-  metric,
+  label,
   path,
   onSelect,
 }: SunburstChartProps) {
   const { t } = useTranslation()
   const isZoomed = path.length > 0
+  const name = path.at(-1) ?? t('analysis.filter.all')
 
   const slices = (() => {
     const list: Slice[] = []
@@ -161,7 +164,6 @@ export function SunburstChart({
         list.push({
           id: JSON.stringify(childPath),
           name: child.name,
-          value: child.value,
           startAngle: currentAngle,
           endAngle: sliceEndAngle,
           innerRadius: innerR,
@@ -199,10 +201,10 @@ export function SunburstChart({
           height={height}
           viewBox={`0 0 ${width} ${height}`}
           role="img"
-          aria-label={t('analysis.descriptiveStats.sunburst', 'Sunburst Chart')}
+          aria-label={t('analysis.stats.distribution')}
           className="h-auto w-full select-none outline-none"
         >
-          {/* Inner circle (Click to go up) */}
+          {/* The layer shown; a click goes up one. */}
           <circle
             cx={cx}
             cy={cy}
@@ -214,30 +216,22 @@ export function SunburstChart({
             }
             onClick={() => onSelect(path.slice(0, -1))}
           />
-          {isZoomed ? (
-            <text
-              x={cx}
-              y={cy}
-              textAnchor="middle"
-              dominantBaseline="middle"
-              fontSize="12"
-              className="pointer-events-none fill-muted-foreground"
-            >
-              {t('analysis.descriptiveStats.sunburst.back', '← Back')}
-            </text>
-          ) : (
-            <text
-              x={cx}
-              y={cy}
-              textAnchor="middle"
-              dominantBaseline="middle"
-              fontSize="14"
-              fontWeight="bold"
-              className="pointer-events-none fill-foreground"
-            >
-              {t('analysis.descriptiveStats.sunburst.all', 'All')}
-            </text>
-          )}
+          <text
+            x={cx}
+            y={cy}
+            textAnchor="middle"
+            fontSize="12"
+            className="pointer-events-none fill-foreground"
+          >
+            <tspan x={cx} dy="-0.3em">
+              {name.length > MAX_NAME
+                ? `${name.slice(0, MAX_NAME - 1)}…`
+                : name}
+            </tspan>
+            <tspan x={cx} dy="1.3em" fontSize="15" fontWeight="bold">
+              {label(data)}
+            </tspan>
+          </text>
 
           {slices.map(slice => {
             const d = describeArc(
@@ -265,26 +259,8 @@ export function SunburstChart({
                 <TooltipContent className="bg-panel border-divider-strong text-foreground p-2 shadow-xl z-50">
                   <div className="text-sm font-medium">{slice.name}</div>
                   <div className="text-xs text-muted-foreground mt-0.5">
-                    {metric === 'duration'
-                      ? t('analysis.descriptiveStats.seconds', {
-                          value: slice.value.toFixed(2),
-                        })
-                      : t('analysis.descriptiveStats.sunburst.count', {
-                          value: slice.value,
-                          defaultValue: `Count: ${slice.value}`,
-                        })}
-                    {slice.node.children
-                      ? ` • ${t('analysis.descriptiveStats.sunburst.subItems', { count: slice.node.children.length, defaultValue: `${slice.node.children.length} sub-items` })}`
-                      : ''}
+                    {label(slice.node)}
                   </div>
-                  {slice.node.children && slice.node.children.length > 0 && (
-                    <div className="text-[10px] text-foreground-subtle mt-1">
-                      {t(
-                        'analysis.descriptiveStats.sunburst.clickToZoom',
-                        'Click to Zoom'
-                      )}
-                    </div>
-                  )}
                 </TooltipContent>
               </Tooltip>
             )

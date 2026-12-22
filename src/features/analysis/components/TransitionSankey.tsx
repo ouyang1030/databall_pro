@@ -5,7 +5,6 @@ import {
   Layer,
   Rectangle,
 } from 'recharts'
-import { useTranslation } from 'react-i18next'
 import type { SankeyData } from '../utils/stats'
 
 interface TransitionSankeyProps {
@@ -170,28 +169,13 @@ export function TransitionSankey({
   data,
   onSelect,
   selected,
-  width = '100%',
-  height = 500,
-  colorMap = {},
+  width,
+  height,
+  colorMap,
 }: TransitionSankeyProps) {
-  const { t } = useTranslation()
-
-  if (!data || data.nodes.length < 2 || data.links.length === 0) {
-    return (
-      <div
-        className="flex items-center justify-center text-foreground-subtle text-sm w-full"
-        style={{ height }}
-      >
-        {t(
-          'analysis.descriptiveStats.sankey.insufficientData',
-          'Insufficient data for transition analysis'
-        )}
-      </div>
-    )
-  }
-
   return (
-    <div style={{ width: width ?? '100%', height }}>
+    // From left to right, in every language.
+    <div dir="ltr" style={{ width, height }}>
       <ResponsiveContainer width="100%" height="100%">
         <Sankey
           data={data}
@@ -225,11 +209,7 @@ export function TransitionSankey({
                       {cleanNodeName(item.source.name)} →{' '}
                       {cleanNodeName(item.target.name)}
                     </div>
-                    <div className="mt-1">
-                      {t('analysis.sankey.transitions')}
-                      {': '}
-                      <span className="font-bold">{item.value}</span>
-                    </div>
+                    <div className="mt-1 font-bold">{item.value}</div>
                   </div>
                 )
               }
@@ -239,13 +219,7 @@ export function TransitionSankey({
                   <div className="font-medium">
                     {cleanNodeName(item.name ?? '')}
                   </div>
-                  <div className="mt-1 text-muted-foreground">
-                    {t('analysis.sankey.value')}
-                    {': '}
-                    <span className="font-bold text-foreground">
-                      {item.value}
-                    </span>
-                  </div>
+                  <div className="mt-1 font-bold">{item.value}</div>
                 </div>
               )
             }}

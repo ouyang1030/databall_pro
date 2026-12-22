@@ -146,6 +146,11 @@ export function normalizedBox([x1, y1, x2, y2]: Box): Box | null {
   return box[0] < box[2] && box[1] < box[3] ? box : null
 }
 
+/** An area by its corners in metres. */
+export function boxText(box: Box): string {
+  return box.map(value => value.toFixed(1).replace('-', '−')).join(', ')
+}
+
 export function areaBox(area: Zone | Box): Box {
   return typeof area === 'string' ? ZONES[area].box : area
 }

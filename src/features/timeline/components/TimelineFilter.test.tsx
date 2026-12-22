@@ -89,7 +89,7 @@ describe('Timeline filter', () => {
     expect(shownClips()).toEqual(['a'])
     expect(screen.queryByText('Press')).toBeNull()
     expect(
-      screen.getByRole('button', { name: 'Find and filter · 1 chosen' })
+      screen.getByRole('button', { name: 'Find and filter, 1 chosen' })
     ).toBeVisible()
     expect(matrixIds()).toEqual(['a'])
   })

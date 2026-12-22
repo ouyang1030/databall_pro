@@ -2,31 +2,32 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Target, AlertCircle, Loader2 } from 'lucide-react'
 import { Dialog, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { AdaptiveDialogContent } from '@/shared/components/AdaptiveDialog'
+import { useTimelineFilter } from '@/features/timeline/hooks/useTimelineFilter'
+import {
+  AdaptiveDialogContent,
+  ANALYSIS_WIDTH,
+} from '@/shared/components/AdaptiveDialog'
+import { Segments } from '@/shared/components/Segments'
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
-import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import { useProjectStore } from '@/shared/stores/projectStore'
 import { useTrackingStore } from '@/shared/stores/trackingStore'
+import type { ProviderAnalysisData } from '@/lib/bindings'
+import { useDataClock } from '../hooks/useDataClock'
 import {
-  teamLabel,
-  teamNamesOf,
-} from '@/features/annotation/utils/annotationTeam'
-import { TimelineFilterBar } from '@/features/timeline/components/TimelineFilterBar'
-import { TimelineFilterMenu } from '@/features/timeline/components/TimelineFilterMenu'
-import { useTimelineFilter } from '@/features/timeline/hooks/useTimelineFilter'
-import { filterParts } from '@/features/timeline/utils/filterText'
-import { timeLabel } from '@/features/timeline/utils/matchTime'
-import { presentationTimeOfFrame } from '@/features/vfx/lib/frameNav'
+  useAnnotated,
+  useComparison,
+  useDatasetVersion,
+} from '../hooks/useScope'
 import {
-  choosesAnnotations,
   eventScope,
   eventSide,
   RELATIONS,
   type EventConditions,
   type Relation,
 } from '../utils/eventScope'
-import { EventOverview, type EventType } from './EventOverview'
+import { EventOverview } from './EventOverview'
 import { PassWorkspace } from './PassWorkspace'
+import { ScopeBar } from './ScopeBar'
 
 interface EventDistributionDialogProps {
   open: boolean
@@ -39,25 +40,20 @@ export function EventDistributionDialog({
   onOpenChange,
 }: EventDistributionDialogProps) {
   const { t } = useTranslation()
-  const hasData = useTrackingStore(state => state.hasData)
   const isLoading = useTrackingStore(state => state.isLoading)
   const data = useTrackingStore(state => state.providerAnalysis)
-  const project = useProjectStore(state => state.currentProject?.id)
-  // Another project or dataset starts the explorer anew.
-  const [session, setSession] = useState({ project, data, version: 0 })
-  if (session.project !== project || session.data !== data)
-    setSession({ project, data, version: session.version + 1 })
+  const hasData = useTrackingStore(state => state.hasData)
+  const version = useDatasetVersion()
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <AdaptiveDialogContent
-        preferredWidth={850}
+        preferredWidth={ANALYSIS_WIDTH}
         aria-describedby={undefined}
-        className="bg-workspace border-border text-foreground"
         header={
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <Target className="h-5 w-5 text-muted-foreground" />
+              <Target className="size-5" />
               {t('analysis.eventDistribution.title')}
             </DialogTitle>
           </DialogHeader>
@@ -68,15 +64,15 @@ export function EventDistributionDialog({
             <Loader2 className="h-6 w-6 animate-spin" />
             <span>{t('analysis.eventDistribution.loading')}</span>
           </div>
-        ) : !hasData ? (
-          <div className="flex items-center gap-2 text-muted-foreground py-16 justify-center border border-dashed border-border rounded-lg">
+        ) : !hasData || !data ? (
+          <div className="flex items-center gap-2 text-muted-foreground py-16 justify-center">
             <AlertCircle className="h-5 w-5 text-foreground-subtle" />
             <span>{t('analysis.eventDistribution.noData')}</span>
           </div>
         ) : (
           <Explorer
-            key={session.version}
-            project={project ?? null}
+            key={version}
+            data={data}
             onJump={() => onOpenChange(false)}
           />
         )}
@@ -86,178 +82,100 @@ export function EventDistributionDialog({
 }
 
 function Explorer({
-  project,
+  data,
   onJump,
 }: {
-  project: string | null
+  data: ProviderAnalysisData
   onJump: () => void
 }) {
   const { t } = useTranslation()
-  const data = useTrackingStore(state => state.providerAnalysis)
-  const drift = useTrackingStore(state => state.driftRate)
-  const offset = useTrackingStore(state => state.syncOffset)
-  const frameIndex = usePlaybackStore(state => state.frameIndex)
-  const fps = usePlaybackStore(state => state.fps)
+  const project = useProjectStore(state => state.currentProject?.id ?? null)
   const annotations = useAnnotationStore(state => state.annotations).filter(
     annotation => annotation.projectId === project
   )
-  const { filter, options, change } = useTimelineFilter(project, true, true)
-
+  const clock = useDataClock()
+  const shared = useTimelineFilter(project, true, true)
+  const range = useAnnotated(shared.filter)
+  const comparison = useComparison<EventConditions>()
   const [view, setView] = useState<'overview' | 'passes'>('overview')
-  const [visible, setVisible] = useState<Record<EventType, boolean>>({
-    pass: true,
-    shot: true,
-    dribble: true,
-    tackle: true,
-  })
   const [relation, setRelation] = useState<Relation>('own')
-  // `restored`: the filter no longer narrows, so the whole match again.
-  const [range, setRange] = useState<'whole' | 'annotated' | 'restored'>(
-    'whole'
-  )
-  const narrowed = choosesAnnotations(filter)
-  if (range === 'annotated' && !narrowed) setRange('restored')
-  else if (range === 'restored' && narrowed) setRange('whole')
 
-  const index = frameIndex ?? { fps, count: 0, ptsMs: [] }
-  const isMapped =
-    drift > 0 &&
-    Number.isFinite(offset) &&
-    (index.ptsMs.length > 0 || index.fps > 0)
-  const clock = {
-    at: (frame: number) =>
-      isMapped ? presentationTimeOfFrame(index, frame) * drift + offset : NaN,
-    starts: data?.periodStarts ?? [],
-    ends: data?.periodEnds ?? [],
-  }
-  const annotated = range === 'annotated'
   const conditions: EventConditions = {
-    filter,
-    sources: options.sources,
-    annotated,
+    filter: shared.filter,
+    sources: shared.options.sources,
+    annotated: range.annotated,
     relation,
   }
   const scope = eventScope(conditions, annotations, clock)
-  const events = (data?.events ?? []).filter(event =>
-    scope.includes(eventSide(event, data?.teams ?? []), event.timestamp)
+  const events = data.events.filter(event =>
+    scope.includes(eventSide(event, data.teams), event.timestamp)
   )
-
   const relationName = (of: Relation) => t(`analysis.explorer.relation.${of}`)
-  const describe = (of: EventConditions) =>
-    [
-      of.filter.team
-        ? teamLabel(t, of.filter.team, teamNamesOf(data))
-        : t('annotation.team.both'),
-      timeLabel(of.filter.time ?? 'all', t),
-      of.annotated &&
-        `${relationName(of.relation)} (${filterParts(
-          { ...of.filter, team: undefined, time: undefined },
-          t
-        )
-          .map(({ text }) => text)
-          .join(', ')})`,
-    ]
-      .filter(Boolean)
-      .join(', ')
-
-  const hint = !isMapped
-    ? t('analysis.explorer.noClock')
-    : !narrowed
-      ? t('analysis.explorer.chooseFirst')
-      : undefined
-  const notice =
-    range === 'restored'
-      ? t('analysis.explorer.restored')
-      : annotated && !isMapped
-        ? t('analysis.explorer.noClock')
-        : annotated && scope.counts[relation] === 0
-          ? t('analysis.explorer.noAnnotations')
-          : undefined
 
   return (
-    <div
-      className={
-        'mt-2 grid max-w-full gap-4 ' + (view === 'passes' ? 'w-[72rem]' : '')
-      }
-    >
-      <div className="min-w-0 space-y-2 rounded-lg border border-border bg-panel/40 p-3 text-xs">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <TimelineFilterMenu
-            inDialog
-            filter={filter}
-            options={options}
-            onChange={change}
-          />
-          <label className="flex items-center gap-1.5" title={hint}>
-            <input
-              type="checkbox"
-              checked={annotated}
-              disabled={!annotated && !!hint}
-              onChange={event =>
-                setRange(event.target.checked ? 'annotated' : 'whole')
-              }
-            />
-            {t('analysis.explorer.annotated')}
-          </label>
-          {annotated && (
-            <div
-              role="group"
-              aria-label={t('analysis.explorer.relation.label')}
-              className="flex flex-wrap items-center gap-1"
-            >
-              <span className="text-muted-foreground">
-                {t('analysis.explorer.relation.label')}
-              </span>
-              {RELATIONS.map(of => (
-                <button
-                  key={of}
-                  type="button"
-                  aria-pressed={relation === of}
-                  onClick={() => setRelation(of)}
-                  className="h-7 rounded border border-border px-2 hover:bg-muted aria-pressed:border-primary/40 aria-pressed:bg-primary/15"
-                >
-                  {relationName(of)} ({scope.counts[of]})
-                </button>
-              ))}
-            </div>
-          )}
-          {annotated && scope.skipped > 0 && (
-            <span className="text-muted-foreground">
-              {t('analysis.explorer.skipped', { n: scope.skipped })}
-            </span>
-          )}
-        </div>
-        <TimelineFilterBar
-          filter={filter}
-          teams={options.teams}
-          onChange={change}
+    <div className="grid min-w-0 gap-4">
+      <ScopeBar
+        shared={shared}
+        range={range}
+        isUnmapped={!clock.toVideo}
+        comparison={comparison}
+        isPinHidden={view !== 'passes'}
+        live={conditions}
+        describe={of => (of.annotated ? relationName(of.relation) : undefined)}
+      >
+        <Segments
+          name="relation"
+          label={t('analysis.explorer.relation.label')}
+          value={relation}
+          onChange={setRelation}
+          options={RELATIONS.map(of => ({
+            value: of,
+            label: `${relationName(of)} ${scope.counts[of]}`,
+          }))}
         />
-        {notice && (
-          <p role="status" className="text-muted-foreground">
-            {notice}
-          </p>
+        {scope.skipped > 0 && (
+          <span className="text-muted-foreground">
+            {t('analysis.explorer.skipped', { n: scope.skipped })}
+          </span>
         )}
-      </div>
-      {view === 'passes' && data ? (
-        <PassWorkspace
-          data={data}
-          conditions={conditions}
-          annotations={annotations}
-          clock={clock}
-          toVideo={isMapped ? time => (time - offset) / drift : null}
-          describe={describe}
-          onBack={() => setView('overview')}
-          onJump={onJump}
+      </ScopeBar>
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-4">
+        <Segments
+          name="explorer-view"
+          label={t('analysis.view')}
+          value={view}
+          onChange={setView}
+          options={[
+            { value: 'overview', label: t('analysis.explorer.allEvents') },
+            {
+              value: 'passes',
+              label: t('analysis.explorer.attempts'),
+              unavailable: data.events.some(of => of.eventType === 'pass')
+                ? undefined
+                : t('analysis.explorer.noPasses'),
+            },
+          ]}
         />
-      ) : (
+        {/* Both stay mounted and keep their conditions. */}
         <EventOverview
+          active={view === 'overview'}
           data={data}
           events={events}
-          visible={visible}
-          onVisible={setVisible}
-          onPasses={() => setView('passes')}
+          clock={clock}
+          toVideo={clock.toVideo}
+          onJump={onJump}
         />
-      )}
+        <PassWorkspace
+          active={view === 'passes'}
+          data={data}
+          conditions={conditions}
+          comparison={comparison}
+          annotations={annotations}
+          clock={clock}
+          toVideo={clock.toVideo}
+          onJump={onJump}
+        />
+      </div>
     </div>
   )
 }

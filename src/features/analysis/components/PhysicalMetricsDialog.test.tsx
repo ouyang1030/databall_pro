@@ -1,384 +1,373 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { mockAnalysis, mockAnnotation, mockProject } from '@/test/mocks'
+import {
+  NO_FILTER,
+  type TimelineFilter,
+} from '@/features/timeline/utils/timelineFilter'
+import { commands } from '@/lib/tauri-bindings'
+import type { PlayerPhysicalMetrics, TeamSide } from '@/lib/bindings'
+import { useAnnotationStore } from '@/shared/stores/annotationStore'
+import { usePlaybackStore } from '@/shared/stores/playbackStore'
+import { useProjectStore } from '@/shared/stores/projectStore'
+import { useTrackingStore } from '@/shared/stores/trackingStore'
+import { useUIStore } from '@/shared/stores/uiStore'
 import { PhysicalMetricsDialog } from './PhysicalMetricsDialog'
-import { vi, describe, it, expect, beforeEach } from 'vitest'
-import { mockProject } from '@/test/mocks'
-import type {
-  PlayerPhysicalMetrics,
-  TeamDistanceTimeSeries,
-} from '@/lib/bindings'
 
-const mockMetrics: PlayerPhysicalMetrics[] = [
-  {
-    playerId: 'Player1',
-    teamId: 'Home',
-    side: 'home',
-    totalDistanceKm: 10.5,
-    walkDistanceKm: 4.0,
-    jogDistanceKm: 3.5,
-    runDistanceKm: 1.8,
-    hsrDistanceKm: 0.9,
-    sprintDistanceKm: 0.3,
-    maxSpeed: 8.5,
-    avgSpeed: 4.2,
-  },
-  {
-    playerId: 'Player2',
-    teamId: 'Away',
-    side: 'away',
-    totalDistanceKm: 9.8,
-    walkDistanceKm: 3.8,
-    jogDistanceKm: 3.2,
-    runDistanceKm: 1.6,
-    hsrDistanceKm: 0.7,
-    sprintDistanceKm: 0.5,
-    maxSpeed: 7.8,
-    avgSpeed: 3.9,
-  },
-]
+vi.mock('@/lib/tauri-bindings', () => import('@/lib/bindings'))
+// jsdom lays nothing out for a chart to fill.
+vi.mock('recharts', () => {
+  const Nothing = () => null
+  const chart = (name: string) =>
+    function Chart({ children }: { children: React.ReactNode }) {
+      return <div data-testid={name}>{children}</div>
+    }
+  return {
+    ResponsiveContainer: chart('container'),
+    BarChart: chart('bar-chart'),
+    LineChart: chart('line-chart'),
+    Bar: ({ name }: { name: string }) => <p>{name}</p>,
+    Line: ({ name }: { name: string }) => <p>{name}</p>,
+    XAxis: Nothing,
+    YAxis: Nothing,
+    CartesianGrid: Nothing,
+    Tooltip: Nothing,
+    Legend: Nothing,
+  }
+})
 
-const mockTimeline: TeamDistanceTimeSeries[] = [
-  { teamId: 'Home', side: 'home', minute: 0, distanceKm: 0.1 },
-  { teamId: 'Away', side: 'away', minute: 0, distanceKm: 0.08 },
-  { teamId: 'Home', side: 'home', minute: 1, distanceKm: 0.12 },
-  { teamId: 'Away', side: 'away', minute: 1, distanceKm: 0.11 },
-]
+const players = [
+  { playerId: '1', teamId: '20', side: 'home', name: 'Ana', jersey: 10 },
+  { playerId: '2', teamId: '10', side: 'away', name: 'Eve', jersey: 9 },
+] as const
 
-// Mock i18n
-vi.mock('react-i18next', () => ({
-  useTranslation: () => ({
-    i18n: { resolvedLanguage: 'en' },
-    t: (key: string, options?: { column?: string }) => {
-      const map: Record<string, string> = {
-        'analysis.metrics.title': 'Physical Metrics',
-        'analysis.metrics.noData':
-          'Import tracking data to compute physical metrics.',
-        'analysis.metrics.team': 'Team',
-        'analysis.metrics.allPlayers': 'All Players',
-        'analysis.metrics.cumulativeDistance': 'Cumulative Distance',
-        'analysis.metrics.distanceByZone': 'Distance by Speed Zone',
-        'analysis.metrics.timeMin': 'Time (min)',
-        'analysis.metrics.distanceKm': 'Distance (km)',
-        'analysis.metrics.noMatch': 'No matching players',
-        'analysis.metrics.table.player': 'Player',
-        'analysis.metrics.table.team': 'Team',
-        'analysis.metrics.table.total': 'Total',
-        'analysis.metrics.table.walk': 'Walk',
-        'analysis.metrics.table.jog': 'Jog',
-        'analysis.metrics.table.run': 'Run',
-        'analysis.metrics.table.hsr': 'HSR',
-        'analysis.metrics.table.sprint': 'Sprint',
-        'analysis.metrics.table.maxSpd': 'Max Speed',
-        'analysis.metrics.table.avgSpd': 'Avg Speed',
-        'analysis.metrics.sortBy': 'Sort by {{column}}',
-        'analysis.metrics.zones.title': 'Speed zone definitions',
-        'analysis.metrics.zones.walk': 'Walk: 0–7 km/h',
-        'analysis.metrics.zones.jog': 'Jog: 7–14 km/h',
-        'analysis.metrics.zones.run': 'Run: 14–20 km/h',
-        'analysis.metrics.zones.hsr': 'HSR: 20–25 km/h',
-        'analysis.metrics.zones.sprint': 'Sprint: above 25 km/h',
-      }
-      return (map[key] || key).replace(
-        '{{column}}',
-        options?.column ?? '{{column}}'
-      )
+const row = (
+  player: Pick<PlayerPhysicalMetrics, 'playerId' | 'teamId' | 'side'>,
+  totalDistanceKm: number,
+  more: Partial<PlayerPhysicalMetrics> = {}
+): PlayerPhysicalMetrics => ({
+  playerId: player.playerId,
+  teamId: player.teamId,
+  side: player.side,
+  totalDistanceKm,
+  walkDistanceKm: 4,
+  jogDistanceKm: 3,
+  runDistanceKm: 2,
+  hsrDistanceKm: 0.9,
+  sprintDistanceKm: 0.3,
+  maxSpeed: 8.6,
+  avgSpeed: 2,
+  ...more,
+})
+
+const setFilter = (filter: Partial<TimelineFilter>) =>
+  act(() =>
+    useUIStore
+      .getState()
+      .setTimelineFilter(mockProject.id, { ...NO_FILTER, ...filter })
+  )
+const open = (onOpenChange = vi.fn()) => {
+  render(<PhysicalMetricsDialog open onOpenChange={onOpenChange} />)
+  return userEvent.setup()
+}
+/** The table row by row, without its header. */
+const table = () =>
+  within(screen.getByRole('table'))
+    .getAllByRole('row')
+    .slice(2)
+    .map(line => [...line.children].map(cell => cell.textContent))
+const names = () => table().map(([name]) => name)
+
+beforeEach(() => {
+  useProjectStore.setState({ currentProject: mockProject })
+  usePlaybackStore.setState({ frameIndex: { fps: 25, count: 0, ptsMs: [] } })
+  useTrackingStore.setState({
+    hasData: true,
+    syncOffset: 1,
+    driftRate: 2,
+    trackedPlayers: [...players],
+    providerAnalysis: {
+      ...mockAnalysis,
+      teams: [
+        { teamId: '20', side: 'Home', name: 'Reds' },
+        { teamId: '10', side: 'Away', name: 'Blues' },
+      ],
+      players: [...players],
+      periodStarts: [
+        [1, 0],
+        [2, 3600],
+      ],
+      periodEnds: [2700, 6300],
     },
-  }),
-}))
-
-const mockComputePhysicalMetrics = vi
-  .fn()
-  .mockResolvedValue({ status: 'ok', data: mockMetrics })
-
-const mockComputeTeamDistanceTimeline = vi
-  .fn()
-  .mockResolvedValue({ status: 'ok', data: mockTimeline })
-
-vi.mock('@/shared/stores/projectStore', () => ({
-  useProjectStore: vi.fn(selector => selector({ currentProject: mockProject })),
-}))
-
-vi.mock('@/shared/stores/trackingStore', () => ({
-  useTrackingStore: vi.fn(selector =>
-    selector({ hasData: true, syncOffset: 0, driftRate: 1.0 })
-  ),
-}))
-
-vi.mock('@/shared/stores/annotationStore', () => ({
-  useAnnotationStore: vi.fn(selector => selector({ annotations: [] })),
-}))
-
-vi.mock('@/shared/stores/codeWindowStore', () => ({
-  useCodeWindowStore: vi.fn(selector => selector({ layout: null })),
-}))
-
-vi.mock('@/shared/stores/playbackStore', () => ({
-  usePlaybackStore: vi.fn(selector => selector({ fps: 25 })),
-}))
-
-const stableComputeTimeRanges = () => null
-const stableResetFilters = () => {}
-vi.mock('../hooks/useAnnotationTimeFilter', () => ({
-  useAnnotationTimeFilter: () => ({
-    categoryFilter: 'all',
-    subcategoryFilter: 'all',
-    labelFilter: 'all',
-    setCategoryFilter: vi.fn(),
-    setSubcategoryFilter: vi.fn(),
-    setLabelFilter: vi.fn(),
-    categories: [],
-    subcategories: [],
-    labels: [],
-    computeTimeRanges: stableComputeTimeRanges,
-    resetFilters: stableResetFilters,
-  }),
-}))
-
-vi.mock('@/lib/tauri-bindings', () => ({
-  commands: {
-    computePhysicalMetrics: (...args: unknown[]) =>
-      mockComputePhysicalMetrics(...args),
-    computeTeamDistanceTimeline: (...args: unknown[]) =>
-      mockComputeTeamDistanceTimeline(...args),
-  },
-}))
-
-// Mock recharts to avoid canvas issues in JSDOM
-vi.mock('recharts', () => ({
-  ResponsiveContainer: ({ children }: { children: React.ReactNode }) => (
-    <div data-testid="responsive-container">{children}</div>
-  ),
-  BarChart: ({ children }: { children: React.ReactNode }) => (
-    <div data-testid="bar-chart">{children}</div>
-  ),
-  LineChart: ({ children }: { children: React.ReactNode }) => (
-    <div data-testid="line-chart">{children}</div>
-  ),
-  Bar: () => <div data-testid="bar" />,
-  Line: () => <div data-testid="line" />,
-  XAxis: () => <div />,
-  YAxis: () => <div />,
-  CartesianGrid: () => <div />,
-  Tooltip: () => <div />,
-  Legend: () => <div />,
-  ReferenceLine: () => <div data-testid="reference-line" />,
-  Cell: () => <div />,
-}))
-
-describe('PhysicalMetricsDialog', () => {
-  beforeEach(() => {
-    mockComputePhysicalMetrics.mockClear()
-    mockComputeTeamDistanceTimeline.mockClear()
   })
-
-  it('renders title when open', async () => {
-    // Wrap render in act so the dialog's mount-time async fetch effect can
-    // resolve before the test ends — otherwise its trailing setState fires
-    // outside act and produces noise in stderr.
-    await act(async () => {
-      render(<PhysicalMetricsDialog open={true} onOpenChange={vi.fn()} />)
-    })
-    expect(screen.getByText('Physical Metrics')).toBeInTheDocument()
+  vi.spyOn(commands, 'computePhysicalMetrics').mockResolvedValue({
+    status: 'ok',
+    data: [row(players[0], 9.8), row(players[1], 10.5, { maxSpeed: 7 })],
   })
+  vi.spyOn(commands, 'computeTeamDistanceTimeline').mockResolvedValue({
+    status: 'ok',
+    data: [{ teamId: '20', side: 'home', minute: 0, distanceKm: 1 }],
+  })
+})
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+  useUIStore.setState({ timelineFilters: {} })
+  useProjectStore.setState(useProjectStore.getInitialState())
+  useTrackingStore.setState(useTrackingStore.getInitialState())
+  useAnnotationStore.setState(useAnnotationStore.getInitialState())
+  usePlaybackStore.setState(usePlaybackStore.getInitialState())
+})
 
-  it('shows empty state when no tracking data', async () => {
-    // Override the mock for this test
-    const { useTrackingStore } = await import('@/shared/stores/trackingStore')
-    vi.mocked(useTrackingStore).mockImplementation((selector: any) =>
-      selector({ hasData: false, syncOffset: 0, driftRate: 1.0 })
-    )
-
-    render(<PhysicalMetricsDialog open={true} onOpenChange={vi.fn()} />)
+describe('the table of all players', () => {
+  it('says what to do without tracking data', () => {
+    useTrackingStore.setState({ hasData: false })
+    open()
     expect(
       screen.getByText('Import tracking data to compute physical metrics.')
     ).toBeInTheDocument()
-
-    // Restore
-    vi.mocked(useTrackingStore).mockImplementation((selector: any) =>
-      selector({ hasData: true, syncOffset: 0, driftRate: 1.0 })
-    )
+    expect(commands.computePhysicalMetrics).not.toHaveBeenCalled()
   })
 
-  it('calls both compute commands on open', async () => {
-    render(<PhysicalMetricsDialog open={true} onOpenChange={vi.fn()} />)
-    await waitFor(() => {
-      expect(mockComputePhysicalMetrics).toHaveBeenCalledWith(
-        mockProject.id,
-        null
+  it('starts with the longest total distance, speeds in km/h', async () => {
+    open()
+    await screen.findByRole('table')
+    expect(table()).toEqual([
+      [
+        'Eve',
+        'Blues',
+        ...['10.50', '4.00', '3.00', '2.00', '0.90', '0.30'],
+        ...['25.2', '7.2'],
+      ],
+      [
+        'Ana',
+        'Reds',
+        ...['9.80', '4.00', '3.00', '2.00', '0.90', '0.30'],
+        ...['31.0', '7.2'],
+      ],
+    ])
+    expect(commands.computePhysicalMetrics).toHaveBeenCalledWith(
+      mockProject.id,
+      null
+    )
+    const header = screen.getAllByRole('columnheader')
+    for (const zone of ['0–7', '7–14', '14–20', '20–25', '>25'])
+      expect(header.some(of => of.textContent?.includes(`${zone} km/h`))).toBe(
+        true
       )
-      expect(mockComputeTeamDistanceTimeline).toHaveBeenCalledWith(
-        mockProject.id
-      )
-    })
   })
 
-  it('renders summary table with player metrics', async () => {
-    render(<PhysicalMetricsDialog open={true} onOpenChange={vi.fn()} />)
-    await waitFor(
-      () => {
-        expect(screen.getByText('Player1')).toBeInTheDocument()
-        expect(screen.getByText('Player2')).toBeInTheDocument()
-      },
-      { timeout: 3000 }
-    )
-
-    // Check metric values (toFixed(2))
-    expect(screen.getByText('10.50')).toBeInTheDocument()
-    expect(screen.getByText('9.80')).toBeInTheDocument()
-  })
-
-  it('sorts a numeric column ascending and then descending', async () => {
-    const user = userEvent.setup()
-    render(<PhysicalMetricsDialog open={true} onOpenChange={vi.fn()} />)
-
-    await screen.findByText('Player1')
-    const table = screen.getByRole('table')
-    const totalSortButton = screen.getByRole('button', {
-      name: 'Sort by Total',
-    })
-
-    await user.click(totalSortButton)
-    let dataRows = within(table).getAllByRole('row').slice(1)
-    expect(within(dataRows[0]!).getByText('Player2')).toBeInTheDocument()
-    expect(totalSortButton.closest('th')).toHaveAttribute(
-      'aria-sort',
-      'ascending'
-    )
-
-    await user.click(totalSortButton)
-    dataRows = within(table).getAllByRole('row').slice(1)
-    expect(within(dataRows[0]!).getByText('Player1')).toBeInTheDocument()
-    expect(totalSortButton.closest('th')).toHaveAttribute(
+  it('sorts by a column and back', async () => {
+    const user = open()
+    await screen.findByRole('table')
+    const column = (name: string) => screen.getByTitle(`Sort by ${name}`)
+    const total = column('Total')
+    expect(total.closest('th')).toHaveAttribute('aria-sort', 'descending')
+    await user.click(total)
+    expect(names()).toEqual(['Ana', 'Eve'])
+    expect(total.closest('th')).toHaveAttribute('aria-sort', 'ascending')
+    // Another number starts with the most of it.
+    await user.click(column('Sprint'))
+    expect(column('Sprint').closest('th')).toHaveAttribute(
       'aria-sort',
       'descending'
     )
+    await user.click(column('Team'))
+    expect(names()).toEqual(['Eve', 'Ana'])
+    expect(total.closest('th')).toHaveAttribute('aria-sort', 'none')
+    await user.click(column('Player'))
+    expect(names()).toEqual(['Ana', 'Eve'])
   })
 
-  it('activates a newly selected text column in ascending order', async () => {
-    const user = userEvent.setup()
-    render(<PhysicalMetricsDialog open={true} onOpenChange={vi.fn()} />)
-
-    await screen.findByText('Player1')
-    const table = screen.getByRole('table')
-    const teamSortButton = screen.getByRole('button', {
-      name: 'Sort by Team',
+  it('leaves out the team once one is chosen, and players of no team', async () => {
+    vi.mocked(commands.computePhysicalMetrics).mockResolvedValue({
+      status: 'ok',
+      data: [
+        row(players[0], 1),
+        row({ playerId: '3', teamId: 'x', side: null }, 2),
+      ],
     })
-    const playerSortButton = screen.getByRole('button', {
-      name: 'Sort by Player',
-    })
+    open()
+    await screen.findByRole('table')
+    expect(names()).toEqual(['3', 'Ana'])
+    setFilter({ team: 'home' })
+    expect(names()).toEqual(['Ana'])
+    expect(screen.queryByRole('columnheader', { name: /Team/ })).toBeNull()
+    setFilter({ team: 'away' })
+    expect(screen.getByText('No data matches the filter.')).toBeInTheDocument()
+  })
 
-    await user.click(teamSortButton)
-    let dataRows = within(table).getAllByRole('row').slice(1)
-    expect(within(dataRows[0]!).getByText('Player2')).toBeInTheDocument()
-
-    await user.click(playerSortButton)
-
-    dataRows = within(table).getAllByRole('row').slice(1)
-    expect(within(dataRows[0]!).getByText('Player1')).toBeInTheDocument()
-    expect(playerSortButton.closest('th')).toHaveAttribute(
-      'aria-sort',
-      'ascending'
+  it('drops an answer from before the last opening', async () => {
+    let answer!: (value: {
+      status: 'ok'
+      data: PlayerPhysicalMetrics[]
+    }) => void
+    vi.mocked(commands.computePhysicalMetrics).mockImplementationOnce(
+      () => new Promise(resolve => (answer = resolve))
     )
-    expect(teamSortButton.closest('th')).toHaveAttribute('aria-sort', 'none')
+    const dialog = (isOpen: boolean) => (
+      <PhysicalMetricsDialog open={isOpen} onOpenChange={vi.fn()} />
+    )
+    const { rerender } = render(dialog(true))
+    rerender(dialog(false))
+    rerender(dialog(true))
+    await screen.findByRole('table')
+    await act(async () => answer({ status: 'ok', data: [row(players[0], 99)] }))
+    expect(names()).toEqual(['Eve', 'Ana'])
   })
 
-  it('renders explanations for all five speed zones', async () => {
-    render(<PhysicalMetricsDialog open={true} onOpenChange={vi.fn()} />)
-
-    await screen.findByText('Player1')
-    const definitions = screen.getByLabelText('Speed zone definitions')
-
-    expect(within(definitions).getByText('Walk: 0–7 km/h')).toBeInTheDocument()
-    expect(within(definitions).getByText('Jog: 7–14 km/h')).toBeInTheDocument()
-    expect(within(definitions).getByText('Run: 14–20 km/h')).toBeInTheDocument()
-    expect(within(definitions).getByText('HSR: 20–25 km/h')).toBeInTheDocument()
-    expect(
-      within(definitions).getByText('Sprint: above 25 km/h')
-    ).toBeInTheDocument()
-  })
-
-  it('renders line chart for all players view', async () => {
-    render(<PhysicalMetricsDialog open={true} onOpenChange={vi.fn()} />)
-    await waitFor(
-      () => {
-        expect(screen.getByTestId('line-chart')).toBeInTheDocument()
-      },
-      { timeout: 3000 }
+  it('gives each team the merged time of its own annotations', async () => {
+    const phase = (
+      team: TeamSide,
+      subcategory: string,
+      startFrame: number,
+      endFrame: number
+    ) => ({
+      ...mockAnnotation,
+      id: `${team}${startFrame}`,
+      coderId: 'FIFA',
+      schemeVersion: 'FIFA-phase-v2',
+      team,
+      label: '',
+      category: 'In Possession',
+      subcategory,
+      startFrame,
+      endFrame,
+    })
+    useAnnotationStore.setState({
+      annotations: [
+        phase('home', 'BUILD UP', 25, 75),
+        phase('home', 'PROGRESSION', 50, 100),
+        phase('away', 'BUILD UP', 125, 150),
+        { ...phase('away', 'BUILD UP', 25, 75), projectId: 'other' },
+      ],
+    })
+    vi.mocked(commands.computePhysicalMetrics).mockImplementation(
+      async (_, ranges) => ({
+        status: 'ok',
+        data: [
+          row(players[0], ranges?.[0]?.[0] === 3000 ? 1 : 99),
+          row(players[1], ranges?.[0]?.[0] === 11000 ? 2 : 99),
+        ],
+      })
+    )
+    const user = open()
+    setFilter({ codes: [{ source: 'phase', path: ['In Possession'] }] })
+    await screen.findByRole('table')
+    // Until asked for, the annotations limit nothing and say so.
+    expect(screen.getByTitle(/Does not affect/)).toHaveTextContent(
+      'In Possession'
+    )
+    await user.click(
+      screen.getByRole('checkbox', { name: 'Matching annotations only' })
+    )
+    await screen.findByText('1.00')
+    expect(table().map(cells => cells[2])).toEqual(['2.00', '1.00'])
+    expect(commands.computePhysicalMetrics).toHaveBeenCalledWith(
+      mockProject.id,
+      [[3000, 9000]]
+    )
+    expect(commands.computePhysicalMetrics).toHaveBeenCalledWith(
+      mockProject.id,
+      [[11000, 13000]]
     )
   })
 })
 
-describe('Metric result ownership', () => {
-  beforeEach(() => {
-    mockComputePhysicalMetrics
-      .mockReset()
-      .mockResolvedValue({ status: 'ok', data: mockMetrics })
-    mockComputeTeamDistanceTimeline
-      .mockReset()
-      .mockResolvedValue({ status: 'ok', data: mockTimeline })
+describe('the other pages', () => {
+  it('stacks the zones with their speeds', async () => {
+    const user = open()
+    await screen.findByRole('table')
+    await user.click(screen.getByRole('radio', { name: 'Speed zones' }))
+    expect(screen.getByTestId('bar-chart')).toHaveTextContent(
+      'Walk 0–7 km/h' + 'Jog 7–14 km/h'
+    )
   })
 
-  it('keeps the new result when a request from a previous opening completes last', async () => {
-    let resolveOld!: (value: unknown) => void
-    mockComputePhysicalMetrics.mockImplementationOnce(
-      () =>
-        new Promise(resolve => {
-          resolveOld = resolve
-        })
+  it('loads the cumulative distance when wanted, for both teams and all the match', async () => {
+    const user = open()
+    await screen.findByRole('table')
+    expect(commands.computeTeamDistanceTimeline).not.toHaveBeenCalled()
+    const page = screen.getByRole('radio', { name: 'Cumulative distance' })
+    await user.click(page)
+    expect(await screen.findByTestId('line-chart')).toHaveTextContent(
+      'RedsBlues'
     )
-    const { rerender } = render(
-      <PhysicalMetricsDialog open onOpenChange={vi.fn()} />
+    setFilter({ team: 'home' })
+    expect(screen.queryByTestId('line-chart')).toBeNull()
+    // The page shown can be left, not come back to.
+    await user.click(screen.getByRole('radio', { name: 'Players' }))
+    expect(screen.getByRole('radio', { name: 'Speed zones' })).toBeEnabled()
+    expect(page).toBeDisabled()
+    expect(page).toHaveAccessibleDescription(
+      'Only for both teams and the full match'
     )
-    await waitFor(() =>
-      expect(mockComputePhysicalMetrics).toHaveBeenCalledTimes(1)
-    )
-    rerender(<PhysicalMetricsDialog open={false} onOpenChange={vi.fn()} />)
-    rerender(<PhysicalMetricsDialog open onOpenChange={vi.fn()} />)
-    await screen.findByText('Player1')
-    await act(async () =>
-      resolveOld({
-        status: 'ok',
-        data: [{ ...mockMetrics[0], playerId: 'Stale player' }],
-      })
-    )
-    expect(screen.queryByText('Stale player')).not.toBeInTheDocument()
-    expect(screen.getByText('Player1')).toBeInTheDocument()
+    expect(commands.computeTeamDistanceTimeline).toHaveBeenCalledTimes(1)
   })
 
-  it('reports a timeline error and does not reuse an earlier curve', async () => {
-    const { rerender } = render(
-      <PhysicalMetricsDialog open onOpenChange={vi.fn()} />
-    )
-    await screen.findByTestId('line-chart')
-    rerender(<PhysicalMetricsDialog open={false} onOpenChange={vi.fn()} />)
-    mockComputeTeamDistanceTimeline.mockResolvedValueOnce({
+  it('reports that the cumulative distance failed', async () => {
+    vi.mocked(commands.computeTeamDistanceTimeline).mockResolvedValue({
       status: 'error',
-      error: { message: 'Timeline unavailable' },
+      error: { type: 'Database', message: 'Timeline unavailable' },
     })
-    rerender(<PhysicalMetricsDialog open onOpenChange={vi.fn()} />)
-    await screen.findByText('Timeline unavailable')
-    expect(screen.queryByTestId('line-chart')).not.toBeInTheDocument()
+    const user = open()
+    await user.click(screen.getByRole('radio', { name: 'Cumulative distance' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Timeline unavailable'
+    )
+  })
+})
+
+describe('one player', () => {
+  const analyze = () =>
+    vi.spyOn(commands, 'analyzePlayer').mockResolvedValue({
+      status: 'error',
+      error: { type: 'Database', message: 'none' },
+    })
+
+  it('comes from the table and leads back to it as it was', async () => {
+    analyze()
+    const user = open()
+    await screen.findByRole('table')
+    await user.click(screen.getByTitle('Sort by Total'))
+    const list = screen.getByRole('table').parentElement!
+    list.scrollTop = 40
+    fireEvent.scroll(list)
+    await user.click(screen.getByRole('button', { name: 'Eve' }))
+    await screen.findByRole('alert')
+    expect(screen.queryByRole('table')).toBeNull()
+    await user.click(screen.getByRole('button', { name: /Physical Metrics/ }))
+    expect(names()).toEqual(['Ana', 'Eve'])
+    expect(screen.getByRole('table').parentElement!.scrollTop).toBe(40)
   })
 
-  it('does not include unknown players in the away filter', async () => {
-    const user = userEvent.setup()
-    mockComputePhysicalMetrics.mockResolvedValue({
-      status: 'ok',
-      data: [
-        mockMetrics[0],
-        { ...mockMetrics[1], side: null, teamId: 'Unassigned' },
-      ],
-    })
-    render(<PhysicalMetricsDialog open onOpenChange={vi.fn()} />)
-    await screen.findByText('Player2')
-    expect(screen.getByTitle('Unassigned')).toHaveStyle({
-      background: '#71717A',
-    })
-    await user.click(screen.getAllByRole('combobox')[0]!)
-    await user.click(
-      screen.getByRole('option', { name: 'analysis.heatmap.awayPlayer' })
+  it('offers the filter’s team, and the player shown', async () => {
+    const analyzed = analyze()
+    const user = open()
+    await user.click(await screen.findByRole('button', { name: 'Ana' }))
+    const picker = screen.getByRole('combobox', { name: 'Player' })
+    const choices = () =>
+      [...picker.querySelectorAll('option')].map(of => of.textContent)
+    expect(choices()).toEqual(['Ana', 'Eve'])
+    await user.selectOptions(picker, 'Eve')
+    await vi.waitFor(() =>
+      expect(analyzed.mock.calls.at(-1)?.[1].playerId).toBe('2')
     )
-    expect(screen.queryByText('Player2')).not.toBeInTheDocument()
-    expect(screen.getByText('No matching players')).toBeInTheDocument()
+    setFilter({ team: 'away' })
+    expect(choices()).toEqual(['Eve'])
+    setFilter({ team: 'home' })
+    expect(choices()).toEqual(['Ana', 'Eve'])
+    expect(picker).toHaveValue('2')
+    // A dataset without this player leaves the summary, not an empty view.
+    act(() => useTrackingStore.setState({ trackedPlayers: [] }))
+    expect(screen.queryByRole('combobox', { name: 'Player' })).toBeNull()
   })
 })

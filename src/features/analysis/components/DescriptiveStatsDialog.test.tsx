@@ -81,6 +81,20 @@ async function choose(label: string, name: string) {
   await user.click(screen.getByRole('combobox', { name: label }))
   await user.click(screen.getByRole('option', { name }))
 }
+/** Chooses a level of the distribution, in the menu that names them all. */
+async function level(n: number, name: string) {
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('button', { name: /^Grouping/ }))
+  await choose(`Level ${n}`, name)
+  await user.keyboard('{Escape}')
+}
+const grouping = () =>
+  screen.getByRole('button', { name: /^Grouping/ }).textContent
+/** What the shown layer holds, above its parts. */
+const all = () => screen.getByRole('button', { name: /^All \d/ })
+const page = (name: string) =>
+  userEvent.setup().click(screen.getByRole('radio', { name }))
+
 describe('Descriptive Statistics', () => {
   it('uses only project data and adjusts the hierarchy to actual fields', async () => {
     useAnnotationStore.setState({
@@ -103,8 +117,8 @@ describe('Descriptive Statistics', () => {
     expect(
       screen.getByRole('combobox', { name: 'Data source' })
     ).toHaveTextContent('FIFA phases')
-    await choose('Level 3', 'Qualifiers · Pressure')
-    await choose('Metric', 'Duration (Time)')
+    await level(3, 'Qualifiers: Pressure')
+    await page('Duration')
     expect(
       screen.getByLabelText('In Possession / BUILD UP / Low')
     ).toBeInTheDocument()
@@ -114,41 +128,35 @@ describe('Descriptive Statistics', () => {
       screen.getByRole('group', { name: 'Timeline annotations' })
     ).toHaveTextContent('FIFA phases')
     expect(
-      screen.getByRole('group', { name: 'Bundle data' })
+      screen.getByRole('group', { name: 'Provider data' })
     ).toHaveTextContent('Event data')
     await user.click(screen.getByRole('option', { name: 'Event data' }))
-    expect(screen.queryByRole('combobox', { name: 'Metric' })).toBeNull()
-    await choose('Level 1', 'Team')
+    // An event has no length.
+    expect(screen.queryByRole('radio', { name: 'Duration' })).toBeNull()
+    await level(1, 'Team')
     expect(screen.getByLabelText('Reds')).toHaveAttribute('fill', '#EF4444')
     expect(screen.getByLabelText('Blues')).toHaveAttribute('fill', '#3B82F6')
-    await choose('Level 1', 'Event type')
+    await level(1, 'Event type')
     await user.click(screen.getByRole('button', { name: 'Change filter' }))
     await user.selectOptions(
       screen.getByRole('combobox', { name: 'Team' }),
       'Home (Reds)'
     )
     await user.keyboard('{Escape}')
-    expect(screen.getByText('Records · 3')).toBeInTheDocument()
-    await choose('Level 1', 'Player')
-    expect(screen.getByRole('combobox', { name: 'Level 2' })).toHaveTextContent(
-      'Event type'
-    )
-    await choose('Level 3', 'None')
-    await user.click(screen.getByRole('tab', { name: 'Transition Sankey' }))
-    await user.click(screen.getByRole('tab', { name: 'Sunburst Chart' }))
-    expect(screen.getByRole('combobox', { name: 'Level 1' })).toHaveTextContent(
-      'Player'
-    )
-    expect(screen.getByRole('combobox', { name: 'Level 3' })).toHaveTextContent(
-      'None'
-    )
+    expect(all()).toHaveTextContent('All 3')
+    await level(1, 'Player')
+    expect(grouping()).toMatch(/Player › Event type › Outcome$/)
+    await level(3, 'None')
+    await page('Transitions')
+    await page('Distribution')
+    expect(grouping()).toMatch(/Player › Event type$/)
     expect(screen.getByLabelText('Ana / pass')).toBeInTheDocument()
-    await user.click(screen.getByRole('tab', { name: 'Transition Sankey' }))
+    await page('Transitions')
     await choose('Data source', 'FIFA phases')
     expect(
       screen.getByRole('combobox', { name: 'Transition dimension' })
     ).toHaveTextContent('Phases')
-    await user.click(screen.getByRole('tab', { name: 'Sunburst Chart' }))
+    await page('Distribution')
     await user.click(screen.getByLabelText('In Possession / BUILD UP'))
     await user.click(
       await screen.findByRole('button', { name: 'Go to timeline' })
@@ -196,18 +204,18 @@ describe('Descriptive Statistics', () => {
       'Event data',
     ])
     await choose('Data source', 'My annotations')
-    expect(screen.getByText('Records · 3')).toBeInTheDocument()
+    expect(all()).toHaveTextContent('All 3')
     filter({ team: 'home' })
     // Those without a team count for either.
-    expect(screen.getByText('Records · 2')).toBeInTheDocument()
+    expect(all()).toHaveTextContent('All 2')
     expect(screen.queryByRole('combobox', { name: 'Team' })).toBeNull()
     filter({ team: 'home', hasNotes: true })
-    expect(screen.getByText('Records · 1')).toBeInTheDocument()
-    expect(screen.queryByText(/event data uses only/)).toBeNull()
+    expect(all()).toHaveTextContent('All 1')
+    expect(screen.queryByTitle(/Does not affect/)).toBeNull()
     // Events: of the chosen team only, and nothing else of the filter.
     await choose('Data source', 'Event data')
-    expect(screen.getByText('Records · 3')).toBeInTheDocument()
-    expect(screen.getByText(/event data uses only/)).toBeInTheDocument()
+    expect(all()).toHaveTextContent('All 3')
+    expect(screen.getByTitle(/Does not affect/)).toHaveTextContent('With notes')
     filter({ sources: ['event'] })
     expect(await sources()).toEqual(['FIFA events', 'Event data'])
   })
@@ -228,7 +236,8 @@ describe('Descriptive Statistics', () => {
     const user = userEvent.setup()
     render(<DescriptiveStatsDialog open onOpenChange={vi.fn()} />)
     expect(screen.queryByRole('combobox', { name: 'Data source' })).toBeNull()
-    await user.click(screen.getByRole('button', { name: 'Clear all' }))
+    expect(screen.getByText('No data matches the filter.')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /^Remove/ }))
     expect(
       screen.getByRole('combobox', { name: 'Data source' })
     ).toHaveTextContent('FIFA phases')
@@ -289,14 +298,14 @@ describe('Descriptive Statistics', () => {
     })
     const user = userEvent.setup()
     render(<DescriptiveStatsDialog open onOpenChange={vi.fn()} />)
-    await choose('Level 1', 'Outcome')
+    await level(1, 'Outcome')
     await user.click(screen.getByLabelText('Successful / Ana / clearance'))
     const buttons = screen.getAllByRole('button', {
-      name: /Reds · Ana · clearance/,
+      name: /Reds, Ana, clearance/,
     })
     expect(buttons).toHaveLength(2)
     expect(
-      screen.queryByRole('button', { name: /other · clearance/ })
+      screen.queryByRole('button', { name: /other, clearance/ })
     ).toBeNull()
     const video = await screen.findByLabelText<HTMLVideoElement>(
       'Video review',
@@ -341,7 +350,7 @@ describe('Descriptive Statistics', () => {
     })
     const user = userEvent.setup()
     render(<DescriptiveStatsDialog open onOpenChange={vi.fn()} />)
-    await user.click(screen.getByRole('tab', { name: 'Transition Sankey' }))
+    await page('Transitions')
     await user.click(
       await screen.findByLabelText('pass → shot', { selector: 'path' })
     )
@@ -367,7 +376,7 @@ describe('Descriptive Statistics', () => {
     expect(video.currentTime).toBe(12)
     expect(
       screen.getByRole('button', {
-        name: /0:15\s*Reds · Ana · pass → Reds · Ana · shot/,
+        name: /0:15\s*Reds, Ana, pass → Reds, Ana, shot/,
       })
     ).toHaveAttribute('aria-current', 'true')
     video.currentTime = 21
@@ -383,18 +392,61 @@ describe('Descriptive Statistics', () => {
     )
     const user = userEvent.setup()
     render(<DescriptiveStatsDialog open onOpenChange={vi.fn()} />)
-    await user.click(screen.getByRole('tab', { name: 'Transition Sankey' }))
+    await page('Transitions')
     const link = await screen.findByLabelText('pass → shot', {
       selector: 'path',
     })
     await user.click(link)
     expect(
       await screen.findByRole('button', {
-        name: /Reds · Ana · pass → Reds · Ana · shot/,
+        name: /Reds, Ana, pass → Reds, Ana, shot/,
       })
     ).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Go to timeline' }))
     expect(usePlaybackStore.getState().seekTrigger?.frame).toBe(125)
+  })
+  it('gives the count of every level gone into, the last what the shares are of', async () => {
+    const user = userEvent.setup()
+    render(<DescriptiveStatsDialog open onOpenChange={vi.fn()} />)
+    expect(all()).toHaveTextContent('All 4')
+    await user.click(screen.getByRole('button', { name: 'pass 2 50.0%' }))
+    expect(all()).toHaveTextContent('All 4')
+    expect(screen.getByRole('button', { name: 'pass 2' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Ana 2 100.0%' }))
+    await user.click(
+      screen.getByRole('button', { name: 'Successful 2 100.0%' })
+    )
+    // The clips, while the chart stays.
+    expect(
+      screen.getByRole('button', { name: /Reds, Ana, pass$/, current: true })
+    ).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: 'Distribution' })).toBeVisible()
+    await user.click(all())
+    expect(
+      screen.getByRole('button', { name: 'shot 1 25.0%' })
+    ).toBeInTheDocument()
+  })
+  it('lists every transition by its origin, however many are drawn', async () => {
+    const data = useTrackingStore.getState().providerAnalysis!
+    useTrackingStore.setState({
+      providerAnalysis: {
+        ...data,
+        events: Array.from({ length: 14 }, (_, i) => [
+          event(20 * i, 'pass'),
+          event(20 * i + 5, `next ${i}`),
+        ]).flat(),
+      },
+    })
+    render(<DescriptiveStatsDialog open onOpenChange={vi.fn()} />)
+    await page('Transitions')
+    const group = screen.getByRole('group', { name: 'pass' })
+    expect(group).toHaveTextContent('pass 14')
+    const shares = [...group.querySelectorAll('button')].map(of =>
+      Number(/([\d.]+)%/.exec(of.textContent ?? '')?.[1])
+    )
+    expect(shares).toHaveLength(14)
+    // Apart from rounding.
+    expect(Math.abs(shares.reduce((a, b) => a + b) - 100)).toBeLessThan(1)
   })
   it('lists only the groups that hold a source', async () => {
     useTrackingStore.setState({ providerAnalysis: null })
@@ -407,6 +459,6 @@ describe('Descriptive Statistics', () => {
     expect(
       screen.getByRole('group', { name: 'Timeline annotations' })
     ).toHaveTextContent('My annotations')
-    expect(screen.queryByRole('group', { name: 'Bundle data' })).toBeNull()
+    expect(screen.queryByRole('group', { name: 'Provider data' })).toBeNull()
   })
 })

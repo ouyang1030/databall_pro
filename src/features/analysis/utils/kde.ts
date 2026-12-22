@@ -269,3 +269,26 @@ export function computeKDE(
 
   return { grid, max, width: gridW, height: gridH }
 }
+
+/** In-pitch probability per 0.5 m cell. Correct each source's truncated
+ * kernel before convolution, so one second has equal mass on either wing. */
+export function spatialDensity(seconds: number[], bandwidth: number) {
+  const kernel = gaussianKernel1D(bandwidth, 0.5)
+  const total = seconds.reduce((a, b) => a + b, 0)
+  if (!total) return null
+  const retained = (n: number) => {
+    const mass = new Float64Array(n)
+    convolveAxis(new Float64Array(n).fill(1), mass, n, 1, kernel, 'x')
+    return mass
+  }
+  const x = retained(210),
+    y = retained(136)
+  const grid = Float64Array.from(
+    seconds,
+    (s, i) => s / total / (x[i % 210] ?? 1) / (y[Math.floor(i / 210)] ?? 1)
+  )
+  const temp = new Float64Array(grid.length)
+  convolveAxis(grid, temp, 210, 136, kernel, 'x')
+  convolveAxis(temp, grid, 210, 136, kernel, 'y')
+  return grid
+}

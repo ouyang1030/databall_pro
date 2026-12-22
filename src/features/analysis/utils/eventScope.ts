@@ -16,6 +16,7 @@ import {
   type TimelineSource,
 } from '@/features/timeline/utils/timelineFilter'
 import { inTimeRanges, mergedRanges, type TimeRange } from './analysisRanges'
+import type { Moment } from './stats'
 
 /** Whose annotations give an event its context: its own team's, its
  *  opponent's, or anyone's. */
@@ -192,4 +193,26 @@ export function matchClock(
   return minutes >= length
     ? `${base + length}+${minutes - length}:${rest}`
     : `${pad(base + minutes)}:${rest}`
+}
+
+/** An event's place in the video; its preview stays inside its period. */
+export function eventMoment(
+  time: number,
+  period: number,
+  { starts, ends }: Pick<DataClock, 'starts' | 'ends'>,
+  toVideo: ((time: number) => number) | null
+): Pick<Moment, 'start' | 'end' | 'clock' | 'bounds'> {
+  const at = toVideo ? toVideo(time) : NaN
+  const i = starts.findIndex(([id]) => id === period)
+  const from = starts[i]?.[1]
+  const to = ends[i]
+  return {
+    start: at,
+    end: at,
+    clock: matchClock(time, period, starts),
+    bounds:
+      toVideo && from !== undefined && to !== undefined && from < to
+        ? [toVideo(from), toVideo(to)]
+        : undefined,
+  }
 }

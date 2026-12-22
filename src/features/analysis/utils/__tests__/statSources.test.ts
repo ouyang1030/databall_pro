@@ -69,7 +69,7 @@ test('offers only imported dimensions, with each qualifier combination counted o
     '-'
   )
   expect(tree.children).toMatchObject([
-    { name: 'Left · Right', value: 1, children: [{ name: 'PRESS', value: 1 }] },
+    { name: 'Left, Right', value: 1, children: [{ name: 'PRESS', value: 1 }] },
   ])
   // No team names in the dataset: the side's word.
   expect(player!.rows[0]!.fields).toMatchObject({
@@ -79,7 +79,7 @@ test('offers only imported dimensions, with each qualifier combination counted o
     'q:PASS': 'Done',
     'q:UNITS': '2',
   })
-  expect(player!.rows[0]!.caption).toBe('Home · 10 Ana · PASS')
+  expect(player!.rows[0]!.caption).toBe('Home, 10 Ana, PASS')
   expect(event!.dimensions).toEqual(['eventType', 'team'])
   expect(manual!.defaults).toEqual(['category', 'label'])
   expect(manual!.rows).toHaveLength(1)

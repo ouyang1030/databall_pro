@@ -35,7 +35,7 @@ describe('SunburstChart Tag colors', () => {
           colorForPath={path => colors.get(JSON.stringify(path)) ?? '#000000'}
           width={450}
           height={450}
-          metric="frequency"
+          label={node => `${node.value} clips`}
           path={path}
           onSelect={setPath}
         />
@@ -47,8 +47,15 @@ describe('SunburstChart Tag colors', () => {
         path.getAttribute('fill')
       )
 
+    const centre = () => container.querySelector('svg text')?.textContent
+
     expect(fills()).toEqual(['#111111', '#222222', '#333333'])
+    expect(centre()).toBe('All1 clips')
     fireEvent.click(container.querySelector('svg path')!)
     expect(fills()).toEqual(['#222222', '#333333'])
+    // The centre names the layer and leads back.
+    expect(centre()).toBe('Attack1 clips')
+    fireEvent.click(container.querySelector('svg circle')!)
+    expect(fills()).toEqual(['#111111', '#222222', '#333333'])
   })
 })

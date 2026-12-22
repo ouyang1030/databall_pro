@@ -66,6 +66,7 @@ commands.allow = [
   "load_tracked_goalkeepers",
   "log_tracking_diagnostics",
   "load_active_provider_analysis_data",
+  "analyze_player",
   "compute_physical_metrics",
   "compute_team_distance_timeline",
   "compute_tracking_qc",

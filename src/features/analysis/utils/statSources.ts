@@ -173,7 +173,7 @@ export function statSources({
       set.add(q.text)
       values.set(key, set)
     }
-    for (const [key, set] of values) fields[key] = [...set].sort().join(' · ')
+    for (const [key, set] of values) fields[key] = [...set].sort().join(', ')
     const start = presentationTimeOfFrame(index, a.startFrame)
     const end = presentationTimeOfFrame(index, a.endFrame ?? a.startFrame)
     groups[kind].push({
@@ -186,7 +186,7 @@ export function statSources({
       caption: [fields.team, a.label || a.subcategory || a.category]
         .concat(fields.action ?? [])
         .filter(Boolean)
-        .join(' · '),
+        .join(', '),
       ...matchTime(start * driftRate + syncOffset),
       fields,
     })
@@ -211,7 +211,7 @@ export function statSources({
       fields,
       caption: [fields.team, fields.player, e.eventType]
         .filter(Boolean)
-        .join(' · '),
+        .join(', '),
     })
   }
   return (Object.keys(groups) as SourceKind[])

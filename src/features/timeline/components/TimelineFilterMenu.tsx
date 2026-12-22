@@ -52,6 +52,7 @@ interface TimelineFilterMenuProps {
   options: FilterOptions
   /** In a dialog the control has its name, and goes to no frame. */
   inDialog?: boolean
+  defaultOpen?: boolean
   onChange: (filter: TimelineFilter) => void
 }
 
@@ -85,13 +86,14 @@ export function TimelineFilterMenu({
   filter,
   options,
   inDialog = false,
+  defaultOpen = false,
   onChange,
 }: TimelineFilterMenuProps) {
   const { codes, qualifiers, shown, total } = options
   const { t } = useTranslation()
   const isVideoLoaded = usePlaybackStore(state => state.isVideoLoaded)
   const totalFrames = usePlaybackStore(state => state.totalFrames)
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(defaultOpen)
   const [query, setQuery] = useState('')
   // Codes start closed, so that a long scheme leaves the qualifiers in sight.
   const [expanded, setExpanded] = useState<string[]>([])
@@ -210,7 +212,7 @@ export function TimelineFilterMenu({
                 )}
                 aria-label={
                   active
-                    ? `${label} · ${t('timeline.filter.count', { count })}`
+                    ? `${label}, ${t('timeline.filter.count', { count })}`
                     : label
                 }
                 aria-pressed={active}
@@ -362,7 +364,7 @@ export function TimelineFilterMenu({
               return (
                 <CommandGroup
                   key={JSON.stringify(group)}
-                  heading={`${t('qualifiers.title')} · ${groupName}`}
+                  heading={`${t('qualifiers.title')}: ${groupName}`}
                 >
                   {[...texts, null].map(text => {
                     const choice = { group, text }

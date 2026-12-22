@@ -1,4 +1,5 @@
 import {
+  ChevronDown,
   Share,
   FileJson,
   Video,
@@ -42,20 +43,12 @@ interface SettingsMenuProps {
   align: MenuAlign
   onProjectSettings: () => void
   onReliability: () => void
-  onDescriptiveStats: () => void
-  onEventDistribution: () => void
-  onPhysicalMetrics: () => void
-  onHeatmap: () => void
 }
 
 function SettingsMenu({
   align,
   onProjectSettings,
   onReliability,
-  onDescriptiveStats,
-  onEventDistribution,
-  onPhysicalMetrics,
-  onHeatmap,
 }: SettingsMenuProps) {
   const { t } = useTranslation()
   return (
@@ -65,6 +58,7 @@ function SettingsMenu({
           variant="ghost"
           size="icon"
           className="h-8 w-8 text-muted-foreground hover:text-foreground"
+          title={t('header.settingsTools')}
         >
           <Settings className="h-4 w-4" />
         </Button>
@@ -93,46 +87,71 @@ function SettingsMenu({
           </span>
           <span>{t('header.reliabilityAnalysis')}</span>
         </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
 
-        <DropdownMenuItem
-          onClick={onDescriptiveStats}
-          className="focus:bg-panel-hover focus:text-foreground cursor-pointer"
-        >
-          <PieChart className="mr-2 h-4 w-4" />
-          <span>
-            {t('header.descriptiveStats', {
-              defaultValue: 'Descriptive Stats',
-            })}
-          </span>
-        </DropdownMenuItem>
+interface AnalysisMenuProps {
+  align: MenuAlign
+  onDescriptiveStats: () => void
+  onEventDistribution: () => void
+  onPhysicalMetrics: () => void
+  onHeatmap: () => void
+}
 
-        <DropdownMenuItem
-          onClick={onEventDistribution}
-          className="focus:bg-panel-hover focus:text-foreground cursor-pointer"
+function AnalysisMenu({
+  align,
+  onDescriptiveStats,
+  onEventDistribution,
+  onPhysicalMetrics,
+  onHeatmap,
+}: AnalysisMenuProps) {
+  const { t } = useTranslation()
+  const tools = [
+    {
+      Icon: PieChart,
+      name: t('analysis.descriptiveStats.title'),
+      open: onDescriptiveStats,
+    },
+    {
+      Icon: Target,
+      name: t('analysis.eventDistribution.title'),
+      open: onEventDistribution,
+    },
+    {
+      Icon: Activity,
+      name: t('analysis.metrics.title'),
+      open: onPhysicalMetrics,
+    },
+    { Icon: Flame, name: t('analysis.heatmap.title'), open: onHeatmap },
+  ]
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-8 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
         >
-          <Target className="mr-2 h-4 w-4" />
-          <span>
-            {t('header.eventDistribution', {
-              defaultValue: 'Event Explorer',
-            })}
-          </span>
-        </DropdownMenuItem>
-
-        <DropdownMenuItem
-          onClick={onPhysicalMetrics}
-          className="focus:bg-panel-hover focus:text-foreground cursor-pointer"
-        >
-          <Activity className="mr-2 h-4 w-4" />
-          <span>{t('header.physicalMetrics')}</span>
-        </DropdownMenuItem>
-
-        <DropdownMenuItem
-          onClick={onHeatmap}
-          className="focus:bg-panel-hover focus:text-foreground cursor-pointer"
-        >
-          <Flame className="mr-2 h-4 w-4" />
-          <span>{t('header.playerHeatmap')}</span>
-        </DropdownMenuItem>
+          {t('header.analysis')}
+          <ChevronDown className="size-3" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align={align}
+        className="w-52 bg-panel border-border text-foreground"
+      >
+        {tools.map(({ Icon, name, open }) => (
+          <DropdownMenuItem
+            key={name}
+            onClick={open}
+            className="focus:bg-panel-hover focus:text-foreground cursor-pointer"
+          >
+            <Icon className="me-2 h-4 w-4" />
+            <span>{name}</span>
+          </DropdownMenuItem>
+        ))}
       </DropdownMenuContent>
     </DropdownMenu>
   )
@@ -204,6 +223,12 @@ export function AppHeader() {
       align={menuAlign}
       onProjectSettings={() => setProjectSettingsOpen(true)}
       onReliability={() => setReliabilityOpen(true)}
+    />
+  )
+
+  const analysisMenu = (
+    <AnalysisMenu
+      align={menuAlign}
       onDescriptiveStats={() => setDescriptiveStatsOpen(true)}
       onEventDistribution={() => setEventDistributionOpen(true)}
       onPhysicalMetrics={() => setPhysicalMetricsOpen(true)}
@@ -232,9 +257,10 @@ export function AppHeader() {
             click events for the native traffic light buttons. */}
         {platform === 'macos' && <div className="w-[72px] shrink-0 no-drag" />}
 
-        {/* Windows/Linux: Settings & Export on left */}
+        {/* Windows/Linux: Analysis, Settings & Export on left */}
         {platform !== 'macos' && (
           <div className="flex items-center gap-1 me-2">
+            {analysisMenu}
             {settingsMenu}
             {exportMenu}
             <Button
@@ -274,6 +300,7 @@ export function AppHeader() {
       <div className="flex items-center gap-1">
         {platform === 'macos' && (
           <div className="flex items-center gap-1 me-2">
+            {analysisMenu}
             {settingsMenu}
             {exportMenu}
           </div>

@@ -200,7 +200,7 @@ src/
 │   │   ├── components/       #   DataExportDialog, VideoExportDialog
 │   │   └── types/
 │   ├── analysis/             # Analysis tools
-│   │   ├── components/       #   ReliabilityDialog, PlayerHeatmapDialog, PhysicalMetricsDialog
+│   │   ├── components/       #   ReliabilityDialog, the Analysis menu's four dialogs, ScopeBar, StatsReview
 │   │   ├── hooks/
 │   │   └── utils/
 │   ├── project/              # Project management

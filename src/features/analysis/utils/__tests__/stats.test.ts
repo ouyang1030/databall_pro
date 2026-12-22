@@ -1,5 +1,11 @@
 import { expect, test, describe } from 'vitest'
-import { buildSunburstData, buildSankeyData, transitions } from '../stats'
+import {
+  buildSunburstData,
+  buildSankeyData,
+  signed,
+  tenthsLabel,
+  transitions,
+} from '../stats'
 import { statSources } from '../statSources'
 import type { Annotation } from '@/lib/bindings'
 
@@ -228,4 +234,14 @@ describe('Free-text grouping keys', () => {
     expect(result.nodes[link.source]?.name).toBe('A|->|B (From)')
     expect(result.nodes[link.target]?.name).toBe('C (To)')
   })
+})
+
+test('writes signs and clocks', () => {
+  expect(signed(1.25, 1)).toBe('+1.3')
+  expect(signed(-4, 0)).toBe('−4')
+  // Nothing left after rounding has no sign.
+  expect(signed(-0.04, 1)).toBe('0.0')
+  expect(tenthsLabel(59.96)).toBe('1:00.0')
+  expect(tenthsLabel(-3.25)).toBe('−0:03.3')
+  expect(tenthsLabel(-0.01)).toBe('0:00.0')
 })

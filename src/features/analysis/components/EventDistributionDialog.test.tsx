@@ -107,10 +107,28 @@ const open = (onOpenChange = vi.fn()) => {
 }
 const openPasses = async (onOpenChange = vi.fn()) => {
   const user = open(onOpenChange)
-  await user.click(screen.getByRole('button', { name: 'Analyse passes' }))
+  await user.click(radio('Passes'))
   return user
 }
 const button = (name: string | RegExp) => screen.getByRole('button', { name })
+const radio = (name: string) => screen.getByRole('radio', { name })
+/** Pins side A; the filter opens for side B. */
+const compare = async (user: ReturnType<typeof userEvent.setup>) => {
+  await user.click(button('Compare'))
+  expect(screen.getByRole('combobox', { name: 'Team' })).toBeVisible()
+  await user.keyboard('{Escape}')
+}
+/** Chooses where an end of the pass lies. */
+const place = async (
+  user: ReturnType<typeof userEvent.setup>,
+  end: 'From' | 'To',
+  ...choices: string[]
+) => {
+  await user.click(button(new RegExp(`^${end}`)))
+  for (const name of choices)
+    await user.click(screen.queryByRole('checkbox', { name }) ?? button(name))
+  await user.keyboard('{Escape}')
+}
 /** What a row of the table says, without its name. */
 const cells = (name: string) =>
   within(screen.getByRole('rowheader', { name }).closest('tr') as HTMLElement)
@@ -121,7 +139,12 @@ const drawn = (map: HTMLElement) =>
     .map(mark => mark.getAttribute('data-pass'))
     .sort()
 const maps = () => screen.getAllByRole('img', { name: /^Pass map/ }).map(drawn)
-const review = () => screen.getByText(/^(?:[AB] )?Showing/).textContent
+/** The clips to look at again, by name and kind. */
+const listed = () =>
+  [...document.querySelectorAll('button[aria-current]')].map(of =>
+    of.textContent?.replace(/^\S+ /, '')
+  )
+const IDLE = /Does not affect this result/
 
 beforeEach(() => {
   useProjectStore.setState({ currentProject: mockProject })
@@ -162,47 +185,77 @@ afterEach(async () => {
 })
 
 describe('the overview', () => {
-  const dots = () => document.querySelectorAll('circle[fill="#C084FC"]').length
+  const dots = () => document.querySelectorAll('circle[data-event]').length
 
   it('shows both teams at first and follows the shared filter', () => {
     open()
-    expect(dots()).toBe(6)
-    expect(
-      screen.getByText('Events without a position, not on the map: 1')
-    ).toBeInTheDocument()
+    expect(dots()).toBe(7)
+    expect(button('Pass 6')).toHaveAttribute('aria-pressed', 'true')
+    expect(button('Dribble 0')).toBeInTheDocument()
+    expect(screen.getByText('Without a position: 1')).toBeInTheDocument()
     setFilter({ team: 'away' })
     expect(dots()).toBe(1)
+    expect(button('Pass 1')).toBeInTheDocument()
+    expect(screen.queryByText(/^Without a position/)).toBeNull()
+    setFilter({ team: 'away', time: 'sh' })
+    expect(screen.getByText('No data matches the filter.')).toBeInTheDocument()
   })
 
   it('gives a team the time of its own annotations only once asked', async () => {
     const user = open()
-    const annotated = screen.getByRole('checkbox', {
-      name: 'Matching annotations only',
-    })
-    expect(annotated).toBeDisabled()
+    const annotated = { name: 'Matching annotations only' }
+    expect(screen.queryByRole('checkbox', annotated)).toBeNull()
     setFilter({ ...block, team: 'home' })
-    expect(dots()).toBe(5)
-    await user.click(annotated)
-    expect(dots()).toBe(2)
-    await user.click(button('Opponent (1)'))
+    expect(dots()).toBe(6)
+    // What does not apply says so, the team always does.
+    expect(screen.getByTitle(IDLE)).toHaveTextContent('Block')
+    await user.click(screen.getByRole('checkbox', annotated))
+    expect(screen.queryByTitle(IDLE)).toBeNull()
     expect(dots()).toBe(3)
+    await user.click(radio('Opponent 1'))
+    expect(dots()).toBe(3)
+    expect(listed()).toEqual(['Bea Pass', 'Bea Pass', 'Bea Pass'])
     expect(
       screen.getByText('Points or unfinished clips left out: 1')
     ).toBeInTheDocument()
     // Taking the last code away must not leave an empty map unexplained.
     setFilter({ team: 'home' })
-    expect(dots()).toBe(5)
+    expect(dots()).toBe(6)
     expect(screen.getByRole('status')).toHaveTextContent(/whole match again/)
   })
 
-  it('keeps the legend for the way back from the passes', async () => {
+  it('turns kinds off by their count, and keeps that through the passes', async () => {
     const user = open()
-    const passes = () => screen.getAllByRole('button', { name: 'Pass' })[0]!
-    await user.click(passes())
-    expect(dots()).toBe(0)
-    await user.click(button('Analyse passes'))
-    await user.click(button('All events'))
-    expect(dots()).toBe(0)
+    await user.click(button('Pass 6'))
+    expect(button('Pass 6')).toHaveAttribute('aria-pressed', 'false')
+    expect(dots()).toBe(1)
+    expect(listed()).toEqual(['Ana Shot', 'Ana Tackle'])
+    await user.click(radio('Passes'))
+    await user.click(radio('All events'))
+    expect(dots()).toBe(1)
+  })
+
+  it('plays any kind of event from the map and from the list', async () => {
+    const play = vi
+      .spyOn(HTMLMediaElement.prototype, 'play')
+      .mockResolvedValue(undefined)
+    const user = open()
+    const video = await screen.findByLabelText<HTMLVideoElement>(
+      'Video review',
+      { selector: 'video' }
+    )
+    Object.defineProperties(video, {
+      readyState: { value: 1 },
+      duration: { value: 5000 },
+    })
+    fireEvent.loadedMetadata(video)
+    fireEvent.click(document.querySelector('[data-event="g"]')!)
+    expect(video.currentTime).toBe(9)
+    expect(button('00:13 Ana Shot')).toHaveAttribute('aria-current', 'true')
+    // One without a position is in the list alone.
+    await user.click(button('00:14 Ana Tackle'))
+    expect(video.currentTime).toBe(10)
+    expect(play).toHaveBeenCalledTimes(2)
   })
 })
 
@@ -223,7 +276,8 @@ describe('the passes', () => {
     expect(cells('Completion')).toEqual(['2/5 (40.0%)'])
     expect(cells('Mean length')).toEqual(['30.0 m (5)'])
     expect(cells('Time covered')).toEqual(['90:00'])
-    expect(screen.getByText(/^Fewer than 10 known/)).toBeInTheDocument()
+    // Too few to rely on.
+    expect(screen.getByTitle(/^Fewer than 10 known/)).toHaveTextContent('2/5')
   })
 
   it('keeps the counts while one result narrows the map, the list and the review', async () => {
@@ -231,19 +285,15 @@ describe('the passes', () => {
     setFilter({ team: 'home' })
     await user.click(button('Failed 3'))
     expect(maps()).toEqual([['b', 'c', 'd']])
-    expect(review()).toBe('Showing 3 of 5')
+    expect(listed()).toEqual(['Ana Failed', 'Bea Offside', 'Bea Failed'])
     expect(cells('Completion')).toEqual(['2/5 (40.0%)'])
-    expect(button(/Bea Offside/)).toBeInTheDocument()
     await user.click(button('Failed 3'))
-    expect(review()).toBe('Showing 5 of 5')
-    await user.click(button('Ends'))
+    expect(listed()).toHaveLength(5)
+    await user.click(radio('Ends'))
     expect(maps()).toEqual([['a', 'b', 'c', 'e']])
-    expect(
-      screen.getByText('Events without a position, not on the map: 1')
-    ).toBeInTheDocument()
-    expect(
-      screen.getByText(/Completed 0, Failed 1, Unknown 0/)
-    ).toBeInTheDocument()
+    expect(screen.getByText('Without a position: 1')).toBeInTheDocument()
+    // No end is asked for, so none is missed.
+    expect(screen.queryByText(/^Left out without an end/)).toBeNull()
   })
 
   it('answers where passes come from and go, by shortcut, zone and numbers', async () => {
@@ -251,36 +301,39 @@ describe('the passes', () => {
     setFilter({ team: 'home' })
     await user.click(button('Into the attacking third'))
     expect(maps()).toEqual([['a', 'b', 'c']])
-    expect(screen.getByRole('combobox', { name: 'To' })).toHaveValue(
-      'finalThird'
-    )
-    await user.click(button('Clear areas'))
-    await user.selectOptions(
-      screen.getByRole('combobox', { name: 'From' }),
-      'Defensive third'
-    )
+    expect(button(/^To/)).toHaveTextContent('Attacking third')
+    expect(
+      screen.getByText(/Completed 0, Failed 1, Unknown 0/)
+    ).toBeInTheDocument()
+    // The same button again takes it back.
+    await user.click(button('Into the attacking third'))
+    expect(button(/^To/)).toHaveTextContent('Anywhere')
+
+    await place(user, 'From', 'Defensive third')
     expect(maps()).toEqual([['e']])
-    const from = within(screen.getByRole('group', { name: 'From' }))
-    await user.click(from.getByRole('button', { name: 'Outside' }))
+    await place(user, 'From', 'Outside')
     expect(maps()).toEqual([['a', 'b', 'c', 'd']])
-    await user.click(button('Clear areas'))
-    const to = within(screen.getByRole('group', { name: 'To' }))
-    await user.click(to.getByRole('button', { name: 'Draw' }))
+    expect(button(/^From/)).toHaveTextContent('Outside Defensive third')
+    await place(user, 'From', 'Anywhere')
+
+    await user.click(button(/^To/))
     for (const [corner, value] of [
       ['x1', '10'],
       ['y1', '10'],
       ['x2', '-10'],
       ['y2', '-10'],
     ] as const)
-      await user.type(to.getByLabelText(`To ${corner}`), value)
-    await user.click(to.getByRole('button', { name: 'Apply' }))
+      await user.type(screen.getByLabelText(`To ${corner}`), value)
+    await user.click(button('Apply'))
+    await user.keyboard('{Escape}')
     expect(maps()).toEqual([['e']])
   })
 
   it('draws an area with the pointer', async () => {
-    await openPasses()
-    const from = within(screen.getByRole('group', { name: 'From' }))
-    fireEvent.click(from.getByRole('button', { name: 'Draw' }))
+    const user = await openPasses()
+    await user.click(button(/^From/))
+    await user.click(button('Draw'))
+    expect(button(/^From/)).toHaveTextContent('Draw…')
     const map = screen.getByRole('img', { name: /^Pass map/ })
     map.setPointerCapture = vi.fn()
     // One pixel a metre.
@@ -291,7 +344,9 @@ describe('the passes', () => {
     fireEvent.pointerMove(map, { clientX: 30, clientY: 40, pointerId: 1 })
     fireEvent.pointerUp(map, { clientX: 37, clientY: 48, pointerId: 1 })
     expect(maps()).toEqual([['e']])
-    expect(from.getByLabelText('From x1')).toHaveValue(-40)
+    expect(button(/^From/)).not.toHaveTextContent('Draw')
+    await user.click(button(/^From/))
+    expect(screen.getByLabelText('From x1')).toHaveValue(-40)
   })
 
   it('compares fixed conditions with the live filter and moves both to one passer', async () => {
@@ -300,8 +355,8 @@ describe('the passes', () => {
     await user.click(
       screen.getByRole('checkbox', { name: 'Matching annotations only' })
     )
-    await user.click(button('Pin current scope as A'))
-    await user.click(button('Opponent (1)'))
+    await compare(user)
+    await user.click(radio('Opponent 1'))
     expect(maps()).toEqual([
       ['a', 'b'],
       ['c', 'd', 'e'],
@@ -313,12 +368,11 @@ describe('the passes', () => {
       '−16.7 pp',
     ])
     expect(cells('Time covered')).toEqual(['0:10', '0:10', '+0:00'])
-    expect(
-      screen.getByText(/^Home \(Reds\), .+, Own team \(Block\)$/)
-    ).toBeInTheDocument()
+    // A keeps its own conditions above those of B.
+    expect(screen.getByText('Block, Own team')).toBeInTheDocument()
 
     await user.click(button('A Failed 1'))
-    expect(review()).toBe('A Showing 1 of 2')
+    expect(listed()).toEqual(['Ana Failed'])
 
     await user.selectOptions(
       screen.getByRole('combobox', { name: 'Passer' }),
@@ -327,20 +381,33 @@ describe('the passes', () => {
     expect(cells('Passes')).toEqual(['0', '3', '+3'])
     expect(cells('Completion')).toEqual(['—', '1/3 (33.3%)', '—'])
 
-    // B asks about the other team: nobody plays for both.
+    // B asks about the other team, for which this player does not play.
     setFilter({ ...block, team: 'away' })
-    expect(
-      screen.getByRole('combobox', { name: 'Passer' }).children
-    ).toHaveLength(1)
-    expect(screen.getByText(/does not play for every/)).toBeInTheDocument()
-    expect(cells('Passes')?.[0]).toBe('2')
-    await user.click(button('Remove A'))
+    expect(screen.getByRole('combobox', { name: 'Passer' })).toHaveValue('2')
+    expect(screen.getByText('Not in the chosen team')).toBeInTheDocument()
+    expect(cells('Passes')).toEqual(['0', '0', '0'])
+
+    await user.click(button('Replace with B'))
+    expect(screen.getAllByText('Not in the chosen team')).toHaveLength(2)
+    await user.keyboard('{Escape}')
+    await user.click(button('End comparison'))
     expect(maps()).toHaveLength(1)
+    expect(button('Compare')).toBeInTheDocument()
+  })
+
+  it('keeps the comparison while all events are shown', async () => {
+    const user = await openPasses()
+    await compare(user)
+    setFilter({ team: 'home' })
+    await user.click(radio('All events'))
+    expect(screen.queryByRole('button', { name: 'End comparison' })).toBeNull()
+    await user.click(radio('Passes'))
+    expect(cells('Passes')).toEqual(['6', '5', `−1`])
   })
 
   it('says how many passes both sides hold', async () => {
     const user = await openPasses()
-    await user.click(button('Pin current scope as A'))
+    await compare(user)
     setFilter({ team: 'home' })
     expect(cells('Passes')).toEqual(['6', '5', `−1`])
     expect(screen.getByText('Passes in both A and B: 5')).toBeInTheDocument()
@@ -350,11 +417,13 @@ describe('the passes', () => {
 
   it('starts anew with another dataset', async () => {
     const user = await openPasses()
-    await user.click(button('Pin current scope as A'))
+    await compare(user)
     act(() =>
       useTrackingStore.setState({ providerAnalysis: { ...data, events: [] } })
     )
-    expect(button('Analyse passes')).toBeDisabled()
+    // Unavailable, and saying why.
+    expect(radio('Passes')).toBeDisabled()
+    expect(radio('Passes')).toHaveAccessibleDescription(/no passes/i)
   })
 })
 
@@ -412,7 +481,7 @@ describe('the review', () => {
   it('keeps the list and the counts without a video clock', async () => {
     usePlaybackStore.setState({ frameIndex: null, fps: 0 })
     await openPasses()
-    expect(review()).toBe('Showing 6 of 6')
+    expect(listed()).toHaveLength(6)
     expect(cells('Passes')).toEqual(['6'])
     expect(document.querySelector('video')).toBeNull()
   })
@@ -432,11 +501,12 @@ describe('data that says less', () => {
     })
     await openPasses()
     expect(cells('Received')).toEqual(['1'])
-    expect(cells('Completion')).toEqual(['—'])
+    expect(screen.queryByRole('rowheader', { name: 'Completion' })).toBeNull()
     expect(screen.queryByRole('rowheader', { name: 'Completed' })).toBeNull()
     expect(
       screen.getByText(/^This data records which passes were received/)
     ).toBeInTheDocument()
+    fireEvent.click(button('Into the attacking third'))
     expect(
       screen.getByText(/Received 0, Failed 0, Unknown 1/)
     ).toBeInTheDocument()
@@ -455,14 +525,12 @@ describe('data that says less', () => {
     })
     await openPasses()
     expect(maps()).toEqual([['a']])
-    expect(button('Routes')).toBeDisabled()
-    expect(screen.getByRole('combobox', { name: 'To' })).toBeDisabled()
-    expect(
-      within(screen.getByRole('combobox', { name: 'From' })).getAllByRole(
-        'option'
-      )
-    ).toHaveLength(1)
+    expect(screen.queryByRole('radio', { name: 'Routes' })).toBeNull()
+    expect(button(/^To/)).toBeDisabled()
+    fireEvent.click(button(/^From/))
+    expect(screen.getByText(/direction of attack/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /third$/ })).toBeNull()
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
     expect(screen.getByRole('combobox', { name: 'Passer' })).toBeDisabled()
     expect(button('00:11 Home (Reds) Unknown')).toBeInTheDocument()
     expect(cells('Failed')).toEqual(['—'])
@@ -473,9 +541,7 @@ describe('data that says less', () => {
 it('reads in Arabic without a missing string', async () => {
   await i18n.changeLanguage('ar')
   open()
-  fireEvent.click(screen.getByRole('button', { name: 'تحليل التمريرات' }))
-  fireEvent.click(
-    screen.getByRole('button', { name: 'تثبيت النطاق الحالي باسم A' })
-  )
+  fireEvent.click(radio('التمريرات'))
+  fireEvent.click(button('مقارنة'))
   expect(document.body.textContent).not.toMatch(/analysis\.|\{\{/)
 })

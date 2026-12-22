@@ -926,24 +926,88 @@ coexist on the same Konva layer:
   Hulls / Team Dimensions / Area Text) $\rightarrow$ create-once overlays (Player
   Trails, Marking) $\rightarrow$ Players and Ball (topmost).
 
-## Phase filters in the analysis dialogs
+## The project filter in the analysis dialogs
 
-Physical Metrics and Player Heatmap share
-`useAnnotationTimeFilter`. When the project contains imported FIFA phase
-annotations, the hook uses the two possession categories and their ten
-phases from `fifaRows.ts`. Changing Code Window templates leaves these
-options intact. Without imported phases, only tag buttons with nonblank
-values supply options. Radix reserves an empty select value for clearing.
+The **Analysis** menu of the title bar opens Descriptive Statistics, Event
+Explorer, Physical Metrics and Player Heatmap. All four read the timeline's
+filter and none has a team, category or label choice of its own. `ScopeBar`
+shows its conditions in one row below the title. Team and time always apply.
+Annotation and qualifier conditions get a dashed outline while they do not
+limit the result, that is, until **Matching annotations only** is ticked
+(`useAnnotated` in `useScope.ts`, one state per dialog). The box is there only when the filter holds
+such a condition, and it is disabled, with the reason, when the video cannot be
+mapped to the data.
 
-`analysisRanges.ts` converts completed clips to tracking seconds using
-`presentationTimeOfFrame(index, frame) * driftRate + syncOffset`. It sorts them
-by the annotation's `team` — home, away or none — and merges overlaps within
-each, so a player in two simultaneous phases contributes each sample only once.
-A team's time is its own annotations' and those without a team (`teamRanges`):
-a home phase never filters the away team, and an annotation of yours without a
-team filters both. The dialogs use the event's or player's own side even when
-showing both teams; an event of no side meets only annotations without a team.
-With no filter, `null` ranges include the entire match.
+`useDataClock` gives the conversion from a video frame to tracking seconds,
+`presentationTimeOfFrame(index, frame) * driftRate + syncOffset`, and the
+period starts. `playerRanges` in `playerScopes.ts` turns a scope into the time
+that counts for one player: `null` for the entire match, an empty list for
+nothing, never one for the other. It takes the annotations of the player's own
+team and those without a team, and merges overlaps, so a player in two
+simultaneous phases contributes each sample only once. A home phase never
+limits the away team. A team that the filter leaves out has no time.
+
+### Comparing players' scopes
+
+Timeline, Matrix counts and the analysis dialogs share the project time
+selection. Counts use the annotation start. Events use their own timestamps.
+For the two player views, `playerScopes.ts` applies non-time filters first,
+then clips completed spans to the requested half-open interval. A clip from
+14:58 to 15:08 contributes 2 s and 8 s to consecutive quarter hours.
+The total uses the union, even if several phase rows contain the same action.
+An empty selection contributes no exposure. **Compare** freezes the conditions
+as A and opens the filter, which stays B; edits and sync changes still recompute
+both sides. Ending keeps the conditions of B. A new player keeps the
+range and the CSV confirmation but clears A. A new dataset or project clears
+all three. Clearing the filter's last row or qualifier returns to the whole
+match with a notice, and choosing another does not narrow the range by itself.
+
+The heatmap and the areas both show the attack towards the right
+(`attackingRight` in `heatmapCanvas.ts` turns an away player's positions by
+180°),
+also in the exported picture. Without a known direction the positions stay as
+they are and no arrow is drawn. Speeds are stored in m/s and shown in km/h, like
+the zones.
+
+`db/metrics.rs` computes consecutive raw displacements before clipping.
+A valid step needs two unfilled adjacent frames in one period, a positive
+interval up to 500 ms and speed at most 13 m/s. Native bundles count periods
+above 0 only, so movement at half-time and before kick-off is left out. A
+canonical CSV keeps its single period 0 or 1. Prorate distance by overlap
+and use the original speed zone. Average speed is distance divided by valid
+time. The cumulative chart splits steps at minute boundaries.
+
+`analyze_player` returns aggregates, review intervals and either action
+details or a 210 × 136 grid. Spatial comparison projects the clipped
+midpoint before assigning time to the five channels at y = ±9.16 and
+±20.16 m. Rotate away positions by 180 degrees. Exclude out-of-pitch
+midpoints from the denominator. The region share uses raw time. Display
+smoothing corrects truncated kernels before convolution.
+
+Experimental ACC/DEC v1.1 and COD v1.1 use a period-aligned 10 Hz grid. Each period requires
+at least 10 Hz nominal cadence and a median interval within 10% of nominal.
+Additional breaks occur above 1.5 nominal intervals. For ACC/DEC only,
+smooth raw XY positions before resampling. Use normalized Gaussian weights
+with σ = 60 ms on actual time offsets within ±240 ms. Reflect the sequence
+about the half-step outside each run, repeating the endpoint. At 25 Hz this
+gives a radius of six samples. COD uses the original unsmoothed grid.
+The same input timestamps determine coverage for both paths. Differentiate a centred
+three-speed mean over 200 ms. ACC and DEC count signed excursions beyond
+±3 m/s² for at least 500 ms between interpolated crossings. COD candidates
+start with the first, middle and last five-position means in a 25-point
+window. Both stages require entry ≥3 m/s, exit ≥2 m/s and turn >45°.
+Select local angle maxima, then refine within ±200 ms among complete
+window centres in the same run. Fit XY against time by least squares over
+each adjacent second (11 points including the shared centre). Recheck
+both slope magnitudes and their unsigned angle. Keep the largest passing
+angle, earliest on ties, dropping failed candidates. Suppress peaks less
+than 1 s apart before and after refinement, preferring larger angles then
+earlier times. Scope and review use the final peak. Recomputing historical
+matches can increase counts compared with the previous 3/3 m/s gates. The displayed
+detection time counts eligible grid centres. Without any, the count is a dash
+with its reason: no valid time, `rejectedSeconds` (valid time in periods whose
+cadence rules detection out), else no complete window. Position noise can change counts markedly. Validate against
+independent reference signals before comparing providers.
 
 ## Descriptive Statistics
 
@@ -959,21 +1023,22 @@ combination so that one record contributes only once to a sunburst level.
 under two headings, the timeline's annotations (`annotations`, `phase`,
 `event`, `player`) and the bundle's data (`match`); the dialog shows a heading
 only when the project has one of its sources. The dialog filters the
-selected source by team and time independently of the timeline filters.
+selected source by team and uses the project time selection.
 The media clock for events is `(timestamp - syncOffset) / driftRate`.
 Annotations already refer to video frames. The analysis query returns
 `periodStarts` as ordered pairs of period ID and first observed tracking
 time in seconds for periods 1–5. Events carry their own period ID. For an
 annotation the dialog finds the latest period start at or before its
 converted start time. The last 15-minute bucket of each half includes
-stoppage time. Without multiple periods the dialog uses a continuous clock
-split at 45 minutes.
+stoppage time. Without verified first and second period starts the dialog keeps a
+continuous clock and hides half-time presets.
 
 Sankey transitions use consecutive records within each team, period and
 coder. The gap runs from the preceding end to the next start. Overlapping
 or simultaneous records do not form a link. The share of a link uses all
 outgoing transitions at its origin, including those outside the displayed
-top results.
+top results. The list beside the chart groups all links by origin; only the
+chart is limited to the most common ones.
 
 ### Video review and timeline jumps
 
@@ -995,9 +1060,11 @@ for the separate playlist that drives the main player.
 ## Event Explorer
 
 The **Event Explorer** (`EventDistributionDialog`, once named Event
-Distribution) opens on an overview of the primary events (`pass`, `shot`,
-`dribble`, `tackle`) on a schematic pitch; **Analyse passes** leads to
-`PassWorkspace`. Both use the project's timeline filter
+Distribution) has two pages that keep their state while it is open: all primary
+events (`pass`, `shot`, `dribble`, `tackle`) on a schematic pitch
+(`EventOverview`) and `PassWorkspace`. The type counts are also the switches of
+the map and the list. An event of any type can be reviewed; `eventMoment` gives
+its place in the video. Both use the project's timeline filter
 (`useTimelineFilter(projectId, true, true)`): the filter's team is the team of
 the events, and its codes and qualifiers matter only while **Matching
 annotations only** is ticked.
@@ -1046,7 +1113,7 @@ value. A CSV's direction of attack is unconfirmed (`homeAttacksRight` is
 false), so its passes keep the field's direction and only drawn areas apply.
 
 Choosing a result narrows the maps, the list and the review, never the counts
-or the rate. **Pin current scope as A** copies the conditions; annotations, clock, passer and
+or the rate. **Compare** freezes the conditions as A; annotations, clock, passer and
 areas are shared, so both sides follow edits and sync changes. Differences are
 B − A, in percentage points for the rate, and a dash if either side has no
 value. Another project or dataset, or closing the dialog, starts anew.
@@ -1118,6 +1185,6 @@ when no file has a status, because dead-ball blanks then stay in and can raise
 keeps its κ equal to the dialog's. The CSV format reserves semicolons as
 label separators, so annotation and Code Window tag text may not contain one
 (see `export-system.md`). Files are aligned on `Frame`; a set mixing Fused Data
-(tracking frames) with Annotations Only (video frames) is refused rather than
+(tracking frames) with Frame-by-frame Annotations (video frames) is refused rather than
 compared. Changing rater inputs invalidates both displayed results and
 in-flight calculations.

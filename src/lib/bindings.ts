@@ -338,6 +338,14 @@ async loadActiveProviderAnalysisData(projectId: string) : Promise<Result<Provide
     else return { status: "error", error: e  as any };
 }
 },
+async analyzePlayer(projectId: string, request: PlayerAnalysisRequest) : Promise<Result<PlayerAnalysis, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("analyze_player", { projectId, request }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async computePhysicalMetrics(projectId: string, timeRanges: ([number, number])[] | null) : Promise<Result<PlayerPhysicalMetrics[], AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("compute_physical_metrics", { projectId, timeRanges }) };
@@ -1039,6 +1047,7 @@ async reportDetectedStream(url: string, headers: Partial<{ [key in string]: stri
 
 /** user-defined types **/
 
+export type Action = { kind: string; startMs: number; endMs: number; peakMs: number; value: number; speeds: [number, number] | null }
 /**
  * A single annotation
  */
@@ -1167,6 +1176,7 @@ export type CodeWindowLayout = { version: string; buttons: CodeButton[];
 qualifierGroups?: QualifierGroup[] | null }
 export type CreateAnnotation = { id: string | null; projectId: string; startFrame: number; endFrame: number | null; category: string; subcategory: string | null; label: string; coderId: string; schemeVersion: string; notes: string | null; qualifiers: Qualifier[] | null; team: TeamSide | null }
 export type CreateProjectInput = { name: string; videoPath: string; schemePath: string | null; projectDir: string }
+export type ExposureClip = { startMs: number; endMs: number; metres: number; fastMetres: number }
 export type FieldCalibration = { id: string; projectId: string; videoId: string; segmentIdx: number; pointsPixel: [([number, number]), ([number, number]), ([number, number]), ([number, number])]; homography: [number, number, number, number, number, number, number, number, number]; inverseHomography: [number, number, number, number, number, number, number, number, number]; fieldCorners: [([number, number]), ([number, number]), ([number, number]), ([number, number])]; 
 /**
  * The (pixel, field) pairs the homography was solved from. `None` for
@@ -1335,6 +1345,8 @@ export type PassOutcomes =
  * the caller refuse up front, in its own language.
  */
 export type PitchAnimationLimits = { maxFrames: number; minFps: number; maxFps: number }
+export type PlayerAnalysis = { datasetId: string; hz: number; needsConfirmation: boolean; rejectedPeriods: number[]; rows: PlayerScope[] }
+export type PlayerAnalysisRequest = { playerId: string; scopes: (([number, number])[] | null)[]; region: Region | null; confirmCsv: boolean }
 /**
  * Physical metrics computed per player from tracking data
  * Speed zones (km/h): Walk 0-7, Jog 7-14, Run 14-20, HSR 20-25, Sprint >25
@@ -1369,6 +1381,11 @@ coveragePct: number;
  * Effective sampling rate over the player's own active span (Hz).
  */
 effectiveHz: number; minX: number; maxX: number; minY: number; maxY: number }
+export type PlayerScope = { seconds: number; metres: number; fastMetres: number; accelerationSeconds: number; turnSeconds: number; 
+/**
+ * Valid time in periods whose cadence rules out action detection.
+ */
+rejectedSeconds: number; actions: Action[]; clips: ExposureClip[]; grid: number[]; regionSeconds: number; outsideSeconds: number }
 /**
  * A research project
  */
@@ -1503,6 +1520,7 @@ export type Qualifier = { group: string | null; text: string }
  */
 export type QualifierGroup = { name: string; single: boolean }
 export type QueuedJob = { jobId: string; projectId: string; videoId: string; videoPath: string; databasePath: string; calibrationId: string; frameSkip: number; windowLabel: string; queuedAt: string; status: JobStatus }
+export type Region = { channel: number } | { rectangle: [number, number, number, number] }
 export type RetagAnnotation = { id: string; projectId: string; expectedTag: AnnotationTag; tag: AnnotationTag; 
 /**
  * The team the annotation has now; the retag fails when it has another.

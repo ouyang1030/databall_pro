@@ -46,6 +46,7 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         tracking::load_tracked_goalkeepers,
         tracking::log_tracking_diagnostics,
         tracking::load_active_provider_analysis_data,
+        tracking::analyze_player,
         tracking::compute_physical_metrics,
         tracking::compute_team_distance_timeline,
         tracking::compute_tracking_qc,

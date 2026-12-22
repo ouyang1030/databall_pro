@@ -3,6 +3,7 @@ import type { Annotation, TeamSide } from '@/lib/bindings'
 import { NO_FILTER } from '@/features/timeline/utils/timelineFilter'
 import { mockAnnotation } from '@/test/mocks'
 import {
+  eventMoment,
   eventScope,
   eventSide,
   matchClock,
@@ -176,4 +177,23 @@ describe('matchClock', () => {
     expect(matchClock(6365, 2, clock.starts)).toBe('90+1:05')
     expect(matchClock(6365, 1, [])).toBe('106:05')
   })
+})
+
+it('places an event in the video and keeps its preview inside its half', () => {
+  const clock = {
+    starts: [
+      [1, 100],
+      [2, 4000],
+    ] as [number, number][],
+    ends: [2900, 6800],
+  }
+  expect(eventMoment(4090, 2, clock, time => time - 100)).toEqual({
+    start: 3990,
+    end: 3990,
+    clock: '46:30',
+    bounds: [3900, 6700],
+  })
+  // Without a video there is only its match clock.
+  const { start, clock: shown, bounds } = eventMoment(130, 1, clock, null)
+  expect([start, shown, bounds]).toEqual([NaN, '00:30', undefined])
 })

@@ -1,18 +1,4 @@
-import type { Annotation, TeamSide } from '@/lib/bindings'
-import { fifaKindOf } from '@/features/annotation/utils/fifaRows'
-
 export type TimeRange = [number, number]
-
-/** A project's imported FIFA phases; null without any. */
-export function importedPhases(
-  annotations: Annotation[],
-  projectId: string | undefined
-): Annotation[] | null {
-  const phases = annotations.filter(
-    a => a.projectId === projectId && fifaKindOf(a) === 'phase'
-  )
-  return phases.length ? phases : null
-}
 
 /** FIFA clips overlap, including counter-press and defensive transition. */
 export function mergedRanges(ranges: TimeRange[]): TimeRange[] {
@@ -43,50 +29,4 @@ export function inTimeRanges(
     else return true
   }
   return false
-}
-
-/** The ranges of each team's annotations, and of those without a team. */
-export type AnalysisRanges = Record<TeamSide | 'shared', TimeRange[]>
-
-/**
- * The ranges of the annotations the filters pick: the imported FIFA phases
- * if there are any, else the other annotations. Null while no category is
- * chosen.
- */
-export function analysisRanges(
-  annotations: Annotation[],
-  phases: Annotation[] | null,
-  categoryFilter: string,
-  subcategoryFilter: string,
-  labelFilter: string,
-  at: (frame: number) => number
-): AnalysisRanges | null {
-  if (categoryFilter === 'all') return null
-  const ranges: AnalysisRanges = { home: [], away: [], shared: [] }
-  for (const a of phases ?? annotations) {
-    if (a.endFrame === null || a.category !== categoryFilter) continue
-    if (subcategoryFilter !== 'all' && a.subcategory !== subcategoryFilter)
-      continue
-    if (!phases && labelFilter !== 'all' && a.label !== labelFilter) continue
-    ranges[a.team ?? 'shared'].push([at(a.startFrame), at(a.endFrame)])
-  }
-  return {
-    home: mergedRanges(ranges.home),
-    away: mergedRanges(ranges.away),
-    shared: mergedRanges(ranges.shared),
-  }
-}
-
-/**
- * A team's time: its own annotations' and those without a team. Without a
- * side (an event of no team), only those without a team.
- */
-export function teamRanges(
-  ranges: AnalysisRanges | null,
-  side: TeamSide | null
-): TimeRange[] | null {
-  if (!ranges) return null
-  return side
-    ? mergedRanges([...ranges[side], ...ranges.shared])
-    : ranges.shared
 }

@@ -1,370 +1,331 @@
 import {
+  act,
+  cleanup,
+  fireEvent,
   render,
   screen,
-  fireEvent,
   waitFor,
   within,
 } from '@testing-library/react'
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { PlayerHeatmapDialog } from './PlayerHeatmapDialog'
-import { useTrackingStore } from '@/shared/stores/trackingStore'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { save } from '@tauri-apps/plugin-dialog'
+import { writeFile } from '@tauri-apps/plugin-fs'
+import { writeImage } from '@tauri-apps/plugin-clipboard-manager'
+import { mockAnalysis, mockAnnotation, mockProject } from '@/test/mocks'
+import {
+  NO_FILTER,
+  type TimelineFilter,
+} from '@/features/timeline/utils/timelineFilter'
+import { commands } from '@/lib/tauri-bindings'
+import type { PlayerScope } from '@/lib/bindings'
+import { useAnnotationStore } from '@/shared/stores/annotationStore'
+import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import { useProjectStore } from '@/shared/stores/projectStore'
-import { commands } from '@/shared/types'
-import * as kdeUtils from '../utils/kde'
+import { useTrackingStore } from '@/shared/stores/trackingStore'
+import { useUIStore } from '@/shared/stores/uiStore'
+import { drawHeatmap } from '../utils/heatmapCanvas'
+import { PlayerHeatmapDialog } from './PlayerHeatmapDialog'
 
-// ── Mock Dependencies ────────────────────────────────────────────────────────
-
-// 1. Mock Translations
-vi.mock('react-i18next', () => ({
-  useTranslation: () => ({
-    t: (key: string, options?: any) => {
-      const map: Record<string, string> = {
-        'analysis.heatmap.title': 'Player Heatmap',
-        'analysis.heatmap.noData': 'Import tracking data to generate heatmaps',
-        'analysis.heatmap.player': 'Player',
-        'analysis.heatmap.selectPlayer': 'Select player',
-        'analysis.heatmap.bandwidth': 'Bandwidth: {{value}}m',
-        'analysis.heatmap.copyClipboard': 'Copy to Clipboard',
-        'analysis.heatmap.savePng': 'Save Image',
-        'toast.success.heatmapSaved': 'Saved',
-        'toast.success.heatmapCopied': 'Copied',
-        'toast.error.heatmapSaveFailed': 'Save Failed',
-        'toast.error.heatmapCopyFailed': 'Copy Failed',
-      }
-      if (options?.value)
-        return map[key]?.replace('{{value}}', options.value) || key
-      return map[key] || key
-    },
-  }),
+vi.mock('@/lib/tauri-bindings', () => import('@/lib/bindings'))
+vi.mock('../utils/heatmapCanvas', async original => ({
+  ...(await original<object>()),
+  drawHeatmap: vi.fn(),
 }))
+vi.mock('@tauri-apps/plugin-dialog', () => ({ save: vi.fn() }))
+vi.mock('@tauri-apps/plugin-fs', () => ({ writeFile: vi.fn(), mkdir: vi.fn() }))
+vi.mock('@tauri-apps/plugin-clipboard-manager', () => ({ writeImage: vi.fn() }))
+vi.mock('@tauri-apps/api/image', () => ({ Image: { fromBytes: vi.fn() } }))
 
-// 2. Mock Stores
-vi.mock('@/shared/stores/trackingStore', () => ({
-  useTrackingStore: vi.fn(),
-}))
+const players = [
+  { playerId: '2', teamId: '10', side: 'away', name: 'Eve', jersey: 9 },
+  { playerId: '3', teamId: '20', side: 'home', name: 'Bea', jersey: 11 },
+  { playerId: '1', teamId: '20', side: 'home', name: 'Ana', jersey: 10 },
+] as const
 
-vi.mock('@/shared/types', async importOriginal => {
-  // eslint-disable-next-line @typescript-eslint/consistent-type-imports
-  const actual = await importOriginal<typeof import('@/shared/types')>()
-  return { ...actual, commands: { loadPlayerTrack: vi.fn() } }
-})
-
-vi.mock('@/shared/stores/projectStore', () => ({
-  useProjectStore: {
-    getState: vi.fn(),
-    subscribe: vi.fn(),
-  },
-}))
-
-// 3. Mock Tauri APIs
-vi.mock('@tauri-apps/plugin-dialog', () => ({
-  save: vi.fn(),
-}))
-
-vi.mock('@tauri-apps/plugin-fs', () => ({
-  writeFile: vi.fn(),
-  mkdir: vi.fn(),
-}))
-
-vi.mock('@tauri-apps/plugin-clipboard-manager', () => ({
-  writeImage: vi.fn(),
-}))
-
-vi.mock('@tauri-apps/api/image', () => ({
-  Image: {
-    fromBytes: vi.fn(() => ({})), // return mock image object
-  },
-}))
-
-vi.mock('sonner', () => ({
-  toast: {
-    success: vi.fn(),
-    error: vi.fn(),
-  },
-}))
-
-vi.mock('../hooks/useAnnotationTimeFilter', () => ({
-  useAnnotationTimeFilter: () => ({
-    categoryFilter: 'all',
-    subcategoryFilter: 'all',
-    labelFilter: 'all',
-    setCategoryFilter: vi.fn(),
-    setSubcategoryFilter: vi.fn(),
-    setLabelFilter: vi.fn(),
-    categories: [],
-    subcategories: [],
-    labels: [],
-    computeTimeRanges: () => null, // No filtering
-    resetFilters: vi.fn(),
-  }),
-}))
-
-// 4. Mock UI Components (Radix wrappers)
-vi.mock('@/components/ui/select', () => ({
-  Select: ({ value, onValueChange, children }: any) => (
-    <div data-testid="mock-select" data-value={value}>
-      <span data-testid="select-current-value">{value}</span>
-      {/* Hidden button to simulate selection change to Home__P1 */}
-      <button
-        data-testid="select-trigger-sim"
-        onClick={() => onValueChange('Home__P1')}
-      >
-        Select P1
-      </button>
-      {children}
-    </div>
-  ),
-  SelectTrigger: ({ children }: any) => <div>{children}</div>,
-  SelectValue: ({ placeholder }: any) => <span>{placeholder}</span>,
-  SelectContent: ({ children }: any) => <div>{children}</div>,
-  SelectItem: ({ children }: any) => <div>{children}</div>,
-}))
-
-vi.mock('@/components/ui/slider', () => ({
-  Slider: ({ value, onValueChange, max }: any) => (
-    <button data-testid="slider-mock" onClick={() => onValueChange([max])}>
-      Value: {value[0]}
-    </button>
-  ),
-}))
-
-vi.mock('@/components/ui/context-menu', () => ({
-  ContextMenu: ({ children }: any) => <div>{children}</div>,
-  ContextMenuTrigger: ({ children }: any) => (
-    <div data-testid="ctx-trigger">{children}</div>
-  ),
-  ContextMenuContent: ({ children }: any) => (
-    <div data-testid="ctx-content">{children}</div>
-  ),
-  ContextMenuItem: ({ children, onClick }: any) => (
-    <button data-testid="ctx-item" onClick={onClick}>
-      {children}
-    </button>
-  ),
-}))
-
-// 5. Mock Canvas
-// Simple mock for canvas context to prevent errors during rendering
-const mockContext = {
-  scale: vi.fn(),
-  fillStyle: '',
-  strokeStyle: '',
-  lineWidth: 0,
-  fillRect: vi.fn(),
-  strokeRect: vi.fn(),
-  beginPath: vi.fn(),
-  moveTo: vi.fn(),
-  lineTo: vi.fn(),
-  stroke: vi.fn(),
-  arc: vi.fn(),
-  fill: vi.fn(),
-  closePath: vi.fn(),
-  createImageData: vi.fn(() => ({
-    data: new Uint8ClampedArray(4 * 10 * 10),
-    width: 10,
-    height: 10,
-  })),
-  putImageData: vi.fn((_image: ImageData, _x: number, _y: number) => {}),
-  save: vi.fn(),
-  restore: vi.fn(),
-  drawImage: vi.fn(),
-  font: '',
-  textAlign: '',
-  fillText: vi.fn(),
+const setFilter = (filter: Partial<TimelineFilter>) =>
+  act(() =>
+    useUIStore
+      .getState()
+      .setTimelineFilter(mockProject.id, { ...NO_FILTER, ...filter })
+  )
+const open = () => {
+  render(<PlayerHeatmapDialog open onOpenChange={vi.fn()} />)
+  return userEvent.setup()
 }
+const radio = (name: string | RegExp) => screen.getByRole('radio', { name })
+const button = (name: string | RegExp) => screen.getByRole('button', { name })
+const listed = () =>
+  within(screen.getByRole('radiogroup', { name: 'Player' }))
+    .getAllByRole('radio')
+    .map(of => of.closest('label')?.textContent)
+/** What the map was last drawn with: the points, the side, the smoothing. */
+const drawn = () => vi.mocked(drawHeatmap).mock.calls.at(-1)?.slice(1)
 
-// 6. Mock KDE to be lightweight
-vi.spyOn(kdeUtils, 'computeKDE').mockReturnValue({
-  max: 10,
-  grid: new Float64Array(100).fill(1), // Dummy grid
-  width: 10,
-  height: 10,
+beforeEach(() => {
+  useProjectStore.setState({ currentProject: mockProject })
+  usePlaybackStore.setState({ frameIndex: { fps: 25, count: 0, ptsMs: [] } })
+  useTrackingStore.setState({
+    hasData: true,
+    syncOffset: 1,
+    driftRate: 2,
+    extent: { startTimestamp: 0, endTimestamp: 5000, frameCount: 50000 },
+    trackedPlayers: [...players],
+    providerAnalysis: {
+      ...mockAnalysis,
+      teams: [
+        { teamId: '20', side: 'Home', name: 'Reds' },
+        { teamId: '10', side: 'Away', name: 'Blues' },
+      ],
+      players: [...players],
+      periodStarts: [
+        [1, 0],
+        [2, 3600],
+      ],
+    },
+  })
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+    scale: vi.fn(),
+    clearRect: vi.fn(),
+    createImageData: (width: number, height: number) => ({
+      data: new Uint8ClampedArray(4 * width * height),
+    }),
+    putImageData: vi.fn(),
+    drawImage: vi.fn(),
+  } as unknown as null)
+  vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(done =>
+    done({
+      arrayBuffer: async () => new ArrayBuffer(8),
+    } as Blob)
+  )
+  vi.spyOn(commands, 'loadPlayerTrack').mockResolvedValue({
+    status: 'ok',
+    data: [3, 5, 7, 9, 12, 13].map(timestamp => ({ timestamp, x: 1, y: 2 })),
+  })
+})
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+  vi.mocked(drawHeatmap).mockClear()
+  useUIStore.setState({ timelineFilters: {} })
+  useProjectStore.setState(useProjectStore.getInitialState())
+  useTrackingStore.setState(useTrackingStore.getInitialState())
+  useAnnotationStore.setState(useAnnotationStore.getInitialState())
+  usePlaybackStore.setState(usePlaybackStore.getInitialState())
 })
 
-// ─────────────────────────────────────────────────────────────────────────────
-
-describe('PlayerHeatmapDialog', () => {
-  const defaultPlayers = [
-    { teamId: 'Home', playerId: 'P1', side: 'home' },
-    { teamId: 'Away', playerId: 'P2', side: 'away' },
-  ]
-
-  const defaultTrack = [
-    { timestamp: 0, x: 50, y: 30 },
-    { timestamp: 0.1, x: 51, y: 31 },
-  ]
-
-  beforeEach(() => {
-    vi.clearAllMocks()
-
-    // Setup HTMLCanvasElement mock
-    // @ts-expect-error -- mock canvas for testing
-    HTMLCanvasElement.prototype.getContext = vi.fn(() => mockContext)
-    HTMLCanvasElement.prototype.toBlob = vi.fn(cb =>
-      cb(new Blob(['fake-image'], { type: 'image/png' }))
-    )
-
-    // Polyfill ArrayBuffer for Blob if missing (JSDOM environment)
-    if (!Blob.prototype.arrayBuffer) {
-      Blob.prototype.arrayBuffer = vi.fn().mockResolvedValue(new ArrayBuffer(8))
-    }
-
-    // Setup Stores
-    ;(useTrackingStore as any).mockImplementation((selector: any) =>
-      selector({
-        trackedPlayers: defaultPlayers,
-        hasData: true,
-        providerAnalysis: null,
-      })
-    )
-    vi.mocked(commands.loadPlayerTrack).mockResolvedValue({
-      status: 'ok',
-      data: defaultTrack,
-    })
-    ;(useProjectStore.getState as any).mockReturnValue({
-      currentProject: { id: 'test-project', projectDir: '/tmp/test-project' },
-    })
-  })
-
-  it('renders nothing when closed', () => {
-    render(<PlayerHeatmapDialog open={false} onOpenChange={() => {}} />)
-    expect(screen.queryByText('Player Heatmap')).not.toBeInTheDocument()
-  })
-
-  it('renders main elements when open', async () => {
-    render(<PlayerHeatmapDialog open={true} onOpenChange={() => {}} />)
-
-    // Header
-    expect(screen.getByText('Player Heatmap')).toBeInTheDocument()
-
-    // Check for Select mock (Player select is the first one)
-    const selects = screen.getAllByTestId('mock-select')
-    const playerSelect = selects[0]
-    expect(playerSelect).toBeDefined()
-    expect(playerSelect).toBeInTheDocument()
-    // Initial value should be 'none'
+describe('the heatmap', () => {
+  it('says what to do without tracking data', () => {
+    useTrackingStore.setState({ hasData: false })
+    open()
     expect(
-      within(playerSelect!).getByTestId('select-current-value')
-    ).toHaveTextContent('none')
-
-    // Bandwidth slider label
-    expect(screen.getByText('Bandwidth: 3.0m')).toBeInTheDocument()
-
-    // Canvas context requested
-    await waitFor(() => {
-      expect(HTMLCanvasElement.prototype.getContext).toHaveBeenCalled()
-    })
-  })
-
-  it('shows "No data available" when hasData is false', () => {
-    ;(useTrackingStore as any).mockImplementation((selector: any) =>
-      selector({
-        trackedPlayers: [],
-        hasData: false,
-        providerAnalysis: null,
-      })
-    )
-    render(<PlayerHeatmapDialog open={true} onOpenChange={() => {}} />)
-
-    expect(
-      screen.getByText('Import tracking data to generate heatmaps')
+      screen.getByText('Import tracking data to generate heatmaps.')
     ).toBeInTheDocument()
   })
 
-  it('updates bandwidth state when slider changes', async () => {
-    render(<PlayerHeatmapDialog open={true} onOpenChange={() => {}} />)
-
-    const slider = screen.getByTestId('slider-mock')
-    fireEvent.click(slider) // Sets to max (10)
-
-    expect(screen.getByText('Bandwidth: 10.0m')).toBeInTheDocument()
-  })
-
-  it('calculates KDE when a player is selected', async () => {
-    render(<PlayerHeatmapDialog open={true} onOpenChange={() => {}} />)
-
-    // Select Player P1 (First select component's trigger)
-    const triggers = screen.getAllByTestId('select-trigger-sim')
-    const playerTrigger = triggers[0]
-    expect(playerTrigger).toBeDefined()
-    fireEvent.click(playerTrigger!)
-
-    // Verify state update reflected in UI
-    const selects = screen.getAllByTestId('mock-select')
-    const playerSelect = selects[0]
-    expect(playerSelect).toBeDefined()
-    expect(
-      within(playerSelect!).getByTestId('select-current-value')
-    ).toHaveTextContent('Home__P1')
-
-    // Verify KDE computation called
-    await waitFor(() => {
-      expect(kdeUtils.computeKDE).toHaveBeenCalled()
-    })
-  })
-
-  it('draws unknown players neutrally without an attacking arrow', async () => {
-    vi.mocked(useTrackingStore).mockImplementation(selector =>
-      selector({
-        trackedPlayers: defaultPlayers.map(player => ({
-          ...player,
-          side: null,
-        })),
-        hasData: true,
-        providerAnalysis: null,
-      } as ReturnType<typeof useTrackingStore.getState>)
+  it('shows the first player at once, and the others by team and number', async () => {
+    const user = open()
+    expect(listed()).toEqual(['10Ana', '11Bea', '9Eve'])
+    expect(radio(/Ana/)).toBeChecked()
+    await waitFor(() => expect(drawn()?.[0]).toHaveLength(6))
+    expect(commands.loadPlayerTrack).toHaveBeenCalledWith(
+      mockProject.id,
+      '20',
+      '1'
     )
-    render(<PlayerHeatmapDialog open onOpenChange={vi.fn()} />)
-    fireEvent.click(screen.getAllByTestId('select-trigger-sim')[0]!)
-    await waitFor(() => expect(mockContext.putImageData).toHaveBeenCalled())
-    const pixels = mockContext.putImageData.mock.calls.at(
-      -1
-    )?.[0] as unknown as ImageData
-    expect(pixels.data[0]).toBeGreaterThan(0)
-    expect(pixels.data[0]).toBe(pixels.data[1])
-    expect(Math.abs(pixels.data[2]! - pixels.data[0]!)).toBeLessThan(5)
-    expect(mockContext.closePath).not.toHaveBeenCalled()
+    act(() => radio(/Ana/).focus())
+    await user.keyboard('{ArrowDown}')
+    expect(radio(/Bea/)).toBeChecked()
+    await waitFor(() =>
+      expect(commands.loadPlayerTrack).toHaveBeenLastCalledWith(
+        mockProject.id,
+        '20',
+        '3'
+      )
+    )
   })
 
-  it('ends the loading state when a track query fails', async () => {
-    vi.mocked(commands.loadPlayerTrack).mockResolvedValueOnce({
+  it('turns an away player to attack to the right', async () => {
+    const user = open()
+    await waitFor(() => expect(drawn()?.[0]).toHaveLength(6))
+    expect(drawn()?.[0]).toContainEqual({ x: 1, y: 2 })
+    await user.click(radio(/Eve/))
+    await waitFor(() => expect(drawn()?.[1]).toBe('away'))
+    await waitFor(() => expect(drawn()?.[0]).toContainEqual({ x: -1, y: -2 }))
+  })
+
+  it('follows the filter’s team, and its annotations team by team', async () => {
+    const phase = (team: 'home' | 'away', start: number, end: number) => ({
+      ...mockAnnotation,
+      id: `${team}${start}`,
+      team,
+      category: 'Press',
+      startFrame: start,
+      endFrame: end,
+    })
+    useAnnotationStore.setState({
+      annotations: [phase('home', 25, 75), phase('away', 125, 150)],
+    })
+    const user = open()
+    setFilter({ codes: [{ source: null, path: ['Press'] }] })
+    await user.click(
+      screen.getByRole('checkbox', { name: 'Matching annotations only' })
+    )
+    // Home covers [3, 7). Both leave out the exact end.
+    await waitFor(() => expect(drawn()?.[0]).toHaveLength(2))
+    await user.click(radio(/Eve/))
+    await waitFor(() => expect(drawn()?.[0]).toHaveLength(1))
+    setFilter({ team: 'home' })
+    expect(listed()).toEqual(['10Ana', '11Bea'])
+    expect(radio(/Ana/)).toBeChecked()
+  })
+
+  it('smooths by the slider once it rests', async () => {
+    open()
+    await waitFor(() => expect(drawn()?.[2]).toBe(3))
+    fireEvent.change(screen.getByRole('slider', { name: /Smoothing/ }), {
+      target: { value: '10' },
+    })
+    expect(screen.getByText('10 m')).toBeInTheDocument()
+    await waitFor(() => expect(drawn()?.[2]).toBe(10))
+  })
+
+  it('says why there is no picture', async () => {
+    vi.mocked(commands.loadPlayerTrack).mockResolvedValue({
       status: 'error',
       error: { type: 'Database', message: 'query failed' },
     })
-    render(<PlayerHeatmapDialog open onOpenChange={vi.fn()} />)
-    fireEvent.click(screen.getAllByTestId('select-trigger-sim')[0]!)
-    await waitFor(() =>
-      expect(
-        screen.queryByText('analysis.heatmap.loadingTrack')
-      ).not.toBeInTheDocument()
-    )
-    expect(commands.loadPlayerTrack).toHaveBeenCalled()
-    expect(screen.getByText(/analysis.heatmap.infoPts/)).toBeInTheDocument()
+    open()
+    expect(await screen.findByRole('alert')).toHaveTextContent('query failed')
+    expect(button('Copy')).toBeDisabled()
+    expect(button('Save')).toBeDisabled()
   })
 
-  it('triggers export actions from context menu', async () => {
-    const { save } = await import('@tauri-apps/plugin-dialog')
-    const { writeImage } = await import('@tauri-apps/plugin-clipboard-manager')
-
-    render(<PlayerHeatmapDialog open={true} onOpenChange={() => {}} />)
-
-    // Context menu items are rendered in our mock
-    const items = screen.getAllByTestId('ctx-item')
-    // Item 0: Copy, Item 1: Save
-
-    expect(items.length).toBeGreaterThanOrEqual(2)
-    const copyItem = items[0]
-    const saveItem = items[1]
-
-    if (!copyItem || !saveItem) {
-      throw new Error('Context menu items not found')
-    }
-
-    fireEvent.click(copyItem)
+  it('copies and saves the picture', async () => {
+    vi.mocked(save).mockResolvedValue('/tmp/out/heatmap.png')
+    const user = open()
+    await waitFor(() => expect(button('Copy')).toBeEnabled())
+    await user.click(button('Copy'))
     await waitFor(() => expect(writeImage).toHaveBeenCalled())
+    await user.click(button('Save'))
+    await waitFor(() =>
+      expect(writeFile).toHaveBeenCalledWith(
+        '/tmp/out/heatmap.png',
+        expect.any(Uint8Array)
+      )
+    )
+    expect(vi.mocked(save).mock.calls[0]?.[0]?.defaultPath).toBe(
+      `${mockProject.projectDir}/outputs/heatmap-1.png`
+    )
+  })
+})
 
-    // Test Save
-    fireEvent.click(saveItem)
-    await waitFor(() => expect(save).toHaveBeenCalled())
+describe('the areas', () => {
+  const answer = (regionSeconds: number): PlayerScope => ({
+    seconds: 200,
+    metres: 0,
+    fastMetres: 0,
+    accelerationSeconds: 0,
+    turnSeconds: 0,
+    rejectedSeconds: 0,
+    actions: [],
+    clips: [{ startMs: 9000, endMs: 12000, metres: 4, fastMetres: 0 }],
+    grid: Array<number>(210 * 136).fill(0.01),
+    regionSeconds,
+    outsideSeconds: 1.5,
+  })
+  const asked = () => vi.mocked(commands.analyzePlayer).mock.calls.at(-1)?.[1]
+  const openAreas = async () => {
+    vi.spyOn(commands, 'analyzePlayer').mockImplementation(
+      async (_, request) => ({
+        status: 'ok',
+        data: {
+          datasetId: 'd',
+          hz: 25,
+          needsConfirmation: false,
+          rejectedPeriods: [],
+          rows: request.scopes.map((_, i) => answer(i ? 60 : 50)),
+        },
+      })
+    )
+    const user = open()
+    await user.click(radio('Areas'))
+    await screen.findByText('25.0%')
+    return user
+  }
+
+  it('gives the share of a channel, what it is of, and the stays behind it', async () => {
+    const user = await openAreas()
+    expect(asked()?.region).toEqual({ channel: 0 })
+    expect(screen.getByText('(50 / 200 s)')).toBeInTheDocument()
+    expect(screen.getByText('Off the pitch: 1.5 s')).toBeInTheDocument()
+    await user.click(button('Right half-space'))
+    await waitFor(() => expect(asked()?.region).toEqual({ channel: -1 }))
+    await user.click(await screen.findByRole('button', { name: '25.0%' }))
+    // Data 9 s is (9 - 1) / 2 = 4 s of the video.
+    expect(button('0:04.0 3.0 s, 4.0 m')).toBeInTheDocument()
+  })
+
+  it('compares two times side by side, or by their difference', async () => {
+    const user = await openAreas()
+    await user.click(button('Compare'))
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: 'Time Filter' }),
+      'sh'
+    )
+    await user.keyboard('{Escape}')
+    await waitFor(() =>
+      expect(asked()?.scopes).toEqual([[[0, 5000000]], [[3600000, 5000000]]])
+    )
+    expect(await screen.findByText('30.0%')).toBeInTheDocument()
+    expect(screen.getByText('+5.0')).toBeInTheDocument()
+    await user.click(radio('Difference'))
+    expect(screen.getByText('More in A')).toBeInTheDocument()
+    expect(screen.getByText('More in B')).toBeInTheDocument()
+    // The heatmap shows one time only, and the comparison waits.
+    await user.click(radio('Heatmap'))
+    expect(screen.queryByRole('button', { name: 'End comparison' })).toBeNull()
+    await user.click(radio('Areas'))
+    expect(button('End comparison')).toBeInTheDocument()
+    // Ending keeps the conditions of B.
+    await user.click(button('End comparison'))
+    await waitFor(() => expect(asked()?.scopes).toEqual([[[3600000, 5000000]]]))
+    await user.click(button('Compare'))
+    await user.keyboard('{Escape}')
+    // Another player is another question.
+    await user.click(radio('Heatmap'))
+    await user.click(radio(/Bea/))
+    await user.click(radio('Areas'))
+    await waitFor(() => expect(asked()?.scopes).toHaveLength(1))
+    expect(asked()?.playerId).toBe('3')
+  })
+
+  it('has no channels without a direction of attack', async () => {
+    useTrackingStore.setState({
+      trackedPlayers: [{ playerId: '1', teamId: '20', side: null }],
+    })
+    await openAreas()
+    expect(asked()?.region).toEqual({ rectangle: [-52.5, -34, 52.5, 34] })
+    expect(screen.queryByRole('group', { name: 'Channels' })).toBeNull()
+    expect(screen.queryByText(/^Attack/)).toBeNull()
+  })
+
+  it('takes an area and video frames in numbers', async () => {
+    const user = await openAreas()
+    await user.click(button('Exact range'))
+    for (const [name, value] of [
+      ['x1', '10'],
+      ['y1', '-5'],
+      ['x2', '20'],
+      ['y2', '5'],
+    ] as const) {
+      const input = screen.getByLabelText(new RegExp(`${name}$`))
+      await user.clear(input)
+      await user.type(input, value)
+    }
+    await user.click(screen.getAllByRole('button', { name: 'Apply' })[0]!)
+    await waitFor(() =>
+      expect(asked()?.region).toEqual({ rectangle: [10, -5, 20, 5] })
+    )
   })
 })

@@ -5,10 +5,42 @@ export interface Moment {
   startFrame?: number
   end: number
   caption: string
+  /** When it was, where that is not the video's own time. */
+  clock?: string
+  /** What the list says at the end of its line. */
+  tag?: { text: string; color?: string }
   fromPoint?: boolean
   toPoint?: boolean
   /** The preview around a point stays inside these, its period's ends. */
   bounds?: [number, number]
+}
+
+export const MINUS = '−'
+
+/** A signed number, with a real minus. */
+export function signed(value: number, digits: number): string {
+  const text = Math.abs(value).toFixed(digits)
+  return Number(text) === 0 ? text : (value < 0 ? MINUS : '+') + text
+}
+
+/** Seconds as `12:03`. */
+export function clockLabel(seconds: number): string {
+  const whole = Math.floor(Math.abs(seconds))
+  return (
+    (seconds < 0 ? MINUS : '') +
+    Math.floor(whole / 60) +
+    ':' +
+    String(whole % 60).padStart(2, '0')
+  )
+}
+
+/** Seconds to a tenth, `12:03.4`. */
+export function tenthsLabel(seconds: number): string {
+  const tenths = Math.round(Math.abs(seconds) * 10)
+  return (
+    (seconds < 0 && tenths ? MINUS : '') +
+    `${clockLabel(Math.floor(tenths / 10))}.${tenths % 10}`
+  )
 }
 
 export interface SunburstNode {

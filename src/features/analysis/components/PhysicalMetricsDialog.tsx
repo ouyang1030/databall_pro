@@ -1,15 +1,13 @@
-import { Fragment, useState, useEffect } from 'react'
+import { useRef, useState, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Dialog, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { AdaptiveDialogContent } from '@/shared/components/AdaptiveDialog'
-import { Label } from '@/components/ui/label'
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
+  Activity,
+  AlertCircle,
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  Loader2,
+} from 'lucide-react'
 import {
   BarChart,
   Bar,
@@ -22,689 +20,602 @@ import {
   Legend,
   ResponsiveContainer,
 } from 'recharts'
-import { commands } from '@/lib/tauri-bindings'
+import { Dialog, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { TEAM_COLORS } from '@/features/annotation/utils/annotationTeam'
+import { useTimelineFilter } from '@/features/timeline/hooks/useTimelineFilter'
+import { cn } from '@/lib/utils'
 import type {
   PlayerPhysicalMetrics,
   TeamDistanceTimeSeries,
 } from '@/lib/bindings'
+import {
+  AdaptiveDialogContent,
+  ANALYSIS_WIDTH,
+} from '@/shared/components/AdaptiveDialog'
+import { Segments } from '@/shared/components/Segments'
 import { useProjectStore } from '@/shared/stores/projectStore'
 import { useTrackingStore } from '@/shared/stores/trackingStore'
+import { useDataClock } from '../hooks/useDataClock'
 import {
-  Activity,
-  AlertCircle,
-  ArrowDown,
-  ArrowUp,
-  ArrowUpDown,
-  Loader2,
-} from 'lucide-react'
-import { TEAM_COLORS as SIDE_COLORS } from '@/features/annotation/utils/annotationTeam'
-import { useAnnotationTimeFilter } from '../hooks/useAnnotationTimeFilter'
-import { AnnotationFilterSelects } from './AnnotationFilterSelects'
+  usePhysicalMetrics,
+  useTeamDistances,
+} from '../hooks/usePhysicalMetrics'
+import { useDatasetVersion, usePlayerScope } from '../hooks/useScope'
 import { providerPlayerLabel, providerTeamLabel } from '../utils/providerLabels'
+import { PlayerAnalysisPanel } from './PlayerAnalysisPanel'
+import { ScopeBar } from './ScopeBar'
+
+/** The five speed zones, slowest first: the columns and the stacked bars. */
+const ZONES = [
+  { key: 'walk', field: 'walkDistanceKm', color: '#71717A' },
+  { key: 'jog', field: 'jogDistanceKm', color: '#22C55E' },
+  { key: 'run', field: 'runDistanceKm', color: '#EAB308' },
+  { key: 'hsr', field: 'hsrDistanceKm', color: '#F97316' },
+  { key: 'sprint', field: 'sprintDistanceKm', color: '#EF4444' },
+] as const
+
+const DISTANCES = [
+  'totalDistanceKm',
+  ...ZONES.map(({ field }) => field),
+] as const
+const SPEEDS = ['maxSpeed', 'avgSpeed'] as const
+type SortKey =
+  | 'player'
+  | 'team'
+  | (typeof DISTANCES)[number]
+  | (typeof SPEEDS)[number]
+interface Sort {
+  key: SortKey
+  isAscending: boolean
+}
+
+const UNKNOWN_COLOR = '#71717A'
+const KMH = 3.6
 
 interface PhysicalMetricsDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
 }
 
-type TeamFilter = 'all' | 'home' | 'away'
-type SortDirection = 'ascending' | 'descending'
-type SortKey =
-  | 'player'
-  | 'team'
-  | 'totalDistanceKm'
-  | 'walkDistanceKm'
-  | 'jogDistanceKm'
-  | 'runDistanceKm'
-  | 'hsrDistanceKm'
-  | 'sprintDistanceKm'
-  | 'maxSpeed'
-  | 'avgSpeed'
-
-interface SortState {
-  key: SortKey
-  direction: SortDirection
+/** The players of the shared filter's team, or of both. */
+function PlayerSelect({
+  value,
+  onChange,
+}: {
+  value: string
+  onChange: (playerId: string) => void
+}) {
+  const { t, i18n } = useTranslation()
+  const projectId = useProjectStore(state => state.currentProject?.id)
+  const analysis = useTrackingStore(state => state.providerAnalysis)
+  const players = useTrackingStore(state => state.trackedPlayers)
+  const { team } = useTimelineFilter(projectId ?? null, true).filter
+  const choices = players
+    .filter(p => !team || p.side === team || p.playerId === value)
+    .map(p => ({ ...p, name: providerPlayerLabel(analysis, p.playerId) }))
+    .sort((a, b) =>
+      a.name.localeCompare(b.name, i18n.resolvedLanguage, { numeric: true })
+    )
+  return (
+    <select
+      className="h-8 max-w-60 rounded-md border bg-background px-1.5 text-sm font-normal"
+      aria-label={t('analysis.metrics.table.player')}
+      value={value}
+      onChange={e => onChange(e.target.value)}
+    >
+      {[...new Set(players.map(p => p.teamId))]
+        .map(teamId => ({
+          teamId,
+          members: choices.filter(p => p.teamId === teamId),
+        }))
+        .filter(({ members }) => members.length > 0)
+        .map(({ teamId, members }) => (
+          <optgroup key={teamId} label={providerTeamLabel(analysis, teamId)}>
+            {members.map(p => (
+              <option key={p.playerId} value={p.playerId}>
+                {p.name}
+              </option>
+            ))}
+          </optgroup>
+        ))}
+    </select>
+  )
 }
-
-const TEAM_COLORS = {
-  ...SIDE_COLORS,
-  unknown: '#71717A',
-} as const
-
-// Speed zone colors (bottom to top: walk → sprint)
-const ZONE_COLORS = {
-  walk: '#71717A', // zinc — Standing/Walking 0-7 km/h
-  jog: '#22C55E', // green — Jogging 7-14 km/h
-  run: '#EAB308', // yellow — Running 14-20 km/h
-  hsr: '#F97316', // orange — HSR 20-25 km/h
-  sprint: '#EF4444', // red — Sprint >25 km/h
-} as const
-
-// Single source of truth for the 5 speed zones — drives stacked bars,
-// the table column headers, and per-row distance cells. Adding a zone
-// here propagates to all three render paths automatically.
-type ZoneKey = 'walk' | 'jog' | 'run' | 'hsr' | 'sprint'
-const ZONES: readonly {
-  key: ZoneKey
-  color: string
-  /** i18n key for the column header */
-  i18nKey: string
-  /** i18n key for the speed-range explanation below the table */
-  rangeI18nKey: string
-  /** Property name on the metrics object (XxxDistanceKm) */
-  field:
-    | 'walkDistanceKm'
-    | 'jogDistanceKm'
-    | 'runDistanceKm'
-    | 'hsrDistanceKm'
-    | 'sprintDistanceKm'
-}[] = [
-  {
-    key: 'walk',
-    color: ZONE_COLORS.walk,
-    i18nKey: 'analysis.metrics.table.walk',
-    rangeI18nKey: 'analysis.metrics.zones.walk',
-    field: 'walkDistanceKm',
-  },
-  {
-    key: 'jog',
-    color: ZONE_COLORS.jog,
-    i18nKey: 'analysis.metrics.table.jog',
-    rangeI18nKey: 'analysis.metrics.zones.jog',
-    field: 'jogDistanceKm',
-  },
-  {
-    key: 'run',
-    color: ZONE_COLORS.run,
-    i18nKey: 'analysis.metrics.table.run',
-    rangeI18nKey: 'analysis.metrics.zones.run',
-    field: 'runDistanceKm',
-  },
-  {
-    key: 'hsr',
-    color: ZONE_COLORS.hsr,
-    i18nKey: 'analysis.metrics.table.hsr',
-    rangeI18nKey: 'analysis.metrics.zones.hsr',
-    field: 'hsrDistanceKm',
-  },
-  {
-    key: 'sprint',
-    color: ZONE_COLORS.sprint,
-    i18nKey: 'analysis.metrics.table.sprint',
-    rangeI18nKey: 'analysis.metrics.zones.sprint',
-    field: 'sprintDistanceKm',
-  },
-]
 
 export function PhysicalMetricsDialog({
   open,
   onOpenChange,
 }: PhysicalMetricsDialogProps) {
-  const { t, i18n } = useTranslation()
-  const currentProject = useProjectStore(state => state.currentProject)
+  const { t } = useTranslation()
   const hasData = useTrackingStore(state => state.hasData)
-  const providerAnalysis = useTrackingStore(state => state.providerAnalysis)
-
-  const [metrics, setMetrics] = useState<PlayerPhysicalMetrics[]>([])
-  const [timeline, setTimeline] = useState<TeamDistanceTimeSeries[]>([])
-  const [isLoading, setIsLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [sortState, setSortState] = useState<SortState | null>(null)
-
-  const [teamFilter, setTeamFilter] = useState<TeamFilter>('all')
-  const annotationFilter = useAnnotationTimeFilter()
-  const { computeTimeRanges, resetFilters } = annotationFilter
-
-  // Annotations with a team give each team its own time.
-  const filterPhases =
-    annotationFilter.teamed && annotationFilter.categoryFilter !== 'all'
-  const homeTeam =
-    providerAnalysis?.teams.find(t => t.side.toLowerCase() === 'home')
-      ?.teamId ?? metrics.find(m => m.side === 'home')?.teamId
-  const awayTeam =
-    providerAnalysis?.teams.find(t => t.side.toLowerCase() === 'away')
-      ?.teamId ?? metrics.find(m => m.side === 'away')?.teamId
-  const homeTeamName = homeTeam
-    ? providerTeamLabel(providerAnalysis, homeTeam)
-    : t('analysis.heatmap.homePlayer')
-  const awayTeamName = awayTeam
-    ? providerTeamLabel(providerAnalysis, awayTeam)
-    : t('analysis.heatmap.awayPlayer')
-
-  // Fetch metrics + timeline when dialog opens or annotation filter changes
-  useEffect(() => {
-    if (!open || !currentProject || !hasData) return
-
-    let cancelled = false
-    const fetchData = async () => {
-      setIsLoading(true)
-      setError(null)
-      setMetrics([])
-      setTimeline([])
-      try {
-        // Rust takes milliseconds and returns all players for each query.
-        const loadMetrics = async (side: 'home' | 'away' | null) => {
-          const ranges = computeTimeRanges(side)
-          if (ranges?.length === 0) return []
-          const result = await commands.computePhysicalMetrics(
-            currentProject.id,
-            ranges?.map(([start, end]) => [start * 1000, end * 1000]) ?? null
-          )
-          if (result.status === 'error') throw new Error(result.error.message)
-          return side ? result.data.filter(m => m.side === side) : result.data
-        }
-        if (filterPhases) {
-          // The minute timeline is full-match only. Show the scoped zone chart.
-          const [home, away] = await Promise.all([
-            loadMetrics('home'),
-            loadMetrics('away'),
-          ])
-          if (!cancelled) setMetrics([...home, ...away])
-          return
-        }
-        const [players, timelineResult] = await Promise.all([
-          loadMetrics(null),
-          commands.computeTeamDistanceTimeline(currentProject.id),
-        ])
-        if (cancelled) return
-        setMetrics(players)
-        if (timelineResult.status === 'ok') {
-          setTimeline(timelineResult.data)
-        } else {
-          setError(timelineResult.error.message)
-        }
-      } catch (e) {
-        if (!cancelled) setError(String(e))
-      } finally {
-        if (!cancelled) setIsLoading(false)
-      }
-    }
-
-    void fetchData()
-    return () => {
-      cancelled = true
-    }
-  }, [open, currentProject, hasData, computeTimeRanges, filterPhases])
-
-  // Reset filters when dialog closes
-  useEffect(() => {
-    if (!open) {
-      setTeamFilter('all')
-      setSortState(null)
-      resetFilters()
-    }
-  }, [open, resetFilters])
-
-  // Filter by team (client-side)
-  const filteredMetrics = metrics.filter(m => {
-    if (teamFilter === 'all') return true
-    if (teamFilter === 'home') return m.side === 'home'
-    if (teamFilter === 'away') return m.side === 'away'
-    return true
-  })
-
-  const getSortValue = (
-    metric: PlayerPhysicalMetrics,
-    key: SortKey
-  ): string | number => {
-    if (key === 'player') {
-      return providerPlayerLabel(providerAnalysis, metric.playerId)
-    }
-    if (key === 'team') {
-      return providerTeamLabel(providerAnalysis, metric.teamId)
-    }
-    return metric[key]
+  const trackedPlayers = useTrackingStore(state => state.trackedPlayers)
+  const version = useDatasetVersion()
+  const [playerId, setPlayerId] = useState<string | null>(null)
+  // A player the active dataset does not hold falls back to the summary.
+  const player = trackedPlayers.find(p => p.playerId === playerId)
+  const change = (next: boolean) => {
+    if (!next) setPlayerId(null)
+    onOpenChange(next)
   }
 
-  const sortedMetrics = filteredMetrics
-    .map((metric, index) => ({ metric, index }))
-    .sort((a, b) => {
-      if (!sortState) return a.index - b.index
+  return (
+    <Dialog open={open} onOpenChange={change}>
+      <AdaptiveDialogContent
+        preferredWidth={ANALYSIS_WIDTH}
+        aria-describedby={undefined}
+        header={
+          <DialogHeader>
+            <div className="flex min-h-8 flex-wrap items-center gap-3">
+              <DialogTitle className="flex items-center gap-2">
+                {player ? (
+                  <button
+                    type="button"
+                    className="hover:underline"
+                    onClick={() => setPlayerId(null)}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="inline-block rtl:-scale-x-100"
+                    >
+                      ‹
+                    </span>{' '}
+                    {t('analysis.metrics.title')}
+                  </button>
+                ) : (
+                  <>
+                    <Activity className="size-5" />
+                    {t('analysis.metrics.title')}
+                  </>
+                )}
+              </DialogTitle>
+              {player && (
+                <PlayerSelect value={player.playerId} onChange={setPlayerId} />
+              )}
+            </div>
+          </DialogHeader>
+        }
+      >
+        {hasData ? (
+          <Metrics
+            key={version}
+            player={player}
+            onPlayer={setPlayerId}
+            onJump={() => change(false)}
+          />
+        ) : (
+          <div className="flex items-center gap-2 text-muted-foreground py-8 justify-center">
+            <AlertCircle className="h-5 w-5" />
+            <span>{t('analysis.metrics.noData')}</span>
+          </div>
+        )}
+      </AdaptiveDialogContent>
+    </Dialog>
+  )
+}
 
-      const aValue = getSortValue(a.metric, sortState.key)
-      const bValue = getSortValue(b.metric, sortState.key)
-      const comparison =
-        typeof aValue === 'string' && typeof bValue === 'string'
-          ? aValue.localeCompare(bValue, i18n.resolvedLanguage, {
+function Metrics({
+  player,
+  onPlayer,
+  onJump,
+}: {
+  player: { playerId: string; side: PlayerPhysicalMetrics['side'] } | undefined
+  onPlayer: (playerId: string) => void
+  onJump: () => void
+}) {
+  const { t, i18n } = useTranslation()
+  const analysis = useTrackingStore(state => state.providerAnalysis)
+  const isMapped = !!useDataClock().toVideo
+  const scope = usePlayerScope()
+  const { filter } = scope.live
+  const [view, setView] = useState<'players' | 'zones' | 'timeline'>('players')
+  const [sort, setSort] = useState<Sort>({
+    key: 'totalDistanceKm',
+    isAscending: false,
+  })
+  const scrollRef = useRef(0)
+  // Another player is another question: the comparison ends.
+  const [compared, setCompared] = useState(player?.playerId)
+  if (compared !== player?.playerId) {
+    setCompared(player?.playerId)
+    scope.comparison.end()
+  }
+
+  const answer = usePhysicalMetrics(scope)
+  const isWhole =
+    !filter.team && !scope.live.annotated && (filter.time ?? 'all') === 'all'
+  const distances = useTeamDistances(
+    scope.project,
+    !player && view === 'timeline' && isWhole
+  )
+
+  const labelOf = (m: PlayerPhysicalMetrics, key: SortKey) =>
+    key === 'player'
+      ? providerPlayerLabel(analysis, m.playerId)
+      : key === 'team'
+        ? providerTeamLabel(analysis, m.teamId)
+        : m[key]
+  const rows = (answer?.players ?? [])
+    .filter(m => !filter.team || m.side === filter.team)
+    .sort((a, b) => {
+      const [x, y] = [labelOf(a, sort.key), labelOf(b, sort.key)]
+      const order =
+        typeof x === 'string' && typeof y === 'string'
+          ? x.localeCompare(y, i18n.resolvedLanguage, {
               numeric: true,
               sensitivity: 'base',
             })
-          : Number(aValue) - Number(bValue)
-      const directedComparison =
-        sortState.direction === 'ascending' ? comparison : -comparison
-
-      return directedComparison || a.index - b.index
+          : Number(x) - Number(y)
+      return sort.isAscending ? order : -order
     })
 
-  const handleSort = (key: SortKey) => {
-    setSortState(current =>
-      current?.key === key
-        ? {
-            key,
-            direction:
-              current.direction === 'ascending' ? 'descending' : 'ascending',
-          }
-        : { key, direction: 'ascending' }
+  const wholeOnly = isWhole ? undefined : t('analysis.metrics.wholeOnly')
+  const waiting = (
+    <div className="flex items-center justify-center py-12 text-sm text-muted-foreground">
+      <Loader2 className="h-5 w-5 animate-spin me-2" />
+      {t('analysis.metrics.loading')}
+    </div>
+  )
+  const failed = (message: string) => (
+    <div
+      role="alert"
+      className="flex items-center gap-2 rounded-md bg-destructive/10 p-3 text-sm text-destructive"
+    >
+      <AlertCircle className="h-4 w-4 shrink-0" />
+      {message}
+    </div>
+  )
+  const empty = (text: string) => (
+    <p className="py-12 text-center text-sm text-muted-foreground">{text}</p>
+  )
+  const content = () => {
+    if (view === 'timeline') {
+      if (wholeOnly) return empty(wholeOnly)
+      if (!distances) return waiting
+      if (distances.error) return failed(distances.error)
+      return <TeamDistances points={distances.points} />
+    }
+    if (!answer) return waiting
+    if (answer.error) return failed(answer.error)
+    if (rows.length === 0) return empty(t('analysis.scope.empty'))
+    return view === 'zones' ? (
+      <ZoneDistances rows={rows} />
+    ) : (
+      <PlayerTable
+        rows={rows}
+        hasTeam={!filter.team}
+        sort={sort}
+        onSort={setSort}
+        scrollRef={scrollRef}
+        onScroll={top => {
+          scrollRef.current = top
+        }}
+        onPlayer={onPlayer}
+      />
     )
   }
 
-  const renderSortableHeader = (
+  return (
+    <div className="grid min-w-0 gap-4">
+      <ScopeBar
+        shared={scope.shared}
+        range={scope.range}
+        isUnmapped={!isMapped}
+        comparison={scope.comparison}
+        isPinHidden={!player}
+        live={scope.live}
+      />
+      {player ? (
+        <PlayerAnalysisPanel
+          key={player.playerId}
+          playerId={player.playerId}
+          side={player.side}
+          scope={scope}
+          onJump={onJump}
+        />
+      ) : (
+        <>
+          <Segments
+            name="metrics-view"
+            label={t('analysis.view')}
+            value={view}
+            onChange={setView}
+            options={[
+              { value: 'players', label: t('analysis.metrics.players') },
+              { value: 'zones', label: t('analysis.metrics.zones') },
+              {
+                value: 'timeline',
+                label: t('analysis.metrics.cumulative'),
+                unavailable: wholeOnly,
+              },
+            ]}
+          />
+          {content()}
+        </>
+      )}
+    </div>
+  )
+}
+
+function PlayerTable({
+  rows,
+  hasTeam,
+  sort,
+  onSort,
+  scrollRef,
+  onScroll,
+  onPlayer,
+}: {
+  rows: PlayerPhysicalMetrics[]
+  hasTeam: boolean
+  sort: Sort
+  onSort: (sort: Sort) => void
+  /** Where the list stood when it was last left. */
+  scrollRef: RefObject<number>
+  onScroll: (top: number) => void
+  onPlayer: (playerId: string) => void
+}) {
+  const { t } = useTranslation()
+  const analysis = useTrackingStore(state => state.providerAnalysis)
+
+  const header = (
     key: SortKey,
     label: string,
-    options?: { align?: 'left' | 'center'; color?: string }
+    zone?: (typeof ZONES)[number]
   ) => {
-    const direction = sortState?.key === key ? sortState.direction : undefined
-    const SortIcon =
-      direction === 'ascending'
+    const isText = key === 'player' || key === 'team'
+    const isActive = sort.key === key
+    const Icon = !isActive
+      ? ArrowUpDown
+      : sort.isAscending
         ? ArrowUp
-        : direction === 'descending'
-          ? ArrowDown
-          : ArrowUpDown
-
+        : ArrowDown
     return (
       <th
-        aria-sort={direction ?? 'none'}
-        className="border border-divider-strong bg-panel-raised"
-        style={{ color: options?.color }}
+        key={key}
+        scope="col"
+        aria-sort={
+          !isActive ? 'none' : sort.isAscending ? 'ascending' : 'descending'
+        }
+        className="p-0 font-medium"
       >
         <button
           type="button"
-          className={`flex w-full items-center gap-1 p-1.5 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset ${
-            options?.align === 'left' ? 'justify-start' : 'justify-center'
-          }`}
-          style={{ color: options?.color }}
-          aria-label={t('analysis.metrics.sortBy', { column: label })}
-          onClick={() => handleSort(key)}
+          title={t('analysis.metrics.sortBy', { column: label })}
+          className={cn(
+            'w-full px-2.5 py-1.5 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset',
+            isText ? 'text-start' : 'text-end',
+            isActive ? 'text-foreground' : 'text-muted-foreground'
+          )}
+          // Numbers open with the largest on top, names from A.
+          onClick={() =>
+            onSort({ key, isAscending: isActive ? !sort.isAscending : isText })
+          }
         >
-          <span>{label}</span>
-          <SortIcon className="h-3 w-3 shrink-0" aria-hidden="true" />
+          <span className="inline-flex items-center gap-1">
+            {zone && (
+              <span
+                aria-hidden="true"
+                className="size-2 shrink-0 rounded-sm"
+                style={{ background: zone.color }}
+              />
+            )}
+            {label}
+            <Icon
+              className={cn('size-3 shrink-0', !isActive && 'opacity-40')}
+              aria-hidden="true"
+            />
+          </span>
+          {zone && (
+            <span className="block font-normal whitespace-nowrap">
+              {' '}
+              <bdi>{t(`analysis.metrics.zones.${zone.key}`)}</bdi>
+            </span>
+          )}
         </button>
       </th>
     )
   }
 
-  const getTeamColor = (side: PlayerPhysicalMetrics['side']) => {
-    if (side === 'home') return TEAM_COLORS.home
-    if (side === 'away') return TEAM_COLORS.away
-    return TEAM_COLORS.unknown
-  }
+  return (
+    <div
+      ref={element => {
+        if (element) element.scrollTop = scrollRef.current
+      }}
+      onScroll={event => onScroll(event.currentTarget.scrollTop)}
+      className="max-h-[calc(100dvh-14rem)] overflow-auto overscroll-contain rounded-md border border-border"
+    >
+      <table className="w-full min-w-[760px] text-end text-xs tabular-nums">
+        <thead className="sticky top-0 z-10 bg-panel-raised align-top">
+          <tr className="[&_th]:px-2.5 [&_th]:pt-1.5 [&_th]:text-center [&_th]:font-medium">
+            <td colSpan={hasTeam ? 2 : 1} />
+            <th scope="colgroup" colSpan={DISTANCES.length}>
+              {t('analysis.metrics.distanceKm')}
+            </th>
+            <th scope="colgroup" colSpan={SPEEDS.length}>
+              {t('analysis.metrics.speedKmh')}
+            </th>
+          </tr>
+          <tr>
+            {header('player', t('analysis.metrics.table.player'))}
+            {hasTeam && header('team', t('analysis.metrics.table.team'))}
+            {header('totalDistanceKm', t('analysis.metrics.table.total'))}
+            {ZONES.map(zone =>
+              header(zone.field, t(`analysis.metrics.table.${zone.key}`), zone)
+            )}
+            {header('maxSpeed', t('analysis.metrics.table.maxSpd'))}
+            {header('avgSpeed', t('analysis.metrics.table.avgSpd'))}
+          </tr>
+        </thead>
+        <tbody className="[&_td]:px-2.5 [&_td]:py-1.5">
+          {rows.map(m => (
+            <tr
+              key={`${m.teamId} ${m.playerId}`}
+              className="border-t border-border hover:bg-muted/40"
+            >
+              <th scope="row" className="px-2.5 py-1.5 text-start font-medium">
+                <button
+                  type="button"
+                  className="text-start underline underline-offset-2"
+                  onClick={() => onPlayer(m.playerId)}
+                >
+                  {providerPlayerLabel(analysis, m.playerId)}
+                </button>
+              </th>
+              {hasTeam && (
+                <td className="text-start">
+                  <span className="inline-flex items-center gap-1.5">
+                    <span
+                      aria-hidden="true"
+                      className="size-2 shrink-0 rounded-full"
+                      style={{
+                        background: m.side
+                          ? TEAM_COLORS[m.side]
+                          : UNKNOWN_COLOR,
+                      }}
+                    />
+                    {providerTeamLabel(analysis, m.teamId)}
+                  </span>
+                </td>
+              )}
+              {DISTANCES.map(field => (
+                <td key={field}>{m[field].toFixed(2)}</td>
+              ))}
+              {SPEEDS.map(field => (
+                <td key={field}>{(KMH * m[field]).toFixed(1)}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
 
-  // --- Line chart data: cumulative team distance over time ---
-  const getTimelineChartData = () => {
-    // Group by minute, build cumulative sums per team
-    const minuteMap = new Map<number, { home: number; away: number }>()
-    for (const point of timeline) {
-      if (point.side === null) continue
-      const existing = minuteMap.get(point.minute) ?? { home: 0, away: 0 }
-      if (point.side === 'home') {
-        existing.home += point.distanceKm
-      } else if (point.side === 'away') {
-        existing.away += point.distanceKm
-      }
-      minuteMap.set(point.minute, existing)
-    }
-
-    // Sort by minute and compute cumulative
-    const minutes = [...minuteMap.keys()].sort((a, b) => a - b)
-    let cumHome = 0
-    let cumAway = 0
-    return minutes.map(min => {
-      const vals = minuteMap.get(min) ?? { home: 0, away: 0 }
-      cumHome += vals.home
-      cumAway += vals.away
-      return {
-        minute: min,
-        home: Number(cumHome.toFixed(2)),
-        away: Number(cumAway.toFixed(2)),
-      }
-    })
-  }
-
-  // --- Stacked bar chart data: per-player distance by speed zone ---
-  const getStackedBarData = () => {
-    return filteredMetrics.map(m => ({
-      playerId: providerPlayerLabel(providerAnalysis, m.playerId),
-      teamId: m.teamId,
-      walk: Number(m.walkDistanceKm.toFixed(3)),
-      jog: Number(m.jogDistanceKm.toFixed(3)),
-      run: Number(m.runDistanceKm.toFixed(3)),
-      hsr: Number(m.hsrDistanceKm.toFixed(3)),
-      sprint: Number(m.sprintDistanceKm.toFixed(3)),
-    }))
-  }
-
-  const tooltipStyle = {
+const AXIS = { fill: 'var(--muted-foreground)', fontSize: 11 }
+const TOOLTIP = {
+  contentStyle: {
     backgroundColor: 'var(--popover)',
     color: 'var(--popover-foreground)',
     border: '1px solid var(--border)',
     borderRadius: '6px',
     fontSize: 12,
-  }
+  },
+  labelStyle: { color: 'var(--popover-foreground)' },
+}
 
+/** Each player's distance by zone, in the order of the table. */
+function ZoneDistances({ rows }: { rows: PlayerPhysicalMetrics[] }) {
+  const { t } = useTranslation()
+  const analysis = useTrackingStore(state => state.providerAnalysis)
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <AdaptiveDialogContent
-        preferredWidth={900}
-        aria-describedby={undefined}
-        header={
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <Activity className="h-5 w-5" />
-              {t('analysis.metrics.title')}
-            </DialogTitle>
-          </DialogHeader>
-        }
-      >
-        {!hasData ? (
-          <div className="flex items-center gap-2 text-muted-foreground py-8 justify-center">
-            <AlertCircle className="h-5 w-5" />
-            <span>{t('analysis.metrics.noData')}</span>
-          </div>
-        ) : (
-          <div className="grid gap-4 py-2">
-            {/* Filters Row */}
-            <div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] gap-3">
-              <div className="min-w-0 space-y-1">
-                <Label className="text-xs text-foreground-subtle">
-                  {t('analysis.metrics.team')}
-                </Label>
-                <Select
-                  value={teamFilter}
-                  onValueChange={v => setTeamFilter(v as TeamFilter)}
-                >
-                  <SelectTrigger className="h-8 text-xs">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent className="bg-panel border-border text-foreground">
-                    <SelectItem value="all">
-                      {t('analysis.metrics.allPlayers')}
-                    </SelectItem>
-                    <SelectItem value="home">
-                      <span className="flex items-center gap-1.5">
-                        <span
-                          className="w-2 h-2 rounded-full"
-                          style={{ background: TEAM_COLORS.home }}
-                        />
-                        {homeTeamName}
-                      </span>
-                    </SelectItem>
-                    <SelectItem value="away">
-                      <span className="flex items-center gap-1.5">
-                        <span
-                          className="w-2 h-2 rounded-full"
-                          style={{ background: TEAM_COLORS.away }}
-                        />
-                        {awayTeamName}
-                      </span>
-                    </SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
+    <div dir="ltr">
+      <ResponsiveContainer width="100%" height={400}>
+        <BarChart
+          data={rows.map(m => ({
+            name: providerPlayerLabel(analysis, m.playerId),
+            ...Object.fromEntries(
+              ZONES.map(({ key, field }) => [key, Number(m[field].toFixed(3))])
+            ),
+          }))}
+          margin={{ top: 5, right: 10, left: 10, bottom: 5 }}
+        >
+          <CartesianGrid
+            vertical={false}
+            strokeDasharray="3 3"
+            stroke="var(--divider-strong)"
+          />
+          <XAxis
+            dataKey="name"
+            tick={{ ...AXIS, textAnchor: 'end' }}
+            interval={0}
+            angle={-45}
+            tickMargin={8}
+            height={90}
+          />
+          <YAxis tick={AXIS} unit=" km" width={56} />
+          <Tooltip {...TOOLTIP} />
+          <Legend
+            verticalAlign="top"
+            wrapperStyle={{ fontSize: 11 }}
+            // From slow to fast, not by name.
+            itemSorter={null}
+          />
+          {ZONES.map(({ key, color }) => (
+            <Bar
+              key={key}
+              dataKey={key}
+              name={`${t(`analysis.metrics.table.${key}`)} ${t(`analysis.metrics.zones.${key}`)}`}
+              stackId="distance"
+              fill={color}
+              unit=" km"
+              isAnimationActive={false}
+            />
+          ))}
+        </BarChart>
+      </ResponsiveContainer>
+    </div>
+  )
+}
 
-              <AnnotationFilterSelects {...annotationFilter} />
-            </div>
-
-            {isLoading && (
-              <div className="flex items-center justify-center py-8 text-muted-foreground">
-                <Loader2 className="h-5 w-5 animate-spin me-2" />
-                {t('analysis.metrics.loading')}
-              </div>
-            )}
-
-            {error && (
-              <div className="bg-red-900/20 text-red-400 p-3 rounded-md flex items-center gap-2 text-sm">
-                <AlertCircle className="h-4 w-4 shrink-0" />
-                {error}
-              </div>
-            )}
-
-            {/* ===== ALL PLAYERS: Team cumulative distance line chart ===== */}
-            {!isLoading &&
-              !error &&
-              teamFilter === 'all' &&
-              !filterPhases &&
-              timeline.length > 0 && (
-                <div className="bg-panel/50 p-3 rounded-lg border border-border">
-                  <div className="text-xs text-muted-foreground mb-2 font-medium">
-                    {t('analysis.metrics.cumulativeDistance')}
-                  </div>
-                  <ResponsiveContainer width="100%" height={300}>
-                    <LineChart
-                      data={getTimelineChartData()}
-                      margin={{ top: 5, right: 20, left: 10, bottom: 5 }}
-                    >
-                      <CartesianGrid
-                        strokeDasharray="3 3"
-                        stroke="var(--divider-strong)"
-                      />
-                      <XAxis
-                        dataKey="minute"
-                        tick={{ fill: 'var(--muted-foreground)', fontSize: 11 }}
-                        label={{
-                          value: t('analysis.metrics.timeMin'),
-                          position: 'insideBottomRight',
-                          offset: -5,
-                          fill: 'var(--foreground-subtle)',
-                          fontSize: 11,
-                        }}
-                      />
-                      <YAxis
-                        tick={{ fill: 'var(--muted-foreground)', fontSize: 11 }}
-                        label={{
-                          value: t('analysis.metrics.distanceKm'),
-                          angle: -90,
-                          position: 'insideLeft',
-                          fill: 'var(--foreground-subtle)',
-                          fontSize: 11,
-                        }}
-                      />
-                      <Tooltip
-                        contentStyle={tooltipStyle}
-                        labelStyle={{ color: 'var(--popover-foreground)' }}
-                        labelFormatter={v =>
-                          t('analysis.metrics.minuteValue', { value: v })
-                        }
-                      />
-                      <Legend wrapperStyle={{ fontSize: 11 }} />
-                      <Line
-                        type="monotone"
-                        dataKey="home"
-                        name={homeTeamName}
-                        stroke={TEAM_COLORS.home}
-                        strokeWidth={2}
-                        dot={false}
-                      />
-                      <Line
-                        type="monotone"
-                        dataKey="away"
-                        name={awayTeamName}
-                        stroke={TEAM_COLORS.away}
-                        strokeWidth={2}
-                        dot={false}
-                      />
-                    </LineChart>
-                  </ResponsiveContainer>
-                </div>
-              )}
-
-            {/* ===== HOME/AWAY: Stacked bar chart (distance by speed zone) ===== */}
-            {!isLoading &&
-              !error &&
-              (teamFilter !== 'all' || filterPhases) &&
-              filteredMetrics.length > 0 && (
-                <div className="bg-panel/50 p-3 rounded-lg border border-border">
-                  <div className="text-xs text-muted-foreground mb-2 font-medium">
-                    {t('analysis.metrics.distanceByZone')}
-                  </div>
-                  <ResponsiveContainer width="100%" height={300}>
-                    <BarChart
-                      data={getStackedBarData()}
-                      margin={{ top: 5, right: 10, left: 10, bottom: 20 }}
-                    >
-                      <CartesianGrid
-                        strokeDasharray="3 3"
-                        stroke="var(--divider-strong)"
-                      />
-                      <XAxis
-                        dataKey="playerId"
-                        tick={{ fill: 'var(--muted-foreground)', fontSize: 11 }}
-                        angle={-45}
-                        textAnchor="end"
-                        height={60}
-                      />
-                      <YAxis
-                        tick={{ fill: 'var(--muted-foreground)', fontSize: 11 }}
-                        label={{
-                          value: 'km',
-                          angle: -90,
-                          position: 'insideLeft',
-                          fill: 'var(--foreground-subtle)',
-                          fontSize: 11,
-                        }}
-                      />
-                      <Tooltip
-                        contentStyle={tooltipStyle}
-                        labelStyle={{ color: 'var(--popover-foreground)' }}
-                      />
-                      <Legend
-                        wrapperStyle={{ fontSize: 11 }}
-                        content={() => (
-                          <div className="flex justify-center gap-3 mt-1 text-[11px]">
-                            {ZONES.map(({ key, color, rangeI18nKey }) => (
-                              <span
-                                key={key}
-                                className="flex items-center gap-1"
-                              >
-                                <span
-                                  className="w-2.5 h-2.5 inline-block"
-                                  style={{ background: color }}
-                                />
-                                {t(rangeI18nKey)}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                      />
-                      {/* Stack order: Walk (bottom) → Sprint (top) */}
-                      {ZONES.map(zone => (
-                        <Bar
-                          key={zone.key}
-                          dataKey={zone.key}
-                          name={t(zone.rangeI18nKey)}
-                          stackId="dist"
-                          fill={zone.color}
-                        />
-                      ))}
-                    </BarChart>
-                  </ResponsiveContainer>
-                </div>
-              )}
-
-            {!isLoading && !error && filteredMetrics.length > 0 && (
-              <div className="max-h-[min(50dvh,32rem)] overflow-auto overscroll-contain">
-                <table className="w-full min-w-[760px] text-xs text-center border-collapse">
-                  <thead className="sticky top-0">
-                    <tr>
-                      {renderSortableHeader(
-                        'player',
-                        t('analysis.metrics.table.player'),
-                        { align: 'left' }
-                      )}
-                      {renderSortableHeader(
-                        'team',
-                        t('analysis.metrics.table.team')
-                      )}
-                      {renderSortableHeader(
-                        'totalDistanceKm',
-                        t('analysis.metrics.table.total')
-                      )}
-                      {ZONES.map(z => (
-                        <Fragment key={z.key}>
-                          {renderSortableHeader(z.field, t(z.i18nKey), {
-                            color: z.color,
-                          })}
-                        </Fragment>
-                      ))}
-                      {renderSortableHeader(
-                        'maxSpeed',
-                        t('analysis.metrics.table.maxSpd')
-                      )}
-                      {renderSortableHeader(
-                        'avgSpeed',
-                        t('analysis.metrics.table.avgSpd')
-                      )}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {sortedMetrics.map(({ metric: m }) => (
-                      <tr key={m.playerId}>
-                        <td className="p-1.5 border border-divider-strong text-foreground text-start font-medium">
-                          {providerPlayerLabel(providerAnalysis, m.playerId)}
-                        </td>
-                        <td className="p-1.5 border border-divider-strong">
-                          <span
-                            className="inline-block w-2.5 h-2.5 rounded-full"
-                            style={{ background: getTeamColor(m.side) }}
-                            title={providerTeamLabel(
-                              providerAnalysis,
-                              m.teamId
-                            )}
-                          />
-                        </td>
-                        <td className="p-1.5 border border-divider-strong text-foreground font-mono">
-                          {m.totalDistanceKm.toFixed(2)}
-                        </td>
-                        {ZONES.map(z => (
-                          <td
-                            key={z.key}
-                            className="p-1.5 border border-divider-strong font-mono"
-                            style={{ color: z.color }}
-                          >
-                            {m[z.field].toFixed(2)}
-                          </td>
-                        ))}
-                        <td className="p-1.5 border border-divider-strong text-foreground font-mono">
-                          {m.maxSpeed.toFixed(2)}
-                        </td>
-                        <td className="p-1.5 border border-divider-strong text-foreground font-mono">
-                          {m.avgSpeed.toFixed(2)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-                <div
-                  className="mt-2 flex flex-wrap justify-center gap-x-4 gap-y-1 text-[11px] text-muted-foreground"
-                  aria-label={t('analysis.metrics.zones.title')}
-                >
-                  {ZONES.map(zone => (
-                    <span
-                      key={zone.key}
-                      className="inline-flex items-center gap-1.5"
-                    >
-                      <span
-                        className="h-2.5 w-2.5 shrink-0 rounded-sm"
-                        style={{ background: zone.color }}
-                        aria-hidden="true"
-                      />
-                      {t(zone.rangeI18nKey)}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {!isLoading &&
-              !error &&
-              filteredMetrics.length === 0 &&
-              (filterPhases || metrics.length > 0) && (
-                <div className="text-foreground-subtle text-center py-4 text-sm">
-                  {t('analysis.metrics.noMatch')}
-                </div>
-              )}
-          </div>
-        )}
-      </AdaptiveDialogContent>
-    </Dialog>
+/** What each team has run up to every minute. */
+function TeamDistances({ points }: { points: TeamDistanceTimeSeries[] }) {
+  const { t } = useTranslation()
+  const analysis = useTrackingStore(state => state.providerAnalysis)
+  const minutes = new Map<number, { home: number; away: number }>()
+  for (const { side, minute, distanceKm } of points) {
+    if (side === null) continue
+    const sum = minutes.get(minute) ?? { home: 0, away: 0 }
+    sum[side] += distanceKm
+    minutes.set(minute, sum)
+  }
+  const total = { home: 0, away: 0 }
+  const data = [...minutes]
+    .sort(([a], [b]) => a - b)
+    .map(([minute, { home, away }]) => {
+      total.home += home
+      total.away += away
+      return {
+        minute,
+        home: Number(total.home.toFixed(2)),
+        away: Number(total.away.toFixed(2)),
+      }
+    })
+  const nameOf = (side: 'home' | 'away') => {
+    const name = providerTeamLabel(analysis, side)
+    return name === side ? t(`annotation.team.${side}`) : name
+  }
+  return (
+    <div dir="ltr">
+      <ResponsiveContainer width="100%" height={400}>
+        <LineChart
+          data={data}
+          margin={{ top: 5, right: 20, left: 10, bottom: 5 }}
+        >
+          <CartesianGrid strokeDasharray="3 3" stroke="var(--divider-strong)" />
+          <XAxis dataKey="minute" tick={AXIS} unit="′" />
+          <YAxis tick={AXIS} unit=" km" width={60} />
+          <Tooltip
+            {...TOOLTIP}
+            labelFormatter={value =>
+              t('analysis.metrics.minuteValue', { value })
+            }
+          />
+          <Legend verticalAlign="top" wrapperStyle={{ fontSize: 11 }} />
+          {(['home', 'away'] as const).map(side => (
+            <Line
+              key={side}
+              type="monotone"
+              dataKey={side}
+              name={nameOf(side)}
+              stroke={TEAM_COLORS[side]}
+              strokeWidth={2}
+              dot={false}
+              unit=" km"
+              isAnimationActive={false}
+            />
+          ))}
+        </LineChart>
+      </ResponsiveContainer>
+    </div>
   )
 }

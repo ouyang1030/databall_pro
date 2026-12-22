@@ -43,7 +43,7 @@
 //! The ranges filter the finished per-sample rows, never the input to the
 //! `LAG` window: displacement is a property of the interval between two
 //! consecutive samples, so it has to be derived from the full ordered series
-//! and only then attributed to the range containing the sample that ends it.
+//! and then clipped proportionally to the union of half-open windows.
 //! Splitting a match into adjacent ranges therefore yields the same total as
 //! not scoping at all.
 //!
@@ -53,6 +53,55 @@
 
 use super::DuckDb;
 use crate::error::{AppError, AppResult};
+
+// All adapters assign consecutive internal frame IDs. Keep invalid rows until
+// after LAG so a missing player, period change or fill breaks both sides.
+pub(super) const MOTION: &str = r#"
+    WITH ordered AS (
+        SELECT t.player_id, t.team_id, t.frame_id, t.timestamp_ms, t.x, t.y,
+            m.period_id, COALESCE(m.is_gap_fill, false) AS filled,
+            LAG(t.x) OVER w AS prev_x, LAG(t.y) OVER w AS prev_y,
+            LAG(t.timestamp_ms) OVER w AS prev_ts,
+            LAG(t.frame_id) OVER w AS prev_frame,
+            LAG(m.period_id) OVER w AS prev_period,
+            LAG(COALESCE(m.is_gap_fill, false)) OVER w AS prev_filled
+        FROM provider_tracking_frames t
+        JOIN provider_frame_metadata m USING(project_id, dataset_id, frame_id)
+        JOIN provider_datasets d USING(project_id, dataset_id)
+        WHERE t.project_id = ? AND t.dataset_id = ?
+            AND (m.period_id > 0 OR d.format = 'canonical_csv')
+        WINDOW w AS (PARTITION BY t.player_id, t.team_id ORDER BY t.frame_id)
+    ), steps AS (
+        SELECT *, timestamp_ms - prev_ts AS dt_ms,
+            SQRT(POW(x - prev_x, 2) + POW(y - prev_y, 2)) AS metres
+        FROM ordered
+    ), motion AS (
+        SELECT *, CASE WHEN dt_ms BETWEEN 1 AND 500 AND frame_id = prev_frame + 1
+            AND period_id = prev_period AND NOT filled AND NOT prev_filled
+            AND metres <= 0.013 * dt_ms
+            THEN metres / (dt_ms / 1000.0) END AS speed_ms
+        FROM steps
+    )
+"#;
+
+pub(super) fn union_ms(mut ranges: Vec<(f64, f64)>) -> AppResult<Vec<(f64, f64)>> {
+    if ranges.iter().any(|(a, b)| !a.is_finite() || !b.is_finite()) {
+        return Err(AppError::Validation("Time ranges must be finite".into()));
+    }
+    ranges.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut result: Vec<(f64, f64)> = Vec::new();
+    for (a, b) in ranges {
+        if a >= b {
+            continue;
+        }
+        if let Some(last) = result.last_mut().filter(|last| last.1 >= a) {
+            last.1 = last.1.max(b);
+        } else {
+            result.push((a, b));
+        }
+    }
+    Ok(result)
+}
 
 impl DuckDb {
     /// Compute physical metrics per player using DuckDB window functions
@@ -66,25 +115,15 @@ impl DuckDb {
             return Ok(Vec::new());
         };
         self.with_conn(|conn| {
-            // Build time range filter clause (validate floats to prevent SQL injection)
-            let time_filter = if let Some(ref ranges) = time_ranges {
-                if ranges.is_empty() {
-                    return Ok(Vec::new());
-                }
-                for (start, end) in ranges {
-                    if !start.is_finite() || !end.is_finite() {
-                        return Err(AppError::Validation(
-                            "Invalid time range: values must be finite".into(),
-                        ));
-                    }
-                }
-                let conditions: Vec<String> = ranges
-                    .iter()
-                    .map(|(start, end)| format!("(timestamp_ms BETWEEN {start} AND {end})"))
-                    .collect();
-                format!("WHERE ({})", conditions.join(" OR "))
+            let scope = if let Some(ranges) = time_ranges {
+                let ranges = union_ms(ranges)?;
+                if ranges.is_empty() { return Ok(Vec::new()); }
+                let values = ranges.iter().map(|(a,b)| format!("({a}::DOUBLE,{b}::DOUBLE)")).collect::<Vec<_>>().join(",");
+                format!("SELECT *, least(timestamp_ms, hi) - greatest(prev_ts, lo) AS elapsed
+                    FROM motion JOIN (VALUES {values}) AS scopes(lo,hi)
+                    ON prev_ts < hi AND timestamp_ms > lo WHERE speed_ms IS NOT NULL")
             } else {
-                String::new()
+                "SELECT *, dt_ms AS elapsed FROM motion".to_owned()
             };
 
             // Speed zone thresholds (m/s, converted from km/h):
@@ -96,46 +135,9 @@ impl DuckDb {
             // Data quality: max dt 500ms, speed cap 13.0 m/s
             let sql = format!(
                 r#"
-                WITH ordered AS (
-                    -- The time-range filter deliberately does NOT belong here. A
-                    -- sample's displacement comes from its predecessor in the full
-                    -- series, so filtering before the LAG window would strand the
-                    -- first sample of every range without one (a systematic
-                    -- under-count) and let a sample whose true predecessor was
-                    -- filtered out borrow a distant one instead (motion from
-                    -- outside the range counted inside it). The filter is applied
-                    -- to the finished per-sample rows further down.
-                    SELECT
-                        player_id, team_id, frame_id, timestamp_ms, x, y,
-                        LAG(x) OVER w AS prev_x,
-                        LAG(y) OVER w AS prev_y,
-                        LAG(timestamp_ms) OVER w AS prev_ts
-                    FROM provider_tracking_frames
-                    WHERE project_id = ? AND dataset_id = ?
-                    WINDOW w AS (PARTITION BY player_id ORDER BY frame_id)
-                ),
-                with_dt AS (
-                    SELECT *,
-                        CASE WHEN prev_ts IS NOT NULL
-                            THEN timestamp_ms - prev_ts
-                            ELSE NULL END AS dt_ms
-                    FROM ordered
-                ),
-                with_speed AS (
-                    SELECT *,
-                        CASE WHEN dt_ms IS NOT NULL AND dt_ms > 0 AND dt_ms <= 500
-                            THEN SQRT(POW(x - prev_x, 2) + POW(y - prev_y, 2))
-                                 / (dt_ms / 1000.0)
-                            ELSE NULL END AS speed_ms,
-                        -- Distance shares the speed plausibility gate (<= 13 m/s) so
-                        -- the total equals the sum of the speed zones and excludes
-                        -- teleport/identity-swap artifacts (see module docs).
-                        CASE WHEN dt_ms IS NOT NULL AND dt_ms > 0 AND dt_ms <= 500
-                                AND SQRT(POW(x - prev_x, 2) + POW(y - prev_y, 2))
-                                    / (dt_ms / 1000.0) <= 13.0
-                            THEN SQRT(POW(x - prev_x, 2) + POW(y - prev_y, 2))
-                            ELSE 0 END AS dist_m
-                    FROM with_dt
+                {MOTION}, scoped AS ({scope}), with_speed AS (
+                    SELECT *, COALESCE(speed_ms * elapsed / 1000.0, 0) AS dist_m
+                    FROM scoped
                 )
                 SELECT
                     player_id,
@@ -148,11 +150,8 @@ impl DuckDb {
                     COALESCE(SUM(CASE WHEN speed_ms > 5.556 AND speed_ms <= 6.944 THEN dist_m ELSE 0 END) / 1000.0, 0) AS hsr_distance_km,
                     COALESCE(SUM(CASE WHEN speed_ms > 6.944 AND speed_ms <= 13.0 THEN dist_m ELSE 0 END) / 1000.0, 0) AS sprint_distance_km,
                     COALESCE(MAX(CASE WHEN speed_ms <= 13.0 THEN speed_ms ELSE NULL END), 0) AS max_speed,
-                    COALESCE(AVG(CASE WHEN speed_ms IS NOT NULL AND speed_ms <= 13.0 THEN speed_ms ELSE NULL END), 0) AS avg_speed
+                    COALESCE(SUM(dist_m) * 1000 / NULLIF(SUM(elapsed) FILTER (WHERE speed_ms IS NOT NULL), 0), 0) AS avg_speed
                 FROM with_speed
-                -- Each interval is attributed to the sample that ends it, matching
-                -- how `compute_team_distance_timeline` buckets by minute.
-                {time_filter}
                 GROUP BY player_id, team_id
                 ORDER BY player_id
                 "#
@@ -201,55 +200,31 @@ impl DuckDb {
             return Ok(Vec::new());
         };
         self.with_conn(|conn| {
-            let sql = r#"
-                WITH ts_bounds AS (
-                    SELECT MIN(timestamp_ms) AS min_ts
-                    FROM provider_tracking_frames
-                    WHERE project_id = ? AND dataset_id = ?
-                ),
-                ordered AS (
-                    SELECT
-                        tf.player_id, tf.team_id, tf.frame_id, tf.timestamp_ms, tf.x, tf.y,
-                        LAG(tf.x) OVER w AS prev_x,
-                        LAG(tf.y) OVER w AS prev_y,
-                        LAG(tf.timestamp_ms) OVER w AS prev_ts
-                    FROM provider_tracking_frames tf
-                    WHERE tf.project_id = ? AND tf.dataset_id = ?
-                    WINDOW w AS (PARTITION BY tf.player_id ORDER BY tf.frame_id)
-                ),
-                with_dist AS (
-                    SELECT
-                        o.team_id,
-                        CAST(FLOOR((o.timestamp_ms - b.min_ts) / 60000.0) AS INTEGER) AS minute,
-                        -- Same <= 13 m/s plausibility gate as compute_physical_metrics,
-                        -- so the timeline distance is consistent with the per-player totals.
-                        CASE WHEN o.prev_ts IS NOT NULL
-                                AND (o.timestamp_ms - o.prev_ts) > 0
-                                AND (o.timestamp_ms - o.prev_ts) <= 500
-                                AND SQRT(POW(o.x - o.prev_x, 2) + POW(o.y - o.prev_y, 2))
-                                    / ((o.timestamp_ms - o.prev_ts) / 1000.0) <= 13.0
-                            THEN SQRT(POW(o.x - o.prev_x, 2) + POW(o.y - o.prev_y, 2))
-                            ELSE 0 END AS dist_m
-                    FROM ordered o
-                    CROSS JOIN ts_bounds b
+            // A valid step spans at most one minute boundary. Split it once.
+            let sql = format!(r#"
+                {MOTION}, relative AS (
+                    SELECT *, MIN(timestamp_ms) OVER () AS origin FROM motion
+                ), buckets AS (
+                    SELECT *, CAST(FLOOR((COALESCE(prev_ts,timestamp_ms)-origin)/60000.0) AS INTEGER) AS bucket
+                    FROM relative
+                ), parts AS (
+                    SELECT *, timestamp_ms - (origin + (bucket+1)*60000) AS tail_ms
+                    FROM buckets
+                ), distances AS (
+                    SELECT team_id, bucket AS minute, COALESCE(speed_ms * (dt_ms - greatest(0,tail_ms)),0) AS mm FROM parts
+                    UNION ALL
+                    SELECT team_id, bucket+1, speed_ms * tail_ms FROM parts
+                    WHERE tail_ms > 0 AND speed_ms IS NOT NULL
                 )
-                SELECT
-                    COALESCE(team_id, 'Unknown') AS team_id,
-                    minute,
-                    SUM(dist_m) / 1000.0 AS distance_km
-                FROM with_dist
-                GROUP BY team_id, minute
-                ORDER BY team_id, minute
-            "#;
-
-            let mut stmt = conn
-                .prepare(sql)
-                .map_err(|e| AppError::Database(e.to_string()))?;
+                SELECT COALESCE(team_id,'Unknown'), minute, SUM(mm)/1000000.0
+                FROM distances GROUP BY team_id, minute ORDER BY team_id, minute
+            "#);
+            let mut stmt = conn.prepare(&sql).map_err(|e| AppError::Database(e.to_string()))?;
 
             let sides = super::frames::roster_sides(conn, project_id, &dataset_id)?;
 
             let params: Vec<&dyn duckdb::ToSql> =
-                vec![&project_id, &dataset_id, &project_id, &dataset_id];
+                vec![&project_id, &dataset_id];
             let results: Vec<crate::models::TeamDistanceTimeSeries> = stmt
                 .query_map(params.as_slice(), |row| {
                     let team_id: String = row.get(0)?;
@@ -533,25 +508,73 @@ mod tests {
 
     // ── Annotation-scoped ranges ────────────────────────────────────────
     //
-    // The displacement of a sample belongs to the interval that ends at it, so
-    // it has to be computed over the whole ordered series and only then
-    // filtered. Applying the range filter before the LAG window instead means
-    // the first sample of every range loses its predecessor (a systematic
-    // under-count that grows with how finely the analyst coded the match), and
-    // a sample whose true predecessor was filtered out silently borrows a
-    // distant one instead (motion from outside the range counted inside it).
+    #[test]
+    fn single_player_and_summary_agree_on_clipped_seconds() {
+        let db = dataset_from(&straight_line(51, 100, 0.6));
+        let ranges = Some(vec![(1000., 1200.), (1050., 1200.)]);
+        let summary = db
+            .compute_physical_metrics("project", ranges.clone())
+            .unwrap();
+        let data = db
+            .analyze_player(
+                "project",
+                crate::db::player_analysis::PlayerAnalysisRequest {
+                    player_id: "player-1".into(),
+                    scopes: vec![ranges, Some(vec![])],
+                    region: None,
+                    confirm_csv: true,
+                },
+            )
+            .unwrap();
+        let json = serde_json::to_value(data).unwrap();
+        let row = &json["rows"][0];
+        assert_close(row["seconds"].as_f64().unwrap(), 0.2, "effective seconds");
+        assert_close(
+            row["fastMetres"].as_f64().unwrap(),
+            summary[0].hsr_distance_km * 1000.,
+            "HSR metres",
+        );
+        assert_eq!(json["rows"][1]["seconds"], 0.);
+    }
 
     #[test]
-    fn a_range_keeps_the_displacement_of_its_own_first_sample() {
-        // 0.2 m per 100 ms from t=0. The range [1000, 2000] ms holds the 11
-        // samples 1000..2000, and every one of them has a predecessor in the
-        // full series — including 1000, whose predecessor is 900.
+    fn clipped_and_overlapping_ranges_preserve_original_speed() {
+        let db = dataset_from(&straight_line(51, 100, 0.2));
+        let m = &db
+            .compute_physical_metrics(
+                "project",
+                Some(vec![(155.0, 199.0), (125.0, 175.0), (240.0, 240.0)]),
+            )
+            .unwrap()[0];
+        assert_close(m.total_distance_km, 0.000148, "74 ms at 2 m/s");
+        assert_close(m.avg_speed, 2.0, "original speed");
+    }
+
+    #[test]
+    fn gaps_missing_players_and_period_changes_break_motion() {
+        let db = dataset_from(&straight_line(8, 100, 0.2));
+        db.with_conn(|conn| {
+            conn.execute_batch(
+                "UPDATE provider_frame_metadata SET is_gap_fill=true WHERE frame_id=1;
+                DELETE FROM provider_tracking_frames WHERE frame_id=4;
+                UPDATE provider_frame_metadata SET period_id=2 WHERE frame_id>=6;",
+            )
+            .unwrap();
+            Ok(())
+        })
+        .unwrap();
+        let m = &db.compute_physical_metrics("project", None).unwrap()[0];
+        assert_close(m.total_distance_km, 0.0004, "only 2-3 and 6-7 remain");
+    }
+
+    #[test]
+    fn a_range_excludes_motion_before_its_start() {
         let db = dataset_from(&straight_line(51, 100, 0.2));
         let m = &db
             .compute_physical_metrics("project", Some(vec![(1000.0, 2000.0)]))
             .unwrap()[0];
 
-        assert_close(m.total_distance_km, 0.0022, "11 intervals x 0.2 m");
+        assert_close(m.total_distance_km, 0.002, "10 intervals x 0.2 m");
     }
 
     #[test]
@@ -565,8 +588,8 @@ mod tests {
             .compute_physical_metrics("project", Some(vec![(1000.0, 1200.0), (1500.0, 1700.0)]))
             .unwrap()[0];
 
-        // 3 samples per range, each contributing one 0.2 m interval.
-        assert_close(m.total_distance_km, 0.0012, "6 intervals x 0.2 m");
+        // Two full steps per range.
+        assert_close(m.total_distance_km, 0.0008, "4 intervals x 0.2 m");
         // And the borrowed interval would have been 0.6 m over 300 ms, which
         // still reads as 2 m/s — so the total is the only place it shows.
         assert_close(m.max_speed, 2.0, "max speed");
@@ -578,10 +601,8 @@ mod tests {
         let db = dataset_from(&straight_line(51, 100, 0.2));
         let whole = db.compute_physical_metrics("project", None).unwrap()[0].total_distance_km;
 
-        // [100, 2500] and [2600, 5000] together cover every interval except the
-        // very first sample, which has no predecessor at all.
         let split = db
-            .compute_physical_metrics("project", Some(vec![(100.0, 2500.0), (2600.0, 5000.0)]))
+            .compute_physical_metrics("project", Some(vec![(0.0, 2550.0), (2550.0, 5000.0)]))
             .unwrap()[0]
             .total_distance_km;
 
@@ -605,8 +626,6 @@ mod tests {
 
     #[test]
     fn the_team_timeline_buckets_distance_by_minute_from_the_first_sample() {
-        // 0.2 m per 100 ms for 90 s → 2 m/s, so 120 m in each of the first two
-        // minutes minus the one interval each bucket boundary consumes.
         let db = dataset_from(&straight_line(901, 100, 0.2));
         let timeline = db.compute_team_distance_timeline("project").unwrap();
 
@@ -614,14 +633,8 @@ mod tests {
         assert_eq!(timeline[0].minute, 0);
         assert_eq!(timeline[1].minute, 1);
         assert_eq!(timeline[0].team_id, "home");
-        // An interval is attributed to the minute of its *later* sample, so the
-        // one straddling the boundary counts towards minute 1.
-        // Minute 0 holds the 600 samples at 0.0..59.9 s; the very first has no
-        // predecessor, leaving 599 x 0.2 m = 119.8 m.
-        assert_close(timeline[0].distance_km, 0.1198, "minute 0 distance");
-        // Minute 1 holds the 301 samples at 60.0..90.0 s, every one of which
-        // has a predecessor: 301 x 0.2 m = 60.2 m.
-        assert_close(timeline[1].distance_km, 0.0602, "minute 1 distance");
+        assert_close(timeline[0].distance_km, 0.120, "minute 0 distance");
+        assert_close(timeline[1].distance_km, 0.060, "minute 1 distance");
         // 900 intervals in total, matching the 901 samples.
         assert_close(
             timeline[0].distance_km + timeline[1].distance_km,

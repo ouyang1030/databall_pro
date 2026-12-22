@@ -192,22 +192,23 @@ Tag-Änderung ab.
 
 ## Vom Diagramm zur Zeitleiste springen
 
-Öffne **Einstellungen & Werkzeuge → Deskriptive Statistik**. Die Diagramme
-haben eigene Filter. Wähle eine **Datenquelle** und bei Bedarf Team und
-Zeitraum. Die Liste gruppiert die Quellen: **Annotationen der Zeitleiste**
-enthält **Meine Annotationen**, **FIFA-Phasen**, **FIFA-Ereignisse** und
-**FIFA-Spieler**, **Daten aus dem Paket** enthält **Ereignisdaten**. Es
-erscheinen nur die Quellen, die das Projekt hat. **Ereignisdaten** und
+Öffne **Analyse → Deskriptive Statistik**. Die Diagramme
+folgen dem Filter der Zeitleiste; **Filter ändern** öffnet dieselbe Auswahl.
+Wähle eine **Datenquelle**. Die Liste gruppiert sie: **Annotationen der
+Zeitleiste** enthält die im Filter gewählten Quellen, etwa **Meine
+Annotationen** oder **FIFA-Phasen**, **Anbieter-Daten** enthält
+**Ereignisdaten**. Für Ereignisdaten gelten nur Team und Zeitraum des Filters.
+**Ereignisdaten** und
 **FIFA-Ereignisse** können dieselbe Aktion beschreiben. Werte die Zahlen
 deshalb getrennt aus; siehe „FIFA-Ereignisse und Ereignisdaten“ unter
 [Tracking-Daten importieren](/DataballPro/de/tracking/importing/).
 
-- Im **Sunburst-Diagramm** kannst du bis zu drei Ebenen wählen. Stelle zum
+- In der **Verteilung** (Sunburst) kannst du bis zu drei Ebenen wählen. Stelle zum
   Beispiel **Ergebnis → Spieler → Ereignistyp** ein. Klicke unter den
   erfolgreichen Aktionen eines Spielers auf den Sektor für Klärungsaktionen,
   um genau diese Clips zu sehen.
-- Wähle im **Sankey-Diagramm** unter **Übergang nach** ein Merkmal und klicke
-  auf eine Verbindung. Jeder Clip zeigt einen Übergang von der ersten bis
+- Wähle bei den **Übergängen** (Sankey) eine Ebene und klicke auf eine
+  Verbindung. Jeder Clip zeigt einen Übergang von der ersten bis
   zur zweiten Aktion.
 
 Klicke für die Vorschau auf einen Clip. Mit **Fortlaufend abspielen** läuft die

@@ -1,13 +1,14 @@
 import { fifaKindOf } from '@/features/annotation/utils/fifaRows'
-import { TimelineFilterBar } from '@/features/timeline/components/TimelineFilterBar'
-import { TimelineFilterMenu } from '@/features/timeline/components/TimelineFilterMenu'
 import { useTimelineFilter } from '@/features/timeline/hooks/useTimelineFilter'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { PieChart, GitMerge } from 'lucide-react'
+import { PieChart } from 'lucide-react'
 import { Dialog, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { AdaptiveDialogContent } from '@/shared/components/AdaptiveDialog'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import {
+  AdaptiveDialogContent,
+  ANALYSIS_WIDTH,
+} from '@/shared/components/AdaptiveDialog'
+import { Segments } from '@/shared/components/Segments'
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import { useTrackingStore } from '@/shared/stores/trackingStore'
@@ -18,6 +19,7 @@ import {
   statSources,
   type SourceKind,
 } from '../utils/statSources'
+import { ScopeBar } from './ScopeBar'
 import { StatsSelect, DistributionView, FlowView } from './StatsCharts'
 
 interface DescriptiveStatsDialogProps {
@@ -34,7 +36,7 @@ export function DescriptiveStatsDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <AdaptiveDialogContent
-        preferredWidth={1060}
+        preferredWidth={ANALYSIS_WIDTH}
         aria-describedby={undefined}
         header={
           <DialogHeader>
@@ -71,12 +73,12 @@ function Statistics({
   const driftRate = useTrackingStore(s => s.driftRate)
   const fps = usePlaybackStore(s => s.fps)
   const index = usePlaybackStore(s => s.frameIndex)
-  const [tab, setTab] = useState('sunburst')
-  const [kind, setKind] = useState('')
-  const { filter, options, passing, change } = useTimelineFilter(
-    projectId ?? null,
-    true
+  const [view, setView] = useState<'distribution' | 'transitions'>(
+    'distribution'
   )
+  const [kind, setKind] = useState('')
+  const shared = useTimelineFilter(projectId ?? null, true)
+  const { filter, options, passing } = shared
   const sources = statSources({
     // The chosen sources whole: what they can be counted by does not change
     // with the rest of the filter.
@@ -112,95 +114,59 @@ function Statistics({
         (!filter.team || row.side === filter.team)
       : passingIds.has(row.id)
   )
-  const filterKey = JSON.stringify(filter)
-  // Events have no tags for the other parts of the filter to look at.
-  const isPartlyUsed =
-    source?.kind === 'match' &&
-    (filter.codes.length > 0 ||
-      filter.qualifiers.length > 0 ||
-      filter.hasNotes ||
-      filter.openEnded)
+  const views = {
+    rows,
+    filterKey: JSON.stringify(filter),
+    onJump,
+  }
   return (
-    <div className="grid gap-4 min-w-0">
-      <div className="grid gap-2 min-w-0">
-        <div className="flex flex-wrap items-end gap-3">
-          {source && (
-            <div className="min-w-48">
-              <StatsSelect
-                label={t('analysis.stats.source')}
-                value={source.kind}
-                groups={sourceGroups}
-                onChange={setKind}
-              />
-            </div>
-          )}
-          <TimelineFilterMenu
-            inDialog
-            filter={filter}
-            options={options}
-            onChange={change}
+    <div className="grid min-w-0 gap-4">
+      {/* Events have no tags for the rest of the filter to look at. */}
+      <ScopeBar shared={shared} applied={source?.kind !== 'match'} />
+      {source ? (
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-4">
+          <div className="min-w-44">
+            <StatsSelect
+              label={t('analysis.stats.source')}
+              value={source.kind}
+              groups={sourceGroups}
+              onChange={setKind}
+            />
+          </div>
+          <Segments
+            name="stats-view"
+            label={t('analysis.view')}
+            value={view}
+            onChange={setView}
+            options={[
+              {
+                value: 'distribution',
+                label: t('analysis.stats.distribution'),
+              },
+              { value: 'transitions', label: t('analysis.stats.transitions') },
+            ]}
+          />
+          {/* Both stay mounted and keep their choices. */}
+          <DistributionView
+            key={`distribution ${source.kind}`}
+            active={view === 'distribution'}
+            {...views}
+            source={source}
+          />
+          <FlowView
+            key={`transitions ${source.kind}`}
+            active={view === 'transitions'}
+            {...views}
+            source={source}
           />
         </div>
-        <TimelineFilterBar
-          filter={filter}
-          teams={options.teams}
-          onChange={change}
-        />
-        {isPartlyUsed && (
-          <p className="text-xs text-muted-foreground">
-            {t('analysis.stats.eventFilter')}
-          </p>
-        )}
-      </div>
-      {source ? (
-        <Tabs value={tab} onValueChange={setTab} className="min-w-0 gap-3">
-          <div className="flex flex-wrap gap-2 justify-between items-center border-b border-border pb-2">
-            <TabsList className="max-w-full">
-              <TabsTrigger value="sunburst">
-                <PieChart className="size-4" />
-                {t('analysis.descriptiveStats.sunburst')}
-              </TabsTrigger>
-              <TabsTrigger value="sankey">
-                <GitMerge className="size-4" />
-                {t('analysis.descriptiveStats.sankey')}
-              </TabsTrigger>
-            </TabsList>
-            <span className="text-xs text-muted-foreground tabular-nums">
-              {t('analysis.stats.records', { count: rows.length })}
-            </span>
-          </div>
-          <TabsContent
-            forceMount
-            value="sunburst"
-            className="min-w-0 data-[state=inactive]:hidden"
-          >
-            <DistributionView
-              key={source.kind}
-              active={tab === 'sunburst'}
-              source={source}
-              rows={rows}
-              filterKey={filterKey}
-              onJump={onJump}
-            />
-          </TabsContent>
-          <TabsContent
-            forceMount
-            value="sankey"
-            className="min-w-0 data-[state=inactive]:hidden"
-          >
-            <FlowView
-              key={source.kind}
-              active={tab === 'sankey'}
-              source={source}
-              rows={rows}
-              filterKey={filterKey}
-              onJump={onJump}
-            />
-          </TabsContent>
-        </Tabs>
       ) : (
-        <p className="text-center text-sm text-muted-foreground py-12">
-          {t('analysis.descriptiveStats.noData')}
+        <p className="py-12 text-center text-sm text-muted-foreground">
+          {t(
+            filter.sources
+              ? 'analysis.scope.empty'
+              : 'analysis.descriptiveStats.noData'
+          )}
         </p>
       )}
     </div>

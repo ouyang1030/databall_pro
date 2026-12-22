@@ -3,6 +3,8 @@ title: 'Analysewerkzeuge'
 description: 'Reliabilitätsanalyse, deskriptive Statistik, Ereignis-Explorer, physische Kennzahlen und Heatmaps.'
 ---
 
+Deskriptive Statistik, Ereignis-Explorer, Physische Metriken und Spieler-Heatmap stehen im Menü **Analyse** der Titelleiste. Die Reliabilitätsanalyse steht unter **Einstellungen & Werkzeuge**.
+
 <!-- TODO(screenshot): Reliability analysis result with the confusion matrix -->
 
 ## Reliabilitätsanalyse
@@ -24,16 +26,23 @@ Erweitere **Multiple raters — Fleiss' κ** und verwende **Choose CSV files**, 
 
 ## Deskriptive Statistik
 
-Fasst die Annotationen der Zeitleiste oder die Ereignisdaten des Pakets
+Fasst die Annotationen der Zeitleiste oder die Ereignisdaten des Anbieters
 zusammen. Wähle eine **Datenquelle**: **Meine Annotationen**, **FIFA-Phasen**,
 **FIFA-Ereignisse** oder **FIFA-Spieler** unter **Annotationen der Zeitleiste**,
-oder **Ereignisdaten** unter **Daten aus dem Paket**. Den Unterschied erklärt
+oder **Ereignisdaten** unter **Anbieter-Daten**. Den Unterschied erklärt
 „FIFA-Ereignisse und Ereignisdaten“ unter
 [Tracking-Daten importieren](/DataballPro/de/tracking/importing/).
 
-- **Sunburst Chart**: Visualisiert die hierarchische Verteilung deiner Annotationen (z. B. Category → Subcategory → Label) mit interaktiven Tooltips und Anteilsaufschlüsselungen.
-- **Sankey Diagram**: Verfolgt chronologische Zustandsübergänge und Ereignisabläufe über das gesamte Spiel hinweg, um taktische Muster und sequenzielle Abhängigkeiten zu erkennen.
-- Beide Visualisierungen unterstützen interaktive Knoten/Verbindungen und können als hochauflösende PNG- oder SVG-Dateien exportiert werden.
+Die Diagramme zählen die Annotationen, die der Filter der Zeitleiste durchlässt.
+**Filter ändern** öffnet ihn; jede Änderung gilt auch für die Zeitleiste. Zur
+Wahl stehen nur die dort gewählten Annotationsquellen. Für Ereignisdaten gelten
+nur Team und Zeitraum des Filters; die übrigen Bedingungen sind gestrichelt
+umrandet, sie beeinflussen dieses Ergebnis nicht. Siehe „Suchen und filtern“ unter
+[Die Zeitleiste](/DataballPro/de/annotation/timeline/).
+
+- **Verteilung** (Sunburst) zeigt, wie viel jede Gruppe ausmacht, z. B. Category → Subcategory → Label. Die Liste daneben ist nach Größe geordnet. Klicke auf eine Gruppe, um sie zu öffnen; der Pfad darüber nennt die Anzahl jeder Ebene, und auf die letzte beziehen sich die Anteile. Ein Klick auf den Pfad oder die Mitte führt zurück.
+- **Übergänge** (Sankey) zeigt, was worauf folgt. Die Liste ist nach Ausgangspunkt gruppiert, und die Anteile jeder Gruppe ergeben 100 %. Sie ist immer vollständig, das Diagramm zeichnet die häufigsten. Ihre Anzahl, den größten Abstand und das Zusammenfassen gleicher Zustände änderst du über die Schaltfläche mit dem Abstand.
+- Bei einzelnen Abschnitten angekommen, spielst du sie unter der Liste ab, während das Diagramm stehen bleibt.
 
 ![Ein Sunburst-Diagramm der Spielannotationen mit den Kategorien innen und den Labels außen](../../../../assets/sunburst.png)
 
@@ -43,7 +52,9 @@ oder **Ereignisdaten** unter **Daten aus dem Paket**. Den Unterschied erklärt
 
 Zeigt, wo Pässe, Schüsse, Dribblings und Tacklings stattfinden, und welche Pässe ihr Ziel erreichen. Grundlage sind die Ereignisse deiner Tracking-Daten.
 
-Die erste Ansicht zeichnet die vier Typen in eigenen Farben mit ihrer Anzahl. Fahre über einen Punkt, um Team, Spieler und Spielzeit zu sehen, und klicke in der Legende auf einen Typ, um ihn auszublenden. Ereignisse ohne Position werden unter den Zahlen gezählt.
+Die erste Ansicht zeichnet die vier Typen in eigenen Farben. Die Zahlen darüber sind zugleich Schalter: Ein Klick blendet den Typ aus oder ein. Die Liste rechts enthält alle Ereignisse, auch die ohne Position, deren Anzahl unter dem Platz steht.
+
+Klicke auf einen Punkt oder eine Zeile der Liste, um das Ereignis mit bis zu 3 Sekunden davor und danach anzusehen. Das geht bei allen vier Typen.
 
 ![Die Ereignisverteilung mit Pässen, Schüssen, Dribblings und Tacklings auf dem Platz und ihrer Anzahl darüber](../../../../assets/event_distribution.png)
 
@@ -51,7 +62,7 @@ Die erste Ansicht zeichnet die vier Typen in eigenen Farben mit ihrer Anzahl. Fa
 
 ### Wessen Annotationen zählen
 
-Mit **Nur passende Annotationen** bleiben die Ereignisse, die während dieser Annotationen stattfinden. Die Option ist gesperrt, bis der Filter eine Annotation oder ein Zusatzlabel nennt. Wähle dann, wessen Annotationen zählen:
+Mit **Nur passende Annotationen** bleiben die Ereignisse, die während dieser Annotationen stattfinden. Die Option erscheint, sobald der Filter eine Annotation oder ein Zusatzlabel nennt. Solange sie aus ist, sind diese Bedingungen gestrichelt umrandet und beeinflussen das Ergebnis nicht. Wähle dann, wessen Annotationen zählen:
 
 - **Eigenes Team**: die Annotationen des Teams am Ball und die ohne Team.
 - **Gegner**: nur die Annotationen des anderen Teams. Wähle zum Beispiel das Heimteam und den Block des Gegners, um zu sehen, wie das Heimteam dagegen passt.
@@ -59,16 +70,20 @@ Mit **Nur passende Annotationen** bleiben die Ereignisse, die während dieser An
 
 Die Zahl hinter jeder Auswahl sagt, wie viele Annotationen sie umfasst. Mit einer Annotation des Gegners im Filter kann die Zeitleiste melden, dass nichts passt, weil sie nur das gewählte Team zeigt.
 
-### Pässe analysieren
+### Pässe
 
-Klicke auf **Pässe analysieren**, um Startpunkte, Endpunkte oder Wege zu sehen. Beide Teams greifen nach rechts an.
+Wechsle zu **Pässe**, um Startpunkte, Endpunkte oder Wege zu sehen. Beide Teams greifen nach rechts an.
 
-1. **Von** und **Nach** nehmen ein Drittel, einen Kanal, einen Strafraum oder einen auf dem Platz gezeichneten Bereich. **Außerhalb** kehrt die Auswahl um. Die Schaltflächen darunter enthalten häufige Fragen, etwa Pässe ins Angriffsdrittel.
-2. Die Tabelle zählt angekommene, fehlgeschlagene und unbekannte Pässe. Die **Passquote** ist der Anteil der angekommenen an den Pässen mit bekanntem Ausgang. Abseitspässe zählen hier als fehlgeschlagen; die Deskriptive Statistik und die Exporte behalten den Wert des Anbieters.
+1. Die Schaltflächen **Von** und **Nach** nennen ihre aktuelle Bedingung. Dort wählst du ein Drittel, einen Kanal oder einen Strafraum, gibst Koordinaten ein oder zeichnest einen Bereich auf den Platz. **Außerhalb** kehrt die Auswahl um. Die Schaltflächen darunter enthalten häufige Fragen, etwa Pässe ins Angriffsdrittel; sie setzen Von und Nach, ein zweiter Klick nimmt das zurück.
+2. Die Tabelle zählt angekommene, fehlgeschlagene und unbekannte Pässe. Die **Passquote** ist der Anteil der angekommenen an den Pässen mit bekanntem Ausgang. Abseitspässe zählen hier als fehlgeschlagen; die Deskriptive Statistik und die Exporte behalten den Wert des Anbieters. Bei weniger als 10 bekannten Ausgängen ist die Passquote blasser.
 3. Klicke auf eine Zahl, um nur diese Pässe auf der Karte, in der Liste und im Video zu sehen. Die Zahlen bleiben gleich.
 4. Klicke auf einen Pass in der Liste oder auf der Karte, um ihn mit bis zu 3 Sekunden davor und danach anzusehen.
 
-Zum Vergleichen klicke auf **Auswahl als A fixieren** und ändere den Filter. A behält seine Bedingungen, B folgt dem Filter. Passgeber und Bereiche gelten für beide, und die letzte Spalte zeigt B − A.
+### Vergleichen
+
+**Vergleichen** hält die aktuellen Bedingungen als Zeile A fest. Der Filter öffnet sich, und was du dort änderst, ist B. Passgeber und Bereiche gelten für beide, und die letzte Spalte zeigt B − A. **Durch B ersetzen** übernimmt die jetzigen Bedingungen für A. Das × in Zeile A beendet den Vergleich, die Bedingungen von B bleiben.
+
+Pässe, einzelne Spieler in den Physischen Metriken und die Bereiche der Heatmap vergleichst du auf dieselbe Weise.
 
 ### Was deine Daten beantworten können
 
@@ -82,10 +97,36 @@ Eine CSV nennt kein Team für einen Pass. Das Team ergibt sich bei Pässen und D
 
 ## Physische Kennzahlen
 
-Berechnet physische Leistungskennzahlen der Spieler (zurückgelegte Distanz, Geschwindigkeit usw.) auf Basis der Tracking-Daten.
+Berechnet physische Leistungskennzahlen der Spieler (zurückgelegte Distanz, Geschwindigkeit usw.) auf Basis der Tracking-Daten. **Spieler** zeigt für jeden Spieler die Gesamtdistanz, die Distanz in fünf Geschwindigkeitszonen sowie die höchste und die mittlere Geschwindigkeit in km/h. Die größte Gesamtdistanz steht zuerst; ein Klick auf eine Überschrift sortiert danach. **Geschwindigkeitszonen** vergleicht die Zonen im Diagramm, **Kumulierte Distanz** die Teams, nur für beide Teams und das ganze Spiel.
+Es zählt nur die Spielzeit: Halbzeitpause sowie die Zeit vor und nach dem Spiel bleiben außen vor, sofern die Anbieter-Daten sie kennzeichnen. In Datenlücken wird keine Distanz ergänzt.
+
+### Ein Spieler nach Spielsituation
+
+Klicke in der Tabelle auf den Namen eines Spielers. Neben dem Titel kannst du zu einem anderen Spieler wechseln, und **‹ Physische Metriken** führt zur unveränderten Tabelle zurück.
+
+1. Zu Beginn gilt das ganze Spiel. Mit **Filter ändern** wählst du Team, Zeit, Annotationen oder Zusatzmerkmale. Es ist der gemeinsame Filter des Projekts, die Zeitleiste ändert sich also mit.
+2. Aktiviere **Nur passende Annotationen**, um nur die Zeit dieser Annotationen zu zählen, mit einer Zeile je Kategorie oder Unterkategorie. Die Option erscheint, sobald der Filter eine Annotation oder ein Zusatzmerkmal enthält. Eine Annotation mit Team zählt nur für die Spieler dieses Teams.
+3. **Gültige Zeit** ist die Zeit, in der der Spieler tatsächlich erfasst wurde. Distanzen lassen sich zwischen Metern pro gültiger Minute (m/min) und Gesamtmetern umschalten. Beispiel: 120 m HSR und Sprint in 8 Minuten sind 15 m/min, 60 m in 2 Minuten sind 30 m/min.
+4. Zeilen können sich zeitlich überschneiden. Die Gesamtzeile zählt gemeinsame Zeit einmal, daher ergibt die Summe der Zeilen nicht die Gesamtzeile.
+5. Um zwei Bedingungen zu vergleichen, klicke auf **Vergleichen**, wie oben beschrieben. Beim Wechsel des Spielers oder beim Schließen des Fensters endet der Vergleich.
+
+Klicke auf den Namen einer Zeile, um ihre Abschnitte zu sehen, oder auf eine Anzahl, um jede Aktion anzusehen. Eine Vorschau zeigt bis zu 3 Sekunden vor und nach der Spitze.
+
+### Beschleunigungen, Abbremsungen und Richtungswechsel
+
+Diese drei Zählungen sind **experimentell** und wurden noch nicht mit einer unabhängigen Messung verglichen. Prüfe sie am Video und vergleiche damit keine Anbieter oder Geräte.
+
+- **ACC / DEC**: Die Laufgeschwindigkeit ändert sich mindestens 0,5 s lang um mehr als +3 oder weniger als −3 m/s². Eine gleichmäßige Kurve zählt nicht.
+- **COD-Kandidaten**: Die Laufrichtung ändert sich innerhalb von etwa 2 Sekunden um mehr als 45°, mit mindestens 3 m/s davor und 2 m/s danach. Version 1.1 verfeinert Winkel und Zeitpunkt anhand der Laufbahn jeweils eine Sekunde vor und nach der Wende. Bei erneuter Berechnung kann die Anzahl steigen. Bogenläufe können enthalten sein, ein Stopp mit anschließender Drehung kann fehlen.
+
+Fahre über **Experimentell**, um Methode und Abtastrate zu sehen, und über eine Anzahl, um die auswertbare Zeit zu sehen. Ein Strich bedeutet, dass keine Auswertung möglich war. Der Grund steht dahinter: keine gültigen Trackingdaten, eine zu niedrige Abtastrate (nötig sind mindestens 10 Hz) oder eine zu kurze Zeit. Eine 0 bedeutet, dass nichts gefunden wurde.
+
+CSV-Dateien enthalten keine Einheit. Nach jedem Öffnen dieser Ansicht bestätigst du deshalb zuerst, dass die Positionen in Metern vorliegen.
 
 ## Spieler-Heatmap
 
-Erzeugt Aktivitätszonen-Heatmaps für Spieler auf Basis der Tracking-Daten.
+Links stehen die Spieler nach Team. Klicke auf einen, um die Heatmap zu sehen, oder wechsle mit den Pfeiltasten nach oben und unten. Beide Teams greifen nach rechts an. **Glättung** bestimmt, wie fein die Karte ist, **Kopieren** und **Speichern** exportieren das Bild.
+
+**Bereiche** misst, wie lange sich ein Spieler in einem Bereich aufhält: Klicke auf einen Kanal links vom Platz oder zeichne einen Bereich darauf. Der Anteil rechts bezieht sich auf die gültige Zeit; ein Klick darauf zeigt jeden Aufenthalt. Koordinaten und Videobilder gibst du unter **Genauer Bereich** ein. Nach **Vergleichen** siehst du beide Karten nebeneinander oder ihre Differenz.
 
 ![Eine Spieler-Heatmap mit dem Schieberegler Bandwidth oben rechts](../../../../assets/player_heatmap.png)

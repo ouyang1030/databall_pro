@@ -176,19 +176,19 @@ video is loaded and finish any tag change in progress.
 
 ## Jump from a chart to the timeline
 
-Open **Settings & Tools → Descriptive Stats**. The charts have their own
-filters. Choose one **Data source** and set the team and time range as
-needed. The list groups the sources: **Timeline annotations** holds **My
-annotations**, **FIFA phases**, **FIFA events** and **FIFA players**, and
-**Bundle data** holds **Event data**. Only the sources the project has are
-listed. **Event data** and **FIFA events** can describe the same play, so keep
+Open **Analysis → Descriptive Statistics**. The charts follow the
+timeline's filter, and **Change filter** opens the same choices. Choose one
+**Data source**. The list groups them: **Timeline annotations** holds the
+sources chosen in the filter, such as **My annotations** or **FIFA phases**, and
+**Provider data** holds **Event data**. Only the team and the time
+period of the filter apply to event data. **Event data** and **FIFA events** can describe the same play, so keep
 their counts separate; see
 [FIFA events and event data](/DataballPro/tracking/importing/#fifa-events-and-event-data).
 
-- In **Sunburst Chart**, choose up to three levels. For example, set
+- In **Distribution** (the sunburst), choose up to three levels. For example, set
   **Outcome → Player → Event type** and click a player's successful
   clearances to list just those clips.
-- In **Transition Sankey**, choose a transition dimension and click a link.
+- In **Transitions** (the Sankey diagram), choose a level and click a link.
   Each clip covers one occurrence of the transition, from the first action
   through the second.
 
