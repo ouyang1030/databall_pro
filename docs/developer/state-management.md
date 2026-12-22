@@ -171,7 +171,6 @@ Global UI visibility state — dialogs, panels, modes.
 | `aboutOpen`             | `boolean`                              | About dialog visibility                                |
 | `codeWindowOpen`        | `boolean`                              | Code Window open state                                 |
 | `codeWindowEmbedded`    | `boolean`                              | Code Window embedded in Pitch; persisted               |
-| `timelineFifaFilters`   | `Record<string, TimelineFifaFilter>`   | Timeline FIFA row filter by project id; persisted      |
 | `timelineFilters`       | `Record<string, TimelineFilter>`       | What narrows the Timeline by project id; persisted     |
 | `timelineGroupingModes` | `Record<string, TimelineGroupingMode>` | Timeline Category/Subcategory by project id; persisted |
 

@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { NO_FILTER } from '@/features/timeline/utils/timelineFilter'
 import { useUIStore } from './uiStore'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 
@@ -80,7 +81,6 @@ describe('UIStore', () => {
 
     it('persists only embedding choice when temporary UI state changes', () => {
       useUIStore.setState({
-        timelineFifaFilters: {},
         timelineFilters: {},
         timelineGroupingModes: {},
         timelineMatrixHiddenGroups: {},
@@ -91,7 +91,6 @@ describe('UIStore', () => {
       useUIStore.getState().setPreferencesOpen(true)
       expect(JSON.parse(localStorage.getItem('ui-store')!).state).toEqual({
         codeWindowEmbedded: true,
-        timelineFifaFilters: {},
         timelineFilters: {},
         timelineGroupingModes: {},
         timelineMatrixHiddenGroups: {},
@@ -160,25 +159,39 @@ describe('UIStore', () => {
       })
     })
 
-    it('remembers each project’s Timeline FIFA filter and drops malformed ones', async () => {
-      useUIStore.setState({ timelineFifaFilters: {} })
-      useUIStore
-        .getState()
-        .setTimelineFifaFilter('project-1', { kind: 'player', team: 'away' })
+    it('takes over the FIFA kind and team remembered before one filter held them', async () => {
+      useUIStore.setState({ timelineFilters: {} })
+      useUIStore.getState().setTimelineFilter('both', {
+        ...NO_FILTER,
+        hasNotes: true,
+      })
       const saved = JSON.parse(localStorage.getItem('ui-store')!)
-      saved.state.timelineFifaFilters['project-2'] = { kind: 'all', team: 'XA' }
-      // Remembered before teams were home or away: a FIFA team code.
-      saved.state.timelineFifaFilters['project-3'] = {
-        kind: 'event',
-        team: 'XA',
+      saved.state.timelineFifaFilters = {
+        both: { kind: 'player', team: 'away' },
+        // The kind shown by default, and a FIFA team code from before teams
+        // were home or away: nothing chosen.
+        usual: { kind: 'phase', team: 'XA' },
+        unknown: { kind: 'all', team: 'all' },
+        events: { kind: 'event', team: 'all' },
+        broken: 'event',
       }
-      useUIStore.setState({ timelineFifaFilters: {} })
       localStorage.setItem('ui-store', JSON.stringify(saved))
       await useUIStore.persist.rehydrate()
-      expect(useUIStore.getState().timelineFifaFilters).toEqual({
-        'project-1': { kind: 'player', team: 'away' },
-        'project-3': { kind: 'event', team: 'all' },
+      const filters = useUIStore.getState().timelineFilters
+      expect(filters).toEqual({
+        both: {
+          ...NO_FILTER,
+          hasNotes: true,
+          sources: [null, 'player'],
+          team: 'away',
+        },
+        events: { ...NO_FILTER, sources: [null, 'event'] },
       })
+      // Kept in the one filter from now on.
+      useUIStore.getState().setTimelineFilter('usual', NO_FILTER)
+      expect(
+        JSON.parse(localStorage.getItem('ui-store')!).state
+      ).not.toHaveProperty('timelineFifaFilters')
     })
 
     it('restores embedding on the next session without restoring windows or dialogs', async () => {

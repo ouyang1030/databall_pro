@@ -467,8 +467,8 @@ mocked IPC. No new persistent state or backend command is needed.
 
 ### Timeline overlap indicators
 
-`TimelinePanel` passes the project's saved annotations through the FIFA row
-and Timeline filters before calling `detectSourceOverlaps`, which runs
+`TimelinePanel` passes the project's saved annotations through the
+Timeline's filter before calling `detectSourceOverlaps`, which runs
 `detectAnnotationOverlaps` once per source — a coder, and for coder `FIFA` a
 team code — and tags each range with it. A selected or pending clip kept
 visible despite the filter is excluded from the count. The sweep

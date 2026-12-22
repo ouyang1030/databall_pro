@@ -1,7 +1,6 @@
 import { create } from 'zustand'
 import { createJSONStorage, devtools, persist } from 'zustand/middleware'
 import { getCurrentWindow } from '@tauri-apps/api/window'
-import type { FifaRowKind, TeamSide } from '@/lib/bindings'
 import {
   TIMELINE_GROUPING_MODES,
   type TimelineGroupingMode,
@@ -21,35 +20,18 @@ function canPersistUIState(): boolean {
   return !new URLSearchParams(window.location.search).has('window')
 }
 
-/** The team choice that shows both teams. */
-export const ALL_TEAMS = 'all'
-export type TimelineTeamChoice = typeof ALL_TEAMS | TeamSide
-
 /**
- * The Timeline's row filter: FIFA's kind, and the team, which applies to
- * every annotation with one.
+ * The filter of a project remembered as a FIFA kind and a team, before one
+ * filter held every part.
  */
-export interface TimelineFifaFilter {
-  kind: FifaRowKind
-  team: TimelineTeamChoice
-}
-
-const FIFA_ROW_KINDS: FifaRowKind[] = ['phase', 'event', 'player']
-
-/** A stored filter; one remembering a FIFA team code shows both teams. */
-function storedFifaFilter(value: unknown): TimelineFifaFilter | null {
-  const filter = value as Partial<Record<keyof TimelineFifaFilter, unknown>>
-  if (
-    typeof filter !== 'object' ||
-    filter === null ||
-    !FIFA_ROW_KINDS.includes(filter.kind as FifaRowKind)
-  )
-    return null
-  const team = filter.team === 'home' || filter.team === 'away'
-  return {
-    kind: filter.kind as FifaRowKind,
-    team: team ? (filter.team as TeamSide) : ALL_TEAMS,
-  }
+function earlierFilter(value: unknown): TimelineFilter | null {
+  if (typeof value !== 'object' || value === null) return null
+  const { kind, team } = value as { kind?: unknown; team?: unknown }
+  return storedTimelineFilter({
+    // Phases beside the user's annotations are what shows by default.
+    sources: kind === 'event' || kind === 'player' ? [null, kind] : undefined,
+    team,
+  })
 }
 
 interface UIState {
@@ -65,8 +47,6 @@ interface UIState {
    *  shortcuts and the command palette act on. */
   pitchPanelCollapsed: boolean
   detailsPanelCollapsed: boolean
-  /** Last FIFA row filter by project id. */
-  timelineFifaFilters: Record<string, TimelineFifaFilter>
   /** What narrows the Timeline's annotations, by project id. */
   timelineFilters: Record<string, TimelineFilter>
   /** Last Category/Subcategory grouping of the Timeline by project id. */
@@ -89,7 +69,6 @@ interface UIState {
   setPitchPanelCollapsed: (collapsed: boolean) => void
   toggleDetailsPanel: () => void
   setDetailsPanelCollapsed: (collapsed: boolean) => void
-  setTimelineFifaFilter: (projectId: string, filter: TimelineFifaFilter) => void
   setTimelineFilter: (projectId: string, filter: TimelineFilter) => void
   setTimelineGroupingMode: (
     projectId: string,
@@ -114,7 +93,6 @@ export const useUIStore = create<UIState>()(
         dataQualityOpen: false,
         pitchPanelCollapsed: false,
         detailsPanelCollapsed: false,
-        timelineFifaFilters: {},
         timelineFilters: {},
         timelineGroupingModes: {},
         timelineMatrixHiddenGroups: {},
@@ -197,18 +175,6 @@ export const useUIStore = create<UIState>()(
             'toggleDetailsPanel'
           ),
 
-        setTimelineFifaFilter: (projectId, filter) =>
-          set(
-            state => ({
-              timelineFifaFilters: {
-                ...state.timelineFifaFilters,
-                [projectId]: filter,
-              },
-            }),
-            undefined,
-            'setTimelineFifaFilter'
-          ),
-
         setTimelineFilter: (projectId, filter) =>
           set(
             state => ({
@@ -267,30 +233,32 @@ export const useUIStore = create<UIState>()(
         })),
         partialize: state => ({
           codeWindowEmbedded: state.codeWindowEmbedded,
-          timelineFifaFilters: state.timelineFifaFilters,
           timelineFilters: state.timelineFilters,
           timelineGroupingModes: state.timelineGroupingModes,
           timelineMatrixHiddenGroups: state.timelineMatrixHiddenGroups,
         }),
         merge: (persisted, current) => {
-          const stored = persisted as Partial<UIState> | undefined
+          const stored = persisted as
+            | (Partial<UIState> & { timelineFifaFilters?: object })
+            | undefined
           const embedded = stored?.codeWindowEmbedded
-          const filters = Object.fromEntries(
-            Object.entries(stored?.timelineFifaFilters ?? {}).flatMap(
-              ([projectId, value]) => {
-                const filter = storedFifaFilter(value)
-                return filter ? [[projectId, filter]] : []
+          const timelineFilters: Record<string, TimelineFilter> = {}
+          for (const [projectId, value] of Object.entries(
+            stored?.timelineFifaFilters ?? {}
+          )) {
+            const filter = earlierFilter(value)
+            if (filter) timelineFilters[projectId] = filter
+          }
+          for (const [projectId, value] of Object.entries(
+            stored?.timelineFilters ?? {}
+          )) {
+            const filter = storedTimelineFilter(value)
+            if (filter)
+              timelineFilters[projectId] = {
+                ...timelineFilters[projectId],
+                ...filter,
               }
-            )
-          )
-          const timelineFilters = Object.fromEntries(
-            Object.entries(stored?.timelineFilters ?? {}).flatMap(
-              ([projectId, value]) => {
-                const filter = storedTimelineFilter(value)
-                return filter ? [[projectId, filter]] : []
-              }
-            )
-          )
+          }
           const modes = Object.fromEntries(
             Object.entries(stored?.timelineGroupingModes ?? {}).filter(
               ([, mode]) => TIMELINE_GROUPING_MODES.includes(mode)
@@ -311,7 +279,6 @@ export const useUIStore = create<UIState>()(
               typeof embedded === 'boolean'
                 ? embedded
                 : current.codeWindowEmbedded,
-            timelineFifaFilters: filters,
             timelineFilters,
             timelineGroupingModes: modes,
             timelineMatrixHiddenGroups: hiddenGroups,

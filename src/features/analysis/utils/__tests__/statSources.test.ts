@@ -173,6 +173,7 @@ function row(
     end,
     caption: name,
     team,
+    side: null,
     period,
     periodSeconds: start,
     fields: { label: name },

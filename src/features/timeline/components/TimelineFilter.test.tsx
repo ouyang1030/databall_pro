@@ -63,9 +63,11 @@ beforeEach(() => {
   useCodeWindowStore.setState({ layout: null, pendingAnnotationId: null })
 })
 
-async function choose(name: string) {
+/** `open` opens the first code before choosing. */
+async function choose(name: string, open = false) {
   const user = userEvent.setup()
   await user.click(screen.getByRole('button', { name: /Find and filter/ }))
+  if (open) await user.keyboard('{ArrowRight}')
   await user.click(await screen.findByRole('option', { name }))
   await user.keyboard('{Escape}')
 }
@@ -146,7 +148,7 @@ describe('Timeline filter', () => {
 
   it('shows only the annotations of a chosen code', async () => {
     render(<TimelinePanel />)
-    await choose('Clip b')
+    await choose('Clip b', true)
     expect(shownClips()).toEqual(['b'])
     expect(matrixIds()).toEqual(['b'])
     await choose('Press')
@@ -157,6 +159,7 @@ describe('Timeline filter', () => {
     const user = userEvent.setup()
     render(<TimelinePanel />)
     await user.click(screen.getByRole('button', { name: 'Find and filter' }))
+    await user.keyboard('{ArrowRight}')
     await user.click(await screen.findByRole('option', { name: 'Clip a' }))
     expect(screen.getByRole('option', { name: 'Won' })).toBeVisible()
     expect(screen.queryByRole('option', { name: 'Lost' })).toBeNull()
@@ -184,13 +187,12 @@ describe('Timeline filter', () => {
       projectId: 'p1',
       projectName: 'Match',
       rows: {
-        fifa: null,
-        teams: null,
         legacyFifa: false,
         mode: 'category',
         canSwitch: false,
       },
       filter: NO_FILTER,
+      options: { kinds: [], sources: [null], shown: 3, total: 3 },
     })
     expect(
       useQualifierMatrixStore.getState().source?.groups.map(group => group.key)

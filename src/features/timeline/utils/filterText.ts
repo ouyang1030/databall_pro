@@ -1,5 +1,10 @@
+import { timeLabel } from './matchTime'
 import type { TFunction } from 'i18next'
 import type { FifaRowKind } from '@/lib/bindings'
+import {
+  teamLabel,
+  type TeamNames,
+} from '@/features/annotation/utils/annotationTeam'
 import { sameChoice, type QualifierChoice } from './qualifierFilter'
 import type { CodeChoice, CodePath, TimelineFilter } from './timelineFilter'
 
@@ -50,9 +55,37 @@ export interface FilterPart {
 /** Each choice of the filter in words, to be undone one by one. */
 export function filterParts(
   filter: TimelineFilter,
-  t: TFunction
+  t: TFunction,
+  names: TeamNames = {}
 ): FilterPart[] {
   return [
+    ...(filter.sources
+      ? [
+          {
+            key: 'sources',
+            text: filter.sources.map(s => sourceName(s, t)).join(', '),
+            without: { ...filter, sources: undefined },
+          },
+        ]
+      : []),
+    ...(filter.team
+      ? [
+          {
+            key: 'team',
+            text: teamLabel(t, filter.team, names),
+            without: { ...filter, team: undefined },
+          },
+        ]
+      : []),
+    ...(filter.time && filter.time !== 'all'
+      ? [
+          {
+            key: 'time',
+            text: timeLabel(filter.time, t),
+            without: { ...filter, time: 'all' as const },
+          },
+        ]
+      : []),
     ...filter.codes.map(code => ({
       key: JSON.stringify(code),
       text: codeText(code, t),
@@ -74,24 +107,4 @@ export function filterParts(
         without: { ...filter, [flag]: false },
       })),
   ]
-}
-
-/** The filter on one line: `Build up, Press · Outcome: Won, Lost`. */
-export function filterSummary(filter: TimelineFilter, t: TFunction): string {
-  const groups = new Map<string | null, string[]>()
-  for (const choice of filter.qualifiers)
-    groups.set(choice.group, [
-      ...(groups.get(choice.group) ?? []),
-      choiceText(choice, t),
-    ])
-  return [
-    filter.codes.map(code => codeText(code, t)).join(', '),
-    ...[...groups].map(
-      ([group, texts]) => `${groupText(group, t)}: ${texts.join(', ')}`
-    ),
-    filter.hasNotes && t('timeline.filter.hasNotes'),
-    filter.openEnded && t('timeline.filter.openEnded'),
-  ]
-    .filter(Boolean)
-    .join(' · ')
 }

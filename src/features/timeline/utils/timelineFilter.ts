@@ -1,6 +1,13 @@
-import type { Annotation, FifaRowKind } from '@/lib/bindings'
+import { scopes, type TimeScope } from './matchTime'
+import type { Annotation, FifaRowKind, TeamSide } from '@/lib/bindings'
 import { fifaKindOf } from '@/features/annotation/utils/fifaRows'
 import { matchesQualifierFilter, type QualifierChoice } from './qualifierFilter'
+
+/** Where an annotation comes from: FIFA's kind, null for all the others. */
+export type TimelineSource = FifaRowKind | null
+
+/** The kinds of FIFA annotation, in the order the Timeline shows them. */
+export const FIFA_ROW_KINDS: FifaRowKind[] = ['phase', 'event', 'player']
 
 /**
  * A place in the code hierarchy, from the top: a category, its subcategory
@@ -14,12 +21,17 @@ export type CodePath = (string | null)[]
  * annotations: FIFA's `In Possession` is not the user's.
  */
 export interface CodeChoice {
-  source: FifaRowKind | null
+  source: TimelineSource
   path: CodePath
 }
 
 /** What narrows the Timeline's annotations; all parts must pass. */
 export interface TimelineFilter {
+  /** Left out: the user's annotations and FIFA's first kind (phases). */
+  sources?: TimelineSource[]
+  /** Left out: both teams. Annotations without a team always pass. */
+  team?: TeamSide
+  time?: TimeScope
   codes: CodeChoice[]
   qualifiers: QualifierChoice[]
   /** Only annotations with notes. */
@@ -40,6 +52,9 @@ export function filterCount(filter: TimelineFilter): number {
   return (
     filter.codes.length +
     filter.qualifiers.length +
+    Number(!!filter.sources) +
+    Number(!!filter.team) +
+    Number(!!filter.time && filter.time !== 'all') +
     Number(filter.hasNotes) +
     Number(filter.openEnded)
   )
@@ -66,8 +81,9 @@ function covers(outer: CodeChoice, inner: CodeChoice): boolean {
 }
 
 /**
- * Whether an annotation passes the filter: any of the chosen codes, the
- * qualifier choices, and each of the other conditions.
+ * Whether an annotation passes the parts of the filter about its tag: any of
+ * the chosen codes, the qualifier choices, and each of the other conditions.
+ * Sources and team are `isOffered`, the time needs the clock.
  */
 export function matchesTimelineFilter(
   annotation: Annotation,
@@ -82,18 +98,73 @@ export function matchesTimelineFilter(
   return matchesQualifierFilter(annotation, filter.qualifiers)
 }
 
+/** The FIFA kinds among `annotations`, in the Timeline's order. */
+export function fifaKindsOf(annotations: Annotation[]): FifaRowKind[] {
+  const kinds = new Set(annotations.map(fifaKindOf))
+  return FIFA_ROW_KINDS.filter(kind => kinds.has(kind))
+}
+
 /**
- * The filter as it applies while the Timeline shows one FIFA kind: codes of
- * the other kinds, whose rows are not there, do not narrow anything.
+ * The sources shown until others are chosen, of a project holding `kinds`:
+ * the user's annotations and one FIFA kind, phases if there are any.
  */
-export function filterForKind(
-  filter: TimelineFilter,
-  kind: FifaRowKind | null
-): TimelineFilter {
-  const codes = filter.codes.filter(
-    ({ source }) => source === null || source === kind
+export function defaultSources(kinds: FifaRowKind[]): TimelineSource[] {
+  return [null, ...kinds.slice(0, 1)]
+}
+
+/** `sources` in order, or undefined when they are those shown by default. */
+export function chosenSources(
+  sources: TimelineSource[],
+  kinds: FifaRowKind[]
+): TimelineSource[] | undefined {
+  const chosen = [null, ...kinds].filter(source => sources.includes(source))
+  const usual = defaultSources(kinds)
+  return chosen.length === usual.length &&
+    chosen.every((source, i) => source === usual[i])
+    ? undefined
+    : chosen
+}
+
+/**
+ * The filter as it applies to a project holding the FIFA `kinds`: a choice of
+ * sources it no longer has falls back to the default, a team or a time it
+ * cannot tell apart is left out, and so are the codes of the sources hidden.
+ */
+export function resolveFilter(
+  stored: TimelineFilter,
+  has: { kinds: FifaRowKind[]; teams: boolean; times: boolean }
+): { filter: TimelineFilter; sources: TimelineSource[] } {
+  const chosen =
+    stored.sources?.length &&
+    stored.sources.every(source => !source || has.kinds.includes(source))
+      ? chosenSources(stored.sources, has.kinds)
+      : undefined
+  const sources = chosen ?? defaultSources(has.kinds)
+  const codes = stored.codes.filter(({ source }) => sources.includes(source))
+  const filter: TimelineFilter = {
+    // Removing every chosen code would silently turn an empty result into all rows.
+    codes: codes.length > 0 ? codes : stored.codes,
+    qualifiers: stored.qualifiers,
+    hasNotes: stored.hasNotes,
+    openEnded: stored.openEnded,
+  }
+  if (chosen) filter.sources = chosen
+  if (has.teams && stored.team) filter.team = stored.team
+  if (has.times && stored.time && stored.time !== 'all')
+    filter.time = stored.time
+  return { filter, sources }
+}
+
+/** Whether an annotation is of one of the sources, and of the team if any. */
+export function isOffered(
+  annotation: Annotation,
+  sources: TimelineSource[],
+  team: TeamSide | undefined
+): boolean {
+  return (
+    sources.includes(fifaKindOf(annotation)) &&
+    (!team || annotation.team === null || annotation.team === team)
   )
-  return codes.length === filter.codes.length ? filter : { ...filter, codes }
 }
 
 export interface CodeNode extends CodeChoice {
@@ -214,10 +285,22 @@ export function storedTimelineFilter(value: unknown): TimelineFilter | null {
     Array.isArray(items)
       ? items.filter(item => typeof item === 'object' && item !== null)
       : []
+  const sources = Array.isArray(stored.sources)
+    ? stored.sources.filter(source =>
+        [null, ...FIFA_ROW_KINDS].includes(source as TimelineSource)
+      )
+    : []
   const filter: TimelineFilter = {
+    ...(sources.length > 0 ? { sources: sources as TimelineSource[] } : {}),
+    ...(stored.team === 'home' || stored.team === 'away'
+      ? { team: stored.team }
+      : {}),
+    ...(scopes.includes(stored.time as TimeScope)
+      ? { time: stored.time as TimeScope }
+      : {}),
     codes: list(stored.codes).filter(
       ({ source, path }) =>
-        [null, 'phase', 'event', 'player'].includes(source as string | null) &&
+        [null, ...FIFA_ROW_KINDS].includes(source as TimelineSource) &&
         Array.isArray(path) &&
         path.length > 0 &&
         path.length <= 3 &&

@@ -1,11 +1,17 @@
 import { describe, expect, it } from 'vitest'
-import type { Annotation } from '@/lib/bindings'
+import type { Annotation, FifaRowKind } from '@/lib/bindings'
 import {
+  chosenSources,
   codeOptions,
   codeState,
-  filterForKind,
+  defaultSources,
+  fifaKindsOf,
+  filterCount,
+  isOffered,
   matchesTimelineFilter,
   NO_FILTER,
+  resolveFilter,
+  storedTimelineFilter,
   toggledCode,
   type CodeChoice,
   type CodeNode,
@@ -133,11 +139,94 @@ describe('toggledCode', () => {
   })
 })
 
-it('leaves out the codes of the FIFA kinds not shown', () => {
-  const filter: TimelineFilter = {
-    ...NO_FILTER,
-    codes: [own('Press'), { source: 'phase', path: ['In Possession'] }],
-  }
-  expect(filterForKind(filter, 'phase')).toBe(filter)
-  expect(filterForKind(filter, 'event').codes).toEqual([own('Press')])
+describe('resolveFilter', () => {
+  const whole = { teams: true, times: true }
+  const resolve = (
+    filter: Partial<TimelineFilter>,
+    kinds: FifaRowKind[],
+    has = whole
+  ) => resolveFilter({ ...NO_FILTER, ...filter }, { kinds, ...has })
+
+  it('shows yours and the FIFA phases until others are chosen', () => {
+    expect(defaultSources(['phase', 'event', 'player'])).toEqual([
+      null,
+      'phase',
+    ])
+    expect(defaultSources(['event'])).toEqual([null, 'event'])
+    expect(defaultSources([])).toEqual([null])
+    const { filter, sources } = resolve({}, ['phase', 'event'])
+    expect(sources).toEqual([null, 'phase'])
+    expect(filterCount(filter)).toBe(0)
+  })
+
+  it('counts a choice of sources, but not the usual one', () => {
+    const kinds: FifaRowKind[] = ['phase', 'event', 'player']
+    expect(chosenSources(['phase', null], kinds)).toBeUndefined()
+    expect(chosenSources(['player', 'event', null], kinds)).toEqual([
+      null,
+      'event',
+      'player',
+    ])
+    const { filter, sources } = resolve({ sources: ['event'] }, kinds)
+    expect(sources).toEqual(['event'])
+    expect(filterCount(filter)).toBe(1)
+  })
+
+  it('falls back when a chosen source is gone, without FIFA data to yours', () => {
+    const sources = ['event' as const]
+    expect(resolve({ sources }, ['phase']).sources).toEqual([null, 'phase'])
+    const own = resolve({ sources }, [])
+    expect(own.sources).toEqual([null])
+    expect(own.filter.sources).toBeUndefined()
+  })
+
+  it('leaves out a team or a time the project cannot tell apart', () => {
+    const chosen = { team: 'home', time: 'fh' } as const
+    expect(resolve(chosen, []).filter).toMatchObject(chosen)
+    expect(
+      filterCount(resolve(chosen, [], { teams: false, times: false }).filter)
+    ).toBe(0)
+  })
+
+  it('leaves out the codes of the sources not shown', () => {
+    const codes = [
+      own('Press'),
+      { source: 'phase' as const, path: ['In Possession'] },
+    ]
+    const kinds: FifaRowKind[] = ['phase', 'event']
+    expect(resolve({ codes }, kinds).filter.codes).toEqual(codes)
+    expect(
+      resolve({ codes, sources: [null, 'event'] }, kinds).filter.codes
+    ).toEqual([own('Press')])
+  })
+
+  it('keeps an unavailable final code instead of matching every annotation', () => {
+    const codes = [{ source: 'phase' as const, path: ['Press'] }]
+    expect(resolve({ codes }, []).filter.codes).toEqual(codes)
+  })
+})
+
+it('offers the annotations of the sources, and of the team or none', () => {
+  const home = make('home', 'Press', null, 'Press', { team: 'home' })
+  const away = make('away', 'Press', null, 'Press', { ...fifa, team: 'away' })
+  const free = make('free', 'Press', null, 'Press')
+  const offered = (...args: [(FifaRowKind | null)[], ('home' | 'away')?]) =>
+    [home, away, free]
+      .filter(a => isOffered(a, args[0], args[1]))
+      .map(a => a.id)
+  expect(fifaKindsOf([home, away, free])).toEqual(['phase'])
+  expect(offered([null])).toEqual(['home', 'free'])
+  expect(offered([null, 'phase'])).toEqual(['home', 'away', 'free'])
+  expect(offered([null, 'phase'], 'away')).toEqual(['away', 'free'])
+})
+
+it('restores stored sources and team, dropping unknown ones', () => {
+  expect(
+    storedTimelineFilter({ sources: [null, 'player', 'video'], team: 'away' })
+  ).toEqual({ ...NO_FILTER, sources: [null, 'player'], team: 'away' })
+  expect(
+    filterCount(
+      storedTimelineFilter({ sources: ['video'], team: 'XA' }) ?? NO_FILTER
+    )
+  ).toBe(0)
 })

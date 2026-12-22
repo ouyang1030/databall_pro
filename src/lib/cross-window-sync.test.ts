@@ -205,6 +205,7 @@ describe('cross-window-sync', () => {
         hasNotes: false,
         openEnded: false,
       },
+      options: null,
       matrix: null,
       hiddenGroups: [],
       playlist: null,

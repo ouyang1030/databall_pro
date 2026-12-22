@@ -25,7 +25,7 @@ Tauri windows run in separate JavaScript contexts — they cannot share React st
 | `cross:request-current-project` | Auxiliary windows → Main   | (none)                                   | Request active project fallback               |
 | `cross:language-changed`        | Any window → other windows | `{ language }`                           | Keep translated UI in sync                    |
 | `cross:matrix-state`            | Main → Matrix window       | `MatrixWindowSnapshot`                   | Everything the Matrix window shows            |
-| `cross:matrix-request`          | Matrix window → Main       | `MatrixWindowRequest`                    | Play a number, steer the list, change rows    |
+| `cross:matrix-request`          | Matrix window → Main       | `MatrixWindowRequest`                    | Play, steer the list, change rows and filter  |
 
 One cross-window event predates this module and still uses bare `emit`/`listen`
 rather than going through `cross-window-sync.ts`. It is listed here so the
@@ -152,9 +152,10 @@ drops older sequences of the same authority and takes any from a new one
 
 `cross:matrix-request` kinds: `snapshot` (sent on mount, retried at 0.5, 1.5
 and 3 s until a snapshot arrives), `play` (a row key or null, a qualifier or
-null), `playlist` (previous, next, close), `grouping` and `fifa` (the row
-control, applied to the main window's `uiStore`; `grouping` wherever the rows
-can switch, beside FIFA's rows too) and `hiddenGroups`. Every kind
+null), `playlist` (previous, next, close), `grouping` (the row control, wherever the
+rows can switch), `filter` (the whole new `TimelineFilter`; the panel shows the
+`options` of the snapshot) and `hiddenGroups`, all applied to the main window's
+`uiStore`. Every kind
 but `snapshot` names the project and is ignored for another one; `play` does
 nothing without a video or during a tag change, which the snapshot's `blocked`
 also reports. Only the main window writes `uiStore`.

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useTrackingStore } from '@/shared/stores/trackingStore'
@@ -6,6 +6,8 @@ import { useAnnotationStore } from '@/shared/stores/annotationStore'
 import { useProjectStore } from '@/shared/stores/projectStore'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import { mockProject, mockAnnotation } from '@/test/mocks'
+import { useUIStore } from '@/shared/stores/uiStore'
+import { NO_FILTER } from '@/features/timeline/utils/timelineFilter'
 import { useClipPlaylistStore } from '@/features/timeline/stores/clipPlaylistStore'
 import { DescriptiveStatsDialog } from './DescriptiveStatsDialog'
 
@@ -28,6 +30,7 @@ function event(timestamp: number, eventType: string, teamId = 'h') {
 }
 
 beforeEach(() => {
+  useUIStore.setState({ timelineFilters: {} })
   useProjectStore.setState({ currentProject: mockProject })
   usePlaybackStore.setState({
     fps: 25,
@@ -108,14 +111,16 @@ describe('Descriptive Statistics', () => {
     ).toHaveTextContent('Event data')
     await user.click(screen.getByRole('option', { name: 'Event data' }))
     expect(screen.queryByRole('combobox', { name: 'Metric' })).toBeNull()
-    expect(screen.getByRole('combobox', { name: 'Team' })).toHaveTextContent(
-      'Both teams'
-    )
     await choose('Level 1', 'Team')
     expect(screen.getByLabelText('Reds')).toHaveAttribute('fill', '#EF4444')
     expect(screen.getByLabelText('Blues')).toHaveAttribute('fill', '#3B82F6')
     await choose('Level 1', 'Event type')
-    await choose('Team', 'Reds')
+    await user.click(screen.getByRole('button', { name: 'Change filter' }))
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: 'Team' }),
+      'Home (Reds)'
+    )
+    await user.keyboard('{Escape}')
     expect(screen.getByText('Records · 3')).toBeInTheDocument()
     await choose('Level 1', 'Player')
     expect(screen.getByRole('combobox', { name: 'Level 2' })).toHaveTextContent(
@@ -144,6 +149,82 @@ describe('Descriptive Statistics', () => {
     expect(usePlaybackStore.getState().seekTrigger?.frame).toBe(
       mockAnnotation.startFrame
     )
+  })
+  it('counts the annotations the shared filter passes, from its sources', async () => {
+    const annotation = (
+      id: string,
+      team: 'home' | 'away' | null,
+      fields: object = {}
+    ) => ({ ...mockAnnotation, id, team, category: 'Press', ...fields })
+    const fifa = (kind: string) => ({
+      coderId: 'FIFA',
+      schemeVersion: `FIFA-${kind}-v2`,
+    })
+    useAnnotationStore.setState({
+      annotations: [
+        annotation('a', 'home', { notes: 'good' }),
+        annotation('b', 'away'),
+        annotation('c', null),
+        annotation('d', 'home', fifa('phase')),
+        annotation('e', 'home', fifa('event')),
+      ],
+    })
+    const filter = (change: object) =>
+      act(() =>
+        useUIStore
+          .getState()
+          .setTimelineFilter(mockProject.id, { ...NO_FILTER, ...change })
+      )
+    const user = userEvent.setup()
+    render(<DescriptiveStatsDialog open onOpenChange={vi.fn()} />)
+    const sources = async () => {
+      await user.click(screen.getByRole('combobox', { name: 'Data source' }))
+      const names = screen.getAllByRole('option').map(o => o.textContent)
+      await user.keyboard('{Escape}')
+      return names
+    }
+    expect(await sources()).toEqual([
+      'My annotations',
+      'FIFA phases',
+      'Event data',
+    ])
+    await choose('Data source', 'My annotations')
+    expect(screen.getByText('Records · 3')).toBeInTheDocument()
+    filter({ team: 'home' })
+    // Those without a team count for either.
+    expect(screen.getByText('Records · 2')).toBeInTheDocument()
+    expect(screen.queryByRole('combobox', { name: 'Team' })).toBeNull()
+    filter({ team: 'home', hasNotes: true })
+    expect(screen.getByText('Records · 1')).toBeInTheDocument()
+    expect(screen.queryByText(/event data uses only/)).toBeNull()
+    // Events: of the chosen team only, and nothing else of the filter.
+    await choose('Data source', 'Event data')
+    expect(screen.getByText('Records · 3')).toBeInTheDocument()
+    expect(screen.getByText(/event data uses only/)).toBeInTheDocument()
+    filter({ sources: ['event'] })
+    expect(await sources()).toEqual(['FIFA events', 'Event data'])
+  })
+  it('keeps the filter within reach when its sources hold nothing', async () => {
+    useTrackingStore.setState({ providerAnalysis: null })
+    useAnnotationStore.setState({
+      annotations: [
+        {
+          ...mockAnnotation,
+          coderId: 'FIFA',
+          schemeVersion: 'FIFA-phase-v2',
+        },
+      ],
+    })
+    useUIStore
+      .getState()
+      .setTimelineFilter(mockProject.id, { ...NO_FILTER, sources: [null] })
+    const user = userEvent.setup()
+    render(<DescriptiveStatsDialog open onOpenChange={vi.fn()} />)
+    expect(screen.queryByRole('combobox', { name: 'Data source' })).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Clear all' }))
+    expect(
+      screen.getByRole('combobox', { name: 'Data source' })
+    ).toHaveTextContent('FIFA phases')
   })
   it('previews point clips, advances continuously and jumps to the actual event frame', async () => {
     const pause = vi

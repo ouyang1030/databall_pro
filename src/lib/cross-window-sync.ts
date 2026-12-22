@@ -7,7 +7,7 @@
 import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { logger } from './logger'
 import type { RetagSession } from '@/shared/stores/annotationRetagStore'
-import type { TimelineFifaFilter } from '@/shared/stores/uiStore'
+import type { FilterOptions } from '@/features/timeline/hooks/useTimelineFilter'
 import type { Qualifier, TeamSide } from '@/lib/bindings'
 import type { TimelineGroupingMode } from '@/features/timeline/utils/groupAnnotations'
 import type { TimelineFilter } from '@/features/timeline/utils/timelineFilter'
@@ -302,8 +302,9 @@ export interface MatrixWindowSnapshot {
   sequence: number
   project: { id: string; name: string } | null
   rows: TimelineRows | null
-  /** The Timeline's filter. */
+  /** The Timeline's filter, and what its panel offers. */
   filter: TimelineFilter
+  options: FilterOptions | null
   matrix: QualifierMatrix | null
   hiddenGroups: (string | null)[]
   playlist: MatrixPlaylistView | null
@@ -327,7 +328,7 @@ export type MatrixWindowRequest =
       action: 'previous' | 'next' | 'close'
     }
   | { kind: 'grouping'; projectId: string; mode: TimelineGroupingMode }
-  | { kind: 'filter'; projectId: string; change: Partial<TimelineFifaFilter> }
+  | { kind: 'filter'; projectId: string; filter: TimelineFilter }
   | { kind: 'hiddenGroups'; projectId: string; groups: (string | null)[] }
 
 const MATRIX_STATE_EVENT = 'cross:matrix-state'

@@ -1,5 +1,11 @@
 import { useState } from 'react'
-import { Check, CornerDownRight, ListFilter, Minus } from 'lucide-react'
+import {
+  Check,
+  ChevronRight,
+  CornerDownRight,
+  ListFilter,
+  Minus,
+} from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import {
@@ -21,29 +27,31 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
+import {
+  TEAM_SIDES,
+  teamLabel,
+} from '@/features/annotation/utils/annotationTeam'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
-import {
-  sameChoice,
-  toggledChoice,
-  type QualifierOptionGroup,
-} from '../utils/qualifierFilter'
+import { sameChoice, toggledChoice } from '../utils/qualifierFilter'
 import { codePathText, sourceName } from '../utils/filterText'
+import type { FilterOptions } from '../hooks/useTimelineFilter'
 import {
+  chosenSources,
   codeState,
   filterCount,
   NO_FILTER,
   toggledCode,
   type CodeNode,
   type TimelineFilter,
+  type TimelineSource,
 } from '../utils/timelineFilter'
+import { TimeSelect } from './MatchTimeSelect'
 
 interface TimelineFilterMenuProps {
-  codes: CodeNode[]
-  qualifiers: QualifierOptionGroup[]
   filter: TimelineFilter
-  /** How many annotations pass the filter, and of how many. */
-  shown: number
-  total: number
+  options: FilterOptions
+  /** In a dialog the control has its name, and goes to no frame. */
+  inDialog?: boolean
   onChange: (filter: TimelineFilter) => void
 }
 
@@ -74,33 +82,42 @@ function StateIcon({ state }: { state: 'on' | 'off' | 'partial' }) {
  * narrow the annotations. The badge counts the choices.
  */
 export function TimelineFilterMenu({
-  codes,
-  qualifiers,
   filter,
-  shown,
-  total,
+  options,
+  inDialog = false,
   onChange,
 }: TimelineFilterMenuProps) {
+  const { codes, qualifiers, shown, total } = options
   const { t } = useTranslation()
   const isVideoLoaded = usePlaybackStore(state => state.isVideoLoaded)
   const totalFrames = usePlaybackStore(state => state.totalFrames)
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
+  // Codes start closed, so that a long scheme leaves the qualifiers in sight.
+  const [expanded, setExpanded] = useState<string[]>([])
 
-  const label = t('timeline.filter.label')
+  const label = t(inDialog ? 'timeline.filter.change' : 'timeline.filter.label')
   const count = filterCount(filter)
   const active = count > 0
-  const canSeek = isVideoLoaded && totalFrames > 0
+  const canSeek = !inDialog && isVideoLoaded && totalFrames > 0
   const lastFrame = totalFrames - 1
   const typed = query.trim()
   const frame = canSeek && /^\d+$/.test(typed) ? Number(typed) : null
-  const sources = [...new Set(codes.map(node => node.source))]
-  const onlyOwn = sources.every(source => source === null)
+  const codeSources = [...new Set(codes.map(node => node.source))]
+  const allSources: TimelineSource[] = [null, ...options.kinds]
+  const hasChoices =
+    total > 0 || options.kinds.length > 0 || options.times || !!options.teams
   const none = t('timeline.filter.none')
 
   const handleOpenChange = (next: boolean) => {
     setOpen(next)
     if (!next) setQuery('')
+  }
+  const toggleSource = (source: TimelineSource) => {
+    const next = options.sources.includes(source)
+      ? options.sources.filter(other => other !== source)
+      : [...options.sources, source]
+    onChange({ ...filter, sources: chosenSources(next, options.kinds) })
   }
   const goToFrame = () => {
     if (frame === null || frame > lastFrame) return
@@ -108,13 +125,31 @@ export function TimelineFilterMenu({
     handleOpenChange(false)
   }
 
+  const expand = (key: string, next = !expanded.includes(key)) =>
+    setExpanded([...expanded.filter(k => k !== key), ...(next ? [key] : [])])
+  /** The arrow along the text opens the highlighted code, the other closes it. */
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (typed || (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft')) return
+    const key = e.currentTarget.querySelector<HTMLElement>(
+      '[data-selected="true"][data-parent]'
+    )?.dataset.parent
+    if (!key) return
+    e.preventDefault()
+    const rtl = getComputedStyle(e.currentTarget).direction === 'rtl'
+    expand(key, (e.key === 'ArrowRight') !== rtl)
+  }
+
   const codeItems = (nodes: CodeNode[], depth: number): React.ReactNode[] =>
     nodes.flatMap(node => {
       const state = codeState(node, filter.codes)
       const path = codePathText(node.path, t)
+      const key = JSON.stringify([node.source, node.path])
+      const parent = !typed && node.children.length > 0
+      const isOpen = expanded.includes(key)
       return [
         <CommandItem
-          key={JSON.stringify([node.source, node.path])}
+          key={key}
+          data-parent={parent ? key : undefined}
           value={JSON.stringify(['code', node.source, node.path])}
           keywords={[path]}
           data-chosen={state === 'off' ? undefined : state}
@@ -134,22 +169,42 @@ export function TimelineFilterMenu({
           <span className="truncate" title={path}>
             {typed ? path : codePathText(node.path.slice(-1), t)}
           </span>
+          {parent && (
+            <span
+              aria-hidden="true"
+              data-expand
+              className="-my-1.5 -me-2 ms-auto flex h-7 w-8 shrink-0 cursor-pointer items-center justify-center"
+              onClick={e => {
+                e.stopPropagation()
+                expand(key)
+              }}
+            >
+              <ChevronRight
+                className={cn(
+                  'h-3 w-3 transition-transform',
+                  isOpen ? 'rotate-90' : 'rtl:rotate-180'
+                )}
+              />
+            </span>
+          )}
         </CommandItem>,
-        ...codeItems(node.children, depth + 1),
+        // A search looks below closed codes too.
+        ...(typed || isOpen ? codeItems(node.children, depth + 1) : []),
       ]
     })
 
   return (
-    <Popover open={open} onOpenChange={handleOpenChange}>
+    // Modal in a dialog, whose scroll lock would hold the list otherwise.
+    <Popover open={open} onOpenChange={handleOpenChange} modal={inDialog}>
       <span className="relative inline-flex">
         <Tooltip>
           <TooltipTrigger asChild>
             <PopoverTrigger asChild>
               <Button
-                variant="ghost"
-                size="icon"
+                variant={inDialog ? 'outline' : 'ghost'}
+                size={inDialog ? 'sm' : 'icon'}
                 className={cn(
-                  'h-6 w-6',
+                  inDialog ? 'h-8 gap-1.5 px-2.5 text-xs' : 'h-6 w-6',
                   active && 'bg-primary/15 text-primary',
                   open && 'bg-accent text-accent-foreground dark:bg-accent/50'
                 )}
@@ -159,16 +214,17 @@ export function TimelineFilterMenu({
                     : label
                 }
                 aria-pressed={active}
-                disabled={!canSeek && total === 0 && !active}
+                disabled={!canSeek && !hasChoices && !active}
                 onKeyDown={e => {
                   if (e.key === 'Enter' || e.key === ' ') e.stopPropagation()
                 }}
               >
                 <ListFilter className="h-3 w-3" aria-hidden="true" />
+                {inDialog && label}
               </Button>
             </PopoverTrigger>
           </TooltipTrigger>
-          {!open && <TooltipContent>{label}</TooltipContent>}
+          {!open && !inDialog && <TooltipContent>{label}</TooltipContent>}
         </Tooltip>
         {active && (
           <span
@@ -185,9 +241,8 @@ export function TimelineFilterMenu({
         // Leave focus on the page: Space then plays the video.
         onCloseAutoFocus={e => e.preventDefault()}
       >
-        <Command filter={matchWords}>
+        <Command label={label} filter={matchWords} onKeyDown={handleKeyDown}>
           <CommandInput
-            aria-label={label}
             value={query}
             onValueChange={setQuery}
             placeholder={
@@ -197,6 +252,74 @@ export function TimelineFilterMenu({
             }
             className="h-8 text-xs"
           />
+          {(options.kinds.length > 0 || options.teams || options.times) && (
+            <div
+              className="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-1.5 border-b border-border px-3 py-2 text-xs text-muted-foreground"
+              // These have keys of their own, apart from the list's.
+              onKeyDown={e => e.stopPropagation()}
+            >
+              {options.kinds.length > 0 && (
+                <>
+                  <span>{t('timeline.filter.sources')}</span>
+                  <div
+                    role="group"
+                    aria-label={t('timeline.filter.sources')}
+                    className="flex flex-wrap gap-1"
+                  >
+                    {allSources.map(source => {
+                      const chosen = options.sources.includes(source)
+                      return (
+                        <button
+                          key={source ?? 'own'}
+                          type="button"
+                          aria-pressed={chosen}
+                          // One source stays: none would show nothing.
+                          disabled={chosen && options.sources.length === 1}
+                          onClick={() => toggleSource(source)}
+                          className={cn(
+                            'h-6 rounded border border-border px-1.5 text-[11px] hover:text-foreground disabled:pointer-events-none',
+                            chosen &&
+                              'border-primary/40 bg-primary/15 text-foreground'
+                          )}
+                        >
+                          {sourceName(source, t)}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </>
+              )}
+              {options.teams && (
+                <>
+                  <span>{t('annotation.team.label')}</span>
+                  <select
+                    className="h-6 min-w-0 justify-self-start truncate rounded border bg-background text-xs"
+                    aria-label={t('annotation.team.label')}
+                    value={filter.team ?? ''}
+                    onChange={e =>
+                      onChange({
+                        ...filter,
+                        team: TEAM_SIDES.find(side => side === e.target.value),
+                      })
+                    }
+                  >
+                    <option value="">{t('annotation.team.both')}</option>
+                    {TEAM_SIDES.map(side => (
+                      <option key={side} value={side}>
+                        {teamLabel(t, side, options.teams ?? {})}
+                      </option>
+                    ))}
+                  </select>
+                </>
+              )}
+              {options.times && (
+                <>
+                  <span>{t('analysis.descriptiveStats.timeScope')}</span>
+                  <TimeSelect filter={filter} onChange={onChange} />
+                </>
+              )}
+            </div>
+          )}
           <CommandList className="max-h-72">
             {frame !== null ? (
               <CommandGroup forceMount>
@@ -219,11 +342,13 @@ export function TimelineFilterMenu({
                   : t('timeline.filter.empty')}
               </CommandEmpty>
             )}
-            {sources.map(source => (
+            {codeSources.map(source => (
               <CommandGroup
                 key={source ?? 'own'}
                 heading={
-                  onlyOwn ? t('timeline.filter.codes') : sourceName(source, t)
+                  options.kinds.length === 0
+                    ? t('timeline.filter.codes')
+                    : sourceName(source, t)
                 }
               >
                 {codeItems(

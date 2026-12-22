@@ -19,10 +19,12 @@ describe('TimelinePanel', () => {
       fps: 30,
       frameIndex: null,
     })
+    useProjectStore.setState({ currentProject: { id: 'p1' } as any })
     useAnnotationStore.setState({
       annotations: [
         {
           id: '1',
+          projectId: 'p1',
           startFrame: 0,
           endFrame: 60, // Ensure width > 20px (at 20px/s, 2s = 40px)
           label: 'Test Clip',
@@ -340,12 +342,12 @@ describe('TimelinePanel', () => {
     ],
   }
 
-  it('filters FIFA rows by kind and every annotation by team in place of the grouping selector', async () => {
+  it('filters rows by source and every annotation by team, beside the grouping', async () => {
     const user = userEvent.setup()
     useProjectStore.setState({
       currentProject: { id: 'project-1' } as any,
     })
-    useUIStore.setState({ timelineFifaFilters: {}, timelineGroupingModes: {} })
+    useUIStore.setState({ timelineFilters: {}, timelineGroupingModes: {} })
     useTrackingStore.setState({
       providerAnalysis: {
         teams: [{ teamId: 'home', side: 'Home', name: 'Home FC' }],
@@ -380,7 +382,7 @@ describe('TimelinePanel', () => {
         }),
       ],
     })
-    // A three-level scheme, whose grouping selector the filter replaces.
+    // A three-level scheme, whose grouping the row control switches.
     useCodeWindowStore.setState({ layout: ownLayout as any })
 
     const { container } = render(<TimelinePanel />)
@@ -397,20 +399,17 @@ describe('TimelinePanel', () => {
         'mine',
         'free',
       ].filter(id => clip(id))
-    const team = screen.getByRole('combobox', { name: 'Team' })
-    const kind = (name: string) => screen.getByRole('button', { name })
+    const source = (name: string) => screen.getByRole('button', { name })
+    const team = () => screen.getByRole('combobox', { name: 'Team' })
     const rowLabels = (anyRow: string) =>
       [...screen.getByTitle(anyRow).parentElement!.children].map(
         row => row.textContent
       )
 
-    expect(screen.queryByRole('button', { name: 'Group tracks by' })).toBeNull()
-    // Phases of both teams to begin with, a row for each phase; the other
-    // annotations always show by kind.
+    // Yours and the phases of both teams to begin with, a row for each phase.
     expect(shown()).toEqual(['phase-a', 'phase-b', 'mine', 'free'])
     // The other rows first, then the phases in FIFA order.
     expect(rowLabels('BUILD UP')).toEqual(['Own phase', 'BUILD UP', 'PRESS'])
-    expect(kind('Phases')).toHaveAttribute('aria-pressed', 'true')
     // With both teams shown, a clip with a team takes its team's color,
     // yours too; one without keeps its tag's.
     expect(clip('phase-a')).toHaveStyle({ backgroundColor: '#EF4444' })
@@ -422,35 +421,35 @@ describe('TimelinePanel', () => {
     expect(clip('phase-a')?.title).toMatch(/^Home \(Home FC\) · BUILD UP \(/)
     expect(clip('phase-b')?.title).toMatch(/^Away · PRESS \(/)
     expect(clip('free')?.title).toMatch(/^Build up \(/)
-    expect(
-      screen.getAllByRole('option').map(option => option.textContent)
-    ).toEqual(['Home (Home FC)', 'Away', 'Both teams'])
 
-    await user.selectOptions(team, 'home')
+    await user.click(screen.getByRole('button', { name: 'Find and filter' }))
+    expect(
+      [...team().querySelectorAll('option')].map(option => option.textContent)
+    ).toEqual(['Both teams', 'Home (Home FC)', 'Away'])
+
+    await user.selectOptions(team(), 'home')
     // Yours of the away team go too; those without a team stay.
     expect(shown()).toEqual(['phase-a', 'free'])
     expect(clip('phase-a')).not.toHaveStyle({ backgroundColor: '#EF4444' })
-    await user.click(kind('Players'))
-    expect(shown()).toEqual(['player', 'free'])
+    await user.click(source('FIFA players'))
+    expect(shown()).toEqual(['phase-a', 'player', 'free'])
     // An event without a team shows whichever team is chosen.
-    await user.click(kind('Events'))
+    await user.click(source('FIFA events'))
+    await user.click(source('FIFA phases'))
+    await user.click(source('FIFA players'))
     expect(shown()).toEqual(['event', 'throw-a', 'free'])
-    expect(useUIStore.getState().timelineFifaFilters['project-1']).toEqual({
-      kind: 'event',
+    expect(useUIStore.getState().timelineFilters['project-1']).toMatchObject({
+      sources: [null, 'event'],
       team: 'home',
     })
 
     // Both teams' events of a type share a row.
-    await user.selectOptions(team, 'all')
+    await user.selectOptions(team(), '')
+    await user.keyboard('{Escape}')
     expect(rowLabels('KICK OFF')).toEqual(['Own phase', 'KICK OFF', 'THROW IN'])
     expect(clip('throw-b')).toBeInTheDocument()
-    // Beside FIFA's rows, a switch groups my rows by subcategory, per project.
-    const ownSwitch = screen.getByRole('button', {
-      name: 'Group my annotations by subcategory',
-    })
-    expect(ownSwitch).toHaveAttribute('aria-pressed', 'false')
-    await user.click(ownSwitch)
-    expect(ownSwitch).toHaveAttribute('aria-pressed', 'true')
+    // Beside FIFA's rows, the switch groups mine by subcategory, per project.
+    await user.click(screen.getByRole('button', { name: 'Group tracks by' }))
     expect(rowLabels('KICK OFF')).toEqual(['Build up', 'KICK OFF', 'THROW IN'])
     expect(useUIStore.getState().timelineGroupingModes['project-1']).toBe(
       'subcategory'
@@ -460,12 +459,12 @@ describe('TimelinePanel', () => {
     useTrackingStore.setState({ providerAnalysis: null })
   })
 
-  it('offers the team choice beside the grouping when your annotations have teams', async () => {
+  it('offers the team choice, and no source, when only your annotations have teams', async () => {
     const user = userEvent.setup()
     useProjectStore.setState({
       currentProject: { id: 'project-1' } as any,
     })
-    useUIStore.setState({ timelineFifaFilters: {}, timelineGroupingModes: {} })
+    useUIStore.setState({ timelineFilters: {}, timelineGroupingModes: {} })
     useCodeWindowStore.setState({ layout: ownLayout as any })
     useAnnotationStore.setState({
       annotations: [
@@ -477,6 +476,8 @@ describe('TimelinePanel', () => {
     expect(
       screen.getByRole('button', { name: 'Group tracks by' })
     ).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Find and filter' }))
+    expect(screen.queryByRole('group', { name: 'Sources' })).toBeNull()
     await user.selectOptions(
       screen.getByRole('combobox', { name: 'Team' }),
       'away'
@@ -485,10 +486,9 @@ describe('TimelinePanel', () => {
     expect(
       container.querySelector('[data-annotation-id="away"]')
     ).toBeInTheDocument()
-    expect(useUIStore.getState().timelineFifaFilters['project-1']).toEqual({
-      kind: 'phase',
-      team: 'away',
-    })
+    expect(useUIStore.getState().timelineFilters['project-1']?.team).toBe(
+      'away'
+    )
     useProjectStore.setState({ currentProject: null })
   })
 
@@ -496,7 +496,7 @@ describe('TimelinePanel', () => {
     useProjectStore.setState({
       currentProject: { id: 'project-1' } as any,
     })
-    useUIStore.setState({ timelineFifaFilters: {}, timelineGroupingModes: {} })
+    useUIStore.setState({ timelineFilters: {}, timelineGroupingModes: {} })
     useCodeWindowStore.setState({ layout: null })
     useAnnotationStore.setState({
       annotations: [
@@ -512,7 +512,6 @@ describe('TimelinePanel', () => {
     expect(
       screen.getByRole('img', { name: /old import format/ })
     ).toBeInTheDocument()
-    expect(screen.queryByRole('combobox', { name: 'Team' })).toBeNull()
     useProjectStore.setState({ currentProject: null })
   })
 })

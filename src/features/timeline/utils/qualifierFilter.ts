@@ -54,8 +54,8 @@ export interface QualifierOptionGroup {
 }
 
 /**
- * What the filter offers: the qualifiers of `annotations` — those the FIFA row
- * filter leaves on the Timeline — and the chosen ones, so that a choice no
+ * What the filter offers: the qualifiers of `annotations` — those the other
+ * parts of the filter leave — and the chosen ones, so that a choice no
  * annotation carries any more can still be undone.
  */
 export function qualifierOptions(

@@ -9,7 +9,7 @@ import { useUIStore } from '@/shared/stores/uiStore'
 import { useClipPlaylistStore } from '../stores/clipPlaylistStore'
 import { useQualifierMatrixStore } from '../stores/qualifierMatrixStore'
 import { createQualifierMatrixAuthority } from './qualifierMatrixAuthority'
-import { NO_FILTER } from './timelineFilter'
+import { NO_FILTER, type TimelineFilter } from './timelineFilter'
 
 function annotation(
   id: string,
@@ -85,13 +85,21 @@ beforeEach(() => {
         { key: 'Build up', label: 'Build up', items: [late, early, other] },
       ],
       rows: {
-        fifa: null,
-        teams: null,
         legacyFifa: false,
         mode: 'category',
         canSwitch: true,
       },
       filter: NO_FILTER,
+      options: {
+        kinds: [],
+        sources: [null],
+        teams: null,
+        times: false,
+        codes: [],
+        qualifiers: [],
+        shown: 3,
+        total: 3,
+      },
     },
   })
   useClipPlaylistStore.setState({ playlist: null })
@@ -236,72 +244,43 @@ describe('qualifier matrix authority', () => {
     })
   })
 
-  const showFifaRows = (canSwitch: boolean) =>
+  it('groups the rows only when they can switch', () => {
     useQualifierMatrixStore.setState(state => ({
       source: state.source && {
         ...state.source,
-        rows: {
-          fifa: { kind: 'phase', rows: { phase: 2, event: 1, player: 0 } },
-          teams: { team: 'away', names: {} },
-          legacyFifa: false,
-          mode: 'category',
-          canSwitch,
-        },
+        rows: { ...state.source.rows, canSwitch: false },
       },
     }))
-
-  it('groups the other coders’ rows beside FIFA’s only when they can switch', () => {
-    showFifaRows(false)
     authority.handle({ kind: 'grouping', projectId: 'p1', mode: 'subcategory' })
     expect(useUIStore.getState().timelineGroupingModes).toEqual({})
-    showFifaRows(true)
-    authority.handle({ kind: 'grouping', projectId: 'p1', mode: 'subcategory' })
-    expect(useUIStore.getState().timelineGroupingModes).toEqual({
-      p1: 'subcategory',
-    })
   })
 
-  it('keeps the FIFA choice it does not change', () => {
-    showFifaRows(false)
-    authority.handle({
-      kind: 'filter',
-      projectId: 'p1',
-      change: { kind: 'event' },
-    })
-    expect(useUIStore.getState().timelineFifaFilters.p1).toEqual({
-      kind: 'event',
-      team: 'away',
-    })
-  })
-
-  it('changes the team without FIFA rows, and nothing without a team choice', () => {
-    useUIStore.setState({ timelineFifaFilters: {} })
-    authority.handle({
-      kind: 'filter',
-      projectId: 'p1',
-      change: { team: 'home' },
-    })
-    expect(useUIStore.getState().timelineFifaFilters.p1).toBeUndefined()
-    useQualifierMatrixStore.setState(state => ({
-      source: state.source && {
-        ...state.source,
-        rows: { ...state.source.rows, teams: { team: 'all', names: {} } },
-      },
-    }))
-    authority.handle({
-      kind: 'filter',
-      projectId: 'p1',
-      change: { team: 'home' },
-    })
-    expect(useUIStore.getState().timelineFifaFilters.p1).toEqual({
-      kind: 'phase',
+  it('takes the Matrix window’s filter for the open project only', () => {
+    useUIStore.setState({ timelineFilters: {} })
+    const filter: TimelineFilter = {
+      ...NO_FILTER,
+      sources: [null, 'event'],
       team: 'home',
-    })
+    }
+    authority.handle({ kind: 'filter', projectId: 'p2', filter })
+    expect(useUIStore.getState().timelineFilters).toEqual({})
+    authority.handle({ kind: 'filter', projectId: 'p1', filter })
+    expect(useUIStore.getState().timelineFilters).toEqual({ p1: filter })
+  })
+
+  it('sends what the filter panel offers', () => {
+    authority.handle({ kind: 'snapshot' })
+    expect(last()?.options).toMatchObject({ sources: [null], total: 3 })
   })
 
   it('tells the Matrix window when no project is open', () => {
     useQualifierMatrixStore.setState({ source: null })
     authority.handle({ kind: 'snapshot' })
-    expect(last()).toMatchObject({ project: null, matrix: null, rows: null })
+    expect(last()).toMatchObject({
+      project: null,
+      matrix: null,
+      rows: null,
+      options: null,
+    })
   })
 })

@@ -1,13 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Annotation, FifaRowKind, TeamSide } from '@/lib/bindings'
-import {
-  ALL_TEAMS,
-  changedFilter,
-  fifaTrackGroups,
-  isAnnotationShown,
-  resolveTimelineFilter,
-  teamColor,
-} from './fifaRowFilter'
+import { fifaTrackGroups, teamColor } from './fifaRowFilter'
 
 /** An annotation of a coder, of a team or none. */
 function annotation(
@@ -53,103 +46,6 @@ function fifa(
 
 const phase = (id: string, team: TeamSide, possession: string, name: string) =>
   fifa(id, 'phase', team, possession, name)
-
-const project = [
-  phase('build-h', 'home', 'In Possession', 'BUILD UP'),
-  phase('build-a', 'away', 'In Possession', 'BUILD UP'),
-  phase('press-a', 'away', 'Out of Possession', 'PRESS'),
-  fifa('throw-a', 'event', 'away', 'THROW IN'),
-  fifa('kick', 'event', null, 'KICK OFF'),
-  fifa('ana', 'player', 'away', 'Blues', '10 Ana'),
-  fifa('eve', 'player', 'home', 'Reds', '7 Eve'),
-]
-
-describe('the Timeline’s row filter', () => {
-  it('shows FIFA rows of the kind, and every annotation by its team', () => {
-    const mine = annotation('mine', { category: 'Attack', team: 'away' })
-    const free = annotation('free', { category: 'Attack' })
-    expect(isAnnotationShown(project[2]!, 'phase', 'away')).toBe(true)
-    expect(isAnnotationShown(project[2]!, 'phase', 'home')).toBe(false)
-    expect(isAnnotationShown(project[2]!, 'event', ALL_TEAMS)).toBe(false)
-    // Without a team: shown for either team.
-    expect(isAnnotationShown(project[4]!, 'event', 'home')).toBe(true)
-    // Yours: whatever FIFA kind shows, by team.
-    expect(isAnnotationShown(mine, 'player', 'away')).toBe(true)
-    expect(isAnnotationShown(mine, 'player', 'home')).toBe(false)
-    expect(isAnnotationShown(free, null, 'home')).toBe(true)
-  })
-
-  it('starts with the phases of both teams', () => {
-    expect(resolveTimelineFilter(project, { home: 'Reds' }, undefined)).toEqual(
-      {
-        fifa: { kind: 'phase', rows: { phase: 2, event: 2, player: 2 } },
-        teams: { team: ALL_TEAMS, names: { home: 'Reds' } },
-        legacyFifa: false,
-      }
-    )
-  })
-
-  it('keeps a stored choice while the annotations still fit it', () => {
-    const view = resolveTimelineFilter(
-      project,
-      {},
-      {
-        kind: 'player',
-        team: 'away',
-      }
-    )
-    expect([view.fifa, view.teams?.team]).toEqual([
-      { kind: 'player', rows: { phase: 2, event: 2, player: 1 } },
-      'away',
-    ])
-  })
-
-  it('falls back to a kind with rows, and to both teams without the team', () => {
-    const view = resolveTimelineFilter(
-      [fifa('throw', 'event', 'home', 'THROW IN'), project[4]!],
-      {},
-      { kind: 'phase', team: 'away' }
-    )
-    expect([view.fifa?.kind, view.teams?.team]).toEqual(['event', ALL_TEAMS])
-  })
-
-  it('offers the team choice for your annotations too, and only with a team', () => {
-    const mine = annotation('mine', { category: 'Attack', team: 'home' })
-    expect(resolveTimelineFilter([mine], {}, undefined)).toEqual({
-      fifa: null,
-      teams: { team: ALL_TEAMS, names: {} },
-      legacyFifa: false,
-    })
-    expect(
-      resolveTimelineFilter([{ ...mine, team: null }], {}, undefined).teams
-    ).toBeNull()
-  })
-
-  it('tells FIFA annotations of the first import format apart', () => {
-    const legacy = annotation('old', {
-      category: 'XA_THROW IN',
-      coderId: 'FIFA',
-      schemeVersion: 'FIFA-timeline-v1',
-    })
-    expect(resolveTimelineFilter([legacy], {}, undefined)).toEqual({
-      fifa: null,
-      teams: null,
-      legacyFifa: true,
-    })
-  })
-
-  it('remembers what shows, with the change', () => {
-    const view = resolveTimelineFilter(project, {}, undefined)
-    expect(changedFilter(view, { team: 'home' })).toEqual({
-      kind: 'phase',
-      team: 'home',
-    })
-    // The team choice without FIFA rows keeps a kind for when they come.
-    expect(
-      changedFilter({ fifa: null, teams: null }, { team: 'away' })
-    ).toEqual({ kind: 'phase', team: 'away' })
-  })
-})
 
 describe('FIFA rows on the Timeline', () => {
   it('lists the other rows first, then the phases in FIFA order', () => {
@@ -235,13 +131,27 @@ describe('FIFA rows on the Timeline', () => {
   })
 
   it('colors clips with a team by their team only while both teams show', () => {
-    const view = resolveTimelineFilter(project, {}, undefined)
+    const home = phase('build-h', 'home', 'In Possession', 'BUILD UP')
     const mine = annotation('mine', { category: 'Attack', team: 'away' })
-    expect(teamColor(project[0]!, view.teams)).toBe('#EF4444')
-    expect(teamColor(mine, view.teams)).toBe('#3B82F6')
-    // A clip without a team, one team chosen, no team choice.
-    expect(teamColor(project[4]!, view.teams)).toBeNull()
-    expect(teamColor(mine, { team: 'away', names: {} })).toBeNull()
-    expect(teamColor(mine, null)).toBeNull()
+    expect(teamColor(home, undefined)).toBe('#EF4444')
+    expect(teamColor(mine, undefined)).toBe('#3B82F6')
+    // A clip without a team, one team chosen.
+    expect(teamColor({ team: null }, undefined)).toBeNull()
+    expect(teamColor(mine, 'away')).toBeNull()
+  })
+
+  it('puts each FIFA kind’s rows after the one before', () => {
+    const groups = fifaTrackGroups([
+      fifa('eve', 'player', 'home', 'Reds', '7 Eve'),
+      fifa('corner', 'event', 'home', 'CORNER'),
+      phase('press', 'away', 'Out of Possession', 'PRESS'),
+      annotation('mine', { category: 'Attack' }),
+    ])
+    expect(groups.map(group => group.label)).toEqual([
+      'Attack',
+      'PRESS',
+      'CORNER',
+      '7 Eve',
+    ])
   })
 })

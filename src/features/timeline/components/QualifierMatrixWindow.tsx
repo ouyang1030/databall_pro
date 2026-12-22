@@ -23,11 +23,14 @@ import {
 import { logger } from '@/lib/logger'
 import { ClipPlaylistBar } from './ClipPlaylistBar'
 import { QualifierMatrixTable } from './QualifierMatrixTable'
+import { TimelineFilterBar } from './TimelineFilterBar'
+import { TimelineFilterMenu } from './TimelineFilterMenu'
 import { TimelineRowControl } from './TimelineRowControl'
 import { trackGroupLabel } from '../utils/groupAnnotations'
-import { filterSummary, sourceName } from '../utils/filterText'
+import { sourceName } from '../utils/filterText'
 import { newerSnapshot } from '../utils/matrixWindow'
 import { matrixTsv } from '../utils/qualifierMatrix'
+import { filterCount, type TimelineFilter } from '../utils/timelineFilter'
 
 /** Requests sent until the main window answers, as the Code Window does. */
 const HANDSHAKE_RETRIES_MS = [500, 1500, 3000]
@@ -87,7 +90,12 @@ export function QualifierMatrixWindow() {
     return () => clearTimeout(timer)
   }, [copied])
 
-  if (!snapshot?.project || !snapshot.matrix || !snapshot.rows)
+  if (
+    !snapshot?.project ||
+    !snapshot.matrix ||
+    !snapshot.rows ||
+    !snapshot.options
+  )
     return (
       <div className="flex h-full items-center justify-center bg-background p-4 text-center text-sm text-muted-foreground">
         {snapshot ? t('matrix.noProject') : t('matrix.connecting')}
@@ -104,7 +112,8 @@ export function QualifierMatrixWindow() {
       : snapshot.blocked === 'retag'
         ? t('matrix.blockedRetag')
         : null
-  const summary = filterSummary(snapshot.filter, t)
+  const changeFilter = (filter: TimelineFilter) =>
+    send({ kind: 'filter', projectId, filter })
 
   const copy = async () => {
     try {
@@ -126,14 +135,6 @@ export function QualifierMatrixWindow() {
   return (
     <div className="flex h-full flex-col bg-background text-foreground">
       <div className="flex h-9 shrink-0 items-center gap-2 border-b border-border bg-panel px-2">
-        {summary && (
-          <span
-            className="min-w-0 truncate text-[11px] text-muted-foreground"
-            title={summary}
-          >
-            {t('matrix.filtered', { filter: summary })}
-          </span>
-        )}
         <div className="ms-auto flex min-w-0 items-center gap-1">
           {playlist && (
             <ClipPlaylistBar
@@ -151,6 +152,11 @@ export function QualifierMatrixWindow() {
               }
             />
           )}
+          <TimelineFilterMenu
+            filter={snapshot.filter}
+            options={snapshot.options}
+            onChange={changeFilter}
+          />
           {matrix.groups.length > 0 && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -220,6 +226,11 @@ export function QualifierMatrixWindow() {
           </Button>
         </div>
       </div>
+      <TimelineFilterBar
+        filter={snapshot.filter}
+        teams={snapshot.options.teams}
+        onChange={changeFilter}
+      />
       <div className="min-h-0 flex-1 overflow-auto">
         <QualifierMatrixTable
           matrix={matrix}
@@ -228,9 +239,6 @@ export function QualifierMatrixWindow() {
               rows={snapshot.rows}
               onGroupingChange={mode =>
                 send({ kind: 'grouping', projectId, mode })
-              }
-              onFilterChange={change =>
-                send({ kind: 'filter', projectId, change })
               }
             />
           }
@@ -242,7 +250,9 @@ export function QualifierMatrixWindow() {
         />
         {matrix.sections.length === 0 && (
           <p className="p-4 text-xs italic text-muted-foreground">
-            {summary ? t('timeline.filter.noMatch') : t('matrix.empty')}
+            {filterCount(snapshot.filter) > 0
+              ? t('timeline.filter.noMatch')
+              : t('matrix.empty')}
           </p>
         )}
       </div>

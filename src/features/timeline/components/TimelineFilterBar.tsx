@@ -1,5 +1,6 @@
 import { X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import type { TeamNames } from '@/features/annotation/utils/annotationTeam'
 import { filterParts } from '../utils/filterText'
 import {
   filterCount,
@@ -14,9 +15,11 @@ const stopActivationKeys = (e: React.KeyboardEvent) => {
 /** The line above the rows naming what filters them, each part removable. */
 export function TimelineFilterBar({
   filter,
+  teams,
   onChange,
 }: {
   filter: TimelineFilter
+  teams: TeamNames | null
   onChange: (filter: TimelineFilter) => void
 }) {
   const { t } = useTranslation()
@@ -30,7 +33,7 @@ export function TimelineFilterBar({
     >
       <span className="shrink-0">{t('timeline.filter.filtered')}</span>
       <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
-        {filterParts(filter, t).map(part => (
+        {filterParts(filter, t, teams ?? undefined).map(part => (
           <span
             key={part.key}
             className="inline-flex shrink-0 items-center gap-0.5 rounded bg-primary/15 ps-1.5 text-foreground"

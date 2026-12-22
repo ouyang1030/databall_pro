@@ -36,19 +36,12 @@ project's data came from:
   `category + label`, and no annotation with a subcategory — the Timeline
   remains grouped by Category and its header names Category, with nothing to
   switch to;
-- when the project holds FIFA annotations of the current import format — a
-  FIFA bundle's coded timeline, whose kind is its scheme version
-  (`fifaKindOf`: `FIFA-phase-v2`, `FIFA-event-v2`, `FIFA-player-v2`, coder
-  `FIFA`) — the header is a filter of their rows instead (`useFifaRowFilter`,
-  `FifaRowFilter`). A segmented switch chooses the kind of row: phases (the
-  default), events or players; a kind without rows is disabled.
-
-  Other coders' annotations always show, in rows before FIFA's
-  (`fifaTrackGroups`), grouped by Category, or by Subcategory once the switch
-  after the team select is pressed (`timeline.grouping.ownBySubcategory`). The
-  switch shows when the layout or other coders' annotations have
-  subcategories — FIFA's phases do not count — and sets the same per-project
-  mode as the grouping header (`uiStore.timelineGroupingModes`).
+- FIFA annotations of the current import format — a FIFA bundle's coded
+  timeline, whose kind is its scheme version (`fifaKindOf`: `FIFA-phase-v2`,
+  `FIFA-event-v2`, `FIFA-player-v2`, coder `FIFA`) — have rows of their own
+  after the others (`fifaTrackGroups`): phases, then events, then players, each
+  while its source shows (below). The header does not switch them, and their
+  subcategories do not make it switchable.
 
   A FIFA row holds one type for both teams, read from the fields the import
   wrote: a phase by its subcategory, in FIFA's order — the five with the ball,
@@ -58,15 +51,6 @@ project's data came from:
   can overlap across rows as FIFA coded them (see
   [provider-bundles.md](./provider-bundles.md#fifa-coded-timelines)).
 
-The team select (`TeamChoiceSelect`) chooses the team of every annotation that
-has one, FIFA's and yours alike: home and away by the active dataset's team
-names (`teamLabel`), or both. An annotation without a team (`KICK OFF`, or one
-of yours coded without a team) shows for either team. The select shows while
-any annotation of the project has a team: inside the FIFA filter, or beside
-the grouping header without FIFA rows. The kind and team are remembered for
-each project (`uiStore.timelineFifaFilters`); a team code remembered by an
-earlier version reads as both teams.
-
 While both teams show, a clip with a team takes its team's color, home red and
 away blue as on the Pitch (`teamColor`); one without keeps its tag's. A row may
 hold both teams' clips, so a clip's tooltip names its team first, as the select
@@ -75,10 +59,10 @@ does (`clipContext`).
 FIFA annotations of the first import format (`FIFA-timeline-v1`, kind and team
 code in the row name) are not read for kind or team: they show as plain rows,
 grouped as other coders' are, and the header shows a hint to import the
-timeline again (`LegacyFifaHint`), which replaces them.
+timeline again (`TimelineRows.legacyFifa`), which replaces them.
 
 Annotations coded with a FIFA template are yours, not FIFA's: they follow the
-Category/Subcategory grouping, and the team select by the team their button
+Category/Subcategory grouping, and the team choice by the team their button
 recorded or a team button set.
 
 Other rows are ordered by name, numbers within a name by value (`Player 2`
@@ -90,23 +74,33 @@ and frame range; in Subcategory mode it shows its category and frame range,
 after the team of a clip that has one.
 The label remains visible inside the clip and is not repeated in the tooltip.
 
-The header's control is `TimelineRowControl`, fed a `TimelineRows` value
-(`timelineRowsOf`): the FIFA row filter, the team choice and the old-format
-hint (`TimelineFilterView`), with the grouping and whether it can switch. The
-Matrix window shows the same control (below).
+The header's control is `TimelineRowControl`, fed a `TimelineRows` value: the
+grouping, whether it can switch, and the old-format hint. The Matrix window
+shows the same control (below).
 
 ### Find and filter
 
 One toolbar control (`TimelineFilterMenu`) goes to a frame and filters the
 annotations. A typed whole number offers that frame first, so number and Enter
 go there; the same text also searches the lists below it. Its filter
-(`TimelineFilter`, `utils/timelineFilter.ts`) has four parts, which must all
-pass (`matchesTimelineFilter`):
+(`TimelineFilter`, `utils/timelineFilter.ts`) has these parts, which must all
+pass:
 
+- `sources`: any of the user's annotations (`null`, other coders' and the old
+  FIFA format included) and FIFA's kinds. Left out it means the usual ones, the
+  user's and the first FIFA kind there is, phases before events before players
+  (`defaultSources`); one source always stays. Without FIFA annotations there is
+  nothing to choose and the menu shows no sources;
+- `team`: home or away by the active dataset's names (`teamLabel`), left out for
+  both. An annotation without a team (`KICK OFF`) passes for either. Offered
+  while any annotation has a team;
+- `time`: a half or a quarter of an hour, by where the annotation starts.
+  Offered while the dataset has both halves (`hasHalves`);
 - `codes`: paths from the category down (`[category, subcategory | null,
 label]`), any of which passes; a shorter path stands for all below it. Each
   names its source, so FIFA's `In Possession` is not the user's. `codeOptions`
-  builds the trees from the annotations, never from the layout, and
+  builds the trees from the annotations, never from the layout; the menu shows
+  them closed until opened or searched, a dash marking a choice inside; and
   `toggledCode` keeps a parent's other children when one of them goes;
 - `qualifiers`: choices of one group combine with OR, groups with AND; a
   group's "(None)" passes annotations without a qualifier of that group. The
@@ -117,19 +111,25 @@ label]`), any of which passes; a shorter path stands for all below it. Each
 
 A choice no annotation carries any more stays listed, so that it can be undone.
 `uiStore.timelineFilters` remembers the filter for each project.
-`useTimelineFilter` drops the codes of FIFA kinds not shown, which would hide
-every row. `TimelineFilterBar` names the parts above the rows, each removable.
+It is the one filter of the project: the Matrix window and Descriptive
+Statistics read and change the same one. The FIFA kind and team remembered by earlier versions
+(`timelineFifaFilters`) become its sources and team when the store loads.
 
-Order of the pipeline: FIFA row filter, then this filter. What passes is
-counted: overlap detection and the matrix use it. The Timeline draws it plus the
-annotation being recorded (`pendingAnnotationId`) and the selected one, so that
-a clip does not vanish while it is worked on. When nothing is drawn under a
+Read it with `useTimelineFilter(projectId)`, never from the store: `resolveFilter`
+leaves out what the project cannot tell apart — a source, team or time it no
+longer has — and the codes of the sources not shown, unless no code would be
+left. The hook also returns the annotations that pass (`passing`) and what the
+menu offers (`options`), which the Matrix window gets in its snapshot.
+`TimelineFilterBar` names the parts above the rows, each removable.
+
+What passes is counted: overlap detection and the matrix use it. The Timeline
+draws it plus the annotation being recorded (`pendingAnnotationId`) and the
+selected one, so that a clip does not vanish while it is worked on. When nothing is drawn under a
 filter, the row header says so and offers to clear it.
 
-Compute anything derived from the annotations before the component's later
-hooks: a call in the markup that takes one of these arrays keeps the React
-Compiler from memoizing the overlaps (see `filterCodes`), and so does an object
-made by a call before them, which is why the filter comes from a hook.
+Keep what is derived from the annotations in that hook: a call in
+`TimelinePanel`'s markup that takes one of these arrays, or an object made by a
+call before the overlaps, keeps the React Compiler from memoizing them.
 
 ### Qualifier matrix window
 

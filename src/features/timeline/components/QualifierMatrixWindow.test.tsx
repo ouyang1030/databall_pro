@@ -41,13 +41,21 @@ function snapshot(
     sequence: 1,
     project: { id: 'p1', name: 'Match' },
     rows: {
-      fifa: null,
-      teams: null,
       legacyFifa: false,
       mode: 'category',
       canSwitch: true,
     },
     filter: NO_FILTER,
+    options: {
+      kinds: [],
+      sources: [null],
+      teams: null,
+      times: false,
+      codes: [],
+      qualifiers: [],
+      shown: 3,
+      total: 3,
+    },
     matrix: {
       groups: ['Outcome', 'Player'],
       columns: [won, lost, seven],
@@ -221,10 +229,10 @@ describe('QualifierMatrixWindow', () => {
       snapshot({ sequence: 3, filter: { ...NO_FILTER, qualifiers: [won] } })
     )
     receive(snapshot({ sequence: 2 }))
-    expect(screen.getByText('Filter: Outcome: Won')).toBeVisible()
+    expect(screen.getByText('Outcome: Won')).toBeVisible()
     // A main window that reloaded starts again.
     receive(snapshot({ authorityId: 'reloaded', sequence: 1 }))
-    expect(screen.queryByText('Filter: Outcome: Won')).toBeNull()
+    expect(screen.queryByText('Outcome: Won')).toBeNull()
   })
 
   it('changes the main window’s rows from its corner', async () => {
@@ -239,53 +247,52 @@ describe('QualifierMatrixWindow', () => {
     })
   })
 
-  it('groups my rows beside FIFA’s rows through the main window', async () => {
+  it('changes the filter through the main window, as the Timeline’s panel does', async () => {
     const user = userEvent.setup()
     await renderWindow()
     receive(
       snapshot({
-        rows: {
-          fifa: { kind: 'phase', rows: { phase: 2, event: 0, player: 0 } },
-          teams: null,
-          legacyFifa: false,
-          mode: 'category',
-          canSwitch: true,
+        filter: { ...NO_FILTER, qualifiers: [won] },
+        options: {
+          ...snapshot().options!,
+          kinds: ['phase', 'event'],
+          sources: [null, 'phase'],
+          teams: { home: 'Reds' },
         },
       })
     )
-    const ownSwitch = screen.getByRole('button', {
-      name: 'Group my annotations by subcategory',
-    })
-    expect(ownSwitch).toHaveAttribute('aria-pressed', 'false')
-    await user.click(ownSwitch)
-    expect(bridge.requests).toContainEqual({
-      kind: 'grouping',
-      projectId: 'p1',
-      mode: 'subcategory',
-    })
-  })
-
-  it('chooses the team through the main window, without FIFA rows too', async () => {
-    const user = userEvent.setup()
-    await renderWindow()
-    receive(
-      snapshot({
-        rows: {
-          fifa: null,
-          teams: { team: 'all', names: { home: 'Reds' } },
-          legacyFifa: false,
-          mode: 'category',
-          canSwitch: true,
-        },
-      })
-    )
-    const team = screen.getByRole('combobox', { name: 'Team' })
-    expect(team).toHaveValue('all')
-    await user.selectOptions(team, 'Home (Reds)')
+    await user.click(screen.getByRole('button', { name: /Find and filter/ }))
+    // The video is the main window's: no frame to go to from here.
+    expect(
+      screen.getByPlaceholderText('Search annotations and qualifiers')
+    ).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'FIFA events' }))
     expect(bridge.requests).toContainEqual({
       kind: 'filter',
       projectId: 'p1',
-      change: { team: 'home' },
+      filter: {
+        ...NO_FILTER,
+        qualifiers: [won],
+        sources: [null, 'phase', 'event'],
+      },
+    })
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: 'Team' }),
+      'Home (Reds)'
+    )
+    expect(bridge.requests).toContainEqual({
+      kind: 'filter',
+      projectId: 'p1',
+      filter: { ...NO_FILTER, qualifiers: [won], team: 'home' },
+    })
+    await user.keyboard('{Escape}')
+    await user.click(
+      screen.getByRole('button', { name: 'Remove Outcome: Won' })
+    )
+    expect(bridge.requests).toContainEqual({
+      kind: 'filter',
+      projectId: 'p1',
+      filter: NO_FILTER,
     })
   })
 

@@ -1,3 +1,4 @@
+import { hasHalves } from '@/features/timeline/utils/matchTime'
 import type {
   Annotation,
   FrameIndex,
@@ -5,7 +6,10 @@ import type {
   TeamSide,
 } from '@/lib/bindings'
 import { fifaKindOf } from '@/features/annotation/utils/fifaRows'
-import { teamNamesOf } from '@/features/annotation/utils/annotationTeam'
+import {
+  TEAM_SIDES,
+  teamNamesOf,
+} from '@/features/annotation/utils/annotationTeam'
 import { presentationTimeOfFrame } from '@/features/vfx/lib/frameNav'
 import { providerPlayerLabel, providerTeamLabel } from './providerLabels'
 
@@ -26,11 +30,15 @@ export const SOURCE_GROUPS: {
 export interface StatRow {
   /** Original media seconds, including any pre-roll in the recording. */
   start: number
+  /** The annotation; none for an event. */
+  id?: string
   startFrame?: number
   end: number
   period: number
   periodSeconds: number
   team: string | null
+  /** The team as home or away, where the dataset tells. */
+  side: TeamSide | null
   caption: string
   fields: Record<string, string>
 }
@@ -89,6 +97,17 @@ function source(kind: SourceKind, rows: StatRow[]): StatsSource {
   }
 }
 
+/** The side of an event's team, which the dataset names by id or by side. */
+function sideOf(
+  analysis: ProviderAnalysisData | null,
+  team: string | null
+): TeamSide | null {
+  const name = (
+    analysis?.teams.find(t => t.teamId === team)?.side ?? team
+  )?.toLowerCase()
+  return TEAM_SIDES.find(side => side === name) ?? null
+}
+
 /** Keep supplier events and timeline codes separate even when they describe the same action. */
 export function statSources({
   annotations,
@@ -108,7 +127,7 @@ export function statSources({
     annotations: [],
   }
   const starts = analysis?.periodStarts ?? []
-  const hasPeriods = starts.some(([id]) => id > 1)
+  const hasPeriods = hasHalves(starts)
   const matchTime = (time: number, periodId?: number) => {
     const boundary = periodId
       ? starts.find(([id]) => id === periodId)
@@ -116,9 +135,7 @@ export function statSources({
     // An unsegmented CSV or video has only a continuous clock.
     if (!hasPeriods) {
       const elapsed = time - (starts[0]?.[1] ?? 0)
-      return elapsed < 2700
-        ? { period: 1, periodSeconds: elapsed }
-        : { period: 2, periodSeconds: elapsed - 2700 }
+      return { period: 0, periodSeconds: elapsed }
     }
     return {
       period: periodId ?? boundary?.[0] ?? 1,
@@ -163,6 +180,8 @@ export function statSources({
       start,
       end,
       team,
+      side: team,
+      id: a.id,
       startFrame: a.startFrame,
       caption: [fields.team, a.label || a.subcategory || a.category]
         .concat(fields.action ?? [])
@@ -187,6 +206,7 @@ export function statSources({
       start,
       end: start,
       team,
+      side: sideOf(analysis, team),
       ...matchTime(e.timestamp, e.periodId),
       fields,
       caption: [fields.team, fields.player, e.eventType]
@@ -199,28 +219,8 @@ export function statSources({
     .map(kind => source(kind, groups[kind]))
 }
 
-export const scopes = [
-  'all',
-  'fh',
-  'sh',
-  '0-15',
-  '15-30',
-  '30-45',
-  '45-60',
-  '60-75',
-  '75-90',
-] as const
-export type TimeScope = (typeof scopes)[number]
-
-export function inScope(row: StatRow, scope: TimeScope) {
-  if (scope === 'all') return true
-  if (scope === 'fh') return row.period === 1
-  if (scope === 'sh') return row.period === 2
-  const from = Number(scope.split('-')[0])
-  const minute = from % 45
-  return (
-    row.period === (from < 45 ? 1 : 2) &&
-    row.periodSeconds >= minute * 60 &&
-    (minute === 30 || row.periodSeconds < (minute + 15) * 60)
-  )
-}
+export {
+  inScope,
+  scopes,
+  type TimeScope,
+} from '@/features/timeline/utils/matchTime'

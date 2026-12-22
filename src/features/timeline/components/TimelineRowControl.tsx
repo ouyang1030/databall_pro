@@ -1,42 +1,23 @@
+import { Info } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import type { TimelineFifaFilter } from '@/shared/stores/uiStore'
-import {
-  FifaRowFilter,
-  LegacyFifaHint,
-  TeamChoiceSelect,
-} from './FifaRowFilter'
 import type { TimelineGroupingMode } from '../utils/groupAnnotations'
 import type { TimelineRows } from '../utils/timelineRows'
 
 interface TimelineRowControlProps {
   rows: TimelineRows
   onGroupingChange: (mode: TimelineGroupingMode) => void
-  onFilterChange: (change: Partial<TimelineFifaFilter>) => void
 }
 
 /**
- * What the Timeline's rows are: FIFA's row filter, or the Category/Subcategory
- * switch or the name of the only grouping; and the team choice while any
- * annotation has a team. The Matrix window shows the same.
+ * What the Timeline's rows are: the Category/Subcategory switch, or the name of
+ * the only grouping. FIFA's rows stay as they are. The Matrix window shows the
+ * same.
  */
 export function TimelineRowControl({
   rows,
   onGroupingChange,
-  onFilterChange,
 }: TimelineRowControlProps) {
   const { t } = useTranslation()
-  // An import replaces every FIFA annotation: the first format's never show
-  // beside FIFA's rows.
-  if (rows.fifa)
-    return (
-      <FifaRowFilter
-        view={rows.fifa}
-        teams={rows.teams}
-        onChange={onFilterChange}
-        ownMode={rows.canSwitch ? rows.mode : null}
-        onOwnModeChange={onGroupingChange}
-      />
-    )
   const name =
     rows.mode === 'category'
       ? t('timeline.grouping.category')
@@ -62,13 +43,16 @@ export function TimelineRowControl({
           {name}
         </span>
       )}
-      {rows.teams && (
-        <TeamChoiceSelect
-          teams={rows.teams}
-          onChange={team => onFilterChange({ team })}
-        />
+      {rows.legacyFifa && (
+        <span
+          role="img"
+          aria-label={t('timeline.fifaFilter.legacy')}
+          title={t('timeline.fifaFilter.legacy')}
+          className="flex size-6 shrink-0 items-center justify-center text-amber-600 dark:text-amber-400"
+        >
+          <Info className="size-3.5" />
+        </span>
       )}
-      {rows.legacyFifa && <LegacyFifaHint />}
     </div>
   )
 }

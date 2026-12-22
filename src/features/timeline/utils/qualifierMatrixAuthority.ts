@@ -9,7 +9,6 @@ import { useUIStore } from '@/shared/stores/uiStore'
 import { useClipPlaylistStore } from '../stores/clipPlaylistStore'
 import { useQualifierMatrixStore } from '../stores/qualifierMatrixStore'
 import { playlistOrder } from './clipPlaylist'
-import { changedFilter } from './fifaRowFilter'
 import { buildQualifierMatrix, matrixAnnotations } from './qualifierMatrix'
 import { qualifierOrder } from './qualifierOrder'
 import { NO_FILTER } from './timelineFilter'
@@ -30,6 +29,7 @@ function snapshotBody(): SnapshotBody {
       project: null,
       rows: null,
       filter: NO_FILTER,
+      options: null,
       matrix: null,
       hiddenGroups: [],
       playlist: null,
@@ -42,6 +42,7 @@ function snapshotBody(): SnapshotBody {
     project: { id: source.projectId, name: source.projectName },
     rows: source.rows,
     filter: source.filter,
+    options: source.options,
     matrix: buildQualifierMatrix(
       source.groups,
       hiddenGroups,
@@ -145,14 +146,9 @@ export function createQualifierMatrixAuthority({
             .setTimelineGroupingMode(source.projectId, request.mode)
         break
       case 'filter':
-        // The team choice shows without FIFA's rows too.
-        if (source.rows.fifa || source.rows.teams)
-          useUIStore
-            .getState()
-            .setTimelineFifaFilter(
-              source.projectId,
-              changedFilter(source.rows, request.change)
-            )
+        useUIStore
+          .getState()
+          .setTimelineFilter(source.projectId, request.filter)
         break
       case 'hiddenGroups':
         useUIStore
