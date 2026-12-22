@@ -51,11 +51,16 @@ function snapshot(
     matrix: {
       groups: ['Outcome', 'Player'],
       columns: [won, lost, seven],
-      rows: [
-        { key: 'Build up', label: 'Build up', total: 3, counts: [2, 0, 1] },
+      sections: [
+        {
+          source: null,
+          rows: [
+            { key: 'Build up', label: 'Build up', total: 3, counts: [2, 0, 1] },
+          ],
+          totals: [2, 0, 1],
+          total: 3,
+        },
       ],
-      totals: [2, 0, 1],
-      total: 3,
     },
     hiddenGroups: [],
     playlist: null,
@@ -131,6 +136,45 @@ describe('QualifierMatrixWindow', () => {
       kind: 'play',
       projectId: 'p1',
       row: null,
+      column: null,
+    })
+  })
+
+  it('ends each source’s rows in a total of its own', async () => {
+    const user = userEvent.setup()
+    await renderWindow()
+    const phase = {
+      key: 'FIFA:phase:PRESS',
+      label: 'PRESS',
+      total: 5,
+      counts: [4, 0, 0],
+    }
+    const matrix = snapshot().matrix!
+    receive(
+      snapshot({
+        matrix: {
+          ...matrix,
+          sections: [
+            ...matrix.sections,
+            { source: 'phase', rows: [phase], totals: [4, 0, 0], total: 5 },
+          ],
+        },
+        playlist: { row: { source: null }, column: won, index: 0, count: 2 },
+      })
+    )
+    expect(
+      screen.getAllByRole('rowheader').map(header => header.textContent)
+    ).toEqual(['Build up', 'My annotations', 'PRESS', 'FIFA phases'])
+    expect(screen.getByText('My annotations · Outcome: Won')).toBeVisible()
+    const pressed = screen
+      .getAllByRole('button', { pressed: true })
+      .filter(button => button.closest('td'))
+    expect(pressed).toHaveLength(1)
+    await user.click(screen.getAllByRole('button', { name: '5' })[1]!)
+    expect(bridge.requests).toContainEqual({
+      kind: 'play',
+      projectId: 'p1',
+      row: { source: 'phase' },
       column: null,
     })
   })

@@ -109,11 +109,12 @@ export function createQualifierMatrixAuthority({
     switch (request.kind) {
       case 'play': {
         if (playbackBlocked()) break
-        const row =
-          request.row === null
-            ? null
-            : source.groups.find(group => group.key === request.row)
-        if (row === undefined) break
+        const ref = request.row
+        const group =
+          typeof ref === 'string'
+            ? source.groups.find(candidate => candidate.key === ref)
+            : null
+        if (group === undefined) break
         const ids = playlistOrder(
           matrixAnnotations(source.groups, request.row, request.column)
         )
@@ -121,7 +122,10 @@ export function createQualifierMatrixAuthority({
         playlist.start(
           source.projectId,
           {
-            row: row && { key: row.key, label: row.label },
+            row:
+              typeof ref === 'string'
+                ? group && { key: group.key, label: group.label }
+                : ref,
             column: request.column,
           },
           ids

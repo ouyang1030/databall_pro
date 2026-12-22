@@ -133,7 +133,7 @@ describe('qualifier matrix authority', () => {
       lost,
       { group: 'Player', text: '7' },
     ])
-    expect(last()?.matrix?.rows[0]?.counts).toEqual([2, 1, 1])
+    expect(last()?.matrix?.sections[0]?.rows[0]?.counts).toEqual([2, 1, 1])
   })
 
   it('sends again only when something changed', () => {
@@ -171,6 +171,35 @@ describe('qualifier matrix authority', () => {
     expect(useAnnotationStore.getState().selectedAnnotationId).toBe('late')
     authority.handle({ kind: 'playlist', projectId: 'p1', action: 'close' })
     expect(useClipPlaylistStore.getState().playlist).toBeNull()
+  })
+
+  it('plays the annotations of one source from its total row', () => {
+    const fifa: Annotation = {
+      ...annotation('fifa', 100, [won]),
+      coderId: 'FIFA',
+      schemeVersion: 'FIFA-phase-v2',
+    }
+    useAnnotationStore.setState({ annotations: [late, early, other, fifa] })
+    useQualifierMatrixStore.setState(state => ({
+      source: state.source && {
+        ...state.source,
+        groups: [
+          ...state.source.groups,
+          { key: 'FIFA:phase:PRESS', label: 'PRESS', items: [fifa] },
+        ],
+      },
+    }))
+    authority.handle({
+      kind: 'play',
+      projectId: 'p1',
+      row: { source: null },
+      column: won,
+    })
+    expect(useClipPlaylistStore.getState().playlist?.ids).toEqual([
+      'early',
+      'late',
+    ])
+    expect(last()?.playlist).toMatchObject({ row: { source: null }, count: 2 })
   })
 
   it('plays nothing without a video or during a tag change', () => {

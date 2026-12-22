@@ -54,13 +54,14 @@ describe('qualifier matrix', () => {
       { group: 'Player', text: '10' },
       { group: null, text: 'Review' },
     ])
-    expect(matrix.rows).toEqual([
+    expect(matrix.sections).toHaveLength(1)
+    expect(matrix.sections[0]?.rows).toEqual([
       { key: 'Build up', label: 'Build up', total: 3, counts: [1, 1, 1, 1, 0] },
       { key: 'Press', label: 'Press', total: 1, counts: [0, 1, 0, 0, 1] },
     ])
     // Two Player qualifiers on one annotation count once in each column.
-    expect(matrix.totals).toEqual([1, 2, 1, 1, 1])
-    expect(matrix.total).toBe(4)
+    expect(matrix.sections[0]?.totals).toEqual([1, 2, 1, 1, 1])
+    expect(matrix.sections[0]?.total).toBe(4)
     expect(matrix.groups).toEqual(['Outcome', 'Player', null])
   })
 
@@ -71,13 +72,13 @@ describe('qualifier matrix', () => {
       [],
       plain
     )
-    expect(matrix.rows[0]?.counts).toEqual([1])
+    expect(matrix.sections[0]?.rows[0]?.counts).toEqual([1])
   })
 
   it('leaves out the columns of hidden groups but keeps the row totals', () => {
     const matrix = buildQualifierMatrix(rows, ['Player', null], plain)
     expect(matrix.columns).toEqual([lost, won])
-    expect(matrix.rows.map(row => row.total)).toEqual([3, 1])
+    expect(matrix.sections[0]?.rows.map(row => row.total)).toEqual([3, 1])
     expect(matrix.groups).toEqual(['Outcome', 'Player', null])
   })
 
@@ -103,12 +104,50 @@ describe('qualifier matrix', () => {
 
   it('copies as tab-separated text with every count written', () => {
     const matrix = buildQualifierMatrix(rows, ['Player', null], plain)
-    expect(matrixTsv(matrix, row => row.label, 'Total')).toBe(
+    expect(matrixTsv(matrix, row => row.label, 'Total', String)).toBe(
       [
         '\tTotal\tOutcome: Lost\tOutcome: Won',
         'Build up\t3\t1\t1',
         'Press\t1\t0\t1',
         'Total\t4\t1\t2',
+      ].join('\n')
+    )
+  })
+
+  it('adds up each source on its own', () => {
+    const fifa: Annotation = {
+      ...annotation('f', [won]),
+      coderId: 'FIFA',
+      schemeVersion: 'FIFA-phase-v2',
+    }
+    const both: TrackGroup[] = [
+      ...rows,
+      { key: 'FIFA:phase:PRESS', label: 'PRESS', items: [fifa] },
+    ]
+    const matrix = buildQualifierMatrix(both, ['Player', null], plain)
+    expect(matrix.sections.map(s => [s.source, s.total, s.totals])).toEqual([
+      [null, 4, [1, 2]],
+      ['phase', 1, [0, 1]],
+    ])
+    const ids = (source: 'phase' | null) =>
+      matrixAnnotations(both, { source }, won).map(x => x.id)
+    expect(ids(null)).toEqual(['a', 'd'])
+    expect(ids('phase')).toEqual(['f'])
+    expect(
+      matrixTsv(
+        matrix,
+        row => row.label,
+        'Total',
+        source => source ?? 'mine'
+      )
+    ).toBe(
+      [
+        '\tTotal\tOutcome: Lost\tOutcome: Won',
+        'Build up\t3\t1\t1',
+        'Press\t1\t0\t1',
+        'mine\t4\t1\t2',
+        'PRESS\t1\t0\t1',
+        'phase\t1\t0\t1',
       ].join('\n')
     )
   })
@@ -119,8 +158,8 @@ describe('qualifier matrix', () => {
       [],
       plain
     )
-    expect(matrixTsv(matrix, row => row.label, 'Total').split('\n')[1]).toBe(
-      'Line one\t1'
-    )
+    expect(
+      matrixTsv(matrix, row => row.label, 'Total', String).split('\n')[1]
+    ).toBe('Line one\t1')
   })
 })

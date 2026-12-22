@@ -25,7 +25,7 @@ import { ClipPlaylistBar } from './ClipPlaylistBar'
 import { QualifierMatrixTable } from './QualifierMatrixTable'
 import { TimelineRowControl } from './TimelineRowControl'
 import { trackGroupLabel } from '../utils/groupAnnotations'
-import { filterSummary } from '../utils/filterText'
+import { filterSummary, sourceName } from '../utils/filterText'
 import { newerSnapshot } from '../utils/matrixWindow'
 import { matrixTsv } from '../utils/qualifierMatrix'
 
@@ -112,7 +112,8 @@ export function QualifierMatrixWindow() {
         matrixTsv(
           matrix,
           row => trackGroupLabel(row.label, t),
-          t('matrix.total')
+          t('matrix.total'),
+          source => sourceName(source, t)
         )
       )
       setCopied('ok')
@@ -239,7 +240,7 @@ export function QualifierMatrixWindow() {
             send({ kind: 'play', projectId, row, column })
           }
         />
-        {matrix.rows.length === 0 && (
+        {matrix.sections.length === 0 && (
           <p className="p-4 text-xs italic text-muted-foreground">
             {summary ? t('timeline.filter.noMatch') : t('matrix.empty')}
           </p>

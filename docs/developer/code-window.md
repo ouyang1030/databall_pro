@@ -146,7 +146,9 @@ snapshots and sends requests (see
 - `buildQualifierMatrix` makes a row per Timeline row and a column per
   qualifier those rows' annotations carry, in `qualifierOrder`; a cell counts
   the row's annotations carrying the qualifier, the total column the row's
-  annotations, the total row the sums. Hidden groups
+  annotations, the total row the sums. Each source has its own `MatrixSection`
+  with its own total row (`{ source }` in a request or a list), so FIFA's
+  annotations never add to the user's. Hidden groups
   (`uiStore.timelineMatrixHiddenGroups`, per project, `null` for no group) drop
   their columns. `matrixTsv` writes the copied text.
 - A number plays what it counts (`matrixAnnotations`, ordered by

@@ -2,9 +2,15 @@ import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
 import type { MatrixPlaylistView } from '@/lib/cross-window-sync'
+import { sourceName } from '../utils/filterText'
 import { trackGroupLabel } from '../utils/groupAnnotations'
 import { sameColumn } from '../utils/matrixWindow'
-import type { MatrixColumn, QualifierMatrix } from '../utils/qualifierMatrix'
+import type {
+  MatrixColumn,
+  MatrixRowRef,
+  MatrixSection,
+  QualifierMatrix,
+} from '../utils/qualifierMatrix'
 
 interface QualifierMatrixTableProps {
   matrix: QualifierMatrix
@@ -13,7 +19,7 @@ interface QualifierMatrixTableProps {
   playlist: MatrixPlaylistView | null
   /** Why the numbers cannot play now, if they cannot. */
   blockedReason: string | null
-  onPlay: (row: string | null, column: MatrixColumn | null) => void
+  onPlay: (row: MatrixRowRef, column: MatrixColumn | null) => void
 }
 
 const HEAD =
@@ -23,8 +29,8 @@ const ROW_HEAD =
 
 /**
  * The matrix: a row per Timeline row, the total, then a column per qualifier
- * under its group; a total row at the bottom. Its numbers play what they
- * count; zero stays empty.
+ * under its group. A total row ends the matrix, or the rows of each source
+ * under its name. Its numbers play what they count; zero stays empty.
  */
 export function QualifierMatrixTable({
   matrix,
@@ -48,6 +54,31 @@ export function QualifierMatrixTable({
     hint: blockedReason ?? t('matrix.play'),
     onPlay,
   }
+  const several = matrix.sections.length > 1
+  const totalRow = (section: MatrixSection, row: MatrixRowRef) => (
+    <tr className={cn(several && '[&_td]:bg-panel')}>
+      <th scope="row" className={cn(ROW_HEAD, 'z-10 text-foreground')}>
+        {several ? sourceName(section.source, t) : total}
+      </th>
+      <MatrixNumber
+        {...cell}
+        count={section.total}
+        row={row}
+        column={null}
+        strong
+      />
+      {matrix.columns.map((column, index) => (
+        <MatrixNumber
+          key={JSON.stringify([column.group, column.text])}
+          {...cell}
+          count={section.totals[index] ?? 0}
+          row={row}
+          column={column}
+          strong
+        />
+      ))}
+    </tr>
+  )
   return (
     <table className="border-separate border-spacing-0 text-xs">
       <thead>
@@ -87,73 +118,62 @@ export function QualifierMatrixTable({
           ))}
         </tr>
       </thead>
-      <tbody>
-        {matrix.rows.map(row => {
-          const label = trackGroupLabel(row.label, t)
-          return (
-            <tr key={row.key}>
-              <th scope="row" className={cn(ROW_HEAD, 'z-10')} title={label}>
-                {label}
-              </th>
-              <MatrixNumber
-                {...cell}
-                count={row.total}
-                row={row.key}
-                column={null}
-                strong
-              />
-              {matrix.columns.map((column, index) => (
+      {matrix.sections.map(section => (
+        <tbody key={section.source ?? 'own'}>
+          {section.rows.map(row => {
+            const label = trackGroupLabel(row.label, t)
+            return (
+              <tr key={row.key}>
+                <th scope="row" className={cn(ROW_HEAD, 'z-10')} title={label}>
+                  {label}
+                </th>
                 <MatrixNumber
-                  key={JSON.stringify([column.group, column.text])}
                   {...cell}
-                  count={row.counts[index] ?? 0}
+                  count={row.total}
                   row={row.key}
-                  column={column}
+                  column={null}
+                  strong
                 />
-              ))}
-            </tr>
-          )
-        })}
-      </tbody>
-      <tfoot className="[&_td]:sticky [&_td]:bottom-0 [&_td]:z-10 [&_td]:bg-panel">
-        <tr>
-          <th scope="row" className={cn(ROW_HEAD, 'bottom-0 z-20')}>
-            {total}
-          </th>
-          <MatrixNumber
-            {...cell}
-            count={matrix.total}
-            row={null}
-            column={null}
-            strong
-          />
-          {matrix.columns.map((column, index) => (
-            <MatrixNumber
-              key={JSON.stringify([column.group, column.text])}
-              {...cell}
-              count={matrix.totals[index] ?? 0}
-              row={null}
-              column={column}
-              strong
-            />
-          ))}
-        </tr>
-      </tfoot>
+                {matrix.columns.map((column, index) => (
+                  <MatrixNumber
+                    key={JSON.stringify([column.group, column.text])}
+                    {...cell}
+                    count={row.counts[index] ?? 0}
+                    row={row.key}
+                    column={column}
+                  />
+                ))}
+              </tr>
+            )
+          })}
+          {several && totalRow(section, { source: section.source })}
+        </tbody>
+      ))}
+      {!several && matrix.sections[0] && (
+        <tfoot className="[&_td]:sticky [&_td]:bottom-0 [&_td]:z-10 [&_td]:bg-panel [&_th]:bottom-0 [&_th]:z-20">
+          {totalRow(matrix.sections[0], null)}
+        </tfoot>
+      )}
     </table>
   )
 }
 
 interface MatrixNumberProps {
   count: number
-  /** A row's key, or null for the total row. */
-  row: string | null
+  row: MatrixRowRef
   /** A qualifier, or null for the total column. */
   column: MatrixColumn | null
   strong?: boolean
   playlist: MatrixPlaylistView | null
   blockedReason: string | null
   hint: string
-  onPlay: (row: string | null, column: MatrixColumn | null) => void
+  onPlay: (row: MatrixRowRef, column: MatrixColumn | null) => void
+}
+
+function sameRow(playing: MatrixPlaylistView['row'], row: MatrixRowRef) {
+  if (playing === null || row === null) return playing === row
+  if (typeof row === 'string') return 'key' in playing && playing.key === row
+  return 'source' in playing && playing.source === row.source
 }
 
 /** A matrix number, which plays the annotations it counts. */
@@ -169,7 +189,7 @@ function MatrixNumber({
 }: MatrixNumberProps) {
   const playing =
     !!playlist &&
-    (playlist.row?.key ?? null) === row &&
+    sameRow(playlist.row, row) &&
     sameColumn(playlist.column, column)
   return (
     <td

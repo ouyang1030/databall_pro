@@ -2,6 +2,7 @@ import { ChevronLeft, ChevronRight, ListVideo, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import type { ClipPlaylistSource } from '../stores/clipPlaylistStore'
+import { sourceName } from '../utils/filterText'
 import { trackGroupLabel } from '../utils/groupAnnotations'
 import { matrixColumnName } from '../utils/qualifierMatrix'
 
@@ -29,7 +30,11 @@ export function ClipPlaylistBar({
 }: ClipPlaylistBarProps) {
   const { t } = useTranslation()
   const all = t('matrix.all')
-  const row = source.row ? trackGroupLabel(source.row.label, t) : null
+  const row =
+    source.row &&
+    ('key' in source.row
+      ? trackGroupLabel(source.row.label, t)
+      : sourceName(source.row.source, t))
   const column = source.column ? matrixColumnName(source.column) : null
   const name =
     row === null && column === null ? all : `${row ?? all} · ${column ?? all}`

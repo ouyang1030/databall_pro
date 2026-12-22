@@ -3,11 +3,12 @@ import { devtools } from 'zustand/middleware'
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import { playRange, type FrameRange } from '../utils/clipPlaylist'
+import type { FifaRowKind } from '@/lib/bindings'
 import type { MatrixColumn } from '../utils/qualifierMatrix'
 
-/** The matrix number a list plays: a row or all rows, a column or all. */
+/** The matrix number a list plays: a row, a source's or all; a column or all. */
 export interface ClipPlaylistSource {
-  row: { key: string; label: string } | null
+  row: { key: string; label: string } | { source: FifaRowKind | null } | null
   column: MatrixColumn | null
 }
 

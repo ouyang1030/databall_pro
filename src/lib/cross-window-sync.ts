@@ -11,8 +11,10 @@ import type { TimelineFifaFilter } from '@/shared/stores/uiStore'
 import type { Qualifier, TeamSide } from '@/lib/bindings'
 import type { TimelineGroupingMode } from '@/features/timeline/utils/groupAnnotations'
 import type { TimelineFilter } from '@/features/timeline/utils/timelineFilter'
+import type { ClipPlaylistSource } from '@/features/timeline/stores/clipPlaylistStore'
 import type {
   MatrixColumn,
+  MatrixRowRef,
   QualifierMatrix,
 } from '@/features/timeline/utils/qualifierMatrix'
 import type { TimelineRows } from '@/features/timeline/utils/timelineRows'
@@ -284,7 +286,7 @@ export function onCodeWindowRequest(
 
 /** The list of clips a matrix number plays, as the Matrix window shows it. */
 export interface MatrixPlaylistView {
-  row: { key: string; label: string } | null
+  row: ClipPlaylistSource['row']
   column: MatrixColumn | null
   index: number
   count: number
@@ -315,8 +317,7 @@ export type MatrixWindowRequest =
   | {
       kind: 'play'
       projectId: string
-      /** A row's key, or null for all rows. */
-      row: string | null
+      row: MatrixRowRef
       /** A qualifier, or null for all the annotations. */
       column: MatrixColumn | null
     }
