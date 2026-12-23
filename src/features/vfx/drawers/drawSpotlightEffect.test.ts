@@ -90,8 +90,9 @@ describe('drawSpotlightEffect beam entrance', () => {
       drawContext(undefined)
     )
 
-    expect(ctx.lineTo).toHaveBeenCalledWith(114, 80)
-    expect(ctx.lineTo).toHaveBeenCalledWith(86, 80)
+    // As wide at the ground as the ring: 1.5 m, 4.5 px on this small canvas.
+    expect(ctx.lineTo).toHaveBeenCalledWith(104.5, 80)
+    expect(ctx.lineTo).toHaveBeenCalledWith(95.5, 80)
   })
 
   it('starts a static Spotlight beam when playback reaches its source start', () => {

@@ -7,6 +7,7 @@ import {
 import { feetOfTrack } from '../lib/trackAnchor'
 import type { DrawContext } from './types'
 import { drawTrackedPlayerRing } from './drawTrackedPlayerRing'
+import { groundRing } from './groundRing'
 import type { EffectDrawer } from './types'
 import type { LinkedRingsEffect, TrackedPlayerRingStyle } from '../types'
 import {
@@ -137,7 +138,7 @@ export function strokeRingChain(
       ctx,
       {
         center: node.center,
-        radiusM,
+        ring: groundRing(node.center, radiusM, dctx),
         color,
         style: options.ringStyle,
         entranceProgress,

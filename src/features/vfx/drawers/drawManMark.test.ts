@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
+import type { FieldCalibration } from '@/lib/bindings'
 import type { Detection } from '../types'
 import { drawManMark, resolveManMarkPlayer } from './drawManMark'
 
@@ -154,6 +155,44 @@ describe('resolveManMarkPlayer', () => {
     const gradient = vi.mocked(ctx.createLinearGradient).mock.results[0]?.value
     expect(gradient?.addColorStop).toHaveBeenNthCalledWith(1, 0, '#3b82f6')
     expect(gradient?.addColorStop).toHaveBeenNthCalledWith(2, 1, '#f87171')
+  })
+
+  it('keeps the rings the same size when the detected box changes', () => {
+    const ringWidths = (boxWidth: number) => {
+      const ctx = drawingContext()
+      const player = (trackId: number, x: number): Detection => ({
+        ...detection,
+        trackId,
+        bbox: [x - boxWidth / 2, 0.3, boxWidth, 0.2],
+      })
+      drawManMark(
+        ctx,
+        {
+          id: 'mark',
+          kind: 'manMark',
+          defenderTrackId: 2,
+          attackerTrackId: 8,
+          tracking: true,
+          ringStyle: 'rise-shadow',
+        },
+        {
+          dims: { width: 960, height: 540, dpr: 1 },
+          currentMs: 5000,
+          video: null,
+          source: { width: 1050, height: 680 },
+          // 10 px of the picture per metre.
+          calibration: {
+            homography: [0.1, 0, 0, 0, 0.1, 0, 0, 0, 1],
+            inverseHomography: [10, 0, 0, 0, 10, 0, 0, 0, 1],
+          } as unknown as FieldCalibration,
+          detections: [player(2, 0.3), player(8, 0.6)],
+        }
+      )
+      return vi.mocked(ctx.ellipse).mock.calls.map(call => call[2])
+    }
+    const narrow = ringWidths(0.02)
+    expect(narrow.length).toBeGreaterThan(0)
+    expect(ringWidths(0.05)).toEqual(narrow)
   })
 
   it('replays the static pair rings while paused without hiding the connector', () => {

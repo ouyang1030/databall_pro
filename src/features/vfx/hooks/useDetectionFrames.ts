@@ -18,6 +18,7 @@ import {
   TRACK_FOLLOW_GRACE_MS,
   type TrackFollowAnchor,
 } from '../lib/trackFollow'
+import { interpolateDetections } from '../lib/detectionInterpolation'
 import {
   DEFAULT_SPOTLIGHT_TRAIL_DURATION_MS,
   sampleTrackTrail,
@@ -35,7 +36,8 @@ import {
  * the live `tracking-frame-batch` events the Rust consumer emits while a job
  * runs, and answers `getFrameAt(timeSec)` with the latest frame at or before
  * that time — provided it is recent enough to still describe it (see
- * `frameStaleAfterMs`). When the job completes the resident windows are
+ * `frameStaleAfterMs`) — its boxes moved on towards the next one. When the job
+ * completes the resident windows are
  * dropped and re-read: the job's last step smooths boxes and merges tracklet
  * ids in the database, and the live frames held here predate that.
  *
@@ -456,7 +458,11 @@ export function useDetectionFrames(
     }
     // Normalize against the CURRENT video size, not whatever it was when the
     // frame arrived — see the buffer comment above.
-    return normalize(raw, sizeRef.current)
+    const frame = normalize(raw, sizeRef.current)
+    const next = frames[best + 1]
+    return next
+      ? interpolateDetections(frame, normalize(next, sizeRef.current), targetMs)
+      : frame
   }
 
   const getTrackAnchorAt = (

@@ -1,7 +1,8 @@
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
+import { createRef } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { VideoOverlay } from './VideoOverlay'
+import { VideoOverlay, type VideoOverlayHandle } from './VideoOverlay'
 
 let resizeCallback: ((entries: ResizeObserverEntry[]) => void) | null = null
 let resolutionChange: (() => void) | null = null
@@ -182,5 +183,27 @@ describe('VideoOverlay runtime lifecycle', () => {
       0.2,
       expect.anything()
     )
+  })
+
+  it('draws a paused video again when its picture arrives after the seek', () => {
+    const onFrame = vi.fn(() => false)
+    const handle = createRef<VideoOverlayHandle>()
+    const { container } = render(
+      <VideoOverlay ref={handle} onFrame={onFrame} />
+    )
+    publishSize()
+    fireEvent.seeked(container.querySelector('video')!)
+    runLatestAnimationFrame()
+    const drawn = onFrame.mock.calls.length
+    const pictures = handle.current!.presentedFrames
+
+    act(() => {
+      videoFrameCallback?.(performance.now(), {
+        mediaTime: 0,
+      } as VideoFrameCallbackMetadata)
+    })
+    runLatestAnimationFrame()
+    expect(onFrame).toHaveBeenCalledTimes(drawn + 1)
+    expect(handle.current!.presentedFrames).toBe(pictures + 1)
   })
 })

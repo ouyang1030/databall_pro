@@ -134,6 +134,55 @@ describe('BurnInSourceFrameController', () => {
     controller.dispose()
   })
 
+  it('names the picture, the same one through a freeze', async () => {
+    const video = new FakeVideo()
+    const controller = new BurnInSourceFrameController({
+      inputPath: '/original.mp4',
+      frameIndex,
+      createVideo: () => video as unknown as HTMLVideoElement,
+      resolveSource: path => path,
+    })
+
+    const first = await controller.frameAt(40)
+    expect((await controller.frameAt(41)).id).toBe(first.id)
+    expect((await controller.frameAt(80)).id).not.toBe(first.id)
+    controller.dispose()
+  })
+
+  it('goes without a picture the export can do without, and stops asking', async () => {
+    const video = new FakeVideo()
+    video.decodedOffsetMs = 200
+    const controller = new BurnInSourceFrameController({
+      inputPath: '/original.mp4',
+      frameIndex,
+      createVideo: () => video as unknown as HTMLVideoElement,
+      resolveSource: path => path,
+    })
+
+    for (const ms of [0, 40, 1000, 1040, 0]) {
+      expect(await controller.frameIfAvailable(ms)).toBeNull()
+    }
+    // The third failure was the last seek.
+    expect(video.currentTime).toBeCloseTo(1.002)
+    controller.dispose()
+  })
+
+  it('still ends a cancelled export while going without pictures', async () => {
+    const abort = new AbortController()
+    abort.abort()
+    const controller = new BurnInSourceFrameController({
+      inputPath: '/original.mp4',
+      frameIndex,
+      signal: abort.signal,
+      createVideo: () => new FakeVideo() as unknown as HTMLVideoElement,
+      resolveSource: path => path,
+    })
+    await expect(controller.frameIfAvailable(0)).rejects.toMatchObject({
+      name: 'AbortError',
+    })
+    controller.dispose()
+  })
+
   it('surfaces original-video decode failure', async () => {
     const video = new FakeVideo()
     video.failLoad = true

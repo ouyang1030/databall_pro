@@ -30,7 +30,7 @@ describe('drawMagnifier', () => {
       dims: { width: 1000, height: 500, dpr: 1 },
       currentMs: 1000,
       video: editorVideo,
-      sourceFrame: { image: source, width: 1920, height: 1080 },
+      sourceFrame: { id: 0, image: source, width: 1920, height: 1080 },
       source: { width: 1920, height: 1080 },
       calibration: null,
       detections: [],

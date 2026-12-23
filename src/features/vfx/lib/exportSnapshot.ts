@@ -1,4 +1,5 @@
-import type { HoldSegment, VfxEffect } from '../types'
+import type { Detection, HoldSegment, VfxEffect } from '../types'
+import { GROUND_EFFECT_KINDS } from './effectLayer'
 
 export interface VfxExportModelSnapshot {
   effects: readonly VfxEffect[]
@@ -16,7 +17,23 @@ export function createVfxExportModelSnapshot(
   return structuredClone({ effects, holds })
 }
 
-/** Magnifier pixels must come from the export frame, not the editor's video. */
-export function hasMagnifierEffect(snapshot: VfxExportModelSnapshot): boolean {
-  return snapshot.effects.some(effect => effect.kind === 'magnifier')
+/**
+ * What an exported frame needs the video's picture for, if at all. Fetching it
+ * is a seek per frame.
+ *
+ * - `copied`: a magnifier shows it, so it has to be the right one.
+ * - `outlined`: people are cut out of what is drawn on the pitch. That works
+ *   without the picture as well, only less exactly.
+ */
+export function pictureUse(
+  visibleEffects: readonly VfxEffect[],
+  detections: readonly Detection[]
+): 'copied' | 'outlined' | null {
+  if (visibleEffects.some(effect => effect.kind === 'magnifier')) {
+    return 'copied'
+  }
+  return detections.length > 0 &&
+    visibleEffects.some(effect => GROUND_EFFECT_KINDS.has(effect.kind))
+    ? 'outlined'
+    : null
 }

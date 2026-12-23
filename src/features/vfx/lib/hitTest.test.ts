@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import type { FieldCalibration } from '@/lib/bindings'
 import {
   hitTestEffects,
   pointInPolygon,
@@ -401,6 +402,36 @@ describe('hitTestEffects — tests what is on screen', () => {
     expect(
       hitTestEffects([halo], [0.2, 0.8], dims, emptyTextBboxes, 12, runtime)
     ).toBeNull()
+  })
+
+  it('selects a Halo as wide as its ring, and by the legs above it', () => {
+    const halo = {
+      id: 'halo',
+      kind: 'spotlight',
+      center: [0.5, 0.5],
+      variant: 'ring',
+      color: '#ef4444',
+      radiusM: 1.5,
+      ringStyle: 'rise-shadow',
+    } as unknown as VfxEffect
+    // A camera low over the pitch: a metre is 40 px across, 10 px into it.
+    const calibration = {
+      homography: [1 / 40, 0, 0, 0, 1 / 10, 0, 0, 0, 1],
+      inverseHomography: [40, 0, 0, 0, 10, 0, 0, 0, 1],
+    } as unknown as FieldCalibration
+    const at = (dx: number, dy: number) =>
+      hitTestEffects(
+        [halo],
+        [0.5 + dx / dims.width, 0.5 + dy / dims.height],
+        dims,
+        emptyTextBboxes,
+        8,
+        { calibration, source: { width: 1000, height: 500 } }
+      )?.id
+    expect(at(60, 0)).toBe('halo')
+    expect(at(0, -30)).toBe('halo')
+    expect(at(80, 0)).toBeUndefined()
+    expect(at(0, -60)).toBeUndefined()
   })
 
   it('does not select a followed effect whose player is not in view', () => {

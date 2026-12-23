@@ -110,10 +110,7 @@ import { drawFormationArea } from '@/features/vfx/drawers/drawFormationArea'
 import { drawTerrainLine } from '@/features/vfx/drawers/drawTerrainLine'
 import { drawMovePlayer } from '@/features/vfx/drawers/drawMovePlayer'
 import { drawTrackLockIndicators } from '@/features/vfx/drawers/drawTrackLockIndicator'
-import {
-  groundRingRadiusPx,
-  strokeGroundRing,
-} from '@/features/vfx/drawers/groundRing'
+import { groundRing, strokeGroundRing } from '@/features/vfx/drawers/groundRing'
 import { designSpace } from '@/features/vfx/lib/designSpace'
 import { holdExitAlpha } from '@/features/vfx/lib/holdExit'
 import { hitTestEffects } from '@/features/vfx/lib/hitTest'
@@ -166,7 +163,7 @@ import {
 } from '@/features/vfx/lib/holdClock'
 import {
   createVfxExportModelSnapshot,
-  hasMagnifierEffect,
+  pictureUse,
 } from '@/features/vfx/lib/exportSnapshot'
 import { registerCloseTask } from '@/features/vfx/lib/closeFlushGuard'
 import {
@@ -1618,6 +1615,7 @@ export function TelestrationPanel() {
           ? (presCtx.sourceFrame ?? null)
           : drawVideo
             ? {
+                id: overlayHandleRef.current?.presentedFrames ?? 0,
                 image: drawVideo,
                 width: drawVideo.videoWidth,
                 height: drawVideo.videoHeight,
@@ -1676,9 +1674,9 @@ export function TelestrationPanel() {
       // Filtered by per-effect time window (E3-α) and hold scope. Text/timer
       // bboxes are snapshotted so the 'select' tool can hit-test without
       // re-measuring.
-      const drawUserEffect = (effect: VfxEffect) => {
+      const drawUserEffect = (effect: VfxEffect): boolean => {
         if (!isEffectVisibleInPresentation(effect, currentMs, activeHoldId))
-          return
+          return false
         const positionsSelectedToolbar =
           !presCtx && effect.id === selectedEffectId
         if (positionsSelectedToolbar) {
@@ -1693,9 +1691,9 @@ export function TelestrationPanel() {
         let trackOpacity = 1
         if (effect.trackId !== undefined) {
           const trackAnchor = getTrackAnchorAt(timeSec, effect.trackId)
-          if (!trackAnchor) return
+          if (!trackAnchor) return false
           const anchored = anchorEffectToFeet(effect, trackAnchor.feet)
-          if (!anchored) return
+          if (!anchored) return false
           drawEffect = anchored
           trackOpacity = trackAnchor.opacity
         }
@@ -1798,6 +1796,7 @@ export function TelestrationPanel() {
             textBboxRef.current.get(effect.id)
           )
         }
+        return true
       }
 
       textBboxRef.current.clear()
@@ -2003,7 +2002,7 @@ export function TelestrationPanel() {
               ctx,
               p[0] * dims.width,
               p[1] * dims.height,
-              groundRingRadiusPx(p, 0.7, dctx),
+              groundRing(p, 0.7, dctx),
               defaults.zone.strokeColor
             )
           } else {
@@ -3432,7 +3431,6 @@ export function TelestrationPanel() {
       liveVfx.effects,
       liveVfx.holds
     )
-    const exportHasMagnifier = hasMagnifierEffect(exportModel)
 
     const savePath = await save({
       defaultPath: burnInDefaultOutputName(selectedClip.name),
@@ -3490,7 +3488,12 @@ export function TelestrationPanel() {
       settleExport = resolve
     })
     exportSettledRef.current = exportSettled
-    let sourceFrames: BurnInSourceFrameController | null = null
+    // Opens the file with the first picture asked of it.
+    const sourceFrames = new BurnInSourceFrameController({
+      inputPath: selectedClip.path,
+      frameIndex: frameIndexRef.current,
+      signal: abortController.signal,
+    })
     try {
       if (projectId && selectedVideoId) {
         const calibrationResult = await commands.calibrationTrackSeries(
@@ -3508,13 +3511,6 @@ export function TelestrationPanel() {
         ),
         abortController.signal
       )
-      if (exportHasMagnifier) {
-        sourceFrames = new BurnInSourceFrameController({
-          inputPath: selectedClip.path,
-          frameIndex: frameIndexRef.current,
-          signal: abortController.signal,
-        })
-      }
       await runBurnInExport({
         request: {
           inputPath: selectedClip.path,
@@ -3541,9 +3537,23 @@ export function TelestrationPanel() {
             sourceDurationSec * 1000
           )
           await prepareFrameAt(point.sourceMs / 1000)
-          const sourceFrame = sourceFrames
-            ? await sourceFrames.frameAt(point.sourceMs)
-            : null
+          const picture = pictureUse(
+            exportEffects.filter(effect =>
+              isEffectVisibleInPresentation(
+                effect,
+                point.sourceMs,
+                point.holdId
+              )
+            ),
+            drawStateRef.current.getFrameAt(point.sourceMs / 1000)
+              ?.detections ?? []
+          )
+          let sourceFrame: DrawSourceFrame | null = null
+          if (picture === 'copied') {
+            sourceFrame = await sourceFrames.frameAt(point.sourceMs)
+          } else if (picture === 'outlined') {
+            sourceFrame = await sourceFrames.frameIfAvailable(point.sourceMs)
+          }
           drawFrame(ctx, point.sourceMs / 1000, dims, {
             activeHoldId: point.holdId,
             animationMs: presSec * 1000,
@@ -3571,7 +3581,7 @@ export function TelestrationPanel() {
         description: err instanceof Error ? err.message : String(err),
       })
     } finally {
-      sourceFrames?.dispose()
+      sourceFrames.dispose()
       if (exportAbortRef.current === abortController) {
         exportAbortRef.current = null
       }

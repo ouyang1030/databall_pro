@@ -272,9 +272,9 @@ checks that ten piped PNGs produce ten output frames and a one-second duration;
 hardware encode throughput remains a release-QA measurement rather than a
 timing assertion in CI.
 
-Magnifier uses `BurnInSourceFrameController`, a hidden media element loaded
-from the original clip rather than the interactive proxy. Each presentation
-frame maps to source time, snaps through the frame index, waits for `seeked`
+Effects that read the picture use `BurnInSourceFrameController`, a hidden media
+element loaded from the original clip rather than the interactive proxy. Each
+presentation frame maps to source time, snaps through the frame index, waits for `seeked`
 and `requestVideoFrameCallback`, and verifies the decoded `mediaTime` within
 half a source-frame interval. A repeated PTS in a hold reuses the confirmed
 frame. `DrawContext.sourceFrame` makes this pixel source explicit; the drawer

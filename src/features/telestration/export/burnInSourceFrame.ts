@@ -1,6 +1,7 @@
 import { convertFileSrc } from '@tauri-apps/api/core'
 
 import type { FrameIndex } from '@/lib/bindings'
+import { logger } from '@/lib/logger'
 import {
   effectiveFps,
   frameOfTime,
@@ -9,6 +10,9 @@ import {
 import type { DrawSourceFrame } from '@/features/vfx/drawers/types'
 
 const DEFAULT_TIMEOUT_MS = 10_000
+/** Failed pictures after which an export that can do without stops asking. A
+ *  file the webview cannot decode takes the whole timeout every time. */
+const MAX_FAILURES = 3
 
 export interface BurnInSourceFrameOptions {
   inputPath: string
@@ -78,17 +82,20 @@ function frameToleranceMs(index: FrameIndex | null, frame: number): number {
 }
 
 /**
- * Decoder surface used only by offline Magnifier rendering. It is loaded from
- * the original file and confirms the requested frame independently of editor
- * playback/proxy state.
+ * Decoder surface for effects that read the picture during an export: the
+ * magnifier and the outlines of players in front of what is drawn on the
+ * pitch. It is loaded from the original file and confirms the requested frame
+ * independently of editor playback/proxy state.
  */
 export class BurnInSourceFrameController {
   private readonly video: HTMLVideoElement
+  private readonly source: string
   private readonly frameIndex: FrameIndex | null
   private readonly timeoutMs: number
   private readonly signal: AbortSignal | undefined
   private ready: Promise<void> | null = null
   private lastPtsMs: number | null = null
+  private failures = 0
 
   constructor({
     inputPath,
@@ -102,10 +109,30 @@ export class BurnInSourceFrameController {
     this.frameIndex = frameIndex
     this.timeoutMs = timeoutMs
     this.signal = signal
+    // Without it the pixels cannot be read back where the asset protocol is
+    // another origin.
+    this.video.crossOrigin = 'anonymous'
     this.video.muted = true
     this.video.preload = 'auto'
     this.video.playsInline = true
-    this.video.src = resolveSource(inputPath)
+    this.source = resolveSource(inputPath)
+  }
+
+  /** Like `frameAt`, for a picture the export can do without: null when it
+   *  cannot be had. */
+  async frameIfAvailable(sourceMs: number): Promise<DrawSourceFrame | null> {
+    if (this.failures >= MAX_FAILURES) return null
+    try {
+      return await this.frameAt(sourceMs)
+    } catch (error) {
+      if (this.signal?.aborted) throw error
+      this.failures += 1
+      logger.warn('[telestration] no picture for an exported frame', {
+        sourceMs,
+        error,
+      })
+      return null
+    }
   }
 
   async frameAt(sourceMs: number): Promise<DrawSourceFrame> {
@@ -119,6 +146,7 @@ export class BurnInSourceFrameController {
       throw new Error('Original-video decoder returned an empty frame')
     }
     return {
+      id: ptsMs,
       image: this.video,
       width: this.video.videoWidth,
       height: this.video.videoHeight,
@@ -233,6 +261,7 @@ export class BurnInSourceFrameController {
         this.timeoutMs,
         this.signal
       )
+      this.video.src = this.source
       this.video.load()
     }
     return this.ready

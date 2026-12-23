@@ -14,6 +14,8 @@ export interface VideoOverlayHandle {
   readonly video: HTMLVideoElement | null
   /** Overlay canvas element (null until mounted). */
   readonly canvas: HTMLCanvasElement | null
+  /** Pictures the video has shown so far: changes with every new one. */
+  readonly presentedFrames: number
   /**
    * Force one redraw via the registered `onFrame` callback.  Use this
    * after mutating the externally-held draw state (e.g. a ref the
@@ -127,6 +129,7 @@ export const VideoOverlay = forwardRef<VideoOverlayHandle, VideoOverlayProps>(
     const onFrameRef = useRef(onFrame)
     const dimsRef = useRef(dims)
     const tickOnceRef = useRef<(() => void) | null>(null)
+    const presentedFramesRef = useRef(0)
     useEffect(() => {
       onFrameRef.current = onFrame
       // One-shot redraw so paused frames react to callback changes (e.g. when
@@ -145,6 +148,9 @@ export const VideoOverlay = forwardRef<VideoOverlayHandle, VideoOverlayProps>(
         },
         get canvas() {
           return canvasRef.current
+        },
+        get presentedFrames() {
+          return presentedFramesRef.current
         },
         tickOnce() {
           tickOnceRef.current?.()
@@ -219,6 +225,10 @@ export const VideoOverlay = forwardRef<VideoOverlayHandle, VideoOverlayProps>(
     // frame instead of the ~1-frame-stale `currentTime` a rAF loop reads.
     // Falls back to rAF where rVFC is unavailable. Ticks once on
     // mount/seek/pause so paused frames still render.
+    //
+    // rVFC stays registered while paused. A seek can be over before its picture
+    // is there — the macOS webview shows the first one after loading up to a
+    // second later — and effects that copy the video need another draw then.
     useEffect(() => {
       const video = videoRef.current
       const canvas = canvasRef.current
@@ -232,6 +242,8 @@ export const VideoOverlay = forwardRef<VideoOverlayHandle, VideoOverlayProps>(
       // `timeSec`: the presented frame's mediaTime under rVFC, else the
       // element's currentTime (paused ticks / rAF fallback).
       const draw = (timeSec: number): boolean => {
+        // Nobody announces new pictures without rVFC: take each for new.
+        if (!useRvfc) presentedFramesRef.current += 1
         const ctx = canvas.getContext('2d')
         const cb = onFrameRef.current
         const d = dimsRef.current
@@ -248,23 +260,20 @@ export const VideoOverlay = forwardRef<VideoOverlayHandle, VideoOverlayProps>(
         _now: DOMHighResTimeStamp,
         meta: VideoFrameCallbackMetadata
       ) => {
-        draw(meta.mediaTime)
-        if (running) rvfcHandle = video.requestVideoFrameCallback(rvfcLoop)
+        presentedFramesRef.current += 1
+        rvfcHandle = video.requestVideoFrameCallback(rvfcLoop)
+        if (running) draw(meta.mediaTime)
+        else tickOnce()
       }
 
       const start = () => {
         if (running) return
         running = true
-        if (useRvfc) rvfcHandle = video.requestVideoFrameCallback(rvfcLoop)
-        else frameId = requestAnimationFrame(rafLoop)
+        if (!useRvfc) frameId = requestAnimationFrame(rafLoop)
       }
 
       const stop = () => {
         running = false
-        if (rvfcHandle) {
-          video.cancelVideoFrameCallback(rvfcHandle)
-          rvfcHandle = 0
-        }
         if (frameId) {
           cancelAnimationFrame(frameId)
           frameId = 0
@@ -294,11 +303,13 @@ export const VideoOverlay = forwardRef<VideoOverlayHandle, VideoOverlayProps>(
       video.addEventListener('seeked', tickOnce)
       video.addEventListener('loadedmetadata', tickOnce)
 
+      if (useRvfc) rvfcHandle = video.requestVideoFrameCallback(rvfcLoop)
       if (!video.paused && !video.ended) start()
       else tickOnce()
 
       return () => {
         stop()
+        if (rvfcHandle) video.cancelVideoFrameCallback(rvfcHandle)
         tickOnceRef.current = null
         video.removeEventListener('play', start)
         video.removeEventListener('pause', handlePause)

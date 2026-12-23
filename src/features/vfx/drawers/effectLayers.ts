@@ -16,16 +16,22 @@ export function paintEffectLayers(
   ctx: CanvasRenderingContext2D,
   effects: readonly VfxEffect[],
   dctx: DrawContext,
-  drawEffect: (effect: VfxEffect) => void
+  /** Paints the effect if it is visible now, and says whether it was. */
+  drawEffect: (effect: VfxEffect) => boolean
 ): void {
   const labels: (() => void)[] = []
   dctx.aboveOccluders = labels
+  let paintedGround = false
   for (const effect of effects) {
-    if (GROUND_EFFECT_KINDS.has(effect.kind)) drawEffect(effect)
+    if (GROUND_EFFECT_KINDS.has(effect.kind) && drawEffect(effect)) {
+      paintedGround = true
+    }
   }
   // Drag previews reuse this context after the layers are done.
   dctx.aboveOccluders = undefined
-  punchOutOccluders(ctx, dctx.detections, dctx.dims)
+  if (paintedGround) {
+    punchOutOccluders(ctx, dctx.detections, dctx.dims, dctx.sourceFrame)
+  }
   for (const paint of labels) paint()
   for (const effect of effects) {
     if (!GROUND_EFFECT_KINDS.has(effect.kind)) drawEffect(effect)

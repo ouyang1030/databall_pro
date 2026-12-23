@@ -25,7 +25,9 @@ import type { TrackFollowAnchor } from '../lib/trackFollow'
 import type { SpotlightTrailSegment } from '../lib/spotlightTrail'
 
 export interface DrawSourceFrame {
-  image: CanvasImageSource
+  /** Changes whenever `image` shows another picture. */
+  id: number
+  image: CanvasImageSource & TexImageSource
   width: number
   height: number
 }

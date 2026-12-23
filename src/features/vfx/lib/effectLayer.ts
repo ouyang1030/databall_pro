@@ -14,6 +14,7 @@ export const GROUND_EFFECT_KINDS: ReadonlySet<VfxEffect['kind']> = new Set([
   'linkedRings',
   'formationArea',
   'visionCone',
+  'terrainLine',
 ])
 
 /**

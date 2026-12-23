@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import { drawTrackedPlayerRing } from './drawTrackedPlayerRing'
+import { uncalibratedRing } from './groundRing'
 import type { DrawContext } from './types'
 
 function context() {
@@ -50,7 +51,7 @@ describe('drawTrackedPlayerRing rise-shadow', () => {
       ctx,
       {
         center: [0.5, 0.8],
-        radiusM: 1.5,
+        ring: uncalibratedRing(14),
         color: '#ef4444',
         style: 'rise-shadow',
       },
@@ -70,7 +71,7 @@ describe('drawTrackedPlayerRing rise-shadow', () => {
       ctx,
       {
         center: [0.5, 0.8],
-        radiusM: 1.5,
+        ring: uncalibratedRing(14),
         color: '#ef4444',
         style: 'rise-shadow',
         entranceProgress: 0.4,
@@ -89,7 +90,7 @@ describe('drawTrackedPlayerRing rise-shadow', () => {
       ctx,
       {
         center: [0.5, 0.8],
-        radiusM: 1.5,
+        ring: uncalibratedRing(14),
         color: '#3b82f6',
         style: 'radar-orbit',
         motionMs: 900,

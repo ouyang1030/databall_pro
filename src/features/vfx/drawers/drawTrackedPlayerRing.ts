@@ -6,16 +6,16 @@ import {
   radarOrbitAngles,
 } from '../lib/trackedPlayerRing'
 import type { TrackedPlayerRingStyle, Vec2Norm } from '../types'
-import { groundRingRadiusPx, RING_FORESHORTEN } from './groundRing'
+import type { GroundRing } from './groundRing'
 import { setShadow } from './shadow'
 import type { DrawContext } from './types'
 
-const RING_VERTICAL_EXPANSION = 1.4
 const SIDE_STREAK_HEIGHT_RADIUS = 2.2
 const RADAR_SEGMENT_COUNT = 7
 
-interface DrawTrackedPlayerRingBaseOptions {
+export interface DrawTrackedPlayerRingOptions {
   center: Vec2Norm
+  ring: GroundRing
   color: string
   style: TrackedPlayerRingStyle
   /** Linear entrance fraction [0,1]. */
@@ -24,39 +24,31 @@ interface DrawTrackedPlayerRingBaseOptions {
   motionMs?: number
 }
 
-export type DrawTrackedPlayerRingOptions = DrawTrackedPlayerRingBaseOptions &
-  (
-    | { radiusM: number; radiusPx?: never }
-    | { radiusPx: number; radiusM?: never }
-  )
-
 /** Stable dispatcher: future ring styles share projection and call-site data. */
 export function drawTrackedPlayerRing(
   ctx: CanvasRenderingContext2D,
   options: DrawTrackedPlayerRingOptions,
-  dctx: DrawContext
+  { dims }: Pick<DrawContext, 'dims'>
 ): void {
-  const rx =
-    options.radiusPx ??
-    groundRingRadiusPx(options.center, options.radiusM, dctx)
-  const cx = options.center[0] * dctx.dims.width
-  const cy = options.center[1] * dctx.dims.height
+  const { ring } = options
+  const cx = options.center[0] * dims.width
+  const cy = options.center[1] * dims.height
   const progress = Math.min(Math.max(options.entranceProgress ?? 1, 0), 1)
 
   switch (options.style) {
     case 'rise-shadow':
-      drawRiseShadowRing(ctx, cx, cy, rx, options.color, progress, dctx.dims)
+      drawRiseShadowRing(ctx, cx, cy, ring, options.color, progress, dims)
       return
     case 'radar-orbit':
       drawRadarOrbitRing(
         ctx,
         cx,
         cy,
-        rx,
+        ring,
         options.color,
         progress,
         options.motionMs ?? 0,
-        dctx.dims
+        dims
       )
       return
   }
@@ -72,7 +64,7 @@ function drawRiseShadowRing(
   ctx: CanvasRenderingContext2D,
   cx: number,
   cy: number,
-  rx: number,
+  { rx, ry: finalRy, size }: GroundRing,
   color: string,
   progress: number,
   dims: VideoOverlayDimensions
@@ -81,7 +73,6 @@ function drawRiseShadowRing(
   const contourProgress = easeOutCubic(phaseProgress(progress, 0.08, 0.78))
   const streakProgress = easeOutCubic(phaseProgress(progress, 0.16, 0.82))
   const streakFade = 1 - easeOutCubic(phaseProgress(progress, 0.68, 1))
-  const finalRy = rx * RING_FORESHORTEN * RING_VERTICAL_EXPANSION
 
   if (shadowProgress > 0) {
     const shadowRx = rx * (0.24 + shadowProgress * 0.62)
@@ -102,7 +93,7 @@ function drawRiseShadowRing(
   if (contourProgress > 0) {
     const ry = Math.max(0.5, finalRy * contourProgress)
     const sideGap = 0.08
-    const lineWidth = Math.max(2, rx * 0.075)
+    const lineWidth = Math.max(2, size * 0.075)
 
     ctx.save()
     ctx.lineCap = 'round'
@@ -128,10 +119,10 @@ function drawRiseShadowRing(
   }
 
   if (streakProgress > 0 && streakFade > 0) {
-    const height = rx * SIDE_STREAK_HEIGHT_RADIUS * streakProgress
+    const height = size * SIDE_STREAK_HEIGHT_RADIUS * streakProgress
     const baseY = cy - finalRy * 0.05
     const alpha = 0.58 * streakFade
-    const lineWidth = Math.max(1, rx * 0.035)
+    const lineWidth = Math.max(1, size * 0.035)
 
     ctx.save()
     ctx.lineCap = 'round'
@@ -161,7 +152,7 @@ function drawRadarOrbitRing(
   ctx: CanvasRenderingContext2D,
   cx: number,
   cy: number,
-  rx: number,
+  { rx, ry, size }: GroundRing,
   color: string,
   progress: number,
   motionMs: number,
@@ -172,7 +163,7 @@ function drawRadarOrbitRing(
 
   const scale = 0.56 + reveal * 0.44
   const rimRx = rx * scale
-  const rimRy = rx * RING_FORESHORTEN * RING_VERTICAL_EXPANSION * scale
+  const rimRy = ry * scale
   const coreRx = rimRx * 0.62
   const coreRy = rimRy * 0.62
   const angles = radarOrbitAngles(motionMs)
@@ -206,7 +197,7 @@ function drawRadarOrbitRing(
   const segmentSpan = slot * 0.66
   ctx.save()
   ctx.lineCap = 'round'
-  ctx.lineWidth = Math.max(3, rx * 0.13)
+  ctx.lineWidth = Math.max(3, size * 0.13)
   ctx.strokeStyle = withAlpha(color, 0.98 * reveal)
   setShadow(ctx, dims, {
     color: withAlpha(color, 0.58 * reveal),

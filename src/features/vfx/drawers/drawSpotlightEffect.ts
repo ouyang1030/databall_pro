@@ -3,7 +3,7 @@ import {
   trackedPlayerRingEntranceProgress,
   trackedPlayerRingMotionMs,
 } from '../lib/trackedPlayerRing'
-import { groundRingRadiusPx } from './groundRing'
+import { groundRing } from './groundRing'
 import { drawSpotlightBeam } from './drawSpotlightBeam'
 import { drawSpotlightTrail } from './drawSpotlightTrail'
 import { drawTrackedPlayerRing } from './drawTrackedPlayerRing'
@@ -17,7 +17,8 @@ import type { EffectDrawer } from './types'
  *
  * Radius is specified in pitch metres and projected through the per-clip
  * calibration so a spotlit player near the camera gets a big ring and one far
- * away a small one; uncalibrated clips fall back to a fixed screen fraction.
+ * away a small, flat one; uncalibrated clips fall back to a fixed screen
+ * fraction.
  */
 export const drawSpotlightEffect: EffectDrawer<SpotlightEffect> = (
   ctx,
@@ -27,7 +28,7 @@ export const drawSpotlightEffect: EffectDrawer<SpotlightEffect> = (
   const { dims } = dctx
   const cx = effect.center[0] * dims.width
   const cy = effect.center[1] * dims.height
-  const rx = groundRingRadiusPx(effect.center, effect.radiusM, dctx)
+  const ring = groundRing(effect.center, effect.radiusM, dctx)
   const tracked = effect.trackId !== undefined
   const entranceProgress = trackedPlayerRingEntranceProgress({
     currentMs: dctx.currentMs,
@@ -52,13 +53,13 @@ export const drawSpotlightEffect: EffectDrawer<SpotlightEffect> = (
   // Beam: a soft light column widening from a point above down to the ring, so
   // the player reads as "lit from above". Drawn first, under the ring.
   if (effect.variant === 'beam') {
-    const beamH = Math.min(rx * 4.5, dims.height * 0.5)
+    const beamH = Math.min(ring.size * 4.5, dims.height * 0.5)
     drawSpotlightBeam(
       ctx,
       {
         cx,
         cy,
-        rx,
+        rx: ring.rx,
         beamHeight: beamH,
         color: effect.color,
         entranceProgress,
@@ -71,7 +72,7 @@ export const drawSpotlightEffect: EffectDrawer<SpotlightEffect> = (
     ctx,
     {
       center: effect.center,
-      radiusM: effect.radiusM,
+      ring,
       color: effect.color,
       style: effect.ringStyle,
       entranceProgress,

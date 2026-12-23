@@ -95,6 +95,7 @@ describe('paintEffectLayers', () => {
     paintEffectLayers(ctx, [text, chain], dctx, (effect: VfxEffect) => {
       if (effect.kind === 'linkedRings') drawLinkedRings(ctx, effect, dctx)
       else log.push(`draw ${effect.kind}`)
+      return true
     })
     expect(log).toHaveLength(3)
     expect(log[0]).toBe('cut out player')
@@ -102,10 +103,22 @@ describe('paintEffectLayers', () => {
     expect(log[2]).toBe('draw text')
   })
 
+  it('cuts nobody out when nothing lies on the pitch now', () => {
+    const { ctx, log } = recordingContext()
+    // The text is drawn above players; the chain is not visible at this time.
+    paintEffectLayers(
+      ctx,
+      [text, chain],
+      drawContext(),
+      effect => effect.kind === 'text'
+    )
+    expect(log).toEqual([])
+  })
+
   it('leaves later drawing with the same context unqueued', () => {
     const { ctx, log } = recordingContext()
     const dctx = drawContext()
-    paintEffectLayers(ctx, [], dctx, () => undefined)
+    paintEffectLayers(ctx, [], dctx, () => false)
     paintAboveOccluders(ctx, dctx, () => log.push('preview label'))
     expect(log).toContain('preview label')
   })
@@ -120,6 +133,7 @@ describe('paintEffectLayers', () => {
         labelAlpha = ctx.globalAlpha
       })
       ctx.globalAlpha = 1
+      return true
     })
     expect(labelAlpha).toBe(0.4)
   })

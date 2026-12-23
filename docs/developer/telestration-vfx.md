@@ -80,13 +80,18 @@ signature stays stable as new needs appear. Key fields:
   this (not `currentMs`) for looping effects like shine so they animate
   consistently on every surface.
 - `video` — the live `<video>` (may be a low-res proxy; can be `null`).
+- `sourceFrame` — the picture under the overlay, for what reads its pixels: the
+  Magnifier and the outlines of players. The preview's own video, or the frame an
+  export fetched. Its `id` changes with every new picture.
 - `source` — the clip's **source** resolution, i.e. the pixel space the
   calibration homography lives in. Homography-based drawers (shape tools, Lob arrow,
   distance) **must** use `sourceDims(dctx)`, never `video.videoWidth`, or they
   misproject when a lower-res proxy is playing.
 - `calibration` — per-clip `FieldCalibration` (homography pair) when present.
 - `detections` — tracked detections for the current frame; effects anchored to a
-  `trackId` look up feet here.
+  `trackId` look up feet here. The tracker samples every second frame or fewer,
+  so `getFrameAt` moves the boxes on towards the next sample
+  (`lib/detectionInterpolation.ts`), as the follow anchors already were.
 - `trackTrailAt` — resolves a bounded past trajectory for a followed Spotlight
   into current-canvas pixels. The panel owns sampling and calibration history;
   the drawer only paints the returned segments.
@@ -133,6 +138,18 @@ preview it was designed in, and a quarter in 4K.
 
 A ground effect's drawer hands a label to `paintAboveOccluders`. Painted
 directly, it would be erased wherever a player stands behind it.
+
+Players are erased along their outline (`drawers/occlusion.ts`):
+
+- `lib/videoCrops.ts` lets the GPU cut the detection boxes out of the picture
+  onto one small sheet and reads that back. Reading the whole frame through a 2D
+  canvas takes 14 ms at 1080p in the macOS webview, the sheet 3 ms.
+- `lib/occluderMatte.ts` compares each box with the grass right around it. Where
+  that says little (a crowd, a kit the colour of the grass) the outline is mixed
+  with the feathered ellipse that used to stand for every player. It is mixed and
+  not switched, because a player near any limit would flicker between the two.
+- A picture that cannot be read at all leaves the ellipses. Nothing is read when
+  no ground effect is visible, nor twice for the same picture and boxes.
 
 ## Categories and the preset library
 
@@ -256,9 +273,12 @@ Effects can bind to a player and follow them across frames.
   at 1.8 s/core and 3.6 s/rim using elapsed source time; static nodes remain at
   their fixed phase. `lib/trackedPlayerRing.ts` also derives the 900 ms entrance
   from `currentMs - startMs`, so playback, paused review, seeking and burn-in
-  export reconstruct the same frame. Projection still flows through
-  `groundRingRadiusPx`, while Man Marking supplies its detection-sized pixel
-  radius to the same dispatcher.
+  export reconstruct the same frame. The ring is a circle of `radiusM` on the
+  pitch: `groundRing` (`drawers/groundRing.ts`) projects its width and height
+  separately, because from a stand a metre across the picture is much longer than
+  a metre into it. Stroke widths, streaks and the beam follow the ring's `size`,
+  which does not flatten. Man Marking uses 0.9 m, and the player's box only on a
+  clip without a calibration.
 - Static Halo, Spotlight, Linked Rings, Formation Area and Man Marking reuse
   that 900 ms entrance. Ordinary playback derives it from `startMs`; paused
   creation or marker seeks use the live hidden→visible wall clock, and burn-in
@@ -359,7 +379,10 @@ zoom and calibrated-size fields have finite upper bounds.
 Burn-in freezes effects, holds, source dimensions and calibration samples at
 export start. Each source-time frame first awaits its bounded persisted AI
 detection window, and export is disabled while the selected clip's tracking job
-is still writing frames. Magnifier registers `requestVideoFrameCallback` before
+is still writing frames. Frames in which a visible effect reads the picture
+(`pictureUse` in `lib/exportSnapshot.ts`) fetch it from the original clip. A
+Magnifier needs exactly that picture and fails the export without it; player
+outlines fall back to ellipses. `requestVideoFrameCallback` is registered before
 seeking so WebKit cannot present the requested frame between `seeked` and rVFC
 registration. The native session belongs to its originating window and is
 aborted if that window is destroyed. One PNG is sent per bounded IPC call;
@@ -377,7 +400,8 @@ switch all take the rollback path.
 
 Paused rendering, toolbar geometry and cache identity are kept outside the
 panel in small pure helpers. `VideoOverlay` only continues a paused rAF when
-`drawFrame` reports active animation work. Dynamic toolbar bounds are resolved
+`drawFrame` reports active animation work, and draws once more when a picture
+arrives after the seek that asked for it. Dynamic toolbar bounds are resolved
 from the same exact-time player anchors as Canvas rather than the stored pose.
 The overlay independently observes DPR media-query changes, including monitor
 moves that do not resize the video. Timeline thumbnail keys include source,
@@ -424,7 +448,8 @@ proxy rather than competing with the player for the original.
 | Close persistence boundary  | `vfx/lib/closeFlushGuard.ts`, `vfx/hooks/useVfxPersistence.ts`            |
 | Export model snapshot       | `vfx/lib/exportSnapshot.ts`                                               |
 | Streamed burn-in controller | `telestration/export/burnInExportController.ts`                           |
-| Magnifier export frame      | `telestration/export/burnInSourceFrame.ts`                                |
+| Picture of an export frame  | `telestration/export/burnInSourceFrame.ts`                                |
+| Players in front of effects | `vfx/drawers/occlusion.ts`, `vfx/lib/occluderMatte.ts`                    |
 | Paused animation demand     | `vfx/lib/pausedAnimation.ts`                                              |
 | Dynamic toolbar geometry    | `vfx/lib/effectToolbarGeometry.ts`                                        |
 | Spotlight beam entrance     | `vfx/drawers/drawSpotlightBeam.ts`                                        |

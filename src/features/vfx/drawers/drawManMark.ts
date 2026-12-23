@@ -10,11 +10,14 @@ import { drawSegmentDistanceLabels } from './drawSegmentDistanceLabels'
 import type { TrackFollowAnchor } from '../lib/trackFollow'
 import { DYNAMIC_METRIC_LABEL_SCALE } from './drawDistanceLabel'
 import { drawTrackedPlayerRing } from './drawTrackedPlayerRing'
+import { groundRing, uncalibratedRing } from './groundRing'
 import { drawShineTrail, shinePhase } from './drawShine'
 
 /** Role colours remain semantic while both rings share the selected style. */
 const DEFENDER_COLOR = '#3b82f6'
 const ATTACKER_COLOR = '#f87171'
+/** Smaller than the other rings, so the two of a close pair stay apart. */
+const RING_RADIUS_M = 0.9
 const LINK_SHINE = {
   shape: 'circle',
   color: '#ffffff',
@@ -73,7 +76,11 @@ function roleRing(
     ctx,
     {
       center: feet,
-      radiusPx: Math.max(bboxWNorm * dctx.dims.width * 0.7, 12),
+      // Without a calibration the player's own width stands in for the scale.
+      // It changes from one detection to the next, and the ring with it.
+      ring: dctx.calibration
+        ? groundRing(feet, RING_RADIUS_M, dctx)
+        : uncalibratedRing(Math.max(bboxWNorm * dctx.dims.width * 0.7, 12)),
       color,
       style: effect.ringStyle,
       entranceProgress: trackedPlayerRingEntranceProgress({

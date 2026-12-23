@@ -5,6 +5,7 @@ import {
   buildCarpetArrowVerticesM,
   buildFieldRectCornersM,
   fieldMToCanvas,
+  groundCircleExtent,
   localGroundScale,
   normToFieldM,
   type Homography,
@@ -180,6 +181,21 @@ describe('projection helpers (norm ↔ field ↔ canvas)', () => {
     expect(
       localGroundScale([10, 10], IDENTITY, src, { width: 500, height: 500 })
     ).toBeCloseTo(0.5)
+  })
+
+  it('groundCircleExtent is wide and flat for a low camera', () => {
+    const src = { width: 1000, height: 1000 }
+    // 40 px across and 10 px into the picture per metre; then turned by 90°.
+    expect(
+      groundCircleExtent([5, 5], 2, affine(40, 0, 0, 10, 0, 0), src, src)
+    ).toEqual([80, 20])
+    expect(
+      groundCircleExtent([5, 5], 2, affine(0, 40, 10, 0, 0, 0), src, src)
+    ).toEqual([80, 20])
+    // Seen from a corner both axes contribute to the width.
+    const [width] =
+      groundCircleExtent([5, 5], 1, affine(3, 4, 0, 1, 0, 0), src, src) ?? []
+    expect(width).toBeCloseTo(5)
   })
 
   it('buildFieldRectCornersM spans two opposite corners, field-axis-aligned', () => {

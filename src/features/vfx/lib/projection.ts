@@ -100,6 +100,30 @@ export function localGroundScale(
   return Math.sqrt(Math.max(lx, 1e-6) * Math.max(ly, 1e-6))
 }
 
+/**
+ * Half-width and half-height on the canvas of a circle of `radiusM` lying on
+ * the pitch around `m`. Null when it cannot be projected.
+ */
+export function groundCircleExtent(
+  m: readonly [number, number],
+  radiusM: number,
+  inverseHomography: Homography,
+  src: ProjSource,
+  dims: ProjDims
+): [halfWidth: number, halfHeight: number] | null {
+  const at = (dx: number, dy: number) =>
+    fieldMToCanvas([m[0] + dx, m[1] + dy], inverseHomography, src, dims)
+  const [a, b] = [at(radiusM, 0), at(-radiusM, 0)]
+  const [c, d] = [at(0, radiusM), at(0, -radiusM)]
+  if (!a || !b || !c || !d) return null
+  // This close the projection is all but linear: the circle becomes the ellipse
+  // p·cos t + q·sin t, which reaches √(p² + q²) along either screen axis.
+  return [
+    Math.hypot(a[0] - b[0], c[0] - d[0]) / 2,
+    Math.hypot(a[1] - b[1], c[1] - d[1]) / 2,
+  ]
+}
+
 /** Four corners (pitch metres, draw order) of the field-axis-aligned rectangle
  *  spanned by two opposite corners — projects to a grass-hugging trapezoid. */
 export function buildFieldRectCornersM(
