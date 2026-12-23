@@ -1,69 +1,27 @@
-# Security Policy
+# Security
 
-## Supported Versions
+## Report a vulnerability
 
-| Version | Supported |
-| ------- | --------- |
-| Latest  | ✅        |
-| < 1.0   | ❌        |
+Do not describe it in a public issue. Open an
+[issue](https://github.com/ouyang1030/DataballPro/issues) that only asks for a private
+contact, and send the details there: the version, the steps, and what an attacker could
+do.
 
-## Reporting a Vulnerability
+Fixes go into the next release. Older versions do not get them.
 
-Do not report security vulnerabilities through public GitHub issues.
+## How the app protects the user
 
-**Contact**: YOUR_SECURITY_EMAIL
+| Area         | Protection                                                                                                                                                                                                                     |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Commands     | Each window may call only what `src-tauri/capabilities/` and `src-tauri/permissions/` allow                                                                                                                                    |
+| Web Player   | Shows arbitrary websites, so it may call one command: report a detected stream                                                                                                                                                 |
+| File paths   | Rust resolves every path from a window and refuses `..`, but accepts any folder. The windows themselves reach only the home folder, the app's own folders and what the user opened. A local server never leaves its own folder |
+| Page content | The content security policy in `tauri.conf.json` allows only the app itself and local addresses                                                                                                                                |
+| Logs         | Credentials in addresses, and the user's name in home folders, are removed                                                                                                                                                     |
+| Updates      | Signed. The app installs only what matches its built-in public key                                                                                                                                                             |
 
-Include:
+Details are in [Architecture](./developer/architecture-guide.md#security-architecture),
+[Tauri Commands](./developer/tauri-commands.md),
+[Network Access](./developer/external-apis.md) and [Releases](./developer/releases.md).
 
-- Description of the vulnerability
-- Steps to reproduce
-- Potential impact
-- Suggested fixes (if any)
-
-### Response Timeline
-
-- **Initial Response**: Within 48 hours
-- **Assessment**: Within 7 days
-- **Fix**: Timeline depends on severity
-- **Disclosure**: After fix is available
-
-## Security Measures
-
-This app uses Tauri's security model:
-
-- **Permissions**: Minimal system permissions via `capabilities/`
-- **IPC**: Type-safe commands via tauri-specta
-- **File Access**: Scoped to app directories by default
-- **CSP**: Configured in `index.html`
-
-## For Developers
-
-### File Operations
-
-```rust
-// ✅ Validate paths - prevent traversal attacks
-if filename.contains("..") {
-    return Err("Invalid filename".into());
-}
-
-// ❌ Never trust raw user input for paths
-std::fs::write(user_input, data)
-```
-
-### Secrets
-
-- Never commit secrets to version control
-- Use `.env.local` (gitignored) for local secrets
-- Use GitHub Secrets for CI/CD
-
-### Dependency Audits
-
-```bash
-npm audit
-cargo audit
-```
-
-## Resources
-
-- [Tauri Security Guide](https://tauri.app/security/)
-- [OWASP Top 10](https://owasp.org/www-project-top-ten/)
+Never commit secrets. The release keys are GitHub Actions secrets.

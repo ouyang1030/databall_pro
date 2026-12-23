@@ -1,187 +1,93 @@
 # Cross-Platform Development
 
-Databallpro ships on macOS, Windows and Linux. This doc covers where the three
-diverge and where the code that hides the difference lives.
+| System  | Title bar                                                        | Installer                  |
+| ------- | ---------------------------------------------------------------- | -------------------------- |
+| macOS   | The system's buttons over `AppHeader` (`titleBarStyle: Overlay`) | `.dmg`, Apple Silicon only |
+| Windows | Our own buttons (`WindowsWindowControls`) in `AppHeader`         | `.msi` and `.exe`          |
+| Linux   | The system's                                                     | `.AppImage`                |
 
-## Overview
+macOS is the main system for development. Which installers there are depends on the ONNX
+Runtime library: it has no version for Intel Macs, and on Linux it needs glibc 2.38.
 
-| Platform | Window chrome                                | Window controls                        | Release artifact       |
-| -------- | -------------------------------------------- | -------------------------------------- | ---------------------- |
-| macOS    | Native decorations, `titleBarStyle: Overlay` | Native traffic lights over `AppHeader` | `.dmg`, `aarch64` only |
-| Windows  | Decorations switched off at runtime          | `WindowsWindowControls` in `AppHeader` | `.msi` and NSIS `.exe` |
-| Linux    | Native decorations                           | Native                                 | `.AppImage`            |
-
-- macOS is the primary development target.
-- Keyboard shortcuts use the `mod+` prefix (Cmd on macOS, Ctrl elsewhere).
-- The release targets are dictated by the ONNX Runtime prebuilt libraries: no
-  `x86_64` macOS build exists, and Linux needs glibc 2.38, hence
-  `ubuntu-24.04` in CI. See [releases.md](./releases.md).
-
-## Platform Detection
-
-### Frontend
-
-`src/hooks/use-platform.ts` wraps `@tauri-apps/plugin-os` and caches the result:
+## Which system it is
 
 ```typescript
 import { usePlatform, getPlatform } from '@/hooks/use-platform'
 
-const platform = usePlatform() // in components
-const platform = getPlatform() // in callbacks and non-React code
+const platform = usePlatform() // in a component
+const current = getPlatform() // elsewhere
 ```
 
-`useIsMacOS` / `useIsWindows` / `useIsLinux` exist for single checks. An
-unsupported platform throws rather than falling back to a guess.
+In Rust, use `#[cfg(target_os = "…")]`, inside a helper that all systems can call. The
+functions in `src-tauri/src/utils/` work that way: `hide_console` does nothing outside
+Windows.
 
-### Rust
+Shortcuts accept `Cmd` and `Ctrl` (`e.metaKey || e.ctrlKey`); menus use `CmdOrCtrl+`.
 
-Use conditional compilation. There is no runtime platform helper module:
+## Windows of the app
 
-```rust
-// ✅ GOOD: the other platforms do not compile this at all
-#[cfg(target_os = "macos")]
-fn macos_only() {}
+`src-tauri/tauri.conf.json` describes the main window for all systems. It has a native title
+bar, which macOS needs; `lib.rs` switches it off on Windows, in the setup and in
+`recreate_main_window`. Change both together.
 
-// ❌ BAD: there is no `utils::platform` — do not add runtime checks for
-// something the compiler can decide
-if platform::is_macos() {}
-```
+- **Header.** Buttons, links and fields in the header can be clicked. Give any other control
+  the class `no-drag`, or it moves the window.
+- **Menu bar on Windows.** A new window takes over the app's menu. The Code Window,
+  Telestration and the Matrix remove it in `src/App.tsx`; a new window must do the same.
+- **Dragging on macOS.** A window created at runtime catches drag and drop, and dragging
+  inside the page stops working. Pass `dragDropEnabled: false` if the window needs it.
 
-Keep the `#[cfg]` inside a shared helper so call sites stay platform-free. The
-helpers in `src-tauri/src/utils/` are written that way: `hide_console` is a
-no-op off Windows, `tie_child_to_host` is a no-op off Windows, and callers
-invoke them unconditionally.
+## Closing and quitting
 
-## Window Chrome
+| System         | Closing the main window                                                                                                   |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| macOS          | Ends capture, preview, AI tracking and burn-in, and leaves the app running. It must **not** call `app.exit`: that crashes |
+| Windows, Linux | Quits with `app.exit(0)`. Otherwise another window keeps the app alive, and the next start shows a white window           |
 
-There is one window configuration, in `src-tauri/tauri.conf.json`. The
-`tauri.{macos,windows,linux}.conf.json` files exist but are empty — platform
-differences are applied in code, not by config merge.
+The window first saves what is waiting, so all this happens when it is destroyed and not
+when closing is requested. How FFmpeg ends is in
+[ffmpeg-runtime.md](./ffmpeg-runtime.md#ending-ffmpeg), also for `Cmd + Q`.
 
-| Platform | What happens                                                                                              | Where                                     |
-| -------- | --------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
-| macOS    | `decorations: true` + `titleBarStyle: Overlay` + `hiddenTitle`: native traffic lights and rounded corners | `tauri.conf.json`, `recreate_main_window` |
-| Windows  | `set_decorations(false)` on the main window during setup, and on a recreated one                          | `src-tauri/src/lib.rs`                    |
-| Linux    | Config applies unchanged                                                                                  | —                                         |
+## Child processes
 
-`AppHeader` (`src/components/layout/AppHeader.tsx`) is the title bar on every
-platform and branches on `usePlatform()`:
+Start every program through `src-tauri/src/utils/process.rs`:
 
-- **macOS** reserves a 72 px spacer on the leading edge for the traffic lights.
-- **Windows** renders `WindowsWindowControls` on the trailing edge.
-- **Linux** renders neither; the native decorations carry the controls.
+| Function            | Windows                            | Linux                                                 | macOS   |
+| ------------------- | ---------------------------------- | ----------------------------------------------------- | ------- |
+| `hide_console`      | Opens no console window            | Nothing                                               | Nothing |
+| `tie_to_host`       | The same                           | Ends the program when the thread that started it ends | Nothing |
+| `tie_child_to_host` | Ends the program when the app ends | Nothing                                               | Nothing |
 
-If you change `decorations` in the config, change both Windows call sites in
-`lib.rs` with it: the config value is what macOS needs, and Windows overrides
-it.
-
-### Drag regions
-
-`data-tauri-drag-region` marks the draggable header. `src/App.css` adds
-`app-region: drag` for it (Windows needs that for touch and pen input) and
-`no-drag` for buttons, links and inputs inside. Give any new interactive
-element in the header the `no-drag` class if it is not one of those tags.
-
-### Menus on secondary windows
-
-On Windows a new window inherits the app menu as a menu bar. The Code Window
-and Telestration windows clear it with an empty `setAsWindowMenu` in
-`src/App.tsx`. A new secondary window needs the same treatment. macOS has one
-app-wide menu, so nothing is needed there. See [menus.md](./menus.md).
-
-### Runtime-created windows and drag-and-drop
-
-A `WebviewWindow` created at runtime defaults to `dragDropEnabled: true`, which
-makes macOS intercept in-page HTML5 drag-and-drop. A window that needs in-page
-dragging must pass `dragDropEnabled: false` explicitly.
-
-## Window Close and App Exit
-
-The platforms need different shutdown paths, and getting it wrong costs a live
-recording or leaves a zombie process.
-
-| Platform        | Main window closed                                                                                                    |
-| --------------- | --------------------------------------------------------------------------------------------------------------------- |
-| macOS           | Stops the live recording synchronously (`force_stop`). Does **not** call `app.exit`.                                  |
-| Windows / Linux | Calls `app.exit(0)`, otherwise a hidden window keeps the process alive and the next launch reuses it with a blank UI. |
-
-`app.exit` from the macOS close path raises an Objective-C exception, which is
-why the two branches differ. Cmd+Q on macOS does not deliver
-`RunEvent::ExitRequested`; the `libc::atexit` hook and the vendored `tao` cover
-that path. See [ffmpeg-runtime.md](./ffmpeg-runtime.md) for the full
-child-process story.
-
-## Child Processes
-
-Every FFmpeg / yt-dlp spawn goes through `src-tauri/src/utils/process.rs`:
-
-| Helper              | Windows                                         | Linux                             | macOS                                           |
-| ------------------- | ----------------------------------------------- | --------------------------------- | ----------------------------------------------- |
-| `hide_console`      | `CREATE_NO_WINDOW`                              | no-op                             | no-op                                           |
-| `tie_to_host`       | hides the console                               | `PR_SET_PDEATHSIG` with `SIGTERM` | none available — startup sweep of recorded PIDs |
-| `tie_child_to_host` | assigns the child to a kill-on-close Job Object | no-op                             | no-op                                           |
-
-Call `tie_to_host` on every FFmpeg command, and additionally
-`tie_child_to_host` on a long-running child after it is spawned. The host
-process itself must never join the job: the updater's installer would inherit
-it and die with the app.
+When to use which is in [ffmpeg-runtime.md](./ffmpeg-runtime.md#ending-ffmpeg).
 
 ## Paths
 
-- **Validate, don't normalize.** Paths from the webview go through
-  `utils::path::validate_path` (existing file) or `validate_parent_path` (file
-  about to be created). They are passed back as the OS gave them.
-- **The webview builds paths with the platform separator** where it must
-  compose one (`NewProjectDialog`, `NewLiveProjectDialog`). Do not
-  `split('/')` a path that came from Rust.
-- **Free space**: `utils::disk::available_bytes` has a real implementation on
-  both Unix (`statvfs`) and Windows (`GetDiskFreeSpaceExW`).
-- **Atomic replace**: `std::fs::rename` replaces an existing file on all three
-  platforms, so `utils::fs` needs no platform branch. See
-  [data-persistence.md](./data-persistence.md).
+- [Check](./data-persistence.md#path-safety) a path from a window, and hand it back as you
+  got it.
+- Do not split a path from Rust at `/`. On Windows it has `\`.
 
-## Other Platform Seams
+## Other differences
 
-| Area                   | Difference                                                           | Where                                        |
-| ---------------------- | -------------------------------------------------------------------- | -------------------------------------------- |
-| Capture devices        | `avfoundation` / `dshow` / `/dev/video*`                             | `commands/live/devices.rs`, `live/ffmpeg.rs` |
-| Hardware encoders      | Probed per platform, with a software fallback                        | `commands/ffmpeg_encoder.rs`                 |
-| Inference backend      | Execution provider chosen per platform                               | `inference/backend.rs`                       |
-| NSPanel plugin         | macOS only                                                           | `lib.rs`                                     |
-| Fullscreen accelerator | `Cmd+Ctrl+F` on macOS, `F11` elsewhere                               | `src/lib/menu.ts`                            |
-| Windows test binaries  | Need the comctl32 v6 manifest, supplied through a `.drectve` section | `lib.rs`                                     |
+| What               | Difference                                                        | Where                                        |
+| ------------------ | ----------------------------------------------------------------- | -------------------------------------------- |
+| Cameras            | `avfoundation`, `dshow`, `/dev/video*`                            | `commands/live/devices.rs`, `live/ffmpeg.rs` |
+| Video encoders     | [Tried in an order](./ffmpeg-runtime.md#encoders) for each system | `commands/ffmpeg_encoder.rs`                 |
+| Running the models | Hardware chosen for each system                                   | `inference/backend.rs`                       |
+| Canvas filters     | `ctx.filter` does nothing in the macOS webview, without an error  | Do not use it                                |
+| Full screen        | `Cmd+Ctrl+F` on macOS, `F11` elsewhere                            | `src/lib/menu.ts`                            |
+| Tests on Windows   | Need the manifest that `lib.rs` adds to the program               | `lib.rs`                                     |
 
 ## Building
 
 ```bash
-npm run tauri:dev               # current platform, unoptimized Rust
-npm run tauri dev -- --release  # when inference speed matters
+npm run tauri:dev               # Rust without optimization
+npm run tauri dev -- --release  # when the models should run at full speed
 npm run tauri:build
 ```
 
-Builds are not cross-compiled; CI builds each platform on its own runner
-(`.github/workflows/release.yml`):
-
-| Platform | Runner           | Bundles                |
-| -------- | ---------------- | ---------------------- |
-| macOS    | `macos-15`       | `aarch64-apple-darwin` |
-| Windows  | `windows-latest` | `msi`, `nsis`          |
-| Linux    | `ubuntu-24.04`   | `appimage`             |
-
-Linux builds need the WebKitGTK toolchain:
+Each system is built on its own runner, see [releases.md](./releases.md). Linux needs these
+packages:
 
 ```bash
 sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
 ```
-
-## Files Reference
-
-| File                                                | Purpose                                      |
-| --------------------------------------------------- | -------------------------------------------- |
-| `src/hooks/use-platform.ts`                         | Platform detection                           |
-| `src/components/layout/AppHeader.tsx`               | Title bar on every platform                  |
-| `src/components/titlebar/WindowsWindowControls.tsx` | Windows minimize / maximize / close          |
-| `src-tauri/src/lib.rs`                              | Window creation, decorations, close and exit |
-| `src-tauri/src/utils/process.rs`                    | Console hiding, child lifetime               |
-| `src-tauri/src/utils/disk.rs`                       | Free-space check                             |
-| `src-tauri/tauri.conf.json`                         | The one window configuration                 |

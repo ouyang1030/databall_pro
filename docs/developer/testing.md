@@ -1,207 +1,55 @@
 # Testing
 
-Testing patterns for Rust and TypeScript, with focus on Tauri-specific mocking.
-
-## Running Tests
-
 ```bash
-npm run check:all      # All tests and checks
-npm run test           # TypeScript tests (watch mode)
-npm run test:run       # TypeScript tests (single run)
-npm run rust:test      # Rust tests
+npm run test:all       # Vitest and cargo test
+npm run test           # Vitest in watch mode
+npm run test:run       # Vitest once
+npm run rust:test      # cargo test
 ```
 
-## TypeScript Testing
+`npm run check:all` runs the [static checks](./static-analysis.md), not the tests. Read
+the exit code, not only the summary: Vitest can report that every test passed and still
+fail, because an error was thrown outside of a test.
 
-Uses **Vitest** + **@testing-library/react**. Configuration in `vitest.config.ts`.
+Test what the code does for the user, not how it is built.
 
-### Test File Location
+## TypeScript
 
-Place tests next to the code they test:
-
-```
-src/components/ui/Button.tsx
-src/components/ui/Button.test.tsx
-```
-
-### Mocking Tauri APIs (Critical)
-
-Tauri commands must be mocked since tests run outside the Tauri environment. Mocks are configured in `src/test/setup.ts`:
-
-```typescript
-// src/test/setup.ts
-import { vi } from 'vitest'
-
-// Mock Tauri event APIs
-vi.mock('@tauri-apps/api/event', () => ({
-  listen: vi.fn().mockResolvedValue(() => {}),
-}))
-
-vi.mock('@tauri-apps/plugin-updater', () => ({
-  check: vi.fn().mockResolvedValue(null),
-}))
-
-// Mock typed Tauri bindings (tauri-specta generated)
-vi.mock('@/lib/tauri-bindings', () => ({
-  commands: {
-    greet: vi.fn().mockResolvedValue('Hello, test!'),
-    loadPreferences: vi
-      .fn()
-      .mockResolvedValue({ status: 'ok', data: { theme: 'system' } }),
-    savePreferences: vi.fn().mockResolvedValue({ status: 'ok', data: null }),
-    sendNativeNotification: vi
-      .fn()
-      .mockResolvedValue({ status: 'ok', data: null }),
-  },
-}))
-```
-
-### Testing with Mocked Commands
+A test sits beside its file, as `<name>.test.ts(x)`. For components, import from
+`@/test/test-utils`: its `render` adds the query client, the translations and a theme.
 
 ```typescript
 import { vi } from 'vitest'
+import { render, screen } from '@/test/test-utils'
 import { commands } from '@/lib/tauri-bindings'
 
-const mockCommands = vi.mocked(commands)
-
-test('loads preferences', async () => {
-  mockCommands.loadPreferences.mockResolvedValue({
+test('says when a project has no annotations', async () => {
+  vi.mocked(commands.getProjectAnnotations).mockResolvedValue({
     status: 'ok',
-    data: { theme: 'dark' },
+    data: [],
   })
-
-  // Test code that calls loadPreferences
+  render(<MyPanel />)
+  expect(await screen.findByText('No annotations yet')).toBeInTheDocument()
 })
 ```
 
-### Test Wrapper for Providers
+- **Commands.** `src/test/setup.ts` replaces `@/lib/tauri-bindings`, so nothing reaches
+  Tauri. A command that is not listed there is `undefined`; add new ones with a harmless
+  answer.
+- **Sample data.** `src/test/mocks.ts` has a project, an annotation and provider data.
+- **Stores.** Set the state with `useProjectStore.setState({ … })` in `beforeEach`, call
+  actions through `getState()`, and check the state afterwards. Stores keep their state
+  between the tests of a file.
 
-Components using TanStack Query need a provider wrapper:
+## Rust
 
-```typescript
-// src/test/utils.ts
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { ReactNode } from 'react'
+Unit tests sit in the module, integration tests in `src-tauri/tests/`. Use `tempfile` for
+files and databases. The FFmpeg tests need an FFmpeg, and use the one in
+`DATABALLPRO_FFMPEG` if it is set.
 
-export function createTestQueryClient() {
-  return new QueryClient({
-    defaultOptions: {
-      queries: { retry: false },
-      mutations: { retry: false },
-    },
-  })
-}
+Tests marked `#[ignore]` need something that is not in the repository: licensed match
+data, the model weights or a video. The reason in the attribute says what. Run one with
 
-export function TestProviders({ children }: { children: ReactNode }) {
-  const queryClient = createTestQueryClient()
-  return (
-    <QueryClientProvider client={queryClient}>
-      {children}
-    </QueryClientProvider>
-  )
-}
+```bash
+cd src-tauri && cargo test --release <name> -- --ignored --nocapture
 ```
-
-Usage:
-
-```typescript
-import { render } from '@testing-library/react'
-import { TestProviders } from '@/test/utils'
-
-test('component with query', () => {
-  render(
-    <TestProviders>
-      <MyComponent />
-    </TestProviders>
-  )
-})
-```
-
-### Testing Zustand Stores
-
-```typescript
-import { renderHook, act } from '@testing-library/react'
-import { useUIStore } from '@/shared/stores/uiStore'
-
-test('toggles sidebar visibility', () => {
-  const { result } = renderHook(() => useUIStore())
-
-  expect(result.current.pitchPanelCollapsed).toBe(false)
-
-  act(() => {
-    result.current.setPitchPanelCollapsed(true)
-  })
-
-  expect(result.current.pitchPanelCollapsed).toBe(true)
-})
-```
-
-## Rust Testing
-
-### Unit Tests
-
-```rust
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_preferences_default() {
-        let prefs = AppPreferences::default();
-        assert_eq!(prefs.theme, "system");
-    }
-}
-```
-
-### Async Tests
-
-```rust
-#[tokio::test]
-async fn test_async_operation() {
-    let result = some_async_fn().await;
-    assert!(result.is_ok());
-}
-```
-
-### File Operation Tests
-
-Use `tempfile` for tests that need file system access:
-
-```rust
-use tempfile::TempDir;
-
-#[test]
-fn test_file_operations() {
-    let temp_dir = TempDir::new().unwrap();
-    let file_path = temp_dir.path().join("test.json");
-
-    // Test write
-    std::fs::write(&file_path, "{}").unwrap();
-
-    // Test read
-    let content = std::fs::read_to_string(&file_path).unwrap();
-    assert_eq!(content, "{}");
-}
-```
-
-## Adding New Command Mocks
-
-When adding new Tauri commands, update `src/test/setup.ts`:
-
-```typescript
-vi.mock('@/lib/tauri-bindings', () => ({
-  commands: {
-    // ... existing mocks
-    myNewCommand: vi.fn().mockResolvedValue({ status: 'ok', data: null }),
-  },
-}))
-```
-
-## Best Practices
-
-| Do                                    | Don't                         |
-| ------------------------------------- | ----------------------------- |
-| Mock Tauri commands in setup.ts       | Call real Tauri APIs in tests |
-| Use `vi.mocked()` for type-safe mocks | Use untyped mock assertions   |
-| Test user-visible behavior            | Test implementation details   |
-| Use `tempfile` for Rust file tests    | Write to real file system     |

@@ -1,227 +1,71 @@
 # Rust Architecture
 
-> _Last reviewed: 2026-09-21. Refresh this header whenever you re-audit
-> the module tree below against `src-tauri/src/`._
+How the Tauri backend in `src-tauri/src/` is organised.
 
-Module organization and patterns for the Tauri backend.
+## Modules
 
-## Module Structure
+| Path                 | Contents                                                                                                 |
+| -------------------- | -------------------------------------------------------------------------------------------------------- |
+| `main.rs`, `lib.rs`  | Entry point; plugins, managed state, startup and shutdown                                                |
+| `bindings.rs`        | Registers every command for tauri-specta                                                                 |
+| `commands/`          | Commands, one file per area. `mod.rs` lists them                                                         |
+| `models/`            | Types that reach the frontend, by area                                                                   |
+| `types.rs`           | `AppPreferences` and its validation                                                                      |
+| `error/`             | `AppError` and `AppResult`                                                                               |
+| `db/`                | `SqliteDb` and `DuckDb`, with the queries and migrations                                                 |
+| `parsers/`           | Provider files (`provider/`), CSV, FIFA timelines                                                        |
+| `sync/`              | Finds the tracking frame at which each provider event's player touched the ball                          |
+| `inference/`         | AI in the app's own process: detection, tracking, field calibration                                      |
+| `sidecar/`           | Job slot, cancellation and one message channel per AI job. The name dates from an earlier Python process |
+| `provider_export.rs` | The provider's part of the data export                                                                   |
+| `http.rs`            | What the two local HTTP servers share                                                                    |
+| `utils/`             | Atomic writes, path checks, child processes, free disk space, redaction, scratch folders                 |
 
-```
-src-tauri/src/
-├── main.rs              # Entry point (just calls lib::run())
-├── lib.rs               # App setup, plugins, startup logic
-├── bindings.rs          # tauri-specta command registration
-├── types.rs             # Shared types, constants, validation
-├── error/               # AppError + AppResult
-├── http.rs              # Shared local-HTTP serving (both local servers)
-├── parsers/             # CSV / JSON tracking-data importers
-├── models/              # Domain types (TrackingFrame, GapInterval, ...)
-├── sidecar/             # AI sidecar process manager + IPC protocol
-│   ├── mod.rs
-│   ├── ipc.rs
-│   ├── protocol.rs
-│   └── queue.rs
-├── commands/            # Command handlers by domain
-│   ├── mod.rs
-│   ├── ai_tracking.rs
-│   ├── annotation.rs
-│   ├── blocking.rs      # async-runtime → blocking-pool handoff
-│   ├── burn_in.rs
-│   ├── code_window.rs
-│   ├── export.rs
-│   ├── field_calibration.rs / # geometry/ submodule
-│   ├── gaps.rs
-│   ├── live.rs / # pid/hls_server/devices/ffmpeg submodules
-│   ├── notifications.rs
-│   ├── preferences.rs
-│   ├── project.rs
-│   ├── scope.rs         # runtime asset/fs scope grants
-│   ├── tracking.rs
-│   ├── vfx.rs
-│   └── video.rs
-├── db/                  # DuckDB (analytics) + SQLite (metadata)
-│   ├── duckdb.rs        # core + connect / schema / inserts
-│   ├── frames.rs        # extension impl — single-frame + bulk reads
-│   ├── gaps.rs          # extension impl — gap persistence
-│   ├── metrics.rs       # extension impl — physical-metric queries
-│   ├── tracking.rs      # extension impl — AI tracking persistence
-│   └── sqlite.rs
-└── utils/               # Shared helpers; platform `#[cfg]` stays inside them
-    ├── disk.rs          # free-space check (statvfs / GetDiskFreeSpaceExW)
-    ├── fs.rs            # atomic write / copy / replace
-    ├── path.rs          # validate_path, validate_parent_path, resolve_within
-    ├── process.rs       # hide_console, tie_to_host, tie_child_to_host
-    └── redact.rs        # credential redaction for logs
-```
+A large command file such as `live.rs` or `field_calibration.rs` keeps its parts in
+a folder of the same name. `db/` spreads `impl DuckDb` over several files, which all
+reach the connection through `with_conn` and `with_conn_mut`.
+
+To add a command, see [tauri-commands.md](./tauri-commands.md); for errors,
+[error-handling.md](./error-handling.md); for differences between systems,
+[cross-platform.md](./cross-platform.md).
 
 ### The two local HTTP servers
 
-The app runs two loopback servers: `commands::video`'s media server, which
-streams project videos to the webview, and `commands::live::hls_server`, which
-serves the live-capture preview. They were written separately and drifted —
-same request parsing, same token check, same Range logic, but only one of them
-confined the served path correctly, and the other's guard
-(`dir.join(p).starts_with(dir)`) was lexical and therefore no guard at all.
+`commands::video` streams project videos to the webview, and
+`commands::live::hls_server` serves the preview of a live capture. `http.rs` holds
+what they share: request parsing, token check, CORS, content types, Range replies
+and the accept loop. Each server keeps only its routes and its rule for paths:
+`validate_path` for the videos the user chose, `resolve_within` for the preview's
+folder. **A third server extends `http.rs`. Do not copy a handler**: two copies once
+drifted apart, and one of them no longer confined its paths.
 
-Everything shared now lives in `src/http.rs`: request parsing (which reads
-until the head is complete rather than trusting one `read()`), the token
-check, CORS, content-type lookup, Range replies and the accept loop. Each
-server keeps only its own routing and path policy — `validate_path` for the
-media server's absolute, user-chosen files, `resolve_within` for the HLS
-server's confinement to a serving directory. **A third local server should
-extend `http.rs`, not copy either handler.**
+## Project database sessions
 
-Large command files (`live.rs`, `field_calibration.rs`) have been split
-into sibling submodules under directories of the same name — see Rust
-2021's `foo.rs` + `foo/bar.rs` co-existence rule. The `db/` directory
-routes sibling `impl DuckDb` blocks through `with_conn` / `with_conn_mut`.
-The connection fields are visible only to the parent `db` module so its
-project-session publisher can replace the SQLite and DuckDB pair atomically.
+Opening or creating a project prepares both connections, runs every migration and
+reads the metadata before anything is published. `db::commit_project_session` then
+replaces both connections together. If something fails, or another project was opened
+meanwhile, the active session stays usable. Never delete a WAL file to recover from
+an open error.
 
-### Project database sessions
+Provider imports, AI tracking and field calibration hold a `DuckDbWriteLease` for the
+`project-tracking.duckdb` they started with. While one exists, another project cannot
+be opened, and a job cannot write to the wrong project.
 
-Project open and creation prepare candidate SQLite and DuckDB connections,
-run every schema migration, and read project metadata before publishing either
-connection. `db::commit_project_session` then holds both connection locks and
-replaces the pair together. A failed candidate or a stale concurrent open
-therefore leaves the active session usable.
+### AI jobs
 
-Long-running provider imports, AI tracking jobs, and per-frame field calibration
-jobs acquire a `DuckDbWriteLease` for the exact `project-tracking.duckdb` path
-they started against. A project switch is rejected while such a lease exists,
-and queued AI jobs carry the expected database path so they cannot resume against a later
-project connection. Field calibration also verifies the matching SQLite path,
-reserves one active job per project/video, and holds the reservation until its
-persistence consumer finishes. Re-entering that video's Auto map returns the
-active job ID so its progress and cancellation controls can reconnect. The
-first field-track batch deletes the old automatic track and inserts the
-replacement inside one SQLite transaction; failed preparation or insertion
-leaves the prior track intact. Connection failures preserve the current
-connection and all DuckDB recovery files;
-application code must never delete a WAL to recover from an open error.
+| Job                              | At a time                 | A second start                                       |
+| -------------------------------- | ------------------------- | ---------------------------------------------------- |
+| AI tracking                      | One in the app            | Is refused, not queued                               |
+| Field calibration (**Auto map**) | One per project and video | Returns the running job, so its progress shows again |
 
-Native inference jobs use one bounded `tokio::sync::mpsc` channel per job. The
-runner calls `blocking_send`, and a blocking-pool consumer performs ordered
-database writes, so a slow database applies backpressure without dropping frame
-batches or terminal messages. Persistence errors cancel the runner, drain it to
-its terminal acknowledgement, release the queue slot, and emit exactly one job
-error. Never route correctness-critical job messages through a shared broadcast
-channel: lagged broadcast receivers are allowed to lose messages.
+Each job has its own bounded `mpsc` channel. The runner uses `blocking_send`, so a
+slow database slows the job down instead of losing frames. If a write fails, the job
+is cancelled and sends exactly one error. Do not send job messages over a broadcast
+channel: a slow receiver loses messages there.
 
-## Adding New Commands
-
-### 1. Create or update a command module
-
-```rust
-// src-tauri/src/commands/my_feature.rs
-use tauri::AppHandle;
-
-/// Brief description of what this command does.
-#[tauri::command]
-#[specta::specta]
-pub fn my_command(app: AppHandle, input: String) -> Result<String, String> {
-    // Implementation
-    Ok(format!("Processed: {input}"))
-}
-```
-
-### 2. Export from commands/mod.rs
-
-```rust
-pub mod my_feature;
-```
-
-### 3. Register in bindings.rs
-
-```rust
-pub fn generate_bindings() -> Builder<tauri::Wry> {
-    use crate::commands::{my_feature, /* ... */};
-
-    Builder::<tauri::Wry>::new().commands(collect_commands![
-        my_feature::my_command,
-        // ... other commands
-    ])
-}
-```
-
-### 4. Regenerate TypeScript bindings
-
-```bash
-npm run rust:bindings
-```
-
-## Type Patterns
-
-### Shared Types (types.rs)
-
-Types shared between commands go in `types.rs`:
-
-```rust
-use serde::{Deserialize, Serialize};
-use specta::Type;
-
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
-pub struct MyData {
-    pub field: String,
-}
-```
-
-**Note:** `#[derive(Type)]` from specta is required for TypeScript generation.
-
-### Error Types
-
-Use typed enums for errors the frontend needs to handle:
-
-```rust
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
-#[serde(tag = "type")]
-pub enum MyError {
-    NotFound,
-    ValidationError { message: String },
-    IoError { message: String },
-}
-```
-
-The `#[serde(tag = "type")]` makes errors easy to match in TypeScript:
-
-```typescript
-if (error.type === 'ValidationError') {
-  console.log(error.message)
-}
-```
-
-### Validation Functions
-
-Keep validation in `types.rs` for reuse:
-
-```rust
-pub fn validate_input(input: &str) -> Result<(), String> {
-    if input.is_empty() {
-        return Err("Input cannot be empty".to_string());
-    }
-    Ok(())
-}
-```
-
-## Platform-Specific Code
-
-Use conditional compilation for platform-specific behavior:
-
-```rust
-#[cfg(target_os = "macos")]
-fn macos_specific() { /* ... */ }
-
-#[cfg(desktop)]
-fn desktop_only() { /* ... */ }
-
-#[cfg(not(target_os = "linux"))]
-fn non_linux() { /* ... */ }
-```
-
-There is no `utils/platform.rs`. A platform difference belongs inside the
-shared helper that hides it (`utils/process.rs`, `utils/disk.rs`), so call
-sites stay unconditional. See [cross-platform.md](./cross-platform.md).
+A new calibration replaces the old automatic track batch by batch, each batch in one
+transaction and only for the time it covers. After a cancelled or failed pass, the
+earlier track is still there from that point on.
 
 ## Per-Frame Inference Pipelines
 
@@ -355,41 +199,15 @@ needs a guard of its own. What the refine cannot see (a raw keypoint pose that
 skipped refinement altogether) is held to the same floor explicitly, with
 `chamfer::shows_pitch`.
 
-## Plugin Registration (lib.rs)
-
-Plugins are registered in `lib.rs` during app setup:
-
-```rust
-// Desktop-only plugins
-#[cfg(desktop)]
-{
-    app_builder = app_builder.plugin(tauri_plugin_window_state::Builder::new().build());
-}
-
-// All platforms
-app_builder = app_builder
-    .plugin(tauri_plugin_fs::init())
-    .plugin(tauri_plugin_dialog::init())
-```
-
-**Order matters:** Single-instance plugin must be registered first.
-
 ## Conventions
 
-| Pattern           | Example                                                       |
-| ----------------- | ------------------------------------------------------------- |
-| Command naming    | `snake_case` (`load_preferences`, not `loadPreferences`)      |
-| Error returns     | `Result<T, String>` for simple errors, typed enum for complex |
-| Logging           | Use `log::info!`, `log::debug!`, etc.                         |
-| String formatting | `format!("{variable}")` not `format!("{}", variable)`         |
-| App handle        | Pass `AppHandle` not `Window` when possible                   |
-
-## Expanding This Architecture
-
-When adding new features:
-
-1. **New command domain?** Create new file in `commands/`
-2. **New shared types?** Add to `types.rs`
-3. **Platform-specific behaviour?** Put the `#[cfg]` inside a helper in `utils/`
-4. **Writing a file?** Use `utils/fs.rs` — see [data-persistence.md](./data-persistence.md)
-5. **New plugin?** Register in `lib.rs` setup
+| Topic             | Rule                                                                  |
+| ----------------- | --------------------------------------------------------------------- |
+| Command names     | `snake_case`                                                          |
+| Errors            | `AppResult<T>`                                                        |
+| Logging           | `log::info!`, `log::debug!` and so on; see [logging.md](./logging.md) |
+| Formatting        | `format!("{variable}")`, not `format!("{}", variable)`                |
+| App handle        | `AppHandle` rather than `Window`, unless the window matters           |
+| Writing a file    | `utils/fs.rs`; see [data-persistence.md](./data-persistence.md)       |
+| Platform `#[cfg]` | Inside a helper in `utils/`, so that callers stay the same everywhere |
+| Plugins           | Registered in `lib.rs`; see [tauri-plugins.md](./tauri-plugins.md)    |

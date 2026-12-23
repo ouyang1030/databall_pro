@@ -1,96 +1,57 @@
-# External APIs and Network Access
+# Network Access
 
-Databallpro is a local-first desktop app. It has no backend of its own, no user
-accounts and no API tokens. This doc lists the few places it touches the
-network and the rules that keep them safe.
+Databallpro has no server, no accounts and no API keys. These parts use the network:
 
-## What Talks to the Network
+| What                  | Who sends the request  | For                                                                    |
+| --------------------- | ---------------------- | ---------------------------------------------------------------------- |
+| Live capture          | FFmpeg, `yt-dlp`       | A stream the user entered                                              |
+| Proxy for HLS streams | Rust (`reqwest`)       | The playlist and parts of a remote HLS stream, for capture and preview |
+| Web Player            | A window of the app    | Opens the page the user entered and finds its stream                   |
+| Updates               | `tauri-plugin-updater` | `latest.json` in the public releases repository                        |
+| Links                 | The user's browser     | Help centre and issues (`src/lib/help-urls.ts`)                        |
 
-| Path                         | Who makes the request      | Purpose                                                 |
-| ---------------------------- | -------------------------- | ------------------------------------------------------- |
-| Live capture, network source | FFmpeg, `yt-dlp`           | Read an HLS / stream URL the user supplied              |
-| Live preview proxy           | Rust (`reqwest::blocking`) | Relay a remote playlist and its segments to the webview |
-| Updater                      | `tauri-plugin-updater`     | `latest.json` from the public releases repository       |
-| Opener                       | The user's browser         | Help center and issue links (`src/lib/help-urls.ts`)    |
+The app's own windows send nothing. The content security policy in
+`src-tauri/tauri.conf.json` limits them to the app, its files and `http://127.0.0.1:*`. Do
+not widen it for a `fetch`; add a [command](./tauri-commands.md) and let Rust send the
+request.
 
-The webview itself makes **no** outbound requests. The CSP in
-`src-tauri/tauri.conf.json` limits `connect-src` and `media-src` to the app,
-the asset protocol and `http://127.0.0.1:*`.
+## Local servers
 
-```typescript
-// ❌ BAD: blocked by the CSP, and bypasses every check below
-const res = await fetch('https://example.com/data.json')
+Video and live preview reach the windows over HTTP on `127.0.0.1`, from
+`commands/video.rs` and `commands/live/hls_server.rs`. Both need a token and share
+`src-tauri/src/http.rs`. Extend that file instead of writing a third server.
 
-// ✅ GOOD: a typed command; Rust makes the request
-const result = await commands.myCommand(args)
-```
+## The HLS proxy
 
-Do not widen the CSP to make a `fetch` work. Add a command.
+FFmpeg reads a remote HLS playlist through a proxy in the app, because the stream often needs
+the headers of the page it was found on. The proxy sends those headers; FFmpeg gets only the
+`User-Agent` and the origin of the `Referer`. Why is in
+[ffmpeg-runtime.md](./ffmpeg-runtime.md#who-may-hold-the-users-session).
 
-## The Two Loopback Servers
+`ProxyParams::new` builds the client, one for each capture, with these rules:
 
-Video and live preview reach the webview over HTTP on `127.0.0.1`, served by
-the app itself: the media server in `commands/video.rs` and the HLS server in
-`commands/live/hls_server.rs`. Both are token-gated and share
-`src-tauri/src/http.rs` for request parsing, the token check, CORS, Range
-replies and the accept loop. A third local server extends `http.rs`; it does
-not copy a handler. See [rust-architecture.md](./rust-architecture.md).
+| Rule                                               | Reason                                                        |
+| -------------------------------------------------- | ------------------------------------------------------------- |
+| Fetch only from the origin of the stream           | The proxy must not read any address it is given               |
+| Follow redirects only on that origin               | A playlist could point to a service inside the user's network |
+| Answer other redirects with an error               | Passing them on would send the player there instead           |
+| End a request when nothing arrives, not by its age | A slow download is fine, a stalled one is not                 |
+| `Connection: close`                                | Playback stalls otherwise                                     |
 
-## The HLS Proxy
+A new request from Rust needs the same: a timeout, and a rule for redirects that you chose.
 
-A remote playlist is proxied rather than handed to the webview, because the CSP
-forbids the direct request and the upstream usually needs headers the page
-carried. `ProxyParams::new` builds **one** `reqwest` client per capture
-session; the confinement rules live in that constructor, so a client cannot be
-built without them.
+YouTube ties the addresses of a live stream to the player that asked for them. Those streams
+are resolved with `yt-dlp` and go to FFmpeg without the proxy (`commands/live/source.rs`).
 
-| Rule                                               | Why                                                                                                                            |
-| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| Fetch only from the session's origin               | The proxy must not become a way to read arbitrary URLs                                                                         |
-| Custom redirect policy: same-origin hops only      | `reqwest` follows ten redirects by default; an on-origin playlist could 302 to `169.254.169.254` or a localhost service (SSRF) |
-| A refused redirect is answered as an error         | Relaying the 3xx would send the webview off-origin instead                                                                     |
-| Idle budget measured in progress, not elapsed time | A slow but live segment download must not be cut; a stalled one must                                                           |
-| `Connection: close` on proxied replies             | Keep-alive against the single-purpose server stalls playback                                                                   |
+## What the user pastes
 
-If you add an outbound request in Rust, reuse this client's shape: an explicit
-timeout, and a redirect policy you chose rather than the default.
+- **Addresses can contain passwords** (`rtsp://user:pass@host`, signed links). Pass them
+  through `utils::redact` before you log them. See
+  [logging.md](./logging.md#what-must-not-be-in-the-log).
+- **Headers from a page are untrusted.** One with a line break is dropped, because it could add lines to FFmpeg's request (`commands/live/ffmpeg.rs`).
 
-### Sources that bind URLs to a session
+## If the app ever needs a web service
 
-Some providers (YouTube live) issue manifest URLs that 403 on every segment
-when replayed from another client. Those are resolved with `yt-dlp -g` and fed
-straight to FFmpeg, bypassing the proxy. See `commands/live/source.rs`.
-
-## Credentials and Logs
-
-There is no token store because there is nothing to store. What does need care
-is what the user pastes:
-
-- **Stream URLs can embed credentials** (`rtsp://user:pass@host`, signed query
-  strings). Anything logged goes through `src-tauri/src/utils/redact.rs` —
-  `command_for_log` for a whole FFmpeg command line, `redact_url_for_log` and
-  `redact_urls_in_text` for strings. Logs are written to disk.
-- **Request headers captured from a page are untrusted.** Any key or value
-  containing CR or LF is dropped before it becomes a `-headers` /
-  `-user_agent` argument (`commands/live/ffmpeg.rs`); a smuggled `\r\n` would
-  otherwise inject request lines into FFmpeg's GET.
-
-```rust
-// ❌ BAD: the URL, credentials included, lands in the log file
-log::info!("starting capture from {url}");
-
-// ✅ GOOD
-log::info!("starting capture from {}", redact_url_for_log(&url));
-```
-
-## Adding a Real External API
-
-Nothing in the app needs one today. If that changes:
-
-- Make the request in Rust, behind a typed command. Never from the webview.
-- Run blocking work through `commands/blocking.rs`.
-- Give the client a timeout and an explicit redirect policy.
-- Keep the result in the Zustand store that owns the feature. TanStack Query is
-  reserved for preferences — see [state-management.md](./state-management.md).
-- A secret belongs in the OS keychain, not in `preferences.json` or a project
-  directory. Projects are copied between machines.
+Send the request from Rust, in a command that uses `commands::blocking`. Keep the result in
+the store of the feature. A key belongs in the system's keychain, not in `preferences.json`
+or a project, which people copy.

@@ -21,7 +21,7 @@ note: |
   ending in `Store`) so adding a new Zustand store doesn't silently bypass
   this lint.
 
-  See: docs/developer/architecture-guide.md (Performance Patterns)
+  See: docs/developer/state-management.md (Read a store)
 
   PAIRED RULE. ast-grep binds one rule to one `language`, and `TypeScript`
   only ever parses `.ts` while `Tsx` only ever parses `.tsx` — a `files:`

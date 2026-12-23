@@ -1,4 +1,4 @@
-# Provider Bundles
+# Provider Data
 
 How the three native provider formats — Opta F24/F7 + TRACAB, Match XML +
 TGV and FIFA EFI — are recognised, normalized, synchronized and exported, side
@@ -6,9 +6,13 @@ by side.
 
 Storage, the import dialog and Pitch behaviour are in
 [tracking-data.md](./tracking-data.md); file layout, the conversion contract
-and Fused Data are in [export-system.md](./export-system.md). A single
-canonical CSV is a third bundle kind that shares staging and activation but has
-no adapter of its own; it is not covered here.
+and Fused Data are in [export-system.md](./export-system.md). A canonical CSV
+shares staging and activation but has no adapter of its own; it is not covered
+here.
+
+The code calls the set of files a provider delivers for one match a _bundle_
+(`ProviderBundleKind`, `detect_provider_bundle`). The interface and these docs
+say provider data.
 
 ## At a Glance
 
@@ -40,23 +44,23 @@ stage reads; the order, cancellation points and atomic activation are shared.
 | `events`         | every source event is kept in `provider_raw_events`; mapped ones also become `provider_events` rows                                                                                                                                                                                                        |
 | `tracking`       | frames are streamed in batches of 10,000: gaps filled, coordinates centred, direction normalized                                                                                                                                                                                                           |
 | _(quality)_      | `compute_and_store_provider_quality`; the hard gate may withhold synchronization, never the tracking                                                                                                                                                                                                       |
-| `synchronize`    | the method for the bundle kind (see [Synchronization](#synchronization))                                                                                                                                                                                                                                   |
+| `synchronize`    | the method for the format (see [Synchronization](#synchronization))                                                                                                                                                                                                                                        |
 | `convert`        | `tracking_data.csv`, `event_data.csv` and the manifest under `provider-data/<dataset_id>/exports/`                                                                                                                                                                                                         |
 | `validate`       | the staged dataset is checked; the cancellation window closes                                                                                                                                                                                                                                              |
 | `activate`       | the previous dataset is superseded in one transaction; diagnostics are stored in `provider_datasets.diagnostics_json`                                                                                                                                                                                      |
 | `publish`        | the three files are linked or copied into the project root; superseded `exports/`, duplicate `sources.zip` copies, empty folders, and abandoned `staging` rows/directories are then cleaned up                                                                                                             |
 
-## Recognising a Bundle
+## Recognising the Files
 
 A directory is expanded to its files, hidden ones skipped; a lone `.csv` is a
 canonical CSV. Otherwise Match XML + TGV is tried first, then the four-file F24
-set, then the three FIFA files. When the selection as given is no bundle, the
+set, then the three FIFA files. When the selection as given is none of these, the
 files of each selected folder's immediate subfolders join it and only the FIFA
 files are looked for again: a FIFA delivery keeps its three files in separate
 subfolders, beside a video and other material. The formats picked by file name
 are never taken from subfolders — in a folder of match folders they would take
-each file from whichever match sorts first. A selection that was a bundle on
-its own stays exactly that bundle.
+each file from whichever match sorts first. A selection that was complete on its
+own stays exactly as it was.
 
 | File            | Recognised by                                                                                                  |
 | --------------- | -------------------------------------------------------------------------------------------------------------- |
@@ -69,7 +73,7 @@ its own stays exactly that bundle.
 | FIFA events     | content: a `.json` file whose first line is an object with `match_run_time_in_ms`, `event_type` and `category` |
 | FIFA metadata   | content: a `.json` object of at most 8 MB with `match_id`, `home_team_players` and `away_team_players`         |
 | FIFA tracking   | a `.zip` that holds `.enriched` documents                                                                      |
-| FIFA timeline   | content: a `.json` object of at most 8 MB whose `rows` each hold `clips`; listed, never bundled                |
+| FIFA timeline   | content: a `.json` object of at most 8 MB whose `rows` each hold `clips`; listed, not imported as data         |
 
 The Match XML probe reads only `.xml` files: it reads a whole file once its
 first 4 KB look like UTF-16, and a delivery's match video can look like that.
@@ -80,7 +84,7 @@ TGV file the provider named
 until `tgv` is in its name. This is a known limit the project owner chose to
 keep; do not describe detection as content-based.
 
-A bundle is rejected, with nothing written, when:
+The files are rejected, with nothing written, when:
 
 - the F24 match id disagrees with the TRACAB metadata or with F7;
 - the Match XML `IdMatch` disagrees with the number of six or more digits in the
@@ -279,8 +283,8 @@ the detection lists each timeline in `ProviderBundlePreflight.timelines`: its
 path, size, rows, clips, attributes, team codes with the side each one takes,
 and how many annotations each kind of row of each team would become. A
 timeline is not part of the dataset: it is not in `files`, not archived and not
-hashed, so it changes neither the manifest nor the reuse of an archive. Only a
-FIFA bundle lists timelines.
+hashed, so it changes neither the manifest nor the reuse of an archive. Only
+FIFA data lists timelines.
 
 The import dialog shows `FifaTimelineSelection` when there are any: the
 timeline (the one with the most attributes; none while the project's video
@@ -295,7 +299,7 @@ annotations through `replace_annotations`, one transaction each way.
 functions; `commands/fifa_timeline.rs` reads the inputs and writes.
 
 - **Sides.** Each team code is home or away. The detection decides it from
-  the bundle's metadata (`with_sides`, `code_sides`): the side of the team
+  the delivery's metadata (`with_sides`, `code_sides`): the side of the team
   most of the code's player rows match by shirt number and a name word, else
   that of a team whose id or name is the code. The dialog shows each code's
   side by the team's name, and the user can change it; two codes cannot take
@@ -353,7 +357,7 @@ functions; `commands/fifa_timeline.rs` reads the inputs and writes.
      video is left out and counted; a range is cut at the video's ends.
 
   The annotations do not follow a later change of the synchronization:
-  importing the bundle again places them anew. Saving a changed
+  importing the files again places them anew. Saving a changed
   synchronization in a project with `FIFA` annotations says so
   (`sync.fifaReminder`, from `trackingStore.saveSyncParams`, which the Save,
   Reset and align buttons all go through).
@@ -369,7 +373,7 @@ functions; `commands/fifa_timeline.rs` reads the inputs and writes.
   team.
   See [Timeline hierarchy consumption](./code-window.md#timeline-hierarchy-consumption).
 - **Names.** The interface calls these annotations FIFA phases, FIFA events
-  and FIFA players, and the bundle's canonical events Event data
+  and FIFA players, and the provider's canonical events Event data
   (`analysis.stats.*`, `export.providerEvents`): the same action can appear in
   both, and nothing pairs them.
 
@@ -464,11 +468,11 @@ them rather than special-case the stages:
 ## Checking an Import Against Its Sources
 
 `import_a_local_bundle_into_a_kept_folder` (ignored test in
-`commands/provider_import.rs`) runs the real import on a bundle outside the
+`commands/provider_import.rs`) runs the real import on provider files outside the
 repository and keeps the project folder:
 
 ```bash
-DBP_IMPORT_BUNDLE=<bundle dir> DBP_IMPORT_PROJECT=<empty dir> \
+DBP_IMPORT_BUNDLE=<folder of the files> DBP_IMPORT_PROJECT=<empty dir> \
   cargo test --release --lib import_a_local_bundle_into_a_kept_folder -- --ignored --nocapture
 ```
 

@@ -1,182 +1,63 @@
 # Keyboard Shortcuts
 
-Centralized keyboard shortcut management using native DOM event listeners.
+The help centre [lists all keys](../../docs-site/src/content/docs/reference/keyboard-shortcuts.md).
+Shortcuts are plain `keydown` listeners, each in the part of the app that it belongs to:
 
-## Current Shortcuts
+| Keys                                            | Handled in                                                                  |
+| ----------------------------------------------- | --------------------------------------------------------------------------- |
+| `Cmd/Ctrl` + `,` `1` `2` `D`                    | `src/hooks/use-keyboard-shortcuts.ts`                                       |
+| `Cmd/Ctrl + K`                                  | `src/components/command-palette/CommandPalette.tsx`                         |
+| `CmdOrCtrl` + `N` `O` `W` `M` `,`, full screen  | The menu, `src/lib/menu.ts`                                                 |
+| `Space` `K` `J` `L` `←` `→`                     | `VideoPanel`                                                                |
+| Keys of Code Window buttons                     | `features/annotation/hooks/useAnnotationShortcuts.ts`                       |
+| `[` `]` `Delete`, undo and redo, `Enter`, `Esc` | `features/annotation/hooks/useAnnotationEditing.ts`                         |
+| All keys in the Code Window                     | `CodeWindowPanel`; the separate window passes the keys on to the main one   |
+| All keys in Telestration                        | `TelestrationPanel`                                                         |
+| `Ctrl + Alt + P`                                | `PerfHud`, see [performance-benchmarking.md](./performance-benchmarking.md) |
 
-| Shortcut               | Mac   | Windows/Linux | Action                                    |
-| ---------------------- | ----- | ------------- | ----------------------------------------- |
-| Open Preferences       | Cmd+, | Ctrl+,        | Opens settings dialog                     |
-| Command Palette        | Cmd+K | Ctrl+K        | Opens command search                      |
-| Toggle Pitch Panel     | Cmd+1 | Ctrl+1        | Collapse/expand the Pitch panel           |
-| Toggle Details Panel   | Cmd+2 | Ctrl+2        | Collapse/expand the Details panel         |
-| Toggle Window Maximize | Cmd+D | Ctrl+D        | Runs the `window-toggle-maximize` command |
-
-There is no left/right sidebar in this app. `WorkspaceLayout` is Video | Pitch
-on top, Timeline in the middle, Details at the bottom; Pitch and Details are the
-two panels marked `collapsible`, and Cmd+1/Cmd+2 drive those.
-
-## Architecture
-
-App-level shortcuts live in `src/hooks/use-keyboard-shortcuts.ts`, which
-`useMainWindowEventListeners` calls from `MainWindow`:
-
-```typescript
-export function useKeyboardShortcuts(commandContext: CommandContext) {
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey) {
-        if (e.key === ',') {
-          e.preventDefault()
-          commandContext.openPreferences()
-          return
-        }
-        if (e.key === '1') {
-          e.preventDefault()
-          useUIStore.getState().togglePitchPanel()
-          return
-        }
-      }
-    }
-
-    document.addEventListener('keydown', handleKeyDown)
-    return () => document.removeEventListener('keydown', handleKeyDown)
-  }, [commandContext])
-}
-```
-
-**Critical**: Use `getState()` to access store data in event handlers to avoid render cascades. See [State Management](./state-management.md#the-getstate-pattern).
-
-The panels themselves are imperative (`ImperativePanelHandle`), so the store
-holds the truth and `WorkspaceLayout` pushes it into react-resizable-panels;
-the panels' `onCollapse`/`onExpand` push back, so dragging one shut keeps the
-shortcut in step.
-
-**Feature shortcuts are separate.** Single-key playback keys (Space/K/J/L,
-arrows) live in `VideoPanel`, annotation keys in
-`features/annotation/hooks/useAnnotationShortcuts.ts`. Those handlers must bail
-on `e.metaKey || e.ctrlKey || e.altKey` — otherwise an app-level combo such as
-Cmd+K fires both the palette and the feature shortcut.
-
-Code Window edit mode owns layout shortcuts. While `isEditMode` is true,
-`useAnnotationEditing` skips annotation Delete/Backspace and `[`/`]` frame
-edits, and `useAnnotationShortcuts` skips tagging keys. This applies even when
-no layout item is selected, so a retained timeline selection cannot be changed
-while editing headers or tags. Undo/Redo still routes to the layout history;
-Delete/Backspace in `CodeWindowPanel` removes only selected layout items.
-Arrow keys nudge the selected layout items (0.25%, Shift 1%) while
-`layoutOwnsArrowKeys()` holds — Edit mode with at least one selected item. The
-frame-step handlers in `VideoPanel` and the standalone Code Window check the
-same helper and step frames again once the selection is cleared. A held arrow
-key folds its repeats into the first press, so one Undo reverts the whole move.
-Annotation shortcuts resume in use mode. Read the current mode with
-`useCodeWindowStore.getState()` in each event handler so switching modes takes
-effect immediately and does not depend on listener registration order.
-
-## Adding New Shortcuts
-
-### 1. Add to event handler
+## Add a shortcut
 
 ```typescript
 // src/hooks/use-keyboard-shortcuts.ts
-if (e.key === '3') {
+if ((e.metaKey || e.ctrlKey) && e.key === '3') {
   e.preventDefault()
-  commandContext.myNewAction()
-  return
+  useUIStore.getState().toggleMyPanel()
 }
 ```
 
-### 2. Add to native menu (if applicable)
+Check that neither the menu nor another handler uses the key, and add it to the help
+centre's page in all three languages.
 
-```typescript
-// src/lib/menu.ts
-await MenuItem.new({
-  id: 'my-action',
-  text: t('menu.myAction'),
-  accelerator: 'CmdOrCtrl+3',
-  action: handleMyAction,
-})
-```
+Every listener sees every key press, in no fixed order. So a handler:
 
-See [Menus](./menus.md) for full menu integration details.
+- ignores keys typed into a field, and all keys while the command palette or a dialog is
+  open;
+- for a single key, ignores presses with `Cmd`, `Ctrl` or `Alt`, or `Cmd + K` would also
+  press the button bound to K;
+- reads the current mode with [`getState()`](./state-management.md#read-a-store) when the
+  key is pressed, because the listener can be older than the mode.
 
-## Modifier Keys
+`Cmd + ,` has two handlers, the listener and the menu item. On macOS the menu usually
+takes it first. The log says which one ran.
 
-```typescript
-// Cross-platform modifier (Cmd on Mac, Ctrl elsewhere)
-if (e.metaKey || e.ctrlKey) {
-}
+## What the keys do in each mode
 
-// With Shift
-if ((e.metaKey || e.ctrlKey) && e.shiftKey) {
-}
+| Mode                  | Tag keys                   | `Enter` / `Esc` | `Delete`                | Undo, redo         |
+| --------------------- | -------------------------- | --------------- | ----------------------- | ------------------ |
+| Use                   | Start or end an annotation | Nothing         | The selected annotation | Annotation history |
+| While changing a tag  | Choose the new tag         | Save / cancel   | Off                     | Off                |
+| Edit, the Code Window | Off                        | Nothing         | The selected buttons    | Layout history     |
 
-// Function keys (no modifier needed)
-if (e.key === 'F1') {
-}
-```
+**Changing a tag.** Only a plain `Enter` saves, not one with a modifier, a held key or one
+that ends an IME input. The handler also stops `Enter` from clicking the focused button.
+`VideoPanel` leaves `K`, `J` and `L` to a button bound to them; the other video keys keep
+working. `[` and `]` are off.
 
-**Always call `e.preventDefault()`** to prevent browser defaults (like Cmd+, opening browser settings).
+**Edit mode.** Annotation keys are off even when no button is selected, so that a
+selection left on the Timeline cannot change. The arrow keys move the selected buttons
+(0.25 %, with `Shift` 1 %) while `layoutOwnsArrowKeys()` holds, else they step frames. One
+undo takes back a whole move, however long the key was held.
 
-## Why Native DOM Events
-
-Native DOM event listeners are used instead of libraries like `react-hotkeys-hook` because they provide more reliable execution in the Tauri environment.
-
-## Conventions
-
-| Pattern         | Keys                |
-| --------------- | ------------------- |
-| Preferences     | Cmd/Ctrl + ,        |
-| Search/Command  | Cmd/Ctrl + K        |
-| Panel toggles   | Cmd/Ctrl + 1,2,3... |
-| File operations | Cmd/Ctrl + N,O,S    |
-| Undo            | Cmd/Ctrl + Z        |
-| Redo            | Cmd/Ctrl + Shift+Z  |
-
-## Troubleshooting
-
-| Issue                             | Check                                                                 |
-| --------------------------------- | --------------------------------------------------------------------- |
-| Shortcuts not firing              | `useMainWindowEventListeners` called in MainWindow                    |
-| Browser intercepts shortcut       | Add `e.preventDefault()`                                              |
-| Different behavior Mac vs Windows | Test `e.metaKey \|\| e.ctrlKey`                                       |
-| Nothing happens on Cmd+,          | macOS may route it to the native menu accelerator instead — see below |
-
-`Cmd+,` has two paths: the DOM listener above, and the native menu item in
-`src/lib/menu.ts` carrying `accelerator: 'CmdOrCtrl+,'`. On macOS the menu
-usually wins and the webview never sees the keystroke. Both paths log, so the
-console says which one ran:
-
-- `Preferences shortcut handled by the DOM listener` (debug) — DOM path
-- `Preferences opened from the native menu (click or ⌘,)` (info) — menu path
-
-Neither line means the keystroke reached the app at all.
-
-## Timeline replacement scope
-
-| Mode                    | Tag key                      | Enter / Esc           | Delete / Backspace                | Undo / Redo                       |
-| ----------------------- | ---------------------------- | --------------------- | --------------------------------- | --------------------------------- |
-| Use, ordinary recording | Start/end annotation         | No replacement action | Annotation editing in main window | Annotation history in main window |
-| Use, tag replacement    | Choose latest draft          | Commit / cancel draft | Suspended                         | Annotation history suspended      |
-| Edit                    | Annotation tagging suspended | No replacement action | Selected layout items only        | Layout history                    |
-
-During a replacement session, tag keys select the draft before either annotation
-recording path reads pending. Annotation Undo/Redo, Delete/Backspace, and start/end
-frame shortcuts are suspended; plain Enter saves and Esc cancels. Inputs/contenteditable, the command
-palette and open dialogs own their keyboard first. VideoPanel checks bound tag
-keys before K/J/L playback actions, independent of listener order. Unbound video
-controls remain available. The standalone Code Window routes tag keys, Enter and Esc
-to the main authority with its observed revision/session, and suppresses key
-repeat without letting a bound playback key fall through.
-
-Save accepts plain Enter only; modifiers, key repeat and IME composition cannot
-commit a replacement. The handler prevents Enter's native button click before
-committing so a focused tag button cannot also start recording or change the
-candidate. Keep this behavior synchronized with `timeline.retag.preview` in
-all eight locales and the help center's keyboard reference.
-
-The overlap toggle and marker buttons handle Enter/Space locally, so activating
-them does not also commit a replacement or trigger a recording/playback shortcut.
-An open overlap popover owns its keyboard input and closes with Escape. It can
-show a replacement target, but selection of any other participant remains
-disabled until the retag session ends. Overlap detection has no global shortcut.
+**Overlap list on the Timeline.** Its button and markers handle `Enter` and `Space`
+themselves, so that they do not also save a tag or start the video. While the list is
+open, `Esc` closes it.

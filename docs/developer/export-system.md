@@ -12,12 +12,12 @@ Panel media.
 **Dialogs:** `src/features/export/components/DataExportDialog.tsx`,
 `src/features/export/components/VideoExportDialog.tsx`
 
-| Table                      | One row per                 | Annotations in it    | Offered                                     |
-| -------------------------- | --------------------------- | -------------------- | ------------------------------------------- |
-| Annotation List            | annotation                  | those the user chose | with annotations and a loaded video         |
-| Frame-by-frame Annotations | video frame                 | all of the project's | with a loaded video                         |
-| Event Data                 | raw event of the bundle/CSV | none                 | listed only when the dataset has raw events |
-| Fused Data                 | tracking frame              | all of the project's | with tracking frames                        |
+| Table                      | One row per             | Annotations in it    | Offered                                     |
+| -------------------------- | ----------------------- | -------------------- | ------------------------------------------- |
+| Annotation List            | annotation              | those the user chose | with annotations and a loaded video         |
+| Frame-by-frame Annotations | video frame             | all of the project's | with a loaded video                         |
+| Event Data                 | raw event of the source | none                 | listed only when the dataset has raw events |
+| Fused Data                 | tracking frame          | all of the project's | with tracking frames                        |
 
 Pointing at a table, or reaching it with the keyboard, shows its row unit, row
 count or why it cannot be exported; screen readers always get them. Both export
@@ -154,14 +154,14 @@ playback resumes when it was active before export.
 ## Provider Data Conversion
 
 What differs between the files of the three native formats is tabulated in
-[provider-bundles.md](./provider-bundles.md#exported-files).
+[provider-data.md](./provider-data.md#exported-files).
 
 **Rust projection/serializers:** `src-tauri/src/provider_export.rs`
 
 Provider parsing, conversion, and serialization are separate stages:
 
 ```
-raw provider bundle
+raw provider files
   → normalized provider_* DuckDB tables
   → versioned tracking/event projection
   → CSV or JSON serializer
@@ -188,7 +188,7 @@ exports. It never reads video AI rows.
 - one row per raw provider event, including unmapped events;
 - `databallpy_event` contains only the five pinned compatible types;
 - `databallpro_event` contains the extended vocabulary of twenty types (see
-  [provider-bundles.md](./provider-bundles.md#events));
+  [provider-data.md](./provider-data.md#events));
 - nullable canonical actors, outcome, coordinates and synchronization;
 - `event_id` is the row's identity: the raw event's ordinal, and the number a
   linked row is listed by in `databallpro_event_ids` of the tracking and Fused
@@ -205,7 +205,7 @@ exports. It never reads video AI rows.
 `datetime` in the tracking projection is RFC 3339 with its offset for a source
 whose clock is UTC (F24/F7 + TRACAB, FIFA EFI). Match XML + TGV stamps frames with the
 local kick-off time and restarts the second half on the nominal hour, with no
-time zone anywhere in the bundle, so its `datetime` is written without an
+time zone anywhere in its files, so its `datetime` is written without an
 offset and the manifest says `"datetime_reference": "provider_local_clock"`.
 The CSV import reads both forms.
 
@@ -255,7 +255,7 @@ than total match events.
 
 ### Automatic CSV publication
 
-Native raw-bundle imports create verified dataset-scoped exports under
+Native imports create verified dataset-scoped exports under
 `provider-data/<dataset_id>/exports/`, then publish `tracking_data.csv`,
 `event_data.csv`, and `provider_export_manifest.json` in the project root.
 Hard links avoid duplicate storage on the common same-filesystem path; copying
@@ -292,7 +292,7 @@ Columns appear in this order:
 | `Qualifier_{group}`, `Qualifier`          | matched annotations' qualifiers                 | One column per qualifier group, then one for ungrouped qualifiers    |
 
 The ball-motion and synchronized-event columns are present whenever the active
-provider dataset has an event projection — native bundles and CSV imports
+provider dataset has an event projection — native formats and CSV imports
 alike (`provider_events_by_frame.is_some()`). `event_id` and `sync_certainty`
 refer to the first DataBallPy-compatible event named in `databallpy_event`;
 extended-only events remain represented by `databallpro_event` and

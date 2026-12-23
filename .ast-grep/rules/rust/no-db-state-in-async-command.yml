@@ -21,7 +21,7 @@ message: |
   the state on the blocking pool — a `State<'_, _>` borrows the invocation and
   cannot cross that boundary.
 
-  See docs/developer/tauri-commands.md, "Threading: where a command body runs".
+  See docs/developer/tauri-commands.md, "Where a command runs".
 severity: error
 language: Rust
 files:

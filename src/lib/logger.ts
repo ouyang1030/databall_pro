@@ -4,7 +4,7 @@
  * - Dev: logs go to the browser console only.
  * - Prod (when `VITE_ENABLE_LOGS=true|1` is set at build time): logs go
  *   to the browser console AND are forwarded to `tauri-plugin-log`, which
- *   writes them to the platform log file (Windows: `%AppData%\com.databallpro.app\logs\Databallpro.log`).
+ *   writes them to the platform log file (see docs/developer/logging.md).
  *   This lets users send a log file for diagnosis without needing DevTools.
  */
 

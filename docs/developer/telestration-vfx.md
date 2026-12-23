@@ -120,7 +120,7 @@ picture in a small editor window, a 1080p export and a 4K export. Drawing in
 canvas pixels instead made everything half as large in a 1080p export as in the
 preview it was designed in, and a quarter in 4K.
 
-- Shadows are the exception: `shadowBlur` and `shadowOffset` ignore the context
+- Shadows are the exception: `shadowBlur` and `shadowOffsetX`/`Y` ignore the context
   transform. Set them with `setShadow(ctx, dims, …)` (`drawers/shadow.ts`),
   never directly.
 - Editor controls (calibration handles, selection outlines, lock dots) are not

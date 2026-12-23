@@ -36,7 +36,7 @@ project's data came from:
   `category + label`, and no annotation with a subcategory — the Timeline
   remains grouped by Category and its header names Category, with nothing to
   switch to;
-- FIFA annotations of the current import format — a FIFA bundle's coded
+- FIFA annotations of the current import format — FIFA's coded
   timeline, whose kind is its scheme version (`fifaKindOf`: `FIFA-phase-v2`,
   `FIFA-event-v2`, `FIFA-player-v2`, coder `FIFA`) — have rows of their own
   after the others (`fifaTrackGroups`): phases, then events, then players, each
@@ -49,7 +49,7 @@ project's data came from:
   subcategory, keyed with the team so two teams' players never share a row —
   the home team's first by shirt number, then the away team's. A team's phases
   can overlap across rows as FIFA coded them (see
-  [provider-bundles.md](./provider-bundles.md#fifa-coded-timelines)).
+  [provider-data.md](./provider-data.md#fifa-coded-timelines)).
 
 While both teams show, a clip with a team takes its team's color, home red and
 away blue as on the Pitch (`teamColor`); one without keeps its tag's. A row may
@@ -271,7 +271,7 @@ Layout Edit mode owns Delete/Backspace and layout Undo/Redo, including when a
 timeline label is still selected. Annotation delete, frame-edit and tag
 shortcuts check the current mode and pause until Use mode resumes. Inputs,
 editable text, open dialogs and the command palette retain keyboard ownership.
-See [Keyboard Shortcuts](./keyboard-shortcuts.md#timeline-replacement-scope).
+See [Keyboard Shortcuts](./keyboard-shortcuts.md#what-the-keys-do-in-each-mode).
 
 ## Import from Coding Scheme
 
@@ -385,9 +385,9 @@ without one (`teamLabel`); the layout and the annotations hold only the side.
 
 ## Imported FIFA annotations
 
-Annotations of coder `FIFA` come from a FIFA bundle's coded timeline,
-imported with the bundle from the Pitch panel
-([provider-bundles.md](./provider-bundles.md#fifa-coded-timelines)). They
+Annotations of coder `FIFA` come from FIFA's coded timeline, imported with
+FIFA's data from the Pitch panel
+([provider-data.md](./provider-data.md#fifa-coded-timelines)). They
 have the shape a FIFA template's button records — the same category,
 subcategory and label — with their row's side as their team and their kind as
 their scheme (`FIFA-phase-v2`, `FIFA-event-v2`, `FIFA-player-v2`;
@@ -395,7 +395,7 @@ their scheme (`FIFA-phase-v2`, `FIFA-event-v2`, `FIFA-player-v2`;
 template's links and tag replacement treat an imported annotation as one its
 buttons recorded. The Timeline shows them by kind of row (see
 [Timeline hierarchy consumption](#timeline-hierarchy-consumption)). Importing
-the bundle again replaces them, those of the first format
+the files again replaces them, those of the first format
 (`FIFA-timeline-v1`) included; annotations of other coders stay. Exports and
 the reliability tools read every annotation of the project, whatever its
 coder.
@@ -500,9 +500,8 @@ and lists participants of that source only; the list names each one's row as
 the Timeline shows it (`rowOf`). Retagging changes
 the participant paths and row reveal targets after saving, but cannot create or
 remove a temporal overlap because it preserves frame boundaries. Its participant
-list must honor the same selection lock as clicking a timeline clip. See
-[UI Patterns](./ui-patterns.md#timeline-overlap-indicators) for marker geometry,
-lazy participant lookup and the project-scoped display toggle.
+list must honor the same selection lock as clicking a timeline clip. See [UI Patterns](./ui-patterns.md#overlaps) for the
+markers.
 
 Recording mutations return the created/updated annotation or `null` on failure;
 deletion returns a success boolean. Callers use these results to advance pending,

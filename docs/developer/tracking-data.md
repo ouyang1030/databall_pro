@@ -7,20 +7,22 @@ with video.
 
 Provider data is imported natively in Rust, stored in DuckDB, and synchronized
 with video playback. No Python interpreter or DataBallPy installation is
-required at runtime. Supported inputs are processed canonical CSV, Opta
-F24/F7 + 25 Hz TRACAB, and Opta Match XML + 10/25 Hz TGV.
+required at runtime. Supported inputs are a processed canonical CSV, Opta
+F24/F7 + 25 Hz TRACAB, Opta Match XML + 10/25 Hz TGV, and FIFA EFI.
 
-| Bundle kind            | Required selection                                      | Detection contract                                                         |
+| `ProviderBundleKind`   | Required selection                                      | Detection contract                                                         |
 | ---------------------- | ------------------------------------------------------- | -------------------------------------------------------------------------- |
 | `canonical_csv`        | Exactly one `.csv`                                      | Single-file compatibility path                                             |
 | `opta_f24_tracab_25`   | F24 XML, F7 XML, TRACAB metadata XML, and TRACAB `.dat` | Filename roles plus matching F24/F7/TRACAB match IDs when present          |
 | `opta_match_tgv_10/25` | UTF-16 Match XML and a corresponding TGV `.txt`         | Match IDs must agree; cadence is probed as 100 ms (10 Hz) or 40 ms (25 Hz) |
+| `fifa`                 | Event JSON Lines, metadata JSON, and the tracking zip   | Recognised by content; all three must name the same match                  |
 
 `detect_provider_bundle` expands selected directories, but the desktop
 multi-file picker normally supplies explicit files. Pitch drag-and-drop accepts
-either all bundle files or a containing directory. Selections that do not
-resolve a complete supported bundle, or whose match IDs/cadence conflict, fail
-preflight before staging.
+either all the files or the folder that holds them. A selection that is not a
+complete supported set, or whose match IDs or cadence conflict, fails preflight
+before staging. How each format is recognised is in
+[provider-data.md](./provider-data.md#recognising-the-files).
 
 **Rust commands:** `src-tauri/src/commands/provider_import.rs`
 **Frontend store:** `src/shared/stores/trackingStore.ts`
@@ -139,8 +141,10 @@ checkpoint. The previous dataset and source archive are marked superseded.
 Import/load diagnostics keep units explicit:
 
 - `provider_player_rows`: one row per player per frame;
-- `provider_distinct_frames` / `assembled_frames`: unique provider frames;
-- `provider_ball_rows` and `provider_ball_coverage`: provider ball availability;
+- `dataset_frames`: every provider frame, and `provider_frames_with_players`:
+  those with at least one player;
+- `provider_ball_rows` and `provider_ball_coverage`: the frames with a ball,
+  and their share of the dataset's frames;
 - per-video `ai` / `ai-raw` row counts, logged separately and excluded from
   Pitch.
 
@@ -148,7 +152,7 @@ Import/load diagnostics keep units explicit:
 
 The three native formats are compared stage by stage — recognition, identities,
 clocks, coordinates, event mapping, synchronization and exported columns — in
-[provider-bundles.md](./provider-bundles.md). This section and the ones below
+[provider-data.md](./provider-data.md). This section and the ones below
 hold the detail behind that comparison.
 
 ```
@@ -258,7 +262,7 @@ the CSV import still reads `gametime_td` from files that have it.
 Match XML + TGV or FIFA dataset, the adapters that fill them; the F24/TRACAB event
 files of three full matches held no value in any of the three. None of this
 renamed the format: it stays `databallpro-export-1` until public release (see
-[provider-bundles.md](./provider-bundles.md#exported-files)).
+[provider-data.md](./provider-data.md#exported-files)).
 
 Four meanings were settled at the same time, each checked against the source
 files of three F24/TRACAB and five TGV matches:
@@ -342,7 +346,7 @@ at the start of the period, and only commits when it is at least
 `MIN_KICKOFF_HALF_MARGIN_M` (5 m) from the halfway line — a frame closer than
 that is not a kick-off shape and the scan moves to the next frame rather than
 letting noise pick a direction. TRACAB and TGV share this rule, and a Match/TGV
-bundle feeds the same flip map to its events and its tracking so the two cannot
+import feeds the same flip map to its events and its tracking so the two cannot
 diverge. A period the frames never settle falls back to
 `assumed_period_direction_flip` (even periods are mirrored; period 0 is not a
 playing period and is never mirrored). Every transform row records which of the
@@ -363,14 +367,14 @@ Two QC checks guard the result, both reported through
 - **Tracking** — a period opening with the teams in their own halves must show
   the home side at negative x.
 - **Events against tracking** — per period and side, the mean x of shots must
-  point at the opponent's goal. This is the only thing tying an F24 bundle's
-  events (oriented by team identity) to its TRACAB tracking (oriented by frame
+  point at the opponent's goal. This is the only thing tying F24
+  events (oriented by team identity) to their TRACAB tracking (oriented by frame
   inference); nothing else forces the two to agree, and a mismatch degrades
   event/tracking synchronization silently rather than failing. A side is judged
   only with at least `MIN_ORIENTATION_SHOTS` (3) shots whose mean sits at least
   `ORIENTATION_SHOT_MARGIN_M` (5 m) off the halfway line.
 
-Canonical CSV bundles are exempt: they arrive already normalized by DataBallPy,
+Canonical CSVs are exempt: they arrive already normalized by DataBallPy,
 carry no periods (`period_id = 0`) and no transform rows, and are stored as
 provided.
 
@@ -426,14 +430,14 @@ a side is comes from the active dataset's team names (`teamNamesOf`,
 `teamLabel`); without names the sides read Home and Away. Each consumer keeps
 the third state:
 
-| Consumer                               | Treatment of `team === null`                                  |
-| -------------------------------------- | ------------------------------------------------------------- |
-| Timeline team choice (`isTeamShown`)   | shows for either team                                         |
-| Timeline colors (`teamColor`)          | keeps the tag's color while both teams show                   |
-| Overlap detection (`overlapSource`)    | its coder's own source, apart from that coder's home and away |
-| Analysis time ranges (`teamRanges`)    | counts toward both teams' time                                |
-| Descriptive statistics (`statSources`) | no team choice for that annotation                            |
-| Export (`Annotation_Team`)             | an empty entry                                                |
+| Consumer                                | Treatment of `team === null`                                  |
+| --------------------------------------- | ------------------------------------------------------------- |
+| Shared filter's team (`isOffered`)      | shows for either team                                         |
+| Timeline colors (`teamColor`)           | keeps the tag's color while both teams show                   |
+| Overlap detection (`overlapSource`)     | its coder's own source, apart from that coder's home and away |
+| Analysis (`playerScopes`, `eventScope`) | counts toward both teams' time, never as an opponent's        |
+| Descriptive statistics (`statSources`)  | no team choice for that annotation                            |
+| Export (`Annotation_Team`)              | an empty entry                                                |
 
 ### Pitch player jersey labels
 
@@ -565,9 +569,9 @@ with its row lost it may be the only copy of that import.
 ### Importing and replacing provider data from Pitch
 
 Pitch uses one preflight-and-review flow for the empty-state import button and
-drag-and-drop. The picker allows multiple `csv`, `xml`, `dat`, and `txt` paths;
-the user must select the complete match bundle in one operation.
-`preflight_provider_bundle` detects the bundle, parses display metadata and
+drag-and-drop. The picker takes `csv`, `xml`, `dat`, `txt`, `json` and `zip`
+files, and all files of the match have to be selected at once.
+`preflight_provider_bundle` recognises them, parses display metadata and
 returns teams, cadence, file summaries, automatic identity-match count, and
 unresolved identity candidates. No dataset rows are written during preflight.
 CSV preflight reads the header plus at most 100 clock samples; it does not
@@ -578,19 +582,18 @@ are milliseconds, `timestamp`/`time` are seconds, and pandas timedeltas use
 their clock representation. The confirmed import streams rows in bounded
 batches and rejects non-finite clocks or coordinates before activation.
 
-Pitch is also a native provider-bundle drop target in both states:
+Provider files can also be dropped on Pitch:
 
-- with no provider frames loaded, dropping a supported bundle starts import;
-- with provider frames loaded, dropping a supported bundle opens a replacement
-  confirmation before the importer is called.
+- with no provider frames loaded, this starts the import;
+- with provider frames loaded, it asks before the importer is called.
 
 The confirmation shows the detected format, teams, cadence, and files, reports
 the current provider-frame count, and makes the source boundary explicit:
 provider data is replaced while video AI tracking and telestration effects are
-preserved. Unsupported, incomplete, or identity/cadence-mismatched bundles are
+preserved. Unsupported, incomplete, or identity/cadence-mismatched files are
 rejected without changing data.
 
-For F7/TRACAB bundles, provider IDs that uniquely agree are accepted
+For F7/TRACAB, provider IDs that uniquely agree are accepted
 automatically. Jersey, exact-name, and fuzzy-name matches remain proposals.
 The preflight groups every proposal by F7 player and requires the user to choose
 a TRACAB actor or explicitly leave that player unmatched. The chosen links,
@@ -616,7 +619,7 @@ remain visible and unchanged.
 
 ### Native provider quality gate
 
-After tracking is staged and before event/frame synchronization, native bundles
+After tracking is staged and before event/frame synchronization, native formats
 receive a versioned `databallpy-0.7.3-qc-v1` report. It records live-frame ball
 missing percentage and longest gap, invalid ball-speed percentage and run,
 players exceeding 12 m/s for more than 0.5% of observed transitions, internal
@@ -671,7 +674,7 @@ while the dataset is staged, and removed only with that staged dataset.
 The two event tables are keyed differently on purpose. `provider_raw_events`
 is keyed by `source_event_id`, the provider's own id, and `provider_events` by
 `event_id`, an integer that is the event's one identity inside the application:
-the raw event's `ordinal` for a native bundle, the file's own event number for
+the raw event's `ordinal` for a native format, the file's own event number for
 a CSV. The synchronization steps, the exports and the analysis payload all
 address an event by it. A CSV that gives two events one number keeps it on the
 first and numbers the rest after the highest (`canonical_csv::parse_events`),
@@ -987,7 +990,7 @@ the zones.
 `db/metrics.rs` computes consecutive raw displacements before clipping.
 A valid step needs two unfilled adjacent frames in one period, a positive
 interval up to 500 ms and speed at most 44.72 km/h (12.42 m/s), the fastest a
-human has run. Native bundles count periods
+human has run. Native formats count periods
 above 0 only, so movement at half-time and before kick-off is left out. A
 canonical CSV keeps its single period 0 or 1. Prorate distance by overlap
 and use the original speed zone. Average speed is distance divided by valid
@@ -1048,7 +1051,7 @@ combination so that one record contributes only once to a sunburst level.
 
 `statSources.ts` builds one set of rows per source. `SOURCE_GROUPS` lists them
 under two headings, the timeline's annotations (`annotations`, `phase`,
-`event`, `player`) and the bundle's data (`match`); the dialog shows a heading
+`event`, `player`) and the provider's data (`match`); the dialog shows a heading
 only when the project has one of its sources. The dialog filters the
 selected source by team and uses the project time selection.
 The media clock for events is `(timestamp - syncOffset) / driftRate`.
@@ -1173,7 +1176,7 @@ position.
 
 ## Frontend Store: `useTrackingStore`
 
-See [State Management → useTrackingStore](./state-management.md#usetrackingstore-srcsharedstorestrackingstorets) for the full state catalog.
+See [State Management](./state-management.md#usetrackingstore) for its fields.
 
 Key initialization flow on project open:
 

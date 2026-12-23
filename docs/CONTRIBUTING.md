@@ -1,88 +1,38 @@
-# Contributing Guidelines
+# Contributing
 
-Thank you for your interest in contributing!
+Set up the project as described in the [README](../README.md#development), and read the
+[developer doc](./developer/README.md) for the part you change.
 
-## Quick Start
+1. Branch from `main`.
+2. Make one change, with tests for its logic.
+3. Run `npm run check:all` and `npm run test:all`. Both must pass. CI repeats them on Linux.
+4. Open a pull request that says what changes for the user, and why.
 
-### Prerequisites
+Use `npm`, not `pnpm` or `yarn`.
 
-- [Node.js](https://nodejs.org/) (v18+)
-- [Rust](https://rustup.rs/) (latest stable)
-- Familiarity with React, TypeScript, and Rust
+## What a change includes
 
-### Setup
+| If you change                | Also                                                                                                  |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Text in the app              | Add it to all eight `locales/*.json` files ([guide](./developer/i18n-patterns.md))                    |
+| A Tauri command              | Allow it in `permissions/`, then run `npm run rust:bindings` ([guide](./developer/tauri-commands.md)) |
+| The database                 | Add a migration ([guide](./developer/data-persistence.md))                                            |
+| What users see or do         | Update the [Help Center](../docs-site/README.md) in English, German and Chinese                       |
+| A pattern described in a doc | Update that doc ([guide](./developer/writing-docs.md))                                                |
 
-```bash
-git clone https://github.com/YOUR_USERNAME/YOUR_REPO.git
-cd YOUR_REPO
-npm install
-npm run dev
-npm run check:all
+Discuss changes to the database schema, window sync or app shutdown before you start.
+They are hard to take back once a version has shipped.
+
+## Commit messages
+
+[Conventional Commits](https://www.conventionalcommits.org/), with the feature as the
+scope:
+
+```
+feat(timeline): filter annotations by team
+fix(codewindow): keep the layout when saving fails
+docs: how to import a FIFA timeline
 ```
 
-## How to Contribute
-
-### Issues
-
-- **Bug Reports**: Use the bug report template
-- **Feature Requests**: Use the feature request template
-- **Security Issues**: See [SECURITY.md](SECURITY.md)
-
-### Pull Requests
-
-1. Fork the repository
-2. Create a feature branch: `git checkout -b feature/amazing-feature`
-3. Make changes following the guidelines below
-4. Ensure checks pass: `npm run check:all`
-5. Commit using conventional commits
-6. Push and open a Pull Request
-
-## Code Guidelines
-
-### TypeScript/React
-
-- Use TypeScript for all new code
-- Follow existing component patterns
-- See `docs/developer/` for architecture patterns
-
-### Rust
-
-- Use `cargo fmt` and `cargo clippy`
-- Use `Result<T, String>` for Tauri commands
-- See `docs/developer/rust-architecture.md`
-
-## Quality Gates
-
-All PRs must pass:
-
-- TypeScript type checking
-- ESLint and Prettier
-- Rust formatting and clippy
-- Tests
-
-Run locally: `npm run check:all`
-
-## Commit Messages
-
-Use [Conventional Commits](https://www.conventionalcommits.org/):
-
-```bash
-feat: add user authentication
-fix(ui): resolve sidebar toggle issue
-docs: update installation instructions
-refactor(store): simplify state management
-test: add preferences tests
-```
-
-Types: `feat`, `fix`, `docs`, `style`, `refactor`, `test`, `chore`
-
-## Code Review
-
-- Keep PRs focused and reasonably sized
-- Write clear PR descriptions
-- Respond to feedback promptly
-- Update documentation as needed
-
-## Legal
-
-By contributing, you agree that your contributions will be licensed under the same license as the project.
+By contributing, you agree that your work is licensed under the project's
+[license](../LICENSE.md).

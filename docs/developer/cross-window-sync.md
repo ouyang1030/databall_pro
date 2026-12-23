@@ -1,12 +1,7 @@
 # Cross-Window Sync
 
-Multi-window event system for communication between the Main Window and Code Window.
-
-## Overview
-
-Tauri windows run in separate JavaScript contexts — they cannot share React state, Zustand stores, or variables directly. All cross-window communication uses Tauri's global event system (`emit` / `listen` from `@tauri-apps/api/event`).
-
-**Implementation:** `src/lib/cross-window-sync.ts`
+Every window has its own JavaScript context, so windows share no React state and no
+stores. They talk through Tauri's global events, in `src/lib/cross-window-sync.ts`.
 
 ## Event Catalog
 
@@ -15,127 +10,84 @@ Tauri windows run in separate JavaScript contexts — they cannot share React st
 | `cross:playback-sync`           | Main → Code Window         | `{ currentFrame, isPlaying }`            | Broadcast playback state                      |
 | `cross:toggle-playback`         | Code Window → Main         | (none)                                   | Request play/pause toggle                     |
 | `cross:step-frame`              | Code Window → Main         | `{ direction: 'forward' \| 'backward' }` | Request frame step                            |
-| `cross:annotation-changed`      | Main/Rust → listeners      | `{ projectDir, projectId }`              | Refresh committed annotations                 |
+| `cross:annotation-changed`      | Rust, Main → Main          | `{ projectDir, projectId }`              | Load the annotations again                    |
 | `cross:layout-changed`          | Code Window → Main         | `{ projectDir }`                         | Notify button layout changed                  |
 | `cross:embed-code-window`       | Code Window → Main         | `{ embed: boolean }`                     | Apply and persist placement                   |
 | `cross:code-window-request`     | Code Window → Main         | `CodeWindowRequest`                      | Route tag/edit/save/cancel/connection actions |
 | `cross:code-window-state`       | Main → Code Window         | `CodeWindowSnapshot`                     | Mirror session, mode and pending              |
-| `cross:project-changed`         | Main → auxiliary windows   | `{ projectDir }`                         | Load the active project                       |
-| `cross:project-cleared`         | Main → auxiliary windows   | (none)                                   | Clear project state                           |
-| `cross:request-current-project` | Auxiliary windows → Main   | (none)                                   | Request active project fallback               |
+| `cross:project-changed`         | Main → Code Window         | `{ projectDir }`                         | Load the active project                       |
+| `cross:project-cleared`         | Main → Code Window         | (none)                                   | Clear project state                           |
+| `cross:request-current-project` | Code Window → Main         | (none)                                   | Ask for the active project again              |
 | `cross:language-changed`        | Any window → other windows | `{ language }`                           | Keep translated UI in sync                    |
 | `cross:matrix-state`            | Main → Matrix window       | `MatrixWindowSnapshot`                   | Everything the Matrix window shows            |
 | `cross:matrix-request`          | Matrix window → Main       | `MatrixWindowRequest`                    | Play, steer the list, change rows and filter  |
 
-One cross-window event predates this module and still uses bare `emit`/`listen`
-rather than going through `cross-window-sync.ts`. It is listed here so the
-catalog is complete; new events do **not** follow its example.
+`theme-changed` is older and does not go through this module. `ThemeProvider` sends it to
+every window with the chosen theme as a string: `light`, `dark` or `system`.
 
-| Event Name      | Direction                | Payload     | Purpose                      | Why it is outside the module                                                |
-| --------------- | ------------------------ | ----------- | ---------------------------- | --------------------------------------------------------------------------- |
-| `theme-changed` | Main → auxiliary windows | `{ theme }` | Propagate the resolved theme | Predates the module; emitted from `ThemeProvider` before any project exists |
+Telestration and the Matrix do not follow `cross:project-changed`. Telestration takes its
+project from its URL, and the Matrix shows what the main window sends.
 
-## API
-
-### Playback and change notifications (fire and forget)
-
-```typescript
-emitPlaybackSync({ currentFrame: 42, isPlaying: true })
-emitTogglePlayback()
-emitStepFrame('forward')
-emitAnnotationChanged({ projectDir: '/path', projectId: 'abc' })
-emitLayoutChanged({ projectDir: '/path' })
-```
-
-Placement and authoritative request/snapshot emitters return `Promise<void>`.
-Await embedding emission before closing the standalone window, and await the
-`closed` request in the close handler. An emission promise confirms transport,
-while the snapshot/ready exchange confirms the main authority is available.
-
-### Listeners (return unlisten function)
-
-```typescript
-const unlisten = await onPlaybackSync(({ currentFrame, isPlaying }) => { ... })
-const unlisten = await onTogglePlayback(() => { ... })
-const unlisten = await onStepFrame((direction) => { ... })
-const unlisten = await onAnnotationChanged(({ projectDir, projectId }) => { ... })
-const unlisten = await onLayoutChanged(({ projectDir }) => { ... })
-```
+Every event has an `emit…` and an `on…` function in the module. Those that ask for or
+report a state return a promise: await it before you close the window that sends. It only
+says that the event was sent, not that anyone answered.
 
 ## Listener Cleanup Pattern
 
-All listeners return `Promise<UnlistenFn>`. Since `listen()` is async, a component may unmount before the promise resolves. In React components, use `useAsyncListener` (`@/hooks/useAsyncListener`):
+`listen()` is asynchronous, so a component can unmount before it has the function to
+unsubscribe. In a component, use `useAsyncListener`, which handles that:
 
 ```typescript
 import { useAsyncListener } from '@/hooks/useAsyncListener'
 
-useAsyncListener(onSomeEvent, payload => {
-  // Handle event
-})
+useAsyncListener(
+  onPlaybackSync,
+  ({ currentFrame }) => {
+    /* … */
+  },
+  {
+    enabled: !embedded,
+    label: 'playback sync', // names the listener in a warning
+  }
+)
 ```
 
-Pass `{ enabled: !embedded }` for conditional listeners and `{ label: 'playback sync' }` to name the listener in the warning logged if registration fails. Internally, `useAsyncListener` tracks a `cancelled` flag to unsubscribe immediately on early unmount, logs a warning if registration fails while mounted, and ignores benign rejections after unmount during app shutdown.
+## How the Code Window works with the main window
 
-## Data Flow Examples
+**Playback.** The main window sends `cross:playback-sync` when the current frame changes.
+Space and the arrow keys in the Code Window go back as `cross:toggle-playback` and
+`cross:step-frame`.
 
-### Playback Sync (Main → Code Window)
-
-```
-MainWindow: useEffect on currentFrame
-  → emitPlaybackSync({ currentFrame, isPlaying })
-    → Tauri global event
-      → CodeWindowPanel: onPlaybackSync listener
-        → usePlaybackStore.getState().setCurrentFrame(frame)
-```
-
-The main window uses a `lastEmittedFrame` ref to avoid redundant emissions.
-
-### Keyboard Control (Code Window → Main)
+**A click on a button.**
 
 ```
-CodeWindowPanel: keydown handler (Space/Arrow)
-  → emitTogglePlayback() or emitStepFrame(direction)
-    → Tauri global event
-      → VideoPanel: onTogglePlayback/onStepFrame listener
-        → togglePlayPause() or stepForward()/stepBackward()
-```
-
-### Annotation Flow (Code Window request → Main mutation)
-
-```
-CodeWindowPanel: button click
+CodeWindowPanel: click
   → cross:code-window-request
-    → Main: codeWindowAuthority.handle()
-      → triggerButton(): a qualifier button → triggerQualifierButton()
-      → triggerCodeButton()
-        → active retag session: select draft and publish snapshot
-        → ordinary recording: await annotationStore mutation
-          → emitAnnotationChanged({ projectDir, projectId })
-            → MainWindow: filter active project and reload annotations
+    → main window: codeWindowAuthority.handle() → triggerButton()
+      ├── qualifier button → triggerQualifierButton()
+      ├── team button      → triggerTeamButton()
+      └── code button      → triggerCodeButton()
+           ├── while a tag is being changed: choose the new tag
+           └── else: start or end the recording
 ```
 
-Embedded Code Window clicks call `triggerButton()` directly in the main
-window. A committed tag replacement goes through `retag_annotation`, whose Rust
-transaction emits the change notification only after a changed commit.
+An embedded Code Window calls `triggerButton()` directly.
 
-### Placement and Close (Code Window → Main)
+**After a change.** These commands send `cross:annotation-changed` from Rust, and only once
+the change is committed: `retag_annotation`, `set_annotation_qualifiers`,
+`set_annotation_team`, `import_fifa_timeline` and `replace_annotations`. Recording with a
+code button sends it from the main window. Other changes update the store directly.
 
-Embedding emits `cross:embed-code-window`, and MainWindow updates the persisted
-`uiStore.codeWindowEmbedded` flag. The child then requests close, emits its
-client-fenced `closed` action, and lets Tauri destroy the native window. Closing
-only changes availability and any unsaved replacement session; it does not reset
-the saved placement. Detaching uses `openCodeWindow()` in the main window, with
-rollback when creation or focusing fails.
+**Embedding and closing.** Embedding sends `cross:embed-code-window`. The main window saves
+the placement (`uiStore.codeWindowEmbedded`), and the Code Window asks to close. Closing
+does not change the saved placement; it only ends a tag change that was not saved.
+`openCodeWindow()` detaches it again, and restores the earlier placement if that fails.
 
-## Adding a New Event
+## Add an event
 
-1. Add event constant: `const MY_EVENT = 'cross:my-event'`
-2. Add payload interface (if needed)
-3. Add emitter function: `export function emitMyEvent(payload) { emit(MY_EVENT, payload) }`
-4. Add listener function: `export function onMyEvent(callback) { return listen(MY_EVENT, ...) }`
-5. Wire up emitter in the sending window's component
-6. Subscribe in the receiving window's component with `useAsyncListener`
-7. Add tests in `src/lib/cross-window-sync.test.ts`
+In `cross-window-sync.ts`, add the name, the payload type, an `emit…` and an `on…`
+function, and a test in `cross-window-sync.test.ts`. Subscribe with `useAsyncListener`,
+and add the event to the table above.
 
 ## Qualifier matrix window
 
@@ -167,9 +119,7 @@ project ID, client instance ID, and a typed tag/edit/commit/cancel/snapshot/read
 `cross:code-window-state` carries authority start time, mode revision, snapshot
 sequence, connected client instance ID, project ID/directory, session draft/error, edit mode, pending IDs, and
 `targetQualifiers` — the qualifiers of the annotation a qualifier button would act on, which the standalone
-window mirrors to light the same qualifier buttons — and `targetCodes`, that
-annotation's category, subcategory and label, by which it shows the same linked
-qualifier buttons and headers (see [Code Window](./code-window.md#linked-codes)).
+window mirrors to light the same qualifier buttons — `targetTeam`, that annotation's team, for the team buttons — and `targetCodes`, its category, subcategory and label, by which it shows the same linked qualifier buttons and headers (see [Code Window](./code-window.md#linked-codes)).
 `useCodeWindowAuthority` mounts in MainWindow, including when the workspace is
 closed; `useCodeWindowMirror` mounts only in the standalone Code Window.
 
