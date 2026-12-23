@@ -42,12 +42,12 @@ Part of the Timeline Panel, with the Details Panel below it showing the selected
 
 The title bar contains the following action buttons:
 
-| Button      | Function                                    |
-| ----------- | ------------------------------------------- |
-| Settings    | Project settings, preferences               |
-| Export      | Data export (fused data / annotations only) |
-| Code Window | Open the independent Code Window            |
-| About       | About dialog                                |
+| Button      | Function                         |
+| ----------- | -------------------------------- |
+| Settings    | Project settings, preferences    |
+| Export      | Data export, video export        |
+| Code Window | Open the independent Code Window |
+| About       | About dialog                     |
 
 **macOS**: Window controls (traffic lights) on the left, action buttons on the right
 **Windows/Linux**: Action buttons on the left, window controls on the right

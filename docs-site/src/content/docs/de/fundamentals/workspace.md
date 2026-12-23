@@ -42,12 +42,12 @@ Ein Teil des Timeline Panels und darunter das Details Panel mit der ausgewählte
 
 Die Titelleiste enthält die folgenden Aktionsschaltflächen:
 
-| Schaltfläche | Funktion                                           |
-| ------------ | -------------------------------------------------- |
-| Settings     | Projekteinstellungen, Präferenzen                  |
-| Export       | Datenexport (fusionierte Daten / nur Annotationen) |
-| Code Window  | Öffnet das eigenständige Code Window               |
-| About        | Info-Dialog                                        |
+| Schaltfläche | Funktion                             |
+| ------------ | ------------------------------------ |
+| Settings     | Projekteinstellungen, Präferenzen    |
+| Export       | Datenexport, Video-Export            |
+| Code Window  | Öffnet das eigenständige Code Window |
+| About        | Info-Dialog                          |
 
 **macOS**: Fenstersteuerung (Ampel) links, Aktionsschaltflächen rechts
 **Windows/Linux**: Aktionsschaltflächen links, Fenstersteuerung rechts
