@@ -95,8 +95,8 @@ matched an event, and how many moments fell outside the video. The import is
 refused when fewer than 90% of the player labels match an event. Importing
 again replaces the earlier FIFA annotations, those of an earlier version of
 Databallpro included, and leaves every other coder's alone, and one undo
-removes the import. On the [timeline](/DataballPro/annotation/timeline/),
-FIFA's rows show by kind and team.
+removes the import. On the [timeline](/DataballPro/annotation/timeline/), you
+can filter FIFA's rows by source and team.
 
 ### FIFA events and event data
 

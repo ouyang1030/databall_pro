@@ -1,6 +1,6 @@
 ---
 title: 'The Timeline'
-description: 'Filter FIFA rows, teams and qualifiers, play clips from the matrix or a chart, edit tags and check overlaps.'
+description: 'Filter by source, team, time and qualifiers, play clips from the matrix or a chart, edit tags and check overlaps.'
 ---
 
 ## Timeline Features
@@ -14,10 +14,8 @@ description: 'Filter FIFA rows, teams and qualifiers, play clips from the matrix
   after loading a layout with one level only. Each project remembers its
   choice. With one level only, the header shows **Category** and does not
   switch. Switching rows does not alter the annotation label or frame range.
-  A project with an imported FIFA timeline shows [FIFA's filter](#fifa-rows)
-  there instead, followed by a switch for your own rows.
-- **Team**: When annotations have a team, a list next to the header shows one
-  team's annotations or both. See [Teams](#teams).
+  An imported FIFA timeline adds [rows of its own](#fifa-rows), which stay as
+  they are.
 - **Ruler**: Frame number/time scale display
 - **Zoom**: Adjust the timeline zoom level
 - **Gap layer**: Displays gaps in tracking data (yellow markers)
@@ -43,14 +41,11 @@ The clip names are hidden in this screenshot:
 ## FIFA rows
 
 When the project holds an imported
-[FIFA timeline](/DataballPro/tracking/importing/), the header above the track
-list filters FIFA's rows:
+[FIFA timeline](/DataballPro/tracking/importing/), its phases show in rows below
+your own annotations. FIFA's events and players start hidden: choose them, or
+several at once, under **Sources** in [Find and filter](#find-and-filter).
 
-- **Phases**, **Events** or **Players** shows one kind of FIFA row at a time. A
-  kind without rows is greyed out.
-- The team list shows one team's annotations or both; see [Teams](#teams).
-
-Each project remembers the choice. A FIFA row holds one type for both teams:
+A FIFA row holds one type for both teams:
 
 - each phase has a row, in FIFA's order: the five with the ball (BUILD UP,
   PROGRESSION, FINAL THIRD, COUNTER ATTACK, ATTACKING TRANSITION), then the
@@ -59,11 +54,8 @@ Each project remembers the choice. A FIFA row holds one type for both teams:
 - each player has a row, named by shirt number and name, such as `10 Ana`: the
   home team's players come first, by number, then the away team's.
 
-Your own annotations stay in rows above FIFA's, by category. When they have
-subcategories, the list icon after the team list (**Group my annotations by
-subcategory**) groups them by subcategory instead; FIFA's rows stay as they
-are. Each project remembers this too, and the Matrix window has the same
-switch.
+Phases come first, then events, then players. The grouping header switches your
+own rows only.
 
 ### Why one team's phases overlap
 
@@ -81,7 +73,8 @@ your own annotations.
 FIFA annotations imported by an earlier version of Databallpro keep their team
 code in the row name, such as `AAA_BUILD UP`. They show as ordinary rows, and an amber **i**
 next to the header says so. Import the tracking data with the FIFA timeline
-again: the new import replaces them, and they show by kind and team.
+again: the new import replaces them, and you can filter them by source
+and team.
 
 ## Teams
 
@@ -90,16 +83,13 @@ annotations get their team when you import them. Your own get one from a Code
 Window button that records a team, from a team button, or in the Details Panel;
 see [Teams in the Code Window](/DataballPro/annotation/code-window/#teams).
 
-When an annotation of the project has a team, the timeline header has a
-**Team** list:
+When an annotation of the project has a team, [Find and filter](#find-and-filter)
+has a **Team** list:
 
 - choose a team to see its annotations, named by the team names of the
   tracking data, such as **Home (Ajax)**, or choose **Both teams**;
 - an annotation without a team, such as FIFA's kick-off or one of yours
   recorded without a team, shows for either team.
-
-With FIFA rows the list is part of FIFA's filter; without them it sits next to
-the grouping header. Each project remembers the choice.
 
 With both teams shown, a clip with a team takes its team's colour, red for
 home and blue for away, as on the Pitch; a clip without one keeps its tag's
@@ -113,11 +103,21 @@ Choose **Find and filter** in the timeline toolbar.
 **Go to a frame**: type its number and press **Enter**. This needs a loaded
 video.
 
-**Filter annotations**: type to search the list, or choose from it directly. If
-you have FIFA rows or teams, choose the row type and team first; the list covers
-the remaining annotations.
+**Filter annotations**: type to search the list, or choose from it directly.
+At the top you choose what to look at, as far as the project has it:
+
+- **Sources**, in a project with an imported FIFA timeline: **My annotations**,
+  **FIFA phases**, **FIFA events** and **FIFA players**. Choose one or several;
+  your annotations and FIFA's phases show to begin with.
+- **Team**, when annotations have a team; see [Teams](#teams).
+- **Time Filter**, when the tracking data has the start of both halves: a half
+  or a quarter of an hour. An annotation belongs to the period it starts in.
+
+The lists below cover the remaining annotations:
 
 - **Annotations** lists the categories, subcategories and labels in use.
+  Only the categories show at first: click the arrow at the end of a line, or
+  press the right arrow key, to open one. A search looks inside closed ones too.
   Choosing a category or subcategory includes everything below it. With FIFA
   rows, your annotations and FIFA's have separate lists.
 - **Qualifiers** follow the order of the Code Window's qualifier buttons.
@@ -145,9 +145,9 @@ says so. Each project remembers its filter.
 
 1. Click the grid icon (**Open Matrix**) on the timeline toolbar or choose
    **Code → Open Matrix**. The matrix opens in a window of its own, which you
-   can keep on a second screen. It shares the timeline's row controls and
-   filters: switching the rows in its top-left corner switches the
-   timeline's too.
+   can keep on a second screen. It shares the timeline's grouping and
+   filter: change either in the matrix, with the header in its top-left corner
+   or with **Find and filter**, and the timeline changes too.
 2. Read across a row to see how many annotations carry each qualifier.
    Columns stand under their group, in the Code Window's order, and an empty
    cell means none. One clip can count in several columns, but it counts

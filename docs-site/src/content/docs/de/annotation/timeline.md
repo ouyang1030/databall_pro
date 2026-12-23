@@ -1,6 +1,6 @@
 ---
 title: 'Die Zeitleiste'
-description: 'FIFA-Zeilen, Teams und Zusatzmerkmale filtern, Clips aus der Matrix oder einem Diagramm abspielen, Tags ändern und Überlappungen prüfen.'
+description: 'Nach Quelle, Team, Zeitraum und Zusatzmerkmalen filtern, Clips aus der Matrix oder einem Diagramm abspielen, Tags ändern und Überlappungen prüfen.'
 ---
 
 ## Funktionen der Zeitleiste
@@ -14,11 +14,9 @@ description: 'FIFA-Zeilen, Teams und Zusatzmerkmale filtern, Clips aus der Matri
   Unterkategorie haben, etwa nachdem ein Layout mit nur einer Ebene geladen
   wurde. Jedes Projekt merkt sich seine Wahl. Mit nur einer Ebene zeigt die
   Überschrift **Kategorie** und wechselt nicht. Das Wechseln der Zeilenansicht
-  ändert weder das Annotationslabel noch den Bildbereich. Ein Projekt mit einer
-  importierten FIFA-Zeitleiste zeigt dort stattdessen den FIFA-Filter, gefolgt
-  von einem Schalter für deine eigenen Zeilen (siehe „FIFA-Zeilen“ unten).
-- **Team**: Haben Annotationen ein Team, zeigt eine Liste neben der
-  Überschrift die Annotationen eines Teams oder beider (siehe „Teams“ unten).
+  ändert weder das Annotationslabel noch den Bildbereich. Eine importierte
+  FIFA-Zeitleiste bringt eigene Zeilen mit, die unverändert bleiben (siehe
+  „FIFA-Zeilen“ unten).
 - **Lineal**: Anzeige der Bildnummer-/Zeitskala
 - **Zoom**: Anpassung der Zoomstufe der Zeitleiste
 - **Lückenebene**: Zeigt Lücken in den Tracking-Daten an (gelbe Markierungen)
@@ -45,16 +43,12 @@ Die Clip-Namen sind in diesem Screenshot ausgeblendet:
 ## FIFA-Zeilen
 
 Enthält das Projekt eine importierte
-[FIFA-Zeitleiste](/DataballPro/de/tracking/importing/), filtert die Überschrift
-über der Spurliste die FIFA-Zeilen:
+[FIFA-Zeitleiste](/DataballPro/de/tracking/importing/), stehen ihre Phasen in
+Zeilen unter deinen eigenen Annotationen. Ereignisse und Spieler der FIFA sind
+anfangs ausgeblendet: Wähle sie, auch mehrere zugleich, in **Suchen und
+filtern** unter **Quellen**.
 
-- **Phasen**, **Ereignisse** oder **Spieler** zeigt jeweils eine Art von
-  FIFA-Zeilen. Eine Art ohne Zeilen ist ausgegraut.
-- Die Teamliste zeigt die Annotationen eines Teams oder beider (siehe „Teams“
-  unten).
-
-Jedes Projekt merkt sich die Wahl. Eine FIFA-Zeile enthält eine Art für beide
-Teams:
+Eine FIFA-Zeile enthält eine Art für beide Teams:
 
 - jede Phase hat eine Zeile, in der Reihenfolge der FIFA: zuerst die fünf mit
   Ball (BUILD UP, PROGRESSION, FINAL THIRD, COUNTER ATTACK, ATTACKING
@@ -65,11 +59,8 @@ Teams:
   `10 Ana`: zuerst die Spieler des Heimteams nach Nummer, dann die des
   Auswärtsteams.
 
-Deine eigenen Annotationen stehen nach Kategorie in Zeilen über den
-FIFA-Zeilen. Haben sie Unterkategorien, gruppiert sie das Listensymbol nach der
-Teamliste (**Meine Annotationen nach Unterkategorie gruppieren**) stattdessen
-nach Unterkategorie; die FIFA-Zeilen bleiben, wie sie sind. Auch das merkt sich
-jedes Projekt, und das Matrix-Fenster hat denselben Schalter.
+Zuerst kommen die Phasen, dann die Ereignisse, dann die Spieler. Die
+Gruppierungsüberschrift wechselt nur deine eigenen Zeilen.
 
 ### Warum sich die Phasen eines Teams überlappen
 
@@ -89,8 +80,8 @@ FIFA-Annotationen, die mit einer früheren Version von Databallpro importiert
 wurden, tragen das Teamkürzel im Zeilennamen, etwa `AAA_BUILD UP`. Sie
 erscheinen als gewöhnliche Zeilen, und ein bernsteinfarbenes **i** neben der
 Überschrift weist darauf hin. Importiere die Tracking-Daten mit der
-FIFA-Zeitleiste erneut: Der neue Import ersetzt sie, danach erscheinen sie nach
-Art und Team.
+FIFA-Zeitleiste erneut: Der neue Import ersetzt sie, danach kannst du sie nach
+Quelle und Team filtern.
 
 ## Teams
 
@@ -100,16 +91,13 @@ erhalten es über eine Code-Window-Schaltfläche, die ein Team aufzeichnet, übe
 eine Team-Schaltfläche oder im Details Panel (siehe „Teams“ auf der Seite
 [Code Window](/DataballPro/de/annotation/code-window/)).
 
-Hat eine Annotation des Projekts ein Team, zeigt die Überschrift der Zeitleiste
-eine **Team**-Liste:
+Hat eine Annotation des Projekts ein Team, enthält **Suchen und filtern** eine
+**Team**-Liste:
 
 - wähle ein Team, um seine Annotationen zu sehen, benannt nach den Teams der
   Tracking-Daten, etwa **Heim (Ajax)**, oder wähle **Beide Teams**;
 - eine Annotation ohne Team, etwa der Anstoß der FIFA oder eine eigene, die
   ohne Team aufgezeichnet wurde, erscheint bei beiden Teams.
-
-Mit FIFA-Zeilen gehört die Liste zum FIFA-Filter; ohne sie steht sie neben der
-Gruppierungsüberschrift. Jedes Projekt merkt sich die Wahl.
 
 Werden beide Teams gezeigt, nimmt ein Clip mit Team die Farbe seines Teams an,
 Rot für Heim und Blau für Auswärts, wie auf dem Spielfeld; ein Clip ohne Team
@@ -124,10 +112,23 @@ Klicke in der Werkzeugleiste der Zeitleiste auf **Suchen und filtern**.
 muss ein Video geladen sein.
 
 **Annotationen filtern**: Durchsuche die Liste per Texteingabe oder wähle direkt
-daraus. Bei FIFA-Zeilen oder Teams wählst du zuerst die Zeilenart und das Team;
-die Liste enthält die verbleibenden Annotationen.
+daraus. Oben legst du fest, was du sehen willst, soweit das Projekt es hat:
+
+- **Quellen**, in einem Projekt mit importierter FIFA-Zeitleiste: **Meine
+  Annotationen**, **FIFA-Phasen**, **FIFA-Ereignisse** und **FIFA-Spieler**.
+  Wähle eine oder mehrere; anfangs sind deine Annotationen und die FIFA-Phasen
+  gewählt.
+- **Team**, wenn Annotationen ein Team haben (siehe „Teams“ oben).
+- **Zeitfilter**, wenn die Tracking-Daten den Beginn beider Halbzeiten
+  enthalten: eine Halbzeit oder eine Viertelstunde. Eine Annotation gehört zu
+  dem Zeitraum, in dem sie beginnt.
+
+Die Listen darunter enthalten die verbleibenden Annotationen:
 
 - **Annotationen** zeigt die verwendeten Kategorien, Unterkategorien und Labels.
+  Zuerst erscheinen nur die Kategorien: Klicke auf den Pfeil am Zeilenende oder
+  drücke die Pfeiltaste nach rechts, um eine zu öffnen. Die Suche findet auch,
+  was in geschlossenen steckt.
   Eine Kategorie oder Unterkategorie schließt alles darunter ein. Mit
   FIFA-Zeilen haben deine Annotationen und die der FIFA getrennte Listen.
 - **Zusatzmerkmale** folgen der Reihenfolge der Zusatzmerkmal-Schaltflächen im
@@ -157,9 +158,9 @@ passt kein Clip, sagt es die Spurliste. Jedes Projekt merkt sich seinen Filter.
 1. Klicke in der Werkzeugleiste der Zeitleiste auf das Rastersymbol
    (**Matrix öffnen**) oder wähle **Code → Matrix öffnen**. Die Matrix öffnet
    sich in einem eigenen Fenster, das du auf einen zweiten Bildschirm legen
-   kannst. Sie übernimmt die Zeileneinstellungen und Filter der Zeitleiste:
-   Wechselst du oben links in der Matrix die Zeilen, wechselt auch die
-   Zeitleiste.
+   kannst. Sie teilt Gruppierung und Filter mit der Zeitleiste: Änderst du sie in
+   der Matrix, über die Überschrift oben links oder über **Suchen und
+   filtern**, ändert sich auch die Zeitleiste.
 2. Lies in einer Zeile ab, wie viele Annotationen das jeweilige Zusatzmerkmal
    tragen. Die Spalten stehen unter ihrer Gruppe, in der Reihenfolge im Code
    Window; eine leere Zelle bedeutet null. Ein Clip kann in mehreren Spalten

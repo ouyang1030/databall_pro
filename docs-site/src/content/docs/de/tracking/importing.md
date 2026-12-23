@@ -84,8 +84,8 @@ der Import abgelehnt. Ein erneuter Import ersetzt die früheren
 FIFA-Annotationen, auch die einer früheren Version von Databallpro, und lässt
 die aller anderen Codierer unberührt; ein einziges
 Rückgängig entfernt den Import. In der
-[Zeitleiste](/DataballPro/de/annotation/timeline/) erscheinen die FIFA-Zeilen
-nach Art und Team.
+[Zeitleiste](/DataballPro/de/annotation/timeline/) kannst du die FIFA-Zeilen nach
+Quelle und Team filtern.
 
 ### FIFA-Ereignisse und Ereignisdaten
 
