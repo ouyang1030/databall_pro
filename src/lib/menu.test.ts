@@ -1,17 +1,28 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { buildAppMenu } from './menu'
+import { buildAppMenu, removeInheritedMenu } from './menu'
 
 interface FakeItem {
   id?: string
+  /** One of the system's own items. */
+  item?: string
+  items?: FakeItem[]
   action?: () => void
 }
 
 const items: FakeItem[] = []
+const { platform, setAsWindowMenu } = vi.hoisted(() => ({
+  platform: { current: 'macos' },
+  setAsWindowMenu: vi.fn(),
+}))
 
 vi.mock('@tauri-apps/api/menu', () => {
   const make = (opts: FakeItem = {}) => {
     items.push(opts)
-    return Promise.resolve({ ...opts, setAsAppMenu: () => Promise.resolve() })
+    return Promise.resolve({
+      ...opts,
+      setAsAppMenu: () => Promise.resolve(),
+      setAsWindowMenu,
+    })
   }
   return {
     Menu: { new: make },
@@ -21,12 +32,16 @@ vi.mock('@tauri-apps/api/menu', () => {
   }
 })
 vi.mock('@tauri-apps/api/window', () => ({
-  getCurrentWindow: () => ({}),
+  getCurrentWindow: () => ({ label: 'code-window' }),
 }))
-vi.mock('@/hooks/use-platform', () => ({ getPlatform: () => 'macos' }))
+vi.mock('@/hooks/use-platform', () => ({
+  getPlatform: () => platform.current,
+}))
 
 afterEach(() => {
   items.length = 0
+  platform.current = 'macos'
+  setAsWindowMenu.mockReset()
 })
 
 describe('buildAppMenu language items', () => {
@@ -59,5 +74,57 @@ describe('buildAppMenu language items', () => {
     expect(codes.sort()).toEqual(
       ['ar', 'de', 'en', 'es', 'fr', 'ja', 'ko', 'zh'].sort()
     )
+  })
+})
+
+describe('window and app commands', () => {
+  const ownItems = ['minimize', 'zoom', 'fullscreen', 'close']
+  const appItems = ['Hide', 'HideOthers', 'ShowAll', 'Quit']
+
+  // The menu is built in the main window, so items of our own would act on the
+  // main window even when another one is in front.
+  it('leaves the window commands to the system on macOS', async () => {
+    await buildAppMenu()
+
+    expect(items.map(({ item }) => item)).toEqual(
+      expect.arrayContaining([
+        ...appItems,
+        'Minimize',
+        'Maximize',
+        'Fullscreen',
+        'CloseWindow',
+      ])
+    )
+    expect(items.filter(({ id }) => id && ownItems.includes(id))).toEqual([])
+  })
+
+  it.each(['windows', 'linux'])(
+    'cannot hide the window or skip saving on %s',
+    async name => {
+      platform.current = name
+      await buildAppMenu()
+
+      expect(
+        items.filter(({ item }) => item && appItems.includes(item))
+      ).toEqual([])
+      expect(items.map(({ id }) => id)).toEqual(
+        expect.arrayContaining(ownItems)
+      )
+    }
+  )
+})
+
+describe('removeInheritedMenu', () => {
+  it.each(['windows', 'linux'])('empties the menu bar on %s', async name => {
+    platform.current = name
+    await removeInheritedMenu()
+
+    expect(items).toEqual([{ items: [] }])
+    expect(setAsWindowMenu).toHaveBeenCalledWith({ label: 'code-window' })
+  })
+
+  it('leaves the menu that all windows share alone on macOS', async () => {
+    await removeInheritedMenu()
+    expect(setAsWindowMenu).not.toHaveBeenCalled()
   })
 })

@@ -32,8 +32,8 @@ bar, which macOS needs; `lib.rs` switches it off on Windows, in the setup and in
 
 - **Header.** Buttons, links and fields in the header can be clicked. Give any other control
   the class `no-drag`, or it moves the window.
-- **Menu bar on Windows.** A new window takes over the app's menu. The Code Window,
-  Telestration and the Matrix remove it in `src/App.tsx`; a new window must do the same.
+- **Menu bar on Windows and Linux.** A new window takes over the app's menu and has to
+  [remove it](./menus.md#on-windows-and-linux).
 - **Dragging on macOS.** A window created at runtime catches drag and drop, and dragging
   inside the page stops working. Pass `dragDropEnabled: false` if the window needs it.
 

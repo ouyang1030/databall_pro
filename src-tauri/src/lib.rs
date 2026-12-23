@@ -48,10 +48,10 @@ use tauri::Manager;
 /// Shut the capture, tracking and export pipelines down when the main window
 /// is destroyed (and, off macOS, exit).
 ///
-/// Attached to every main window, not just the first: on macOS closing the
-/// window leaves the app running and the dock recreates it through
-/// [`recreate_main_window`], and a window created there without this handler
-/// would close with FFmpeg still recording.
+/// Attached to every main window, not just the first: on macOS the app runs on
+/// while another window is open, and the dock recreates the main window through
+/// [`recreate_main_window`]. A window created there without this handler would
+/// close with FFmpeg still recording.
 fn watch_main_window(window: &tauri::WebviewWindow) {
     let app_handle = window.app_handle().clone();
     window.on_window_event(move |event| {
@@ -348,11 +348,11 @@ pub fn run() {
             // children so the recording is properly finalised
             // (SIGTERM — 'q' on stdin on Windows — then up to 12 s for
             // FFmpeg's own faststart pass, see `force_stop`),
-            // then let macOS's default close-window behaviour proceed
-            // (window hides, app stays in dock). To fully quit the app
-            // the user does Cmd+Q, which goes through tao's
-            // `applicationWillTerminate` and SIGTERMs FFmpeg on the way
-            // out — that path now produces a playable MP4 too.
+            // then let the window close. The app runs on while another
+            // window is open and ends with the last one. Cmd+Q goes
+            // through tao's `applicationWillTerminate`, which SIGTERMs
+            // FFmpeg on the way out — that path now produces a playable
+            // MP4 too.
             if let Some(window) = app.get_webview_window("main") {
                 watch_main_window(&window);
             }

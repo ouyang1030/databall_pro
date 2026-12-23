@@ -1,6 +1,10 @@
 import { useEffect } from 'react'
 import { initializeCommandSystem } from './lib/commands'
-import { buildAppMenu, setupMenuLanguageListener } from './lib/menu'
+import {
+  buildAppMenu,
+  removeInheritedMenu,
+  setupMenuLanguageListener,
+} from './lib/menu'
 import { initializeLanguage } from './i18n/language-init'
 import { logger } from './lib/logger'
 import { commands } from './lib/tauri-bindings'
@@ -13,7 +17,6 @@ import {
   onLanguageChanged,
 } from './lib/cross-window-sync'
 import i18n from './i18n/config'
-import { getPlatform } from './hooks/use-platform'
 import './App.css'
 import { MainWindow } from './components/layout/MainWindow'
 import { ThemeProvider } from './components/ThemeProvider'
@@ -24,8 +27,6 @@ import { TelestrationPanel } from './features/telestration/components/Telestrati
 import { QualifierMatrixWindow } from './features/timeline/components/QualifierMatrixWindow'
 import { useProjectStore } from './shared/stores/projectStore'
 import { useCodeWindowStore } from './shared/stores/codeWindowStore'
-import { Menu } from '@tauri-apps/api/menu'
-import { getCurrentWindow } from '@tauri-apps/api/window'
 
 /** Check if this webview is the Code Window (opened with ?window=codewindow) */
 const isCodeWindow =
@@ -39,23 +40,12 @@ const isTelestration =
 const isMatrixWindow =
   new URLSearchParams(window.location.search).get('window') === 'matrix'
 
-/**
- * What a bare utility window needs: the language, and on Windows no menu
- * bar. Windows gives every new window the app-wide menu set by the main
- * window via Menu.setAsAppMenu(); the macOS menu is app-wide, not per window.
- */
+/** What a bare utility window needs: the language, and no menu bar. */
 async function initUtilityWindow(name: string): Promise<void> {
   try {
     const prefs = await queryClient.fetchQuery(preferencesQueryOptions)
     await initializeLanguage(prefs.language)
-    if (getPlatform() === 'windows') {
-      try {
-        const empty = await Menu.new({ items: [] })
-        await empty.setAsWindowMenu(getCurrentWindow())
-      } catch (err) {
-        logger.warn(`Failed to clear window menu for ${name}`, { error: err })
-      }
-    }
+    await removeInheritedMenu()
   } catch (error) {
     logger.warn(`Failed to initialize the ${name} window`, { error })
   }
@@ -103,21 +93,7 @@ function App() {
           const prefs = await queryClient.fetchQuery(preferencesQueryOptions)
           await initializeLanguage(prefs.language)
 
-          // Windows: the app-wide menu set by the main window via
-          // Menu.setAsAppMenu() gets inherited by every new window as a menu
-          // bar at the top. The Code Window should be a bare utility window,
-          // so override with an empty menu that hides the menubar. macOS is
-          // fine — its menu is app-wide and not per-window.
-          if (getPlatform() === 'windows') {
-            try {
-              const empty = await Menu.new({ items: [] })
-              await empty.setAsWindowMenu(getCurrentWindow())
-            } catch (err) {
-              logger.warn('Failed to clear window menu for Code Window', {
-                error: err,
-              })
-            }
-          }
+          await removeInheritedMenu()
 
           const loadProject = async (projectDir: string): Promise<boolean> => {
             // Already loaded → no-op.

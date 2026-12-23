@@ -29,6 +29,7 @@ const APP_NAME = 'DataballPro'
  */
 export async function buildAppMenu(): Promise<Menu> {
   const t = i18n.t.bind(i18n)
+  const isMac = getPlatform() === 'macos'
 
   try {
     const themeSubmenu = await Submenu.new({
@@ -109,6 +110,31 @@ export async function buildAppMenu(): Promise<Menu> {
       ],
     })
 
+    // Only on macOS: on Windows, Hide leaves no way back to the window, and
+    // Quit ends the app without the steps that closing the window takes.
+    const macAppItems = isMac
+      ? [
+          await PredefinedMenuItem.new({ item: 'Separator' }),
+          await PredefinedMenuItem.new({
+            item: 'Hide',
+            text: t('menu.hide', { appName: APP_NAME }),
+          }),
+          await PredefinedMenuItem.new({
+            item: 'HideOthers',
+            text: t('menu.hideOthers'),
+          }),
+          await PredefinedMenuItem.new({
+            item: 'ShowAll',
+            text: t('menu.showAll'),
+          }),
+          await PredefinedMenuItem.new({ item: 'Separator' }),
+          await PredefinedMenuItem.new({
+            item: 'Quit',
+            text: t('menu.quit', { appName: APP_NAME }),
+          }),
+        ]
+      : []
+
     // Build the main application submenu (appears as app name on macOS)
     const appSubmenu = await Submenu.new({
       text: APP_NAME,
@@ -126,24 +152,7 @@ export async function buildAppMenu(): Promise<Menu> {
         }),
         await PredefinedMenuItem.new({ item: 'Separator' }),
         settingsSubmenu,
-        await PredefinedMenuItem.new({ item: 'Separator' }),
-        await PredefinedMenuItem.new({
-          item: 'Hide',
-          text: t('menu.hide', { appName: APP_NAME }),
-        }),
-        await PredefinedMenuItem.new({
-          item: 'HideOthers',
-          text: t('menu.hideOthers'),
-        }),
-        await PredefinedMenuItem.new({
-          item: 'ShowAll',
-          text: t('menu.showAll'),
-        }),
-        await PredefinedMenuItem.new({ item: 'Separator' }),
-        await PredefinedMenuItem.new({
-          item: 'Quit',
-          text: t('menu.quit', { appName: APP_NAME }),
-        }),
+        ...macAppItems,
       ],
     })
 
@@ -219,39 +228,65 @@ export async function buildAppMenu(): Promise<Menu> {
       ],
     })
 
+    // On macOS all windows share this menu, but it is built in the main window's
+    // page. The system's items act on the window in front; our own would always
+    // act on the main window. Elsewhere only the main window has the menu.
+    const windowItems = isMac
+      ? [
+          await PredefinedMenuItem.new({
+            item: 'Minimize',
+            text: t('menu.minimize'),
+          }),
+          await PredefinedMenuItem.new({
+            item: 'Maximize',
+            text: t('menu.zoom'),
+          }),
+          await PredefinedMenuItem.new({ item: 'Separator' }),
+          await PredefinedMenuItem.new({
+            item: 'Fullscreen',
+            text: t('menu.enterFullscreen'),
+          }),
+          await PredefinedMenuItem.new({ item: 'Separator' }),
+          await PredefinedMenuItem.new({
+            item: 'CloseWindow',
+            text: t('menu.close', { defaultValue: 'Close Window' }),
+          }),
+        ]
+      : [
+          await MenuItem.new({
+            id: 'minimize',
+            text: t('menu.minimize'),
+            accelerator: 'Ctrl+M',
+            action: () => getCurrentWindow().minimize(),
+          }),
+          await MenuItem.new({
+            id: 'zoom',
+            text: t('menu.zoom'),
+            action: () => getCurrentWindow().toggleMaximize(),
+          }),
+          await PredefinedMenuItem.new({ item: 'Separator' }),
+          await MenuItem.new({
+            id: 'fullscreen',
+            text: t('menu.enterFullscreen'),
+            accelerator: 'F11',
+            action: async () => {
+              const win = getCurrentWindow()
+              const isFullscreen = await win.isFullscreen()
+              await win.setFullscreen(!isFullscreen)
+            },
+          }),
+          await PredefinedMenuItem.new({ item: 'Separator' }),
+          await MenuItem.new({
+            id: 'close',
+            text: t('menu.close', { defaultValue: 'Close Window' }),
+            accelerator: 'Ctrl+W',
+            action: () => getCurrentWindow().close(),
+          }),
+        ]
+
     const windowSubmenu = await Submenu.new({
       text: t('menu.window'),
-      items: [
-        await MenuItem.new({
-          id: 'minimize',
-          text: t('menu.minimize'),
-          accelerator: 'CmdOrCtrl+M',
-          action: () => getCurrentWindow().minimize(),
-        }),
-        await MenuItem.new({
-          id: 'zoom',
-          text: t('menu.zoom'),
-          action: () => getCurrentWindow().toggleMaximize(),
-        }),
-        await PredefinedMenuItem.new({ item: 'Separator' }),
-        await MenuItem.new({
-          id: 'fullscreen',
-          text: t('menu.enterFullscreen'),
-          accelerator: getPlatform() === 'macos' ? 'Cmd+Ctrl+F' : 'F11',
-          action: async () => {
-            const win = getCurrentWindow()
-            const isFullscreen = await win.isFullscreen()
-            await win.setFullscreen(!isFullscreen)
-          },
-        }),
-        await PredefinedMenuItem.new({ item: 'Separator' }),
-        await MenuItem.new({
-          id: 'close',
-          text: t('menu.close', { defaultValue: 'Close Window' }),
-          accelerator: 'CmdOrCtrl+W',
-          action: () => getCurrentWindow().close(),
-        }),
-      ],
+      items: windowItems,
     })
 
     // Help Menu (far right)
@@ -296,6 +331,21 @@ export async function buildAppMenu(): Promise<Menu> {
   } catch (error) {
     logger.error('Failed to build application menu', { error })
     throw error
+  }
+}
+
+/**
+ * For every window except the main one. Outside macOS a new window takes over
+ * the app's menu as a menu bar, and its commands act on the main window: Ctrl+W
+ * would close that one. An empty menu replaces it.
+ */
+export async function removeInheritedMenu(): Promise<void> {
+  if (getPlatform() === 'macos') return
+  try {
+    const empty = await Menu.new({ items: [] })
+    await empty.setAsWindowMenu(getCurrentWindow())
+  } catch (error) {
+    logger.warn('Failed to remove the inherited menu bar', { error })
   }
 }
 
