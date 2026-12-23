@@ -1041,7 +1041,7 @@
   "codeWindow.shortcutConflict": "Déjà attribué à {{buttons}}. Un seul bouton peut se déclencher avec cette touche.",
   "codeWindow.shortcutConflictShort": "{{key}} est attribué à plusieurs boutons — un seul se déclenche",
   "codeWindow.tagSeparator": "« ; » n’est pas autorisé : les exports l’utilisent pour séparer les annotations simultanées",
-  "codeWindow.tagSeparatorSave": "Le bouton « {{label}} » contient « ; », utilisé par les exports pour séparer les annotations simultanées. Supprimez-le pour enregistrer la disposition.",
+  "codeWindow.tagSeparatorSave": "Le bouton « {{label}} » contient « {{separator}} », que les exports utilisent comme séparateur. Supprimez-le pour enregistrer la disposition.",
   "codeWindow.saveFailed": "Impossible d’enregistrer la disposition de la Code Window",
   "timeline.retag.change": "Changer de tag",
   "timeline.retag.save": "Enregistrer le changement de tag",

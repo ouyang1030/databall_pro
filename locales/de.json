@@ -83,7 +83,7 @@
   "codeWindow.resizeHeight": "Höhe ändern",
   "codeWindow.resizeSize": "Größe ändern",
   "codeWindow.tagSeparator": "„;“ ist nicht erlaubt: Exporte trennen damit gleichzeitige Annotationen",
-  "codeWindow.tagSeparatorSave": "Schaltfläche „{{label}}“ enthält „;“, womit Exporte gleichzeitige Annotationen trennen. Entfernen Sie es, um das Layout zu speichern.",
+  "codeWindow.tagSeparatorSave": "Schaltfläche „{{label}}“ enthält „{{separator}}“, das Exporte als Trennzeichen verwenden. Entfernen Sie es, um das Layout zu speichern.",
   "codeWindow.saveFailed": "Code-Window-Layout konnte nicht gespeichert werden",
   "menu.file": "Datei",
   "menu.newProject": "Neues Projekt",

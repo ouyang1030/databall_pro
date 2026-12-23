@@ -1041,7 +1041,7 @@
   "codeWindow.shortcutConflict": "{{buttons}} にも割り当てられています。このキーで動作するボタンは 1 つだけです。",
   "codeWindow.shortcutConflictShort": "{{key}} は複数のボタンに割り当てられています — 動作するのは 1 つだけです",
   "codeWindow.tagSeparator": "「;」は使用できません。エクスポートで同時のアノテーションを区切るために使われます",
-  "codeWindow.tagSeparatorSave": "ボタン「{{label}}」に「;」が含まれています。エクスポートで同時のアノテーションを区切る文字です。削除するとレイアウトを保存できます。",
+  "codeWindow.tagSeparatorSave": "ボタン「{{label}}」に「{{separator}}」が含まれています。エクスポートで区切りに使う文字です。削除するとレイアウトを保存できます。",
   "codeWindow.saveFailed": "Code Window のレイアウトを保存できませんでした",
   "timeline.retag.change": "タグを変更",
   "timeline.retag.save": "タグの変更を保存",

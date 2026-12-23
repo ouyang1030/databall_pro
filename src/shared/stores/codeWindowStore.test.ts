@@ -660,6 +660,27 @@ describe('codeWindowStore tag separator', () => {
     expect(useCodeWindowStore.getState().isDirty).toBe(true)
   })
 
+  it.each([
+    ['Left | right', null, '|'],
+    ['Left', 'Foot | side', '|'],
+    ['Left; right', null, ';'],
+  ])(
+    'names the separator in a qualifier button (%s, group %s)',
+    async (label, qualifierGroup, separator) => {
+      seed(
+        layoutWith(
+          makeButton('q', { label, qualifierGroup, buttonType: 'qualifier' })
+        )
+      )
+      useCodeWindowStore.setState({ isDirty: true })
+
+      await expect(
+        useCodeWindowStore.getState().saveLayout('/p')
+      ).rejects.toThrow(`Button "${label}" contains "${separator}"`)
+      expect(commands.saveCodeWindowLayout).not.toHaveBeenCalled()
+    }
+  )
+
   it('saves text headers that contain the separator', async () => {
     vi.mocked(commands.saveCodeWindowLayout).mockResolvedValue({
       status: 'ok',

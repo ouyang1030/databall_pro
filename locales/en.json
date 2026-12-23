@@ -83,7 +83,7 @@
   "codeWindow.resizeHeight": "Resize height",
   "codeWindow.resizeSize": "Resize size",
   "codeWindow.tagSeparator": "\";\" is not allowed: exports use it to separate simultaneous annotations",
-  "codeWindow.tagSeparatorSave": "Button \"{{label}}\" contains \";\", which exports use to separate simultaneous annotations. Remove it to save the layout.",
+  "codeWindow.tagSeparatorSave": "Button \"{{label}}\" contains \"{{separator}}\", which exports use as a separator. Remove it to save the layout.",
   "codeWindow.saveFailed": "Code Window layout could not be saved",
   "menu.file": "File",
   "menu.newProject": "New Project",

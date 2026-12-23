@@ -1041,7 +1041,7 @@
   "codeWindow.shortcutConflict": "{{buttons}}에도 할당되어 있습니다. 이 키로는 버튼 하나만 실행됩니다.",
   "codeWindow.shortcutConflictShort": "{{key}}이(가) 여러 버튼에 할당되어 있습니다 — 하나만 실행됩니다",
   "codeWindow.tagSeparator": "\";\"는 사용할 수 없습니다. 내보내기에서 동시 주석을 구분하는 데 사용됩니다",
-  "codeWindow.tagSeparatorSave": "버튼 \"{{label}}\"에 \";\"가 포함되어 있습니다. 내보내기에서 동시 주석을 구분하는 문자입니다. 삭제해야 레이아웃을 저장할 수 있습니다.",
+  "codeWindow.tagSeparatorSave": "버튼 \"{{label}}\"에 \"{{separator}}\" 문자가 포함되어 있습니다. 내보내기에서 구분자로 사용됩니다. 삭제해야 레이아웃을 저장할 수 있습니다.",
   "codeWindow.saveFailed": "Code Window 레이아웃을 저장할 수 없습니다",
   "timeline.retag.change": "태그 변경",
   "timeline.retag.save": "태그 변경 저장",

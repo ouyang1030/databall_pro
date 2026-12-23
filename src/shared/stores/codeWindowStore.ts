@@ -13,6 +13,8 @@ import { isTagButton } from '@/features/annotation/utils/annotationTag'
 import {
   containsQualifierSeparator,
   containsTagSeparator,
+  QUALIFIER_SEPARATOR,
+  TAG_SEPARATOR,
 } from '@/lib/tag-separator'
 import {
   buttonQualifier,
@@ -227,8 +229,17 @@ export const useCodeWindowStore = create<CodeWindowState & CodeWindowActions>()(
               [b.label, b.category, b.subcategory].some(containsTagSeparator)
         )
         if (invalid) {
+          // Only a qualifier is refused for "|" as well.
+          const separator =
+            invalid.buttonType === 'qualifier' &&
+            ![invalid.label, invalid.qualifierGroup].some(containsTagSeparator)
+              ? QUALIFIER_SEPARATOR
+              : TAG_SEPARATOR
           throw new Error(
-            i18n.t('codeWindow.tagSeparatorSave', { label: invalid.label })
+            i18n.t('codeWindow.tagSeparatorSave', {
+              label: invalid.label,
+              separator,
+            })
           )
         }
         const inProject = captureProjectGuard()

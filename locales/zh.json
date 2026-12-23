@@ -83,7 +83,7 @@
   "codeWindow.resizeHeight": "调整高度",
   "codeWindow.resizeSize": "调整尺寸",
   "codeWindow.tagSeparator": "不能使用“;”：导出时用它分隔同时发生的标注",
-  "codeWindow.tagSeparatorSave": "按钮“{{label}}”含有“;”，导出时它用来分隔同时发生的标注。删除后才能保存布局。",
+  "codeWindow.tagSeparatorSave": "按钮“{{label}}”含有“{{separator}}”，导出时它用作分隔符。删除后才能保存布局。",
   "codeWindow.saveFailed": "无法保存 Code Window 布局",
   "menu.file": "文件",
   "menu.newProject": "新建项目",

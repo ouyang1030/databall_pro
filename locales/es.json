@@ -1041,7 +1041,7 @@
   "codeWindow.shortcutConflict": "Ya asignado a {{buttons}}. Solo un botón puede activarse con esta tecla.",
   "codeWindow.shortcutConflictShort": "{{key}} está asignado a varios botones: solo uno se activa",
   "codeWindow.tagSeparator": "No se permite «;»: las exportaciones lo usan para separar anotaciones simultáneas",
-  "codeWindow.tagSeparatorSave": "El botón «{{label}}» contiene «;», que las exportaciones usan para separar anotaciones simultáneas. Elimínelo para guardar el diseño.",
+  "codeWindow.tagSeparatorSave": "El botón «{{label}}» contiene «{{separator}}», que las exportaciones usan como separador. Elimínelo para guardar el diseño.",
   "codeWindow.saveFailed": "No se pudo guardar el diseño de Code Window",
   "timeline.retag.change": "Cambiar tag",
   "timeline.retag.save": "Guardar cambio de tag",

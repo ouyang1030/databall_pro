@@ -1041,7 +1041,7 @@
   "codeWindow.shortcutConflict": "مُعيَّن أيضًا إلى {{buttons}}. لن يعمل سوى زر واحد بهذا المفتاح.",
   "codeWindow.shortcutConflictShort": "{{key}} مُعيَّن لأكثر من زر — لن يعمل سوى واحد منه",
   "codeWindow.tagSeparator": "لا يُسمح بـ \";\": تستخدمه عمليات التصدير للفصل بين التعليقات المتزامنة",
-  "codeWindow.tagSeparatorSave": "الزر \"{{label}}\" يحتوي على \";\" الذي تستخدمه عمليات التصدير للفصل بين التعليقات المتزامنة. احذفه لحفظ التخطيط.",
+  "codeWindow.tagSeparatorSave": "الزر \"{{label}}\" يحتوي على \"{{separator}}\" الذي تستخدمه عمليات التصدير كفاصل. احذفه لحفظ التخطيط.",
   "codeWindow.saveFailed": "تعذّر حفظ تخطيط Code Window",
   "timeline.retag.change": "تغيير الوسم",
   "timeline.retag.save": "حفظ تغيير الوسم",
