@@ -1259,7 +1259,6 @@ fn start_live_capture_inner(
         cmd.stdin(Stdio::piped());
         cmd.stdout(Stdio::null());
         cmd.stderr(Stdio::piped());
-        crate::utils::process::tie_to_host(&mut cmd);
         cmd
     };
 
@@ -1302,10 +1301,10 @@ fn start_live_capture_inner(
                 ));
             }
 
-            let mut cmd = build_command(candidate.as_ref());
+            let cmd = build_command(candidate.as_ref());
             log::info!("Starting FFmpeg live capture: {}", command_for_log(&cmd));
 
-            let mut child = match cmd.spawn() {
+            let mut child = match crate::utils::process::spawn_tied(cmd) {
                 Ok(child) => child,
                 Err(error) => {
                     log::warn!("Live encoder {attempt_name} could not spawn FFmpeg: {error}");
@@ -1317,7 +1316,6 @@ fn start_live_capture_inner(
                 }
             };
 
-            crate::utils::process::tie_child_to_host(&child);
             DBP_FFMPEG_PID.store(child.id() as i32, Ordering::SeqCst);
             // Mirror it to disk: the in-memory tracker dies with the process,
             // and a crash is exactly when we need to know this PID next launch.
@@ -2050,7 +2048,6 @@ fn start_network_preview_inner(
     cmd.stdin(Stdio::piped());
     cmd.stdout(Stdio::null());
     cmd.stderr(Stdio::piped());
-    crate::utils::process::tie_to_host(&mut cmd);
 
     // Before the spawn, not after: a proxied playlist is FFmpeg's *input*, so
     // the server has to be listening by the time it opens it. The capture
@@ -2069,12 +2066,11 @@ fn start_network_preview_inner(
 
     log::info!("Starting FFmpeg network preview: {}", command_for_log(&cmd));
 
-    let mut child = cmd.spawn().map_err(|e| {
+    let mut child = crate::utils::process::spawn_tied(cmd).map_err(|e| {
         log::error!("Failed to spawn preview FFmpeg: {e}");
         AppError::Internal(format!("Failed to start preview FFmpeg: {e}"))
     })?;
 
-    crate::utils::process::tie_child_to_host(&child);
     DBP_PREVIEW_PID.store(child.id() as i32, Ordering::SeqCst);
 
     if let Some(stderr) = child.stderr.take() {

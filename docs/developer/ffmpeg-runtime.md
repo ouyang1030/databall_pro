@@ -71,17 +71,19 @@ If the app crashes, none of this runs:
 
 | System  | Then                                                                                                        |
 | ------- | ----------------------------------------------------------------------------------------------------------- |
-| Linux   | The kernel sends `SIGTERM` when the thread that started FFmpeg ends (`tie_to_host`)                         |
-| Windows | FFmpeg is in a job object that ends with the app (`tie_child_to_host`)                                      |
+| Linux   | The kernel sends `SIGTERM` (`tie_to_host`, `spawn_tied`)                                                    |
+| Windows | FFmpeg is in a job object that ends with the app (`spawn_tied`)                                             |
 | macOS   | `live-ffmpeg.pids` names the running capture and preview, and the next start of the app asks them to finish |
 
 When you start FFmpeg:
 
-- Use `tie_to_host`, or `tie_to_host_tokio`, only if the starting thread lives at least as
-  long as FFmpeg. Otherwise Linux ends FFmpeg too early; use `hide_console`.
-- For a long job, also call `tie_child_to_host` after the start. Never put the app itself
-  into the job object: the updater's installer would end with it.
-- With Tokio, set `kill_on_drop(true)`.
+- If FFmpeg runs on after your function returns, as a capture does, use `spawn_tied`. Linux
+  ends a tied program with the **thread** that started it, and the threads that run commands
+  end after ten idle seconds.
+- If your function waits for FFmpeg, `tied_command` is enough. With Tokio, use
+  `tie_to_host_tokio` and, after the start, `tie_tokio_child_to_host`, and set
+  `kill_on_drop(true)`.
+- Never put the app itself into the job object: the updater's installer would end with it.
 - If it writes to a temporary file, remove what an interruption leaves behind, as
   `sweep_proxy_temp_files` does.
 - A stop that arrives during a start must cancel the start (`startup_cancelled`).

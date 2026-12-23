@@ -1,6 +1,7 @@
 //! Child-process helpers shared by every command that shells out.
 
-use std::process::Command;
+use std::io;
+use std::process::{Child, Command};
 
 /// Keep a console child process from opening a console window on Windows.
 ///
@@ -33,22 +34,21 @@ pub fn hide_console(command: &mut Command) {
 /// What this gives you per platform:
 ///
 /// - **Linux**: `PR_SET_PDEATHSIG` with `SIGTERM` — the kernel signals the
-///   child when its parent dies, with the same signal the orderly path uses,
-///   so the MP4 is still finalized.
-/// - **Windows**: only hides the console here. The long-running child must
-///   also be passed to [`tie_child_to_host`] after it is spawned.
+///   child when the *thread* that started it ends, with the same signal the
+///   orderly path uses, so the MP4 is still finalized.
+/// - **Windows**: only hides the console here. [`spawn_tied`] does the rest.
 /// - **macOS**: no kernel equivalent exists. Covered by the startup sweep
 ///   instead — PIDs are recorded while they run and signalled at next launch.
 ///
-/// Call this on **every** FFmpeg spawn, not just live capture: a background
-/// proxy encode that survives a crash burns a core until it finishes writing
-/// a file nothing will ever publish.
+/// Call this on every FFmpeg that the calling thread waits for: a background
+/// encode that survives a crash burns a core until it finishes writing a file
+/// nothing will ever publish. An FFmpeg that runs on after the call, as a live
+/// capture does, needs [`spawn_tied`] instead.
 pub fn tie_to_host(command: &mut Command) {
     hide_console(command);
 
     #[cfg(target_os = "linux")]
     {
-        use std::io;
         use std::os::unix::process::CommandExt;
         // SAFETY: `pre_exec` runs between fork and exec, where only
         // async-signal-safe calls are allowed. `prctl`, `getppid` and `_exit`
@@ -85,14 +85,50 @@ pub fn tie_to_host_tokio(command: &mut tokio::process::Command) {
     tie_to_host(command.as_std_mut());
 }
 
-/// Windows half of [`tie_to_host`]: put a spawned child into a kill-on-close
+/// Start a child that runs on after this call, tied to this process.
+///
+/// Commands run on Tokio's blocking threads, which end after ten idle seconds.
+/// On Linux a tied child ends with the thread that started it, so there one
+/// thread that never ends starts them all.
+pub fn spawn_tied(mut command: Command) -> io::Result<Child> {
+    tie_to_host(&mut command);
+    #[cfg(target_os = "linux")]
+    let child = spawn_on_lasting_thread(command)?;
+    #[cfg(not(target_os = "linux"))]
+    let child = command.spawn()?;
+    tie_child_to_host(&child);
+    Ok(child)
+}
+
+#[cfg(target_os = "linux")]
+fn spawn_on_lasting_thread(command: Command) -> io::Result<Child> {
+    use std::sync::{mpsc, OnceLock};
+    type Request = (Command, mpsc::Sender<io::Result<Child>>);
+
+    static STARTER: OnceLock<mpsc::Sender<Request>> = OnceLock::new();
+    let starter = STARTER.get_or_init(|| {
+        let (requests, inbox) = mpsc::channel::<Request>();
+        std::thread::spawn(move || {
+            for (mut command, reply) in inbox {
+                let _ = reply.send(command.spawn());
+            }
+        });
+        requests
+    });
+
+    let (reply, started) = mpsc::channel();
+    starter.send((command, reply)).map_err(io::Error::other)?;
+    started.recv().map_err(io::Error::other)?
+}
+
+/// Windows half of [`spawn_tied`]: put a spawned child into a kill-on-close
 /// Job Object whose only handle this process holds, so the kernel kills the
 /// child when this process dies, however it dies. No-op elsewhere.
 ///
 /// Only the children passed here join the job. The host itself must not: a
 /// job is inherited by every process it spawns, and the updater's installer
 /// and anything the opener launches would then be killed when the app exits.
-pub fn tie_child_to_host(child: &std::process::Child) {
+fn tie_child_to_host(child: &Child) {
     #[cfg(windows)]
     {
         use std::os::windows::io::AsRawHandle;
@@ -168,5 +204,35 @@ fn assign_to_host_job(child: std::os::windows::io::RawHandle) {
     // SAFETY: `child` is the live process handle owned by the caller's `Child`.
     if let Err(error) = unsafe { AssignProcessToJobObject(job, HANDLE(child)) } {
         log::warn!("could not tie FFmpeg to the host job ({error}); it may outlive a host crash");
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    // On Linux, a capture was ended ten seconds after it had started, together
+    // with the idle thread it was started on.
+    #[test]
+    fn a_tied_child_outlives_the_thread_that_asked_for_it() {
+        let mut child = std::thread::spawn(|| {
+            let mut command = Command::new("sleep");
+            command.arg("30");
+            spawn_tied(command).unwrap()
+        })
+        .join()
+        .unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+
+        let ended = child.try_wait().unwrap();
+        let _ = child.kill();
+        let _ = child.wait();
+        assert_eq!(ended, None);
+    }
+
+    #[test]
+    fn a_program_that_cannot_start_is_an_error() {
+        assert!(spawn_tied(Command::new("no-such-program")).is_err());
     }
 }

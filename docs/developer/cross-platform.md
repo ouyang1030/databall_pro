@@ -52,11 +52,11 @@ when closing is requested. How FFmpeg ends is in
 
 Start every program through `src-tauri/src/utils/process.rs`:
 
-| Function            | Windows                            | Linux                                                 | macOS   |
-| ------------------- | ---------------------------------- | ----------------------------------------------------- | ------- |
-| `hide_console`      | Opens no console window            | Nothing                                               | Nothing |
-| `tie_to_host`       | The same                           | Ends the program when the thread that started it ends | Nothing |
-| `tie_child_to_host` | Ends the program when the app ends | Nothing                                               | Nothing |
+| Function       | Windows                                      | Linux                                                 | macOS          |
+| -------------- | -------------------------------------------- | ----------------------------------------------------- | -------------- |
+| `hide_console` | Opens no console window                      | Nothing                                               | Nothing        |
+| `tie_to_host`  | The same                                     | Ends the program when the thread that started it ends | Nothing        |
+| `spawn_tied`   | Starts the program, and ends it with the app | The same                                              | Only starts it |
 
 When to use which is in [ffmpeg-runtime.md](./ffmpeg-runtime.md#ending-ffmpeg).
 
