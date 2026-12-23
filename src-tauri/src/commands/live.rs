@@ -14,6 +14,7 @@ use crate::error::{AppError, AppResult};
 use crate::http::ShutdownSignal;
 use crate::utils::path::validate_parent_path;
 use crate::utils::redact::{command_for_log, redact_url_for_log, redact_urls_in_text};
+use crate::utils::scratch;
 use serde::{Deserialize, Serialize};
 use specta::{specta, Type};
 use std::collections::{HashMap, VecDeque};
@@ -553,61 +554,11 @@ fn check_disk_space(output_path: &str) -> AppResult<()> {
 // Port helper + HLS temp dir
 // ============================================================================
 
-/// Create a uniquely-named temporary directory for HLS segments.
-fn create_hls_temp_dir() -> AppResult<PathBuf> {
-    let base = std::env::temp_dir();
-    // Use first 8 chars of a UUID for a short but unique name
-    let uid = uuid::Uuid::new_v4().to_string().replace('-', "");
-    let dir = base.join(format!("{HLS_TEMP_DIR_PREFIX}{}", &uid[..8]));
-    std::fs::create_dir_all(&dir)
-        .map_err(|e| AppError::Internal(format!("Failed to create HLS temp dir: {e}")))?;
-    // `/tmp` is shared on Linux, and the segments are the camera feed the
-    // server's token exists to protect. macOS and Windows temp dirs are
-    // already per-user.
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))
-            .map_err(|e| AppError::Internal(format!("Failed to restrict HLS temp dir: {e}")))?;
-    }
-    Ok(dir)
-}
-
-/// Every HLS scratch dir starts with this, so leftovers can be found.
-const HLS_TEMP_DIR_PREFIX: &str = "dbp_live_";
-
-/// Scratch dirs older than this are assumed to belong to no running session.
-const STALE_HLS_DIR_AGE: Duration = Duration::from_secs(24 * 60 * 60);
-
-/// Remove HLS scratch dirs a crashed or killed run left in the temp dir.
+/// Every folder of HLS segments starts with this, so leftovers can be found.
 ///
-/// Every normal stop removes its own dir, but nothing removed the dir of a run
-/// that never got to stop — and a capture keeps every one-second segment, so
-/// one lost evening is gigabytes. Called once at startup, before any session
-/// exists; the age limit keeps it away from another instance's live dir.
-pub fn remove_stale_hls_dirs() {
-    let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        if !name.to_string_lossy().starts_with(HLS_TEMP_DIR_PREFIX) {
-            continue;
-        }
-        let stale = entry
-            .metadata()
-            .and_then(|meta| meta.modified())
-            .ok()
-            .and_then(|modified| modified.elapsed().ok())
-            .is_some_and(|age| age >= STALE_HLS_DIR_AGE);
-        if stale && entry.path().is_dir() {
-            match std::fs::remove_dir_all(entry.path()) {
-                Ok(()) => log::info!("Removed stale HLS scratch dir {:?}", entry.path()),
-                Err(error) => log::warn!("Could not remove {:?}: {error}", entry.path()),
-            }
-        }
-    }
-}
+/// Every normal stop removes its own, but a capture keeps every one-second
+/// segment, so one lost evening is gigabytes.
+pub const HLS_TEMP_DIR_PREFIX: &str = "dbp_live_";
 
 /// Raise and forget the running HLS server's stop signal, if there is one.
 fn stop_hls_server(slot: &Mutex<Option<ShutdownSignal>>) {
@@ -1143,7 +1094,7 @@ fn start_live_capture_inner(
     let ffmpeg = get_ffmpeg_path()?;
     let (listener, port) = bind_loopback_listener()?;
 
-    let hls_dir = create_hls_temp_dir()?;
+    let hls_dir = scratch::create(HLS_TEMP_DIR_PREFIX)?;
     *lock(&manager.current_hls_dir, "hls_dir")? = Some(hls_dir.clone());
     let hls_m3u8 = hls_dir.join("live.m3u8");
     let hls_seg_pattern = hls_dir.join("seg%05d.ts");
@@ -2033,7 +1984,7 @@ fn start_network_preview_inner(
 
     let ffmpeg = get_ffmpeg_path()?;
     let (listener, port) = bind_loopback_listener()?;
-    let hls_dir = create_hls_temp_dir()?;
+    let hls_dir = scratch::create(HLS_TEMP_DIR_PREFIX)?;
     let hls_m3u8 = hls_dir.join("live.m3u8");
     let hls_seg_pattern = hls_dir.join("seg%05d.ts");
     // Registered before anything can fail, so `force_stop` on any error path

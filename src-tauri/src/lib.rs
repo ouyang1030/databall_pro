@@ -293,10 +293,11 @@ pub fn run() {
             // Reclaim PNG sequences stranded by a crash mid pitch-animation
             // export; the normal path cleans up after itself.
             commands::pitch_export::cleanup_stale_pitch_animation_frames(app.handle());
-            // Same for live-capture HLS scratch dirs: a run that crashed or
-            // was killed never removed its segments, which pile up by the
+            // Same for the segments of a live capture, which pile up by the
             // gigabyte. Off the setup thread; it is only housekeeping.
-            std::thread::spawn(commands::live::remove_stale_hls_dirs);
+            std::thread::spawn(|| {
+                utils::scratch::remove_stale(&[commands::live::HLS_TEMP_DIR_PREFIX]);
+            });
             log::debug!(
                 "App handle initialized for package: {}",
                 app.package_info().name
