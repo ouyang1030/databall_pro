@@ -52,7 +52,8 @@ export function WelcomeScreen() {
       </div>
 
       <div className="absolute bottom-2 text-center text-xs text-foreground-subtle">
-        &copy; 2026 Sports Data Analytics Lab &middot; University of Vienna
+        &copy; {new Date().getFullYear()} Sports Data Analytics Lab &middot;
+        University of Vienna
       </div>
 
       {missingVideo && (

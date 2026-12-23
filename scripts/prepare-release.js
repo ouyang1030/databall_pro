@@ -98,10 +98,10 @@ async function prepareRelease() {
     const oldTauriVersion = tauriConfig.version
     fs.writeFileSync(
       tauriConfigPath,
-      tauriConfigSource.replace(
-        /"version":\s*"[^"]*"/,
-        `"version": "${cleanVersion}"`
-      )
+      tauriConfigSource
+        .replace(/"version":\s*"[^"]*"/, `"version": "${cleanVersion}"`)
+        // The installers carry the year of their release.
+        .replace(/Copyright \d{4}/, `Copyright ${new Date().getFullYear()}`)
     )
     console.log(`   ${oldTauriVersion} → ${cleanVersion}`)
 
