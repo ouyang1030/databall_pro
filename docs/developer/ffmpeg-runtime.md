@@ -60,11 +60,12 @@ A capture is asked to finish: `SIGTERM`, or `q` on Windows. FFmpeg then writes t
 the MP4 (`moov`) and closes the file. After 10 to 12 seconds it is killed and the file is
 repaired. Never send `SIGKILL` first: it leaves a file that no player opens.
 
-| The app ends by                        | FFmpeg is stopped in                                                              |
-| -------------------------------------- | --------------------------------------------------------------------------------- |
-| Closing the project or the main window | `stop_capture_session`, `force_stop`                                              |
-| Quitting                               | `RunEvent::ExitRequested` in `lib.rs`                                             |
-| `Cmd + Q` on macOS, which skips that   | A change in our copy of `tao`, and an `atexit` hook, for capture and preview only |
+| The app ends by                          | FFmpeg is stopped in                                                              |
+| ---------------------------------------- | --------------------------------------------------------------------------------- |
+| Closing the project or the main window   | `stop_capture_session`, `force_stop`                                              |
+| Quitting                                 | `RunEvent::ExitRequested` in `lib.rs`                                             |
+| `Cmd + Q` on macOS, which skips that     | A change in our copy of `tao`, and an `atexit` hook, for capture and preview only |
+| An update on Windows, which skips it too | `AboutDialog`, before the installer starts, for the capture only                  |
 
 If the app crashes, none of this runs:
 

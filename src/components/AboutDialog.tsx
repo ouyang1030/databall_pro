@@ -17,7 +17,9 @@ import {
 } from 'lucide-react'
 import { check, type Update } from '@tauri-apps/plugin-updater'
 import { relaunch } from '@tauri-apps/plugin-process'
+import { getPlatform } from '@/hooks/use-platform'
 import { logger } from '@/lib/logger'
+import { stopLiveCaptureIfActive } from '@/shared/stores/liveStore'
 
 type UpdateState =
   | { status: 'idle' }
@@ -116,17 +118,20 @@ export function AboutDialog() {
       setUpdateState({ status: 'downloading', percent: 0 })
       let downloaded = 0
       let total = 0
-      await update.downloadAndInstall(event => {
+      await update.download(event => {
         if (event.event === 'Started') {
           total = event.data.contentLength ?? 0
         } else if (event.event === 'Progress') {
           downloaded += event.data.chunkLength
           const percent = total > 0 ? Math.round((downloaded / total) * 100) : 0
           setUpdateState({ status: 'downloading', percent })
-        } else if (event.event === 'Finished') {
-          setUpdateState({ status: 'ready' })
         }
       })
+      // On Windows, installing ends the app at once. A live recording that is
+      // not finished by then cannot be played.
+      if (getPlatform() === 'windows') await stopLiveCaptureIfActive()
+      await update.install()
+      setUpdateState({ status: 'ready' })
     } catch (e) {
       logger.error('Update download/install failed', { error: e })
       setUpdateState({
