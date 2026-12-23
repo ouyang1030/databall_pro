@@ -92,6 +92,11 @@ export function CodeWindowPanel({
     state => state.selectedButtonIds || []
   )
   const [isPinned, setIsPinned] = useState(false)
+  /** The layout that could not be saved. An edit makes a new one, which is
+   *  tried again. */
+  const [failedLayout, setFailedLayout] = useState<CodeWindowLayout | null>(
+    null
+  )
   const hasDragged = useRef(false)
 
   // Marquee drag selection state
@@ -241,6 +246,7 @@ export function CodeWindowPanel({
         if (!embedded) emitLayoutChanged({ projectDir })
       } catch (err) {
         logger.error('Failed to auto-save layout', { error: err })
+        setFailedLayout(layout)
         // Unsaved edits are lost on close; the user must know.
         toast.error(t('codeWindow.saveFailed'), {
           // Every edit tries again; one message is enough.
@@ -920,9 +926,9 @@ export function CodeWindowPanel({
         )}
 
         <div className="flex-1" />
-        {isDirty && (
-          <span className="text-[10px] text-foreground-subtle italic">
-            saving...
+        {isDirty && layout !== failedLayout && (
+          <span className="truncate text-[10px] text-foreground-subtle italic">
+            {t('codeWindow.saving')}
           </span>
         )}
         {isEditMode && (

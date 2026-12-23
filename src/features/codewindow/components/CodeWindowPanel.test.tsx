@@ -528,6 +528,12 @@ describe('CodeWindowPanel linked qualifier buttons', () => {
 })
 
 describe('CodeWindowPanel saving', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    codeWindowState.isDirty = true
+    codeWindowState.saveLayout.mockReset().mockRejectedValue(new Error('full'))
+  })
+
   afterEach(() => {
     cleanup()
     vi.useRealTimers()
@@ -536,9 +542,6 @@ describe('CodeWindowPanel saving', () => {
   })
 
   it('says once that saving failed, however often it is tried', async () => {
-    vi.useFakeTimers()
-    codeWindowState.isDirty = true
-    codeWindowState.saveLayout.mockReset().mockRejectedValue(new Error('full'))
     const codeWindow = () => (
       <>
         <CodeWindowPanel />
@@ -554,6 +557,18 @@ describe('CodeWindowPanel saving', () => {
     expect(codeWindowState.saveLayout).toHaveBeenCalledTimes(2)
     expect(screen.getAllByText('codeWindow.saveFailed')).toHaveLength(1)
     expect(screen.getByText('full')).toBeInTheDocument()
+  })
+
+  it('says that it is saving until that fails, and again after an edit', async () => {
+    const { rerender } = render(<CodeWindowPanel />)
+    expect(screen.getByText('codeWindow.saving')).toBeInTheDocument()
+
+    await act(() => vi.advanceTimersByTimeAsync(1000))
+    expect(screen.queryByText('codeWindow.saving')).not.toBeInTheDocument()
+
+    codeWindowState.layout = { ...codeWindowState.layout }
+    rerender(<CodeWindowPanel />)
+    expect(screen.getByText('codeWindow.saving')).toBeInTheDocument()
   })
 })
 
