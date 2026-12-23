@@ -62,7 +62,7 @@ right colours. In a component, use `useTheme()`.
 | ------------------------------------ | -------------------------------------------------------------- |
 | `src/components/ui/`                 | shadcn's components. They are ours: change them where they are |
 | `src/components/layout/`             | `MainWindow`, `AppHeader`, `WorkspaceLayout`                   |
-| `src/components/titlebar/`           | The window buttons on Windows                                  |
+| `src/components/titlebar/`           | The menu and the window buttons on Windows                     |
 | `src/shared/components/`             | Used by several features                                       |
 | `src/features/<feature>/components/` | Everything that belongs to one feature                         |
 

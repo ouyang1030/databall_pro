@@ -43,3 +43,14 @@ it.each(['macos', 'windows'])(
     ).toBeInTheDocument()
   }
 )
+
+it.each([
+  ['windows', 1],
+  // Both have a menu bar of their own.
+  ['macos', 0],
+  ['linux', 0],
+])('shows the menu button on Windows only (%s)', (name, count) => {
+  platform.current = name
+  render(<AppHeader />)
+  expect(screen.queryAllByRole('button', { name: 'Menu' })).toHaveLength(count)
+})

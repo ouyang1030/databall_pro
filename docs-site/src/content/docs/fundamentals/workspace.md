@@ -29,4 +29,5 @@ Drag the lines between the areas to resize them. The app remembers the sizes.
 | [Code Window](/DataballPro/annotation/code-window/), [Telestration](/DataballPro/telestration/effects/) | macOS: the **Code** and **Telestration** menus. Windows and Linux: the title bar |
 | [Matrix](/DataballPro/annotation/timeline/#play-clips-from-the-matrix)                                  | The timeline's toolbar                                                           |
 | [Preferences](/DataballPro/reference/preferences/)                                                      | `Cmd/Ctrl + ,`                                                                   |
+| Projects, help, [updates](/DataballPro/reference/preferences/#updates)                                  | macOS and Linux: the menu bar. Windows: **Menu** in the title bar                |
 | A command by its name                                                                                   | `Cmd/Ctrl + K`                                                                   |

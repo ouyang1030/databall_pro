@@ -540,6 +540,7 @@
   "video.contextMenu.resolution": "해상도: {{width}} × {{height}}",
   "video.contextMenu.duration": "재생 시간: {{duration}}",
   "video.contextMenu.frameRate": "프레임 레이트: {{fps}} fps",
+  "header.menu": "메뉴",
   "header.settingsTools": "설정 및 도구",
   "header.projectSettings": "프로젝트 설정",
   "header.reliabilityAnalysis": "신뢰도 분석",

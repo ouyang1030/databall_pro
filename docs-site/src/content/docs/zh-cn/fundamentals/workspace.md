@@ -28,4 +28,5 @@ description: '主窗口各部分显示什么，工具在哪里。'
 | [Code Window](/DataballPro/zh-cn/annotation/code-window/)、[战术标注](/DataballPro/zh-cn/telestration/effects/) | macOS：「**代码**」和「**战术标注**」菜单。Windows 和 Linux：标题栏 |
 | [矩阵](/DataballPro/zh-cn/annotation/timeline/#从矩阵播放片段)                                                  | 时间线的工具栏                                                      |
 | [偏好设置](/DataballPro/zh-cn/reference/preferences/)                                                           | `Cmd/Ctrl + ,`                                                      |
+| 新建、打开和关闭项目，帮助，[更新](/DataballPro/zh-cn/reference/preferences/#更新)                              | macOS 和 Linux：菜单栏。Windows：标题栏的「**菜单**」               |
 | 按名称查找命令                                                                                                  | `Cmd/Ctrl + K`                                                      |

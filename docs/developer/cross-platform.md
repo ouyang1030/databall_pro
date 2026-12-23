@@ -1,10 +1,10 @@
 # Cross-Platform Development
 
-| System  | Title bar                                                        | Installer                  |
-| ------- | ---------------------------------------------------------------- | -------------------------- |
-| macOS   | The system's buttons over `AppHeader` (`titleBarStyle: Overlay`) | `.dmg`, Apple Silicon only |
-| Windows | Our own buttons (`WindowsWindowControls`) in `AppHeader`         | `.msi` and `.exe`          |
-| Linux   | The system's                                                     | `.AppImage`                |
+| System  | Title bar                                                                        | Installer                  |
+| ------- | -------------------------------------------------------------------------------- | -------------------------- |
+| macOS   | The system's buttons over `AppHeader` (`titleBarStyle: Overlay`)                 | `.dmg`, Apple Silicon only |
+| Windows | Our own menu and buttons (`WindowsMenu`, `WindowsWindowControls`) in `AppHeader` | `.msi` and `.exe`          |
+| Linux   | The system's                                                                     | `.AppImage`                |
 
 macOS is the main system for development. Which installers there are depends on the ONNX
 Runtime library: it has no version for Intel Macs, and on Linux it needs glibc 2.38.

@@ -690,6 +690,7 @@
   "video.contextMenu.resolution": "Resolution: {{width}} × {{height}}",
   "video.contextMenu.duration": "Duration: {{duration}}",
   "video.contextMenu.frameRate": "Frame Rate: {{fps}} fps",
+  "header.menu": "Menu",
   "header.settingsTools": "Settings & Tools",
   "header.projectSettings": "Project Settings",
   "header.reliabilityAnalysis": "Reliability Analysis",

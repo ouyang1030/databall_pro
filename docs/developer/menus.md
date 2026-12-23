@@ -42,8 +42,11 @@ the next start.
 
 `PredefinedMenuItem` gives the system's own items, such as Copy, Quit or a separator.
 
-## New windows on Windows
+## On Windows
 
-On Windows, every new window takes over the app's menu as a menu bar. The windows other
-than the main one remove it with an empty menu, in `src/App.tsx`. A new window has to do
-the same.
+The main window has no native title bar on Windows, and the page covers the menu bar.
+`WindowsMenu` (`src/components/titlebar/`) shows the entries of DataballPro, File and Help
+in the title bar instead. Add a new entry there too.
+
+Every new window takes over the app's menu as a menu bar. The windows other than the main
+one remove it with an empty menu, in `src/App.tsx`. A new window has to do the same.

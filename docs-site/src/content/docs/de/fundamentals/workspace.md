@@ -29,4 +29,5 @@ sich. `Cmd/Strg + 1` blendet das Pitch-Panel aus oder ein, `Cmd/Strg + 2` die De
 | [Code Window](/DataballPro/de/annotation/code-window/), [Telestration](/DataballPro/de/telestration/effects/) | macOS: die Menüs **Code** und **Telestration**. Windows und Linux: die Titelleiste |
 | [Matrix](/DataballPro/de/annotation/timeline/#clips-aus-der-matrix-abspielen)                                 | Die Werkzeugleiste der Zeitleiste                                                  |
 | [Einstellungen](/DataballPro/de/reference/preferences/)                                                       | `Cmd/Strg + ,`                                                                     |
+| Projekte, Hilfe, [Updates](/DataballPro/de/reference/preferences/#updates)                                    | macOS und Linux: die Menüleiste. Windows: **Menü** in der Titelleiste              |
 | Einen Befehl nach seinem Namen                                                                                | `Cmd/Strg + K`                                                                     |

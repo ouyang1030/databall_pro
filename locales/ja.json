@@ -540,6 +540,7 @@
   "video.contextMenu.resolution": "解像度: {{width}} × {{height}}",
   "video.contextMenu.duration": "再生時間: {{duration}}",
   "video.contextMenu.frameRate": "フレームレート: {{fps}} fps",
+  "header.menu": "メニュー",
   "header.settingsTools": "設定とツール",
   "header.projectSettings": "プロジェクト設定",
   "header.reliabilityAnalysis": "信頼性分析",

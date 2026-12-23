@@ -22,6 +22,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { WindowsMenu } from '@/components/titlebar/WindowsMenu'
 import { WindowsWindowControls } from '@/components/titlebar/WindowsWindowControls'
 import { usePlatform } from '@/hooks/use-platform'
 import { useProjectStore } from '@/shared/stores/projectStore'
@@ -225,6 +226,7 @@ export function AppHeader() {
         {/* Windows/Linux: Settings & Export on left */}
         {platform !== 'macos' && (
           <div className="flex items-center gap-1 me-2">
+            {platform === 'windows' && <WindowsMenu />}
             {settingsMenu}
             {exportMenu}
             <Button

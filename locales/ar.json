@@ -687,6 +687,7 @@
   "video.contextMenu.resolution": "الدقة: {{width}} × {{height}}",
   "video.contextMenu.duration": "المدة: {{duration}}",
   "video.contextMenu.frameRate": "معدل الإطارات: {{fps}} إطار/ثانية",
+  "header.menu": "القائمة",
   "header.settingsTools": "الإعدادات والأدوات",
   "header.projectSettings": "إعدادات المشروع",
   "header.reliabilityAnalysis": "تحليل الموثوقية",

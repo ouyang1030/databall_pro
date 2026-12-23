@@ -15,9 +15,12 @@ Unter macOS findest du beides auch in der Menüleiste unter **DataballPro > Eins
 
 ## Updates
 
-Die App sucht nicht von selbst nach Updates. Wähle unter macOS
-**DataballPro > Nach Updates suchen...**, dann **Herunterladen & installieren** und
-**Jetzt neu starten**.
+Die App sucht nicht von selbst nach Updates. Wähle **Nach Updates suchen...**, dann
+**Herunterladen & installieren**:
+
+- **macOS:** im Menü **DataballPro**. Klicke am Ende auf **Jetzt neu starten**.
+- **Windows:** unter **Menü**, der ersten Schaltfläche in der Titelleiste. Die App schließt
+  sich, um das Update zu installieren.
 
 Auf jedem System kannst du auch
 [die neueste Version](https://github.com/ouyang1030/DataballPro/releases/latest) über die

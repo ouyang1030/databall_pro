@@ -662,6 +662,7 @@
   "video.contextMenu.resolution": "分辨率：{{width}} × {{height}}",
   "video.contextMenu.duration": "时长：{{duration}}",
   "video.contextMenu.frameRate": "帧率：{{fps}} fps",
+  "header.menu": "菜单",
   "header.settingsTools": "设置与工具",
   "header.projectSettings": "项目设置",
   "header.reliabilityAnalysis": "信度分析",

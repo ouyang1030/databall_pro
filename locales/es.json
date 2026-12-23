@@ -636,6 +636,7 @@
   "video.contextMenu.resolution": "Resolución: {{width}} × {{height}}",
   "video.contextMenu.duration": "Duración: {{duration}}",
   "video.contextMenu.frameRate": "Frecuencia de fotogramas: {{fps}} fps",
+  "header.menu": "Menú",
   "header.settingsTools": "Configuración y herramientas",
   "header.projectSettings": "Configuración del proyecto",
   "header.reliabilityAnalysis": "Análisis de fiabilidad",
