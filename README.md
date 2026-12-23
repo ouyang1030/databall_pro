@@ -1,112 +1,62 @@
-# Video Annotation & Tracking Data Analysis Tool
+# Databallpro
 
-A high-performance desktop application for **Sport Science Video Analysis**, integrating manual event annotation with varying-frequency tracking data (GPS/Optical). Built with **Tauri v2**, **React**, and **Rust**.
+A desktop app for football video analysis. Tag events, draw on clips, and read the
+match's tracking data next to the video. For macOS, Windows and Linux.
 
-![Main Dashboard](docs-site/src/assets/main_dashboard.png)
+![The workspace with video, 2D pitch, timeline and annotation details](docs-site/src/assets/main_dashboard.png)
 
-## Core Functionality
+## Features
 
-This application is designed to bridge the gap between qualitative video analysis and quantitative tracking data, creating a unified dataset for performance analysis.
+- **Annotate** with your own buttons and shortcuts, add qualifiers and teams, and
+  replay the clips behind any number.
+- **Import tracking data**: TRACAB with Opta F24, TGV with Opta Match XML, FIFA EFI,
+  and CSV. The 2D pitch follows the video and shows trails, space control, team
+  shape, formations and marking.
+- **Draw** arrows, halos, zones and player tags that follow a player or appear in a
+  freeze frame, and export them in the video.
+- **Analyse** passes, running and positions by match context, compare periods and
+  players, and check agreement between coders.
+- **Record live** from a web player, a stream or a capture device, and annotate while
+  it runs.
+- **Export** annotations, events and tracking data as CSV or JSON, or your clips as
+  one MP4.
 
-### 🎥 Video Annotation (Qualitative)
+## Download
 
-- **High-Performance Playback**: Frame-accurate seeking, multi-speed playback (0.25x - 2.0x), and instant frame stepping.
-- **Custom Coding Schemes**: JSON-based coding schemes (Phases -> Subphases -> Events/Formations) for structured event logging.
-- **Timeline Interface**: Visual annotation timeline with drag-and-drop editing, duration adjustments, and keyboard shortcuts.
-- **Quick Annotation**: One-key shortcuts for rapid event tagging during playback.
+Get the installer from the
+[latest release](https://github.com/ouyang1030/DataballPro/releases/latest):
 
-### ✏️ Telestration
+| System                | File                                            |
+| --------------------- | ----------------------------------------------- |
+| Windows               | `x64-setup.exe`, or the MSI for managed devices |
+| macOS (Apple silicon) | `.dmg`                                          |
+| Linux                 | `.AppImage`                                     |
 
-- **Broadcast Analysis Graphics**: Draw arrows, halos, linked rings, zones, formations, man-marking, vision cones, measurements, text, and timers; bind supported effects to AI-tracked players, create freeze-frame holds, and burn the result into video exports.
+The [Help Center](https://ouyang1030.github.io/DataballPro/) explains how to use the
+app, in English, German and Chinese.
 
-### 🔴 Live Match Capture & Annotation
+## Development
 
-- **Local & Network Streams**: Connect directly to capture cards/webcams or network stream URLs (RTSP, HTTP).
-- **Live Preview & Recording**: Native FFmpeg backend records directly to `.mp4` while providing an ultra-low latency HLS preview stream for the interface.
-- **Real-Time Tagging**: Annotate events live as the match unfolds without waiting for the final video file.
-
-### 📍 Tracking Data Integration (Quantitative)
-
-- **Multi-Format Import**: Rust-native support for processed CSV (Metrica, databallpy), **Opta F24/F7 + 25 Hz TRACAB**, **Opta Match XML + 10/25 Hz TGV**, and **FIFA EFI (50 Hz)**, with bundle preflight and quality validation.
-- **2D Pitch Visualization**: Synchronized tactical view with trustworthy jersey numbers displayed inside player markers.
-- **Live Tactical Overlays**: Real-time velocity trails, Voronoi space control, convex hulls and team dimensions, team centers, phase-aware formation detection, and a stabilized man/zonal/free marking network; formation and marking overlays fade during dead-ball phases.
-- **Automatic Synchronization**: Tools to align video time with tracking data timestamps using visual cues (kickoff, etc.).
-- **Physical Metrics**: Rust-based **Velocity**, **Distance Covered**,and **Acceleration**, with sortable player/team columns and a centered, color-coded five-zone speed legend.
-
-### 📊 Advanced Analysis Tools
-
-- **Player Heatmaps**: Generate 2D Gaussian Kernel Density Estimation (KDE) heatmaps to visualize player positioning hotspots.
-  - Configurable bandwidth (smoothing) and date/event filtering.
-  - High-resolution export (PNG) and clipboard support.
-- **Descriptive Statistics**:
-  - **Sunburst Chart**: Visualize the hierarchical distribution of match labels (e.g., Category → Subcategory → Label) with interactive tooltips and proportion breakdowns.
-  - **Sankey Diagram**: Trace chronological state transitions and event flows throughout the match to identify tactical patterns and sequential dependencies.
-  - Interactive nodes and links with high-resolution export (PNG/SVG) capabilities.
-- **Event Explorer**: Plot primary events (`pass`, `shot`, `dribble`, `tackle`) on a schematic pitch, colored by type with per-type frequencies. Analyse passes by where they start and end, within a team's own or its opponent's annotations, compare two sets of conditions side by side, and review each pass on video.
-- **Reliability Analysis**: **Cohen's κ** for two raters and **Fleiss' κ** for multiple raters, with bootstrap confidence intervals, confusion matrix, observed agreement, PABAK/prevalence/bias diagnostics, and temporal IoU.
-- **Data Export**: Export fused datasets (Video Events + Derived annotations + Tracking data) to CSV/JSON for external analysis (Python/R).
-
-## Technology Stack
-
-| Layer               | Technologies                                                                |
-| ------------------- | --------------------------------------------------------------------------- |
-| **Frontend**        | React 19, TypeScript, **Shadcn UI**, Zustand, TanStack Query                |
-| **Backend**         | **Tauri v2 (Rust)**, **DuckDB** (Analytical SQL), SQLite (Project Metadata) |
-| **Visualization**   | **Konva.js** (2D Pitch), Recharts                                           |
-| **Data Processing** | Rust-native parsers (CSV/JSON), Polars/ndarray (for performance metrics)    |
-
-## Getting Started
-
-### Download the app
-
-Get the installers from [the latest release](https://github.com/ouyang1030/DataballPro/releases/latest).
-On Windows, choose **`x64-setup.exe` (recommended)** for the smaller download.
-The **MSI** remains available for managed enterprise deployments.
-On macOS, choose the ARM64 `.dmg`; on Linux, choose the `.AppImage`.
-
-### Prerequisites
-
-- **Node.js**: 24+ (see `.nvmrc`)
-- **Rust**: Latest stable
-- **OS**: macOS, Windows, or Linux (AppImage)
-
-### Installation & Run
+You need Node.js 24, Rust and FFmpeg. `rust-toolchain.toml` pins the Rust version.
 
 ```bash
-# 1. Clone the repository
 git clone https://github.com/ouyang1030/databall_pro.git
 cd databall_pro
-
-# 2. Install dependencies
 npm install
-
-# 3. Run Development Server
-npm run tauri:dev
-
-# 4. Build an installer (requires the release models, FFmpeg and its licenses)
-npm run tauri:build
+npm run tauri:dev    # run the app
+npm run check:all    # types, lint and formatting
+npm run test:all     # frontend and Rust tests
+npm run tauri:build  # installer; needs the release models and FFmpeg
 ```
 
-### Verification
+Built with Tauri v2 and Rust (SQLite, DuckDB, FFmpeg, ONNX Runtime), and React 19
+with TypeScript (Zustand, Tailwind, shadcn/ui, Konva, Recharts).
 
-Run the full test suite (Frontend + Backend) to ensure system stability:
-
-```bash
-npm run test:all
-```
-
-## Release
-
-```bash
-npm run release:prepare v0.1.1
-```
-
-## Documentation
-
-- **[Help Center](https://ouyang1030.github.io/DataballPro/)**: User-facing guides — Fundamentals, Annotation, Telestration, Tracking Data, Analysis, Sharing — plus a reference section. Source in [`docs-site/`](docs-site/README.md); `docs.yml` builds it here and publishes the HTML to the public repo's Pages branch.
-- **[Developer Docs](docs/developer/README.md)**: Architecture overview and pattern guides.
+- [Developer docs](docs/developer/README.md): architecture and patterns
+- [Releases](docs/developer/releases.md): how to publish a version
+- [Help Center source](docs-site/README.md)
 
 ## License
 
-[PolyForm Noncommercial License 1.0.0](LICENSE.md) — free for research, teaching,
-and other noncommercial use;
+[PolyForm Noncommercial 1.0.0](LICENSE.md): free for research, teaching and other
+noncommercial use. Commercial use needs a separate licence.
