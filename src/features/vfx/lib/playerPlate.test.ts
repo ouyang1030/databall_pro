@@ -165,27 +165,41 @@ describe('makePlayerPlate', () => {
     }) as unknown as ProviderAnalysisData
   const player = { teamId: 'a', playerId: 'p1', side: 'away' as const }
 
-  it('takes number and name from the roster and the colour of the team', () => {
-    expect(
-      makePlayerPlate(player, roster(' Mia van Dijk ', 14), look)
-    ).toMatchObject({
+  it('takes the number from the roster and the colour of the team', () => {
+    expect(makePlayerPlate(player, roster('Mia', 14), look)).toMatchObject({
       kind: 'playerPlate',
       teamId: 'a',
       playerId: 'p1',
       number: '14',
-      name: 'Mia van Dijk',
+      name: 'Mia',
       color: '#eeeeee',
       showSpeed: false,
     })
   })
 
-  it('shows no stand-in for a missing name or number', () => {
-    const bare = { number: null, name: null }
-    expect(makePlayerPlate(player, roster('Ajax_9', null), look)).toMatchObject(
-      bare
-    )
-    expect(makePlayerPlate(player, roster('', null), look)).toMatchObject(bare)
-    expect(makePlayerPlate(player, null, look)).toMatchObject(bare)
+  it.each([
+    [' Mia van Dijk ', 'Mia'],
+    ['MIA-LOU VAN DIJK', 'MIA-LOU'],
+    ['Mia', 'Mia'],
+  ])('shows the first name of "%s"', (name, first) => {
+    expect(makePlayerPlate(player, roster(name, 14), look).name).toBe(first)
+  })
+
+  it.each(['Ajax_9', 'PEC Zwolle_9', '', null])(
+    'shows no stand-in for a missing name or number: %j',
+    name => {
+      expect(makePlayerPlate(player, roster(name, null), look)).toMatchObject({
+        number: null,
+        name: null,
+      })
+    }
+  )
+
+  it('shows neither without a roster', () => {
+    expect(makePlayerPlate(player, null, look)).toMatchObject({
+      number: null,
+      name: null,
+    })
   })
 
   it('comes in once, also when its first frame freezes', () => {

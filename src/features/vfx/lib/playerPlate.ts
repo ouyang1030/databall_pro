@@ -46,7 +46,7 @@ const STAND_IN_NAME = /_\d+$/
 /** For a player the data does not give to either team. */
 const NO_TEAM_COLOR = '#9ca3af'
 
-/** A plate for `player`, with the number and name from the match data. */
+/** A plate for `player`, with the number and first name from the match data. */
 export function makePlayerPlate(
   { teamId, playerId, side }: SidedPlayer,
   roster: ProviderAnalysisData | null,
@@ -55,6 +55,9 @@ export function makePlayerPlate(
   const name = roster?.players
     .find(entry => entry.playerId === playerId && entry.teamId === teamId)
     ?.name?.trim()
+  // Every provider puts the first name first.
+  const firstName =
+    name && !STAND_IN_NAME.test(name) ? name.split(/\s+/)[0] : null
   return {
     id: crypto.randomUUID(),
     kind: 'playerPlate',
@@ -64,7 +67,7 @@ export function makePlayerPlate(
       teamId,
       playerId,
     }),
-    name: name && !STAND_IN_NAME.test(name) ? name : null,
+    name: firstName ?? null,
     color: side ? { home: homeColor, away: awayColor }[side] : NO_TEAM_COLOR,
     showSpeed,
     // A plate made on a frame that also freezes would otherwise come in twice:
