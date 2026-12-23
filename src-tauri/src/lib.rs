@@ -254,6 +254,7 @@ pub fn run() {
         .manage(commands::live::LiveStreamManager::new())
         .manage(commands::live::LivePreviewManager::new())
         .manage(commands::burn_in::BurnInExportManager::default())
+        .manage(commands::video_export::VideoExportStop::default())
         .manage(sidecar::SidecarManager::new())
         .setup(|app| {
             log::info!("Application starting up");
@@ -293,10 +294,14 @@ pub fn run() {
             // Reclaim PNG sequences stranded by a crash mid pitch-animation
             // export; the normal path cleans up after itself.
             commands::pitch_export::cleanup_stale_pitch_animation_frames(app.handle());
-            // Same for the segments of a live capture, which pile up by the
-            // gigabyte. Off the setup thread; it is only housekeeping.
+            // Same for the segments of a live capture and the cuts of a video
+            // export, which pile up by the gigabyte. Off the setup thread; it
+            // is only housekeeping.
             std::thread::spawn(|| {
-                utils::scratch::remove_stale(&[commands::live::HLS_TEMP_DIR_PREFIX]);
+                utils::scratch::remove_stale(&[
+                    commands::live::HLS_TEMP_DIR_PREFIX,
+                    commands::video_export::WORK_DIR_PREFIX,
+                ]);
             });
             log::debug!(
                 "App handle initialized for package: {}",

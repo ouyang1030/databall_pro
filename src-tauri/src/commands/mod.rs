@@ -26,4 +26,5 @@ pub mod scope;
 pub mod tracking;
 pub mod vfx;
 pub mod video;
+pub mod video_export;
 pub mod web_player;

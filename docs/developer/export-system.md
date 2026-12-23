@@ -1,30 +1,35 @@
 # Export System
 
-Data export for fused tracking+annotation data, native provider events,
-annotation-only exports, annotation video clips, and Pitch Panel media.
+Data export (annotation list, frame-by-frame annotations, provider events,
+fused tracking and annotations), one video of chosen annotations, and Pitch
+Panel media.
 
 ## Overview
 
-**Rust implementation:** `src-tauri/src/commands/export.rs`
-**Frontend dialogs:** `src/features/export/components/DataExportDialog.tsx`,
+**Rust:** `src-tauri/src/commands/export.rs`,
+`src-tauri/src/commands/export/annotation_list.rs`,
+`src-tauri/src/commands/video_export.rs`
+**Dialogs:** `src/features/export/components/DataExportDialog.tsx`,
 `src/features/export/components/VideoExportDialog.tsx`
 
-The manual export choices depend on the active data source. Event Data is
-offered only when the dataset carries canonical events
-(`providerAnalysis.events`), not merely when a provider dataset is active:
+| Table                      | One row per                 | Annotations in it    | Offered                                     |
+| -------------------------- | --------------------------- | -------------------- | ------------------------------------------- |
+| Annotation List            | annotation                  | those the user chose | with annotations and a loaded video         |
+| Frame-by-frame Annotations | video frame                 | all of the project's | with a loaded video                         |
+| Event Data                 | raw event of the bundle/CSV | none                 | listed only when the dataset has raw events |
+| Fused Data                 | tracking frame              | all of the project's | with tracking frames                        |
 
-| Active data source               | Visible export formats                   |
-| -------------------------------- | ---------------------------------------- |
-| CSV import                       | Fused Data; Annotations Only             |
-| F24/F7 + TRACAB                  | Fused Data; Event Data; Annotations Only |
-| Match XML + TGV (10 Hz or 25 Hz) | Fused Data; Event Data; Annotations Only |
-| FIFA EFI                         | Fused Data; Event Data; Annotations Only |
+Pointing at a table, or reaching it with the keyboard, shows its row unit, row
+count or why it cannot be exported; screen readers always get them. Both export
+dialogs ask where to save after **Export…**, with the system's own dialog. The
+counts of the last two come from `load_data_export_rows`, asked when the dialog
+opens, so they are right for a project that was reopened. Event Data goes by
+**raw** events: a dataset whose events are all unmapped still has a file to
+write.
 
-**Fused Data** contains tracking frames with matched annotations and, for
-native provider datasets, the provider events synchronized to each frame.
-**Event Data** is the consumer-facing event projection with optional canonical
-DataBallPy/DataBallPro fields. **Annotations Only** contains pure annotation
-data.
+Only the Annotation List and Video Export follow the Timeline's filter. The
+other three always hold everything: they feed Reliability and scripts, which
+must not depend on what a panel happens to show.
 
 Standalone provider tracking is not offered as a manual format because native
 tracking is already represented by Fused Data and automatically materialized
@@ -38,8 +43,8 @@ Every data export is written atomically: rows go to a hidden, uniquely named
 sibling of the chosen file (`provider_export::write_atomically`), which
 replaces the destination only after serialization succeeded and was flushed.
 A failure part-way — disk full, a removed drive — leaves any previous export at
-that path intact and removes the temporary. JSON is streamed row by row in all
-three exports rather than built as one in-memory document.
+that path intact and removes the temporary. JSON is streamed row by row in
+every export rather than built as one in-memory document.
 
 Fused Data reads tracking in frame-id windows of 5,000 frames
 (`imported_tracking_frame_windows` + `get_imported_tracking_frames_between`,
@@ -56,16 +61,67 @@ annotations are read (`with_conn_at`, so the path must name the open project);
 the DuckDB read and the file write run after it is released, so annotation
 edits are not queued behind a long export.
 
+## Choosing Annotations
+
+Shared by the Annotation List and Video Export: `useExportSelection` (what is
+chosen), `useExportGroups` (by source) and `ExportAnnotations` (the list).
+
+- **Scopes.** All annotations; the Timeline's filter, read through
+  `useTimelineFilter(projectId).passing` so the count is the Timeline's; and the
+  playing list, offered only while a matrix number plays. The dialog starts on
+  the filter when there is one. The playing list is taken once, when the dialog
+  opens, because it ends as soon as the playhead moves away.
+- **Order.** By start frame, end frame and id (`playlistOrder`). A playing list
+  keeps its own order; its annotations deleted since are counted.
+- **Left out.** The annotation being recorded (`pendingAnnotationId`), and what
+  the user unticks. Ticks are kept per annotation id, so changing the filter
+  does not lose them.
+- A time filter goes by the annotation's **start**, and an annotation is
+  exported whole: nothing is cut to the time span.
+- The state lives in a component mounted per opening and project, so no choice
+  survives either.
+
+`spanOf` (TypeScript) and `span_of` (Rust) hold the same rule: an end after the
+start makes an interval; an end at or before it a moment; without an end, FIFA's
+annotation is a moment and the user's is one that was never ended.
+
 ## Video Export
 
-`VideoExportDialog` cuts one clip per filtered annotation through the
-annotation store's `generateClipForAnnotation` (`auto_clip_annotation`) and
-concatenates them with `merge_video_segments`. Only range annotations
-(`endFrame > startFrame`) can be cut; point events are listed as left out,
-matching the Details panel, rather than sent to the backend to be rejected.
-When some clips fail the dialog warns with the failed/total count instead of
-reporting a full success. Stop ends the batch after the clip in flight; the
-dialog cannot be dismissed while clips are generated or merged.
+`export_video_ranges(job_id, video_path, output_path, ranges)` cuts the ranges,
+in seconds of the video, in the order given and joins them. Rust does not know
+about annotations; `videoClips.ts` turns them into ranges:
+
+- an interval is its frames' presentation times, as the Details panel cuts a
+  single clip;
+- a moment is the time around it, 3 s on each side at first (`POINT_SPAN_SEC`,
+  the matrix playback's own). Annotations never ended are a group of their own,
+  unticked, and are cut as moments;
+- all within the video. What starts after its end is left out and counted;
+- overlaps are kept, one clip per annotation, or merged (`mergeOverlaps`):
+  ranges that overlap or touch become one, in the order of the video.
+
+The preview plays the same ranges the export is given, from the project's video.
+
+The command cuts into a folder of its own under the system's temporary folder,
+removed however the export ends; one that a crash left is removed at startup
+once it is a day old (`utils/scratch.rs`, shared with live capture). The
+project's `clips/` and the annotations' `clipPath` are not touched:
+Telestration lists what is in `clips/`. Only the Details panel writes there
+(`auto_clip_annotation`).
+
+- **One encoder.** Joining copies the streams, so all cuts must come from one
+  encoder. When a range only cuts with a later one of the ladder, the ranges
+  before it are cut again with that one (`cut_all`).
+- **A range that fails** means no file. The others are still tried, and the
+  command returns the positions of all that failed; the dialog names them and
+  can leave them out.
+- **Progress** is the event `video-export-progress` (`jobId`, `done`, `total`);
+  `done == total` means the cuts are being joined.
+- **Stop** (`stop_video_export`) takes effect after the range being cut and
+  returns `Cancelled`. The dialog cannot be closed during an export; opening
+  another project stops it.
+- What was at the chosen path stays until the new file is complete. The
+  project's own video is refused as the destination.
 
 ## Pitch Panel Media
 
@@ -258,7 +314,7 @@ the four columns before it keep their places. It holds the side, never a club's
 name: which club is home comes from the tracking dataset's team names. Its
 entries are in the order of the other annotation columns, an empty one for an
 annotation without a team (`home; ` for a home annotation, then one of no
-team). In Annotations Only, `ball_status` follows it.
+team). In Frame-by-frame Annotations, `ball_status` follows it.
 
 ### Timestamp Columns
 
@@ -266,11 +322,11 @@ team). In Annotations Only, `ball_status` follows it.
 - **`Timestamp`**: The stored relative timestamp (original minus epoch). Smaller numbers, avoids floating-point precision issues.
 
 `Frame` and `Timestamp` here are on the **tracking** clock. The same column
-names in Annotations Only are on the **video** clock (see below); the two files
-do not align on those columns. The Reliability tools align raters on `Frame`,
-so they classify each file by its header (`Timestamp_Absolute` present → Fused
-Data, `exportClockOf` in `kappa.ts`) and refuse a set that mixes the two,
-naming the odd file. The columns keep their names so existing exports and
+names in Frame-by-frame Annotations are on the **video** clock (see below); the
+two files do not align on those columns. The Reliability tools align raters on
+`Frame`, so they classify each file by its header (`Timestamp_Absolute` present
+→ Fused Data, `exportClockOf` in `kappa.ts`) and refuse a set that mixes the
+two, naming the odd file. The columns keep their names so existing exports and
 scripts continue to work.
 
 ### Annotation Matching Logic
@@ -326,7 +382,34 @@ Shared helpers: `validate_tag_text` (Rust), `containsTagSeparator`
 | `drift_rate`     | `project.driftRate`    | Clock drift rate                     |
 | `video_fps`      | `playbackStore.fps`    | Video frame rate                     |
 
+## Annotation List Export
+
+`export_annotation_list(project_dir, output_path, annotation_ids, video_fps)`
+writes one row per id, in the order of the ids. An id the project no longer has
+is `NotFound` and nothing is written.
+
+| Column                             | Description                                                                                  |
+| ---------------------------------- | -------------------------------------------------------------------------------------------- |
+| `project_id`, `annotation_id`      | Identity                                                                                     |
+| `source`                           | `my_annotations`, `fifa_phase`, `fifa_event`, `fifa_player`, `fifa_legacy`                   |
+| `coder_id`, `scheme_version`       | As stored; `source` is derived from them                                                     |
+| `team`, `team_name`                | `home`/`away` or empty, and the active dataset's name for that side                          |
+| `category`, `subcategory`, `label` | As stored                                                                                    |
+| `action`                           | A FIFA player's action: its first qualifier's group, or text without one. Empty for the rest |
+| `kind`                             | `interval`, `point` or `open` (the user's own without an end)                                |
+| `start_frame`, `end_frame`         | As stored, also a reversed end                                                               |
+| `start_s`, `end_s`, `duration_s`   | On the video's clock (`VideoClock`)                                                          |
+| `notes`                            | As stored                                                                                    |
+| `Qualifier_{group}`, `Qualifier`   | CSV only, as in the other exports, `" \| "`-joined                                           |
+| `qualifiers_json`                  | CSV: the exact list, for text that holds a separator. JSON has it as the array `qualifiers`  |
+
+A `point` lasts 0 s, and its `end_s` is empty without an end frame. An `open`
+annotation has neither an end nor a duration, rather than a made-up one.
+
 ## Annotations-Only Export
+
+Named "Frame-by-frame Annotations" in the dialog; the command, the file and its
+default name keep the old name.
 
 One row per **video** frame, `0 .. totalFrames - 1`, including frames with no
 annotation. `totalFrames` is `playbackStore.totalFrames` — exact from the PTS
@@ -369,8 +452,7 @@ Standard comma-separated values with header row. Null values are empty strings.
 
 ### JSON
 
-Array of objects, one per tracking frame (fused) or video frame
-(annotations-only). Null values are JSON `null`.
+Array of objects, one per row of the CSV. Null values are JSON `null`.
 
 ## Implementation Notes
 

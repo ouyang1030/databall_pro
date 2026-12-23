@@ -22,6 +22,7 @@ export type {
   AppPreferences,
   CameraDevice,
   CaptureSource,
+  DataExportRows,
   LiveCaptureSession,
   FrameIndex,
   NetworkPreviewSession,

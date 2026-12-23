@@ -14,6 +14,8 @@ use std::io::Write;
 use std::path::Path;
 use tauri::Manager;
 
+pub mod annotation_list;
+
 /// Absolute export time for a frame, taken from the adapter's own wall clock.
 ///
 /// Falls back to the relative timestamp for a dataset with no clock that can
@@ -1473,7 +1475,7 @@ mod tests {
         .unwrap();
     }
 
-    fn setup_native_fused_fixture(duck: &DuckDb, sqlite: &SqliteDb, project_id: &str) {
+    pub(super) fn setup_native_fused_fixture(duck: &DuckDb, sqlite: &SqliteDb, project_id: &str) {
         setup_native_fused_fixture_of(duck, sqlite, project_id, ProviderBundleKind::OptaMatchTgv10);
     }
 

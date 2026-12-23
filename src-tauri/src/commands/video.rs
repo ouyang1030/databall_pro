@@ -193,7 +193,7 @@ fn trim_video_inner(
 /// It happens for real: the frame range is converted with the UI's fps, which
 /// can disagree with the container's, and a source can be re-trimmed after its
 /// annotations were coded.
-fn clip_duration_within_source(
+pub(super) fn clip_duration_within_source(
     start_time: f64,
     duration: f64,
     source_duration_s: Option<f64>,
@@ -217,7 +217,7 @@ fn clip_duration_within_source(
     Ok(duration.min(remaining))
 }
 
-fn run_trim_attempt(
+pub(super) fn run_trim_attempt(
     ffmpeg: &Path,
     input_path: &Path,
     temp_output: &Path,
@@ -500,116 +500,6 @@ pub async fn update_annotation_clip_path(
         Ok(())
     })
     .await
-}
-
-/// Merge multiple video segments into a single file
-///
-/// Uses ffmpeg concat demuxer to join video files without re-encoding.
-/// Creates a temporary list file for ffmpeg input.
-#[tauri::command]
-#[specta]
-pub async fn merge_video_segments(
-    app: tauri::AppHandle,
-    input_paths: Vec<String>,
-    output_path: String,
-) -> AppResult<()> {
-    crate::commands::blocking::run(app, move |_| {
-        merge_video_segments_inner(input_paths, output_path)
-    })
-    .await
-}
-
-fn merge_video_segments_inner(input_paths: Vec<String>, output_path: String) -> AppResult<()> {
-    // Resolve ffmpeg path (handles macOS GUI app PATH issue)
-    let ffmpeg = get_ffmpeg_path()?;
-
-    if input_paths.is_empty() {
-        return Err(AppError::Validation("No input files provided".to_string()));
-    }
-
-    // Validate output destination first. Important here because we also
-    // write `concat_list_*.txt` next to it — without parent validation,
-    // a crafted output_path could plant arbitrary text files anywhere.
-    let output_path = validate_parent_path(&output_path)?;
-
-    // Validate and verify all input files exist
-    let mut validated_paths = Vec::new();
-    for path in &input_paths {
-        let canonical = validate_path(path)?;
-        validated_paths.push(canonical.to_string_lossy().to_string());
-    }
-
-    // Create a temporary file list for ffmpeg concat demuxer
-    // Format: file '/path/to/file.mp4'
-    // Note: On Windows, backslashes must be converted to forward slashes because
-    // ffmpeg's concat demuxer treats backslashes as escape characters.
-    let mut list_content = String::new();
-    for path in &validated_paths {
-        let normalized = path.replace('\\', "/");
-        // Escape single quotes in path
-        let escaped_path = normalized.replace("'", "'\\''");
-        list_content.push_str(&format!("file '{escaped_path}'\n"));
-    }
-
-    // Use a temp file for the list in the same dir as output to avoid path issues
-    let output_dir = output_path.parent().unwrap_or_else(|| Path::new("."));
-
-    // Simple random suffix for temp key
-    let suffix: u128 = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-
-    let list_path = output_dir.join(format!("concat_list_{}.txt", suffix));
-
-    std::fs::write(&list_path, list_content).map_err(|e| {
-        log::error!("Failed to create concat list file: {}", e);
-        AppError::Internal(format!("Failed to create merge list: {}", e))
-    })?;
-
-    // Run FFmpeg into a same-directory staging file. `-y` can truncate its
-    // target before an error is known, so it must never point at the user's
-    // existing destination.
-    let staged_output = crate::utils::fs::temporary_sibling(&output_path);
-    let output =
-        crate::utils::process::tied_command(&ffmpeg)
-            .args(["-y", "-f", "concat", "-safe", "0", "-i"])
-            .arg(list_path.to_str().ok_or_else(|| {
-                AppError::Internal("Temp file path contains invalid UTF-8".into())
-            })?)
-            .args(["-c", "copy"])
-            .arg(&staged_output)
-            .output()
-            .map_err(|e| {
-                // Clean up list file even if execution failed
-                let _ = std::fs::remove_file(&list_path);
-                let _ = std::fs::remove_file(&staged_output);
-                log::error!("Failed to execute ffmpeg for merge: {}", e);
-                AppError::Internal(format!("Failed to execute ffmpeg: {}", e))
-            })?;
-
-    if let Err(e) = std::fs::remove_file(&list_path) {
-        log::warn!("Failed to remove temporary list file: {}", e);
-    }
-
-    if !output.status.success() {
-        let _ = std::fs::remove_file(&staged_output);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        log::error!("ffmpeg merge failed: {}", stderr);
-        return Err(AppError::Internal(format!(
-            "ffmpeg merge failed: {}",
-            stderr.lines().last().unwrap_or("Unknown error")
-        )));
-    }
-
-    crate::utils::fs::replace(&staged_output, &output_path)?;
-
-    log::info!(
-        "Merged {} clips into {}",
-        input_paths.len(),
-        output_path.display()
-    );
-    Ok(())
 }
 
 use crate::http::{self, Request};

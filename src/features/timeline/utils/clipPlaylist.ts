@@ -5,7 +5,7 @@ import {
 } from '@/features/vfx/lib/frameNav'
 
 /** An annotation without an end frame plays this long before and after it. */
-const POINT_SPAN_SEC = 3
+export const POINT_SPAN_SEC = 3
 /** How far past an annotation the playhead may be and still belong to it. */
 export const PLAYLIST_SLACK_SEC = 1
 

@@ -511,12 +511,11 @@ pinned five-type vocabulary; `databallpro_event` also exposes carry,
 reception, recovery, and clearance.
 
 For native provider datasets, the manual Data Export dialog exposes Event Data
-in both CSV and JSON alongside Fused Data and Annotations Only. The dialog
-gates Event Data on the dataset actually carrying canonical events
-(`providerAnalysis.events`), so a CSV import without inline events is offered
-only Fused Data and Annotations Only. Standalone provider
+in both CSV and JSON alongside its other tables. The dialog gates Event Data on
+the dataset actually carrying raw events (`load_data_export_rows`), so a CSV
+import without inline events is not offered it. Standalone provider
 tracking remains automatically materialized as `tracking_data.csv` instead of
-appearing as a fourth manual format. Both provider serializers consume the same
+appearing as a manual format of its own. Both provider serializers consume the same
 projection: CSV nulls are empty cells, while JSON nulls and numbers retain
 their native types and facets/provenance/raw payloads remain JSON objects.
 

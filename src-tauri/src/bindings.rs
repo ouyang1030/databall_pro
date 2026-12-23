@@ -4,7 +4,7 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
     use crate::commands::{
         ai_tracking, annotation, burn_in, code_window, export, field_calibration, fifa_timeline,
         frame_index, gaps, live, notifications, pitch_export, preferences, project,
-        provider_import, proxy, tracking, vfx, video, web_player,
+        provider_import, proxy, tracking, vfx, video, video_export, web_player,
     };
 
     Builder::<tauri::Wry>::new().commands(collect_commands![
@@ -58,7 +58,8 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         video::replace_file,
         video::auto_clip_annotation,
         video::update_annotation_clip_path,
-        video::merge_video_segments,
+        video_export::export_video_ranges,
+        video_export::stop_video_export,
         video::get_media_url,
         // Pitch animation
         pitch_export::export_pitch_animation,
@@ -70,6 +71,8 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         export::export_fused_data,
         export::export_provider_data,
         export::export_annotations_only,
+        export::annotation_list::export_annotation_list,
+        export::annotation_list::load_data_export_rows,
         // Live capture
         live::devices::discover_local_cameras,
         live::start_live_capture,

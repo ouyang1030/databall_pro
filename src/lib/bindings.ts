@@ -446,14 +446,25 @@ async updateAnnotationClipPath(projectPath: string, annotationId: string, clipPa
 }
 },
 /**
- * Merge multiple video segments into a single file
+ * Write `ranges` of the video, in their order, as one MP4.
  * 
- * Uses ffmpeg concat demuxer to join video files without re-encoding.
- * Creates a temporary list file for ffmpeg input.
+ * Returns the positions of the ranges that could not be cut. With any, no
+ * file is written: a video that silently lacks a moment is worse than none.
  */
-async mergeVideoSegments(inputPaths: string[], outputPath: string) : Promise<Result<null, AppError>> {
+async exportVideoRanges(jobId: string, videoPath: string, outputPath: string, ranges: VideoRange[]) : Promise<Result<number[], AppError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("merge_video_segments", { inputPaths, outputPath }) };
+    return { status: "ok", data: await TAURI_INVOKE("export_video_ranges", { jobId, videoPath, outputPath, ranges }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Stop the export once the range it is cutting is done.
+ */
+async stopVideoExport(jobId: string) : Promise<Result<null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("stop_video_export", { jobId }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -536,6 +547,28 @@ async exportProviderData(projectDir: string, outputPath: string, kind: ProviderE
 async exportAnnotationsOnly(projectDir: string, outputPath: string, totalFrames: number, videoFps: number) : Promise<Result<null, AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("export_annotations_only", { projectDir, outputPath, totalFrames, videoFps }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Export the annotations `annotation_ids`, one row each, in that order.
+ */
+async exportAnnotationList(projectDir: string, outputPath: string, annotationIds: string[], videoFps: number) : Promise<Result<null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("export_annotation_list", { projectDir, outputPath, annotationIds, videoFps }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * What the Data Export dialog can offer of the active dataset.
+ */
+async loadDataExportRows(projectDir: string) : Promise<Result<DataExportRows, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("load_data_export_rows", { projectDir }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1176,6 +1209,18 @@ export type CodeWindowLayout = { version: string; buttons: CodeButton[];
 qualifierGroups?: QualifierGroup[] | null }
 export type CreateAnnotation = { id: string | null; projectId: string; startFrame: number; endFrame: number | null; category: string; subcategory: string | null; label: string; coderId: string; schemeVersion: string; notes: string | null; qualifiers: Qualifier[] | null; team: TeamSide | null }
 export type CreateProjectInput = { name: string; videoPath: string; schemePath: string | null; projectDir: string }
+/**
+ * How many rows the exports of the active dataset hold.
+ */
+export type DataExportRows = { 
+/**
+ * Fused Data: the tracking frames.
+ */
+trackingFrames: number; 
+/**
+ * Event Data: the raw events, whether or not they map to a canonical one.
+ */
+providerEvents: number }
 export type ExposureClip = { startMs: number; endMs: number; metres: number; fastMetres: number }
 export type FieldCalibration = { id: string; projectId: string; videoId: string; segmentIdx: number; pointsPixel: [([number, number]), ([number, number]), ([number, number]), ([number, number])]; homography: [number, number, number, number, number, number, number, number, number]; inverseHomography: [number, number, number, number, number, number, number, number, number]; fieldCorners: [([number, number]), ([number, number]), ([number, number]), ([number, number])]; 
 /**
@@ -1678,6 +1723,10 @@ export type TrackingWindow = { frames: TrackingFrame[]; requestedStart: number; 
  */
 export type UpdateAnnotation = { id: string; projectId: string; startFrame: number | null; endFrame: number | null; label: string | null; notes: string | null }
 export type VerifyReport = { total: number; inside: number; passed: boolean }
+/**
+ * Seconds of the source video.
+ */
+export type VideoRange = { startS: number; endS: number }
 
 /** tauri-specta globals **/
 

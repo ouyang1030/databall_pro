@@ -116,7 +116,7 @@ MainWindow (Top-level orchestrator)
 ├── AppHeader (Title bar + toolbar)
 │   ├── MacOSWindowControls / WindowsWindowControls
 │   ├── Settings dropdown (Project Settings, Import Scheme, Import Tracking, Preferences)
-│   ├── Export dropdown (Fused Data, Annotations Only)
+│   ├── Export dropdown (Data Export, Video Export)
 │   └── Code Window button (opens independent window)
 ├── WelcomeScreen (shown when no project open)
 │   ├── RecentProjectsList
