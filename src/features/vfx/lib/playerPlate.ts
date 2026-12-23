@@ -46,7 +46,7 @@ const STAND_IN_NAME = /_\d+$/
 /** For a player the data does not give to either team. */
 const NO_TEAM_COLOR = '#9ca3af'
 
-/** A plate for `player`, with the number and first name from the match data. */
+/** A plate for `player`, with the number and name from the match data. */
 export function makePlayerPlate(
   { teamId, playerId, side }: SidedPlayer,
   roster: ProviderAnalysisData | null,
@@ -55,9 +55,6 @@ export function makePlayerPlate(
   const name = roster?.players
     .find(entry => entry.playerId === playerId && entry.teamId === teamId)
     ?.name?.trim()
-  // Every provider puts the first name first.
-  const firstName =
-    name && !STAND_IN_NAME.test(name) ? name.split(/\s+/)[0] : null
   return {
     id: crypto.randomUUID(),
     kind: 'playerPlate',
@@ -67,13 +64,29 @@ export function makePlayerPlate(
       teamId,
       playerId,
     }),
-    name: firstName ?? null,
+    name: name && !STAND_IN_NAME.test(name) ? name : null,
     color: side ? { home: homeColor, away: awayColor }[side] : NO_TEAM_COLOR,
     showSpeed,
     // A plate made on a frame that also freezes would otherwise come in twice:
     // during the freeze, and again when the video goes on.
     enter: defaultEnterFor('playerPlate', 0),
   }
+}
+
+/** Like "Mohammed" and "A", unlike "van" and "MESSI". */
+const TITLE_CASE = /^\p{Lu}(?!\p{Lu})/u
+
+/**
+ * The last name in a full one. Every provider puts the first name first, and it
+ * is one word: true of all 720 players in the TRACAB rosters of a season. Only
+ * TGV gives Arabic players three or four, each with a capital.
+ */
+export function lastName(name: string): string {
+  const words = name.split(/\s+/)
+  if (words.length > 3 && words.every(word => TITLE_CASE.test(word))) {
+    return words.slice(words.at(-2) === 'Al' ? -2 : -1).join(' ')
+  }
+  return words.slice(words.length > 1 ? 1 : 0).join(' ')
 }
 
 /** The player's plate that is there at `timeMs` or comes in later. A second one

@@ -530,7 +530,7 @@ export interface TimerEffect extends VfxEffectBase {
 }
 
 /**
- * A plate above a player with number, first name and current speed.
+ * A plate above a player with number, last name and current speed.
  *
  * The player is one of the match's tracking data, not an AI track: a track
  * changes players when two of them cross. Position and speed are looked up on

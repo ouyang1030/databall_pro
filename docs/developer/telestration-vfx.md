@@ -339,9 +339,9 @@ Effects can bind to a player and follow them across frames.
 A Player tag (`playerPlate`) names a player and shows the current speed. An AI
 track cannot do that: it says where a player is in the picture, not which player
 it is, and it changes players when two of them cross. So a tag stores the team
-and player id of the match's tracking data, with number and first name as the
-roster had them when it was made. Position and speed are looked up on every
-frame and never stored.
+and player id of the match's tracking data, with number and name as the roster
+had them when it was made. It shows the last name only. Position and speed are
+looked up on every frame and never stored.
 
 - `lib/playerMatch.ts` ties the match data to a clip. It looks for the start
   (up to 2 s around the project's sync) and the direction (either end, either

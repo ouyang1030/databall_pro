@@ -103,10 +103,10 @@ function draw(
 }
 
 describe('drawPlayerPlate', () => {
-  it('writes number, name and speed in the middle of the plate', () => {
+  it('writes number, last name and speed in the middle of the plate', () => {
     const { written, texts } = draw(effect)
 
-    expect(texts).toEqual(['9', 'Mia van Dijk', '18', 'km/h'])
+    expect(texts).toEqual(['9', 'van Dijk', '18', 'km/h'])
     // Head at 280.8, plate 24 above it and 24 high, digits 10 high.
     for (const { y } of written) expect(y).toBeCloseTo(280.8 - 36 + 5)
     const xs = written.map(({ x }) => x)
@@ -122,14 +122,14 @@ describe('drawPlayerPlate', () => {
   it('leaves out what the data does not have', () => {
     expect(draw({ ...effect, name: null }).texts).toEqual(['9', '18', 'km/h'])
     expect(draw({ ...effect, number: null }).texts).toEqual([
-      'Mia van Dijk',
+      'van Dijk',
       '18',
       'km/h',
     ])
     expect(draw(effect, null).texts).toContain('–')
     expect(draw({ ...effect, showSpeed: false }).texts).toEqual([
       '9',
-      'Mia van Dijk',
+      'van Dijk',
     ])
   })
 
@@ -154,7 +154,7 @@ describe('drawPlayerPlate', () => {
 
     expect(written).toEqual([])
     for (const paint of aboveOccluders) paint()
-    expect(written.map(({ text }) => text)).toContain('Mia van Dijk')
+    expect(written.map(({ text }) => text)).toContain('van Dijk')
   })
 
   it('opens step by step as it comes in', () => {

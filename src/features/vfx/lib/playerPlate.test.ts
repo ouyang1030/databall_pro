@@ -4,6 +4,7 @@ import type { ProviderAnalysisData } from '@/lib/bindings'
 import type { TextBbox } from '../drawers/drawText'
 import type { PlayerMatch } from './playerMatch'
 import {
+  lastName,
   makePlayerPlate,
   PLATE_HEIGHT,
   plateFrom,
@@ -153,6 +154,22 @@ describe('playerInView', () => {
   })
 })
 
+describe('lastName', () => {
+  it.each([
+    ['Mia Smit', 'Smit'],
+    ['Mia van den Berg', 'van den Berg'],
+    ['Mia', 'Mia'],
+    // FIFA writes names in capitals.
+    ['MIA SMIT', 'SMIT'],
+    ['MIA VAN DEN BERG', 'VAN DEN BERG'],
+    // Arabic names in TGV rosters, the first ones cut off after 19 letters.
+    ['Noor Amal Salem Haddad', 'Haddad'],
+    ['Noor Amal Salem A Al Harbi', 'Al Harbi'],
+  ])('of "%s" is "%s"', (name, last) => {
+    expect(lastName(name)).toBe(last)
+  })
+})
+
 describe('makePlayerPlate', () => {
   const look = { homeColor: '#111111', awayColor: '#eeeeee', showSpeed: false }
   const roster = (name: string | null, jersey: number | null) =>
@@ -165,24 +182,18 @@ describe('makePlayerPlate', () => {
     }) as unknown as ProviderAnalysisData
   const player = { teamId: 'a', playerId: 'p1', side: 'away' as const }
 
-  it('takes the number from the roster and the colour of the team', () => {
-    expect(makePlayerPlate(player, roster('Mia', 14), look)).toMatchObject({
+  it('takes number and name from the roster and the colour of the team', () => {
+    expect(
+      makePlayerPlate(player, roster(' Mia van Dijk ', 14), look)
+    ).toMatchObject({
       kind: 'playerPlate',
       teamId: 'a',
       playerId: 'p1',
       number: '14',
-      name: 'Mia',
+      name: 'Mia van Dijk',
       color: '#eeeeee',
       showSpeed: false,
     })
-  })
-
-  it.each([
-    [' Mia van Dijk ', 'Mia'],
-    ['MIA-LOU VAN DIJK', 'MIA-LOU'],
-    ['Mia', 'Mia'],
-  ])('shows the first name of "%s"', (name, first) => {
-    expect(makePlayerPlate(player, roster(name, 14), look).name).toBe(first)
   })
 
   it.each(['Ajax_9', 'PEC Zwolle_9', '', null])(

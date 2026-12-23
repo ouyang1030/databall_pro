@@ -3,6 +3,7 @@ import type { VideoOverlayDimensions } from '../components/VideoOverlay'
 import type { PlayerMatch } from '../lib/playerMatch'
 import {
   headOf,
+  lastName,
   placePlates,
   playerInView,
   type PlacedPlate,
@@ -62,7 +63,9 @@ function layoutPlate(
       : Math.max(NUMBER_WIDTH, measure(NUMBER_FONT, effect.number) + 10)
   const name = block + PAD
   let end =
-    effect.name === null ? block : name + measure(NAME_FONT, effect.name)
+    effect.name === null
+      ? block
+      : name + measure(NAME_FONT, lastName(effect.name))
   // Room for two digits, so that nothing moves between 9 and 10.
   const digits = end + PAD + measure(SPEED_FONT, '00')
   const unit = digits + 3
@@ -93,9 +96,9 @@ export function placePlayerPlates(
 }
 
 /**
- * A plate above a player with number, name and speed, tied to the player's head
- * by a thin line, and a ring at the feet. The ring lies on the grass; players in
- * front hide it, but never the plate.
+ * A plate above a player with number, last name and speed, tied to the player's
+ * head by a thin line, and a ring at the feet. The ring lies on the grass;
+ * players in front hide it, but never the plate.
  */
 export const drawPlayerPlate: EffectDrawer<PlayerPlateEffect> = (
   ctx,
@@ -210,7 +213,7 @@ function paintPlate(
     write(effect.number, layout.block / 2, NUMBER_FONT, color, 'center')
   }
   if (effect.name !== null) {
-    write(effect.name, layout.name, NAME_FONT, '#ffffff')
+    write(lastName(effect.name), layout.name, NAME_FONT, '#ffffff')
   }
   if (effect.showSpeed) {
     const speed = speedKmh === null ? '–' : String(Math.round(speedKmh))
