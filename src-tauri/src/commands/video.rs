@@ -228,10 +228,12 @@ pub(super) fn run_trim_attempt(
     let mut command = crate::utils::process::tied_command(ffmpeg);
     command
         .args(["-hide_banner", "-nostats", "-y", "-ss"])
-        .arg(format!("{start_time:.3}"))
+        // In microseconds: a millisecond's rounding starts a frame late at
+        // rates such as 29.97, whose frames fall between milliseconds.
+        .arg(format!("{start_time:.6}"))
         .arg("-i")
         .arg(input_path)
-        .args(["-t", &format!("{duration:.3}")]);
+        .args(["-t", &format!("{duration:.6}")]);
     command
         .args(&candidate.args)
         .args([

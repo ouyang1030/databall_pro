@@ -278,13 +278,18 @@ mod tests {
 
     /// Two seconds: the first black, the second white.
     fn video(ffmpeg: &Path, dir: &Path) -> PathBuf {
+        video_at("25", ffmpeg, dir)
+    }
+
+    /// The same frames at another rate.
+    fn video_at(rate: &str, ffmpeg: &Path, dir: &Path) -> PathBuf {
         let raw = dir.join("source.gray");
         let second = SIDE * SIDE * FPS;
         std::fs::write(&raw, [vec![16; second], vec![235; second]].concat()).unwrap();
         let path = dir.join("source.mp4");
         let run = Command::new(ffmpeg)
             .args(["-y", "-f", "rawvideo", "-pix_fmt", "gray", "-s", "64x64"])
-            .args(["-r", "25", "-i"])
+            .args(["-r", rate, "-i"])
             .arg(&raw)
             .args(["-c:v", "libx264", "-pix_fmt", "yuv420p"])
             .arg(&path)
@@ -336,6 +341,27 @@ mod tests {
         assert!(frames[..10].iter().all(|white| *white));
         assert!(frames[10..15].iter().all(|white| !white));
         assert!(frames[15..].iter().all(|white| *white));
+    }
+
+    #[test]
+    fn a_range_holds_its_frames_at_any_rate() {
+        let ffmpeg = get_ffmpeg_path().expect("ffmpeg is required for media integration tests");
+        let dir = tempfile::tempdir().unwrap();
+        let source = video_at("30000/1001", &ffmpeg, dir.path());
+        let output = dir.path().join("out.mp4");
+        // The last black frame starts at 800.8 ms, and the next is white.
+        let start = |frame: usize| (frame * 1001) as f64 / 30000.0;
+        export_ranges(
+            &ffmpeg,
+            &source,
+            &output,
+            &[range(start(FPS - 1), start(FPS + 1))],
+            &[encoder("libx264")],
+            || false,
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(frames(&ffmpeg, &output), [false, true]);
     }
 
     #[test]
