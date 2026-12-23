@@ -39,10 +39,10 @@ bar, which macOS needs; `lib.rs` switches it off on Windows, in the setup and in
 
 ## Closing and quitting
 
-| System         | Closing the main window                                                                                                   |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| macOS          | Ends capture, preview, AI tracking and burn-in, and leaves the app running. It must **not** call `app.exit`: that crashes |
-| Windows, Linux | Quits with `app.exit(0)`. Otherwise another window keeps the app alive, and the next start shows a white window           |
+| System         | Closing the main window                                                                                                          |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| macOS          | Ends capture, preview, AI tracking and burn-in. The app ends with its last window. It must **not** call `app.exit`: that crashes |
+| Windows, Linux | Quits with `app.exit(0)`. Otherwise another window keeps the app alive, and the next start shows a white window                  |
 
 The window first saves what is waiting, so all this happens when it is destroyed and not
 when closing is requested. How FFmpeg ends is in
