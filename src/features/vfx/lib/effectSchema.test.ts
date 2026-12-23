@@ -103,6 +103,29 @@ describe('parseEffect — round-trip every kind', () => {
     ).toBeNull()
   })
 
+  it('player plate, with and without a name and number', () => {
+    const e: VfxEffect = {
+      id: 'plate',
+      kind: 'playerPlate',
+      startMs: 4_000,
+      teamId: 'home-id',
+      playerId: 'p9',
+      number: '9',
+      name: 'Mia van Dijk',
+      color: '#ef4444',
+      showSpeed: true,
+    }
+    const bare: VfxEffect = { ...e, number: null, name: null }
+    expect(rt(e)).toEqual(e)
+    expect(rt(bare)).toEqual(bare)
+
+    expect(parseEffect({ ...e, trackId: 7 })).toBeNull()
+    expect(parseEffect({ ...e, playerId: '' })).toBeNull()
+    expect(parseEffect({ ...e, teamId: undefined })).toBeNull()
+    expect(parseEffect({ ...e, number: 9 })).toBeNull()
+    expect(parseEffect({ ...e, showSpeed: 'yes' })).toBeNull()
+  })
+
   it('move-player static PNG capture', () => {
     const e: VfxEffect = {
       id: 'move',

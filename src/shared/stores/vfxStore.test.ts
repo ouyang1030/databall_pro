@@ -86,6 +86,11 @@ function resetStore() {
         showDistance: false,
       },
       manMark: { ringStyle: 'rise-shadow', showDistance: false },
+      playerPlate: {
+        homeColor: '#ef4444',
+        awayColor: '#3b82f6',
+        showSpeed: true,
+      },
       defaultHoldMs: 5000,
     },
   })
@@ -808,6 +813,18 @@ describe('vfxStore — defaults', () => {
     expect(d.visionCone.color).toBe('#555555')
     // The global shared colour is untouched by per-tool defaults.
     expect(d.color).toBe('#facc15')
+  })
+
+  it('remembers the player plate per team', () => {
+    const { setPlayerPlateDefault } = useVfxStore.getState()
+    setPlayerPlateDefault({ awayColor: '#22c55e' })
+    setPlayerPlateDefault({ showSpeed: false })
+
+    expect(useVfxStore.getState().defaults.playerPlate).toEqual({
+      homeColor: '#ef4444',
+      awayColor: '#22c55e',
+      showSpeed: false,
+    })
   })
 
   it('committed zone / formation / vision effects use their own colour', () => {

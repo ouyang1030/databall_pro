@@ -95,6 +95,9 @@ signature stays stable as new needs appear. Key fields:
 - `trackTrailAt` — resolves a bounded past trajectory for a followed Spotlight
   into current-canvas pixels. The panel owns sampling and calibration history;
   the drawer only paints the returned segments.
+- `plates` — this frame's player tags with their players and places, resolved
+  before the effects are drawn (see
+  [Player tags](#player-tags-players-from-the-match-data)).
 - `aboveOccluders` — queue for what a ground effect paints above the players,
   used through `paintAboveOccluders` (see
   [Layers](#layers-ground-players-labels-floating)).
@@ -160,7 +163,7 @@ mapping:
 | Category  | Effects                                                                                                      |
 | --------- | ------------------------------------------------------------------------------------------------------------ |
 | `basic`   | Arrow, Lob arrow (arc3d), Free form                                                                          |
-| `common`  | Halo, Spotlight, Linked rings, Magnifier                                                                     |
+| `common`  | Halo, Spotlight, Magnifier, Linked rings, Player tag                                                         |
 | `tactics` | Zone, Formation area, Man-marking, Move player, Vision cone, Terrain line, Text, Timer — in this exact order |
 
 Most tiles are **auto-derived** from `TOOLS` by category. Exceptions in
@@ -177,10 +180,11 @@ Most tiles are **auto-derived** from `TOOLS` by category. Exceptions in
   Medium / Large zoom presets mapped to 1.5× / 2× / 3×. All shared colour rows
   show the chosen swatch with the same sky-blue outer ring.
 - Effects with a custom settings popover — `arrow`, `arc3d`, `freeForm`,
-  `text`, `timer`, `magnifier`, and the four shape-oriented Tactics tools —
-  render bespoke property-popover tiles instead of the plain auto tile. The
-  complete Tactics section is excluded from auto derivation and rendered from
-  one explicit list so custom and plain tiles keep the product-defined order.
+  `text`, `timer`, `magnifier`, `playerPlate`, and the four shape-oriented
+  Tactics tools — render bespoke property-popover tiles instead of the plain
+  auto tile. The complete Tactics section is excluded from auto derivation and
+  rendered from one explicit list so custom and plain tiles keep the
+  product-defined order.
 - Text and Timer independently remember colour and size while sharing compact
   16 / 24 / 32 px Small / Medium / Large presets. Terrain Line exposes colour
   only and creates new lines at the thin 2 px width; the persisted effect width
@@ -330,6 +334,35 @@ Effects can bind to a player and follow them across frames.
   through the current frame. Seeking, paused review and burn-in export therefore
   rebuild the same path from source time without stale accumulated canvas state.
 
+### Player tags: players from the match data
+
+A Player tag (`playerPlate`) names a player and shows the current speed. An AI
+track cannot do that: it says where a player is in the picture, not which player
+it is, and it changes players when two of them cross. So a tag stores the team
+and player id of the match's tracking data, with number and name as the roster
+had them when it was made. Position and speed are looked up on every frame and
+never stored.
+
+- `lib/playerMatch.ts` ties the match data to a clip. It looks for the start
+  (up to 2 s around the project's sync) and the direction (either end, either
+  side) that put the players under the detection boxes, and declines when none
+  clearly does. Every player then has a series of own boxes. In between, and
+  while a player is hidden, the data carries the player on, moved by what the
+  calibration gets wrong for the players around.
+- `lib/clipTime.ts` reads a clip's place in the match from its file name. A
+  trimmed or renamed clip has none, so its players stay unknown.
+- `hooks/usePlayerMatch.ts` reads and matches a minute at a time, only when a tag
+  or the tool asks. A failed minute is tried again on a click, never by drawing.
+  A new calibration or a finished tracking run starts over.
+- `placePlates` (`lib/playerPlate.ts`) places the tags of a frame together:
+  above the player, clear of the other tags and of every tagged player, or under
+  the feet where the frame ends too soon. It does so for the moments around the
+  frame as well and draws the mean, so that a tag slides out of the way instead
+  of jumping.
+
+The Telestration window reads the project's sync once, when it opens. After the
+sync was changed in the main window it has to be opened again.
+
 ## Persistence and schema
 
 Effects are validated and serialized through `lib/effectSchema.ts` and stored
@@ -443,6 +476,7 @@ proxy rather than competing with the player for the original.
 | Categories / preset library | `telestration/components/RightPanel.tsx`                                  |
 | Persistence + validation    | `vfx/lib/effectSchema.ts`, `vfx/hooks/useVfxPersistence.ts`               |
 | Player follow               | `vfx/lib/trackFollow.ts`, `telestration/hooks/useAutoTrackingPipeline.ts` |
+| Player tags, who is who     | `vfx/lib/playerMatch.ts`, `vfx/lib/playerPlate.ts`                        |
 | Tracked-player ring styles  | `vfx/lib/trackedPlayerRing.ts`, `vfx/drawers/drawTrackedPlayerRing.ts`    |
 | Frame stepping              | `vfx/lib/frameNav.ts`                                                     |
 | Close persistence boundary  | `vfx/lib/closeFlushGuard.ts`, `vfx/hooks/useVfxPersistence.ts`            |

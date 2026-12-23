@@ -19,6 +19,7 @@ const EXPECTED_KINDS: readonly VfxEffect['kind'][] = [
   'visionCone',
   'magnifier',
   'movePlayer',
+  'playerPlate',
   'spotlight',
   'text',
   'zone',

@@ -83,6 +83,7 @@ export function primaryAnchor(e: VfxEffect): Vec2Norm | null {
     case 'manMark':
     case 'linkedRings':
     case 'formationArea':
+    case 'playerPlate':
       // Static multi-point shapes / multi-track binders — no single follow
       // anchor to translate to a player's feet.
       return null
@@ -140,6 +141,7 @@ export function anchorEffectToFeet(
     case 'manMark':
     case 'linkedRings':
     case 'formationArea':
+    case 'playerPlate':
       // No single-anchor follow — primaryAnchor returns null for these, so this
       // branch is never reached; return unchanged to keep the switch total.
       return effect

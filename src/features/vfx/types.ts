@@ -88,6 +88,7 @@ export type VfxToolKind =
   | 'formationArea'
   | 'terrainLine'
   | 'visionCone'
+  | 'playerPlate'
 
 /** Normalized [0,1] (x, y) position relative to the video frame. */
 export type Vec2Norm = readonly [x: number, y: number]
@@ -529,6 +530,26 @@ export interface TimerEffect extends VfxEffectBase {
 }
 
 /**
+ * A plate above a player with number, name and current speed.
+ *
+ * The player is one of the match's tracking data, not an AI track: a track
+ * changes players when two of them cross. Position and speed are looked up on
+ * every frame (`lib/playerMatch.ts`) and never stored.
+ */
+export interface PlayerPlateEffect extends VfxEffectBase {
+  kind: 'playerPlate'
+  trackId?: never
+  teamId: string
+  playerId: string
+  /** As the roster had them when the plate was made. */
+  number: string | null
+  name: string | null
+  /** Of the number and the ring at the feet. */
+  color: string
+  showSpeed: boolean
+}
+
+/**
  * Static tactical relocation: a transparent snapshot of one detected player is
  * placed at `target`, with an arrow from the player's original feet (`source`).
  * The PNG capture is embedded so later frames never resample the live video.
@@ -583,3 +604,4 @@ export type VfxEffect =
   | FormationAreaEffect
   | TerrainLineEffect
   | VisionConeEffect
+  | PlayerPlateEffect

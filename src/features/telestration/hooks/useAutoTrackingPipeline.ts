@@ -139,6 +139,21 @@ export type FollowTrackingReadiness =
   | { status: 'needs-field-track' }
   | { status: 'failed' }
 
+/** What each answer of `ensureTrackingForFollow` means for someone who clicked
+ *  to follow a player. */
+export const FOLLOW_TRACKING_MESSAGE: Record<
+  FollowTrackingReadiness['status'],
+  string
+> = {
+  ready: 'telestration.vfx.trackNeedsPlayer',
+  running: 'telestration.vfx.trackProcessing',
+  started: 'telestration.vfx.trackProcessing',
+  busy: 'telestration.vfx.trackBusyOtherClip',
+  'calibration-required': 'telestration.vfx.trackNeedsCalibration',
+  'needs-field-track': 'aiTracking.needsFieldTrack',
+  failed: 'telestration.vfx.trackFailed',
+}
+
 /**
  * Ensure the selected clip has player tracks when an analyst explicitly asks
  * an effect to follow a player. Unlike calibration-driven auto-start, this is

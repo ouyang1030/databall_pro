@@ -57,6 +57,7 @@ const RING_KINDS = new Set<VfxEffect['kind']>([
   'linkedRings',
   'manMark',
   'formationArea',
+  'playerPlate',
 ])
 
 export function enterChannelFor(kind: VfxEffect['kind']): EnterChannel {

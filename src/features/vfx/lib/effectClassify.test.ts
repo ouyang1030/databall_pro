@@ -7,6 +7,7 @@ import type {
   LinkedRingsEffect,
   ManMarkEffect,
   MovePlayerEffect,
+  PlayerPlateEffect,
   SpotlightEffect,
   TextEffect,
   TimerEffect,
@@ -99,6 +100,17 @@ const spotlight = (extra: Partial<SpotlightEffect> = {}): SpotlightEffect => ({
   ...extra,
 })
 
+const playerPlate: PlayerPlateEffect = {
+  id: 'plate',
+  kind: 'playerPlate',
+  teamId: 'home-id',
+  playerId: 'p9',
+  number: '9',
+  name: null,
+  color: '#ef4444',
+  showSpeed: true,
+}
+
 describe('isDynamicEffect', () => {
   it('is static for an un-anchored effect', () => {
     expect(isDynamicEffect(arrow())).toBe(false)
@@ -178,6 +190,11 @@ describe('isTrackableEffect', () => {
 
   it('does not offer tracking for a man-mark (already player-bound)', () => {
     expect(isTrackableEffect(manMark)).toBe(false)
+  })
+
+  it('follows with a player plate without offering to', () => {
+    expect(isDynamicEffect(playerPlate)).toBe(true)
+    expect(isTrackableEffect(playerPlate)).toBe(false)
   })
 
   it('offers tracking for a spotlight (static or player-following)', () => {

@@ -109,11 +109,15 @@ export function hitTestEffects(
     if (!stored) continue
     const effect = resolveDrawnGeometry(stored, geometry)
     if (!effect) continue
-    // Text and timer geometry are measured during the draw pass rather than
-    // stored on the effect, so both use the latest pixel-space bbox.
-    // the bbox is measured during the draw pass and lives in `textBboxes`.
-    // Handled here so descriptors don't need to know about the map.
-    if (effect.kind === 'text' || effect.kind === 'timer') {
+    // Text, timers and player plates are measured during the draw pass rather
+    // than stored on the effect, so they use the latest pixel-space bbox from
+    // `textBboxes`. Handled here so descriptors don't need to know about the
+    // map.
+    if (
+      effect.kind === 'text' ||
+      effect.kind === 'timer' ||
+      effect.kind === 'playerPlate'
+    ) {
       const bbox = textBboxes.get(effect.id)
       if (
         bbox &&

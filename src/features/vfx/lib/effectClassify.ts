@@ -4,13 +4,14 @@ import type { VfxEffect } from '../types'
  * Whether an effect follows the play automatically ("dynamic"), as opposed to
  * sitting at a fixed screen pose ("static"). An effect is dynamic when it is
  * anchored to a player track (`trackId` or Zone `pointTrackIds`), is a man-mark
- * pair, or is a Timer with recorded source-time intervals. Everything else —
- * including keyframed arrows, which are manually animated rather than tracking
- * — reads as static.
+ * pair or a player plate, or is a Timer with recorded source-time intervals.
+ * Everything else — including keyframed arrows, which are manually animated
+ * rather than tracking — reads as static.
  */
 export function isDynamicEffect(effect: VfxEffect): boolean {
   if (effect.kind === 'timer') return effect.segments.length > 0
   if (effect.kind === 'manMark') return effect.tracking !== false
+  if (effect.kind === 'playerPlate') return true
   if (effect.kind === 'zone')
     return effect.pointTrackIds?.some(id => id != null) ?? false
   if (effect.trackId != null) return true
@@ -49,7 +50,8 @@ export function isTrackableEffect(effect: VfxEffect): boolean {
     case 'spotlight':
       return true
     // Arrows / terrain lines are static marks; Man Marking and node chains use
-    // their own multi-anchor follow handlers rather than the single-track path.
+    // their own multi-anchor follow handlers rather than the single-track path;
+    // a player plate always follows its player.
     case 'arrow':
     case 'arrow3d':
     case 'arc3d':
@@ -61,6 +63,7 @@ export function isTrackableEffect(effect: VfxEffect): boolean {
     case 'visionCone':
     case 'timer':
     case 'movePlayer':
+    case 'playerPlate':
       return false
   }
 }

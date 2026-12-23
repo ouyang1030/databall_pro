@@ -339,6 +339,17 @@ describe('hitTestEffects', () => {
     ).toBeNull()
   })
 
+  it('hits a player plate where it was last drawn', () => {
+    const plate = { id: 'plate', kind: 'playerPlate' } as VfxEffect
+    const bboxes = new Map([[plate.id, { x: 90, y: 35, w: 130, h: 24 }]])
+
+    expect(hitTestEffects([plate], [0.15, 0.1], dims, bboxes)?.id).toBe('plate')
+    expect(hitTestEffects([plate], [0.5, 0.5], dims, bboxes)).toBeNull()
+    expect(
+      hitTestEffects([plate], [0.15, 0.1], dims, emptyTextBboxes)
+    ).toBeNull()
+  })
+
   it('hits a timer using its measured bbox', () => {
     const value = timer('timer')
     const bboxes = new Map([[value.id, { x: 90, y: 35, w: 130, h: 38 }]])

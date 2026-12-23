@@ -132,6 +132,12 @@ describe('translateEffect', () => {
     } as unknown as VfxEffect
     expect(translateEffect(mm, 0.1, 0.1)).toBe(mm)
   })
+
+  it('leaves a player plate with its player', () => {
+    const plate = { id: 'p', kind: 'playerPlate' } as VfxEffect
+    expect(translateEffect(plate, 0.1, 0.1)).toBe(plate)
+    expect(isMovableEffect(plate)).toBe(false)
+  })
 })
 
 describe('isMovableEffect', () => {
@@ -211,6 +217,14 @@ describe('effectBoundsPx', () => {
     expect(effectBoundsPx(value, dims, { x: 15, y: 20, w: 80, h: 38 })).toEqual(
       { minX: 15, minY: 20, maxX: 95, maxY: 58 }
     )
+  })
+
+  it('uses the measured bbox for a player plate', () => {
+    const plate = { id: 'p', kind: 'playerPlate' } as VfxEffect
+    expect(effectBoundsPx(plate, dims, { x: 15, y: 20, w: 80, h: 24 })).toEqual(
+      { minX: 15, minY: 20, maxX: 95, maxY: 44 }
+    )
+    expect(effectBoundsPx(plate, dims)).toBeNull()
   })
 
   it('bounds the source, arrow and target player crop', () => {

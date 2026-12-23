@@ -21,6 +21,7 @@
 import type { VideoOverlayDimensions } from '../components/VideoOverlay'
 import type { FieldCalibration } from '@/lib/bindings'
 import type { Detection, VfxEffect } from '../types'
+import type { PlacedPlate } from '../lib/playerPlate'
 import type { TrackFollowAnchor } from '../lib/trackFollow'
 import type { SpotlightTrailSegment } from '../lib/spotlightTrail'
 
@@ -92,6 +93,10 @@ export interface DrawContext {
     trackId: number,
     durationMs: number
   ) => readonly SpotlightTrailSegment[]
+  /** This frame's player plates by effect id, placed together. One whose player
+   *  is out of the picture is missing, and all are in a clip that is not matched
+   *  to the data. */
+  plates?: ReadonlyMap<string, PlacedPlate>
   /** Progressive draw-in fraction [0,1]. Line-shaped effects draw only up to
    *  this fraction of their path, so they *grow* from tail to tip when they
    *  first appear; Zone, Formation Area, Vision Cone, Terrain Line, Timer and

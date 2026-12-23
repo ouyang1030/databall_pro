@@ -47,6 +47,11 @@ beforeEach(() => {
         ringStyle: 'rise-shadow',
         showDistance: false,
       },
+      playerPlate: {
+        homeColor: '#ef4444',
+        awayColor: '#3b82f6',
+        showSpeed: true,
+      },
       freeForm: { color: '#facc15', width: 4 },
       timer: { color: '#facc15', fontSize: 24 },
       text: { color: '#facc15', fontSize: 24 },
@@ -277,6 +282,24 @@ describe('RightPanel Basic tool properties', () => {
     expect(defaults.color).toBe('#facc15')
     expect(blue).toHaveAttribute('aria-pressed', 'true')
     expect(blue).toHaveClass('ring-sky-400')
+  })
+
+  it('arms Player tag and remembers a colour per team and the speed', () => {
+    render(<RightPanel />)
+
+    fireEvent.click(screen.getByTitle('Player tag'))
+    expect(useVfxStore.getState().selectedTool).toBe('playerPlate')
+    // The home team's colours come first.
+    const [homeYellow] = screen.getAllByLabelText('#facc15')
+    if (!homeYellow) throw new Error('colours')
+    fireEvent.click(homeYellow)
+    fireEvent.click(screen.getByRole('switch', { name: 'Show speed' }))
+
+    expect(useVfxStore.getState().defaults.playerPlate).toEqual({
+      homeColor: '#facc15',
+      awayColor: '#3b82f6',
+      showSpeed: false,
+    })
   })
 
   it('keeps Terrain Line thin and removes its stroke-width control', () => {

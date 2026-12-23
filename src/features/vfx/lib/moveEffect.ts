@@ -36,6 +36,7 @@ function translatedPoints(effect: VfxEffect): readonly Vec2Norm[] {
     case 'formationArea':
       return effect.nodes.map(n => n.center)
     case 'manMark':
+    case 'playerPlate':
       return []
   }
 }
@@ -74,8 +75,8 @@ export function clampTranslation(
  * clamped so the effect stays inside the frame (see `clampTranslation`).
  * Field-locked coordinates (zone pitch metres) are dropped so the moved shape
  * rides screen space, matching how anchoring to a player detaches the
- * grass-lock. `manMark` binds two track ids (no free geometry) and is
- * returned unchanged.
+ * grass-lock. `manMark` and `playerPlate` belong to players (no free geometry)
+ * and are returned unchanged.
  */
 export function translateEffect(
   effect: VfxEffect,
@@ -151,15 +152,17 @@ export function translateEffect(
         nodes: effect.nodes.map(n => ({ ...n, center: shift(n.center) })),
       }
     case 'manMark':
+    case 'playerPlate':
       return effect
   }
 }
 
-/** Whether an effect can be dragged as a whole (man-mark binds tracks; a
- *  track-anchored effect follows a player, so its stored geometry can't be
- *  freely moved). Linked rings can be dragged only while every node is static. */
+/** Whether an effect can be dragged as a whole (man-mark and player plates
+ *  belong to players; a track-anchored effect follows one, so its stored
+ *  geometry can't be freely moved). Linked rings can be dragged only while every
+ *  node is static. */
 export function isMovableEffect(effect: VfxEffect): boolean {
-  if (effect.kind === 'manMark') return false
+  if (effect.kind === 'manMark' || effect.kind === 'playerPlate') return false
   if (effect.kind === 'linkedRings' || effect.kind === 'formationArea')
     return effect.nodes.every(n => n.trackId === undefined)
   if (effect.kind === 'zone' && effect.pointTrackIds?.some(id => id != null)) {
@@ -173,7 +176,7 @@ export function isMovableEffect(effect: VfxEffect): boolean {
  * "grab anywhere inside the box to move" gesture. `apexPx` optionally extends
  * the box to a lob's arc peak. A static Man Marking snapshot uses its two saved
  * feet; a legacy/live-only pair has no stored bounds. Returns null when a
- * text/timer bbox hasn't been measured yet.
+ * text/timer/plate bbox hasn't been measured yet.
  */
 export function effectBoundsPx(
   effect: VfxEffect,
@@ -234,6 +237,7 @@ export function effectBoundsPx(
       break
     case 'text':
     case 'timer':
+    case 'playerPlate':
       if (!textBbox) return null
       return {
         minX: textBbox.x,

@@ -24,6 +24,10 @@ import { VfxVideoProvider } from '@/features/vfx/context/VfxVideoContext'
 import { RightPanel } from './RightPanel'
 import { ClipsList } from './ClipsList'
 import { useDetectionFrames } from '@/features/vfx/hooks/useDetectionFrames'
+import {
+  PLAYER_MATCH_PROBLEM,
+  usePlayerMatch,
+} from '@/features/vfx/hooks/usePlayerMatch'
 import { useVfxPersistence } from '@/features/vfx/hooks/useVfxPersistence'
 import { useStaleTrackBindings } from '@/features/vfx/hooks/useStaleTrackBindings'
 import { useVfxToolStore } from '@/shared/stores/vfxToolStore'
@@ -109,6 +113,7 @@ import { shouldShowFinishAuthoringHint } from '@/features/vfx/lib/authoringHint'
 import { drawFormationArea } from '@/features/vfx/drawers/drawFormationArea'
 import { drawTerrainLine } from '@/features/vfx/drawers/drawTerrainLine'
 import { drawMovePlayer } from '@/features/vfx/drawers/drawMovePlayer'
+import { placePlayerPlates } from '@/features/vfx/drawers/drawPlayerPlate'
 import { drawTrackLockIndicators } from '@/features/vfx/drawers/drawTrackLockIndicator'
 import { groundRing, strokeGroundRing } from '@/features/vfx/drawers/groundRing'
 import { designSpace } from '@/features/vfx/lib/designSpace'
@@ -141,6 +146,7 @@ import {
   sourceToPres,
 } from '@/features/vfx/lib/presentationTime'
 import { snapMsToFramePts } from '@/features/vfx/lib/frameNav'
+import { makePlayerPlate, plateFrom } from '@/features/vfx/lib/playerPlate'
 import { resolveSpotlightTrailSegments } from '@/features/vfx/lib/spotlightTrail'
 import {
   detectionFeet,
@@ -150,6 +156,7 @@ import {
 import {
   anchorEffectToFeet,
   hitTestPlayerAt,
+  hitTestVisiblePlayerAt,
   snapPointToVisiblePlayerFeet,
 } from '@/features/vfx/lib/trackAnchor'
 import { toggleTimerAt } from '@/features/vfx/lib/timerTime'
@@ -175,6 +182,7 @@ import { commands } from '@/lib/bindings'
 import type { FieldCalibration, CalibrationTrackSample } from '@/lib/bindings'
 import {
   ensureTrackingForFollow,
+  FOLLOW_TRACKING_MESSAGE,
   useAutoTrackingPipeline,
   maybeAutoStartAiTracking,
 } from '../hooks/useAutoTrackingPipeline'
@@ -546,6 +554,18 @@ export function TelestrationPanel() {
       projectId,
       videoId: selectedVideoId,
     })
+  const { preparePlayerMatchAt, getPlayerMatchAt } = usePlayerMatch({
+    projectId,
+    clip: selectedClip,
+    durationMs: proxySourceDurationMs,
+    fps: frameIndex?.fps ?? null,
+    source: sourceVideoSize,
+  })
+  // Reads the match data while the pointer is still on its way to a player.
+  useEffect(() => {
+    if (selectedTool !== 'playerPlate') return
+    void preparePlayerMatchAt(overlayHandleRef.current?.video?.currentTime ?? 0)
+  }, [selectedTool, preparePlayerMatchAt])
 
   // True while a follow is being set up (tracking prepared / picking a
   // player): suppress the selected effect's dashed outline so the confirm
@@ -579,6 +599,7 @@ export function TelestrationPanel() {
     getFrameAt,
     getTrackAnchorAt,
     getTrackTrailAt,
+    getPlayerMatchAt,
   })
   useEffect(() => {
     drawStateRef.current = {
@@ -596,6 +617,7 @@ export function TelestrationPanel() {
       getFrameAt,
       getTrackAnchorAt,
       getTrackTrailAt,
+      getPlayerMatchAt,
     }
     overlayHandleRef.current?.tickOnce()
   }, [
@@ -613,6 +635,7 @@ export function TelestrationPanel() {
     getFrameAt,
     getTrackAnchorAt,
     getTrackTrailAt,
+    getPlayerMatchAt,
   ])
 
   // Editable control-point drag state for Arrow, Terrain Line and Vision Cone.
@@ -1471,6 +1494,7 @@ export function TelestrationPanel() {
         getFrameAt,
         getTrackAnchorAt,
         getTrackTrailAt,
+        getPlayerMatchAt,
       } = frameDrawState
       // Live playback drives the hold state machine from here (one call per
       // displayed frame); export rendering supplies presCtx and must not.
@@ -1655,6 +1679,23 @@ export function TelestrationPanel() {
                 ?.id ?? null)
             : null))
 
+      const plates = effects.flatMap(effect =>
+        effect.kind === 'playerPlate' &&
+        isEffectVisibleInPresentation(effect, currentMs, activeHoldId)
+          ? [effect]
+          : []
+      )
+      const playerMatch = plates.length > 0 ? getPlayerMatchAt(timeSec) : null
+      if (playerMatch) {
+        dctx.plates = placePlayerPlates(
+          ctx,
+          plates,
+          playerMatch,
+          currentMs,
+          dims
+        )
+      }
+
       // Progressive draw-in bookkeeping (live preview only; export renders
       // every frame fully). `revealVisible` collects the ids drawn this frame
       // so the hidden→visible edge can be detected against last frame's set.
@@ -1695,6 +1736,10 @@ export function TelestrationPanel() {
           if (!anchored) return false
           drawEffect = anchored
           trackOpacity = trackAnchor.opacity
+        }
+        // Out of the picture, or not matched to the clip.
+        if (effect.kind === 'playerPlate' && !dctx.plates?.has(effect.id)) {
+          return false
         }
         // Grow the effect in from tail to tip the moment it appears. Export
         // (presCtx) always draws fully; the reveal clock (re)starts on the
@@ -1778,7 +1823,7 @@ export function TelestrationPanel() {
             ? measureTextEffectBbox(ctx, drawEffect, dims)
             : drawEffect.kind === 'timer'
               ? measureTimerEffectBbox(ctx, drawEffect, dims, currentMs)
-              : null
+              : dctx.plates?.get(drawEffect.id)?.box
         if (textBbox) {
           textBboxRef.current.set(drawEffect.id, {
             x: textBbox.x * scale,
@@ -1927,14 +1972,15 @@ export function TelestrationPanel() {
         //    the pitch — even when static.
         //  - any following ("dynamic") effect: it renders at the player's feet
         //    while its stored pose sits at the original un-followed spot, which
-        //    would leave a stray dashed ring on empty grass.
+        //    would leave a stray dashed ring on empty grass. A player plate has
+        //    no stored pose; its outline is the plate that was just drawn.
         //  - an effect that isn't painted on this frame: its window (or freeze
         //    hold) has passed, so an outline would be a dashed box around
         //    nothing. Export always outlines nothing anyway.
         if (
           selected &&
           selected.kind !== 'spotlight' &&
-          !isDynamicEffect(selected) &&
+          (selected.kind === 'playerPlate' || !isDynamicEffect(selected)) &&
           (presCtx != null || revealVisible.has(selected.id)) &&
           (!(
             selected.kind === 'visionCone' || selected.kind === 'terrainLine'
@@ -2293,6 +2339,68 @@ export function TelestrationPanel() {
     [getFrameAt, calibrationRef]
   )
 
+  // The match data around the clip may still have to be read; the plate starts
+  // on the frame that was clicked all the same.
+  const placePlayerPlate = async (point: Vec2Norm) => {
+    const timeSec = overlayHandleRef.current?.video?.currentTime ?? 0
+    const startMs = currentSourceMs()
+    if (startMs === undefined || !projectId || !selectedClip) return
+    const box = hitTestVisiblePlayerAt(
+      drawStateRef.current.getFrameAt(timeSec)?.detections ?? [],
+      point
+    )
+    const [match, roster] = await Promise.all([
+      preparePlayerMatchAt(timeSec, true),
+      commands.loadActiveProviderAnalysisData(projectId),
+    ])
+    const store = useVfxStore.getState()
+    const movedOn =
+      selectedClipPathRef.current !== selectedClip.path ||
+      store.selectedTool !== 'playerPlate'
+    if (movedOn || match === null) return
+    if (match === 'no-boxes') {
+      const { status } = await ensureTrackingForFollow({
+        projectId,
+        videoId: selectedClip.name,
+        videoPath: selectedClip.path,
+      })
+      toast.info(t(FOLLOW_TRACKING_MESSAGE[status]))
+      return
+    }
+    if (typeof match === 'string') {
+      toast.warning(t(PLAYER_MATCH_PROBLEM[match]))
+      return
+    }
+    const player = box && match.playerAt(detectionFeet(box), timeSec * 1000)
+    if (!player) {
+      toast.info(
+        t(
+          box
+            ? 'telestration.vfx.playerPlateUnknown'
+            : 'telestration.vfx.trackNeedsPlayer'
+        )
+      )
+      return
+    }
+    const present = plateFrom(store.effects, player, startMs)
+    if (present) {
+      if ((present.startMs ?? 0) > startMs) {
+        store.updateEffect(present.id, { startMs })
+      }
+      store.setTool('select')
+      store.selectEffect(present.id)
+      return
+    }
+    store.addEffect({
+      ...makePlayerPlate(
+        player,
+        roster.status === 'ok' ? roster.data : null,
+        store.defaults.playerPlate
+      ),
+      startMs,
+    })
+  }
+
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (e.button !== 0) return
     // Move Player is a normal telestration gesture, not a calibration edit.
@@ -2367,6 +2475,10 @@ export function TelestrationPanel() {
         store.setManMarkPendingDefender(null)
       }
       overlayHandleRef.current?.tickOnce()
+      return
+    }
+    if (selectedTool === 'playerPlate') {
+      void placePlayerPlate(toNormalized(e))
       return
     }
     if (selectedTool === 'spotlight') {
@@ -3536,14 +3648,14 @@ export function TelestrationPanel() {
             sourceDurationSec * 1000
           )
           await prepareFrameAt(point.sourceMs / 1000)
+          const visible = exportEffects.filter(effect =>
+            isEffectVisibleInPresentation(effect, point.sourceMs, point.holdId)
+          )
+          if (visible.some(effect => effect.kind === 'playerPlate')) {
+            await preparePlayerMatchAt(point.sourceMs / 1000)
+          }
           const picture = pictureUse(
-            exportEffects.filter(effect =>
-              isEffectVisibleInPresentation(
-                effect,
-                point.sourceMs,
-                point.holdId
-              )
-            ),
+            visible,
             drawStateRef.current.getFrameAt(point.sourceMs / 1000)
               ?.detections ?? []
           )
@@ -3855,17 +3967,7 @@ export function TelestrationPanel() {
           setFollowPreparation({ effectId, phase: 'tracking' })
           return
         }
-        toast.error(
-          t(
-            readiness.status === 'calibration-required'
-              ? 'telestration.vfx.trackNeedsCalibration'
-              : readiness.status === 'needs-field-track'
-                ? 'aiTracking.needsFieldTrack'
-                : readiness.status === 'busy'
-                  ? 'telestration.vfx.trackBusyOtherClip'
-                  : 'telestration.vfx.trackFailed'
-          )
-        )
+        toast.error(t(FOLLOW_TRACKING_MESSAGE[readiness.status]))
         setFollowPreparation(null)
       } catch (error) {
         if (followRequestRef.current !== requestId) return

@@ -16,6 +16,7 @@ import { freeFormTool } from './freeFormTool'
 import { linkedRingsTool } from './linkedRingsTool'
 import { magnifierTool } from './magnifierTool'
 import { movePlayerTool } from './movePlayerTool'
+import { playerPlateTool } from './playerPlateTool'
 import { terrainLineTool } from './terrainLineTool'
 import { visionConeTool } from './visionConeTool'
 import { spotlightTool } from './spotlightTool'
@@ -37,6 +38,7 @@ export const TOOLS: VfxToolRegistry = {
   visionCone: visionConeTool,
   magnifier: magnifierTool,
   movePlayer: movePlayerTool,
+  playerPlate: playerPlateTool,
   spotlight: spotlightTool,
   text: textTool,
   timer: timerTool,

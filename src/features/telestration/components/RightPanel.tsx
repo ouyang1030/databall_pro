@@ -236,6 +236,7 @@ const COMMON_TILE_ORDER: Record<string, number> = {
   spotlight: 1,
   magnifier: 2,
   linkedRings: 3,
+  playerPlate: 4,
 }
 function tileOrder(cat: PresetCategory, id: string): number {
   return cat === 'common' ? (COMMON_TILE_ORDER[id] ?? 99) : 0
@@ -298,6 +299,8 @@ function PresetGrid({
             <SpotlightSettingsTile preset={preset} />
           ) : preset.id === 'magnifier' ? (
             <MagnifierSettingsTile preset={preset} />
+          ) : preset.id === 'playerPlate' ? (
+            <PlayerPlateSettingsTile preset={preset} />
           ) : preset.id === 'linkedRings' || preset.id === 'manMark' ? (
             <RelationshipSettingsTile kind={preset.id} />
           ) : (
@@ -600,23 +603,23 @@ function TrackedPlayerRingStyleRow({
   )
 }
 
-/** Halo and Spotlight share one effect/default bag but seed different variants
- *  and remember their optional three-second Trail switches independently. */
-function SpotlightSettingsTile({ preset }: { preset: Preset }) {
-  const { t } = useTranslation()
+/** A tool tile that arms its tool and opens the tool's settings. */
+function SettingsTile({
+  icon: Icon,
+  label,
+  active,
+  onArm,
+  children,
+}: {
+  icon: LucideIcon
+  label: string
+  active: boolean
+  onArm: () => void
+  children: ReactNode
+}) {
   const [open, setOpen] = useState(false)
-  const selectedTool = useVfxStore(s => s.selectedTool)
-  const spotlight = useVfxStore(s => s.defaults.spotlight)
-  const Icon = preset.icon
-  const label = t(preset.i18nKey)
-  const variant = preset.variant === 'beam' ? 'beam' : 'ring'
-  const trailEnabled = spotlight.trailEnabled[variant]
-  const active = selectedTool === 'spotlight' && spotlight.variant === variant
-
   const onTileClick = () => {
-    const store = useVfxStore.getState()
-    store.setSpotlightVariant(variant)
-    store.setTool('spotlight')
+    onArm()
     setOpen(true)
   }
 
@@ -653,116 +656,158 @@ function SpotlightSettingsTile({ preset }: { preset: Preset }) {
         align="start"
         className="w-60 border-border bg-panel text-foreground"
       >
-        <div className="space-y-3">
-          <TrackedPlayerRingStyleRow
-            style={spotlight.ringStyle[variant]}
-            color={spotlight.color[variant]}
-            onStyle={style =>
-              useVfxStore.getState().setSpotlightRingStyle(variant, style)
-            }
-          />
-          <ColorPresetRow
-            color={spotlight.color[variant]}
-            onColor={color =>
-              useVfxStore.getState().setSpotlightColor(variant, color)
-            }
-          />
-          <div
-            title={t('telestration.vfx.trailHint', {
-              seconds: DEFAULT_SPOTLIGHT_TRAIL_DURATION_MS / 1000,
-            })}
-            className={cn(
-              'flex items-center justify-between gap-3 rounded border px-2.5 py-2 transition-colors',
-              trailEnabled
-                ? 'border-sky-500/60 bg-sky-500/10'
-                : 'border-border bg-workspace/40 hover:border-divider-strong'
-            )}
-          >
-            <Label
-              className={cn(
-                'min-w-0 text-xs transition-colors',
-                trailEnabled ? 'text-sky-300' : 'text-foreground'
-              )}
-            >
-              {t('telestration.vfx.trail')}
-            </Label>
-            <Switch
-              className="data-[state=checked]:bg-sky-500 focus-visible:ring-sky-500/35"
-              size="sm"
-              checked={trailEnabled}
-              onCheckedChange={enabled =>
-                useVfxStore
-                  .getState()
-                  .setSpotlightTrailEnabled(variant, enabled)
-              }
-              aria-label={t('telestration.vfx.trail')}
-            />
-          </div>
-        </div>
+        <div className="space-y-3">{children}</div>
       </PopoverContent>
     </Popover>
   )
 }
 
+function SwitchRow({
+  label,
+  hint,
+  checked,
+  onChange,
+}: {
+  label: string
+  hint?: string
+  checked: boolean
+  onChange: (checked: boolean) => void
+}) {
+  return (
+    <div
+      title={hint}
+      className={cn(
+        'flex items-center justify-between gap-3 rounded border px-2.5 py-2 transition-colors',
+        checked
+          ? 'border-sky-500/60 bg-sky-500/10'
+          : 'border-border bg-workspace/40 hover:border-divider-strong'
+      )}
+    >
+      <Label
+        className={cn(
+          'min-w-0 text-xs transition-colors',
+          checked ? 'text-sky-300' : 'text-foreground'
+        )}
+      >
+        {label}
+      </Label>
+      <Switch
+        className="data-[state=checked]:bg-sky-500 focus-visible:ring-sky-500/35"
+        size="sm"
+        checked={checked}
+        onCheckedChange={onChange}
+        aria-label={label}
+      />
+    </div>
+  )
+}
+
+/** Halo and Spotlight share one effect/default bag but seed different variants
+ *  and remember their optional three-second Trail switches independently. */
+function SpotlightSettingsTile({ preset }: { preset: Preset }) {
+  const { t } = useTranslation()
+  const selectedTool = useVfxStore(s => s.selectedTool)
+  const spotlight = useVfxStore(s => s.defaults.spotlight)
+  const variant = preset.variant === 'beam' ? 'beam' : 'ring'
+
+  return (
+    <SettingsTile
+      icon={preset.icon}
+      label={t(preset.i18nKey)}
+      active={selectedTool === 'spotlight' && spotlight.variant === variant}
+      onArm={() => {
+        const store = useVfxStore.getState()
+        store.setSpotlightVariant(variant)
+        store.setTool('spotlight')
+      }}
+    >
+      <TrackedPlayerRingStyleRow
+        style={spotlight.ringStyle[variant]}
+        color={spotlight.color[variant]}
+        onStyle={style =>
+          useVfxStore.getState().setSpotlightRingStyle(variant, style)
+        }
+      />
+      <ColorPresetRow
+        color={spotlight.color[variant]}
+        onColor={color =>
+          useVfxStore.getState().setSpotlightColor(variant, color)
+        }
+      />
+      <SwitchRow
+        label={t('telestration.vfx.trail')}
+        hint={t('telestration.vfx.trailHint', {
+          seconds: DEFAULT_SPOTLIGHT_TRAIL_DURATION_MS / 1000,
+        })}
+        checked={spotlight.trailEnabled[variant]}
+        onChange={enabled =>
+          useVfxStore.getState().setSpotlightTrailEnabled(variant, enabled)
+        }
+      />
+    </SettingsTile>
+  )
+}
+
 function MagnifierSettingsTile({ preset }: { preset: Preset }) {
   const { t } = useTranslation()
-  const [open, setOpen] = useState(false)
   const selectedTool = useVfxStore(s => s.selectedTool)
   const color = useVfxStore(s => s.defaults.magnifier.color)
   const zoom = useVfxStore(s => s.defaults.magnifier.zoom)
-  const Icon = preset.icon
-  const label = t(preset.i18nKey)
-  const active = selectedTool === preset.tool
-
-  const onTileClick = () => {
-    if (preset.tool) useVfxStore.getState().setTool(preset.tool)
-    setOpen(true)
-  }
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          onClick={onTileClick}
-          aria-pressed={active}
-          title={label}
-          className={cn(
-            'group flex aspect-square w-full flex-col items-center justify-center gap-0.5 rounded-md border text-[9px] transition-colors',
-            active
-              ? 'border-sky-500/60 bg-sky-500/10 text-sky-200 shadow-[0_0_0_1px_rgba(56,189,248,0.18)_inset]'
-              : 'border-border bg-panel/60 text-foreground hover:border-divider-strong hover:bg-panel-hover hover:text-foreground'
-          )}
-        >
-          <Icon
-            className={cn(
-              'h-4 w-4 transition-colors',
-              active
-                ? 'text-sky-300'
-                : 'text-muted-foreground group-hover:text-foreground'
-            )}
-          />
-          <span className="max-w-full truncate px-0.5 text-center leading-tight">
-            {label}
-          </span>
-        </button>
-      </PopoverTrigger>
-      <PopoverContent
-        side="bottom"
-        align="start"
-        className="w-60 border-border bg-panel text-foreground"
-      >
-        <div className="space-y-3">
-          <ColorPresetRow
-            color={color}
-            onColor={next =>
-              useVfxStore.getState().setMagnifierDefault({ color: next })
-            }
-          />
-          <MagnifierZoomPresetRow zoom={zoom} />
-        </div>
-      </PopoverContent>
-    </Popover>
+    <SettingsTile
+      icon={preset.icon}
+      label={t(preset.i18nKey)}
+      active={selectedTool === preset.tool}
+      onArm={() => {
+        if (preset.tool) useVfxStore.getState().setTool(preset.tool)
+      }}
+    >
+      <ColorPresetRow
+        color={color}
+        onColor={next =>
+          useVfxStore.getState().setMagnifierDefault({ color: next })
+        }
+      />
+      <MagnifierZoomPresetRow zoom={zoom} />
+    </SettingsTile>
+  )
+}
+
+function PlayerPlateSettingsTile({ preset }: { preset: Preset }) {
+  const { t } = useTranslation()
+  const active = useVfxStore(s => s.selectedTool === 'playerPlate')
+  const plate = useVfxStore(s => s.defaults.playerPlate)
+
+  return (
+    <SettingsTile
+      icon={preset.icon}
+      label={t(preset.i18nKey)}
+      active={active}
+      onArm={() => useVfxStore.getState().setTool('playerPlate')}
+    >
+      <ColorPresetRow
+        labelKey="annotation.team.home"
+        color={plate.homeColor}
+        onColor={homeColor =>
+          useVfxStore.getState().setPlayerPlateDefault({ homeColor })
+        }
+      />
+      <ColorPresetRow
+        labelKey="annotation.team.away"
+        color={plate.awayColor}
+        onColor={awayColor =>
+          useVfxStore.getState().setPlayerPlateDefault({ awayColor })
+        }
+      />
+      <SwitchRow
+        label={t('telestration.vfx.playerPlateShowSpeed')}
+        checked={plate.showSpeed}
+        onChange={showSpeed =>
+          useVfxStore.getState().setPlayerPlateDefault({ showSpeed })
+        }
+      />
+    </SettingsTile>
   )
 }
 

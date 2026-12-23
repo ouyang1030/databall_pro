@@ -53,6 +53,7 @@ describe('enterChannelFor', () => {
       'spotlight',
       'linkedRings',
       'manMark',
+      'playerPlate',
       'formationArea',
     ] as const) {
       expect(enterChannelFor(kind)).toBe('geometry')
@@ -66,6 +67,7 @@ describe('nativeEnterDurationMs', () => {
     expect(nativeEnterDurationMs('linkedRings')).toBe(MAX_REVEAL_DURATION_MS)
     expect(nativeEnterDurationMs('manMark')).toBe(MAX_REVEAL_DURATION_MS)
     expect(nativeEnterDurationMs('formationArea')).toBe(MAX_REVEAL_DURATION_MS)
+    expect(nativeEnterDurationMs('playerPlate')).toBe(MAX_REVEAL_DURATION_MS)
   })
 
   it('gives shape kinds the 450 ms reveal', () => {

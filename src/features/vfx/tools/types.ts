@@ -26,8 +26,9 @@ import type { Vec2Norm, VfxEffect, VfxToolKind } from '../types'
 export type VfxToolCategory = 'basic' | 'common' | 'tactics'
 
 /** Inputs the selection-outline renderer might want. Most tools ignore
- *  the extras; text and Timer need `textBboxes` because measurement happens
- *  during the main draw pass and can't be re-derived from the effect. */
+ *  the extras; text, Timer and player plates need `textBboxes` because
+ *  measurement happens during the main draw pass and can't be re-derived from
+ *  the effect. */
 export interface SelectionExtras {
   /** Pixel-space text rectangles populated during the latest draw frame. */
   readonly textBboxes: ReadonlyMap<string, TextBbox>

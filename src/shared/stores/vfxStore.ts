@@ -250,6 +250,12 @@ export interface VfxDefaults {
     /** Calibrated defender-to-attacker label for new man markings. */
     showDistance: boolean
   }
+  playerPlate: {
+    /** Colours of new plates, by the player's team. */
+    homeColor: string
+    awayColor: string
+    showSpeed: boolean
+  }
   /** Duration of an implicitly created freeze-frame hold, in presentation
    *  ms. Applied when drawing while paused spawns a new hold. 3 s is the
    *  confirmed default; `telestration-scenario-ux`'s design doc assumed 5 s
@@ -393,6 +399,7 @@ interface VfxActions {
   setLinkedRingsDefault: (patch: Partial<VfxDefaults['linkedRings']>) => void
   /** Patch the man-marking remembered options. */
   setManMarkDefault: (patch: Partial<VfxDefaults['manMark']>) => void
+  setPlayerPlateDefault: (patch: Partial<VfxDefaults['playerPlate']>) => void
   /** Patch the terrain-line remembered look (colour / stroke width). */
   setTerrainLineDefault: (patch: Partial<VfxDefaults['terrainLine']>) => void
   /** Patch the vision-cone remembered look (colour). */
@@ -488,6 +495,11 @@ const initialState: VfxState = {
     manMark: {
       ringStyle: DEFAULT_TRACKED_PLAYER_RING_STYLE,
       showDistance: false,
+    },
+    playerPlate: {
+      homeColor: '#ef4444',
+      awayColor: '#3b82f6',
+      showSpeed: true,
     },
     defaultHoldMs: 3000,
   },
@@ -1218,6 +1230,13 @@ export const useVfxStore = create<VfxState & VfxActions>()(
           defaults: {
             ...s.defaults,
             manMark: { ...s.defaults.manMark, ...patch },
+          },
+        })),
+      setPlayerPlateDefault: patch =>
+        set(s => ({
+          defaults: {
+            ...s.defaults,
+            playerPlate: { ...s.defaults.playerPlate, ...patch },
           },
         })),
       setTerrainLineDefault: patch =>

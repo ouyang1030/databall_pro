@@ -29,6 +29,7 @@ import type {
   MagnifierEffect,
   ManMarkEffect,
   MovePlayerEffect,
+  PlayerPlateEffect,
   SpotlightEffect,
   TerrainLineEffect,
   TextEffect,
@@ -333,6 +334,27 @@ function parseTimer(o: Record<string, unknown>): TimerEffect | null {
   return o as unknown as TimerEffect
 }
 
+function isIdentifier(value: unknown): value is string {
+  return isString(value) && value.length > 0 && value.length <= 200
+}
+
+function parsePlayerPlate(
+  o: Record<string, unknown>
+): PlayerPlateEffect | null {
+  if (
+    o.trackId !== undefined ||
+    !isIdentifier(o.teamId) ||
+    !isIdentifier(o.playerId) ||
+    !(o.number === null || isIdentifier(o.number)) ||
+    !(o.name === null || isIdentifier(o.name)) ||
+    !isColor(o.color) ||
+    typeof o.showSpeed !== 'boolean'
+  ) {
+    return null
+  }
+  return o as unknown as PlayerPlateEffect
+}
+
 /** PNG signature (89 50 4E 47 0D 0A 1A 0A) encoded at the data URL start. */
 const PNG_DATA_URL_PREFIX = 'data:image/png;base64,iVBORw0KGgo'
 const MAX_CUTOUT_DATA_URL_LENGTH = 5_000_000
@@ -599,6 +621,7 @@ const PARSERS: {
   formationArea: parseFormationArea,
   terrainLine: parseTerrainLine,
   visionCone: parseVisionCone,
+  playerPlate: parsePlayerPlate,
 }
 
 /**
