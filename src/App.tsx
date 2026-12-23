@@ -18,6 +18,7 @@ import './App.css'
 import { MainWindow } from './components/layout/MainWindow'
 import { ThemeProvider } from './components/ThemeProvider'
 import { ErrorBoundary } from './components/ErrorBoundary'
+import { Toaster } from './components/ui/toaster'
 import { CodeWindowPanel } from './features/codewindow/components/CodeWindowPanel'
 import { TelestrationPanel } from './features/telestration/components/TelestrationPanel'
 import { QualifierMatrixWindow } from './features/timeline/components/QualifierMatrixWindow'
@@ -307,6 +308,7 @@ function App() {
           <div className="h-screen w-screen overflow-hidden">
             <TelestrationPanel />
           </div>
+          <Toaster />
         </ThemeProvider>
       </ErrorBoundary>
     )

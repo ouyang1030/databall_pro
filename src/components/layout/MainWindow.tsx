@@ -15,8 +15,7 @@ import { useProjectStore } from '@/shared/stores/projectStore'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
 import { PreferencesDialog } from '@/components/PreferencesDialog'
-import { Toaster } from 'sonner'
-import { useTheme } from '@/hooks/use-theme'
+import { Toaster } from '@/components/ui/toaster'
 import { useAsyncListener } from '@/hooks/useAsyncListener'
 import { useMainWindowEventListeners } from '@/hooks/useMainWindowEventListeners'
 import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
@@ -40,7 +39,6 @@ import { logger } from '@/lib/logger'
 export function MainWindow() {
   useCodeWindowAuthority()
   useQualifierMatrixAuthority()
-  const { theme } = useTheme()
   const currentProject = useProjectStore(state => state.currentProject)
   const dataQualityOpen = useUIStore(state => state.dataQualityOpen)
   const setDataQualityOpen = useUIStore(state => state.setDataQualityOpen)
@@ -138,24 +136,7 @@ export function MainWindow() {
         open={dataQualityOpen}
         onOpenChange={setDataQualityOpen}
       />
-      <Toaster
-        position="bottom-right"
-        theme={
-          theme === 'dark' ? 'dark' : theme === 'light' ? 'light' : 'system'
-        }
-        className="toaster group"
-        toastOptions={{
-          classNames: {
-            toast:
-              'group toast group-[.toaster]:bg-background group-[.toaster]:text-foreground group-[.toaster]:border-border group-[.toaster]:shadow-lg',
-            description: 'group-[.toast]:text-muted-foreground',
-            actionButton:
-              'group-[.toast]:bg-primary group-[.toast]:text-primary-foreground',
-            cancelButton:
-              'group-[.toast]:bg-muted group-[.toast]:text-muted-foreground',
-          },
-        }}
-      />
+      <Toaster />
     </div>
   )
 }

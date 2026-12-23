@@ -1,9 +1,14 @@
 import { render, screen, act } from '@/test/test-utils'
-import { describe, it, expect, beforeEach } from 'vitest'
+import { toast } from 'sonner'
+import { afterEach, describe, it, expect, beforeEach, vi } from 'vitest'
 import App from './App'
 import { useProjectStore } from '@/shared/stores/projectStore'
 
 // Tauri bindings are mocked globally in src/test/setup.ts
+
+vi.mock('./features/telestration/components/TelestrationPanel', () => ({
+  TelestrationPanel: () => null,
+}))
 
 /** Render `<App/>` and let its mount-time async effects settle so React-Testing
  *  Library doesn't log "not wrapped in act(...)" warnings on the trailing
@@ -84,6 +89,26 @@ describe('App', () => {
     it('renders status bar', async () => {
       await renderApp()
       expect(screen.getByText(/frame:/i)).toBeInTheDocument()
+    })
+  })
+
+  describe('in the Telestration window', () => {
+    afterEach(() => {
+      window.history.replaceState(null, '', '/')
+    })
+
+    it('shows the messages sent there', async () => {
+      window.history.replaceState(null, '', '/?window=telestration')
+      vi.resetModules()
+      const { default: TelestrationApp } = await import('./App')
+      await act(async () => {
+        render(<TelestrationApp />)
+      })
+      act(() => {
+        toast.success('Export finished')
+      })
+
+      expect(await screen.findByText('Export finished')).toBeInTheDocument()
     })
   })
 })
