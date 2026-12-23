@@ -1,85 +1,51 @@
 ---
 title: 'Annotieren'
-description: 'Annotationsmethoden, die Datenstruktur hinter jeder Annotation, Bearbeitung sowie Rückgängig/Wiederholen.'
+description: 'Annotationen mit Schaltflächen oder Tasten aufzeichnen, korrigieren und als Videoclips speichern.'
 ---
 
-## Annotationsmethoden
+Eine Annotation versieht einen Abschnitt des Spiels mit einem Tag: einer Kategorie, einer
+Unterkategorie und einem Label, etwa Angriff, Spielaufbau, Links. Die Tags sind
+Schaltflächen im [Code Window](/DataballPro/de/annotation/code-window/), und jede kann ihre
+eigene Taste haben.
 
-Es gibt zwei Annotationsmethoden, die beide `CodeButton` als einheitliches Datenmodell verwenden:
+## Aufzeichnen
 
-1. **Klick auf eine Code-Window-Schaltfläche**: Klicke im Use Mode des Code Window auf eine Schaltfläche
-2. **Tastenkürzel**: Drücke das einer Schaltfläche im Hauptfenster zugewiesene Tastenkürzel
+1. Spiele das Video ab, während das Code Window im Modus **Verwenden** ist.
+2. Klicke auf einen Tag oder drücke seine Taste. Die Annotation beginnt beim aktuellen
+   Bild.
+3. Klicke noch einmal auf denselben Tag, um sie zu beenden. Ein anderer Tag beendet sie
+   auch und beginnt seine eigene.
 
-## Datenstruktur einer Annotation
+[Zusatzmerkmal- und Team-Schaltflächen](/DataballPro/de/annotation/code-window/#die-schaltflächen-verwenden)
+ergänzen Angaben wie das Ergebnis oder das Team.
 
-Jede Annotation enthält:
+## Korrigieren
 
-| Feld           | Beschreibung                                                 |
-| -------------- | ------------------------------------------------------------ |
-| Category       | Klassifikation (aus der `category` der Schaltfläche)         |
-| Subcategory    | Unterklassifikation (aus der `subcategory` der Schaltfläche) |
-| Label          | Beschriftungstext (aus dem `label` der Schaltfläche)         |
-| Start Frame    | Startbild                                                    |
-| End Frame      | Endbild                                                      |
-| Coder ID       | Kennung des Annotierenden                                    |
-| Scheme Version | Version des Kodierschemas                                    |
-| Notes          | Notizen (optional)                                           |
-| Zusatzmerkmale | Zusatzmerkmale, jedes ein Text mit optionaler Gruppe         |
+Wähle die Annotation auf der Zeitleiste aus. Unter **Details** kannst du ändern:
 
-## Annotations-Ablauf
+| Feld               | So geht es                                                                                                    |
+| ------------------ | ------------------------------------------------------------------------------------------------------------- |
+| **Team**           | Wähle Heim, Auswärts oder **Kein Team**                                                                       |
+| **Zusatzmerkmale** | × entfernt eines, ein Klick auf ein gestricheltes fügt es hinzu, mit **Hinzufügen** tippst du ein eigenes ein |
+| **Notizen**        | Beliebigen Text eingeben                                                                                      |
 
-1. **Annotation beginnen**: Klicke auf eine Schaltfläche oder drücke ein Tastenkürzel — das aktuelle Bild wird als `startFrame` erfasst
-2. **Annotation beenden**: Klicke erneut auf dieselbe Schaltfläche/drücke dasselbe Tastenkürzel — das aktuelle Bild wird als `endFrame` erfasst
-3. **Annotation wechseln**: Klicke auf eine andere Schaltfläche/drücke ein anderes Tastenkürzel — die aktuelle Annotation wird automatisch beendet und eine neue beginnt
+Tag, Anfang und Ende änderst du
+[auf der Zeitleiste](/DataballPro/de/annotation/timeline/#einen-clip-ändern).
 
-## Annotationen bearbeiten
-
-Im Details Panel kannst du:
-
-- Beschriftung, Unterkategorie und Start-/Endbild der Auswahl ansehen
-- Notizen bearbeiten
-- Annotationen löschen
-- Videoclips erzeugen
-
-### Zusatzmerkmale
-
-Der Detailbereich listet die Zusatzmerkmale der ausgewählten Annotation auf, eine
-Zeile je Gruppe, Zusatzmerkmale ohne Gruppe zuletzt. Ein Klick auf × entfernt
-eines. Die Zusatzmerkmal-Schaltflächen des Code Windows, die die Annotation noch
-nicht hat, erscheinen gestrichelt in der Zeile ihrer Gruppe: Ein Klick fügt eines
-hinzu, wie seine Schaltfläche. Eine Gruppe mit Einfachauswahl ist mit **einfach**
-markiert. **Hinzufügen** öffnet ein Formular für jedes andere Zusatzmerkmal: Text
-und gegebenenfalls Gruppe eintippen; die Gruppe bleibt für das nächste stehen.
-Jede Änderung ist ein Rückgängig-Schritt. Beim Kodieren vergibst du
-Zusatzmerkmale mit
-[Zusatzmerkmal-Schaltflächen](/DataballPro/de/annotation/code-window/).
-
-### Tags, Zeiten und Bilder
-
-Um Kategorie, Unterkategorie oder Label einer abgeschlossenen Annotation zu
-ändern, diese in der Zeitleiste auswählen, **Tag ändern** aktivieren und einen
-Code-Window-Tag wählen. Die Zeitleiste zeigt zunächst die Vorschau. Erneut
-**Tag ändern** anklicken oder **Enter** drücken, um zu speichern; **Esc** bricht
-ab. Bildbereich, Notizen und Clip-Zuordnung bleiben erhalten. Die gespeicherte
-Änderung entspricht einem Undo-Schritt.
-
-Den Clip oder seine Kanten in der Zeitleiste ziehen, um den Bildbereich zu
-ändern. **Überlappungserkennung** direkt rechts von **Tag ändern** zeigt
-gleichzeitige Annotationen eines Codierers innerhalb einer Zeile und
-zeilenübergreifend, etwa Angriff und Verteidigung. Über die blauen Balken
-lassen sich beteiligte Annotationen prüfen und auswählen. Details stehen im
-[Zeitleisten-Leitfaden](/DataballPro/de/annotation/timeline/).
-
-Um genaue Bildnummern einzugeben, doppelklicke in der Zeitleiste auf die
-Annotation und klicke im Vorschaufenster auf **Edit**. Ändere **Start Frame**
-und **End Frame** und klicke dann auf **Save Frames**. Hat die Annotation
-bereits einen Videoclip, heißt die Schaltfläche **Save & Regenerate** und
-erzeugt den Clip zugleich neu.
+Um genaue Bildnummern einzugeben, doppelklicke auf der Zeitleiste auf die Annotation und
+klicke auf **Edit**. Ändere **Start Frame** und **End Frame** und klicke auf **Save
+Frames**.
 
 ![Das Fenster Clip Preview mit den Feldern Start Frame und End Frame zum Bearbeiten](../../../../assets/edit_frame_range.png)
 
-## Rückgängig/Wiederholen
+`Cmd/Strg + Z` nimmt jede Änderung zurück, `Cmd/Strg + Umschalt + Z` stellt sie wieder
+her.
 
-Rückgängig (`Cmd+Z` / `Ctrl+Z`) und Wiederholen (`Cmd+Shift+Z` / `Ctrl+Shift+Z`) werden für Annotationsvorgänge unterstützt.
+## Einen Videoclip erstellen
 
----
+**Clip erstellen**, das Filmsymbol unter Details, speichert die Annotation als MP4 im
+Ordner `clips` des Projekts. Danach wird das Symbol zu **Clip vorschau**. Du brauchst einen
+Clip, um [darauf zu zeichnen](/DataballPro/de/telestration/effects/).
+
+Änderst du später die Bildnummern, erneuert **Save & Regenerate** im Fenster oben auch den
+Clip.

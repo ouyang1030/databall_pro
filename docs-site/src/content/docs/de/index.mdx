@@ -1,9 +1,9 @@
 ---
 title: Databallpro
-description: Anleitungen zur Annotation von Fußballvideos, zum Zeichnen von Telestration-Grafiken, zum Importieren von Tracking-Daten und zur Analyse der Ergebnisse.
+description: Anleitungen zum Annotieren von Fußballvideos, zum Zeichnen darauf, zum Import von Tracking-Daten und zur Auswertung.
 template: splash
 hero:
-  tagline: Alles, was du brauchst, um von rohem Spielvideo zu einem analysierten, exportierbaren Datensatz zu gelangen.
+  tagline: Vom Spielvideo zu Annotationen, Grafiken und auswertbaren Daten.
   image:
     file: ../../../assets/main_dashboard.png
   actions:
@@ -18,56 +18,58 @@ hero:
 
 import { Card, CardGrid } from '@astrojs/starlight/components'
 
-Die App findest du in der [neuesten Veröffentlichung](https://github.com/ouyang1030/DataballPro/releases/latest).
-Wähle unter Windows **`x64-setup.exe` (empfohlen)** für den kleineren Download.
-Für die zentrale Bereitstellung in Unternehmen steht weiterhin die **MSI** bereit.
+Lade die App aus der [neuesten Version](https://github.com/ouyang1030/DataballPro/releases/latest):
+**`x64-setup.exe`** für Windows, oder die MSI für verwaltete Geräte, die `.dmg` für macOS
+auf Apple-Chips und das `.AppImage` für Linux.
 
 ## Wo möchtest du beginnen?
 
 <CardGrid>
   <Card title="Grundlagen" icon="open-book">
-    Erstelle dein erstes Projekt, lerne den Arbeitsbereich kennen und steuere die Wiedergabe Bild für Bild.
+    Lege ein Projekt an, finde dich zurecht und spiele das Video Bild für Bild ab.
 
-    [Jetzt starten →](./fundamentals/getting-started/)
+    [Erste Schritte →](./fundamentals/getting-started/)
 
   </Card>
 
   <Card title="Annotation" icon="list-format">
-    Markiere Ereignisse mit dem Code Window oder Tastenkürzeln und bearbeite sie anschließend auf der Zeitleiste.
+    Markiere Ereignisse mit eigenen Schaltflächen und Tastenkürzeln und bearbeite sie auf der Zeitleiste.
 
     [Code Window öffnen →](./annotation/code-window/)
 
   </Card>
 
   <Card title="Telestration" icon="pencil">
-    Zeichne Grafiken im Übertragungsstil über einen Clip, binde sie an getrackte Spieler und friere Einzelbilder ein.
+    Zeichne auf einen Clip, lass Zeichnungen Spielern folgen und halte das Bild an.
 
-    [Effektbibliothek durchsuchen →](./telestration/effects/)
+    [Effekte ansehen →](./telestration/effects/)
 
   </Card>
 
   <Card title="Tracking-Daten" icon="database">
-    Importiere Anbieter-Daten, synchronisiere sie mit der Videozeit und lies die 2D-Taktikansicht.
+    Importiere Anbieter-Daten, gleiche sie mit dem Video ab und lies sie auf dem 2D-Spielfeld.
 
     [Tracking-Daten importieren →](./tracking/importing/)
 
   </Card>
 
   <Card title="Analyse" icon="analytics">
-    Reliabilitätsstatistiken, Ereignis-Explorer, physische Kennzahlen und Heatmaps.
+    Statistiken, Ereignisse, Läufe und Positionen sowie die Übereinstimmung von Codierern.
 
-    [Eine Analyse durchführen →](./analysis/tools/)
+    [Analyse starten →](./analysis/tools/)
 
   </Card>
 
   <Card title="Teilen" icon="download">
-    Exportiere fusionierte Daten oder nur Annotationen, direkt einsatzbereit für Python oder R.
+    Exportiere Annotationen und Daten als CSV oder JSON, oder deine Clips als ein Video.
 
-    [Deine Daten exportieren →](./sharing/export/)
+    [Ergebnisse exportieren →](./sharing/export/)
 
   </Card>
 </CardGrid>
 
-## Suchst du ein bestimmtes Detail?
+## Suchst du ein Detail?
 
-Der [Referenzbereich](./reference/csv-format/) enthält Nachschlagematerial — die Spaltenspezifikation der Tracking-CSV, die vollständige Liste der Tastenkürzel und die Anwendungseinstellungen.
+Siehe das [CSV-Format](./reference/csv-format/), die
+[Tastenkürzel](./reference/keyboard-shortcuts/) und
+[Einstellungen und Updates](./reference/preferences/).

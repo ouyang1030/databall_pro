@@ -1,69 +1,52 @@
 ---
-title: 'CSV-Formatspezifikation'
-description: 'Spaltengenaue Referenz für die kanonische Tracking-CSV im databallpy-Format.'
+title: 'CSV-Format'
+description: 'Die Spalten einer CSV-Datei mit Tracking-Daten.'
 ---
 
-## CSV-Formatspezifikation (databallpy-Format)
-
-Die Tracking-Daten-CSV verwendet ein **breites Format** — eine Zeile pro Bild, mit Spalten für jede Koordinate. Der Parser erkennt Spalten automatisch anhand des Namensmusters.
-
-### Erforderliche Spalte
-
-| Spaltenname             | Beschreibung                                    |
-| ----------------------- | ----------------------------------------------- |
-| `frame` oder `frame_id` | Bildnummer (Ganzzahl). **Muss vorhanden sein.** |
-
-### Zeitstempelspalte (optional, aber empfohlen)
-
-Einer der folgenden Spaltennamen wird als Zeitstempel erkannt:
-
-| Spaltenname | Beschreibung                                                         |
-| ----------- | -------------------------------------------------------------------- |
-| `datetime`  | ISO-8601-Datumszeit-String, z. B. `2023-11-11 19:00:09.040000+01:00` |
-| `timestamp` | Fließkommazahl (Sekunden) oder ISO-Datumszeit-String                 |
-| `time`      | Fließkommazahl (Sekunden) oder ISO-Datumszeit-String                 |
-
-Wird keine Zeitstempelspalte gefunden, werden die Zeitstempel mit 25 Hz geschätzt (`frame_id × 0.04`).
-
-### Ballspalten (optional)
-
-| Spaltenname | Beschreibung                      |
-| ----------- | --------------------------------- |
-| `ball_x`    | X-Koordinate des Balls            |
-| `ball_y`    | Y-Koordinate des Balls            |
-| `ball_z`    | Z-Koordinate des Balls (optional) |
-
-### Spielerspalten (optional)
-
-Spielerspalten folgen dem Namensmuster `{team}_{playerNumber}_{axis}`:
-
-| Muster       | Beispiel    | Beschreibung                       |
-| ------------ | ----------- | ---------------------------------- |
-| `home_{N}_x` | `home_1_x`  | X-Koordinate von Heimspieler N     |
-| `home_{N}_y` | `home_1_y`  | Y-Koordinate von Heimspieler N     |
-| `away_{N}_x` | `away_16_x` | X-Koordinate von Auswärtsspieler N |
-| `away_{N}_y` | `away_16_y` | Y-Koordinate von Auswärtsspieler N |
-
-- `{team}` muss `home` oder `away` sein (Groß-/Kleinschreibung wird ignoriert)
-- `{N}` ist die Spielernummer (beliebige Ganzzahl)
-- `{axis}` muss `x` oder `y` sein
-
-### Zusätzliche Spalten
-
-Jede Spalte, die keinem der obigen Muster entspricht, wird als **Attribut** beibehalten und zusammen mit jedem Bild gespeichert. Diese Attribute erscheinen im Export der fusionierten Daten.
-
-### Beispiel-CSV
+Eine Zeile pro Bild, die Werte durch Kommas getrennt. Der Import erkennt die Spalten am
+Namen, die Reihenfolge ist egal. Die Schritte stehen unter
+[Tracking-Daten importieren](/DataballPro/de/tracking/importing/).
 
 ```csv
 frame,datetime,ball_x,ball_y,ball_z,home_1_x,home_1_y,home_2_x,home_2_y,away_1_x,away_1_y
 0,2023-11-11 19:00:09.040000+01:00,0.11,0.16,0.0,-46.01,1.15,-30.5,12.3,13.65,4.11
 1,2023-11-11 19:00:09.080000+01:00,0.15,0.18,0.1,-45.98,1.20,-30.4,12.4,13.70,4.15
-2,2023-11-11 19:00:09.120000+01:00,0.20,0.22,0.08,-45.90,1.25,-30.3,12.5,13.75,4.20
 ```
 
-### Hinweise zum Parsen
+## Spalten
 
-- `NaN`-Werte und leere Zellen werden übersprungen (Spieler/Ball fehlen für dieses Bild)
-- Doppelte Bilder (gleiche `frame_id`) werden automatisch dedupliziert
-- Jede Abtastrate wird unterstützt (10 Hz, 25 Hz usw.)
-- Die Spaltenreihenfolge spielt keine Rolle — die Erkennung erfolgt ausschließlich über den Spaltennamen
+| Spalte                               | Inhalt                                                     |
+| ------------------------------------ | ---------------------------------------------------------- |
+| `frame` oder `frame_id`              | Bildnummer, eine ganze Zahl. Erforderlich                  |
+| Eine [Zeitspalte](#zeit)             | Wann das Bild aufgenommen wurde                            |
+| `ball_x`, `ball_y`, `ball_z`         | Position des Balls                                         |
+| `home_7_x`, `home_7_y`, `away_16_x`… | Position jedes Spielers: Team, Rückennummer und Achse      |
+| `period_id`                          | Nummer der Spielhälfte                                     |
+| `ball_status`                        | `alive` (im Spiel) oder `dead` (nicht im Spiel)            |
+| `team_possession`                    | Das Team am Ball: `home` oder `away`                       |
+| `databallpy_event`                   | Ereignisse in diesem Bild, etwa `pass`, durch `;` getrennt |
+
+Positionen stehen in Metern vom Mittelpunkt des Spielfelds: `x` von −52,5 bis 52,5, `y` von
+−34 bis 34. Andere Spalten übergeht die App, außer den
+Ereignisspalten ihrer eigenen Exporte.
+
+## Zeit
+
+Die Datei braucht eine dieser Spalten. Hat sie mehrere, zählt die oberste in dieser Tabelle.
+
+| Spalte                           | Inhalt                                                     |
+| -------------------------------- | ---------------------------------------------------------- |
+| `datetime`                       | Datum und Uhrzeit, etwa `2023-11-11 19:00:09.040000+01:00` |
+| `timestamp_ms`, `period_time_ms` | Millisekunden                                              |
+| `timestamp`, `time`              | Sekunden, oder Datum und Uhrzeit                           |
+| `gametime_td`                    | Spielzeit, etwa `0 days 00:00:00.040000`                   |
+
+Eine Datei ohne sie lässt sich trotzdem importieren, wenn ihr Name die Bilder pro Sekunde
+nennt: `10fps`, `10hz`, `25fps` oder `25hz`.
+
+## Lücken und Fehler
+
+- Eine leere Position oder `NaN` heißt, dass der Spieler oder der Ball in diesem Bild fehlt.
+- Von mehreren Zeilen mit derselben Bildnummer zählt die erste.
+- Der Import bricht ab, wenn eine Zeit nicht lesbar ist, eine Position keine Zahl ist oder
+  Bildnummern oder Zeiten rückwärts laufen.

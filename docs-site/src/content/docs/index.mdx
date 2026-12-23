@@ -1,9 +1,9 @@
 ---
 title: Databallpro
-description: Guides for annotating football video, drawing telestration, importing tracking data, and analysing the result.
+description: Guides for annotating football video, drawing on it, importing tracking data, and analysing the result.
 template: splash
 hero:
-  tagline: Everything you need to go from raw match video to an analysed, exportable dataset.
+  tagline: From match video to annotations, graphics and data you can analyse.
   image:
     file: ../../assets/main_dashboard.png
   actions:
@@ -18,57 +18,58 @@ hero:
 
 import { Card, CardGrid } from '@astrojs/starlight/components'
 
-Get the app from [the latest release](https://github.com/ouyang1030/DataballPro/releases/latest).
-On Windows, choose **`x64-setup.exe` (recommended)** for the smaller download.
-The **MSI** is also available for managed enterprise deployments.
+Get the app from [the latest release](https://github.com/ouyang1030/DataballPro/releases/latest):
+**`x64-setup.exe`** for Windows, or the MSI for managed devices, the `.dmg` for macOS on
+Apple silicon, and the `.AppImage` for Linux.
 
 ## Where do you want to start?
 
 <CardGrid>
   <Card title="Fundamentals" icon="open-book">
-    Create your first project, learn the workspace, and control playback frame by frame.
+    Create a project, find your way around, and play the video frame by frame.
 
     [Get started →](./fundamentals/getting-started/)
 
   </Card>
 
   <Card title="Annotation" icon="list-format">
-    Tag events with the Code Window or keyboard shortcuts, then edit them on the timeline.
+    Tag events with your own buttons and shortcuts, and edit them on the timeline.
 
     [Open the Code Window →](./annotation/code-window/)
 
   </Card>
 
   <Card title="Telestration" icon="pencil">
-    Draw broadcast-style graphics over a clip, bind them to tracked players, and freeze frames.
+    Draw on a clip, let drawings follow players, and freeze the picture.
 
-    [Browse the effect library →](./telestration/effects/)
+    [Browse the effects →](./telestration/effects/)
 
   </Card>
 
   <Card title="Tracking Data" icon="database">
-    Import provider data, sync it to video time, and read the 2D tactical view.
+    Import provider data, match it to the video, and read it on the 2D pitch.
 
     [Import tracking data →](./tracking/importing/)
 
   </Card>
 
   <Card title="Analysis" icon="analytics">
-    Reliability statistics, event explorer, physical metrics and heatmaps.
+    Statistics, events, running and positions, and agreement between coders.
 
     [Run an analysis →](./analysis/tools/)
 
   </Card>
 
   <Card title="Sharing" icon="download">
-    Export fused data or annotations only, ready for Python or R.
+    Export annotations and data as CSV or JSON, or your clips as one video.
 
-    [Export your data →](./sharing/export/)
+    [Export your work →](./sharing/export/)
 
   </Card>
 </CardGrid>
 
-## Looking for a specific detail?
+## Looking for a detail?
 
-The [Reference section](./reference/csv-format/) holds the lookup material — the
-tracking CSV column specification, the full keyboard shortcut list, and application preferences.
+See the [CSV format](./reference/csv-format/), the
+[keyboard shortcuts](./reference/keyboard-shortcuts/), and
+[preferences and updates](./reference/preferences/).

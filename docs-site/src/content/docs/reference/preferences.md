@@ -1,26 +1,23 @@
 ---
 title: 'Preferences & Updates'
-description: 'Application preferences and how automatic updates work.'
+description: 'Set the theme and the language, and update the app.'
 ---
 
-In Settings > Preferences you can configure:
+## Preferences
 
-- **Theme**: Light / Dark / System
-- **Language**: English, 中文, Deutsch, Français, Español, 日本語, 한국어 or العربية.
-  Arabic switches the whole interface to a right-to-left layout.
+Press `Cmd/Ctrl + ,` to choose the **Theme** (**System**, **Light** or **Dark**) and the
+**Language**. All windows follow, and the app remembers your choice. In Arabic, the
+interface runs from right to left.
 
-On macOS, you can also change the language from the menu bar: **DataballPro > Settings > Language**.
+On macOS, both are also in the menu bar under **DataballPro > Settings**.
 
 ![The macOS menu bar open at Settings, Language, listing the eight languages](../../../assets/language_menu.png)
 
-The selected theme is saved between launches and is applied to the main
-window, Code Window, Telestration and native window controls.
-System follows operating-system appearance changes while the app is running.
+## Updates
 
-## Auto Updates
+The app does not look for updates by itself. On macOS, choose
+**DataballPro > Check for Updates...**, then **Download & Install** and **Restart Now**.
 
-The app automatically checks for updates:
-
-- Manual check: App menu > Check for Updates
-- Updates are downloaded from GitHub Releases
-- You will be notified when updates are available
+On any system, you can also install
+[the latest release](https://github.com/ouyang1030/DataballPro/releases/latest) over the old
+one.

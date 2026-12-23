@@ -1,53 +1,32 @@
 ---
 title: 'The Workspace'
-description: 'The four resizable zones of the main window and the buttons in the app header.'
+description: 'What each part of the main window shows, and where to find the tools.'
 ---
+
+![The Video Panel and the Pitch Panel side by side, with the Timeline below them; the match footage is blurred](../../../assets/workspace.png)
+
+| Area            | Shows                                                                                                              |
+| --------------- | ------------------------------------------------------------------------------------------------------------------ |
+| **Video Panel** | The match video and its [controls](/DataballPro/fundamentals/video-playback/)                                      |
+| **Pitch Panel** | The players from the [tracking data](/DataballPro/tracking/pitch-panel/), or the Code Window if you embed it there |
+| **Timeline**    | All [annotations](/DataballPro/annotation/timeline/)                                                               |
+| **Details**     | The selected annotation, which you can [edit](/DataballPro/annotation/annotating/) there                           |
+| Status bar      | Frame, time, frame rate, speed and the number of annotations                                                       |
+
+![The left part of the Timeline, with the selected annotation in Details below](../../../assets/timeline_details.png)
+
+Drag the lines between the areas to resize them. The app remembers the sizes.
+`Cmd/Ctrl + 1` hides or shows the Pitch Panel, `Cmd/Ctrl + 2` Details.
+
+## Where to find the tools
 
 <!-- TODO(screenshot): App header close-up showing the action buttons -->
 
-After opening a project, the workspace is divided into four resizable zones:
-
-```
-┌──────────────────────────────────────────────┐
-│                  App Header                  │
-├─────────────────────┬────────────────────────┤
-│                     │                        │
-│    Video Panel      │     Pitch Panel        │
-│   (Video Player)    │  (Field Visualization) │
-│                     │                        │
-├─────────────────────┴────────────────────────┤
-│              Timeline Panel                  │
-│          (Timeline + Annotation Tracks)      │
-├──────────────────────────────────────────────┤
-│              Details Panel                   │
-│       (Annotation Detail Editing,            │
-│        Collapsible)                          │
-├──────────────────────────────────────────────┤
-│               Status Bar                     │
-└──────────────────────────────────────────────┘
-```
-
-The Video Panel, Pitch Panel and Timeline Panel. The match footage is blurred in this screenshot:
-
-![The Video Panel and the Pitch Panel side by side, with the Timeline Panel below them](../../../assets/workspace.png)
-
-Part of the Timeline Panel, with the Details Panel below it showing the selected annotation:
-
-![The left part of the Timeline Panel, with the selected annotation's label in the Details Panel below](../../../assets/timeline_details.png)
-
-- **Dividers** can be dragged to resize each zone; sizes are saved automatically
-- The Details Panel can be collapsed
-
-## App Header (Title Bar)
-
-The title bar contains the following action buttons:
-
-| Button      | Function                         |
-| ----------- | -------------------------------- |
-| Settings    | Project settings, preferences    |
-| Export      | Data export, video export        |
-| Code Window | Open the independent Code Window |
-| About       | About dialog                     |
-
-**macOS**: Window controls (traffic lights) on the left, action buttons on the right
-**Windows/Linux**: Action buttons on the left, window controls on the right
+| You need                                                                                                | Go to                                                                            |
+| ------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| [Analysis tools](/DataballPro/analysis/tools/), project settings                                        | **Settings & Tools** in the title bar                                            |
+| [Exports](/DataballPro/sharing/export/)                                                                 | **Export** in the title bar                                                      |
+| [Code Window](/DataballPro/annotation/code-window/), [Telestration](/DataballPro/telestration/effects/) | macOS: the **Code** and **Telestration** menus. Windows and Linux: the title bar |
+| [Matrix](/DataballPro/annotation/timeline/#play-clips-from-the-matrix)                                  | The timeline's toolbar                                                           |
+| [Preferences](/DataballPro/reference/preferences/)                                                      | `Cmd/Ctrl + ,`                                                                   |
+| A command by its name                                                                                   | `Cmd/Ctrl + K`                                                                   |

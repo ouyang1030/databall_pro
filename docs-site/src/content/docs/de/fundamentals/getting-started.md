@@ -1,75 +1,72 @@
 ---
 title: 'Erste Schritte'
-description: 'Ein Projekt aus einer Videodatei oder einer Live-Aufnahmequelle erstellen und bestehende Projekte wieder öffnen.'
+description: 'Ein Projekt aus einem Video oder einer Live-Quelle anlegen, wieder öffnen und auf einen anderen Computer übertragen.'
 ---
 
 <!-- TODO(screenshot): Welcome screen with the Recent Projects list -->
+
+Ein Projekt ist ein Ordner auf deinem Computer. Er enthält deine Annotationen, Clips und
+Tracking-Daten und merkt sich, wo das Spielvideo liegt.
+
+## Ein Projekt anlegen
+
+1. Klicke auf **Neues Projekt** oder drücke `Cmd/Strg + N`.
+2. Wähle die **Videodatei** (MP4, MOV, AVI, MKV, WebM oder M4V) und gib einen
+   **Projektnamen** ein.
+3. Um die Schaltflächen eines anderen Projekts zu übernehmen, wähle unter
+   **Code-Window-Layout** die Datei `code-window.json` aus dessen Ordner.
+4. Wähle einen **Projektstandort**. Dort bekommt das Projekt einen eigenen Ordner mit
+   seinem Namen.
+5. Klicke auf **Projekt erstellen**.
+
+![Der Dialog Neues Projekt mit Feldern für Projektname, Videodatei, Code-Window-Layout und Projektstandort](../../../../assets/new_project.png)
+
+Halte Namen einfach, vor allem unter Windows: Buchstaben ohne Umlaute und Akzente,
+Ziffern, `_` und `-`, etwa `2026-05-08_heim_gast`, in einem Ordner mit kurzem Pfad.
+Andere Namen können bei Aufnahme und Wiedergabe Probleme machen.
+
+## Ein Spiel live aufnehmen
+
 <!-- TODO(screenshot): Live Capture dialog showing the source picker and preview toggle -->
 
-## Ein Projekt erstellen
+1. Klicke auf **Neues Projekt** und dann auf **Live**.
+2. Gib wie oben Name und Standort an und wähle die Quelle:
 
-1. Starte die App, um den Willkommensbildschirm zu sehen
-2. Klicke auf **New Project** oder verwende `Cmd+N` / `Ctrl+N`
-3. Gib einen Projektnamen ein
-4. Wähle eine Videodatei aus (unterstützt MP4, MOV, AVI und weitere Formate)
-5. (Optional) Wähle eine Layout-Datei für das Code Window
-6. Wähle ein Verzeichnis zum Speichern des Projekts
-7. Klicke auf **Create Project**
+   | Quelle            | So geht es                                                                                                                                      |
+   | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+   | **Web-Player**    | Gib die **Seiten-URL** ein und klicke auf **Browser öffnen**. Melde dich dort an und starte die Wiedergabe; der Stream wird automatisch erfasst |
+   | **Stream-URL**    | Gib eine Adresse mit RTSP, RTMP oder HTTP (HLS) ein, etwa die einer IP-Kamera                                                                   |
+   | **Aufnahmegerät** | Wähle eine Kamera oder Capture-Karte, die an diesem Computer angeschlossen ist                                                                  |
 
-![Der Dialog New Project mit Feldern für Projektname, Videodatei, Code-Window-Layout und Speicherort](../../../../assets/new_project.png)
+3. Bei einer Stream-URL oder einem Gerät zeigt dir **Vorschau** das Bild.
+4. Klicke auf **Aufnahme starten & Projekt erstellen**.
 
-Im gewählten Verzeichnis wird ein Projektordner erstellt, der `project.sqlite` (Annotationsdatenbank) und Konfigurationsdateien enthält.
+Du kannst schon während der Aufnahme annotieren. Springe zurück, um etwas noch einmal zu
+sehen, und klicke auf **LIVE**, um zum aktuellen Moment zurückzukehren. Die Aufnahme ist
+eine MP4 im Projektordner und endet, wenn du das Projekt oder die App schließt.
 
-## Ein Live-Aufnahmeprojekt erstellen
+Für YouTube brauchst du zusätzlich [yt-dlp](https://github.com/yt-dlp/yt-dlp) auf deinem
+Computer.
 
-1. Starte die App und klicke im Willkommensbildschirm auf **Live Capture**
-2. Gib einen Projektnamen ein und wähle ein Basisverzeichnis
-3. Wähle deine Videoquelle:
-   - **Network**: Gib eine Stream-URL ein (z. B. RTSP, HTTP), um eine Live-Übertragung oder IP-Kamera aufzuzeichnen
-   - **Device**: Wähle eine lokal angeschlossene Kamera oder Capture-Karte
-4. (Optional) Aktiviere **Preview**, um den Feed vor dem Start zu überprüfen
-5. Klicke auf **Start Capture & Create**, um die Aufnahme des Streams direkt in dein neues Projektverzeichnis zu starten und den Arbeitsbereich zu öffnen
+## Ein Projekt öffnen
 
-## Ein bestehendes Projekt öffnen
-
-- Klicke im Willkommensbildschirm auf ein Projekt aus der Liste **Recent Projects**
-- Oder klicke auf **Open Project** und wähle einen Projektordner aus
-
-Wenn sich der Pfad zur Videodatei geändert hat, fordert dich das System auf, die Videodatei erneut zu verknüpfen.
+Klicke es im Willkommensbildschirm unter **Letzte Projekte** an, oder klicke auf
+**Projekt öffnen** und wähle seinen Ordner. Liegt das Video nicht mehr an seinem Platz,
+klicke auf **Video auswählen** und gib es neu an.
 
 ## Ein Projekt auf einen anderen Computer übertragen
 
-Ein Projekt ist ein Ordner. So arbeitest du auf einem anderen Computer mit demselben Betriebssystem weiter:
+Auf dem anderen Computer sollten dasselbe Betriebssystem und dieselbe oder eine neuere
+Version der App laufen.
 
-1. Öffne das Projekt einmal mit der aktuellen Version an seinem ursprünglichen Speicherort, damit ältere Dateipfade aktualisiert werden. Beende danach die Anwendung. Nur das Projekt zu schließen reicht nicht aus, weil seine Datenbanken geöffnet bleiben.
-2. Kopiere den **gesamten** Projektordner — komprimiere ihn vorher, damit auch versteckte Dateien mitkommen.
-3. Wenn das Spielvideo außerhalb des Projektordners liegt, kopiere es ebenfalls. Live-Aufnahmen werden im Projektordner gespeichert.
-4. Klicke auf dem anderen Computer im Willkommensbildschirm auf **Open Project** und wähle den Ordner aus. Ein verknüpftes Video im Projektordner wird automatisch gefunden. Verknüpfe das Video erneut, wenn du dazu aufgefordert wirst.
+1. Öffne das Projekt einmal mit der aktuellen Version und beende dann die App. Das Projekt
+   nur zu schließen reicht nicht, weil seine Datenbanken geöffnet bleiben.
+2. Kopiere den ganzen Ordner, am besten als ZIP-Datei, damit versteckte Dateien
+   mitkommen. Kopiere auch das Spielvideo, wenn es außerhalb des Ordners liegt.
+3. Klicke auf dem anderen Computer auf **Projekt öffnen** und wähle den Ordner.
 
-Damit du das Video bei künftigen Übertragungen nicht erneut verknüpfen musst, lege es zuerst in den Projektordner und verknüpfe es dann erneut.
+Die App findet ein Video von selbst, wenn es beim Auswählen im Projektordner lag.
 
-Was mit dem Ordner mitkommt: Annotationen und ihre Clips, Provider-Tracking und Events, KI-Tracking und Spielfeldkalibrierung sowie die Telestration-Effekte und Standbilder auf Clips im Ordner `clips` des Projekts.
-
-Was zurückbleibt: die Liste **Recent Projects**, die manuelle Reihenfolge der Clips in der Telestration-Liste und Effekte auf Clips, die aus einem Ordner außerhalb des Projekts geöffnet wurden.
-
-Auf dem anderen Computer muss dieselbe oder eine neuere Version der Anwendung installiert sein.
-
-## Benennung des Projektordners
-
-Für maximale plattformübergreifende Zuverlässigkeit — insbesondere unter Windows, wo nachgelagerte Werkzeuge wie FFmpeg, SQLite und DuckDB bei nicht standardmäßigen Pfaden inkonsistent reagieren können — solltest du bei der Wahl eines Projektordnernamens die folgenden Konventionen beachten.
-
-**Empfohlene Zeichen**: ASCII-Buchstaben (`A–Z`, `a–z`), Ziffern (`0–9`), Unterstrich (`_`) und Bindestrich (`-`).
-
-### Empfohlene Namensmuster
-
-| Beispiel                  | Muster                       |
-| ------------------------- | ---------------------------- |
-| `2026-05-08_BVB_vs_FCB`   | Datum + Mannschaftskürzel    |
-| `season_2025_26_match_12` | Saison + Spielnummer         |
-| `u17_training_session_03` | Team + Aktivitätstyp + Index |
-
-### Praktische Tipps
-
-1. **Behalte die UI in deiner bevorzugten Sprache** (Deutsch, Französisch, Spanisch, Chinesisch usw.) — nur der Projektordnername muss ASCII-Zeichen verwenden. Lokalisierte UI-Texte und Annotationsinhalte sind davon nicht betroffen.
-2. **Halte die Ordnertiefe gering.** Lege Projekte unter einem kurzen Stammverzeichnis wie `E:\databallpro\` oder `~/databallpro/` ab. So bleibt innerhalb des Projekts genügend Spielraum für lange Videodateinamen.
-3. **Verwende auch für Videodateinamen ASCII-Zeichen.** Manche FFmpeg-Builds unter Windows verarbeiten Nicht-ASCII-Dateinamen unzuverlässig; die Beschränkung auf ASCII beseitigt eine häufige Ursache für Aufnahme- und Wiedergabefehler.
+Das bleibt zurück: die Liste der letzten Projekte, der Filter der Zeitleiste, die
+Reihenfolge, die du den Clips im Telestration-Fenster gegeben hast, und Zeichnungen auf
+Clips von außerhalb des Projekts.

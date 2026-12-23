@@ -1,36 +1,33 @@
 ---
 title: 'Video Playback'
-description: 'Playback controls, frame-accurate stepping, and playback speed.'
+description: 'Play the match, step frame by frame, change the speed, and trim the video.'
 ---
 
-## Basic Controls
+| To                                 | Do this                                                                  |
+| ---------------------------------- | ------------------------------------------------------------------------ |
+| Play or pause                      | Press `Space` or `K`                                                     |
+| Go one frame back or forward       | Press `←` or `→`                                                         |
+| Go ten frames back or forward      | Press `J` or `L`                                                         |
+| Go 1 or 15 seconds back or forward | Click the arrows over the video                                          |
+| Jump to a moment                   | Click the progress bar, or the time scale of the timeline                |
+| Go to a frame number               | Use [Find and filter](/DataballPro/annotation/timeline/#find-and-filter) |
+| Change the speed                   | Click the speed over the video, 0.25x to 2x                              |
 
-| Action                  | Shortcut                          |
-| ----------------------- | --------------------------------- |
-| Play/Pause              | `Space`                           |
-| Step forward one frame  | `→` (Right arrow)                 |
-| Step backward one frame | `←` (Left arrow)                  |
-| Adjust playback speed   | Speed controls in the Video Panel |
+The controls appear when you point at the video.
 
-## Video Panel Features
+![The Video Panel with its controls and the progress bar over the video; the match footage is blurred](../../../assets/video_playback.png)
 
-- Video time and frame number display
-- Back button and forward button
-- Playback speed adjustment (0.25x – 2x)
-- Progress bar scrubbing, with a frame preview above the bar as you hover or
-  drag it
-- Click on the timeline to jump to a specific position
+Right-click the video to loop it, mute it or show it as **Picture in Picture**, and to see
+its resolution, duration and frame rate.
 
-The match footage is blurred in this screenshot:
+## Trim the video
 
-![The Video Panel with the playback controls over the video and the progress bar below it](../../../assets/video_playback.png)
+1. Right-click the video and choose **Trim Video...**.
+2. Set the **In Point** and the **Out Point**.
+3. Click **Trim & Save**.
 
-## Smooth 4K Playback
+The part between the two points becomes a new file next to the original.
 
-Large clips get a lighter copy made for playback the first time you open them.
-It is built in the background — the header shows a small percentage while it
-works — and the original keeps playing meanwhile, so nothing is blocked. When
-the copy is ready it takes over the next time you pause, keeping your position.
-
-This only affects what you play. Drawings, calibration and exports all continue
-to use the original clip at full resolution.
+**Overwrite original video** replaces the original instead. This is only possible while
+the project has no annotations and no tracking data, because they would no longer match
+the video.

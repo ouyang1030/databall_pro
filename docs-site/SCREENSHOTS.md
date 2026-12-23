@@ -35,7 +35,6 @@ as the desktop or other apps' icons, and remove image metadata.
 
 - [ ] Code Window in Edit mode with buttons being arranged
 - [ ] Code Window in Coding mode during playback
-- [ ] Coding scheme import dialog
 - [x] Button properties panel (cropped, no formations shown)
 
 ### `annotation/annotating.md` — Annotating
@@ -49,7 +48,7 @@ as the desktop or other apps' icons, and remove image metadata.
 
 ### `telestration/effects.md` — The Effect Library
 
-- [x] Effect library panel open, showing the categorised presets
+- [ ] Effect library panel again, now with the Player tag
 - [ ] Video frame with an arrow, a halo and a zone drawn on it
 
 ### `telestration/player-tracking.md` — Player Tracking
@@ -58,12 +57,11 @@ as the desktop or other apps' icons, and remove image metadata.
 
 ### `telestration/freeze-frame.md` — Freeze-Frame Drawing
 
-- [ ] Timeline showing an inserted hold segment
 - [ ] The frozen frame with drawings on it
 
 ### `tracking/importing.md` — Importing Tracking Data
 
-- [ ] Import dialog showing a detected provider bundle and its teams
+- [ ] Import dialog showing recognised provider data and its teams
 - [x] Sync controls with the offset and drift rate fields
 
 ### `tracking/pitch-panel.md` — The Pitch Panel
@@ -76,15 +74,12 @@ as the desktop or other apps' icons, and remove image metadata.
 ### `analysis/tools.md` — Analysis Tools
 
 - [ ] Reliability analysis result with the confusion matrix
-- [x] Sunburst chart of match labels
-- [x] Sankey diagram of phase transitions
-- [x] Event distribution
-- [x] Player heatmap with the bandwidth control visible
+- [x] Sunburst, transitions, event map and heatmap (charts only, without the controls)
 
 ### `sharing/export.md` — Exporting Data
 
 - [x] Export menu
-- [x] Export dialog with the fused-data option selected
+- [ ] Data Export dialog with the choice of annotations
 
 ### `reference/preferences.md` — Preferences & Updates
 

@@ -1,69 +1,51 @@
 ---
-title: 'CSV Format Specification'
-description: 'Column-by-column reference for the canonical databallpy-format tracking CSV.'
+title: 'CSV Format'
+description: 'The columns of a CSV file with tracking data.'
 ---
 
-## CSV Format Specification (databallpy format)
-
-The tracking data CSV uses a **wide format** — one row per frame, with columns for every coordinate. The parser auto-detects columns by name pattern.
-
-### Required Column
-
-| Column Name           | Description                             |
-| --------------------- | --------------------------------------- |
-| `frame` or `frame_id` | Frame number (integer). **Must exist.** |
-
-### Timestamp Column (optional but recommended)
-
-One of the following column names is recognized as the timestamp:
-
-| Column Name | Description                                                       |
-| ----------- | ----------------------------------------------------------------- |
-| `datetime`  | ISO 8601 datetime string, e.g. `2023-11-11 19:00:09.040000+01:00` |
-| `timestamp` | Float (seconds) or ISO datetime string                            |
-| `time`      | Float (seconds) or ISO datetime string                            |
-
-If no timestamp column is found, timestamps are estimated at 25 Hz (`frame_id × 0.04`).
-
-### Ball Columns (optional)
-
-| Column Name | Description                  |
-| ----------- | ---------------------------- |
-| `ball_x`    | Ball X coordinate            |
-| `ball_y`    | Ball Y coordinate            |
-| `ball_z`    | Ball Z coordinate (optional) |
-
-### Player Columns (optional)
-
-Player columns follow the naming pattern `{team}_{playerNumber}_{axis}`:
-
-| Pattern      | Example     | Description                      |
-| ------------ | ----------- | -------------------------------- |
-| `home_{N}_x` | `home_1_x`  | Home team player N, X coordinate |
-| `home_{N}_y` | `home_1_y`  | Home team player N, Y coordinate |
-| `away_{N}_x` | `away_16_x` | Away team player N, X coordinate |
-| `away_{N}_y` | `away_16_y` | Away team player N, Y coordinate |
-
-- `{team}` must be `home` or `away` (case-insensitive)
-- `{N}` is the player number (any integer)
-- `{axis}` must be `x` or `y`
-
-### Additional Columns
-
-Any column that does not match the patterns above is preserved as an **attribute** and stored alongside each frame. These attributes appear in the fused data export.
-
-### Example CSV
+One row per frame, with commas between the values. The import finds the columns by name, in
+any order. See [Importing Tracking Data](/DataballPro/tracking/importing/) for the steps.
 
 ```csv
 frame,datetime,ball_x,ball_y,ball_z,home_1_x,home_1_y,home_2_x,home_2_y,away_1_x,away_1_y
 0,2023-11-11 19:00:09.040000+01:00,0.11,0.16,0.0,-46.01,1.15,-30.5,12.3,13.65,4.11
 1,2023-11-11 19:00:09.080000+01:00,0.15,0.18,0.1,-45.98,1.20,-30.4,12.4,13.70,4.15
-2,2023-11-11 19:00:09.120000+01:00,0.20,0.22,0.08,-45.90,1.25,-30.3,12.5,13.75,4.20
 ```
 
-### Parsing Notes
+## Columns
 
-- `NaN` values and empty cells are skipped (players/ball missing for that frame)
-- Duplicate frames (same `frame_id`) are automatically deduplicated
-- Any sampling rate is supported (10 Hz, 25 Hz, etc.)
-- Column order does not matter — detection is by column name only
+| Column                               | Content                                                |
+| ------------------------------------ | ------------------------------------------------------ |
+| `frame` or `frame_id`                | Frame number, a whole number. Required                 |
+| A [time column](#time)               | When the frame was recorded                            |
+| `ball_x`, `ball_y`, `ball_z`         | Position of the ball                                   |
+| `home_7_x`, `home_7_y`, `away_16_x`… | Position of each player: team, shirt number and axis   |
+| `period_id`                          | Number of the period                                   |
+| `ball_status`                        | `alive` or `dead`                                      |
+| `team_possession`                    | The team on the ball: `home` or `away`                 |
+| `databallpy_event`                   | Events at this frame, such as `pass`, separated by `;` |
+
+Positions are in metres from the centre of the pitch: `x` from −52.5 to 52.5, `y` from −34
+to 34. The app ignores other columns, except the event
+columns of its own exports.
+
+## Time
+
+The file needs one of these columns. If it has several, the first in this table counts.
+
+| Column                           | Content                                                   |
+| -------------------------------- | --------------------------------------------------------- |
+| `datetime`                       | Date and time, such as `2023-11-11 19:00:09.040000+01:00` |
+| `timestamp_ms`, `period_time_ms` | Milliseconds                                              |
+| `timestamp`, `time`              | Seconds, or date and time                                 |
+| `gametime_td`                    | Match time, such as `0 days 00:00:00.040000`              |
+
+A file without one can still be imported if its name says how many frames a second has:
+`10fps`, `10hz`, `25fps` or `25hz`.
+
+## Gaps and errors
+
+- An empty position or `NaN` means that the player or the ball is missing in this frame.
+- Of several rows with the same frame number, the first counts.
+- The import stops if a time cannot be read, if a position is not a number, or if frame
+  numbers or times run backwards.

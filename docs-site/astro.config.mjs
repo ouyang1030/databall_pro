@@ -57,7 +57,7 @@ export default defineConfig({
         },
         {
           label: 'Telestration',
-          translations: { 'zh-CN': '战术板绘制', de: 'Telestration' },
+          translations: { 'zh-CN': '战术标注', de: 'Telestration' },
           items: [{ autogenerate: { directory: 'telestration' } }],
         },
         {

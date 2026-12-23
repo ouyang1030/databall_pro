@@ -1,9 +1,9 @@
 ---
 title: Databallpro
-description: 关于足球视频事件标注、战术板绘制、导入追踪数据以及分析结果的使用指南。
+description: 足球视频标注、战术绘图、导入追踪数据和分析结果的使用指南。
 template: splash
 hero:
-  tagline: 从原始比赛视频到可导出分析的完整数据集，你所需要的一切都在这里。
+  tagline: 从比赛视频，到标注、战术图形和可以分析的数据。
   image:
     file: ../../../assets/main_dashboard.png
   actions:
@@ -18,56 +18,54 @@ hero:
 
 import { Card, CardGrid } from '@astrojs/starlight/components'
 
-从[最新发布页面](https://github.com/ouyang1030/DataballPro/releases/latest)下载安装包。
-Windows 推荐选择 **`x64-setup.exe`**，下载体积更小。
-需要企业集中部署时，仍可选择 **MSI** 安装包。
+从[最新版本页面](https://github.com/ouyang1030/DataballPro/releases/latest)下载：Windows 用 **`x64-setup.exe`**（集中管理的电脑用 MSI），Apple 芯片的 macOS 用 `.dmg`，Linux 用 `.AppImage`。
 
 ## 从哪里开始？
 
 <CardGrid>
   <Card title="基础" icon="open-book">
-    创建你的第一个项目，了解工作区布局，并逐帧控制播放。
+    创建项目，熟悉界面，逐帧播放视频。
 
     [开始使用 →](./fundamentals/getting-started/)
 
   </Card>
 
   <Card title="事件标注" icon="list-format">
-    通过 Code Window 或键盘快捷键标注事件，再到时间线上编辑它们。
+    用自己的按钮和快捷键标注事件，再到时间线上修改。
 
     [打开 Code Window →](./annotation/code-window/)
 
   </Card>
 
-  <Card title="战术板绘制" icon="pencil">
-    在视频片段上绘制转播风格的图形，将其绑定到被追踪的球员，并制作定格画面。
+  <Card title="战术标注" icon="pencil">
+    在片段上绘图，让图形跟随球员，或让画面定格。
 
-    [浏览效果库 →](./telestration/effects/)
+    [浏览效果 →](./telestration/effects/)
 
   </Card>
 
   <Card title="追踪数据" icon="database">
-    导入数据提供商的数据，将其与视频时间同步，并读取 2D 战术视图。
+    导入提供商数据，和视频对齐，在 2D 球场上查看。
 
     [导入追踪数据 →](./tracking/importing/)
 
   </Card>
 
   <Card title="分析" icon="analytics">
-    信度统计、事件探索、体能指标与热区图。
+    统计、事件、跑动和位置，以及标注者之间的一致性。
 
-    [运行一次分析 →](./analysis/tools/)
+    [开始分析 →](./analysis/tools/)
 
   </Card>
 
   <Card title="导出与分享" icon="download">
-    导出融合数据，或仅导出标注数据，可直接用于 Python 或 R。
+    把标注和数据导出为 CSV 或 JSON，或把片段合成一段视频。
 
-    [导出你的数据 →](./sharing/export/)
+    [导出成果 →](./sharing/export/)
 
   </Card>
 </CardGrid>
 
-## 需要查阅具体细节？
+## 想查某个细节？
 
-[参考章节](./reference/csv-format/)提供了查阅材料——追踪数据 CSV 的列格式规范、完整的键盘快捷键列表，以及应用程序偏好设置。
+见 [CSV 格式](./reference/csv-format/)、[键盘快捷键](./reference/keyboard-shortcuts/)和[偏好设置与更新](./reference/preferences/)。

@@ -1,75 +1,69 @@
 ---
 title: 'Getting Started'
-description: 'Create a project from a video file or a live capture source, and reopen existing projects.'
+description: 'Create a project from a video or a live source, open it again, and move it to another computer.'
 ---
 
 <!-- TODO(screenshot): Welcome screen with the Recent Projects list -->
-<!-- TODO(screenshot): Live Capture dialog showing the source picker and preview toggle -->
 
-## Creating a Project
+A project is one folder on your computer. It holds your annotations, clips and tracking
+data, and remembers where the match video is.
 
-1. Launch the app to see the Welcome screen
-2. Click **New Project** or use `Cmd+N` / `Ctrl+N`
-3. Enter a project name
-4. Select a video file (supports MP4, MOV, AVI, and other formats)
-5. (Optional) Select a Code Window layout file
-6. Choose a directory to save the project
-7. Click **Create Project**
+## Create a project
+
+1. Click **New Project**, or press `Cmd/Ctrl + N`.
+2. Choose the **Video File** (MP4, MOV, AVI, MKV, WebM or M4V) and enter a **Project
+   Name**.
+3. To reuse the buttons of another project, choose the `code-window.json` in its folder
+   as the **Code Window Layout**.
+4. Choose a **Project Location**. The project gets its own folder there, named after it.
+5. Click **Create Project**.
 
 ![The New Project dialog with fields for the project name, video file, Code Window layout and project location](../../../assets/new_project.png)
 
-A project folder will be created in the chosen directory, containing `project.sqlite` (annotation database) and configuration files.
+Keep names simple, above all on Windows: letters without accents, digits, `_` and `-`,
+such as `2026-05-08_home_vs_away`, in a folder with a short path. Other names can cause
+problems when recording or playing.
 
-## Creating a Live Capture Project
+## Record a live match
 
-1. Launch the app and click **Live Capture** from the Welcome screen
-2. Enter a project name and select a base directory
-3. Select your video source:
-   - **Network**: Enter a stream URL (e.g., RTSP, HTTP) to capture a live broadcast or IP camera
-   - **Device**: Select a locally connected camera or capture card
-4. (Optional) Toggle **Preview** to verify the feed before starting
-5. Click **Start Capture & Create** to begin recording the stream directly into your new project directory and open the workspace
+<!-- TODO(screenshot): Live Capture dialog showing the source picker and preview toggle -->
 
-## Opening an Existing Project
+1. Click **New Project**, then **Live**.
+2. Enter a name and a location as above, and choose the source:
 
-- Click a project from the **Recent Projects** list on the Welcome screen
-- Or click **Open Project** and select a project folder
+   | Source             | What to do                                                                                                        |
+   | ------------------ | ----------------------------------------------------------------------------------------------------------------- |
+   | **Web Player**     | Enter the **Page URL** and click **Open Browser**. Sign in there and press play; the stream is captured by itself |
+   | **Stream URL**     | Enter an RTSP, RTMP or HTTP (HLS) address, for example of an IP camera                                            |
+   | **Capture Device** | Choose a camera or a capture card connected to this computer                                                      |
 
-If the video file path has changed, the system will prompt you to relink the video file.
+3. For a stream URL or a device, turn on **Preview** to check the picture.
+4. Click **Start Capture & Create Project**.
 
-## Moving a Project to Another Computer
+You can annotate while it records. Go back to see something again, and click **LIVE** to
+return to the current moment. The recording is an MP4 in the project folder and ends when
+you close the project or the app.
 
-A project is one folder. To continue working on another computer running the same operating system:
+YouTube streams also need [yt-dlp](https://github.com/yt-dlp/yt-dlp) on your computer.
 
-1. Open the project once with the current version, in its original location, so that older file paths are updated. Then quit the application; closing the project is not enough, because its databases stay open.
-2. Copy the **whole** project folder — compress it first so hidden files come along.
-3. If the match video is outside the project folder, copy it as well. Live recordings are saved inside the folder.
-4. On the other computer, click **Open Project** on the Welcome screen and select the folder. A linked video inside the folder is found automatically; if you are prompted, relink the video.
+## Open a project
 
-To avoid relinking on future moves, place the video inside the project folder before you relink it.
+On the Welcome screen, click it under **Recent Projects**, or click **Open Project** and
+choose its folder. If the video is no longer in its place, click **Locate Video** and
+choose it.
 
-What comes with the folder: annotations and their clips, provider tracking and events, AI tracking and pitch calibration, and the telestration effects and freeze frames drawn on clips in the project's `clips` folder.
+## Move a project to another computer
 
-What stays behind: the Recent Projects list, the manual order of clips in the telestration list, and effects drawn on clips opened from a folder outside the project.
+The other computer should run the same operating system, and the same or a newer version
+of the app.
 
-The other computer needs the same application version or a newer one.
+1. Open the project once with the current version, then quit the app. Closing the
+   project is not enough, because its databases stay open.
+2. Copy the whole folder, best as a ZIP file so that hidden files come along. Copy the
+   match video too if it is outside the folder.
+3. On the other computer, click **Open Project** and choose the folder.
 
-## Project Folder Naming
+The app finds a video by itself if it was inside the project folder when you chose it.
 
-For maximum cross-platform reliability — especially on Windows, where downstream tools such as FFmpeg, SQLite, and DuckDB can behave inconsistently with non-standard paths — follow the conventions below when choosing a project folder name.
-
-**Recommended characters**: ASCII letters (`A–Z`, `a–z`), digits (`0–9`), underscore (`_`), and hyphen (`-`).
-
-### Recommended naming patterns
-
-| Example                   | Pattern                       |
-| ------------------------- | ----------------------------- |
-| `2026-05-08_BVB_vs_FCB`   | Date + team abbreviations     |
-| `season_2025_26_match_12` | Season + match number         |
-| `u17_training_session_03` | Squad + activity type + index |
-
-### Practical tips
-
-1. **Keep the UI in your preferred language** (German, French, Spanish, Chinese, etc.) — only the project folder name needs to be ASCII. Localised UI strings and annotation content are unaffected.
-2. **Keep folder depth shallow.** Place projects under a short root such as `E:\databallpro\` or `~/databallpro/`. This leaves headroom for long video filenames within the project.
-3. **Use ASCII for video filenames as well.** Some FFmpeg builds on Windows handle non-ASCII filenames unreliably; sticking to ASCII removes a common source of capture and playback failures.
+These stay behind: the list of recent projects, the timeline's filter, the order you gave
+the clips in the Telestration window, and drawings on clips from outside the project.
