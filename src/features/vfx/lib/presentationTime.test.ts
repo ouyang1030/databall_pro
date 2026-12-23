@@ -8,6 +8,7 @@ import {
   holdAtSourceMs,
   isEffectVisibleInPresentation,
   normalizeHolds,
+  playbackToPres,
   presentationDurationMs,
   presToSource,
   sourceToPres,
@@ -228,6 +229,27 @@ describe('holdAtDisplayedFrame', () => {
     expect(
       holdAtDisplayedFrame([hold('fallback', 1_000, 4_000)], null, 1_020)?.id
     ).toBe('fallback')
+  })
+})
+
+describe('playbackToPres', () => {
+  const holds = [hold('a', 80, 4_000), hold('b', 160, 2_000)]
+  const cfr25: FrameIndex = {
+    fps: 25,
+    count: 6,
+    ptsMs: [0, 40, 80, 120, 160, 200],
+  }
+
+  it('goes on from the end of a hold, not from its start', () => {
+    const shown = [40, 80, 120, 160, 200]
+    expect(shown.map(ms => playbackToPres(ms, holds, cfr25))).toEqual([
+      40, 4_080, 4_120, 6_160, 6_200,
+    ])
+  })
+
+  it('knows the frame of the hold by any time inside it', () => {
+    expect(playbackToPres(79.999, holds, cfr25)).toBe(4_080)
+    expect(playbackToPres(80.5, holds, null)).toBe(4_080)
   })
 })
 

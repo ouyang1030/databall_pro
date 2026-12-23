@@ -19,7 +19,7 @@ spliced in — is a derived view that exactly two consumers interpret:
 2. the burn-in exporter.
 
 All mapping math lives in `src/features/vfx/lib/presentationTime.ts`
-(`presToSource`, `sourceToPres`, `presentationDurationMs`,
+(`presToSource`, `sourceToPres`, `playbackToPres`, `presentationDurationMs`,
 `isEffectVisibleInPresentation`) — pure functions shared by both consumers,
 so preview and export cannot drift.
 
@@ -98,8 +98,11 @@ linear progress the draw loop feeds back.
 **One subtraction, two origins.** Entrance elapsed time is
 `presentationNowMs - sourceToPres(holdSourceMs ?? startMs ?? 0)`, where
 `presentationNowMs` is `presCtx.animationMs` in export, the hold clock's
-presentation position during a playing hold, and `sourceToPres(currentMs)`
-during ordinary playback. Inside a hold the export and preview expressions
+presentation position during a playing hold, and `playbackToPres(currentMs)`
+during ordinary playback. The frame of a hold is shown once more as the video
+goes on; `playbackToPres` puts it at the end of the hold there, since
+`sourceToPres` would take every entrance back to its start and make the drawing
+blink. Inside a hold the export and preview expressions
 reduce to the same number, so parity is structural rather than a convention two
 code paths must keep agreeing on — and the hold clock's `playbackRate` scaling
 is honoured, which raw wall time would not be. While the editor is _paused for

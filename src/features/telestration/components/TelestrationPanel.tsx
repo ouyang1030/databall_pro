@@ -135,6 +135,7 @@ import {
   holdSourceMsForDisplayedFrame,
   isEffectVisibleInPresentation,
   normalizeHolds,
+  playbackToPres,
   presToSource,
   presentationDurationMs,
   sourceToPres,
@@ -1578,10 +1579,10 @@ export function TelestrationPanel() {
       // reads the same view of (video, calibration, currentMs, dims).
       const currentMs = timeSec * 1000
       const drawVideo = overlayHandleRef.current?.video ?? null
-      const activeHoldClock = holdPlaybackRef.current?.clock
-      const liveAnimationMs = activeHoldClock
-        ? sourceToPres(currentMs, holds) +
-          sampleHoldClock(activeHoldClock, performance.now()).elapsedMs
+      const playingHold = holdPlaybackRef.current
+      const liveAnimationMs = playingHold
+        ? sourceToPres(playingHold.sourceMs, holds) +
+          sampleHoldClock(playingHold.clock, performance.now()).elapsedMs
         : drawVideo?.paused
           ? performance.now()
           : // Presentation time, same as the hold branch above and as
@@ -1591,7 +1592,7 @@ export function TelestrationPanel() {
             // (Shine, Man Marking's sweep, radar-orbit) visibly re-phased on
             // leaving a freeze, and the preview's phase never matched the
             // export's monotonic `presSec * 1000`.
-            sourceToPres(currentMs, holds)
+            playbackToPres(currentMs, holds, frameIndexRef.current)
       // Presentation-time "now" for entrance schedules (D3a). Export, a
       // playing hold and ordinary playback all resolve to a real presentation
       // timestamp, so one subtraction against the effect's appearance time
@@ -1601,11 +1602,9 @@ export function TelestrationPanel() {
       // frozen there, so the entrance falls back to the live visibility clock.
       const presentationNowMs = presCtx
         ? presCtx.animationMs
-        : activeHoldClock
+        : playingHold || drawVideo?.paused === false
           ? liveAnimationMs
-          : drawVideo && !drawVideo.paused
-            ? sourceToPres(currentMs, holds)
-            : null
+          : null
       const dctx: DrawContext = {
         dims,
         currentMs,
@@ -2155,7 +2154,7 @@ export function TelestrationPanel() {
         // A freeze plays on its own clock, slower than wall time at a reduced
         // playback rate. Timed by the wall clock below, redrawing stopped
         // before the entrances were done and froze them half-drawn.
-        activeHoldClock != null ||
+        playingHold != null ||
         hasContinuousPausedEffectAnimation(effects, revealVisible) ||
         hasContinuousPausedDraftAnimation({
           hasDraft: linkedRingsDraft != null,

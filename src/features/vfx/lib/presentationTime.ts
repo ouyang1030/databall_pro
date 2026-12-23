@@ -173,6 +173,22 @@ export function holdAtDisplayedFrame(
   return null
 }
 
+/**
+ * Presentation time of a frame while the video plays on. A hold on that very
+ * frame is over by then, or playback would be standing there; `sourceToPres`
+ * goes back to where the hold began.
+ */
+export function playbackToPres(
+  sourceMs: number,
+  holds: readonly HoldSegment[],
+  index: FrameIndex | null
+): number {
+  const passed = holdAtDisplayedFrame(holds, index, sourceMs)
+  return passed
+    ? sourceToPres(passed.sourceMs, holds) + passed.holdDurationMs
+    : sourceToPres(sourceMs, holds)
+}
+
 /** Canonical commit timestamp that reuses any hold on the displayed frame. */
 export function holdSourceMsForDisplayedFrame(
   holds: readonly HoldSegment[],
