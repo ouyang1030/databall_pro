@@ -7,6 +7,7 @@ import {
   act,
   waitFor,
 } from '@testing-library/react'
+import { Toaster } from 'sonner'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 const {
@@ -523,6 +524,36 @@ describe('CodeWindowPanel linked qualifier buttons', () => {
     codeWindowState.selectedButtonIds = []
     rerender(<CodeWindowPanel />)
     expect(shown()).toEqual(['GOAL', 'THROW IN', 'Free'])
+  })
+})
+
+describe('CodeWindowPanel saving', () => {
+  afterEach(() => {
+    cleanup()
+    vi.useRealTimers()
+    codeWindowState.isDirty = false
+    codeWindowState.saveLayout.mockReset().mockResolvedValue(undefined)
+  })
+
+  it('says once that saving failed, however often it is tried', async () => {
+    vi.useFakeTimers()
+    codeWindowState.isDirty = true
+    codeWindowState.saveLayout.mockReset().mockRejectedValue(new Error('full'))
+    const codeWindow = () => (
+      <>
+        <CodeWindowPanel />
+        <Toaster />
+      </>
+    )
+    const { rerender } = render(codeWindow())
+    await act(() => vi.advanceTimersByTimeAsync(1100))
+    codeWindowState.layout = { ...codeWindowState.layout }
+    rerender(codeWindow())
+    await act(() => vi.advanceTimersByTimeAsync(1100))
+
+    expect(codeWindowState.saveLayout).toHaveBeenCalledTimes(2)
+    expect(screen.getAllByText('codeWindow.saveFailed')).toHaveLength(1)
+    expect(screen.getByText('full')).toBeInTheDocument()
   })
 })
 

@@ -296,6 +296,7 @@ function App() {
           <div className="h-screen w-screen overflow-hidden">
             <CodeWindowPanel />
           </div>
+          <Toaster />
         </ThemeProvider>
       </ErrorBoundary>
     )

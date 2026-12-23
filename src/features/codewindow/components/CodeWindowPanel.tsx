@@ -243,6 +243,8 @@ export function CodeWindowPanel({
         logger.error('Failed to auto-save layout', { error: err })
         // Unsaved edits are lost on close; the user must know.
         toast.error(t('codeWindow.saveFailed'), {
+          // Every edit tries again; one message is enough.
+          id: 'code-window-save',
           description: err instanceof Error ? err.message : String(err),
         })
       }

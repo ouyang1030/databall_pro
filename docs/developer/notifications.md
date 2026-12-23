@@ -40,7 +40,7 @@ notify('Update Available', 'Click to install', { native: true })
 - **Themed**: Automatically adapt to light/dark theme
 - **Auto-dismiss**: Default behavior (can be customized)
 - **Positioned**: Always visible within app window
-- **Per window**: Shown in the window that sent them, if it mounts `Toaster` (`@/components/ui/toaster`) — the main and the Telestration window do
+- **Per window**: Shown in the window that sent them, if it mounts `Toaster` (`@/components/ui/toaster`) — the main, the Telestration and the Code Window do
 
 ### Native System Notifications
 
