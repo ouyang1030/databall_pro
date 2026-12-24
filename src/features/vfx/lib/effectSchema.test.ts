@@ -116,8 +116,11 @@ describe('parseEffect — round-trip every kind', () => {
       showSpeed: true,
     }
     const bare: VfxEffect = { ...e, number: null, name: null }
-    expect(rt(e)).toEqual(e)
-    expect(rt(bare)).toEqual(bare)
+    for (const plate of [e, bare]) {
+      expect(
+        parseEffectPayload(JSON.parse(serializeEffectPayload(plate)))
+      ).toEqual(plate)
+    }
 
     expect(parseEffect({ ...e, trackId: 7 })).toBeNull()
     expect(parseEffect({ ...e, playerId: '' })).toBeNull()
@@ -961,6 +964,20 @@ describe('versioned effect payload', () => {
     expect(
       parseEffectPayload(JSON.parse(serializeEffectPayload(effect)))
     ).toEqual(effect)
+  })
+
+  it('preserves the source frame of a pitch lock and rejects invalid lock times', () => {
+    for (const groundMs of [0, 1200.5]) {
+      const locked = { ...effect, groundMs }
+      expect(
+        parseEffectPayload(JSON.parse(serializeEffectPayload(locked)))
+      ).toEqual(locked)
+    }
+    for (const groundMs of [-1, Infinity, NaN, '0', null]) {
+      expect(
+        parseEffectPayload({ version: 1, effect: { ...effect, groundMs } })
+      ).toBeNull()
+    }
   })
 
   it('reads the bare records v0.2.0 wrote, through the same schema', () => {

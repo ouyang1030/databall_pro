@@ -390,8 +390,9 @@ looked up on every frame and never stored.
   frame as well and draws the mean, so that a tag slides out of the way instead
   of jumping.
 
-The Telestration window reads the project's sync once, when it opens. After the
-sync was changed in the main window it has to be opened again.
+The editor listens for [saved timing and dataset changes](./cross-window-sync.md#player-matching)
+for its project. A change discards pending matches, redraws paused tags and
+cancels any ongoing burn-in export that includes player tags.
 
 ## Persistence and schema
 
@@ -411,6 +412,13 @@ The window capability explicitly grants
 destroy; this avoids re-entering `CloseRequested` through a second `close()`
 call. Native process shutdown runs from the main window's `Destroyed` event, so
 Windows/Linux cannot exit ahead of the frontend flush.
+
+The optional `groundMs` field identifies the source frame used to lock a drawing
+to the pitch. It accepts finite, nonnegative milliseconds including zero and
+fractions. Absence preserves drawings made without a lock. A `playerPlate`
+stores provider `teamId` and `playerId`, nullable `number` and `name` strings,
+a `color` and a boolean `showSpeed`. An AI `trackId` invalidates the plate.
+The editor resolves positions and speeds during playback.
 
 New rows store `{ version: 1, effect }`. The parser also reads the bare
 records v0.2.0 — a published release — wrote before the envelope existed,
