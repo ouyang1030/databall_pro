@@ -248,6 +248,74 @@ mod tests {
         assert!(exports.lock().jobs.is_empty());
     }
 
+    // Exercise the real child runner on all release platforms, including
+    // Windows where the shell-based partial-file tests cannot run.
+    fn interrupt_ffmpeg(stop: impl FnOnce(&VideoExports)) {
+        let ffmpeg = crate::commands::ffmpeg_runtime::get_ffmpeg_path().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let progress = dir.path().join("progress");
+        let exports = VideoExports::default();
+        let registration = exports.start("main", "active").unwrap();
+        let mut command = crate::utils::process::tied_command(ffmpeg);
+        command.args(["-progress"]).arg(&progress).args([
+            "-re",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=s=32x32:r=10:d=15",
+            "-f",
+            "null",
+            "-",
+        ]);
+        let worker = thread::spawn(move || registration.job.output(&mut command));
+        let start = std::time::Instant::now();
+        while !progress.exists()
+            && !worker.is_finished()
+            && start.elapsed() < Duration::from_secs(5)
+        {
+            thread::sleep(Duration::from_millis(10));
+        }
+        let started = progress.exists();
+        let before_stop = std::time::Instant::now();
+        stop(&exports);
+        let result = worker.join().unwrap();
+        assert!(started, "FFmpeg did not start: {result:?}");
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Interrupted);
+        assert!(before_stop.elapsed() < Duration::from_secs(3));
+        assert!(exports.lock().jobs.is_empty());
+        assert!(exports.start("main", "late").is_err());
+    }
+
+    #[test]
+    fn application_exit_interrupts_a_running_ffmpeg() {
+        interrupt_ffmpeg(VideoExports::shutdown);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_quit_signal_interrupts_a_running_ffmpeg() {
+        // AppKit sets a process-wide flag that must never leak to other tests.
+        const CHILD: &str = "DBP_TEST_MACOS_QUIT";
+        if std::env::var_os(CHILD).is_none() {
+            let result = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", thread::current().name().unwrap()])
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            assert!(
+                result.status.success()
+                    && String::from_utf8_lossy(&result.stdout).contains("1 passed"),
+                "{result:?}"
+            );
+            return;
+        }
+        interrupt_ffmpeg(|_| {
+            assert_eq!(DBP_EXPORT_WORKERS.load(Ordering::SeqCst), 1);
+            DBP_EXPORT_SHUTDOWN.store(true, Ordering::SeqCst);
+        });
+        assert_eq!(DBP_EXPORT_WORKERS.load(Ordering::SeqCst), 0);
+    }
+
     #[test]
     fn stopping_after_ffmpeg_finishes_still_blocks_the_rename() {
         let dir = tempfile::tempdir().unwrap();
